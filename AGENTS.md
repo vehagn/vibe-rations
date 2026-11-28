@@ -9,7 +9,8 @@ things are the way they are.
 
 ## Commands
 
-Everything is built in the dev container; nothing is installed on the host. From the host,
+Everything is built in the dev container; nothing is installed on the host (the page's
+Node tests are the one exception: Notes, "The page's tests"). From the host,
 `just in <recipe>` runs a recipe in the container (starting it if need be); `just dev`
 opens a shell there instead.
 
@@ -176,6 +177,22 @@ examples/        annotated configurations; the marmousi2 ones need `just marmous
 Decisions and lessons, newest first. Add to them when you learn something the code
 doesn't show.
 
+- **The page's tests** (`just web-test`, `just web-e2e`, `web/test/`, `web/e2e/`; the
+  `web-app` skill, 2026-11-28) need Node 22 and Playwright with its Chromium, which the dev
+  container hasn't got: the one exception to building everything there. They were written in
+  a cloud container and run in CI (the `web` job) on every change to the page or the solver;
+  on the Mac, let CI run them or install Node and Playwright on the host (the `web-app`
+  skill has the commands). Adding them to `.devcontainer/Containerfile` (Node by version and
+  checksum, Playwright pinned, and `playwright install --with-deps chromium`, some hundreds
+  of MB) would end the exception; it waits for a machine with a Docker daemon to build and
+  check the image on. What the harness has to guard against, each seen once: a wait that
+  ignores the page's errors only times out, a minute later, without the cause (every wait
+  now gives up at the first error or message in `#error`, and a failure lists what the page
+  ran into); a check that looks for a prefix passes on the wrong line; a server left
+  listening after a failed `before()` keeps `node --test` running for ever (hence one
+  resource at a time, `--test-force-exit`, and the job's timeout); and a recipe that runs
+  node under `sh` leaves the tests and Chromium running when `just` alone is signalled
+  (hence `exec node`).
 - **The step on a GPU** (`run --gpu`, `src/cuda.rs`, `src/cuda/`; the log's "The time step
   on a GPU", 2026-11-27). The whole step on an NVIDIA card, a thread a node, the CPU's results
   **bit for bit**: the kernels (`cuda/kernels.cu`) do each node's operations in the solver's

@@ -80,7 +80,8 @@ Useful URLs: `?example=layered`, `?threads=1` (to compare speeds).
 ## Testing
 
 Most of that list is automated, against the built page, where Node 22 and Playwright are
-installed (CI, a cloud container, the host; not the dev container, which has no Node):
+installed: CI, a cloud container, or a host where you choose to install them; not the dev
+container, which has no Node (AGENTS.md, Notes, "The page's tests"):
 
 ```bash
 just web-test      # Node unit tests: util.js, and the wasm's JSON through web/dist/pkg (seconds)
