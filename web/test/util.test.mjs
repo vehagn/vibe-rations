@@ -1,0 +1,57 @@
+// The page's formatting helpers (web/www/util.js) in Node: they only touch the document when
+// called for elements, so the module imports without a browser.
+
+import assert from "node:assert/strict";
+import { test } from "node:test";
+import { formatBytes, formatDuration, formatGain, formatLength, formatSigned, formatValue } from "../www/util.js";
+
+test("bytes in binary units, as the solver writes them", () => {
+  assert.equal(formatBytes(0), "0 B");
+  assert.equal(formatBytes(1023), "1023 B");
+  assert.equal(formatBytes(1536), "1.50 KiB");
+  assert.equal(formatBytes(79 * 2 ** 20), "79 MiB");
+  assert.equal(formatBytes(4 * 2 ** 30), "4.00 GiB");
+  // GiB is the largest unit.
+  assert.equal(formatBytes(2 ** 40), "1024 GiB");
+});
+
+test("lengths in metres, kilometres from 2 km", () => {
+  assert.equal(formatLength(0), "0 m");
+  assert.equal(formatLength(12.25), "12.3 m");
+  assert.equal(formatLength(1999), "1999 m");
+  assert.equal(formatLength(2000), "2 km");
+  assert.equal(formatLength(17_000), "17 km");
+  assert.equal(formatLength(-3250), "-3.25 km");
+});
+
+test("colour-scale values: two digits, exponents outside 0.01 to 10⁴", () => {
+  assert.equal(formatValue(0), "0");
+  assert.equal(formatValue(-1), "0");
+  assert.equal(formatValue(NaN), "0");
+  assert.equal(formatValue(0.5), "0.50");
+  assert.equal(formatValue(1234), "1.2e+3");
+  assert.equal(formatValue(7.7e-4), "7.7e-4");
+  assert.equal(formatValue(2e5), "2.0e+5");
+});
+
+test("signed values with a true minus sign", () => {
+  assert.equal(formatSigned(0), "0");
+  assert.equal(formatSigned(0.12345), "0.123");
+  assert.equal(formatSigned(-250), "−250");
+  assert.equal(formatSigned(-1.5e-6), "−1.50e-6");
+  assert.equal(formatSigned(123_456), "1.23e+5");
+});
+
+test("gains as a factor or a fraction", () => {
+  assert.equal(formatGain(1), "1");
+  assert.equal(formatGain(2.5), "2.5");
+  assert.equal(formatGain(0.5), "1/2");
+  assert.equal(formatGain(2 ** -0.25), "1/1.19");
+});
+
+test("durations in seconds, then minutes and seconds", () => {
+  assert.equal(formatDuration(0.2), "1 s");
+  assert.equal(formatDuration(59), "59 s");
+  assert.equal(formatDuration(60), "1 min 0 s");
+  assert.equal(formatDuration(125.4), "2 min 5 s");
+});

@@ -1,0 +1,106 @@
+// The single-threaded WebAssembly the page loads (web/dist/pkg, from web/build.sh) in Node:
+// what its wasm-bindgen wrappers hand JavaScript, which the Rust tests can't see. The page
+// parses these JSON strings; these checks pin their shapes.
+
+import assert from "node:assert/strict";
+import { existsSync, readFileSync } from "node:fs";
+import { test } from "node:test";
+import { pathToFileURL } from "node:url";
+
+// The build under test: web/dist, or WEB_DIST's, as for the end-to-end tests.
+const dist = process.env.WEB_DIST ? pathToFileURL(`${process.env.WEB_DIST}/`) : new URL("../dist/", import.meta.url);
+const pkg = new URL("pkg/", dist);
+const wasmFile = new URL("vibe_rations_web_bg.wasm", pkg);
+if (!existsSync(wasmFile)) throw new Error(`no ${wasmFile.pathname}: build the page first (just web)`);
+const wasm = await import(new URL("vibe_rations_web.js", pkg));
+wasm.initSync({ module: readFileSync(wasmFile) });
+
+const example = (name) => readFileSync(new URL(`../../examples/${name}`, import.meta.url), "utf8");
+const explosion = example("explosion.toml");
+const tiny = readFileSync(new URL("../e2e/fixtures/tiny.toml", import.meta.url), "utf8");
+const GiB = 2 ** 30;
+
+test("readSettings fills in what the form shows", () => {
+  const s = JSON.parse(wasm.readSettings(explosion));
+  assert.deepEqual(s.grid, { points: [101, 101, 67], spacing: [12, 12, 12] });
+  assert.equal(s.time.duration, 0.8);
+  assert.equal(typeof s.time.default_courant, "number");
+  assert.equal(s.scheme.order, 8);
+  assert.equal(s.boundary.free_surface, true);
+  assert.equal(s.sources.length, 1);
+  assert.deepEqual(s.sources[0].position, [600, 600, 300]);
+  assert.equal(s.sources[0].mechanism, "explosion");
+  assert.equal(s.sources[0].wavelet, "ricker");
+  assert.deepEqual(s.receivers.components, ["vx", "vz"]);
+  assert.equal(s.receivers.count, 71);
+  assert.equal(s.model.files, false);
+  assert.equal(s.model.layers.length, 1);
+  assert.equal(s.inversion, null);
+  assert.equal(typeof s.inversion_defaults.iterations, "number");
+});
+
+test("readSettings throws a JavaScript Error naming a misspelt key", () => {
+  assert.throws(() => wasm.readSettings(explosion.replace(/^duration =/m, "durration =")), (e) => {
+    assert.ok(e instanceof Error);
+    assert.match(e.message, /unknown field `durration`/);
+    return true;
+  });
+});
+
+test("commands are {what, command} lines, with odd file names quoted", () => {
+  const lines = JSON.parse(wasm.commands(JSON.stringify({ file: "my run.toml", target: "me@box", sources: 1 })));
+  assert.ok(lines.length > 0);
+  for (const line of lines) assert.deepEqual(Object.keys(line).sort(), ["command", "what"]);
+  const commands = lines.map((l) => l.command);
+  assert.ok(commands.includes("vibe-rations run 'my run.toml'"), JSON.stringify(commands));
+  assert.ok(commands.includes("vibe-rations run --remote me@box --detach 'my run.toml'"), JSON.stringify(commands));
+  assert.throws(() => wasm.commands("not JSON"), /JSON/);
+});
+
+test("Simulator.estimateMemory gives the parts, the peak and the browser's limit", () => {
+  const files = new wasm.ModelFiles();
+  try {
+    const m = JSON.parse(wasm.Simulator.estimateMemory(explosion, files));
+    assert.equal(m.limit, 4 * GiB);
+    assert.ok(m.parts.length > 0);
+    for (const part of m.parts) {
+      assert.equal(typeof part.what, "string");
+      assert.ok(part.bytes > 0, part.what);
+      assert.equal(typeof part.transient, "boolean");
+    }
+    assert.ok(m.resident > 0 && m.peak >= m.resident && m.peak < m.limit, JSON.stringify(m));
+    // Over what WebAssembly can address: estimated, not refused, so the page can say so.
+    const big = JSON.parse(wasm.Simulator.estimateMemory(explosion.replace("[101, 101, 67]", "[801, 801, 535]"), files));
+    assert.ok(big.peak > big.limit, `${big.peak} bytes`);
+  } finally {
+    files.free();
+  }
+});
+
+test("a Simulator sets up, steps and draws; one too big is refused", () => {
+  const files = new wasm.ModelFiles();
+  try {
+    assert.deepEqual(wasm.Simulator.modelFiles(tiny), []);
+    const sim = new wasm.Simulator(tiny, files);
+    try {
+      const info = JSON.parse(sim.info());
+      assert.deepEqual(info.points, [41, 41, 31]);
+      assert.equal(info.receivers, 25);
+      assert.equal(sim.totalSteps, info.steps);
+      assert.equal(sim.advance(10), 10);
+      assert.equal(sim.step, 10);
+      const frame = sim.section("vz", "xz", 20, 1);
+      const rgba = frame.take_rgba();
+      assert.equal(rgba.length, frame.width * frame.height * 4);
+      frame.free();
+    } finally {
+      sim.free();
+    }
+    assert.throws(
+      () => new wasm.Simulator(explosion.replace("[101, 101, 67]", "[801, 801, 535]"), files),
+      /a browser gives WebAssembly at most/,
+    );
+  } finally {
+    files.free();
+  }
+});
