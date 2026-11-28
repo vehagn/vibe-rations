@@ -58,6 +58,16 @@ test("commands are {what, command} lines, with odd file names quoted", () => {
   assert.throws(() => wasm.commands("not JSON"), /JSON/);
 });
 
+test("forwardPart leaves out the inversion and nothing else", () => {
+  const fwi = wasm.editConfig(explosion, JSON.stringify([{ path: "inversion.observed", value: "observed" }]));
+  assert.notEqual(fwi, explosion);
+  assert.equal(wasm.forwardPart(fwi), explosion);
+  assert.equal(wasm.forwardPart(explosion), explosion);
+  const run = wasm.editConfig(fwi, JSON.stringify([{ path: "time.duration", value: 0.5 }]));
+  assert.notEqual(wasm.forwardPart(run), explosion);
+  assert.throws(() => wasm.forwardPart("points = [1"), /valid TOML/);
+});
+
 test("Simulator.estimateMemory gives the parts, the peak and the limit set-up refuses at", () => {
   const files = new wasm.ModelFiles();
   try {

@@ -280,6 +280,13 @@ pub fn model_of(text: &str) -> Result<String, JsError> {
     settings::model_of(text).map_err(js)
 }
 
+/// The configuration without its `[inversion]`, as TOML ([`settings::forward_part`]): equal
+/// for two configurations that differ in their inversion alone.
+#[wasm_bindgen(js_name = forwardPart)]
+pub fn forward_part(text: &str) -> Result<String, JsError> {
+    settings::forward_part(text).map_err(js)
+}
+
 /// The start and the truth of a synthetic inversion, as JSON `{start, truth}`
 /// ([`settings::synthetic`]).
 #[wasm_bindgen]

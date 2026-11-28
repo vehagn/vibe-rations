@@ -548,6 +548,16 @@ pub fn model_of(text: &str) -> Result<String> {
     Ok(model.to_string())
 }
 
+/// The configuration `text` without its `[inversion]` (stages and mutes included), as TOML,
+/// everything else as it was: what its forward run does. Two configurations whose forward
+/// parts are equal differ in their inversion alone, so the page can tell an edit to the run
+/// from one to the inversion.
+pub fn forward_part(text: &str) -> Result<String> {
+    let mut doc: DocumentMut = text.parse().context("the configuration isn't valid TOML")?;
+    doc.remove("inversion");
+    Ok(doc.to_string())
+}
+
 fn round(x: f64) -> f64 {
     (x * 10.0).round() / 10.0
 }
@@ -826,6 +836,39 @@ dir = "out/test"
         // The gradient command takes one source's traces.
         assert!(!all.iter().any(|c| c.contains("gradient")));
         assert_eq!(quote("it's"), r"'it'\''s'");
+    }
+
+    /// Editing the inversion leaves the forward part as it was, wherever `[inversion]` sits and
+    /// whatever it holds; editing the run changes it.
+    #[test]
+    fn the_forward_part_leaves_out_the_inversion() {
+        assert_eq!(forward_part(CONFIG).unwrap(), CONFIG);
+        let fwi = edited(json!([
+            { "path": "inversion.observed", "value": "observed" },
+            { "path": "inversion.iterations", "value": 3 },
+        ]));
+        assert_ne!(fwi, CONFIG);
+        assert_eq!(forward_part(&fwi).unwrap(), CONFIG);
+        let staged = format!(
+            "{fwi}\n[[inversion.stage]]  # low frequencies first\nmax_frequency = 8.0\n\
+             iterations = 2\n"
+        );
+        assert_eq!(forward_part(&staged).unwrap(), CONFIG);
+        // In the middle, with a comment of its own.
+        let middle = CONFIG.replace(
+            "[[source]]",
+            "# What to invert.\n[inversion]\nobserved = \"o\"\n\n[[source]]",
+        );
+        assert_eq!(forward_part(&middle).unwrap(), CONFIG);
+        assert!(Config::from_toml(&middle).unwrap().inversion.is_some());
+        // An edit to the run shows.
+        let run = edit(
+            &fwi,
+            &json!([{ "path": "grid.points", "value": [40, 32, 26] }]),
+        )
+        .unwrap();
+        assert_ne!(forward_part(&run).unwrap(), forward_part(&fwi).unwrap());
+        assert!(forward_part("points = [1").is_err());
     }
 
     /// On a 2D grid the true sphere is sized and placed by x and z alone, on y = 0: y's one

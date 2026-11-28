@@ -21,5 +21,9 @@ export const defaultTruth = (text) => wasm.defaultTruth(text);
 /// The [model] of a configuration alone, as TOML.
 export const modelOf = (text) => wasm.modelOf(text);
 
+/// The configuration without its [inversion], as TOML: equal for two configurations that differ
+/// in their inversion alone. Throws if it isn't valid TOML.
+export const forwardPart = (text) => wasm.forwardPart(text);
+
 /// {start, truth}: the two configurations of an inversion of synthetic data.
 export const synthetic = (text, truth, observed) => JSON.parse(wasm.synthetic(text, truth, observed));

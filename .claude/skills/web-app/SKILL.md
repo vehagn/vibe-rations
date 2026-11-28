@@ -23,7 +23,8 @@ run the configuration (and the inversion) without the page, and downloads their 
 
 ```
 web/src/lib.rs       Simulator → View, Inverter → InversionView (wasm-bindgen; tested natively)
-web/src/settings.rs  read/edit the TOML, the commands, the inversion's pair of configurations
+web/src/settings.rs  read/edit the TOML, the commands, the inversion's pair of configurations,
+                     the forward part (without [inversion]: an FWI edit leaves it unchanged)
 web/www/             index.html, app.js (wiring), worker.js, remote.js, config.js (settings on
                      the main thread), form.js, commands.js, fwi.js, plot.js, util.js, style.css
                      (no bundler, no npm)
@@ -91,7 +92,7 @@ just web-e2e       # those, then the page in headless Chromium (under a minute)
 ```
 
 - `web/test/util.test.mjs` imports `web/www/util.js` directly; `wasm.test.mjs` loads
-  `web/dist/pkg` with `initSync` and pins what `readSettings`, `commands`,
+  `web/dist/pkg` with `initSync` and pins what `readSettings`, `commands`, `forwardPart`,
   `Simulator.estimateMemory` and a stepped `Simulator` hand JavaScript.
 - `web/e2e/smoke.test.mjs` (node:test) starts `serve.mjs` on a free port, isolated and
   `--plain`, and checks: "Ready to run" within 10 s; every core and the threaded build's
