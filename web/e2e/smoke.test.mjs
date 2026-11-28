@@ -43,6 +43,8 @@ async function withPage(name, { server = isolated, expectError = false, ...optio
     await lib.screenshot(page, name);
   } catch (e) {
     await lib.screenshot(page, `${name}-failed`).catch(() => {});
+    // What the page ran into is most often why the check failed.
+    if (errors.length) e.message += `\nunexpected errors: ${JSON.stringify(errors)}`;
     throw e;
   } finally {
     await context.close();
@@ -54,7 +56,7 @@ const threadHelpers = (page) => page.workers().filter((w) => /\/pkg-threads\/.*\
 
 test("starts on every core when the page is cross-origin isolated", SLOW, () =>
   withPage("isolated", {}, async (page) => {
-    await lib.waitStatus(page, "Ready to run", { timeout: 10_000 });
+    await lib.waitReady(page, { timeout: 10_000 });
     const [crossOriginIsolated, cores] = await page.evaluate(() => [self.crossOriginIsolated, navigator.hardwareConcurrency]);
     assert.equal(crossOriginIsolated, true);
     assert.equal(await page.textContent("#stat-threads"), String(cores));
@@ -64,7 +66,7 @@ test("starts on every core when the page is cross-origin isolated", SLOW, () =>
 
 test("runs on one thread when the page isn't isolated", SLOW, () =>
   withPage("plain", { server: plain }, async (page) => {
-    await lib.waitStatus(page, "Ready to run");
+    await lib.waitReady(page);
     assert.equal(await page.evaluate(() => self.crossOriginIsolated), false);
     assert.equal(await page.textContent("#stat-threads"), "1 (page not isolated)");
     assert.deepEqual(threadHelpers(page), []);
@@ -73,7 +75,7 @@ test("runs on one thread when the page isn't isolated", SLOW, () =>
 
 test("runs on one thread when asked to", SLOW, () =>
   withPage("threads-1", { query: "?threads=1" }, async (page) => {
-    await lib.waitStatus(page, "Ready to run");
+    await lib.waitReady(page);
     assert.equal(await page.textContent("#stat-threads"), "1");
     assert.deepEqual(threadHelpers(page), []);
   }),
@@ -81,13 +83,13 @@ test("runs on one thread when asked to", SLOW, () =>
 
 test("runs, pauses and draws the wavefield", SLOW, () =>
   withPage("paused", {}, async (page) => {
-    await lib.waitStatus(page, "Ready to run");
+    await lib.waitReady(page);
     const mark = await lib.statusMark(page);
     await page.click("#run");
-    await page.waitForFunction(() => Number(document.querySelector("#stat-step").textContent.split("/")[0]) >= 60);
+    await lib.waitStep(page, 60);
     await page.click("#run");
     await lib.waitStatus(page, "Paused", { since: mark });
-    const [step, total] = (await page.textContent("#stat-step")).split("/").map(Number);
+    const [step, total] = await lib.steps(page);
     assert.ok(step >= 60 && step < total, `paused at ${step} of ${total}`);
     const colours = await lib.canvasColours(page, "#section");
     assert.ok(colours > 100, `the section shows ${colours} colours: no wavefield`);
@@ -96,7 +98,7 @@ test("runs, pauses and draws the wavefield", SLOW, () =>
 
 test("runs a small configuration to the end", SLOW, () =>
   withPage("done", {}, async (page) => {
-    await lib.waitStatus(page, "Ready to run");
+    await lib.waitReady(page);
     let mark = await lib.statusMark(page);
     await lib.applyConfig(page, tiny);
     await lib.waitStatus(page, "Ready to run", { since: mark });
@@ -105,7 +107,7 @@ test("runs a small configuration to the end", SLOW, () =>
     mark = await lib.statusMark(page);
     await page.click("#run");
     await lib.waitStatus(page, "Done", { since: mark });
-    const [step, total] = (await page.textContent("#stat-step")).split("/").map(Number);
+    const [step, total] = await lib.steps(page);
     assert.ok(step === total && total > 0, `stopped at ${step} of ${total}`);
     const colours = await lib.canvasColours(page, "#gather");
     assert.ok(colours > 100, `the gather shows ${colours} colours: no traces`);
@@ -114,7 +116,7 @@ test("runs a small configuration to the end", SLOW, () =>
 
 test("shows a configuration error and won't run it", SLOW, () =>
   withPage("error", { expectError: true }, async (page) => {
-    await lib.waitStatus(page, "Ready to run");
+    await lib.waitReady(page);
     const toml = await page.inputValue("#editor");
     const misspelt = toml.replace(/^duration =/m, "durration =");
     assert.notEqual(misspelt, toml, "the example has no `duration =` to misspell");
@@ -130,7 +132,7 @@ test("shows a configuration error and won't run it", SLOW, () =>
 
 test("lists the commands and downloads the configuration", SLOW, () =>
   withPage("command", {}, async (page) => {
-    await lib.waitStatus(page, "Ready to run");
+    await lib.waitReady(page);
     await page.click("#tab-command");
     await page.waitForSelector("#commands li code");
     const commands = await page.$$eval("#commands li code", (codes) => codes.map((c) => c.textContent));
@@ -146,7 +148,7 @@ test("lists the commands and downloads the configuration", SLOW, () =>
 
 test("fits a phone's width", SLOW, () =>
   withPage("phone", { viewport: { width: 412, height: 839 } }, async (page) => {
-    await lib.waitStatus(page, "Ready to run");
+    await lib.waitReady(page);
     for (const tab of ["run", "settings", "fwi", "command"]) {
       await page.click(`#tab-${tab}`);
       const [scroll, client] = await page.evaluate(() => [document.documentElement.scrollWidth, document.documentElement.clientWidth]);
@@ -160,7 +162,7 @@ test("sets up every example", SLOW, () =>
   withPage("examples", {}, async (page) => {
     const examples = await fetch(new URL("examples/index.json", isolated.url)).then((r) => r.json());
     assert.ok(examples.length > 0, "no examples");
-    await lib.waitStatus(page, "Ready to run");
+    await lib.waitReady(page);
     for (const file of examples) {
       if ((await page.inputValue("#example")) !== file) {
         const mark = await lib.statusMark(page);
