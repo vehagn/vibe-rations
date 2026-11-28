@@ -15,6 +15,30 @@
       "port": 8088
     },
     {
+      "name": "web-node",
+      "runtimeExecutable": "node",
+      "runtimeArgs": [
+        "web/e2e/serve.mjs",
+        "--port",
+        "8088"
+      ],
+      "port": 8088
+    },
+    {
+      "name": "web-serve",
+      "runtimeExecutable": "target/release/vibe-rations",
+      "runtimeArgs": [
+        "serve",
+        "--listen",
+        "127.0.0.1:8088",
+        "--page",
+        "web/dist",
+        "--data",
+        "out/web-serve"
+      ],
+      "port": 8088
+    },
+    {
       "name": "solver",
       "runtimeExecutable": "docker",
       "runtimeArgs": [
