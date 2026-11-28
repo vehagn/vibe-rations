@@ -48,10 +48,15 @@ Rust is pinned twice and both must agree: the `FROM` line of `.devcontainer/Cont
 (`wasm32-unknown-unknown`, `aarch64-apple-darwin`). zig (`ZIG_VERSION`, with its Linux
 wheels' `ZIG_WHEEL_SHA256`) and `CARGO_ZIGBUILD_VERSION` are pinned in
 `.devcontainer/Containerfile` for `just mac`; bump the hashes with the version (PyPI's
-`ziglang` JSON lists them). The web app adds three more pins, each in
-`.devcontainer/Containerfile` and `web/Containerfile` alike: `WASM_BINDGEN_VERSION` (equal to
-the `wasm-bindgen` version in `web/Cargo.toml`), `WASM_THREADS_TOOLCHAIN` (also the default in
-`web/build.sh`), and the `rust` base image. To upgrade any, bump every copy and rebuild:
+`ziglang` JSON lists them). The web app adds more pins, in several files each:
+`WASM_BINDGEN_VERSION` (equal to the `wasm-bindgen` version in `web/Cargo.toml`, and
+`wasm-bindgen@` in `.github/workflows/ci.yaml`), `WASM_THREADS_TOOLCHAIN` (also the default
+in `web/build.sh` and in `ci.yaml`), each in `.devcontainer/Containerfile`,
+`web/Containerfile` and the root `Containerfile`; the `rust` base image in those three;
+static-web-server's image in `web/Containerfile` and the Justfile; and Playwright in
+`ci.yaml` and the docs. `just lint` fails when the copies of any but the base image
+disagree, and its `pins` recipe names the files. To upgrade any, bump every copy and
+rebuild:
 
 ```bash
 docker compose -f .devcontainer/compose.yaml up --detach --build --wait

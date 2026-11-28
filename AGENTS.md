@@ -23,7 +23,7 @@ opens a shell there instead.
 | `just study [name]` | The inversion study: misfits, stages and preconditioning on small surveys | ~30 min |
 | `just drift` | How far the rebuilt forward wavefield drifts, from the band (`gradient --reconstruct`) and inside a surface (`--surface`) | ~20 min |
 | `just gradient-accuracy [name]` | The solver's gradients against the exact kernels of a homogeneous full space | ~40 min |
-| `just lint` | rustfmt check and clippy with `-D warnings` | |
+| `just lint` | The pinned versions agreeing across files, the rustfmt check, and clippy with `-D warnings` | |
 | `just ci` | `lint` then `test`: what must pass before every commit | |
 | `just fmt` | Format the code | |
 | `just check <config>` / `just run <config>` | Set up / run a simulation | |
@@ -766,9 +766,10 @@ doesn't show.
   5.5× less memory. Time–space-optimised coefficients looked good for one speed in a von
   Neumann analysis and failed for other speeds, so they were not adopted. Details: the log.
 - **Threads in the browser** need four things, each of which failed once: (1) a std built
-  with atomics: nightly `-Z build-std=panic_abort,std`, pinned in `web/build.sh` and both
-  Containerfiles; (2) explicit linker flags for an imported, shared memory and the TLS
-  exports (`--shared-memory --import-memory --max-memory --export=__wasm_init_tls …`).
+  with atomics: nightly `-Z build-std=panic_abort,std`, pinned in `web/build.sh`, the three
+  Containerfiles and `ci.yaml` (`just lint` checks they agree); (2) explicit linker flags
+  for an imported, shared memory and the TLS exports
+  (`--shared-memory --import-memory --max-memory --export=__wasm_init_tls …`).
   rustc doesn't add them, and without them initThreadPool fails with "Memory could not be
   cloned"; (3) wasm-bindgen-rayon's worker helper imports `'../../..'`, which only bundlers
   resolve, so `build.sh` rewrites it to the module file; (4) a cross-origin-isolated page

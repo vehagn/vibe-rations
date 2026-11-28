@@ -35,7 +35,7 @@ Then, in the container:
 | `just unit` | Unit tests, the CLI tests and the examples check (seconds) |
 | `just physics` | Whole simulations against analytic answers, printing misfits (~20 s) |
 | `just test` | All tests, optimised |
-| `just lint` | rustfmt and clippy with `-D warnings` |
+| `just lint` | rustfmt and clippy with `-D warnings`, and a check that versions pinned in several files agree |
 | `just ci` | Lint, then all tests: what must pass before a commit |
 | `just check <config>` | Sets a run up without running it: grid, time step, accuracy, memory |
 | `just memory <config>` | The memory a run needs, part by part, without setting it up (see "Memory"); `--gradient` or `--invert` for those runs |
