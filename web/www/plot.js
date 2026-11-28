@@ -63,16 +63,21 @@ export function plot(canvas, image, { x, y, aspect, smooth, markers, format }) {
   const py = (v) => top + ((v - y[0]) / (y[1] - y[0] || 1)) * h;
   ctx.textAlign = "center";
   ctx.textBaseline = "top";
+  // A format that gives "" leaves the tick out.
   for (const t of ticks(x[0], x[1], Math.max(2, Math.floor(w / 85)))) {
+    const label = fx(t);
+    if (label === "") continue;
     ctx.fillRect(px(t), top + h, 1, 4);
-    ctx.fillText(fx(t), px(t), top + h + 6);
+    ctx.fillText(label, px(t), top + h + 6);
   }
   ctx.fillText(x[2], left + w / 2, top + h + 24);
   ctx.textAlign = "right";
   ctx.textBaseline = "middle";
   for (const t of ticks(y[0], y[1], Math.max(2, Math.floor(h / 45)))) {
+    const label = fy(t);
+    if (label === "") continue;
     ctx.fillRect(left - 4, py(t), 4, 1);
-    ctx.fillText(fy(t), left - 7, py(t));
+    ctx.fillText(label, left - 7, py(t));
   }
   ctx.save();
   ctx.translate(12, top + h / 2);
@@ -160,6 +165,22 @@ function star(ctx, x, y, outer, inner) {
     ctx[i ? "lineTo" : "moveTo"](x + r * Math.cos(a), y + r * Math.sin(a));
   }
   ctx.closePath();
+}
+
+/// The axes of a gather picture for a run's `info`: a column per receiver, numbered from 1 at
+/// its middle, and a row per sample from the first sample's time, each held until the next.
+export function gatherAxes({ receivers, first_sample_time: t0, sample_interval: dt, samples }) {
+  return {
+    x: [0.5, receivers + 0.5, "receiver", (v) => (Number.isInteger(v) ? String(v) : "")],
+    y: [t0, t0 + samples * dt, "time", (v) => `${+v.toFixed(3)} s`],
+  };
+}
+
+/// Width over height for a picture of extents `h` by `v`, kept between 1/20 and 20: a 2D
+/// grid's plane across y has no extent there, and shows as a strip.
+export function aspectOf(h, v) {
+  const ratio = h / v;
+  return Number.isNaN(ratio) ? 1 : Math.min(20, Math.max(1 / 20, ratio));
 }
 
 /// About `count` round numbers between `lo` and `hi`.

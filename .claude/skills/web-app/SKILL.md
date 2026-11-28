@@ -34,8 +34,8 @@ web/build.sh         → web/dist: pkg/ (1 thread), pkg-threads/ (rayon on worke
 web/sws.toml         static-web-server: COOP/COEP headers, no-cache, /health
 web/e2e/             serve.mjs (sws.toml's headers on node:http), lib.mjs, smoke.test.mjs and
                      robust.test.mjs (Playwright), fixtures/, out/ (screenshots, ignored)
-web/test/            Node unit tests: util.js, scheduler.js with fake solvers, and the wasm's
-                     wrappers through web/dist/pkg
+web/test/            Node unit tests: util.js, plot.js's axes, scheduler.js with fake solvers,
+                     and the wasm's wrappers through web/dist/pkg
 ```
 
 ## Build, serve, look
@@ -97,7 +97,8 @@ just web-test      # Node unit tests: util.js, and the wasm's JSON through web/d
 just web-e2e       # those, then the page in headless Chromium (under a minute)
 ```
 
-- `web/test/util.test.mjs` imports `web/www/util.js` directly; `scheduler.test.mjs` drives
+- `web/test/util.test.mjs` and `plot.test.mjs` import `web/www/util.js` and `plot.js`'s pure
+  parts (formats, ticks, a gather's axes) directly; `scheduler.test.mjs` drives
   `scheduler.js` with fake simulations and inversions (a freed one throws, as wasm-bindgen's
   do) and ticks it releases by hand, so a race is a deterministic test; `wasm.test.mjs` loads
   `web/dist/pkg` with `initSync` and pins what `readSettings`, `commands`, `forwardPart`,
@@ -117,7 +118,9 @@ just web-e2e       # those, then the page in headless Chromium (under a minute)
   the page's or the solver's WebAssembly not arriving (`route.abort`: "Could not start"),
   no list of examples, a worker that dies (an uncaught exception, or a `fatal` error)
   being started again with the configuration it had, Run again after Done, a bad Apply then
-  Revert, and an `[inversion]` edit that leaves nothing to apply.
+  Revert, an `[inversion]` edit that leaves nothing to apply, a 2D grid
+  (`fixtures/explosion-2d.toml`) on every plane with a sphere added, a table edit keeping
+  the focus, and the misfit chart after the window narrows (an inversion of `tiny.toml`).
 - `lib.mjs` has the helpers: `openPage`, `pageErrors`, `statusMark`, `waitStatus` (every
   status the page shows is logged, so wait for one that follows an action with
   `since: await statusMark(page)`), `waitReady` (the first "Ready to run", within 20 s),

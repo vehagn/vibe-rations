@@ -49,9 +49,18 @@ test("gains as a factor or a fraction", () => {
   assert.equal(formatGain(2 ** -0.25), "1/1.19");
 });
 
-test("durations in seconds, then minutes and seconds", () => {
+test("durations in seconds, minutes and seconds, hours and minutes, days and hours", () => {
   assert.equal(formatDuration(0.2), "1 s");
   assert.equal(formatDuration(59), "59 s");
+  // Never "60 s" or "1 min 60 s": rounding carries.
+  assert.equal(formatDuration(59.2), "1 min 0 s");
   assert.equal(formatDuration(60), "1 min 0 s");
+  assert.equal(formatDuration(119.6), "2 min 0 s");
   assert.equal(formatDuration(125.4), "2 min 5 s");
+  assert.equal(formatDuration(3599.6), "1 h 0 min");
+  assert.equal(formatDuration(10800), "3 h 0 min");
+  assert.equal(formatDuration(5 * 3600 + 7 * 60 + 40), "5 h 8 min");
+  assert.equal(formatDuration(86_399), "1 d 0 h");
+  assert.equal(formatDuration(90_000), "1 d 1 h");
+  assert.equal(formatDuration(30 * 86_400), "30 d 0 h");
 });

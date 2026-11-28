@@ -9,7 +9,7 @@ import { ready as configReady, defaultTruth, forwardPart, modelOf } from "./conf
 import { initForm, refreshForm, settings } from "./form.js";
 import { initCommands, nameCommands, refreshCommands } from "./commands.js";
 import * as fwi from "./fwi.js";
-import { plot, fitHeight, clearCanvas } from "./plot.js";
+import { aspectOf, clearCanvas, fitHeight, gatherAxes, plot } from "./plot.js";
 import {
   $,
   el,
@@ -547,11 +547,12 @@ function drawSection() {
     ...info.receiver_positions.filter(near).map((p) => ({ x: p[coord[h]], y: p[coord[v]], kind: "receiver" })),
     ...info.sources.map((s) => s.position).filter(near).map((p) => ({ x: p[coord[h]], y: p[coord[v]], kind: "source" })),
   ];
-  fitHeight(canvas, extents[h] / extents[v]);
+  const aspect = aspectOf(extents[h], extents[v]);
+  fitHeight(canvas, aspect);
   plot(canvas, section.bitmap, {
     x: [0, extents[h], h === "z" ? "depth" : h],
     y: [0, extents[v], v === "z" ? "depth" : v],
-    aspect: extents[h] / extents[v],
+    aspect,
     smooth: true,
     markers,
     format: formatLength,
@@ -568,8 +569,7 @@ function drawGather() {
   const canvas = $("#gather");
   if (!info || !gather || info.receivers < 2) return clearCanvas(canvas);
   plot(canvas, gather.bitmap, {
-    x: [1, info.receivers, "receiver", (v) => String(Math.round(v))],
-    y: [0, info.duration, "time", (v) => `${+v.toFixed(3)} s`],
+    ...gatherAxes(info),
     smooth: false,
     markers: [],
     format: formatLength,

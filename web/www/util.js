@@ -44,9 +44,16 @@ export function formatGain(g) {
   return g >= 1 ? String(+g.toFixed(2)) : `1/${+(1 / g).toFixed(2)}`;
 }
 
+/// A time left, to the second under a minute (rounded up), then in minutes and seconds,
+/// hours and minutes, or days and hours.
 export function formatDuration(s) {
-  if (s < 60) return `${Math.ceil(s)} s`;
-  return `${Math.floor(s / 60)} min ${Math.round(s % 60)} s`;
+  const t = s < 60 ? Math.ceil(s) : Math.round(s);
+  if (t < 60) return `${t} s`;
+  if (t < 3600) return `${Math.floor(t / 60)} min ${t % 60} s`;
+  const m = Math.round(t / 60);
+  if (m < 24 * 60) return `${Math.floor(m / 60)} h ${m % 60} min`;
+  const h = Math.round(t / 3600);
+  return `${Math.floor(h / 24)} d ${h % 24} h`;
 }
 
 export function download(blob, name) {

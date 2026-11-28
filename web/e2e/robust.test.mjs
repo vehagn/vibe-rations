@@ -12,6 +12,7 @@ import * as lib from "./lib.mjs";
 const { chromium } = lib.playwright();
 const fixture = (name) => readFile(new URL(`fixtures/${name}`, import.meta.url), "utf8");
 const tiny = await fixture("tiny.toml");
+const flat = await fixture("explosion-2d.toml");
 const SLOW = { timeout: 240_000 };
 
 let browser, server;
@@ -265,5 +266,83 @@ test("an edit to the inversion alone leaves nothing to apply; Apply stays in vie
     await page.evaluate(() => window.scrollTo(0, document.documentElement.scrollHeight));
     const [top, bottom, height] = await page.$eval("#apply", (b) => [b.getBoundingClientRect().top, b.getBoundingClientRect().bottom, innerHeight]);
     assert.ok(top >= 0 && bottom <= height, `Apply is at ${top}–${bottom} px in a ${height} px window`);
+  }),
+);
+
+test("a 2D grid draws every plane and gets a disc for a sphere", SLOW, () =>
+  withPage("2d-planes", {}, async (page) => {
+    await lib.waitReady(page);
+    let mark = await lib.statusMark(page);
+    await lib.applyConfig(page, flat);
+    await lib.waitStatus(page, "Ready to run", { since: mark });
+    assert.match(await page.textContent("#info"), /161 × 1 × 101 nodes/);
+    // One node across y is a valid ny.
+    const ny = '[data-path="grid.points"][data-index="1"]';
+    assert.equal(await page.inputValue(ny), "1");
+    assert.ok(await page.$eval(ny, (input) => input.validity.valid), "the form refuses ny = 1");
+    // A sphere's radius from x and z, not from y's none: an eighth of the smaller extent.
+    await page.click("#sphere-add");
+    const sphere = await page.$$eval("#spheres tbody tr:first-child input", (inputs) => inputs.map((i) => Number(i.value)));
+    assert.deepEqual(sphere.slice(0, 4), [800, 0, 500, 125]);
+    await page.click("#revert");
+    await page.click("#tab-run");
+    mark = await lib.statusMark(page);
+    await page.click("#run");
+    await lib.waitStep(page, 100);
+    await page.click("#run");
+    await lib.waitStatus(page, "Paused", { since: mark });
+    // The planes across y are one node thick; each draws (a strip), without an error.
+    for (const plane of ["xy", "yz", "xz"]) {
+      await page.check(`input[name="plane"][value="${plane}"]`, { force: true });
+      await lib.sleep(500);
+      assert.deepEqual(await lib.shownErrors(page), [], `the ${plane} plane`);
+      assert.equal(await page.textContent("#status"), "Paused");
+    }
+    // The simulation survived them all.
+    const colours = await lib.canvasColours(page, "#section");
+    assert.ok(colours > 100, `the xz section shows ${colours} colours: no wavefield`);
+  }),
+);
+
+test("editing a table's cell keeps the focus where Tab takes it", SLOW, () =>
+  withPage("table-focus", {}, async (page) => {
+    await lib.waitReady(page);
+    await page.click("#tab-settings");
+    const cells = "#layers tbody tr:first-child input";
+    await page.fill(`${cells} >> nth=1`, "3100");
+    await page.press(`${cells} >> nth=1`, "Tab");
+    assert.match(await page.inputValue("#editor"), /^vp = 3100/m);
+    // The next cell, vs, has the focus: the row was updated in place, not replaced.
+    const focused = await page.evaluate(() => {
+      const e = document.activeElement;
+      return e?.closest("#layers") ? [...e.closest("tr").querySelectorAll("input")].indexOf(e) : e?.tagName;
+    });
+    assert.equal(focused, 2);
+  }),
+);
+
+test("the misfit chart follows the window's size", SLOW, () =>
+  withPage("misfit-resized", {}, async (page) => {
+    await lib.waitReady(page);
+    let mark = await lib.statusMark(page);
+    await lib.applyConfig(page, tiny);
+    await lib.waitStatus(page, "Ready to run", { since: mark });
+    await page.click("#tab-fwi");
+    const iterations = '#fwi [data-inversion="iterations"]';
+    await page.fill(iterations, "1");
+    await page.press(iterations, "Tab");
+    mark = await lib.statusMark(page);
+    await page.click("#fwi-run");
+    await lib.waitStatus(page, "Inversion done", { since: mark, timeout: 120_000 });
+    assert.ok(await page.isVisible("#misfit"), "no misfit chart");
+    // Its pixels match its box, before and after the window narrows.
+    const fits = () => page.$eval("#misfit", (c) => [c.width, Math.round(c.getBoundingClientRect().width)]);
+    const [before, box] = await fits();
+    assert.equal(before, box);
+    await page.setViewportSize({ width: 1000, height: 900 });
+    await lib.sleep(300);
+    const [after, narrower] = await fits();
+    assert.ok(narrower < box, "the chart didn't narrow");
+    assert.equal(after, narrower, "the chart wasn't redrawn at its new size");
   }),
 );

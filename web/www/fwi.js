@@ -4,7 +4,7 @@
 // update, the true update and the gradient.
 
 import { editConfig, readSettings, synthetic } from "./config.js";
-import { misfitChart, plot, fitHeight, clearCanvas } from "./plot.js";
+import { aspectOf, clearCanvas, fitHeight, misfitChart, plot } from "./plot.js";
 import { $, el, download, formatLength, formatSigned, showMemory } from "./util.js";
 
 const NORMAL_AXIS = { xy: 2, xz: 1, yz: 0 };
@@ -59,7 +59,10 @@ export function initFwi(h) {
   $("#fwi-download").addEventListener("click", () =>
     hooks.solver().postMessage({ type: "modelNpy", parameter: state.view.parameter }),
   );
-  new ResizeObserver(() => draw()).observe($("#inversion-panel"));
+  new ResizeObserver(() => {
+    draw();
+    drawMisfit();
+  }).observe($("#inversion-panel"));
 }
 
 /// The true model for a new configuration: its own model with a sphere.
@@ -235,11 +238,12 @@ function draw() {
     .markers()
     .filter((m) => near(m.position))
     .map((m) => ({ x: m.position[coord[h]], y: m.position[coord[v]], kind: m.kind }));
-  fitHeight(canvas, extents[h] / extents[v]);
+  const aspect = aspectOf(extents[h], extents[v]);
+  fitHeight(canvas, aspect);
   plot(canvas, f.section.bitmap, {
     x: [0, extents[h], h === "z" ? "depth" : h],
     y: [0, extents[v], v === "z" ? "depth" : v],
-    aspect: extents[h] / extents[v],
+    aspect,
     smooth: true,
     markers,
     format: formatLength,

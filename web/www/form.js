@@ -215,7 +215,8 @@ function addSphere() {
   const { points, spacing } = current.grid;
   const extent = points.map((n, a) => (n - 1) * spacing[a]);
   const center = extent.map((e) => round(e / 2));
-  const radius = round(Math.min(...extent) / 8);
+  // A 2D grid has no extent across y: its sphere is a disc, sized by x and z.
+  const radius = round(Math.min(...extent.filter((_, a) => points[a] > 1)) / 8);
   const layers = current.model.layers;
   const at = [...layers].reverse().find((l) => l.top <= center[2]) ?? layers[0];
   apply([
@@ -309,30 +310,46 @@ function fill() {
 }
 
 /// Table rows of number inputs, one per entry, with a remove button where `removable(i)`
-/// gives the path to remove.
+/// gives the path to remove. `cells(entry, i)` gives each input's [path, value, index]. Rows
+/// that are already there are updated in place, so the input being typed in, and the focus,
+/// stay put: an edit rewrites the text, which fills the form again.
 function fillRows(table, entries, cells, removable) {
   const body = $(`${table} tbody`);
-  body.replaceChildren(
-    ...entries.map((entry, i) => {
-      const inputs = cells(entry, i).map(([path, v, index]) => {
-        const input = el("input", { type: "number", step: "any", value: v });
-        input.addEventListener("change", () => {
-          const value = number(input);
-          if (value === null) return fill();
-          if (index === undefined) return apply([{ path, value }]);
-          // One coordinate of a sphere's centre.
-          const center = [...entry.center];
-          center[index] = value;
-          apply([{ path, value: center }]);
-        });
-        return el("td", {}, [input]);
-      });
-      const path = removable(i);
-      const remove = el("button", { textContent: "×", title: "Remove", disabled: !path });
-      remove.addEventListener("click", () => path && apply([{ path, value: null }]));
-      return el("tr", {}, [...inputs, el("td", {}, [remove])]);
-    }),
-  );
+  const rows = entries.map((entry, i) => ({ entry, cells: cells(entry, i), remove: removable(i) }));
+  const fits = (tr, row) => tr.querySelectorAll("input").length === row.cells.length;
+  if (body.rows.length !== rows.length || ![...body.rows].every((tr, i) => fits(tr, rows[i]))) {
+    body.replaceChildren(...rows.map((row) => tableRow(row.cells.length)));
+  }
+  rows.forEach((row, i) => {
+    const tr = body.rows[i];
+    tr.row = row;
+    tr.querySelectorAll("input").forEach((input, c) => setValue(input, row.cells[c][1]));
+    tr.querySelector("button").disabled = !row.remove;
+  });
+}
+
+/// A row of `n` number inputs and a remove button, acting on the entry fillRows gives it.
+function tableRow(n) {
+  const tr = el("tr");
+  const inputs = Array.from({ length: n }, (_, c) => {
+    const input = el("input", { type: "number", step: "any" });
+    input.addEventListener("change", () => {
+      const { entry, cells } = tr.row;
+      const [path, , index] = cells[c];
+      const value = number(input);
+      if (value === null) return fill();
+      if (index === undefined) return apply([{ path, value }]);
+      // One coordinate of a sphere's centre.
+      const center = [...entry.center];
+      center[index] = value;
+      apply([{ path, value: center }]);
+    });
+    return el("td", {}, [input]);
+  });
+  const remove = el("button", { textContent: "×", title: "Remove" });
+  remove.addEventListener("click", () => tr.row.remove && apply([{ path: tr.row.remove, value: null }]));
+  tr.append(...inputs, el("td", {}, [remove]));
+  return tr;
 }
 
 function setValue(input, v) {
