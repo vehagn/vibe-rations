@@ -14,7 +14,7 @@ out="$root/web/dist"
 nightly="${WASM_THREADS_TOOLCHAIN:-nightly-2026-11-18}"
 
 # One thread, on the pinned stable toolchain (SIMD from .cargo/config.toml).
-cargo build --release --manifest-path "$root/Cargo.toml" \
+cargo build --release --locked --manifest-path "$root/Cargo.toml" \
   --package vibe-rations-web --target wasm32-unknown-unknown
 
 # Rayon on Web Workers: std rebuilt with atomics, and an imported, shared memory (up to the
@@ -28,7 +28,7 @@ threads_flags=(
   -C link-arg=--export=__tls_align -C link-arg=--export=__tls_base
 )
 RUSTFLAGS="${threads_flags[*]}" \
-  cargo "+$nightly" build --release --manifest-path "$root/Cargo.toml" \
+  cargo "+$nightly" build --release --locked --manifest-path "$root/Cargo.toml" \
   --package vibe-rations-web --features threads --target wasm32-unknown-unknown \
   -Z build-std=panic_abort,std --target-dir "$target/threads"
 
@@ -38,6 +38,9 @@ mkdir -p "$out"
 find "$out" -mindepth 1 -delete
 mkdir -p "$out/examples"
 
+# Without wasm-opt the page works, only bigger and a little slower to start.
+command -v wasm-opt >/dev/null ||
+  echo "wasm-opt not found: the WebAssembly is not optimised (about a third larger)" >&2
 features=(--enable-simd --enable-bulk-memory --enable-nontrapping-float-to-int --enable-sign-ext
   --enable-mutable-globals --enable-reference-types --enable-multivalue)
 bindgen() { # <directory in dist> <wasm> [wasm-opt flags]
@@ -61,7 +64,8 @@ if grep -q "import('../../..')" "${helper[@]}"; then
   exit 1
 fi
 
-cp "$root"/web/www/* "$out/"
+# Recursively, so the page may have directories of its own.
+cp -r "$root"/web/www/. "$out/"
 # The examples, each with the model files it names, at the same paths relative to it, where
 # the page fetches them. One whose files aren't there (Marmousi2's, before `just marmousi2`)
 # is left out.
