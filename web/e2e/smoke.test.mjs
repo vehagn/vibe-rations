@@ -15,9 +15,13 @@ const SLOW = { timeout: 240_000 };
 
 let browser, isolated, plain;
 
+// One at a time, so that after() closes whatever started even when the rest failed to: a
+// server left listening would keep the run from ever ending.
 before(async () => {
   lib.clearScreenshots();
-  [browser, isolated, plain] = await Promise.all([chromium.launch(), lib.servePage(), lib.servePage({ plain: true })]);
+  isolated = await lib.servePage();
+  plain = await lib.servePage({ plain: true });
+  browser = await chromium.launch();
 });
 
 after(async () => {
