@@ -29,6 +29,9 @@ web/www/             index.html, app.js (wiring), worker.js, remote.js, config.j
                      (no bundler, no npm)
 web/build.sh         → web/dist: pkg/ (1 thread), pkg-threads/ (rayon on workers), page, examples
 web/sws.toml         static-web-server: COOP/COEP headers, no-cache, /health
+web/e2e/             serve.mjs (sws.toml's headers on node:http), lib.mjs, smoke.test.mjs
+                     (Playwright), fixtures/, out/ (screenshots, ignored)
+web/test/            Node unit tests: util.js, and the wasm's wrappers through web/dist/pkg
 ```
 
 ## Build, serve, look
@@ -36,13 +39,19 @@ web/sws.toml         static-web-server: COOP/COEP headers, no-cache, /health
 ```bash
 just in web        # in the dev container: both WebAssembly builds, wasm-opt, web/dist
 just serve         # on the host: the production server on http://localhost:8088
+node web/e2e/serve.mjs --port 8088   # the same headers without Docker (--plain: without COOP/COEP)
 ```
 
+`build.sh` warns when wasm-opt is missing and builds anyway: the page works, only larger.
+Don't install an old binaryen to silence it (Ubuntu 24.04's apt has 108): its output fails
+in the browser with a `WebAssembly.Table.set` externref error.
+
 Open the page with the built-in browser (`.claude/launch.json` has a `web` entry for
-`preview_start`, and `web-running` to attach when `just serve` is already up: its container
-name is taken then). Don't `navigate` to it instead: on an origin it didn't open through
-`launch.json` the pane blocks the solver's workers, and the page hangs on "Loading the
-solver…". Check:
+`preview_start`, `web-node` for serve.mjs where there's no Docker, `web-serve` for
+`vibe-rations serve` with the page (after `cargo build --release`), and `web-running` to
+attach when `just serve` is already up: its container name is taken then). Don't
+`navigate` to it instead: on an origin it didn't open through `launch.json` the pane blocks
+the solver's workers, and the page hangs on "Loading the solver…". Check:
 
 - served by `just serve`, the Compute switch and the Runs list are hidden (they belong to
   `vibe-rations serve`);
@@ -64,6 +73,44 @@ solver…". Check:
   give the configuration, and the inversion's start and truth.
 
 Useful URLs: `?example=layered`, `?threads=1` (to compare speeds).
+
+## Testing
+
+Most of that list is automated, against the built page, where Node 22 and Playwright are
+installed (CI, a cloud container, the host; not the dev container, which has no Node):
+
+```bash
+just web-test      # Node unit tests: util.js, and the wasm's JSON through web/dist/pkg (seconds)
+just web-e2e       # those, then the page in headless Chromium (under a minute)
+```
+
+- `web/test/util.test.mjs` imports `web/www/util.js` directly; `wasm.test.mjs` loads
+  `web/dist/pkg` with `initSync` and pins what `readSettings`, `commands`,
+  `Simulator.estimateMemory` and a stepped `Simulator` hand JavaScript.
+- `web/e2e/smoke.test.mjs` (node:test) starts `serve.mjs` on a free port, isolated and
+  `--plain`, and checks: "Ready to run" within 10 s; every core and the threaded build's
+  `workerHelpers.js` workers when isolated, "1 (page not isolated)" when not, 1 with
+  `?threads=1`; Run to step 60 and Pause draws a wavefield; `fixtures/tiny.toml` (162 steps)
+  runs to Done with a gather; a misspelt key shows `#error` and disables Run; the Command
+  tab lists `vibe-rations run` and downloads the TOML; no tab is wider than a 412 px phone;
+  every example in `examples/index.json` sets up. Any page error, console error or failed
+  request fails a test, except the 404 for `/api/info` (no run server served the page).
+- `lib.mjs` has the helpers: `openPage`, `pageErrors`, `statusMark` and `waitStatus` (every
+  status the page shows is logged, so wait for one that follows an action with
+  `since: await statusMark(page)`; it gives up at once if `#error` shows), `canvasColours`
+  (distinct colours in a canvas's middle half, away from its antialiased labels: dozens
+  for a blank section, hundreds for a wavefield), `applyConfig`, `screenshot`.
+- Screenshots of each state land in `web/e2e/out/` (git-ignored): look at them.
+  `WEB_DIST=<dir>` tests another build, e.g. a copy with a deliberately broken worker.js,
+  to see a new check fail.
+- Playwright comes from a global install, found through NODE_PATH or `npm root -g`; there
+  is no package.json. Install it with `npm install --global playwright@1.63.0 &&
+  playwright install chromium`.
+- Tests live outside `web/www`, so `build.sh` doesn't ship them. Never assert speeds or
+  thread scaling: CI and cloud machines share their cores.
+- The `web` job in `.github/workflows/ci.yaml` builds the page (with binaryen 132's
+  wasm-opt from npm) and runs `just web-e2e` when `web/`, `src/`, `examples/`, Cargo or the
+  toolchain changed, and keeps `web/dist` and the screenshots as an artifact.
 
 **Speed numbers only mean something with the browser pane visible.** Hidden, it runs as a
 background page and is throttled tenfold or more. Expect ~51 Mcell/s on one thread and
@@ -90,7 +137,8 @@ progress.
 - Logic worth testing goes in Rust: `settings.rs` (natively tested) for anything about the
   configuration's text or the commands, `view.rs` for pictures. The JavaScript only wires.
 - `just in unit` runs the web crate's tests; `just in lint` also runs clippy on the
-  `wasm32-unknown-unknown` target.
+  `wasm32-unknown-unknown` target. A change to the page gets a check in
+  `web/e2e/smoke.test.mjs` (or a unit test in `web/test/` for a pure module).
 - Examples in `examples/` appear in the page's menu automatically. Keep them small enough
   for a browser: a few million cells. An example's `[model.files]` (paths relative to it, no
   `..`) are copied next to it by `build.sh` and fetched by the worker (`modelFiles` in
@@ -103,8 +151,9 @@ progress.
 The threaded build fails in subtle ways; `AGENTS.md` (Notes) lists the four requirements and
 what each looks like when it's missing. In short: nightly `-Z build-std` with atomics, explicit
 shared-memory and TLS linker flags, the rewritten import in wasm-bindgen-rayon's worker
-helper (`build.sh` checks it), and the COOP/COEP headers. Pins live in `web/build.sh` and
-both Containerfiles; keep them equal.
+helper (`build.sh` checks it), and the COOP/COEP headers. Pins live in `web/build.sh`,
+`web/Cargo.toml`, the three Containerfiles, the Justfile (static-web-server) and `ci.yaml`;
+`just lint` fails when they disagree.
 
 ## Deploying
 

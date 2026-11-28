@@ -35,6 +35,7 @@ opens a shell there instead.
 | `just marmousi2-bench` | Time forward and gradient runs on it at orders 4 and 8, with their memory | ~10 min |
 | `just mac-test <test>` | Build an integration test for macOS into `out/mac/<test>`; run it on the host from the repository (`out/mac/marmousi2_study west_l2 --ignored --exact --nocapture --test-threads 1`). Not `cli`, `examples` or `remote` | ~30 s |
 | `just web` | Build the web app (both WebAssembly variants) into `web/dist` | ~1 min cold |
+| `just web-test` / `just web-e2e` | Where Node 22 (and Playwright) are, not in the dev container: the page's unit tests / those and the built page in headless Chromium (the `web-app` skill) | seconds / <1 min |
 | `just mac` | Cross-compile the command line for macOS on Apple silicon into `out/mac/vibe-rations`, to run on the host | ~1 min cold |
 | `just serve` | On the host: serve `web/dist` at http://localhost:8088 like production | |
 
@@ -104,6 +105,9 @@ web/
                  the page's thread), form.js, commands.js, fwi.js, plot.js, util.js, style.css
   build.sh       builds web/dist: single-threaded and threaded WebAssembly, page, examples
   sws.toml       static-web-server settings, with the cross-origin isolation headers
+  e2e/           the built page in headless Chromium (Playwright, node:test), and serve.mjs,
+                 a static server with sws.toml's headers
+  test/          Node unit tests of the page's helpers and of the wasm's wrappers
   Containerfile  the hosted page's image
 Containerfile    the solver's image: `vibe-rations serve` with the page, for remote machines
 docs/
@@ -113,7 +117,8 @@ docs/
 deploy/kubernetes/  Deployment, Service, HTTPRoute (Kustomize)
 deploy/simulation-host/  setup.sh for a Debian machine that runs simulations, and the record of
                  gauss, the one it was written for
-.github/workflows/  ci.yaml (`just ci`), web.yaml and solver.yaml (build and push the images)
+.github/workflows/  ci.yaml (`just ci`; `just web-e2e` when the page or solver changes), web.yaml
+                 and solver.yaml (build and push the images)
 tests/
   physics.rs     whole simulations: analytic solutions, layers, reciprocity, stability
   accuracy.rs    the stencil-order study, Lamb's problem on finer grids and the free surface's

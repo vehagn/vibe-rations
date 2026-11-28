@@ -108,6 +108,15 @@ just in web     # build web/dist in the dev container
 just serve      # on the host: http://localhost:8088, with the production server and headers
 ```
 
+Without Docker, `node web/e2e/serve.mjs --port 8088` serves `web/dist` with the same
+headers (`--plain` without the isolation ones). The page has tests of its own, outside the
+dev container, which has no Node: `just web-test` runs Node unit tests of its helpers and of
+what the WebAssembly hands it, and `just web-e2e` also drives the built page in headless
+Chromium through Playwright (installed globally: `npm install --global playwright@1.63.0`,
+then `playwright install chromium`), checking threads, a run, a pause, errors, the commands,
+a phone's width and every example, with screenshots in `web/e2e/out/`. CI runs both when
+the page or the solver changes.
+
 When the page is cross-origin isolated (the server sends `Cross-Origin-Opener-Policy:
 same-origin` and `Cross-Origin-Embedder-Policy: require-corp`), the solver runs rayon on one
 Web Worker per core; otherwise it runs on one thread. `?threads=N` picks the number, and
