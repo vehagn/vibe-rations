@@ -139,10 +139,17 @@ function updateSlider() {
   slider.title = `${["x", "y", "z"][axis]} = ${formatLength(state.view.index * state.grid.spacing[axis])}`;
 }
 
-/// The solver's report: { status, running } (status: InversionView::status, or null).
-export function showStatus({ status, running }) {
+/// The solver's report: { status, running, cleared } (status: InversionView::status, or null;
+/// cleared when a new configuration's set-up dropped the inversion).
+export function showStatus({ status, running, cleared }) {
   state.running = running;
   if (status) state.status = status;
+  if (cleared) {
+    state.status = null;
+    state.frame?.section?.bitmap.close();
+    state.frame = null;
+    $("#inversion-panel").hidden = true;
+  }
   const s = state.status;
   $("#fwi-run").disabled = running;
   $("#fwi-gradient").disabled = running;

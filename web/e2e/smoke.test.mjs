@@ -32,25 +32,9 @@ after(async () => {
   }
 });
 
-/// Opens the page, runs `check` on it, and fails on any unexpected error it ran into or any
-/// message in the error box (unless `expectError`); the state it ends in (or fails in) is
-/// saved as `name`.png.
-async function withPage(name, { server = isolated, expectError = false, ...options }, check) {
-  const { page, context, errors } = await lib.openPage(browser, server.url, options);
-  try {
-    await check(page);
-    if (!expectError) assert.deepEqual(await lib.shownErrors(page), [], "the page showed an error");
-    await lib.screenshot(page, name);
-  } catch (e) {
-    await lib.screenshot(page, `${name}-failed`).catch(() => {});
-    // What the page ran into is most often why the check failed.
-    if (errors.length) e.message += `\nunexpected errors: ${JSON.stringify(errors)}`;
-    throw e;
-  } finally {
-    await context.close();
-  }
-  assert.deepEqual(errors, [], "unexpected errors");
-}
+/// Opens the page (served isolated unless `server` says otherwise) and checks it
+/// (lib.withPage).
+const withPage = (name, { server = isolated, ...options }, check) => lib.withPage(browser, server.url, name, options, check);
 
 const threadHelpers = (page) => page.workers().filter((w) => /\/pkg-threads\/.*\/workerHelpers\.js$/.test(w.url()));
 

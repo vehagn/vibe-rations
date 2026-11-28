@@ -138,23 +138,27 @@ export class RemoteSolver {
     }
   }
 
-  async resume() {
-    if (!this.id) return;
+  // `id` comes back on the state that answers, as from worker.js.
+  async resume({ id }) {
+    if (!this.id) return this.send({ type: "state", running: false, id });
     try {
       await json("POST", run(this.id, "/resume"));
       this.unstarted = false;
-      this.send({ type: "state", running: true });
+      this.send({ type: "state", running: true, id });
       this.poll();
     } catch (e) {
+      this.send({ type: "state", running: false, id });
       this.fail("run", e);
     }
   }
 
-  async pause() {
-    if (!this.id) return;
-    try {
-      await json("POST", run(this.id, "/pause"));
-    } catch {}
+  async pause({ id }) {
+    if (this.id) {
+      try {
+        await json("POST", run(this.id, "/pause"));
+      } catch {}
+    }
+    this.send({ type: "state", running: false, id });
   }
 
   async setView({ view }) {

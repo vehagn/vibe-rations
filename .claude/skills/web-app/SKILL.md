@@ -7,8 +7,9 @@ description: Change, build, test or deploy the vibe-rations web app - the solver
 
 The visitor's browser does all the computing; the server only serves files. The solver runs
 in a module Web Worker (`web/www/worker.js`), which steps it in ~50 ms chunks and posts back
-ImageBitmaps of the section and the gather. The page (`app.js`) draws them with axes and
-handles the controls. Served by `vibe-rations serve` instead (the `remote-runs` skill), the
+ImageBitmaps of the section and the gather; when it steps is `scheduler.js`'s, which needs
+no WebAssembly, so Node tests it. The page (`app.js`) draws them with axes and handles the
+controls. Served by `vibe-rations serve` instead (the `remote-runs` skill), the
 page can also use that server's solver through `remote.js`, which answers the same messages;
 the pictures come from `src/view.rs` either way.
 
@@ -25,14 +26,16 @@ run the configuration (and the inversion) without the page, and downloads their 
 web/src/lib.rs       Simulator → View, Inverter → InversionView (wasm-bindgen; tested natively)
 web/src/settings.rs  read/edit the TOML, the commands, the inversion's pair of configurations,
                      the forward part (without [inversion]: an FWI edit leaves it unchanged)
-web/www/             index.html, app.js (wiring), worker.js, remote.js, config.js (settings on
-                     the main thread), form.js, commands.js, fwi.js, plot.js, util.js, style.css
-                     (no bundler, no npm)
+web/www/             index.html, app.js (wiring), worker.js (loads the WebAssembly),
+                     scheduler.js (the worker's loops and handlers), remote.js, config.js
+                     (settings on the main thread), form.js, commands.js, fwi.js, plot.js,
+                     util.js, style.css (no bundler, no npm)
 web/build.sh         → web/dist: pkg/ (1 thread), pkg-threads/ (rayon on workers), page, examples
 web/sws.toml         static-web-server: COOP/COEP headers, no-cache, /health
 web/e2e/             serve.mjs (sws.toml's headers on node:http), lib.mjs, smoke.test.mjs
                      (Playwright), fixtures/, out/ (screenshots, ignored)
-web/test/            Node unit tests: util.js, and the wasm's wrappers through web/dist/pkg
+web/test/            Node unit tests: util.js, scheduler.js with fake solvers, and the wasm's
+                     wrappers through web/dist/pkg
 ```
 
 ## Build, serve, look
@@ -91,7 +94,9 @@ just web-test      # Node unit tests: util.js, and the wasm's JSON through web/d
 just web-e2e       # those, then the page in headless Chromium (under a minute)
 ```
 
-- `web/test/util.test.mjs` imports `web/www/util.js` directly; `wasm.test.mjs` loads
+- `web/test/util.test.mjs` imports `web/www/util.js` directly; `scheduler.test.mjs` drives
+  `scheduler.js` with fake simulations and inversions (a freed one throws, as wasm-bindgen's
+  do) and ticks it releases by hand, so a race is a deterministic test; `wasm.test.mjs` loads
   `web/dist/pkg` with `initSync` and pins what `readSettings`, `commands`, `forwardPart`,
   `Simulator.estimateMemory` and a stepped `Simulator` hand JavaScript.
 - `web/e2e/smoke.test.mjs` (node:test) starts `serve.mjs` on a free port, isolated and
@@ -153,6 +158,16 @@ progress.
   `resumeInversion`, `inversionView`, `modelNpy` in (`attach` for the server); `ready`,
   `loaded`, `state`, `frame`, `estimate`, `npy`, `inversion`, `inversionFrame`, `modelNpy`,
   `error` out (`inversionAttached` from the server). worker.js and remote.js answer the same.
+  `run` and `pause` carry an `id`, which the `state` answering them carries back: the page
+  toggles on its own requests and ignores states sent before its latest was handled. `error`
+  has `fatal: true` when WebAssembly broke (a `WebAssembly.RuntimeError`), and `inversion`
+  `cleared: true` when a load dropped the inversion.
+- **One loop at a time** (`scheduler.js`): `load`, `run`, `pause`, `invert`,
+  `stopInversion` and `resumeInversion` bump a generation, and a loop goes on only while the
+  generation and the object it steps are its own, checked after every await; every call
+  into WebAssembly for a picture happens before its first await. Running stops an inversion
+  and inverting pauses a run. Keep it so when adding a handler, with a test in
+  `scheduler.test.mjs`.
 - Logic worth testing goes in Rust: `settings.rs` (natively tested) for anything about the
   configuration's text or the commands, `view.rs` for pictures. The JavaScript only wires.
 - `just in unit` runs the web crate's tests; `just in lint` also runs clippy on the

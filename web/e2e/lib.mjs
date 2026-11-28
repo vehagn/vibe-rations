@@ -2,6 +2,7 @@
 // at the page. The page under test is web/dist (WEB_DIST overrides it), served the way
 // production serves it (serve.mjs).
 
+import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
 import { mkdirSync, rmSync } from "node:fs";
 import { createRequire } from "node:module";
@@ -45,12 +46,20 @@ export function servePage({ plain = false } = {}) {
 const failures = new WeakMap();
 
 /// A new page at `url` (with `query`, e.g. "?threads=1"), in a context of its own, with its
-/// unexpected errors collected and its status lines and error messages logged.
-export async function openPage(browser, url, { query = "", viewport = { width: 1280, height: 900 } } = {}) {
-  const context = await browser.newContext({ viewport, deviceScaleFactor: 1 });
+/// unexpected errors collected (`allow` matches those a test causes on purpose) and its
+/// status lines and error messages logged. `context` has more options for the context
+/// (`reducedMotion`, say), and `prepare(page)` runs before the page loads (to route its
+/// requests, say).
+export async function openPage(
+  browser,
+  url,
+  { query = "", viewport = { width: 1280, height: 900 }, allow = null, context: more = {}, prepare = null } = {},
+) {
+  const context = await browser.newContext({ viewport, deviceScaleFactor: 1, ...more });
   context.setDefaultTimeout(TIMEOUT);
   const page = await context.newPage();
-  const errors = pageErrors(page);
+  const errors = pageErrors(page, allow);
+  await prepare?.(page);
   // Every status the page shows, in order, so a test can wait for one that follows an action
   // even when the line already read the same before it; and every message the error box
   // shows, so one that comes and goes between two looks is still caught.
@@ -79,15 +88,17 @@ export async function openPage(browser, url, { query = "", viewport = { width: 1
 }
 
 /// Errors the page runs into, as they happen: uncaught exceptions, console errors (the
-/// workers' too) and failed requests. A static server has no /api/info, which the page asks
-/// for to find out whether `vibe-rations serve` served it; that 404 is expected.
-export function pageErrors(page) {
+/// workers' too) and failed requests, except those `allow` (a RegExp) matches. A static
+/// server has no /api/info, which the page asks for to find out whether `vibe-rations serve`
+/// served it; that 404 is expected.
+export function pageErrors(page, allow = null) {
   const errors = [];
   let fail;
   const failed = new Promise((_, reject) => (fail = reject));
   failed.catch(() => {}); // a page with no waits left may still run into one
   failures.set(page, failed);
   const add = (error) => {
+    if (allow?.test(error)) return;
     errors.push(error);
     fail(new Error(`the page ran into an error: ${error}`));
   };
@@ -96,7 +107,7 @@ export function pageErrors(page) {
     if (message.type() !== "error") return;
     const { url } = message.location();
     if (url && expected(url) && /404/.test(message.text())) return;
-    add(`${where} console: ${message.text()}`);
+    add(`${where} console: ${message.text()}${url ? ` (${url})` : ""}`);
   };
   page.on("pageerror", (e) => add(`pageerror: ${e.message}`));
   page.on("console", consoleError("page"));
@@ -186,3 +197,26 @@ export async function screenshot(page, name) {
   mkdirSync(OUT, { recursive: true });
   await page.screenshot({ path: join(OUT, `${name}.png`), fullPage: true });
 }
+
+/// Opens the page, runs `check` on it, and fails on any unexpected error it ran into or any
+/// message in the error box (unless `expectError`); the state it ends in (or fails in) is
+/// saved as `name`.png. `options` go to `openPage`.
+export async function withPage(browser, url, name, { expectError = false, ...options }, check) {
+  const { page, context, errors } = await openPage(browser, url, options);
+  try {
+    await check(page);
+    if (!expectError) assert.deepEqual(await shownErrors(page), [], "the page showed an error");
+    await screenshot(page, name);
+  } catch (e) {
+    await screenshot(page, `${name}-failed`).catch(() => {});
+    // What the page ran into is most often why the check failed.
+    if (errors.length) e.message += `\nunexpected errors: ${JSON.stringify(errors)}`;
+    throw e;
+  } finally {
+    await context.close();
+  }
+  assert.deepEqual(errors, [], "unexpected errors");
+}
+
+/// Waits `ms` milliseconds.
+export const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));

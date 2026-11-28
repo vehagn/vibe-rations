@@ -1,0 +1,373 @@
+// The worker's scheduling (web/www/scheduler.js) in Node, with fake simulations and inversions
+// that behave as the WebAssembly's do where it matters: a freed one throws when used, and
+// stepping is synchronous. The page's messages come faster than the loops yield; these check
+// that no more than one loop runs, that nothing touches a freed simulation, and that pictures
+// asked for while nothing runs are drawn once.
+
+import assert from "node:assert/strict";
+import { test } from "node:test";
+import { Scheduler } from "../www/scheduler.js";
+
+/// Like a wasm-bindgen object: any use after free() throws.
+class Freeable {
+  constructor(log) {
+    this.log = log;
+    this.freed = false;
+  }
+  check(what) {
+    if (this.freed) throw new Error(`null pointer passed to rust (${what} after free)`);
+    this.log.push(what);
+  }
+  free() {
+    this.check("free");
+    this.freed = true;
+  }
+}
+
+class FakeFrame extends Freeable {
+  constructor(log) {
+    super(log);
+    this.width = 4;
+    this.height = 3;
+    this.clip = 1;
+    this.low = -1;
+  }
+}
+
+/// Fake WebAssembly classes sharing one log of what was called, in order.
+function fakes({ steps = 1e9 } = {}) {
+  const log = [];
+  class Simulator extends Freeable {
+    static modelFiles() {
+      return [];
+    }
+    static estimateMemory() {
+      return JSON.stringify({ peak: 1, parts: [] });
+    }
+    constructor(toml) {
+      super(log);
+      if (toml.includes("bad")) throw new Error("the configuration has a problem");
+      this.name = toml;
+      this.at = 0;
+      this.cells = 1000;
+      Simulator.made.push(this);
+    }
+    get step() {
+      this.check("step");
+      return this.at;
+    }
+    get totalSteps() {
+      this.check("totalSteps");
+      return steps;
+    }
+    get time() {
+      return this.at * 1e-3;
+    }
+    info() {
+      this.check("info");
+      return JSON.stringify({ steps });
+    }
+    advance(n) {
+      this.check(`advance ${this.name}`);
+      const taken = Math.min(n, steps - this.at);
+      this.at += taken;
+      return taken;
+    }
+    section() {
+      this.check("section");
+      return new FakeFrame(log);
+    }
+    gather() {
+      this.check("gather");
+      return new FakeFrame(log);
+    }
+  }
+  Simulator.made = [];
+  class Inverter extends Freeable {
+    static estimateMemory() {
+      return JSON.stringify({ peak: 1, parts: [] });
+    }
+    constructor(start) {
+      super(log);
+      this.name = start;
+      this.units = 0;
+      Inverter.made.push(this);
+    }
+    advance() {
+      this.check(`invert ${this.name}`);
+      this.units += 1;
+      return this.units < 1000;
+    }
+    status() {
+      this.check("status");
+      return JSON.stringify({ stage: "iterating", done: this.units });
+    }
+    picture() {
+      this.check("picture");
+      return new FakeFrame(log);
+    }
+  }
+  Inverter.made = [];
+  return { log, Simulator, Inverter };
+}
+
+/// A scheduler on fakes whose ticks wait until the test releases them, so a test decides when
+/// the loops move on; `waiting()` is how many loops (or redraws) are waiting on a tick.
+function harness(options = {}) {
+  const { log, Simulator, Inverter } = fakes(options);
+  const sent = [];
+  let ticks = [];
+  const pictures = [];
+  const scheduler = new Scheduler({
+    Simulator,
+    Inverter,
+    files: async () => ({ free() {} }),
+    picture: (frame) => {
+      frame.check("take_rgba");
+      const p = options.holdPictures ? new Promise((resolve) => pictures.push(resolve)) : Promise.resolve();
+      return p.then(() => ({ width: frame.width, height: frame.height, bitmap: { close() {} } }));
+    },
+    send: (message) => sent.push(message),
+    tick: () => new Promise((resolve) => ticks.push(resolve)),
+    now: () => 0,
+  });
+  return {
+    scheduler,
+    log,
+    sent,
+    Simulator,
+    Inverter,
+    handle: (type, rest = {}) => scheduler.handle({ type, ...rest }),
+    waiting: () => ticks.length,
+    /// Lets every loop waiting on a tick take its next turn.
+    release: async () => {
+      const waiting = ticks;
+      ticks = [];
+      for (const resolve of waiting) resolve();
+      await settle();
+    },
+    /// Lets the pictures in progress finish.
+    finishPictures: async () => {
+      for (const resolve of pictures.splice(0)) resolve();
+      await settle();
+    },
+  };
+}
+
+/// Runs every promise callback that can run now.
+const settle = () => new Promise((resolve) => setImmediate(resolve));
+
+/// Collects unhandled rejections while `body` runs.
+async function rejections(body) {
+  const seen = [];
+  const record = (e) => seen.push(e);
+  process.on("unhandledRejection", record);
+  try {
+    await body();
+    await settle();
+  } finally {
+    process.off("unhandledRejection", record);
+  }
+  return seen;
+}
+
+const errors = (sent) => sent.filter((m) => m.type === "error");
+const lastState = (sent) => sent.filter((m) => m.type === "state").at(-1);
+
+test("ten fast pause-and-run pairs leave one run loop", async () => {
+  const h = harness();
+  await h.handle("load", { toml: "a" });
+  h.handle("run");
+  for (let i = 0; i < 10; i++) {
+    h.handle("pause");
+    h.handle("run");
+  }
+  await settle();
+  // Each loop that is alive waits on a tick after its chunk and picture.
+  for (let round = 0; round < 3; round++) await h.release();
+  assert.equal(h.waiting(), 1, "loops alive");
+  // And each turn steps the simulation once.
+  const before = h.log.filter((c) => c.startsWith("advance")).length;
+  await h.release();
+  assert.equal(h.log.filter((c) => c.startsWith("advance")).length - before, 1);
+  assert.deepEqual(errors(h.sent), []);
+  // A pause stops it.
+  await h.handle("pause");
+  await h.release();
+  assert.equal(h.waiting(), 0);
+  assert.equal(h.sent.at(-1).type, "state");
+  assert.equal(h.sent.at(-1).running, false);
+});
+
+test("a load while a picture is being made touches nothing it freed", async () => {
+  const h = harness({ holdPictures: true });
+  const seen = await rejections(async () => {
+    await h.handle("load", { toml: "a" });
+    await h.handle("view", { view: { gather: "vz" } });
+    h.handle("run");
+    await settle();
+    // The loop has stepped and is waiting for its pictures; a new configuration comes in.
+    assert.ok(h.log.includes("advance a"));
+    await h.handle("load", { toml: "b" });
+    await h.finishPictures();
+    for (let round = 0; round < 3; round++) await h.release();
+  });
+  assert.deepEqual(seen, []);
+  assert.deepEqual(errors(h.sent), []);
+  const [a, b] = h.Simulator.made;
+  assert.ok(a.freed);
+  assert.ok(!b.freed);
+  // Nothing was asked of the first simulation after it was freed, nor stepped the second.
+  assert.equal(h.log.indexOf("advance b"), -1);
+  // No picture of the freed run reached the page after the second was set up.
+  const loaded = h.sent.flatMap((m, i) => (m.type === "loaded" ? [i] : []));
+  assert.equal(loaded.length, 2);
+  assert.deepEqual(h.sent.slice(loaded[1]).filter((m) => m.type === "frame"), []);
+  assert.equal(h.waiting(), 0, "no loop left");
+});
+
+test("a load during a run stops it, and the new run starts from its first step", async () => {
+  const h = harness();
+  await h.handle("load", { toml: "a" });
+  h.handle("run");
+  await settle();
+  await h.release();
+  await h.handle("load", { toml: "b" });
+  await h.release();
+  assert.equal(h.waiting(), 0);
+  h.handle("run");
+  await settle();
+  for (let round = 0; round < 3; round++) await h.release();
+  assert.equal(h.waiting(), 1);
+  assert.ok(!h.log.slice(h.log.indexOf("advance b")).includes("advance a"));
+});
+
+test("a stale inversion loop stops: one loop after invert, stop and resume in quick succession", async () => {
+  const h = harness();
+  const seen = await rejections(async () => {
+    h.handle("invert", { start: "first", truth: "t" });
+    await settle();
+    h.handle("invert", { start: "second", truth: "t" });
+    h.handle("stopInversion");
+    h.handle("resumeInversion");
+    await settle();
+    for (let round = 0; round < 3; round++) await h.release();
+  });
+  assert.deepEqual(seen, []);
+  assert.deepEqual(errors(h.sent), []);
+  assert.equal(h.waiting(), 1, "inversion loops alive");
+  const [first, second] = h.Inverter.made;
+  assert.ok(first.freed);
+  const units = second.units;
+  await h.release();
+  assert.equal(second.units, units + 1, "one unit per turn");
+});
+
+test("running stops an inversion, and inverting pauses a run", async () => {
+  const h = harness();
+  await h.handle("load", { toml: "a" });
+  h.handle("invert", { start: "s", truth: "t" });
+  await settle();
+  h.handle("run");
+  await settle();
+  for (let round = 0; round < 3; round++) await h.release();
+  assert.equal(h.waiting(), 1);
+  const inv = h.Inverter.made[0];
+  const units = inv.units;
+  await h.release();
+  assert.equal(inv.units, units, "the inversion stepped while the run did");
+  h.handle("resumeInversion");
+  await settle();
+  for (let round = 0; round < 3; round++) await h.release();
+  assert.equal(h.waiting(), 1);
+  const steps = h.Simulator.made[0].at;
+  await h.release();
+  assert.equal(h.Simulator.made[0].at, steps, "the run stepped while the inversion did");
+  assert.ok(inv.units > units);
+});
+
+test("a load drops the inversion and says so", async () => {
+  const h = harness();
+  h.handle("invert", { start: "s", truth: "t" });
+  await settle();
+  await h.handle("load", { toml: "a" });
+  await h.release();
+  assert.equal(h.waiting(), 0);
+  assert.ok(h.Inverter.made[0].freed);
+  assert.ok(h.sent.some((m) => m.type === "inversion" && m.cleared && !m.running));
+});
+
+test("pictures asked for while nothing runs are drawn once, with the latest view", async () => {
+  const h = harness({ holdPictures: true });
+  await h.handle("load", { toml: "a" });
+  for (let i = 0; i < 20; i++) await h.handle("view", { view: { index: i } });
+  await h.release();
+  // One picture in progress, of the latest view by then.
+  assert.equal(h.log.filter((c) => c === "section").length, 1);
+  for (let i = 20; i < 40; i++) await h.handle("view", { view: { index: i } });
+  await h.finishPictures();
+  await h.release();
+  await h.finishPictures();
+  await h.release();
+  // Then one more, for the views that came in meanwhile.
+  assert.equal(h.log.filter((c) => c === "section").length, 2);
+  assert.equal(h.sent.filter((m) => m.type === "frame").length, 2);
+  assert.equal(h.waiting(), 0);
+});
+
+test("a run to its end says it's done; running it again does nothing", async () => {
+  const h = harness({ steps: 3 });
+  await h.handle("load", { toml: "a" });
+  h.handle("run");
+  await settle();
+  for (let round = 0; round < 5; round++) await h.release();
+  assert.deepEqual(h.sent.at(-1), { type: "state", running: false, done: true });
+  await h.handle("run", { id: 7 });
+  assert.deepEqual(h.sent.at(-1), { type: "state", running: false, done: true, id: 7 });
+  assert.equal(h.waiting(), 0);
+});
+
+test("a fatal error says so and drops the simulation", async () => {
+  const h = harness();
+  await h.handle("load", { toml: "a" });
+  const sim = h.Simulator.made[0];
+  sim.advance = () => {
+    throw new WebAssembly.RuntimeError("unreachable");
+  };
+  h.handle("run");
+  await settle();
+  const [error] = errors(h.sent);
+  assert.deepEqual(error, { type: "error", during: "run", message: "unreachable", fatal: true });
+  assert.equal(h.scheduler.sim, null);
+  assert.equal(h.sent.filter((m) => m.type === "state").at(-1).running, false);
+  // A JavaScript error is not fatal.
+  await h.handle("load", { toml: "bad" });
+  assert.equal(errors(h.sent).at(-1).fatal, false);
+  assert.equal(errors(h.sent).at(-1).during, "load");
+});
+
+test("a picture that fails pauses the run and says why", async () => {
+  const h = harness();
+  await h.handle("load", { toml: "a" });
+  h.Simulator.made[0].section = () => {
+    throw new Error("no such plane");
+  };
+  h.handle("run");
+  await settle();
+  assert.deepEqual(errors(h.sent), [{ type: "error", during: "view", message: "no such plane", fatal: false }]);
+  assert.equal(h.sent.filter((m) => m.type === "state").at(-1).running, false);
+  assert.equal(h.waiting(), 0);
+});
+
+test("the answer to a run or a pause carries the request's id", async () => {
+  const h = harness();
+  await h.handle("load", { toml: "a" });
+  await h.handle("run", { id: 1 });
+  assert.deepEqual(lastState(h.sent), { type: "state", running: true, id: 1 });
+  await h.handle("run", { id: 2 });
+  assert.deepEqual(lastState(h.sent), { type: "state", running: true, id: 2 });
+  await h.handle("pause", { id: 3 });
+  assert.deepEqual(lastState(h.sent), { type: "state", running: false, id: 3 });
+  await h.handle("pause", { id: 4 });
+  assert.deepEqual(lastState(h.sent), { type: "state", running: false, id: 4 });
+});

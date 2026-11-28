@@ -39,6 +39,9 @@ const state = {
   // The run on the server, and the inversion there, for the commands.
   runId: null,
   inversionId: null,
+  // Run and pause requests so far, and the one whose answer is awaited, if any.
+  requests: 0,
+  asked: null,
 };
 
 // ?threads=N picks the solver's thread count, e.g. 1 to compare.
@@ -55,6 +58,7 @@ function useSolver(kind) {
   worker.onerror = (e) => showError(`The solver failed to start: ${e.message}`);
   state.compute = kind;
   state.runId = state.inversionId = null;
+  state.asked = null;
   $("#server-runs-field").hidden = kind !== "server";
 }
 
@@ -96,7 +100,12 @@ const on = {
     refreshCommands();
     sendView();
   },
-  state({ running, done }) {
+  state({ running, done, id }) {
+    // While a run or pause is on its way, states sent before it was handled are out of date.
+    if (state.asked !== null) {
+      if (id !== state.asked) return;
+      state.asked = null;
+    }
     if (state.compute === "server" && state.running && !running) refreshRuns();
     state.running = running;
     $("#run").textContent = running ? "Pause" : state.step > 0 && !done ? "Resume" : "Run";
@@ -385,11 +394,20 @@ $("#server-runs").addEventListener("change", (e) => {
 });
 // The memory estimate, the form and the commands follow the configuration as it is typed.
 editor().addEventListener("input", () => edited({ wait: 300 }));
-$("#run").addEventListener("click", () => worker.postMessage({ type: state.running ? "pause" : "run" }));
+$("#run").addEventListener("click", () => {
+  // Each click asks for the opposite of the one before, at once: the solver's answers come
+  // later, and two quick clicks must not both ask it to run. The answer to the latest
+  // request carries its id.
+  const type = state.running ? "pause" : "run";
+  state.running = !state.running;
+  state.asked = (state.requests += 1);
+  worker.postMessage({ type, id: state.asked });
+});
 document.addEventListener("keydown", (e) => {
   if (e.key === " " && !["TEXTAREA", "INPUT", "SELECT", "BUTTON"].includes(document.activeElement?.tagName)) {
     e.preventDefault();
-    if (!$("#run").disabled) $("#run").click();
+    // A held key repeats: one toggle per press.
+    if (!e.repeat && !$("#run").disabled) $("#run").click();
   }
 });
 $("#download-section").addEventListener("click", () => {
