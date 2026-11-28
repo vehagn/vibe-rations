@@ -175,17 +175,21 @@ web:
     web/build.sh
 
 # The page's unit tests in Node: util.js's helpers, and what the WebAssembly in web/dist/pkg
-# hands the page (after `just web`).
+# hands the page (after `just web`). Both test recipes exec node, so a signal to `just`
+# reaches the tests and their browser; --test-force-exit ends a run once its tests have,
+# whatever is left open.
 [group("web")]
 web-test: _web-dist
-    node --test 'web/test/*.test.mjs'
+    #!/usr/bin/env bash
+    exec node --test --test-force-exit 'web/test/*.test.mjs'
 
 # The unit tests, and the built page in headless Chromium through Playwright (web/e2e), served
 # with the production headers; screenshots go to web/e2e/out/. Playwright is installed
 # globally: `npm install --global playwright@1.63.0 && playwright install chromium`.
 [group("web")]
 web-e2e: _web-dist
-    node --test 'web/test/*.test.mjs' 'web/e2e/*.test.mjs'
+    #!/usr/bin/env bash
+    exec node --test --test-force-exit 'web/test/*.test.mjs' 'web/e2e/*.test.mjs'
 
 [private]
 _web-dist:
