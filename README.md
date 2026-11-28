@@ -508,7 +508,8 @@ and `vibe-rations remote … attach|fetch` fetch its model and `inversion.json` 
 A run started from the page keeps going when the page is closed. The memory line shows what
 the server has available. Turning **Live pictures** off leaves progress only: the page asks
 for the run's status every 2 s instead of a section and a gather five times a second, which
-matters over a slow link; in the browser, the solver stops drawing.
+matters over a slow link; in the browser, the solver stops drawing. A page in a tab that
+can't be seen does the same until it is shown again.
 
 **Headless runs.** The server counts a run as watched while someone asks for its pictures,
 and as headless once nobody has for 5 s: runs from the command line, and from the page with

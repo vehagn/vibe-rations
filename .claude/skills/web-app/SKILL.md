@@ -120,7 +120,8 @@ just web-e2e       # those, then the page in headless Chromium (under a minute)
   being started again with the configuration it had, Run again after Done, a bad Apply then
   Revert, an `[inversion]` edit that leaves nothing to apply, a 2D grid
   (`fixtures/explosion-2d.toml`) on every plane with a sphere added, a table edit keeping
-  the focus, and the misfit chart after the window narrows (an inversion of `tiny.toml`).
+  the focus, the misfit chart after the window narrows (an inversion of `tiny.toml`), and no
+  pictures while the page is hidden or for a gather without its panel.
 - `lib.mjs` has the helpers: `openPage`, `pageErrors`, `statusMark`, `waitStatus` (every
   status the page shows is logged, so wait for one that follows an action with
   `since: await statusMark(page)`), `waitReady` (the first "Ready to run", within 20 s),
@@ -178,6 +179,11 @@ progress.
   worker didn't catch (`onerror`), the page terminates the worker, starts another and sets up
   the configuration the dead one had, saying so; `error` with `during: "init"` (or a worker
   that dies before `ready`) shows "Could not start" instead.
+- **Draw nothing nobody sees:** the page sends `live: false` while it is hidden
+  (`visibilitychange`) as well as with Live pictures off, and a `view` without a gather
+  while the gather panel is hidden (under two receivers). A `frame`'s speed is the run's own
+  pace over the last few seconds, its pictures and the waits for messages between chunks
+  included (a pause isn't), so the time left it gives is honest (`scheduler.test.mjs`).
 - **One loop at a time** (`scheduler.js`): `load`, `run`, `pause`, `invert`,
   `stopInversion` and `resumeInversion` bump a generation, and a loop goes on only while the
   generation and the object it steps are its own, checked after every await; every call

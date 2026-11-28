@@ -104,7 +104,7 @@ const on = {
     $("#stat-threads").textContent =
       (threads > 1 ? `${threads}` : isolated ? "1" : "1 (page not isolated)") + (server ? " on the server" : "");
     setStatus("ready", "Solver ready");
-    worker.postMessage({ type: "live", on: $("#live").checked });
+    sendLive();
     if (server) refreshRuns();
     // A solver started again sets up what the one before had; switching solvers keeps the
     // configuration being edited; without the list of examples there may be nothing yet.
@@ -417,8 +417,17 @@ function updatePositionSlider() {
   $("#position-label").textContent = `${["x", "y", "z"][axis]} = ${formatLength(state.view.index * info.spacing[axis])}`;
 }
 
+/// The view for the solver; without the gather while its panel is hidden (a run with fewer
+/// than two receivers), so that it isn't drawn.
 function sendView() {
-  worker.postMessage({ type: "view", view: state.view });
+  const gather = $("#gather-panel").hidden ? null : state.view.gather;
+  worker.postMessage({ type: "view", view: { ...state.view, gather } });
+}
+
+/// Live pictures as the switch says, and none while the page can't be seen: the run goes on,
+/// in longer chunks (on the server, headless), and the pictures come back with the page.
+function sendLive() {
+  worker?.postMessage({ type: "live", on: $("#live").checked && !document.hidden });
 }
 
 for (const input of document.querySelectorAll('input[name="field"]')) {
@@ -481,7 +490,8 @@ for (const input of document.querySelectorAll('input[name="compute"]')) {
   });
 }
 $("#server-runs").addEventListener("focus", refreshRuns);
-$("#live").addEventListener("change", (e) => worker.postMessage({ type: "live", on: e.target.checked }));
+$("#live").addEventListener("change", sendLive);
+document.addEventListener("visibilitychange", sendLive);
 $("#server-runs").addEventListener("change", (e) => {
   if (!e.target.value) return;
   state.section?.bitmap.close();

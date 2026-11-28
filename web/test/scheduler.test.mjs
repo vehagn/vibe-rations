@@ -129,7 +129,7 @@ function harness(options = {}) {
     },
     send: (message) => sent.push(message),
     tick: () => new Promise((resolve) => ticks.push(resolve)),
-    now: () => 0,
+    now: options.now ?? (() => 0),
   });
   return {
     scheduler,
@@ -370,4 +370,40 @@ test("the answer to a run or a pause carries the request's id", async () => {
   assert.deepEqual(lastState(h.sent), { type: "state", running: false, id: 3 });
   await h.handle("pause", { id: 4 });
   assert.deepEqual(lastState(h.sent), { type: "state", running: false, id: 4 });
+});
+
+test("the speed counts the time pictures take and not pauses, so the time left is honest", async () => {
+  // A clock that only steps and pictures move: 10 ms a step, 40 ms a section.
+  let clock = 0;
+  const h = harness({ now: () => clock });
+  await h.handle("load", { toml: "a" });
+  const sim = h.Simulator.made[0];
+  const [advance, section] = [sim.advance.bind(sim), sim.section.bind(sim)];
+  const starts = [];
+  sim.advance = (n) => {
+    starts.push(clock);
+    clock += 10 * n;
+    return advance(n);
+  };
+  sim.section = (...view) => {
+    clock += 40;
+    return section(...view);
+  };
+  const frames = () => h.sent.filter((m) => m.type === "frame");
+  h.handle("run");
+  await settle();
+  for (let round = 0; round < 10; round++) await h.release();
+  // Each frame's speed is the steps of the chunks before it over all the time they took.
+  const [before, last] = frames().slice(-2);
+  const expected = (sim.cells * before.step) / (starts.at(-1) * 1e3);
+  assert.ok(Math.abs(last.speed - expected) < 1e-12 * expected, `${last.speed} against ${expected}`);
+  // Stepping alone would be 0.1 Mcells/s; a picture after each chunk of five steps makes it 5/9 of that.
+  assert.ok(last.speed < 0.06, `speed ${last.speed}`);
+  // A pause isn't part of the pace.
+  await h.handle("pause");
+  await h.release();
+  clock += 10_000;
+  h.handle("run");
+  await settle();
+  assert.ok(frames().at(-1).speed > 0.05, `speed ${frames().at(-1).speed} after a pause`);
 });

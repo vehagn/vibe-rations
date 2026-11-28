@@ -346,3 +346,61 @@ test("the misfit chart follows the window's size", SLOW, () =>
     assert.equal(after, narrower, "the chart wasn't redrawn at its new size");
   }),
 );
+
+/// Records what the page posts to its workers, as window.__posted.
+const recordPosts = (page) =>
+  page.addInitScript(() => {
+    window.__posted = [];
+    const post = Worker.prototype.postMessage;
+    Worker.prototype.postMessage = function (message, ...rest) {
+      window.__posted.push(message);
+      return post.call(this, message, ...rest);
+    };
+  });
+
+/// What the page has posted of `type`.
+const posted = (page, type) => page.evaluate((type) => window.__posted.filter((m) => m.type === type), type);
+
+/// Hides or shows the page as a background tab would, as far as the page can tell.
+const setHidden = (page, hidden) =>
+  page.evaluate((hidden) => {
+    Object.defineProperty(document, "hidden", { value: hidden, configurable: true });
+    Object.defineProperty(document, "visibilityState", { value: hidden ? "hidden" : "visible", configurable: true });
+    document.dispatchEvent(new Event("visibilitychange"));
+  }, hidden);
+
+test("nothing is drawn that can't be seen: a hidden page, a gather without its panel", SLOW, () =>
+  withPage("hidden", { prepare: recordPosts }, async (page) => {
+    await lib.waitReady(page);
+    let mark = await lib.statusMark(page);
+    await page.click("#run");
+    await lib.waitStep(page, 10);
+    // Hidden, the run goes on without pictures. The chunk under way when the page changes
+    // ends as it began, so each check waits for two more frames.
+    const frames = async (n) => {
+      for (let i = 0; i < n; i++) await lib.waitStep(page, (await step(page)) + 1);
+    };
+    const picture = () => page.$eval("#section", (c) => c.toDataURL());
+    await setHidden(page, true);
+    assert.equal((await posted(page, "live")).at(-1).on, false);
+    await frames(2);
+    const hidden = await picture();
+    await frames(2);
+    assert.equal(await picture(), hidden, "a hidden page drew pictures");
+    // Shown again, they come back.
+    await setHidden(page, false);
+    assert.equal((await posted(page, "live")).at(-1).on, true);
+    await frames(2);
+    assert.notEqual(await picture(), hidden, "no pictures once shown again");
+    await page.click("#run");
+    await lib.waitStatus(page, "Paused", { since: mark });
+    // One receiver: no gather panel, and no gather asked for.
+    const one = tiny.replace(/\[\[receivers\.line\]\][^]*$/, "[[receivers.point]]\nposition = [200.0, 200.0, 0.0]\n");
+    assert.notEqual(one, tiny);
+    mark = await lib.statusMark(page);
+    await lib.applyConfig(page, one);
+    await lib.waitStatus(page, "Ready to run", { since: mark });
+    assert.ok(await page.isHidden("#gather-panel"));
+    assert.equal((await posted(page, "view")).at(-1).view.gather, null);
+  }),
+);
