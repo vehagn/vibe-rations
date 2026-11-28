@@ -22,16 +22,16 @@ export function playwright() {
   const require = createRequire(import.meta.url);
   try {
     return require("playwright");
+  } catch {}
+  let global;
+  try {
+    global = execFileSync("npm", ["root", "-g"], { encoding: "utf8", stdio: ["ignore", "pipe", "ignore"] }).trim();
+    return require(join(global, "playwright"));
   } catch {
-    const global = execFileSync("npm", ["root", "-g"], { encoding: "utf8" }).trim();
-    try {
-      return require(join(global, "playwright"));
-    } catch {
-      throw new Error(
-        `Playwright isn't installed: \`npm install --global playwright@1.63.0\` and ` +
-          `\`playwright install chromium\` (looked in NODE_PATH and ${global})`,
-      );
-    }
+    throw new Error(
+      "Playwright isn't installed: `npm install --global playwright@1.63.0` and " +
+        `\`playwright install chromium\` (looked in NODE_PATH and ${global ?? "npm's global modules, but npm wasn't found"})`,
+    );
   }
 }
 
