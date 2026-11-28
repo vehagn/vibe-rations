@@ -54,12 +54,17 @@ async function withPage(name, { server = isolated, expectError = false, ...optio
 
 const threadHelpers = (page) => page.workers().filter((w) => /\/pkg-threads\/.*\/workerHelpers\.js$/.test(w.url()));
 
-test("starts on every core when the page is cross-origin isolated", SLOW, () =>
+/// How many cores the browser reports.
+const cores = (page) => page.evaluate(() => navigator.hardwareConcurrency);
+
+test("starts on every core when the page is cross-origin isolated", SLOW, (t) =>
   withPage("isolated", {}, async (page) => {
     await lib.waitReady(page, { timeout: 10_000 });
-    const [crossOriginIsolated, cores] = await page.evaluate(() => [self.crossOriginIsolated, navigator.hardwareConcurrency]);
-    assert.equal(crossOriginIsolated, true);
-    assert.equal(await page.textContent("#stat-threads"), String(cores));
+    assert.equal(await page.evaluate(() => self.crossOriginIsolated), true);
+    const n = await cores(page);
+    assert.equal(await page.textContent("#stat-threads"), String(n));
+    // On one core the page runs the single-threaded build.
+    if (n < 2) return t.skip("one core: the threaded build isn't used");
     assert.ok(threadHelpers(page).length > 0, "no worker runs the threaded build's helper");
   }),
 );
@@ -73,11 +78,13 @@ test("runs on one thread when the page isn't isolated", SLOW, () =>
   }),
 );
 
-test("runs on one thread when asked to", SLOW, () =>
+test("runs on one thread when asked to", SLOW, (t) =>
   withPage("threads-1", { query: "?threads=1" }, async (page) => {
     await lib.waitReady(page);
     assert.equal(await page.textContent("#stat-threads"), "1");
     assert.deepEqual(threadHelpers(page), []);
+    // Without ?threads=1 the page would run one thread on one core anyway.
+    if ((await cores(page)) < 2) t.skip("one core: one thread is the default");
   }),
 );
 
