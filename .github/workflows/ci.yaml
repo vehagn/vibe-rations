@@ -79,7 +79,9 @@ jobs:
       - uses: actions/setup-node@v5
         with:
           node-version: 22
-      # wasm-opt from npm's binaryen: Ubuntu's (108) breaks wasm-bindgen's externref table.
+      # wasm-opt from npm's binaryen: Ubuntu's (108) breaks wasm-bindgen's externref table. The
+      # images take Debian trixie's (120) from apt instead; a page optimised by 120 passed
+      # `just web-e2e` too (2026-11-28), so this run speaks for theirs.
       - name: Install wasm-opt, and Playwright with Chromium
         run: |
           npm install --global binaryen@132.0.0 playwright@1.63.0

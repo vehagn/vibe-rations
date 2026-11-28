@@ -94,27 +94,39 @@ just web-e2e       # those, then the page in headless Chromium (under a minute)
 - `web/e2e/smoke.test.mjs` (node:test) starts `serve.mjs` on a free port, isolated and
   `--plain`, and checks: "Ready to run" within 10 s; every core and the threaded build's
   `workerHelpers.js` workers when isolated, "1 (page not isolated)" when not, 1 with
-  `?threads=1`; Run to step 60 and Pause draws a wavefield; `fixtures/tiny.toml` (162 steps)
-  runs to Done with a gather; a misspelt key shows `#error` and disables Run; the Command
-  tab lists `vibe-rations run` and downloads the TOML; no tab is wider than a 412 px phone;
-  every example in `examples/index.json` sets up. Any page error, console error or failed
-  request fails a test, except the 404 for `/api/info` (no run server served the page).
-- `lib.mjs` has the helpers: `openPage`, `pageErrors`, `statusMark` and `waitStatus` (every
+  `?threads=1` (the thread checks skip on one core, where they prove nothing); Run to step
+  60 and Pause draws a wavefield; `fixtures/tiny.toml` (162 steps) runs to Done with a
+  gather; a misspelt key shows `#error` and disables Run; the Command tab lists
+  `vibe-rations run <file>` and its `--remote` form and downloads the TOML; no tab is wider
+  than a 412 px phone; every example in `examples/index.json` sets up. Any page error,
+  console error or failed request fails a test, except the 404 for `/api/info` (no run
+  server served the page).
+- `lib.mjs` has the helpers: `openPage`, `pageErrors`, `statusMark`, `waitStatus` (every
   status the page shows is logged, so wait for one that follows an action with
-  `since: await statusMark(page)`; it gives up at once if `#error` shows), `canvasColours`
+  `since: await statusMark(page)`), `waitReady` (the first "Ready to run", within 20 s),
+  `waitStep`, `steps`, `shownErrors` (every message `#error` has shown), `canvasColours`
   (distinct colours in a canvas's middle half, away from its antialiased labels: dozens
-  for a blank section, hundreds for a wavefield), `applyConfig`, `screenshot`.
+  for a blank section, about 55, hundreds for a wavefield), `applyConfig`, `screenshot`.
+  Every wait gives up at once when the page runs into an error or `#error` shows (unless
+  told one is expected), and says the statuses and step it reached; `withPage` fails a
+  test that leaves a message in `#error` (unless `expectError`) and adds what the page ran
+  into to any failure. Wait through these helpers, not a bare `page.waitForFunction`,
+  which only times out, without the cause.
 - Screenshots of each state land in `web/e2e/out/` (git-ignored): look at them.
   `WEB_DIST=<dir>` tests another build, e.g. a copy with a deliberately broken worker.js,
   to see a new check fail.
 - Playwright comes from a global install, found through NODE_PATH or `npm root -g`; there
   is no package.json. Install it with `npm install --global playwright@1.63.0 &&
-  playwright install chromium`.
+  playwright install chromium` (`just lint` checks the copies of that version agree).
+- The recipes `exec` node with `--test-force-exit`: a signal to `just` stops the tests and
+  Chromium, and nothing left open keeps a finished run going.
 - Tests live outside `web/www`, so `build.sh` doesn't ship them. Never assert speeds or
   thread scaling: CI and cloud machines share their cores.
 - The `web` job in `.github/workflows/ci.yaml` builds the page (with binaryen 132's
-  wasm-opt from npm) and runs `just web-e2e` when `web/`, `src/`, `examples/`, Cargo or the
-  toolchain changed, and keeps `web/dist` and the screenshots as an artifact.
+  wasm-opt from npm; the images use Debian's 120, which passes too) and runs `just web-e2e`
+  when `web/`, `src/`, `examples/`, Cargo or the toolchain changed, and keeps `web/dist`
+  and the screenshots as an artifact. It builds the threads target outside `target/`
+  (`WASM_THREADS_TARGET_DIR`): that build recompiles std every run, so caching it is waste.
 
 **Speed numbers only mean something with the browser pane visible.** Hidden, it runs as a
 background page and is throttled tenfold or more. Expect ~51 Mcell/s on one thread and
