@@ -6,7 +6,7 @@
 // --port 0 takes a free port and prints it; --plain leaves out the cross-origin isolation
 // headers, so the page runs as a host without them would serve it, on one thread.
 
-import { createReadStream } from "node:fs";
+import { createReadStream, realpathSync } from "node:fs";
 import { stat } from "node:fs/promises";
 import { createServer } from "node:http";
 import { extname, join, resolve, sep } from "node:path";
@@ -30,9 +30,13 @@ const TYPES = {
   ".png": "image/png",
 };
 
-/// Starts serving `root`; resolves to the server and its URL once it listens.
-export function serve({ root = DIST, port = 0, plain = false, host = "127.0.0.1" } = {}) {
+/// Starts serving `root`; resolves to the server and its URL once it listens. Refuses a root
+/// without the page, which would answer every request with a 404.
+export async function serve({ root = DIST, port = 0, plain = false, host = "127.0.0.1" } = {}) {
   root = resolve(root);
+  if (!(await stat(join(root, "index.html")).catch(() => null))?.isFile()) {
+    throw new Error(`${root} has no index.html: build the page with \`just web\` (web/build.sh)`);
+  }
   const headers = {
     // web/sws.toml's: the threaded build needs SharedArrayBuffer, so cross-origin isolation.
     ...(plain ? {} : { "Cross-Origin-Opener-Policy": "same-origin", "Cross-Origin-Embedder-Policy": "require-corp" }),
@@ -80,15 +84,28 @@ export function serve({ root = DIST, port = 0, plain = false, host = "127.0.0.1"
   });
 }
 
-// Run as a program, not imported (by the tests).
-if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
-  const { values } = parseArgs({
-    options: {
-      root: { type: "string", default: DIST },
-      port: { type: "string", default: "8088" },
-      plain: { type: "boolean", default: false },
-    },
-  });
-  const { url } = await serve({ root: values.root, port: Number(values.port), plain: values.plain });
-  console.log(`serving ${resolve(values.root)} at ${url}${values.plain ? " (not isolated)" : ""}`);
+// Run as a program, not imported (by the tests). Node runs the module from its real path, so
+// compare with the real path of the one it was started with (a symlink, or /tmp on macOS).
+const program = (() => {
+  try {
+    return pathToFileURL(realpathSync(process.argv[1])).href;
+  } catch {}
+})();
+if (import.meta.url === program) {
+  try {
+    const { values } = parseArgs({
+      options: {
+        root: { type: "string", default: DIST },
+        port: { type: "string", default: "8088" },
+        plain: { type: "boolean", default: false },
+      },
+    });
+    const port = /^\d{1,5}$/.test(values.port) ? Number(values.port) : NaN;
+    if (!(port <= 65535)) throw new Error(`--port ${JSON.stringify(values.port)}: give a port from 0 to 65535`);
+    const { url } = await serve({ root: values.root, port, plain: values.plain });
+    console.log(`serving ${resolve(values.root)} at ${url}${values.plain ? " (not isolated)" : ""}`);
+  } catch (e) {
+    console.error(`serve.mjs: ${e.message.replaceAll("\n", " ")}`);
+    process.exit(1);
+  }
 }
