@@ -64,8 +64,9 @@ if grep -q "import('../../..')" "${helper[@]}"; then
   exit 1
 fi
 
-# Recursively, so the page may have directories of its own.
-cp -r "$root"/web/www/. "$out/"
+# Recursively, so the page may have directories of its own, leaving out the dotfiles in
+# web/www itself (editors' swap files, .DS_Store); a subdirectory is copied whole.
+cp -r "$root"/web/www/* "$out/"
 # The examples, each with the model files it names, at the same paths relative to it, where
 # the page fetches them. One whose files aren't there (Marmousi2's, before `just marmousi2`)
 # is left out.
