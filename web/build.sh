@@ -8,6 +8,7 @@ set -euo pipefail
 
 root="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 target="${CARGO_TARGET_DIR:-$root/target}"
+threads_target="${WASM_THREADS_TARGET_DIR:-$target/threads}"
 out="$root/web/dist"
 # The threaded build needs a std built with atomics, which takes a nightly toolchain (with
 # rust-src). Keep in step with the dev container's and web/Containerfile's.
@@ -20,7 +21,7 @@ cargo build --release --locked --manifest-path "$root/Cargo.toml" \
 # Rayon on Web Workers: std rebuilt with atomics, and an imported, shared memory (up to the
 # 4 GiB wasm32 allows) with the thread-local storage exports wasm-bindgen's thread support
 # needs; rustc no longer adds these by itself. A target directory of its own keeps the two
-# builds from rebuilding each other.
+# builds from rebuilding each other (WASM_THREADS_TARGET_DIR puts it elsewhere, as CI does).
 threads_flags=(
   -C target-feature=+atomics,+bulk-memory,+mutable-globals,+simd128
   -C link-arg=--shared-memory -C link-arg=--import-memory -C link-arg=--max-memory=4294967296
@@ -30,7 +31,7 @@ threads_flags=(
 RUSTFLAGS="${threads_flags[*]}" \
   cargo "+$nightly" build --release --locked --manifest-path "$root/Cargo.toml" \
   --package vibe-rations-web --features threads --target wasm32-unknown-unknown \
-  -Z build-std=panic_abort,std --target-dir "$target/threads"
+  -Z build-std=panic_abort,std --target-dir "$threads_target"
 
 # Empty the directory rather than replace it: `just serve` bind-mounts it, and a mount of a
 # deleted directory stays empty.
@@ -52,7 +53,7 @@ bindgen() { # <directory in dist> <wasm> [wasm-opt flags]
   fi
 }
 bindgen pkg "$target/wasm32-unknown-unknown/release/vibe_rations_web.wasm"
-bindgen pkg-threads "$target/threads/wasm32-unknown-unknown/release/vibe_rations_web.wasm" --enable-threads
+bindgen pkg-threads "$threads_target/wasm32-unknown-unknown/release/vibe_rations_web.wasm" --enable-threads
 
 # wasm-bindgen-rayon's worker helper imports its package as a directory, which only bundlers
 # resolve; browsers need the module's file.

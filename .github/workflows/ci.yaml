@@ -82,7 +82,13 @@ jobs:
         run: |
           npm install --global binaryen@132.0.0 playwright@1.63.0
           playwright install --with-deps chromium
+      # The threaded build's target directory outside rust-cache's: that build recompiles std
+      # (-Z build-std) every run whatever is cached, since rustup gives rust-src fresh
+      # timestamps and rust-cache prunes std's artifacts (it keeps the packages cargo metadata
+      # lists), so caching it would only upload ~190 MB each time.
       - run: web/build.sh
+        env:
+          WASM_THREADS_TARGET_DIR: ${{ runner.temp }}/wasm-threads
       - run: just web-e2e
       - if: always()
         uses: actions/upload-artifact@v5
