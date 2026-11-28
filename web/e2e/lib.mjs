@@ -38,24 +38,31 @@ export function servePage({ plain = false } = {}) {
 }
 
 /// A new page at `url` (with `query`, e.g. "?threads=1"), in a context of its own, with its
-/// unexpected errors collected and its status lines logged.
+/// unexpected errors collected and its status lines and error messages logged.
 export async function openPage(browser, url, { query = "", viewport = { width: 1280, height: 900 } } = {}) {
   const context = await browser.newContext({ viewport, deviceScaleFactor: 1 });
   context.setDefaultTimeout(TIMEOUT);
   const page = await context.newPage();
   const errors = pageErrors(page);
   // Every status the page shows, in order, so a test can wait for one that follows an action
-  // even when the line already read the same before it.
+  // even when the line already read the same before it; and every message the error box
+  // shows, so one that comes and goes between two looks is still caught.
   await page.addInitScript(() => {
     window.__statuses = [];
+    window.__errors = [];
     const watch = () => {
       const status = document.querySelector("#status");
-      window.__statuses.push(status.textContent);
-      new MutationObserver(() => window.__statuses.push(status.textContent)).observe(status, {
-        childList: true,
-        characterData: true,
-        subtree: true,
-      });
+      const box = document.querySelector("#error");
+      const observe = (node, record, options) => {
+        record();
+        new MutationObserver(record).observe(node, { childList: true, characterData: true, subtree: true, ...options });
+      };
+      observe(status, () => window.__statuses.push(status.textContent));
+      // The box shows and hides through its `hidden` attribute.
+      const shown = () => {
+        if (!box.hidden && window.__errors.at(-1) !== box.textContent) window.__errors.push(box.textContent);
+      };
+      observe(box, shown, { attributeFilter: ["hidden"] });
     };
     if (document.readyState === "loading") document.addEventListener("DOMContentLoaded", watch);
     else watch();
@@ -89,16 +96,17 @@ export function pageErrors(page) {
 /// Where the status log stands: pass it to `waitStatus` as `since` before an action.
 export const statusMark = (page) => page.evaluate(() => window.__statuses.length);
 
+/// The messages the error box has shown, in order.
+export const shownErrors = (page) => page.evaluate(() => window.__errors);
+
 /// Waits until the status line has read `text` (at or after the mark `since`). Fails at once
-/// if the error box shows meanwhile, unless `error` says one is expected.
+/// if the error box has shown a message, unless `error` says one is expected.
 export async function waitStatus(page, text, { since = 0, timeout = TIMEOUT, error = false } = {}) {
   try {
     await page.waitForFunction(
       ({ text, since, error }) => {
-        if (window.__statuses.slice(since).includes(text)) return true;
-        const box = document.querySelector("#error");
-        if (!error && box && !box.hidden) throw new Error(`the page shows an error: ${box.textContent}`);
-        return false;
+        if (!error && window.__errors.length) throw new Error(`the page shows an error: ${window.__errors.join("; ")}`);
+        return window.__statuses.slice(since).includes(text);
       },
       { text, since, error },
       { timeout, polling: 50 },

@@ -32,12 +32,14 @@ after(async () => {
   }
 });
 
-/// Opens the page, runs `check` on it, and fails on any unexpected error it ran into; the
-/// state it ends in (or fails in) is saved as `name`.png.
-async function withPage(name, { server = isolated, ...options }, check) {
+/// Opens the page, runs `check` on it, and fails on any unexpected error it ran into or any
+/// message in the error box (unless `expectError`); the state it ends in (or fails in) is
+/// saved as `name`.png.
+async function withPage(name, { server = isolated, expectError = false, ...options }, check) {
   const { page, context, errors } = await lib.openPage(browser, server.url, options);
   try {
     await check(page);
+    if (!expectError) assert.deepEqual(await lib.shownErrors(page), [], "the page showed an error");
     await lib.screenshot(page, name);
   } catch (e) {
     await lib.screenshot(page, `${name}-failed`).catch(() => {});
@@ -111,7 +113,7 @@ test("runs a small configuration to the end", SLOW, () =>
 );
 
 test("shows a configuration error and won't run it", SLOW, () =>
-  withPage("error", {}, async (page) => {
+  withPage("error", { expectError: true }, async (page) => {
     await lib.waitStatus(page, "Ready to run");
     const toml = await page.inputValue("#editor");
     const misspelt = toml.replace(/^duration =/m, "durration =");
