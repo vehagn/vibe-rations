@@ -118,13 +118,43 @@ mac-test test:
     cp "$exe" "out/mac/{{ test }}"
     echo "out/mac/{{ test }}"
 
-# rustfmt and clippy with -D warnings
+# rustfmt and clippy with -D warnings, and the pinned versions agreeing across files
 [group("check")]
-lint:
+lint: pins
     cargo fmt --check
     cargo clippy --release --workspace --all-targets -- -D warnings
     cargo clippy --release --package vibe-rations-web --target wasm32-unknown-unknown -- -D warnings
     cargo clippy --release --package vibe-rations --target aarch64-apple-darwin --all-targets -- -D warnings
+
+# The versions pinned in several files must agree: the wasm-bindgen crate and CLI, the nightly
+# for the threaded web build, and static-web-server's image. A mismatch builds a page that
+# fails at run time, or a different one in each place.
+[private]
+pins:
+    #!/usr/bin/env bash
+    set -euo pipefail
+    status=0
+    # <what> <regex matching a pin; the version follows its last =, @ or :> <file>...
+    agree() {
+      local what=$1 pattern=$2 file found all=""
+      shift 2
+      for file in "$@"; do
+        found=$(grep -oE "$pattern" "$file" | sed -E 's/.*[=@:]//' | sort -u || true)
+        [[ -n $found ]] || { echo "$file pins no $what version" >&2; status=1; }
+        all+="$found"$'\n'
+      done
+      if [[ $(sort -u <<< "$all" | grep -c . || true) -gt 1 ]]; then
+        echo "$what versions disagree:" >&2
+        grep -nHoE "$pattern" "$@" >&2 || true
+        status=1
+      fi
+    }
+    agree wasm-bindgen '(wasm-bindgen = "=|WASM_BINDGEN_VERSION=)[0-9][0-9.]*' \
+      web/Cargo.toml web/Containerfile Containerfile .devcontainer/Containerfile
+    agree "threads nightly" 'nightly-[0-9]{4}-[0-9]{2}-[0-9]{2}' \
+      web/build.sh web/Containerfile Containerfile .devcontainer/Containerfile
+    agree static-web-server 'static-web-server:[0-9][0-9.]*' web/Containerfile Justfile
+    exit $status
 
 # Formats the code.
 [group("check")]
