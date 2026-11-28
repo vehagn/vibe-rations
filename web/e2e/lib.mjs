@@ -130,7 +130,8 @@ async function waitFor(page, what, goal, { timeout = TIMEOUT, error = false } = 
         { goal, error },
         { timeout, polling: 50 },
       ),
-      failures.get(page),
+      // A page that openPage didn't open has no errors collected: nothing to give up on.
+      failures.get(page) ?? new Promise(() => {}),
     ]);
   } catch (e) {
     const [statuses, step] = await Promise.all([
