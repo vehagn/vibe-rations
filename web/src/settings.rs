@@ -427,7 +427,8 @@ fn quote(word: &str) -> String {
 
 /// A true model for a synthetic inversion of `text`: its own `[model]`, as TOML, with a sphere
 /// added in the part the inversion may change, below the deepest source if there is room
-/// (else in the middle), a tenth faster than what is there.
+/// (else in the middle), a tenth faster than what is there. On a 2D grid it is centred on
+/// y = 0 and sized by x and z alone.
 pub fn default_truth(text: &str) -> Result<String> {
     let c = Config::from_toml(text)?;
     ensure!(
@@ -451,9 +452,14 @@ pub fn default_truth(text: &str) -> Result<String> {
     let top = top.max(fixed);
     let bottom = e[2] - w * g.h[2];
     let x = [w * g.h[0], e[0] - w * g.h[0]];
-    let y = [w * g.h[1], e[1] - w * g.h[1]];
+    // A 2D grid's y is one node, at 0, with no layers and a nominal spacing: the sphere is
+    // centred on it, and only x and z size it.
+    let y = g.spans(1).then(|| [w * g.h[1], e[1] - w * g.h[1]]);
     // Below the deepest source, if there is room there, so it doesn't sit on one.
-    let h = g.h.iter().copied().fold(0.0, f64::max);
+    let h = (0..3)
+        .filter(|&a| g.spans(a))
+        .map(|a| g.h[a])
+        .fold(0.0, f64::max);
     let deepest = c
         .sources
         .iter()
@@ -467,16 +473,17 @@ pub fn default_truth(text: &str) -> Result<String> {
     };
     let center = [
         round((x[0] + x[1]) / 2.0),
-        round((y[0] + y[1]) / 2.0),
+        y.map_or(0.0, |y| round((y[0] + y[1]) / 2.0)),
         round((top.max(0.0) + bottom) / 2.0),
     ];
     let radius = round(
         [
-            (x[1] - x[0]) / 6.0,
-            (y[1] - y[0]) / 6.0,
-            (bottom - top) / 4.0,
+            Some((x[1] - x[0]) / 6.0),
+            y.map(|y| (y[1] - y[0]) / 6.0),
+            Some((bottom - top) / 4.0),
         ]
         .into_iter()
+        .flatten()
         .fold(f64::INFINITY, f64::min)
         .max(2.0 * h),
     );
@@ -819,6 +826,36 @@ dir = "out/test"
         // The gradient command takes one source's traces.
         assert!(!all.iter().any(|c| c.contains("gradient")));
         assert_eq!(quote("it's"), r"'it'\''s'");
+    }
+
+    /// On a 2D grid the true sphere is sized and placed by x and z alone, on y = 0: y's one
+    /// node, with no layers, once made its radius the smallest allowed, twice the spacing.
+    #[test]
+    fn a_2d_grid_gets_a_true_sphere_of_its_own_size() {
+        let text = CONFIG
+            .replace("[36, 32, 26]", "[201, 1, 101]")
+            .replace("[110.0, 155.0, 30.0]", "[110.0, 0.0, 30.0]")
+            .replace(", 120.0, 0.0]", ", 0.0, 0.0]");
+        let (_, truth) = synthetic(&text, &default_truth(&text).unwrap(), "observed").unwrap();
+        let truth = Config::from_toml(&truth).unwrap();
+        let sphere = &truth.model.spheres[0];
+        // Within the layers, 8 nodes: x over 80–1920 m, z from 3 nodes below the source (60 m)
+        // to 920 m; the radius is the smaller of a sixth of x's and a quarter of z's.
+        let (x, z) = ((1920.0 - 80.0) / 6.0, (920.0 - 60.0) / 4.0);
+        assert_eq!(sphere.radius, f64::min(x, z), "{sphere:?}");
+        assert_eq!(sphere.radius, 215.0);
+        assert_eq!(sphere.center, [1000.0, 0.0, 490.0]);
+        // On the grid's plane: the true model is faster 200 m either side of its centre.
+        let grid = vibe_rations::simulation::Simulation::grid(&truth).unwrap();
+        let model =
+            vibe_rations::model::Model::from_config(grid, &truth.model, Path::new(".")).unwrap();
+        let vs = |i: usize| {
+            model.values(vibe_rations::config::Parameter::Vs)[grid.interior_idx(i, 0, 49)]
+        };
+        assert_eq!(
+            [vs(80), vs(100), vs(120), vs(10)],
+            [1430.0, 1430.0, 1430.0, 1300.0]
+        );
     }
 
     #[test]
