@@ -677,6 +677,13 @@ impl Memory {
         }
     }
 
+    /// The memory without its transient parts: what a run holds that writes no snapshots (the
+    /// web page's).
+    pub fn without_transients(mut self) -> Self {
+        self.parts.retain(|p| !p.transient);
+        Self::of(self.parts)
+    }
+
     /// A table for people, one part a line, then the totals.
     pub fn table(&self) -> String {
         let mut s = String::new();

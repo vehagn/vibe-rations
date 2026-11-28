@@ -620,9 +620,10 @@ doesn't show.
   `Model::extremes` (layers, spheres, or `.npy` files streamed), and must stay exact:
   `counts_what_a_run_allocates` compares it with the arrays a real run holds. When a run
   gains a large array, add it to `memory::Plan` and to `Solver::memory_bytes`. `run` and
-  `check` refuse runs larger than `MemAvailable`; the web app refuses runs over 4 GiB. A
-  volume snapshot briefly needs 32 bytes per node (a node list, values and shading), which
-  could be cut. A gradient run (`Plan::gradient_memory`, `memory --gradient`, checked by
+  `check` refuse runs larger than `MemAvailable`; the web app refuses runs over 4 GiB less
+  128 MiB (`LIMIT` in `web/src/lib.rs`, which its memory line shows, so the two agree), and
+  counts no volume snapshot there, since it writes none. A volume snapshot briefly needs 32
+  bytes per node (a node list, values and shading), which could be cut. A gradient run (`Plan::gradient_memory`, `memory --gradient`, checked by
   `gradient` before it allocates) holds the adjoint's solver, residuals, checkpoints and a
   replayed segment besides: about $42\sqrt N$ bytes per padded node at the default interval,
   25 times the forward run for `examples/layered.toml`. `counts_what_a_gradient_run_allocates`

@@ -349,8 +349,9 @@ a real inversion.
 
 `run`, `check`, `gradient` and `invert` refuse a run that needs more than the machine has available
 (Linux's `MemAvailable`, or a container's memory limit) before allocating anything. The web
-app shows the estimate under the configuration as it is edited, and refuses runs above the
-4 GiB a browser gives WebAssembly; the server below has no such limit.
+app shows the estimate under the configuration as it is edited, against the limit it refuses
+runs above: the 4 GiB a browser gives WebAssembly, less 128 MiB for the program. It writes no
+snapshots, so a volume snapshot costs it nothing. The server below has no such limit.
 
 ## Speed
 

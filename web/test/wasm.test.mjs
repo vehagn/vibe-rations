@@ -19,6 +19,7 @@ const example = (name) => readFileSync(new URL(`../../examples/${name}`, import.
 const explosion = example("explosion.toml");
 const tiny = readFileSync(new URL("../e2e/fixtures/tiny.toml", import.meta.url), "utf8");
 const GiB = 2 ** 30;
+const MiB = 2 ** 20;
 
 test("readSettings fills in what the form shows", () => {
   const s = JSON.parse(wasm.readSettings(explosion));
@@ -57,11 +58,12 @@ test("commands are {what, command} lines, with odd file names quoted", () => {
   assert.throws(() => wasm.commands("not JSON"), /JSON/);
 });
 
-test("Simulator.estimateMemory gives the parts, the peak and the browser's limit", () => {
+test("Simulator.estimateMemory gives the parts, the peak and the limit set-up refuses at", () => {
   const files = new wasm.ModelFiles();
   try {
     const m = JSON.parse(wasm.Simulator.estimateMemory(explosion, files));
-    assert.equal(m.limit, 4 * GiB);
+    // WebAssembly's 4 GiB less room for the program: where set-up refuses (lib.rs, LIMIT).
+    assert.equal(m.limit, 4 * GiB - 128 * MiB);
     assert.ok(m.parts.length > 0);
     for (const part of m.parts) {
       assert.equal(typeof part.what, "string");
@@ -98,7 +100,7 @@ test("a Simulator sets up, steps and draws; one too big is refused", () => {
     }
     assert.throws(
       () => new wasm.Simulator(explosion.replace("[101, 101, 67]", "[801, 801, 535]"), files),
-      /a browser gives WebAssembly at most/,
+      /a browser can give it at most 3\.88 GiB/,
     );
   } finally {
     files.free();

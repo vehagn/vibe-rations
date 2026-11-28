@@ -107,13 +107,13 @@ impl Simulator {
     }
 
     /// The memory a configuration would need, as JSON (`memory::Memory`: parts, resident,
-    /// peak, plus the browser's limit), without setting it up; `files` holds its model files.
+    /// peak, plus [`LIMIT`], where set-up refuses), without setting it up; `files` holds its
+    /// model files.
     #[wasm_bindgen(js_name = estimateMemory)]
     pub fn estimate_memory(config: &str, files: &ModelFiles) -> Result<String, JsError> {
-        let m = estimate(config, &files.0).map_err(js)?;
-        let mut value = serde_json::to_value(&m).expect("Memory serialises");
-        value["limit"] = serde_json::json!(BROWSER_LIMIT);
-        Ok(value.to_string())
+        estimate(config, &files.0)
+            .map(|m| with_limit(&m).to_string())
+            .map_err(js)
     }
 
     /// Sets up a run from a TOML configuration and the model files it names.
@@ -194,10 +194,9 @@ impl Inverter {
     /// JSON like [`Simulator::estimate_memory`]'s.
     #[wasm_bindgen(js_name = estimateMemory)]
     pub fn estimate_memory(config: &str) -> Result<String, JsError> {
-        let m = estimate_inversion(config).map_err(js)?;
-        let mut value = serde_json::to_value(&m).expect("Memory serialises");
-        value["limit"] = serde_json::json!(BROWSER_LIMIT);
-        Ok(value.to_string())
+        estimate_inversion(config)
+            .map(|m| with_limit(&m).to_string())
+            .map_err(js)
     }
 
     /// An inversion of `start`'s model (with its `[inversion]`) against the traces of
@@ -289,10 +288,34 @@ pub fn synthetic(text: &str, truth: &str, observed: &str) -> Result<String, JsEr
     Ok(serde_json::json!({ "start": start, "truth": truth }).to_string())
 }
 
-/// What WebAssembly can address: 4 GiB. The page refuses runs that would need more, less a
-/// margin for the program and the pictures, before setting them up.
+/// What WebAssembly can address: 4 GiB.
 pub const BROWSER_LIMIT: u64 = 4 << 30;
+/// Room in it for the program and the pictures.
 const MARGIN: u64 = 128 << 20;
+/// The most a run or an inversion may need in the browser: set-up refuses more before
+/// allocating anything, and the page's memory line measures against it, so the two agree.
+pub const LIMIT: u64 = BROWSER_LIMIT - MARGIN;
+
+/// An estimate as the page takes it: `memory::Memory`'s JSON with the `limit` it is held to.
+fn with_limit(m: &Memory) -> serde_json::Value {
+    let mut value = serde_json::to_value(m).expect("Memory serialises");
+    value["limit"] = serde_json::json!(LIMIT);
+    value
+}
+
+/// Refuses what needs `m`, if that is more than [`LIMIT`]: `what` needs it, and `instead`
+/// has room for it.
+fn fits(m: &Memory, what: &str, instead: &str) -> Result<()> {
+    ensure!(
+        m.peak <= LIMIT,
+        "{what} needs {} of memory, and a browser can give it at most {} (the {} WebAssembly can \
+         address, less room for the program); use a smaller grid, or {instead}",
+        memory::human(m.peak),
+        memory::human(LIMIT),
+        memory::human(BROWSER_LIMIT)
+    );
+    Ok(())
+}
 
 /// The model files `config` names, in the order vp, vs, rho, each once.
 pub fn model_files(config: &str) -> Vec<String> {
@@ -312,7 +335,14 @@ pub fn model_files(config: &str) -> Vec<String> {
 /// The memory a configuration would need in the browser, part by part, without setting it
 /// up; `files` holds its model files by name.
 pub fn estimate(config: &str, files: &[(String, Vec<u8>)]) -> Result<Memory> {
-    memory::estimate_with(&Config::from_toml(config)?, Files::Memory(files))
+    browser_memory(&Config::from_toml(config)?, files)
+}
+
+/// What a run of `cfg` holds in the browser: what it holds anywhere, less the copy a volume
+/// snapshot makes while it is written, since the page writes no snapshots (it steps with
+/// `View::advance(steps, None)`).
+fn browser_memory(cfg: &Config, files: &[(String, Vec<u8>)]) -> Result<Memory> {
+    Ok(memory::estimate_with(cfg, Files::Memory(files))?.without_transients())
 }
 
 /// A configuration for an inversion in the browser. Its models come from layers and spheres:
@@ -339,32 +369,20 @@ pub fn setup_inversion(start: &str, truth: &str) -> Result<InversionView> {
     let cfg = inversion_config(start)?;
     let truth = inversion_config(truth).context("in the true model")?;
     let m = memory::estimate_synthetic_inversion(&cfg, Path::new("."))?;
-    ensure!(
-        m.peak + MARGIN <= BROWSER_LIMIT,
-        "this inversion needs {} of memory, and a browser gives WebAssembly at most {}; use a \
-         smaller grid, or the run server",
-        memory::human(m.peak),
-        memory::human(BROWSER_LIMIT)
-    );
+    fits(&m, "this inversion", "the run server")?;
     InversionView::new(&cfg, &truth, Path::new("."))
 }
 
-/// Sets a run up for the browser, its model files from `files`: no more memory than
-/// WebAssembly has.
+/// Sets a run up for the browser, its model files from `files`, if it fits ([`LIMIT`]).
 pub fn setup(config: &str, files: &[(String, Vec<u8>)]) -> Result<View> {
     let cfg = Config::from_toml(config)?;
-    let m = memory::estimate_with(&cfg, Files::Memory(files))?;
-    ensure!(
-        m.peak + MARGIN <= BROWSER_LIMIT,
-        "this run needs {} of memory, and a browser gives WebAssembly at most {}; use a \
-         smaller grid, or the command-line program",
-        memory::human(m.peak),
-        memory::human(BROWSER_LIMIT)
-    );
-    Ok(View::new(Simulation::with_files(
-        &cfg,
-        Files::Memory(files),
-    )?))
+    let m = browser_memory(&cfg, files)?;
+    fits(&m, "this run", "the command-line program")?;
+    let mut sim = Simulation::with_files(&cfg, Files::Memory(files))?;
+    // What it holds here, as the memory line said, for the page's info.
+    sim.info.memory_bytes = m.peak as usize;
+    sim.info.memory = m;
+    Ok(View::new(sim))
 }
 
 #[cfg(test)]
@@ -407,7 +425,7 @@ mod tests {
         let m = estimate(CONFIG, &[]).unwrap();
         assert_eq!(m, setup(CONFIG, &[]).unwrap().sim.info.memory);
         let e = format!("{:#}", setup(&grown(CONFIG), &[]).err().unwrap());
-        assert!(e.contains("at most 4.00 GiB"), "{e}");
+        assert!(e.contains("at most 3.88 GiB"), "{e}");
         assert!(estimate(&grown(CONFIG), &[]).unwrap().peak > BROWSER_LIMIT);
     }
 
@@ -449,7 +467,110 @@ mod tests {
                 .err()
                 .unwrap()
         );
-        assert!(e.contains("at most 4.00 GiB"), "{e}");
+        assert!(e.contains("at most 3.88 GiB"), "{e}");
+    }
+
+    /// The memory line's limit is where set-up refuses: a run between it and the 4 GiB
+    /// WebAssembly can address used to show as fitting ("3.88 GiB of the browser's 4.00 GiB")
+    /// and then be refused.
+    #[test]
+    fn the_estimates_limit_is_where_set_up_refuses() {
+        let limit = with_limit(&estimate(CONFIG, &[]).unwrap())["limit"]
+            .as_u64()
+            .unwrap();
+        assert_eq!(limit, LIMIT);
+        let inversion = settings::edit(
+            CONFIG,
+            &serde_json::json!([{ "path": "inversion.observed", "value": "observed" }]),
+        )
+        .unwrap();
+        let m = estimate_inversion(&inversion).unwrap();
+        assert_eq!(with_limit(&m)["limit"], limit);
+        // At the limit set-up goes ahead, a byte over it refuses.
+        let at = |peak: u64| Memory {
+            peak,
+            ..Memory::default()
+        };
+        assert!(fits(&at(limit), "this run", "elsewhere").is_ok());
+        assert!(fits(&at(limit + 1), "this run", "elsewhere").is_err());
+        // A real run between the limit and WebAssembly's 4 GiB: the line shows it over (red),
+        // and set-up refuses it, before allocating anything.
+        let sized = |nz: usize| CONFIG.replace("[24, 20, 16]", &format!("[400, 400, {nz}]"));
+        let between = (40..400)
+            .map(sized)
+            .find(|text| {
+                let peak = estimate(text, &[]).unwrap().peak;
+                peak > limit && peak <= BROWSER_LIMIT
+            })
+            .expect("a grid between the limit and 4 GiB");
+        let shown = with_limit(&estimate(&between, &[]).unwrap());
+        assert!(shown["peak"].as_u64() > shown["limit"].as_u64());
+        let e = format!("{:#}", setup(&between, &[]).err().unwrap());
+        assert!(e.contains("at most 3.88 GiB"), "{e}");
+    }
+
+    /// The page writes no snapshots, so a volume snapshot's copy, made while one is written,
+    /// costs the browser nothing: not in the estimate, the refusal or the run's info.
+    #[test]
+    fn a_volume_snapshot_costs_the_browser_nothing() {
+        let volume = format!(
+            "{CONFIG}\n[[snapshot]]\nfield = \"vz\"\nplane = \"volume\"\ninterval = 0.01\n\
+             formats = [\"npy\"]"
+        );
+        let cfg = Config::from_toml(&volume).unwrap();
+        let anywhere = memory::estimate(&cfg, Path::new(".")).unwrap();
+        assert!(
+            anywhere.peak > anywhere.resident,
+            "a transient copy elsewhere"
+        );
+        let here = estimate(&volume, &[]).unwrap();
+        assert_eq!(here, estimate(CONFIG, &[]).unwrap());
+        assert_eq!(
+            (here.peak, here.resident),
+            (anywhere.resident, anywhere.resident)
+        );
+        assert!(here.parts.iter().all(|p| !p.transient));
+        let v = setup(&volume, &[]).unwrap();
+        assert_eq!(v.sim.info.memory, here);
+        assert_eq!(v.sim.info.memory_bytes as u64, here.peak);
+    }
+
+    /// Every example fits in the browser, the page's run and, for one with `[inversion]`, the
+    /// FWI tab's inversion of it. One whose model files aren't there (Marmousi2's, before
+    /// `just marmousi2`) is left out, as `build.sh` leaves it out of the page.
+    #[test]
+    fn every_example_fits_the_browser() {
+        let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("../examples");
+        let mut checked = Vec::new();
+        for entry in std::fs::read_dir(&dir).unwrap() {
+            let path = entry.unwrap().path();
+            if path.extension().is_none_or(|e| e != "toml") {
+                continue;
+            }
+            let name = path.file_name().unwrap().to_string_lossy().into_owned();
+            let text = std::fs::read_to_string(&path).unwrap();
+            let files: Option<Vec<(String, Vec<u8>)>> = model_files(&text)
+                .into_iter()
+                .map(|f| std::fs::read(dir.join(&f)).ok().map(|bytes| (f, bytes)))
+                .collect();
+            let Some(files) = files else {
+                eprintln!("leaving out {name}: its model files aren't there");
+                continue;
+            };
+            let m = estimate(&text, &files).unwrap();
+            assert!(m.peak <= LIMIT, "{name} needs {}", memory::human(m.peak));
+            if Config::from_toml(&text).unwrap().inversion.is_some() {
+                let truth = settings::default_truth(&text).unwrap();
+                let (start, _) = settings::synthetic(&text, &truth, "observed").unwrap();
+                let m = estimate_inversion(&start).unwrap();
+                let human = memory::human(m.peak);
+                assert!(m.peak <= LIMIT, "{name}'s inversion needs {human}");
+            }
+            checked.push(name);
+        }
+        for always in ["explosion.toml", "layered.toml", "sphere-inversion.toml"] {
+            assert!(checked.iter().any(|c| c == always), "{always}: {checked:?}");
+        }
     }
 
     #[test]

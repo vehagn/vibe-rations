@@ -63,9 +63,11 @@ solver…". Check:
 - Run produces wavefronts in the section and a gather filling in; there are no console errors;
 - a configuration error (e.g. a misspelt key) shows in the red box and disables Run;
 - the memory line under the example follows the configuration as it is edited (the worker's
-  `estimate` handler, `Simulator.estimateMemory`), and a grid over the 4 GiB WebAssembly can
-  address (e.g. `points = [801, 801, 535]`) turns it red and is refused on Apply, before
-  anything is allocated (`View::new`, `BROWSER_LIMIT`);
+  `estimate` handler, `Simulator.estimateMemory`), and a grid over its limit, the 4 GiB
+  WebAssembly can address less 128 MiB for the program (e.g. `points = [801, 801, 535]`),
+  turns it red and is refused on Apply, before anything is allocated (`setup`; the line and
+  the refusal share `LIMIT` in `web/src/lib.rs`, and leave out a volume snapshot's copy,
+  since the page writes no snapshots);
 - **Settings:** changing a control rewrites the TOML (comments kept), shows Apply/Revert and
   moves the memory line; a TOML that doesn't parse disables the form with the reason;
 - **FWI:** Gradient, then Invert, on the explosion example with the default true model (a
