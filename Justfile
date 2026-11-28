@@ -1,5 +1,6 @@
 # Recipes run inside the dev container, except `dev`, `in`, `serve` and the remote ones
-# (`remote-up`, `remote-update`, `tunnel`), which run on the host.
+# (`remote-up`, `remote-update`, `tunnel`), which run on the host. `web-test` and `web-e2e`
+# need Node 22 (and Playwright), which the dev container hasn't got: run them where those are.
 #
 # The container engine for `just dev` and `just in`, e.g. ENGINE=podman. Any Compose
 # implementation works, e.g. COMPOSE=docker-compose.
@@ -170,6 +171,23 @@ doc:
 [group("web")]
 web:
     web/build.sh
+
+# The page's unit tests in Node: util.js's helpers, and what the WebAssembly in web/dist/pkg
+# hands the page (after `just web`).
+[group("web")]
+web-test: _web-dist
+    node --test 'web/test/*.test.mjs'
+
+# The unit tests, and the built page in headless Chromium through Playwright (web/e2e), served
+# with the production headers; screenshots go to web/e2e/out/. Playwright is installed
+# globally: `npm install --global playwright@1.63.0 && playwright install chromium`.
+[group("web")]
+web-e2e: _web-dist
+    node --test 'web/test/*.test.mjs' 'web/e2e/*.test.mjs'
+
+[private]
+_web-dist:
+    @[ -f "${WEB_DIST:-web/dist}/pkg/vibe_rations_web_bg.wasm" ] || { echo "${WEB_DIST:-web/dist} is not built: run 'just web' (web/build.sh) first" >&2; exit 1; }
 
 # Serves web/dist on the host with the production server and headers, at
 # http://localhost:8088. Build it first with `just in web`.
