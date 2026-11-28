@@ -150,10 +150,12 @@ pins:
         status=1
       fi
     }
-    agree wasm-bindgen '(wasm-bindgen = "=|WASM_BINDGEN_VERSION=)[0-9][0-9.]*' \
-      web/Cargo.toml web/Containerfile Containerfile .devcontainer/Containerfile
+    agree wasm-bindgen '(wasm-bindgen = "=|WASM_BINDGEN_VERSION=|wasm-bindgen@)[0-9][0-9.]*' \
+      web/Cargo.toml web/Containerfile Containerfile .devcontainer/Containerfile \
+      .github/workflows/ci.yaml
     agree "threads nightly" 'nightly-[0-9]{4}-[0-9]{2}-[0-9]{2}' \
-      web/build.sh web/Containerfile Containerfile .devcontainer/Containerfile
+      web/build.sh web/Containerfile Containerfile .devcontainer/Containerfile \
+      .github/workflows/ci.yaml
     agree static-web-server 'static-web-server:[0-9][0-9.]*' web/Containerfile Justfile
     exit $status
 

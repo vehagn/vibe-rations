@@ -29,3 +29,66 @@ jobs:
         with:
           tool: just@${{ env.JUST_VERSION }}
       - run: just ci
+
+  # Whether a change can affect the web page: the web job runs only then.
+  changes:
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+      pull-requests: read
+    outputs:
+      web: ${{ steps.filter.outputs.web }}
+    steps:
+      - uses: actions/checkout@v5
+      - id: filter
+        uses: dorny/paths-filter@v3
+        with:
+          filters: |
+            web:
+              - "web/**"
+              - "src/**"
+              - "examples/**"
+              - "Cargo.*"
+              - "rust-toolchain.toml"
+              - ".cargo/**"
+              - "Justfile"
+              - ".github/workflows/ci.yaml"
+
+  # The page built by web/build.sh, then its unit tests in Node and the page itself in
+  # headless Chromium (`just web-e2e`), keeping the build and the screenshots.
+  web:
+    needs: changes
+    if: needs.changes.outputs.web == 'true'
+    runs-on: ubuntu-24.04
+    env:
+      # The threaded build's nightly, which web/build.sh reads; `just lint` checks the pins agree.
+      WASM_THREADS_TOOLCHAIN: nightly-2026-11-18
+    steps:
+      - uses: actions/checkout@v5
+      - name: Install the Rust toolchains, rust-toolchain.toml's and the nightly for threads
+        run: |
+          rustup toolchain install
+          rustup toolchain install "$WASM_THREADS_TOOLCHAIN" --profile minimal \
+            --component rust-src --target wasm32-unknown-unknown
+      - uses: Swatinem/rust-cache@v2
+      - uses: taiki-e/install-action@v2
+        with:
+          tool: just@${{ env.JUST_VERSION }},wasm-bindgen@0.2.130
+      - uses: actions/setup-node@v5
+        with:
+          node-version: 22
+      # wasm-opt from npm's binaryen: Ubuntu's (108) breaks wasm-bindgen's externref table.
+      - name: Install wasm-opt, and Playwright with Chromium
+        run: |
+          npm install --global binaryen@132.0.0 playwright@1.63.0
+          playwright install --with-deps chromium
+      - run: web/build.sh
+      - run: just web-e2e
+      - if: always()
+        uses: actions/upload-artifact@v5
+        with:
+          name: web
+          path: |
+            web/dist
+            web/e2e/out
+          retention-days: 7
