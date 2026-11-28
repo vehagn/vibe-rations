@@ -120,12 +120,12 @@ impl View {
         *largest = largest.max(clip);
         let clip = clip / gain;
         let (rows, cols) = (capture.shape[0], capture.shape[1]);
-        let factor = (SECTION_PIXELS / rows.max(cols)).clamp(1, 8);
-        let values = upsample(&capture.values, cols, rows, factor);
-        let shade = upsample(&capture.shade, cols, rows, factor);
+        let factor = screen_factor(cols, rows);
+        let (values, width, height) = upsample(&capture.values, cols, rows, factor);
+        let (shade, ..) = upsample(&capture.shade, cols, rows, factor);
         let section = image::Section {
-            width: (cols - 1) * factor + 1,
-            height: (rows - 1) * factor + 1,
+            width,
+            height,
             values: &values,
             clip,
             shade: &shade,
@@ -211,9 +211,8 @@ fn picture(
     colour: impl Fn(&[f32]) -> Vec<u8>,
 ) -> Result<(Vec<u8>, usize, usize)> {
     let (v, w, h) = cut(grid, values, plane, index)?;
-    let factor = (SECTION_PIXELS / w.max(h)).clamp(1, 8);
-    let up = upsample(&v, w, h, factor);
-    Ok((colour(&up), (w - 1) * factor + 1, (h - 1) * factor + 1))
+    let (up, width, height) = upsample(&v, w, h, screen_factor(w, h));
+    Ok((colour(&up), width, height))
 }
 
 /// What a picture of an inversion shows.
@@ -644,31 +643,42 @@ impl InversionView {
     }
 }
 
+/// How many times a section `w` × `h` nodes is scaled up for the screen: to about
+/// [`SECTION_PIXELS`] along its longer side, at most 8.
+fn screen_factor(w: usize, h: usize) -> usize {
+    (SECTION_PIXELS / w.max(h)).clamp(1, 8)
+}
+
 /// Bilinear interpolation of a row-major w × h grid to (w - 1)·f + 1 × (h - 1)·f + 1, which
-/// keeps the original values at every f-th point. Interpolating values rather than colours
-/// keeps zero crossings smooth.
-fn upsample(v: &[f32], w: usize, h: usize, f: usize) -> Vec<f32> {
-    if f == 1 {
-        return v.to_vec();
-    }
+/// keeps the original values at every f-th point, and that width and height. An axis one node
+/// long (xy and yz on a 2D grid) stays one pixel long: only the other is interpolated.
+/// Interpolating values rather than colours keeps zero crossings smooth.
+fn upsample(v: &[f32], w: usize, h: usize, f: usize) -> (Vec<f32>, usize, usize) {
     let (fw, fh) = ((w - 1) * f + 1, (h - 1) * f + 1);
-    // The cell a fine index falls in, and how far across it; the last index ends the last cell.
+    if f == 1 {
+        return (v.to_vec(), fw, fh);
+    }
+    // The nodes either side of a fine index, and how far across; the last index ends the last
+    // cell, and along an axis of one node both are that node.
     let cell = |i: usize, n: usize| {
+        if n == 1 {
+            return (0, 0, 0.0);
+        }
         let c = (i / f).min(n - 2);
-        (c, (i - c * f) as f32 / f as f32)
+        (c, c + 1, (i - c * f) as f32 / f as f32)
     };
     let mut out = Vec::with_capacity(fw * fh);
     for y in 0..fh {
-        let (r, ty) = cell(y, h);
+        let (r0, r1, ty) = cell(y, h);
         for x in 0..fw {
-            let (c, tx) = cell(x, w);
+            let (c0, c1, tx) = cell(x, w);
             let at = |r: usize, c: usize| v[r * w + c];
-            let top = at(r, c) * (1.0 - tx) + at(r, c + 1) * tx;
-            let bottom = at(r + 1, c) * (1.0 - tx) + at(r + 1, c + 1) * tx;
+            let top = at(r0, c0) * (1.0 - tx) + at(r0, c1) * tx;
+            let bottom = at(r1, c0) * (1.0 - tx) + at(r1, c1) * tx;
             out.push(top * (1.0 - ty) + bottom * ty);
         }
     }
-    out
+    (out, fw, fh)
 }
 
 #[cfg(test)]
@@ -742,8 +752,170 @@ mod tests {
     fn upsampling_keeps_the_nodes_and_interpolates_between() {
         let v = [0.0, 2.0, 4.0, 6.0]; // 2 × 2
         let up = upsample(&v, 2, 2, 2);
-        assert_eq!(up, vec![0.0, 1.0, 2.0, 2.0, 3.0, 4.0, 4.0, 5.0, 6.0]);
-        assert_eq!(upsample(&v, 2, 2, 1), v.to_vec());
+        assert_eq!(
+            up,
+            (vec![0.0, 1.0, 2.0, 2.0, 3.0, 4.0, 4.0, 5.0, 6.0], 3, 3)
+        );
+        assert_eq!(upsample(&v, 2, 2, 1), (v.to_vec(), 2, 2));
+        // One node thick: a row or a column is interpolated along its length only.
+        let line = [0.0, 2.0, 4.0];
+        let up = vec![0.0, 1.0, 2.0, 3.0, 4.0];
+        assert_eq!(upsample(&line, 3, 1, 2), (up.clone(), 5, 1), "a row");
+        assert_eq!(upsample(&line, 1, 3, 2), (up, 1, 5), "a column");
+        assert_eq!(upsample(&[5.0], 1, 1, 8), (vec![5.0], 1, 1), "a node");
+    }
+
+    /// [`CONFIG`]'s survey on a 2D grid of 40 × 1 × 30 nodes, everything on the plane y = 0.
+    const CONFIG_2D: &str = r#"
+        [grid]
+        points = [40, 1, 30]
+        spacing = 10.0
+        [time]
+        duration = 0.03
+        [boundary]
+        pml_width = 4
+        [[model.layer]]
+        top = 0.0
+        vp = 2000.0
+        vs = 1000.0
+        rho = 2000.0
+        [[source]]
+        position = [200.0, 0.0, 100.0]
+        explosion = 1e12
+        wavelet = { kind = "ricker", frequency = 20.0 }
+        [receivers]
+        components = ["vx", "vz"]
+        [[receivers.line]]
+        from = [60.0, 0.0, 0.0]
+        to = [330.0, 0.0, 0.0]
+        count = 10
+    "#;
+
+    /// The planes of a 40 × 1 × 30 grid, with an index on each and their size in nodes
+    /// (across, down): xy and yz are one node thick.
+    const PLANES_2D: [(&str, usize, usize, usize); 3] =
+        [("xy", 15, 40, 1), ("xz", 0, 40, 30), ("yz", 20, 1, 30)];
+
+    /// The size of a section `w` × `h` nodes as drawn: scaled up by 600 / 40 → 8, but an axis
+    /// one node long stays one pixel.
+    fn drawn(w: usize, h: usize) -> (usize, usize) {
+        ((w - 1) * 8 + 1, (h - 1) * 8 + 1)
+    }
+
+    /// On a 2D grid every field draws on every plane, including those one node thick (xy and
+    /// yz), which used to read past the end of their single row or column.
+    #[test]
+    fn draws_every_plane_of_a_2d_grid() {
+        let cfg = Config::from_toml(CONFIG_2D).unwrap();
+        let mut v = View::new(Simulation::new(&cfg, Path::new(".")).unwrap());
+        v.advance(20, None).unwrap();
+        for field in ["vx", "vy", "vz", "p"] {
+            for (plane, index, w, h) in PLANES_2D {
+                let f = v.section(field, plane, index, 1.0).unwrap();
+                let (w, h) = drawn(w, h);
+                assert_eq!((f.width, f.height), (w, h), "{field} on {plane}");
+                assert_eq!(f.rgba.len(), w * h * 4, "{field} on {plane}");
+                assert!(f.png().unwrap().starts_with(b"\x89PNG"));
+            }
+        }
+        assert!(v.section("vz", "xz", 0, 1.0).unwrap().clip > 0.0);
+        assert!(v.section("vz", "xz", 1, 1.0).is_err(), "y has one node");
+        assert!(v.section("vz", "yz", 40, 1.0).is_err(), "x has 40 nodes");
+    }
+
+    /// A start and a true model with a faster disc on the grid of [`CONFIG_2D`], sampled alike,
+    /// asking for the gradient alone.
+    fn inversion_pair_2d() -> (Config, Config) {
+        let config = |extra: &str| {
+            Config::from_toml(&format!(
+                r#"
+                [grid]
+                points = [40, 1, 30]
+                spacing = 10.0
+                [time]
+                duration = 0.15
+                dt = 5e-4
+                [boundary]
+                pml_width = 4
+                pml_vp_max = 2700.0
+                [scheme]
+                coefficients = "taylor"
+                [[model.layer]]
+                top = 0.0
+                vp = 2400.0
+                vs = 1300.0
+                rho = 2100.0
+                [[source]]
+                position = [150.0, 0.0, 30.0]
+                force = [0.0, 0.0, 1e9]
+                wavelet = {{ kind = "ricker", frequency = 15.0 }}
+                [receivers]
+                components = ["vx", "vz"]
+                [[receivers.line]]
+                from = [60.0, 0.0, 0.0]
+                to = [330.0, 0.0, 0.0]
+                count = 10
+                {extra}
+                "#
+            ))
+            .unwrap()
+        };
+        (
+            config("[inversion]\nobserved = \"observed\"\niterations = 0\nfixed_above = 40.0"),
+            config(
+                "[[model.sphere]]\ncenter = [200.0, 0.0, 150.0]\nradius = 40.0\n\
+                 vp = 2600.0\nvs = 1450.0\nrho = 2100.0",
+            ),
+        )
+    }
+
+    /// An inversion on a 2D grid pictures every parameter, picture and plane; a plane one node
+    /// thick is a row or column of the xz section's picture, which shares its colour scale.
+    #[test]
+    fn pictures_every_plane_of_a_2d_inversion() {
+        let (start, truth) = inversion_pair_2d();
+        let mut v = InversionView::new(&start, &truth, Path::new(".")).unwrap();
+        while v.advance().unwrap() {}
+        assert!(v.pictures.gradient.iter().any(Option::is_some));
+        for parameter in ["vp", "vs"] {
+            for show in ["model", "update", "true-update", "descent"] {
+                for (plane, index, w, h) in PLANES_2D {
+                    let f = v
+                        .pictures
+                        .section(parameter, show, plane, index, 1.0)
+                        .unwrap();
+                    let (w, h) = drawn(w, h);
+                    assert_eq!((f.width, f.height), (w, h), "{parameter} {show} on {plane}");
+                    assert_eq!(f.rgba.len(), w * h * 4, "{parameter} {show} on {plane}");
+                }
+            }
+        }
+        let picture = |plane: &str, index: usize| {
+            v.pictures
+                .section("vs", "true-update", plane, index, 1.0)
+                .unwrap()
+        };
+        let xz = picture("xz", 0);
+        let pixel = |x: usize, y: usize| &xz.rgba[4 * (y * xz.width + x)..][..4];
+        // z node 15 is the xz picture's row 15 · 8, x node 20 its column 20 · 8.
+        let xy = picture("xy", 15);
+        let yz = picture("yz", 20);
+        assert!(
+            xy.rgba
+                .chunks(4)
+                .enumerate()
+                .all(|(x, p)| p == pixel(x, 120))
+        );
+        assert!(
+            yz.rgba
+                .chunks(4)
+                .enumerate()
+                .all(|(y, p)| p == pixel(160, y))
+        );
+        assert!(
+            yz.rgba.chunks(4).any(|p| p != [255, 255, 255, 255]),
+            "the column crosses the disc"
+        );
     }
 
     #[test]
