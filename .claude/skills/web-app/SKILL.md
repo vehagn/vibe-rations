@@ -48,10 +48,13 @@ in the browser with a `WebAssembly.Table.set` externref error.
 
 Open the page with the built-in browser (`.claude/launch.json` has a `web` entry for
 `preview_start`, `web-node` for serve.mjs where there's no Docker, `web-serve` for
-`vibe-rations serve` with the page (after `cargo build --release`), and `web-running` to
-attach when `just serve` is already up: its container name is taken then). Don't
-`navigate` to it instead: on an origin it didn't open through `launch.json` the pane blocks
-the solver's workers, and the page hangs on "Loading the solver…". Check:
+`vibe-rations serve` with the page where cargo builds into `./target` natively (a cloud or
+CI container, after `cargo build --release`; the dev container builds Linux binaries into a
+volume), `web-serve-mac` for the same from `out/mac/vibe-rations` on the Mac (after
+`just in mac`), and `web-running` to attach when `just serve` is already up: its container
+name is taken then). Don't `navigate` to it instead: on an origin it didn't open through
+`launch.json` the pane blocks the solver's workers, and the page hangs on "Loading the
+solver…". Check:
 
 - served by `just serve`, the Compute switch and the Runs list are hidden (they belong to
   `vibe-rations serve`);

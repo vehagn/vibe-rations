@@ -39,6 +39,20 @@
       "port": 8088
     },
     {
+      "name": "web-serve-mac",
+      "runtimeExecutable": "out/mac/vibe-rations",
+      "runtimeArgs": [
+        "serve",
+        "--listen",
+        "127.0.0.1:8088",
+        "--page",
+        "web/dist",
+        "--data",
+        "out/web-serve"
+      ],
+      "port": 8088
+    },
+    {
       "name": "solver",
       "runtimeExecutable": "docker",
       "runtimeArgs": [
