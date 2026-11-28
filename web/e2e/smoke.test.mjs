@@ -136,12 +136,15 @@ test("lists the commands and downloads the configuration", SLOW, () =>
     await page.click("#tab-command");
     await page.waitForSelector("#commands li code");
     const commands = await page.$$eval("#commands li code", (codes) => codes.map((c) => c.textContent));
+    const file = await page.inputValue("#command-file");
+    // The local run, and the remote one, which also starts `vibe-rations run`.
+    assert.ok(commands.includes(`vibe-rations run ${file}`), `no \`vibe-rations run ${file}\` in ${JSON.stringify(commands)}`);
     assert.ok(
-      commands.some((c) => c.startsWith("vibe-rations run ")),
-      `no \`vibe-rations run\` in ${JSON.stringify(commands)}`,
+      commands.some((c) => c.startsWith("vibe-rations run --remote ") && c.endsWith(` ${file}`)),
+      `no \`vibe-rations run --remote … ${file}\` in ${JSON.stringify(commands)}`,
     );
     const [download] = await Promise.all([page.waitForEvent("download"), page.click("#download-toml")]);
-    assert.equal(download.suggestedFilename(), await page.inputValue("#command-file"));
+    assert.equal(download.suggestedFilename(), file);
     assert.equal(await readFile(await download.path(), "utf8"), await page.inputValue("#editor"));
   }),
 );
