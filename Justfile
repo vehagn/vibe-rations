@@ -175,28 +175,30 @@ web:
     web/build.sh
 
 # The page's unit tests in Node: util.js's helpers, and what the WebAssembly in web/dist/pkg
-# hands the page (after `just web`). Both test recipes exec node, so a signal to `just`
-# reaches the tests and their browser; --test-force-exit ends a run once its tests have,
-# whatever is left open.
+# hands the page. Both test recipes exec node, so a signal to `just` reaches the tests and
+# their browser; --test-force-exit ends a run once its tests have, whatever is left open.
+[doc("The page's unit tests in Node (after `just web`)")]
 [group("web")]
-web-test: _web-dist
+web-test: web-dist
     #!/usr/bin/env bash
     exec node --test --test-force-exit 'web/test/*.test.mjs'
 
 # The unit tests, and the built page in headless Chromium through Playwright (web/e2e), served
 # with the production headers; screenshots go to web/e2e/out/. Playwright is installed
 # globally: `npm install --global playwright@1.63.0 && playwright install chromium`.
+[doc("The unit tests, and the built page in headless Chromium (Playwright)")]
 [group("web")]
-web-e2e: _web-dist
+web-e2e: web-dist
     #!/usr/bin/env bash
     exec node --test --test-force-exit 'web/test/*.test.mjs' 'web/e2e/*.test.mjs'
 
 [private]
-_web-dist:
+web-dist:
     @[ -f "${WEB_DIST:-web/dist}/pkg/vibe_rations_web_bg.wasm" ] || { echo "${WEB_DIST:-web/dist} is not built: run 'just web' (web/build.sh) first" >&2; exit 1; }
 
 # Serves web/dist on the host with the production server and headers, at
 # http://localhost:8088. Build it first with `just in web`.
+[doc("On the host: serve web/dist like production, at http://localhost:8088")]
 [group("web")]
 serve port="8088":
     {{ engine }} run --rm --name vibe-rations-web-dev -p 127.0.0.1:{{ port }}:8080 \
