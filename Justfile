@@ -128,8 +128,9 @@ lint: pins
     cargo clippy --release --package vibe-rations --target aarch64-apple-darwin --all-targets -- -D warnings
 
 # The versions pinned in several files must agree: the wasm-bindgen crate and CLI, the nightly
-# for the threaded web build, and static-web-server's image. A mismatch builds a page that
-# fails at run time, or a different one in each place.
+# for the threaded web build, static-web-server's image, and the Playwright that CI installs
+# and the docs tell you to. A mismatch builds a page that fails at run time, or a different
+# one in each place.
 [private]
 pins:
     #!/usr/bin/env bash
@@ -157,6 +158,8 @@ pins:
       web/build.sh web/Containerfile Containerfile .devcontainer/Containerfile \
       .github/workflows/ci.yaml
     agree static-web-server 'static-web-server:[0-9][0-9.]*' web/Containerfile Justfile
+    agree playwright 'playwright@[0-9]+(\.[0-9]+)*' \
+      .github/workflows/ci.yaml Justfile README.md web/e2e/lib.mjs .claude/skills/web-app/SKILL.md
     exit $status
 
 # Formats the code.
