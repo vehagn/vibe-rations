@@ -212,3 +212,58 @@ test("a finished run can be run again, from its first step", SLOW, () =>
     assert.equal(await page.textContent("#run"), "Run again");
   }),
 );
+
+test("a configuration that fails to set up leaves no picture, and Revert sets up the last that worked", SLOW, () =>
+  withPage("revert", { expectError: true }, async (page) => {
+    await lib.waitReady(page);
+    let mark = await lib.statusMark(page);
+    await lib.applyConfig(page, tiny);
+    await lib.waitStatus(page, "Ready to run", { since: mark });
+    await page.click("#tab-run");
+    mark = await lib.statusMark(page);
+    await page.click("#run");
+    await lib.waitStatus(page, "Done", { since: mark });
+    assert.ok((await lib.canvasColours(page, "#section")) > 100, "no wavefield to begin with");
+    const bad = tiny.replace(/^duration =/m, "durration =");
+    assert.notEqual(bad, tiny);
+    mark = await lib.statusMark(page);
+    await lib.applyConfig(page, bad);
+    await lib.waitStatus(page, "Configuration error", { since: mark, error: true });
+    // Nothing is set up: the run before is gone, picture, numbers and all.
+    assert.ok((await lib.canvasColours(page, "#section")) <= 1, "the picture of the run before is still there");
+    assert.equal(await page.textContent("#stat-step"), "–");
+    assert.equal(await page.textContent("#info"), "");
+    assert.ok(await page.isDisabled("#run"));
+    // The text that failed isn't what is set up, so Apply and Revert stay.
+    assert.ok(await page.isVisible("#changes"));
+    mark = await lib.statusMark(page);
+    await page.click("#revert");
+    await lib.waitStatus(page, "Ready to run", { since: mark, error: true });
+    assert.equal(await page.inputValue("#editor"), tiny);
+    assert.ok(await page.isHidden("#changes"));
+    assert.ok(await page.isHidden("#error"));
+    assert.match(await page.textContent("#info"), /41 × 41 × 31 nodes/);
+    assert.ok(await page.isEnabled("#run"));
+  }),
+);
+
+test("an edit to the inversion alone leaves nothing to apply; Apply stays in view", SLOW, () =>
+  withPage("inversion-edit", {}, async (page) => {
+    await lib.waitReady(page);
+    await page.click("#tab-fwi");
+    const iterations = '#fwi [data-inversion="iterations"]';
+    await page.fill(iterations, "3");
+    await page.press(iterations, "Tab");
+    assert.match(await page.inputValue("#editor"), /^iterations = 3$/m);
+    assert.ok(await page.isHidden("#changes"), "an [inversion] edit shows Apply");
+    // An edit to the run does, and Apply stays in view down the Settings tab.
+    await page.click("#tab-settings");
+    const nx = '[data-path="grid.points"][data-index="0"]';
+    await page.fill(nx, "61");
+    await page.press(nx, "Tab");
+    await page.waitForSelector("#changes:not([hidden])");
+    await page.evaluate(() => window.scrollTo(0, document.documentElement.scrollHeight));
+    const [top, bottom, height] = await page.$eval("#apply", (b) => [b.getBoundingClientRect().top, b.getBoundingClientRect().bottom, innerHeight]);
+    assert.ok(top >= 0 && bottom <= height, `Apply is at ${top}–${bottom} px in a ${height} px window`);
+  }),
+);

@@ -5,7 +5,7 @@
 // and the Command tab (commands.js) shows how to run it without the page.
 
 import { RemoteSolver, findServer, listRuns } from "./remote.js";
-import { ready as configReady, defaultTruth, modelOf } from "./config.js";
+import { ready as configReady, defaultTruth, forwardPart, modelOf } from "./config.js";
 import { initForm, refreshForm, settings } from "./form.js";
 import { initCommands, nameCommands, refreshCommands } from "./commands.js";
 import * as fwi from "./fwi.js";
@@ -34,8 +34,10 @@ const state = {
   clip: 0,
   step: 0,
   totalSteps: 0,
-  // The configuration the solver has set up, to tell edits from it.
+  // The configuration the solver has set up, to tell edits from it, and the one it is setting
+  // up, if any.
   loaded: null,
+  loading: null,
   // The run on the server, and the inversion there, for the commands.
   runId: null,
   inversionId: null,
@@ -117,9 +119,10 @@ const on = {
       // An attached run: show its configuration, and its example if it is one.
       if ([...$("#example").options].some((o) => o.value === name)) $("#example").value = name;
       setText(toml);
-      state.loaded = toml;
       $("#example-description").textContent = describe(toml);
     }
+    state.loaded = toml ?? state.loading ?? state.loaded;
+    state.loading = null;
     state.runId = id ?? null;
     if (state.compute === "server") refreshRuns();
     state.info = info;
@@ -220,6 +223,13 @@ const on = {
     if (during === "load") {
       state.restarting = null;
       state.runAfterLoad = false;
+      // Nothing is set up now: the run before went first. Its numbers go with it.
+      if (state.loading !== null) {
+        state.loading = null;
+        showInfo(null);
+        updateProgress(null);
+      }
+      markEdited();
       setStatus("error", "Configuration error");
     }
     if (during === "run" || during === "invert") setStatus("error", "Stopped");
@@ -301,10 +311,21 @@ function edited({ wait = 0 } = {}) {
   else run();
 }
 
-/// Shows Apply and Revert while the configuration differs from the one set up (or, with
-/// nothing set up yet, while there is one).
+/// Shows Apply and Revert while the configuration would run differently from the one set up
+/// (or being set up; with nothing set up yet, while there is one). An edit to [inversion]
+/// alone changes nothing to apply: the FWI tab reads the text as it is.
 function markEdited() {
-  $("#changes").hidden = editor().value === (state.loaded ?? "");
+  $("#changes").hidden = sameRun(editor().value, state.loading ?? state.loaded ?? "");
+}
+
+/// Whether two configurations run the same forward simulation.
+function sameRun(a, b) {
+  if (a === b) return true;
+  try {
+    return forwardPart(a) === forwardPart(b);
+  } catch {
+    return false; // not TOML
+  }
 }
 
 /// Asks the solver what a configuration would need in memory; the latest answer is shown.
@@ -317,11 +338,13 @@ function load(toml) {
   state.runAfterLoad = false;
   estimate(toml);
   state.info = null;
-  state.loaded = toml;
+  state.loading = toml;
   markEdited();
+  // The pictures of the run before go with it, set-up or not.
   state.section?.bitmap.close();
   state.gather?.bitmap.close();
   state.section = state.gather = null;
+  draw();
   $("#run").disabled = true;
   setStatus("busy", "Setting up");
   worker.postMessage({ type: "load", toml, name: $("#example").value || "page.toml" });
@@ -443,7 +466,11 @@ $("#apply").addEventListener("click", () => {
   $("#example-description").textContent = describe(editor().value);
   load(editor().value);
 });
-$("#revert").addEventListener("click", () => setText(state.loaded));
+$("#revert").addEventListener("click", () => {
+  setText(state.loaded ?? "");
+  // After a set-up that failed nothing is set up: set the last one that worked up again.
+  if (state.loaded && !state.info && state.loading === null) load(state.loaded);
+});
 $("#reset").addEventListener("click", () => load(editor().value));
 for (const input of document.querySelectorAll('input[name="compute"]')) {
   input.addEventListener("change", () => {
@@ -551,7 +578,13 @@ function drawGather() {
 
 // ---------------------------------------------------------------------------- panels
 
+/// The run's grid, model and accuracy; none (null) when nothing is set up.
 function showInfo(info) {
+  if (!info) {
+    $("#info").replaceChildren();
+    $("#warnings").replaceChildren();
+    return;
+  }
   const [nx, ny, nz] = info.points;
   const rows = [
     ["Grid", `${nx} × ${ny} × ${nz} nodes`],
@@ -575,7 +608,14 @@ function showInfo(info) {
   $("#warnings").replaceChildren(...info.warnings.map((w) => el("li", { textContent: w })));
 }
 
-function updateProgress({ step, totalSteps, time, speed }) {
+/// The run's progress; none (null) when nothing is set up.
+function updateProgress(progress) {
+  if (!progress) {
+    $("#progress").value = 0;
+    for (const id of ["#stat-time", "#stat-step", "#stat-speed", "#stat-left"]) $(id).textContent = "–";
+    return;
+  }
+  const { step, totalSteps, time, speed } = progress;
   $("#progress").value = totalSteps ? step / totalSteps : 0;
   $("#stat-time").textContent = `${time.toFixed(3)} / ${(state.info?.duration ?? 0).toFixed(3)} s`;
   $("#stat-step").textContent = `${step} / ${totalSteps}`;

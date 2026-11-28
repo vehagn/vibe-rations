@@ -28,13 +28,17 @@
             <summary id="memory-total"></summary>
             <dl id="memory-parts" class="info"></dl>
           </details>
+        </section>
+
+        <!-- Kept in view while the tabs below scroll: what isn't applied yet, and what failed. -->
+        <div class="pending">
           <div id="changes" class="changes" hidden>
             <span>Edited, not applied yet</span>
             <button id="apply" class="primary">Apply</button>
             <button id="revert">Revert</button>
           </div>
           <div id="error" class="error" role="alert" hidden></div>
-        </section>
+        </div>
 
         <nav class="tabs" role="tablist" aria-label="Panels">
           <button role="tab" id="tab-run" data-tab="run" aria-selected="true">Run</button>

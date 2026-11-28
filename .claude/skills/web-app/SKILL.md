@@ -72,8 +72,11 @@ solver…". Check:
   turns it red and is refused on Apply, before anything is allocated (`setup`; the line and
   the refusal share `LIMIT` in `web/src/lib.rs`, and leave out a volume snapshot's copy,
   since the page writes no snapshots);
-- **Settings:** changing a control rewrites the TOML (comments kept), shows Apply/Revert and
-  moves the memory line; a TOML that doesn't parse disables the form with the reason;
+- **Settings:** changing a control rewrites the TOML (comments kept), shows Apply/Revert
+  (kept in view down the tab) and moves the memory line; an edit to `[inversion]` alone (the
+  FWI tab's controls) shows none, since the run's `forwardPart` is unchanged; a TOML that
+  doesn't parse disables the form with the reason; a set-up that fails clears the picture and
+  the run's numbers, and Revert sets the last configuration that worked up again;
 - **FWI:** Gradient, then Invert, on the explosion example with the default true model (a
   sphere): the stage line counts shots, the start and iterations, the history table and the
   misfit chart fill in, and the inversion panel draws the update, the true update, the model
@@ -113,7 +116,8 @@ just web-e2e       # those, then the page in headless Chromium (under a minute)
   presses of Space, configurations applied during a live run, a load dropping an inversion,
   the page's or the solver's WebAssembly not arriving (`route.abort`: "Could not start"),
   no list of examples, a worker that dies (an uncaught exception, or a `fatal` error)
-  being started again with the configuration it had, and Run again after Done.
+  being started again with the configuration it had, Run again after Done, a bad Apply then
+  Revert, and an `[inversion]` edit that leaves nothing to apply.
 - `lib.mjs` has the helpers: `openPage`, `pageErrors`, `statusMark`, `waitStatus` (every
   status the page shows is logged, so wait for one that follows an action with
   `since: await statusMark(page)`), `waitReady` (the first "Ready to run", within 20 s),
