@@ -79,7 +79,8 @@ so it costs next to nothing to host.
 
 The configuration's TOML is the whole story, and four tabs work on it:
 
-- **Run**: run, pause, the section, the gather, the run's grid and accuracy, downloads.
+- **Run**: run, pause, run again once done, the section, the gather, the run's grid and
+  accuracy, downloads.
 - **Settings**: the common settings as controls that write into the TOML, keeping its
   comments: grid points and spacing, duration, a Courant fraction or a fixed $\Delta t$,
   stencil order, Taylor or optimised coefficients, the time-dispersion transform, absorbing

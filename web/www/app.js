@@ -133,11 +133,17 @@ const on = {
     showInfo(info);
     state.step = 0;
     state.totalSteps = info.steps;
+    state.done = false;
     updateProgress({ step: 0, totalSteps: info.steps, time: 0, speed: 0 });
+    $("#run").textContent = "Run";
     setStatus("ready", "Ready to run");
     markEdited();
     refreshCommands();
     sendView();
+    if (state.runAfterLoad) {
+      state.runAfterLoad = false;
+      ask("run");
+    }
   },
   state({ running, done, id }) {
     // While a run or pause is on its way, states sent before it was handled are out of date.
@@ -147,10 +153,12 @@ const on = {
     }
     if (state.compute === "server" && state.running && !running) refreshRuns();
     state.running = running;
-    $("#run").textContent = running ? "Pause" : state.step > 0 && !done ? "Resume" : "Run";
-    $("#run").disabled = !state.info || (done ?? false) || state.step >= state.totalSteps;
+    // A finished run can be run again: set up afresh, then run.
+    state.done = !running && Boolean(done || (state.totalSteps && state.step >= state.totalSteps));
+    $("#run").textContent = running ? "Pause" : state.done ? "Run again" : state.step > 0 ? "Resume" : "Run";
+    $("#run").disabled = !state.info;
     if (running) setStatus("running", "Running");
-    else if (done || (state.totalSteps && state.step >= state.totalSteps)) setStatus("done", "Done");
+    else if (state.done) setStatus("done", "Done");
     else if (state.info) setStatus("ready", state.step > 0 ? "Paused" : "Ready to run");
   },
   frame(f) {
@@ -211,6 +219,7 @@ const on = {
     showError(what ? `${what}: ${message}` : message);
     if (during === "load") {
       state.restarting = null;
+      state.runAfterLoad = false;
       setStatus("error", "Configuration error");
     }
     if (during === "run" || during === "invert") setStatus("error", "Stopped");
@@ -305,6 +314,7 @@ function estimate(toml) {
 }
 
 function load(toml) {
+  state.runAfterLoad = false;
   estimate(toml);
   state.info = null;
   state.loaded = toml;
@@ -458,13 +468,20 @@ $("#server-runs").addEventListener("change", (e) => {
 editor().addEventListener("input", () => edited({ wait: 300 }));
 $("#run").addEventListener("click", () => {
   // Each click asks for the opposite of the one before, at once: the solver's answers come
-  // later, and two quick clicks must not both ask it to run. The answer to the latest
-  // request carries its id.
-  const type = state.running ? "pause" : "run";
-  state.running = !state.running;
+  // later, and two quick clicks must not both ask it to run. Run again sets the run up afresh
+  // and runs it once it is.
+  if (state.running) return ask("pause");
+  if (!state.done) return ask("run");
+  load(state.loaded);
+  state.runAfterLoad = true;
+});
+
+/// Asks the solver to run or pause; the answer to the latest request carries its id.
+function ask(type) {
+  state.running = type === "run";
   state.asked = (state.requests += 1);
   worker.postMessage({ type, id: state.asked });
-});
+}
 document.addEventListener("keydown", (e) => {
   if (e.key === " " && !["TEXTAREA", "INPUT", "SELECT", "BUTTON"].includes(document.activeElement?.tagName)) {
     e.preventDefault();

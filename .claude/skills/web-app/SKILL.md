@@ -112,8 +112,8 @@ just web-e2e       # those, then the page in headless Chromium (under a minute)
 - `web/e2e/robust.test.mjs` checks the page under what has gone wrong before: six quick
   presses of Space, configurations applied during a live run, a load dropping an inversion,
   the page's or the solver's WebAssembly not arriving (`route.abort`: "Could not start"),
-  no list of examples, and a worker that dies (an uncaught exception, or a `fatal` error)
-  being started again with the configuration it had.
+  no list of examples, a worker that dies (an uncaught exception, or a `fatal` error)
+  being started again with the configuration it had, and Run again after Done.
 - `lib.mjs` has the helpers: `openPage`, `pageErrors`, `statusMark`, `waitStatus` (every
   status the page shows is logged, so wait for one that follows an action with
   `since: await statusMark(page)`), `waitReady` (the first "Ready to run", within 20 s),
@@ -146,7 +146,8 @@ background page and is throttled tenfold or more. Expect ~51 Mcell/s on one thre
 ~230 on ten (Apple Silicon). Native timings of `View` methods are a reliable alternative:
 drawing a section costs ~2 ms.
 
-Driving it from scripts: `#run` toggles run and pause, `#reset` reloads the configuration,
+Driving it from scripts: `#run` toggles run and pause (and, once the run is done, reads "Run
+again": it sets the configuration up afresh and runs it), `#reset` reloads the configuration,
 `#editor` and `#apply` hold and apply the TOML (dispatch an `input` event on `#editor` after
 setting it, so the form and memory follow), the tabs are `#tab-run`, `#tab-settings`,
 `#tab-fwi` and `#tab-command`, `#fwi-gradient`, `#fwi-run` and `#fwi-stop` drive the

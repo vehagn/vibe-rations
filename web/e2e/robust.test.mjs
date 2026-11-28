@@ -186,3 +186,29 @@ test("a solver that dies is started again with the configuration it had", SLOW, 
     await lib.waitStep(page, 20, { error: true });
   }),
 );
+
+test("a finished run can be run again, from its first step", SLOW, () =>
+  withPage("run-again", {}, async (page) => {
+    await lib.waitReady(page);
+    let mark = await lib.statusMark(page);
+    await lib.applyConfig(page, tiny);
+    await lib.waitStatus(page, "Ready to run", { since: mark });
+    await page.click("#tab-run");
+    mark = await lib.statusMark(page);
+    await page.click("#run");
+    await lib.waitStatus(page, "Done", { since: mark });
+    const [done, total] = await lib.steps(page);
+    assert.equal(done, total);
+    assert.equal(await page.textContent("#run"), "Run again");
+    assert.ok(await page.isEnabled("#run"));
+    // Set up afresh, then run: from the first step, not the last.
+    mark = await lib.statusMark(page);
+    await page.click("#run");
+    await lib.waitStatus(page, "Running", { since: mark });
+    assert.ok((await step(page)) < total, "the run didn't start again from its first step");
+    const seen = (await page.evaluate(() => window.__statuses)).slice(mark);
+    assert.ok(seen.indexOf("Setting up") >= 0 && seen.indexOf("Setting up") < seen.indexOf("Running"), JSON.stringify(seen));
+    await lib.waitStatus(page, "Done", { since: mark });
+    assert.equal(await page.textContent("#run"), "Run again");
+  }),
+);
