@@ -60,6 +60,8 @@ jobs:
     needs: changes
     if: needs.changes.outputs.web == 'true'
     runs-on: ubuntu-24.04
+    # A few minutes when it works; a hung browser or page shouldn't hold the runner for hours.
+    timeout-minutes: 30
     env:
       # The threaded build's nightly, which web/build.sh reads; `just lint` checks the pins agree.
       WASM_THREADS_TOOLCHAIN: nightly-2026-11-18
