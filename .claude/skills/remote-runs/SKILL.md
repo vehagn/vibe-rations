@@ -73,6 +73,11 @@ fail the same way; a real browser doesn't.
   (not `.state.lock()`), so requests take turns with the scheduler: std's Mutex isn't fair.
   Status must answer in milliseconds during a run; check it with curl's
   `-w "%{time_starttransfer}"` against a headless run.
+- **A panic in a request answers 500 and the server carries on** (`guarded` around `route`;
+  every lock through `lock`/`try_lock`, which take a poisoned mutex back). Requests only
+  draw, read or replace what a run holds, so a panic leaves it whole; with `.lock().unwrap()`
+  one bad picture (a 2D grid's xy section, once) stopped its run for good. Don't unwrap a
+  lock in server.rs.
 - **Headless is inferred, not set:** a run is watched while picture requests (`section`,
   `gather`) keep coming, within `WATCH_WINDOW`. Don't add a flag clients must remember to
   clear.
@@ -84,4 +89,4 @@ fail the same way; a real browser doesn't.
 
 `cargo test --release --test remote` starts real server processes on free ports: remote vs
 local traces, model-file uploads, pause/resume, reattach from a second connection, deletion,
-refusals, and a restart.
+refusals, a restart, and a 2D run's one-node-thick planes drawn while it carries on.

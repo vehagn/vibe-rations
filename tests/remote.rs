@@ -361,6 +361,88 @@ fn runs_outlast_their_clients_and_the_server() {
     fs::remove_dir_all(dir).unwrap();
 }
 
+/// A 2D run (one node across y) with no snapshots.
+const CONFIG_2D: &str = r#"
+[grid]
+points = [40, 1, 30]
+spacing = 10.0
+[time]
+duration = 0.05
+[boundary]
+pml_width = 6
+[[model.layer]]
+top = 0.0
+vp = 2000.0
+vs = 1000.0
+rho = 2000.0
+[[source]]
+position = [200.0, 0.0, 100.0]
+explosion = 1e12
+wavelet = { kind = "ricker", frequency = 10.0 }
+[receivers]
+components = ["vz", "p"]
+[[receivers.line]]
+from = [100.0, 0.0, 0.0]
+to = [300.0, 0.0, 0.0]
+count = 4
+"#;
+
+/// A 2D run's planes one node thick draw, and the run carries on. Their pictures once panicked
+/// the request, and the panic poisoned the run's lock: it never stepped again and every later
+/// picture of it failed.
+#[test]
+fn a_2d_run_draws_its_thin_planes_and_carries_on() {
+    let dir = scratch("thin");
+    let server = Server::start(&dir.join("data"), None);
+    let u = &server.url;
+    let agent: ureq::Agent = ureq::Agent::config_builder()
+        .http_status_as_error(false)
+        .build()
+        .into();
+    let mut created = agent
+        .post(&format!("{u}/api/runs?name=2d.toml"))
+        .send(CONFIG_2D)
+        .unwrap();
+    let body = created.body_mut().read_to_string().unwrap();
+    let id = serde_json::from_str::<serde_json::Value>(&body).unwrap()["id"]
+        .as_str()
+        .unwrap()
+        .to_string();
+    let started = agent
+        .post(&format!("{u}/api/runs/{id}/start?paused=true"))
+        .send("")
+        .unwrap();
+    assert_eq!(started.status().as_u16(), 200);
+    let section = |plane: &str, index: usize| {
+        let mut r = agent
+            .get(&format!(
+                "{u}/api/runs/{id}/section?field=vz&plane={plane}&index={index}"
+            ))
+            .call()
+            .unwrap();
+        let code = r.status().as_u16();
+        (code, r.body_mut().read_to_vec().unwrap())
+    };
+    for (plane, index) in [("xy", 5), ("yz", 20), ("xz", 0)] {
+        let (code, png) = section(plane, index);
+        assert_eq!(code, 200, "{plane}: {}", String::from_utf8_lossy(&png));
+        assert!(png.starts_with(b"\x89PNG"), "{plane}");
+    }
+    let r = server.client();
+    assert_eq!(r.status(&id).unwrap().phase, Phase::Paused);
+    let resumed = agent
+        .post(&format!("{u}/api/runs/{id}/resume"))
+        .send("")
+        .unwrap();
+    assert_eq!(resumed.status().as_u16(), 200);
+    let end = r.follow(&id, false).unwrap();
+    assert_eq!(end.phase, Phase::Done, "{:?}", end.error);
+    assert_eq!(end.step, end.total_steps);
+    assert_eq!(section("xy", 5).0, 200);
+    drop(server);
+    fs::remove_dir_all(dir).unwrap();
+}
+
 /// A headless run steps in long chunks, but its status answers at once throughout: std's
 /// Mutex isn't fair, and with the status under the wavefield's lock a request once waited out
 /// a whole run.

@@ -40,9 +40,10 @@ use std::collections::hash_map::RandomState;
 use std::fs::{self, File};
 use std::hash::{BuildHasher, Hasher};
 use std::io;
+use std::panic::{self, AssertUnwindSafe};
 use std::path::{Component as PathPart, Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
-use std::sync::{Arc, Condvar, Mutex, MutexGuard};
+use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError, TryLockError};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use anyhow::{Context, Result, anyhow};
@@ -251,13 +252,13 @@ impl Run {
     }
 
     fn shared(&self) -> MutexGuard<'_, Shared> {
-        self.shared.lock().unwrap()
+        lock(&self.shared)
     }
 
     /// The wavefield, ahead of the scheduler's next chunk.
     fn state(&self) -> MutexGuard<'_, State> {
         self.waiting.fetch_add(1, Ordering::SeqCst);
-        let guard = self.state.lock().unwrap();
+        let guard = lock(&self.state);
         self.waiting.fetch_sub(1, Ordering::SeqCst);
         guard
     }
@@ -290,6 +291,23 @@ impl Run {
     }
 }
 
+/// Locks `m` even if a thread panicked holding it. Requests only draw, read or replace what a
+/// run holds, so a panic part-way through one (a picture the drawing code gets wrong) leaves it
+/// whole; treating the poison as fatal stopped the run for good and failed every later
+/// request for it.
+fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
+    m.lock().unwrap_or_else(PoisonError::into_inner)
+}
+
+/// [`lock`] if nobody holds `m` now.
+fn try_lock<T>(m: &Mutex<T>) -> Option<MutexGuard<'_, T>> {
+    match m.try_lock() {
+        Ok(guard) => Some(guard),
+        Err(TryLockError::Poisoned(e)) => Some(e.into_inner()),
+        Err(TryLockError::WouldBlock) => None,
+    }
+}
+
 struct Server {
     data: PathBuf,
     page: Option<PathBuf>,
@@ -318,7 +336,7 @@ pub fn serve(opts: Options) -> Result<()> {
         .map_or(opts.listen.clone(), |a| a.to_string());
     eprintln!(
         "serving on http://{bound}: {} run(s) in {}",
-        server.runs.lock().unwrap().len(),
+        lock(&server.runs).len(),
         server.data.display()
     );
     let s = server.clone();
@@ -374,7 +392,7 @@ enum Turn {
 /// Steps every running run a chunk at a time, in turn, sleeping while none is.
 fn schedule(server: &Server) {
     loop {
-        let all: Vec<Arc<Run>> = server.runs.lock().unwrap().values().cloned().collect();
+        let all: Vec<Arc<Run>> = lock(&server.runs).values().cloned().collect();
         let watched = all.iter().any(|r| {
             let s = r.shared();
             s.status.phase == Phase::Running && s.watched()
@@ -390,7 +408,7 @@ fn schedule(server: &Server) {
         if !stepped && yielded {
             std::thread::sleep(Duration::from_millis(1));
         } else if !stepped {
-            let runs = server.runs.lock().unwrap();
+            let runs = lock(&server.runs);
             let _ = server.wake.wait_timeout(runs, Duration::from_millis(500));
         }
     }
@@ -411,7 +429,7 @@ impl Run {
         if self.waiting.load(Ordering::SeqCst) > 0 {
             return Turn::Yielded;
         }
-        let Ok(mut guard) = self.state.try_lock() else {
+        let Some(mut guard) = try_lock(&self.state) else {
             return Turn::Yielded;
         };
         let State {
@@ -528,7 +546,7 @@ fn handle(server: &Server, mut request: Request) {
         Method::Head => Method::Get,
         m => m.clone(),
     };
-    let reply = route(server, &method, &parts, &query, &mut request);
+    let reply = guarded(|| route(server, &method, &parts, &query, &mut request));
     if server.log {
         let code = match &reply {
             Ok(Reply::Empty) => 204,
@@ -576,6 +594,19 @@ fn handle(server: &Server, mut request: Request) {
             vec![],
         ),
     };
+}
+
+/// What `f` answers, or a 500 if it panics, so that the client hears why and the server goes on
+/// (with the locks it held taken back by [`lock`]).
+fn guarded(f: impl FnOnce() -> Result<Reply, Error>) -> Result<Reply, Error> {
+    panic::catch_unwind(AssertUnwindSafe(f)).unwrap_or_else(|payload| {
+        let message = payload
+            .downcast_ref::<&str>()
+            .copied()
+            .or_else(|| payload.downcast_ref::<String>().map(String::as_str))
+            .unwrap_or("a panic");
+        Err(Error(500, format!("the server failed: {message}")))
+    })
 }
 
 fn respond(
@@ -634,7 +665,7 @@ fn route(
             Ok(Reply::Json(value))
         }
         (Get, ["api", "runs"]) => {
-            let runs: Vec<Arc<Run>> = server.runs.lock().unwrap().values().cloned().collect();
+            let runs: Vec<Arc<Run>> = lock(&server.runs).values().cloned().collect();
             let mut list: Vec<Status> = runs.iter().map(|r| status(r)).collect();
             list.sort_by(|a, b| b.created.cmp(&a.created).then(b.id.cmp(&a.id)));
             Ok(Reply::Json(serde_json::to_value(list).expect("serialises")))
@@ -645,10 +676,7 @@ fn route(
         }
         (Get, ["api", "runs", id]) => Ok(json(&status(&*find(server, id)?))),
         (Delete, ["api", "runs", id]) => {
-            let run = server
-                .runs
-                .lock()
-                .unwrap()
+            let run = lock(&server.runs)
                 .remove(*id)
                 .ok_or_else(|| not_found("such run"))?;
             run.deleted.store(true, Ordering::SeqCst);
@@ -807,10 +835,7 @@ fn json(status: &Status) -> Reply {
 }
 
 fn find(server: &Server, id: &str) -> Result<Arc<Run>, Error> {
-    server
-        .runs
-        .lock()
-        .unwrap()
+    lock(&server.runs)
         .get(id)
         .cloned()
         .ok_or_else(|| not_found("such run"))
@@ -898,7 +923,7 @@ fn create(server: &Server, name: &str, toml: &str, kind: Kind) -> Result<Status,
     };
     let run = Run::new(dir, status.clone());
     run.save(&status);
-    server.runs.lock().unwrap().insert(id, Arc::new(run));
+    lock(&server.runs).insert(id, Arc::new(run));
     Ok(status)
 }
 
@@ -1064,7 +1089,7 @@ fn invert(run: &Run, mut view: InversionView) {
 /// Frees the wavefields of finished runs, oldest first, until about `wanted` bytes are free
 /// or none is left; returns what it freed.
 fn evict(server: &Server, keep: &Arc<Run>, wanted: u64) -> u64 {
-    let mut runs: Vec<Arc<Run>> = server.runs.lock().unwrap().values().cloned().collect();
+    let mut runs: Vec<Arc<Run>> = lock(&server.runs).values().cloned().collect();
     runs.sort_by_key(|r| r.shared().status.created);
     let mut freed = 0;
     for r in runs {
@@ -1074,7 +1099,7 @@ fn evict(server: &Server, keep: &Arc<Run>, wanted: u64) -> u64 {
         if !r.shared().status.phase.finished() {
             continue;
         }
-        let Ok(mut st) = r.state.try_lock() else {
+        let Some(mut st) = try_lock(&r.state) else {
             continue;
         };
         let pictures = st.pictures.take().map_or(0, |p| p.memory_bytes() as u64);
@@ -1213,6 +1238,67 @@ mod tests {
         for bad in ["../etc/passwd", "/etc/passwd", "a/../../b", ""] {
             assert!(relative(bad).is_err(), "{bad}");
         }
+    }
+
+    /// A handler's panic answers 500 with its message, instead of dropping the request.
+    #[test]
+    fn a_panic_in_a_request_answers_500() {
+        match guarded(|| panic!("drawing went wrong")) {
+            Err(Error(500, m)) => assert!(m.contains("drawing went wrong"), "{m}"),
+            _ => panic!("a panic should answer 500"),
+        }
+        let index = 3;
+        match guarded(|| panic!("plane {index} is wrong")) {
+            Err(Error(500, m)) => assert!(m.contains("plane 3 is wrong"), "{m}"),
+            _ => panic!("a panic should answer 500"),
+        }
+        assert!(matches!(guarded(|| Ok(Reply::Empty)), Ok(Reply::Empty)));
+    }
+
+    /// A panic while a request holds a run's wavefield poisons its lock: the run still steps
+    /// and draws. It used to yield its turn for ever and fail every later request for it.
+    #[test]
+    fn a_run_outlives_a_panic_under_its_lock() {
+        let cfg = Config::from_toml(
+            "[grid]\npoints = [20, 1, 16]\nspacing = 10.0\n[time]\nduration = 0.02\n[boundary]\npml_width = 4\n\
+             [[model.layer]]\ntop = 0.0\nvp = 2000.0\nvs = 1000.0\nrho = 2000.0\n\
+             [[source]]\nposition = [100.0, 0.0, 80.0]\nexplosion = 1e12\n\
+             wavelet = { kind = \"ricker\", frequency = 20.0 }",
+        )
+        .unwrap();
+        let view = View::new(Simulation::new(&cfg, Path::new(".")).unwrap());
+        let status = Status {
+            id: "poisoned".into(),
+            name: "poisoned.toml".into(),
+            phase: Phase::Running,
+            created: 0,
+            step: 0,
+            total_steps: view.sim.steps,
+            time: 0.0,
+            speed: 0.0,
+            needs: vec![],
+            error: None,
+            info: None,
+            live: true,
+            headless: false,
+            kind: Kind::Run,
+            inversion: None,
+        };
+        // Nowhere to save its status, which saving tolerates.
+        let run = Arc::new(Run::new(PathBuf::from("/nonexistent/vibe-rations"), status));
+        run.state().view = Some(view);
+        let r = run.clone();
+        let panicked = std::thread::spawn(move || {
+            let _held = r.state();
+            panic!("a picture went wrong");
+        })
+        .join();
+        assert!(panicked.is_err() && run.state.is_poisoned());
+        assert!(matches!(run.step(false), Turn::Stepped));
+        assert_eq!(run.status().step, 1);
+        let mut st = run.state();
+        let view = st.view.as_mut().unwrap();
+        assert!(view.section("vz", "xz", 0, 1.0).is_ok());
     }
 
     #[test]
