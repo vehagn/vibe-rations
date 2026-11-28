@@ -51,15 +51,45 @@ if (askedThreads) workerUrl.searchParams.set("threads", askedThreads);
 let worker;
 
 /// Starts the solver: "browser" (WebAssembly here) or "server" (the one that served the page).
+/// Only the solver started last is listened to.
 function useSolver(kind) {
   worker?.terminate();
-  worker = kind === "server" ? new RemoteSolver() : new Worker(workerUrl, { type: "module" });
-  worker.onmessage = ({ data }) => on[data.type]?.(data);
-  worker.onerror = (e) => showError(`The solver failed to start: ${e.message}`);
+  const solver = kind === "server" ? new RemoteSolver() : new Worker(workerUrl, { type: "module" });
+  worker = solver;
+  solver.onmessage = ({ data }) => solver === worker && on[data.type]?.(data);
+  // An exception the worker didn't catch, or a script that didn't load (an Event, no message).
+  solver.onerror = (e) => {
+    e.preventDefault?.();
+    if (solver === worker) died(e.message || "its script didn't load");
+  };
   state.compute = kind;
+  state.ready = false;
+  state.running = false;
   state.runId = state.inversionId = null;
   state.asked = null;
   $("#server-runs-field").hidden = kind !== "server";
+}
+
+/// The solver broke: an exception it didn't catch, or WebAssembly that trapped, after which
+/// nothing in it can be trusted. A new one takes its place and sets up the configuration the
+/// old one had, unless the old one never started, or broke again before setting it up.
+function died(message) {
+  if (!state.ready || state.restarting) return couldNotStart(message);
+  state.restarting = message;
+  state.info = null;
+  $("#run").disabled = true;
+  fwi.showStatus({ status: null, running: false, cleared: true });
+  setStatus("busy", "Starting the solver again");
+  showError(`The solver stopped (${message}); starting it again`);
+  useSolver(state.compute);
+}
+
+function couldNotStart(message) {
+  state.restarting = null;
+  state.info = null;
+  $("#run").disabled = true;
+  setStatus("error", "Could not start");
+  showError(`The solver could not start: ${message}`);
 }
 
 // The example list; set at the end of this module, before any message can arrive.
@@ -68,14 +98,18 @@ let examplesLoaded;
 const on = {
   async ready({ threads, isolated, server }) {
     await examplesLoaded;
+    state.ready = true;
     $("#stat-threads").textContent =
       (threads > 1 ? `${threads}` : isolated ? "1" : "1 (page not isolated)") + (server ? " on the server" : "");
     setStatus("ready", "Solver ready");
     worker.postMessage({ type: "live", on: $("#live").checked });
     if (server) refreshRuns();
-    // Switching solvers keeps the configuration being edited.
-    if (state.switched) load(editor().value);
-    else loadExample($("#example").value);
+    // A solver started again sets up what the one before had; switching solvers keeps the
+    // configuration being edited; without the list of examples there may be nothing yet.
+    const text = state.restarting ? state.loaded ?? editor().value : state.switched ? editor().value : null;
+    if (text) load(text);
+    else if (text === null && $("#example").value) loadExample($("#example").value);
+    else state.restarting = null;
     state.switched = true;
   },
   loaded({ info, toml, name, id }) {
@@ -89,7 +123,12 @@ const on = {
     state.runId = id ?? null;
     if (state.compute === "server") refreshRuns();
     state.info = info;
-    clearError();
+    if (state.restarting) {
+      showError(`The solver stopped (${state.restarting}) and was started again with the configuration it had`);
+      state.restarting = null;
+    } else {
+      clearError();
+    }
     setupView(info);
     showInfo(info);
     state.step = 0;
@@ -160,14 +199,20 @@ const on = {
   npy({ component, bytes }) {
     download(new Blob([bytes], { type: "application/octet-stream" }), `${component}.npy`);
   },
-  error({ during, message }) {
+  error({ during, message, fatal }) {
+    // WebAssembly that trapped: this worker is done for.
+    if (fatal && state.compute === "browser") return died(message);
+    if (during === "init") return couldNotStart(message);
     const what = {
       load: "The configuration has a problem",
       run: "The run stopped",
       invert: "The inversion stopped",
     }[during];
     showError(what ? `${what}: ${message}` : message);
-    if (during === "load") setStatus("error", "Configuration error");
+    if (during === "load") {
+      state.restarting = null;
+      setStatus("error", "Configuration error");
+    }
     if (during === "run" || during === "invert") setStatus("error", "Stopped");
   },
 };
@@ -176,9 +221,18 @@ const editor = () => $("#editor");
 
 // ---------------------------------------------------------------------------- scenarios
 
+/// Fills the list of examples; without it, the page says so and waits for a configuration.
 async function loadExamples() {
   const select = $("#example");
-  const files = await fetch("examples/index.json").then((r) => r.json());
+  let files;
+  try {
+    const response = await fetch("examples/index.json");
+    if (!response.ok) throw new Error(`HTTP ${response.status}`);
+    files = await response.json();
+  } catch (e) {
+    showError(`The list of examples didn't load (${e.message ?? e}): write a configuration under Settings and apply it`);
+    return;
+  }
   for (const file of files) {
     select.append(el("option", { value: file, textContent: file.replace(/\.toml$/, "").replace(/[-_]/g, " ") }));
   }
@@ -187,7 +241,14 @@ async function loadExamples() {
 }
 
 async function loadExample(file) {
-  const toml = await fetch(`examples/${file}`).then((r) => r.text());
+  let toml;
+  try {
+    const response = await fetch(`examples/${file}`);
+    if (!response.ok) throw new Error(`HTTP ${response.status}`);
+    toml = await response.text();
+  } catch (e) {
+    return showError(`The example ${file} didn't load (${e.message ?? e})`);
+  }
   $("#example-description").textContent = describe(toml);
   nameCommands(file);
   editor().value = toml;
@@ -231,9 +292,10 @@ function edited({ wait = 0 } = {}) {
   else run();
 }
 
-/// Shows Apply and Revert while the configuration differs from the one set up.
+/// Shows Apply and Revert while the configuration differs from the one set up (or, with
+/// nothing set up yet, while there is one).
 function markEdited() {
-  $("#changes").hidden = state.loaded === null || editor().value === state.loaded;
+  $("#changes").hidden = editor().value === (state.loaded ?? "");
 }
 
 /// Asks the solver what a configuration would need in memory; the latest answer is shown.
@@ -527,46 +589,56 @@ function clearError() {
 const stem = () => ($("#command-file").value.trim() || "run.toml").replace(/\.toml$/, "");
 
 examplesLoaded = loadExamples();
-await configReady;
-initForm({ text: () => editor().value, change: setText, info: () => state.info });
-initCommands({
-  text: () => editor().value,
-  run: () => state.runId,
-  inversionRun: () => state.inversionId,
-  server: () => state.compute === "server",
-  truth: () => $("#truth").value,
-  sources: () => settings()?.sources.length ?? 1,
-  balance: () => (settings()?.inversion ?? settings()?.inversion_defaults)?.balance ?? true,
-});
-fwi.initFwi({
-  solver: () => worker,
-  text: () => editor().value,
-  truthDefault: () => {
-    try {
-      return defaultTruth(editor().value);
-    } catch (e) {
-      return `# ${e.message ?? e}\n`;
-    }
-  },
-  name: stem,
-  gain: () => state.view.gain,
-  markers: () => [
-    ...(settings()?.sources ?? []).map((s) => ({ position: s.position, kind: "source" })),
-    ...(state.info?.receiver_positions ?? []).map((p) => ({ position: p, kind: "receiver" })),
-  ],
-});
-try {
-  const tab = localStorage.getItem("vibe-rations.tab");
-  if (tab && document.querySelector(`[data-panel="${tab}"]`)) showTab(tab);
-} catch {}
+if (await configReady.then(() => true, couldNotLoad)) await start();
 
-// Served by `vibe-rations serve`: offer its solver, and use it.
-const server = await findServer();
-if (server) {
-  $("#compute").hidden = false;
-  $('input[name="compute"][value="server"]').checked = true;
-  useSolver("server");
-} else {
-  useSolver("browser");
+/// The page's own WebAssembly (the form, the commands) didn't load; nor would the solver's.
+function couldNotLoad(e) {
+  setStatus("error", "Could not start");
+  showError(`The page could not load its WebAssembly: ${e.message ?? e}`);
+  return false;
 }
-await examplesLoaded;
+
+/// Binds the tabs to the configuration and starts the solver.
+async function start() {
+  initForm({ text: () => editor().value, change: setText, info: () => state.info });
+  initCommands({
+    text: () => editor().value,
+    run: () => state.runId,
+    inversionRun: () => state.inversionId,
+    server: () => state.compute === "server",
+    truth: () => $("#truth").value,
+    sources: () => settings()?.sources.length ?? 1,
+    balance: () => (settings()?.inversion ?? settings()?.inversion_defaults)?.balance ?? true,
+  });
+  fwi.initFwi({
+    solver: () => worker,
+    text: () => editor().value,
+    truthDefault: () => {
+      try {
+        return defaultTruth(editor().value);
+      } catch (e) {
+        return `# ${e.message ?? e}\n`;
+      }
+    },
+    name: stem,
+    gain: () => state.view.gain,
+    markers: () => [
+      ...(settings()?.sources ?? []).map((s) => ({ position: s.position, kind: "source" })),
+      ...(state.info?.receiver_positions ?? []).map((p) => ({ position: p, kind: "receiver" })),
+    ],
+  });
+  try {
+    const tab = localStorage.getItem("vibe-rations.tab");
+    if (tab && document.querySelector(`[data-panel="${tab}"]`)) showTab(tab);
+  } catch {}
+
+  // Served by `vibe-rations serve`: offer its solver, and use it.
+  const server = await findServer();
+  if (server) {
+    $("#compute").hidden = false;
+    $('input[name="compute"][value="server"]').checked = true;
+    useSolver("server");
+  } else {
+    useSolver("browser");
+  }
+}

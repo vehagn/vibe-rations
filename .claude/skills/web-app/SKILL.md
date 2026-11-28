@@ -32,8 +32,8 @@ web/www/             index.html, app.js (wiring), worker.js (loads the WebAssemb
                      util.js, style.css (no bundler, no npm)
 web/build.sh         → web/dist: pkg/ (1 thread), pkg-threads/ (rayon on workers), page, examples
 web/sws.toml         static-web-server: COOP/COEP headers, no-cache, /health
-web/e2e/             serve.mjs (sws.toml's headers on node:http), lib.mjs, smoke.test.mjs
-                     (Playwright), fixtures/, out/ (screenshots, ignored)
+web/e2e/             serve.mjs (sws.toml's headers on node:http), lib.mjs, smoke.test.mjs and
+                     robust.test.mjs (Playwright), fixtures/, out/ (screenshots, ignored)
 web/test/            Node unit tests: util.js, scheduler.js with fake solvers, and the wasm's
                      wrappers through web/dist/pkg
 ```
@@ -109,6 +109,11 @@ just web-e2e       # those, then the page in headless Chromium (under a minute)
   than a 412 px phone; every example in `examples/index.json` sets up. Any page error,
   console error or failed request fails a test, except the 404 for `/api/info` (no run
   server served the page).
+- `web/e2e/robust.test.mjs` checks the page under what has gone wrong before: six quick
+  presses of Space, configurations applied during a live run, a load dropping an inversion,
+  the page's or the solver's WebAssembly not arriving (`route.abort`: "Could not start"),
+  no list of examples, and a worker that dies (an uncaught exception, or a `fatal` error)
+  being started again with the configuration it had.
 - `lib.mjs` has the helpers: `openPage`, `pageErrors`, `statusMark`, `waitStatus` (every
   status the page shows is logged, so wait for one that follows an action with
   `since: await statusMark(page)`), `waitReady` (the first "Ready to run", within 20 s),
@@ -161,7 +166,10 @@ progress.
   `run` and `pause` carry an `id`, which the `state` answering them carries back: the page
   toggles on its own requests and ignores states sent before its latest was handled. `error`
   has `fatal: true` when WebAssembly broke (a `WebAssembly.RuntimeError`), and `inversion`
-  `cleared: true` when a load dropped the inversion.
+  `cleared: true` when a load dropped the inversion. On a fatal error, or an exception the
+  worker didn't catch (`onerror`), the page terminates the worker, starts another and sets up
+  the configuration the dead one had, saying so; `error` with `during: "init"` (or a worker
+  that dies before `ready`) shows "Could not start" instead.
 - **One loop at a time** (`scheduler.js`): `load`, `run`, `pause`, `invert`,
   `stopInversion` and `resumeInversion` bump a generation, and a loop goes on only while the
   generation and the object it steps are its own, checked after every await; every call

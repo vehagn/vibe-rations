@@ -114,12 +114,14 @@ dev container, which has no Node: `just web-test` runs Node unit tests of its he
 what the WebAssembly hands it, and `just web-e2e` also drives the built page in headless
 Chromium through Playwright (installed globally: `npm install --global playwright@1.63.0`,
 then `playwright install chromium`), checking threads, a run, a pause, errors, the commands,
-a phone's width and every example, with screenshots in `web/e2e/out/`. CI runs both when
+a phone's width and every example, and what has gone wrong before (quick presses, a solver
+that dies, files that don't arrive), with screenshots in `web/e2e/out/`. CI runs both when
 the page or the solver changes.
 
 When the page is cross-origin isolated (the server sends `Cross-Origin-Opener-Policy:
 same-origin` and `Cross-Origin-Embedder-Policy: require-corp`), the solver runs rayon on one
-Web Worker per core; otherwise it runs on one thread. `?threads=N` picks the number, and
+Web Worker per core; otherwise it runs on one thread. A solver that breaks (WebAssembly that
+traps) is replaced by a new one, which sets up the configuration again. `?threads=N` picks the number, and
 `?example=layered` an example. Measured on a 10-core Apple Silicon Mac with the explosion
 example: one thread 51 Mcell/s, ten threads 234 Mcell/s.
 

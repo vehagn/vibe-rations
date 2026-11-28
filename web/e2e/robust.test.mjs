@@ -106,3 +106,83 @@ test("setting up a configuration drops the inversion of the one before", SLOW, (
     assert.ok(await page.isEnabled("#fwi-gradient"));
   }),
 );
+
+/// The page's latest worker that runs the solver (not the threaded build's helpers): one it
+/// terminated may still be listed.
+const solverWorker = (page) => page.workers().findLast((w) => /\/worker\.js(\?|$)/.test(w.url()));
+
+test("a page whose WebAssembly doesn't arrive says it can't start", SLOW, () =>
+  withPage(
+    "no-wasm",
+    { expectError: true, allow: /\.wasm|WebAssembly|ERR_FAILED/, prepare: (page) => page.route("**/*.wasm", (r) => r.abort()) },
+    async (page) => {
+      await lib.waitStatus(page, "Could not start", { error: true, timeout: 20_000 });
+      assert.equal(await page.getAttribute("#status", "data-kind"), "error");
+      assert.ok(await page.isVisible("#error"));
+      assert.match(await page.textContent("#error"), /WebAssembly/);
+    },
+  ),
+);
+
+test("a solver whose WebAssembly doesn't arrive says it can't start", SLOW, () =>
+  withPage(
+    "no-solver-wasm",
+    {
+      // Two threads, so the worker loads the threaded build, which the page itself doesn't.
+      query: "?threads=2",
+      expectError: true,
+      allow: /\.wasm|WebAssembly|ERR_FAILED/,
+      prepare: (page) => page.route("**/pkg-threads/*.wasm", (r) => r.abort()),
+    },
+    async (page) => {
+      await lib.waitStatus(page, "Could not start", { error: true, timeout: 20_000 });
+      assert.equal(await page.getAttribute("#status", "data-kind"), "error");
+      assert.match(await page.textContent("#error"), /^The solver could not start: /);
+      assert.ok(await page.isDisabled("#run"));
+    },
+  ),
+);
+
+test("without the list of examples the page says so and still runs a configuration", SLOW, () =>
+  withPage(
+    "no-examples",
+    { expectError: true, allow: /examples\/index\.json/, prepare: (page) => page.route("**/examples/index.json", (r) => r.fulfill({ status: 404, body: "" })) },
+    async (page) => {
+      await lib.waitStatus(page, "Solver ready", { error: true, timeout: 20_000 });
+      await page.waitForSelector("#error:not([hidden])");
+      assert.match(await page.textContent("#error"), /list of examples/);
+      const mark = await lib.statusMark(page);
+      await lib.applyConfig(page, tiny);
+      await lib.waitStatus(page, "Ready to run", { since: mark, error: true });
+      assert.ok(await page.isHidden("#error"));
+    },
+  ),
+);
+
+test("a solver that dies is started again with the configuration it had", SLOW, () =>
+  withPage("restarted", { expectError: true, allow: /the solver died on purpose/ }, async (page) => {
+    await lib.waitReady(page);
+    const grid = /101 × 101 × 67 nodes/;
+    assert.match(await page.textContent("#info"), grid);
+    await page.click("#run");
+    await lib.waitStep(page, 20);
+    // An exception nothing catches, as a broken worker throws.
+    let mark = await lib.statusMark(page);
+    await solverWorker(page).evaluate(() => setTimeout(() => {
+      throw new Error("the solver died on purpose");
+    }));
+    await lib.waitStatus(page, "Ready to run", { since: mark, error: true });
+    assert.match(await page.textContent("#error"), /the solver died on purpose/);
+    assert.match(await page.textContent("#info"), grid);
+    assert.equal(await step(page), 0);
+    // WebAssembly that traps reports a fatal error; the page starts it again too.
+    mark = await lib.statusMark(page);
+    await solverWorker(page).evaluate(() =>
+      postMessage({ type: "error", during: "run", message: "unreachable executed", fatal: true }),
+    );
+    await lib.waitStatus(page, "Ready to run", { since: mark, error: true });
+    assert.match(await page.textContent("#error"), /unreachable executed/);
+    await page.click("#run");
+    await lib.waitStep(page, 20, { error: true });
+  }),
+);
