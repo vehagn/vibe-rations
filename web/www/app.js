@@ -275,11 +275,15 @@ const on = {
     if (String(message.id).startsWith("fwi-")) return fwi.showEstimate(message);
     if (message.id !== state.estimate) return;
     showMemory($("#memory"), message.memory, message.error);
-    // An example's own text, whose memory the list couldn't give without its model files.
+    // An example's own text, whose memory the list can't give without its model files: kept
+    // for it, sized yet or not (the first example set up is estimated before the list is).
     const example = examples.get($("#example").value);
-    if (example?.size && example.text === state.estimated && message.memory) {
-      example.size.memory ??= message.memory.peak;
-      labelExample($("#example").selectedOptions[0], example.size);
+    if (example?.text === state.estimated && message.memory) {
+      example.peak = message.memory.peak;
+      if (example.size) {
+        example.size.memory ??= example.peak;
+        labelExample($("#example").selectedOptions[0], example.size);
+      }
     }
   },
   inversion(message) {
@@ -366,8 +370,9 @@ async function loadExamples() {
   select.value = files.includes(`${wanted}.toml`) ? `${wanted}.toml` : files[0];
 }
 
-/// The examples, by file: {text, size} as sizeExamples finds them (size null until sized,
-/// false if it can't be), and whether it has begun.
+/// The examples, by file: {text, size, peak} as loadExample and sizeExamples find them (size
+/// null until sized, false if it can't be; peak, the memory line's estimate of its own text,
+/// once there is one), and whether sizing has begun.
 const examples = new Map();
 let sizing = false;
 
@@ -380,9 +385,11 @@ async function sizeExamples() {
   if (sizing || state.dead === "page") return;
   sizing = true;
   for (const option of [...$("#example").options]) {
+    if (examples.has(option.value)) continue; // set up already
     try {
       const response = await fetch(`examples/${option.value}`);
-      if (response.ok) examples.set(option.value, { text: await response.text(), size: null });
+      const text = response.ok ? await response.text() : null;
+      if (text !== null && !examples.has(option.value)) examples.set(option.value, { text, size: null });
     } catch {} // the list keeps the name alone
   }
   sizeWaiting();
@@ -401,6 +408,7 @@ function sizeWaiting({ all = false } = {}) {
       example.size = false; // not a configuration this page can size: the name alone
       continue;
     }
+    example.size.memory ??= example.peak ?? null;
     labelExample(option, example.size);
     if (!all) return void setTimeout(sizeWaiting, 50);
   }
@@ -441,6 +449,8 @@ async function loadExample(file) {
     return;
   }
   if (ticket !== exampleLoads) return;
+  // Its text is the list's too, with the memory line's estimate of it once that comes.
+  if (!examples.has(file)) examples.set(file, { text: toml, size: null });
   showDescription(toml);
   newConfiguration();
   nameCommands(file);

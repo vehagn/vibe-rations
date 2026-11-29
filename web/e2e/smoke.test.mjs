@@ -364,6 +364,24 @@ test("the list of examples gives their sizes, and an example says what to look f
   }),
 );
 
+test("an example in files opened first gets its memory in the list too", SLOW, () =>
+  withPage("examples-list-files-first", { query: "?example=marmousi2-2d" }, async (page) => {
+    await lib.waitReady(page);
+    const label = (file) => page.$eval(`#example option[value="${file}"]`, (o) => o.textContent).catch(() => null);
+    // Where the build has Marmousi2's files.
+    if ((await page.inputValue("#example")) !== "marmousi2-2d.toml") return;
+    await lib.waitUntil(page, "the memory line", () => /^Memory: /.test(document.querySelector("#memory-total").textContent));
+    // Opening the list sizes every example; this one's memory is the memory line's.
+    await page.focus("#example");
+    await lib.waitUntil(page, "Marmousi2's memory in the list", () =>
+      / · [\d.]+ MiB$/.test(document.querySelector("#example").selectedOptions[0].textContent),
+    );
+    const [, memory] = (await label("marmousi2-2d.toml")).match(/^Marmousi2 2D · 34 k nodes · ([^·]+)$/);
+    assert.match(await page.textContent("#memory-total"), new RegExp(`^Memory: ${memory.replace(".", "\\.")} of `));
+    assert.match(await label("marmousi2-50m.toml"), /^Marmousi2 50 m 3D · /);
+  }),
+);
+
 test("an inversion too large for the page offers the sphere-inversion example", SLOW, () =>
   withPage("fwi-instead", { query: "?example=explosion" }, async (page) => {
     await lib.waitReady(page);

@@ -106,6 +106,6 @@ test("counts to two or three figures, with a prefix", () => {
 test("an example's name from its file", () => {
   assert.deepEqual(
     ["explosion-2d.toml", "explosion.toml", "marmousi2-central.toml", "sphere-inversion.toml", "marmousi2-50m.toml", "my_run_3d.toml"].map(exampleTitle),
-    ["Explosion 2D", "Explosion", "Marmousi2 central", "Sphere inversion", "Marmousi2 50m", "My run 3D"],
+    ["Explosion 2D", "Explosion", "Marmousi2 central", "Sphere inversion", "Marmousi2 50 m", "My run 3D"],
   );
 });

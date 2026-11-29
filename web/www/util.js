@@ -61,10 +61,13 @@ export function formatCount(n) {
 }
 
 /// An example's name from its file, as the list of examples shows it: "explosion-2d.toml" is
-/// "Explosion 2D", "marmousi2-central.toml" "Marmousi2 central".
+/// "Explosion 2D", "marmousi2-central.toml" "Marmousi2 central", "marmousi2-50m.toml"
+/// "Marmousi2 50 m".
 export function exampleTitle(file) {
   const words = file.replace(/\.toml$/, "").split(/[-_]+/).filter(Boolean);
-  return words.map((w, i) => (/^[23]d$/i.test(w) ? w.toUpperCase() : i === 0 ? w[0].toUpperCase() + w.slice(1) : w)).join(" ");
+  const word = (w, i) =>
+    /^[23]d$/i.test(w) ? w.toUpperCase() : /^\d+m$/.test(w) ? `${w.slice(0, -1)} m` : i === 0 ? w[0].toUpperCase() + w.slice(1) : w;
+  return words.map(word).join(" ");
 }
 
 export function formatLength(m) {

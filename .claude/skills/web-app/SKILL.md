@@ -306,7 +306,9 @@ util.js's `writeText` only when their text changes; the status dot's pulse stops
   time after the first set-up (not in the page load's burst, which a busy `vibe-rations
   serve` can stall), sized while no run plays (sizing may design a stencil: up to a tenth of
   a second on the page's thread), all at once when the list is opened; a model in files
-  (whose speeds set the time step) gets its memory from the memory line once set up. Under
+  (whose speeds set the time step) gets its memory from the memory line once set up, the first
+  one too (its text is the list's from `loadExample` on, so the estimate that comes before
+  the list is sized is kept as its `peak`). Under
   the description (`describe`: the first paragraph), `#example-look` shows the example's
   `# Look for:` paragraph. The FWI tab offers `#fwi-load-example` (the sphere-inversion
   example) when its estimate is over the limit or the model is in files.
