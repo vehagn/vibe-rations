@@ -329,6 +329,36 @@ test("an edit to the inversion alone leaves nothing to apply; Apply stays in vie
   }),
 );
 
+test("the example chosen last is set up, whichever arrives last", SLOW, () =>
+  withPage(
+    "examples-late",
+    {
+      // The first example chosen is slow to come.
+      prepare: (page) =>
+        page.route("**/examples/layered.toml", async (route) => {
+          await lib.sleep(1500);
+          await route.continue().catch(() => {}); // the page may be gone by then
+        }),
+    },
+    async (page) => {
+      await lib.waitReady(page);
+      await page.selectOption("#example", "layered.toml");
+      await lib.sleep(100);
+      const mark = await lib.statusMark(page);
+      await page.selectOption("#example", "sphere-inversion.toml");
+      await lib.waitStatus(page, "Ready to run", { since: mark });
+      // Past the slow one's arrival.
+      await lib.sleep(2500);
+      const wanted = await page.evaluate(() => fetch("examples/sphere-inversion.toml").then((r) => r.text()));
+      assert.equal(await page.inputValue("#example"), "sphere-inversion.toml");
+      assert.equal(await page.inputValue("#editor"), wanted);
+      assert.equal(await page.inputValue("#command-file"), "sphere-inversion.toml");
+      assert.match(await page.textContent("#info"), /36 × 32 × 26 nodes/);
+      assert.equal(await page.textContent("#status"), "Ready to run");
+    },
+  ),
+);
+
 test("Revert after an example that fails to set up goes back to the example that worked", SLOW, () =>
   withPage(
     "revert-example",

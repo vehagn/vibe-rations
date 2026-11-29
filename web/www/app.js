@@ -278,15 +278,21 @@ async function loadExamples() {
   select.value = files.includes(`${wanted}.toml`) ? `${wanted}.toml` : files.includes("explosion.toml") ? "explosion.toml" : files[0];
 }
 
+/// Examples asked for so far: only the latest one chosen is set up, whichever arrives last.
+let exampleLoads = 0;
+
 async function loadExample(file) {
+  const ticket = ++exampleLoads;
   let toml;
   try {
     const response = await fetch(`examples/${file}`);
     if (!response.ok) throw new Error(`HTTP ${response.status}`);
     toml = await response.text();
   } catch (e) {
-    return showError(`The example ${file} didn't load (${e.message ?? e})`);
+    if (ticket === exampleLoads) showError(`The example ${file} didn't load (${e.message ?? e})`);
+    return;
   }
+  if (ticket !== exampleLoads) return;
   $("#example-description").textContent = describe(toml);
   nameCommands(file);
   editor().value = toml;
@@ -360,6 +366,8 @@ function estimate(toml) {
 
 function load(toml) {
   state.runAfterLoad = false;
+  // What is set up now is the latest word: an example still on its way is dropped.
+  exampleLoads += 1;
   estimate(toml);
   // Nothing is set up until the solver says so: no run to resume or run again meanwhile.
   setInfo(null);
