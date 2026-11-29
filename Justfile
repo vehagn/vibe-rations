@@ -187,8 +187,10 @@ web-test: web-dist
     exec node --test --test-force-exit 'web/test/*.test.mjs'
 
 # The unit tests, and the built page in headless Chromium through Playwright (web/e2e), served
-# with the production headers; screenshots go to web/e2e/out/. Playwright is installed
-# globally: `npm install --global playwright@1.63.0 && playwright install chromium`.
+# with the production headers, and by `vibe-rations serve` if target/release/vibe-rations is
+# built (`cargo build --release`; else those tests skip); screenshots go to web/e2e/out/.
+# Playwright is installed globally: `npm install --global playwright@1.63.0 && playwright
+# install chromium`.
 [doc("The unit tests, and the built page in headless Chromium (Playwright)")]
 [group("web")]
 web-e2e: web-dist

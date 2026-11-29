@@ -179,7 +179,9 @@ doesn't show.
 
 - **The page's tests** (`just web-test`, `just web-e2e`, `web/test/`, `web/e2e/`; the
   `web-app` skill, 2026-11-28) need Node 22 and Playwright with its Chromium, which the dev
-  container hasn't got: the one exception to building everything there. They were written in
+  container hasn't got: the one exception to building everything there.
+  `web/e2e/server.test.mjs` also needs `target/release/vibe-rations` (`cargo build
+  --release`) for `serve`, and skips without it; CI's web job builds it. They were written in
   a cloud container and run in CI (the `web` job) on every change to the page or the solver;
   on the Mac, let CI run them or install Node and Playwright on the host (the `web-app`
   skill has the commands). Adding them to `.devcontainer/Containerfile` (Node by version and
@@ -611,7 +613,14 @@ doesn't show.
   while stepping; requests for the wavefield go through `Run::state`, which registers them
   so the scheduler lets them in before its next chunk. A panic in a request answers 500
   (`guarded`) and the locks are taken back despite the poison (`server::lock`): unwrapped,
-  one bad picture (a 2D grid's xy section) once stopped its run for good. The page's files
+  one bad picture (a 2D grid's xy section) once stopped its run for good. **A burst of new
+  connections can stall** (seen 2026-11-28, not fixed): tiny_http 0.12 runs each connection,
+  for as long as it stays open, on a pool that wakes one idle thread per new connection and
+  counts a woken thread as idle until it runs, so with every core busy a page load's six
+  connections lose wake-ups and two of its files wait until some keep-alive connection
+  closes (a minute, in `web/e2e/server.test.mjs` under load, which now opens and closes 16
+  connections first to grow the pool). A busy server (a run stepping) may do this to a
+  visitor; the fix is the server's (another HTTP server, or a patched pool). The page's files
   carry ETags (length and modification time) and come back as an empty 304 when unchanged,
   for metered lines; a 304 has no Content-Type, since caches take its headers into the
   response they keep.

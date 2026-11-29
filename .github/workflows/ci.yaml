@@ -93,6 +93,8 @@ jobs:
       - run: web/build.sh
         env:
           WASM_THREADS_TARGET_DIR: ${{ runner.temp }}/wasm-threads
+      # The run server, for web/e2e/server.test.mjs: the page served by `vibe-rations serve`.
+      - run: cargo build --release --locked --bin vibe-rations
       - run: just web-e2e
       - if: always()
         uses: actions/upload-artifact@v6

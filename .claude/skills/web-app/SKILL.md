@@ -32,10 +32,11 @@ web/www/             index.html, app.js (wiring), worker.js (loads the WebAssemb
                      util.js, style.css (no bundler, no npm)
 web/build.sh         → web/dist: pkg/ (1 thread), pkg-threads/ (rayon on workers), page, examples
 web/sws.toml         static-web-server: COOP/COEP headers, no-cache, /health
-web/e2e/             serve.mjs (sws.toml's headers on node:http), lib.mjs, smoke.test.mjs and
-                     robust.test.mjs (Playwright), fixtures/, out/ (screenshots, ignored)
+web/e2e/             serve.mjs (sws.toml's headers on node:http), lib.mjs, smoke.test.mjs,
+                     robust.test.mjs and server.test.mjs (Playwright), fixtures/, out/
+                     (screenshots, ignored)
 web/test/            Node unit tests: util.js, plot.js's axes, scheduler.js with fake solvers,
-                     and the wasm's wrappers through web/dist/pkg
+                     remote.js's retries, and the wasm's wrappers through web/dist/pkg
 ```
 
 ## Build, serve, look
@@ -122,6 +123,13 @@ just web-e2e       # those, then the page in headless Chromium (under a minute)
   (`fixtures/explosion-2d.toml`) on every plane with a sphere added, a table edit keeping
   the focus, the misfit chart after the window narrows (an inversion of `tiny.toml`), and no
   pictures while the page is hidden or for a gather without its panel.
+- `web/e2e/server.test.mjs` serves the page with `target/release/vibe-rations serve`
+  (`VIBE_RATIONS_BIN` for another; its tests skip, saying so, when it isn't built: `cargo
+  build --release`, which CI's web job does) on a temporary data directory: the page runs on
+  the server, the run named after the Command tab's file; Run on a run another client already
+  set running (the server's 409) follows it instead of reporting an error; and a run whose
+  requests fail for a while (`page.route` aborts them) shows "Reconnecting…" and still ends
+  Done. `remote.test.mjs` checks what is retried and the backoff.
 - `lib.mjs` has the helpers: `openPage`, `pageErrors`, `statusMark`, `waitStatus` (every
   status the page shows is logged, so wait for one that follows an action with
   `since: await statusMark(page)`), `waitReady` (the first "Ready to run", within 20 s),
@@ -171,7 +179,8 @@ progress.
   `estimate` (with `kind: "inversion"` for an inversion's), `invert`, `stopInversion`,
   `resumeInversion`, `inversionView`, `modelNpy` in (`attach` for the server); `ready`,
   `loaded`, `state`, `frame`, `estimate`, `npy`, `inversion`, `inversionFrame`, `modelNpy`,
-  `error` out (`inversionAttached` from the server). worker.js and remote.js answer the same.
+  `error` out (`inversionAttached` and `reconnecting` from the server). worker.js and
+  remote.js answer the same.
   `run` and `pause` carry an `id`, which the `state` answering them carries back: the page
   toggles on its own requests and ignores states sent before its latest was handled. `error`
   has `fatal: true` when WebAssembly broke (a `WebAssembly.RuntimeError`), and `inversion`
@@ -179,6 +188,13 @@ progress.
   worker didn't catch (`onerror`), the page terminates the worker, starts another and sets up
   the configuration the dead one had, saying so; `error` with `during: "init"` (or a worker
   that dies before `ready`) shows "Could not start" instead.
+- **remote.js doesn't cry wolf:** it sends run and pause to the server one after the other,
+  in the page's order; a 409 (the run already running, paused or ended, by another client
+  or by itself) is answered with the run's state on the server, not an error; and following
+  a run or an inversion goes on through a lost connection (fetch's `TypeError`, or 502–504
+  from a gateway): it sends `reconnecting` (the page shows "Reconnecting…") and tries again
+  after 0.5 s, doubling to every 10 s, until the server answers; any answer of the server's
+  own ends it as before. A run is named after the Command tab's file.
 - **Draw nothing nobody sees:** the page sends `live: false` while it is hidden
   (`visibilitychange`) as well as with Live pictures off, and a `view` without a gather
   while the gather panel is hidden (under two receivers). A `frame`'s speed is the run's own

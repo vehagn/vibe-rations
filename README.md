@@ -505,7 +505,9 @@ and open http://localhost:8089. **Compute** chooses between the server and this 
 With the server chosen, the FWI tab's inversions run there too, each a run of its own that
 outlasts the page; attaching to one brings back its start, true model, misfits and pictures,
 and `vibe-rations remote … attach|fetch` fetch its model and `inversion.json` like `invert`'s.
-A run started from the page keeps going when the page is closed. The memory line shows what
+A run started from the page, named after the Command tab's file, keeps going when the page is
+closed; when the connection drops, the page says "Reconnecting…" and picks the run up again
+once the server answers. The memory line shows what
 the server has available. Turning **Live pictures** off leaves progress only: the page asks
 for the run's status every 2 s instead of a section and a gather five times a second, which
 matters over a slow link; in the browser, the solver stops drawing. A page in a tab that

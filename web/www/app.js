@@ -207,6 +207,12 @@ const on = {
   modelNpy(message) {
     fwi.savedModel(message);
   },
+  /// The server didn't answer (remote.js): it tries again until it does, and the state or
+  /// inversion it then sends puts the status back.
+  reconnecting({ message }) {
+    setStatus("busy", "Reconnecting…");
+    $("#status").title = message;
+  },
   npy({ component, bytes }) {
     download(new Blob([bytes], { type: "application/octet-stream" }), `${component}.npy`);
   },
@@ -347,7 +353,8 @@ function load(toml) {
   draw();
   $("#run").disabled = true;
   setStatus("busy", "Setting up");
-  worker.postMessage({ type: "load", toml, name: $("#example").value || "page.toml" });
+  // The run is named after the Command tab's file, as the command line would name it.
+  worker.postMessage({ type: "load", toml, name: `${stem()}.toml` });
 }
 
 /// Fills the list of runs on the server, to attach to.
@@ -639,6 +646,7 @@ function setStatus(kind, text) {
   const status = $("#status");
   status.dataset.kind = kind;
   status.textContent = text;
+  status.title = "";
 }
 
 function showError(message) {
