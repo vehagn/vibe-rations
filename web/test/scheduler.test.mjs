@@ -121,7 +121,7 @@ function harness(options = {}) {
   const scheduler = new Scheduler({
     Simulator,
     Inverter,
-    files: async () => ({ free() {} }),
+    files: options.files ?? (async () => ({ free() {} })),
     picture: (frame) => {
       frame.check("take_rgba");
       const p = options.holdPictures ? new Promise((resolve) => pictures.push(resolve)) : Promise.resolve();
@@ -344,6 +344,37 @@ test("a fatal error says so and drops the simulation", async () => {
   await h.handle("load", { toml: "bad" });
   assert.equal(errors(h.sent).at(-1).fatal, false);
   assert.equal(errors(h.sent).at(-1).during, "load");
+});
+
+test("a trap while setting up or estimating is fatal, though the model files then can't be freed", async () => {
+  // As wasm-bindgen's: a call that traps never gives back its borrow of the files, and
+  // freeing them afterwards throws an error of its own.
+  let borrowed = false;
+  const files = async () => ({
+    free() {
+      if (borrowed) throw new Error("attempted to take ownership of Rust value while it was borrowed");
+    },
+  });
+  const h = harness({ files });
+  h.Simulator.estimateMemory = () => {
+    borrowed = true;
+    throw new WebAssembly.RuntimeError("unreachable");
+  };
+  await h.handle("estimate", { toml: "a", id: 1 });
+  assert.deepEqual(errors(h.sent), [{ type: "error", during: "estimate", message: "unreachable", fatal: true }]);
+  const Simulator = h.scheduler.Simulator;
+  h.scheduler.Simulator = function () {
+    borrowed = true;
+    throw new WebAssembly.RuntimeError("unreachable");
+  };
+  await h.handle("load", { toml: "huge" });
+  assert.deepEqual(errors(h.sent).at(-1), { type: "error", during: "load", message: "unreachable", fatal: true });
+  assert.equal(lastState(h.sent).running, false);
+  // A configuration's own error still frees them, and isn't fatal.
+  borrowed = false;
+  h.scheduler.Simulator = Simulator;
+  await h.handle("load", { toml: "bad" });
+  assert.deepEqual(errors(h.sent).at(-1), { type: "error", during: "load", message: "the configuration has a problem", fatal: false });
 });
 
 test("a picture that fails pauses the run and says why", async () => {

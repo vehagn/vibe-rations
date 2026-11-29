@@ -120,6 +120,22 @@ export class Scheduler {
     this.send({ ...progress, section, gather }, [section.bitmap, ...(gather ? [gather.bitmap] : [])]);
   }
 
+  /// What `use(files)` returns for the model files `toml` names, which are freed afterwards,
+  /// unless WebAssembly broke meanwhile: a trap leaves them borrowed, so freeing them would
+  /// throw an error of its own, which would hide the one that says the solver is broken.
+  async withFiles(toml, use) {
+    const files = await this.files(toml);
+    let result;
+    try {
+      result = use(files);
+    } catch (e) {
+      if (!isFatal(e)) files.free();
+      throw e;
+    }
+    files.free();
+    return result;
+  }
+
   /// A Frame's picture, the Frame freed.
   take(frame) {
     try {
@@ -267,14 +283,9 @@ export class Scheduler {
       const ticket = ++this.loads;
       let made;
       try {
-        const files = await this.files(toml);
-        try {
-          if (ticket === this.loads) made = new this.Simulator(toml, files);
-        } finally {
-          files.free();
-        }
+        made = await this.withFiles(toml, (files) => (ticket === this.loads ? new this.Simulator(toml, files) : undefined));
       } catch (e) {
-        if (ticket !== this.loads) return;
+        if (ticket !== this.loads && !isFatal(e)) return;
         this.sendState();
         return this.fail("load", e);
       }
@@ -329,12 +340,8 @@ export class Scheduler {
           // Inversions take layers and spheres: no model files to fetch.
           this.send({ type: "estimate", id, memory: JSON.parse(this.Inverter.estimateMemory(toml)) });
         } else {
-          const files = await this.files(toml);
-          try {
-            this.send({ type: "estimate", id, memory: JSON.parse(this.Simulator.estimateMemory(toml, files)) });
-          } finally {
-            files.free();
-          }
+          const memory = await this.withFiles(toml, (files) => this.Simulator.estimateMemory(toml, files));
+          this.send({ type: "estimate", id, memory: JSON.parse(memory) });
         }
       } catch (e) {
         if (isFatal(e)) return this.fail("estimate", e);
