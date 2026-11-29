@@ -177,6 +177,15 @@ examples/        annotated configurations; the marmousi2 ones need `just marmous
 Decisions and lessons, newest first. Add to them when you learn something the code
 doesn't show.
 
+- **Marmousi2's 2D section grows slowly in its bottom layer** (found 2026-11-29 making
+  `examples/marmousi2-2d.toml`, not fixed). Run past its 4 s, the field drains to about 1%
+  of its peak by 25 s and then grows, doubling every 11 s at 0.3 of the limit (17 s at the
+  default 0.85, the transform on), always at the same place: inside the bottom absorbing
+  layer, x ≈ 1.1 km, where steeply dipping thin layers of the model cross it (vp/vs about
+  1.9, so not the free surface's soft-layer instability the sponge cures). Over the
+  example's 4 s and up to 20 s nothing shows. Not checked in 3D (`marmousi2-central.toml`,
+  the same model along y). The `debug-instability` skill's table points at the CPML in a
+  medium that varies across the layer; a fix must keep the layers' reflection baselines.
 - **The page's tests** (`just web-test`, `just web-e2e`, `web/test/`, `web/e2e/`; the
   `web-app` skill, 2026-11-28) need Node 22 and Playwright with its Chromium, which the dev
   container hasn't got: the one exception to building everything there.

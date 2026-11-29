@@ -8,11 +8,19 @@ description: Set up and run a vibe-rations simulation - write the TOML configura
 ## 1. Start from an example
 
 Copy the closest of `examples/explosion.toml` (homogeneous half-space, explosion),
-`examples/layered.toml` (layers, double-couple earthquake) or `examples/sphere-inversion.toml`
-(two force shots and an `[inversion]` section, small enough to invert in a browser) into
-`out/` for experiments, or
+`examples/layered.toml` (layers, double-couple earthquake), `examples/sphere-inversion.toml`
+(two force shots and an `[inversion]` section, small enough to invert in a browser) or a 2D
+one, `examples/explosion-2d.toml` or `examples/layered-2d.toml` (`points = [nx, 1, nz]`,
+seconds to run) into `out/` for experiments, or
 into `examples/` for a new example (`tests/examples.rs` then requires it to set up without
-warnings). Every key is documented in `src/config.rs`; unknown keys are errors.
+warnings and to say what to watch for in a `# Look for:` paragraph of its first comment
+block, which the web page shows). Every key is documented in `src/config.rs`; unknown keys
+are errors.
+
+**In 2D** a trace's tail never ends, so the time-dispersion transform (the default) needs a
+record well past the last arrival that matters; the 2D examples set
+`remove_time_dispersion = false` instead, which steps at 0.3 of the limit (2.8 times the
+steps, cheap in 2D) and keeps the snapshots free of time error too.
 
 For a realistic model, `[model.files]` takes `.npy` arrays, (nz, ny, nx) or a section
 (nz, nx) repeated along y; `vibe-rations extrude` makes them from 2D SEG-Y sections.

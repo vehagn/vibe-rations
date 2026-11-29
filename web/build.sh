@@ -70,9 +70,14 @@ fi
 cp -r "$root"/web/www/* "$out/"
 # The examples, each with the model files it names, at the same paths relative to it, where
 # the page fetches them. One whose files aren't there (Marmousi2's, before `just marmousi2`)
-# is left out.
-listed=()
+# is left out. The 2D explosion comes first: it is the first run to offer a visitor.
+first="$root/examples/explosion-2d.toml"
+tomls=("$first")
 for toml in "$root"/examples/*.toml; do
+  [[ $toml == "$first" ]] || tomls+=("$toml")
+done
+listed=()
+for toml in "${tomls[@]}"; do
   name=$(basename "$toml")
   files=$(awk '/^\[/ { section = $1 }
     section == "[model.files]" && /^ *(vp|vs|rho) *=/ {

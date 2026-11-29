@@ -242,8 +242,10 @@ util.js's `writeText` only when their text changes; the status dot's pulse stops
 - `just in unit` runs the web crate's tests; `just in lint` also runs clippy on the
   `wasm32-unknown-unknown` target. A change to the page gets a check in
   `web/e2e/smoke.test.mjs` (or a unit test in `web/test/` for a pure module).
-- Examples in `examples/` appear in the page's menu automatically. Keep them small enough
-  for a browser: a few million cells. An example's `[model.files]` (paths relative to it, no
+- Examples in `examples/` appear in the page's menu automatically, `explosion-2d.toml`
+  first (`build.sh` puts it at the head of `examples/index.json`), and say what to watch
+  for in a `# Look for:` paragraph of their first comment block (`tests/examples.rs`
+  checks). Keep them small enough for a browser: a few million cells. An example's `[model.files]` (paths relative to it, no
   `..`) are copied next to it by `build.sh` and fetched by the worker (`modelFiles` in
   `worker.js`, `ModelFiles` in `web/src/lib.rs`); one whose files are missing is left out of
   the build. Prefer sections, (nz, nx), to whole grids: they are ny times smaller to fetch.

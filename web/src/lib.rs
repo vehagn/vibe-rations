@@ -587,7 +587,13 @@ mod tests {
             }
             checked.push(name);
         }
-        for always in ["explosion.toml", "layered.toml", "sphere-inversion.toml"] {
+        for always in [
+            "explosion.toml",
+            "explosion-2d.toml",
+            "layered.toml",
+            "layered-2d.toml",
+            "sphere-inversion.toml",
+        ] {
             assert!(checked.iter().any(|c| c == always), "{always}: {checked:?}");
         }
     }

@@ -149,9 +149,10 @@ The threaded build needs a std built with atomics, so it uses a pinned nightly t
 
 ## Configuration
 
-A run is one TOML file; `examples/` has annotated ones. Unknown keys are errors, so typos
-don't pass silently. Positions are in metres from the first node, $z$ points down, and with
-a free surface $z = 0$ is the surface.
+A run is one TOML file; `examples/` has annotated ones, each saying what to watch for in a
+`# Look for:` paragraph. Unknown keys are errors, so typos don't pass silently. Positions
+are in metres from the first node, $z$ points down, and with a free surface $z = 0$ is the
+surface.
 
 | Section | What it sets |
 |---|---|
@@ -186,7 +187,13 @@ on it unchanged. P-SV and SH separate: $v_y$, $\sigma_{xy}$ and $\sigma_{yz}$ st
 unless a force along $y$ drives them. A 2D trace's tail never ends, so with the
 time-dispersion transform (the default) record past the time that matters: the transform
 works on the whole record, and cutting it while the tail is still loud spreads error across
-the trace (see the research log's "A 2D solver").
+the trace (see the research log's "A 2D solver"), or turn it off
+(`remove_time_dispersion = false`, stepping at 0.3 of the limit), which also keeps the
+snapshots free of time error. The 2D examples do that, and each runs in seconds:
+`examples/explosion-2d.toml` (explosion.toml's vertical section, 6.8 k nodes and 1,236
+steps; first in the web page's list), `examples/layered-2d.toml` (a force under soft sediments
+over two crustal layers: surface waves trapped in the sediments, dispersed in the gather)
+and `examples/marmousi2-2d.toml` (Marmousi2's central 6 km, below).
 
 ## Output
 
@@ -544,9 +551,10 @@ just in marmousi2                                 # once
 just in run examples/marmousi2/marmousi2.toml     # about a minute
 ```
 
-Two of them run in the web page too, which the image build includes them in:
+Three of them run in the web page too, which the image build includes them in:
 `examples/marmousi2-50m.toml`, the whole section decimated to 50 m (1 M nodes, 15 s on ten
-threads of an M1 Max), and `examples/marmousi2-central.toml`, its central 6 km at 25 m (21 s).
+threads of an M1 Max), `examples/marmousi2-central.toml`, its central 6 km at 25 m (21 s),
+and `examples/marmousi2-2d.toml`, the same part in 2D (34 k nodes, a few seconds).
 
 `extrude` reads a 2D section as SEG-Y (IBM or IEEE floats), averages it over each node's
 cell (density arithmetically, $\rho v_p^2$ and $\rho v_s^2$ harmonically, the long-wave

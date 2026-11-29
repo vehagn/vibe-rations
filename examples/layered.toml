@@ -2,6 +2,10 @@
 # The surface snapshots show the four-lobed S radiation pattern, then surface waves trapped
 # in the sediments; the vertical section shows the waves converting at the interfaces.
 #
+# Look for: in the surface (xy) snapshots, the S wave's four lobes, then the slower surface
+# waves ringing in the sediments; in the gather, their long, dispersed train after the S
+# wave.
+#
 #   just run examples/layered.toml
 
 [grid]

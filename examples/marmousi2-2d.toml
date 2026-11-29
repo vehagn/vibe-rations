@@ -1,0 +1,57 @@
+# The central 6 km of Marmousi2 (Martin, Wiley & Marfurt 2006) at 25 m in 2D: the faults and
+# the anticline below them, under 450 m of water. An air gun in the water, a line source
+# along y here, fires into ocean-bottom nodes. Runs in a few seconds.
+#
+# Look for: the water wave turning into P and S waves at the seafloor, the S waves crawling
+# slowly through the soft sediments under it, and reflections off the faulted layers; in the
+# gather, the slow seafloor waves' steep lines near the source, inside the fan of the
+# faster arrivals.
+#
+#   just marmousi2                         # once: fetches Marmousi2, makes the model files
+#   just run examples/marmousi2-2d.toml
+#
+# The model is marmousi2-central.toml's section, examples/marmousi2/25m-central/, on a grid
+# one node across y.
+
+[grid]
+points = [241, 1, 141]  # the section's nx and nz; one node along y makes it 2D
+spacing = 25.0          # 4.2 points per shortest wavelength (315 m/s S waves at 3 Hz)
+
+[time]
+duration = 4.0
+
+# A 2D trace's tail never ends, so the time-dispersion transform would need a record well
+# past what is shown (README, "2D runs"); stepping at 0.3 of the stability limit instead
+# keeps the traces and the pictures accurate as they come.
+[scheme]
+remove_time_dispersion = false
+
+[boundary]
+pml_width = 16
+
+[model.files]  # relative to this file
+vp = "marmousi2/25m-central/vp.npy"
+vs = "marmousi2/25m-central/vs.npy"
+rho = "marmousi2/25m-central/rho.npy"
+
+[[source]]
+position = [3000.0, 0.0, 50.0]  # in the water, 50 m down
+explosion = 1e9                 # per metre of line
+wavelet = { kind = "ricker", frequency = 1.2 }
+
+[receivers]
+components = ["vx", "vz"]
+
+[[receivers.line]]  # on the seafloor's first solid nodes
+from = [500.0, 0.0, 475.0]
+to = [5500.0, 0.0, 475.0]
+count = 201
+
+[[snapshot]]
+field = "vz"
+plane = "xz"
+at = 0.0
+interval = 0.25
+
+[output]
+dir = "out/marmousi2-2d"
