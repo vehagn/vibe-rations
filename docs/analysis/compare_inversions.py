@@ -137,7 +137,7 @@ json.dump(result, open(os.path.join(here, name + ".json"), "w"), indent=1, defau
 
 # A page to read.
 names = list(result["runs"])
-md = [f"# {name}: CPU against GPU\n", f"Configuration `{config}`; error judged at depths "
+md = [f"# {name}: {', '.join(names[1:])} against {names[0]}\n", f"Configuration `{config}`; error judged at depths "
       f"{k0 * hz:.0f}–{(nz - pml - 1) * hz:.0f} m, x outside the layers, within {ACROSS} nodes of the receivers' plane.\n"]
 md.append("| run | device | start (s) | mean iteration (s) | iterations | total (h) | max RSS (GiB) | exit |")
 md.append("|---|---|---|---|---|---|---|---|")
