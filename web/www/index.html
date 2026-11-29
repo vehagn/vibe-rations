@@ -15,7 +15,7 @@
         <h1>vibe-rations</h1>
         <p>3D elastic waves, computed in your browser</p>
       </div>
-      <span id="status" class="status" data-kind="busy">Loading the solver…</span>
+      <span id="status" class="status" data-kind="busy" role="status" aria-live="polite">Loading the solver…</span>
     </header>
 
     <main>
@@ -295,7 +295,7 @@
               <button id="fwi-stop" disabled>Stop</button>
             </div>
             <progress id="fwi-progress" max="1" value="0"></progress>
-            <p id="fwi-stage" class="hint"></p>
+            <p id="fwi-stage" class="hint" role="status" aria-live="polite"></p>
             <table id="fwi-history" class="history" hidden>
               <thead><tr><th>it.</th><th>misfit</th><th>step</th><th>runs</th><th>change</th></tr></thead>
               <tbody></tbody>

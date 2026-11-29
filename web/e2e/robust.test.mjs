@@ -404,3 +404,21 @@ test("nothing is drawn that can't be seen: a hidden page, a gather without its p
     assert.equal((await posted(page, "view")).at(-1).view.gather, null);
   }),
 );
+
+test("the status lines are announced, and the pulse keeps still for reduced motion", SLOW, () =>
+  withPage("reduced-motion", { context: { reducedMotion: "reduce" } }, async (page) => {
+    for (const id of ["#status", "#fwi-stage"]) {
+      assert.equal(await page.getAttribute(id, "role"), "status", id);
+      assert.equal(await page.getAttribute(id, "aria-live"), "polite", id);
+    }
+    await lib.waitReady(page);
+    const mark = await lib.statusMark(page);
+    await page.click("#run");
+    await lib.waitStatus(page, "Running", { since: mark });
+    const pulse = () => page.$eval("#status", (s) => getComputedStyle(s, "::before").animationName);
+    assert.equal(await pulse(), "none");
+    await page.emulateMedia({ reducedMotion: "no-preference" });
+    assert.equal(await pulse(), "pulse");
+    await page.click("#run");
+  }),
+);

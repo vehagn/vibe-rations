@@ -93,6 +93,13 @@ header {
   50% { opacity: 0.3; }
 }
 
+/* The dot keeps its colour, still. */
+@media (prefers-reduced-motion: reduce) {
+  .status::before {
+    animation: none !important;
+  }
+}
+
 main {
   display: grid;
   grid-template-columns: 320px minmax(0, 1fr);

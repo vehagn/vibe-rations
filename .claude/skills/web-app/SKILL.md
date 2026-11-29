@@ -122,7 +122,8 @@ just web-e2e       # those, then the page in headless Chromium (under a minute)
   Revert, an `[inversion]` edit that leaves nothing to apply, a 2D grid
   (`fixtures/explosion-2d.toml`) on every plane with a sphere added, a table edit keeping
   the focus, the misfit chart after the window narrows (an inversion of `tiny.toml`), and no
-  pictures while the page is hidden or for a gather without its panel.
+  pictures while the page is hidden or for a gather without its panel, and the status lines'
+  roles and a still pulse with reduced motion.
 - `web/e2e/server.test.mjs` serves the page with `target/release/vibe-rations serve`
   (`VIBE_RATIONS_BIN` for another; its tests skip, saying so, when it isn't built: `cargo
   build --release`, which CI's web job does) on a temporary data directory: the page runs on
@@ -168,7 +169,8 @@ again": it sets the configuration up afresh and runs it), `#reset` reloads the c
 setting it, so the form and memory follow), the tabs are `#tab-run`, `#tab-settings`,
 `#tab-fwi` and `#tab-command`, `#fwi-gradient`, `#fwi-run` and `#fwi-stop` drive the
 inversion, and `#stat-step`, `#stat-speed`, `#stat-threads`, `#status` and `#fwi-stage` show
-progress.
+progress (the last two are `role="status"` live regions, for screen readers; the status
+dot's pulse stops under `prefers-reduced-motion`).
 
 ## Changing it
 
