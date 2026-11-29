@@ -128,7 +128,9 @@ When the page is cross-origin isolated (the server sends `Cross-Origin-Opener-Po
 same-origin` and `Cross-Origin-Embedder-Policy: require-corp`), the solver runs rayon on one
 Web Worker per core; otherwise it runs on one thread. A solver that breaks (WebAssembly that
 traps) is replaced by a new one, which sets up the configuration again. `?threads=N` picks the number, and
-`?example=layered` an example. Measured on a 10-core Apple Silicon Mac with the explosion
+`?example=layered` an example. An example starts on the plane, field and position of its
+first snapshot (`layered`: $v_z$ at the surface), the $x$–$z$ plane through the source
+without one. Measured on a 10-core Apple Silicon Mac with the explosion
 example: one thread 51 Mcell/s, ten threads 234 Mcell/s. The 2D examples (`explosion-2d`,
 first in the list, `layered-2d` and `marmousi2-2d`) take from 8 million to 160 million cell
 updates: seconds even on one thread.

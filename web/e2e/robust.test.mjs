@@ -566,6 +566,57 @@ test("the Settings tab's 2D switch makes a run 2D and takes it back", SLOW, () =
   }),
 );
 
+test("an example starts where its first snapshot looks", SLOW, () =>
+  withPage(
+    "first-look",
+    {
+      query: "?example=layered",
+      // An example without snapshots.
+      prepare: (page) =>
+        page.route("**/examples/sphere-inversion.toml", async (route) => {
+          const text = await (await route.fetch()).text();
+          const bare = text.replace(/\[\[snapshot\]\][^[]*/g, "");
+          assert.notEqual(bare, text);
+          await route.fulfill({ body: bare, contentType: "text/plain" });
+        }),
+    },
+    async (page) => {
+      await lib.waitReady(page);
+      // layered.toml's surface snapshots: vz on the xy plane at z = 0.
+      const view = () =>
+        page.evaluate(() => ({
+          field: document.querySelector('input[name="field"]:checked').value,
+          plane: document.querySelector('input[name="plane"]:checked').value,
+          position: document.querySelector("#position").value,
+          label: document.querySelector("#position-label").textContent,
+        }));
+      assert.deepEqual(await view(), { field: "vz", plane: "xy", position: "0", label: "z = 0 m" });
+      // Its title comes with its first picture, after the set-up.
+      await page.waitForFunction(() => document.querySelector("#section-title").textContent !== "Wavefield", null, { timeout: 10_000 });
+      assert.equal(await page.textContent("#section-title"), "vz on the xy plane at z = 0 m");
+      // explosion.toml's: the xz plane through the source.
+      await page.check('input[name="field"][value="vx"]', { force: true });
+      let mark = await lib.statusMark(page);
+      await page.selectOption("#example", "explosion.toml");
+      await lib.waitStatus(page, "Ready to run", { since: mark });
+      assert.deepEqual(await view(), { field: "vz", plane: "xz", position: "50", label: "y = 600 m" });
+      // Without a snapshot, the xz plane through the first source, in the field chosen.
+      await page.check('input[name="field"][value="vx"]', { force: true });
+      await page.check('input[name="plane"][value="yz"]', { force: true });
+      mark = await lib.statusMark(page);
+      await page.selectOption("#example", "sphere-inversion.toml");
+      await lib.waitStatus(page, "Ready to run", { since: mark });
+      assert.deepEqual(await view(), { field: "vx", plane: "xz", position: "16", label: "y = 160 m" });
+      // A configuration applied keeps the plane chosen.
+      await page.check('input[name="plane"][value="xy"]', { force: true });
+      mark = await lib.statusMark(page);
+      await lib.applyConfig(page, tiny);
+      await lib.waitStatus(page, "Ready to run", { since: mark });
+      assert.equal((await view()).plane, "xy");
+    },
+  ),
+);
+
 test("editing a table's cell keeps the focus where Tab takes it", SLOW, () =>
   withPage("table-focus", {}, async (page) => {
     await lib.waitReady(page);

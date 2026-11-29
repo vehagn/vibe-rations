@@ -139,7 +139,9 @@ just web-e2e       # those, then the page in headless Chromium (under a minute)
   (Revert brings back the example that worked), an `[inversion]` edit that leaves nothing to
   apply and that Revert keeps, a 2D grid (`fixtures/explosion-2d.toml`: its x–z plane
   alone, vy marked SH, "2D plane strain" and the kernels in the info panel, a sphere added),
-  the Settings tab's 2D switch there and back (`to2d`, `to3d`), a table edit keeping the focus, Settings fields focused under the block
+  the Settings tab's 2D switch there and back (`to2d`, `to3d`), an example starting where
+  its first snapshot looks (`readSettings(text).snapshots`; the xz plane through the source
+  without one, the plane chosen kept on Apply), a table edit keeping the focus, Settings fields focused under the block
   kept in view, a parse error on a phone (a few lines, no wider than the window), the
   misfit chart after the window narrows (an inversion of `tiny.toml`), and no pictures
   while the page is hidden or for a gather without its panel, and the status lines' roles,

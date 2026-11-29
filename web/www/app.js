@@ -5,7 +5,7 @@
 // and the Command tab (commands.js) shows how to run it without the page.
 
 import { RemoteSolver, findServer, listRuns } from "./remote.js";
-import { ready as configReady, defaultTruth, forwardPart, modelOf, withInversionOf } from "./config.js";
+import { ready as configReady, defaultTruth, forwardPart, modelOf, readSettings, withInversionOf } from "./config.js";
 import { initForm, newConfiguration, refreshForm, settings } from "./form.js";
 import { initCommands, nameCommands, refreshCommands } from "./commands.js";
 import * as fwi from "./fwi.js";
@@ -139,7 +139,8 @@ const on = {
   },
   loaded({ info, toml, name, id }) {
     if (toml !== undefined) {
-      // An attached run: show its configuration, and its example if it is one.
+      // An attached run: show its configuration, and its example if it is one, where it looks.
+      state.fresh = true;
       if ([...$("#example").options].some((o) => o.value === name)) $("#example").value = name;
       setText(toml);
       $("#example-description").textContent = describe(toml);
@@ -156,7 +157,8 @@ const on = {
     } else {
       clearError();
     }
-    setupView(info);
+    setupView(info, { fresh: state.fresh });
+    state.fresh = false;
     showInfo(info);
     state.step = 0;
     state.totalSteps = info.steps;
@@ -320,7 +322,7 @@ async function loadExample(file) {
   editor().value = toml;
   fwi.resetTruth();
   setText(toml);
-  load(toml);
+  load(toml, { fresh: true });
 }
 
 /// The first paragraph of the comment block at the top of a configuration.
@@ -389,9 +391,12 @@ function estimate(toml) {
   worker.postMessage({ type: "estimate", toml, id: state.estimate });
 }
 
-function load(toml) {
+/// Sets `toml` up. A `fresh` configuration (an example chosen) is looked at where its first
+/// snapshot looks; otherwise the view stays as it was, through the first source.
+function load(toml, { fresh = false } = {}) {
   if (state.dead) return;
   state.runAfterLoad = false;
+  state.fresh = fresh;
   // What is set up now is the latest word: an example still on its way is dropped.
   exampleLoads += 1;
   estimate(toml);
@@ -457,7 +462,17 @@ for (const tab of document.querySelectorAll('[role="tab"]')) {
 
 // ---------------------------------------------------------------------------- view
 
-function setupView(info) {
+/// The view of a run set up: a `fresh` one (an example) where its first snapshot of a plane
+/// looks, or without one on the x–z plane; otherwise on the plane chosen before. Either way
+/// through the first source unless the snapshot says where.
+function setupView(info, { fresh = false } = {}) {
+  const look = fresh ? firstLook(state.loaded) : null;
+  if (look) {
+    setField(look.field);
+    setPlane(look.plane);
+  } else if (fresh) {
+    setPlane("xz");
+  }
   // A 2D run is the x–z plane: the planes across y are a node thick, there is no position to
   // choose along y, and vy is SH, which only a force along y drives.
   const flat = info.points[1] === 1;
@@ -468,7 +483,10 @@ function setupView(info) {
   $("#field-vy").title = flat ? "SH: motion across the plane, zero unless a force along y drives it" : "";
   const source = info.sources[0]?.position ?? [0, 0, 0];
   // Through the source along the plane's normal.
-  state.view.index = Math.round(source[NORMAL_AXIS[state.view.plane]] / info.spacing[NORMAL_AXIS[state.view.plane]]);
+  state.view.index =
+    look && look.plane === state.view.plane
+      ? look.index
+      : Math.round(source[NORMAL_AXIS[state.view.plane]] / info.spacing[NORMAL_AXIS[state.view.plane]]);
   const gather = $("#gather-component");
   gather.replaceChildren(
     ...info.components.map((c) => el("option", { value: c, textContent: flat && c === "vy" ? "vy (SH)" : c })),
@@ -478,6 +496,25 @@ function setupView(info) {
   gather.disabled = !state.view.gather;
   $("#gather-panel").hidden = info.receivers < 2;
   updatePositionSlider();
+}
+
+/// Where a configuration's first snapshot of a plane on the grid looks, {field, plane,
+/// index}, or null: how an example says what to watch.
+function firstLook(text) {
+  let snapshots;
+  try {
+    snapshots = readSettings(text ?? "").snapshots;
+  } catch {
+    return null;
+  }
+  const first = snapshots.find((s) => s.index !== null && UNITS[s.field] && NORMAL_AXIS[s.plane] !== undefined);
+  return first ? { field: first.field, plane: first.plane, index: first.index } : null;
+}
+
+/// Shows `field` as the one chosen, and views it.
+function setField(field) {
+  state.view.field = field;
+  $(`input[name="field"][value="${field}"]`).checked = true;
 }
 
 /// Shows `plane` as the one chosen, and views it.
