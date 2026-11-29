@@ -32,8 +32,9 @@ function prepare(canvas) {
   return { ctx, box, style, ink: style.getPropertyValue("--muted").trim() };
 }
 
-/// Draws `image` into `canvas` with axes. `x` and `y` are [first, last, label, format?]; with
-/// `aspect` (width / height) the image keeps its proportions.
+/// Draws `image` into `canvas` with axes. `x` and `y` are [first, last, label, format?, from?]:
+/// ticks run from `from` (default `first`; a round number just before it, labelled at the
+/// edge) to `last`. With `aspect` (width / height) the image keeps its proportions.
 export function plot(canvas, image, { x, y, aspect, smooth, markers, format }) {
   const p = prepare(canvas);
   if (!p) return;
@@ -59,12 +60,13 @@ export function plot(canvas, image, { x, y, aspect, smooth, markers, format }) {
 
   const fx = x[3] ?? format;
   const fy = y[3] ?? format;
-  const px = (v) => left + ((v - x[0]) / (x[1] - x[0] || 1)) * w;
-  const py = (v) => top + ((v - y[0]) / (y[1] - y[0] || 1)) * h;
+  // A tick before the first value sits at the edge.
+  const px = (v) => left + ((Math.max(v, x[0]) - x[0]) / (x[1] - x[0] || 1)) * w;
+  const py = (v) => top + ((Math.max(v, y[0]) - y[0]) / (y[1] - y[0] || 1)) * h;
   ctx.textAlign = "center";
   ctx.textBaseline = "top";
   // A format that gives "" leaves the tick out.
-  for (const t of ticks(x[0], x[1], Math.max(2, Math.floor(w / 85)))) {
+  for (const t of ticks(x[4] ?? x[0], x[1], Math.max(2, Math.floor(w / 85)))) {
     const label = fx(t);
     if (label === "") continue;
     ctx.fillRect(px(t), top + h, 1, 4);
@@ -73,7 +75,7 @@ export function plot(canvas, image, { x, y, aspect, smooth, markers, format }) {
   ctx.fillText(x[2], left + w / 2, top + h + 24);
   ctx.textAlign = "right";
   ctx.textBaseline = "middle";
-  for (const t of ticks(y[0], y[1], Math.max(2, Math.floor(h / 45)))) {
+  for (const t of ticks(y[4] ?? y[0], y[1], Math.max(2, Math.floor(h / 45)))) {
     const label = fy(t);
     if (label === "") continue;
     ctx.fillRect(left - 4, py(t), 4, 1);
@@ -169,10 +171,11 @@ function star(ctx, x, y, outer, inner) {
 
 /// The axes of a gather picture for a run's `info`: a column per receiver, numbered from 1 at
 /// its middle, and a row per sample from the first sample's time, each held until the next.
+/// The first sample comes half a step after 0, which is labelled at the top edge.
 export function gatherAxes({ receivers, first_sample_time: t0, sample_interval: dt, samples }) {
   return {
     x: [0.5, receivers + 0.5, "receiver", (v) => (Number.isInteger(v) ? String(v) : "")],
-    y: [t0, t0 + samples * dt, "time", (v) => `${+v.toFixed(3)} s`],
+    y: [t0, t0 + samples * dt, "time", (v) => `${+v.toFixed(3)} s`, t0 > 0 && t0 <= dt ? 0 : t0],
   };
 }
 

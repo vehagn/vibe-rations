@@ -25,6 +25,12 @@ test("a gather's time axis starts at the first sample and holds the last for an 
   assert.ok(Math.abs(y[1] - (7.5e-4 + 534 * 1.5e-3)) < 1e-12);
   assert.equal(y[2], "time");
   assert.equal(y[3](0.4), "0.4 s");
+  // Its ticks start at 0 s, half a sample before the first, labelled at the top edge.
+  assert.equal(y[4], 0);
+  assert.deepEqual(ticks(y[4], y[1], 8).slice(0, 2).map(y[3]), ["0 s", "0.2 s"]);
+  // A record that starts later starts its ticks where it starts.
+  const late = gatherAxes({ receivers: 2, first_sample_time: 0.5, sample_interval: 1e-3, samples: 100 });
+  assert.equal(late.y[4], 0.5);
 });
 
 test("a picture's aspect is its extents', kept between 1/20 and 20", () => {
