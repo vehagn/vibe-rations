@@ -126,7 +126,9 @@ same-origin` and `Cross-Origin-Embedder-Policy: require-corp`), the solver runs 
 Web Worker per core; otherwise it runs on one thread. A solver that breaks (WebAssembly that
 traps) is replaced by a new one, which sets up the configuration again. `?threads=N` picks the number, and
 `?example=layered` an example. Measured on a 10-core Apple Silicon Mac with the explosion
-example: one thread 51 Mcell/s, ten threads 234 Mcell/s.
+example: one thread 51 Mcell/s, ten threads 234 Mcell/s. The 2D examples (`explosion-2d`,
+first in the list, `layered-2d` and `marmousi2-2d`) take from 8 million to 160 million cell
+updates: seconds even on one thread.
 
 An example may take its model from `.npy` files (`[model.files]`): `web/build.sh` copies them
 next to it, and the page fetches them, so the browser, which has no files, gets them as the
