@@ -83,6 +83,8 @@ function useSolver(kind) {
 /// nothing in it can be trusted. A new one takes its place and sets up the configuration the
 /// old one had, unless the old one never started, or broke again before setting it up.
 function died(message) {
+  // An exception thrown in the worker reaches onerror as "Uncaught Error: …" (Chrome).
+  message = message.replace(/^Uncaught (\w*Error: )?/, "");
   if (!state.ready || state.restarting) return couldNotStart(message);
   state.restarting = message;
   setInfo(null);
@@ -148,7 +150,7 @@ const on = {
     if (state.compute === "server") refreshRuns();
     setInfo(info);
     if (state.restarting) {
-      showError(`The solver stopped (${state.restarting}) and was started again with the configuration it had`);
+      showError(`The solver stopped (${state.restarting}) and was started again with the configuration it had: the run starts from its first step`);
       state.restarting = null;
     } else {
       clearError();
@@ -588,6 +590,8 @@ $("#run").addEventListener("click", () => {
 
 /// Asks the solver to run or pause; the answer to the latest request carries its id.
 function ask(type) {
+  // Running again: what went wrong before (a solver started again, say) is past.
+  if (type === "run") clearError();
   state.running = type === "run";
   state.asked = (state.requests += 1);
   worker.postMessage({ type, id: state.asked });

@@ -204,7 +204,8 @@ test("a solver that dies is started again with the configuration it had", SLOW, 
       throw new Error("the solver died on purpose");
     }));
     await lib.waitStatus(page, "Ready to run", { since: mark, error: true });
-    assert.match(await page.textContent("#error"), /the solver died on purpose/);
+    // Said without the browser's "Uncaught Error:", and with what it means for the run.
+    assert.match(await page.textContent("#error"), /^The solver stopped \(the solver died on purpose\).*first step$/);
     assert.match(await page.textContent("#info"), grid);
     assert.equal(await step(page), 0);
     // WebAssembly that traps reports a fatal error; the page starts it again too.
@@ -216,6 +217,8 @@ test("a solver that dies is started again with the configuration it had", SLOW, 
     assert.match(await page.textContent("#error"), /unreachable executed/);
     await page.click("#run");
     await lib.waitStep(page, 20, { error: true });
+    // Running again, the page works: the notice goes.
+    assert.ok(await page.isHidden("#error"), "the restart's notice stays once the run goes on");
   }),
 );
 
