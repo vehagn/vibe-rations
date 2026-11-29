@@ -111,8 +111,8 @@ just web-e2e       # those, then the page in headless Chromium (under a minute)
   `scheduler.js` with fake simulations and inversions (a freed one throws, as wasm-bindgen's
   do) and ticks it releases by hand, so a race is a deterministic test; `wasm.test.mjs` loads
   `web/dist/pkg` with `initSync` and pins what `readSettings`, `commands`, `forwardPart`,
-  `withInversionOf`, `to2d`, `to3d`, `Simulator.estimateMemory` and a stepped `Simulator`
-  hand JavaScript.
+  `withInversionOf`, `to2d`, `to3d`, `ticks`, `Simulator.estimateMemory` and a stepped
+  `Simulator` hand JavaScript.
 - `web/e2e/smoke.test.mjs` (node:test) starts `serve.mjs` on a free port, isolated and
   `--plain`, and checks: "Ready to run" within 10 s; every core and the threaded build's
   `workerHelpers.js` workers when isolated, "1 (page not isolated)" when not, 1 with

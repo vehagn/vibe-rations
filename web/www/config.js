@@ -41,5 +41,12 @@ export const to2d = (text) => wasm.to2d(text);
 /// already; throws if it isn't a valid configuration.
 export const to3d = (text, ny) => wasm.to3d(text, ny);
 
+/// The ticks of a signed picture's colour bar, [{value, position, label, si}]: -clip, the half
+/// points, 0 and +clip, `position` from 0 (-clip) to 1 (+clip). `scale` is "sqrt" for wavefield
+/// sections, whose half points are ±clip/4, or "linear" (an inversion's updates), ±clip/2.
+/// `label` is engineering notation ("−92.5e-9"); `si` has an SI prefix and a space for the unit
+/// to follow (`${t.si}m/s` gives "−92.5 nm/s", "0 m/s").
+export const ticks = (clip, scale) => JSON.parse(wasm.ticks(clip, scale));
+
 /// {start, truth}: the two configurations of an inversion of synthetic data.
 export const synthetic = (text, truth, observed) => JSON.parse(wasm.synthetic(text, truth, observed));

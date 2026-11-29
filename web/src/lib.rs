@@ -11,6 +11,7 @@ use std::path::Path;
 
 use anyhow::{Context, Result, ensure};
 use vibe_rations::config::Config;
+use vibe_rations::image;
 use vibe_rations::memory::{self, Memory};
 use vibe_rations::model::Files;
 use vibe_rations::simulation::Simulation;
@@ -308,6 +309,16 @@ pub fn to_2d(text: &str) -> Result<String, JsError> {
 #[wasm_bindgen(js_name = to3d)]
 pub fn to_3d(text: &str, ny: usize) -> Result<String, JsError> {
     settings::to_3d(text, ny).map_err(js)
+}
+
+/// The ticks of a signed picture's colour bar from -`clip` to +`clip`, as JSON
+/// `[{value, position, label, si}]` ([`vibe_rations::image::ticks`]): the ends, the half
+/// points and zero, `position` from 0 (-clip) to 1 (+clip). `scale` is `sqrt` for wavefield
+/// sections (the half points are ±clip/4) or `linear` for an inversion's pictures (±clip/2).
+#[wasm_bindgen]
+pub fn ticks(clip: f32, scale: &str) -> Result<String, JsError> {
+    let scale = image::Scale::parse(scale).map_err(js)?;
+    Ok(serde_json::to_string(&image::ticks(clip, scale)).expect("ticks serialise"))
 }
 
 /// The start and the truth of a synthetic inversion, as JSON `{start, truth}`

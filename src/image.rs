@@ -80,6 +80,111 @@ pub fn section_rgba(s: &Section) -> Vec<u8> {
     rgba
 }
 
+/// How a signed picture's colour follows its values, from -clip to +clip.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Scale {
+    /// With the signed square root of value / clip ([`section_rgba`]): wavefield sections.
+    Sqrt,
+    /// In proportion to value / clip ([`signed_rgba`]): an inversion's updates and gradient.
+    Linear,
+}
+
+impl Scale {
+    /// The scale called `name`: sqrt or linear.
+    pub fn parse(name: &str) -> Result<Self> {
+        Ok(match name {
+            "sqrt" => Scale::Sqrt,
+            "linear" => Scale::Linear,
+            _ => anyhow::bail!("unknown colour scale {name}; use sqrt or linear"),
+        })
+    }
+}
+
+/// A tick on a signed picture's colour bar.
+#[derive(Clone, Debug, PartialEq, serde::Serialize)]
+pub struct Tick {
+    /// The value it marks.
+    pub value: f32,
+    /// Where on the bar, from 0 (-clip, blue) through 0.5 (zero) to 1 (+clip, red).
+    pub position: f32,
+    /// The value in engineering notation, three significant digits and an exponent that is a
+    /// multiple of three: "−92.5e-9", "1.2e-6", "0", "370".
+    pub label: String,
+    /// The same with an SI prefix and a space, for a unit to follow: "−92.5 n" (then "m/s"
+    /// makes "−92.5 nm/s"), "370 " and "0 ".
+    pub si: String,
+}
+
+/// The ticks of a colour bar from -`clip` to +`clip`: the ends, the half points and zero.
+/// With [`Scale::Sqrt`] the half points mark ±clip/4, since the colour follows √|value|;
+/// with [`Scale::Linear`], ±clip/2. Without a positive clip, zero alone.
+pub fn ticks(clip: f32, scale: Scale) -> Vec<Tick> {
+    if !(clip > 0.0 && clip.is_finite()) {
+        return vec![tick(0.0, 0.5)];
+    }
+    let half = match scale {
+        Scale::Sqrt => clip / 4.0,
+        Scale::Linear => clip / 2.0,
+    };
+    vec![
+        tick(-clip, 0.0),
+        tick(-half, 0.25),
+        tick(0.0, 0.5),
+        tick(half, 0.75),
+        tick(clip, 1.0),
+    ]
+}
+
+fn tick(value: f32, position: f32) -> Tick {
+    let (label, si) = engineering(value as f64);
+    Tick {
+        value,
+        position,
+        label,
+        si,
+    }
+}
+
+/// `v` in engineering notation, and with an SI prefix and a space instead of the exponent
+/// (e-notation where there is no prefix); three significant digits, a minus sign for
+/// negatives.
+fn engineering(v: f64) -> (String, String) {
+    if v == 0.0 || !v.is_finite() {
+        return ("0".into(), "0 ".into());
+    }
+    let sign = if v < 0.0 { "−" } else { "" };
+    let a = v.abs();
+    let mut exponent = (a.log10() / 3.0).floor() as i32 * 3;
+    let mut mantissa = a / 10f64.powi(exponent);
+    // Three significant digits; a mantissa that rounds up to 1000 moves to the next prefix.
+    let digits = |m: f64| (2 - m.log10().floor() as i32).max(0) as usize;
+    let mut text = format!("{:.*}", digits(mantissa), mantissa);
+    if text.parse::<f64>().is_ok_and(|m| m >= 1000.0) {
+        exponent += 3;
+        mantissa /= 1000.0;
+        text = format!("{:.*}", digits(mantissa), mantissa);
+    }
+    if text.contains('.') {
+        text = text.trim_end_matches('0').trim_end_matches('.').to_string();
+    }
+    const PREFIXES: [&str; 17] = [
+        "y", "z", "a", "f", "p", "n", "µ", "m", "", "k", "M", "G", "T", "P", "E", "Z", "Y",
+    ];
+    let label = if exponent == 0 {
+        format!("{sign}{text}")
+    } else {
+        format!("{sign}{text}e{exponent}")
+    };
+    let si = match usize::try_from(exponent / 3 + 8)
+        .ok()
+        .and_then(|i| PREFIXES.get(i))
+    {
+        Some(prefix) => format!("{sign}{text} {prefix}"),
+        None => format!("{label} "),
+    };
+    (label, si)
+}
+
 /// Draws a section, scaled up by a whole number so its longer side is about 512 pixels.
 pub fn write_section(path: &Path, s: &Section) -> Result<()> {
     let scale = (512 / s.width.max(s.height)).max(1);
@@ -205,6 +310,66 @@ mod tests {
             "linear, not a square root"
         );
         assert_eq!(&rgba[8..12], &[255, 255, 255, 255]);
+    }
+
+    #[test]
+    fn ticks_sit_where_their_colours_are() {
+        let t = ticks(2e-6, Scale::Sqrt);
+        let values: Vec<f32> = t.iter().map(|t| t.value).collect();
+        assert_eq!(values, [-2e-6, -0.5e-6, 0.0, 0.5e-6, 2e-6]);
+        let positions: Vec<f32> = t.iter().map(|t| t.position).collect();
+        assert_eq!(positions, [0.0, 0.25, 0.5, 0.75, 1.0]);
+        // Each tick's position is where section_rgba puts its value's colour on the bar.
+        for t in &t {
+            let shade = [1.0];
+            let section = Section {
+                width: 1,
+                height: 1,
+                values: &[t.value],
+                clip: 2e-6,
+                shade: &shade,
+            };
+            let bar: Vec<f32> = vec![2.0 * t.position - 1.0];
+            assert_eq!(section_rgba(&section), signed_rgba(&bar, 1.0), "{t:?}");
+        }
+        let labels: Vec<&str> = t.iter().map(|t| t.label.as_str()).collect();
+        assert_eq!(labels, ["−2e-6", "−500e-9", "0", "500e-9", "2e-6"]);
+        let si: Vec<&str> = t.iter().map(|t| t.si.as_str()).collect();
+        assert_eq!(si, ["−2 µ", "−500 n", "0 ", "500 n", "2 µ"]);
+        // Linear: the half points are half the clip.
+        let t = ticks(3.0e4, Scale::Linear);
+        assert_eq!(t[3].value, 1.5e4);
+        assert_eq!((t[3].label.as_str(), t[3].si.as_str()), ("15e3", "15 k"));
+        for t in &t {
+            let bar: Vec<f32> = vec![2.0 * t.position - 1.0];
+            assert_eq!(
+                signed_rgba(&[t.value], 3.0e4),
+                signed_rgba(&bar, 1.0),
+                "{t:?}"
+            );
+        }
+        // Nothing to scale: zero alone.
+        assert_eq!(ticks(0.0, Scale::Sqrt).len(), 1);
+        assert_eq!(ticks(f32::NAN, Scale::Linear)[0].label, "0");
+        assert!(Scale::parse("log").is_err());
+        assert_eq!(Scale::parse("sqrt").unwrap(), Scale::Sqrt);
+    }
+
+    #[test]
+    fn engineering_notation() {
+        let e = |v: f64| engineering(v);
+        assert_eq!(e(3.7134e-7), ("371e-9".into(), "371 n".into()));
+        assert_eq!(e(-9.2835e-8), ("−92.8e-9".into(), "−92.8 n".into()));
+        assert_eq!(e(1.0), ("1".into(), "1 ".into()));
+        assert_eq!(e(2.5), ("2.5".into(), "2.5 ".into()));
+        assert_eq!(e(999.7), ("1e3".into(), "1 k".into()), "rounds up a prefix");
+        assert_eq!(e(0.0012345), ("1.23e-3".into(), "1.23 m".into()));
+        assert_eq!(e(123456.0), ("123e3".into(), "123 k".into()));
+        assert_eq!(
+            e(1e-30),
+            ("1e-30".into(), "1e-30 ".into()),
+            "no prefix that small"
+        );
     }
 
     fn size(path: &Path) -> (u32, u32) {

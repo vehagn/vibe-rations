@@ -97,6 +97,18 @@ test("to2d and to3d switch a configuration between 2D and 3D, comments kept", ()
   assert.throws(() => wasm.to2d("points = [1"), Error);
 });
 
+test("ticks label a colour bar where its colours are", () => {
+  const t = JSON.parse(wasm.ticks(2e-6, "sqrt"));
+  assert.deepEqual(
+    t.map((t) => [t.position, t.label, t.si]),
+    [[0, "−2e-6", "−2 µ"], [0.25, "−500e-9", "−500 n"], [0.5, "0", "0 "], [0.75, "500e-9", "500 n"], [1, "2e-6", "2 µ"]],
+  );
+  assert.ok(Math.abs(t[3].value - 0.5e-6) < 1e-12);
+  assert.equal(JSON.parse(wasm.ticks(4, "linear"))[3].value, 2);
+  assert.equal(JSON.parse(wasm.ticks(0, "sqrt")).length, 1);
+  assert.throws(() => wasm.ticks(1, "log"), /unknown colour scale/);
+});
+
 test("Simulator.estimateMemory gives the parts, the peak and the limit set-up refuses at", () => {
   const files = new wasm.ModelFiles();
   try {
