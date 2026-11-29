@@ -251,7 +251,14 @@ doesn't show.
   `an_inversion_on_the_kernels_is_the_cpus_bit_for_bit` catch a miss without a GPU). There
   is no `cuMemFree`: memory goes with the context, so each run opens the card afresh (an
   inversion's `Compute::Device` is a function that opens it) and NVRTC's PTX is kept per
-  process.
+  process. On gauss (the log's "Inversions on a GPU", 2026-11-28) 30 iterations on
+  Marmousi2's central part took 1 h 34 min on the card against 5 h 31 min on the CPU (an
+  iteration 183 s against 642 s, 3.5 times; a shot's gradient 3.4 times, below the forward
+  step's 4.4), with every iteration's model the CPU's bit for bit and 2.4 GiB on the card;
+  fused multiply-adds were 1% slower and drifted to $2.9 \times 10^{-3}$ of a value by
+  iteration 30. So inversions on gauss go to the card. Each iteration's line-search trial is
+  a forward run that the gradient at the accepted model then repeats: 14% of an iteration
+  on the card, 18% on the CPU.
 - **2D runs** (`points = [nx, 1, nz]`; `Grid::is_2d`, `Grid::spans`, `cpml::layer_widths`;
   the log's "A 2D solver", 2026-11-27). Plane strain on the 3D code, not a second solver: the
   kernels skip the $y$-derivatives, so a 2D step is bit for bit the 3D step of a field
