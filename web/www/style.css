@@ -29,6 +29,12 @@
   }
 }
 
+/* Fields focused or scrolled to stop below the block kept in view at the top (.pending, whose
+   height app.js keeps in --pending), not under it: WCAG's Focus Not Obscured. */
+html {
+  scroll-padding-top: calc(var(--pending, 0px) + 16px);
+}
+
 /* The hidden attribute must win over the display a class sets (.field is flex): without
    this, controls the page hides, such as the server's, show anyway. */
 [hidden] {
@@ -464,6 +470,14 @@ a {
   box-shadow: 0 2px 8px rgb(0 0 0 / 0.15);
 }
 
+/* The configuration a parse error quotes, with its caret lined up. */
+.error pre {
+  margin: 4px 0;
+  font: 12px/1.4 var(--mono);
+  white-space: pre;
+  overflow-x: auto;
+}
+
 .changes {
   display: flex;
   gap: 8px;
@@ -705,6 +719,15 @@ canvas.misfit {
 .commands button.copy {
   padding: 3px 8px;
   font-size: 12px;
+}
+
+/* On a phone, or with its keyboard up, a long error kept in view would cover much of the
+   screen: it scrolls within a few lines instead. */
+@media (max-width: 860px), (max-height: 600px) {
+  .pending .error {
+    max-height: min(7.5em, 20vh);
+    overflow-y: auto;
+  }
 }
 
 @media (max-width: 860px) {

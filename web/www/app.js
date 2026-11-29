@@ -612,6 +612,11 @@ $("#download-traces").addEventListener("click", () => {
   if (state.view.gather) worker.postMessage({ type: "npy", component: state.view.gather });
 });
 new ResizeObserver(() => draw()).observe($("#views"));
+// The block kept in view at the top (Apply and Revert, the error): fields focused or
+// scrolled to stop below it (style.css, scroll-padding-top), not under it.
+new ResizeObserver(() => {
+  document.documentElement.style.setProperty("--pending", `${Math.ceil($(".pending").getBoundingClientRect().height)}px`);
+}).observe($(".pending"));
 
 // ---------------------------------------------------------------------------- drawing
 
@@ -735,7 +740,15 @@ function setStatus(kind, text) {
 
 function showError(message) {
   const box = $("#error");
-  box.textContent = message;
+  // A parse error quotes the configuration ("10 | durration = 0.3") with a caret under the
+  // place: those lines go in a monospace block, so the caret lines up.
+  const parts = [];
+  for (const line of String(message).replace(/\n+$/, "").split("\n")) {
+    const quoted = /^ *\d* \|/.test(line);
+    if (parts.at(-1)?.quoted === quoted) parts.at(-1).lines.push(line);
+    else parts.push({ quoted, lines: [line] });
+  }
+  box.replaceChildren(...parts.map(({ quoted, lines }) => el(quoted ? "pre" : "div", { textContent: lines.join("\n") })));
   box.hidden = false;
 }
 

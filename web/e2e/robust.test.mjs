@@ -426,6 +426,51 @@ test("Revert after an example that fails to set up goes back to the example that
   ),
 );
 
+test("the block kept in view covers no field focused under it", SLOW, () =>
+  withPage("focus-clear", { viewport: { width: 1440, height: 900 } }, async (page) => {
+    await lib.waitReady(page);
+    await page.click("#tab-settings");
+    const nx = '[data-path="grid.points"][data-index="0"]';
+    await page.fill(nx, "61");
+    await page.press(nx, "Tab");
+    await page.waitForSelector("#changes:not([hidden])");
+    // Back up the Settings tab from the editor, a field at a time, as a keyboard does.
+    await page.focus("#editor");
+    let stops = 0;
+    for (;;) {
+      await page.keyboard.press("Shift+Tab");
+      const where = await page.evaluate(() => {
+        const e = document.activeElement;
+        const [field, block] = [e.getBoundingClientRect(), document.querySelector(".pending").getBoundingClientRect()];
+        const name = e.dataset.path ? `${e.dataset.path}[${e.dataset.index ?? ""}]` : e.id || e.tagName;
+        return { inside: Boolean(e.closest("#settings")), name, top: field.top, bottom: field.bottom, below: block.bottom };
+      });
+      if (!where.inside) break;
+      stops += 1;
+      assert.ok(where.top >= where.below, `${where.name} at ${where.top}–${where.bottom} px is under the block (to ${where.below} px)`);
+    }
+    assert.ok(stops > 20, `only ${stops} fields`);
+  }),
+);
+
+test("on a phone, an error kept in view stays a few lines, its quote lined up", SLOW, () =>
+  withPage("phone-error", { expectError: true, viewport: { width: 390, height: 844 } }, async (page) => {
+    await lib.waitReady(page);
+    const mark = await lib.statusMark(page);
+    await lib.applyConfig(page, tiny.replace(/^duration =/m, "durration ="));
+    await lib.waitStatus(page, "Configuration error", { since: mark, error: true });
+    // Scrolled down the Settings tab, the block is stuck at the top.
+    await page.evaluate(() => window.scrollTo(0, document.querySelector("#settings").getBoundingClientRect().top + scrollY + 300));
+    const height = await page.$eval(".pending", (p) => p.getBoundingClientRect().height);
+    assert.ok(height <= 0.2 * 844, `the block kept in view is ${height} px tall`);
+    // The quoted line and its caret, in a monospace block.
+    const quote = await page.$eval("#error pre", (pre) => [pre.textContent, getComputedStyle(pre).fontFamily]);
+    assert.match(quote[0], /^ +\|\n\d+ \| durration = 0\.3\n +\| \^+$/);
+    assert.match(quote[1], /mono/i);
+    assert.match(await page.textContent("#error"), /unknown field `durration`/);
+  }),
+);
+
 test("a 2D grid draws every plane and gets a disc for a sphere", SLOW, () =>
   withPage("2d-planes", {}, async (page) => {
     await lib.waitReady(page);
