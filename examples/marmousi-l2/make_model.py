@@ -57,7 +57,8 @@ def gaussian(v, sigma_nodes):
 
 def write(directory, vp):
     os.makedirs(directory, exist_ok=True)
-    vp = np.pad(vp, PML, mode="edge").astype(np.float32)
+    # transposes and apply_along_axis can leave Fortran order, which the solver refuses
+    vp = np.ascontiguousarray(np.pad(vp, PML, mode="edge"), dtype=np.float32)
     np.save(os.path.join(directory, "vp.npy"), vp)
     np.save(os.path.join(directory, "vs.npy"), np.zeros_like(vp))
     np.save(os.path.join(directory, "rho.npy"), np.full_like(vp, 1000.0))
