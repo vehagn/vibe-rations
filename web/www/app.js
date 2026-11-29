@@ -343,7 +343,11 @@ function estimate(toml) {
 function load(toml) {
   state.runAfterLoad = false;
   estimate(toml);
+  // Nothing is set up until the solver says so: no run to resume or run again meanwhile.
   state.info = null;
+  state.step = state.totalSteps = 0;
+  state.done = false;
+  $("#run").textContent = "Run";
   state.loading = toml;
   markEdited();
   // The pictures of the run before go with it, set-up or not.

@@ -235,6 +235,8 @@ test("a configuration that fails to set up leaves no picture, and Revert sets up
     assert.equal(await page.textContent("#stat-step"), "–");
     assert.equal(await page.textContent("#info"), "");
     assert.ok(await page.isDisabled("#run"));
+    // Not the finished run's "Run again": there is no run.
+    assert.equal(await page.textContent("#run"), "Run");
     // The text that failed isn't what is set up, so Apply and Revert stay.
     assert.ok(await page.isVisible("#changes"));
     mark = await lib.statusMark(page);
