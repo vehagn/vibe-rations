@@ -72,7 +72,8 @@ solver…". Check:
   WebAssembly can address less 128 MiB for the program (e.g. `points = [801, 801, 535]`),
   turns it red and is refused on Apply, before anything is allocated (`setup`; the line and
   the refusal share `LIMIT` in `web/src/lib.rs`, and leave out a volume snapshot's copy,
-  since the page writes no snapshots);
+  since the page writes no snapshots), and one just under it sets up in the threaded page
+  too (set-up may free no grid-sized block: AGENTS.md, Notes, "Memory is counted");
 - **Settings:** changing a control rewrites the TOML (comments kept), shows Apply/Revert
   (kept in view down the tab) and moves the memory line; an edit to `[inversion]` alone (the
   FWI tab's controls) shows none, since the run's `forwardPart` is unchanged; a TOML that
@@ -114,6 +115,10 @@ just web-e2e       # those, then the page in headless Chromium (under a minute)
   than a 412 px phone; every example in `examples/index.json` sets up. Any page error,
   console error or failed request fails a test, except the 404 for `/api/info` (no run
   server served the page).
+- `web/e2e/limit.test.mjs` runs only with `WEB_E2E_HEAVY=1` (it takes 4 GiB in one
+  browser, too much beside the other tests on CI's runners): the threaded page sets up and
+  steps a run 7 MB under the limit, and refuses one 3 MB over it. Run it after a change to
+  set-up or to `LIMIT`.
 - `web/e2e/robust.test.mjs` checks the page under what has gone wrong before: six quick
   presses of Space, configurations applied during a live run, a load dropping an inversion,
   the page's or the solver's WebAssembly not arriving (`route.abort`: "Could not start"),

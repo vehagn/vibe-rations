@@ -631,7 +631,14 @@ doesn't show.
   gains a large array, add it to `memory::Plan` and to `Solver::memory_bytes`. `run` and
   `check` refuse runs larger than `MemAvailable`; the web app refuses runs over 4 GiB less
   128 MiB (`LIMIT` in `web/src/lib.rs`, which its memory line shows, so the two agree), and
-  counts no volume snapshot there, since it writes none. A volume snapshot briefly needs 32
+  counts no volume snapshot there, since it writes none. **Set-up frees no block the size of
+  the grid** (`web/tests/setup_heap.rs`): WebAssembly's heap never shrinks, and a freed
+  temporary leaves a hole later arrays may not fit. `Material::new`'s 16 bytes a node of
+  f64 temporaries did that, and the threaded page ran out of memory setting up runs 50 MB
+  under the limit (the 2026-11-29 review): its heap after set-up was 180 MiB over the run's
+  3.79 GiB against 8 MiB in the single-threaded build. Without them it is 36 MiB over, and a
+  run 7 MB under the limit sets up and steps in a heap of 3994 MiB of 4096
+  (`WEB_E2E_HEAVY=1 just web-e2e`, `web/e2e/limit.test.mjs`). A volume snapshot briefly needs 32
   bytes per node (a node list, values and shading), which could be cut. A gradient run (`Plan::gradient_memory`, `memory --gradient`, checked by
   `gradient` before it allocates) holds the adjoint's solver, residuals, checkpoints and a
   replayed segment besides: about $42\sqrt N$ bytes per padded node at the default interval,

@@ -224,36 +224,35 @@ impl Material {
             mxz: vec![0.0; len],
             myz: vec![0.0; len],
         };
-        let mu: Vec<f64> = model
-            .vs
-            .iter()
-            .zip(&model.rho)
-            .map(|(&vs, &rho)| rho as f64 * vs as f64 * vs as f64)
-            .collect();
+        // Worked out from the model where needed, not kept in arrays of their own: 16 bytes a
+        // node of temporaries, freed once the material was made, left a hole about the
+        // grid's size in a browser's heap (WebAssembly never gives memory back), which the
+        // threaded build couldn't reuse (web/tests/setup_heap.rs).
+        let rho = |n: usize| model.rho[n] as f64;
+        let mu = |n: usize| model.rho[n] as f64 * model.vs[n] as f64 * model.vs[n] as f64;
         // Neighbours past the last node take its values.
-        let at = |v: &[f64], i: usize, j: usize, k: usize| {
-            v[g.interior_idx(i.min(nx - 1), j.min(ny - 1), k.min(nz - 1))]
+        let at = |i: usize, j: usize, k: usize| {
+            g.interior_idx(i.min(nx - 1), j.min(ny - 1), k.min(nz - 1))
         };
-        let rho: Vec<f64> = model.rho.iter().map(|&r| r as f64).collect();
         for k in 0..nz {
             for j in 0..ny {
                 for i in 0..nx {
                     let p = g.idx(i, j, k);
                     let n = g.interior_idx(i, j, k);
                     let vp = model.vp[n] as f64;
-                    let l2m = rho[n] * vp * vp;
+                    let r = rho(n);
+                    let l2m = r * vp * vp;
                     m.l2m[p] = (dt * l2m) as f32;
-                    m.lam[p] = (dt * (l2m - 2.0 * mu[n])) as f32;
-                    let r = rho[n];
-                    m.bx[p] = (dt * 2.0 / (r + at(&rho, i + 1, j, k))) as f32;
-                    m.by[p] = (dt * 2.0 / (r + at(&rho, i, j + 1, k))) as f32;
-                    m.bz[p] = (dt * 2.0 / (r + at(&rho, i, j, k + 1))) as f32;
+                    m.lam[p] = (dt * (l2m - 2.0 * mu(n))) as f32;
+                    m.bx[p] = (dt * 2.0 / (r + rho(at(i + 1, j, k)))) as f32;
+                    m.by[p] = (dt * 2.0 / (r + rho(at(i, j + 1, k)))) as f32;
+                    m.bz[p] = (dt * 2.0 / (r + rho(at(i, j, k + 1)))) as f32;
                     let shear = |a: [usize; 3], b: [usize; 3]| {
                         let mus = [
-                            at(&mu, i, j, k),
-                            at(&mu, i + a[0], j + a[1], k + a[2]),
-                            at(&mu, i + b[0], j + b[1], k + b[2]),
-                            at(&mu, i + a[0] + b[0], j + a[1] + b[1], k + a[2] + b[2]),
+                            mu(at(i, j, k)),
+                            mu(at(i + a[0], j + a[1], k + a[2])),
+                            mu(at(i + b[0], j + b[1], k + b[2])),
+                            mu(at(i + a[0] + b[0], j + a[1] + b[1], k + a[2] + b[2])),
                         ];
                         (dt * harmonic_mean(mus)) as f32
                     };
