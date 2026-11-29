@@ -81,7 +81,7 @@
               Field
               <div class="segmented" role="radiogroup" aria-label="Field">
                 <label><input type="radio" name="field" value="vx"><span>vx</span></label>
-                <label><input type="radio" name="field" value="vy"><span>vy</span></label>
+                <label id="field-vy"><input type="radio" name="field" value="vy"><span>vy<sup class="sh" hidden>SH</sup></span></label>
                 <label><input type="radio" name="field" value="vz" checked><span>vz</span></label>
                 <label><input type="radio" name="field" value="p"><span>p</span></label>
               </div>
@@ -94,7 +94,7 @@
                 <label><input type="radio" name="plane" value="xy"><span>xy</span></label>
               </div>
             </div>
-            <label class="field">
+            <label id="position-field" class="field">
               <span class="split">Position <output id="position-label"></output></span>
               <input id="position" type="range" min="0" max="0" value="0">
             </label>
@@ -138,6 +138,7 @@
                 <label>dy (m) <input type="number" min="0" step="any" data-path="grid.spacing" data-index="1"></label>
                 <label>dz (m) <input type="number" min="0" step="any" data-path="grid.spacing" data-index="2"></label>
               </div>
+              <label class="check-line" title="One node across y: plane strain, nothing varying along y, sources per metre of line"><input id="two-d" type="checkbox"> 2D (x–z plane)</label>
               <p id="grid-extent" class="hint"></p>
             </fieldset>
 

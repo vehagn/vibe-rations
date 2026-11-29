@@ -80,12 +80,15 @@ so it costs next to nothing to host.
 The configuration's TOML is the whole story, and four tabs work on it:
 
 - **Run**: run, pause, run again once done, the section, the gather, the run's grid and
-  accuracy, downloads.
+  accuracy, downloads. A 2D run says so, shows its $x$–$z$ plane alone, and marks $v_y$ as
+  SH (still unless a force along $y$ drives it).
 - **Settings**: the common settings as controls that write into the TOML, keeping its
   comments: grid points and spacing, duration, a Courant fraction or a fixed $\Delta t$,
   stencil order, Taylor or optimised coefficients, the time-dispersion transform, absorbing
   layers, free surface, record interval, each source's position and wavelet, the recorded
-  components, and the model's layers and spheres. Edits show **Apply**/**Revert** until applied
+  components, and the model's layers and spheres; a **2D** switch makes the run the $x$–$z$
+  plane through the sources and back (with the nodes across $y$ it had, or as many as the
+  smaller of $x$ and $z$, every $y$ in their middle). Edits show **Apply**/**Revert** until applied
   (edits to the inversion alone need none, and **Revert** keeps them); the memory line follows
   them. After a configuration that fails to set up, **Revert** sets up the last one that
   worked, with its example and file name.

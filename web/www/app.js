@@ -6,7 +6,7 @@
 
 import { RemoteSolver, findServer, listRuns } from "./remote.js";
 import { ready as configReady, defaultTruth, forwardPart, modelOf, withInversionOf } from "./config.js";
-import { initForm, refreshForm, settings } from "./form.js";
+import { initForm, newConfiguration, refreshForm, settings } from "./form.js";
 import { initCommands, nameCommands, refreshCommands } from "./commands.js";
 import * as fwi from "./fwi.js";
 import { aspectOf, clearCanvas, fitHeight, gatherAxes, plot } from "./plot.js";
@@ -315,6 +315,7 @@ async function loadExample(file) {
   }
   if (ticket !== exampleLoads) return;
   $("#example-description").textContent = describe(toml);
+  newConfiguration();
   nameCommands(file);
   editor().value = toml;
   fwi.resetTruth();
@@ -457,16 +458,32 @@ for (const tab of document.querySelectorAll('[role="tab"]')) {
 // ---------------------------------------------------------------------------- view
 
 function setupView(info) {
+  // A 2D run is the x–z plane: the planes across y are a node thick, there is no position to
+  // choose along y, and vy is SH, which only a force along y drives.
+  const flat = info.points[1] === 1;
+  for (const plane of ["yz", "xy"]) $(`input[name="plane"][value="${plane}"]`).closest("label").hidden = flat;
+  if (flat) setPlane("xz");
+  $("#position-field").hidden = flat;
+  $("#field-vy .sh").hidden = !flat;
+  $("#field-vy").title = flat ? "SH: motion across the plane, zero unless a force along y drives it" : "";
   const source = info.sources[0]?.position ?? [0, 0, 0];
   // Through the source along the plane's normal.
   state.view.index = Math.round(source[NORMAL_AXIS[state.view.plane]] / info.spacing[NORMAL_AXIS[state.view.plane]]);
   const gather = $("#gather-component");
-  gather.replaceChildren(...info.components.map((c) => el("option", { value: c, textContent: c })));
+  gather.replaceChildren(
+    ...info.components.map((c) => el("option", { value: c, textContent: flat && c === "vy" ? "vy (SH)" : c })),
+  );
   state.view.gather = info.components.includes(state.view.field) ? state.view.field : info.components[0] ?? null;
   gather.value = state.view.gather ?? "";
   gather.disabled = !state.view.gather;
   $("#gather-panel").hidden = info.receivers < 2;
   updatePositionSlider();
+}
+
+/// Shows `plane` as the one chosen, and views it.
+function setPlane(plane) {
+  state.view.plane = plane;
+  $(`input[name="plane"][value="${plane}"]`).checked = true;
 }
 
 function updatePositionSlider() {
@@ -659,7 +676,10 @@ function drawSection() {
   const clip = formatValue(state.clip);
   $("#legend-min").textContent = state.clip > 0 ? `−${clip} ${unit}` : `0 ${unit}`;
   $("#legend-max").textContent = state.clip > 0 ? `+${clip} ${unit}` : `0 ${unit}`;
-  $("#section-title").textContent = `${view.field} on the ${view.plane} plane at ${["x", "y", "z"][axis]} = ${formatLength(view.index * info.spacing[axis])}`;
+  $("#section-title").textContent =
+    ny === 1
+      ? `${view.field} in 2D, on the x–z plane`
+      : `${view.field} on the ${view.plane} plane at ${["x", "y", "z"][axis]} = ${formatLength(view.index * info.spacing[axis])}`;
 }
 
 function drawGather() {
@@ -690,10 +710,15 @@ function showInfo(info) {
     return;
   }
   const [nx, ny, nz] = info.points;
+  // A 2D run has one node across y, whose spacing (1 m: sources are per metre of line) and
+  // extent mean nothing.
+  const flat = ny === 1;
+  const across = (values) => (flat ? [values[0], values[2]] : values);
+  const axes = flat ? " (x × z)" : "";
   const rows = [
-    ["Grid", `${nx} × ${ny} × ${nz} nodes`],
-    ["Spacing", info.spacing.map((h) => `${h}`).join(" × ") + " m"],
-    ["Extent", info.extent.map(formatLength).join(" × ")],
+    ["Grid", `${nx} × ${ny} × ${nz} nodes` + (flat ? ": 2D plane strain, sources per metre of line" : "")],
+    ["Spacing", across(info.spacing).map((h) => `${h}`).join(" × ") + ` m${axes}`],
+    ["Extent", across(info.extent).map(formatLength).join(" × ") + axes],
     ["vp", `${info.vp_range.map(Math.round).join("–")} m/s`],
     ["vs", `${info.vs_range.map(Math.round).join("–")} m/s`],
     ["Time step", `${(info.dt * 1e3).toFixed(3)} ms`],
@@ -707,6 +732,8 @@ function showInfo(info) {
     ["Boundary", `${info.pml_width}-node layers${info.free_surface ? ", free surface" : ""}`],
     ["Receivers", `${info.receivers} × ${info.samples} samples`],
     ["Memory", formatBytes(info.memory_bytes)],
+    // What steps it: the compiled update loops (plain, or AVX2 on the server's CPU), or a GPU.
+    ["Kernels", info.device ?? `${info.kernels} loops`],
   ];
   $("#info").replaceChildren(...rows.flatMap(([k, v]) => [el("dt", { textContent: k }), el("dd", { textContent: v })]));
   $("#warnings").replaceChildren(...info.warnings.map((w) => el("li", { textContent: w })));

@@ -476,17 +476,34 @@ test("on a phone, an error kept in view stays a few lines, its quote lined up", 
   }),
 );
 
-test("a 2D grid draws every plane and gets a disc for a sphere", SLOW, () =>
-  withPage("2d-planes", {}, async (page) => {
+test("a 2D grid shows its x–z plane, SH and kind, and gets a disc for a sphere", SLOW, () =>
+  withPage("2d-planes", { query: "?example=explosion" }, async (page) => {
     await lib.waitReady(page);
+    // A 3D run seen on its xy plane, then a 2D one: the planes across y are a node thick.
+    await page.check('input[name="plane"][value="xy"]', { force: true });
     let mark = await lib.statusMark(page);
     await lib.applyConfig(page, flat);
     await lib.waitStatus(page, "Ready to run", { since: mark });
-    assert.match(await page.textContent("#info"), /161 × 1 × 101 nodes/);
+    const info = await page.textContent("#info");
+    assert.match(info, /161 × 1 × 101 nodes: 2D plane strain, sources per metre of line/);
+    // Spacing and extent along x and z alone, and what steps it.
+    assert.match(info, /Spacing10 × 10 m \(x × z\)/);
+    assert.match(info, /Extent1600 m × 1000 m \(x × z\)/);
+    assert.match(info, /Kernelsplain loops/);
+    await page.click("#tab-run");
+    for (const plane of ["xy", "yz"]) {
+      assert.ok(await page.isHidden(`label:has(> input[name="plane"][value="${plane}"])`), `the ${plane} plane is offered`);
+    }
+    assert.ok(await page.isChecked('input[name="plane"][value="xz"]'));
+    assert.ok(await page.isHidden("#position-field"), "a position across y is offered");
+    assert.equal(await page.textContent("#field-vy"), "vySH");
+    assert.ok(await page.isVisible("#field-vy .sh"));
     // One node across y is a valid ny.
+    await page.click("#tab-settings");
     const ny = '[data-path="grid.points"][data-index="1"]';
     assert.equal(await page.inputValue(ny), "1");
     assert.ok(await page.$eval(ny, (input) => input.validity.valid), "the form refuses ny = 1");
+    assert.ok(await page.isChecked("#two-d"));
     // A sphere's radius from x and z, not from y's none: an eighth of the smaller extent.
     await page.click("#sphere-add");
     const sphere = await page.$$eval("#spheres tbody tr:first-child input", (inputs) => inputs.map((i) => Number(i.value)));
@@ -498,16 +515,54 @@ test("a 2D grid draws every plane and gets a disc for a sphere", SLOW, () =>
     await lib.waitStep(page, 100);
     await page.click("#run");
     await lib.waitStatus(page, "Paused", { since: mark });
-    // The planes across y are one node thick; each draws (a strip), without an error.
-    for (const plane of ["xy", "yz", "xz"]) {
-      await page.check(`input[name="plane"][value="${plane}"]`, { force: true });
-      await lib.sleep(500);
-      assert.deepEqual(await lib.shownErrors(page), [], `the ${plane} plane`);
-      assert.equal(await page.textContent("#status"), "Paused");
-    }
-    // The simulation survived them all.
+    assert.equal(await page.textContent("#section-title"), "vz in 2D, on the x–z plane");
     const colours = await lib.canvasColours(page, "#section");
     assert.ok(colours > 100, `the xz section shows ${colours} colours: no wavefield`);
+    // Back to a 3D run, the planes across y come back, and vy is no longer SH.
+    mark = await lib.statusMark(page);
+    await lib.applyConfig(page, tiny);
+    await lib.waitStatus(page, "Ready to run", { since: mark });
+    await page.click("#tab-run");
+    assert.ok(await page.isVisible(`label:has(> input[name="plane"][value="xy"])`));
+    assert.ok(await page.isVisible("#position-field"));
+    assert.ok(await page.isHidden("#field-vy .sh"));
+    assert.doesNotMatch(await page.textContent("#info"), /2D/);
+  }),
+);
+
+test("the Settings tab's 2D switch makes a run 2D and takes it back", SLOW, () =>
+  withPage("2d-switch", { query: "?example=explosion" }, async (page) => {
+    await lib.waitReady(page);
+    await page.click("#tab-settings");
+    assert.equal(await page.isChecked("#two-d"), false);
+    const points = async () => /^points = \[([^\]]*)\]/m.exec(await page.inputValue("#editor"))[1];
+    const memory = await page.textContent("#memory-total");
+    await page.check("#two-d");
+    assert.equal(await points(), "101, 1, 67");
+    const text = await page.inputValue("#editor");
+    assert.match(text, /^position = \[600\.0, 0\.0, 300\.0\]/m);
+    // Comments stay.
+    assert.match(text, /^# An explosion 300 m under a free surface/);
+    // The memory line follows before Apply, which the switch asks for.
+    await page.waitForFunction((before) => document.querySelector("#memory-total").textContent !== before, memory);
+    assert.ok(await page.isVisible("#changes"));
+    let mark = await lib.statusMark(page);
+    await page.click("#apply");
+    await lib.waitStatus(page, "Ready to run", { since: mark });
+    assert.match(await page.textContent("#info"), /101 × 1 × 67 nodes: 2D plane strain/);
+    // Back to 3D with the nodes across y it had, the source in their middle.
+    await page.uncheck("#two-d");
+    assert.equal(await points(), "101, 101, 67");
+    assert.match(await page.inputValue("#editor"), /^position = \[600\.0, 600\.0, 300\.0\]/m);
+    // A 2D example has no nodes across y to go back to: as many as the smaller of x and z.
+    mark = await lib.statusMark(page);
+    await page.selectOption("#example", "explosion-2d.toml");
+    await lib.waitStatus(page, "Ready to run", { since: mark });
+    assert.ok(await page.isChecked("#two-d"));
+    await page.uncheck("#two-d");
+    assert.equal(await points(), "101, 67, 67");
+    assert.match(await page.inputValue("#editor"), /^position = \[600\.0, 396\.0, 300\.0\]/m);
+    assert.ok(await page.isVisible("#changes"));
   }),
 );
 

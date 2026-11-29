@@ -4,11 +4,14 @@
 // the chosen source), data-inversion (a key of [inversion]) and data-range (an [inversion]
 // range).
 
-import { editConfig, readSettings } from "./config.js";
+import { editConfig, readSettings, to2d, to3d } from "./config.js";
 import { $, el, formatLength } from "./util.js";
 
 let current = null;
 let source = 0;
+// The nodes across y a configuration had before the 2D switch made it 2D, to go back to; with
+// none (a 2D example), going 3D takes as many as the smaller of x and z.
+let nyBefore = null;
 let hooks = { text: () => "", change: () => {}, info: () => null };
 
 /// Binds the controls. `text()` is the configuration being edited, `change(text)` takes the
@@ -69,6 +72,7 @@ export function initForm(h) {
       apply([...inversionSection(), { path: "inversion.parameters", value: picked }]);
     });
   }
+  $("#two-d").addEventListener("change", (e) => switchDimensions(e.target.checked));
   $("#layer-add").addEventListener("click", addLayer);
   $("#sphere-add").addEventListener("click", addSphere);
   // Disabled until there is a configuration to show: an edit needs one to write into.
@@ -99,6 +103,34 @@ export function refreshForm(text) {
 
 /// The settings last read.
 export const settings = () => current;
+
+/// A configuration of its own (an example chosen): what the form remembered of the one
+/// before (the source shown, the nodes across y before a 2D switch) goes.
+export function newConfiguration() {
+  source = 0;
+  nyBefore = null;
+}
+
+/// The 2D switch: one node across y and every y at 0, or back to 3D with every y in the
+/// middle of the grid (config.js's to2d and to3d, comments kept).
+function switchDimensions(flat) {
+  const [nx, ny, nz] = current.grid.points;
+  let text;
+  try {
+    if (flat) {
+      text = to2d(hooks.text());
+      nyBefore = ny;
+    } else {
+      // to3d takes at least 8 nodes across y.
+      text = to3d(hooks.text(), Math.max(8, nyBefore ?? Math.min(nx, nz)));
+    }
+  } catch (e) {
+    $("#settings-error").textContent = String(e.message ?? e);
+    $("#settings-error").hidden = false;
+    return fill();
+  }
+  hooks.change(text);
+}
 
 function setDisabled(disabled) {
   for (const e of document.querySelectorAll("#settings input, #settings select, #settings button, #fwi .grid2 input, #fwi .grid2 select, #fwi .check-line input, #fwi-parameters input")) {
@@ -243,8 +275,12 @@ function fill() {
     setValue(input, v);
   }
   const [nx, ny, nz] = s.grid.points;
+  const flat = ny === 1;
+  $("#two-d").checked = flat;
   const ext = s.grid.points.map((n, a) => formatLength((n - 1) * s.grid.spacing[a]));
-  $("#grid-extent").textContent = `${ext.join(" × ")}, ${(nx * ny * nz / 1e6).toFixed(2)} M nodes`;
+  $("#grid-extent").textContent = flat
+    ? `${ext[0]} × ${ext[2]} (x × z), ${(nx * nz / 1e3).toFixed(1)} k nodes`
+    : `${ext.join(" × ")}, ${(nx * ny * nz / 1e6).toFixed(2)} M nodes`;
 
   // The time step: a Courant fraction (empty for the default) or dt.
   const mode = s.time.dt != null ? "dt" : "courant";
