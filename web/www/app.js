@@ -819,6 +819,7 @@ function ask(type) {
   state.asked = (state.requests += 1);
   worker.postMessage({ type, id: state.asked });
   syncReplay();
+  syncRunControls();
 }
 document.addEventListener("keydown", (e) => {
   if (e.key === " " && !["TEXTAREA", "INPUT", "SELECT", "BUTTON"].includes(document.activeElement?.tagName)) {
@@ -981,10 +982,11 @@ function clearPictures() {
   state.gather = null;
 }
 
-/// Back to the newest picture, the loop stopped.
+/// Back to the newest picture, the loop stopped; the play button comes back over it.
 function toLive() {
   stopLoop();
   state.scrub = null;
+  syncRunControls();
 }
 
 /// Shows the replay's `i`th picture (the newest: the run as it stands).

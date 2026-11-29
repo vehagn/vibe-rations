@@ -235,6 +235,44 @@ test("a paused or finished run plays back: a moment of it, round in a loop, live
   }),
 );
 
+/// Sets tiny.toml up, runs it to step 40 and pauses it.
+async function pausedTiny(page) {
+  await lib.waitReady(page);
+  const mark = await lib.statusMark(page);
+  await lib.applyConfig(page, tiny);
+  await lib.waitStatus(page, "Ready to run", { since: mark });
+  await page.click("#tab-run");
+  await page.click("#run");
+  await lib.waitStep(page, 40);
+  await page.click("#run");
+  await lib.waitStatus(page, "Paused", { since: mark });
+}
+
+test("a change of view ends the replay, and the play button comes back over the run", SLOW, () =>
+  withPage("replay-view", {}, async (page) => {
+    await pausedTiny(page);
+    await scrub(page, 0);
+    assert.ok(await page.isHidden("#play-overlay"));
+    // Another field ends the replay: the run as it stands is back, and so is its play button.
+    await page.click('label:has(> input[name="field"][value="p"])');
+    await lib.waitUntil(page, "the replay to end", () => document.querySelector("#replay").hidden);
+    await lib.waitUntil(page, "the play button to come back", () => !document.querySelector("#play-overlay").hidden);
+    assert.equal(await page.textContent("#run"), "Resume");
+    assert.match(await page.textContent("#section-title"), /^p on the xz plane/);
+    // So it does when the colour scheme changes while the replay loops.
+    const mark = await lib.statusMark(page);
+    await page.click("#run");
+    await lib.waitStep(page, 80);
+    await page.click("#run");
+    await lib.waitStatus(page, "Paused", { since: mark });
+    await page.click("#loop");
+    assert.ok(await page.isHidden("#play-overlay"));
+    await page.emulateMedia({ colorScheme: "dark" });
+    await lib.waitUntil(page, "the replay to end", () => document.querySelector("#replay").hidden);
+    await lib.waitUntil(page, "the play button to come back", () => !document.querySelector("#play-overlay").hidden);
+  }),
+);
+
 /// Moves the replay's scrubber to `fraction` of the way through it.
 async function scrub(page, fraction) {
   await page.$eval(
