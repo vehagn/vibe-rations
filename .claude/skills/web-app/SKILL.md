@@ -99,8 +99,9 @@ solver…". Check:
 - **Command:** the commands name the file and machine typed there; Copy copies; the downloads
   give the configuration, and the inversion's start and truth;
 - **Replay:** paused or done, the scrubber under the section goes back through the run (the
-  stats, the run bar's time and a dashed line across the gather follow it), Loop plays it
-  round, Run or Resume goes back live, and a new set-up or a change of view clears it;
+  stats, the progress bars, the run bar's time and a dashed line across the gather follow
+  it), Loop plays it round, Run, Resume or Space (also once the scrubber has the focus) goes
+  back live, and a new set-up or a change of view clears it;
 - **Examples:** the list reads "Explosion 2D · 6.8 k nodes · 1.19 MiB" (sized after the
   first set-up), the Marmousi2 ones without memory until set up, and each example's "Look
   for" box says what to watch.
@@ -135,9 +136,13 @@ just web-e2e       # those, then the page in headless Chromium (under a minute)
   gather; a misspelt key shows `#error` and disables Run; the Command tab lists
   `vibe-rations run <file>` and its `--remote` form and downloads the TOML; a paused run
   scrubbed back to step 0, resumed live, then done and scrubbed to its middle (a time between
-  0 and the duration, another picture than the last), Loop moving, Reset clearing it; the
-  list of examples' sizes (the memory line's figure; Marmousi2 2D's once set up) and the
-  Look for box; the 3D explosion's inversion (4.51 GiB) offering the sphere-inversion
+  0 and the duration, the progress bars there too, another picture than the last), Loop
+  moving, Reset clearing it; a change of field or colour scheme ending the replay, the play
+  button back over the run, and with Live pictures off a change of plane leaving the replay's
+  pictures as they were drawn (title and colours); Space going on after a click on the
+  scrubber, and opening a summary rather than pausing; the
+  list of examples' sizes (the memory line's figure; Marmousi2 2D's once set up, opened
+  first too) and the Look for box; the 3D explosion's inversion (4.51 GiB) offering the sphere-inversion
   example, which fits; the paused
   wavefield's colour scale has five ticks from ±clip through 0, its caption and key; no tab is wider
   than a 412 px phone; a fresh load plays the 2D explosion to Done by itself (within 30 s:
@@ -298,8 +303,11 @@ util.js's `writeText` only when their text changes; the status dot's pulse stops
   (`state.scrub`, or the loop), `#stat-time`, `#stat-step`, `#run-bar-time` and both
   progress bars are its, a
   dashed line marks its time across the gather (plot.js's `cursor`) and the play button
-  steps aside. `ask("run")` goes back live; `load` and attaching clear it; a frame of another
-  view (`frame.view`) restarts it. Its interface (`add`, `at`, `find`, `length`, `last`,
+  steps aside, back once the replay ends (`toLive`). Each picture keeps the `view` it was
+  drawn in, and the title, axes, marks, scale and key are drawn from it: with Live pictures
+  off a change of view draws nothing new, and the pictures there are still say what they
+  show. `ask("run")` goes back live; `load` and attaching clear it; a frame of another view
+  (`frame.view`) restarts it. Its interface (`add`, `at`, `find`, `length`, `last`,
   `restart`, `clear`) is all the page uses, so a replay of raw values (M4) can take its place.
 - **The list of examples** reads `exampleTitle(file) · formatCount(nodes) nodes · memory`
   (util.js; `sizeOf` in config.js, `size` in `web/src/lib.rs`): the texts are fetched one at a
