@@ -205,7 +205,8 @@ dot's pulse stops under `prefers-reduced-motion`).
   from a gateway): it sends `reconnecting` (the page shows "Reconnecting…") and tries again
   after 0.5 s, doubling to every 10 s, until the server answers; any answer of the server's
   own ends it as before. Run and pause requests wait through a lost connection the same way,
-  so a Pause pressed then isn't lost. A status is reported only while it is the latest
+  so a Pause pressed then isn't lost, and a picture asked for (a view change) that the lost
+  connection takes once a poll follows the run is left to the poll to draw. A status is reported only while it is the latest
   word: one asked for while a run or pause request was on its way, or answered after one
   began (`changes`, `pending`, `fresh`), or of a run a load has replaced since, sends no
   frame or state, and following goes on; every request is built from the run id it started

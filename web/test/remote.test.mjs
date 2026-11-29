@@ -88,6 +88,8 @@ function fakeServer() {
     }
     if (url.pathname.startsWith("/api/runs/r1/section")) {
       if (fake.hold) await new Promise((resolve) => fake.held.push(resolve));
+      // The connection may have gone while the picture was held.
+      if (fake.down?.(method, url.pathname)) throw new TypeError("Failed to fetch");
       return answer("png");
     }
     return answer({ error: "no such thing" }, 404);
@@ -187,6 +189,35 @@ test("a pause asked for while the connection is down waits for it, and then paus
       sent.filter((m) => m.type === "reconnecting").map((m) => m.attempt),
       [1, 2],
     );
+    assert.deepEqual(sent.filter((m) => m.type === "error"), []);
+  } finally {
+    fake.close();
+  }
+});
+
+test("a picture lost with the connection while a poll follows the run is the poll's to draw", async () => {
+  const fake = fakeServer();
+  try {
+    const { solver, sent } = following(fake);
+    // A view changed while the run is paused: its picture is on its way when the run is
+    // resumed (elsewhere) and followed, and the poll's picture too.
+    fake.hold = true;
+    solver.postMessage({ type: "view", view: { field: "vx" } });
+    await until(() => fake.held.length === 1);
+    fake.run.phase = "running";
+    solver.poll();
+    await until(() => fake.held.length === 2);
+    // The connection goes, with both on their way.
+    let lost = true;
+    fake.down = () => lost;
+    fake.hold = false;
+    fake.release();
+    await until(() => sent.some((m) => m.type === "reconnecting"));
+    lost = false;
+    await until(() => sent.some((m) => m.type === "frame"), 10_000);
+    fake.run.phase = "done";
+    await until(() => !solver.polling, 10_000);
+    // The poll said it was reconnecting, and drew once it was back: no error.
     assert.deepEqual(sent.filter((m) => m.type === "error"), []);
   } finally {
     fake.close();

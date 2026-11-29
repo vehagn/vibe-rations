@@ -275,6 +275,9 @@ export class RemoteSolver {
     try {
       await this.frame(await json("GET", run(id)), () => !this.stopped && this.id === id);
     } catch (e) {
+      // The connection went while a poll has begun following the run (it was resumed): the
+      // poll says it is reconnecting, and its next picture draws the view.
+      if (transient(e) && this.polling) return;
       if (!this.stopped && this.id === id) this.fail("view", e);
     }
   }
