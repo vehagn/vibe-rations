@@ -198,19 +198,24 @@ fn sqrt_coordinate(v: f32, clip: f32) -> f32 {
 /// dark rather than black.
 pub fn section_rgba_mapped(s: &Section, map: Map) -> Vec<u8> {
     let clip = if s.clip > 0.0 { s.clip } else { 1.0 };
-    let underlay = map.underlay() * 255.0;
     let mut rgba = Vec::with_capacity(s.values.len() * 4);
     for (&v, &shade) in s.values.iter().zip(s.shade) {
-        let c = sqrt_coordinate(v, clip);
-        let c = if c.is_nan() { 0.0 } else { c.clamp(-1.0, 1.0) };
-        let lift = underlay * (1.0 - shade) * (1.0 - c.abs());
-        rgba.extend(
-            map.colour(c)
-                .map(|x| (x as f32 + lift).round().clamp(0.0, 255.0) as u8),
-        );
+        rgba.extend(map.over(sqrt_coordinate(v, clip), shade));
         rgba.push(255);
     }
     rgba
+}
+
+impl Map {
+    /// The colour of `c` in [-1, 1] (NaN as zero) over the model at `shade` (as
+    /// [`Section::shade`]): a section's pixel in [`section_rgba_mapped`], and, for zero, what
+    /// a key shows for the absorbing layers or the fastest rock.
+    pub fn over(self, c: f32, shade: f32) -> [u8; 3] {
+        let c = if c.is_nan() { 0.0 } else { c.clamp(-1.0, 1.0) };
+        let lift = self.underlay() * 255.0 * (1.0 - shade) * (1.0 - c.abs());
+        self.colour(c)
+            .map(|x| (x as f32 + lift).round().clamp(0.0, 255.0) as u8)
+    }
 }
 
 /// A section's colours at one pixel per value, RGBA, as the command line's PNGs have them: the
@@ -678,6 +683,14 @@ mod tests {
                 .all(|(&a, &b)| a.abs_diff(b) <= 1)
         );
         assert_eq!(classic[0], Map::Classic.colour(0.0));
+        // A key's swatches are those pixels.
+        for map in Map::ALL {
+            let pixels = px(map);
+            for (i, &pixel) in pixels.iter().enumerate() {
+                let c = sqrt_coordinate(values[i], 1.0);
+                assert_eq!(pixel, map.over(c, shade[i]), "{map:?} {i}");
+            }
+        }
         // Full colour: the map's, whatever is under it.
         assert_eq!(classic[2], [255, 0, 0]);
         assert_eq!(classic[3], [0, 0, 255]);

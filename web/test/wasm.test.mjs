@@ -115,9 +115,16 @@ test("colourMaps names the maps, and lut gives each one's 256 colours", () => {
     maps.map((m) => [m.name, m.faster]),
     [["classic", "darker"], ["dark", "lighter"], ["grey", "darker"]],
   );
+  const lightness = ([r, g, b]) => 0.2126 * r + 0.7152 * g + 0.0722 * b;
   for (const m of maps) {
     assert.equal(m.zero.length, 3);
     assert.equal(m.unrecorded.length, 3);
+    // A key's colours: the absorbing layers and the fastest rock, darker or lighter than zero
+    // as `faster` says.
+    for (const key of ["layers", "fastest"]) {
+      const sign = Math.sign(lightness(m[key]) - lightness(m.zero));
+      assert.equal(sign, m.faster === "darker" ? -1 : 1, `${m.name} ${key}: ${m[key]} against ${m.zero}`);
+    }
     const lut = wasm.lut(m.name);
     assert.ok(lut instanceof Uint8Array);
     assert.equal(lut.length, 1024);

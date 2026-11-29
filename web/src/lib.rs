@@ -334,9 +334,12 @@ fn colour_map(name: Option<String>) -> Result<image::Map, JsError> {
 /// The colour maps the pictures can be drawn in, as JSON `[{name, faster, zero, unrecorded}]`:
 /// `classic` (blue, white, red: light pages), `dark` (its zero the dark page's panel colour)
 /// and `grey`; whether faster rock shows `darker` or `lighter` under a section; the colour of
-/// zero, and of a gather's samples not recorded yet, as `[r, g, b]`.
+/// zero, and of a gather's samples not recorded yet, as `[r, g, b]`; and, for a key, the
+/// colour of zero over the absorbing layers in the slowest rock (`layers`) and over the
+/// fastest rock (`fastest`).
 #[wasm_bindgen(js_name = colourMaps)]
 pub fn colour_maps() -> String {
+    use vibe_rations::snapshot::{FASTER_DARKER, LAYER_SHADE};
     let maps: Vec<serde_json::Value> = image::Map::ALL
         .iter()
         .map(|m| {
@@ -345,6 +348,8 @@ pub fn colour_maps() -> String {
                 "faster": m.faster(),
                 "zero": m.colour(0.0),
                 "unrecorded": m.unrecorded(),
+                "layers": m.over(0.0, LAYER_SHADE as f32),
+                "fastest": m.over(0.0, (1.0 - FASTER_DARKER) as f32),
             })
         })
         .collect();
