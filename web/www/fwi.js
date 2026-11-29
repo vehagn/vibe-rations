@@ -19,6 +19,10 @@ let hooks = {
   gain: () => 1,
   map: () => "classic",
   markers: () => [],
+  server: () => false,
+  // The example to offer when the configuration can't be inverted here (or null), and loading it.
+  instead: () => null,
+  load: () => {},
 };
 const state = {
   status: null,
@@ -27,6 +31,8 @@ const state = {
   frame: null,
   view: { parameter: "vs", show: "update", plane: "xz", index: 0 },
   estimate: 0,
+  // Why the configuration can't be inverted here, as far as its text says (model files).
+  cannot: null,
 };
 
 export function initFwi(h) {
@@ -63,6 +69,10 @@ export function initFwi(h) {
     state.view.index = Number(e.target.value);
     updateSlider();
     sendView();
+  });
+  $("#fwi-load-example").addEventListener("click", () => {
+    const file = hooks.instead();
+    if (file) hooks.load(file);
   });
   $("#fwi-download").addEventListener("click", () =>
     hooks.solver().postMessage({ type: "modelNpy", parameter: state.view.parameter }),
@@ -286,6 +296,13 @@ export function savedModel({ parameter, bytes }) {
 /// Asks the solver what the inversion would need in memory; the latest answer is shown.
 export function estimateFwi() {
   if ($('[data-panel="fwi"]').hidden) return;
+  // The browser's inversions read no model files; the server's do.
+  state.cannot = null;
+  try {
+    if (readSettings(hooks.text()).model.files && !hooks.server())
+      state.cannot = "The browser's inversions take layers and spheres, not model files.";
+  } catch {} // not a configuration: the error below says so
+  offerInstead(state.cannot);
   let start;
   try {
     start = pair(null).start;
@@ -301,6 +318,19 @@ export function estimateFwi() {
 export function showEstimate({ id, memory, error }) {
   if (id !== `fwi-${state.estimate}`) return;
   showMemory($("#fwi-memory"), memory, error, { what: "The inversion's memory" });
+  // Over the limit, the memory line says so in red: the offer needs no reason of its own.
+  const over = !error && memory.limit != null && memory.peak > memory.limit;
+  offerInstead(over ? "" : state.cannot);
+}
+
+/// Offers an example that can be inverted here, saying why (`reason`, "" when the memory line
+/// says it), or offers none (null).
+function offerInstead(reason) {
+  const file = reason !== null ? hooks.instead() : null;
+  $("#fwi-instead").hidden = !file;
+  if (!file) return;
+  writeText($("#fwi-instead-why"), reason);
+  $("#fwi-instead-why").hidden = !reason;
 }
 
 /// Shows why the inversion can't be set up, or clears the last such message.

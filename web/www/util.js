@@ -42,6 +42,31 @@ export function formatBytesPair(a, b) {
   return [`${a} B`, `${b} B`];
 }
 
+/// A count for people, to two or three figures: 683, 6.8 k, 34 k, 1.2 M.
+export function formatCount(n) {
+  const scales = [
+    [1e9, "G"],
+    [1e6, "M"],
+    [1e3, "k"],
+  ];
+  for (const [i, [scale, prefix]] of scales.entries()) {
+    if (n < scale * 0.9995) continue;
+    const v = n / scale;
+    const text = v < 9.95 ? v.toFixed(1) : String(Math.round(v));
+    // Rounded up to a thousand: the next prefix says it better.
+    if (text === "1000" && i > 0) return `1.0 ${scales[i - 1][1]}`;
+    return `${text} ${prefix}`;
+  }
+  return String(n);
+}
+
+/// An example's name from its file, as the list of examples shows it: "explosion-2d.toml" is
+/// "Explosion 2D", "marmousi2-central.toml" "Marmousi2 central".
+export function exampleTitle(file) {
+  const words = file.replace(/\.toml$/, "").split(/[-_]+/).filter(Boolean);
+  return words.map((w, i) => (/^[23]d$/i.test(w) ? w.toUpperCase() : i === 0 ? w[0].toUpperCase() + w.slice(1) : w)).join(" ");
+}
+
 export function formatLength(m) {
   return Math.abs(m) >= 2000 ? `${+(m / 1000).toFixed(2)} km` : `${+m.toFixed(1)} m`;
 }

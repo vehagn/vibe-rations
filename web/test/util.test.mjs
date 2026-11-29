@@ -4,8 +4,10 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import {
+  exampleTitle,
   formatBytes,
   formatBytesPair,
+  formatCount,
   formatDuration,
   formatGain,
   formatLength,
@@ -92,4 +94,18 @@ test("durations in seconds, minutes and seconds, hours and minutes, days and hou
   assert.equal(formatDuration(86_399), "1 d 0 h");
   assert.equal(formatDuration(90_000), "1 d 1 h");
   assert.equal(formatDuration(30 * 86_400), "30 d 0 h");
+});
+
+test("counts to two or three figures, with a prefix", () => {
+  assert.deepEqual(
+    [0, 683, 999, 1000, 6767, 9949, 9951, 33_981, 683_467, 999_400, 999_600, 1_234_567, 3e9].map(formatCount),
+    ["0", "683", "999", "1.0 k", "6.8 k", "9.9 k", "10 k", "34 k", "683 k", "999 k", "1.0 M", "1.2 M", "3.0 G"],
+  );
+});
+
+test("an example's name from its file", () => {
+  assert.deepEqual(
+    ["explosion-2d.toml", "explosion.toml", "marmousi2-central.toml", "sphere-inversion.toml", "marmousi2-50m.toml", "my_run_3d.toml"].map(exampleTitle),
+    ["Explosion 2D", "Explosion", "Marmousi2 central", "Sphere inversion", "Marmousi2 50m", "My run 3D"],
+  );
 });

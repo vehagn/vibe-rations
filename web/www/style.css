@@ -248,6 +248,36 @@ textarea {
   resize: vertical;
 }
 
+/* What to watch for in an example's run. */
+.look {
+  margin: 8px 0 0;
+  padding: 6px 10px;
+  border-left: 3px solid var(--accent);
+  border-radius: 0 6px 6px 0;
+  background: var(--bg);
+  font-size: 13px;
+}
+
+.look strong {
+  display: block;
+  color: var(--muted);
+  font-size: 11px;
+  font-weight: 600;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+}
+
+/* An inversion too large for the page, and a smaller one to load instead. */
+.instead {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px 10px;
+  align-items: center;
+  margin-top: 8px;
+  color: var(--warn);
+  font-size: 13px;
+}
+
 .memory {
   margin-top: 6px;
   color: var(--muted);

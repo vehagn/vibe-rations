@@ -9,10 +9,12 @@ import {
   ready as configReady,
   colourMaps,
   defaultTruth,
+  describe,
   forwardPart,
   lut,
   modelOf,
   readSettings,
+  sizeOf,
   ticks,
   withInversionOf,
 } from "./config.js";
@@ -25,7 +27,9 @@ import {
   $,
   el,
   download,
+  exampleTitle,
   formatBytes,
+  formatCount,
   formatDuration,
   formatGain,
   formatLength,
@@ -176,7 +180,7 @@ const on = {
       state.fresh = true;
       if ([...$("#example").options].some((o) => o.value === name)) $("#example").value = name;
       setText(toml);
-      $("#example-description").textContent = describe(toml);
+      showDescription(toml);
     }
     state.loaded = toml ?? state.loading ?? state.loaded;
     state.loadedAs = (toml === undefined && state.loadingAs) || shownAs();
@@ -198,6 +202,8 @@ const on = {
     state.totalSteps = info.steps;
     state.done = false;
     updateProgress({ step: 0, totalSteps: info.steps, time: 0, speed: 0 });
+    // The other examples' sizes, now that the page has its first run.
+    sizeExamples();
     $("#run").textContent = "Run";
     setStatus("ready", "Ready to run");
     markEdited();
@@ -227,6 +233,7 @@ const on = {
     else if (state.done) setStatus("done", "Done");
     else if (state.info) setStatus("ready", state.step > 0 ? "Paused" : "Ready to run");
     syncReplay();
+    if (!running) sizeWaiting();
   },
   frame(f) {
     // Frames sent while a set-up is under way are the replaced run's, sent before the solver
@@ -257,7 +264,14 @@ const on = {
   },
   estimate(message) {
     if (String(message.id).startsWith("fwi-")) return fwi.showEstimate(message);
-    if (message.id === state.estimate) showMemory($("#memory"), message.memory, message.error);
+    if (message.id !== state.estimate) return;
+    showMemory($("#memory"), message.memory, message.error);
+    // An example's own text, whose memory the list couldn't give without its model files.
+    const example = examples.get($("#example").value);
+    if (example?.size && example.text === state.estimated && message.memory) {
+      example.size.memory ??= message.memory.peak;
+      labelExample($("#example").selectedOptions[0], example.size);
+    }
   },
   inversion(message) {
     if (message.id) state.inversionId = message.id;
@@ -336,13 +350,61 @@ async function loadExamples() {
     showError(`The list of examples didn't load (${e.message ?? e}): write a configuration in the Configuration (TOML) box under Settings and apply it`);
     return;
   }
-  for (const file of files) {
-    select.append(el("option", { value: file, textContent: file.replace(/\.toml$/, "").replace(/[-_]/g, " ") }));
-  }
+  for (const file of files) select.append(el("option", { value: file, textContent: exampleTitle(file) }));
   // The first is the one to start with: build.sh lists the 2D explosion first, small enough
   // to play by itself.
   const wanted = params.get("example");
   select.value = files.includes(`${wanted}.toml`) ? `${wanted}.toml` : files[0];
+}
+
+/// The examples, by file: {text, size} as sizeExamples finds them (size null until sized,
+/// false if it can't be), and whether it has begun.
+const examples = new Map();
+let sizing = false;
+
+/// Puts each example's size in the list ("Explosion 2D · 6.8 k nodes · 1.36 MiB"), once: their
+/// texts are fetched one at a time after the first set-up, not in the burst of the page's
+/// loading, and sized (`sizeOf`, which may design a stencil, a tenth of a second on this
+/// thread) while no run plays, or all at once when the list is opened. One whose model is in
+/// files gets its memory once it has been set up (on.estimate).
+async function sizeExamples() {
+  if (sizing || state.dead === "page") return;
+  sizing = true;
+  for (const option of [...$("#example").options]) {
+    try {
+      const response = await fetch(`examples/${option.value}`);
+      if (response.ok) examples.set(option.value, { text: await response.text(), size: null });
+    } catch {} // the list keeps the name alone
+  }
+  sizeWaiting();
+}
+
+/// Sizes the examples fetched and not yet sized: one now and the next later while no run plays
+/// (`all`: every one, at once).
+function sizeWaiting({ all = false } = {}) {
+  for (const option of $("#example").options) {
+    const example = examples.get(option.value);
+    if (!example || example.size !== null) continue;
+    if (state.running && !all) return;
+    try {
+      example.size = sizeOf(example.text);
+    } catch {
+      example.size = false; // not a configuration this page can size: the name alone
+      continue;
+    }
+    labelExample(option, example.size);
+    if (!all) return void setTimeout(sizeWaiting, 50);
+  }
+}
+for (const type of ["pointerdown", "focus", "keydown"]) $("#example").addEventListener(type, () => sizeWaiting({ all: true }));
+
+/// An example's entry in the list: its name, whether it is 2D or 3D (unless the name says),
+/// its nodes and, when known, the memory it needs.
+function labelExample(option, size) {
+  const title = exampleTitle(option.value);
+  const parts = [/\b[23]D\b/.test(title) ? title : `${title} ${size.points[1] === 1 ? "2D" : "3D"}`, `${formatCount(size.nodes)} nodes`];
+  if (size.memory != null) parts.push(formatBytes(size.memory));
+  option.textContent = parts.join(" · ");
 }
 
 /// Whether an example just set up plays by itself: a small one (2D, or under
@@ -369,7 +431,7 @@ async function loadExample(file) {
     return;
   }
   if (ticket !== exampleLoads) return;
-  $("#example-description").textContent = describe(toml);
+  showDescription(toml);
   newConfiguration();
   nameCommands(file);
   editor().value = toml;
@@ -378,16 +440,16 @@ async function loadExample(file) {
   load(toml, { fresh: true });
 }
 
-/// The first paragraph of the comment block at the top of a configuration.
-function describe(toml) {
-  const lines = [];
-  for (const line of toml.split("\n")) {
-    if (!line.startsWith("#")) break;
-    const text = line.replace(/^#\s?/, "").trim();
-    if (!text && lines.length) break;
-    if (text) lines.push(text);
-  }
-  return lines.join(" ");
+/// Says what a configuration is and what to look for in its run, from the comments it starts
+/// with (`describe`).
+function showDescription(text) {
+  let d = { about: "", look_for: null };
+  try {
+    d = describe(text);
+  } catch {} // without the page's WebAssembly, nothing
+  $("#example-description").textContent = d.about;
+  $("#example-look").hidden = !d.look_for;
+  $("#example-look-text").textContent = d.look_for ?? "";
 }
 
 /// Puts a configuration in the editor and has everything that follows it catch up.
@@ -441,6 +503,7 @@ function sameRun(a, b) {
 function estimate(toml) {
   if (state.dead) return;
   state.estimate = (state.estimate ?? 0) + 1;
+  state.estimated = toml;
   worker.postMessage({ type: "estimate", toml, id: state.estimate });
 }
 
@@ -640,7 +703,7 @@ $("#gather-component").addEventListener("change", (e) => {
 
 $("#example").addEventListener("change", (e) => loadExample(e.target.value));
 $("#apply").addEventListener("click", () => {
-  $("#example-description").textContent = describe(editor().value);
+  showDescription(editor().value);
   load(editor().value);
 });
 $("#revert").addEventListener("click", () => {
@@ -656,7 +719,7 @@ $("#revert").addEventListener("click", () => {
     $("#example").value = state.loadedAs.example;
     $("#command-file").value = state.loadedAs.file;
   }
-  $("#example-description").textContent = describe(text);
+  showDescription(text);
   setText(text);
   // After a set-up that failed nothing is set up: set the last one that worked up again.
   if (!state.info && state.loading === null) load(state.loaded);
@@ -1099,6 +1162,17 @@ async function start() {
     name: stem,
     gain: () => state.view.gain,
     map: () => state.view.map,
+    server: () => state.compute === "server",
+    // A small inversion, to offer when the configuration's is too large, unless it is that one.
+    instead: () => {
+      const file = "sphere-inversion.toml";
+      const listed = [...$("#example").options].some((o) => o.value === file);
+      return listed && !(editor().value === examples.get(file)?.text) ? file : null;
+    },
+    load: (file) => {
+      $("#example").value = file;
+      loadExample(file);
+    },
     markers: () => [
       ...(settings()?.sources ?? []).map((s) => ({ position: s.position, kind: "source" })),
       ...(state.info?.receiver_positions ?? []).map((p) => ({ position: p, kind: "receiver" })),

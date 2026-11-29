@@ -24,6 +24,7 @@
           <h2>Scenario</h2>
           <label class="field">Example <select id="example"></select></label>
           <p id="example-description" class="hint"></p>
+          <p id="example-look" class="look" hidden><strong>Look for</strong> <span id="example-look-text"></span></p>
           <details id="memory" class="memory" hidden>
             <summary id="memory-total"></summary>
             <dl id="memory-parts" class="info"></dl>
@@ -291,6 +292,11 @@
               <summary id="fwi-memory-total"></summary>
               <dl id="fwi-memory-parts" class="info"></dl>
             </details>
+            <!-- An inversion this page can't run, and one it can. -->
+            <div id="fwi-instead" class="instead" hidden>
+              <span id="fwi-instead-why"></span>
+              <button id="fwi-load-example">Load the sphere-inversion example</button>
+            </div>
             <div class="row actions">
               <button id="fwi-gradient" title="The observed traces, then the misfit and its gradient at the start">Gradient</button>
               <button id="fwi-run" class="primary">Invert</button>

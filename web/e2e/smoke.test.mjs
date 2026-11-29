@@ -247,6 +247,55 @@ async function scrub(page, fraction) {
   );
 }
 
+test("the list of examples gives their sizes, and an example says what to look for", SLOW, () =>
+  withPage("examples-list", {}, async (page) => {
+    await lib.waitReady(page);
+    // Sized once the first example is set up, while nothing runs.
+    const labels = () => page.$$eval("#example option", (os) => Object.fromEntries(os.map((o) => [o.value, o.textContent])));
+    await lib.waitUntil(page, "the examples' sizes", () =>
+      [...document.querySelectorAll("#example option")].every((o) => / nodes( · |$)/.test(o.textContent)),
+    );
+    let list = await labels();
+    assert.match(list["explosion-2d.toml"], /^Explosion 2D · 6\.8 k nodes · [\d.]+ (KiB|MiB)$/);
+    assert.match(list["explosion.toml"], /^Explosion 3D · 683 k nodes · [\d.]+ MiB$/);
+    // The same memory as the memory line, which counts it for the example as it is set up.
+    const [, memory] = list["explosion-2d.toml"].match(/ · ([^·]+)$/);
+    assert.match(await page.textContent("#memory-total"), new RegExp(`^Memory: ${memory.replace(".", "\\.")} of `));
+    // What to look for, under what it is.
+    assert.match(await page.textContent("#example-description"), /^An explosion 300 m under a free surface in 2D/);
+    assert.ok(await page.isVisible("#example-look"));
+    assert.match(await page.textContent("#example-look-text"), /^the P wave's circle growing from the source/);
+    // A model in files: its memory once it has been set up (where the build has its files).
+    if (list["marmousi2-2d.toml"]) {
+      assert.match(list["marmousi2-2d.toml"], /^Marmousi2 2D · 34 k nodes$/);
+      const mark = await lib.statusMark(page);
+      await page.selectOption("#example", "marmousi2-2d.toml");
+      await lib.waitStatus(page, "Ready to run", { since: mark });
+      await lib.waitUntil(page, "Marmousi2's memory in the list", () =>
+        / · [\d.]+ MiB$/.test(document.querySelector("#example").selectedOptions[0].textContent),
+      );
+      list = await labels();
+      const [, memory] = list["marmousi2-2d.toml"].match(/ · ([^·]+)$/);
+      assert.match(await page.textContent("#memory-total"), new RegExp(`^Memory: ${memory.replace(".", "\\.")} of `));
+    }
+  }),
+);
+
+test("an inversion too large for the page offers the sphere-inversion example", SLOW, () =>
+  withPage("fwi-instead", { query: "?example=explosion" }, async (page) => {
+    await lib.waitReady(page);
+    await page.click("#tab-fwi");
+    await lib.waitUntil(page, "the inversion's memory", () => document.querySelector("#fwi-memory").dataset.over === "true");
+    assert.ok(await page.isVisible("#fwi-instead"), "no example offered");
+    const mark = await lib.statusMark(page);
+    await page.click("#fwi-load-example");
+    await lib.waitStatus(page, "Ready to run", { since: mark });
+    assert.equal(await page.inputValue("#example"), "sphere-inversion.toml");
+    await lib.waitUntil(page, "the sphere inversion's memory", () => document.querySelector("#fwi-memory").dataset.over === "false");
+    assert.ok(await page.isHidden("#fwi-instead"));
+  }),
+);
+
 test("shows a configuration error and won't run it", SLOW, () =>
   withPage("error", { expectError: true }, async (page) => {
     await lib.waitReady(page);

@@ -156,6 +156,20 @@ async function waitFor(page, what, goal, { timeout = TIMEOUT, error = false } = 
   }
 }
 
+/// Waits until `predicate(arg)` holds in the page (`what` says what for, if it fails), giving
+/// up at once when the page runs into an error.
+export async function waitUntil(page, what, predicate, arg, { timeout = TIMEOUT } = {}) {
+  try {
+    await Promise.race([
+      page.waitForFunction(predicate, arg, { timeout, polling: 50 }),
+      failures.get(page) ?? new Promise(() => {}),
+    ]);
+  } catch (e) {
+    const statuses = await page.evaluate(() => window.__statuses).catch(() => []);
+    throw new Error(`waiting for ${what}: ${e.message.split("\n")[0]}; statuses seen: ${JSON.stringify(statuses)}`);
+  }
+}
+
 /// Waits until the status line has read `text` (at or after the mark `since`).
 export const waitStatus = (page, text, { since = 0, ...options } = {}) =>
   waitFor(page, `the status "${text}"`, { status: text, since }, options);
