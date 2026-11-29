@@ -84,6 +84,15 @@ test("runs, pauses and draws the wavefield", SLOW, () =>
     assert.ok(step >= 60 && step < total, `paused at ${step} of ${total}`);
     const colours = await lib.canvasColours(page, "#section");
     assert.ok(colours > 100, `the section shows ${colours} colours: no wavefield`);
+    // The colour scale: ±clip, ±clip/4 and 0 (image::ticks), what the colours mean, and a key.
+    const labels = await page.$$eval("#legend-ticks span", (spans) => spans.map((s) => s.textContent));
+    assert.ok(labels.length >= 5, `ticks ${JSON.stringify(labels)}`);
+    assert.equal(labels[2], "0 m/s");
+    assert.match(labels[4], /^\d[\d.]* [nµm]?m\/s$/);
+    assert.equal(labels[0], `−${labels[4]}`);
+    assert.match(await page.textContent("#legend-caption"), /^vz: red moves down \(\+z\), blue up · colour ∝ √\|vz\|$/);
+    const key = await page.$$eval("#key li", (items) => items.map((i) => i.textContent));
+    assert.deepEqual(key, ["source", "receivers", "darker band: absorbing layers"]);
   }),
 );
 

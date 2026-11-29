@@ -5,11 +5,21 @@
 // and the Command tab (commands.js) shows how to run it without the page.
 
 import { RemoteSolver, findServer, listRuns } from "./remote.js";
-import { ready as configReady, defaultTruth, forwardPart, modelOf, readSettings, withInversionOf } from "./config.js";
+import {
+  ready as configReady,
+  colourMaps,
+  defaultTruth,
+  forwardPart,
+  lut,
+  modelOf,
+  readSettings,
+  ticks,
+  withInversionOf,
+} from "./config.js";
 import { initForm, newConfiguration, refreshForm, settings } from "./form.js";
 import { initCommands, nameCommands, refreshCommands } from "./commands.js";
 import * as fwi from "./fwi.js";
-import { aspectOf, clearCanvas, fitHeight, gatherAxes, plot } from "./plot.js";
+import { aspectOf, clearCanvas, colourBar, fitHeight, gatherAxes, MARKER, plot } from "./plot.js";
 import {
   $,
   el,
@@ -18,12 +28,19 @@ import {
   formatDuration,
   formatGain,
   formatLength,
-  formatValue,
   showMemory,
   writeText,
 } from "./util.js";
 
 const UNITS = { vx: "m/s", vy: "m/s", vz: "m/s", p: "Pa" };
+/// What red and blue mean for each field: positive is red (image.rs), z points down, and p is
+/// -(σxx + σyy + σzz)/3 (receiver.rs), positive in compression.
+const MEANING = {
+  vx: "red moves toward +x, blue toward −x",
+  vy: "red moves toward +y, blue toward −y",
+  vz: "red moves down (+z), blue up",
+  p: "red is compression, blue tension",
+};
 const NORMAL_AXIS = { xy: 2, xz: 1, yz: 0 };
 /// An example this small (cells × steps) plays by itself when chosen, as a 2D one does.
 const AUTOPLAY_CELL_STEPS = 5e8;
@@ -725,13 +742,11 @@ function draw() {
 function drawSection() {
   const { info, section, view } = state;
   const canvas = $("#section");
-  // No scale before there is a wavefield to scale.
+  // No scale before there is a wavefield to scale, and no key without a picture.
   $("#section-legend").hidden = !(info && section && state.clip > 0);
-  if (!info) {
-    // Nothing set up: no title or scale for a picture there isn't.
-    $("#section-title").textContent = "Wavefield";
-    $("#legend-min").textContent = $("#legend-max").textContent = "";
-  }
+  $("#key").hidden = !(info && section);
+  // Nothing set up: no title for a picture there isn't.
+  if (!info) $("#section-title").textContent = "Wavefield";
   if (!info || !section) return clearCanvas(canvas);
   const [nx, ny, nz] = info.points;
   const [dx, dy, dz] = info.spacing;
@@ -754,14 +769,62 @@ function drawSection() {
     markers,
     format: formatLength,
   });
-  const unit = UNITS[view.field];
-  const clip = formatValue(state.clip);
-  $("#legend-min").textContent = state.clip > 0 ? `−${clip} ${unit}` : `0 ${unit}`;
-  $("#legend-max").textContent = state.clip > 0 ? `+${clip} ${unit}` : `0 ${unit}`;
+  if (state.clip > 0) drawLegend(view.field);
+  drawKey(info, markers);
   $("#section-title").textContent =
     ny === 1
       ? `${view.field} in 2D, on the x–z plane`
       : `${view.field} on the ${view.plane} plane at ${["x", "y", "z"][axis]} = ${formatLength(view.index * info.spacing[axis])}`;
+}
+
+/// The colour map the pictures are drawn in, as colourMaps() describes it.
+function colourMap() {
+  const name = "classic";
+  state.maps ??= colourMaps();
+  return state.maps.find((m) => m.name === name);
+}
+
+/// The colour scale: the map's colours, ticks at ±clip, ±clip/4 (half colour, under the
+/// square root) and 0, from Rust's `image::ticks`, and what the colours mean.
+function drawLegend(field) {
+  const map = colourMap();
+  const bar = $("#legend-bar");
+  if (bar.dataset.map !== map.name) {
+    colourBar(bar, lut(map.name));
+    bar.dataset.map = map.name;
+  }
+  const unit = UNITS[field];
+  $("#legend-ticks").replaceChildren(
+    ...ticks(state.clip, "sqrt").map((t) => el("span", { textContent: `${t.si}${unit}`, style: `left: ${100 * t.position}%` })),
+  );
+  writeText($("#legend-caption"), `${field}: ${MEANING[field]} · colour ∝ √|${field}|`);
+  $("#legend-caption").title = "The colour follows the square root of the value, so that weak waves show beside strong ones";
+}
+
+/// What the marks and shades in the section are: those it shows.
+function drawKey(info, markers) {
+  const map = colourMap();
+  const swatch = (rgb) => el("span", { className: "swatch", style: `background: rgb(${rgb.join(" ")})` });
+  const svg = (kind) => {
+    const icon = document.createElementNS("http://www.w3.org/2000/svg", "svg");
+    icon.setAttribute("viewBox", "-8 -8 16 16");
+    icon.setAttribute("aria-hidden", "true");
+    const path = document.createElementNS("http://www.w3.org/2000/svg", "path");
+    path.setAttribute("d", MARKER[kind].path);
+    path.setAttribute("fill", MARKER[kind].fill);
+    icon.append(path);
+    return icon;
+  };
+  const items = [];
+  if (markers.some((m) => m.kind === "source")) items.push([svg("source"), "source"]);
+  if (markers.some((m) => m.kind === "receiver")) items.push([svg("receiver"), "receivers"]);
+  if (info.pml_width > 0) items.push([swatch(map.layers), `${map.faster} band: absorbing layers`]);
+  if (info.vp_range[1] > info.vp_range[0]) items.push([swatch(map.fastest), `${map.faster}: faster rock`]);
+  const text = items.map(([, label]) => label).join("|");
+  const key = $("#key");
+  if (key.dataset.text === text) return;
+  key.dataset.text = text;
+  key.replaceChildren(...items.map(([mark, label]) => el("li", {}, [mark, label])));
 }
 
 function drawGather() {

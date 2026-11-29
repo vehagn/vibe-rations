@@ -493,21 +493,93 @@ kbd {
   width: 220px;
   height: 10px;
   border-radius: 3px;
-  /* The section's colours along the value: the colour follows √|value|, so half colour is a
-     quarter of the clip. */
-  background: linear-gradient(
-    to right,
-    #0000ff,
-    #4040ff 21.875%,
-    #8080ff 37.5%,
-    #bfbfff 46.875%,
-    #ffffff 50%,
-    #ffbfbf 53.125%,
-    #ff8080 62.5%,
-    #ff4040 78.125%,
-    #ff0000
-  );
   border: 1px solid var(--line);
+}
+
+/* The section's colour scale: the map's own colours (lut()), with the ticks of ticks() under
+   them at their places (the colour follows √|value|, so half colour is a quarter of the clip),
+   and what the colours mean. */
+.legend.scale {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  justify-items: stretch;
+  gap: 0;
+  width: min(100% - 32px, 400px);
+  margin: 8px auto 0;
+  padding: 0 26px;
+}
+
+.legend.scale .bar {
+  display: block;
+  width: 100%;
+  height: 12px;
+  border-radius: 3px;
+}
+
+.legend .ticks {
+  position: relative;
+  height: 20px;
+}
+
+.legend .ticks span {
+  position: absolute;
+  top: 0;
+  padding-top: 5px;
+  transform: translateX(-50%);
+  white-space: nowrap;
+}
+
+/* A tick mark above each label. */
+.legend .ticks span::before {
+  content: "";
+  position: absolute;
+  top: 0;
+  left: 50%;
+  width: 1px;
+  height: 4px;
+  background: var(--muted);
+}
+
+/* Too narrow for five labels: the quarter points keep their marks alone. */
+@media (max-width: 520px) {
+  .legend .ticks span:nth-child(2n) {
+    font-size: 0;
+  }
+}
+
+.legend .caption {
+  margin: 2px 0 0;
+  text-align: center;
+}
+
+.key {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 4px 16px;
+  margin: 6px 0 0;
+  padding: 0;
+  list-style: none;
+  color: var(--muted);
+  font-size: 12px;
+}
+
+.key li {
+  display: inline-flex;
+  gap: 6px;
+  align-items: center;
+}
+
+.key svg {
+  width: 14px;
+  height: 14px;
+}
+
+.key .swatch {
+  width: 14px;
+  height: 12px;
+  border: 1px solid var(--line);
+  border-radius: 2px;
 }
 
 footer {

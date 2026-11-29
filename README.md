@@ -86,8 +86,9 @@ so it costs next to nothing to host.
 
 The configuration's TOML is the whole story, and four tabs work on it:
 
-- **Run**: run, pause, run again once done, the section, the gather, the run's grid and
-  accuracy, downloads. A 2D run says so, shows its $x$–$z$ plane alone, and marks $v_y$ as
+- **Run**: run, pause, run again once done, the section (with its colour scale, what red
+  and blue mean for the field, and a key to the source, receivers, absorbing layers and
+  faster rock), the gather, the run's grid and accuracy, downloads. A 2D run says so, shows its $x$–$z$ plane alone, and marks $v_y$ as
   SH (still unless a force along $y$ drives it).
 - **Settings**: the common settings as controls that write into the TOML, keeping its
   comments: grid points and spacing, duration, a Courant fraction or a fixed $\Delta t$,

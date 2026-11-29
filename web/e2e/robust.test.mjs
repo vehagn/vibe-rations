@@ -272,9 +272,10 @@ test("a configuration that fails to set up leaves no picture, and Revert sets up
     assert.ok(await page.isDisabled("#run"));
     // Not the finished run's "Run again": there is no run.
     assert.equal(await page.textContent("#run"), "Run");
-    // Nor its picture's title and scale, or its downloads.
+    // Nor its picture's title, scale and key, or its downloads.
     assert.equal(await page.textContent("#section-title"), "Wavefield");
-    assert.equal(await page.textContent("#legend-min"), "");
+    assert.ok(await page.isHidden("#section-legend"));
+    assert.ok(await page.isHidden("#key"));
     assert.ok(await page.isDisabled("#download-section"));
     assert.ok(await page.isDisabled("#download-traces"));
     // The text that failed isn't what is set up, so Apply and Revert stay.
@@ -595,6 +596,9 @@ test("an example starts where its first snapshot looks", SLOW, () =>
       // Its title comes with its first picture, after the set-up.
       await page.waitForFunction(() => document.querySelector("#section-title").textContent !== "Wavefield", null, { timeout: 10_000 });
       assert.equal(await page.textContent("#section-title"), "vz on the xy plane at z = 0 m");
+      // Its layers: faster rock below, which the key says is darker. No source on this plane.
+      const key = await page.$$eval("#key li", (items) => items.map((i) => i.textContent));
+      assert.deepEqual(key, ["receivers", "darker band: absorbing layers", "darker: faster rock"]);
       // explosion.toml's: the xz plane through the source.
       await page.check('input[name="field"][value="vx"]', { force: true });
       let mark = await lib.statusMark(page);

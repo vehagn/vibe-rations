@@ -89,22 +89,31 @@ export function plot(canvas, image, { x, y, aspect, smooth, markers, format }) {
   ctx.restore();
 
   for (const m of markers) {
-    const [cx, cy] = [px(m.x), py(m.y)];
-    ctx.beginPath();
-    if (m.kind === "source") {
-      star(ctx, cx, cy, 7, 3);
-      ctx.fillStyle = "#f5b400";
-    } else {
-      ctx.moveTo(cx - 4, cy - 5);
-      ctx.lineTo(cx + 4, cy - 5);
-      ctx.lineTo(cx, cy + 2);
-      ctx.closePath();
-      ctx.fillStyle = "#1f8a4c";
-    }
-    ctx.fill();
+    ctx.save();
+    ctx.translate(px(m.x), py(m.y));
+    const path = new Path2D(MARKER[m.kind].path);
+    ctx.fillStyle = MARKER[m.kind].fill;
+    ctx.fill(path);
     ctx.strokeStyle = "#ffffff";
-    ctx.stroke();
+    ctx.stroke(path);
+    ctx.restore();
   }
+}
+
+/// The marks of sources and receivers, as SVG paths around the point marked, for the
+/// pictures and their key alike.
+export const MARKER = {
+  source: { path: star(7, 3), fill: "#f5b400" },
+  receiver: { path: "M-4 -5H4L0 2Z", fill: "#1f8a4c" },
+};
+
+/// Paints a colour bar from a map's colours (lut(): RGBA, from -1 to +1) into a canvas a
+/// colour wide and a pixel high, which CSS stretches.
+export function colourBar(canvas, rgba) {
+  const n = rgba.length / 4;
+  canvas.width = n;
+  canvas.height = 1;
+  canvas.getContext("2d").putImageData(new ImageData(new Uint8ClampedArray(rgba), n, 1), 0, 0);
 }
 
 /// A line of `values` against their index from 0, on a logarithmic axis of share of the first
@@ -160,13 +169,14 @@ export function misfitChart(canvas, values) {
   }
 }
 
-function star(ctx, x, y, outer, inner) {
-  for (let i = 0; i < 10; i++) {
+/// A five-pointed star's SVG path around the origin.
+function star(outer, inner) {
+  const points = Array.from({ length: 10 }, (_, i) => {
     const r = i % 2 ? inner : outer;
     const a = (Math.PI / 5) * i - Math.PI / 2;
-    ctx[i ? "lineTo" : "moveTo"](x + r * Math.cos(a), y + r * Math.sin(a));
-  }
-  ctx.closePath();
+    return `${(r * Math.cos(a)).toFixed(2)} ${(r * Math.sin(a)).toFixed(2)}`;
+  });
+  return `M${points.join("L")}Z`;
 }
 
 /// The axes of a gather picture for a run's `info`: a column per receiver, numbered from 1 at

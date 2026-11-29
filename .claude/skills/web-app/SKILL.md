@@ -120,7 +120,8 @@ just web-e2e       # those, then the page in headless Chromium (under a minute)
   `?threads=1` (the thread checks skip on one core, where they prove nothing); Run to step
   60 and Pause draws a wavefield; `fixtures/tiny.toml` (162 steps) runs to Done with a
   gather; a misspelt key shows `#error` and disables Run; the Command tab lists
-  `vibe-rations run <file>` and its `--remote` form and downloads the TOML; no tab is wider
+  `vibe-rations run <file>` and its `--remote` form and downloads the TOML; the paused
+  wavefield's colour scale has five ticks from ±clip through 0, its caption and key; no tab is wider
   than a 412 px phone; a fresh load plays the 2D explosion to Done by itself (within 30 s:
   room, not a speed), and with reduced motion doesn't, the play button over the section
   starting it; on a Pixel 7 the run bar's play button stays in view and plays and pauses;
@@ -270,7 +271,12 @@ util.js's `writeText` only when their text changes; the status dot's pulse stops
   as lightness, darker where faster on classic and grey, lighter on dark (`faster`), fading as
   the wavefield grows; the command line's PNGs keep their exact colours (`image.rs`).
   `ticks(clip, "sqrt" | "linear")` labels a colour bar: sections are `sqrt`, an inversion's
-  signed pictures `linear`.
+  signed pictures `linear`. Under the section, `#section-legend` (once there is a clip) is the
+  map's `lut` as a bar, `#legend-ticks` from `ticks`, and `#legend-caption` saying what red
+  means for the field (positive: +x, +y, down for vz, compression for p); `#key` lists the
+  marks and shades the picture shows (plot.js's `MARKER` paths for the source and receivers,
+  and `colourMaps()`'s `layers` and `fastest`, `Map::over` at snapshot.rs's `LAYER_SHADE` and
+  `1 - FASTER_DARKER`, for the absorbing layers and faster rock).
 - `just in unit` runs the web crate's tests; `just in lint` also runs clippy on the
   `wasm32-unknown-unknown` target. A change to the page gets a check in
   `web/e2e/smoke.test.mjs` (or a unit test in `web/test/` for a pure module).
