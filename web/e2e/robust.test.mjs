@@ -457,15 +457,20 @@ test("on a phone, an error kept in view stays a few lines, its quote lined up", 
   withPage("phone-error", { expectError: true, viewport: { width: 390, height: 844 } }, async (page) => {
     await lib.waitReady(page);
     const mark = await lib.statusMark(page);
-    await lib.applyConfig(page, tiny.replace(/^duration =/m, "durration ="));
+    // The line quoted is wider than the phone, as a line with a comment often is.
+    const comment = "# a comment long enough to be wider than a phone held upright";
+    await lib.applyConfig(page, tiny.replace(/^duration = (.*)$/m, `durration = $1  ${comment}`));
     await lib.waitStatus(page, "Configuration error", { since: mark, error: true });
+    // It scrolls within its box: the page doesn't grow wider than the window.
+    const [scroll, client] = await page.evaluate(() => [document.documentElement.scrollWidth, document.documentElement.clientWidth]);
+    assert.ok(scroll <= client, `the page is ${scroll} px wide in a ${client} px window`);
     // Scrolled down the Settings tab, the block is stuck at the top.
     await page.evaluate(() => window.scrollTo(0, document.querySelector("#settings").getBoundingClientRect().top + scrollY + 300));
     const height = await page.$eval(".pending", (p) => p.getBoundingClientRect().height);
     assert.ok(height <= 0.2 * 844, `the block kept in view is ${height} px tall`);
     // The quoted line and its caret, in a monospace block.
     const quote = await page.$eval("#error pre", (pre) => [pre.textContent, getComputedStyle(pre).fontFamily]);
-    assert.match(quote[0], /^ +\|\n\d+ \| durration = 0\.3\n +\| \^+$/);
+    assert.match(quote[0], /^ +\|\n\d+ \| durration = 0\.3 +# a comment .+\n +\| \^+$/);
     assert.match(quote[1], /mono/i);
     assert.match(await page.textContent("#error"), /unknown field `durration`/);
   }),

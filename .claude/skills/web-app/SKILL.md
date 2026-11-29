@@ -77,8 +77,9 @@ solver…". Check:
   too (set-up may free no grid-sized block: AGENTS.md, Notes, "Memory is counted");
 - **Settings:** changing a control rewrites the TOML (comments kept), shows Apply/Revert
   (kept in view down the tab, with fields focused under it scrolled clear of it, and an
-  error there a few lines high on a phone) and moves the memory line; an edit to
-  `[inversion]` alone (the FWI tab's controls) shows none, since the run's `forwardPart` is
+  error there a few lines high on a phone, a long quoted line scrolling in it rather than
+  widening the page) and moves the memory line; an edit to `[inversion]` alone (the FWI
+  tab's controls) shows none, since the run's `forwardPart` is
   unchanged, and Revert keeps it (`withInversionOf`); a TOML that doesn't parse, or none,
   disables the form with the reason; a set-up that fails clears the picture (its title and
   scale too), the run's numbers and the downloads, and Revert sets the last configuration
@@ -135,10 +136,10 @@ just web-e2e       # those, then the page in headless Chromium (under a minute)
   (Revert brings back the example that worked), an `[inversion]` edit that leaves nothing to
   apply and that Revert keeps, a 2D grid (`fixtures/explosion-2d.toml`) on every plane with
   a sphere added, a table edit keeping the focus, Settings fields focused under the block
-  kept in view, a parse error on a phone, the misfit chart after the window narrows (an
-  inversion of `tiny.toml`), and no pictures while the page is hidden or for a gather
-  without its panel, and the status lines' roles, each status written once, and a still
-  pulse with reduced motion.
+  kept in view, a parse error on a phone (a few lines, no wider than the window), the
+  misfit chart after the window narrows (an inversion of `tiny.toml`), and no pictures
+  while the page is hidden or for a gather without its panel, and the status lines' roles,
+  each status written once, and a still pulse with reduced motion.
 - `web/e2e/server.test.mjs` serves the page with `target/release/vibe-rations serve`
   (`VIBE_RATIONS_BIN` for another; its tests skip, saying so, when it isn't built: `cargo
   build --release`, which CI's web job does) on a temporary data directory: the page runs on

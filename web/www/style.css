@@ -731,8 +731,10 @@ canvas.misfit {
 }
 
 @media (max-width: 860px) {
+  /* minmax(0, …): a wide line inside (a parse error's quote, which doesn't wrap) scrolls
+     there rather than widening the page. */
   main {
-    grid-template-columns: 1fr;
+    grid-template-columns: minmax(0, 1fr);
   }
 
   /* The pictures first, the controls after. */
