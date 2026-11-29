@@ -28,6 +28,11 @@ remove_time_dispersion = false
 
 [boundary]
 pml_width = 16
+# The layers' α at 5 Hz rather than the source's 1.2: with that, the field run on past its
+# 4 s drained to 5e-4 of its peak by 20 s and then grew again inside the bottom layer, where
+# the model varies along it, doubling every 11 s; at 5 Hz it drains on, to 1e-6 by 60 s. The
+# 4 s traces move by 0.6% of their peak, and absorb about as well against a wider grid.
+pml_alpha_frequency = 5.0
 
 [model.files]  # relative to this file
 vp = "marmousi2/25m-central/vp.npy"

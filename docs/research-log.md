@@ -5046,6 +5046,49 @@ $v_p$ before $v_s$ and $v_z$ before $v_x$) and not on the start.
 `true_top_phase_check` (15 minutes), after `just marmousi2`;
 `cargo test --release --test marmousi2_study the_true_top` for the blend.
 
+## 2026-11-29 — Marmousi2's sections run long: the bottom layer's α, and a drift at the source in 3D
+
+**Question.** `examples/marmousi2-2d.toml` (the central 6 km at 25 m in 2D, the transform off,
+$C = 0.3$) drained after its 4 s and then grew again from about 20 s. Where, why, and what
+cures it without spoiling the 4 s traces? The web page lets a visitor run it that long.
+
+**Method.** The M2 review ran it to 60 s with snapshots and varied one thing at a time:
+rigid walls (`pml_width = 0`); the model made constant along z inside the bottom layer, still
+varying along x; the bottom layer homogeneous; `pml_alpha_frequency = 5.0` ($\alpha_{\max} =
+5\pi$ against $1.2\pi$, the source's frequency); `pml_sponge = 0`. The 4 s traces with α at
+5 Hz were compared with the example's and with a reference on a grid 380 nodes wider on each
+side and below (the model padded with its edges). Then `marmousi2-central.toml`, the same
+section in 3D with the transform on, was run to 60 s, and to 30 s with α at 1.2 and 5 Hz.
+
+**Results.** In 2D the largest $|v|$ fell to $5 \times 10^{-4}$ of its peak by 19 s and then
+doubled every 10.9 s, always at $k$ = 132–135, $x$ = 1.0–1.4 km: inside the bottom layer.
+Rigid walls stayed bounded ($6$–$8 \times 10^{-6}$); the model constant along z in the layer
+still grew; the layer homogeneous, or α at 5 Hz, drained to $1.1 \times 10^{-6}$ of the peak
+by 60 s. Without the sponge the left side layer blew up from about 7 s, so the side layers are
+held by the sponge and the bottom one, which has none, is the one with too little α where the
+model varies along it. With α at 5 Hz the 4 s traces move by $6.2 \times 10^{-3}$ of their
+peak ($v_x$; $3.3 \times 10^{-3}$ for $v_z$), and their error against the wider grid is about
+the same ($1.14 \times 10^{-2}$ and $1.01 \times 10^{-2}$ against $8.5 \times 10^{-3}$ and
+$1.08 \times 10^{-2}$). `marmousi2_in_2d_drains_long_after_its_run`: $|v|$ at 60 s
+$3.8 \times 10^{-5}$ m/s before, $5.7 \times 10^{-9}$ after (peak $4.6 \times 10^{-3}$).
+
+In 3D the late field grows too, but otherwise: linearly, from $2 \times 10^{-5}$ m/s at 4 s
+($2.5 \times 10^{-4}$ of the $7.9 \times 10^{-2}$ peak) to $2.6 \times 10^{-4}$ at 60 s, at
+the source in the water (x = 3000 m, z = 25 m, a node above it), not in a layer. α at 5 Hz
+made it faster ($1.5 \times 10^{-4}$ against $5.0 \times 10^{-5}$ at 30 s), and the same run
+recorded for 60 s or 30 s differs long before either ends ($3.5$ against
+$1.7 \times 10^{-5}$ at 9 s): the transform's pre-warped source depends on the record's
+length, so it is the likely driver, perhaps of the fluid's zero-frequency modes.
+
+**Decision.** `marmousi2-2d.toml` sets `pml_alpha_frequency = 5.0`, with a comment. The 3D
+drift is recorded (AGENTS.md), not fixed: it isn't the layers, and over the example's 4 s it
+is $2.5 \times 10^{-4}$ of the peak.
+
+**Reproduce.** `just marmousi2`, then `cargo test --release --test examples
+marmousi2_in_2d_drains_long_after_its_run -- --ignored --nocapture` (about 40 s). For 3D, a
+copy of `marmousi2-central.toml` in `examples/` with `duration = 60.0` and no snapshots: `run`
+prints the largest $|v|$ as it goes.
+
 ## Open questions
 
 - **A test that discriminates the misfits.** The slow start (2026-11-21) left the deep model

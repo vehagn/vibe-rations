@@ -179,15 +179,27 @@ examples/        annotated configurations; the marmousi2 ones need `just marmous
 Decisions and lessons, newest first. Add to them when you learn something the code
 doesn't show.
 
-- **Marmousi2's 2D section grows slowly in its bottom layer** (found 2026-11-29 making
-  `examples/marmousi2-2d.toml`, not fixed). Run past its 4 s, the field drains to about 1%
-  of its peak by 25 s and then grows, doubling every 11 s at 0.3 of the limit (17 s at the
-  default 0.85, the transform on), always at the same place: inside the bottom absorbing
-  layer, x ≈ 1.1 km, where steeply dipping thin layers of the model cross it (vp/vs about
-  1.9, so not the free surface's soft-layer instability the sponge cures). Over the
-  example's 4 s and up to 20 s nothing shows. Not checked in 3D (`marmousi2-central.toml`,
-  the same model along y). The `debug-instability` skill's table points at the CPML in a
-  medium that varies across the layer; a fix must keep the layers' reflection baselines.
+- **Marmousi2's 2D section grew slowly in its bottom layer** (found 2026-11-29 making
+  `examples/marmousi2-2d.toml`; cured there with `pml_alpha_frequency = 5.0` after the M2
+  review; the log's "Marmousi2's sections run long"). Run on past its 4 s with the layers' α at the source's 1.2 Hz (the default, α_max =
+  π f₀), the field drained to 5e-4 of its peak by 20 s and then grew, doubling every 11 s at
+  0.3 of the limit (17 s at the default 0.85, the transform on), always inside the bottom
+  absorbing layer at x ≈ 1.0–1.4 km. The cause is the bottom layer's small α where the model
+  varies *along* the layer, not across it (the review's runs to 60 s): with rigid walls it
+  stayed bounded; with the model made constant along z inside the layer, still varying along
+  x, it grew; homogeneous there, or with α at 5 Hz, it drained (to 1e-6 of its peak by 60 s).
+  The side layers hold only by the sponge (`pml_sponge = 0`: the left one blew up from about
+  7 s); the bottom one has none. α at 5 Hz moves the 4 s traces by 0.6% of their peak and
+  absorbs about as well against a grid 380 nodes wider; `marmousi2_in_2d_drains_long_after_its_run`
+  (`tests/examples.rs`, ignored, needs `just marmousi2`) pins it: 5.7e-9 m/s at 60 s, against
+  3.8e-5 with the default. A larger α is the first thing to try when a field grows inside a
+  layer the model varies along (the `debug-instability` skill). **The 3D section,
+  `marmousi2-central.toml` (the transform on), also grows after its 4 s, but otherwise** (not
+  fixed): linearly, from 2e-5 m/s at 4 s (2.5e-4 of its peak) to 2.6e-4 at 60 s, at the source
+  in the water (x = 3000 m, a node above it), not in a layer. α at 5 Hz doesn't help (1.5e-4
+  against 5.0e-5 at 30 s), and the late field depends on the record's length (3.5e-5 at 9 s in
+  a 60 s run, 1.7e-5 in a 30 s one), which points at the transform's pre-warped source, whose
+  tail may drive the fluid's zero-frequency modes; over the example's 4 s nothing shows.
 - **The page's tests** (`just web-test`, `just web-e2e`, `web/test/`, `web/e2e/`; the
   `web-app` skill, 2026-11-28) need Node 22 and Playwright with its Chromium, which the dev
   container hasn't got: the one exception to building everything there.

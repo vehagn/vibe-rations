@@ -100,3 +100,39 @@ fn the_marmousi2_examples_parse_and_set_up_once_made() {
     let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("examples/marmousi2");
     assert_eq!(check(&dir).0, 5);
 }
+
+/// Marmousi2's 2D section run on well past its 4 s drains and stays drained (ignored: about
+/// 40 s; needs `just marmousi2`). With the bottom layer's α at the source's 1.2 Hz, the
+/// field fell to 2e-6 m/s by 20 s and then grew, doubling every 11 s, inside the bottom
+/// layer where the model varies along it (3.8e-5 by 60 s); α at 5 Hz drains it to 6e-9.
+#[test]
+#[ignore]
+fn marmousi2_in_2d_drains_long_after_its_run() {
+    let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("examples");
+    let mut cfg = Config::load(&dir.join("marmousi2-2d.toml")).unwrap();
+    if cfg.model.file_paths().any(|f| !dir.join(f).exists()) {
+        eprintln!("no model files; `just marmousi2` makes them");
+        return;
+    }
+    cfg.time.duration = 60.0;
+    cfg.snapshots.clear();
+    let mut sim = Simulation::new(&cfg, &dir).unwrap();
+    let mut peak = 0.0f32;
+    let mut at_20 = 0.0f32;
+    for n in 0..sim.steps {
+        sim.step();
+        if n % 100 == 0 {
+            let now = sim.solver.peak_velocity();
+            peak = peak.max(now);
+            if (n as f64 * sim.solver.dt) < 20.0 {
+                at_20 = now;
+            }
+        }
+    }
+    let end = sim.solver.peak_velocity();
+    println!("Marmousi2 in 2D: peak {peak:.3e}, at 20 s {at_20:.3e}, at 60 s {end:.3e}");
+    assert!(
+        end < at_20 && end < 1e-4 * peak,
+        "it grew back: {end:.3e} at 60 s, {at_20:.3e} at 20 s, peak {peak:.3e}"
+    );
+}
