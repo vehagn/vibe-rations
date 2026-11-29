@@ -80,9 +80,16 @@ address has `?autoplay=0`. Small runs are paced to play over a few seconds (at l
 pictures, 60 a second at most) rather than flash past; with **Live pictures** off they run
 flat out. A play button sits over the section while there is a run to start or resume, Space
 starts and pauses, and on a phone a bar at the bottom of the screen keeps play, progress and
-time at hand. On a dark page (the system's dark mode) the pictures are drawn in a dark
-colour map, blue and red out of the panel's own colour, rather than the command line's
-blue, white and red.
+time at hand. While a run is paused, or once it is done, a scrubber under the section goes
+back through its pictures (the time, step and a line across the gather follow it) and
+**Loop** plays them round; Run or Resume goes back to the run as it stands. The page keeps
+about 256 MB of pictures, every other one once that is full, so the whole run stays covered;
+they are pictures, so a change of view starts them afresh. On a dark page (the system's dark
+mode) the pictures are drawn in a dark colour map, blue and red out of the panel's own colour,
+rather than the command line's blue, white and red. The list of examples gives each one's
+size ("Explosion 2D · 6.8 k nodes · 1.36 MiB"; the memory of one whose model is in files
+once it has been set up), and an example says what to look for in its run (its `# Look for:`
+paragraph).
 The visitor's computer does all the work, in a Web Worker; the server only hands out files,
 so it costs next to nothing to host.
 
@@ -111,7 +118,9 @@ The configuration's TOML is the whole story, and four tabs work on it:
   and the model, its update, the true update and $-\nabla\chi$ for $v_p$, $v_s$ or $\rho$ on any
   plane. `examples/sphere-inversion.toml` takes about a minute in a browser. A gradient needs
   about 25 times a forward run's memory, and a browser gives WebAssembly 4 GiB, so larger
-  inversions belong on a run server (below).
+  inversions belong on a run server (below); for one over the limit, or with its model in
+  files (which the browser's inversions can't read), the tab offers to load the
+  sphere-inversion example instead.
 - **Command**: the command lines that run the configuration without the page (`vibe-rations
   run`, `check`, `just run`, `run --remote … --detach`, and `remote … attach|fetch` for the
   run on the page's server), with Copy buttons and a download of the TOML; for the inversion,
@@ -129,8 +138,8 @@ headers (`--plain` without the isolation ones). The page has tests of its own, o
 dev container, which has no Node: `just web-test` runs Node unit tests of its helpers and of
 what the WebAssembly hands it, and `just web-e2e` also drives the built page in headless
 Chromium through Playwright (installed globally: `npm install --global playwright@1.63.0`,
-then `playwright install chromium`), checking threads, a run, a pause, errors, the commands,
-a phone's width and every example, and what has gone wrong before (quick presses, a solver
+then `playwright install chromium`), checking threads, a run, a pause, its replay, errors,
+the commands, a phone's width, the list of examples and every example, and what has gone wrong before (quick presses, a solver
 that dies, files that don't arrive), with screenshots in `web/e2e/out/`. CI runs both when
 the page or the solver changes.
 

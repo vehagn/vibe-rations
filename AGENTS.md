@@ -104,7 +104,8 @@ web/
                  native tests
   www/           the page: index.html, app.js (wiring), worker.js (the solver here),
                  remote.js (the server's solver, same messages), config.js (settings.rs on
-                 the page's thread), form.js, commands.js, fwi.js, plot.js, util.js, style.css
+                 the page's thread), form.js, commands.js, fwi.js, plot.js, replay.js (the
+                 run's pictures, to go back through), util.js, style.css
   build.sh       builds web/dist: single-threaded and threaded WebAssembly, page, examples
   sws.toml       static-web-server settings, with the cross-origin isolation headers
   e2e/           the built page in headless Chromium (Playwright, node:test), and serve.mjs,
@@ -630,7 +631,9 @@ doesn't show.
   connections lose wake-ups and two of its files wait until some keep-alive connection
   closes (a minute, in `web/e2e/server.test.mjs` under load, which now opens and closes 16
   connections first to grow the pool: rarer, not gone, since one of seven `just web-e2e`
-  runs on 2026-11-29 still timed out its first page load). A busy server (a run stepping)
+  runs on 2026-11-29 still timed out its first page load, and two back to back later that
+  day while another test file inverted in its browser; with that test lighter, three runs
+  passed). A busy server (a run stepping)
   may do this to a visitor; the fix is the server's (another HTTP server, or a patched
   pool). The page's files carry ETags (length and modification time) and come back as an
   empty 304 when unchanged, for metered lines; a 304 has no Content-Type, since caches take
@@ -840,7 +843,12 @@ doesn't show.
   over fast rock and in the layers). The command line's PNGs keep the exact blue-white-red
   times the shade, bit for bit (`section_rgba`, `gather_rgba`;
   `the_command_lines_pictures_stay_as_they_were` pins them by pixel hashes): change those
-  functions only on purpose, and update the hashes in the same commit, saying why.
+  functions only on purpose, and update the hashes in the same commit, saying why. **The
+  replay** (`replay.js`, 2026-11-29) keeps the run's sections as bitmaps, about 256 MB,
+  thinned to every other one when full so the whole run stays covered; being pictures, a
+  change of view (field, plane, position, gain, colour map) starts it afresh, which is why
+  frames carry the view they were drawn in. A replay of raw values (M4) would keep it across
+  views.
 - **`web/dist` is emptied, not deleted**, on each build: `just serve` bind-mounts it, and a
   mount of a deleted directory serves 404s until the server restarts.
 - **Compute:** compile in the dev container; running what it builds on the host is fine (the

@@ -26,19 +26,22 @@ run the configuration (and the inversion) without the page, and downloads their 
 web/src/lib.rs       Simulator → View, Inverter → InversionView (wasm-bindgen; tested natively)
 web/src/settings.rs  read/edit the TOML, the commands, the inversion's pair of configurations,
                      the forward part (without [inversion]: an FWI edit leaves it unchanged),
-                     one configuration's [inversion] put into another (Revert), and a
-                     configuration switched to 2D and back (to_2d, to_3d)
+                     one configuration's [inversion] put into another (Revert), a
+                     configuration switched to 2D and back (to_2d, to_3d), and what its
+                     first comments say (describe: about, look_for)
 web/www/             index.html, app.js (wiring), worker.js (loads the WebAssembly),
                      scheduler.js (the worker's loops and handlers), remote.js, config.js
                      (settings on the main thread), form.js, commands.js, fwi.js, plot.js,
-                     util.js, style.css (no bundler, no npm)
+                     replay.js (the run's pictures, to scrub back through), util.js,
+                     style.css (no bundler, no npm)
 web/build.sh         → web/dist: pkg/ (1 thread), pkg-threads/ (rayon on workers), page, examples
 web/sws.toml         static-web-server: COOP/COEP headers, no-cache, /health
 web/e2e/             serve.mjs (sws.toml's headers on node:http), lib.mjs, smoke.test.mjs,
                      robust.test.mjs and server.test.mjs (Playwright), fixtures/, out/
                      (screenshots, ignored)
 web/test/            Node unit tests: util.js, plot.js's axes, scheduler.js with fake solvers,
-                     remote.js's retries, and the wasm's wrappers through web/dist/pkg
+                     remote.js's retries, replay.js's budget, and the wasm's wrappers through
+                     web/dist/pkg
 ```
 
 ## Build, serve, look
@@ -91,7 +94,13 @@ solver…". Check:
   misfit chart fill in, and the inversion panel draws the update, the true update, the model
   and −gradient for vp, vs, ρ on any plane; Stop waits for the unit in progress;
 - **Command:** the commands name the file and machine typed there; Copy copies; the downloads
-  give the configuration, and the inversion's start and truth.
+  give the configuration, and the inversion's start and truth;
+- **Replay:** paused or done, the scrubber under the section goes back through the run (the
+  stats, the run bar's time and a dashed line across the gather follow it), Loop plays it
+  round, Run or Resume goes back live, and a new set-up or a change of view clears it;
+- **Examples:** the list reads "Explosion 2D · 6.8 k nodes · 1.36 MiB" (sized after the
+  first set-up), the Marmousi2 ones without memory until set up, and each example's "Look
+  for" box says what to watch.
 
 Useful URLs: `?example=layered`, `?threads=1` (to compare speeds), `?autoplay=0`.
 
@@ -111,20 +120,27 @@ just web-e2e       # those, then the page in headless Chromium (under a minute)
   `scheduler.js` with fake simulations and inversions (a freed one throws, as wasm-bindgen's
   do) and ticks it releases by hand, so a race is a deterministic test; `wasm.test.mjs` loads
   `web/dist/pkg` with `initSync` and pins what `readSettings`, `commands`, `forwardPart`,
-  `withInversionOf`, `to2d`, `to3d`, `ticks`, `colourMaps`, `lut`,
+  `withInversionOf`, `to2d`, `to3d`, `ticks`, `colourMaps`, `lut`, `describe`, `sizeOf`,
   `Simulator.estimateMemory` and a stepped `Simulator` (its sections and gathers in each
-  colour map) hand JavaScript.
+  colour map) hand JavaScript; `replay.test.mjs` checks the replay keeps its budget by
+  thinning, still from the run's start to its newest picture, and closes each bitmap it drops.
 - `web/e2e/smoke.test.mjs` (node:test) starts `serve.mjs` on a free port, isolated and
   `--plain`, and checks: "Ready to run" within 10 s; every core and the threaded build's
   `workerHelpers.js` workers when isolated, "1 (page not isolated)" when not, 1 with
   `?threads=1` (the thread checks skip on one core, where they prove nothing); Run to step
   60 and Pause draws a wavefield; `fixtures/tiny.toml` (162 steps) runs to Done with a
   gather; a misspelt key shows `#error` and disables Run; the Command tab lists
-  `vibe-rations run <file>` and its `--remote` form and downloads the TOML; the paused
+  `vibe-rations run <file>` and its `--remote` form and downloads the TOML; a paused run
+  scrubbed back to step 0, resumed live, then done and scrubbed to its middle (a time between
+  0 and the duration, another picture than the last), Loop moving, Reset clearing it; the
+  list of examples' sizes (the memory line's figure; Marmousi2 2D's once set up) and the
+  Look for box; the 3D explosion's inversion (4.51 GiB) offering the sphere-inversion
+  example, which fits; the paused
   wavefield's colour scale has five ticks from ±clip through 0, its caption and key; no tab is wider
   than a 412 px phone; a fresh load plays the 2D explosion to Done by itself (within 30 s:
   room, not a speed), and with reduced motion doesn't, the play button over the section
-  starting it; on a Pixel 7 the run bar's play button stays in view and plays and pauses; a
+  starting it; on a Pixel 7 the section's picture spans most of the width and the run bar's
+  play button stays in view and plays and pauses; a
   dark page draws a dark section (mean luminance under 0.35, a light one over 0.65), its text
   colours at AA, and draws it again light when the scheme changes;
   every example in `examples/index.json` sets up. Any page error,
@@ -168,8 +184,9 @@ just web-e2e       # those, then the page in headless Chromium (under a minute)
   status the page shows is logged, so wait for one that follows an action with
   `since: await statusMark(page)`; the page writes a status only when it changes, so wait for
   one the action leads to, not the one already showing), `waitReady` (the first "Ready to run", within 20 s),
-  `waitStep`, `steps`, `shownErrors` (every message `#error` has shown), `meanLuminance` (a
-  canvas's middle half, WCAG's relative luminance), `canvasColours`
+  `waitStep`, `waitUntil` (any condition in the page, giving up on its errors), `steps`,
+  `shownErrors` (every message `#error` has shown), `meanLuminance` (a canvas's middle
+  half, WCAG's relative luminance), `canvasHash` (every pixel), `canvasColours`
   (distinct colours in a canvas's middle half, away from its antialiased labels: dozens
   for a blank section, about 55, hundreds for a wavefield), `applyConfig`, `screenshot`.
   Every wait gives up at once when the page runs into an error or `#error` shows (unless
@@ -220,7 +237,9 @@ util.js's `writeText` only when their text changes; the status dot's pulse stops
   `error` out (`inversionAttached` and `reconnecting` from the server). worker.js and
   remote.js answer the same.
   A `frame` has `step`, `totalSteps`, `time`, `speed`, `paced`, `clip` and the `section` and
-  `gather` pictures (none with live pictures off). `view` carries `{field, plane, index, gain,
+  `gather` pictures (none with live pictures off), with the `view` they were drawn in (the
+  page's replay keeps one view's pictures, and a picture of the old view still on its way
+  after a change mustn't open the new one's). `view` carries `{field, plane, index, gain,
   gather, gatherRows, map}` and `inversionView` `{parameter, show, plane, index, gain, map}`:
   `map` is the colour map the pictures are drawn in (`classic` or `dark`, below), which
   remote.js passes to the server as `?map=`.
@@ -258,6 +277,27 @@ util.js's `writeText` only when their text changes; the status dot's pulse stops
   `?autoplay=0` unless given `autoplay: true`, so tests start paused. `#play-overlay` (over the
   section while there is a run to start or resume) and the phone's `#run-bar` (under 860 px:
   `#run-bar-play`, progress, time) follow `#run` through a MutationObserver.
+- **Replay** (`replay.js`): the page keeps the run's sections, `{step, time, clip, bitmap,
+  width, height}`, within `BUDGET` (256 MB of bitmaps; a sixteenth of `navigator.deviceMemory`
+  where that is less): when full, every other one goes and from then on every other new one
+  is kept, so the pictures held still run from the first step to the newest (always held: it
+  is on the screen). The replay owns the bitmaps and closes those it drops; app.js never
+  closes a section itself. Paused or done with two or more, `#replay` shows `#loop`
+  (`aria-pressed`), `input#scrub` and `#scrub-time`; while a picture of the replay shows
+  (`state.scrub`, or the loop), `#stat-time`, `#stat-step` and `#run-bar-time` are its, a
+  dashed line marks its time across the gather (plot.js's `cursor`) and the play button
+  steps aside. `ask("run")` goes back live; `load` and attaching clear it; a frame of another
+  view (`frame.view`) restarts it. Its interface (`add`, `at`, `find`, `length`, `last`,
+  `restart`, `clear`) is all the page uses, so a replay of raw values (M4) can take its place.
+- **The list of examples** reads `exampleTitle(file) · formatCount(nodes) nodes · memory`
+  (util.js; `sizeOf` in config.js, `size` in `web/src/lib.rs`): the texts are fetched one at a
+  time after the first set-up (not in the page load's burst, which a busy `vibe-rations
+  serve` can stall), sized while no run plays (sizing may design a stencil: up to a tenth of
+  a second on the page's thread), all at once when the list is opened; a model in files
+  (whose speeds set the time step) gets its memory from the memory line once set up. Under
+  the description (`describe`: the first paragraph), `#example-look` shows the example's
+  `# Look for:` paragraph. The FWI tab offers `#fwi-load-example` (the sphere-inversion
+  example) when its estimate is over the limit or the model is in files.
 - **Draw nothing nobody sees:** the page sends `live: false` while it is hidden
   (`visibilitychange`) as well as with Live pictures off, and a `view` without a gather
   while the gather panel is hidden (under two receivers). A `frame`'s speed is the run's own
@@ -295,8 +335,8 @@ util.js's `writeText` only when their text changes; the status dot's pulse stops
   `web/e2e/smoke.test.mjs` (or a unit test in `web/test/` for a pure module).
 - Examples in `examples/` appear in the page's menu automatically, `explosion-2d.toml`
   first (`build.sh` puts it at the head of `examples/index.json`), and say what to watch
-  for in a `# Look for:` paragraph of their first comment block (`tests/examples.rs`
-  checks). Keep them small enough for a browser: a few million cells. An example's `[model.files]` (paths relative to it, no
+  for in a `# Look for:` paragraph of their first comment block (`tests/examples.rs` and
+  `settings.rs`'s `every_example_says_what_to_look_for` check), which the page shows. Keep them small enough for a browser: a few million cells. An example's `[model.files]` (paths relative to it, no
   `..`) are copied next to it by `build.sh` and fetched by the worker (`modelFiles` in
   `worker.js`, `ModelFiles` in `web/src/lib.rs`); one whose files are missing is left out of
   the build. Prefer sections, (nz, nx), to whole grids: they are ny times smaller to fetch.
