@@ -66,6 +66,11 @@ function useSolver(kind) {
     e.preventDefault?.();
     if (solver === worker) died(e.message || "its script didn't load");
   };
+  // Another kind of solver may start where the last one couldn't.
+  if (state.dead === "solver") {
+    state.dead = null;
+    for (const id of ASKING) $(id).disabled = false;
+  }
   state.compute = kind;
   state.ready = false;
   state.running = false;
@@ -89,11 +94,24 @@ function died(message) {
 }
 
 function couldNotStart(message) {
+  giveUp("solver", `The solver could not start: ${message}`);
+}
+
+/// The controls that ask the solver to set something up or invert it.
+const ASKING = ["#reset", "#apply", "#revert", "#example", "#fwi-run", "#fwi-gradient"];
+
+/// Nothing can be set up: the solver (`dead` "solver") or the page's own WebAssembly ("page")
+/// didn't start. The controls that would ask for a set-up are disabled, so that the status
+/// keeps saying so rather than "Setting up" for ever; the configuration can still be edited
+/// and, with the page's WebAssembly, run from the commands.
+function giveUp(dead, message) {
+  state.dead = dead;
   state.restarting = null;
   setInfo(null);
   $("#run").disabled = true;
+  for (const id of ASKING) $(id).disabled = true;
   setStatus("error", "Could not start");
-  showError(`The solver could not start: ${message}`);
+  showError(`${message}; reload the page to try again`);
 }
 
 // The example list; set at the end of this module, before any message can arrive.
@@ -324,6 +342,8 @@ function setText(text) {
 let following;
 function edited({ wait = 0 } = {}) {
   clearTimeout(following);
+  // Without the page's WebAssembly nothing follows the text.
+  if (state.dead === "page") return;
   const run = () => {
     const text = editor().value;
     estimate(text);
@@ -360,11 +380,13 @@ function sameRun(a, b) {
 
 /// Asks the solver what a configuration would need in memory; the latest answer is shown.
 function estimate(toml) {
+  if (state.dead) return;
   state.estimate = (state.estimate ?? 0) + 1;
   worker.postMessage({ type: "estimate", toml, id: state.estimate });
 }
 
 function load(toml) {
+  if (state.dead) return;
   state.runAfterLoad = false;
   // What is set up now is the latest word: an example still on its way is dropped.
   exampleLoads += 1;
@@ -723,8 +745,7 @@ if (await configReady.then(() => true, couldNotLoad)) await start();
 
 /// The page's own WebAssembly (the form, the commands) didn't load; nor would the solver's.
 function couldNotLoad(e) {
-  setStatus("error", "Could not start");
-  showError(`The page could not load its WebAssembly: ${e.message ?? e}`);
+  giveUp("page", `The page could not load its WebAssembly: ${e.message ?? e}`);
   return false;
 }
 

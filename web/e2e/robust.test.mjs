@@ -112,6 +112,18 @@ test("setting up a configuration drops the inversion of the one before", SLOW, (
 /// terminated may still be listed.
 const solverWorker = (page) => page.workers().findLast((w) => /\/worker\.js(\?|$)/.test(w.url()));
 
+/// After "Could not start": nothing that would ask for a set-up can be pressed, so the status
+/// keeps saying so, and editing the configuration runs into no error.
+async function nothingToAsk(page) {
+  for (const id of ["#run", "#reset", "#example", "#apply", "#fwi-run", "#fwi-gradient"]) {
+    assert.ok(await page.isDisabled(id), `${id} is enabled`);
+  }
+  await page.click("#tab-settings");
+  await page.fill("#editor", "[grid]\npoints = [41, 41, 31]\n");
+  await lib.sleep(600); // past the pause the page waits for in typing
+  assert.equal(await page.textContent("#status"), "Could not start");
+}
+
 test("a page whose WebAssembly doesn't arrive says it can't start", SLOW, () =>
   withPage(
     "no-wasm",
@@ -120,7 +132,8 @@ test("a page whose WebAssembly doesn't arrive says it can't start", SLOW, () =>
       await lib.waitStatus(page, "Could not start", { error: true, timeout: 20_000 });
       assert.equal(await page.getAttribute("#status", "data-kind"), "error");
       assert.ok(await page.isVisible("#error"));
-      assert.match(await page.textContent("#error"), /WebAssembly/);
+      assert.match(await page.textContent("#error"), /WebAssembly.*reload the page/);
+      await nothingToAsk(page);
     },
   ),
 );
@@ -138,8 +151,8 @@ test("a solver whose WebAssembly doesn't arrive says it can't start", SLOW, () =
     async (page) => {
       await lib.waitStatus(page, "Could not start", { error: true, timeout: 20_000 });
       assert.equal(await page.getAttribute("#status", "data-kind"), "error");
-      assert.match(await page.textContent("#error"), /^The solver could not start: /);
-      assert.ok(await page.isDisabled("#run"));
+      assert.match(await page.textContent("#error"), /^The solver could not start: .*reload the page/);
+      await nothingToAsk(page);
     },
   ),
 );
