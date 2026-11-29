@@ -78,7 +78,7 @@ function useSolver(kind) {
 function died(message) {
   if (!state.ready || state.restarting) return couldNotStart(message);
   state.restarting = message;
-  state.info = null;
+  setInfo(null);
   $("#run").disabled = true;
   fwi.showStatus({ status: null, running: false, cleared: true });
   setStatus("busy", "Starting the solver again");
@@ -88,7 +88,7 @@ function died(message) {
 
 function couldNotStart(message) {
   state.restarting = null;
-  state.info = null;
+  setInfo(null);
   $("#run").disabled = true;
   setStatus("error", "Could not start");
   showError(`The solver could not start: ${message}`);
@@ -125,7 +125,7 @@ const on = {
     state.loading = null;
     state.runId = id ?? null;
     if (state.compute === "server") refreshRuns();
-    state.info = info;
+    setInfo(info);
     if (state.restarting) {
       showError(`The solver stopped (${state.restarting}) and was started again with the configuration it had`);
       state.restarting = null;
@@ -156,15 +156,23 @@ const on = {
     }
     if (state.compute === "server" && state.running && !running) refreshRuns();
     state.running = running;
-    // A finished run can be run again: set up afresh, then run.
-    state.done = !running && Boolean(done || (state.totalSteps && state.step >= state.totalSteps));
-    $("#run").textContent = running ? "Pause" : state.done ? "Run again" : state.step > 0 ? "Resume" : "Run";
+    // A finished run can be run again: set up afresh, then run. With nothing set up (a set-up
+    // under way, or one that failed), there is no run to run again or resume.
+    state.done = Boolean(state.info) && !running && Boolean(done || (state.totalSteps && state.step >= state.totalSteps));
+    $("#run").textContent = running ? "Pause" : state.done ? "Run again" : state.info && state.step > 0 ? "Resume" : "Run";
     $("#run").disabled = !state.info;
     if (running) setStatus("running", "Running");
     else if (state.done) setStatus("done", "Done");
     else if (state.info) setStatus("ready", state.step > 0 ? "Paused" : "Ready to run");
   },
   frame(f) {
+    // Frames sent while a set-up is under way are the replaced run's, sent before the solver
+    // took the load: its progress and pictures went with it.
+    if (state.loading !== null) {
+      f.section?.bitmap.close();
+      f.gather?.bitmap.close();
+      return;
+    }
     // Without live pictures, progress only: the last pictures stay.
     if (f.section) {
       state.section?.bitmap.close();
@@ -224,6 +232,8 @@ const on = {
       load: "The configuration has a problem",
       run: "The run stopped",
       invert: "The inversion stopped",
+      view: "The picture failed",
+      download: "The download failed",
     }[during];
     showError(what ? `${what}: ${message}` : message);
     if (during === "load") {
@@ -344,7 +354,7 @@ function load(toml) {
   state.runAfterLoad = false;
   estimate(toml);
   // Nothing is set up until the solver says so: no run to resume or run again meanwhile.
-  state.info = null;
+  setInfo(null);
   state.step = state.totalSteps = 0;
   state.done = false;
   $("#run").textContent = "Run";
@@ -556,6 +566,11 @@ function draw() {
 function drawSection() {
   const { info, section, view } = state;
   const canvas = $("#section");
+  if (!info) {
+    // Nothing set up: no title or scale for a picture there isn't.
+    $("#section-title").textContent = "Wavefield";
+    $("#legend-min").textContent = $("#legend-max").textContent = "";
+  }
   if (!info || !section) return clearCanvas(canvas);
   const [nx, ny, nz] = info.points;
   const [dx, dy, dz] = info.spacing;
@@ -598,6 +613,12 @@ function drawGather() {
 }
 
 // ---------------------------------------------------------------------------- panels
+
+/// The run set up (its info), or none (null): the downloads are of a run there is.
+function setInfo(info) {
+  state.info = info;
+  $("#download-section").disabled = $("#download-traces").disabled = !info;
+}
 
 /// The run's grid, model and accuracy; none (null) when nothing is set up.
 function showInfo(info) {

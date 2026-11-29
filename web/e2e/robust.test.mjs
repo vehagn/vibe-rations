@@ -237,6 +237,11 @@ test("a configuration that fails to set up leaves no picture, and Revert sets up
     assert.ok(await page.isDisabled("#run"));
     // Not the finished run's "Run again": there is no run.
     assert.equal(await page.textContent("#run"), "Run");
+    // Nor its picture's title and scale, or its downloads.
+    assert.equal(await page.textContent("#section-title"), "Wavefield");
+    assert.equal(await page.textContent("#legend-min"), "");
+    assert.ok(await page.isDisabled("#download-section"));
+    assert.ok(await page.isDisabled("#download-traces"));
     // The text that failed isn't what is set up, so Apply and Revert stay.
     assert.ok(await page.isVisible("#changes"));
     mark = await lib.statusMark(page);
@@ -247,6 +252,32 @@ test("a configuration that fails to set up leaves no picture, and Revert sets up
     assert.ok(await page.isHidden("#error"));
     assert.match(await page.textContent("#info"), /41 × 41 × 31 nodes/);
     assert.ok(await page.isEnabled("#run"));
+    assert.ok(await page.isEnabled("#download-traces"));
+  }),
+);
+
+test("a configuration that fails to set up during a live run leaves Run, not Resume", SLOW, () =>
+  withPage("bad-apply-running", { expectError: true }, async (page) => {
+    await lib.waitReady(page);
+    // The run's loop sends a frame or two after the page asked for the set-up: they are the
+    // replaced run's.
+    for (let i = 0; i < 2; i++) {
+      await page.click("#tab-run");
+      let mark = await lib.statusMark(page);
+      await page.click("#run");
+      await lib.waitStatus(page, "Running", { since: mark, error: true });
+      await lib.waitStep(page, (await step(page)) + 10, { error: true });
+      mark = await lib.statusMark(page);
+      await lib.applyConfig(page, "this is = not [toml");
+      await lib.waitStatus(page, "Configuration error", { since: mark, error: true });
+      await lib.sleep(300);
+      assert.equal(await page.textContent("#run"), "Run");
+      assert.ok(await page.isDisabled("#run"));
+      assert.equal(await page.textContent("#stat-step"), "–");
+      mark = await lib.statusMark(page);
+      await page.click("#revert");
+      await lib.waitStatus(page, "Ready to run", { since: mark, error: true });
+    }
   }),
 );
 
