@@ -673,9 +673,8 @@ mod tests {
         assert_eq!(v.sim.info.memory_bytes as u64, here.peak);
     }
 
-    /// Every example fits in the browser, the page's run and, for one with `[inversion]`, the
-    /// FWI tab's inversion of it. One whose model files aren't there (Marmousi2's, before
-    /// `just marmousi2`) is left out, as `build.sh` leaves it out of the page.
+    /// A run's size: its grid, and its memory unless its model is in files, which the size
+    /// waits for.
     #[test]
     fn sizes_a_run_without_its_model_files() {
         let s = size(CONFIG).unwrap();
@@ -695,6 +694,9 @@ mod tests {
         assert!(size("[grid]").is_err());
     }
 
+    /// Every example fits in the browser, the page's run and, for one with `[inversion]`, the
+    /// FWI tab's inversion of it. One whose model files aren't there (Marmousi2's, before
+    /// `just marmousi2`) is left out, as `build.sh` leaves it out of the page.
     #[test]
     fn every_example_fits_the_browser() {
         let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("../examples");
