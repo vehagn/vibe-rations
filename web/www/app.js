@@ -1120,9 +1120,10 @@ function updateProgress(progress) {
     return;
   }
   const { step, totalSteps, speed, paced } = progress;
-  $("#progress").value = $("#run-bar-progress").value = totalSteps ? step / totalSteps : 0;
   const duration = state.info?.duration ?? 0;
   const at = replaying() ? shown() : progress;
+  // The bars agree with the time beside them: the replay's picture's, while one shows.
+  $("#progress").value = $("#run-bar-progress").value = totalSteps ? at.step / totalSteps : 0;
   $("#stat-time").textContent = `${at.time.toFixed(3)} / ${duration.toFixed(3)} s`;
   $("#run-bar-time").textContent = `${at.time.toFixed(2)} / ${duration.toFixed(2)} s`;
   $("#stat-step").textContent = `${at.step} / ${totalSteps}`;

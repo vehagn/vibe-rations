@@ -295,7 +295,8 @@ util.js's `writeText` only when their text changes; the status dot's pulse stops
   is on the screen). The replay owns the bitmaps and closes those it drops; app.js never
   closes a section itself. Paused or done with two or more, `#replay` shows `#loop`
   (`aria-pressed`), `input#scrub` and `#scrub-time`; while a picture of the replay shows
-  (`state.scrub`, or the loop), `#stat-time`, `#stat-step` and `#run-bar-time` are its, a
+  (`state.scrub`, or the loop), `#stat-time`, `#stat-step`, `#run-bar-time` and both
+  progress bars are its, a
   dashed line marks its time across the gather (plot.js's `cursor`) and the play button
   steps aside. `ask("run")` goes back live; `load` and attaching clear it; a frame of another
   view (`frame.view`) restarts it. Its interface (`add`, `at`, `find`, `length`, `last`,

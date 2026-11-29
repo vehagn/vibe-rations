@@ -196,6 +196,9 @@ test("a paused or finished run plays back: a moment of it, round in a loop, live
     assert.equal((await lib.steps(page))[0], 0);
     assert.match(await page.textContent("#stat-time"), /^0\.000 \/ 0\.3\d\d s$/);
     assert.match(await page.textContent("#scrub-time"), /^0\.000 s$/);
+    // The progress bars agree with the time beside them.
+    const bars = () => page.evaluate(() => ["#progress", "#run-bar-progress"].map((id) => document.querySelector(id).value));
+    assert.deepEqual(await bars(), [0, 0]);
     assert.ok(await page.isHidden("#play-overlay"), "the play button covers a picture of the replay");
     // Resume goes on from where the run is, live.
     mark = await lib.statusMark(page);
@@ -213,6 +216,7 @@ test("a paused or finished run plays back: a moment of it, round in a loop, live
     assert.ok(step > 0 && step < total, `the middle of the replay is step ${step} of ${total}`);
     const [time, duration] = (await page.textContent("#stat-time")).split("/").map(parseFloat);
     assert.ok(time > 0 && time < duration, `the middle of the replay is at ${time} s of ${duration}`);
+    for (const value of await bars()) assert.ok(Math.abs(value - step / total) < 1e-9, `a bar at ${value}, the picture at ${step} of ${total}`);
     assert.notEqual(await lib.canvasHash(page, "#section"), last, "the middle of the run looks like its end");
     await lib.screenshot(page, "replay-middle");
     // Loop plays it round.
