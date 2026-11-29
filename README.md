@@ -108,7 +108,8 @@ The configuration's TOML is the whole story, and four tabs work on it:
   plane through the sources, with the time-dispersion transform off (a 2D trace's tail never
   ends: below, "2D runs"), and back (with the nodes across $y$ it had, or as many as the
   smaller of $x$ and $z$, at least as many as leave room between the absorbing layers, every
-  $y$ in their middle, and the transform on again). Edits show **Apply**/**Revert** until applied
+  $y$ in their middle, and the transform on again), taking the **FWI** tab's true model along.
+  Edits show **Apply**/**Revert** until applied
   (edits to the inversion alone need none, and **Revert** keeps them); the memory line follows
   them. After a configuration that fails to set up, **Revert** sets up the last one that
   worked, with its example and file name.

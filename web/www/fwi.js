@@ -3,7 +3,7 @@
 // the server) a unit at a time, with its misfit per iteration and pictures of the model, its
 // update, the true update and the gradient.
 
-import { editConfig, lut, readSettings, synthetic } from "./config.js";
+import { editConfig, lut, readSettings, synthetic, truthAcross } from "./config.js";
 import { aspectOf, clearCanvas, fitHeight, gradient, misfitChart, plot } from "./plot.js";
 import { $, el, download, formatLength, formatSigned, showMemory, writeText } from "./util.js";
 
@@ -14,6 +14,7 @@ const LABEL = { vp: "vp", vs: "vs", rho: "ρ" };
 let hooks = {
   solver: () => null,
   text: () => "",
+  // The true model to start from for a configuration (by default the one being edited).
   truthDefault: () => "",
   name: () => "run",
   gain: () => 1,
@@ -86,6 +87,20 @@ export function initFwi(h) {
 /// The true model for a new configuration: its own model with a sphere.
 export function resetTruth() {
   $("#truth").value = hooks.truthDefault();
+}
+
+/// The 2D switch made the configuration `before` into `after`: the true model goes with it.
+/// The default for the one becomes the default for the other; one written by hand keeps its
+/// spheres, moved across y as the sources were (truthAcross). Left behind, a sphere off a 2D
+/// grid's one plane makes the true model the start, and the gradient nothing.
+export function followSwitch(before, after) {
+  const truth = $("#truth").value;
+  try {
+    $("#truth").value = truth === hooks.truthDefault(before) ? hooks.truthDefault(after) : truthAcross(truth, after);
+  } catch {
+    return; // a true model that doesn't read stays as typed, for the inversion to say why
+  }
+  estimateFwi();
 }
 
 /// The inversion's two configurations, with the gradient's iterations if `iterations` is set.

@@ -104,6 +104,18 @@ test("to2d and to3d switch a configuration between 2D and 3D, comments kept", ()
   assert.throws(() => wasm.to2d("points = [1"), Error);
 });
 
+test("truthAcross takes the true model's spheres across y with the 2D switch", () => {
+  const truth = wasm.defaultTruth(explosion);
+  const [, x, y, z] = truth.match(/center = \[([\d.]+), ([\d.]+), ([\d.]+)\]/);
+  assert.equal(Number(y), 600);
+  const flat = wasm.to2d(explosion);
+  const moved = wasm.truthAcross(truth, flat);
+  assert.ok(moved.includes(`center = [${x}, 0.0, ${z}]`), moved);
+  // Back in the middle of 101 nodes of 12 m: as it was.
+  assert.equal(wasm.truthAcross(moved, wasm.to3d(flat, 101)), truth);
+  assert.throws(() => wasm.truthAcross("radius = 1", flat), /no \[model\]/);
+});
+
 test("describe gives an example's first paragraph and what to look for", () => {
   const d = JSON.parse(wasm.describe(example("explosion-2d.toml")));
   assert.match(d.about, /^An explosion 300 m under a free surface in 2D: .* so you can watch\.$/);

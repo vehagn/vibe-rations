@@ -27,8 +27,9 @@ web/src/lib.rs       Simulator → View, Inverter → InversionView (wasm-bindge
 web/src/settings.rs  read/edit the TOML, the commands, the inversion's pair of configurations,
                      the forward part (without [inversion]: an FWI edit leaves it unchanged),
                      one configuration's [inversion] put into another (Revert), a
-                     configuration switched to 2D and back (to_2d, to_3d), and what its
-                     first comments say (describe: about, look_for)
+                     configuration switched to 2D and back (to_2d, to_3d) with its true
+                     model (truth_across), and what its first comments say (describe:
+                     about, look_for)
 web/www/             index.html, app.js (wiring), worker.js (loads the WebAssembly),
                      scheduler.js (the worker's loops and handlers), remote.js, config.js
                      (settings on the main thread), form.js, commands.js, fwi.js, plot.js,
@@ -85,7 +86,9 @@ solver…". Check:
   widening the page) and moves the memory line; an edit to `[inversion]` alone (the FWI
   tab's controls) shows none, since the run's `forwardPart` is
   unchanged, and Revert keeps it (`withInversionOf`); a TOML that doesn't parse, or none,
-  disables the form with the reason; a set-up that fails clears the picture (its title and
+  disables the form with the reason; the 2D switch takes the FWI tab's true model along (the
+  default for the one becomes the other's, one written by hand has its spheres moved across
+  y as the sources are: `settings::truth_across`); a set-up that fails clears the picture (its title and
   scale too), the run's numbers and the downloads, and Revert sets the last configuration
   that worked up again, with its example and Command file name (with nothing ever set up
   there is no Revert);
@@ -120,7 +123,7 @@ just web-e2e       # those, then the page in headless Chromium (under a minute)
   `scheduler.js` with fake simulations and inversions (a freed one throws, as wasm-bindgen's
   do) and ticks it releases by hand, so a race is a deterministic test; `wasm.test.mjs` loads
   `web/dist/pkg` with `initSync` and pins what `readSettings`, `commands`, `forwardPart`,
-  `withInversionOf`, `to2d`, `to3d`, `ticks`, `colourMaps`, `lut`, `describe`, `sizeOf`,
+  `withInversionOf`, `to2d`, `to3d`, `truthAcross`, `ticks`, `colourMaps`, `lut`, `describe`, `sizeOf`,
   `Simulator.estimateMemory` and a stepped `Simulator` (its sections and gathers in each
   colour map) hand JavaScript; `replay.test.mjs` checks the replay keeps its budget by
   thinning, still from the run's start to its newest picture, and closes each bitmap it drops.
@@ -162,7 +165,8 @@ just web-e2e       # those, then the page in headless Chromium (under a minute)
   apply and that Revert keeps, a 2D grid (`fixtures/explosion-2d.toml`: its x–z plane
   alone, vy marked SH, "2D plane strain" and the kernels in the info panel, a sphere added),
   the Settings tab's 2D switch there and back (`to2d`, `to3d`; the time-dispersion
-  transform off in 2D, on again in 3D), an example starting where
+  transform off in 2D, on again in 3D) and the FWI tab's true model going with it
+  (`truthAcross`; a 2D gradient that isn't blank), an example starting where
   its first snapshot looks (`readSettings(text).snapshots`; the xz plane through the source
   without one, the plane chosen kept on Apply), a table edit keeping the focus, Settings fields focused under the block
   kept in view, a parse error on a phone (a few lines, no wider than the window), the

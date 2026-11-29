@@ -1170,7 +1170,7 @@ function couldNotLoad(e) {
 
 /// Binds the tabs to the configuration and starts the solver.
 async function start() {
-  initForm({ text: () => editor().value, change: setText, info: () => state.info });
+  initForm({ text: () => editor().value, change: setText, info: () => state.info, switched: fwi.followSwitch });
   initCommands({
     text: () => editor().value,
     run: () => state.runId,
@@ -1183,9 +1183,9 @@ async function start() {
   fwi.initFwi({
     solver: () => worker,
     text: () => editor().value,
-    truthDefault: () => {
+    truthDefault: (text = editor().value) => {
       try {
-        return defaultTruth(editor().value);
+        return defaultTruth(text);
       } catch (e) {
         return `# ${e.message ?? e}\n`;
       }

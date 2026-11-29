@@ -571,6 +571,34 @@ test("the Settings tab's 2D switch makes a run 2D and takes it back", SLOW, () =
   }),
 );
 
+test("the 2D switch takes the FWI tab's true model along, so a 2D inversion has something to find", SLOW, () =>
+  withPage("2d-switch-truth", { query: "?example=sphere-inversion" }, async (page) => {
+    await lib.waitReady(page);
+    const centre = async () => /^center = \[([^\]]*)\]/m.exec(await page.inputValue("#truth"))[1];
+    assert.equal(await centre(), "175.0, 155.0, 115.0");
+    await page.click("#tab-settings");
+    await page.check("#two-d");
+    // Its sphere on the 2D grid's one plane, y = 0, as the sources are.
+    assert.equal(await centre(), "175.0, 0.0, 115.0");
+    let mark = await lib.statusMark(page);
+    await page.click("#apply");
+    await lib.waitStatus(page, "Ready to run", { since: mark });
+    await page.click("#tab-fwi");
+    mark = await lib.statusMark(page);
+    await page.click("#fwi-gradient");
+    await lib.waitStatus(page, "Inversion done", { since: mark });
+    // The true model differs from the start: a gradient, not a blank picture.
+    await lib.waitUntil(page, "a picture of the gradient", () => /^vs: −gradient/.test(document.querySelector("#inversion-title").textContent));
+    assert.ok((await lib.canvasColours(page, "#inversion")) > 100, "a blank gradient: the true model is the start");
+    // A true model written by hand keeps what it says, its sphere back in the middle in 3D.
+    await page.fill("#truth", (await page.inputValue("#truth")).replace(/^radius = .*$/m, "radius = 30.0"));
+    await page.click("#tab-settings");
+    await page.uncheck("#two-d");
+    assert.equal(await centre(), "175.0, 155.0, 115.0");
+    assert.match(await page.inputValue("#truth"), /^radius = 30\.0$/m);
+  }),
+);
+
 test("an example starts where its first snapshot looks", SLOW, () =>
   withPage(
     "first-look",

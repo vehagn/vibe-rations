@@ -13,10 +13,12 @@ let source = 0;
 // none (a 2D example), going 3D takes as many as the smaller of x and z. to3d raises either to
 // what leaves room between the absorbing layers across y.
 let nyBefore = null;
-let hooks = { text: () => "", change: () => {}, info: () => null };
+let hooks = { text: () => "", change: () => {}, info: () => null, switched: () => {} };
 
 /// Binds the controls. `text()` is the configuration being edited, `change(text)` takes the
-/// edited text, and `info()` is the applied run's info (for its time step), if any.
+/// edited text, `info()` is the applied run's info (for its time step), if any, and
+/// `switched(before, after)` follows the 2D switch's change of the configuration (the FWI
+/// tab's true model goes with it).
 export function initForm(h) {
   hooks = h;
   for (const input of document.querySelectorAll("[data-path]")) {
@@ -129,7 +131,9 @@ function switchDimensions(flat) {
     $("#settings-error").hidden = false;
     return fill();
   }
+  const before = hooks.text();
   hooks.change(text);
+  hooks.switched(before, text);
 }
 
 function setDisabled(disabled) {

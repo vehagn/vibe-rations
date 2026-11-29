@@ -327,6 +327,14 @@ pub fn to_3d(text: &str, ny: f64) -> Result<String, JsError> {
         .map_err(js)
 }
 
+/// The true model (a `[model]`) moved across y as the 2D switch moved the configuration,
+/// as TOML, comments kept ([`settings::truth_across`]): its spheres' centres at y = 0 on a 2D
+/// grid, in the middle across y on a 3D one.
+#[wasm_bindgen(js_name = truthAcross)]
+pub fn truth_across(truth: &str, text: &str) -> Result<String, JsError> {
+    settings::truth_across(truth, text).map_err(js)
+}
+
 /// A count of nodes JavaScript gave: a whole number from 1 to a million.
 fn nodes(n: f64) -> Result<usize> {
     ensure!(

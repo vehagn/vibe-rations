@@ -758,11 +758,7 @@ pub fn to_3d(text: &str, ny: usize) -> Result<String> {
         return Ok(text.to_string());
     }
     let ny = ny.max(min_ny(&c));
-    let hy = match c.grid.spacing {
-        Spacing::Uniform(h) => h,
-        Spacing::PerAxis(h) => h[1],
-    };
-    let middle = (ny - 1) as f64 * hy / 2.0;
+    let middle = (ny - 1) as f64 * spacing_y(&c) / 2.0;
     let mut doc: DocumentMut = text.parse().context("the configuration isn't valid TOML")?;
     set_y(&mut doc, ny, middle)?;
     each_table(doc.get_mut("snapshot"), &mut |snapshot| {
@@ -788,6 +784,44 @@ pub fn to_3d(text: &str, ny: usize) -> Result<String> {
         }
     }
     Ok(doc.to_string())
+}
+
+/// The true model `truth` (a `[model]`, as TOML) on the grid of the configuration `text`,
+/// moved across y as [`to_2d`] and [`to_3d`] move a configuration, as TOML, comments and
+/// layout kept: every sphere's centre at y = 0 on a 2D grid, and in the middle of the grid
+/// across y on a 3D one, where those put the sources and receivers. The rest stays as it was.
+/// This is how the FWI tab's true model follows the 2D switch: left behind, a sphere 155 m
+/// off a 2D grid's one plane made the true model the start, and the gradient nothing.
+pub fn truth_across(truth: &str, text: &str) -> Result<String> {
+    let c = Config::from_toml(text)?;
+    let ny = c.grid.points[1];
+    let y = if ny == 1 {
+        0.0
+    } else {
+        (ny - 1) as f64 * spacing_y(&c) / 2.0
+    };
+    let mut doc: DocumentMut = truth.parse().context("the true model isn't valid TOML")?;
+    let model = doc
+        .get_mut("model")
+        .and_then(Item::as_table_like_mut)
+        .context("the true model has no [model]")?;
+    each_table(model.get_mut("sphere"), &mut |sphere| {
+        // A centre that isn't three numbers is left for the inversion to refuse.
+        if let Some(center) = sphere.get_mut("center").and_then(Item::as_array_mut)
+            && center.len() == 3
+        {
+            center.replace(1, y);
+        }
+    });
+    Ok(doc.to_string())
+}
+
+/// The grid's spacing along y.
+fn spacing_y(c: &Config) -> f64 {
+    match c.grid.spacing {
+        Spacing::Uniform(h) => h,
+        Spacing::PerAxis(h) => h[1],
+    }
 }
 
 /// The fewest nodes across y [`to_3d`] gives a grid: 8, or the absorbing layers on both sides
@@ -1603,6 +1637,40 @@ interval = 0.01
                 .points,
             [101, 50, 30]
         );
+    }
+
+    /// The true model follows the 2D switch: its sphere goes where the configuration's
+    /// sources and receivers go, to y = 0 in 2D and the middle across y back in 3D, comments
+    /// kept. Left at y = 155 m, the 2D inversion's true model was its start, and its gradient
+    /// nothing.
+    #[test]
+    fn the_true_model_follows_the_2d_switch() {
+        let truth = default_truth(CONFIG).unwrap();
+        assert!(truth.contains("center = [175.0, 155.0, 115.0]"), "{truth}");
+        let flat = to_2d(CONFIG).unwrap();
+        let moved = truth_across(&truth, &flat).unwrap();
+        assert!(moved.contains("center = [175.0, 0.0, 115.0]"), "{moved}");
+        assert!(moved.starts_with("# The true model: "), "{moved}");
+        // On the 2D grid's one plane the true model is faster than the start at the sphere's
+        // centre; left where it was, it is the start.
+        let vs_at_the_centre = |truth: &str| {
+            let (_, c) = synthetic(&flat, truth, "observed").unwrap();
+            let c = Config::from_toml(&c).unwrap();
+            let grid = vibe_rations::simulation::Simulation::grid(&c).unwrap();
+            let model =
+                vibe_rations::model::Model::from_config(grid, &c.model, Path::new(".")).unwrap();
+            model.values(vibe_rations::config::Parameter::Vs)[grid.interior_idx(17, 0, 11)]
+        };
+        assert_eq!(vs_at_the_centre(&truth), 1300.0);
+        assert_eq!(vs_at_the_centre(&moved), 1430.0);
+        // Back in 3D, 32 nodes across y: the middle, 155 m, as it was.
+        let back = to_3d(&flat, 32).unwrap();
+        assert_eq!(truth_across(&moved, &back).unwrap(), truth);
+        // A centre that isn't three numbers stays as it is; a truth without a model is refused.
+        let odd = "[[model.sphere]]\ncenter = [1.0, 2.0]\n";
+        assert_eq!(truth_across(odd, &flat).unwrap(), odd);
+        assert!(truth_across("radius = 3", &flat).is_err());
+        assert!(truth_across(&truth, "points = [1").is_err());
     }
 
     /// A 3D configuration with the time-dispersion transform, the default, goes 2D without it:

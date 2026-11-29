@@ -43,6 +43,11 @@ export const to2d = (text) => wasm.to2d(text);
 /// already; throws if it isn't a valid configuration or `ny` isn't a whole number.
 export const to3d = (text, ny) => wasm.to3d(text, ny);
 
+/// The true model `truth` (a [model]) moved across y as to2d or to3d moved the configuration
+/// `text`, comments kept: its spheres' centres at y = 0 in 2D, in the middle across y in 3D.
+/// Throws if either isn't valid, or the truth has no [model].
+export const truthAcross = (truth, text) => wasm.truthAcross(truth, text);
+
 /// What a configuration says about itself in the comments it starts with: {about, look_for},
 /// its first paragraph and its "# Look for:" paragraph (null without one), each on one line.
 export const describe = (text) => JSON.parse(wasm.describe(text));
