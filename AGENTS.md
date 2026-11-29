@@ -100,7 +100,8 @@ src/
 web/
   src/lib.rs     wasm-bindgen wrappers (Simulator, Inverter) over View and InversionView
   src/settings.rs the TOML read and edited for the page's form (toml_edit), the headless
-                 commands, an inversion's start and truth; native tests
+                 commands, an inversion's start and truth, a configuration in 2D and back;
+                 native tests
   www/           the page: index.html, app.js (wiring), worker.js (the solver here),
                  remote.js (the server's solver, same messages), config.js (settings.rs on
                  the page's thread), form.js, commands.js, fwi.js, plot.js, util.js, style.css

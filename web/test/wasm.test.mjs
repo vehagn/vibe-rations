@@ -77,6 +77,22 @@ test("withInversionOf puts one configuration's inversion into another", () => {
   assert.throws(() => wasm.withInversionOf(explosion, "points = [1"), /valid TOML/);
 });
 
+test("to2d and to3d switch a configuration between 2D and 3D, comments kept", () => {
+  const flat = wasm.to2d(explosion);
+  const s = JSON.parse(wasm.readSettings(flat));
+  assert.deepEqual(s.grid.points, [101, 1, 67]);
+  assert.deepEqual(s.sources[0].position, [600, 0, 300]);
+  assert.match(flat, /^points = \[101, 1, 67\]  # nodes along x, y and z$/m);
+  assert.equal(wasm.to2d(flat), flat);
+  // Back around the middle of 101 nodes of 12 m: the example as it was.
+  assert.equal(wasm.to3d(flat, 101), explosion);
+  assert.equal(wasm.to3d(explosion, 41), explosion);
+  const deep = JSON.parse(wasm.readSettings(wasm.to3d(flat, 21)));
+  assert.deepEqual(deep.sources[0].position, [600, 120, 300]);
+  assert.throws(() => wasm.to3d(flat, 4), /at least 8 nodes along y/);
+  assert.throws(() => wasm.to2d("points = [1"), Error);
+});
+
 test("Simulator.estimateMemory gives the parts, the peak and the limit set-up refuses at", () => {
   const files = new wasm.ModelFiles();
   try {

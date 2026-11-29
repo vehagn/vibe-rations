@@ -29,5 +29,15 @@ export const forwardPart = (text) => wasm.forwardPart(text);
 /// has none): the run of one with the inversion of the other. Throws if either isn't valid TOML.
 export const withInversionOf = (text, from) => wasm.withInversionOf(text, from);
 
+/// The configuration as a 2D run in the x–z plane, comments kept: one node along y, every y
+/// position at 0, every snapshot of a plane on the x–z plane through it. The same text if it is
+/// 2D already; throws if it isn't a valid configuration.
+export const to2d = (text) => wasm.to2d(text);
+
+/// The 2D configuration as a 3D run `ny` (at least 8) nodes across y, comments kept: every y
+/// position, and the x–z snapshots, in the middle of the new grid. The same text if it is 3D
+/// already; throws if it isn't a valid configuration.
+export const to3d = (text, ny) => wasm.to3d(text, ny);
+
 /// {start, truth}: the two configurations of an inversion of synthetic data.
 export const synthetic = (text, truth, observed) => JSON.parse(wasm.synthetic(text, truth, observed));

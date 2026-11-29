@@ -626,6 +626,118 @@ fn place_at(item: &mut Item, place: isize) {
     }
 }
 
+/// The configuration `text` as a 2D run in the x–z plane, as TOML, comments and layout kept:
+/// one node along y (`grid.points`), every y position at 0 (sources, receiver lines and
+/// points, sphere centres), and every snapshot of a plane on the x–z plane through y = 0 (a
+/// volume stays a volume: in 2D it is that plane). Spacing and everything else stay as they
+/// were. A receiver line along y collapses onto a point, and an xy or yz snapshot becomes the
+/// x–z plane, so [`to_3d`] can't bring those back. A configuration that is 2D already comes
+/// back as it is.
+pub fn to_2d(text: &str) -> Result<String> {
+    let c = Config::from_toml(text)?;
+    if c.grid.points[1] == 1 {
+        return Ok(text.to_string());
+    }
+    let mut doc: DocumentMut = text.parse().context("the configuration isn't valid TOML")?;
+    set_y(&mut doc, 1, 0.0)?;
+    each_table(doc.get_mut("snapshot"), &mut |snapshot| {
+        if snapshot.get("plane").and_then(Item::as_str) != Some("volume") {
+            set_value(snapshot, "plane", Value::from("xz"), true);
+            set_value(snapshot, "at", Value::from(0.0), false);
+        }
+    });
+    Ok(doc.to_string())
+}
+
+/// The 2D configuration `text` as a 3D run `ny` nodes across y, as TOML, comments and layout
+/// kept: every y position in the middle of the new grid (sources, receiver lines and points,
+/// sphere centres, and the snapshots of x–z planes), at (ny - 1)/2 nodes of the spacing along
+/// y. A sphere, a cylinder along y in 2D, becomes a sphere. A configuration that is 3D already
+/// comes back as it is.
+pub fn to_3d(text: &str, ny: usize) -> Result<String> {
+    ensure!(
+        ny >= 8,
+        "a 3D grid needs at least 8 nodes along y, not {ny}"
+    );
+    let c = Config::from_toml(text)?;
+    if c.grid.points[1] != 1 {
+        return Ok(text.to_string());
+    }
+    let hy = match c.grid.spacing {
+        Spacing::Uniform(h) => h,
+        Spacing::PerAxis(h) => h[1],
+    };
+    let middle = (ny - 1) as f64 * hy / 2.0;
+    let mut doc: DocumentMut = text.parse().context("the configuration isn't valid TOML")?;
+    set_y(&mut doc, ny, middle)?;
+    each_table(doc.get_mut("snapshot"), &mut |snapshot| {
+        if snapshot.get("plane").and_then(Item::as_str) == Some("xz") {
+            set_value(snapshot, "at", Value::from(middle), true);
+        }
+    });
+    Ok(doc.to_string())
+}
+
+/// Sets the grid's nodes along y to `ny`, and every y position the configuration gives
+/// (sources, receiver lines and points, sphere centres) to `y`, each value's formatting kept.
+fn set_y(doc: &mut DocumentMut, ny: usize, y: f64) -> Result<()> {
+    let root = doc.as_table_mut();
+    root.get_mut("grid")
+        .and_then(Item::as_table_like_mut)
+        .and_then(|g| g.get_mut("points"))
+        .and_then(Item::as_array_mut)
+        .context("the configuration has no grid.points")?
+        .replace(1, ny as i64);
+    let set = |table: &mut dyn TableLike, key: &str| {
+        if let Some(position) = table.get_mut(key).and_then(Item::as_array_mut) {
+            position.replace(1, y);
+        }
+    };
+    each_table(root.get_mut("source"), &mut |s| set(s, "position"));
+    let mut under = |parent: &str, child: &str, keys: &[&str]| {
+        let tables = root
+            .get_mut(parent)
+            .and_then(Item::as_table_like_mut)
+            .and_then(|t| t.get_mut(child));
+        each_table(tables, &mut |t| keys.iter().for_each(|k| set(t, k)));
+    };
+    under("receivers", "line", &["from", "to"]);
+    under("receivers", "point", &["position"]);
+    under("model", "sphere", &["center"]);
+    Ok(())
+}
+
+/// Calls `f` on each table of an array of tables, written either way: `[[name]]` headers or
+/// an array of inline tables.
+fn each_table(item: Option<&mut Item>, f: &mut dyn FnMut(&mut dyn TableLike)) {
+    match item {
+        Some(Item::ArrayOfTables(tables)) => tables.iter_mut().for_each(|t| f(t)),
+        Some(Item::Value(Value::Array(values))) => {
+            for v in values.iter_mut() {
+                if let Some(t) = v.as_inline_table_mut() {
+                    f(t);
+                }
+            }
+        }
+        _ => {}
+    }
+}
+
+/// Sets `key` in `table` to `value`, keeping the old value's formatting and comment; a key
+/// that isn't there is added only if `add`.
+fn set_value(table: &mut dyn TableLike, key: &str, mut value: Value, add: bool) {
+    match table.get_mut(key).and_then(Item::as_value_mut) {
+        Some(old) => {
+            *value.decor_mut() = old.decor().clone();
+            *old = value;
+        }
+        None if add => {
+            table.insert(key, Item::Value(value));
+        }
+        None => {}
+    }
+}
+
 fn round(x: f64) -> f64 {
     (x * 10.0).round() / 10.0
 }
@@ -1073,5 +1185,171 @@ dir = "out/test"
             synthetic(CONFIG, &shown, "test-observed").unwrap().1,
             true_text
         );
+    }
+
+    /// The configurations in `examples/` (not the Marmousi2 studies under it), by name.
+    fn examples() -> Vec<(String, String)> {
+        let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("../examples");
+        let mut out: Vec<(String, String)> = std::fs::read_dir(&dir)
+            .unwrap()
+            .map(|e| e.unwrap().path())
+            .filter(|p| p.extension().is_some_and(|e| e == "toml"))
+            .map(|p| {
+                let name = p.file_name().unwrap().to_string_lossy().into_owned();
+                (name, std::fs::read_to_string(&p).unwrap())
+            })
+            .collect();
+        out.sort();
+        out
+    }
+
+    /// Every y position a configuration gives: sources, receivers, sphere centres.
+    fn ys(c: &Config) -> Vec<f64> {
+        let mut ys: Vec<f64> = c.sources.iter().map(|s| s.position[1]).collect();
+        ys.extend(c.receivers.lines.iter().flat_map(|l| [l.from[1], l.to[1]]));
+        ys.extend(c.receivers.points.iter().map(|p| p.position[1]));
+        ys.extend(c.model.spheres.iter().map(|s| s.center[1]));
+        ys
+    }
+
+    /// Every example in 2D is a configuration that sets up its grid, with every y at 0 and
+    /// its snapshots on the x–z plane through it; those that need no model files set up and
+    /// run a step without warnings.
+    #[test]
+    fn every_example_goes_2d() {
+        use vibe_rations::config::PlaneKind;
+        use vibe_rations::simulation::Simulation;
+        let examples = examples();
+        assert!(examples.len() >= 8, "{examples:?}");
+        for (name, text) in examples {
+            let flat = to_2d(&text).unwrap();
+            let c = Config::from_toml(&flat).unwrap_or_else(|e| panic!("{name}: {e:#}\n{flat}"));
+            let g = Simulation::grid(&c).unwrap_or_else(|e| panic!("{name}: {e:#}"));
+            assert!(g.is_2d(), "{name}");
+            let before = Config::from_toml(&text).unwrap();
+            assert_eq!(
+                [c.grid.points[0], c.grid.points[2]],
+                [before.grid.points[0], before.grid.points[2]],
+                "{name}"
+            );
+            assert!(ys(&c).iter().all(|&y| y == 0.0), "{name}: {:?}", ys(&c));
+            assert_eq!(c.snapshots.len(), before.snapshots.len(), "{name}");
+            for s in &c.snapshots {
+                assert!(s.plane == PlaneKind::Xz && s.at == 0.0, "{name}: {s:?}");
+            }
+            // Comments are kept: every comment line of the original is still there.
+            for line in text.lines().filter(|l| l.starts_with('#')) {
+                assert!(flat.contains(line), "{name} lost {line:?}");
+            }
+            if c.model.files.is_none() {
+                let mut sim =
+                    Simulation::new(&c, Path::new(".")).unwrap_or_else(|e| panic!("{name}: {e:#}"));
+                assert!(
+                    sim.info.warnings.is_empty(),
+                    "{name}: {:?}",
+                    sim.info.warnings
+                );
+                sim.advance();
+            }
+        }
+    }
+
+    /// 2D and back: the explosion, whose y positions are its grid's middle, comes back as
+    /// it was, byte for byte; one that is 2D or 3D already is left as it is.
+    #[test]
+    fn goes_2d_and_back_keeping_the_text() {
+        let examples: std::collections::HashMap<_, _> = examples().into_iter().collect();
+        let explosion = &examples["explosion.toml"];
+        let flat = to_2d(explosion).unwrap();
+        assert_ne!(&flat, explosion);
+        assert!(
+            flat.contains("points = [101, 1, 67]  # nodes along x, y and z"),
+            "{flat}"
+        );
+        assert!(flat.contains("position = [600.0, 0.0, 300.0]"), "{flat}");
+        assert!(flat.contains("from = [180.0, 0.0, 0.0]"), "{flat}");
+        assert_eq!(&to_3d(&flat, 101).unwrap(), explosion);
+        // Already 2D, or already 3D: unchanged.
+        let explosion_2d = &examples["explosion-2d.toml"];
+        assert_eq!(&to_2d(explosion_2d).unwrap(), explosion_2d);
+        assert_eq!(&to_3d(explosion, 41).unwrap(), explosion);
+        assert_eq!(to_2d(&flat).unwrap(), flat);
+        // An xy snapshot (layered.toml's surface) can't come back: it is on the x–z plane now,
+        // through the new middle.
+        let layered = &examples["layered.toml"];
+        let round = to_3d(&to_2d(layered).unwrap(), 129).unwrap();
+        let c = Config::from_toml(&round).unwrap();
+        assert_eq!(c.grid.points, [129, 129, 81]);
+        assert!(c.snapshots.iter().all(|s| s.at == 1600.0), "{round}");
+        let comments = |t: &str| {
+            t.lines()
+                .filter(|l| l.trim_start().starts_with('#'))
+                .count()
+        };
+        assert_eq!(comments(&round), comments(layered));
+    }
+
+    /// A 2D configuration in 3D: ny nodes across y, everything in the middle of them, the
+    /// x–z snapshots too, and it sets up cleanly.
+    #[test]
+    fn goes_3d_around_the_middle() {
+        use vibe_rations::simulation::Simulation;
+        let examples: std::collections::HashMap<_, _> = examples().into_iter().collect();
+        let text = to_3d(&examples["explosion-2d.toml"], 67).unwrap();
+        let c = Config::from_toml(&text).unwrap();
+        assert_eq!(c.grid.points, [101, 67, 67]);
+        // (67 - 1) / 2 nodes of 12 m.
+        assert!(ys(&c).iter().all(|&y| y == 396.0), "{:?}", ys(&c));
+        assert_eq!(c.snapshots[0].at, 396.0);
+        assert!(
+            text.contains("# The whole x–z plane every 50 ms."),
+            "{text}"
+        );
+        let sim = Simulation::new(&c, Path::new(".")).unwrap();
+        assert!(sim.info.warnings.is_empty(), "{:?}", sim.info.warnings);
+        // A snapshot with no `at` gets one; spacing per axis takes y's; spheres and points
+        // move too; an array of inline tables is edited like headers.
+        let inline = r#"
+source = [{ position = [100.0, 0.0, 50.0], explosion = 1.0, wavelet = { kind = "ricker", frequency = 10.0 } }]
+[grid]
+points = [30, 1, 20]
+spacing = [10.0, 5.0, 10.0]
+[time]
+duration = 0.1
+[[model.layer]]
+top = 0.0
+vp = 2000.0
+vs = 1000.0
+rho = 2000.0
+[[model.sphere]]
+center = [150.0, 0.0, 100.0]  # the centre
+radius = 30.0
+vp = 2200.0
+vs = 1100.0
+rho = 2000.0
+[[receivers.point]]
+position = [120.0, 0.0, 0.0]
+[[snapshot]]
+field = "vz"
+plane = "xz"
+interval = 0.01
+"#;
+        let text = to_3d(inline, 21).unwrap();
+        let c = Config::from_toml(&text).unwrap();
+        assert_eq!(c.grid.points, [30, 21, 20]);
+        assert!(ys(&c).iter().all(|&y| y == 50.0), "{text}");
+        assert_eq!(c.snapshots[0].at, 50.0);
+        assert!(
+            text.contains("center = [150.0, 50.0, 100.0]  # the centre"),
+            "{text}"
+        );
+        // And back, the `at` it gained kept.
+        assert_eq!(
+            to_2d(&text).unwrap(),
+            inline.replace("interval = 0.01", "interval = 0.01\nat = 0.0")
+        );
+        // Too few nodes for a 3D grid.
+        let e = to_3d(inline, 4).unwrap_err().to_string();
+        assert!(e.contains("at least 8 nodes along y"), "{e}");
     }
 }

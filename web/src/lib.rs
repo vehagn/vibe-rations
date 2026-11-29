@@ -294,6 +294,22 @@ pub fn with_inversion_of(text: &str, from: &str) -> Result<String, JsError> {
     settings::with_inversion_of(text, from).map_err(js)
 }
 
+/// The configuration as a 2D run in the x–z plane, as TOML, comments kept
+/// ([`settings::to_2d`]): one node along y, every y at 0, snapshots on the x–z plane.
+/// Unchanged if it is 2D already.
+#[wasm_bindgen(js_name = to2d)]
+pub fn to_2d(text: &str) -> Result<String, JsError> {
+    settings::to_2d(text).map_err(js)
+}
+
+/// The 2D configuration as a 3D run `ny` nodes across y, as TOML, comments kept
+/// ([`settings::to_3d`]): every y in the middle of the new grid. Unchanged if it is 3D
+/// already.
+#[wasm_bindgen(js_name = to3d)]
+pub fn to_3d(text: &str, ny: usize) -> Result<String, JsError> {
+    settings::to_3d(text, ny).map_err(js)
+}
+
 /// The start and the truth of a synthetic inversion, as JSON `{start, truth}`
 /// ([`settings::synthetic`]).
 #[wasm_bindgen]

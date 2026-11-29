@@ -26,7 +26,8 @@ run the configuration (and the inversion) without the page, and downloads their 
 web/src/lib.rs       Simulator → View, Inverter → InversionView (wasm-bindgen; tested natively)
 web/src/settings.rs  read/edit the TOML, the commands, the inversion's pair of configurations,
                      the forward part (without [inversion]: an FWI edit leaves it unchanged),
-                     and one configuration's [inversion] put into another (Revert)
+                     one configuration's [inversion] put into another (Revert), and a
+                     configuration switched to 2D and back (to_2d, to_3d)
 web/www/             index.html, app.js (wiring), worker.js (loads the WebAssembly),
                      scheduler.js (the worker's loops and handlers), remote.js, config.js
                      (settings on the main thread), form.js, commands.js, fwi.js, plot.js,
@@ -110,7 +111,8 @@ just web-e2e       # those, then the page in headless Chromium (under a minute)
   `scheduler.js` with fake simulations and inversions (a freed one throws, as wasm-bindgen's
   do) and ticks it releases by hand, so a race is a deterministic test; `wasm.test.mjs` loads
   `web/dist/pkg` with `initSync` and pins what `readSettings`, `commands`, `forwardPart`,
-  `withInversionOf`, `Simulator.estimateMemory` and a stepped `Simulator` hand JavaScript.
+  `withInversionOf`, `to2d`, `to3d`, `Simulator.estimateMemory` and a stepped `Simulator`
+  hand JavaScript.
 - `web/e2e/smoke.test.mjs` (node:test) starts `serve.mjs` on a free port, isolated and
   `--plain`, and checks: "Ready to run" within 10 s; every core and the threaded build's
   `workerHelpers.js` workers when isolated, "1 (page not isolated)" when not, 1 with
