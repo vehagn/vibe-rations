@@ -3,12 +3,19 @@
 // Room around a plot for the tick labels: the y label sits left of them, and the last x label
 // reaches past the edge.
 export const MARGIN = { left: 74, right: 30, top: 10, bottom: 42 };
+// On a canvas as narrow as a phone's, less: the picture is what the screen is for.
+const NARROW = 520;
+export const NARROW_MARGIN = { left: 56, right: 22, top: 10, bottom: 40 };
+
+/// The room around a plot `width` pixels wide.
+export const marginFor = (width) => (width < NARROW ? NARROW_MARGIN : MARGIN);
 
 /// Makes a canvas as tall as an image of this aspect needs at its width, within limits, so
 /// there's no empty band under a wide section.
 export function fitHeight(canvas, aspect) {
   const width = canvas.getBoundingClientRect().width;
-  const fit = (width - MARGIN.left - MARGIN.right) / aspect + MARGIN.top + MARGIN.bottom;
+  const m = marginFor(width);
+  const fit = (width - m.left - m.right) / aspect + m.top + m.bottom;
   const max = Math.min(window.innerHeight * 0.65, 680);
   canvas.style.height = `${Math.round(Math.max(180, Math.min(max, fit)))}px`;
 }
@@ -40,7 +47,8 @@ export function plot(canvas, image, { x, y, aspect, smooth, markers, format, cur
   const p = prepare(canvas);
   if (!p) return;
   const { ctx, box, style, ink } = p;
-  const margin = MARGIN;
+  const margin = marginFor(box.width);
+  const narrow = margin !== MARGIN;
   let w = box.width - margin.left - margin.right;
   let h = box.height - margin.top - margin.bottom;
   if (aspect) {
@@ -57,7 +65,7 @@ export function plot(canvas, image, { x, y, aspect, smooth, markers, format, cur
   ctx.lineWidth = 1;
   ctx.strokeRect(left + 0.5, top + 0.5, w - 1, h - 1);
   ctx.fillStyle = ink;
-  ctx.font = `12px ${style.getPropertyValue("--font").trim()}`;
+  ctx.font = `${narrow ? 11 : 12}px ${style.getPropertyValue("--font").trim()}`;
 
   const fx = x[3] ?? format;
   const fy = y[3] ?? format;
@@ -73,7 +81,7 @@ export function plot(canvas, image, { x, y, aspect, smooth, markers, format, cur
     ctx.fillRect(px(t), top + h, 1, 4);
     ctx.fillText(label, px(t), top + h + 6);
   }
-  ctx.fillText(x[2], left + w / 2, top + h + 24);
+  ctx.fillText(x[2], left + w / 2, top + h + (narrow ? 22 : 24));
   ctx.textAlign = "right";
   ctx.textBaseline = "middle";
   for (const t of ticks(y[4] ?? y[0], y[1], Math.max(2, Math.floor(h / 45)))) {
@@ -83,7 +91,7 @@ export function plot(canvas, image, { x, y, aspect, smooth, markers, format, cur
     ctx.fillText(label, left - 7, py(t));
   }
   ctx.save();
-  ctx.translate(12, top + h / 2);
+  ctx.translate(narrow ? 8 : 12, top + h / 2);
   ctx.rotate(-Math.PI / 2);
   ctx.textAlign = "center";
   ctx.fillText(y[2], 0, 0);

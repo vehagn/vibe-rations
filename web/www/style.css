@@ -986,9 +986,18 @@ canvas.misfit {
     grid-template-columns: minmax(0, 1fr);
   }
 
-  /* The pictures first, the controls after. */
+  /* The pictures first, the controls after, with more of the width for them. */
   .views {
     order: -1;
+  }
+
+  main {
+    padding: 12px;
+    gap: 12px;
+  }
+
+  .views .panel {
+    padding: 10px 10px 12px;
   }
 
   /* Kept at the bottom of the screen, with room for it under the page, and fields focused

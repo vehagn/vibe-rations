@@ -392,6 +392,14 @@ test("on a phone the run bar keeps play and pause at hand", SLOW, () =>
     };
     assert.ok(await page.isVisible("#run-bar-play"));
     assert.ok(await inView(), "the run bar's play button is out of view");
+    // The picture takes most of the width, the axes' labels the rest.
+    const [picture, width] = await page.$eval("#section", (canvas) => {
+      const { data } = canvas.getContext("2d").getImageData(0, Math.round(canvas.height / 2), canvas.width, 1);
+      let opaque = 0;
+      for (let i = 3; i < data.length; i += 4) opaque += data[i] === 255;
+      return [opaque, innerWidth];
+    });
+    assert.ok(picture > 0.65 * width, `the section is ${picture} px wide in a ${width} px window`);
     // Down the page, it stays.
     await page.evaluate(() => window.scrollTo(0, document.documentElement.scrollHeight));
     assert.ok(await inView(), "the run bar's play button is out of view at the bottom of the page");
