@@ -443,6 +443,64 @@ fn a_2d_run_draws_its_thin_planes_and_carries_on() {
     fs::remove_dir_all(dir).unwrap();
 }
 
+/// Sections and gathers come in the colour map asked for (`map`): classic by default, dark
+/// or grey, and nothing else.
+#[test]
+fn pictures_come_in_the_colour_map_asked_for() {
+    let dir = scratch("maps");
+    let server = Server::start(&dir.join("data"), None);
+    let u = &server.url;
+    let agent: ureq::Agent = ureq::Agent::config_builder()
+        .http_status_as_error(false)
+        .build()
+        .into();
+    let mut created = agent
+        .post(&format!("{u}/api/runs?name=2d.toml"))
+        .send(CONFIG_2D)
+        .unwrap();
+    let body = created.body_mut().read_to_string().unwrap();
+    let id = serde_json::from_str::<serde_json::Value>(&body).unwrap()["id"]
+        .as_str()
+        .unwrap()
+        .to_string();
+    agent
+        .post(&format!("{u}/api/runs/{id}/start"))
+        .send("")
+        .unwrap();
+    let end = server.client().follow(&id, false).unwrap();
+    assert_eq!(end.phase, Phase::Done, "{:?}", end.error);
+    let picture = |what: &str| {
+        let mut r = agent
+            .get(&format!("{u}/api/runs/{id}/{what}"))
+            .call()
+            .unwrap();
+        let code = r.status().as_u16();
+        (code, r.body_mut().read_to_vec().unwrap())
+    };
+    for what in [
+        "section?field=vz&plane=xz&index=0",
+        "gather?component=vz&rows=20",
+    ] {
+        let classic = picture(what);
+        assert_eq!(classic.0, 200, "{what}");
+        assert_eq!(picture(&format!("{what}&map=classic")), classic, "{what}");
+        for map in ["dark", "grey"] {
+            let (code, png) = picture(&format!("{what}&map={map}"));
+            assert_eq!(code, 200, "{what} {map}");
+            assert!(
+                png.starts_with(b"\x89PNG") && png != classic.1,
+                "{what} {map}"
+            );
+        }
+        let (code, body) = picture(&format!("{what}&map=rainbow"));
+        assert_eq!(code, 400, "{what}");
+        let body = String::from_utf8_lossy(&body);
+        assert!(body.contains("unknown colour map rainbow"), "{body}");
+    }
+    drop(server);
+    fs::remove_dir_all(dir).unwrap();
+}
+
 /// A headless run steps in long chunks, but its status answers at once throughout: std's
 /// Mutex isn't fair, and with the status under the wavefield's lock a request once waited out
 /// a whole run.

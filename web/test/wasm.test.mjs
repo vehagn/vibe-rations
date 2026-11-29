@@ -109,6 +109,27 @@ test("ticks label a colour bar where its colours are", () => {
   assert.throws(() => wasm.ticks(1, "log"), /unknown colour scale/);
 });
 
+test("colourMaps names the maps, and lut gives each one's 256 colours", () => {
+  const maps = JSON.parse(wasm.colourMaps());
+  assert.deepEqual(
+    maps.map((m) => [m.name, m.faster]),
+    [["classic", "darker"], ["dark", "lighter"], ["grey", "darker"]],
+  );
+  for (const m of maps) {
+    assert.equal(m.zero.length, 3);
+    assert.equal(m.unrecorded.length, 3);
+    const lut = wasm.lut(m.name);
+    assert.ok(lut instanceof Uint8Array);
+    assert.equal(lut.length, 1024);
+    // The middle of the table is the map's zero (entries 127 and 128 are ∓1/255).
+    assert.ok(m.zero.every((c, k) => Math.abs(c - lut[128 * 4 + k]) <= 1), m.name);
+  }
+  assert.deepEqual([...wasm.lut("classic").slice(0, 4)], [0, 0, 255, 255]);
+  // The dark map's zero is the dark page's panel colour (--panel, #1b2027), within a level.
+  assert.ok(maps[1].zero.every((c, k) => Math.abs(c - [27, 32, 39][k]) <= 1), `${maps[1].zero}`);
+  assert.throws(() => wasm.lut("rainbow"), /unknown colour map/);
+});
+
 test("Simulator.estimateMemory gives the parts, the peak and the limit set-up refuses at", () => {
   const files = new wasm.ModelFiles();
   try {
@@ -146,6 +167,30 @@ test("a Simulator sets up, steps and draws; one too big is refused", () => {
       const rgba = frame.take_rgba();
       assert.equal(rgba.length, frame.width * frame.height * 4);
       frame.free();
+      // In a colour map: classic when none is named; the same frame, other pixels otherwise.
+      const pixels = (map) => {
+        const f = sim.section("vz", "xz", 20, 1, map);
+        try {
+          return [f.width, f.height, f.clip, f.take_rgba()];
+        } finally {
+          f.free();
+        }
+      };
+      const classic = pixels("classic");
+      assert.deepEqual(classic[3], rgba);
+      const dark = pixels("dark");
+      assert.deepEqual(dark.slice(0, 3), classic.slice(0, 3));
+      assert.notDeepEqual(dark[3], rgba);
+      assert.throws(() => sim.section("vz", "xz", 20, 1, "rainbow"), /unknown colour map rainbow/);
+      const gather = (map) => {
+        const f = sim.gather("vz", 20, map);
+        try {
+          return f.take_rgba();
+        } finally {
+          f.free();
+        }
+      };
+      assert.notDeepEqual(gather("dark"), gather());
     } finally {
       sim.free();
     }

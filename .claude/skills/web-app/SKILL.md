@@ -111,8 +111,9 @@ just web-e2e       # those, then the page in headless Chromium (under a minute)
   `scheduler.js` with fake simulations and inversions (a freed one throws, as wasm-bindgen's
   do) and ticks it releases by hand, so a race is a deterministic test; `wasm.test.mjs` loads
   `web/dist/pkg` with `initSync` and pins what `readSettings`, `commands`, `forwardPart`,
-  `withInversionOf`, `to2d`, `to3d`, `ticks`, `Simulator.estimateMemory` and a stepped
-  `Simulator` hand JavaScript.
+  `withInversionOf`, `to2d`, `to3d`, `ticks`, `colourMaps`, `lut`,
+  `Simulator.estimateMemory` and a stepped `Simulator` (its sections and gathers in each
+  colour map) hand JavaScript.
 - `web/e2e/smoke.test.mjs` (node:test) starts `serve.mjs` on a free port, isolated and
   `--plain`, and checks: "Ready to run" within 10 s; every core and the threaded build's
   `workerHelpers.js` workers when isolated, "1 (page not isolated)" when not, 1 with
@@ -240,7 +241,16 @@ util.js's `writeText` only when their text changes; the status dot's pulse stops
   and inverting pauses a run. Keep it so when adding a handler, with a test in
   `scheduler.test.mjs`.
 - Logic worth testing goes in Rust: `settings.rs` (natively tested) for anything about the
-  configuration's text or the commands, `view.rs` for pictures. The JavaScript only wires.
+  configuration's text or the commands, `view.rs` and `image.rs` for pictures. The
+  JavaScript only wires.
+- **Colour maps:** `Simulator.section(field, plane, index, gain, map)`, `gather(component,
+  rows, map)` and `Inverter.picture(…, gain, map)` take `"classic"` (the default when left
+  out), `"dark"` or `"grey"` (`image::Map`; `colourMaps()` and `lut(name)` in config.js
+  describe them, and the server takes `?map=`). On a screen the model shows under a section
+  as lightness, darker where faster on classic and grey, lighter on dark (`faster`), fading as
+  the wavefield grows; the command line's PNGs keep their exact colours (`image.rs`).
+  `ticks(clip, "sqrt" | "linear")` labels a colour bar: sections are `sqrt`, an inversion's
+  signed pictures `linear`.
 - `just in unit` runs the web crate's tests; `just in lint` also runs clippy on the
   `wasm32-unknown-unknown` target. A change to the page gets a check in
   `web/e2e/smoke.test.mjs` (or a unit test in `web/test/` for a pure module).

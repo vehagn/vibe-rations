@@ -1,5 +1,10 @@
 //! Pictures of wavefield sections over the model, and of receiver gathers: as RGBA pixels
 //! (for the web app) and as PNG files.
+//!
+//! The command line's PNGs (`write_section`, `write_gather`) keep their exact blue-white-red,
+//! multiplied by the model's shade, bit for bit (a test pins them). Screens choose a [`Map`]
+//! (`*_mapped`): a 256-entry table, dark ones included, with the model blended under the
+//! wavefield as a change of lightness rather than multiplied into every colour.
 
 use std::fs::File;
 use std::io::BufWriter;
@@ -42,6 +47,108 @@ fn rgba(colours: impl Iterator<Item = [f32; 3]>) -> Vec<u8> {
     out
 }
 
+/// A colour map for signed pictures on a screen: 256 colours from -1 (blue) through zero to
+/// +1 (red), and how the model shows under the wavefield.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Map {
+    /// Blue through white to red: the command line's colours, for light pages.
+    Classic,
+    /// Blue through the dark page's panel colour to red, nothing near white: for dark pages.
+    Dark,
+    /// Near black through grey to light grey, lightness rising all the way: polarity as
+    /// lightness, as a variable-density seismic display; nothing near white.
+    Grey,
+}
+
+/// The dark page's panel colour (`--panel` in web/www/style.css): the dark map's zero.
+const DARK_PANEL: [u8; 3] = [27, 32, 39];
+
+impl Map {
+    pub const ALL: [Map; 3] = [Map::Classic, Map::Dark, Map::Grey];
+
+    pub fn name(self) -> &'static str {
+        match self {
+            Map::Classic => "classic",
+            Map::Dark => "dark",
+            Map::Grey => "grey",
+        }
+    }
+
+    /// The map called `name`: classic, dark or grey.
+    pub fn parse(name: &str) -> Result<Self> {
+        Self::ALL
+            .into_iter()
+            .find(|m| m.name() == name)
+            .with_context(|| format!("unknown colour map {name}; use classic, dark or grey"))
+    }
+
+    /// Its 256 colours, from -1 to +1: entry i is the colour of (i - 127.5) / 127.5.
+    pub fn lut(self) -> &'static [[u8; 3]; 256] {
+        use std::sync::OnceLock;
+        static TABLES: [OnceLock<[[u8; 3]; 256]>; 3] =
+            [OnceLock::new(), OnceLock::new(), OnceLock::new()];
+        TABLES[self as usize].get_or_init(|| {
+            std::array::from_fn(|i| {
+                let c = (i as f32 - 127.5) / 127.5;
+                match self {
+                    Map::Classic => diverging(c).map(|x| (x * 255.0).round() as u8),
+                    // Each channel rises from the zero to the ends, so lightness does too.
+                    Map::Dark if c < 0.0 => through(-c, DARK_PANEL, [32, 78, 160], [96, 170, 255]),
+                    Map::Dark => through(c, DARK_PANEL, [170, 52, 48], [255, 128, 96]),
+                    Map::Grey => {
+                        through((c + 1.0) / 2.0, [8, 10, 12], [78, 83, 90], [200, 204, 210])
+                    }
+                }
+            })
+        })
+    }
+
+    /// The colour of `c` in [-1, 1] (beyond them the ends'; NaN as zero).
+    pub fn colour(self, c: f32) -> [u8; 3] {
+        let c = if c.is_nan() { 0.0 } else { c.clamp(-1.0, 1.0) };
+        self.lut()[((c + 1.0) * 127.5).round() as usize]
+    }
+
+    /// The gather's colour for samples not recorded yet: apart from the map's zero.
+    pub fn unrecorded(self) -> [u8; 3] {
+        match self {
+            Map::Classic => [236, 236, 236],
+            Map::Dark => [46, 52, 62],
+            Map::Grey => [40, 43, 48],
+        }
+    }
+
+    /// How much lighter (positive) or darker (negative) the model makes a section where the
+    /// wavefield is zero, per unit of 1 - shade: faster rock and the absorbing layers are
+    /// darker on light maps and lighter on the dark one, so they stand out from its zero.
+    fn underlay(self) -> f32 {
+        match self {
+            Map::Classic => -1.0,
+            Map::Dark => 0.4,
+            Map::Grey => -0.5,
+        }
+    }
+
+    /// Whether faster rock shows `"darker"` or `"lighter"` under a section, for a key.
+    pub fn faster(self) -> &'static str {
+        if self.underlay() < 0.0 {
+            "darker"
+        } else {
+            "lighter"
+        }
+    }
+}
+
+/// From `a` (t = 0) through `b` (0.5) to `c` (1), straight lines between.
+fn through(t: f32, a: [u8; 3], b: [u8; 3], c: [u8; 3]) -> [u8; 3] {
+    let (from, to, f) = if t < 0.5 {
+        (a, b, 2.0 * t)
+    } else {
+        (b, c, 2.0 * t - 1.0)
+    };
+    std::array::from_fn(|k| (from[k] as f32 + (to[k] as f32 - from[k] as f32) * f).round() as u8)
+}
+
 /// Values from `lo` (dark) to `hi` (light), RGBA; beyond them the ends' colours.
 pub fn sequential_rgba(values: &[f32], lo: f32, hi: f32) -> Vec<u8> {
     let span = if hi > lo { hi - lo } else { 1.0 };
@@ -55,6 +162,17 @@ pub fn signed_rgba(values: &[f32], clip: f32) -> Vec<u8> {
     rgba(values.iter().map(|&v| diverging(v / clip)))
 }
 
+/// Signed values in `map`'s colours, RGBA, linear in value / `clip` as [`signed_rgba`].
+pub fn signed_rgba_mapped(values: &[f32], clip: f32, map: Map) -> Vec<u8> {
+    let clip = if clip > 0.0 { clip } else { 1.0 };
+    let mut out = Vec::with_capacity(values.len() * 4);
+    for &v in values {
+        out.extend(map.colour(v / clip));
+        out.push(255);
+    }
+    out
+}
+
 /// A 2D slice of a wavefield, row-major with the top row first.
 pub struct Section<'a> {
     pub width: usize,
@@ -66,8 +184,38 @@ pub struct Section<'a> {
     pub shade: &'a [f32],
 }
 
-/// A section's colours at one pixel per value, RGBA. The colour follows the signed square root
-/// of value / clip, so weak arrivals show next to strong ones.
+/// The colour coordinate of a section's value: the signed square root of value / clip, so weak
+/// arrivals show next to strong ones.
+fn sqrt_coordinate(v: f32, clip: f32) -> f32 {
+    let v = v / clip;
+    v.signum() * v.abs().sqrt()
+}
+
+/// A section's colours in `map`, at one pixel per value, RGBA: the colour follows the signed
+/// square root of value / clip, and the model shows under it as a change of lightness, (1 -
+/// shade) times the map's own amount, fading as the wavefield grows to full colour. Unlike
+/// [`section_rgba`]'s product, it leaves strong colours as they are and a dark map's zero
+/// dark rather than black.
+pub fn section_rgba_mapped(s: &Section, map: Map) -> Vec<u8> {
+    let clip = if s.clip > 0.0 { s.clip } else { 1.0 };
+    let underlay = map.underlay() * 255.0;
+    let mut rgba = Vec::with_capacity(s.values.len() * 4);
+    for (&v, &shade) in s.values.iter().zip(s.shade) {
+        let c = sqrt_coordinate(v, clip);
+        let c = if c.is_nan() { 0.0 } else { c.clamp(-1.0, 1.0) };
+        let lift = underlay * (1.0 - shade) * (1.0 - c.abs());
+        rgba.extend(
+            map.colour(c)
+                .map(|x| (x as f32 + lift).round().clamp(0.0, 255.0) as u8),
+        );
+        rgba.push(255);
+    }
+    rgba
+}
+
+/// A section's colours at one pixel per value, RGBA, as the command line's PNGs have them: the
+/// colour follows the signed square root of value / clip, so weak arrivals show next to strong
+/// ones, blue through white to red, multiplied by the shade.
 pub fn section_rgba(s: &Section) -> Vec<u8> {
     let clip = if s.clip > 0.0 { s.clip } else { 1.0 };
     let mut rgba = Vec::with_capacity(s.values.len() * 4);
@@ -211,6 +359,47 @@ pub fn gather_rgba(
     data: &[f32],
     rows: usize,
 ) -> Vec<u8> {
+    gather_with(
+        receivers,
+        samples,
+        recorded,
+        data,
+        rows,
+        |c| diverging(c).map(|c| (c * 255.0).round() as u8),
+        [236, 236, 236],
+    )
+}
+
+/// A gather as [`gather_rgba`] draws it, in `map`'s colours, the samples not recorded yet in
+/// its [`Map::unrecorded`] colour.
+pub fn gather_rgba_mapped(
+    receivers: usize,
+    samples: usize,
+    recorded: usize,
+    data: &[f32],
+    rows: usize,
+    map: Map,
+) -> Vec<u8> {
+    gather_with(
+        receivers,
+        samples,
+        recorded,
+        data,
+        rows,
+        |c| map.colour(c),
+        map.unrecorded(),
+    )
+}
+
+fn gather_with(
+    receivers: usize,
+    samples: usize,
+    recorded: usize,
+    data: &[f32],
+    rows: usize,
+    colour: impl Fn(f32) -> [u8; 3],
+    unrecorded: [u8; 3],
+) -> Vec<u8> {
     let recorded = recorded.min(samples);
     let peak = |t: &[f32]| t.iter().fold(0.0f32, |m, v| m.max(v.abs()));
     let traces: Vec<&[f32]> = data
@@ -230,10 +419,9 @@ pub fn gather_rgba(
         let m = y * samples / rows.max(1);
         for r in 0..receivers {
             if m < recorded {
-                let c = diverging(traces[r][m] * scales[r]);
-                rgba.extend(c.map(|c| (c * 255.0).round() as u8));
+                rgba.extend(colour(traces[r][m] * scales[r]));
             } else {
-                rgba.extend([236, 236, 236]);
+                rgba.extend(unrecorded);
             }
             rgba.push(255);
         }
@@ -369,6 +557,174 @@ mod tests {
             e(1e-30),
             ("1e-30".into(), "1e-30 ".into()),
             "no prefix that small"
+        );
+    }
+
+    /// CIE L*, 0 (black) to 100 (white), of an sRGB colour.
+    fn lightness(c: [u8; 3]) -> f64 {
+        let linear = |u: u8| {
+            let x = u as f64 / 255.0;
+            if x <= 0.04045 {
+                x / 12.92
+            } else {
+                ((x + 0.055) / 1.055).powf(2.4)
+            }
+        };
+        let y = 0.2126 * linear(c[0]) + 0.7152 * linear(c[1]) + 0.0722 * linear(c[2]);
+        if y > 216.0 / 24389.0 {
+            116.0 * y.cbrt() - 16.0
+        } else {
+            y * 24389.0 / 27.0
+        }
+    }
+
+    #[test]
+    fn maps_have_their_zeros_and_ends() {
+        for map in Map::ALL {
+            assert_eq!(Map::parse(map.name()).unwrap(), map);
+            let lut = map.lut();
+            // The colour of c is the entry nearest it; beyond the ends, the ends.
+            assert_eq!(map.colour(-1.0), lut[0]);
+            assert_eq!(map.colour(1.0), lut[255]);
+            assert_eq!(map.colour(-7.0), lut[0]);
+            assert_eq!(map.colour(f32::NAN), map.colour(0.0));
+            let [r, _, b] = lut[0].map(i32::from);
+            let [r1, _, b1] = lut[255].map(i32::from);
+            if map != Map::Grey {
+                assert!(b > r && r1 > b1, "{map:?}: blue to red");
+            }
+        }
+        assert!(Map::parse("rainbow").is_err());
+        // Classic is the command line's blue-white-red, at the table's 256 points.
+        for (i, c) in Map::Classic.lut().iter().enumerate() {
+            let x = (i as f32 - 127.5) / 127.5;
+            assert_eq!(*c, diverging(x).map(|v| (v * 255.0).round() as u8));
+        }
+        assert_eq!(Map::Classic.colour(-1.0), [0, 0, 255]);
+        assert_eq!(Map::Classic.colour(1.0), [255, 0, 0]);
+    }
+
+    /// The dark map suits a dark page: zero is its panel's colour, nothing is near white, and
+    /// colour grows lighter with the magnitude on either side, as the light map's grows
+    /// darker. Grey's lightness rises from -1 to +1, never near white either.
+    #[test]
+    fn dark_maps_suit_a_dark_page() {
+        let dark = Map::Dark.lut();
+        for zero in [dark[127], dark[128]] {
+            let off: i32 = zero
+                .iter()
+                .zip(DARK_PANEL)
+                .map(|(&a, b)| (a as i32 - b as i32).abs())
+                .sum();
+            assert!(off <= 6, "{zero:?} isn't the panel's {DARK_PANEL:?}");
+        }
+        for map in [Map::Dark, Map::Grey] {
+            let l: Vec<f64> = map.lut().iter().map(|&c| lightness(c)).collect();
+            let top = l.iter().cloned().fold(0.0, f64::max);
+            assert!(top < 85.0, "{map:?} reaches L* {top:.1}: near white");
+            for i in 128..255 {
+                assert!(l[i + 1] >= l[i], "{map:?}: lightness falls at {i}");
+            }
+            for i in 1..128 {
+                let rising = if map == Map::Grey {
+                    l[i] >= l[i - 1]
+                } else {
+                    l[i - 1] >= l[i]
+                };
+                assert!(rising, "{map:?}: lightness turns at {i}");
+            }
+        }
+        // Light map: lightness falls away from zero on both sides.
+        let l: Vec<f64> = Map::Classic.lut().iter().map(|&c| lightness(c)).collect();
+        assert!(l[0] < l[64] && l[64] < l[127] && l[255] < l[192] && l[192] < l[128]);
+        // Grey stays grey.
+        for c in Map::Grey.lut() {
+            let spread = c.iter().max().unwrap() - c.iter().min().unwrap();
+            assert!(spread <= 12, "{c:?}");
+        }
+    }
+
+    /// On a screen the model shows under a section as lightness, darker where faster on the
+    /// light maps and lighter on the dark one, and fades as the wavefield grows: a full colour
+    /// is the map's own, never darkened (the command line's product made dark maps muddy).
+    #[test]
+    fn mapped_sections_blend_the_model_under_the_wavefield() {
+        let values = [0.0, 0.0, 1.0, -1.0, 0.25, 0.25];
+        let shade = [1.0, 0.7, 0.7, 0.7, 1.0, 0.7];
+        let section = Section {
+            width: 6,
+            height: 1,
+            values: &values,
+            clip: 1.0,
+            shade: &shade,
+        };
+        let px = |map: Map| -> Vec<[u8; 3]> {
+            section_rgba_mapped(&section, map)
+                .chunks(4)
+                .map(|p| {
+                    assert_eq!(p[3], 255);
+                    [p[0], p[1], p[2]]
+                })
+                .collect()
+        };
+        let classic = px(Map::Classic);
+        // Where nothing moves, the command line's grey for the model (within a level: the
+        // table's middle entries are ±1/255, not 0).
+        let cli = section_rgba(&section);
+        assert!(
+            classic[1]
+                .iter()
+                .zip(&cli[4..7])
+                .all(|(&a, &b)| a.abs_diff(b) <= 1)
+        );
+        assert_eq!(classic[0], Map::Classic.colour(0.0));
+        // Full colour: the map's, whatever is under it.
+        assert_eq!(classic[2], [255, 0, 0]);
+        assert_eq!(classic[3], [0, 0, 255]);
+        // Half way (a quarter of the clip, under the square root): half the model's grey.
+        assert!(classic[5][1] < classic[4][1] && classic[5][1] > classic[4][1] - 50);
+        let dark = px(Map::Dark);
+        assert_eq!(dark[0], Map::Dark.colour(0.0));
+        assert!(
+            lightness(dark[1]) > lightness(dark[0]) + 5.0,
+            "{:?}",
+            dark[1]
+        );
+        assert_eq!(dark[2], Map::Dark.colour(1.0));
+        assert_eq!(dark[3], Map::Dark.colour(-1.0));
+        let grey = px(Map::Grey);
+        assert!(lightness(grey[1]) < lightness(grey[0]));
+        assert_eq!(Map::Classic.faster(), "darker");
+        assert_eq!(Map::Dark.faster(), "lighter");
+        // The inversion's pictures: linear, the map's colours.
+        let signed = signed_rgba_mapped(&[-2.0, 0.0, 1.0], 2.0, Map::Dark);
+        assert_eq!(&signed[..3], &Map::Dark.colour(-1.0));
+        assert_eq!(&signed[8..11], &Map::Dark.colour(0.5));
+        // Classic's within a level of the exact colours.
+        let exact = signed_rgba(&[-1.3, 0.2, 0.9], 2.0);
+        let mapped = signed_rgba_mapped(&[-1.3, 0.2, 0.9], 2.0, Map::Classic);
+        assert!(exact.iter().zip(&mapped).all(|(&a, &b)| a.abs_diff(b) <= 1));
+    }
+
+    #[test]
+    fn mapped_gathers_leave_unrecorded_samples_in_the_maps_colour() {
+        let data = [1.0, -1.0, 9.0, 9.0, 0.5, 0.0, 9.0, 9.0];
+        for map in Map::ALL {
+            let px = gather_rgba_mapped(2, 4, 2, &data, 4, map);
+            let at = |row: usize, col: usize| &px[(row * 2 + col) * 4..][..3];
+            assert_eq!(at(0, 0), &map.colour(1.0));
+            assert_eq!(at(1, 0), &map.colour(-1.0));
+            assert_eq!(at(2, 0), &map.unrecorded());
+            assert_ne!(map.unrecorded(), map.colour(0.0), "{map:?}");
+        }
+        // Classic is the command line's gather, within a level.
+        let classic = gather_rgba_mapped(2, 4, 2, &data, 4, Map::Classic);
+        let exact = gather_rgba(2, 4, 2, &data, 4);
+        assert!(
+            classic
+                .iter()
+                .zip(&exact)
+                .all(|(&a, &b)| a.abs_diff(b) <= 1)
         );
     }
 

@@ -86,6 +86,9 @@ fail the same way; a real browser doesn't.
   draw, read or replace what a run holds, so a panic leaves it whole; with `.lock().unwrap()`
   one bad picture (a 2D grid's xy section, once) stopped its run for good. Don't unwrap a
   lock in server.rs.
+- **Pictures take a colour map** (`?map=classic|dark|grey` on `section`, `gather` and
+  `model`, classic by default, 400 for another; `image::Map`), as the browser's solver's
+  `section`, `gather` and `picture` take it: the page asks for the one its theme shows.
 - **Headless is inferred, not set:** a run is watched while picture requests (`section`,
   `gather`) keep coming, within `WATCH_WINDOW`. Don't add a flag clients must remember to
   clear.

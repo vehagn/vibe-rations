@@ -530,7 +530,8 @@ times a second: about 12% less time, and next to nothing over the network.
 
 **The API** is plain HTTP and JSON (listed in `src/server.rs`): create a run from a
 configuration, upload its model files, start, pause, resume or delete it, read its status,
-draw sections and gathers as PNG, and fetch its traces and outputs. An inversion is a run
+draw sections and gathers as PNG (in a colour map, `?map=classic`, `dark` or `grey`), and
+fetch its traces and outputs. An inversion is a run
 with `kind=inversion` and a `truth.toml`; it steps a unit of work at a time (a shot of
 observed traces, the start, an iteration), pauses between units, and draws its model,
 update and gradient as PNG. Each run keeps its

@@ -24,9 +24,11 @@
 //! POST   /api/runs/ID/start?paused=B      sets it up (allocating), then runs it or holds it
 //! POST   /api/runs/ID/pause, …/resume
 //! DELETE /api/runs/ID                     stops it and deletes it with its files
-//! GET    /api/runs/ID/section?field=F&plane=P&index=I&gain=G   PNG, with an X-Clip header
-//! GET    /api/runs/ID/gather?component=C&rows=R                PNG
-//! GET    /api/runs/ID/model?parameter=M&show=S&plane=P&index=I&gain=G
+//! GET    /api/runs/ID/section?field=F&plane=P&index=I&gain=G&map=K   PNG, with an X-Clip
+//!                                         header; K is a colour map, classic (the default),
+//!                                         dark or grey (`image::Map`), as for the next two
+//! GET    /api/runs/ID/gather?component=C&rows=R&map=K          PNG
+//! GET    /api/runs/ID/model?parameter=M&show=S&plane=P&index=I&gain=G&map=K
 //!                                         an inversion's picture: PNG, X-Clip and X-Low
 //! GET    /api/runs/ID/traces/C.npy        the traces of component C so far
 //! GET    /api/runs/ID/config              its configuration
@@ -51,6 +53,7 @@ use serde::{Deserialize, Serialize};
 use tiny_http::{Header, Method, Request, Response};
 
 use crate::config::Config;
+use crate::image::Map;
 use crate::memory;
 use crate::simulation::Simulation;
 use crate::view::{InversionView, Pictures, View};
@@ -735,7 +738,7 @@ fn route(
             let gain = number(query, "gain", 1.0)? as f32;
             let field = query.get("field").map_or("vz", String::as_str);
             let plane = query.get("plane").map_or("xz", String::as_str);
-            let frame = view.section(field, plane, index, gain)?;
+            let frame = view.section(field, plane, index, gain, map(query)?)?;
             Ok(Reply::Bytes(
                 "image/png",
                 frame.png()?,
@@ -754,6 +757,7 @@ fn route(
                 query.get("plane").map_or("xz", String::as_str),
                 number(query, "index", 0.0)? as usize,
                 number(query, "gain", 1.0)? as f32,
+                map(query)?,
             )?;
             Ok(Reply::Bytes(
                 "image/png",
@@ -773,7 +777,7 @@ fn route(
             let component = query.get("component").map_or("vz", String::as_str);
             Ok(Reply::Bytes(
                 "image/png",
-                view.gather(component, rows)?.png()?,
+                view.gather(component, rows, map(query)?)?.png()?,
                 vec![],
             ))
         }
@@ -869,6 +873,14 @@ fn number(query: &BTreeMap<String, String>, key: &str, default: f64) -> Result<f
         Some(v) => v
             .parse()
             .map_err(|_| Error(400, format!("{key} must be a number"))),
+    }
+}
+
+/// The colour map a picture asks for (`map`): classic unless it names another.
+fn map(query: &BTreeMap<String, String>) -> Result<Map, Error> {
+    match query.get("map") {
+        None => Ok(Map::Classic),
+        Some(name) => Map::parse(name).map_err(|e| Error(400, e.to_string())),
     }
 }
 
@@ -1295,7 +1307,7 @@ mod tests {
         assert_eq!(run.status().step, 1);
         let mut st = run.state();
         let view = st.view.as_mut().unwrap();
-        assert!(view.section("vz", "xz", 0, 1.0).is_ok());
+        assert!(view.section("vz", "xz", 0, 1.0, Map::Classic).is_ok());
     }
 
     #[test]

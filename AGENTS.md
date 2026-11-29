@@ -829,7 +829,15 @@ doesn't show.
 - **Web rendering:** sections are interpolated (bilinear, on values) up to ~600 px before
   colouring, because interpolating colours left dotted white zero crossings. The colour
   scale never drops below 5% of the largest it has had this run, so the picture fades as
-  energy leaves instead of blowing up the residue. Drawing a section costs ~2 ms.
+  energy leaves instead of blowing up the residue. Drawing a section costs ~2 ms. **Colour
+  maps** (`image::Map`, 2026-11-29): the page and the server draw in `classic`, `dark` or
+  `grey`, 256-entry tables, with the model blended under the wavefield as a change of
+  lightness fading with the colour (`section_rgba_mapped`) rather than multiplied into every
+  channel: the product made a dark map muddy (its zero went black and every colour dimmed
+  over fast rock and in the layers). The command line's PNGs keep the exact blue-white-red
+  times the shade, bit for bit (`section_rgba`, `gather_rgba`;
+  `the_command_lines_pictures_stay_as_they_were` pins them by pixel hashes): change those
+  functions only on purpose, and update the hashes in the same commit, saying why.
 - **`web/dist` is emptied, not deleted**, on each build: `just serve` bind-mounts it, and a
   mount of a deleted directory serves 404s until the server restarts.
 - **Compute:** compile in the dev container; running what it builds on the host is fine (the

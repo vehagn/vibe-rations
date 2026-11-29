@@ -48,5 +48,16 @@ export const to3d = (text, ny) => wasm.to3d(text, ny);
 /// to follow (`${t.si}m/s` gives "−92.5 nm/s", "0 m/s").
 export const ticks = (clip, scale) => JSON.parse(wasm.ticks(clip, scale));
 
+/// The colour maps sections, gathers and an inversion's signed pictures can be drawn in:
+/// [{name, faster, zero, unrecorded}], "classic" (blue, white, red, the default: light pages),
+/// "dark" (its zero the dark panel's colour) and "grey"; `faster` says whether faster rock shows
+/// "darker" or "lighter" under a section, `zero` and `unrecorded` (a gather's samples not
+/// recorded yet) are [r, g, b]. The solver's `section`, `gather` and `picture` take the name
+/// as their last argument, and the server's pictures as `?map=`.
+export const colourMaps = () => JSON.parse(wasm.colourMaps());
+
+/// The map's 256 colours from -1 to +1 as RGBA bytes (a Uint8Array of 1024): its colour bar.
+export const lut = (name) => wasm.lut(name);
+
 /// {start, truth}: the two configurations of an inversion of synthetic data.
 export const synthetic = (text, truth, observed) => JSON.parse(wasm.synthetic(text, truth, observed));

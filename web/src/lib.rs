@@ -159,23 +159,33 @@ impl Simulator {
     }
 
     /// `field` (vx, vy, vz or p) on `plane` (xy, xz or yz) through node `index` along its
-    /// normal, scaled so `gain` 1 shows the 99.5th percentile at full colour.
+    /// normal, scaled so `gain` 1 shows the 99.5th percentile at full colour, in the colour
+    /// map `map` (classic, dark or grey; classic when left out) over the model.
     pub fn section(
         &mut self,
         field: &str,
         plane: &str,
         index: usize,
         gain: f32,
+        map: Option<String>,
     ) -> Result<Frame, JsError> {
+        let map = colour_map(map)?;
         self.0
-            .section(field, plane, index, gain)
+            .section(field, plane, index, gain, map)
             .map(Frame)
             .map_err(js)
     }
 
-    /// The gather of `component` so far, one column per receiver and `rows` rows of time.
-    pub fn gather(&self, component: &str, rows: usize) -> Result<Frame, JsError> {
-        self.0.gather(component, rows).map(Frame).map_err(js)
+    /// The gather of `component` so far, one column per receiver and `rows` rows of time, in
+    /// the colour map `map` (classic when left out).
+    pub fn gather(
+        &self,
+        component: &str,
+        rows: usize,
+        map: Option<String>,
+    ) -> Result<Frame, JsError> {
+        let map = colour_map(map)?;
+        self.0.gather(component, rows, map).map(Frame).map_err(js)
     }
 
     /// The traces of `component` as an `.npy` file, (receivers, samples).
@@ -219,7 +229,8 @@ impl Inverter {
     }
 
     /// A picture of `parameter` (vp, vs, rho) showing `show` (model, update, true-update,
-    /// descent) on `plane` through node `index`.
+    /// descent) on `plane` through node `index`; the signed ones in the colour map `map`
+    /// (classic when left out).
     pub fn picture(
         &self,
         parameter: &str,
@@ -227,10 +238,12 @@ impl Inverter {
         plane: &str,
         index: usize,
         gain: f32,
+        map: Option<String>,
     ) -> Result<Frame, JsError> {
+        let map = colour_map(map)?;
         self.0
             .pictures
-            .section(parameter, show, plane, index, gain)
+            .section(parameter, show, plane, index, gain, map)
             .map(Frame)
             .map_err(js)
     }
@@ -309,6 +322,45 @@ pub fn to_2d(text: &str) -> Result<String, JsError> {
 #[wasm_bindgen(js_name = to3d)]
 pub fn to_3d(text: &str, ny: usize) -> Result<String, JsError> {
     settings::to_3d(text, ny).map_err(js)
+}
+
+/// The colour map called `name`, or classic without one.
+fn colour_map(name: Option<String>) -> Result<image::Map, JsError> {
+    name.map_or(Ok(image::Map::Classic), |n| {
+        image::Map::parse(&n).map_err(js)
+    })
+}
+
+/// The colour maps the pictures can be drawn in, as JSON `[{name, faster, zero, unrecorded}]`:
+/// `classic` (blue, white, red: light pages), `dark` (its zero the dark page's panel colour)
+/// and `grey`; whether faster rock shows `darker` or `lighter` under a section; the colour of
+/// zero, and of a gather's samples not recorded yet, as `[r, g, b]`.
+#[wasm_bindgen(js_name = colourMaps)]
+pub fn colour_maps() -> String {
+    let maps: Vec<serde_json::Value> = image::Map::ALL
+        .iter()
+        .map(|m| {
+            serde_json::json!({
+                "name": m.name(),
+                "faster": m.faster(),
+                "zero": m.colour(0.0),
+                "unrecorded": m.unrecorded(),
+            })
+        })
+        .collect();
+    serde_json::Value::from(maps).to_string()
+}
+
+/// The 256 colours of the map `name`, from -1 to +1, as RGBA bytes (1024): for drawing its
+/// colour bar, or as a texture.
+#[wasm_bindgen]
+pub fn lut(name: &str) -> Result<Vec<u8>, JsError> {
+    let map = image::Map::parse(name).map_err(js)?;
+    Ok(map
+        .lut()
+        .iter()
+        .flat_map(|&[r, g, b]| [r, g, b, 255])
+        .collect())
 }
 
 /// The ticks of a signed picture's colour bar from -`clip` to +`clip`, as JSON
@@ -499,7 +551,10 @@ mod tests {
         let s = inv.status();
         assert_eq!(s["stage"], "done");
         assert!(s["misfit"].as_f64().unwrap() < s["starting_misfit"].as_f64().unwrap());
-        let f = inv.pictures.section("vs", "update", "xz", 10, 1.0).unwrap();
+        let f = inv
+            .pictures
+            .section("vs", "update", "xz", 10, 1.0, image::Map::Dark)
+            .unwrap();
         assert_eq!(f.rgba.len(), f.width * f.height * 4);
         let e = format!(
             "{:#}",
