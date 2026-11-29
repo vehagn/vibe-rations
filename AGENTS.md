@@ -829,7 +829,10 @@ doesn't show.
 - **Web rendering:** sections are interpolated (bilinear, on values) up to ~600 px before
   colouring, because interpolating colours left dotted white zero crossings. The colour
   scale never drops below 5% of the largest it has had this run, so the picture fades as
-  energy leaves instead of blowing up the residue. Drawing a section costs ~2 ms. **Colour
+  energy leaves instead of blowing up the residue. Drawing a section costs ~2 ms. **Small
+  runs are paced** (`scheduler.js`, 2026-11-29): watched, a run takes at least 480 pictures,
+  60 a second at most, since `explosion-2d.toml`'s 1,236 steps were over in four 50 ms chunks;
+  the speed then reads "paced to watch", and with live pictures off nothing is paced. **Colour
   maps** (`image::Map`, 2026-11-29): the page and the server draw in `classic`, `dark` or
   `grey`, 256-entry tables, with the model blended under the wavefield as a change of
   lightness fading with the colour (`section_rgba_mapped`) rather than multiplied into every

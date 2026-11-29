@@ -152,6 +152,72 @@ test("fits a phone's width", SLOW, () =>
   }),
 );
 
+test("a fresh load plays the 2D explosion to the end by itself, within 30 s", SLOW, () =>
+  withPage("autoplay", { autoplay: true }, async (page) => {
+    await lib.waitReady(page);
+    assert.equal(await page.inputValue("#example"), "explosion-2d.toml");
+    // No click: it runs, paced to be seen, and ends. (30 s is room, not a speed.)
+    await lib.waitStep(page, 30);
+    await lib.waitStatus(page, "Done", { timeout: 30_000 });
+    const [step, total] = await lib.steps(page);
+    assert.ok(step === total && total > 0, `stopped at ${step} of ${total}`);
+    assert.ok(await page.isHidden("#play-overlay"));
+    assert.ok((await lib.canvasColours(page, "#gather")) > 100, "no traces");
+  }),
+);
+
+test("with reduced motion nothing plays by itself; the play button over the section starts it", SLOW, () =>
+  withPage("autoplay-reduced", { autoplay: true, context: { reducedMotion: "reduce" } }, async (page) => {
+    await lib.waitReady(page);
+    await lib.sleep(1500);
+    assert.equal((await lib.steps(page))[0], 0, "the run started by itself");
+    assert.ok(await page.isVisible("#play-overlay"), "no play button over the section");
+    assert.equal(await page.getAttribute("#play-overlay", "aria-label"), "Run");
+    // No scale for a wavefield there isn't yet.
+    assert.ok(await page.isHidden("#section-legend"));
+    const mark = await lib.statusMark(page);
+    await page.click("#play-overlay");
+    await lib.waitStatus(page, "Running", { since: mark });
+    await lib.waitStep(page, 10);
+    assert.ok(await page.isHidden("#play-overlay"));
+    assert.ok(await page.isVisible("#section-legend"));
+    await page.click("#run");
+    await lib.waitStatus(page, "Paused", { since: mark });
+    // Paused, it offers to resume.
+    assert.ok(await page.isVisible("#play-overlay"));
+    assert.equal(await page.getAttribute("#play-overlay", "aria-label"), "Resume");
+  }),
+);
+
+test("on a phone the run bar keeps play and pause at hand", SLOW, () =>
+  withPage("phone-run-bar", { context: { ...lib.playwright().devices["Pixel 7"], deviceScaleFactor: 1 } }, async (page) => {
+    await lib.waitReady(page);
+    const inView = async () => {
+      const box = await page.$eval("#run-bar-play", (b) => {
+        const r = b.getBoundingClientRect();
+        return { top: r.top, bottom: r.bottom, left: r.left, right: r.right, width: innerWidth, height: innerHeight };
+      });
+      return box.top >= 0 && box.bottom <= box.height && box.left >= 0 && box.right <= box.width;
+    };
+    assert.ok(await page.isVisible("#run-bar-play"));
+    assert.ok(await inView(), "the run bar's play button is out of view");
+    // Down the page, it stays.
+    await page.evaluate(() => window.scrollTo(0, document.documentElement.scrollHeight));
+    assert.ok(await inView(), "the run bar's play button is out of view at the bottom of the page");
+    let mark = await lib.statusMark(page);
+    await page.click("#run-bar-play");
+    await lib.waitStatus(page, "Running", { since: mark });
+    await lib.waitStep(page, 10);
+    assert.equal(await page.getAttribute("#run-bar-play", "aria-label"), "Pause");
+    assert.match(await page.textContent("#run-bar-time"), /^\d+\.\d\d \/ 0\.80 s$/);
+    mark = await lib.statusMark(page);
+    await page.click("#run-bar-play");
+    await lib.waitStatus(page, "Paused", { since: mark });
+    // Space is a keyboard's: not offered on a touch screen.
+    assert.ok(await page.isHidden(".key-hint"));
+  }),
+);
+
 test("sets up every example", SLOW, () =>
   withPage("examples", {}, async (page) => {
     const examples = await fetch(new URL("examples/index.json", isolated.url)).then((r) => r.json());

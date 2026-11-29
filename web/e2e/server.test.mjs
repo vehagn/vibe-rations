@@ -22,7 +22,7 @@ const BIN = process.env.VIBE_RATIONS_BIN ?? fileURLToPath(new URL("../../target/
 const missing = existsSync(BIN) ? false : `${BIN} isn't built: \`cargo build --release\` (or set VIBE_RATIONS_BIN)`;
 const SLOW = { timeout: 240_000, skip: missing };
 const tiny = await readFile(new URL("fixtures/tiny.toml", import.meta.url), "utf8");
-// The page's first example, five times as long: still running for as long as a test needs.
+// The 3D explosion example, five times as long: still running for as long as a test needs.
 const long = (await readFile(new URL("../../examples/explosion.toml", import.meta.url), "utf8")).replace(
   /^duration = 0\.8\b/m,
   "duration = 4.0",
@@ -77,7 +77,10 @@ async function warm() {
   await lib.sleep(100);
 }
 
-const withPage = (name, options, check) => lib.withPage(browser, url, name, { prepare: warm, ...options }, check);
+/// Opens the page on the server with the 3D explosion example, which runs there for a while: the
+/// 2D one the page starts with is over in a moment on a server, which keeps no pace.
+const withPage = (name, options, check) =>
+  lib.withPage(browser, url, name, { prepare: warm, query: "?example=explosion", ...options }, check);
 
 /// The server's API, from here.
 const api = async (method, path) => {

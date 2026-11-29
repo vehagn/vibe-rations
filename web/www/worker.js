@@ -72,6 +72,7 @@ try {
     send,
     tick: () => new Promise((resolve) => setTimeout(resolve, 0)),
     now: () => performance.now(),
+    sleep: (ms) => new Promise((resolve) => setTimeout(resolve, ms)),
   });
   send({ type: "ready", threads, isolated: self.crossOriginIsolated });
   for (const data of early.splice(0)) scheduler.handle(data);

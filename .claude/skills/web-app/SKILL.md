@@ -93,7 +93,7 @@ solver…". Check:
 - **Command:** the commands name the file and machine typed there; Copy copies; the downloads
   give the configuration, and the inversion's start and truth.
 
-Useful URLs: `?example=layered`, `?threads=1` (to compare speeds).
+Useful URLs: `?example=layered`, `?threads=1` (to compare speeds), `?autoplay=0`.
 
 ## Testing
 
@@ -121,7 +121,10 @@ just web-e2e       # those, then the page in headless Chromium (under a minute)
   60 and Pause draws a wavefield; `fixtures/tiny.toml` (162 steps) runs to Done with a
   gather; a misspelt key shows `#error` and disables Run; the Command tab lists
   `vibe-rations run <file>` and its `--remote` form and downloads the TOML; no tab is wider
-  than a 412 px phone; every example in `examples/index.json` sets up. Any page error,
+  than a 412 px phone; a fresh load plays the 2D explosion to Done by itself (within 30 s:
+  room, not a speed), and with reduced motion doesn't, the play button over the section
+  starting it; on a Pixel 7 the run bar's play button stays in view and plays and pauses;
+  every example in `examples/index.json` sets up. Any page error,
   console error or failed request fails a test, except the 404 for `/api/info` (no run
   server served the page).
 - `web/e2e/limit.test.mjs` runs only with `WEB_E2E_HEAVY=1` (it takes 4 GiB in one
@@ -210,6 +213,8 @@ util.js's `writeText` only when their text changes; the status dot's pulse stops
   `loaded`, `state`, `frame`, `estimate`, `npy`, `inversion`, `inversionFrame`, `modelNpy`,
   `error` out (`inversionAttached` and `reconnecting` from the server). worker.js and
   remote.js answer the same.
+  A `frame` has `step`, `totalSteps`, `time`, `speed`, `paced`, `clip` and the `section` and
+  `gather` pictures (none with live pictures off).
   `run` and `pause` carry an `id`, which the `state` answering them carries back: the page
   toggles on its own requests and ignores states sent before its latest was handled. `error`
   has `fatal: true` when WebAssembly broke (a `WebAssembly.RuntimeError`), and `inversion`
@@ -232,6 +237,18 @@ util.js's `writeText` only when their text changes; the status dot's pulse stops
   frame or state, and following goes on; every request is built from the run id it started
   with, never `this.id` later. A poll asked for while one is ending polls once more. A run
   is named after the Command tab's file.
+- **Small runs are paced** (`scheduler.js`, `PACE_FRAMES`, `FRAME_MS`): watched (live
+  pictures on), a run takes at least 480 pictures, 1/60 s apart at most, so a 2D example
+  plays over a few seconds instead of in four chunks; a `frame` then carries `paced: true`
+  and the page shows "paced to watch" for the speed. Larger runs take more steps a chunk than
+  that and aren't slowed; with live pictures off nothing is. The worker passes `sleep`; tests
+  without it aren't paced.
+- **Autoplay:** an example chosen (or loaded with the page) that is small (2D, or under
+  `AUTOPLAY_CELL_STEPS` = 5·10⁸ cells × steps) runs by itself in the browser, not on the
+  server, unless `prefers-reduced-motion` or `?autoplay=0`. `lib.mjs`'s `openPage` adds
+  `?autoplay=0` unless given `autoplay: true`, so tests start paused. `#play-overlay` (over the
+  section while there is a run to start or resume) and the phone's `#run-bar` (under 860 px:
+  `#run-bar-play`, progress, time) follow `#run` through a MutationObserver.
 - **Draw nothing nobody sees:** the page sends `live: false` while it is hidden
   (`visibilitychange`) as well as with Live pictures off, and a `view` without a gather
   while the gather panel is hidden (under two receivers). A `frame`'s speed is the run's own

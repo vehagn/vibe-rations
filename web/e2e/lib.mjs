@@ -49,11 +49,12 @@ const failures = new WeakMap();
 /// unexpected errors collected (`allow` matches those a test causes on purpose) and its
 /// status lines and error messages logged. `context` has more options for the context
 /// (`reducedMotion`, say), and `prepare(page)` runs before the page loads (to route its
-/// requests, say).
+/// requests, say). Small examples play by themselves when chosen; the page is opened with
+/// ?autoplay=0, so that a test starts paused, unless `autoplay` says otherwise.
 export async function openPage(
   browser,
   url,
-  { query = "", viewport = { width: 1280, height: 900 }, allow = null, context: more = {}, prepare = null } = {},
+  { query = "", viewport = { width: 1280, height: 900 }, allow = null, context: more = {}, prepare = null, autoplay = false } = {},
 ) {
   const context = await browser.newContext({ viewport, deviceScaleFactor: 1, ...more });
   context.setDefaultTimeout(TIMEOUT);
@@ -83,7 +84,9 @@ export async function openPage(
     if (document.readyState === "loading") document.addEventListener("DOMContentLoaded", watch);
     else watch();
   });
-  await page.goto(new URL(query, url).href);
+  const target = new URL(query, url);
+  if (!autoplay && !target.searchParams.has("autoplay")) target.searchParams.set("autoplay", "0");
+  await page.goto(target.href);
   return { page, context, errors };
 }
 

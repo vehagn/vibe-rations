@@ -13,6 +13,11 @@
 export const CHUNK_MS = 50;
 // With live pictures off, longer chunks and progress only: more of the machine for the run.
 export const HEADLESS_CHUNK_MS = 500;
+// With live pictures, a run plays over at least this many pictures, one every FRAME_MS at
+// most: a small one (a 2D example steps in a few chunks) would otherwise be over before it
+// could be watched. Larger runs take more steps a picture than this allows, and aren't slowed.
+export const PACE_FRAMES = 480;
+export const FRAME_MS = 1000 / 60;
 // The speed is the run's own pace, pictures and pauses for messages included, over about the
 // last few seconds, so the time left it implies is honest.
 const SPEED_WINDOW_MS = 4000;
@@ -28,9 +33,10 @@ export class Scheduler {
   /// to the model files a configuration names, freed after use; `picture(frame)` takes a
   /// Frame's pixels at once and resolves to { width, height, bitmap }; `send(message,
   /// transfer)` posts to the page; `tick()` resolves after the messages waiting have been
-  /// handled; `now()` reads a clock in milliseconds.
-  constructor({ Simulator, Inverter, files, picture, send, tick, now }) {
-    Object.assign(this, { Simulator, Inverter, files, picture, send, tick, now });
+  /// handled; `now()` reads a clock in milliseconds; `sleep(ms)` resolves after `ms` (without
+  /// it, the pace of small runs isn't kept).
+  constructor({ Simulator, Inverter, files, picture, send, tick, now, sleep = async () => {} }) {
+    Object.assign(this, { Simulator, Inverter, files, picture, send, tick, now, sleep });
     this.generation = 0;
     this.sim = null;
     this.running = false;
@@ -41,8 +47,10 @@ export class Scheduler {
     this.inv = null;
     this.inverting = false;
     this.inversionView = { parameter: "vs", show: "update", plane: "xz", index: 0, gain: 1 };
-    // Steps per chunk, adapted to the machine; and the steps and time behind the speed figure.
+    // Steps per chunk, adapted to the machine, and whether the pace cut the last one short;
+    // and the steps and time behind the speed figure.
     this.chunk = 1;
+    this.paced = false;
     this.work = { steps: 0, ms: 0 };
     // Loads so far: fetching model files lets a newer one start before an older one is done,
     // and only the newest may set up.
@@ -100,6 +108,7 @@ export class Scheduler {
       totalSteps: sim.totalSteps,
       time: sim.time,
       speed: this.speed(sim),
+      paced: this.paced,
       section: null,
       gather: null,
     };
@@ -148,21 +157,28 @@ export class Scheduler {
   async loop(generation, sim) {
     while (this.running && this.current(generation, sim) && sim.step < sim.totalSteps) {
       const t0 = this.now();
+      // Watched, a run takes at least PACE_FRAMES pictures, FRAME_MS apart at most.
+      const pace = this.live ? Math.max(1, Math.ceil(sim.totalSteps / PACE_FRAMES)) : Infinity;
+      this.paced = pace < this.chunk;
       let taken;
       try {
-        taken = sim.advance(this.chunk);
+        taken = sim.advance(Math.min(this.chunk, pace));
       } catch (e) {
         return this.stop("run", e);
       }
       const ms = this.now() - t0;
       const target = this.live ? CHUNK_MS : HEADLESS_CHUNK_MS;
-      this.chunk = Math.max(1, Math.min(5000, Math.round((this.chunk * target) / Math.max(ms, 1))));
+      this.chunk = Math.max(1, Math.min(5000, Math.round((Math.max(taken, 1) * target) / Math.max(ms, 1))));
       try {
         await this.frame(sim);
       } catch (e) {
         // A picture that fails (a view the run can't draw) pauses the run: the page says why.
         if (this.current(generation, sim)) return this.stop("view", e);
         return;
+      }
+      if (this.paced) {
+        const wait = t0 + FRAME_MS - this.now();
+        if (wait > 0) await this.sleep(wait);
       }
       // Let messages (pause, view changes) in before the next chunk.
       await this.tick();

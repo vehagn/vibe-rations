@@ -36,8 +36,9 @@ const step = async (page) => (await lib.steps(page))[0];
 test("six quick presses of Space leave the run paused, with one loop", SLOW, () =>
   withPage("space-six", {}, async (page) => {
     await lib.waitReady(page);
-    // Away from the controls, where Space is the page's.
-    await page.click("#section");
+    // Away from the controls (and the play button over the section's middle), where Space is
+    // the page's.
+    await page.click("#section", { position: { x: 5, y: 5 } });
     let mark = await lib.statusMark(page);
     for (let i = 0; i < 6; i++) await page.keyboard.press(" ");
     await lib.waitStatus(page, "Paused", { since: mark });
@@ -194,7 +195,7 @@ test("without the list of examples the page says so and still runs a configurati
 test("a solver that dies is started again with the configuration it had", SLOW, () =>
   withPage("restarted", { expectError: true, allow: /the solver died on purpose/ }, async (page) => {
     await lib.waitReady(page);
-    const grid = /101 × 101 × 67 nodes/;
+    const grid = /101 × 1 × 67 nodes/;
     assert.match(await page.textContent("#info"), grid);
     await page.click("#run");
     await lib.waitStep(page, 20);
@@ -409,7 +410,7 @@ test("Revert after an example that fails to set up goes back to the example that
           description: document.querySelector("#example-description").textContent,
         }));
       const before = await shown();
-      assert.equal(before.example, "explosion.toml");
+      assert.equal(before.example, "explosion-2d.toml");
       let mark = await lib.statusMark(page);
       await page.selectOption("#example", "layered.toml");
       await lib.waitStatus(page, "Configuration error", { since: mark, error: true });
@@ -420,7 +421,7 @@ test("Revert after an example that fails to set up goes back to the example that
       await page.click("#revert");
       await lib.waitStatus(page, "Ready to run", { since: mark, error: true });
       assert.deepEqual(await shown(), before);
-      assert.match(await page.textContent("#info"), /101 × 101 × 67 nodes/);
+      assert.match(await page.textContent("#info"), /101 × 1 × 67 nodes/);
       assert.ok(await page.isHidden("#changes"));
     },
   ),
@@ -685,7 +686,8 @@ const setHidden = (page, hidden) =>
   }, hidden);
 
 test("nothing is drawn that can't be seen: a hidden page, a gather without its panel", SLOW, () =>
-  withPage("hidden", { prepare: recordPosts }, async (page) => {
+  // The 3D explosion: hidden, a run isn't paced, and the 2D one would be over at once.
+  withPage("hidden", { query: "?example=explosion", prepare: recordPosts }, async (page) => {
     await lib.waitReady(page);
     let mark = await lib.statusMark(page);
     await page.click("#run");

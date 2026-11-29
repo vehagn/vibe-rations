@@ -60,10 +60,8 @@
             <label id="server-runs-field" class="field" hidden>Runs <select id="server-runs"></select></label>
             <div class="row">
               <button id="run" class="primary" disabled>Run</button>
+              <span class="key-hint" aria-hidden="true">or <kbd>Space</kbd></span>
               <button id="reset">Reset</button>
-              <label class="check" title="Off: progress only, which leaves more of the machine to the run">
-                <input id="live" type="checkbox" checked> Live pictures
-              </label>
             </div>
             <progress id="progress" max="1" value="0"></progress>
             <dl class="stats">
@@ -77,6 +75,9 @@
 
           <section>
             <h2>View</h2>
+            <label class="check-line spaced" title="Off: progress only, which leaves more of the machine to the run, and runs a small one flat out">
+              <input id="live" type="checkbox" checked> Live pictures
+            </label>
             <div class="field">
               Field
               <div class="segmented" role="radiogroup" aria-label="Field">
@@ -339,8 +340,14 @@
       <div id="views" class="views">
         <figure class="panel">
           <figcaption id="section-title">Wavefield</figcaption>
-          <canvas id="section" class="section"></canvas>
-          <div class="legend" aria-hidden="true">
+          <div class="stage">
+            <canvas id="section" class="section"></canvas>
+            <!-- Over the picture while there is a run to start or resume. -->
+            <button id="play-overlay" class="play-overlay" hidden aria-label="Run">
+              <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M8 5.5v13l11-6.5z"/></svg>
+            </button>
+          </div>
+          <div id="section-legend" class="legend" aria-hidden="true" hidden>
             <span id="legend-min"></span>
             <span class="bar"></span>
             <span id="legend-max"></span>
@@ -382,6 +389,15 @@
         </figure>
       </div>
     </main>
+
+    <!-- On a phone, the run's controls stay at hand under the pictures. -->
+    <div id="run-bar" class="run-bar" data-show="play">
+      <button id="run-bar-play" class="primary" aria-label="Run" disabled>
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path class="play" d="M8 5.5v13l11-6.5z"/><path class="pause" d="M7 5h3.5v14H7zM13.5 5H17v14h-3.5z"/><path class="again" d="M12 5a7 7 0 1 1-6.6 4.7l1.9.6A5 5 0 1 0 12 7v3L7.5 6 12 2z"/></svg>
+      </button>
+      <progress id="run-bar-progress" max="1" value="0" aria-label="Progress"></progress>
+      <span id="run-bar-time" class="run-bar-time">–</span>
+    </div>
 
     <footer>
       Staggered-grid finite differences, with leapfrog's time error taken out of the traces when

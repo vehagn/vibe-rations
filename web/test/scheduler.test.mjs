@@ -6,7 +6,7 @@
 
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { Scheduler } from "../www/scheduler.js";
+import { FRAME_MS, PACE_FRAMES, Scheduler } from "../www/scheduler.js";
 
 /// Like a wasm-bindgen object: any use after free() throws.
 class Freeable {
@@ -130,6 +130,7 @@ function harness(options = {}) {
     send: (message) => sent.push(message),
     tick: () => new Promise((resolve) => ticks.push(resolve)),
     now: options.now ?? (() => 0),
+    sleep: options.sleep,
   });
   return {
     scheduler,
@@ -437,4 +438,42 @@ test("the speed counts the time pictures take and not pauses, so the time left i
   h.handle("run");
   await settle();
   assert.ok(frames().at(-1).speed > 0.05, `speed ${frames().at(-1).speed} after a pause`);
+});
+
+test("a small run watched is paced: PACE_FRAMES pictures at least, FRAME_MS apart", async () => {
+  const slept = [];
+  const steps = 2 * PACE_FRAMES;
+  const h = harness({ steps, sleep: async (ms) => slept.push(ms) });
+  await h.handle("load", { toml: "a" });
+  h.handle("run");
+  await settle();
+  const [sim] = h.Simulator.made;
+  let before = sim.at;
+  for (let round = 0; round < 10; round++) {
+    await h.release();
+    assert.ok(sim.at - before <= 2, `${sim.at - before} steps in a picture`);
+    before = sim.at;
+  }
+  const frames = h.sent.filter((m) => m.type === "frame");
+  // The chunks would have grown past two steps: the pace held them, and says so.
+  assert.ok(frames.at(-1).paced);
+  // Each paced picture waits out the rest of its FRAME_MS (no time passes on this clock).
+  assert.ok(slept.length >= 8, `slept ${slept.length} times`);
+  assert.ok(slept.every((ms) => ms === FRAME_MS));
+  await h.handle("pause");
+  await h.release();
+});
+
+test("a run not watched (live pictures off) isn't paced", async () => {
+  const slept = [];
+  const h = harness({ steps: 2 * PACE_FRAMES, sleep: async (ms) => slept.push(ms) });
+  await h.handle("load", { toml: "a" });
+  await h.handle("live", { on: false });
+  h.handle("run");
+  await settle();
+  for (let round = 0; round < 3; round++) await h.release();
+  const [sim] = h.Simulator.made;
+  assert.ok(sim.at > 100, `${sim.at} steps in four chunks`);
+  assert.deepEqual(slept, []);
+  assert.ok(!h.sent.filter((m) => m.type === "frame").at(-1).paced);
 });

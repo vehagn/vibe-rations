@@ -25,6 +25,10 @@ import {
 
 const UNITS = { vx: "m/s", vy: "m/s", vz: "m/s", p: "Pa" };
 const NORMAL_AXIS = { xy: 2, xz: 1, yz: 0 };
+/// An example this small (cells × steps) plays by itself when chosen, as a 2D one does.
+const AUTOPLAY_CELL_STEPS = 5e8;
+const params = new URLSearchParams(location.search);
+const reducedMotion = matchMedia("(prefers-reduced-motion: reduce)");
 
 const state = {
   info: null,
@@ -157,7 +161,8 @@ const on = {
     } else {
       clearError();
     }
-    setupView(info, { fresh: state.fresh });
+    const fresh = state.fresh;
+    setupView(info, { fresh });
     state.fresh = false;
     showInfo(info);
     state.step = 0;
@@ -171,6 +176,8 @@ const on = {
     sendView();
     if (state.runAfterLoad) {
       state.runAfterLoad = false;
+      ask("run");
+    } else if (fresh && playsItself(info)) {
       ask("run");
     }
   },
@@ -297,8 +304,19 @@ async function loadExamples() {
   for (const file of files) {
     select.append(el("option", { value: file, textContent: file.replace(/\.toml$/, "").replace(/[-_]/g, " ") }));
   }
-  const wanted = new URLSearchParams(location.search).get("example");
-  select.value = files.includes(`${wanted}.toml`) ? `${wanted}.toml` : files.includes("explosion.toml") ? "explosion.toml" : files[0];
+  // The first is the one to start with: build.sh lists the 2D explosion first, small enough
+  // to play by itself.
+  const wanted = params.get("example");
+  select.value = files.includes(`${wanted}.toml`) ? `${wanted}.toml` : files[0];
+}
+
+/// Whether an example just set up plays by itself: a small one (2D, or under
+/// AUTOPLAY_CELL_STEPS), in this browser, unless the visitor prefers reduced motion or the
+/// page was opened with ?autoplay=0. The server's runs are shared: none starts unasked.
+function playsItself(info) {
+  if (params.get("autoplay") === "0" || reducedMotion.matches || state.compute !== "browser") return false;
+  const [nx, ny, nz] = info.points;
+  return ny === 1 || nx * ny * nz * info.steps < AUTOPLAY_CELL_STEPS;
 }
 
 /// Examples asked for so far: only the latest one chosen is set up, whichever arrives last.
@@ -408,10 +426,11 @@ function load(toml, { fresh = false } = {}) {
   state.loading = toml;
   state.loadingAs = shownAs();
   markEdited();
-  // The pictures of the run before go with it, set-up or not.
+  // The pictures of the run before go with it, set-up or not, and their scale.
   state.section?.bitmap.close();
   state.gather?.bitmap.close();
   state.section = state.gather = null;
+  state.clip = 0;
   draw();
   $("#run").disabled = true;
   setStatus("busy", "Setting up");
@@ -643,6 +662,30 @@ $("#run").addEventListener("click", () => {
   state.runAfterLoad = true;
 });
 
+// The play button over the section and the phone's run bar do what #run does, and follow
+// what it reads and whether it can be pressed.
+$("#play-overlay").addEventListener("click", () => $("#run").click());
+$("#run-bar-play").addEventListener("click", () => $("#run").click());
+new MutationObserver(syncRunControls).observe($("#run"), {
+  childList: true,
+  characterData: true,
+  subtree: true,
+  attributes: true,
+  attributeFilter: ["disabled"],
+});
+
+function syncRunControls() {
+  const run = $("#run");
+  const label = run.textContent;
+  const overlay = $("#play-overlay");
+  overlay.hidden = run.disabled || state.running || state.done;
+  overlay.setAttribute("aria-label", label);
+  const play = $("#run-bar-play");
+  play.disabled = run.disabled;
+  play.setAttribute("aria-label", label);
+  $("#run-bar").dataset.show = state.running ? "pause" : state.done ? "again" : "play";
+}
+
 /// Asks the solver to run or pause; the answer to the latest request carries its id.
 function ask(type) {
   // Running again: what went wrong before (a solver started again, say) is past.
@@ -682,6 +725,8 @@ function draw() {
 function drawSection() {
   const { info, section, view } = state;
   const canvas = $("#section");
+  // No scale before there is a wavefield to scale.
+  $("#section-legend").hidden = !(info && section && state.clip > 0);
   if (!info) {
     // Nothing set up: no title or scale for a picture there isn't.
     $("#section-title").textContent = "Wavefield";
@@ -779,15 +824,20 @@ function showInfo(info) {
 /// The run's progress; none (null) when nothing is set up.
 function updateProgress(progress) {
   if (!progress) {
-    $("#progress").value = 0;
-    for (const id of ["#stat-time", "#stat-step", "#stat-speed", "#stat-left"]) $(id).textContent = "–";
+    $("#progress").value = $("#run-bar-progress").value = 0;
+    for (const id of ["#stat-time", "#stat-step", "#stat-speed", "#stat-left", "#run-bar-time"]) $(id).textContent = "–";
     return;
   }
-  const { step, totalSteps, time, speed } = progress;
-  $("#progress").value = totalSteps ? step / totalSteps : 0;
-  $("#stat-time").textContent = `${time.toFixed(3)} / ${(state.info?.duration ?? 0).toFixed(3)} s`;
+  const { step, totalSteps, time, speed, paced } = progress;
+  $("#progress").value = $("#run-bar-progress").value = totalSteps ? step / totalSteps : 0;
+  const duration = state.info?.duration ?? 0;
+  $("#stat-time").textContent = `${time.toFixed(3)} / ${duration.toFixed(3)} s`;
+  $("#run-bar-time").textContent = `${time.toFixed(2)} / ${duration.toFixed(2)} s`;
   $("#stat-step").textContent = `${step} / ${totalSteps}`;
-  $("#stat-speed").textContent = speed > 0 ? `${speed.toFixed(0)} Mcells/s` : "–";
+  // A small run watched is slowed to be seen (scheduler.js): its speed says so, not how fast
+  // the machine is.
+  $("#stat-speed").textContent = paced ? "paced to watch" : speed > 0 ? `${speed.toFixed(0)} Mcells/s` : "–";
+  $("#stat-speed").title = paced ? "A small run plays over a few seconds; with Live pictures off it runs flat out" : "";
   const cells = state.info ? state.info.points.reduce((a, b) => a * b, 1) : 0;
   const left = speed > 0 ? ((totalSteps - step) * cells) / (speed * 1e6) : NaN;
   $("#stat-left").textContent = Number.isFinite(left) && step < totalSteps ? formatDuration(left) : "–";

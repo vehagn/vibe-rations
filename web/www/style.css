@@ -99,10 +99,14 @@ header {
   50% { opacity: 0.3; }
 }
 
-/* The dot keeps its colour, still. */
+/* The dot keeps its colour, still; buttons don't grow. */
 @media (prefers-reduced-motion: reduce) {
   .status::before {
     animation: none !important;
+  }
+
+  .play-overlay {
+    transition: none;
   }
 }
 
@@ -232,16 +236,6 @@ textarea {
   padding: 8px;
   font: 12px/1.4 var(--mono);
   resize: vertical;
-}
-
-.check {
-  display: flex;
-  gap: 6px;
-  align-items: center;
-  margin-left: auto;
-  color: var(--muted);
-  font-size: 13px;
-  cursor: pointer;
 }
 
 .memory {
@@ -376,6 +370,112 @@ canvas.section {
 
 canvas.gather {
   height: min(42vh, 420px);
+}
+
+/* The section, with a play button over it while there is a run to start or resume. */
+.stage {
+  position: relative;
+}
+
+.play-overlay {
+  position: absolute;
+  left: 50%;
+  top: 50%;
+  display: grid;
+  place-items: center;
+  width: 76px;
+  height: 76px;
+  padding: 0;
+  border: none;
+  border-radius: 50%;
+  background: rgb(20 24 30 / 0.62);
+  color: #ffffff;
+  box-shadow: 0 6px 24px rgb(0 0 0 / 0.25);
+  transform: translate(-50%, -50%);
+  transition: transform 0.15s ease, background-color 0.15s ease;
+}
+
+.play-overlay svg {
+  width: 38px;
+  height: 38px;
+  margin-left: 4px;
+  fill: currentColor;
+}
+
+.play-overlay:hover:not(:disabled) {
+  background: var(--accent);
+  transform: translate(-50%, -50%) scale(1.06);
+}
+
+.play-overlay:focus-visible {
+  outline: 3px solid var(--blue);
+  outline-offset: 3px;
+}
+
+/* Space starts and pauses: said beside Run where there is a keyboard. */
+.key-hint {
+  color: var(--muted);
+  font-size: 12px;
+}
+
+kbd {
+  padding: 1px 5px;
+  border: 1px solid var(--line);
+  border-bottom-width: 2px;
+  border-radius: 4px;
+  background: var(--bg);
+  font: 11px var(--mono);
+}
+
+@media (hover: none) and (pointer: coarse) {
+  .key-hint {
+    display: none;
+  }
+}
+
+/* The run bar: on a phone, play and pause, progress and time stay at hand. */
+.run-bar {
+  display: none;
+  align-items: center;
+  gap: 12px;
+}
+
+.run-bar button.primary {
+  display: grid;
+  place-items: center;
+  width: 44px;
+  height: 44px;
+  min-width: 0;
+  padding: 0;
+  border-radius: 50%;
+}
+
+.run-bar svg {
+  width: 22px;
+  height: 22px;
+  fill: currentColor;
+}
+
+.run-bar svg path {
+  display: none;
+}
+
+.run-bar[data-show="play"] svg .play,
+.run-bar[data-show="pause"] svg .pause,
+.run-bar[data-show="again"] svg .again {
+  display: inline;
+}
+
+.run-bar progress {
+  flex: 1;
+  margin: 0;
+}
+
+.run-bar-time {
+  color: var(--muted);
+  font-size: 13px;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
 }
 
 .legend {
@@ -741,4 +841,32 @@ canvas.misfit {
   .views {
     order: -1;
   }
+
+  /* Kept at the bottom of the screen, with room for it under the page, and fields focused
+     or scrolled to stopping above it. */
+  .run-bar {
+    position: fixed;
+    right: 0;
+    bottom: 0;
+    left: 0;
+    z-index: 10;
+    display: flex;
+    padding: 8px 16px calc(8px + env(safe-area-inset-bottom));
+    border-top: 1px solid var(--line);
+    background: color-mix(in srgb, var(--panel) 94%, transparent);
+    box-shadow: 0 -2px 12px rgb(0 0 0 / 0.08);
+    backdrop-filter: blur(8px);
+  }
+
+  body {
+    padding-bottom: calc(64px + env(safe-area-inset-bottom));
+  }
+
+  html {
+    scroll-padding-bottom: 76px;
+  }
+}
+
+.check-line.spaced {
+  margin-bottom: 10px;
 }
