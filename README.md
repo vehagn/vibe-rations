@@ -86,8 +86,9 @@ The configuration's TOML is the whole story, and four tabs work on it:
   stencil order, Taylor or optimised coefficients, the time-dispersion transform, absorbing
   layers, free surface, record interval, each source's position and wavelet, the recorded
   components, and the model's layers and spheres. Edits show **Apply**/**Revert** until applied
-  (edits to the inversion alone need none); the memory line follows them. After a
-  configuration that fails to set up, **Revert** sets up the last one that worked.
+  (edits to the inversion alone need none, and **Revert** keeps them); the memory line follows
+  them. After a configuration that fails to set up, **Revert** sets up the last one that
+  worked, with its example and file name.
 - **FWI**: an inversion of synthetic data. The configuration's model is where it starts, a
   true model (TOML layers and spheres; by default the start with a faster sphere below the
   sources) makes the observed traces, and each source is a shot. The controls are `[inversion]`'s

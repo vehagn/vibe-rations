@@ -25,7 +25,8 @@ run the configuration (and the inversion) without the page, and downloads their 
 ```
 web/src/lib.rs       Simulator → View, Inverter → InversionView (wasm-bindgen; tested natively)
 web/src/settings.rs  read/edit the TOML, the commands, the inversion's pair of configurations,
-                     the forward part (without [inversion]: an FWI edit leaves it unchanged)
+                     the forward part (without [inversion]: an FWI edit leaves it unchanged),
+                     and one configuration's [inversion] put into another (Revert)
 web/www/             index.html, app.js (wiring), worker.js (loads the WebAssembly),
                      scheduler.js (the worker's loops and handlers), remote.js, config.js
                      (settings on the main thread), form.js, commands.js, fwi.js, plot.js,
@@ -75,10 +76,14 @@ solver…". Check:
   since the page writes no snapshots), and one just under it sets up in the threaded page
   too (set-up may free no grid-sized block: AGENTS.md, Notes, "Memory is counted");
 - **Settings:** changing a control rewrites the TOML (comments kept), shows Apply/Revert
-  (kept in view down the tab) and moves the memory line; an edit to `[inversion]` alone (the
-  FWI tab's controls) shows none, since the run's `forwardPart` is unchanged; a TOML that
-  doesn't parse disables the form with the reason; a set-up that fails clears the picture and
-  the run's numbers, and Revert sets the last configuration that worked up again;
+  (kept in view down the tab, with fields focused under it scrolled clear of it, and an
+  error there a few lines high on a phone) and moves the memory line; an edit to
+  `[inversion]` alone (the FWI tab's controls) shows none, since the run's `forwardPart` is
+  unchanged, and Revert keeps it (`withInversionOf`); a TOML that doesn't parse, or none,
+  disables the form with the reason; a set-up that fails clears the picture (its title and
+  scale too), the run's numbers and the downloads, and Revert sets the last configuration
+  that worked up again, with its example and Command file name (with nothing ever set up
+  there is no Revert);
 - **FWI:** Gradient, then Invert, on the explosion example with the default true model (a
   sphere): the stage line counts shots, the start and iterations, the history table and the
   misfit chart fill in, and the inversion panel draws the update, the true update, the model
@@ -104,7 +109,7 @@ just web-e2e       # those, then the page in headless Chromium (under a minute)
   `scheduler.js` with fake simulations and inversions (a freed one throws, as wasm-bindgen's
   do) and ticks it releases by hand, so a race is a deterministic test; `wasm.test.mjs` loads
   `web/dist/pkg` with `initSync` and pins what `readSettings`, `commands`, `forwardPart`,
-  `Simulator.estimateMemory` and a stepped `Simulator` hand JavaScript.
+  `withInversionOf`, `Simulator.estimateMemory` and a stepped `Simulator` hand JavaScript.
 - `web/e2e/smoke.test.mjs` (node:test) starts `serve.mjs` on a free port, isolated and
   `--plain`, and checks: "Ready to run" within 10 s; every core and the threaded build's
   `workerHelpers.js` workers when isolated, "1 (page not isolated)" when not, 1 with
@@ -121,14 +126,19 @@ just web-e2e       # those, then the page in headless Chromium (under a minute)
   set-up or to `LIMIT`.
 - `web/e2e/robust.test.mjs` checks the page under what has gone wrong before: six quick
   presses of Space, configurations applied during a live run, a load dropping an inversion,
-  the page's or the solver's WebAssembly not arriving (`route.abort`: "Could not start"),
-  no list of examples, a worker that dies (an uncaught exception, or a `fatal` error)
-  being started again with the configuration it had, Run again after Done, a bad Apply then
-  Revert, an `[inversion]` edit that leaves nothing to apply, a 2D grid
-  (`fixtures/explosion-2d.toml`) on every plane with a sphere added, a table edit keeping
-  the focus, the misfit chart after the window narrows (an inversion of `tiny.toml`), and no
-  pictures while the page is hidden or for a gather without its panel, and the status lines'
-  roles and a still pulse with reduced motion.
+  the page's or the solver's WebAssembly not arriving (`route.abort`: "Could not start",
+  with nothing left that would ask for a set-up), no list of examples (the form waits for a
+  configuration, and there is no Revert to empty it), a worker that dies (an uncaught
+  exception, or a `fatal` error) being started again with the configuration it had, Run
+  again after Done, a bad Apply then Revert (after a finished run, and during a live one), an
+  example that arrives after a later one was chosen, one whose model files don't arrive
+  (Revert brings back the example that worked), an `[inversion]` edit that leaves nothing to
+  apply and that Revert keeps, a 2D grid (`fixtures/explosion-2d.toml`) on every plane with
+  a sphere added, a table edit keeping the focus, Settings fields focused under the block
+  kept in view, a parse error on a phone, the misfit chart after the window narrows (an
+  inversion of `tiny.toml`), and no pictures while the page is hidden or for a gather
+  without its panel, and the status lines' roles, each status written once, and a still
+  pulse with reduced motion.
 - `web/e2e/server.test.mjs` serves the page with `target/release/vibe-rations serve`
   (`VIBE_RATIONS_BIN` for another; its tests skip, saying so, when it isn't built: `cargo
   build --release`, which CI's web job does) on a temporary data directory: the page runs on
@@ -141,7 +151,8 @@ just web-e2e       # those, then the page in headless Chromium (under a minute)
   against a fake server behind `fetch`, statuses that arrive out of date.
 - `lib.mjs` has the helpers: `openPage`, `pageErrors`, `statusMark`, `waitStatus` (every
   status the page shows is logged, so wait for one that follows an action with
-  `since: await statusMark(page)`), `waitReady` (the first "Ready to run", within 20 s),
+  `since: await statusMark(page)`; the page writes a status only when it changes, so wait for
+  one the action leads to, not the one already showing), `waitReady` (the first "Ready to run", within 20 s),
   `waitStep`, `steps`, `shownErrors` (every message `#error` has shown), `canvasColours`
   (distinct colours in a canvas's middle half, away from its antialiased labels: dozens
   for a blank section, about 55, hundreds for a wavefield), `applyConfig`, `screenshot`.
@@ -177,8 +188,9 @@ again": it sets the configuration up afresh and runs it), `#reset` reloads the c
 setting it, so the form and memory follow), the tabs are `#tab-run`, `#tab-settings`,
 `#tab-fwi` and `#tab-command`, `#fwi-gradient`, `#fwi-run` and `#fwi-stop` drive the
 inversion, and `#stat-step`, `#stat-speed`, `#stat-threads`, `#status` and `#fwi-stage` show
-progress (the last two are `role="status"` live regions, for screen readers; the status
-dot's pulse stops under `prefers-reduced-motion`).
+progress (the last two are `role="status"` live regions, for screen readers, written through
+util.js's `writeText` only when their text changes; the status dot's pulse stops under
+`prefers-reduced-motion`).
 
 ## Changing it
 
@@ -196,8 +208,9 @@ dot's pulse stops under `prefers-reduced-motion`).
   has `fatal: true` when WebAssembly broke (a `WebAssembly.RuntimeError`), and `inversion`
   `cleared: true` when a load dropped the inversion. On a fatal error, or an exception the
   worker didn't catch (`onerror`), the page terminates the worker, starts another and sets up
-  the configuration the dead one had, saying so; `error` with `during: "init"` (or a worker
-  that dies before `ready`) shows "Could not start" instead.
+  the configuration the dead one had, saying so until the run goes on; `error` with
+  `during: "init"` (or a worker that dies before `ready`, or the page's own WebAssembly not
+  loading) shows "Could not start" instead, and disables what would ask for a set-up.
 - **remote.js doesn't cry wolf:** it sends run and pause to the server one after the other,
   in the page's order; a 409 (the run already running, paused or ended, by another client
   or by itself) is answered with the run's state on the server, not an error; and following
