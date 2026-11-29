@@ -13,10 +13,12 @@
 export const CHUNK_MS = 50;
 // With live pictures off, longer chunks and progress only: more of the machine for the run.
 export const HEADLESS_CHUNK_MS = 500;
-// With live pictures, a run plays over at least this many pictures, one every FRAME_MS at
-// most: a small one (a 2D example steps in a few chunks) would otherwise be over before it
-// could be watched. Larger runs take more steps a picture than this allows, and aren't slowed.
-export const PACE_FRAMES = 480;
+// With live pictures, a run plays over PACE_MS at least, a picture every FRAME_MS at most: a
+// small one (a 2D example steps in a few chunks) would otherwise be over before it could be
+// watched. Each picture takes the steps that are the run's share of the time the picture
+// before took, so slow pictures don't slow it further; a run that would take longer than
+// PACE_MS anyway takes more steps a picture than that, and isn't slowed at all.
+export const PACE_MS = 8000;
 export const FRAME_MS = 1000 / 60;
 // The speed is the run's own pace, pictures and pauses for messages included, over about the
 // last few seconds, so the time left it implies is honest.
@@ -157,10 +159,13 @@ export class Scheduler {
   }
 
   async loop(generation, sim) {
+    // How long the last picture took, its chunk, its drawing and the messages after it.
+    let last = FRAME_MS;
     while (this.running && this.current(generation, sim) && sim.step < sim.totalSteps) {
       const t0 = this.now();
-      // Watched, a run takes at least PACE_FRAMES pictures, FRAME_MS apart at most.
-      const pace = this.live ? Math.max(1, Math.ceil(sim.totalSteps / PACE_FRAMES)) : Infinity;
+      // Watched, a picture takes no more than the run's share of PACE_MS for the time a
+      // picture takes; `paced` when that is fewer steps than a chunk: the pace slows the run.
+      const pace = this.live ? Math.max(1, Math.ceil((sim.totalSteps * Math.max(FRAME_MS, last)) / PACE_MS)) : Infinity;
       this.paced = pace < this.chunk;
       let taken;
       try {
@@ -184,7 +189,8 @@ export class Scheduler {
       }
       // Let messages (pause, view changes) in before the next chunk.
       await this.tick();
-      this.count(taken, this.now() - t0);
+      last = this.now() - t0;
+      this.count(taken, last);
     }
     if (this.running && this.current(generation, sim)) {
       this.running = false;

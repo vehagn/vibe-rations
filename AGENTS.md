@@ -850,9 +850,13 @@ doesn't show.
   surface, a kilometre above its source) draws blank rather than its stencil precursors and
   round-off, 20–40 orders of magnitude down, at full colour (`view.rs`, `CLIP_MEMORY`,
   `CLIP_OF_THE_GRID`). Drawing a section costs ~2 ms. **Small
-  runs are paced** (`scheduler.js`, 2026-11-29): watched, a run takes at least 480 pictures,
-  60 a second at most, since `explosion-2d.toml`'s 1,236 steps were over in four 50 ms chunks;
-  the speed then reads "paced to watch", and with live pictures off nothing is paced. **Colour
+  runs are paced** (`scheduler.js`, 2026-11-29): watched, a run takes at least 8 s
+  (`PACE_MS`), 60 pictures a second at most, since `explosion-2d.toml`'s 1,236 steps were over
+  in four 50 ms chunks. The pace is time's: each picture takes the run's share of `PACE_MS`
+  for the time the one before took, so a run that would take longer by itself isn't slowed. A
+  fixed 480 pictures at first added their drawing 480 times, and doubled layered-2d's 9.6 s
+  and Marmousi2 2D's 11.3 s (the M2 review). The speed then reads "paced to watch", and with
+  live pictures off nothing is paced. **Colour
   maps** (`image::Map`, 2026-11-29): the page and the server draw in `classic`, `dark` or
   `grey`, 256-entry tables, with the model blended under the wavefield as a change of
   lightness fading with the colour (`section_rgba_mapped`) rather than multiplied into every

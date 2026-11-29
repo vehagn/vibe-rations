@@ -270,12 +270,15 @@ util.js's `writeText` only when their text changes; the status dot's pulse stops
   frame or state, and following goes on; every request is built from the run id it started
   with, never `this.id` later. A poll asked for while one is ending polls once more. A run
   is named after the Command tab's file.
-- **Small runs are paced** (`scheduler.js`, `PACE_FRAMES`, `FRAME_MS`): watched (live
-  pictures on), a run takes at least 480 pictures, 1/60 s apart at most, so a 2D example
-  plays over a few seconds instead of in four chunks; a `frame` then carries `paced: true`
-  and the page shows "paced to watch" for the speed. Larger runs take more steps a chunk than
-  that and aren't slowed; with live pictures off nothing is. The worker passes `sleep`; tests
-  without it aren't paced.
+- **Small runs are paced** (`scheduler.js`, `PACE_MS`, `FRAME_MS`): watched (live pictures
+  on), a run takes at least 8 s, a picture at least 1/60 s: each picture takes the steps that
+  are the run's share of `PACE_MS` for the time the picture before took (its chunk, its
+  drawing and the messages after it), so a 2D example plays over a few seconds instead of in
+  four chunks, however long its pictures take; a `frame` then carries `paced: true` and the
+  page shows "paced to watch" for the speed. A run that would take longer than that by itself
+  takes more steps a picture than the pace allows, and is neither slowed nor said to be; with
+  live pictures off nothing is paced. The worker passes `sleep`; tests without it aren't
+  paced.
 - **Autoplay:** an example chosen (or loaded with the page) that is small (2D, or under
   `AUTOPLAY_CELL_STEPS` = 5·10⁸ cells × steps) runs by itself in the browser, not on the
   server, unless `prefers-reduced-motion` or `?autoplay=0`; set up while the page is hidden

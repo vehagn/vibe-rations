@@ -6,7 +6,7 @@
 
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { FRAME_MS, PACE_FRAMES, Scheduler } from "../www/scheduler.js";
+import { FRAME_MS, PACE_MS, Scheduler } from "../www/scheduler.js";
 
 /// Like a wasm-bindgen object: any use after free() throws.
 class Freeable {
@@ -442,7 +442,10 @@ test("the speed counts the time pictures take and not pauses, so the time left i
   assert.ok(frames().at(-1).speed > 0.05, `speed ${frames().at(-1).speed} after a pause`);
 });
 
-test("a small run watched is paced: PACE_FRAMES pictures at least, FRAME_MS apart", async () => {
+/// Pictures a run plays over at PACE_MS when each takes FRAME_MS.
+const PACE_FRAMES = PACE_MS / FRAME_MS;
+
+test("a small run watched is paced: over PACE_MS, a picture every FRAME_MS", async () => {
   const slept = [];
   const steps = 2 * PACE_FRAMES;
   const h = harness({ steps, sleep: async (ms) => slept.push(ms) });
@@ -464,6 +467,57 @@ test("a small run watched is paced: PACE_FRAMES pictures at least, FRAME_MS apar
   assert.ok(slept.every((ms) => ms === FRAME_MS));
   await h.handle("pause");
   await h.release();
+});
+
+/// A run of `steps` on a clock that `ms` a step and `picture` ms a picture move, sleeps
+/// included, released until it is done: its frames, sleeps and the time it took.
+async function timedRun({ steps, ms, picture }) {
+  let clock = 0;
+  const slept = [];
+  const h = harness({
+    steps,
+    now: () => clock,
+    sleep: async (wait) => {
+      slept.push(wait);
+      clock += wait;
+    },
+  });
+  await h.handle("load", { toml: "a" });
+  const [sim] = h.Simulator.made;
+  const { advance, section } = sim;
+  sim.advance = (n) => {
+    const taken = advance.call(sim, n);
+    clock += ms * taken;
+    return taken;
+  };
+  sim.section = (...view) => {
+    clock += picture;
+    return section.apply(sim, view);
+  };
+  h.handle("run");
+  await settle();
+  const done = () => h.sent.some((m) => m.type === "state" && m.done);
+  for (let round = 0; round < 5000 && !done(); round++) await h.release();
+  assert.ok(done(), `${sim.at} of ${steps} steps`);
+  return { frames: h.sent.filter((m) => m.type === "frame"), slept, took: clock };
+}
+
+test("pictures slower than FRAME_MS don't slow a paced run further: it still takes PACE_MS", async () => {
+  // 1 s of stepping and pictures of 40 ms: at a fixed number of pictures, 480 of them, it
+  // took 17 s.
+  const { frames, slept, took } = await timedRun({ steps: 2000, ms: 0.5, picture: 40 });
+  // Within the rounding of whole steps to a picture (twelve here).
+  assert.ok(Math.abs(took - PACE_MS) < 0.05 * PACE_MS, `took ${took} ms`);
+  assert.ok(frames.slice(5).every((f) => f.paced), "not paced");
+  assert.deepEqual(slept, [], "slept though each picture took longer than FRAME_MS");
+});
+
+test("a run that takes longer than PACE_MS by itself isn't paced", async () => {
+  // 10 s of stepping in chunks of 50 ms, 40 ms a picture: 18 s, paced or not.
+  const { frames, slept, took } = await timedRun({ steps: 20_000, ms: 0.5, picture: 40 });
+  assert.ok(frames.every((f) => !f.paced), `paced at step ${frames.find((f) => f.paced)?.step}`);
+  assert.deepEqual(slept, []);
+  assert.ok(took < 18_500, `took ${took} ms`);
 });
 
 test("a run not watched (live pictures off) isn't paced", async () => {
