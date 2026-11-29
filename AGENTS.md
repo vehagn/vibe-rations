@@ -619,11 +619,12 @@ doesn't show.
   counts a woken thread as idle until it runs, so with every core busy a page load's six
   connections lose wake-ups and two of its files wait until some keep-alive connection
   closes (a minute, in `web/e2e/server.test.mjs` under load, which now opens and closes 16
-  connections first to grow the pool). A busy server (a run stepping) may do this to a
-  visitor; the fix is the server's (another HTTP server, or a patched pool). The page's files
-  carry ETags (length and modification time) and come back as an empty 304 when unchanged,
-  for metered lines; a 304 has no Content-Type, since caches take its headers into the
-  response they keep.
+  connections first to grow the pool: rarer, not gone, since one of seven `just web-e2e`
+  runs on 2026-11-29 still timed out its first page load). A busy server (a run stepping)
+  may do this to a visitor; the fix is the server's (another HTTP server, or a patched
+  pool). The page's files carry ETags (length and modification time) and come back as an
+  empty 304 when unchanged, for metered lines; a 304 has no Content-Type, since caches take
+  its headers into the response they keep.
 - **Memory is counted before it is allocated** (`memory::estimate`, `vibe-rations memory`).
   It shares `simulation::timing` with `Simulation::new`, takes the model's extremes from
   `Model::extremes` (layers, spheres, or `.npy` files streamed), and must stay exact:
