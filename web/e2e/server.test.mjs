@@ -1,8 +1,9 @@
 // The built page (web/dist) served by `vibe-rations serve` (target/release/vibe-rations, or
 // VIBE_RATIONS_BIN), which hands it the server's solver (remote.js): runs named after the
 // Command tab's file, a run the server says is running already when the page asks to run it,
-// and a connection lost while following a run. Skipped, saying why, when the binary isn't
-// built: `cargo build --release` first. `just web-e2e` runs it with the others.
+// a connection lost while following a run or pausing it, and a configuration applied while
+// a status of the run before is on its way. Skipped, saying why, when the binary isn't built:
+// `cargo build --release` first. `just web-e2e` runs it with the others.
 
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
@@ -21,6 +22,12 @@ const BIN = process.env.VIBE_RATIONS_BIN ?? fileURLToPath(new URL("../../target/
 const missing = existsSync(BIN) ? false : `${BIN} isn't built: \`cargo build --release\` (or set VIBE_RATIONS_BIN)`;
 const SLOW = { timeout: 240_000, skip: missing };
 const tiny = await readFile(new URL("fixtures/tiny.toml", import.meta.url), "utf8");
+// The page's first example, five times as long: still running for as long as a test needs.
+const long = (await readFile(new URL("../../examples/explosion.toml", import.meta.url), "utf8")).replace(
+  /^duration = 0\.8\b/m,
+  "duration = 4.0",
+);
+assert.match(long, /^duration = 4\.0/m);
 
 let browser, server, data, url;
 
@@ -134,5 +141,77 @@ test("following a run through a lost connection says Reconnecting… and carries
     await lib.waitStatus(page, "Done", { since: mark });
     const [step, total] = await lib.steps(page);
     assert.equal(step, total);
+  }),
+);
+
+test("a Pause pressed while the connection is down pauses the run once it is back", SLOW, () =>
+  withPage("server-pause-while-down", { allow: /ERR_FAILED/ }, async (page) => {
+    await lib.waitReady(page);
+    let mark = await lib.statusMark(page);
+    await lib.applyConfig(page, long);
+    await lib.waitStatus(page, "Ready to run", { since: mark });
+    const run = await newest();
+    await page.click("#tab-run");
+    mark = await lib.statusMark(page);
+    await page.click("#run");
+    await lib.waitStatus(page, "Running", { since: mark });
+    const cut = (route) => route.abort();
+    await page.route(/\/api\/runs\//, cut);
+    mark = await lib.statusMark(page);
+    await lib.waitStatus(page, "Reconnecting…", { since: mark });
+    // Pause, while nothing reaches the server: the page waits for it, and says so.
+    await page.click("#run");
+    await lib.sleep(1500);
+    assert.equal(await page.textContent("#status"), "Reconnecting…");
+    mark = await lib.statusMark(page);
+    await page.unroute(/\/api\/runs\//, cut);
+    await lib.waitStatus(page, "Paused", { since: mark });
+    const paused = (await api("GET", `api/runs/${run.id}`)).body;
+    assert.equal(paused.phase, "paused", "the server never heard the pause");
+    assert.ok(paused.step < paused.total_steps);
+    // And the page stays so: no error, no run carrying on behind it.
+    await lib.sleep(1000);
+    assert.equal(await page.textContent("#status"), "Paused");
+    assert.equal(await page.textContent("#run"), "Resume");
+    assert.equal((await api("GET", `api/runs/${run.id}`)).body.step, paused.step);
+  }),
+);
+
+test("a configuration applied while a status of the run before is on its way sets up the new run, paused", SLOW, () =>
+  withPage("server-apply-running", {}, async (page) => {
+    await lib.waitReady(page);
+    let mark = await lib.statusMark(page);
+    await lib.applyConfig(page, long);
+    await lib.waitStatus(page, "Ready to run", { since: mark });
+    await page.click("#tab-run");
+    mark = await lib.statusMark(page);
+    await page.click("#run");
+    await lib.waitStatus(page, "Running", { since: mark });
+    await lib.waitStep(page, 5);
+    // The run's statuses arrive a second late: one is on its way when the new
+    // configuration is applied, and says the run before is running.
+    const status = /\/api\/runs\/[^/?]+$/;
+    const late = async (route) => {
+      try {
+        const response = await route.fetch();
+        await lib.sleep(1000);
+        await route.fulfill({ response });
+      } catch {} // the page closed meanwhile
+    };
+    await page.route(status, late);
+    await lib.sleep(300);
+    mark = await lib.statusMark(page);
+    await lib.applyConfig(page, tiny);
+    await lib.waitStatus(page, "Ready to run", { since: mark });
+    await page.click("#tab-run");
+    await lib.sleep(1500);
+    assert.equal(await page.textContent("#status"), "Ready to run");
+    assert.equal(await page.textContent("#run"), "Run");
+    assert.equal(await page.textContent("#stat-step"), "0 / 162");
+    await page.unroute(status, late);
+    // It runs.
+    mark = await lib.statusMark(page);
+    await page.click("#run");
+    await lib.waitStatus(page, "Done", { since: mark });
   }),
 );

@@ -128,9 +128,12 @@ just web-e2e       # those, then the page in headless Chromium (under a minute)
   (`VIBE_RATIONS_BIN` for another; its tests skip, saying so, when it isn't built: `cargo
   build --release`, which CI's web job does) on a temporary data directory: the page runs on
   the server, the run named after the Command tab's file; Run on a run another client already
-  set running (the server's 409) follows it instead of reporting an error; and a run whose
+  set running (the server's 409) follows it instead of reporting an error; a run whose
   requests fail for a while (`page.route` aborts them) shows "Reconnecting…" and still ends
-  Done. `remote.test.mjs` checks what is retried and the backoff.
+  Done; a Pause pressed meanwhile pauses it once the server answers; and a configuration
+  applied while a status of the run before is on its way (`page.route` delays it) is set
+  up paused, its progress its own. `remote.test.mjs` checks what is retried, the backoff and,
+  against a fake server behind `fetch`, statuses that arrive out of date.
 - `lib.mjs` has the helpers: `openPage`, `pageErrors`, `statusMark`, `waitStatus` (every
   status the page shows is logged, so wait for one that follows an action with
   `since: await statusMark(page)`), `waitReady` (the first "Ready to run", within 20 s),
@@ -196,7 +199,13 @@ dot's pulse stops under `prefers-reduced-motion`).
   a run or an inversion goes on through a lost connection (fetch's `TypeError`, or 502–504
   from a gateway): it sends `reconnecting` (the page shows "Reconnecting…") and tries again
   after 0.5 s, doubling to every 10 s, until the server answers; any answer of the server's
-  own ends it as before. A run is named after the Command tab's file.
+  own ends it as before. Run and pause requests wait through a lost connection the same way,
+  so a Pause pressed then isn't lost. A status is reported only while it is the latest
+  word: one asked for while a run or pause request was on its way, or answered after one
+  began (`changes`, `pending`, `fresh`), or of a run a load has replaced since, sends no
+  frame or state, and following goes on; every request is built from the run id it started
+  with, never `this.id` later. A poll asked for while one is ending polls once more. A run
+  is named after the Command tab's file.
 - **Draw nothing nobody sees:** the page sends `live: false` while it is hidden
   (`visibilitychange`) as well as with Live pictures off, and a `view` without a gather
   while the gather panel is hidden (under two receivers). A `frame`'s speed is the run's own

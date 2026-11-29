@@ -59,8 +59,9 @@ fail the same way; a real browser doesn't.
   `live`, `npy`, `estimate`, and the inversion's `invert`, `stopInversion`,
   `resumeInversion`, `inversionView`, `modelNpy`; `attach` for the server). Change worker.js
   and remote.js together. A `frame` without a section is progress only (live pictures off).
-  remote.js serialises run and pause, answers a 409 with the run's state, and follows runs
-  through a dropped connection with `reconnecting` and backoff (the `web-app` skill);
+  remote.js serialises run and pause, answers a 409 with the run's state, follows runs and
+  sends run and pause through a dropped connection with `reconnecting` and backoff, and
+  drops statuses that are out of date (the `web-app` skill);
   `web/e2e/server.test.mjs` drives the page against `target/release/vibe-rations serve`.
 - **tiny_http's connection pool loses wake-ups** under load (AGENTS.md, Notes, "Remote
   runs"): a page load's burst of connections on a busy server can leave files waiting for a
