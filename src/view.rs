@@ -19,6 +19,8 @@ use crate::npy;
 use crate::receiver::Component;
 use crate::simulation::Simulation;
 use crate::snapshot::Snapshot;
+use crate::solver::Fields;
+use rayon::prelude::*;
 
 /// Pixels to draw.
 #[derive(Clone, Debug)]
@@ -53,6 +55,13 @@ const SECTION_PIXELS: usize = 600;
 /// A colour scale never drops below this share of the largest one the field has had, so the
 /// picture fades as the waves leave rather than blowing up what little is left.
 const CLIP_MEMORY: f32 = 0.05;
+
+/// Nor below this share of the field's largest value anywhere on the grid: a plane the wave
+/// hasn't reached yet (the surface over a deep source) holds only the stencil's precursors
+/// and round-off, tens of orders of magnitude down, which its own percentile would draw at
+/// full colour. A 2D grid's plane is the whole grid, whose own floor
+/// (`snapshot::robust_clip`) is already this.
+const CLIP_OF_THE_GRID: f32 = 1e-4;
 
 impl View {
     pub fn new(sim: Simulation) -> Self {
@@ -123,8 +132,12 @@ impl View {
             clip: None,
         };
         let capture = snapshot.capture(&self.sim.solver);
+        let anywhere = CLIP_OF_THE_GRID * largest_anywhere(&self.sim.solver.fields, component);
         let largest = &mut self.largest_clip[component as usize];
-        let clip = snapshot.clip_for(&capture).max(CLIP_MEMORY * *largest);
+        let clip = snapshot
+            .clip_for(&capture)
+            .max(CLIP_MEMORY * *largest)
+            .max(anywhere);
         *largest = largest.max(clip);
         let clip = clip / gain;
         let (rows, cols) = (capture.shape[0], capture.shape[1]);
@@ -185,6 +198,21 @@ impl View {
             .iter()
             .position(|&x| x == c)
             .with_context(|| format!("the receivers don't record {name}"))
+    }
+}
+
+/// The largest magnitude of `component` anywhere in `fields`, layers and halo included, from
+/// the staggered values as they are (no interpolation onto the nodes: a floor needs no more).
+fn largest_anywhere(fields: &Fields, component: Component) -> f32 {
+    let largest = |v: &[f32]| v.par_iter().map(|x| x.abs()).reduce(|| 0.0, f32::max);
+    match component {
+        Component::Vx => largest(&fields.vx),
+        Component::Vy => largest(&fields.vy),
+        Component::Vz => largest(&fields.vz),
+        Component::P => (&fields.sxx, &fields.syy, &fields.szz)
+            .into_par_iter()
+            .map(|(a, b, c)| ((a + b + c) / 3.0).abs())
+            .reduce(|| 0.0, f32::max),
     }
 }
 
@@ -984,6 +1012,49 @@ mod tests {
             "{}",
             luminance(&classic.rgba)
         );
+    }
+
+    /// A plane the wave hasn't reached draws blank, not the stencil's precursors and round-off
+    /// at full colour: layered.toml's surface, a kilometre above its source, once drew a
+    /// ring of 1e-24 m/s as if it were the wave. Its scale is at least 1e-4 of the field's
+    /// largest value anywhere.
+    #[test]
+    fn a_plane_the_wave_has_not_reached_draws_blank() {
+        let deep = CONFIG
+            .replace("points = [24, 20, 16]", "points = [24, 20, 48]")
+            .replace(
+                "position = [120.0, 100.0, 50.0]",
+                "position = [120.0, 100.0, 400.0]",
+            );
+        let cfg = Config::from_toml(&deep).unwrap();
+        let mut v = View::new(Simulation::new(&cfg, Path::new(".")).unwrap());
+        v.advance(10, None).unwrap();
+        let surface = Snapshot {
+            component: Component::Vz,
+            plane: PlaneKind::Xy,
+            index: 0,
+            every: 1,
+            png: false,
+            npy: false,
+            clip: None,
+        }
+        .capture(&v.sim.solver);
+        let reached = surface.values.iter().fold(0.0f32, |m, x| m.max(x.abs()));
+        assert!(reached > 0.0, "the precursors are there");
+        let anywhere = v
+            .sim
+            .solver
+            .fields
+            .vz
+            .iter()
+            .fold(0.0f32, |m, x| m.max(x.abs()));
+        let f = v.section("vz", "xy", 0, 1.0, Map::Classic).unwrap();
+        assert!(f.clip >= 1e-4 * anywhere, "{} against {anywhere}", f.clip);
+        // Under 3% colour (the square root of 1e-3) wherever it is.
+        assert!(reached < 1e-3 * f.clip, "{reached} against {}", f.clip);
+        // Through the source, the wave itself sets the scale.
+        let through = v.section("vz", "xz", 10, 1.0, Map::Classic).unwrap();
+        assert!(through.clip > f.clip, "{} against {}", through.clip, f.clip);
     }
 
     #[test]

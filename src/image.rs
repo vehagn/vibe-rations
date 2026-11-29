@@ -328,14 +328,19 @@ fn engineering(v: f64) -> (String, String) {
     } else {
         format!("{sign}{text}e{exponent}")
     };
-    let si = match usize::try_from(exponent / 3 + 8)
+    let Some(prefix) = usize::try_from(exponent / 3 + 8)
         .ok()
         .and_then(|i| PREFIXES.get(i))
-    {
-        Some(prefix) => format!("{sign}{text} {prefix}"),
-        None => format!("{label} "),
+    else {
+        // No prefix that small (or large): one digit before the point reads better than an
+        // exponent in threes ("7.34e-25", not "734e-27").
+        let scientific = format!("{a:.2e}");
+        let (mantissa, exponent) = scientific.split_once('e').expect("an exponent");
+        let mantissa = mantissa.trim_end_matches('0').trim_end_matches('.');
+        let label = format!("{sign}{mantissa}e{exponent}");
+        return (label.clone(), format!("{label} "));
     };
-    (label, si)
+    (label, format!("{sign}{text} {prefix}"))
 }
 
 /// Draws a section, scaled up by a whole number so its longer side is about 512 pixels.
@@ -563,6 +568,11 @@ mod tests {
             ("1e-30".into(), "1e-30 ".into()),
             "no prefix that small"
         );
+        // One digit before the point, not an exponent in threes, where there is no prefix.
+        assert_eq!(e(7.3412e-25), ("7.34e-25".into(), "7.34e-25 ".into()));
+        assert_eq!(e(-4.14e-25), ("−4.14e-25".into(), "−4.14e-25 ".into()));
+        assert_eq!(e(2.5e28), ("2.5e28".into(), "2.5e28 ".into()));
+        assert_eq!(e(1.65e-24), ("1.65e-24".into(), "1.65 y".into()));
     }
 
     /// CIE L*, 0 (black) to 100 (white), of an sRGB colour.
