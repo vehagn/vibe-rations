@@ -372,6 +372,129 @@ mod tests {
         );
     }
 
+    /// FNV-1a, 64 bits: a hash that stays the same across Rust releases and machines.
+    fn fnv(bytes: impl IntoIterator<Item = u8>) -> u64 {
+        bytes.into_iter().fold(0xcbf2_9ce4_8422_2325, |h, b| {
+            (h ^ b as u64).wrapping_mul(0x0100_0000_01b3)
+        })
+    }
+
+    /// A PNG's size and pixels, hashed: decoded, so a new encoder changes nothing.
+    fn pixels_hash(path: &Path) -> (u32, u32, u64) {
+        let file = std::io::BufReader::new(File::open(path).unwrap());
+        let mut reader = png::Decoder::new(file).read_info().unwrap();
+        let mut buf = vec![0; reader.output_buffer_size().unwrap()];
+        let info = reader.next_frame(&mut buf).unwrap();
+        let bytes = &buf[..info.buffer_size()];
+        (info.width, info.height, fnv(bytes.iter().copied()))
+    }
+
+    /// The command line's pictures stay as they were, bit for bit: the snapshot and gather PNGs
+    /// of a small run (layers, a sphere, the absorbing layers' shading, a free surface), and a
+    /// section of every kind of value, pinned by hashes of their pixels taken before the web
+    /// page's colour maps came in (2026-11-29). The page may draw differently; these may not.
+    #[test]
+    fn the_command_lines_pictures_stay_as_they_were() {
+        use crate::config::Config;
+        use crate::simulation::Simulation;
+        const RUN: &str = r#"
+            [grid]
+            points = [64, 1, 48]
+            spacing = 10.0
+            [time]
+            duration = 0.15
+            [boundary]
+            pml_width = 10
+            [[model.layer]]
+            top = 0.0
+            vp = 2000.0
+            vs = 1000.0
+            rho = 2000.0
+            [[model.layer]]
+            top = 200.0
+            vp = 3000.0
+            vs = 1700.0
+            rho = 2300.0
+            [[model.sphere]]
+            center = [430.0, 0.0, 300.0]
+            radius = 50.0
+            vp = 3500.0
+            vs = 2000.0
+            rho = 2400.0
+            [[source]]
+            position = [300.0, 0.0, 120.0]
+            explosion = 1e9
+            wavelet = { kind = "ricker", frequency = 15.0 }
+            [receivers]
+            components = ["vx", "vz"]
+            [[receivers.line]]
+            from = [110.0, 0.0, 0.0]
+            to = [520.0, 0.0, 0.0]
+            count = 42
+            [[snapshot]]
+            field = "vz"
+            plane = "xz"
+            interval = 0.05
+            [[snapshot]]
+            field = "vx"
+            plane = "xy"
+            at = 50.0
+            interval = 0.075
+        "#;
+        let dir = std::env::temp_dir().join(format!("vibe-rations-pin-{}", std::process::id()));
+        let cfg = Config::from_toml(RUN).unwrap();
+        let mut sim = Simulation::new(&cfg, Path::new(".")).unwrap();
+        sim.run(Some(&dir), false).unwrap();
+        sim.write_outputs(&dir).unwrap();
+        // Every kind of value, on shades from white to the darkest a model gives.
+        let values: Vec<f32> = (0..64 * 8)
+            .map(|i| match i % 67 {
+                0 => f32::NAN,
+                1 => f32::INFINITY,
+                k => (k as f32 - 33.0) * 0.07,
+            })
+            .collect();
+        let shade: Vec<f32> = (0..64 * 8)
+            .map(|i| 1.0 - 0.45 * (i % 13) as f32 / 12.0)
+            .collect();
+        let section = Section {
+            width: 64,
+            height: 8,
+            values: &values,
+            clip: 1.5,
+            shade: &shade,
+        };
+        write_section(&dir.join("every-value.png"), &section).unwrap();
+
+        let mut got = Vec::new();
+        let mut paths: Vec<_> = std::fs::read_dir(&dir)
+            .unwrap()
+            .chain(std::fs::read_dir(dir.join("snapshots")).unwrap())
+            .map(|e| e.unwrap().path())
+            .filter(|p| p.extension().is_some_and(|e| e == "png"))
+            .collect();
+        paths.sort();
+        for p in &paths {
+            let (w, h, hash) = pixels_hash(p);
+            got.push(format!(
+                "{} {w}x{h} {hash:016x}",
+                p.file_name().unwrap().to_string_lossy()
+            ));
+        }
+        std::fs::remove_dir_all(&dir).unwrap();
+        let expected = [
+            "every-value.png 512x64 b61c77e2c02366a5",
+            "vx_xy5_000058.png 512x8 aebe0d963a5ad025",
+            "vx_xy5_000116.png 512x8 0cd60a874a4d9aa5",
+            "vz_xz0_000038.png 512x384 0173ed14e792bda5",
+            "vz_xz0_000076.png 512x384 118a0fcfc3e03925",
+            "vz_xz0_000114.png 512x384 70f1fa297ef2e9a5",
+            "vx_gather.png 336x116 3e8aa80c87eff8b5",
+            "vz_gather.png 336x116 e670f3b1e13ee6a5",
+        ];
+        assert_eq!(got, expected, "{}", got.join("\n"));
+    }
+
     fn size(path: &Path) -> (u32, u32) {
         let file = std::io::BufReader::new(File::open(path).unwrap());
         let reader = png::Decoder::new(file).read_info().unwrap();
