@@ -6,7 +6,9 @@ import init, * as wasm from "./pkg/vibe_rations_web.js";
 
 export const ready = init();
 
-/// What a configuration sets, defaults filled in; throws if it doesn't parse.
+/// What a configuration sets, defaults filled in; throws if it doesn't parse. Its `snapshots`
+/// are [{field, plane, at, index, interval, formats, clip}]: `index` is the node along the
+/// plane's normal a run takes for `at` (null for a volume or a plane off the grid).
 export const readSettings = (text) => JSON.parse(wasm.readSettings(text));
 
 /// The configuration with `edits` ([{path, value}] or [{path, copy}]) applied, comments kept.

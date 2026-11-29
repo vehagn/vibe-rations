@@ -9,7 +9,7 @@ use serde_json::{Value as Json, json};
 use std::path::Path;
 use toml_edit::{Array, ArrayOfTables, DocumentMut, InlineTable, Item, Table, TableLike, Value};
 use vibe_rations::config::{
-    Coefficients, Config, InversionConfig, Spacing, WaveletConfig, default_courant,
+    Coefficients, Config, Format, InversionConfig, Spacing, WaveletConfig, default_courant,
 };
 use vibe_rations::inversion::shared_operator;
 
@@ -49,6 +49,7 @@ pub fn settings(text: &str) -> Result<Json> {
         })
         .collect();
     let receivers = c.receivers.positions()?.len();
+    let snapshots = snapshots_json(&c);
     let inversion = match &c.inversion {
         Some(i) => inversion_json(i),
         None => Json::Null,
@@ -77,6 +78,7 @@ pub fn settings(text: &str) -> Result<Json> {
             "pml_vp_max": c.boundary.pml_vp_max,
         },
         "output": { "record_every": c.output.record_every, "dir": c.output.dir },
+        "snapshots": snapshots,
         "sources": sources,
         "receivers": {
             "components": c.receivers.components.iter().map(|c| c.name()).collect::<Vec<_>>(),
@@ -96,6 +98,40 @@ pub fn settings(text: &str) -> Result<Json> {
         "inversion": inversion,
         "inversion_defaults": inversion_json(&default_inversion()),
     }))
+}
+
+/// The `[[snapshot]]`s, as the form and the page's first picture take them: `field`, `plane`
+/// (xy, xz, yz or volume), `at` (metres along the plane's normal), `index` (the node there,
+/// as a run rounds it; null for a volume, or a plane off the grid), `interval` (seconds),
+/// `formats` (png, npy) and `clip` (null: the run's own).
+fn snapshots_json(c: &Config) -> Vec<Json> {
+    let grid = c.grid.grid().ok();
+    c.snapshots
+        .iter()
+        .map(|s| {
+            let index = s.plane.normal().zip(grid).and_then(|(a, g)| {
+                let r = (s.at / g.h[a]).round();
+                (0.0..g.n[a] as f64).contains(&r).then_some(r as usize)
+            });
+            let formats: Vec<&str> = s
+                .formats
+                .iter()
+                .map(|f| match f {
+                    Format::Png => "png",
+                    Format::Npy => "npy",
+                })
+                .collect();
+            json!({
+                "field": s.field.name(),
+                "plane": s.plane.name(),
+                "at": s.at,
+                "index": index,
+                "interval": s.interval,
+                "formats": formats,
+                "clip": s.clip,
+            })
+        })
+        .collect()
 }
 
 /// `[inversion]` as `invert` reads it when it says nothing but where the data are.
@@ -1201,6 +1237,40 @@ dir = "out/test"
             .collect();
         out.sort();
         out
+    }
+
+    /// The snapshots, as the page starts from them: where each looks, as metres and as the
+    /// node a run takes.
+    #[test]
+    fn reads_the_snapshots() {
+        let examples: std::collections::HashMap<_, _> = examples().into_iter().collect();
+        let layered = settings(&examples["layered.toml"]).unwrap();
+        assert_eq!(
+            layered["snapshots"],
+            json!([
+                { "field": "vz", "plane": "xy", "at": 0.0, "index": 0, "interval": 0.25,
+                  "formats": ["png"], "clip": null },
+                { "field": "vz", "plane": "xz", "at": 1600.0, "index": 64, "interval": 0.25,
+                  "formats": ["png"], "clip": null },
+            ])
+        );
+        let flat = settings(&examples["explosion-2d.toml"]).unwrap();
+        assert_eq!(flat["snapshots"][0]["plane"], "xz");
+        assert_eq!(flat["snapshots"][0]["index"], 0);
+        // None; a volume, and a plane off the grid, have no node.
+        assert_eq!(settings(CONFIG).unwrap()["snapshots"], json!([]));
+        let more = format!(
+            "{CONFIG}\n[[snapshot]]\nfield = \"p\"\nplane = \"volume\"\ninterval = 0.1\n\
+             formats = [\"npy\"]\n\n[[snapshot]]\nfield = \"vx\"\nplane = \"yz\"\n\
+             at = 1000.0\ninterval = 0.1\nclip = 2e-6\n"
+        );
+        let s = &settings(&more).unwrap()["snapshots"];
+        assert_eq!(s[0]["plane"], "volume");
+        assert!(s[0]["index"].is_null());
+        assert_eq!(s[0]["formats"], json!(["npy"]));
+        assert_eq!(s[1]["at"], 1000.0);
+        assert!(s[1]["index"].is_null(), "36 nodes of 10 m end at 350 m");
+        assert_eq!(s[1]["clip"], 2e-6);
     }
 
     /// Every y position a configuration gives: sources, receivers, sphere centres.

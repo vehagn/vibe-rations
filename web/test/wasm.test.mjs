@@ -38,6 +38,10 @@ test("readSettings fills in what the form shows", () => {
   assert.equal(s.model.layers.length, 1);
   assert.equal(s.inversion, null);
   assert.equal(typeof s.inversion_defaults.iterations, "number");
+  // Where the example looks: the page starts its picture there.
+  assert.deepEqual(s.snapshots, [
+    { field: "vz", plane: "xz", at: 600, index: 50, interval: 0.05, formats: ["png"], clip: null },
+  ]);
 });
 
 test("readSettings throws a JavaScript Error naming a misspelt key", () => {
