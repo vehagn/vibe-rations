@@ -756,12 +756,11 @@ fn load(path: &Path, kind: Kind) -> Result<(Config, Simulation, memory::Memory)>
     let cfg = Config::load(path)?;
     let m = plan(&cfg, path, kind)?;
     if let Some(free) = memory::available() {
+        let [need, available] = memory::human_pair(m.peak, free);
         ensure!(
             m.peak <= free,
-            "{} needs {} but only {} is available:\n{}",
+            "{} needs {need} but only {available} is available:\n{}",
             path.display(),
-            memory::human(m.peak),
-            memory::human(free),
             m.table()
         );
     }

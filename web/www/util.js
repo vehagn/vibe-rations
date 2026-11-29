@@ -23,6 +23,17 @@ export function formatBytes(bytes) {
   return u === 0 ? `${bytes} B` : `${v < 10 ? v.toFixed(2) : v.toFixed(0)} ${units[u]}`;
 }
 
+/// Two amounts of bytes, a need and what there is for it, as formatBytes writes them, unless
+/// that writes them alike though they differ: then in MiB to a tenth, or in bytes. As the
+/// solver's `memory::human_pair`.
+export function formatBytesPair(a, b) {
+  const pair = [formatBytes(a), formatBytes(b)];
+  if (pair[0] !== pair[1] || a === b) return pair;
+  const mib = (v) => `${(v / 2 ** 20).toFixed(1)} MiB`;
+  if (mib(a) !== mib(b)) return [mib(a), mib(b)];
+  return [`${a} B`, `${b} B`];
+}
+
 export function formatLength(m) {
   return Math.abs(m) >= 2000 ? `${+(m / 1000).toFixed(2)} km` : `${+m.toFixed(1)} m`;
 }
@@ -68,16 +79,16 @@ export function showMemory(box, memory, error, { what = "Memory" } = {}) {
   box.hidden = Boolean(error);
   if (error) return;
   const server = memory.where === "server";
-  const limit = memory.limit == null ? null : formatBytes(memory.limit);
+  const [peak, limit] = memory.limit == null ? [formatBytes(memory.peak), null] : formatBytesPair(memory.peak, memory.limit);
   const over = memory.limit != null && memory.peak > memory.limit;
   box.dataset.over = over;
   box.querySelector("summary").textContent = over
     ? server
-      ? `${what}: ${formatBytes(memory.peak)}, more than the server has available (${limit})`
-      : `${what}: ${formatBytes(memory.peak)}, more than a browser can give (${limit})`
+      ? `${what}: ${peak}, more than the server has available (${limit})`
+      : `${what}: ${peak}, more than a browser can give (${limit})`
     : server
-      ? `${what}: ${formatBytes(memory.peak)}` + (limit ? ` of the server's ${limit} available` : " on the server")
-      : `${what}: ${formatBytes(memory.peak)} of the browser's ${limit}`;
+      ? `${what}: ${peak}` + (limit ? ` of the server's ${limit} available` : " on the server")
+      : `${what}: ${peak} of the browser's ${limit}`;
   box.querySelector("dl").replaceChildren(
     ...memory.parts.flatMap(({ what, bytes, transient }) => [
       el("dt", { textContent: formatBytes(bytes) }),

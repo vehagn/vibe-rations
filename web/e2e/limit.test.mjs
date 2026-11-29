@@ -1,10 +1,10 @@
 // The browser's memory limit in the built page (web/dist), threaded: a run 7 MB under the
-// limit the memory line shows sets up and steps, and one 3 MB over it is refused. The
-// threaded build once ran out of memory setting up runs 50 MB under it, from holes a freed
-// temporary left in WebAssembly's heap (web/tests/setup_heap.rs keeps set-up free of them).
-// It takes 4 GiB in one browser, too much for CI's runners beside the other tests, so it runs
-// only with WEB_E2E_HEAVY=1: `WEB_E2E_HEAVY=1 just web-e2e`, after a change to set-up or to
-// the limit (`LIMIT` in web/src/lib.rs).
+// limit the memory line shows sets up and steps, and one 3 MB over it is refused, the need
+// and the limit told apart. The threaded build once ran out of memory setting up runs 50 MB
+// under it, from holes a freed temporary left in WebAssembly's heap (web/tests/setup_heap.rs
+// keeps set-up free of them). It takes 4 GiB in one browser, too much for CI's runners beside
+// the other tests, so it runs only with WEB_E2E_HEAVY=1: `WEB_E2E_HEAVY=1 just web-e2e`,
+// after a change to set-up or to the limit (`LIMIT` in web/src/lib.rs).
 
 import assert from "node:assert/strict";
 import { availableParallelism } from "node:os";
@@ -72,7 +72,8 @@ test("the threaded page sets up a run just under its limit, and refuses one just
     mark = await lib.statusMark(page);
     await lib.applyConfig(page, sized(400));
     await lib.waitStatus(page, "Configuration error", { since: mark, error: true });
-    assert.match(await page.textContent("#error"), /a browser can give it at most/);
+    assert.match(await page.textContent("#error"), /needs 3971\.1 MiB of memory, and a browser can give it at most 3968\.0 MiB/);
+    assert.equal(await page.textContent("#memory summary"), "Memory: 3971.1 MiB, more than a browser can give (3968.0 MiB)");
     // Nothing broke: the solver sets the run up that fits again.
     mark = await lib.statusMark(page);
     await page.click("#revert");

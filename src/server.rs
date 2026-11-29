@@ -972,13 +972,10 @@ fn start(server: &Server, run: &Arc<Run>, paused: bool) -> Result<Status, Error>
             free += evict(server, run, need - free);
         }
         if need > free {
+            let [need, free] = memory::human_pair(need, free);
             return Err(Error(
                 507,
-                format!(
-                    "the run needs {} and only {} is available",
-                    memory::human(need),
-                    memory::human(free)
-                ),
+                format!("the run needs {need} and only {free} is available"),
             ));
         }
     }

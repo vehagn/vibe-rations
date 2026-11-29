@@ -658,6 +658,22 @@ pub fn human(bytes: u64) -> String {
     }
 }
 
+/// Two amounts for people, a need and what there is for it say, as [`human`] writes them,
+/// unless that writes them alike though they differ: then in MiB to a tenth, or in bytes.
+/// "Needs 3.88 GiB and at most 3.88 GiB fits" helps nobody.
+pub fn human_pair(a: u64, b: u64) -> [String; 2] {
+    let pair = [human(a), human(b)];
+    if pair[0] != pair[1] || a == b {
+        return pair;
+    }
+    let mib = |v: u64| format!("{:.1} MiB", v as f64 / (1u64 << 20) as f64);
+    let pair = [mib(a), mib(b)];
+    if pair[0] != pair[1] {
+        return pair;
+    }
+    [format!("{a} B"), format!("{b} B")]
+}
+
 impl Memory {
     /// The totals of `parts`, without those that hold nothing.
     fn of(mut parts: Vec<Part>) -> Self {
@@ -1073,6 +1089,23 @@ mod tests {
         assert_eq!(human(78 << 20), "78 MiB");
         assert_eq!(human(5 * (1 << 30) + (1 << 29)), "5.50 GiB");
         assert!(small.table().contains("wavefield"));
+    }
+
+    /// A need just over what there is reads differently from it.
+    #[test]
+    fn two_amounts_that_differ_read_differently() {
+        let gib = 1u64 << 30;
+        assert_eq!(human_pair(5 * gib, 4 * gib), ["5.00 GiB", "4.00 GiB"]);
+        assert_eq!(human_pair(4 * gib, 4 * gib), ["4.00 GiB", "4.00 GiB"]);
+        // 3.1 MiB over 3.88 GiB: both read "3.88 GiB" with two decimals.
+        let limit = 4 * gib - (128 << 20);
+        let over = limit + 3_250_000;
+        assert_eq!(human(over), human(limit));
+        assert_eq!(human_pair(over, limit), ["3971.1 MiB", "3968.0 MiB"]);
+        assert_eq!(
+            human_pair(limit + 1, limit),
+            [format!("{} B", limit + 1), format!("{limit} B")]
+        );
     }
 
     /// Files are read through for their extremes, which match the built model's.

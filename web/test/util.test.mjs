@@ -3,7 +3,15 @@
 
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { formatBytes, formatDuration, formatGain, formatLength, formatSigned, formatValue } from "../www/util.js";
+import {
+  formatBytes,
+  formatBytesPair,
+  formatDuration,
+  formatGain,
+  formatLength,
+  formatSigned,
+  formatValue,
+} from "../www/util.js";
 
 test("bytes in binary units, as the solver writes them", () => {
   assert.equal(formatBytes(0), "0 B");
@@ -13,6 +21,17 @@ test("bytes in binary units, as the solver writes them", () => {
   assert.equal(formatBytes(4 * 2 ** 30), "4.00 GiB");
   // GiB is the largest unit.
   assert.equal(formatBytes(2 ** 40), "1024 GiB");
+});
+
+test("a need and a limit that differ read differently, as the solver writes them", () => {
+  const GiB = 2 ** 30;
+  assert.deepEqual(formatBytesPair(5 * GiB, 4 * GiB), ["5.00 GiB", "4.00 GiB"]);
+  assert.deepEqual(formatBytesPair(4 * GiB, 4 * GiB), ["4.00 GiB", "4.00 GiB"]);
+  // 3.1 MiB over the browser's limit: both are "3.88 GiB" to two decimals.
+  const limit = 4 * GiB - 128 * 2 ** 20;
+  assert.equal(formatBytes(limit + 3_250_000), formatBytes(limit));
+  assert.deepEqual(formatBytesPair(limit + 3_250_000, limit), ["3971.1 MiB", "3968.0 MiB"]);
+  assert.deepEqual(formatBytesPair(limit + 1, limit), [`${limit + 1} B`, `${limit} B`]);
 });
 
 test("lengths in metres, kilometres from 2 km", () => {

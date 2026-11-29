@@ -313,12 +313,11 @@ fn with_limit(m: &Memory) -> serde_json::Value {
 /// Refuses what needs `m`, if that is more than [`LIMIT`]: `what` needs it, and `instead`
 /// has room for it.
 fn fits(m: &Memory, what: &str, instead: &str) -> Result<()> {
+    let [need, limit] = memory::human_pair(m.peak, LIMIT);
     ensure!(
         m.peak <= LIMIT,
-        "{what} needs {} of memory, and a browser can give it at most {} (the {} WebAssembly can \
-         address, less room for the program); use a smaller grid, or {instead}",
-        memory::human(m.peak),
-        memory::human(LIMIT),
+        "{what} needs {need} of memory, and a browser can give it at most {limit} (the {} \
+         WebAssembly can address, less room for the program); use a smaller grid, or {instead}",
         memory::human(BROWSER_LIMIT)
     );
     Ok(())
@@ -512,8 +511,14 @@ mod tests {
             .expect("a grid between the limit and 4 GiB");
         let shown = with_limit(&estimate(&between, &[]).unwrap());
         assert!(shown["peak"].as_u64() > shown["limit"].as_u64());
+        // The first such grid is 3.1 MiB over: the need and the limit, both "3.88 GiB" to two
+        // decimals, read differently.
+        assert_eq!(between, sized(303));
         let e = format!("{:#}", setup(&between, &[]).err().unwrap());
-        assert!(e.contains("at most 3.88 GiB"), "{e}");
+        assert!(
+            e.contains("needs 3971.1 MiB of memory") && e.contains("at most 3968.0 MiB"),
+            "{e}"
+        );
     }
 
     /// The page writes no snapshots, so a volume snapshot's copy, made while one is written,
