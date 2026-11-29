@@ -1,0 +1,185 @@
+# The true model of start.toml, for its observed traces:
+#   vibe-rations run --shots examples/marmousi-l2/true.toml --out out/marmousi-l2/observed
+# Acoustic (vs = 0, constant density), after Alfarhan et al. (2026), section 3.2.
+[grid]
+points = [633, 1, 233]  # 601 x 201 at 15 m inside 16-node layers on every side
+spacing = 15.0
+
+[time]
+duration = 4.106  # 4107 samples of 1 ms, as the paper's records
+dt = 0.001
+
+[boundary]
+free_surface = false  # absorbing on every side, as Devito's examples
+pml_width = 16
+pml_vp_max = 5500.0
+
+[scheme]
+order = 8
+optimised_for = 5.7  # 1500 m/s at 2.5 x 7 Hz on 15 m
+
+[model.files]
+vp = "15m/vp.npy"
+vs = "15m/vs.npy"
+rho = "15m/rho.npy"
+
+[[source]]
+position = [390.0, 0.0, 240.0]
+explosion = 1e9
+wavelet = { kind = "ricker", frequency = 7.0 }
+
+[[source]]
+position = [690.0, 0.0, 240.0]
+explosion = 1e9
+wavelet = { kind = "ricker", frequency = 7.0 }
+
+[[source]]
+position = [990.0, 0.0, 240.0]
+explosion = 1e9
+wavelet = { kind = "ricker", frequency = 7.0 }
+
+[[source]]
+position = [1290.0, 0.0, 240.0]
+explosion = 1e9
+wavelet = { kind = "ricker", frequency = 7.0 }
+
+[[source]]
+position = [1590.0, 0.0, 240.0]
+explosion = 1e9
+wavelet = { kind = "ricker", frequency = 7.0 }
+
+[[source]]
+position = [1890.0, 0.0, 240.0]
+explosion = 1e9
+wavelet = { kind = "ricker", frequency = 7.0 }
+
+[[source]]
+position = [2190.0, 0.0, 240.0]
+explosion = 1e9
+wavelet = { kind = "ricker", frequency = 7.0 }
+
+[[source]]
+position = [2490.0, 0.0, 240.0]
+explosion = 1e9
+wavelet = { kind = "ricker", frequency = 7.0 }
+
+[[source]]
+position = [2790.0, 0.0, 240.0]
+explosion = 1e9
+wavelet = { kind = "ricker", frequency = 7.0 }
+
+[[source]]
+position = [3090.0, 0.0, 240.0]
+explosion = 1e9
+wavelet = { kind = "ricker", frequency = 7.0 }
+
+[[source]]
+position = [3390.0, 0.0, 240.0]
+explosion = 1e9
+wavelet = { kind = "ricker", frequency = 7.0 }
+
+[[source]]
+position = [3690.0, 0.0, 240.0]
+explosion = 1e9
+wavelet = { kind = "ricker", frequency = 7.0 }
+
+[[source]]
+position = [3990.0, 0.0, 240.0]
+explosion = 1e9
+wavelet = { kind = "ricker", frequency = 7.0 }
+
+[[source]]
+position = [4290.0, 0.0, 240.0]
+explosion = 1e9
+wavelet = { kind = "ricker", frequency = 7.0 }
+
+[[source]]
+position = [4590.0, 0.0, 240.0]
+explosion = 1e9
+wavelet = { kind = "ricker", frequency = 7.0 }
+
+[[source]]
+position = [4890.0, 0.0, 240.0]
+explosion = 1e9
+wavelet = { kind = "ricker", frequency = 7.0 }
+
+[[source]]
+position = [5190.0, 0.0, 240.0]
+explosion = 1e9
+wavelet = { kind = "ricker", frequency = 7.0 }
+
+[[source]]
+position = [5490.0, 0.0, 240.0]
+explosion = 1e9
+wavelet = { kind = "ricker", frequency = 7.0 }
+
+[[source]]
+position = [5790.0, 0.0, 240.0]
+explosion = 1e9
+wavelet = { kind = "ricker", frequency = 7.0 }
+
+[[source]]
+position = [6090.0, 0.0, 240.0]
+explosion = 1e9
+wavelet = { kind = "ricker", frequency = 7.0 }
+
+[[source]]
+position = [6390.0, 0.0, 240.0]
+explosion = 1e9
+wavelet = { kind = "ricker", frequency = 7.0 }
+
+[[source]]
+position = [6690.0, 0.0, 240.0]
+explosion = 1e9
+wavelet = { kind = "ricker", frequency = 7.0 }
+
+[[source]]
+position = [6990.0, 0.0, 240.0]
+explosion = 1e9
+wavelet = { kind = "ricker", frequency = 7.0 }
+
+[[source]]
+position = [7290.0, 0.0, 240.0]
+explosion = 1e9
+wavelet = { kind = "ricker", frequency = 7.0 }
+
+[[source]]
+position = [7590.0, 0.0, 240.0]
+explosion = 1e9
+wavelet = { kind = "ricker", frequency = 7.0 }
+
+[[source]]
+position = [7890.0, 0.0, 240.0]
+explosion = 1e9
+wavelet = { kind = "ricker", frequency = 7.0 }
+
+[[source]]
+position = [8190.0, 0.0, 240.0]
+explosion = 1e9
+wavelet = { kind = "ricker", frequency = 7.0 }
+
+[[source]]
+position = [8490.0, 0.0, 240.0]
+explosion = 1e9
+wavelet = { kind = "ricker", frequency = 7.0 }
+
+[[source]]
+position = [8790.0, 0.0, 240.0]
+explosion = 1e9
+wavelet = { kind = "ricker", frequency = 7.0 }
+
+[[source]]
+position = [9090.0, 0.0, 240.0]
+explosion = 1e9
+wavelet = { kind = "ricker", frequency = 7.0 }
+
+[receivers]
+components = ["p"]
+
+[[receivers.line]]  # 300 at the model's top, every 30 m
+from = [255.0, 0.0, 240.0]
+to = [9225.0, 0.0, 240.0]
+count = 300
+
+[output]
+dir = "out/marmousi-l2/true"
