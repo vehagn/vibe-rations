@@ -107,6 +107,16 @@ export const MARKER = {
   receiver: { path: "M-4 -5H4L0 2Z", fill: "#1f8a4c" },
 };
 
+/// A CSS gradient through a map's colours (lut(): RGBA, from -1 to +1), at `stops` of them.
+export function gradient(rgba, stops = 17) {
+  const n = rgba.length / 4;
+  const colours = Array.from({ length: stops }, (_, i) => {
+    const k = Math.round((i * (n - 1)) / (stops - 1)) * 4;
+    return `rgb(${rgba[k]} ${rgba[k + 1]} ${rgba[k + 2]}) ${((100 * i) / (stops - 1)).toFixed(2)}%`;
+  });
+  return `linear-gradient(to right, ${colours.join(", ")})`;
+}
+
 /// Paints a colour bar from a map's colours (lut(): RGBA, from -1 to +1) into a canvas a
 /// colour wide and a pixel high, which CSS stretches.
 export function colourBar(canvas, rgba) {

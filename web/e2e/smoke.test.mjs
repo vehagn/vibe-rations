@@ -93,6 +93,66 @@ test("runs, pauses and draws the wavefield", SLOW, () =>
     assert.match(await page.textContent("#legend-caption"), /^vz: red moves down \(\+z\), blue up · colour ∝ √\|vz\|$/);
     const key = await page.$$eval("#key li", (items) => items.map((i) => i.textContent));
     assert.deepEqual(key, ["source", "receivers", "darker band: absorbing layers"]);
+    // A light page's map: blue, white and red.
+    const luminance = await lib.meanLuminance(page, "#section");
+    assert.ok(luminance > 0.65, `the section's mean luminance is ${luminance.toFixed(2)}`);
+  }),
+);
+
+test("a dark page draws in the dark map, and follows the scheme as it changes", SLOW, () =>
+  withPage("dark", { context: { colorScheme: "dark" } }, async (page) => {
+    await lib.waitReady(page);
+    let mark = await lib.statusMark(page);
+    await page.click("#run");
+    await lib.waitStep(page, 100);
+    await page.click("#run");
+    await lib.waitStatus(page, "Paused", { since: mark });
+    const luminance = await lib.meanLuminance(page, "#section");
+    assert.ok(luminance < 0.35, `the section's mean luminance is ${luminance.toFixed(2)}`);
+    assert.ok((await lib.canvasColours(page, "#section")) > 100, "no wavefield");
+    // Faster rock, and the absorbing layers, show lighter on it.
+    assert.deepEqual(await page.$$eval("#key li", (items) => items.map((i) => i.textContent)), [
+      "source",
+      "receivers",
+      "lighter band: absorbing layers",
+    ]);
+    // Its text colours keep WCAG AA's 4.5:1 on the panel and the page.
+    const ratios = await page.evaluate(() => {
+      const style = getComputedStyle(document.documentElement);
+      const rgb = (name) => {
+        const probe = document.createElement("i");
+        probe.style.color = style.getPropertyValue(name);
+        document.body.append(probe);
+        const value = getComputedStyle(probe).color.match(/\d+/g).map(Number);
+        probe.remove();
+        return value;
+      };
+      const linear = (c) => ((c /= 255) <= 0.03928 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4);
+      const lum = ([r, g, b]) => 0.2126 * linear(r) + 0.7152 * linear(g) + 0.0722 * linear(b);
+      const ratio = (a, b) => (Math.max(lum(a), lum(b)) + 0.05) / (Math.min(lum(a), lum(b)) + 0.05);
+      const out = {};
+      for (const ink of ["--blue", "--ok", "--warn", "--accent", "--muted"]) {
+        out[ink] = Math.min(ratio(rgb(ink), rgb("--panel")), ratio(rgb(ink), rgb("--bg")));
+      }
+      out["white on --accent-fill"] = ratio([255, 255, 255], rgb("--accent-fill"));
+      return out;
+    });
+    for (const [name, ratio] of Object.entries(ratios)) assert.ok(ratio >= 4.5, `${name}: ${ratio.toFixed(2)}`);
+    // The system goes light: the paused picture is drawn again in the light map.
+    await page.emulateMedia({ colorScheme: "light" });
+    await page.waitForFunction(
+      () => {
+        const canvas = document.querySelector("#section");
+        const { data } = canvas.getContext("2d").getImageData(canvas.width / 4, canvas.height / 4, canvas.width / 2, canvas.height / 2);
+        let sum = 0;
+        for (let i = 0; i < data.length; i += 4) sum += data[i + 1];
+        return sum / (data.length / 4) > 160;
+      },
+      null,
+      { timeout: 10_000 },
+    );
+    assert.ok((await lib.meanLuminance(page, "#section")) > 0.65);
+    assert.equal(await page.textContent("#status"), "Paused");
   }),
 );
 

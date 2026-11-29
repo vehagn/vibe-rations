@@ -80,7 +80,9 @@ address has `?autoplay=0`. Small runs are paced to play over a few seconds (at l
 pictures, 60 a second at most) rather than flash past; with **Live pictures** off they run
 flat out. A play button sits over the section while there is a run to start or resume, Space
 starts and pauses, and on a phone a bar at the bottom of the screen keeps play, progress and
-time at hand.
+time at hand. On a dark page (the system's dark mode) the pictures are drawn in a dark
+colour map, blue and red out of the panel's own colour, rather than the command line's
+blue, white and red.
 The visitor's computer does all the work, in a Web Worker; the server only hands out files,
 so it costs next to nothing to host.
 

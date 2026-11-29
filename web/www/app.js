@@ -46,11 +46,15 @@ const NORMAL_AXIS = { xy: 2, xz: 1, yz: 0 };
 const AUTOPLAY_CELL_STEPS = 5e8;
 const params = new URLSearchParams(location.search);
 const reducedMotion = matchMedia("(prefers-reduced-motion: reduce)");
+/// The pictures follow the page's colour scheme: blue, white and red on a light page; on a
+/// dark one the dark map, whose zero is the panel's colour, nothing near white.
+const darkScheme = matchMedia("(prefers-color-scheme: dark)");
+const schemeMap = () => (darkScheme.matches ? "dark" : "classic");
 
 const state = {
   info: null,
   running: false,
-  view: { field: "vz", plane: "xz", index: 0, gain: 1, gather: null, gatherRows: 600 },
+  view: { field: "vz", plane: "xz", index: 0, gain: 1, gather: null, gatherRows: 600, map: schemeMap() },
   section: null,
   gather: null,
   clip: 0,
@@ -779,10 +783,18 @@ function drawSection() {
 
 /// The colour map the pictures are drawn in, as colourMaps() describes it.
 function colourMap() {
-  const name = "classic";
   state.maps ??= colourMaps();
-  return state.maps.find((m) => m.name === name);
+  return state.maps.find((m) => m.name === state.view.map);
 }
+
+// The scheme changed (the system went dark, say): the pictures are drawn again in its map, and
+// the axes, scale and key in its colours.
+darkScheme.addEventListener("change", () => {
+  state.view.map = schemeMap();
+  sendView();
+  fwi.sendView();
+  draw();
+});
 
 /// The colour scale: the map's colours, ticks at ±clip, ±clip/4 (half colour, under the
 /// square root) and 0, from Rust's `image::ticks`, and what the colours mean.
@@ -970,6 +982,7 @@ async function start() {
     },
     name: stem,
     gain: () => state.view.gain,
+    map: () => state.view.map,
     markers: () => [
       ...(settings()?.sources ?? []).map((s) => ({ position: s.position, kind: "source" })),
       ...(state.info?.receiver_positions ?? []).map((p) => ({ position: p, kind: "receiver" })),

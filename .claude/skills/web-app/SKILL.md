@@ -124,7 +124,9 @@ just web-e2e       # those, then the page in headless Chromium (under a minute)
   wavefield's colour scale has five ticks from ±clip through 0, its caption and key; no tab is wider
   than a 412 px phone; a fresh load plays the 2D explosion to Done by itself (within 30 s:
   room, not a speed), and with reduced motion doesn't, the play button over the section
-  starting it; on a Pixel 7 the run bar's play button stays in view and plays and pauses;
+  starting it; on a Pixel 7 the run bar's play button stays in view and plays and pauses; a
+  dark page draws a dark section (mean luminance under 0.35, a light one over 0.65), its text
+  colours at AA, and draws it again light when the scheme changes;
   every example in `examples/index.json` sets up. Any page error,
   console error or failed request fails a test, except the 404 for `/api/info` (no run
   server served the page).
@@ -158,13 +160,16 @@ just web-e2e       # those, then the page in headless Chromium (under a minute)
   requests fail for a while (`page.route` aborts them) shows "Reconnecting…" and still ends
   Done; a Pause pressed meanwhile pauses it once the server answers; and a configuration
   applied while a status of the run before is on its way (`page.route` delays it) is set
-  up paused, its progress its own. `remote.test.mjs` checks what is retried, the backoff and,
+  up paused, its progress its own; a dark page asks for its pictures with `map=dark`. These
+  open the 3D explosion (`?example=explosion`): the 2D one is over at once on a server, which
+  keeps no pace. `remote.test.mjs` checks what is retried, the backoff and,
   against a fake server behind `fetch`, statuses that arrive out of date.
 - `lib.mjs` has the helpers: `openPage`, `pageErrors`, `statusMark`, `waitStatus` (every
   status the page shows is logged, so wait for one that follows an action with
   `since: await statusMark(page)`; the page writes a status only when it changes, so wait for
   one the action leads to, not the one already showing), `waitReady` (the first "Ready to run", within 20 s),
-  `waitStep`, `steps`, `shownErrors` (every message `#error` has shown), `canvasColours`
+  `waitStep`, `steps`, `shownErrors` (every message `#error` has shown), `meanLuminance` (a
+  canvas's middle half, WCAG's relative luminance), `canvasColours`
   (distinct colours in a canvas's middle half, away from its antialiased labels: dozens
   for a blank section, about 55, hundreds for a wavefield), `applyConfig`, `screenshot`.
   Every wait gives up at once when the page runs into an error or `#error` shows (unless
@@ -215,7 +220,10 @@ util.js's `writeText` only when their text changes; the status dot's pulse stops
   `error` out (`inversionAttached` and `reconnecting` from the server). worker.js and
   remote.js answer the same.
   A `frame` has `step`, `totalSteps`, `time`, `speed`, `paced`, `clip` and the `section` and
-  `gather` pictures (none with live pictures off).
+  `gather` pictures (none with live pictures off). `view` carries `{field, plane, index, gain,
+  gather, gatherRows, map}` and `inversionView` `{parameter, show, plane, index, gain, map}`:
+  `map` is the colour map the pictures are drawn in (`classic` or `dark`, below), which
+  remote.js passes to the server as `?map=`.
   `run` and `pause` carry an `id`, which the `state` answering them carries back: the page
   toggles on its own requests and ignores states sent before its latest was handled. `error`
   has `fatal: true` when WebAssembly broke (a `WebAssembly.RuntimeError`), and `inversion`
@@ -264,6 +272,11 @@ util.js's `writeText` only when their text changes; the status dot's pulse stops
 - Logic worth testing goes in Rust: `settings.rs` (natively tested) for anything about the
   configuration's text or the commands, `view.rs` and `image.rs` for pictures. The
   JavaScript only wires.
+- **Dark pages:** the page draws in `dark` while `prefers-color-scheme: dark` holds and in
+  `classic` otherwise, and draws again when it changes (a `view` and an `inversionView` with
+  the new map, the axes, scale and key in the new colours). The dark tokens in style.css keep
+  WCAG AA's 4.5:1 on `--panel` and `--bg` (`--accent-fill` is a button's red under white
+  text); smoke.test.mjs computes the ratios, and the section's mean luminance, light and dark.
 - **Colour maps:** `Simulator.section(field, plane, index, gain, map)`, `gather(component,
   rows, map)` and `Inverter.picture(…, gain, map)` take `"classic"` (the default when left
   out), `"dark"` or `"grey"` (`image::Map`; `colourMaps()` and `lut(name)` in config.js

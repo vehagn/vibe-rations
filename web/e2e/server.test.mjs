@@ -111,6 +111,33 @@ test("served by vibe-rations serve, the page runs on the server, the run named a
   }),
 );
 
+test("on a dark page the server draws in the dark map", SLOW, () => {
+  const asked = [];
+  return withPage(
+    "server-dark",
+    {
+      context: { colorScheme: "dark" },
+      prepare: async (page) => {
+        await warm();
+        page.on("request", (r) => asked.push(new URL(r.url())));
+      },
+    },
+    async (page) => {
+      await lib.waitReady(page);
+      const mark = await lib.statusMark(page);
+      await page.click("#run");
+      await lib.waitStep(page, 50);
+      await page.click("#run");
+      await lib.waitStatus(page, "Paused", { since: mark });
+      const pictures = asked.filter((u) => /\/(section|gather)$/.test(u.pathname));
+      assert.ok(pictures.length > 0, "no pictures asked for");
+      assert.deepEqual([...new Set(pictures.map((u) => u.searchParams.get("map")))], ["dark"]);
+      const luminance = await lib.meanLuminance(page, "#section");
+      assert.ok(luminance < 0.35, `the section's mean luminance is ${luminance.toFixed(2)}`);
+    },
+  );
+});
+
 test("a run the server is running already isn't an error when the page asks to run it", SLOW, () =>
   // The browser reports the 409 the page is answered with; the page itself shows nothing.
   withPage("server-409", { allow: /409/ }, async (page) => {

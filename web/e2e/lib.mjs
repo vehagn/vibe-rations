@@ -183,6 +183,21 @@ export function canvasColours(page, selector) {
   });
 }
 
+/// The mean relative luminance (0 black, 1 white; WCAG's) of a canvas's middle half, where a
+/// section's picture is: about 1 for a light map's quiet wavefield, near 0.1 for the dark map.
+export function meanLuminance(page, selector) {
+  return page.$eval(selector, (canvas) => {
+    const [w, h] = [Math.round(canvas.width / 2), Math.round(canvas.height / 2)];
+    const { data } = canvas.getContext("2d").getImageData(Math.round(w / 2), Math.round(h / 2), w, h);
+    const linear = (c) => ((c /= 255) <= 0.03928 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4);
+    let sum = 0;
+    for (let i = 0; i < data.length; i += 4) {
+      sum += 0.2126 * linear(data[i]) + 0.7152 * linear(data[i + 1]) + 0.0722 * linear(data[i + 2]);
+    }
+    return sum / (data.length / 4);
+  });
+}
+
 /// Puts a configuration in the editor (Settings tab) and applies it.
 export async function applyConfig(page, toml) {
   await page.click("#tab-settings");

@@ -3,15 +3,23 @@
 // the server) a unit at a time, with its misfit per iteration and pictures of the model, its
 // update, the true update and the gradient.
 
-import { editConfig, readSettings, synthetic } from "./config.js";
-import { aspectOf, clearCanvas, fitHeight, misfitChart, plot } from "./plot.js";
+import { editConfig, lut, readSettings, synthetic } from "./config.js";
+import { aspectOf, clearCanvas, fitHeight, gradient, misfitChart, plot } from "./plot.js";
 import { $, el, download, formatLength, formatSigned, showMemory, writeText } from "./util.js";
 
 const NORMAL_AXIS = { xy: 2, xz: 1, yz: 0 };
 const UNITS = { vp: "m/s", vs: "m/s", rho: "kg/m³" };
 const LABEL = { vp: "vp", vs: "vs", rho: "ρ" };
 
-let hooks = { solver: () => null, text: () => "", truthDefault: () => "", name: () => "run", gain: () => 1, markers: () => [] };
+let hooks = {
+  solver: () => null,
+  text: () => "",
+  truthDefault: () => "",
+  name: () => "run",
+  gain: () => 1,
+  map: () => "classic",
+  markers: () => [],
+};
 const state = {
   status: null,
   running: false,
@@ -130,7 +138,7 @@ function setView(change) {
 }
 
 export function sendView() {
-  hooks.solver()?.postMessage({ type: "inversionView", view: { ...state.view, gain: hooks.gain() } });
+  hooks.solver()?.postMessage({ type: "inversionView", view: { ...state.view, gain: hooks.gain(), map: hooks.map() } });
 }
 
 function updateSlider() {
@@ -253,7 +261,10 @@ function draw() {
   const unit = show === "descent" ? "" : ` ${UNITS[parameter]}`;
   $("#fwi-legend-min").textContent = `${formatSigned(f.low)}${unit}`;
   $("#fwi-legend-max").textContent = `${show === "model" ? "" : "+"}${formatSigned(f.clip)}${unit}`;
-  $("#fwi-legend-bar").dataset.scale = show === "model" ? "sequential" : "signed";
+  // A model is viridis whatever the page's colour map; the signed pictures are in the map.
+  const bar = $("#fwi-legend-bar");
+  bar.dataset.scale = show === "model" ? "sequential" : "signed";
+  bar.style.background = show === "model" ? "" : gradient(lut(hooks.map()));
   const what = { model: "the model", update: "the update, m − m₀", "true-update": "the true update", descent: "−gradient, the way the misfit falls fastest" }[show];
   $("#inversion-title").textContent =
     `${LABEL[parameter]}: ${what}, on the ${state.view.plane} plane at ${["x", "y", "z"][axis]} = ${formatLength(state.view.index * spacing[axis])}`;

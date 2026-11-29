@@ -47,12 +47,12 @@ export class RemoteSolver {
     this.unstarted = false;
     this.polling = false;
     this.stopped = false;
-    this.view = { field: "vz", plane: "xz", index: 0, gain: 1, gather: null, gatherRows: 600 };
+    this.view = { field: "vz", plane: "xz", index: 0, gain: 1, gather: null, gatherRows: 600, map: "classic" };
     this.live = true;
     // The inversion this page follows, and how it looks at it.
     this.inversion = null;
     this.following = false;
-    this.inversionView = { parameter: "vs", show: "update", plane: "xz", index: 0, gain: 1 };
+    this.inversionView = { parameter: "vs", show: "update", plane: "xz", index: 0, gain: 1, map: "classic" };
     // Run and pause requests, one after the other, so that the server sees them in the
     // page's order: quick presses would otherwise cross on the way and be refused.
     this.controls = Promise.resolve();
@@ -406,7 +406,7 @@ export class RemoteSolver {
   /// A picture of inversion `id`, unless another has replaced it meanwhile.
   async inversionFrame(id) {
     const v = this.inversionView;
-    const query = new URLSearchParams({ parameter: v.parameter, show: v.show, plane: v.plane, index: v.index, gain: v.gain });
+    const query = new URLSearchParams({ parameter: v.parameter, show: v.show, plane: v.plane, index: v.index, gain: v.gain, map: v.map });
     try {
       const response = await call("GET", run(id, `/model?${query}`));
       const clip = Number(response.headers.get("X-Clip"));
@@ -470,14 +470,15 @@ export class RemoteSolver {
     const progress = { type: "frame", step: s.step, totalSteps: s.total_steps, time: s.time, speed: s.speed };
     if (!this.live) return current() && this.send({ ...progress, section: null, gather: null });
     const v = this.view;
-    const query = new URLSearchParams({ field: v.field, plane: v.plane, index: v.index, gain: v.gain });
+    const query = new URLSearchParams({ field: v.field, plane: v.plane, index: v.index, gain: v.gain, map: v.map });
     const response = await call("GET", run(of, `/section?${query}`));
     if (!current()) return;
     const section = await bitmap(response);
     let gather = null;
     try {
       if (v.gather && current()) {
-        gather = await bitmap(await call("GET", run(of, `/gather?component=${v.gather}&rows=${v.gatherRows}`)));
+        const query = new URLSearchParams({ component: v.gather, rows: v.gatherRows, map: v.map });
+        gather = await bitmap(await call("GET", run(of, `/gather?${query}`)));
       }
     } catch (e) {
       close([section]);

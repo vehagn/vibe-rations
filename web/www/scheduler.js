@@ -40,13 +40,14 @@ export class Scheduler {
     this.generation = 0;
     this.sim = null;
     this.running = false;
-    this.view = { field: "vz", plane: "xz", index: 0, gain: 1, gather: null, gatherRows: 600 };
+    // `map` is the colour map pictures are drawn in (image::Map: classic, dark or grey).
+    this.view = { field: "vz", plane: "xz", index: 0, gain: 1, gather: null, gatherRows: 600, map: "classic" };
     this.live = true;
     // An inversion of synthetic data, stepped a unit at a time (a shot, the start, an
     // iteration) while `inverting`; the run waits meanwhile, and the other way round.
     this.inv = null;
     this.inverting = false;
-    this.inversionView = { parameter: "vs", show: "update", plane: "xz", index: 0, gain: 1 };
+    this.inversionView = { parameter: "vs", show: "update", plane: "xz", index: 0, gain: 1, map: "classic" };
     // Steps per chunk, adapted to the machine, and whether the pace cut the last one short;
     // and the steps and time behind the speed figure.
     this.chunk = 1;
@@ -116,10 +117,10 @@ export class Scheduler {
     const v = this.view;
     const pictures = [];
     try {
-      const section = sim.section(v.field, v.plane, v.index, v.gain);
+      const section = sim.section(v.field, v.plane, v.index, v.gain, v.map);
       progress.clip = section.clip;
       pictures.push(this.take(section));
-      if (v.gather) pictures.push(this.take(sim.gather(v.gather, v.gatherRows)));
+      if (v.gather) pictures.push(this.take(sim.gather(v.gather, v.gatherRows, v.map)));
     } catch (e) {
       close(pictures);
       throw e;
@@ -221,7 +222,7 @@ export class Scheduler {
     const v = this.inversionView;
     let f;
     try {
-      f = inv.picture(v.parameter, v.show, v.plane, v.index, v.gain);
+      f = inv.picture(v.parameter, v.show, v.plane, v.index, v.gain, v.map);
     } catch (e) {
       if (isFatal(e)) throw e;
       return this.send({ type: "inversionFrame", section: null, note: message(e) });
