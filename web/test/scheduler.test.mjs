@@ -313,6 +313,8 @@ test("pictures asked for while nothing runs are drawn once, with the latest view
   // Then one more, for the views that came in meanwhile.
   assert.equal(h.log.filter((c) => c === "section").length, 2);
   assert.equal(h.sent.filter((m) => m.type === "frame").length, 2);
+  // Each says the view it was drawn in, for the page's replay.
+  assert.deepEqual(h.sent.filter((m) => m.type === "frame").map((m) => m.view.index), [19, 39]);
   assert.equal(h.waiting(), 0);
 });
 

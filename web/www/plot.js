@@ -34,8 +34,9 @@ function prepare(canvas) {
 
 /// Draws `image` into `canvas` with axes. `x` and `y` are [first, last, label, format?, from?]:
 /// ticks run from `from` (default `first`; a round number just before it, labelled at the
-/// edge) to `last`. With `aspect` (width / height) the image keeps its proportions.
-export function plot(canvas, image, { x, y, aspect, smooth, markers, format }) {
+/// edge) to `last`. With `aspect` (width / height) the image keeps its proportions. A
+/// `cursor`, a value along y, is marked by a dashed line across the image (a gather's time).
+export function plot(canvas, image, { x, y, aspect, smooth, markers, format, cursor }) {
   const p = prepare(canvas);
   if (!p) return;
   const { ctx, box, style, ink } = p;
@@ -87,6 +88,19 @@ export function plot(canvas, image, { x, y, aspect, smooth, markers, format }) {
   ctx.textAlign = "center";
   ctx.fillText(y[2], 0, 0);
   ctx.restore();
+
+  if (cursor !== undefined && cursor >= y[0] && cursor <= y[1]) {
+    const at = Math.round(py(cursor)) + 0.5;
+    ctx.save();
+    ctx.strokeStyle = style.getPropertyValue("--ink").trim();
+    ctx.lineWidth = 1.5;
+    ctx.setLineDash([6, 4]);
+    ctx.beginPath();
+    ctx.moveTo(left, at);
+    ctx.lineTo(left + w, at);
+    ctx.stroke();
+    ctx.restore();
+  }
 
   for (const m of markers) {
     ctx.save();

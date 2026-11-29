@@ -174,6 +174,79 @@ test("runs a small configuration to the end", SLOW, () =>
   }),
 );
 
+test("a paused or finished run plays back: a moment of it, round in a loop, live again on Run", SLOW, () =>
+  withPage("replay", {}, async (page) => {
+    await lib.waitReady(page);
+    let mark = await lib.statusMark(page);
+    await lib.applyConfig(page, tiny);
+    await lib.waitStatus(page, "Ready to run", { since: mark });
+    await page.click("#tab-run");
+    // Nothing to go back through yet.
+    assert.ok(await page.isHidden("#replay"));
+    mark = await lib.statusMark(page);
+    await page.click("#run");
+    await lib.waitStep(page, 40);
+    assert.ok(await page.isHidden("#replay"), "a scrubber while the run goes on");
+    await page.click("#run");
+    await lib.waitStatus(page, "Paused", { since: mark });
+    // Paused: back to the start of the run, the stats and the gather's line following.
+    assert.ok(await page.isVisible("#replay"), "no scrubber when paused");
+    const [paused] = await lib.steps(page);
+    await scrub(page, 0);
+    assert.equal((await lib.steps(page))[0], 0);
+    assert.match(await page.textContent("#stat-time"), /^0\.000 \/ 0\.3\d\d s$/);
+    assert.match(await page.textContent("#scrub-time"), /^0\.000 s$/);
+    assert.ok(await page.isHidden("#play-overlay"), "the play button covers a picture of the replay");
+    // Resume goes on from where the run is, live.
+    mark = await lib.statusMark(page);
+    await page.click("#run");
+    await lib.waitStatus(page, "Running", { since: mark });
+    assert.ok(await page.isHidden("#replay"));
+    assert.ok((await lib.steps(page))[0] >= paused, "Resume shows the replay's step, not the run's");
+    await lib.waitStatus(page, "Done", { since: mark });
+    // Done: the middle of the run is another picture, at a time between its start and end.
+    assert.ok(await page.isVisible("#replay"), "no scrubber when done");
+    const last = await lib.canvasHash(page, "#section");
+    const [, total] = await lib.steps(page);
+    await scrub(page, 0.5);
+    const [step] = await lib.steps(page);
+    assert.ok(step > 0 && step < total, `the middle of the replay is step ${step} of ${total}`);
+    const [time, duration] = (await page.textContent("#stat-time")).split("/").map(parseFloat);
+    assert.ok(time > 0 && time < duration, `the middle of the replay is at ${time} s of ${duration}`);
+    assert.notEqual(await lib.canvasHash(page, "#section"), last, "the middle of the run looks like its end");
+    await lib.screenshot(page, "replay-middle");
+    // Loop plays it round.
+    await page.click("#loop");
+    assert.equal(await page.getAttribute("#loop", "aria-pressed"), "true");
+    const seen = new Set();
+    for (let i = 0; i < 20 && seen.size < 3; i++) {
+      seen.add(await page.inputValue("#scrub"));
+      await lib.sleep(100);
+    }
+    assert.ok(seen.size >= 3, `the loop showed ${seen.size} pictures`);
+    await page.click("#loop");
+    assert.equal(await page.getAttribute("#loop", "aria-pressed"), "false");
+    // A new set-up has nothing to replay.
+    mark = await lib.statusMark(page);
+    await page.click("#reset");
+    await lib.waitStatus(page, "Ready to run", { since: mark });
+    assert.ok(await page.isHidden("#replay"));
+    assert.equal((await lib.steps(page))[0], 0);
+  }),
+);
+
+/// Moves the replay's scrubber to `fraction` of the way through it.
+async function scrub(page, fraction) {
+  await page.$eval(
+    "#scrub",
+    (input, fraction) => {
+      input.value = String(Math.round(fraction * Number(input.max)));
+      input.dispatchEvent(new Event("input", { bubbles: true }));
+    },
+    fraction,
+  );
+}
+
 test("shows a configuration error and won't run it", SLOW, () =>
   withPage("error", { expectError: true }, async (page) => {
     await lib.waitReady(page);

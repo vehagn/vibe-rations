@@ -127,7 +127,8 @@ export class Scheduler {
     }
     const [section, gather = null] = await Promise.all(pictures);
     if (sim !== this.sim) return close([section, gather]);
-    this.send({ ...progress, section, gather }, [section.bitmap, ...(gather ? [gather.bitmap] : [])]);
+    // With the view they were drawn in: the page's replay keeps the pictures of one view.
+    this.send({ ...progress, view: v, section, gather }, [section.bitmap, ...(gather ? [gather.bitmap] : [])]);
   }
 
   /// What `use(files)` returns for the model files `toml` names, which are freed afterwards,

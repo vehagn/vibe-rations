@@ -485,7 +485,7 @@ export class RemoteSolver {
       throw e;
     }
     if (!current()) return close([section, gather]);
-    this.send({ ...progress, section, clip: Number(response.headers.get("X-Clip")), gather });
+    this.send({ ...progress, view: v, section, clip: Number(response.headers.get("X-Clip")), gather });
   }
 }
 

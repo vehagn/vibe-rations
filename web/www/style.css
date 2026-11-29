@@ -488,6 +488,47 @@ kbd {
   white-space: nowrap;
 }
 
+/* The replay: back through the run's pictures, or round them in a loop. */
+.replay {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  width: min(100%, 560px);
+  margin: 10px auto 0;
+}
+
+.replay input[type="range"] {
+  flex: 1;
+  min-width: 0;
+  margin: 0;
+}
+
+.replay output {
+  min-width: 4.6em;
+  font-size: 13px;
+  text-align: right;
+}
+
+button.loop {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 4px 10px 4px 8px;
+  font-size: 13px;
+}
+
+button.loop svg {
+  width: 16px;
+  height: 16px;
+  fill: currentColor;
+}
+
+button.loop[aria-pressed="true"] {
+  background: var(--ink);
+  border-color: var(--ink);
+  color: var(--bg);
+}
+
 .legend {
   display: flex;
   align-items: center;

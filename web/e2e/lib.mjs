@@ -183,6 +183,16 @@ export function canvasColours(page, selector) {
   });
 }
 
+/// A hash of every pixel of a canvas: two pictures that differ anywhere hash apart.
+export function canvasHash(page, selector) {
+  return page.$eval(selector, (canvas) => {
+    const { data } = canvas.getContext("2d").getImageData(0, 0, canvas.width, canvas.height);
+    let hash = 2166136261;
+    for (let i = 0; i < data.length; i++) hash = Math.imul(hash ^ data[i], 16777619);
+    return hash >>> 0;
+  });
+}
+
 /// The mean relative luminance (0 black, 1 white; WCAG's) of a canvas's middle half, where a
 /// section's picture is: about 1 for a light map's quiet wavefield, near 0.1 for the dark map.
 export function meanLuminance(page, selector) {

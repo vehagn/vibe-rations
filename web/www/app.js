@@ -20,6 +20,7 @@ import { initForm, newConfiguration, refreshForm, settings } from "./form.js";
 import { initCommands, nameCommands, refreshCommands } from "./commands.js";
 import * as fwi from "./fwi.js";
 import { aspectOf, clearCanvas, colourBar, fitHeight, gatherAxes, MARKER, plot } from "./plot.js";
+import { Replay, budgetFor } from "./replay.js";
 import {
   $,
   el,
@@ -55,9 +56,16 @@ const state = {
   info: null,
   running: false,
   view: { field: "vz", plane: "xz", index: 0, gain: 1, gather: null, gatherRows: 600, map: schemeMap() },
-  section: null,
+  // The run's sections so far, {step, time, clip, bitmap, …} (replay.js), the newest on the
+  // screen unless `scrub` (an index) picks another, all of the view `replayView` names; and
+  // the replay playing in a loop, if it is.
+  replay: new Replay(budgetFor(navigator.deviceMemory)),
+  scrub: null,
+  replayView: null,
+  loop: null,
   gather: null,
-  clip: 0,
+  // The run's progress as the solver last sent it.
+  progress: null,
   step: 0,
   totalSteps: 0,
   // The configuration the solver has set up, to tell edits from it, and the one it is setting
@@ -218,6 +226,7 @@ const on = {
     if (running) setStatus("running", "Running");
     else if (state.done) setStatus("done", "Done");
     else if (state.info) setStatus("ready", state.step > 0 ? "Paused" : "Ready to run");
+    syncReplay();
   },
   frame(f) {
     // Frames sent while a set-up is under way are the replaced run's, sent before the solver
@@ -227,11 +236,16 @@ const on = {
       f.gather?.bitmap.close();
       return;
     }
-    // Without live pictures, progress only: the last pictures stay.
+    // Without live pictures, progress only: the last pictures stay. The replay holds the
+    // sections, and closes them; pictures of another view start it again.
     if (f.section) {
-      state.section?.bitmap.close();
-      state.section = f.section;
-      state.clip = f.clip;
+      const view = viewKey(f.view ?? state.view);
+      if (view !== state.replayView) {
+        state.replay.restart();
+        state.replayView = view;
+        toLive();
+      }
+      state.replay.add({ step: f.step, time: f.time, clip: f.clip, ...f.section });
     }
     if (f.gather) {
       state.gather?.bitmap.close();
@@ -447,11 +461,8 @@ function load(toml, { fresh = false } = {}) {
   state.loading = toml;
   state.loadingAs = shownAs();
   markEdited();
-  // The pictures of the run before go with it, set-up or not, and their scale.
-  state.section?.bitmap.close();
-  state.gather?.bitmap.close();
-  state.section = state.gather = null;
-  state.clip = 0;
+  // The pictures of the run before go with it, set-up or not, their scale and their replay.
+  clearPictures();
   draw();
   $("#run").disabled = true;
   setStatus("busy", "Setting up");
@@ -664,9 +675,7 @@ $("#live").addEventListener("change", sendLive);
 document.addEventListener("visibilitychange", sendLive);
 $("#server-runs").addEventListener("change", (e) => {
   if (!e.target.value) return;
-  state.section?.bitmap.close();
-  state.gather?.bitmap.close();
-  state.section = state.gather = null;
+  clearPictures();
   setStatus("busy", "Attaching");
   worker.postMessage({ type: "attach", id: e.target.value });
   e.target.value = "";
@@ -699,7 +708,8 @@ function syncRunControls() {
   const run = $("#run");
   const label = run.textContent;
   const overlay = $("#play-overlay");
-  overlay.hidden = run.disabled || state.running || state.done;
+  // Not over a picture of the replay: Run, Space or the run bar resume from where the run is.
+  overlay.hidden = run.disabled || state.running || state.done || replaying();
   overlay.setAttribute("aria-label", label);
   const play = $("#run-bar-play");
   play.disabled = run.disabled;
@@ -709,11 +719,20 @@ function syncRunControls() {
 
 /// Asks the solver to run or pause; the answer to the latest request carries its id.
 function ask(type) {
-  // Running again: what went wrong before (a solver started again, say) is past.
-  if (type === "run") clearError();
+  // Running again: what went wrong before (a solver started again, say) is past, and the
+  // picture is the run's own again, not one of its replay.
+  if (type === "run") {
+    clearError();
+    if (state.scrub !== null || state.loop) {
+      toLive();
+      draw();
+      updateProgress(state.progress);
+    }
+  }
   state.running = type === "run";
   state.asked = (state.requests += 1);
   worker.postMessage({ type, id: state.asked });
+  syncReplay();
 }
 document.addEventListener("keydown", (e) => {
   if (e.key === " " && !["TEXTAREA", "INPUT", "SELECT", "BUTTON"].includes(document.activeElement?.tagName)) {
@@ -724,7 +743,8 @@ document.addEventListener("keydown", (e) => {
 });
 $("#download-section").addEventListener("click", () => {
   const { field, plane, index } = state.view;
-  $("#section").toBlob((blob) => download(blob, `${field}_${plane}${index}_${String(state.step).padStart(6, "0")}.png`));
+  const step = shown()?.step ?? state.step;
+  $("#section").toBlob((blob) => download(blob, `${field}_${plane}${index}_${String(step).padStart(6, "0")}.png`));
 });
 $("#download-traces").addEventListener("click", () => {
   if (state.view.gather) worker.postMessage({ type: "npy", component: state.view.gather });
@@ -741,13 +761,15 @@ new ResizeObserver(() => {
 function draw() {
   drawSection();
   drawGather();
+  syncReplay();
 }
 
 function drawSection() {
-  const { info, section, view } = state;
+  const { info, view } = state;
+  const section = shown();
   const canvas = $("#section");
   // No scale before there is a wavefield to scale, and no key without a picture.
-  $("#section-legend").hidden = !(info && section && state.clip > 0);
+  $("#section-legend").hidden = !(info && section?.clip > 0);
   $("#key").hidden = !(info && section);
   // Nothing set up: no title for a picture there isn't.
   if (!info) $("#section-title").textContent = "Wavefield";
@@ -773,7 +795,7 @@ function drawSection() {
     markers,
     format: formatLength,
   });
-  if (state.clip > 0) drawLegend(view.field);
+  if (section.clip > 0) drawLegend(view.field, section.clip);
   drawKey(info, markers);
   $("#section-title").textContent =
     ny === 1
@@ -798,7 +820,7 @@ darkScheme.addEventListener("change", () => {
 
 /// The colour scale: the map's colours, ticks at ±clip, ±clip/4 (half colour, under the
 /// square root) and 0, from Rust's `image::ticks`, and what the colours mean.
-function drawLegend(field) {
+function drawLegend(field, clip) {
   const map = colourMap();
   const bar = $("#legend-bar");
   if (bar.dataset.map !== map.name) {
@@ -807,7 +829,7 @@ function drawLegend(field) {
   }
   const unit = UNITS[field];
   $("#legend-ticks").replaceChildren(
-    ...ticks(state.clip, "sqrt").map((t) => el("span", { textContent: `${t.si}${unit}`, style: `left: ${100 * t.position}%` })),
+    ...ticks(clip, "sqrt").map((t) => el("span", { textContent: `${t.si}${unit}`, style: `left: ${100 * t.position}%` })),
   );
   writeText($("#legend-caption"), `${field}: ${MEANING[field]} · colour ∝ √|${field}|`);
   $("#legend-caption").title = "The colour follows the square root of the value, so that weak waves show beside strong ones";
@@ -848,7 +870,98 @@ function drawGather() {
     smooth: false,
     markers: [],
     format: formatLength,
+    // A picture of the replay: the moment it shows, across the traces.
+    cursor: replaying() ? shown()?.time : undefined,
   });
+}
+
+// ---------------------------------------------------------------------------- replay
+
+/// What tells one view's pictures from another's.
+const viewKey = (v) => [v.field, v.plane, v.index, v.gain, v.map].join(" ");
+
+/// The section on the screen: the newest, or the replay's picture scrubbed to; null if none.
+const shown = () => (state.scrub === null ? state.replay.last : state.replay.at(state.scrub));
+
+/// Whether a picture of the replay is on the screen rather than the run as it stands.
+const replaying = () => state.scrub !== null || state.loop !== null;
+
+/// Drops every picture: a new run, or none.
+function clearPictures() {
+  toLive();
+  state.replay.clear();
+  state.replayView = null;
+  state.gather?.bitmap.close();
+  state.gather = null;
+}
+
+/// Back to the newest picture, the loop stopped.
+function toLive() {
+  stopLoop();
+  state.scrub = null;
+}
+
+/// Shows the replay's `i`th picture (the newest: the run as it stands).
+function scrubTo(i) {
+  state.scrub = i >= state.replay.length - 1 && !state.loop ? null : i;
+  drawSection();
+  drawGather();
+  updateProgress(state.progress);
+  syncReplay();
+  syncRunControls();
+}
+
+/// The scrubber and Loop: while the run is paused or done, with pictures to go back through.
+function syncReplay() {
+  const replay = state.replay;
+  const show = Boolean(state.info) && !state.running && replay.length > 1 && (state.done || state.step > 0);
+  $("#replay").hidden = !show;
+  if (!show) return;
+  const scrub = $("#scrub");
+  scrub.max = replay.length - 1;
+  scrub.value = state.scrub ?? replay.length - 1;
+  const frame = shown();
+  const text = `${frame.time.toFixed(3)} s`;
+  writeText($("#scrub-time"), text);
+  scrub.setAttribute("aria-valuetext", `${text}, step ${frame.step}`);
+  $("#loop").setAttribute("aria-pressed", String(state.loop !== null));
+}
+
+$("#scrub").addEventListener("input", (e) => {
+  stopLoop();
+  scrubTo(Number(e.target.value));
+});
+$("#loop").addEventListener("click", () => (state.loop ? stopLoop({ settle: true }) : startLoop()));
+
+/// Plays the replay again and again from where the scrubber is: through its time evenly
+/// (the pictures kept may be sparser early on), over a few seconds, holding the last a moment.
+function startLoop() {
+  const replay = state.replay;
+  if (replay.length < 2) return;
+  const [first, last] = [replay.at(0).time, replay.last.time];
+  const seconds = Math.min(8, Math.max(3, replay.length / 30));
+  const hold = 0.6;
+  const at = state.scrub === null ? 0 : (replay.at(state.scrub).time - first) / (last - first || 1);
+  const t0 = performance.now() - at * seconds * 1000;
+  const loop = { frame: 0 };
+  state.loop = loop;
+  const tick = (now) => {
+    if (state.loop !== loop) return;
+    const t = ((now - t0) / 1000) % (seconds + hold);
+    const i = replay.find(first + Math.min(1, t / seconds) * (last - first));
+    if (i !== state.scrub) scrubTo(i);
+    loop.frame = requestAnimationFrame(tick);
+  };
+  scrubTo(replay.find(first + at * (last - first)));
+  loop.frame = requestAnimationFrame(tick);
+}
+
+/// Stops the loop; `settle`: on the picture it shows (the newest is the run as it stands).
+function stopLoop({ settle = false } = {}) {
+  if (!state.loop) return;
+  cancelAnimationFrame(state.loop.frame);
+  state.loop = null;
+  if (settle) scrubTo(state.scrub ?? state.replay.length - 1);
 }
 
 // ---------------------------------------------------------------------------- panels
@@ -896,19 +1009,22 @@ function showInfo(info) {
   $("#warnings").replaceChildren(...info.warnings.map((w) => el("li", { textContent: w })));
 }
 
-/// The run's progress; none (null) when nothing is set up.
+/// The run's progress; none (null) when nothing is set up. The time and step are those of the
+/// picture on the screen, which may be one of the replay's.
 function updateProgress(progress) {
+  state.progress = progress;
   if (!progress) {
     $("#progress").value = $("#run-bar-progress").value = 0;
     for (const id of ["#stat-time", "#stat-step", "#stat-speed", "#stat-left", "#run-bar-time"]) $(id).textContent = "–";
     return;
   }
-  const { step, totalSteps, time, speed, paced } = progress;
+  const { step, totalSteps, speed, paced } = progress;
   $("#progress").value = $("#run-bar-progress").value = totalSteps ? step / totalSteps : 0;
   const duration = state.info?.duration ?? 0;
-  $("#stat-time").textContent = `${time.toFixed(3)} / ${duration.toFixed(3)} s`;
-  $("#run-bar-time").textContent = `${time.toFixed(2)} / ${duration.toFixed(2)} s`;
-  $("#stat-step").textContent = `${step} / ${totalSteps}`;
+  const at = replaying() ? shown() : progress;
+  $("#stat-time").textContent = `${at.time.toFixed(3)} / ${duration.toFixed(3)} s`;
+  $("#run-bar-time").textContent = `${at.time.toFixed(2)} / ${duration.toFixed(2)} s`;
+  $("#stat-step").textContent = `${at.step} / ${totalSteps}`;
   // A small run watched is slowed to be seen (scheduler.js): its speed says so, not how fast
   // the machine is.
   $("#stat-speed").textContent = paced ? "paced to watch" : speed > 0 ? `${speed.toFixed(0)} Mcells/s` : "–";
