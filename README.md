@@ -87,7 +87,7 @@ about 256 MB of pictures, every other one once that is full, so the whole run st
 they are pictures, so a change of view starts them afresh. On a dark page (the system's dark
 mode) the pictures are drawn in a dark colour map, blue and red out of the panel's own colour,
 rather than the command line's blue, white and red. The list of examples gives each one's
-size ("Explosion 2D · 6.8 k nodes · 1.36 MiB"; the memory of one whose model is in files
+size ("Explosion 2D · 6.8 k nodes · 1.19 MiB"; the memory of one whose model is in files
 once it has been set up), and an example says what to look for in its run (its `# Look for:`
 paragraph).
 The visitor's computer does all the work, in a Web Worker; the server only hands out files,
@@ -153,7 +153,7 @@ traps) is replaced by a new one, which sets up the configuration again. `?thread
 first snapshot (`layered`: $v_z$ at the surface), the $x$–$z$ plane through the source
 without one. Measured on a 10-core Apple Silicon Mac with the explosion
 example: one thread 51 Mcell/s, ten threads 234 Mcell/s. The 2D examples (`explosion-2d`,
-first in the list, `layered-2d` and `marmousi2-2d`) take from 8 million to 160 million cell
+first in the list, `layered-2d` and `marmousi2-2d`) take from 6 million to 160 million cell
 updates: seconds even on one thread.
 
 An example may take its model from `.npy` files (`[model.files]`): `web/build.sh` copies them
@@ -218,8 +218,8 @@ works on the whole record, and cutting it while the tail is still loud spreads e
 the trace (see the research log's "A 2D solver"), or turn it off
 (`remove_time_dispersion = false`, stepping at 0.3 of the limit), which also keeps the
 snapshots free of time error. The 2D examples do that, and each runs in seconds:
-`examples/explosion-2d.toml` (explosion.toml's vertical section, 6.8 k nodes and 1,236
-steps; first in the web page's list), `examples/layered-2d.toml` (a force under soft sediments
+`examples/explosion-2d.toml` (explosion.toml's vertical section, 6.8 k nodes and 927
+steps to 0.6 s, when the last waves are in the absorbing layers; first in the web page's list), `examples/layered-2d.toml` (a force under soft sediments
 over two crustal layers: surface waves trapped in the sediments, dispersed in the gather)
 and `examples/marmousi2-2d.toml` (Marmousi2's central 6 km, below).
 

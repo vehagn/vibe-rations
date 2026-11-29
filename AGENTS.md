@@ -831,8 +831,13 @@ doesn't show.
   is hidden and gets throttled (down to 6–7 Mcell/s), so only measure speed with it visible.
 - **Web rendering:** sections are interpolated (bilinear, on values) up to ~600 px before
   colouring, because interpolating colours left dotted white zero crossings. The colour
-  scale never drops below 5% of the largest it has had this run, so the picture fades as
-  energy leaves instead of blowing up the residue. Drawing a section costs ~2 ms. **Small
+  scale never drops below 20% of the largest it has had this run, so the picture fades as
+  energy leaves instead of blowing up the residue (at 5%, under the square root, the 2D
+  explosion's residue drew as pastel blotches looking like a wavefield), nor below 1e-4 of the
+  field's largest value anywhere on the grid, so a plane the wave hasn't reached (layered's
+  surface, a kilometre above its source) draws blank rather than its stencil precursors and
+  round-off, 20–40 orders of magnitude down, at full colour (`view.rs`, `CLIP_MEMORY`,
+  `CLIP_OF_THE_GRID`). Drawing a section costs ~2 ms. **Small
   runs are paced** (`scheduler.js`, 2026-11-29): watched, a run takes at least 480 pictures,
   60 a second at most, since `explosion-2d.toml`'s 1,236 steps were over in four 50 ms chunks;
   the speed then reads "paced to watch", and with live pictures off nothing is paced. **Colour

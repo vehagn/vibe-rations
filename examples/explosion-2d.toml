@@ -1,5 +1,5 @@
 # An explosion 300 m under a free surface in 2D: the x–z plane through explosion.toml's
-# source, with a line source along y. 8 million cell updates: under a second.
+# source, with a line source along y. 6 million cell updates: under a second.
 #
 # Look for: the P wave's circle growing from the source; where it meets the free surface it
 # reflects as a P wave and converts into a slower S wave trailing behind it, and all of them
@@ -17,7 +17,8 @@ points = [101, 1, 67]  # nodes along x, y and z; one along y makes it 2D
 spacing = 12.0         # metres: 4.8 points per shortest S wavelength
 
 [time]
-duration = 0.8  # seconds; dt follows from the stability limit (see `just check`)
+duration = 0.6  # seconds, until the last waves are in the layers; dt follows from the
+                # stability limit (see `just check`)
 
 # A 2D trace's tail never ends, so the time-dispersion transform, the default, would need a
 # record well past the last arrival to work (README, "2D runs"). Without it the step drops to

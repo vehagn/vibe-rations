@@ -53,8 +53,13 @@ pub struct View {
 const SECTION_PIXELS: usize = 600;
 
 /// A colour scale never drops below this share of the largest one the field has had, so the
-/// picture fades as the waves leave rather than blowing up what little is left.
-const CLIP_MEMORY: f32 = 0.05;
+/// picture fades as the waves leave rather than blowing up what little is left. The colour
+/// follows √(value/clip), which lifts weak values, so the share must be larger than it would
+/// be on a linear scale: at 0.05 what `explosion-2d.toml`'s waves left behind, once they had
+/// gone, drew as a wavefield of pastel blotches (its last picture at 0.8 s), and at 0.2 it
+/// draws at half that colour, while waves leaving through the layers at 0.15 of the largest
+/// scale still draw at nearly 90% (`the_first_run_ends_on_its_waves`).
+const CLIP_MEMORY: f32 = 0.2;
 
 /// Nor below this share of the field's largest value anywhere on the grid: a plane the wave
 /// hasn't reached yet (the surface over a deep source) holds only the stencil's precursors
@@ -1055,6 +1060,60 @@ mod tests {
         // Through the source, the wave itself sets the scale.
         let through = v.section("vz", "xz", 10, 1.0, Map::Classic).unwrap();
         assert!(through.clip > f.clip, "{} against {}", through.clip, f.clip);
+    }
+
+    /// The page's first run, `explosion-2d.toml`, drawn as the page draws it (a picture every
+    /// few steps), ends on its waves leaving through the layers, which its last picture draws
+    /// at over half colour (they were gone by its 0.8 s before: it ended on what they left);
+    /// run on until they have gone, what they leave draws faintly, at under a tenth of full
+    /// colour (0.14 with `CLIP_MEMORY` at 0.05, which made it look like a wavefield).
+    #[test]
+    fn the_first_run_ends_on_its_waves() {
+        let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("examples/explosion-2d.toml");
+        let text = std::fs::read_to_string(path).unwrap();
+        // The strongest colour of the last picture inside the layers and in them.
+        let last_picture = |cfg: Config| {
+            let mut v = View::new(Simulation::new(&cfg, Path::new(".")).unwrap());
+            let mut clip = 0.0;
+            while v.advance(4, None).unwrap() > 0 {
+                clip = v.section("vz", "xz", 0, 1.0, Map::Classic).unwrap().clip;
+            }
+            let capture = Snapshot {
+                component: Component::Vz,
+                plane: PlaneKind::Xz,
+                index: 0,
+                every: 1,
+                png: false,
+                npy: false,
+                clip: None,
+            }
+            .capture(&v.sim.solver);
+            let [nx, _, nz] = v.sim.solver.grid.n;
+            let w = cfg.boundary.pml_width;
+            let (mut inside, mut layers) = (0.0f32, 0.0f32);
+            for k in 0..nz {
+                for i in 0..nx {
+                    let colour = (capture.values[k * nx + i].abs() / clip).sqrt().min(1.0);
+                    let strongest = if i < w || i >= nx - w || k >= nz - w {
+                        &mut layers
+                    } else {
+                        &mut inside
+                    };
+                    *strongest = strongest.max(colour);
+                }
+            }
+            (inside, layers)
+        };
+        let cfg = Config::from_toml(&text).unwrap();
+        let (_, layers) = last_picture(cfg.clone());
+        assert!(layers > 0.5, "the waves in the layers at {layers}");
+        let mut on = cfg;
+        on.time.duration = 0.8;
+        let (inside, layers) = last_picture(on);
+        assert!(
+            inside.max(layers) < 0.1,
+            "what the waves left at {inside} inside the layers, {layers} in them"
+        );
     }
 
     #[test]

@@ -98,7 +98,7 @@ solver…". Check:
 - **Replay:** paused or done, the scrubber under the section goes back through the run (the
   stats, the run bar's time and a dashed line across the gather follow it), Loop plays it
   round, Run or Resume goes back live, and a new set-up or a change of view clears it;
-- **Examples:** the list reads "Explosion 2D · 6.8 k nodes · 1.36 MiB" (sized after the
+- **Examples:** the list reads "Explosion 2D · 6.8 k nodes · 1.19 MiB" (sized after the
   first set-up), the Marmousi2 ones without memory until set up, and each example's "Look
   for" box says what to watch.
 

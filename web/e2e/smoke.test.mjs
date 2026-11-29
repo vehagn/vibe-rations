@@ -408,7 +408,7 @@ test("on a phone the run bar keeps play and pause at hand", SLOW, () =>
     await lib.waitStatus(page, "Running", { since: mark });
     await lib.waitStep(page, 10);
     assert.equal(await page.getAttribute("#run-bar-play", "aria-label"), "Pause");
-    assert.match(await page.textContent("#run-bar-time"), /^\d+\.\d\d \/ 0\.80 s$/);
+    assert.match(await page.textContent("#run-bar-time"), /^\d+\.\d\d \/ 0\.60 s$/);
     mark = await lib.statusMark(page);
     await page.click("#run-bar-play");
     await lib.waitStatus(page, "Paused", { since: mark });
