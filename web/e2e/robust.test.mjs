@@ -491,6 +491,8 @@ test("the misfit chart follows the window's size", SLOW, () =>
     mark = await lib.statusMark(page);
     await page.click("#fwi-run");
     await lib.waitStatus(page, "Inversion done", { since: mark, timeout: 120_000 });
+    // A live region announces each status once, not once per unit of the inversion.
+    assert.deepEqual((await page.evaluate(() => window.__statuses)).slice(mark), ["Inverting", "Inversion done"]);
     assert.ok(await page.isVisible("#misfit"), "no misfit chart");
     // Its pixels match its box, before and after the window narrows.
     const fits = () => page.$eval("#misfit", (c) => [c.width, Math.round(c.getBoundingClientRect().width)]);
@@ -569,7 +571,13 @@ test("the status lines are announced, and the pulse keeps still for reduced moti
       assert.equal(await page.getAttribute(id, "aria-live"), "polite", id);
     }
     await lib.waitReady(page);
-    const mark = await lib.statusMark(page);
+    // Each status is written once: a live region may announce text written again unchanged.
+    let mark = await lib.statusMark(page);
+    await page.click("#reset");
+    await lib.waitStatus(page, "Ready to run", { since: mark });
+    await lib.sleep(300);
+    assert.deepEqual((await page.evaluate(() => window.__statuses)).slice(mark), ["Setting up", "Ready to run"]);
+    mark = await lib.statusMark(page);
     await page.click("#run");
     await lib.waitStatus(page, "Running", { since: mark });
     const pulse = () => page.$eval("#status", (s) => getComputedStyle(s, "::before").animationName);

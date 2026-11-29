@@ -5,7 +5,7 @@
 
 import { editConfig, readSettings, synthetic } from "./config.js";
 import { aspectOf, clearCanvas, fitHeight, misfitChart, plot } from "./plot.js";
-import { $, el, download, formatLength, formatSigned, showMemory } from "./util.js";
+import { $, el, download, formatLength, formatSigned, showMemory, writeText } from "./util.js";
 
 const NORMAL_AXIS = { xy: 2, xz: 1, yz: 0 };
 const UNITS = { vp: "m/s", vs: "m/s", rho: "kg/m³" };
@@ -162,7 +162,8 @@ export function showStatus({ status, running, cleared }) {
   $("#fwi-stop").textContent = resumable ? "Continue" : "Stop";
   $("#fwi-download").disabled = !s?.unknowns;
   $("#fwi-progress").value = s ? s.done / s.units : 0;
-  $("#fwi-stage").textContent = s ? describe(s, running) : running ? "Setting up" : "";
+  // A live region: unchanged text isn't written again, so it isn't announced again.
+  writeText($("#fwi-stage"), s ? describe(s, running) : running ? "Setting up" : "");
   const history = s?.history ?? [];
   $("#fwi-history").hidden = s?.starting_misfit == null;
   if (s?.starting_misfit != null) {
@@ -295,7 +296,7 @@ export function showEstimate({ id, memory, error }) {
 function showError(message) {
   const box = $("#fwi-stage");
   if (message) {
-    box.textContent = message;
+    writeText(box, message);
     box.classList.add("warn");
   } else if (box.classList.contains("warn")) {
     box.textContent = "";

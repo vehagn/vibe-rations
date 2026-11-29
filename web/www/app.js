@@ -20,6 +20,7 @@ import {
   formatLength,
   formatValue,
   showMemory,
+  writeText,
 } from "./util.js";
 
 const UNITS = { vx: "m/s", vy: "m/s", vz: "m/s", p: "Pa" };
@@ -723,10 +724,12 @@ function updateProgress(progress) {
   $("#stat-left").textContent = Number.isFinite(left) && step < totalSteps ? formatDuration(left) : "–";
 }
 
+/// The status line, a live region: the same text again isn't written, or a screen reader may
+/// announce it again (server mode reports "Running" on every poll).
 function setStatus(kind, text) {
   const status = $("#status");
   status.dataset.kind = kind;
-  status.textContent = text;
+  writeText(status, text);
   status.title = "";
 }
 

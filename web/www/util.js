@@ -11,6 +11,14 @@ export function el(tag, props = {}, children = []) {
   return e;
 }
 
+/// Sets a node's text, unless it already reads so; whether it changed. For live regions
+/// (role="status"): some screen readers announce text written again, even unchanged.
+export function writeText(node, text) {
+  if (node.textContent === text) return false;
+  node.textContent = text;
+  return true;
+}
+
 /// Bytes for people, as the solver writes them: B, KiB, MiB or GiB.
 export function formatBytes(bytes) {
   const units = ["B", "KiB", "MiB", "GiB"];

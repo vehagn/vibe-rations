@@ -11,7 +11,17 @@ import {
   formatLength,
   formatSigned,
   formatValue,
+  writeText,
 } from "../www/util.js";
+
+test("text is written only when it changes", () => {
+  // A node that counts its writes, as a live region would announce them.
+  const node = { writes: 0, text: "", get textContent() { return this.text; }, set textContent(t) { this.writes += 1; this.text = t; } };
+  assert.equal(writeText(node, "Running"), true);
+  assert.equal(writeText(node, "Running"), false);
+  assert.equal(writeText(node, "Done"), true);
+  assert.deepEqual([node.text, node.writes], ["Done", 2]);
+});
 
 test("bytes in binary units, as the solver writes them", () => {
   assert.equal(formatBytes(0), "0 B");
