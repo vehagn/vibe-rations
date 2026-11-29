@@ -286,7 +286,7 @@ async function loadExamples() {
     if (!response.ok) throw new Error(`HTTP ${response.status}`);
     files = await response.json();
   } catch (e) {
-    showError(`The list of examples didn't load (${e.message ?? e}): write a configuration under Settings and apply it`);
+    showError(`The list of examples didn't load (${e.message ?? e}): write a configuration in the Configuration (TOML) box under Settings and apply it`);
     return;
   }
   for (const file of files) {

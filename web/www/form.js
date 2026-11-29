@@ -71,16 +71,20 @@ export function initForm(h) {
   }
   $("#layer-add").addEventListener("click", addLayer);
   $("#sphere-add").addEventListener("click", addSphere);
+  // Disabled until there is a configuration to show: an edit needs one to write into.
+  refreshForm(hooks.text());
 }
 
-/// Shows what `text` sets; a configuration that doesn't parse leaves the form as it was,
-/// disabled, with the reason.
+/// Shows what `text` sets; a configuration that doesn't parse (or none) leaves the form as it
+/// was, disabled, with the reason.
 export function refreshForm(text) {
   let s;
   try {
     s = readSettings(text);
   } catch (e) {
-    $("#settings-error").textContent = `The form follows the configuration once it reads: ${e.message ?? e}`;
+    $("#settings-error").textContent = text.trim()
+      ? `The form follows the configuration once it reads: ${e.message ?? e}`
+      : "The form follows the configuration once there is one: write it in the Configuration (TOML) box below, or choose an example";
     $("#settings-error").hidden = false;
     setDisabled(true);
     return null;

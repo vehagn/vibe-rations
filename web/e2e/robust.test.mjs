@@ -164,7 +164,12 @@ test("without the list of examples the page says so and still runs a configurati
     async (page) => {
       await lib.waitStatus(page, "Solver ready", { error: true, timeout: 20_000 });
       await page.waitForSelector("#error:not([hidden])");
-      assert.match(await page.textContent("#error"), /list of examples/);
+      assert.match(await page.textContent("#error"), /list of examples.*Configuration \(TOML\)/);
+      // Nothing to show yet: the form waits for a configuration, and says so.
+      await page.click("#tab-settings");
+      const nx = '[data-path="grid.points"][data-index="0"]';
+      assert.ok(await page.isDisabled(nx), "the form is enabled with nothing to edit");
+      assert.match(await page.textContent("#settings-error"), /once there is one/);
       // A configuration that fails, with nothing set up before it: nothing to revert to, so
       // no Revert, which would empty the editor.
       const bad = tiny.replace(/^duration =/m, "durration =");
@@ -178,6 +183,10 @@ test("without the list of examples the page says so and still runs a configurati
       await lib.applyConfig(page, tiny);
       await lib.waitStatus(page, "Ready to run", { since: mark, error: true });
       assert.ok(await page.isHidden("#error"));
+      // And the form edits it.
+      await page.fill(nx, "45");
+      await page.press(nx, "Tab");
+      assert.match(await page.inputValue("#editor"), /^points = \[45, 41, 31\]/m);
     },
   ),
 );
