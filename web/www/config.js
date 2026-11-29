@@ -25,5 +25,9 @@ export const modelOf = (text) => wasm.modelOf(text);
 /// in their inversion alone. Throws if it isn't valid TOML.
 export const forwardPart = (text) => wasm.forwardPart(text);
 
+/// The configuration `text` with the [inversion] of `from` in place of its own (none if `from`
+/// has none): the run of one with the inversion of the other. Throws if either isn't valid TOML.
+export const withInversionOf = (text, from) => wasm.withInversionOf(text, from);
+
 /// {start, truth}: the two configurations of an inversion of synthetic data.
 export const synthetic = (text, truth, observed) => JSON.parse(wasm.synthetic(text, truth, observed));

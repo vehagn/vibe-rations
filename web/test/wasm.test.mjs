@@ -68,6 +68,15 @@ test("forwardPart leaves out the inversion and nothing else", () => {
   assert.throws(() => wasm.forwardPart("points = [1"), /valid TOML/);
 });
 
+test("withInversionOf puts one configuration's inversion into another", () => {
+  const fwi = wasm.editConfig(explosion, JSON.stringify([{ path: "inversion.observed", value: "observed" }]));
+  const run = wasm.editConfig(fwi, JSON.stringify([{ path: "time.duration", value: 0.5 }]));
+  // Revert: the run as set up, the inversion as edited.
+  assert.equal(wasm.withInversionOf(explosion, run), fwi);
+  assert.equal(wasm.withInversionOf(fwi, explosion), explosion);
+  assert.throws(() => wasm.withInversionOf(explosion, "points = [1"), /valid TOML/);
+});
+
 test("Simulator.estimateMemory gives the parts, the peak and the limit set-up refuses at", () => {
   const files = new wasm.ModelFiles();
   try {

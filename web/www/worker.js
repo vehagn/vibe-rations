@@ -26,10 +26,16 @@ async function modelFiles({ Simulator, ModelFiles }, toml) {
     for (const name of Simulator.modelFiles(toml)) {
       const url = new URL(name, examples).href;
       if (!fetched.has(url)) {
-        const bytes = fetch(url).then(async (r) => {
-          if (!r.ok) throw new Error(`fetching the model file ${name}: ${r.status} ${r.statusText}`);
-          return new Uint8Array(await r.arrayBuffer());
-        });
+        const bytes = fetch(url)
+          .then(async (r) => {
+            if (!r.ok) throw new Error(`${r.status} ${r.statusText}`);
+            return new Uint8Array(await r.arrayBuffer());
+          })
+          // An answer that isn't the file, or none at all (fetch's TypeError, "Failed to
+          // fetch"): say which file.
+          .catch((e) => {
+            throw new Error(`fetching the model file ${name}: ${e?.message ?? e}`);
+          });
         fetched.set(url, bytes);
         bytes.catch(() => fetched.delete(url));
       }

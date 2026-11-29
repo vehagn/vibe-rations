@@ -558,6 +558,74 @@ pub fn forward_part(text: &str) -> Result<String> {
     Ok(doc.to_string())
 }
 
+/// The configuration `text` with the `[inversion]` of `from` in place of its own (none if
+/// `from` has none), stages and mutes included, everything else as it was: how the page's
+/// Revert takes back edits to the run alone, keeping the FWI tab's edits, which it never
+/// showed as waiting to be applied. The inversion goes where `text` had its own, or at the end.
+pub fn with_inversion_of(text: &str, from: &str) -> Result<String> {
+    let mut doc: DocumentMut = text.parse().context("the configuration isn't valid TOML")?;
+    let from: DocumentMut = from.parse().context("the configuration isn't valid TOML")?;
+    let mut places = Vec::new();
+    if let Some(old) = doc.get("inversion") {
+        positions(old, &mut places);
+    }
+    let place = match places.iter().min() {
+        Some(&first) => first,
+        None => {
+            let mut all = Vec::new();
+            for (_, item) in doc.iter() {
+                positions(item, &mut all);
+            }
+            all.iter().max().map_or(0, |last| last + 1)
+        }
+    };
+    doc.remove("inversion");
+    if let Some(inversion) = from.get("inversion") {
+        let mut inversion = inversion.clone();
+        // Tables are written in the order of their positions, which here are `from`'s: one
+        // place for all of the inversion's keeps it together, a table before its subtables.
+        place_at(&mut inversion, place);
+        doc.insert("inversion", inversion);
+    }
+    Ok(doc.to_string())
+}
+
+/// The positions of the tables in `item` (it and those below it).
+fn positions(item: &Item, out: &mut Vec<isize>) {
+    match item {
+        Item::Table(table) => {
+            out.extend(table.position());
+            for (_, item) in table.iter() {
+                positions(item, out);
+            }
+        }
+        Item::ArrayOfTables(tables) => {
+            for table in tables.iter() {
+                out.extend(table.position());
+                for (_, item) in table.iter() {
+                    positions(item, out);
+                }
+            }
+        }
+        _ => {}
+    }
+}
+
+/// Gives the tables in `item` (it and those below it) the position `place`.
+fn place_at(item: &mut Item, place: isize) {
+    let place_table = |table: &mut Table| {
+        table.set_position(Some(place));
+        for (_, item) in table.iter_mut() {
+            place_at(item, place);
+        }
+    };
+    match item {
+        Item::Table(table) => place_table(table),
+        Item::ArrayOfTables(tables) => tables.iter_mut().for_each(place_table),
+        _ => {}
+    }
+}
+
 fn round(x: f64) -> f64 {
     (x * 10.0).round() / 10.0
 }
@@ -869,6 +937,54 @@ dir = "out/test"
         .unwrap();
         assert_ne!(forward_part(&run).unwrap(), forward_part(&fwi).unwrap());
         assert!(forward_part("points = [1").is_err());
+    }
+
+    /// Revert takes back the run's edits and keeps the inversion's: the result is the set-up
+    /// run with the edited text's `[inversion]`, wherever either sits, stages and all.
+    #[test]
+    fn the_inversion_of_one_configuration_goes_into_another() {
+        let loaded = edited(json!([
+            { "path": "inversion.observed", "value": "observed" },
+            { "path": "inversion.iterations", "value": 10 },
+        ]));
+        let staged = format!(
+            "{}\n[[inversion.stage]]  # low frequencies first\nmax_frequency = 8.0\n\
+             iterations = 2\n",
+            edit(
+                &loaded,
+                &json!([{ "path": "inversion.iterations", "value": null }])
+            )
+            .unwrap()
+        );
+        // The run edited as well, then reverted.
+        let editing = edit(
+            &staged,
+            &json!([{ "path": "grid.points", "value": [40, 32, 26] }]),
+        )
+        .unwrap();
+        let reverted = with_inversion_of(&loaded, &editing).unwrap();
+        assert_eq!(
+            forward_part(&reverted).unwrap(),
+            forward_part(&loaded).unwrap()
+        );
+        assert_eq!(reverted, staged);
+        let config = Config::from_toml(&reverted).unwrap();
+        assert_eq!(config.inversion.unwrap().stages().unwrap().len(), 1);
+        // The inversion where the set-up text had none goes at the end, whole.
+        let added = with_inversion_of(CONFIG, &editing).unwrap();
+        assert_eq!(forward_part(&added).unwrap(), CONFIG);
+        assert!(added.starts_with(CONFIG), "{added}");
+        assert!(added.ends_with("iterations = 2\n"), "{added}");
+        // In the middle of the set-up text: it stays there.
+        let middle = CONFIG.replace(
+            "[[source]]",
+            "# What to invert.\n[inversion]\nobserved = \"o\"\n\n[[source]]",
+        );
+        let kept = with_inversion_of(&middle, &middle.replace("\"o\"", "\"p\"")).unwrap();
+        assert_eq!(kept, middle.replace("\"o\"", "\"p\""));
+        // An edited text without one leaves none.
+        assert_eq!(with_inversion_of(&staged, CONFIG).unwrap(), CONFIG);
+        assert!(with_inversion_of(CONFIG, "points = [1").is_err());
     }
 
     /// On a 2D grid the true sphere is sized and placed by x and z alone, on y = 0: y's one

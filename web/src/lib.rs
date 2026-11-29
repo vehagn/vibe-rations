@@ -287,6 +287,13 @@ pub fn forward_part(text: &str) -> Result<String, JsError> {
     settings::forward_part(text).map_err(js)
 }
 
+/// The configuration with the `[inversion]` of another in place of its own, as TOML
+/// ([`settings::with_inversion_of`]): what Revert writes.
+#[wasm_bindgen(js_name = withInversionOf)]
+pub fn with_inversion_of(text: &str, from: &str) -> Result<String, JsError> {
+    settings::with_inversion_of(text, from).map_err(js)
+}
+
 /// The start and the truth of a synthetic inversion, as JSON `{start, truth}`
 /// ([`settings::synthetic`]).
 #[wasm_bindgen]

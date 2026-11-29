@@ -152,7 +152,16 @@ test("without the list of examples the page says so and still runs a configurati
       await lib.waitStatus(page, "Solver ready", { error: true, timeout: 20_000 });
       await page.waitForSelector("#error:not([hidden])");
       assert.match(await page.textContent("#error"), /list of examples/);
-      const mark = await lib.statusMark(page);
+      // A configuration that fails, with nothing set up before it: nothing to revert to, so
+      // no Revert, which would empty the editor.
+      const bad = tiny.replace(/^duration =/m, "durration =");
+      let mark = await lib.statusMark(page);
+      await lib.applyConfig(page, bad);
+      await lib.waitStatus(page, "Configuration error", { since: mark, error: true });
+      assert.ok(await page.isVisible("#apply"));
+      assert.ok(await page.isHidden("#revert"));
+      assert.equal(await page.inputValue("#editor"), bad);
+      mark = await lib.statusMark(page);
       await lib.applyConfig(page, tiny);
       await lib.waitStatus(page, "Ready to run", { since: mark, error: true });
       assert.ok(await page.isHidden("#error"));
@@ -299,7 +308,67 @@ test("an edit to the inversion alone leaves nothing to apply; Apply stays in vie
     await page.evaluate(() => window.scrollTo(0, document.documentElement.scrollHeight));
     const [top, bottom, height] = await page.$eval("#apply", (b) => [b.getBoundingClientRect().top, b.getBoundingClientRect().bottom, innerHeight]);
     assert.ok(top >= 0 && bottom <= height, `Apply is at ${top}–${bottom} px in a ${height} px window`);
+    // Revert takes back the edit to the run, and keeps the one to the inversion, which was
+    // never shown as waiting to be applied.
+    const edits = async () => {
+      const text = await page.inputValue("#editor");
+      return { nx: /^points = \[(\d+)/m.exec(text)?.[1], iterations: /^iterations = (\d+)$/m.exec(text)?.[1] };
+    };
+    await page.click("#revert");
+    assert.deepEqual(await edits(), { nx: "101", iterations: "3" });
+    assert.ok(await page.isHidden("#changes"));
+    // So does it when the inversion's edit comes after the run's.
+    await page.fill(nx, "63");
+    await page.press(nx, "Tab");
+    await page.click("#tab-fwi");
+    await page.fill(iterations, "5");
+    await page.press(iterations, "Tab");
+    await page.click("#revert");
+    assert.deepEqual(await edits(), { nx: "101", iterations: "5" });
+    assert.equal(await page.inputValue(iterations), "5");
   }),
+);
+
+test("Revert after an example that fails to set up goes back to the example that worked", SLOW, () =>
+  withPage(
+    "revert-example",
+    {
+      expectError: true,
+      allow: /nowhere|ERR_FAILED/,
+      prepare: async (page) => {
+        // An example whose model files don't arrive at all (no answer, not an HTTP error).
+        const broken = tiny
+          .replace(/^# .*$/m, "# An example whose model files never arrive.")
+          .replace(/\[\[model\.layer\]\][^[]*/, '[model.files]\nvp = "nowhere/vp.npy"\nvs = "nowhere/vs.npy"\nrho = "nowhere/rho.npy"\n\n');
+        assert.notEqual(broken, tiny);
+        await page.route("**/examples/layered.toml", (r) => r.fulfill({ body: broken, contentType: "text/plain" }));
+        await page.route("**/examples/nowhere/**", (r) => r.abort());
+      },
+    },
+    async (page) => {
+      await lib.waitReady(page);
+      const shown = () =>
+        page.evaluate(() => ({
+          example: document.querySelector("#example").value,
+          file: document.querySelector("#command-file").value,
+          description: document.querySelector("#example-description").textContent,
+        }));
+      const before = await shown();
+      assert.equal(before.example, "explosion.toml");
+      let mark = await lib.statusMark(page);
+      await page.selectOption("#example", "layered.toml");
+      await lib.waitStatus(page, "Configuration error", { since: mark, error: true });
+      // The error names the file that didn't come.
+      assert.match(await page.textContent("#error"), /fetching the model file nowhere\/vp\.npy/);
+      assert.equal((await shown()).file, "layered.toml");
+      mark = await lib.statusMark(page);
+      await page.click("#revert");
+      await lib.waitStatus(page, "Ready to run", { since: mark, error: true });
+      assert.deepEqual(await shown(), before);
+      assert.match(await page.textContent("#info"), /101 × 101 × 67 nodes/);
+      assert.ok(await page.isHidden("#changes"));
+    },
+  ),
 );
 
 test("a 2D grid draws every plane and gets a disc for a sphere", SLOW, () =>

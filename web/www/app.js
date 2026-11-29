@@ -5,7 +5,7 @@
 // and the Command tab (commands.js) shows how to run it without the page.
 
 import { RemoteSolver, findServer, listRuns } from "./remote.js";
-import { ready as configReady, defaultTruth, forwardPart, modelOf } from "./config.js";
+import { ready as configReady, defaultTruth, forwardPart, modelOf, withInversionOf } from "./config.js";
 import { initForm, refreshForm, settings } from "./form.js";
 import { initCommands, nameCommands, refreshCommands } from "./commands.js";
 import * as fwi from "./fwi.js";
@@ -35,9 +35,11 @@ const state = {
   step: 0,
   totalSteps: 0,
   // The configuration the solver has set up, to tell edits from it, and the one it is setting
-  // up, if any.
+  // up, if any; and the example and file name the page showed with each, for Revert.
   loaded: null,
   loading: null,
+  loadedAs: null,
+  loadingAs: null,
   // The run on the server, and the inversion there, for the commands.
   runId: null,
   inversionId: null,
@@ -122,7 +124,8 @@ const on = {
       $("#example-description").textContent = describe(toml);
     }
     state.loaded = toml ?? state.loading ?? state.loaded;
-    state.loading = null;
+    state.loadedAs = (toml === undefined && state.loadingAs) || shownAs();
+    state.loading = state.loadingAs = null;
     state.runId = id ?? null;
     if (state.compute === "server") refreshRuns();
     setInfo(info);
@@ -241,7 +244,7 @@ const on = {
       state.runAfterLoad = false;
       // Nothing is set up now: the run before went first. Its numbers go with it.
       if (state.loading !== null) {
-        state.loading = null;
+        state.loading = state.loadingAs = null;
         showInfo(null);
         updateProgress(null);
       }
@@ -329,10 +332,15 @@ function edited({ wait = 0 } = {}) {
 
 /// Shows Apply and Revert while the configuration would run differently from the one set up
 /// (or being set up; with nothing set up yet, while there is one). An edit to [inversion]
-/// alone changes nothing to apply: the FWI tab reads the text as it is.
+/// alone changes nothing to apply: the FWI tab reads the text as it is. With nothing ever set
+/// up there is nothing to revert to.
 function markEdited() {
   $("#changes").hidden = sameRun(editor().value, state.loading ?? state.loaded ?? "");
+  $("#revert").hidden = state.loaded === null;
 }
+
+/// The example and file name the page shows, which go with the configuration it sets up.
+const shownAs = () => ({ example: $("#example").value, file: $("#command-file").value });
 
 /// Whether two configurations run the same forward simulation.
 function sameRun(a, b) {
@@ -359,6 +367,7 @@ function load(toml) {
   state.done = false;
   $("#run").textContent = "Run";
   state.loading = toml;
+  state.loadingAs = shownAs();
   markEdited();
   // The pictures of the run before go with it, set-up or not.
   state.section?.bitmap.close();
@@ -497,9 +506,22 @@ $("#apply").addEventListener("click", () => {
   load(editor().value);
 });
 $("#revert").addEventListener("click", () => {
-  setText(state.loaded ?? "");
+  // Nothing was ever set up (the button is hidden then): nothing to go back to.
+  if (state.loaded === null) return;
+  // Back to the run set up, with the example and file name it came with. The FWI tab's edits
+  // to [inversion] stay: they were never shown as waiting to be applied.
+  let text = state.loaded;
+  try {
+    text = withInversionOf(state.loaded, editor().value);
+  } catch {} // the text being edited isn't TOML: there is no inversion in it to keep
+  if (state.loadedAs) {
+    $("#example").value = state.loadedAs.example;
+    $("#command-file").value = state.loadedAs.file;
+  }
+  $("#example-description").textContent = describe(text);
+  setText(text);
   // After a set-up that failed nothing is set up: set the last one that worked up again.
-  if (state.loaded && !state.info && state.loading === null) load(state.loaded);
+  if (!state.info && state.loading === null) load(state.loaded);
 });
 $("#reset").addEventListener("click", () => load(editor().value));
 for (const input of document.querySelectorAll('input[name="compute"]')) {
