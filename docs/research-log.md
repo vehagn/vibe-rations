@@ -5380,11 +5380,13 @@ and the default and the tests holding the two together bit for bit with or witho
 On gauss an inversion is 3.5 times faster on the card on Marmousi2's central part and its
 start 3.85 times on Gullfaks's larger grid, at the CPU's results, so inversions there go to
 the card. Gullfaks's grid, 3.8 M nodes, takes 5,997 MiB of the card's 8,192 with the default
-checkpoint interval, so at this record length about 5 M nodes fit without a shorter one. Fused multiply-adds stay off. Two leads, neither tried: when the line
-search's first trial is a gradient run rather than a forward run, an accepted trial (every
-one here) needs no second forward pass, which would save 14% of an iteration on the card and
-18% on the CPU at the same bits; and copying the checkpoints asynchronously, into pinned
-memory, may lift the card's forward passes from 53–78% use.
+checkpoint interval, so at this record length about 5 M nodes fit without a shorter one.
+Fused multiply-adds stay off. Two leads, neither tried: when the line search's first trial is
+a gradient run rather than a forward run, an accepted trial (all but one of the 60 card
+iterations here) needs no second forward pass, which would save 14% of an iteration on the
+card and 18% on the CPU on Marmousi2 at the same bits; and copying the checkpoints
+asynchronously, into pinned memory, may lift the card's forward passes on small grids from
+53–78% use.
 
 **Reproduce.** On gauss, from a worktree with Marmousi2's model files (`just marmousi2`):
 `vibe-rations run examples/marmousi2/central-true.toml --shots --out out/marmousi2/observed`;
