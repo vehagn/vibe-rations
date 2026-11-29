@@ -84,6 +84,9 @@ const state = {
   // Run and pause requests so far, and the one whose answer is awaited, if any.
   requests: 0,
   asked: null,
+  // Set-ups so far, and the one that plays by itself once the hidden page is seen, if any.
+  setups: 0,
+  autoplay: null,
 };
 
 // ?threads=N picks the solver's thread count, e.g. 1 to compare.
@@ -209,11 +212,15 @@ const on = {
     markEdited();
     refreshCommands();
     sendView();
+    state.setups += 1;
     if (state.runAfterLoad) {
       state.runAfterLoad = false;
       ask("run");
     } else if (fresh && playsItself(info)) {
-      ask("run");
+      // In a tab opened behind this one, it waits to be seen: hidden, it would run to the end
+      // without a picture, and be over when the tab is looked at.
+      if (document.hidden) state.autoplay = state.setups;
+      else ask("run");
     }
   },
   state({ running, done, id }) {
@@ -421,6 +428,7 @@ let exampleLoads = 0;
 
 async function loadExample(file) {
   const ticket = ++exampleLoads;
+  state.autoplay = null;
   let toml;
   try {
     const response = await fetch(`examples/${file}`);
@@ -512,6 +520,7 @@ function estimate(toml) {
 function load(toml, { fresh = false } = {}) {
   if (state.dead) return;
   state.runAfterLoad = false;
+  state.autoplay = null;
   state.fresh = fresh;
   // What is set up now is the latest word: an example still on its way is dropped.
   exampleLoads += 1;
@@ -661,6 +670,15 @@ function sendLive() {
   worker?.postMessage({ type: "live", on: $("#live").checked && !document.hidden });
 }
 
+/// An example that would have played by itself while the page was hidden plays once it is
+/// seen, if it is still the run set up, at its first step, and nothing else was asked since.
+function playWhenSeen() {
+  const waiting = state.autoplay;
+  if (document.hidden || waiting == null) return;
+  state.autoplay = null;
+  if (waiting === state.setups && state.info && state.loading === null && state.step === 0 && !state.running) ask("run");
+}
+
 for (const input of document.querySelectorAll('input[name="field"]')) {
   input.addEventListener("change", () => {
     state.view.field = input.value;
@@ -735,7 +753,10 @@ for (const input of document.querySelectorAll('input[name="compute"]')) {
 }
 $("#server-runs").addEventListener("focus", refreshRuns);
 $("#live").addEventListener("change", sendLive);
-document.addEventListener("visibilitychange", sendLive);
+document.addEventListener("visibilitychange", () => {
+  sendLive();
+  playWhenSeen();
+});
 $("#server-runs").addEventListener("change", (e) => {
   if (!e.target.value) return;
   clearPictures();
@@ -782,6 +803,8 @@ function syncRunControls() {
 
 /// Asks the solver to run or pause; the answer to the latest request carries its id.
 function ask(type) {
+  // Asked for: an autoplay waiting for the page to be seen is overtaken.
+  state.autoplay = null;
   // Running again: what went wrong before (a solver started again, say) is past, and the
   // picture is the run's own again, not one of its replay.
   if (type === "run") {

@@ -139,7 +139,7 @@ just web-e2e       # those, then the page in headless Chromium (under a minute)
   wavefield's colour scale has five ticks from ±clip through 0, its caption and key; no tab is wider
   than a 412 px phone; a fresh load plays the 2D explosion to Done by itself (within 30 s:
   room, not a speed), and with reduced motion doesn't, the play button over the section
-  starting it; on a Pixel 7 the section's picture spans most of the width and the run bar's
+  starting it, nor opened hidden until it is seen; on a Pixel 7 the section's picture spans most of the width and the run bar's
   play button stays in view and plays and pauses; a
   dark page draws a dark section (mean luminance under 0.35, a light one over 0.65), its text
   colours at AA, and draws it again light when the scheme changes;
@@ -274,7 +274,10 @@ util.js's `writeText` only when their text changes; the status dot's pulse stops
   without it aren't paced.
 - **Autoplay:** an example chosen (or loaded with the page) that is small (2D, or under
   `AUTOPLAY_CELL_STEPS` = 5·10⁸ cells × steps) runs by itself in the browser, not on the
-  server, unless `prefers-reduced-motion` or `?autoplay=0`. `lib.mjs`'s `openPage` adds
+  server, unless `prefers-reduced-motion` or `?autoplay=0`; set up while the page is hidden
+  (a tab opened behind another), it waits to be seen (`state.autoplay`, `playWhenSeen` on
+  `visibilitychange`), unless another set-up or a run or pause came first, since hidden it
+  would run to the end without a picture. `lib.mjs`'s `openPage` adds
   `?autoplay=0` unless given `autoplay: true`, so tests start paused. `#play-overlay` (over the
   section while there is a run to start or resume) and the phone's `#run-bar` (under 860 px:
   `#run-bar-play`, progress, time) follow `#run` through a MutationObserver.

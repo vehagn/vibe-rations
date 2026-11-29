@@ -74,7 +74,8 @@ notes behind the numerics, and `.claude/skills/` has task guides.
 
 The same solver, compiled to WebAssembly, runs in the browser: pick an example or edit its
 TOML, run and pause, and watch a section of any field on any plane while the gather fills in.
-The page opens on the 2D explosion, which plays by itself; so does any example this small (2D,
+The page opens on the 2D explosion, which plays by itself (opened in a tab behind another,
+once it is looked at); so does any example this small (2D,
 or under $5 \times 10^8$ cell updates), unless the browser asks for reduced motion or the
 address has `?autoplay=0`. Small runs are paced to play over a few seconds (at least 480
 pictures, 60 a second at most) rather than flash past; with **Live pictures** off they run

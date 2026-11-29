@@ -380,6 +380,29 @@ test("with reduced motion nothing plays by itself; the play button over the sect
   }),
 );
 
+/// Fakes the page's visibility, as a tab opened behind another has it: in an init script,
+/// before the page loads, or evaluated in it.
+const hide = (hidden) => {
+  Object.defineProperty(document, "hidden", { value: hidden, configurable: true });
+  Object.defineProperty(document, "visibilityState", { value: hidden ? "hidden" : "visible", configurable: true });
+};
+
+test("opened in a tab behind another, the first run waits to be seen before it plays", SLOW, () =>
+  withPage("autoplay-hidden", { autoplay: true, prepare: (page) => page.addInitScript(hide, true) }, async (page) => {
+    await lib.waitReady(page);
+    await lib.sleep(1500);
+    assert.equal((await lib.steps(page))[0], 0, "the run started while no one could see it");
+    assert.equal(await page.textContent("#status"), "Ready to run");
+    const mark = await lib.statusMark(page);
+    await page.evaluate(hide, false);
+    await page.evaluate(() => document.dispatchEvent(new Event("visibilitychange")));
+    await lib.waitStatus(page, "Running", { since: mark });
+    await lib.waitStep(page, 10);
+    // Shown, it plays with its pictures.
+    assert.ok(await page.isVisible("#section-legend"));
+  }),
+);
+
 test("on a phone the run bar keeps play and pause at hand", SLOW, () =>
   withPage("phone-run-bar", { context: { ...lib.playwright().devices["Pixel 7"], deviceScaleFactor: 1 } }, async (page) => {
     await lib.waitReady(page);
