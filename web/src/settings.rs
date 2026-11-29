@@ -584,6 +584,39 @@ pub fn model_of(text: &str) -> Result<String> {
     Ok(model.to_string())
 }
 
+/// What a configuration says about itself in the comment block it starts with, as JSON
+/// `{about, look_for}`: its first paragraph, and the paragraph that starts `Look for:` (without
+/// those words; null without one), each on one line, as the page shows an example. Paragraphs
+/// end at an empty comment line; indented lines (commands to type) are no paragraph's, and the
+/// block ends at the first line that isn't a comment. Empty and null for a text without one.
+pub fn describe(text: &str) -> Json {
+    let mut paragraphs: Vec<Vec<&str>> = vec![vec![]];
+    for line in text.lines() {
+        let Some(comment) = line.strip_prefix('#') else {
+            break;
+        };
+        let comment = comment.strip_prefix(' ').unwrap_or(comment);
+        if comment.trim().is_empty() || comment.starts_with(char::is_whitespace) {
+            if !paragraphs.last().unwrap().is_empty() {
+                paragraphs.push(vec![]);
+            }
+        } else {
+            paragraphs.last_mut().unwrap().push(comment.trim());
+        }
+    }
+    let about = paragraphs[0].join(" ");
+    let look_for = paragraphs.iter().find_map(|p| {
+        let first = p.first()?.strip_prefix("Look for:")?;
+        Some(
+            std::iter::once(first.trim())
+                .chain(p[1..].iter().copied())
+                .collect::<Vec<_>>()
+                .join(" "),
+        )
+    });
+    json!({ "about": about, "look_for": look_for })
+}
+
 /// The configuration `text` without its `[inversion]` (stages and mutes included), as TOML,
 /// everything else as it was: what its forward run does. Two configurations whose forward
 /// parts are equal differ in their inversion alone, so the page can tell an edit to the run
@@ -1237,6 +1270,47 @@ dir = "out/test"
             .collect();
         out.sort();
         out
+    }
+
+    #[test]
+    fn describes_a_configuration_from_its_first_comments() {
+        let text = "# An explosion under a free surface,\n# in 2D.\n#\n# Look for: the P wave\n\
+                    # and the S wave behind it.\n#\n#   just run it.toml\n\n# Not this.\n\
+                    [grid]\n";
+        assert_eq!(
+            describe(text),
+            json!({
+                "about": "An explosion under a free surface, in 2D.",
+                "look_for": "the P wave and the S wave behind it.",
+            })
+        );
+        // A command line ends a paragraph, and is in none.
+        let text = "# About it.\n#   just run it.toml\n# Look for: waves.\n";
+        assert_eq!(
+            describe(text),
+            json!({ "about": "About it.", "look_for": "waves." })
+        );
+        assert_eq!(
+            describe("[grid]\n"),
+            json!({ "about": "", "look_for": null })
+        );
+        assert_eq!(
+            describe("# Only this."),
+            json!({ "about": "Only this.", "look_for": null })
+        );
+    }
+
+    /// Every example says what it is and what to look for, as the page shows it.
+    #[test]
+    fn every_example_says_what_to_look_for() {
+        for (name, text) in examples() {
+            let d = describe(&text);
+            assert!(d["about"].as_str().unwrap().len() > 40, "{name}: {d}");
+            let look = d["look_for"]
+                .as_str()
+                .unwrap_or_else(|| panic!("{name} has no Look for: {d}"));
+            assert!(look.len() > 40 && !look.contains('#'), "{name}: {look}");
+        }
     }
 
     /// The snapshots, as the page starts from them: where each looks, as metres and as the

@@ -97,6 +97,29 @@ test("to2d and to3d switch a configuration between 2D and 3D, comments kept", ()
   assert.throws(() => wasm.to2d("points = [1"), Error);
 });
 
+test("describe gives an example's first paragraph and what to look for", () => {
+  const d = JSON.parse(wasm.describe(example("explosion-2d.toml")));
+  assert.match(d.about, /^An explosion 300 m under a free surface in 2D: .* under a second\.$/);
+  assert.match(d.look_for, /^the P wave's circle growing from the source; .* direct P wave's hyperbola\.$/);
+  assert.deepEqual(JSON.parse(wasm.describe("[grid]")), { about: "", look_for: null });
+});
+
+test("sizeOf gives a run's grid and the memory the memory line gives", () => {
+  const files = new wasm.ModelFiles();
+  for (const name of ["explosion-2d.toml", "explosion.toml", "tiny"]) {
+    const text = name === "tiny" ? tiny : example(name);
+    const size = JSON.parse(wasm.sizeOf(text));
+    assert.equal(size.nodes, size.points.reduce((a, b) => a * b));
+    assert.equal(size.memory, JSON.parse(wasm.Simulator.estimateMemory(text, files)).peak, name);
+  }
+  assert.deepEqual(JSON.parse(wasm.sizeOf(example("explosion-2d.toml"))).points, [101, 1, 67]);
+  // Its model in files the page hasn't fetched: no memory yet.
+  const marmousi = JSON.parse(wasm.sizeOf(example("marmousi2-2d.toml")));
+  assert.deepEqual([marmousi.nodes, marmousi.memory], [241 * 141, null]);
+  assert.throws(() => wasm.sizeOf("[grid]"), Error);
+  files.free();
+});
+
 test("ticks label a colour bar where its colours are", () => {
   const t = JSON.parse(wasm.ticks(2e-6, "sqrt"));
   assert.deepEqual(

@@ -324,6 +324,19 @@ pub fn to_3d(text: &str, ny: usize) -> Result<String, JsError> {
     settings::to_3d(text, ny).map_err(js)
 }
 
+/// What a configuration says about itself in its first comments, as JSON `{about, look_for}`
+/// ([`settings::describe`]): its first paragraph, and what to look for in its run (or null).
+#[wasm_bindgen(js_name = describe)]
+pub fn describe_config(text: &str) -> String {
+    settings::describe(text).to_string()
+}
+
+/// How large a run of `config` is, as JSON ([`size`]).
+#[wasm_bindgen(js_name = sizeOf)]
+pub fn size_of(config: &str) -> Result<String, JsError> {
+    size(config).map(|v| v.to_string()).map_err(js)
+}
+
 /// The colour map called `name`, or classic without one.
 fn colour_map(name: Option<String>) -> Result<image::Map, JsError> {
     name.map_or(Ok(image::Map::Classic), |n| {
@@ -459,6 +472,25 @@ fn inversion_config(config: &str) -> Result<Config> {
 pub fn estimate_inversion(config: &str) -> Result<Memory> {
     let cfg = inversion_config(config)?;
     memory::estimate_synthetic_inversion(&cfg, Path::new("."))
+}
+
+/// How large a run of `config` is, for the page's list of examples, as JSON `{points, nodes,
+/// memory}`: `memory` is what it would need in the browser, as the memory line says ([`estimate`]),
+/// or null when that depends on model files (their speeds set the time step, and so the
+/// traces' length), which the list doesn't fetch.
+pub fn size(config: &str) -> Result<serde_json::Value> {
+    let cfg = Config::from_toml(config)?;
+    let points = cfg.grid.points;
+    let memory = if cfg.model.files.is_some() {
+        None
+    } else {
+        Some(browser_memory(&cfg, &[])?.peak)
+    };
+    Ok(serde_json::json!({
+        "points": points,
+        "nodes": points.iter().product::<usize>(),
+        "memory": memory,
+    }))
 }
 
 /// Sets up an inversion of synthetic data for the browser, if it fits.
@@ -645,6 +677,25 @@ mod tests {
     /// FWI tab's inversion of it. One whose model files aren't there (Marmousi2's, before
     /// `just marmousi2`) is left out, as `build.sh` leaves it out of the page.
     #[test]
+    fn sizes_a_run_without_its_model_files() {
+        let s = size(CONFIG).unwrap();
+        assert_eq!(s["points"], serde_json::json!([24, 20, 16]));
+        assert_eq!(s["nodes"], 24 * 20 * 16);
+        assert_eq!(s["memory"], estimate(CONFIG, &[]).unwrap().peak);
+        // With its model in files, the memory waits for them; the grid doesn't.
+        let layer =
+            &CONFIG[CONFIG.find("[[model.layer]]").unwrap()..CONFIG.find("[[source]]").unwrap()];
+        let files = CONFIG.replace(
+            layer,
+            "[model.files]\nvp = \"vp.npy\"\nvs = \"vs.npy\"\nrho = \"rho.npy\"\n",
+        );
+        let s = size(&files).unwrap();
+        assert_eq!(s["nodes"], 24 * 20 * 16);
+        assert!(s["memory"].is_null(), "{s}");
+        assert!(size("[grid]").is_err());
+    }
+
+    #[test]
     fn every_example_fits_the_browser() {
         let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("../examples");
         let mut checked = Vec::new();
@@ -665,6 +716,9 @@ mod tests {
             };
             let m = estimate(&text, &files).unwrap();
             assert!(m.peak <= LIMIT, "{name} needs {}", memory::human(m.peak));
+            // The list of examples says the same, where it can without the files.
+            let listed = size(&text).unwrap()["memory"].as_u64();
+            assert!(listed.is_none_or(|b| b == m.peak), "{name}: {listed:?}");
             if Config::from_toml(&text).unwrap().inversion.is_some() {
                 let truth = settings::default_truth(&text).unwrap();
                 let (start, _) = settings::synthetic(&text, &truth, "observed").unwrap();

@@ -41,6 +41,15 @@ export const to2d = (text) => wasm.to2d(text);
 /// already; throws if it isn't a valid configuration.
 export const to3d = (text, ny) => wasm.to3d(text, ny);
 
+/// What a configuration says about itself in the comments it starts with: {about, look_for},
+/// its first paragraph and its "# Look for:" paragraph (null without one), each on one line.
+export const describe = (text) => JSON.parse(wasm.describe(text));
+
+/// How large a run of the configuration is: {points, nodes, memory}, `memory` the bytes the
+/// memory line would give, or null when its model is in files (which set its time step, and so
+/// its traces' length). Throws if it isn't a valid configuration.
+export const sizeOf = (text) => JSON.parse(wasm.sizeOf(text));
+
 /// The ticks of a signed picture's colour bar, [{value, position, label, si}]: -clip, the half
 /// points, 0 and +clip, `position` from 0 (-clip) to 1 (+clip). `scale` is "sqrt" for wavefield
 /// sections, whose half points are ±clip/4, or "linear" (an inversion's updates), ±clip/2.
