@@ -3,8 +3,8 @@
 #
 # Look for: in the vertical section through the source, the P wave's sphere; where it meets
 # the free surface it reflects as a P wave and converts into a slower S wave trailing behind
-# it, and all of them leave through the darker absorbing layers. The gather shows the direct
-# P wave's hyperbola.
+# it, and all of them leave through the shaded absorbing layers at the sides and bottom. The
+# gather shows the direct P wave's hyperbola.
 #
 #   just run examples/explosion.toml
 #

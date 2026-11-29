@@ -106,7 +106,7 @@ test("to2d and to3d switch a configuration between 2D and 3D, comments kept", ()
 
 test("describe gives an example's first paragraph and what to look for", () => {
   const d = JSON.parse(wasm.describe(example("explosion-2d.toml")));
-  assert.match(d.about, /^An explosion 300 m under a free surface in 2D: .* under a second\.$/);
+  assert.match(d.about, /^An explosion 300 m under a free surface in 2D: .* so you can watch\.$/);
   assert.match(d.look_for, /^the P wave's circle growing from the source; .* direct P wave's hyperbola\.$/);
   assert.deepEqual(JSON.parse(wasm.describe("[grid]")), { about: "", look_for: null });
 });

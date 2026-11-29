@@ -1,9 +1,11 @@
 # An explosion 300 m under a free surface in 2D: the x–z plane through explosion.toml's
-# source, with a line source along y. 6 million cell updates: under a second.
+# source, with a line source along y. 6 million cell updates: computed in under a second,
+# slowed down on the web page so you can watch.
 #
 # Look for: the P wave's circle growing from the source; where it meets the free surface it
 # reflects as a P wave and converts into a slower S wave trailing behind it, and all of them
-# leave through the darker absorbing layers. The gather shows the direct P wave's hyperbola.
+# leave through the shaded absorbing layers at the sides and bottom. The gather shows the
+# direct P wave's hyperbola.
 #
 #   just run examples/explosion-2d.toml
 #
