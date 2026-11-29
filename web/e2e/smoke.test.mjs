@@ -273,6 +273,28 @@ test("a change of view ends the replay, and the play button comes back over the 
   }),
 );
 
+test("with Live pictures off, the replay's pictures keep the view they were drawn in", SLOW, () =>
+  withPage("replay-own-view", {}, async (page) => {
+    await pausedTiny(page);
+    assert.match(await page.textContent("#section-title"), /^vz on the xz plane/);
+    // A change of view draws nothing new: the pictures there are say what they are, the plane
+    // and the colours they were drawn in, not the new view's.
+    await page.uncheck("#live");
+    await page.click('label:has(> input[name="plane"][value="xy"])');
+    await lib.sleep(500);
+    await scrub(page, 0);
+    assert.match(await page.textContent("#section-title"), /^vz on the xz plane/);
+    await page.emulateMedia({ colorScheme: "dark" });
+    await lib.sleep(500);
+    assert.equal(await page.getAttribute("#legend-bar", "data-map"), "classic");
+    assert.match(await page.textContent("#key"), /darker band: absorbing layers/);
+    // Live again, the new view is drawn, in the new colours.
+    await page.check("#live");
+    await lib.waitUntil(page, "the xy plane", () => /^vz on the xy plane/.test(document.querySelector("#section-title").textContent));
+    assert.equal(await page.getAttribute("#legend-bar", "data-map"), "dark");
+  }),
+);
+
 /// Moves the replay's scrubber to `fraction` of the way through it.
 async function scrub(page, fraction) {
   await page.$eval(

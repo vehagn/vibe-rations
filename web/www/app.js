@@ -253,13 +253,15 @@ const on = {
     // Without live pictures, progress only: the last pictures stay. The replay holds the
     // sections, and closes them; pictures of another view start it again.
     if (f.section) {
-      const view = viewKey(f.view ?? state.view);
+      // Each picture keeps the view it was drawn in, which its title, axes and scale say.
+      const drawnIn = f.view ?? { ...state.view };
+      const view = viewKey(drawnIn);
       if (view !== state.replayView) {
         state.replay.restart();
         state.replayView = view;
         toLive();
       }
-      state.replay.add({ step: f.step, time: f.time, clip: f.clip, ...f.section });
+      state.replay.add({ step: f.step, time: f.time, clip: f.clip, view: drawnIn, ...f.section });
     }
     if (f.gather) {
       state.gather?.bitmap.close();
@@ -829,7 +831,7 @@ document.addEventListener("keydown", (e) => {
   }
 });
 $("#download-section").addEventListener("click", () => {
-  const { field, plane, index } = state.view;
+  const { field, plane, index } = shown()?.view ?? state.view;
   const step = shown()?.step ?? state.step;
   $("#section").toBlob((blob) => download(blob, `${field}_${plane}${index}_${String(step).padStart(6, "0")}.png`));
 });
@@ -852,8 +854,11 @@ function draw() {
 }
 
 function drawSection() {
-  const { info, view } = state;
+  const { info } = state;
   const section = shown();
+  // The view the picture was drawn in: with Live pictures off, a change of view draws nothing
+  // new, and the pictures there are stay what they were.
+  const view = section?.view ?? state.view;
   const canvas = $("#section");
   // No scale before there is a wavefield to scale, and no key without a picture.
   $("#section-legend").hidden = !(info && section?.clip > 0);
@@ -882,18 +887,19 @@ function drawSection() {
     markers,
     format: formatLength,
   });
-  if (section.clip > 0) drawLegend(view.field, section.clip);
-  drawKey(info, markers);
+  if (section.clip > 0) drawLegend(view.field, section.clip, view.map);
+  drawKey(info, markers, view.map);
   $("#section-title").textContent =
     ny === 1
       ? `${view.field} in 2D, on the x–z plane`
       : `${view.field} on the ${view.plane} plane at ${["x", "y", "z"][axis]} = ${formatLength(view.index * info.spacing[axis])}`;
 }
 
-/// The colour map the pictures are drawn in, as colourMaps() describes it.
-function colourMap() {
+/// A colour map the pictures are drawn in (`name`, by default the page's), as colourMaps()
+/// describes it.
+function colourMap(name = state.view.map) {
   state.maps ??= colourMaps();
-  return state.maps.find((m) => m.name === state.view.map);
+  return state.maps.find((m) => m.name === name);
 }
 
 // The scheme changed (the system went dark, say): the pictures are drawn again in its map, and
@@ -907,8 +913,8 @@ darkScheme.addEventListener("change", () => {
 
 /// The colour scale: the map's colours, ticks at ±clip, ±clip/4 (half colour, under the
 /// square root) and 0, from Rust's `image::ticks`, and what the colours mean.
-function drawLegend(field, clip) {
-  const map = colourMap();
+function drawLegend(field, clip, mapName) {
+  const map = colourMap(mapName);
   const bar = $("#legend-bar");
   if (bar.dataset.map !== map.name) {
     colourBar(bar, lut(map.name));
@@ -923,8 +929,8 @@ function drawLegend(field, clip) {
 }
 
 /// What the marks and shades in the section are: those it shows.
-function drawKey(info, markers) {
-  const map = colourMap();
+function drawKey(info, markers, mapName) {
+  const map = colourMap(mapName);
   const swatch = (rgb) => el("span", { className: "swatch", style: `background: rgb(${rgb.join(" ")})` });
   const svg = (kind) => {
     const icon = document.createElementNS("http://www.w3.org/2000/svg", "svg");
