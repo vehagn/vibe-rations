@@ -316,12 +316,24 @@ pub fn to_2d(text: &str) -> Result<String, JsError> {
     settings::to_2d(text).map_err(js)
 }
 
-/// The 2D configuration as a 3D run `ny` nodes across y, as TOML, comments kept
-/// ([`settings::to_3d`]): every y in the middle of the new grid. Unchanged if it is 3D
-/// already.
+/// The 2D configuration as a 3D run `ny` nodes across y, or as few more as leave room between
+/// its layers, as TOML, comments kept ([`settings::to_3d`]): every y in the middle of the new
+/// grid. Unchanged if it is 3D already. `ny` is a JavaScript number, checked to be a whole
+/// one before it becomes a count (wasm-bindgen would wrap -1 round to 4294967295).
 #[wasm_bindgen(js_name = to3d)]
-pub fn to_3d(text: &str, ny: usize) -> Result<String, JsError> {
-    settings::to_3d(text, ny).map_err(js)
+pub fn to_3d(text: &str, ny: f64) -> Result<String, JsError> {
+    nodes(ny)
+        .and_then(|ny| settings::to_3d(text, ny))
+        .map_err(js)
+}
+
+/// A count of nodes JavaScript gave: a whole number from 1 to a million.
+fn nodes(n: f64) -> Result<usize> {
+    ensure!(
+        n.fract() == 0.0 && (1.0..=1e6).contains(&n),
+        "a number of nodes is a whole number from 1 to a million, not {n}"
+    );
+    Ok(n as usize)
 }
 
 /// What a configuration says about itself in its first comments, as JSON `{about, look_for}`
@@ -671,6 +683,16 @@ mod tests {
         let v = setup(&volume, &[]).unwrap();
         assert_eq!(v.sim.info.memory, here);
         assert_eq!(v.sim.info.memory_bytes as u64, here.peak);
+    }
+
+    /// A count of nodes from JavaScript is a whole number in range, not wrapped round.
+    #[test]
+    fn counts_nodes_from_javascript() {
+        assert_eq!(nodes(39.0).unwrap(), 39);
+        for bad in [-1.0, 0.0, 2.5, f64::NAN, f64::INFINITY, 4294967295.0] {
+            let e = nodes(bad).unwrap_err().to_string();
+            assert!(e.contains("whole number"), "{bad}: {e}");
+        }
     }
 
     /// A run's size: its grid, and its memory unless its model is in files, which the size

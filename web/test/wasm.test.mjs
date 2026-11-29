@@ -87,13 +87,20 @@ test("to2d and to3d switch a configuration between 2D and 3D, comments kept", ()
   assert.deepEqual(s.grid.points, [101, 1, 67]);
   assert.deepEqual(s.sources[0].position, [600, 0, 300]);
   assert.match(flat, /^points = \[101, 1, 67\]  # nodes along x, y and z$/m);
+  // A 2D trace's tail never ends: the time-dispersion transform goes off, saying why.
+  assert.equal(s.scheme.remove_time_dispersion, false);
+  assert.match(flat, /^remove_time_dispersion = false  # 2D: /m);
   assert.equal(wasm.to2d(flat), flat);
   // Back around the middle of 101 nodes of 12 m: the example as it was.
   assert.equal(wasm.to3d(flat, 101), explosion);
   assert.equal(wasm.to3d(explosion, 41), explosion);
-  const deep = JSON.parse(wasm.readSettings(wasm.to3d(flat, 21)));
-  assert.deepEqual(deep.sources[0].position, [600, 120, 300]);
-  assert.throws(() => wasm.to3d(flat, 4), /at least 8 nodes along y/);
+  const deep = JSON.parse(wasm.readSettings(wasm.to3d(flat, 51)));
+  assert.deepEqual(deep.grid.points, [101, 51, 67]);
+  assert.deepEqual(deep.sources[0].position, [600, 300, 300]);
+  // Fewer nodes than leave room between y's 15-node layers: 39, with 9 between them.
+  for (const ny of [4, 21]) assert.deepEqual(JSON.parse(wasm.readSettings(wasm.to3d(flat, ny))).grid.points, [101, 39, 67]);
+  // A count that isn't one isn't wrapped round to billions of nodes.
+  for (const ny of [-1, 2.5, NaN]) assert.throws(() => wasm.to3d(flat, ny), /whole number/);
   assert.throws(() => wasm.to2d("points = [1"), Error);
 });
 

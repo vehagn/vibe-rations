@@ -543,8 +543,10 @@ test("the Settings tab's 2D switch makes a run 2D and takes it back", SLOW, () =
     assert.equal(await points(), "101, 1, 67");
     const text = await page.inputValue("#editor");
     assert.match(text, /^position = \[600\.0, 0\.0, 300\.0\]/m);
-    // Comments stay.
+    // Comments stay; the time-dispersion transform goes off, saying why (a 2D trace's tail
+    // never ends).
     assert.match(text, /^# An explosion 300 m under a free surface/);
+    assert.match(text, /^remove_time_dispersion = false  # 2D: /m);
     // The memory line follows before Apply, which the switch asks for.
     await page.waitForFunction((before) => document.querySelector("#memory-total").textContent !== before, memory);
     assert.ok(await page.isVisible("#changes"));
@@ -556,6 +558,7 @@ test("the Settings tab's 2D switch makes a run 2D and takes it back", SLOW, () =
     await page.uncheck("#two-d");
     assert.equal(await points(), "101, 101, 67");
     assert.match(await page.inputValue("#editor"), /^position = \[600\.0, 600\.0, 300\.0\]/m);
+    assert.doesNotMatch(await page.inputValue("#editor"), /^remove_time_dispersion/m);
     // A 2D example has no nodes across y to go back to: as many as the smaller of x and z.
     mark = await lib.statusMark(page);
     await page.selectOption("#example", "explosion-2d.toml");

@@ -104,8 +104,10 @@ The configuration's TOML is the whole story, and four tabs work on it:
   stencil order, Taylor or optimised coefficients, the time-dispersion transform, absorbing
   layers, free surface, record interval, each source's position and wavelet, the recorded
   components, and the model's layers and spheres; a **2D** switch makes the run the $x$–$z$
-  plane through the sources and back (with the nodes across $y$ it had, or as many as the
-  smaller of $x$ and $z$, every $y$ in their middle). Edits show **Apply**/**Revert** until applied
+  plane through the sources, with the time-dispersion transform off (a 2D trace's tail never
+  ends: below, "2D runs"), and back (with the nodes across $y$ it had, or as many as the
+  smaller of $x$ and $z$, at least as many as leave room between the absorbing layers, every
+  $y$ in their middle, and the transform on again). Edits show **Apply**/**Revert** until applied
   (edits to the inversion alone need none, and **Revert** keeps them); the memory line follows
   them. After a configuration that fails to set up, **Revert** sets up the last one that
   worked, with its example and file name.

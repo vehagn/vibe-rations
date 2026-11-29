@@ -10,7 +10,8 @@ import { $, el, formatLength } from "./util.js";
 let current = null;
 let source = 0;
 // The nodes across y a configuration had before the 2D switch made it 2D, to go back to; with
-// none (a 2D example), going 3D takes as many as the smaller of x and z.
+// none (a 2D example), going 3D takes as many as the smaller of x and z. to3d raises either to
+// what leaves room between the absorbing layers across y.
 let nyBefore = null;
 let hooks = { text: () => "", change: () => {}, info: () => null };
 
@@ -121,8 +122,7 @@ function switchDimensions(flat) {
       text = to2d(hooks.text());
       nyBefore = ny;
     } else {
-      // to3d takes at least 8 nodes across y.
-      text = to3d(hooks.text(), Math.max(8, nyBefore ?? Math.min(nx, nz)));
+      text = to3d(hooks.text(), nyBefore ?? Math.min(nx, nz));
     }
   } catch (e) {
     $("#settings-error").textContent = String(e.message ?? e);

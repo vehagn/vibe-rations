@@ -695,13 +695,21 @@ fn place_at(item: &mut Item, place: isize) {
     }
 }
 
+/// The comment [`to_2d`] puts after the `remove_time_dispersion = false` it writes, by which
+/// [`to_3d`] knows to take it out again.
+const NO_TRANSFORM_IN_2D: &str =
+    "  # 2D: a trace's tail never ends, so no time-dispersion transform (README, \"2D runs\")";
+
 /// The configuration `text` as a 2D run in the x–z plane, as TOML, comments and layout kept:
 /// one node along y (`grid.points`), every y position at 0 (sources, receiver lines and
 /// points, sphere centres), and every snapshot of a plane on the x–z plane through y = 0 (a
-/// volume stays a volume: in 2D it is that plane). Spacing and everything else stay as they
-/// were. A receiver line along y collapses onto a point, and an xy or yz snapshot becomes the
-/// x–z plane, so [`to_3d`] can't bring those back. A configuration that is 2D already comes
-/// back as it is.
+/// volume stays a volume: in 2D it is that plane). The time-dispersion transform goes off
+/// (`[scheme] remove_time_dispersion = false`, saying why): a 2D trace's tail never ends, and
+/// un-warping a record cut short spreads its cut end across the trace (AGENTS.md, "2D runs"),
+/// which spoilt the end of `layered.toml`'s by percents of its peak. Spacing and everything
+/// else stay as they were. A receiver line along y collapses onto a point, and an xy or yz
+/// snapshot becomes the x–z plane, so [`to_3d`] can't bring those back. A configuration that
+/// is 2D already comes back as it is.
 pub fn to_2d(text: &str) -> Result<String> {
     let c = Config::from_toml(text)?;
     if c.grid.points[1] == 1 {
@@ -715,23 +723,41 @@ pub fn to_2d(text: &str) -> Result<String> {
             set_value(snapshot, "at", Value::from(0.0), false);
         }
     });
+    if c.scheme.remove_time_dispersion {
+        set(
+            doc.as_table_mut(),
+            "scheme.remove_time_dispersion",
+            &json!(false),
+        )?;
+        if let Some(value) = transform_off_in_2d(&mut doc) {
+            value.decor_mut().set_suffix(NO_TRANSFORM_IN_2D);
+        }
+    }
     Ok(doc.to_string())
 }
 
-/// The 2D configuration `text` as a 3D run `ny` nodes across y, as TOML, comments and layout
-/// kept: every y position in the middle of the new grid (sources, receiver lines and points,
-/// sphere centres, and the snapshots of x–z planes), at (ny - 1)/2 nodes of the spacing along
-/// y. A sphere, a cylinder along y in 2D, becomes a sphere. A configuration that is 3D already
-/// comes back as it is.
+/// `[scheme] remove_time_dispersion`'s value, if there is one.
+fn transform_off_in_2d(doc: &mut DocumentMut) -> Option<&mut Value> {
+    doc.get_mut("scheme")
+        .and_then(Item::as_table_like_mut)
+        .and_then(|t| t.get_mut("remove_time_dispersion"))
+        .and_then(Item::as_value_mut)
+}
+
+/// The 2D configuration `text` as a 3D run about `ny` nodes across y, as TOML, comments and
+/// layout kept: every y position in the middle of the new grid (sources, receiver lines and
+/// points, sphere centres, and the snapshots of x–z planes), at (ny - 1)/2 nodes of the
+/// spacing along y. Fewer nodes than [`min_ny`] are raised to it, so the grid has room
+/// between its absorbing layers across y for what sits in the middle. A sphere, a cylinder
+/// along y in 2D, becomes a sphere. The `remove_time_dispersion = false` that [`to_2d`] wrote
+/// (its comment says so) goes, so the default transform is back; one the configuration had of
+/// its own stays. A configuration that is 3D already comes back as it is.
 pub fn to_3d(text: &str, ny: usize) -> Result<String> {
-    ensure!(
-        ny >= 8,
-        "a 3D grid needs at least 8 nodes along y, not {ny}"
-    );
     let c = Config::from_toml(text)?;
     if c.grid.points[1] != 1 {
         return Ok(text.to_string());
     }
+    let ny = ny.max(min_ny(&c));
     let hy = match c.grid.spacing {
         Spacing::Uniform(h) => h,
         Spacing::PerAxis(h) => h[1],
@@ -744,7 +770,33 @@ pub fn to_3d(text: &str, ny: usize) -> Result<String> {
             set_value(snapshot, "at", Value::from(middle), true);
         }
     });
+    let ours = transform_off_in_2d(&mut doc)
+        .is_some_and(|v| v.decor().suffix().and_then(|s| s.as_str()) == Some(NO_TRANSFORM_IN_2D));
+    if ours {
+        set(
+            doc.as_table_mut(),
+            "scheme.remove_time_dispersion",
+            &Json::Null,
+        )?;
+        // A [scheme] to_2d made for it goes with it.
+        if doc
+            .get("scheme")
+            .and_then(Item::as_table_like)
+            .is_some_and(|t| t.is_empty())
+        {
+            doc.remove("scheme");
+        }
+    }
     Ok(doc.to_string())
+}
+
+/// The fewest nodes across y [`to_3d`] gives a grid: 8, or the absorbing layers on both sides
+/// with as many nodes between them as keep the middle node (where the sources and receivers
+/// go) further from the layers than the stencil reaches, so none of it reads their damped
+/// values (`Simulation::receivers_next_to_layers`).
+fn min_ny(c: &Config) -> usize {
+    let half = c.scheme.order / 2;
+    (2 * c.boundary.pml_width + 2 * half + 1).max(8)
 }
 
 /// Sets the grid's nodes along y to `ny`, and every y position the configuration gives
@@ -1424,6 +1476,9 @@ dir = "out/test"
         let round = to_3d(&to_2d(layered).unwrap(), 129).unwrap();
         let c = Config::from_toml(&round).unwrap();
         assert_eq!(c.grid.points, [129, 129, 81]);
+        // The [scheme] that turned the transform off in 2D goes with it.
+        assert!(c.scheme.remove_time_dispersion, "{round}");
+        assert!(!round.contains("[scheme]"), "{round}");
         assert!(c.snapshots.iter().all(|s| s.at == 1600.0), "{round}");
         let comments = |t: &str| {
             t.lines()
@@ -1449,6 +1504,8 @@ dir = "out/test"
             text.contains("# The whole x–z plane every 50 ms."),
             "{text}"
         );
+        // Its own `remove_time_dispersion = false` stays.
+        assert!(!c.scheme.remove_time_dispersion, "{text}");
         let sim = Simulation::new(&c, Path::new(".")).unwrap();
         assert!(sim.info.warnings.is_empty(), "{:?}", sim.info.warnings);
         // A snapshot with no `at` gets one; spacing per axis takes y's; spheres and points
@@ -1460,6 +1517,8 @@ points = [30, 1, 20]
 spacing = [10.0, 5.0, 10.0]
 [time]
 duration = 0.1
+[boundary]
+pml_width = 4
 [[model.layer]]
 top = 0.0
 vp = 2000.0
@@ -1487,13 +1546,110 @@ interval = 0.01
             text.contains("center = [150.0, 50.0, 100.0]  # the centre"),
             "{text}"
         );
-        // And back, the `at` it gained kept.
+        // And back, the `at` it gained kept, and the transform off, saying why; then 3D again
+        // without that.
+        let at = inline.replace("interval = 0.01", "interval = 0.01\nat = 0.0");
+        let flat = to_2d(&text).unwrap();
         assert_eq!(
-            to_2d(&text).unwrap(),
-            inline.replace("interval = 0.01", "interval = 0.01\nat = 0.0")
+            flat,
+            format!("{at}\n[scheme]\nremove_time_dispersion = false{NO_TRANSFORM_IN_2D}\n")
         );
-        // Too few nodes for a 3D grid.
-        let e = to_3d(inline, 4).unwrap_err().to_string();
-        assert!(e.contains("at least 8 nodes along y"), "{e}");
+        assert_eq!(to_3d(&flat, 21).unwrap(), text);
+        // Too few nodes for a 3D grid: 8 at least, and here the layers' 4 each side with 9
+        // between them.
+        let c = Config::from_toml(&to_3d(inline, 4).unwrap()).unwrap();
+        assert_eq!(c.grid.points, [30, 17, 20]);
+        assert!(ys(&c).iter().all(|&y| y == 40.0), "{:?}", ys(&c));
+        let no_layers = inline.replace("pml_width = 4", "pml_width = 0");
+        let c = Config::from_toml(&to_3d(&no_layers, 2).unwrap()).unwrap();
+        assert_eq!(c.grid.points, [30, 9, 20]);
+    }
+
+    /// However few nodes across y it is asked for, a 2D grid goes 3D as one that sets up, the
+    /// sources and receivers clear of the layers: a shallow 2D explosion's nodes along z (30,
+    /// what the page asks for when it knows no better) once left none between y's layers.
+    #[test]
+    fn goes_3d_with_room_between_the_layers() {
+        use vibe_rations::simulation::Simulation;
+        let examples: std::collections::HashMap<_, _> = examples().into_iter().collect();
+        let shallow = edit(
+            &examples["explosion-2d.toml"],
+            &json!([
+                { "path": "grid.points", "value": [101, 1, 30] },
+                { "path": "source.0.position", "value": [600.0, 0.0, 100.0] },
+            ]),
+        )
+        .unwrap();
+        let flat = Simulation::new(&Config::from_toml(&shallow).unwrap(), Path::new(".")).unwrap();
+        // The line's end receivers are next to the side layers along x, in 2D too.
+        let next_to_layers = flat.receivers_next_to_layers();
+        for ny in [0, 8, 20, 30] {
+            let text = to_3d(&shallow, ny).unwrap();
+            let c = Config::from_toml(&text).unwrap();
+            // 15-node layers each side, and 9 between them.
+            assert_eq!(c.grid.points, [101, 39, 30], "{ny}");
+            let sim = Simulation::new(&c, Path::new(".")).unwrap_or_else(|e| panic!("{ny}: {e:#}"));
+            assert!(
+                sim.info.warnings.is_empty(),
+                "{ny}: {:?}",
+                sim.info.warnings
+            );
+            assert_eq!(sim.receivers_next_to_layers(), next_to_layers, "{ny}");
+        }
+        assert_eq!(
+            Config::from_toml(&to_3d(&shallow, 50).unwrap())
+                .unwrap()
+                .grid
+                .points,
+            [101, 50, 30]
+        );
+    }
+
+    /// A 3D configuration with the time-dispersion transform, the default, goes 2D without it:
+    /// a 2D trace's tail never ends, and un-warped at the record's end it spoilt the last
+    /// tenth of `layered.toml`'s 2.5 s (2–6% of the peak, 30% of a trace's own, against a
+    /// reference at a tenth of the stability limit). Without it, at the 0.3 that follows, the
+    /// traces are within 3·10⁻⁴ of the reference's peak.
+    #[test]
+    fn goes_2d_without_the_time_dispersion_transform() {
+        use vibe_rations::simulation::Simulation;
+        let examples: std::collections::HashMap<_, _> = examples().into_iter().collect();
+        let layered = &examples["layered.toml"];
+        let flat = to_2d(layered).unwrap();
+        let c = Config::from_toml(&flat).unwrap();
+        assert!(!c.scheme.remove_time_dispersion, "{flat}");
+        let run = |c: &Config| {
+            let mut sim = Simulation::new(c, Path::new(".")).unwrap();
+            sim.run(None, false).unwrap();
+            sim
+        };
+        let fine = edit(&flat, &json!([{ "path": "time.courant", "value": 0.1 }])).unwrap();
+        let reference = run(&Config::from_toml(&fine).unwrap());
+        let coarse = run(&c);
+        let (t, tr) = (coarse.sample_times(), reference.sample_times());
+        let r = &coarse.receivers;
+        for (k, component) in r.components.iter().enumerate() {
+            let (x, rx) = (&coarse.receivers.traces[k], &reference.receivers.traces[k]);
+            let n = reference.receivers.samples;
+            let mut peak = 0.0f64;
+            let mut worst = 0.0f64;
+            for p in 0..r.points.len() {
+                let row = &rx[p * n..(p + 1) * n];
+                peak = row.iter().fold(peak, |m, &v| m.max(f64::from(v).abs()));
+                for (m, &time) in t.iter().enumerate() {
+                    // The reference, linearly between its samples, ten times as dense.
+                    let at = ((time - tr[0]) / (tr[1] - tr[0])).clamp(0.0, (n - 1) as f64);
+                    let (i, f) = (at.floor() as usize, at.fract());
+                    let j = (i + 1).min(n - 1);
+                    let expected = f64::from(row[i]) * (1.0 - f) + f64::from(row[j]) * f;
+                    worst = worst.max((f64::from(x[p * r.samples + m]) - expected).abs());
+                }
+            }
+            assert!(
+                worst <= 1e-3 * peak,
+                "{component:?}: {:.2e} of the peak",
+                worst / peak
+            );
+        }
     }
 }
