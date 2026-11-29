@@ -295,6 +295,25 @@ test("with Live pictures off, the replay's pictures keep the view they were draw
   }),
 );
 
+test("Space goes on after the scrubber was clicked, and opens a summary rather than pausing", SLOW, () =>
+  withPage("space-after-scrub", {}, async (page) => {
+    await pausedTiny(page);
+    // Space on a summary opens its details (the memory's parts), and the run stays paused.
+    await page.focus("#memory-total");
+    const mark = await lib.statusMark(page);
+    await page.keyboard.press(" ");
+    await lib.waitUntil(page, "the memory's parts", () => document.querySelector("#memory").open);
+    assert.equal(await page.textContent("#status"), "Paused");
+    // A click on the scrubber goes back through the run and leaves the focus on it; Space,
+    // which does nothing to a slider, goes on with the run.
+    await page.click("#scrub", { position: { x: 4, y: 4 } });
+    assert.equal(await page.evaluate(() => document.activeElement.id), "scrub");
+    assert.notEqual(await page.inputValue("#scrub"), await page.getAttribute("#scrub", "max"));
+    await page.keyboard.press(" ");
+    await lib.waitStatus(page, "Running", { since: mark });
+  }),
+);
+
 /// Moves the replay's scrubber to `fraction` of the way through it.
 async function scrub(page, fraction) {
   await page.$eval(

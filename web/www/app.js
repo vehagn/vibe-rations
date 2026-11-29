@@ -823,8 +823,15 @@ function ask(type) {
   syncReplay();
   syncRunControls();
 }
+/// Whether Space does something of its own to what has the focus: types, ticks, presses or
+/// opens it. A slider has no use for Space, so the scrubber clicked to go back through a
+/// paused run still lets Space go on with it.
+function spaceIsTaken(element) {
+  if (element?.tagName === "INPUT") return element.type !== "range";
+  return ["TEXTAREA", "SELECT", "BUTTON", "SUMMARY"].includes(element?.tagName);
+}
 document.addEventListener("keydown", (e) => {
-  if (e.key === " " && !["TEXTAREA", "INPUT", "SELECT", "BUTTON"].includes(document.activeElement?.tagName)) {
+  if (e.key === " " && !spaceIsTaken(document.activeElement)) {
     e.preventDefault();
     // A held key repeats: one toggle per press.
     if (!e.repeat && !$("#run").disabled) $("#run").click();
