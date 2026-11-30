@@ -1,0 +1,40 @@
+# LOH.1 (examples/loh1.toml) against the frequency–wavenumber solution its organisers
+# distributed, on three grids and with the settings changed one at a time. loh1.py writes
+# each variant's configuration from the example, runs it with `vibe-rations run`, and reduces
+# the station 10 km from the epicentre to misfits and curves. About 25 minutes on four cores;
+# the box the test describes (wide100) needs 2.1 GiB.
+
+title = "LOH.1: a layer over a half-space against its frequency–wavenumber solution"
+tier = "study"
+needs = "the network once, for the reference solution (117 kB, examples/loh1/fetch.sh)"
+depends = ["examples/loh1.toml", "examples/loh1/fetch.sh", "report/experiments/benchmarks/loh1.py", "report/reportlib"]
+
+[[command]]
+run = "examples/loh1/fetch.sh"
+
+[[command]]
+run = "python3 report/experiments/benchmarks/loh1.py run {raw} h100"
+
+[[command]]
+run = "python3 report/experiments/benchmarks/loh1.py run {raw} h67"
+
+[[command]]
+run = "python3 report/experiments/benchmarks/loh1.py run {raw} h50"
+
+[[command]]
+run = "python3 report/experiments/benchmarks/loh1.py run {raw} wide100"
+
+[[command]]
+run = "python3 report/experiments/benchmarks/loh1.py run {raw} sponge100"
+
+[[command]]
+run = "python3 report/experiments/benchmarks/loh1.py run {raw} sponge50"
+
+[[command]]
+run = "python3 report/experiments/benchmarks/loh1.py run {raw} slope50"
+
+[[command]]
+run = "python3 report/experiments/benchmarks/loh1.py run {raw} order4"
+
+[[command]]
+run = "python3 report/experiments/benchmarks/loh1.py reduce {raw} {data} h100 h67 h50 wide100 sponge100 sponge50 slope50 order4"
