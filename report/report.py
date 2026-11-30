@@ -207,9 +207,12 @@ def run_experiment(e: Experiment, solver: Path | None, toolchain: str) -> bool:
             print(f"     {line}")
     # The directory holds exactly what this run makes; a run that fails leaves no
     # provenance, so its data count as missing (`git checkout` brings the old ones back).
+    # The raw directory is emptied too: a script that globs it must not find an earlier
+    # run's files.
     shutil.rmtree(e.data, ignore_errors=True)
+    shutil.rmtree(e.raw, ignore_errors=True)
     e.data.mkdir(parents=True)
-    e.raw.mkdir(parents=True, exist_ok=True)
+    e.raw.mkdir(parents=True)
     env = dict(os.environ)
     env["VIBE_RATIONS_REPORT_DATA"] = str(e.data)
     env["VIBE_RATIONS_REPORT_RAW"] = str(e.raw)
@@ -226,7 +229,9 @@ def run_experiment(e: Experiment, solver: Path | None, toolchain: str) -> bool:
         keep = "output" in command
         with log.open("w") as out:
             done = subprocess.run(
-                command["run"].format(data=e.data, raw=e.raw),
+                # As shown, with paths relative to the root it runs from: what a command
+                # prints (and `output` keeps) then names no directory of this machine's.
+                shown,
                 shell=True,
                 executable="/bin/bash",
                 cwd=ROOT,
@@ -370,9 +375,13 @@ def tex(text: object) -> str:
 
 
 def value_text(value: object) -> str:
-    """A value as \\val gives it: numbers as written (siunitx formats them), text escaped."""
+    """A value as \\val gives it: numbers as written (siunitx formats them), a whole one
+    without its `.0` so \\val{.../nx} and \\valqty{.../spacing}{m} read 101 and 12 m, text
+    escaped."""
     if isinstance(value, bool):
         return "true" if value else "false"
+    if isinstance(value, float) and value.is_integer() and abs(value) < 1e15:
+        return str(int(value))
     if isinstance(value, (int, float)):
         return repr(value)
     return tex(value)
@@ -468,7 +477,10 @@ def cmd_render(_args: argparse.Namespace) -> int:
         if made and made["files"]:
             listed = ", ".join(rf"\code{{{f}}}" for f in made["files"])
             where = e.data.relative_to(ROOT).as_posix()
-            appendix.append(rf"\noindent Files in \code{{{where}/}}: {listed}.")
+            # Ragged: a line of file names has few places to break.
+            appendix.append(
+                rf"{{\raggedright\noindent Files in \code{{{where}/}}: {listed}.\par}}"
+            )
         made_at = rf"\commit{{{made['commit']}}}" if made else "--"
         took = duration(made["seconds"]) if made else "--"
         rows.append(

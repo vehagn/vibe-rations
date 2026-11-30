@@ -69,10 +69,10 @@ output = "check.txt"   # keep what it prints in {data}/check.txt, to show in the
   `VIBE_RATIONS_REPORT_DATA` and `VIBE_RATIONS_REPORT_RAW`.
 - **Programs write only where those say.** A test or script that finds the variables unset
   writes under `out/report/` instead (`reportlib.data_dir`), so the committed data change
-  only through `report.py run`, which clears the data directory first, runs the commands,
-  and then writes `provenance.json`: the commit, uncommitted changes in what the experiment
-  depends on, the hash of each thing it depends on, the commands with their durations, the
-  machine, the toolchain, and every file's size and SHA-256.
+  only through `report.py run`, which empties the data and raw directories first, runs the
+  commands, and then writes `provenance.json`: the commit, uncommitted changes in what the
+  experiment depends on, the hash of each thing it depends on, the commands with their
+  durations, the machine, the toolchain, and every file's size and SHA-256.
 - **Committed data are small text.** Thin a curve to a few hundred points
   (`reportlib.thin`), write floats with six significant digits (`reportlib.write_csv`), keep
   rasters to small PNGs. `run` warns about a file over 512 KiB or a directory over 2 MiB.
@@ -122,7 +122,7 @@ A missing value or experiment prints as a red **[? name]** rather than stopping 
   section's top with `\providecommand`.
 - **Code:** `\code{Solver::step_with}` inline (typed as is, underscores and all),
   `\file{src/solver.rs}` for a file (a link to it at the report's commit), `\vr` for the
-  program's name; listings in the styles `shell`, `toml`, `rust` and `output`, and
+  program's name; listings in the styles `shell`, `toml`, `rust`, `python` and `output`, and
   `\lstinputlisting[style=toml]{\repo/examples/explosion.toml}` to show a file as it is.
 - **Boxes:** `keybox` for a point worth remembering, `trybox` for something to try,
   `\pending{...}` for text still to be written (it shows in the PDF).
