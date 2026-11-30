@@ -35,7 +35,8 @@ falls at the order of the stencil. We measure orders of
 The identities which full waveform inversion rests on hold to the round-off of single
 precision. The adjoint run is the transpose of the forward run to
 \vsci{identities/dot_product}, and reciprocity holds to \vsci{identities/reciprocity}. On a
-GPU, a run, a gradient, and an inversion give the same bytes as on the CPU.
+GPU, a run, a gradient, and an inversion give the same bytes as on the CPU, and the Hessian
+the same bits. This holds through CUDA and through OpenCL.
 
 The solver is least accurate where the model is not smooth. At
 \vnum{lamb/coarse_points_per_wavelength} points per Rayleigh wavelength, a free surface
@@ -111,8 +112,11 @@ The Hessian product against finite differences & Difference &
   \ref{sec:verification:adjoint} \\
 \addlinespace
 \multicolumn{4}{@{}l}{\emph{Identical}} \\
-A GPU against the CPU, \val{verification/gpu/arrays} arrays & Bytes &
+A GPU against the CPU, \val{verification/gpu/arrays} arrays, by CUDA and OpenCL & Bytes &
   \val{verification/gpu/identical} &
+  \ref{sec:verification:gpu} \\
+The step, the gradient, and the Hessian in the library's tests on a GPU & Bits &
+  \val{verification/gpu/tests_passed} of \val{verification/gpu/tests} pass &
   \ref{sec:verification:gpu} \\
 \bottomrule
 \end{tabularx}
@@ -1397,19 +1401,23 @@ alike before they are compared.
 \subsection{The same results on a GPU}
 \label{sec:verification:gpu}
 
-On an NVIDIA GPU the solver gives the same bytes as on the CPU. We compare
-\val{verification/gpu/arrays} arrays from \val{verification/gpu/runs} pairs of runs,
+On an NVIDIA GPU the solver gives the same bytes as on the CPU, through CUDA and through
+OpenCL alike. We make \val{verification/gpu/runs} runs on the CPU and through each of the
+two. Each set writes \val{verification/gpu/arrays} arrays,
 \valqty[round-mode=places,round-precision=1]{verification/gpu/megabytes}{MB} in all, and
-they are \val{verification/gpu/identical}.
+the three sets are \val{verification/gpu/identical}. The Born run and the Hessian have
+the CPU's bits on the card as well. We show this with the
+\val{verification/gpu/hessian_tests} tests of the library which make them there.
 
 \Cref{sec:numerics:backends} explains why this can hold. The kernels do the operations of
 each node in the order of the CPU's loops, and they are compiled without fused
-multiply-adds. The tests of the repository check the kernels without a GPU, by running
-them on the CPU (\cref{tab:numerics:exact}). This experiment checks them on a card.
+multiply-adds. One source serves CUDA and OpenCL. The tests of the repository check the
+kernels without a GPU, by running them on the CPU (\cref{tab:numerics:exact}). This
+experiment checks them on a card.
 
-The pairs are three forward runs, a gradient, and an inversion. The forward runs are the
-explosion of \cref{sec:usage:explosion}, the layered example, and the 2D run of
-\cref{sec:usage:plane}. The gradient and the inversion are those of
+\paragraph{Whole runs.} The runs are three forward runs, a gradient, and an inversion. The
+forward runs are the explosion of \cref{sec:usage:explosion}, the layered example, and the
+2D run of \cref{sec:usage:plane}. The gradient and the inversion are those of
 \cref{sec:usage:gradient,sec:usage:inversion}. Both replay the forward field from
 checkpoints, since that is what the GPU does.
 
@@ -1419,29 +1427,64 @@ the one before. A difference in the last bit of any gradient would therefore spr
 everything after it. \Cref{tab:verification:gpu} shows that the models are identical at
 the end, along with the misfit, the step, and the number of trials of every iteration.
 
-The inversion on the card prints the following lines. The first of them names the card, and
-the CPU's run records the same misfits. Their last digits differ from those of
-\cref{sec:usage:inversion}, where the inversion rebuilds the forward field instead of
+Through CUDA the inversion on the card prints the following lines. The first of them names
+the card, and the CPU's run records the same misfits. Their last digits differ from those
+of \cref{sec:usage:inversion}, where the inversion rebuilds the forward field instead of
 replaying it.
 \lstinputlisting[style=output,basicstyle=\ttfamily\scriptsize,firstline=11,lastline=17]%
   {\data/verification/gpu/invert_gpu.txt}
+Through OpenCL the same card names itself as follows, and the lines after it are the same.
+\lstinputlisting[style=output,basicstyle=\ttfamily\scriptsize,firstline=11,lastline=11]%
+  {\data/verification/gpu/invert_opencl.txt}
 
 \begin{table}[htb]
 \centering
 \caption{Runs on the CPU and on a GPU, compared byte for byte. The arrays are the traces,
   the gradients, and the models which a run writes. The numbers are a gradient's misfit
-  and an inversion's misfit, step, trials, and largest change at each iteration.
+  and an inversion's misfit, step, trials, and largest change at each iteration. The last
+  two columns say whether all of them are the CPU's, through CUDA and through OpenCL.
   \source{verification/gpu}}
 \label{tab:verification:gpu}
 \pgfplotstabletypeset[
-  columns={run,kind,arrays,bytes,numbers,identical},
+  columns={run,kind,arrays,bytes,numbers,cuda,opencl},
   columns/run/.style={vr text, column name={Run}},
   columns/kind/.style={vr text, column name={Kind}},
   columns/arrays/.style={int detect, column name={Arrays}},
   columns/bytes/.style={int detect, column name={Bytes}},
   columns/numbers/.style={int detect, column name={Numbers}},
-  columns/identical/.style={vr text, column name={Identical}},
+  columns/cuda/.style={vr text, column name={CUDA}},
+  columns/opencl/.style={vr text, column name={OpenCL}},
 ]{\data/verification/gpu/runs.csv}
+\end{table}
+
+\paragraph{The Hessian.} No command makes a Born run or a product of the Hessian by
+itself, so we show them on the card with tests of the library. Each test makes its result
+on the CPU and on the card, and wants every bit the same. It does so for three small
+models, namely water over rock under a free surface, a full space, and a 2D grid.
+
+\Cref{tab:verification:gpu-tests} lists the \val{verification/gpu/tests} tests which need
+a card, and \val{verification/gpu/tests_passed} of them pass. A test of a product compares
+the Born traces, the product, and both of its terms. The test of the Hessian between nodes
+compares every entry of its matrices.
+
+Such a test passes idly on a machine without a card. Here it counts as failed when it
+finds no card, or a card which does not keep the CPU's arithmetic. The Hessian between
+nodes has no test through OpenCL yet.
+
+\begin{table}[htb]
+\centering
+\caption{The tests of the library which need a card, run on the GPU. Each compares what
+  it names with the CPU's result, bit for bit, for three small models.
+  \source{verification/gpu}}
+\label{tab:verification:gpu-tests}
+\pgfplotstabletypeset[
+  columns={backend,compares,cases,passed},
+  columns/backend/.style={vr text, string replace={cuda}{CUDA},
+    string replace={opencl}{OpenCL}, column name={Through}},
+  columns/compares/.style={vr text, column name={Compares with the CPU's}},
+  columns/cases/.style={int detect, column name={Models}},
+  columns/passed/.style={vr text, column name={Passed}},
+]{\data/verification/gpu/tests.csv}
 \end{table}
 
 Note that this is a claim about one processor and one card. Between machines the results
