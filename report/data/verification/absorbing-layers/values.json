@@ -1,7 +1,9 @@
 {
+  "default_undamped": 5.91307e-6,
   "default_width": 20,
   "default_with": 0.000168398,
   "default_without": 6.79023e-6,
+  "thin_undamped": 0.000147541,
   "thin_with": 0.00188344,
   "thin_without": 0.000172511
 }

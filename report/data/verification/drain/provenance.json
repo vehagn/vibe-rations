@@ -2,8 +2,8 @@
   "experiment": "verification/drain",
   "title": "A long run with a free surface and absorbing layers drains",
   "tier": "study",
-  "commit": "8a6cab01efec2fe5237a04697d6ec6ebf989ccb5",
-  "commit_date": "2026-11-30T11:38:08+00:00",
+  "commit": "e50ff2b182577ba632be4f0d880784bfceb66ea6",
+  "commit_date": "2026-11-30T16:32:01+00:00",
   "dirty": [],
   "sources": {
     "src": "bf551a2baa0beeb5f63b5fe7460279c5a5b9b47e",
@@ -11,13 +11,13 @@
     "Cargo.lock": "efddc5699461ceb705d12d4c5ed663d76e18a97e",
     "rust-toolchain.toml": "16b999867609bbdf6a9de66fae29f9460fc9ec8b",
     "report/experiments/verification/drain.toml": "3d85def76d584e0d8cae91b14b048cc9f6bd481c",
-    "tests/verification.rs": "bb87e39a52988a973df071444444700b0313c7ad",
+    "tests/verification.rs": "795cb1836f6575617c98124a5b997629498b534e",
     "tests/common": "6fb0a911d5c7ed727a3ad4a295a56863a236464d"
   },
-  "date": "2026-11-30T11:41:21Z",
+  "date": "2026-11-30T16:43:28Z",
   "machine": {
     "label": "",
-    "cpu": "Intel(R) Xeon(R) Processor @ 2.10GHz",
+    "cpu": "Intel(R) Xeon(R) Processor @ 2.30GHz",
     "architecture": "x86_64",
     "threads": 4,
     "memory_gib": 15.7,
@@ -27,10 +27,10 @@
   "commands": [
     {
       "run": "cargo test --release --test verification a_long_run_drains -- --ignored --exact --nocapture --test-threads 1",
-      "seconds": 33.0
+      "seconds": 40.5
     }
   ],
-  "seconds": 33.0,
+  "seconds": 40.5,
   "files": {
     "drain-peak.csv": {
       "bytes": 6052,
