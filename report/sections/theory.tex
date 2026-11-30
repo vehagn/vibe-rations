@@ -1,5 +1,762 @@
 % Owned by the theory and numerics thread.
+% Theory: the elastic wave equation in the form the solver steps, its sources and boundaries,
+% the three symmetries everything else leans on, and the adjoint-state gradient and Hessian.
+% The discrete counterparts, and where each lives in the code, are in numerics.tex.
+
 \section{Theory}
 \label{sec:theory}
 
-\pending{this section}
+This section states the physics which \vr{} solves and the mathematics of inverting for the
+medium, before anything is discretised. Its main result is that the gradient of a data
+misfit with respect to every model value costs one extra simulation, and the Hessian applied
+to a vector two more. The section assumes vector calculus and some acquaintance with the
+wave equation, though no seismology.
+
+We first write the elastic wave equation as a first-order system in velocity and stress,
+the form which the solver steps, with its sources and boundaries. Next we look at
+three symmetries of that system, namely energy conservation, time reversal, and reciprocity.
+The verification of the solver and the whole of the inversion rest on the discrete scheme
+keeping them. Lastly, we turn to the inverse problem and derive the gradient and the Hessian
+product. \Cref{sec:numerics} then goes through the same list for the discrete scheme, with
+the code beside it.
+
+\subsection{Notation}
+\label{sec:theory:notation}
+
+Positions are $\vect x = (x, y, z)$ with $z$ pointing \emph{down}, so that depth is positive
+and a flat free surface is the plane $z = 0$. All quantities are in SI units. Indices $i$,
+$j$, and $k$ run over $x$, $y$, and $z$, and a repeated index is summed. A dot over a symbol
+and $\partial_t$ both mean a time derivative. \Cref{tab:theory:notation} lists the symbols.
+
+\begin{table}[tbp]
+\centering\small
+\caption{Symbols used in \cref{sec:theory,sec:numerics}. A tilde marks the adjoint
+  counterpart of a field, and $\delta$ marks its first-order change for a change of the
+  model.}
+\label{tab:theory:notation}
+\begin{tabular}{@{}lll@{}}
+\toprule
+Symbol & Meaning & Unit \\
+\midrule
+$\vect u$, $\vect v = \partial_t \vect u$ & displacement, particle velocity & \unit{\metre}, \unit{\metre\per\second} \\
+$\tens\sigma$, $\sigma_{ij}$ & stress tensor (symmetric) & \unit{\pascal} \\
+$\tens\varepsilon$, $\varepsilon_{ij} = \tfrac12(\partial_i u_j + \partial_j u_i)$ & strain tensor & 1 \\
+$p = -\tfrac13\sigma_{kk}$ & pressure & \unit{\pascal} \\
+$\rho$ & density & \unit{\kilogram\per\metre\cubed} \\
+$\lambda$, $\mu$ & Lam\'e parameters, where $\mu$ is the shear modulus & \unit{\pascal} \\
+$K = \lambda + \tfrac23\mu$ & bulk modulus & \unit{\pascal} \\
+$\vp = \sqrt{(\lambda + 2\mu)/\rho}$ & P-wave (compressional) speed & \unit{\metre\per\second} \\
+$\vs = \sqrt{\mu/\rho}$ & S-wave (shear) speed & \unit{\metre\per\second} \\
+$\vect f$ & body force per unit volume & \unit{\newton\per\metre\cubed} \\
+$\tens M$, $\tens m$ & moment tensor, and its density per unit volume & \unit{\newton\metre}, \unit{\pascal} \\
+$f_0$ & peak (dominant) frequency of a source wavelet & \unit{\hertz} \\
+$\vect m$ & the model, $\rho$, $\vp$, $\vs$ (or $\rho$, $\lambda$, $\mu$) at every grid node & \\
+$\vect d$, $\vect r$ & observed data, and the residual (synthetic minus observed) & \\
+$\chi$ & misfit & \\
+$\vect g$, $\tens H$, $\tens J$ & gradient, Hessian, and Jacobian of the data with respect to $\vect m$ & \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\subsection{Velocity--stress formulation}
+\label{sec:theory:equations}
+
+A seismic wave is a small, fast disturbance of a solid about its rest state. Two laws
+describe it \citep[chapter~2]{aki2002}. The first is Newton's second law for a small volume
+of the medium. Its acceleration is driven by the net force of the stresses on its faces and
+by any body force $\vect f$, which reads
+\begin{equation}
+  \rho\,\partial_t^2 u_i = \partial_j \sigma_{ij} + f_i .
+  \label{eq:theory:momentum}
+\end{equation}
+
+The second is Hooke's law, which says that stress is proportional to strain for small
+strains. In an isotropic medium the proportionality has only two constants, and the law
+reads
+\begin{equation}
+  \sigma_{ij} = \lambda\,\delta_{ij}\,\varepsilon_{kk} + 2\mu\,\varepsilon_{ij},
+  \qquad \varepsilon_{ij} = \tfrac12\,(\partial_i u_j + \partial_j u_i) ,
+  \label{eq:theory:hooke}
+\end{equation}
+where $\lambda(\vect x)$ and $\mu(\vect x)$ are the Lam\'e parameters and $\varepsilon_{kk}
+= \nabla\cdot\vect u$ is the relative change of volume. The model of the subsurface is
+therefore three functions of position, $\rho$, $\lambda$, and $\mu$. Equivalently, it is
+$\rho$ and the two wave speeds $\vp$ and $\vs$ of \cref{tab:theory:notation}.
+
+Substituting \eqref{eq:theory:hooke} into \eqref{eq:theory:momentum} gives one second-order
+equation for the displacement. We instead keep both laws and differentiate Hooke's law once
+in time. This gives the first-order system
+\begin{align}
+  \rho\,\partial_t v_i &= \partial_j \sigma_{ij} + f_i ,
+  \label{eq:theory:v} \\
+  \partial_t \sigma_{ij} &= \lambda\,\delta_{ij}\,\partial_k v_k
+      + \mu\,(\partial_i v_j + \partial_j v_i) - \dot m_{ij} ,
+  \label{eq:theory:sigma}
+\end{align}
+for the particle velocity $\vect v = \partial_t \vect u$ and the stress, where $\dot m_{ij}$
+is a source term which we explain in \cref{sec:theory:sources}.
+
+The system \eqref{eq:theory:v}--\eqref{eq:theory:sigma} is the \emph{velocity--stress
+formulation} of \citet{madariaga1976} and
+\citet{virieux1984,virieux1986}. \citet{levander1988} extended its discretisation to fourth
+order in space and \citet{graves1996}, among others, to three dimensions. \citet{moczo2014}
+give a book-length account.
+
+Written out, \eqref{eq:theory:v}--\eqref{eq:theory:sigma} are nine equations for nine
+fields.
+\begin{equation}
+\begin{aligned}
+  \rho\,\partial_t v_x &= \partial_x \sigma_{xx} + \partial_y \sigma_{xy} + \partial_z \sigma_{xz} + f_x , &
+  \partial_t \sigma_{xx} &= (\lambda + 2\mu)\,\partial_x v_x + \lambda\,(\partial_y v_y + \partial_z v_z) - \dot m_{xx} , \\
+  \rho\,\partial_t v_y &= \partial_x \sigma_{xy} + \partial_y \sigma_{yy} + \partial_z \sigma_{yz} + f_y , &
+  \partial_t \sigma_{yy} &= (\lambda + 2\mu)\,\partial_y v_y + \lambda\,(\partial_x v_x + \partial_z v_z) - \dot m_{yy} , \\
+  \rho\,\partial_t v_z &= \partial_x \sigma_{xz} + \partial_y \sigma_{yz} + \partial_z \sigma_{zz} + f_z , &
+  \partial_t \sigma_{zz} &= (\lambda + 2\mu)\,\partial_z v_z + \lambda\,(\partial_x v_x + \partial_y v_y) - \dot m_{zz} , \\
+  & &
+  \partial_t \sigma_{xy} &= \mu\,(\partial_x v_y + \partial_y v_x) - \dot m_{xy} , \\
+  & &
+  \partial_t \sigma_{xz} &= \mu\,(\partial_x v_z + \partial_z v_x) - \dot m_{xz} , \\
+  & &
+  \partial_t \sigma_{yz} &= \mu\,(\partial_y v_z + \partial_z v_y) - \dot m_{yz} .
+\end{aligned}
+\label{eq:theory:components}
+\end{equation}
+The medium starts at rest, with $\vect v = 0$ and $\tens\sigma = 0$ at $t = 0$.
+
+Four properties make this form well suited to a grid, and \cref{sec:numerics} uses each of
+them. The first is that every equation has one time derivative on the left and only first
+derivatives in space on the right. The material parameters multiply the derivatives and are
+never differentiated themselves, so a discontinuous medium needs no special treatment in the
+equations.
+
+The second property is that each field is driven by derivatives of the \emph{other} kind of
+field, velocities by stresses and stresses by velocities. This lets the two kinds live on
+interleaved points in space and in time, which is the staggered grid of
+\cref{sec:numerics:grid}.
+
+The third property is that a fluid is the special case $\mu = 0$. The shear stresses then
+stay zero, the three normal stresses stay equal to $-p$, and \eqref{eq:theory:components}
+reduces to the acoustic equations $\rho\,\partial_t \vect v = -\nabla p$ and $\partial_t p
+= -\lambda\,\nabla\cdot\vect v$. Water over rock is therefore one medium to the solver and
+not two coupled ones. Lastly, the traction-free condition at the surface of the Earth is a
+condition on the stresses themselves, as we see in \cref{sec:theory:boundaries}.
+
+\paragraph{Plane waves.} In a homogeneous medium we try the plane wave $\vect v = \vect a\,
+e^{\mathrm i(\vect k\cdot\vect x - \omega t)}$ with wave vector $\vect k$ and angular
+frequency $\omega$. Eliminating the stress from \eqref{eq:theory:v}--\eqref{eq:theory:sigma}
+leaves the Christoffel equation
+\begin{equation}
+  \rho\,\omega^2\,\vect a = (\lambda + \mu)\,\vect k\,(\vect k\cdot\vect a)
+      + \mu\,\lvert\vect k\rvert^2\,\vect a ,
+  \label{eq:theory:christoffel}
+\end{equation}
+which has two kinds of solution.
+
+If the motion is along the direction of travel, $\vect a \parallel \vect k$, then $\omega =
+\vp\,\lvert\vect k\rvert$. This is the P wave, a wave of compression. If the motion is
+across the direction of travel, $\vect a \perp \vect k$, then $\omega = \vs\,\lvert\vect
+k\rvert$. This is the S wave, a wave of shear with two independent polarisations.
+
+Since $\lambda + \mu > 0$ in every real material, we always have $\vp > \vs$. In rock
+$\vp/\vs$ is typically between $1.7$ and $2$, and in soft sediments under the sea it can
+exceed $5$ \citep{hamilton1979}. Neither speed depends on frequency, i.e.\ the continuous
+medium is not dispersive. A grid is, and the size of that difference is the main measure of
+the accuracy of a scheme (\cref{sec:numerics:dispersion}).
+
+The slowest wave sets how fine the grid must be, and the fastest sets how short the time
+step must be. A large $\vp/\vs$ is therefore expensive on both counts.
+
+\subsection{Sources}
+\label{sec:theory:sources}
+
+The solver has two kinds of point source at a position $\vect x_s$, both with a time
+function $s(t)$. The first is a \emph{force}, e.g.\ a hammer blow or a vibrator. It is the
+body force
+\begin{equation}
+  \vect f(\vect x, t) = \vect F\,s(t)\,\delta(\vect x - \vect x_s) ,
+  \label{eq:theory:force}
+\end{equation}
+with $\vect F$ in newtons and $s$ dimensionless.
+
+The second kind covers explosions, airguns, and earthquakes, which put no net force and no
+net torque on the medium. Such a source is described by a symmetric \emph{moment tensor}
+$\tens M$ in \unit{\newton\metre} \citep[chapter~3]{aki2002}. Its element $M_{ij}$ is the
+strength of a pair of opposite forces along $i$ which are separated along $j$. An explosion
+is
+$\tens M = M_0\,\tens I$, three perpendicular pairs which push outwards, and a slip on a
+fault is a pair of off-diagonal elements.
+
+In the velocity--stress system a moment tensor enters Hooke's law and not Newton's. It is
+a stress which the source region carries without strain, known as a stress glut, and it
+reads
+\begin{equation}
+  \dot m_{ij}(\vect x, t) = M_{ij}\,s(t)\,\delta(\vect x - \vect x_s) ,
+  \label{eq:theory:moment}
+\end{equation}
+where $s(t)$ is now the moment \emph{rate} in \unit{\per\second}. Its integral over time is
+one for a source which releases the moment $\tens M$ in total. To see that this is the
+classical equivalent body force $f_i = -M_{ij}\,\partial_j\delta(\vect x - \vect x_s)$, we
+write $\tens\sigma = \tens\sigma^{\text H} - \tens m$, with $\tens\sigma^{\text H}$ the
+stress of Hooke's law \eqref{eq:theory:hooke}, and take the divergence in
+\eqref{eq:theory:v}.
+
+One consequence is visible in the output. The stress which the solver stores is
+$\tens\sigma^{\text H} - \tens m$, so a static stress $-\tens M\,\delta(\vect x - \vect
+x_s)$ stays at the source point after the source has acted. It swamps a picture of the
+pressure there. Velocities have no static part, which is why the tutorial of
+\cref{sec:usage} draws velocities.
+
+\paragraph{Wavelets.} The time function is a Ricker wavelet \citep{ricker1953} or a
+Gaussian,
+\begin{equation}
+  s_{\text R}(t) = (1 - 2a)\,e^{-a} , \qquad
+  s_{\text G}(t) = \sqrt{\pi}\,f_0\,e^{-a} , \qquad
+  a = \bigl(\pi f_0\,(t - t_0)\bigr)^2 ,
+  \label{eq:theory:wavelets}
+\end{equation}
+with peak frequency $f_0$ and a delay $t_0$ which lets the wavelet start smoothly from
+nearly zero.
+
+The Ricker wavelet is the second derivative of a Gaussian. It has no zero-frequency part,
+and its amplitude spectrum, which is proportional to $(f/f_0)^2 e^{-(f/f_0)^2}$, peaks at
+$f_0$. At $2.5 f_0$ the spectrum has fallen to $3\,\%$ of the peak. The solver therefore
+takes $f_{\max} = 2.5 f_0$ as the highest frequency which a run must carry, and sizes the
+grid for it. The Gaussian has unit area, so as a moment rate it releases exactly $\tens M$.
+
+\subsection{Boundaries and interfaces}
+\label{sec:theory:boundaries}
+
+\paragraph{Free surface.} Air is so light next to rock or water that the surface of the
+Earth is, to seismic waves, a surface on which nothing pushes back. The traction on the
+plane $z = 0$ therefore vanishes, which reads
+\begin{equation}
+  \sigma_{xz} = \sigma_{yz} = \sigma_{zz} = 0 \qquad \text{at } z = 0 .
+  \label{eq:theory:freesurface}
+\end{equation}
+This condition reflects every wave back down and converts P waves to S waves and back. It
+also supports the Rayleigh wave, which travels along the surface slightly slower than $\vs$
+and carries most of the energy of a shallow source. Surface waves are slow and large, and
+the free surface turns out to be the hardest part of the scheme to make accurate
+(\cref{sec:numerics:freesurface}).
+
+\paragraph{Open sides.} The region of interest is a small box cut from an Earth which, for
+the duration of the experiment, might as well be infinite. Waves which leave the box never
+come back, and the equations have no boundary there at all. The computation must end
+somewhere, though, so we wrap the box in layers which absorb what enters them
+(\cref{sec:numerics:cpml}).
+
+\paragraph{Interfaces.} Where the medium jumps, e.g.\ between water and rock or between two
+layers, displacement and traction are continuous across the jump. In a fluid this holds for
+their normal components only. Since \eqref{eq:theory:v}--\eqref{eq:theory:sigma} never
+differentiate the medium, we do not need to impose these conditions. They follow from the
+equations, provided that the material values of the grid near the jump are chosen with care
+\citep{moczo2002}. We return to this in \cref{sec:numerics:material}.
+
+\subsection{Energy, time reversal, and reciprocity}
+\label{sec:theory:symmetry}
+
+The system has a structure which is easiest to see in compact form. We collect the fields in
+one state $\vect w = (\vect v, \tens\sigma)$ and divide \eqref{eq:theory:sigma} by the
+moduli. Writing $\tens S$ for the compliance, the inverse of Hooke's law with
+$\tens\varepsilon = \tens S\,\tens\sigma$, we get
+\begin{equation}
+  \mathcal Q\,\partial_t \vect w = \mathcal D\,\vect w + \vect s ,
+  \qquad
+  \mathcal Q = \begin{pmatrix} \rho & 0 \\ 0 & \tens S \end{pmatrix} ,
+  \qquad
+  \mathcal D \begin{pmatrix} \vect v \\ \tens\sigma \end{pmatrix}
+    = \begin{pmatrix} \nabla\cdot\tens\sigma \\ \nabla^{\text s}\vect v \end{pmatrix} ,
+  \qquad
+  \vect s = \begin{pmatrix} \vect f \\ -\tens S\,\dot{\tens m} \end{pmatrix} ,
+  \label{eq:theory:compact}
+\end{equation}
+where $\nabla^{\text s}\vect v = \tfrac12(\nabla\vect v + \nabla\vect v\T)$ is the strain
+rate. All of the medium is in $\mathcal Q$, which is symmetric and positive. All of the
+derivatives are in $\mathcal D$, which does not know the medium.\footnote{In a fluid $\tens
+S$ does not exist for shear, since $\mu = 0$. The compact form is for the argument only.
+The solver steps \eqref{eq:theory:v}--\eqref{eq:theory:sigma}, and where the adjoint theory
+below needs a strain, we accumulate it from strain rates and never divide a stress by a
+modulus (\cref{sec:numerics:gradient}).}
+
+With the inner product $\langle\tilde{\vect w}, \vect w\rangle = \int (\tilde{\vect
+v}\cdot\vect v + \tilde{\tens\sigma} : \tens\sigma)\,\dd V$, one integration by parts gives
+\begin{equation}
+  \langle\tilde{\vect w}, \mathcal D\vect w\rangle
+  = -\langle\mathcal D\tilde{\vect w}, \vect w\rangle
+  + \oint \bigl(\tilde{\vect v}\cdot\tens\sigma\,\vect n
+      + \vect v\cdot\tilde{\tens\sigma}\,\vect n\bigr)\,\dd S ,
+  \label{eq:theory:skew}
+\end{equation}
+where the surface integral vanishes when both states are traction-free on the free surface
+and at rest far away. Under the boundary conditions of the solver, $\mathcal D$ is therefore
+\emph{skew-adjoint}, $\mathcal D\T = -\mathcal D$. In words, the divergence and the
+symmetric gradient are each other's negative transpose. Three properties follow from this in
+a line or two each.
+
+\paragraph{Energy.} The energy of a state is kinetic plus elastic. It and its rate of change
+are
+\begin{equation}
+  E = \tfrac12\langle\vect w, \mathcal Q\,\vect w\rangle
+    = \tfrac12\int \bigl(\rho\,\lvert\vect v\rvert^2
+      + \tens\sigma : \tens S\,\tens\sigma\bigr)\,\dd V ,
+  \qquad
+  \frac{\dd E}{\dd t} = \langle\vect w, \mathcal D\vect w\rangle
+      + \langle\vect w, \vect s\rangle = \langle\vect w, \vect s\rangle ,
+  \label{eq:theory:energy}
+\end{equation}
+since a skew-adjoint operator gives $\langle\vect w, \mathcal D\vect w\rangle = 0$. The
+energy is constant once the source is silent. A free surface or a rigid wall reflects
+everything, and only absorbing layers remove energy. A scheme whose discrete $\mathcal D$ is
+exactly skew-adjoint has a conserved discrete energy, and it cannot blow up below its
+stability limit (\cref{sec:numerics:freesurface}).
+
+\paragraph{Time reversal.} Let $\mathcal J(\vect v, \tens\sigma) = (\vect v, -\tens\sigma)$
+flip the sign of the stress. Since $\mathcal D$ only connects velocities to stresses, we
+have $\mathcal J\mathcal D\mathcal J = -\mathcal D$, while $\mathcal J\mathcal Q\mathcal J =
+\mathcal Q$. If $\vect w(t)$ solves the source-free equations, then so does $\mathcal J\vect
+w(-t)$. A film of the wavefield run backwards, with the stresses reversed, shows a valid
+wavefield. Elastic waves without attenuation have no arrow of time, which is why a wavefield
+can be rebuilt backwards from its final state (\cref{sec:numerics:reverse}).
+
+\paragraph{Reciprocity.} Taking the Fourier transform in time turns the system into
+$\mathcal P\hat{\vect w} = \hat{\vect s}$ with $\mathcal P = -\mathrm i\omega\mathcal Q -
+\mathcal D$. Its transpose is $\mathcal P\T = -\mathrm i\omega\mathcal Q + \mathcal D =
+\mathcal J\mathcal P\mathcal J$. For two sources $\vect s_1$ and $\vect s_2$ with their
+wavefields, it follows that $\langle\mathcal J\hat{\vect s}_2, \hat{\vect w}_1\rangle =
+\langle\mathcal J\hat{\vect s}_1, \hat{\vect w}_2\rangle$.
+
+For two point forces this has a plain meaning \citep[section~2.3]{aki2002}. The
+$i$-component of velocity at B from a force along $j$ at A equals the $j$-component at A
+from the same force along $i$ at B.
+
+Source and receiver may thus be swapped, in any medium and with any of the boundaries of the
+solver. A simulation can test this on itself without knowing the answer, which makes
+reciprocity one of the sharpest checks of a scheme. Note that it only holds on a grid if a
+source enters by exactly the transpose of the operation which reads a receiver
+(\cref{sec:numerics:points}).
+
+The same two facts, $\mathcal D\T = -\mathcal D$ and $\mathcal J\mathcal D\mathcal J =
+-\mathcal D$, return in \cref{sec:theory:adjoint}. They are the reason that the adjoint
+equations are the wave equation again.
+
+\subsection{Two dimensions}
+\label{sec:theory:2d}
+
+If neither the medium nor the source varies along $y$, then nothing does, and every
+$\partial_y$ in \eqref{eq:theory:components} is zero. The nine equations then fall into two
+families which do not interact.
+
+The first family is \emph{P--SV}, the motion in the plane. It holds $v_x$, $v_z$,
+$\sigma_{xx}$, $\sigma_{zz}$, and $\sigma_{xz}$, and it carries P waves, vertically
+polarised S waves, and the Rayleigh wave. The stress $\sigma_{yy}$ is driven along by
+$\partial_t\sigma_{yy} = \lambda\,(\partial_x v_x + \partial_z v_z)$, though it drives
+nothing, since only $\partial_y\sigma_{yy}$ appears in the momentum equations. The strain
+$\varepsilon_{yy}$ is zero while the stress $\sigma_{yy}$ is not, which is known as
+\emph{plane strain}.
+
+The second family is \emph{SH}, the horizontally polarised shear. It holds $v_y$,
+$\sigma_{xy}$, and $\sigma_{yz}$, and it obeys a scalar wave equation with speed $\vs$. It
+is excited only by a force along $y$ or by the moments $M_{xy}$ and $M_{yz}$.
+
+A 2D simulation is thus exactly a 3D simulation of a medium and a source which are uniform
+along $y$, and \vr{} computes it in that way (\cref{sec:numerics:2d}). Two things differ
+from 3D and matter in practice. A point source in 2D is a \emph{line} source in 3D, i.e.\ an
+infinite row of point sources along $y$. Its strength is per metre of line, and its waves
+decay as $r^{-1/2}$ where those of a point source decay as $r^{-1}$.
+
+The second difference is that a 2D wave has a tail, since contributions keep arriving from
+ever farther along the line. Where the 3D response to an impulse is an impulse, the 2D
+response decays as $(t^2 - r^2/c^2)^{-1/2}$ behind the front and never quite ends.
+
+\subsection{Inverse problem}
+\label{sec:theory:inverse}
+
+A seismic survey fires sources and records a component of velocity or the pressure as a
+function of time at its receivers. Full waveform inversion (FWI) asks for the model $\vect
+m$ whose simulated recordings match the observed ones sample by sample
+\citep{tarantola1984,gauthier1986,mora1987}. \citet{virieux2009} and \citet{fichtner2011}
+review the method, and \citet{operto2013} review its elastic form with several parameters.
+
+With $\vect d_{\text{syn}}(\vect m)$ the simulated samples and $\vect d$ the observed ones,
+the simplest measure of the mismatch is the least-squares misfit
+\begin{equation}
+  \chi(\vect m) = \tfrac12\,\vect r\T\vect r ,
+  \qquad \vect r = \vect d_{\text{syn}}(\vect m) - \vect d ,
+  \label{eq:theory:misfit}
+\end{equation}
+summed over sources, receivers, and time samples. Other misfits compare travel times
+\citep{luo1991} or phases \citep{fichtner2008}. All that the theory below needs is that
+$\chi$ is a differentiable function of the simulated samples.
+
+The model has three values at every grid node, which is millions of unknowns, and each
+evaluation of $\chi$ costs a simulation per source. Only local optimisation is feasible.
+From a starting model, we step repeatedly in a direction $\vect p$ built from the gradient
+$\vect g = \partial\chi/\partial\vect m$ as
+\begin{equation}
+  \vect m_{k+1} = \vect m_k + \alpha_k\,\vect p_k ,
+  \label{eq:theory:update}
+\end{equation}
+where $\alpha_k$ is the length of step $k$.
+
+Two things decide whether this works. The first is whether the starting model is close
+enough. The misfit \eqref{eq:theory:misfit} has local minima wherever simulated and observed
+arrivals are more than half a period apart, which is known as cycle skipping. This is why
+inversions proceed from low frequencies to high \citep{bunks1995}.
+
+The second is whether $\vect g$ can be computed at all, along with the curvature information
+which turns it into a good $\vect p$. Differencing $\chi$ one unknown at a time would take
+millions of simulations. The adjoint-state method takes two.
+
+\subsection{Adjoint-state gradient}
+\label{sec:theory:adjoint}
+
+\paragraph{In matrix form.} The derivation is shortest for the discrete problem, where it
+is also exact \citep{plessix2006}. We stack every field at every time step of a simulation
+into one long vector $\vect w$. Whatever its details, the time stepping is then a set of
+linear equations
+\begin{equation}
+  \tens A(\vect m)\,\vect w = \vect s ,
+  \label{eq:theory:forward}
+\end{equation}
+where $\vect s$ holds the sources and the matrix $\tens A$ depends on the model. The
+receivers sample the wavefield as $\vect d_{\text{syn}} = \tens R\,\vect w$.
+
+To differentiate $\chi(\tens R\,\vect w(\vect m))$ without differentiating $\vect w$, we add
+the constraint \eqref{eq:theory:forward} with a vector of multipliers $\tilde{\vect w}$, one
+per equation. This gives the Lagrangian
+\begin{equation}
+  \mathcal L(\vect w, \tilde{\vect w}, \vect m)
+  = \chi(\tens R\,\vect w) - \tilde{\vect w}\T\bigl(\tens A(\vect m)\,\vect w
+    - \vect s\bigr) ,
+  \label{eq:theory:lagrangian}
+\end{equation}
+which equals $\chi$ for any $\tilde{\vect w}$ when $\vect w$ solves
+\eqref{eq:theory:forward}.
+
+We choose $\tilde{\vect w}$ so that $\mathcal L$ does not change with $\vect w$ either.
+Setting $\partial\mathcal L/\partial\vect w = 0$ gives the \emph{adjoint equation}
+\begin{equation}
+  \tens A\T\tilde{\vect w} = \tens R\T\,
+    \frac{\partial\chi}{\partial\vect d_{\text{syn}}} ,
+  \label{eq:theory:adjointeq}
+\end{equation}
+whose right-hand side is $\tens R\T\vect r$ for least squares. The only dependence on the
+model which is left is then the explicit one, and the gradient is
+\begin{equation}
+  \boxed{\; g_a = \frac{\partial\chi}{\partial m_a}
+    = -\,\tilde{\vect w}\T\,(\partial_a\tens A)\,\vect w \;}
+  \label{eq:theory:gradient}
+\end{equation}
+for every model value $m_a$ at once, with $\partial_a\tens A = \partial\tens A/\partial
+m_a$.
+
+One forward solve gives $\vect w$, and one solve with the transposed matrix gives the
+\emph{adjoint field} $\tilde{\vect w}$. The gradient is a product of the two wherever the
+model enters the equations.
+
+Three remarks tie this to wave propagation. The first is that the adjoint solve runs
+backwards in time. Each time step computes the new state from the previous one, so $\tens
+A$ is block lower-triangular in time, and we solve \eqref{eq:theory:forward} by stepping
+forwards. $\tens A\T$ is block \emph{upper}-triangular, and we solve
+\eqref{eq:theory:adjointeq} from the last step to the first.
+
+The second remark is that the sources of the adjoint solve are the residuals at the
+receivers. $\tens R$ reads the field at the receivers, and $\tens R\T$ puts numbers into the
+field there. The right-hand side of \eqref{eq:theory:adjointeq} therefore injects the
+residual of each receiver at the position of the receiver, as a source.
+
+The third remark is that the gradient is local. A model value at a node appears only in the
+equations at and next to that node, so $(\partial_a\tens A)\vect w$ is non-zero only there.
+The gradient at a point is the forward field and the adjoint field meeting at that point,
+summed over time.
+
+\paragraph{The adjoint equations are the wave equation.} A solve with $\tens A\T$ costs
+nothing new for the elastic system. To see this, we repeat the argument for the continuous
+equations \eqref{eq:theory:compact}. The multipliers are now fields $\vect\lambda(\vect x,
+t)$ in place of $\tilde{\vect w}$, and an integral over space and time replaces the
+transposed product.
+Integration by parts in time turns $\mathcal Q\,\partial_t$ into $-\mathcal Q\,\partial_t$
+and a start at rest into an \emph{end} at rest. The skew-adjoint $\mathcal D$ turns into
+$-\mathcal D$.
+
+The multipliers therefore satisfy $-\mathcal Q\,\partial_t\vect\lambda + \mathcal
+D\vect\lambda = \vect q$ with $\vect\lambda = 0$ at the end time $T$, where $\vect q$ is the
+derivative of the misfit placed at the receivers. We now write this in the reversed time
+$\tau = T - t$ and for $\tilde{\vect w} = \mathcal J\vect\lambda$, the multipliers with the
+sign of the stress part flipped. The result is
+\begin{equation}
+  \mathcal Q\,\partial_\tau\tilde{\vect w} = \mathcal D\,\tilde{\vect w}
+    + \mathcal J\vect q , \qquad \tilde{\vect w} = 0 \text{ at } \tau = 0 ,
+  \label{eq:theory:adjointwave}
+\end{equation}
+which is the original system \eqref{eq:theory:compact} in the same medium, with the same
+boundary conditions, started from rest. The elastic wave operator is self-adjoint
+\citep{tarantola1988,tromp2005,fichtner2006,plessix2006}.
+
+In components, for receivers which record velocity components and pressure, the adjoint
+fields $\tilde{\vect v}$ and $\tilde{\tens\sigma}$ obey
+\begin{align}
+  \rho\,\partial_\tau\tilde v_i &= \partial_j\tilde\sigma_{ij}
+    + \sum_{\text{receivers}} r^{v_i}(T - \tau)\,\delta(\vect x - \vect x_r) ,
+  \label{eq:theory:adjv} \\
+  \partial_\tau\tilde\sigma_{ij} &= \lambda\,\delta_{ij}\,\partial_k\tilde v_k
+    + \mu\,(\partial_i\tilde v_j + \partial_j\tilde v_i)
+    + \delta_{ij}\,K\!\!\sum_{\text{receivers}} r^{p}(T - \tau)\,\delta(\vect x - \vect x_r) ,
+  \label{eq:theory:adjsigma}
+\end{align}
+where $r^{v_i}$ and $r^{p}$ are the residuals of the velocity and pressure traces. A
+velocity residual acts as a point force along the recorded component, with the residual
+reversed in time as its time function. A pressure residual acts as an explosion. It is
+scaled by the bulk modulus $K$ at the receiver, since $p = -\tfrac13\sigma_{kk}$ and Hooke's
+law turns an isotropic strain into $3K$ times as much stress. The adjoint run is thus an
+ordinary simulation in which the receivers are the sources.
+
+\paragraph{Sensitivity kernels.} The model enters \eqref{eq:theory:compact} only through
+$\mathcal Q$, so the continuous counterpart of \eqref{eq:theory:gradient} is $\delta\chi =
+-\int\!\!\int \vect\lambda\cdot\delta\mathcal Q\,\partial_t\vect w\;\dd V\,\dd t$. We write
+it out with the adjoint \emph{strain} $\tilde{\tens\varepsilon}$, to which Hooke's law gives
+the adjoint stress $\tilde{\tens\sigma}$, and the forward strain rate
+$\dot{\tens\varepsilon} = \nabla^{\text s}\vect v$. The first-order change of the misfit for
+a change of the medium is then
+\begin{equation}
+  \delta\chi = \int \bigl( K_\rho\,\delta\rho + K_\lambda\,\delta\lambda
+    + K_\mu\,\delta\mu \bigr)\,\dd V .
+  \label{eq:theory:dchi}
+\end{equation}
+Its three \emph{sensitivity kernels} are
+\begin{equation}
+  K_\rho = -\int_0^T \tilde{\vect v}\cdot\partial_t\vect v\;\dd t , \qquad
+  K_\lambda = -\int_0^T \tilde\varepsilon_{kk}\,\dot\varepsilon_{ll}\;\dd t , \qquad
+  K_\mu = -2\int_0^T \tilde\varepsilon_{ij}\,\dot\varepsilon_{ij}\;\dd t ,
+  \label{eq:theory:kernels}
+\end{equation}
+where the adjoint fields are read at the reversed time $\tau = T - t$ which matches the
+time $t$ of the forward fields. Density is felt through acceleration, $\lambda$ through
+changes of volume, and $\mu$ through all of the strain.
+
+Integrating by parts in time moves the time derivative between the two fields. This gives
+the equivalent expressions of \citet{tromp2005}, \citet{liu2006}, and
+\citet[chapter~9]{fichtner2011}. The form of \eqref{eq:theory:kernels} is the one which the
+discrete sums of the solver approximate (\cref{sec:numerics:gradient}). A kernel is large
+where both fields are large at matching times. It is singular at the sources and the
+receivers, where one of the fields is.
+
+\paragraph{From moduli to velocities.} The inversion works with $\vp$, $\vs$, and $\rho$,
+which the data determine better than they determine the moduli
+\citep{tarantola1986,kohn2012}. Since $\lambda = \rho\,(\vp^2 - 2\vs^2)$ and $\mu =
+\rho\,\vs^2$, the chain rule gives
+\begin{equation}
+  K_{\vp} = 2\rho\,\vp\,K_\lambda , \qquad
+  K_{\vs} = 2\rho\,\vs\,(K_\mu - 2K_\lambda) , \qquad
+  K_\rho' = K_\rho + (\vp^2 - 2\vs^2)\,K_\lambda + \vs^2\,K_\mu ,
+  \label{eq:theory:velocitykernels}
+\end{equation}
+where $K_\rho'$ is the density kernel at fixed velocities, which differs from $K_\rho$ at
+fixed moduli. The choice matters. At fixed velocities a change of density alters impedances
+and no travel time, so $K_\rho'$ is sensitive mostly to reflections.
+
+\paragraph{Two directions of time.} The products in \eqref{eq:theory:kernels} need the
+forward field at time $t$ and the adjoint field at the same moment. The forward run produces
+its field from $0$ to $T$, though, and the adjoint run from $T$ to $0$. Storing the whole
+forward field is out of the question in 3D.
+
+One way round the problem is to replay the forward run in pieces from stored checkpoints
+\citep{griewank2000,symes2007}. Another is to step it backwards in time, using the
+time-reversal symmetry of \cref{sec:theory:symmetry} \citep{dussaud2008}. Both are a matter
+of numerics, and we describe them in \cref{sec:numerics:reverse}.
+
+\subsection{Born fields and the Hessian}
+\label{sec:theory:hessian}
+
+The gradient says which way is downhill. How far to go, and how to weigh one unknown against
+another, is in the second derivative, the Hessian $H_{ab} = \partial^2\chi/\partial
+m_a\,\partial m_b$. Near a minimum the misfit is close to the quadratic $\chi(\vect m +
+\delta\vect m) \approx \chi + \vect g\T\delta\vect m + \tfrac12\,\delta\vect m\T\tens
+H\,\delta\vect m$, and the step to the minimum of this quadratic is Newton's step, $\tens
+H\,\vect p = -\vect g$. In elastic FWI the Hessian carries, among other things, the uneven
+illumination of the model by the survey and the trade-offs between $\vp$, $\vs$, and $\rho$
+\citep{pratt1998,fichtner2011resolution,operto2013}.
+
+\paragraph{Born fields.} Differentiating the forward problem \eqref{eq:theory:forward} with
+respect to one model value gives
+\begin{equation}
+  \delta\vect w_a \equiv \frac{\partial\vect w}{\partial m_a}
+    = -\tens A^{-1}\,(\partial_a\tens A)\,\vect w ,
+  \label{eq:theory:born}
+\end{equation}
+which is the \emph{Born field} of $a$. The forward field meets the change of the medium at
+$a$, where $-(\partial_a\tens A)\vect w$ acts as a new source. The Born field is what that
+source radiates through the unchanged medium, i.e.\ the singly scattered wave.
+
+For the continuous equations we read the secondary sources off by perturbing
+\eqref{eq:theory:v}--\eqref{eq:theory:sigma}. They are a force density
+$-\delta\rho\,\partial_t\vect v$ and a stress-rate source
+$\delta\lambda\,\delta_{ij}\,\dot\varepsilon_{kk} + 2\,\delta\mu\,\dot\varepsilon_{ij}$.
+The Born field read at the receivers is a column of the Jacobian, $\vect J_a = \tens
+R\,\delta\vect w_a$, and the gradient \eqref{eq:theory:gradient} is $\tens J\T\vect r$. The
+adjoint method thus computes the transpose of the Jacobian applied to the residual without
+ever forming the Jacobian.
+
+\paragraph{The four terms.} In \eqref{eq:theory:gradient} three things depend on a second
+model value $m_b$, namely the forward field, the derivative of the matrix, and the adjoint
+field. Differentiating the adjoint equation \eqref{eq:theory:adjointeq} for least squares
+gives the change of the adjoint field as
+\begin{equation}
+  \delta\tilde{\vect w}_b
+  = \underbrace{\tens A^{-\mathsf T}\tens R\T\vect J_b}_{\text{its source changes}}
+  \;-\; \underbrace{\tens A^{-\mathsf T}(\partial_b\tens A)\T
+      \tilde{\vect w}}_{\text{it scatters at } b} ,
+  \label{eq:theory:adjointchange}
+\end{equation}
+and collecting the pieces gives
+\begin{equation}
+  \boxed{\;
+  H_{ab} = \underbrace{\vect J_a\T\vect J_b}_{G_{ab}}
+  \;\underbrace{-\,\tilde{\vect w}\T(\partial_a\tens A)\,\delta\vect w_b}_{B_{ab}}
+  \;\underbrace{-\,\tilde{\vect w}\T(\partial_b\tens A)\,\delta\vect w_a}_{B_{ba}}
+  \;\underbrace{-\,\tilde{\vect w}\T(\partial_a\partial_b\tens A)\,\vect w}_{L_{ab}}
+  \;}
+  \label{eq:theory:hessian}
+\end{equation}
+or $\tens H = \tens J\T\tens J + \tens B + \tens B\T + \tens L$ in short. For a general
+misfit $\tens J\T\tens J$ becomes $\tens J\T\tens W\tens J$, where $\tens W$ is the second
+derivative of the misfit with respect to the samples. Each term has a plain meaning, which
+\cref{fig:theory:paths} illustrates.
+
+The first term, $\tens G = \tens J\T\tens J$, is the \emph{Gauss--Newton Hessian}. It
+compares the Born field of $a$ and the Born field of $b$ at the receivers. In other words,
+it asks whether a change at $a$ and a change at $b$ change the data in the same way. It does
+not
+contain the residual, it is symmetric, and it is never negative. If the data were linear in
+the model, it would be the whole Hessian.
+
+The terms $B_{ab}$ and $B_{ba}$ are the Born field of $b$ meeting the adjoint field at $a$,
+and the reverse. The wave has scattered twice, and the result is weighed against the
+residual which the adjoint field carries.
+
+The last term, $L_{ab}$, is local. It is the forward and the adjoint field meeting at one
+place, as in the gradient, times the second derivative of the matrix. The wave equation is
+linear in $\rho$, $\lambda$, and $\mu$, so in those parameters this term comes only from the
+averaging of the medium on the grid. In $\vp$, $\vs$, and $\rho$ it also contains terms such
+as $\partial^2\lambda/\partial\vp^2 = 2\rho$ times the gradient. It vanishes unless $a$ and
+$b$ are at the same node or at neighbouring ones.
+
+The last three terms are proportional to the adjoint field and so to the residual. They
+vanish when the data are fitted, and they are what separates the full Newton method from
+Gauss--Newton \citep{pratt1998}. \citet{fichtner2011hessian} derive the same decomposition
+for the continuous equations.
+
+\begin{figure}[tbp]
+  \centering
+  \input{figures/theory/paths.tikz}
+  \caption{The four terms of the Hessian \eqref{eq:theory:hessian} between a change of the
+    model at $b$ and the gradient at $a$. Blue is the forward field from the source (star)
+    and what scatters from it, and orange is the adjoint field, sent back from the receivers
+    (triangles) with the residual. A filled dot is where a field scatters, and a ring is
+    where two fields meet and are multiplied. Note that only the first term has no orange
+    path which carries the residual.}
+  \label{fig:theory:paths}
+\end{figure}
+
+\paragraph{Products with a vector.} The Hessian has as many rows and columns as there are
+unknowns and can never be stored. What we can compute is its product with a vector
+$\delta\vect m$, by the second-order adjoint method
+\citep{wang1992,fichtner2011hessian,metivier2013}. Let $\delta\tens A = \sum_b
+(\partial_b\tens A)\,\delta m_b$ be the change of the matrix for the model change
+$\delta\vect m$. The product then takes three steps, which are a Born run, a second adjoint
+run, and a sum of correlations.
+\begin{align}
+  \tens A\,\delta\vect w &= -\,\delta\tens A\,\vect w
+    && \text{(a Born run)} ,
+  \label{eq:theory:bornrun} \\
+  \tens A\T\delta\tilde{\vect w} &= \tens R\T\tens R\,\delta\vect w
+    - \delta\tens A\T\tilde{\vect w}
+    && \text{(a second adjoint run)} ,
+  \label{eq:theory:secondadjoint} \\
+  (\tens H\,\delta\vect m)_a &= -\,\delta\tilde{\vect w}\T(\partial_a\tens A)\,\vect w
+    - \tilde{\vect w}\T(\partial_a\tens A)\,\delta\vect w
+    - \tilde{\vect w}\T(\partial_a\delta\tens A)\,\vect w .
+  \label{eq:theory:hessianproduct}
+\end{align}
+
+The Born run \eqref{eq:theory:bornrun} is a simulation whose sources are spread through the
+medium, wherever $\delta\vect m$ is not zero, and are made from the forward field. The
+second adjoint run \eqref{eq:theory:secondadjoint} is driven from the receivers by the
+samples of the Born field, and from within the medium by the adjoint field which scatters
+off $\delta\vect m$.
+
+The product \eqref{eq:theory:hessianproduct} then has the form of the gradient three times
+over. Its terms are the new adjoint field with the forward field, the adjoint field with the
+Born field, and the local term. Dropping every term which contains $\tilde{\vect w}$ leaves
+the Gauss--Newton product, $\tens G\,\delta\vect m = \tens J\T(\tens J\,\delta\vect m)$. It
+takes a Born run to make the change of the data and an adjoint run to bring it back.
+
+\Cref{tab:theory:cost} counts the simulations. A Gauss--Newton product costs three and a
+full product four, against two for a gradient.
+
+\begin{table}[tbp]
+\centering\small
+\caption{What each quantity costs, in simulations of the whole grid per source. Each adjoint
+  run also needs the forward field in reverse order of time, and each second adjoint run
+  needs the Born field as well (\cref{sec:numerics:reverse}). Note that only the gradient by
+  differences has a count which depends on the number of unknowns.}
+\label{tab:theory:cost}
+\begin{tabularx}{\linewidth}{@{}l>{\raggedright\arraybackslash}X>{\raggedright\arraybackslash}p{4.4cm}@{}}
+\toprule
+Quantity & Runs & Equations \\
+\midrule
+Misfit $\chi$ & 1 forward & \eqref{eq:theory:forward} \\
+Gradient $\vect g$ & 1 forward, 1 adjoint & \eqref{eq:theory:adjointeq}, \eqref{eq:theory:gradient} \\
+Gradient by differences, $N$ unknowns & $N + 1$ forward & \\
+Gauss--Newton product $\tens G\,\delta\vect m$ & 1 forward, 1 Born, 1 adjoint (of the Born samples) & \eqref{eq:theory:bornrun}, \eqref{eq:theory:secondadjoint} without $\tilde{\vect w}$ \\
+Hessian product $\tens H\,\delta\vect m$ & 1 forward, 1 Born, 2 adjoint (the gradient's and the second) & \eqref{eq:theory:bornrun}--\eqref{eq:theory:hessianproduct} \\
+\bottomrule
+\end{tabularx}
+\end{table}
+
+\paragraph{Using curvature.} With products available, we can solve Newton's equation $\tens
+H\,\vect p = -\vect g$ approximately by a few conjugate-gradient iterations which cost one
+product each. This is the truncated Newton method
+\citep{epanomeritakis2008,metivier2013,metivier2017}. The cheaper alternative is the
+limited-memory BFGS method (L-BFGS) \citep{nocedal1980,liu1989,nocedal2006}, which builds an
+approximation of the inverse Hessian from the last few gradients and costs no extra
+simulations. The inversions of \vr{} use L-BFGS, as shown in \cref{sec:usage:inversion}.
+
+L-BFGS is started from a diagonal preconditioner. We use the energy of the forward field at
+each node, $\sum_t\lvert\vect v\rvert^2$. It is a rough stand-in for the diagonal of the
+Gauss--Newton Hessian and corrects for the survey lighting the model unevenly
+\citep{shin2001}. Whether the exact Hessian adds information which these approximations
+miss, and at what cost, is an open question. The products of \cref{sec:numerics:hessian}
+are our tool for examining it.
+% TODO(Vegard): state the research question about the Hessian in your own words here?
+
+\subsection{Requirements on the numerics}
+\label{sec:theory:asks}
+
+Everything above is exact for the continuous equations and, in its matrix form, for any
+discretisation. It turns into four requirements on the scheme, which the rest of this report
+checks one by one.
+\begin{enumerate}[nosep]
+  \item \emph{Waves travel correctly.} They have the right speed for every wavelength which
+    the source excites, through interfaces, along the free surface, and out of the open
+    sides. This is accuracy in the usual sense, measured against analytic solutions.
+  \item \emph{Sources are the transposes of receivers.} Reciprocity then holds to round-off,
+    and the sources of the adjoint run are exactly $\tens R\T$.
+  \item \emph{The adjoint run solves with exactly $\tens A\T$.} It is the transpose of the
+    discrete forward run and not merely a discretisation of the continuous adjoint
+    equations. The test is that $\langle\tens A^{-1}\vect a, \vect b\rangle = \langle\vect
+    a, \tens A^{-\mathsf T}\vect b\rangle$ holds to round-off for arbitrary $\vect a$ and
+    $\vect b$, which is known as the dot-product test.
+  \item \emph{The gradient and the Hessian products are derivatives of the discrete misfit.}
+    We check them against finite differences of the misfit and of the gradient.
+\end{enumerate}
+
+The third requirement deserves a word. A discretisation of the continuous adjoint equations
+differs from the transpose of the discrete forward run by the discretisation error. A
+gradient built from it is then not the gradient of the misfit which the optimiser evaluates
+\citep{sirkes1997}.
+
+We therefore take the route of \emph{discretise, then differentiate}. The scheme of
+\cref{sec:numerics} is fixed first, and we derive its adjoint, gradient, and Hessian
+products from the discrete equations. The last three requirements then hold to round-off by
+construction, and all of the approximation is in the first.
