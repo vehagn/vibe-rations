@@ -134,8 +134,9 @@ A rerun of an experiment on the same machine should therefore reproduce its comm
 byte for byte. The exceptions are the dates and durations in \code{provenance.json}, and
 any output which prints a speed or the memory the machine has free. We have seen this once
 so far. The traces of \code{usage/explosion} and the hashes of
-\code{reproducibility/determinism} were first made at commit \commit{c4adf5a} and made
-again at \commit{d006bb8}, and git records no change in either file.
+\code{reproducibility/determinism} were first made at commit \commit{c4adf5a}. They were
+made again at \commit{d006bb8} and, after the solver's sources had changed, at
+\commit{c6004d5}. Git records no change in either file.
 
 Across machines the last digits can differ, though. The repository's notes in
 \file{AGENTS.md} record one such case between Linux and macOS. The time step differed in

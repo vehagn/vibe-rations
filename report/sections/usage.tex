@@ -581,9 +581,9 @@ cores and memory. Running \code{just in mac} builds the program for macOS, and t
 runs \code{out/mac/vibe-rations} with all of its cores.
 
 On a machine with an NVIDIA GPU, \code{vibe-rations run <config> --gpu} takes every time
-step on the card. The repository's tests step the GPU's kernels against the CPU's and
-compare every value, and the results are reported to be the same bit for bit. Forward runs
-are supported so far, whereas \code{gradient} and \code{invert} step on the CPU.
+step on the card. With the same flag, \code{gradient} and \code{invert} compute their
+gradients there too. The repository's tests step the GPU's kernels against the CPU's and
+compare every value, and the results are reported to be the same bit for bit.
 
 A larger machine can also do the computing for a smaller one. It runs
 \code{vibe-rations serve}, and \code{vibe-rations run <config> --remote <host>} sends it the
