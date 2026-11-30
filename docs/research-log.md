@@ -5525,7 +5525,10 @@ and what does it cost against CUDA on the card we have?
   thing on the GTX 1080: OpenCL lets a single-precision quotient be 2.5 units in the last
   place off, and some of NVIDIA's 32 were, though the runs' files had been the CPU's (the
   kernels divide once, at the free surface). So the source is compiled with
-  `-cl-fp32-correctly-rounded-divide-sqrt` where the device offers it.
+  `-cl-fp32-correctly-rounded-divide-sqrt` where the device offers it. With it (tree
+  `b34f28b`) the card's twelve tests and the inversion's pass with both routes required,
+  its device line reads "the CPU's arithmetic", `layered.toml`'s 26 files are the earlier
+  ones at 467 Mcells/s, and the M1 Max writes the traces it wrote before, at 693.
 
 **Results.** Without a card (a cloud container, PoCL's OpenCL driver for the CPU): the three
 test cases leave the solver's bits, and `examples/layered.toml`'s files are the CPU's byte
