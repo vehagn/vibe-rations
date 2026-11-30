@@ -5437,14 +5437,17 @@ cloud container's 4 cores):
 
 | $h$ (m) | Points | Nodes | Time | L2 | EM | PM |
 |---|---|---|---|---|---|---|
-| 100 | 2.1 | 0.87 M | 15 s | 29.6 / 20.2 / 18.5 | 10.4 / 4.2 / 4.7 | 4.6 / 4.0 / 3.0 |
-| 66.7 | 3.1 | 2.9 M | 72 s | 15.5 / 11.1 / 10.5 | 5.7 / 2.6 / 2.8 | 2.4 / 2.1 / 1.6 |
-| 50 (the example) | 4.2 | 6.8 M | 199 s | 9.9 / 7.0 / 7.0 | 4.1 / 2.0 / 2.0 | 1.5 / 1.2 / 1.1 |
-| 33.3 | 6.3 | 22.9 M | 892 s | 5.8 / 3.7 / 4.0 | 3.1 / 1.6 / 1.4 | 0.9 / 0.6 / 0.7 |
-| 25 | 8.3 | 54.2 M | 2808 s | 4.6 / 2.7 / 2.9 | 2.8 / 1.5 / 1.2 | 0.7 / 0.4 / 0.6 |
+| 100 | 2.1 | 0.87 M | 18 s | 29.6 / 20.2 / 18.5 | 10.4 / 4.2 / 4.7 | 4.6 / 4.0 / 3.0 |
+| 66.7 | 3.1 | 2.9 M | 86 s | 15.5 / 11.1 / 10.5 | 5.7 / 2.6 / 2.8 | 2.4 / 2.1 / 1.6 |
+| 50 (the example) | 4.2 | 6.8 M | 260 s | 9.9 / 7.0 / 7.0 | 4.1 / 2.0 / 2.0 | 1.5 / 1.2 / 1.1 |
+| 33.3 | 6.3 | 22.9 M | 1047 s | 5.8 / 3.7 / 4.0 | 3.1 / 1.6 / 1.4 | 0.9 / 0.6 / 0.7 |
+| 25 | 8.3 | 54.2 M | 2689 s | 4.6 / 2.7 / 2.9 | 2.8 / 1.5 / 1.2 | 0.7 / 0.4 / 0.6 |
 
 Every measure falls with the spacing: faster than first order from 100 to 50 m, about first
-order below for L2 and PM, slower for EM. The peaks are 1.50, 1.44 and 1.31 m/s.
+order below for L2 and PM, slower for EM. The peaks are 1.50, 1.44 and 1.31 m/s. The
+times are the committed run's. A run earlier the same day, on the sources before main's
+merge, took 15, 72, 199, 892 and 2808 s and gave the same traces byte for byte: the cloud
+container's speed varies by up to 30%, so read its times loosely.
 
 **Results: the limit is not the reference** (`benchmarks/loh1-limit`). The traces at 33.3
 and 25 m differ from each other by 2.0 / 1.6 / 1.5% (L2), less than either differs from the
@@ -5463,7 +5466,7 @@ show it.
 | Run | L2 | EM | PM |
 |---|---|---|---|
 | 100 m | 29.6 / 20.2 / 18.5 | 10.4 / 4.2 / 4.7 | 4.6 / 4.0 / 3.0 |
-| 100 m, sides 15 km away (23.5 M nodes, 373 s, 2.07 GiB) | 29.6 / 20.2 / 18.5 | 10.4 / 4.2 / 4.7 | 4.6 / 4.0 / 3.0 |
+| 100 m, sides 15 km away (23.5 M nodes, 484 s, 2.07 GiB) | 29.6 / 20.2 / 18.5 | 10.4 / 4.2 / 4.7 | 4.6 / 4.0 / 3.0 |
 | 100 m, record of 9 s | 29.6 / 20.2 / 18.5 | 10.4 / 4.2 / 4.7 | 4.6 / 4.0 / 3.0 |
 | 100 m, `pml_sponge = 0.2` | 30.6 / 21.7 / 18.8 | 14.4 / 9.5 / 5.8 | 5.8 / 5.0 / 3.1 |
 | 50 m | 9.9 / 7.0 / 7.0 | 4.1 / 2.0 / 2.0 | 1.5 / 1.2 / 1.1 |
@@ -5512,7 +5515,7 @@ method of [@dumbser2006] at orders 4, 5, 6: mean EM 5.0, 4.2, 5.3% and PM 1.4, 1
 Ours at 50 m with the organisers' source: 3.2 and 1.6%. [@bielak2010] take EM below 30% and
 PM below 20% as a good match between codes; every grid here is well inside. [@dumbser2006]
 report about 31 hours on 64 processors at order 5 (249,338 tetrahedra); the 50 m grid here
-takes 199 s on 4 cores, twenty years of hardware later.
+takes 200–260 s on 4 cores, twenty years of hardware later.
 
 **Decisions.** (1) `examples/loh1.toml` is the example and the report's code comparison
 (`report/sections/benchmarks.tex`), with `pml_sponge = 0`, a 10 s record and the small box,
@@ -5523,7 +5526,7 @@ the report say so). (3) Band-limited interfaces are confirmed as the default on 
 with an independent reference. (4) `surface_slope` stays opt-in: it helps the vertical
 trace only. (5) Compare a window that ends before the record does.
 
-**Reproduce.** `examples/loh1/fetch.sh`, then `just in report-run benchmarks/loh1` (26
+**Reproduce.** `examples/loh1/fetch.sh`, then `just in report-run benchmarks/loh1` (26–32
 minutes on 4 cores), `just in report-run benchmarks/loh1-fine` (62 minutes, 4.6 GiB) and
 `just in report-run benchmarks/loh1-limit`; the reduced results are in
 `report/data/benchmarks/`. The example alone: `just in run examples/loh1.toml`.
