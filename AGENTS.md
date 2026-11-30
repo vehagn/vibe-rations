@@ -248,8 +248,21 @@ doesn't show.
   spins a CPU core while it waits (CPU time equal to wall time), which CUDA's blocking
   context doesn't, so `--gpu` alone prefers CUDA where the driver and NVRTC both are. A
   gradient of Marmousi2's central part takes 30.3 s through OpenCL and 31.5 s through CUDA
-  against the CPU's 103.5 s, the same files from all three. No card other than NVIDIA's has
-  run it yet.
+  against the CPU's 103.5 s, the same files from all three. **A driver may not keep the
+  CPU's arithmetic**, so a device tests it when it opens (`OpenCl::probe`: a product into a
+  sum, a sum of three, a denormal product, 32 quotients), `run.json`'s device line says what
+  it found, and the tests ask for the CPU's bits only where `OpenCl::exact` holds. It caught
+  NVIDIA's quotients, which OpenCL lets be 2.5 units in the last place off: the source is
+  compiled with `-cl-fp32-correctly-rounded-divide-sqrt` where a device offers it, so a new
+  division in the kernels is safe there. **On the
+  M1 Max** (Apple's OpenCL 1.2, 2026-11-30) `layered.toml` steps at 682–700 Mcells/s against
+  the CPU's 217–221, without spinning a core, but 22 of its 26 files differ, the traces by
+  $2 \times 10^{-5}$ of the peak, and it has no double precision, so no gradients. The cause
+  is not found: the compiler neither fuses nor reorders, `-cl-opt-disable`
+  (`VIBE_RATIONS_OPENCL_OPTIONS`) writes the same traces, the free surface's division is not
+  it, and the GPU's missing denormal numbers (the first differences, $10^{-45}$) don't
+  explain $10^{-5}$. Next would be stepping the card beside the solver to the first node that
+  differs. No AMD or Intel card has run it yet.
 - **Fused multiply-adds are an option, off** (`run --fma`, `VIBE_RATIONS_SIMD=fma`,
   `Kernels::Fma`, `simd::Arithmetic`; the log's "Fused multiply-adds as an option",
   2026-11-28). The rows are generic over the arithmetic: `Separate` (`a * b + c`) in the
@@ -261,7 +274,8 @@ doesn't show.
   bits either. Not worth the default: every other copy of the step gives the same bits.
   Write new arithmetic in the rows through `A::product_plus` where a product feeds a sum, and
   anything that must match a pass of the rows must take the solver's kernels
-  (`Solver::strain_rate_at` does). Not timed on the Mac.
+  (`Solver::strain_rate_at` does). On the M1 Max the fused copy is 6–7% faster (217–221 to
+  232–235 Mcells/s).
 - **The Hessian as a matrix between nodes** (`hessian::hessian_block`,
   `tests/hessian_poster.rs`, `just hessian-poster <name>`; the log's "The SEG 2018 poster's
   Hessian matrix", 2026-11-27). $H = G + B + B^T + L$ between chosen nodes from one forward,
