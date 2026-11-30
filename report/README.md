@@ -73,6 +73,11 @@ output = "check.txt"   # keep what it prints in {data}/check.txt, to show in the
   commands, and then writes `provenance.json`: the commit, uncommitted changes in what the
   experiment depends on, the hash of each thing it depends on, the commands with their
   durations, the machine, the toolchain, and every file's size and SHA-256.
+  A run stops before it makes or removes anything when git gives no commit, or when the
+  commit lacks something the experiment depends on: its data could not say what they were
+  made from. git refuses a checkout owned by another user (root in a clone that isn't
+  root's); give that process `GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=safe.directory
+  GIT_CONFIG_VALUE_0=<checkout>`. Data with no commit or with a hash missing count as stale.
   The machine is its processor, threads, memory and system, never its host name;
   `VIBE_RATIONS_REPORT_MACHINE` adds a label. The toolchain is what `rustc --version` prints.
   On a host which runs a binary built elsewhere (`--no-build`) and has no `rustc`, set

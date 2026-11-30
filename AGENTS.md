@@ -231,8 +231,9 @@ doesn't show.
   library's seven tests which need a card, the Hessian's among them). A card's test passes
   idly without a card, so `gpu.py tests` counts one only if it names a device with the CPU's
   arithmetic and skips nothing. **Run as another user than the checkout's owner** (root on
-  gauss), git refuses the repository and `report.py` writes provenance with no commit: give
-  that process `GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=safe.directory
+  gauss), git refuses the repository and `report.py run` stops with git's message before it
+  makes anything (it once wrote provenance with no commit and no hashes, without complaint):
+  give that process `GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=safe.directory
   GIT_CONFIG_VALUE_0=<checkout>`.
 - **LOH.1 against its reference** (`examples/loh1.toml`, `examples/loh1/fetch.sh`, the
   report's `benchmarks/loh1*` experiments; the log's 2026-11-30 entry). The first check

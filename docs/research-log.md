@@ -5746,7 +5746,8 @@ gauss). Build in the container (`cargo build --release && cargo test --release -
 --no-run`), then on the host `PATH=$PWD/target/release:$PATH python3 report/report.py run
 verification/gpu --no-build`, with `VIBE_RATIONS_REPORT_TOOLCHAIN` set to the container's
 `rustc --version` where the host has no `rustc`. Run as another user than the checkout's
-owner, git refuses the repository and the provenance comes out with no commit: give that one
+owner, git refuses the repository and the provenance came out with no commit (`report.py run`
+now stops instead, with git's message): give that one
 process `GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=safe.directory GIT_CONFIG_VALUE_0=<checkout>`.
 
 ## 2026-11-30 — The GPU's kernels through OpenCL
