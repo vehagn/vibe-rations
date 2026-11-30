@@ -1,7 +1,7 @@
 # LOH.1 (examples/loh1.toml) against the frequency–wavenumber solution its organisers
 # distributed, on three grids and with the settings changed one at a time. loh1.py writes
 # each variant's configuration from the example, runs it with `vibe-rations run`, and reduces
-# the station 10 km from the epicentre to misfits and curves. About 25 minutes on four cores;
+# the station 10 km from the epicentre to misfits and curves. About 35 minutes on four cores;
 # the box the test describes (wide100) needs 2.1 GiB.
 
 title = "LOH.1: a layer over a half-space against its frequency–wavenumber solution"
@@ -34,7 +34,16 @@ run = "python3 report/experiments/benchmarks/loh1.py run {raw} sponge50"
 run = "python3 report/experiments/benchmarks/loh1.py run {raw} slope50"
 
 [[command]]
+run = "python3 report/experiments/benchmarks/loh1.py run {raw} nodes50"
+
+[[command]]
+run = "python3 report/experiments/benchmarks/loh1.py run {raw} narrow100"
+
+[[command]]
+run = "python3 report/experiments/benchmarks/loh1.py run {raw} narrow50"
+
+[[command]]
 run = "python3 report/experiments/benchmarks/loh1.py run {raw} order4"
 
 [[command]]
-run = "python3 report/experiments/benchmarks/loh1.py reduce {raw} {data} h100 h67 h50 wide100 sponge100 sponge50 slope50 order4"
+run = "python3 report/experiments/benchmarks/loh1.py reduce {raw} {data} h100 h67 h50 wide100 sponge100 sponge50 slope50 nodes50 narrow100 narrow50 order4"

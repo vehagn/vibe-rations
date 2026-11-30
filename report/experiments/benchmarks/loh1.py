@@ -28,7 +28,8 @@ ROOT = Path(__file__).resolve().parents[3]
 EXAMPLE = ROOT / "examples/loh1.toml"
 REFERENCE = ROOT / "data/loh1/LOH.1_prose3"
 
-# The source's moment rate: a Gaussian of this spread, centred six spreads after the start.
+# The source's moment rate: a Gaussian of this spread (s), centred six spreads after the
+# start. SW4 runs the test with 0.06; the test's organisers compared at 0.05.
 SPREAD = 0.06
 # The test compares this many seconds.
 WINDOW = 9.0
@@ -41,7 +42,7 @@ OMEGA0 = 6.0
 # What each variant changes in the example: the spacing (m), and optionally the distance from
 # the source and the last station to the box's sides (`margin`, 3 km in the example) with
 # the box's depth, the side layers' plain damping, the slope-continued mirror at the free
-# surface, and the scheme.
+# surface, the model's sampling at the interface, the scheme, and the source's spread.
 VARIANTS = {
     "h100": {"spacing": 100.0, "label": "100 m"},
     "h67": {"spacing": 200.0 / 3.0, "label": "66.7 m"},
@@ -57,6 +58,13 @@ VARIANTS = {
     "sponge100": {"spacing": 100.0, "sponge": 0.2, "label": "100 m; plain damping 0.2"},
     "sponge50": {"spacing": 50.0, "sponge": 0.2, "label": "50 m; plain damping 0.2"},
     "slope50": {"spacing": 50.0, "slope": True, "label": "50 m; slope-continued mirror"},
+    "nodes50": {
+        "spacing": 50.0,
+        "model": '[model]\ninterfaces = "nodes"\n\n',
+        "label": "50 m; interface sampled at the nodes",
+    },
+    "narrow100": {"spacing": 100.0, "spread": 0.05, "label": "100 m; spread 0.05 s"},
+    "narrow50": {"spacing": 50.0, "spread": 0.05, "label": "50 m; spread 0.05 s"},
     "order4": {
         "spacing": 100.0,
         "scheme": 'order = 4\ncoefficients = "taylor"\nremove_time_dispersion = false\n',
@@ -87,6 +95,15 @@ def configuration(name: str) -> str:
     swap(r"^to = .*$", f"to = [{margin + 6000}, {margin + 8000}, 0.0]")
     slope = "\nsurface_slope = true" if variant.get("slope") else ""
     swap(r"^pml_sponge = .*$", f"pml_sponge = {variant.get('sponge', 0.0)}{slope}")
+    if "spread" in variant:
+        spread = variant["spread"]
+        frequency = 1 / (math.pi * spread * math.sqrt(2))
+        swap(
+            r"^wavelet = .*$",
+            f'wavelet = {{ kind = "gaussian", frequency = {frequency:.6f}, delay = {6 * spread} }}',
+        )
+    if "model" in variant:
+        swap(r"^\[\[model\.layer\]\]\ntop = 0\.0$", variant["model"] + "[[model.layer]]\ntop = 0.0")
     if "scheme" in variant:
         text += "\n[scheme]\n" + variant["scheme"]
     return f"# {name}: examples/loh1.toml as report/experiments/benchmarks/loh1.py changed it\n\n{text}"
@@ -103,9 +120,9 @@ def run(raw: Path, name: str) -> None:
     (raw / name / "seconds.txt").write_text(f"{time.monotonic() - start:.1f}\n")
 
 
-def reference() -> tuple[float, dict[str, list[float]]]:
+def reference(spread: float) -> tuple[float, dict[str, list[float]]]:
     """The reference's sample interval and its radial, transverse and vertical velocity for
-    the Gaussian moment rate, over the test's window."""
+    a Gaussian moment rate of that spread, over the test's window."""
     if not REFERENCE.exists():
         sys.exit(f"{REFERENCE} is missing: run examples/loh1/fetch.sh")
     rows = [[float(x) for x in line.split()] for line in REFERENCE.read_text().splitlines()]
@@ -118,9 +135,9 @@ def reference() -> tuple[float, dict[str, list[float]]]:
         "v": [-1e5 * row[1] for row in rows],
     }
     # Convolved with the moment rate, which is negligible beyond 14 spreads after its start.
-    reach = round(14 * SPREAD / dt)
+    reach = round(14 * spread / dt)
     gaussian = [
-        dt * math.exp(-0.5 * ((k * dt - 6 * SPREAD) / SPREAD) ** 2) / (math.sqrt(2 * math.pi) * SPREAD)
+        dt * math.exp(-0.5 * ((k * dt - 6 * spread) / spread) ** 2) / (math.sqrt(2 * math.pi) * spread)
         for k in range(reach + 1)
     ]
     count = round(WINDOW / dt) + 1
@@ -229,11 +246,18 @@ def envelope_and_phase(w: list[list[complex]], w_ref: list[list[complex]]) -> tu
 
 
 def reduce(raw: Path, data: Path, names: list[str]) -> None:
-    dt, exact = reference()
+    data.mkdir(parents=True, exist_ok=True)
+    parts = ("r", "t", "v")
+    # The reference and its transforms, for each spread of the source the variants use.
+    spreads = {name: VARIANTS[name].get("spread", SPREAD) for name in names}
+    references = {spread: reference(spread) for spread in set(spreads.values())}
+    dt, exact = references[SPREAD]
     count = len(exact["r"])
     wavelets = Wavelets(count, dt)
-    exact_transforms = {key: wavelets.transform(series) for key, series in exact.items()}
-    parts = ("r", "t", "v")
+    transforms = {
+        spread: {key: wavelets.transform(series) for key, series in curves.items()}
+        for spread, (_, curves) in references.items()
+    }
 
     traces, rows, values = {}, [], {}
     for name in names:
@@ -250,8 +274,10 @@ def reduce(raw: Path, data: Path, names: list[str]) -> None:
             "seconds": float((raw / name / "seconds.txt").read_text()),
         }
         for key in parts:
-            em, pm = envelope_and_phase(wavelets.transform(traces[name][key]), exact_transforms[key])
-            row[f"l2_{key}"] = 100 * l2(traces[name][key], exact[key])
+            em, pm = envelope_and_phase(
+                wavelets.transform(traces[name][key]), transforms[spreads[name]][key]
+            )
+            row[f"l2_{key}"] = 100 * l2(traces[name][key], references[spreads[name]][1][key])
             row[f"em_{key}"] = 100 * em
             row[f"pm_{key}"] = 100 * pm
         rows.append(row)
@@ -275,11 +301,14 @@ def reduce(raw: Path, data: Path, names: list[str]) -> None:
                 for key in parts:
                     values[f"{name}_from_wide_{key}"] = 100 * l2(traces[name][key], traces["wide100"][key])
 
-    # The curves: the reference and every run, at every other sample of the reference.
+    # The curves: the reference and every run with the example's source, at every other
+    # sample of the reference.
     keep = range(0, count, 2)
     header = ["t"] + [f"exact_{key}" for key in parts]
     columns = [[i * dt for i in range(count)]] + [exact[key] for key in parts]
     for name in names:
+        if spreads[name] != SPREAD:
+            continue
         for key in parts:
             header.append(f"{name}_{key}")
             columns.append(traces[name][key])
