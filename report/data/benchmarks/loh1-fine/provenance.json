@@ -1,0 +1,62 @@
+{
+  "experiment": "benchmarks/loh1-fine",
+  "title": "LOH.1 on finer grids",
+  "tier": "heavy",
+  "commit": "1d726cbb5754605282312e7d13e36ca20314b200",
+  "commit_date": "2026-11-30T06:32:10+00:00",
+  "dirty": [],
+  "sources": {
+    "src": "7dbacccaf26952ed1ccc469e8239f6376fac0466",
+    "Cargo.toml": "107f038e16b2b27e296fe506d55fbbfaf89aef8c",
+    "Cargo.lock": "efddc5699461ceb705d12d4c5ed663d76e18a97e",
+    "rust-toolchain.toml": "16b999867609bbdf6a9de66fae29f9460fc9ec8b",
+    "report/experiments/benchmarks/loh1-fine.toml": "5ec05cf958248c35d8cefaeef601179686ecd920",
+    "examples/loh1.toml": "084108cf1960fa7d68ee4d2e029a37f0a52ebe67",
+    "examples/loh1/fetch.sh": "d0611783a17e5535204a883ffbf8d2ebda3a821f",
+    "report/experiments/benchmarks/loh1.py": "e2b572913afbc8df08d604a86dd69426cafb8bfc",
+    "report/reportlib": "211ac04682f97ee04e7dfbd517394073ddb03fdb"
+  },
+  "date": "2026-11-30T07:56:15Z",
+  "machine": {
+    "label": "",
+    "cpu": "Intel(R) Xeon(R) Processor @ 2.10GHz",
+    "architecture": "x86_64",
+    "threads": 4,
+    "memory_gib": 15.7,
+    "system": "Linux 6.18.44-fc-v880"
+  },
+  "toolchain": "rustc 1.99.1 (58cf8f9c3 2026-10-13)",
+  "commands": [
+    {
+      "run": "examples/loh1/fetch.sh",
+      "seconds": 0.0
+    },
+    {
+      "run": "python3 report/experiments/benchmarks/loh1.py run report/build/raw/benchmarks/loh1-fine h33",
+      "seconds": 892.0
+    },
+    {
+      "run": "python3 report/experiments/benchmarks/loh1.py run report/build/raw/benchmarks/loh1-fine h25",
+      "seconds": 2807.9
+    },
+    {
+      "run": "python3 report/experiments/benchmarks/loh1.py reduce report/build/raw/benchmarks/loh1-fine report/data/benchmarks/loh1-fine h33 h25",
+      "seconds": 6.2
+    }
+  ],
+  "seconds": 3706.1,
+  "files": {
+    "grids.csv": {
+      "bytes": 401,
+      "sha256": "1ccf8a95cbed91401969c6094eb3df010fe39b09ff44ec301a124de4418936fb"
+    },
+    "traces.csv": {
+      "bytes": 55515,
+      "sha256": "10fb3f7aff96cfcce332994c450f44069ddf3b771e57930ff74f7c8a1fb35ad7"
+    },
+    "values.json": {
+      "bytes": 1028,
+      "sha256": "3e97f5a47233d038824edf1af2c70e12d7639ea69a31c358033aa5a95d80f792"
+    }
+  }
+}
