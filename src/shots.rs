@@ -80,6 +80,14 @@ impl Worker {
         }
     }
 
+    /// Whether the worker steps on a CPU, which is taken as slower than a device until timed.
+    pub fn on_cpu(&self) -> bool {
+        match self {
+            Worker::Here(compute) => matches!(compute, Compute::Cpu),
+            Worker::Process(remote) => remote.on_cpu,
+        }
+    }
+
     /// What the worker is, for the log.
     pub fn describe(&self) -> String {
         match self {
@@ -183,6 +191,8 @@ pub fn spread<T: Send>(
     } else {
         None
     };
+    let on_cpu: Vec<bool> = workers.iter().map(|w| w.on_cpu()).collect();
+    let on_cpu = &on_cpu;
     let board = Mutex::new(Board {
         next: 0,
         shots,
@@ -200,7 +210,7 @@ pub fn spread<T: Send>(
             scope.spawn(move || {
                 let next = || {
                     let b = board.lock().ok()?;
-                    Board::take(b, changed, w, |v| pace.of(kind, v))
+                    Board::take(b, changed, w, |v| pace.estimate(kind, v, on_cpu))
                 };
                 while let Some(s) = next() {
                     let began = Instant::now();
@@ -279,6 +289,26 @@ impl Pace {
                     .find_map(|(&(_, u), &theirs)| Some(t * last.get(&(kind, u))? / theirs))
             })
     }
+    /// How long worker `v` takes over a shot of `kind`, as [`Pace::of`] knows it, or else
+    /// guessed: the fastest known pace of the kind, as a device's, for a device, and
+    /// [`CPU_SLOWER`] times that for a CPU (`on_cpu` says which each worker is); with none
+    /// known, 1 s and that for a CPU. In trials, a CPU beside two GPUs took a shot at the
+    /// start and at the first forward runs, before either was timed, and held those rounds
+    /// up to its 104 s against the GPUs' 26 s and its 22 s against their 5 s.
+    fn estimate(&self, kind: &'static str, v: usize, on_cpu: &[bool]) -> Option<f64> {
+        let known: Vec<Option<f64>> = (0..on_cpu.len()).map(|u| self.of(kind, u)).collect();
+        if let Some(t) = known[v] {
+            return Some(t);
+        }
+        let unit = known
+            .iter()
+            .zip(on_cpu)
+            .filter_map(|(t, &cpu)| t.map(|t| if cpu { t / CPU_SLOWER } else { t }))
+            .min_by(f64::total_cmp)
+            .unwrap_or(1.0);
+        Some(if on_cpu[v] { CPU_SLOWER * unit } else { unit })
+    }
+
     fn set(&self, kind: &'static str, shot: usize, worker: usize, seconds: f64) {
         if let Ok(mut m) = self.last.lock() {
             m.insert((kind, worker), seconds);
@@ -301,6 +331,11 @@ impl Pace {
             .unwrap_or_default()
     }
 }
+
+/// How many times longer a CPU is taken to be than a device over a shot, until it is timed:
+/// gauss's six cores against its GTX 1080 took 4.0 times as long over Marmousi2's gradients
+/// and forward runs.
+const CPU_SLOWER: f64 = 4.0;
 
 /// Which shots the workers have taken, shared between their threads.
 struct Board {
@@ -374,7 +409,8 @@ impl Board {
 /// The messages, each a tag byte and its fields: numbers little-endian, arrays and text
 /// after their lengths.
 mod tag {
-    /// Worker → inversion, once on starting: the protocol's version and what it runs on.
+    /// Worker → inversion, once on starting: the protocol's version, whether it steps on a
+    /// CPU, and what it runs on.
     pub const HELLO: u8 = b'H';
     /// Inversion → worker: the model (vp, vs, ρ on the interior nodes).
     pub const MODEL: u8 = b'M';
@@ -397,7 +433,7 @@ mod tag {
 }
 
 /// Changes with the messages, so that a worker built from other code refuses to start.
-const PROTOCOL: u64 = 1;
+const PROTOCOL: u64 = 2;
 
 struct Wire<R: Read, W: Write> {
     input: R,
@@ -501,6 +537,8 @@ pub struct Remote {
     pub command: String,
     /// What the worker said it runs on.
     pub hello: String,
+    /// Whether it steps on a CPU.
+    pub on_cpu: bool,
     connection: Mutex<Connection>,
 }
 
@@ -549,12 +587,15 @@ impl Remote {
                 "the worker speaks version {version} of the protocol, this inversion {PROTOCOL}: \
                  build both from the same code"
             );
-            wire.text()
+            let on_cpu = wire.u64()? != 0;
+            Ok((on_cpu, wire.text()?))
         })()
         .with_context(|| format!("no greeting from {command}"))?;
+        let (on_cpu, hello) = hello;
         Ok(Self {
             command: command.to_string(),
             hello,
+            on_cpu,
             connection: Mutex::new(Connection {
                 child: None,
                 wire,
@@ -686,6 +727,7 @@ pub fn serve(input: impl Read, output: impl Write, compute: Compute, about: &str
     };
     wire.put_tag(tag::HELLO)?;
     wire.put_u64(PROTOCOL)?;
+    wire.put_u64(matches!(compute, Compute::Cpu) as u64)?;
     wire.put_text(about)?;
     wire.flush()?;
     // The arrays last sent, and the model made of them when a job gave the grid.
@@ -827,5 +869,32 @@ mod tests {
         assert_eq!(pace.of("forward", 0), None);
         assert_eq!(pace.drain().len(), 3);
         assert!(pace.drain().is_empty());
+    }
+
+    /// Before any is timed, a CPU is paced at four times a device: beside one GPU it takes one
+    /// of five shots (the GPU's fourth would end with it), beside two none; once a device is
+    /// timed the CPU is four times that, and once it is timed itself, its own.
+    #[test]
+    fn a_cpu_is_taken_as_four_times_slower_until_timed() {
+        let pace = Pace::default();
+        let both = [true, false];
+        assert_eq!(pace.estimate("gradient", 0, &both), Some(4.0));
+        assert_eq!(pace.estimate("gradient", 1, &both), Some(1.0));
+        let board = |workers| Board {
+            next: 0,
+            shots: 5,
+            started: vec![None; workers],
+            failed: false,
+        };
+        let one = |v| pace.estimate("gradient", v, &both);
+        assert!(board(2).worth(0, &one));
+        let three = [true, false, false];
+        let two = |v| pace.estimate("gradient", v, &three);
+        assert!(!board(3).worth(0, &two) && board(3).worth(1, &two));
+        pace.set("gradient", 0, 1, 26.0);
+        assert_eq!(pace.estimate("gradient", 0, &both), Some(104.0));
+        pace.set("gradient", 1, 0, 100.0);
+        assert_eq!(pace.estimate("gradient", 0, &both), Some(100.0));
+        assert_eq!(pace.estimate("forward", 0, &both), Some(4.0));
     }
 }
