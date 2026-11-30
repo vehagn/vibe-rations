@@ -7,6 +7,7 @@ pub mod explosion;
 pub mod lamb;
 pub mod line;
 pub mod plane;
+pub mod report;
 pub mod stokes;
 
 use std::f64::consts::PI;
