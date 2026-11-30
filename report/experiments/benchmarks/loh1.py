@@ -67,10 +67,12 @@ VARIANTS = {
     },
     "narrow100": {"spacing": 100.0, "spread": 0.05, "label": "100 m; spread 0.05 s"},
     "narrow50": {"spacing": 50.0, "spread": 0.05, "label": "50 m; spread 0.05 s"},
+    # As the finite-difference codes of the original exercise ran it.
     "order4": {
         "spacing": 100.0,
+        "spread": 0.05,
         "scheme": 'order = 4\ncoefficients = "taylor"\nremove_time_dispersion = false\n',
-        "label": "100 m; order 4 with its time error",
+        "label": "100 m; spread 0.05 s and order 4 with its time error",
     },
 }
 
