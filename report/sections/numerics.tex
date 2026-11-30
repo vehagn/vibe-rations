@@ -1380,9 +1380,14 @@ multiplications as a CPU does, so the fields should be the CPU's bit for bit.
 We check this in two ways. The same kernel source compiles for a CPU, where the test
 \code{the_kernels_step_as_the_solver_bit_for_bit} steps it against the solver on any
 machine. On a machine with a card, \code{a_gpu_steps_as_the_solver_bit_for_bit} does the
-same on the GPU. At the commit of this report the GPU steps forward runs only, while
-gradients and inversions step on the CPU.
-% TODO(report): update this paragraph when gradients and inversions on the GPU are merged.
+same on the GPU.
+
+With \code{gradient --gpu} and \code{invert --gpu}, the checkpointed gradient of
+\cref{sec:numerics:reverse} runs on the card as well, with the checkpoints kept on the host.
+On any machine, two tests compare it with the CPU's, namely
+\code{a_gradient_on_the_kernels_is_the_solvers_bit_for_bit} and
+\code{an_inversion_on_the_kernels_is_the_cpus_bit_for_bit}. On a machine with a card,
+\code{a_gpu_makes_the_solvers_gradient_bit_for_bit} does the same on the GPU.
 
 \paragraph{In the code.} The bands live in \file{src/solver.rs} and the choice of loops in
 \file{src/simd.rs}. The environment variable \code{VIBE_RATIONS_SIMD=off} selects the plain
