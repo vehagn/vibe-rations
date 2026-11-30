@@ -485,12 +485,14 @@ def cmd_render(_args: argparse.Namespace) -> int:
         took = duration(made["seconds"]) if made else "--"
         rows.append(
             rf"\hyperref[exp:{e.id}]{{\code{{{e.id}}}}} & {e.tier} & {made_at} & "
-            rf"{made.get('date', '--')[:10]} & {took} & \statusmark{{{status}}} \\"
+            rf"{made.get('date', '--')[:10]} & {took} & \statusmark{{{status}}}"
         )
     (GEN / "values.tex").write_text("\n".join(values) + "\n")
     (GEN / "experiments.tex").write_text("\n".join(defs) + "\n")
     (GEN / "appendix.tex").write_text("\n\n".join(appendix) + "\n")
-    (GEN / "table.tex").write_text("\n".join(rows) + "\n")
+    # No \\ after the last row: read with \input inside the longtable, it would open an
+    # empty row before the bottom rule.
+    (GEN / "table.tex").write_text(" \\\\\n".join(rows) + "\n")
     print(f"wrote {GEN.relative_to(ROOT)}/")
     return 0
 
