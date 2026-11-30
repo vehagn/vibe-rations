@@ -135,7 +135,8 @@ tests/
   reconstruction.rs  the rebuilt wavefield's drift, from the band and inside a surface
                  (ignored; `just drift`)
   gradient_accuracy.rs  gradients against the exact kernels (studies ignored; `just
-                 gradient-accuracy`), and a baseline at the coarsest grid
+                 gradient-accuracy`; `by_grid_spacing` is the report's experiment
+                 `verification/kernels`), and a baseline at the coarsest grid
   verification.rs  the report's verification studies, one test per experiment of
                  `report/experiments/verification/`: closed forms in 3D and 2D, Lamb's problem
                  and a planar interface by grid, convergence in space and time, dispersion
@@ -197,6 +198,31 @@ examples/        annotated configurations; the marmousi2 ones need `just marmous
 Decisions and lessons, newest first. Add to them when you learn something the code
 doesn't show.
 
+- **The report's verification studies** (`tests/verification.rs`, `just verification
+  [name]`, the report's `verification/*` experiments; the log's 2026-11-30 entry). One
+  ignored test per experiment, written through `tests/common/report.rs`; `tests/physics.rs`
+  and `tests/gradient_accuracy.rs`'s `by_grid_spacing` record theirs the same way. What they
+  taught: (1) **a Ricker wavelet with the default delay $1.2/f_0$ starts at
+  $1.9 \times 10^{-5}$ of its peak**, a step the grid can't carry, which floors every misfit
+  at about that whatever the order or spacing: a convergence study needs $1.6/f_0$
+  ($5 \times 10^{-10}$). (2) Grazing reflections floor a 3D survey along a line at $10^{-4}$
+  to $6 \times 10^{-4}$ unless its layers are 360 m thick; in 2D 480 m is cheap and the floor
+  is $10^{-5}$. (3) Taylor stencils of order 2, 4 and 8 converge at 2.00, 3.99 and 7.85 (2D;
+  7.55 in 3D, whose floor ends the fit a grid earlier). Orders 12 and 16 reach the floor on
+  grids of 3–6 points per shortest wavelength, before their slopes settle (10.4 and 12.0):
+  lower bounds, not a fault. (4) **Along a free surface the side layers' plain damping
+  (`pml_sponge`) is the whole of their extra reflection**: at 20 nodes $1.7 \times 10^{-4}$
+  of the direct wave's peak with it and $5.9 \times 10^{-6}$ without, against
+  $6.8 \times 10^{-6}$ with no free surface (LOH.1, below, shows it on trapped surface
+  waves). (5) Lamb's misfit with the mirror converges at order 1.1–1.5, not 2: the early
+  arrival is second order (1.2% of the travel time at 10 m, 0.09% at 2.5 m), the swing's
+  excess barely shrinks (4.9% to 3.3%); with `surface_slope` 1.8. (6) The measured phase
+  velocity is the von Neumann relation's to $2.4 \times 10^{-5}$ (order 2) and
+  $5 \times 10^{-7}$ (order 8), and the growth per step 1% above the stability limit
+  1.28–1.31 against $(s + \sqrt{s^2 - 1})^2 = 1.33$. (7) Every experiment of
+  `tests/verification.rs` lists the file under `depends`, so a change to any test makes all
+  twelve stale, 75 minutes to rerun on 4 cores: change it in one commit, then `just
+  report-run --stale`.
 - **LOH.1 against its reference** (`examples/loh1.toml`, `examples/loh1/fetch.sh`, the
   report's `benchmarks/loh1*` experiments; the log's 2026-11-30 entry). The first check
   against an independent reference on a community's problem (Day et al. 2001): at the last

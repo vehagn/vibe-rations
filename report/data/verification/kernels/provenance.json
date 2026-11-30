@@ -1,0 +1,52 @@
+{
+  "experiment": "verification/kernels",
+  "title": "The gradient against the exact kernels of a full space, by grid spacing",
+  "tier": "study",
+  "commit": "d766fb2e5d254153dac1282aea13f3609d8f2577",
+  "commit_date": "2026-11-30T16:46:19+00:00",
+  "dirty": [],
+  "sources": {
+    "src": "bf551a2baa0beeb5f63b5fe7460279c5a5b9b47e",
+    "Cargo.toml": "107f038e16b2b27e296fe506d55fbbfaf89aef8c",
+    "Cargo.lock": "efddc5699461ceb705d12d4c5ed663d76e18a97e",
+    "rust-toolchain.toml": "16b999867609bbdf6a9de66fae29f9460fc9ec8b",
+    "report/experiments/verification/kernels.toml": "be651d6b43ecc0f9b31c46a1cbc644f31a6c18ca",
+    "tests/gradient_accuracy.rs": "e5850930acef14b3a5240efa575e5ee3bb7f8b0e",
+    "tests/common": "6fb0a911d5c7ed727a3ad4a295a56863a236464d"
+  },
+  "date": "2026-11-30T17:02:35Z",
+  "machine": {
+    "label": "",
+    "cpu": "Intel(R) Xeon(R) Processor @ 2.30GHz",
+    "architecture": "x86_64",
+    "threads": 4,
+    "memory_gib": 15.7,
+    "system": "Linux 6.18.44-fc-v880"
+  },
+  "toolchain": "rustc 1.99.1 (58cf8f9c3 2026-10-13)",
+  "commands": [
+    {
+      "run": "cargo test --release --test gradient_accuracy by_grid_spacing -- --ignored --exact --nocapture --test-threads 1",
+      "seconds": 991.1
+    }
+  ],
+  "seconds": 991.1,
+  "files": {
+    "kernels-across-P.csv": {
+      "bytes": 1715,
+      "sha256": "186448d71c6fab896d418c087160023a5e90ca09fee9fabcd7c94be0a4f12f05"
+    },
+    "kernels-across-S.csv": {
+      "bytes": 1705,
+      "sha256": "6aa8920b7536c432a53abaebc2c91f5de1e451b98a290cc55e43719086daed7c"
+    },
+    "kernels.csv": {
+      "bytes": 1517,
+      "sha256": "b40f9ab04c4a1f201773ed240407b775491a14382a7435f869834fae35f2d47e"
+    },
+    "values.json": {
+      "bytes": 1058,
+      "sha256": "01ba91ae5692475f2662b79e78426b2c02834277e1b87e025bb89dabec30b078"
+    }
+  }
+}

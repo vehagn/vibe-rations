@@ -74,6 +74,9 @@ Lamb's problem, at \vnum{lamb/coarse_points_per_wavelength} and
   \vnum{lamb/fine_points_per_wavelength} points & Misfit &
   up to \vpct{lamb/mirror_coarse_percent_most} and \vpct{lamb/mirror_fine_percent_most} &
   \ref{sec:verification:lamb} \\
+The gradient against exact kernels of $\vs$ and $\vp$ & Difference &
+  \vpct{kernels/S_coarse_fields_percent} and \vpct{kernels/P_coarse_fields_percent} &
+  \ref{sec:verification:kernels} \\
 \addlinespace
 \multicolumn{4}{@{}l}{\emph{Against the analysis of the scheme}} \\
 Convergence in space, orders 2, 4, and 8 & Order &
@@ -118,10 +121,13 @@ A GPU against the CPU, \val{verification/gpu/arrays} arrays & Bytes &
 The checks follow the three classes of \cref{tab:numerics:exact}, from the approximate to
 the exact. We first define how we measure an error. We then compare the solver with closed
 forms in 3D and in 2D, before we measure how its error falls with the grid spacing and the
-time step. Next, we test the dispersion relation, the stability limit, and the conservation
+time step.
+
+Next, we test the dispersion relation, the stability limit, and the conservation
 of energy. We then turn to the three places where the scheme is not smooth, which are the
 absorbing layers, an interface, and the free surface. Lastly, we check the identities
-behind the gradient and the Hessian, and compare a GPU with the CPU.
+behind the gradient and the Hessian, compare the gradient with exact kernels, and compare
+a GPU with the CPU.
 
 \subsection{How we measure}
 \label{sec:verification:method}
@@ -137,7 +143,7 @@ We measure their difference by the \emph{misfit}
   \label{eq:verification:misfit}
 \end{equation}
 which sums over every sample $m$ of the trace. An error in amplitude and an error in
-arrival time both raise $E$. A wave which arrives a hundredth of a period late already
+arrival time both raise $E$. A wave arriving a hundredth of a period late already
 gives $E \approx 2\pi/100$, which is \qty{6}{\percent}. The misfit is therefore a strict
 measure.
 
@@ -151,7 +157,7 @@ $2.5 f_0$. We count the points per wavelength at that frequency, as
 The experiments are the ignored tests of \file{tests/verification.rs}, one test per
 experiment. The identities of \cref{sec:verification:reciprocity,sec:verification:adjoint}
 are recorded by \file{tests/physics.rs} instead. That file is the gate which every commit
-must pass, so the report quotes the numbers which the gate itself measured.
+must pass. The report therefore quotes the numbers of the gate itself.
 
 The generator runs each experiment at a clean commit and keeps its commands
 (\cref{sec:reproducibility}). For the first experiment below, the command is
@@ -484,7 +490,9 @@ settled yet.
 
 The stencils of order 12 and 16 fall short of their order. In 2D we measure
 \vnum[3]{convergence-2d/S_order_12_far} and \vnum[3]{convergence-2d/S_order_16_far} at the
-far receiver. This says more about the survey than about the stencils. The leading error
+far receiver. This says more about the survey than about the stencils.
+
+The leading error
 of a stencil of order $2M$ grows as the power $2M$ of the frequency. Most of it therefore
 sits at the top of the wavelet's spectrum, above the $2.5 f_0$ at which we count the
 points. These two stencils reach the floor on grids which have four points per wavelength
@@ -778,7 +786,8 @@ The right panel of \cref{fig:verification:energy} shows the decay.
 
 At the default thickness of \val{verification/absorbing-layers/default_width} nodes, the
 absorbing layers return \vsci{absorbing-layers/default_without} of the peak of the direct
-wave. Along a free surface they return \vsci{absorbing-layers/default_with}.
+wave. Along a free surface they return \vsci{absorbing-layers/default_with}, and the whole
+increase is the plain damping which keeps them stable there.
 
 There is no closed form for what a layer reflects, so we compare two runs. An explosion is
 recorded in a small domain, whose layers begin \qty{200}{m} from the source. The same
@@ -791,10 +800,20 @@ profile \eqref{eq:numerics:profiles} is then sampled more finely.
 \Cref{fig:verification:layers} shows that it does.
 
 With a free surface the reflection is larger at every thickness, and by more than a
-factor of ten from 10 nodes up. Two things differ in those runs. The layers then carry
-the plain damping which keeps them stable along the surface (\cref{sec:numerics:cpml}),
-and the surface guides waves along itself into the layers. This experiment does not
-separate the two.
+factor of ten from 10 nodes up. Two things differ in those runs. The layers on the sides
+then carry the plain damping which keeps them stable along the surface
+(\cref{sec:numerics:cpml}), and the surface guides waves along itself into the layers.
+
+A third set of runs tells the two apart. It keeps the free surface and turns the plain
+damping off with \code{pml_sponge = 0}. Its reflection is that of the layers without a
+free surface, at every thickness. The whole increase is therefore the damping's. At the
+default thickness it raises the reflection from \vsci{absorbing-layers/default_undamped}
+to \vsci{absorbing-layers/default_with}.
+
+This is the price of stability. Without the damping, a run with a soft layer under a free
+surface grows without bound, as \cref{sec:numerics:cpml} describes. The runs here last
+\qty{0.3}{s} in a homogeneous medium, and do not test that. \Cref{sec:benchmarks:loh1}
+shows what the damping costs where a layer traps surface waves.
 
 \begin{figure}[htb]
   \centering
@@ -807,11 +826,15 @@ separate the two.
       ]
       \addplot table[x=width, y=without] {\data/verification/absorbing-layers/layers.csv};
       \addplot table[x=width, y=with] {\data/verification/absorbing-layers/layers.csv};
-      \legend{Layers on every side, With a free surface}
+      \addplot table[x=width, y=undamped] {\data/verification/absorbing-layers/layers.csv};
+      \legend{Layers on every side, With a free surface,
+        {With a free surface, no plain damping}}
     \end{axis}
   \end{tikzpicture}
   \caption{What the absorbing layers return, by their thickness, as a fraction of the
-    peak of the direct wave. \source{verification/absorbing-layers}}
+    peak of the direct wave. With a free surface but without the plain damping, the
+    layers reflect as little as without a free surface.
+    \source{verification/absorbing-layers}}
   \label{fig:verification:layers}
 \end{figure}
 
@@ -920,7 +943,9 @@ four receivers on the surface record $v_z$. Three lie along a grid axis, up to
 \valqty[round-mode=places,round-precision=0]{verification/lamb/far_distance}{m} away, and
 one lies on a diagonal. We
 refine the grid from \valqty{verification/lamb/coarse_spacing}{m} to
-\valqty{verification/lamb/fine_spacing}{m}. The surface is treated in two ways. The first
+\valqty{verification/lamb/fine_spacing}{m}.
+
+The surface is treated in two ways. The first
 mirrors the fields evenly above it, which is the default (\cref{sec:numerics:freesurface}).
 The second continues the mirrored fields with their slope, which is the option
 \code{[boundary] surface_slope}.
@@ -935,9 +960,13 @@ observed order is \vnum[3]{lamb/mirror_order_least} to \vnum[3]{lamb/mirror_orde
 over the four receivers, which is less than the second order we hoped for. With the slope
 it is \vnum[3]{lamb/slope_order_least} to \vnum[3]{lamb/slope_order_most}.
 
-The error has two parts. The Rayleigh wave arrives early, and its largest swing is too
-large. The early arrival shrinks quickly as the grid is refined, which
-\cref{fig:verification:lamb} shows. The swing does not. With the mirror it is
+The error has two parts, which \cref{tab:verification:lamb} separates. The Rayleigh wave
+arrives early, and its largest swing is too large. With the mirror the wave is
+\vpct{lamb/mirror_coarse_early_percent} of its travel time early on the coarsest grid and
+\vpct{lamb/mirror_fine_early_percent} on the finest. This part falls at an order of
+\vnum{lamb/mirror_early_order}.
+
+The swing does not shrink in the same way. With the mirror it is
 \vpct{lamb/mirror_coarse_swing_percent} too large on the coarsest grid and still
 \vpct{lamb/mirror_fine_swing_percent} too large on the finest. This is the kink, and it
 holds the order of the mirror below two. With the slope the swing is within
@@ -980,23 +1009,30 @@ holds the order of the mirror below two. With the slope the swing is within
 \begin{table}[htb]
 \centering
 \caption{Lamb's problem at the far receiver by grid spacing, with the even mirror and with
-  the slope. The table gives the misfit and how much too large the largest swing of the
-  Rayleigh wave is. The points are per Rayleigh wavelength at $f_0$.
-  \source{verification/lamb}}
+  the slope. The table gives the misfit, how much too large the largest swing of the
+  Rayleigh wave is, and how early it comes as a part of the travel time. The points are
+  per Rayleigh wavelength at $f_0$. \source{verification/lamb}}
 \label{tab:verification:lamb}
 \pgfplotstabletypeset[
-  columns={h,ppw,mirror,slope,mirror-swing,slope-swing},
+  columns={h,ppw,mirror,slope,mirror-swing,slope-swing,mirror-early,slope-early},
+  every head row/.style={
+    before row={\toprule & & \multicolumn{2}{c}{Misfit (\%)} &
+      \multicolumn{2}{c}{Swing (\%)} & \multicolumn{2}{c}{Early (\%)} \\
+      \cmidrule(lr){3-4}\cmidrule(lr){5-6}\cmidrule(lr){7-8}},
+    after row=\midrule},
   columns/h/.style={vr fixed=2, column name={$h$ (m)}},
   columns/ppw/.style={vr fixed=1, column name={Points}},
-  columns/mirror/.style={vr percent=1, column name={Mirror (\%)}},
-  columns/slope/.style={vr percent=1, column name={Slope (\%)}},
-  columns/mirror-swing/.style={vr percent=1, column name={Swing, mirror (\%)}},
-  columns/slope-swing/.style={vr percent=1, column name={Swing, slope (\%)}},
+  columns/mirror/.style={vr percent=1, column name={Mirror}},
+  columns/slope/.style={vr percent=1, column name={Slope}},
+  columns/mirror-swing/.style={vr percent=1, column name={Mirror}},
+  columns/slope-swing/.style={vr percent=1, column name={Slope}},
+  columns/mirror-early/.style={vr percent=2, column name={Mirror}},
+  columns/slope-early/.style={vr percent=2, column name={Slope}},
 ]{\data/verification/lamb/lamb-far.csv}
 \end{table}
 
-The slope is not the default, though. It is better for waves which are long along $z$ and
-worse for short ones, and it changes baselines elsewhere, which the research log records
+The slope is not the default, though. It helps waves which are long along $z$ and hurts
+short ones. It also changes baselines elsewhere, as the research log records
 (\file{docs/research-log.md}). For surface waves the practical advice is to use a finer
 grid, to turn the option on, or to accept an error of this size.
 
@@ -1007,16 +1043,18 @@ Swapping a source and a receiver changes a trace by at most \vsci{identities/rec
 of its peak, which is the round-off of single precision.
 
 Take a force along $j$ at a point $A$, and record the $i$ component of its field at a
-point $B$. \emph{Reciprocity} states that a force along $i$ at $B$, recorded as the $j$
-component at $A$, gives the same trace (\cref{sec:theory:symmetry}). The solver obeys it
-for a reason of its own. Its sources are
+point $B$. Now swap the two, with a force along $i$ at $B$ recorded as the $j$ component
+at $A$. \emph{Reciprocity} states that both give the same trace
+(\cref{sec:theory:symmetry}).
+
+The solver obeys it for a reason of its own. Its sources are
 the transpose of its receivers by \eqref{eq:numerics:transpose}, and its difference
 operators are transposes of each other by \eqref{eq:numerics:skew}. Reciprocity is
 therefore an identity of the discrete scheme. It should hold to round-off on any grid,
 coarse or fine, and in any model.
 
 This makes it a sharp test. The traces may be far from the true ones, but the two must
-agree with each other. A source which is spread differently from how a receiver reads
+agree with each other. A source spread differently from how a receiver reads
 breaks it, and so does a boundary which is not self-adjoint. Before the sources on the
 surface plane were given the weight of half a cell (\cref{sec:numerics:freesurface}), the
 test failed by exactly a factor of two.
@@ -1196,6 +1234,163 @@ The solver can also build the Hessian between chosen nodes entry by entry
   columns/gauss-newton/.style={vr power, column name={\multicolumn{1}{c}{Gauss--Newton apart}}},
 ]{\data/verification/identities/hessian.csv}
 \end{table}
+
+\subsection{The gradient against exact kernels}
+\label{sec:verification:kernels}
+
+With \vnum{kernels/coarse_points_per_wavelength} points per shortest S wavelength, the
+gradient of the solver differs from the exact kernel by
+\vpct{kernels/S_coarse_fields_percent} for $\vs$ and by
+\vpct{kernels/P_coarse_fields_percent} for $\vp$. This holds once both sample the model
+alike. Node by node, the gradient for $\vs$ differs by
+\vpct{kernels/S_coarse_total_percent}. That difference is how the grid samples the model,
+and not an error of the wavefields.
+
+The checks of \cref{sec:verification:adjoint} show that the gradient is the derivative of
+the discrete misfit. They do not show how far that derivative is from the kernels
+\eqref{eq:theory:kernels} of the wave equation itself. This is the question here.
+
+\paragraph{The exact kernels.} In a homogeneous full space the field of a point force is
+Stokes's solution \eqref{eq:verification:stokes}. The adjoint field is the field of a
+force at the receiver with the residual as its time function, so it is Stokes's solution
+as well. The kernels \eqref{eq:theory:kernels} are then correlations in time of two closed
+forms. The file \file{tests/common/stokes.rs} holds the fields with their gradients, and
+takes the correlations by quadrature.
+
+\paragraph{The survey.} A force with a Ricker wavelet of $f_0 = \qty{10}{Hz}$ is recorded
+\valqty{verification/kernels/distance}{m} away, which is \vnum[3]{kernels/wavelengths}
+shortest S wavelengths. For the kernel of $\vs$ the force and the recorded component point
+across the path, and for the kernel of $\vp$ they point along it. The observed trace
+comes from a medium whose speeds are \qty{2}{\percent} higher. The residual is then
+mostly a shift of a tenth of a period, which is the kind an inversion sees.
+
+We compare on a plane through the source and the receiver, inside the first Fresnel zone.
+This is where the path by way of a point is less than half a dominant S wavelength longer
+than the direct one. The kernels are singular at the source and at the receiver, so we leave out
+half a dominant wavelength around each.
+
+\paragraph{What we should see.} The gradient $g$ at a node and the kernel $K$ there are
+related by \eqref{eq:numerics:scale}. Two errors separate them. The first is the error of
+the wavefields, which the rest of this section measures.
+
+The second comes from where the scheme keeps the model. It does not use the density and
+the moduli of a node at the node only. It averages them onto the staggered positions
+around the node by \eqref{eq:numerics:averaging}, so a change at a node acts half a cell
+away as well. The gradient at a node is therefore the kernel averaged over those
+positions. It should differ from the kernel at the node by a term of second order in $h$.
+The speed $\vp$ enters through $\lambda$ alone, which the scheme uses at the node only. For
+$\vp$ there should therefore be no such term.
+
+The second error is not a fault of the solver, and we can take it out of the comparison.
+We correlate the exact fields at the positions where the solver correlates its own. This
+gives the exact kernel \emph{as the grid samples the model}. What separates the gradient
+from it is the error of the wavefields alone.
+
+\paragraph{What we see.} \Cref{tab:verification:kernels} lists both differences by grid
+spacing, and \cref{fig:verification:kernels} shows the kernels across the path on the
+coarsest grid.
+
+Node by node, the difference for $\vs$ falls from \vpct{kernels/S_coarse_total_percent} to
+\vpct{kernels/S_fine_total_percent} as the grid is refined, at an order of
+\vnum[3]{kernels/S_total_order}. Sampled alike, it is
+\vpct{kernels/S_coarse_fields_percent} on the coarsest grid and
+\vpct{kernels/S_fine_fields_percent} on the finest. For $\vp$ the two differences are the
+same number on every grid, as they should be.
+
+On the coarsest grid the trace of the S wave misfits by
+\vpct{kernels/S_coarse_trace_percent}. The wavefields therefore put less error into this
+gradient than into the trace. For the P wave the two are about equal, at
+\vpct{kernels/P_coarse_fields_percent} and \vpct{kernels/P_coarse_trace_percent}. This
+holds for the default scheme only. The research log records that the gradient is about as
+wrong as the recorded residual when the time error is kept, or at order 4.
+
+On the finest grids neither the trace nor the gradient sampled alike falls further. For
+the S wave they stay at \vpct{kernels/S_fine_trace_percent} and
+\vpct{kernels/S_fine_fields_percent}. Round-off, the layers of 12 nodes, and the
+quadrature of the exact kernels can each leave a floor of this size. We have not separated
+them.
+
+The last two columns of the table are for a smooth change of the model. It is a Gaussian
+with a standard deviation of \qty{60}{m}, centred at the middle of the path. The columns
+give the error of the derivative of the misfit along that change, which is the number a
+line search uses. On the coarsest grid it is \vpct{kernels/S_coarse_along_percent} for
+$\vs$ and \vpct{kernels/P_coarse_along_percent} for $\vp$.
+
+Note that the sampling matters for any comparison of gradients. Take a gradient for $\vs$
+and a kernel from theory, or from a code which keeps its model elsewhere. On a coarse grid
+the two differ by several per cent even when both are right. They must sample the model
+alike before they are compared.
+
+\begin{table}[htb]
+\centering\small
+\caption{The gradient of the solver against the exact kernels, in the first Fresnel zone,
+  by grid spacing. The S rows are for the kernel of $\vs$, and the P rows for that of
+  $\vp$. The points are per shortest S wavelength. The differences are relative, against the exact
+  kernel at the nodes and against the exact kernel sampled as the grid samples the model.
+  The last two columns are the same for the derivative along a smooth change. The scheme
+  uses $\vp$ at the nodes only, so its two kernel columns agree.
+  \source{verification/kernels}}
+\label{tab:verification:kernels}
+\pgfplotstabletypeset[
+  columns={wave,h,ppw,trace,total,fields,along,along-fields},
+  every head row/.style={
+    before row={\toprule & & & & \multicolumn{2}{c}{Kernel (\%)} &
+      \multicolumn{2}{c}{Along a change (\%)} \\
+      \cmidrule(lr){5-6}\cmidrule(lr){7-8}},
+    after row=\midrule},
+  every row no 7/.style={before row=\midrule},
+  columns/wave/.style={vr text, column name={Wave}},
+  columns/h/.style={vr fixed=0, column name={$h$ (m)}},
+  columns/ppw/.style={vr fixed=1, column name={Points}},
+  columns/trace/.style={vr percent=3, column name={Trace (\%)}},
+  columns/total/.style={vr percent=3, column name={At the nodes}},
+  columns/fields/.style={vr percent=3, column name={Sampled alike}},
+  columns/along/.style={vr percent=3, column name={At the nodes}},
+  columns/along-fields/.style={vr percent=3, column name={Sampled alike}},
+]{\data/verification/kernels/kernels.csv}
+\end{table}
+
+\begin{figure}[htb]
+  \centering
+  \begin{tikzpicture}
+    \begin{groupplot}[
+        group style={group size=2 by 1, horizontal sep=1.2em, y descriptions at=edge left},
+        width=0.53\linewidth, height=0.42\linewidth,
+        xmin=-360, xmax=360, xlabel={Distance from the path (m)},
+        ylabel={Kernel / peak},
+        legend style={font=\footnotesize, legend columns=2},
+      ]
+      \nextgroupplot[title={$K_{\vs}$, S wave},
+        legend to name=fig:verification:kernels:legend]
+      \addplot[solver] table[x=y, y=solver] {\data/verification/kernels/kernels-across-S.csv};
+      \addplot[reference] table[x=y, y=exact] {\data/verification/kernels/kernels-across-S.csv};
+      \addplot[difference] table[x=y, y expr=10*(\thisrow{solver}-\thisrow{exact})]
+        {\data/verification/kernels/kernels-across-S.csv};
+      \addplot[vraqua!85!black, densely dotted, thick]
+        table[x=y, y expr=10*(\thisrow{solver}-\thisrow{sampled})]
+        {\data/verification/kernels/kernels-across-S.csv};
+      \legend{Solver, Exact at the nodes, Their difference $\times\,10$,
+        {Solver less exact, sampled alike, $\times\,10$}}
+      \nextgroupplot[title={$K_{\vp}$, P wave}]
+      \addplot[solver] table[x=y, y=solver] {\data/verification/kernels/kernels-across-P.csv};
+      \addplot[reference] table[x=y, y=exact] {\data/verification/kernels/kernels-across-P.csv};
+      \addplot[difference] table[x=y, y expr=10*(\thisrow{solver}-\thisrow{exact})]
+        {\data/verification/kernels/kernels-across-P.csv};
+      \addplot[vraqua!85!black, densely dotted, thick]
+        table[x=y, y expr=10*(\thisrow{solver}-\thisrow{sampled})]
+        {\data/verification/kernels/kernels-across-P.csv};
+    \end{groupplot}
+  \end{tikzpicture}
+
+  \smallskip
+  \pgfplotslegendfromname{fig:verification:kernels:legend}
+  \caption{The kernels across the path from the source to the receiver, at its midpoint,
+    on the coarsest grid. Ten times enlarged, the difference from the exact kernel at the
+    nodes is plain to see for $\vs$. The difference from the exact kernel sampled alike is
+    barely visible. For $\vp$ the two exact kernels are the same.
+    \source{verification/kernels}}
+  \label{fig:verification:kernels}
+\end{figure}
 
 \subsection{The same results on a GPU}
 \label{sec:verification:gpu}

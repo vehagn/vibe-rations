@@ -1373,7 +1373,9 @@ fn a_long_run_drains() {
 /// What the absorbing layers send back, by their thickness: an explosion's traces in a small
 /// domain, whose layers are 200 m from the source, against the same in a domain large enough
 /// that nothing returns in time, as `physics.rs`'s `absorbing_layers_reflect_little`. The
-/// largest difference relative to the largest trace's peak, without and with a free surface.
+/// largest difference relative to the largest trace's peak: without a free surface, with one,
+/// and with one but without the plain damping the side layers then carry (`pml_sponge`), which
+/// tells the damping's part from the surface's.
 #[test]
 #[ignore = "an experiment of the report: `just verification absorbing_layers`"]
 fn absorbing_layers() {
@@ -1381,7 +1383,7 @@ fn absorbing_layers() {
     let h = 10.0;
     // `half` m of grid outside the layers each side of the source; with a free surface the
     // source 300 m deep and `half` + 300 m of grid below the surface.
-    let run = |half: f64, pml: usize, free_surface: bool| {
+    let run = |half: f64, pml: usize, free_surface: bool, damped: bool| {
         let edge = pml as f64 * h;
         let n = (2.0 * half / h).round() as usize + 1 + 2 * pml;
         let (nz, z) = if free_surface {
@@ -1390,7 +1392,7 @@ fn absorbing_layers() {
             (n, edge + half)
         };
         let c = edge + half;
-        simulate(&homogeneous(
+        let config = homogeneous(
             [n, n, nz],
             pml,
             free_surface,
@@ -1413,14 +1415,27 @@ fn absorbing_layers() {
                 c + 80.0,
                 z + 80.0,
             ),
-        ))
+        );
+        simulate(&if damped {
+            config
+        } else {
+            config.replace(
+                "free_surface = true",
+                "free_surface = true\npml_sponge = 0.0",
+            )
+        })
     };
     let widths = [5, 8, 10, 12, 16, 20, 24, 30];
-    let mut reflections = [Vec::new(), Vec::new()];
-    for free_surface in [false, true] {
-        let large = run(500.0, 10, free_surface);
+    let cases = [
+        (false, true, "no free surface"),
+        (true, true, "a free surface"),
+        (true, false, "a free surface, no plain damping"),
+    ];
+    let mut reflections = [Vec::new(), Vec::new(), Vec::new()];
+    for (case, (free_surface, damped, label)) in cases.into_iter().enumerate() {
+        let large = run(500.0, 10, free_surface, damped);
         for pml in widths {
-            let small = run(200.0, pml, free_surface);
+            let small = run(200.0, pml, free_surface, damped);
             let mut worst = 0.0f64;
             for r in 0..2 {
                 let components = [Component::Vx, Component::Vz];
@@ -1434,11 +1449,10 @@ fn absorbing_layers() {
                 }
             }
             println!(
-                "absorbing layers {pml} nodes thick (free surface {free_surface}): {worst:.2e} \
-                 of the peak, {:.0} dB",
+                "absorbing layers {pml} nodes thick ({label}): {worst:.2e} of the peak, {:.0} dB",
                 20.0 * worst.log10()
             );
-            reflections[free_surface as usize].push(worst);
+            reflections[case].push(worst);
         }
     }
     // For the prose: the default's width, and the ten nodes `physics.rs` tests.
@@ -1449,6 +1463,7 @@ fn absorbing_layers() {
             if width == at {
                 data.value(&format!("{key}_without"), reflections[0][w]);
                 data.value(&format!("{key}_with"), reflections[1][w]);
+                data.value(&format!("{key}_undamped"), reflections[2][w]);
             }
         }
         data.row(
@@ -1457,6 +1472,7 @@ fn absorbing_layers() {
                 ("width", width.into()),
                 ("without", reflections[0][w].into()),
                 ("with", reflections[1][w].into()),
+                ("undamped", reflections[2][w].into()),
             ],
         );
     }
@@ -1474,9 +1490,10 @@ fn lambs_problem() {
     // The Rayleigh wave's speed on a Poisson solid over the S wave's: √(2 - 2/√3).
     let rayleigh = (2.0 - 2.0 / 3f64.sqrt()).sqrt() * survey::vs() / survey::F0;
     let mut by_surface: [Vec<(f64, Vec<f64>)>; 2] = [vec![], vec![]];
-    // At the farthest receiver along x: the misfit and how much too large the Rayleigh wave's
-    // largest swing is, for each treatment of the surface.
-    let mut far: Vec<(f64, [[f64; 2]; 2])> = Vec::new();
+    // At the farthest receiver along x: the misfit, how much too large the Rayleigh wave's
+    // largest swing is and how early it comes as a fraction of the travel time, for each
+    // treatment of the surface.
+    let mut far: Vec<(f64, [[f64; 3]; 2])> = Vec::new();
     for h in [10.0, 7.5, 5.0, 3.75, 2.5] {
         for (s, surface) in ["mirror", "slope"].into_iter().enumerate() {
             let start = std::time::Instant::now();
@@ -1519,9 +1536,10 @@ fn lambs_problem() {
             }
             by_surface[s].push((h, rows.iter().map(|row| row[1]).collect()));
             if s == 0 {
-                far.push((h, [[0.0; 2]; 2]));
+                far.push((h, [[0.0; 3]; 2]));
             }
-            far.last_mut().unwrap().1[s] = [rows[2][1], rows[2][4] - 1.0];
+            let early = -rows[2][3] * sim.solver.dt * survey::vs() / rows[2][0];
+            far.last_mut().unwrap().1[s] = [rows[2][1], rows[2][4] - 1.0, early];
             if s == 0 && [10.0, 5.0, 2.5].contains(&h) {
                 let lamb = survey::lamb();
                 let times = sim.sample_times();
@@ -1547,6 +1565,8 @@ fn lambs_problem() {
                 ("slope", slope[0].into()),
                 ("mirror-swing", mirror[1].into()),
                 ("slope-swing", slope[1].into()),
+                ("mirror-early", mirror[2].into()),
+                ("slope-early", slope[2].into()),
             ],
         );
     }
@@ -1554,8 +1574,17 @@ fn lambs_problem() {
         "far_distance",
         norm(sub(survey::RECEIVERS[2], survey::SOURCE)),
     );
+    // The order at which the early arrival shrinks there.
+    let spacings: Vec<f64> = far.iter().map(|(h, _)| *h).collect();
+    for (s, surface) in ["mirror", "slope"].into_iter().enumerate() {
+        let early: Vec<f64> = far.iter().map(|(_, m)| m[s][2]).collect();
+        data.value(
+            &format!("{surface}_early_order"),
+            report::order_of(&spacings, &early),
+        );
+    }
     // For the prose, the coarsest and the finest grid: points per Rayleigh wavelength at f₀,
-    // and how much too large the far receiver's largest swing is.
+    // and how much too large the far receiver's largest swing is and how early it comes.
     for (grid, (h, swings)) in [("coarse", far[0]), ("fine", far[far.len() - 1])] {
         data.value(&format!("{grid}_spacing"), h);
         data.value(&format!("{grid}_points_per_wavelength"), rayleigh / h);
@@ -1563,6 +1592,10 @@ fn lambs_problem() {
             data.value(
                 &format!("{surface}_{grid}_swing_percent"),
                 100.0 * swings[s][1],
+            );
+            data.value(
+                &format!("{surface}_{grid}_early_percent"),
+                100.0 * swings[s][2],
             );
         }
     }

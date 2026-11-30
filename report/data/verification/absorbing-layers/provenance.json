@@ -2,8 +2,8 @@
   "experiment": "verification/absorbing-layers",
   "title": "The absorbing layers' reflection by their width",
   "tier": "study",
-  "commit": "8a6cab01efec2fe5237a04697d6ec6ebf989ccb5",
-  "commit_date": "2026-11-30T11:38:08+00:00",
+  "commit": "e50ff2b182577ba632be4f0d880784bfceb66ea6",
+  "commit_date": "2026-11-30T16:32:01+00:00",
   "dirty": [],
   "sources": {
     "src": "bf551a2baa0beeb5f63b5fe7460279c5a5b9b47e",
@@ -11,13 +11,13 @@
     "Cargo.lock": "efddc5699461ceb705d12d4c5ed663d76e18a97e",
     "rust-toolchain.toml": "16b999867609bbdf6a9de66fae29f9460fc9ec8b",
     "report/experiments/verification/absorbing-layers.toml": "31e231bc73374cc9bdd98a4ee1cb31ecd005588e",
-    "tests/verification.rs": "bb87e39a52988a973df071444444700b0313c7ad",
+    "tests/verification.rs": "795cb1836f6575617c98124a5b997629498b534e",
     "tests/common": "6fb0a911d5c7ed727a3ad4a295a56863a236464d"
   },
-  "date": "2026-11-30T11:42:08Z",
+  "date": "2026-11-30T16:32:57Z",
   "machine": {
     "label": "",
-    "cpu": "Intel(R) Xeon(R) Processor @ 2.10GHz",
+    "cpu": "Intel(R) Xeon(R) Processor @ 2.30GHz",
     "architecture": "x86_64",
     "threads": 4,
     "memory_gib": 15.7,
@@ -27,18 +27,18 @@
   "commands": [
     {
       "run": "cargo test --release --test verification absorbing_layers -- --ignored --exact --nocapture --test-threads 1",
-      "seconds": 47.6
+      "seconds": 55.3
     }
   ],
-  "seconds": 47.6,
+  "seconds": 55.3,
   "files": {
     "layers.csv": {
-      "bytes": 217,
-      "sha256": "9010bb9320976e5038a0d0222aed2816ad32dc1c6f74d9bd52e0d526f34e97f2"
+      "bytes": 314,
+      "sha256": "c5152365432ba72513ffbb83207e9a124c5d50bffc0ac4bd541f91a554f4c0b6"
     },
     "values.json": {
-      "bytes": 148,
-      "sha256": "9f9ceb5163c1460467042e005139fe951b2b1861254ce7a7781083915a19b556"
+      "bytes": 214,
+      "sha256": "46e597cb943f03e9ba23efd81adfce86de132a129e9be8d2b66246b606ff3548"
     }
   }
 }
