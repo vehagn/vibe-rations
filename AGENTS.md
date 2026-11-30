@@ -220,8 +220,10 @@ doesn't show.
   GPU's kernels through OpenCL"): the files of four runs the same through OpenCL, CUDA and
   the CPU; 475–651 Mcells/s against CUDA's 446–661, so the same speed; but NVIDIA's OpenCL
   spins a CPU core while it waits (CPU time equal to wall time), which CUDA's blocking
-  context doesn't, so `--gpu` alone prefers CUDA where the driver and NVRTC both are. No
-  card other than NVIDIA's has run it yet.
+  context doesn't, so `--gpu` alone prefers CUDA where the driver and NVRTC both are. A
+  gradient of Marmousi2's central part takes 30.3 s through OpenCL and 31.5 s through CUDA
+  against the CPU's 103.5 s, the same files from all three. No card other than NVIDIA's has
+  run it yet.
 - **Fused multiply-adds are an option, off** (`run --fma`, `VIBE_RATIONS_SIMD=fma`,
   `Kernels::Fma`, `simd::Arithmetic`; the log's "Fused multiply-adds as an option",
   2026-11-28). The rows are generic over the arithmetic: `Separate` (`a * b + c`) in the

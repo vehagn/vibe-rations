@@ -457,7 +457,9 @@ slower there and no longer the CPU's bits. `VIBE_RATIONS_NVRTC` names CUDA's com
 
 Through OpenCL the same card steps at the same speed (475, 497 and 651 Mcell/s for the three
 runs above) and writes the same files, but NVIDIA's driver keeps one CPU core busy while it
-waits, which CUDA doesn't. No card other than NVIDIA's has run it yet (the research log's "The
+waits, which CUDA doesn't. A gradient of Marmousi2's central part takes 30 s by either route
+against the CPU's 104 s, the same files from all three. No card other than NVIDIA's has run
+it yet (the research log's "The
 GPU's kernels through OpenCL").
 
 ## Remote runs

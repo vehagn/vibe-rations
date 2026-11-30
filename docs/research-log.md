@@ -5552,6 +5552,23 @@ Mcells/s while stepping, then the whole run. The two runs of each pair agree wit
 - *Fused* (`--gpu=opencl --fma`): 471 Mcells/s on `layered.toml` against 475, the traces
   $2.9 \times 10^{-5}$ of the peak from the default's, and not CUDA's fused bits either.
 
+With main's gradients merged (tree `5936ffb`): `just ci` passes, the twelve `cuda` tests and
+the inversion's device test pass with both routes required, the gradient's three cases and
+the inversion's two iterations through OpenCL on the card among them, and `layered.toml`'s
+files are still the earlier ones by either route. A gradient of Marmousi2's central part
+with checkpoints, one run each on the idle machine:
+
+| Route | Wall | CPU time | Host memory | Card memory |
+|---|---|---|---|---|
+| CUDA | 31.5 s | 5.8 s | 2.84 GB | 2,483 MiB |
+| OpenCL | 30.3 s | 30.8 s | 2.82 GB | 2,483 MiB |
+| the CPU, 12 threads (tree `52f2a72`) | 103.5 s | 1,017 s | 4.51 GB | |
+
+The three gradients and the traces are the same files from all three. So a gradient is 3.4
+times the CPU's speed by either route, and through OpenCL it again keeps one core busy for
+as long as it runs. Fused (`VIBE_RATIONS_SIMD=fma` with `--gpu=opencl`) it takes 30.4 s, and
+$v_s$'s gradient is $2.7 \times 10^{-6}$ of its largest value from the default's.
+
 **Decision.** OpenCL stays as the second route to a card, with the same kernels and the same
 bits, and `--gpu` alone still prefers CUDA where it is whole: the speed is the same and CUDA
 leaves the CPU alone. Not run yet: any card that isn't NVIDIA's, which is what it is for.
@@ -5565,7 +5582,10 @@ The M1 Max is the first to try (`out/mac/vibe-rations run examples/layered.toml
 against the same without `--gpu`, then `diff -r`. Without one: unpack PyPI's
 `pocl-binary-distribution` wheel, write the path of its `libpocl` into a file `pocl.icd`,
 and run the tests with `OCL_ICD_VENDORS` naming that file's directory (`run` then needs
-`VIBE_RATIONS_OPENCL_DEVICE=portable`, since PoCL's device is a CPU).
+`VIBE_RATIONS_OPENCL_DEVICE=portable`, since PoCL's device is a CPU). The gradient:
+`vibe-rations gradient examples/marmousi2/central.toml --observed <observed traces> --out
+<dir> --gpu=opencl`, the same with `--gpu=cuda` and without `--gpu`, then `cmp` the `.npy`
+files.
 
 ## Open questions
 
