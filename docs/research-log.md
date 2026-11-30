@@ -5537,10 +5537,10 @@ the physics tests' pass or fail, and what do they measure?
 **Method.** `tests/verification.rs` holds one ignored test per experiment of
 `report/experiments/verification/` (`just verification [name]`), each writing CSV tables,
 curves and the numbers the text quotes through `tests/common/report.rs`. `tests/physics.rs`
-records its identities the same way (`verification/identities`), and
+records its identities the same way (`verification/identities`), `by_grid_spacing` of
+`tests/gradient_accuracy.rs` its study (`verification/kernels`), and
 `report/experiments/verification/gpu.py` compares runs on the CPU and with `--gpu` byte for
-byte. The medium is the tests'
-Poisson solid (3000 m/s, 1732 m/s, 2500 kg/m³) unless said; misfits are
+byte. The medium is the tests' Poisson solid (3000 m/s, 1732 m/s, 2500 kg/m³) unless said; misfits are
 $\lVert s - \hat s \rVert / \lVert \hat s \rVert$ over a trace; points per wavelength are
 counted at $2.5 f_0$. Everything ran in the cloud container (4 threads) but the GPU
 comparison, which ran on gauss (GTX 1080).
@@ -5627,6 +5627,15 @@ differences 0.3–4%); Born $\le 1.6 \times 10^{-4}$ and its transpose $\le 1.6 
 Hessian products $\le 6.3 \times 10^{-5}$ with Gauss–Newton 1.5–4.0% apart; the rebuilt field
 $\le 1.8 \times 10^{-6}$ and its gradient $\le 6.2 \times 10^{-7}$.
 
+*The gradient against exact kernels* (the study of 2026-11-21 by grid spacing, recorded;
+20 to 8 m, 3.5 to 8.7 points per shortest S wavelength): every number of that entry's
+tables reproduced. $v_s$ against the kernel at the nodes 4.15% down to 0.76% (order 1.93,
+the grid's sampling of the model), against the kernel sampled alike 0.26% down to a floor of
+0.01–0.02% from 12 m, where the trace's misfit stops too (0.96% down to 0.014%). $v_p$ 0.12%
+at 3.5 points down to 0.008%, the same at the nodes and sampled alike since $\lambda$ sits
+on the node, against a trace's 0.10% down to 0.04–0.05%. Along the Gaussian, sampled alike,
++0.19% ($v_s$) and −0.10% ($v_p$) at 3.5 points.
+
 *A GPU against the CPU* on gauss: three forward runs (`examples/explosion.toml`,
 `examples/layered.toml`, the tutorial's 2D run), the tutorial's gradient and its
 five-iteration inversion with `reconstruct = false`: 20 arrays, 3.3 MB, every byte the
@@ -5644,6 +5653,7 @@ the default free surface; the report states its order as measured, 1.1–1.5, no
 `out/report/<study>/` (`just verification` all twelve, about 75 minutes on 4 cores, of which
 `convergence_in_time` 32 and `convergence_in_space` 23). For the report's data: `just
 report-run verification/<name>` at a clean commit, or `just report-run --stale`.
+`verification/kernels` is `by_grid_spacing` of `tests/gradient_accuracy.rs` (17 minutes).
 `verification/gpu` needs an NVIDIA card: on the host, with the solver built in the
 container, `PATH=$PWD/target/release:$PATH python3 report/report.py run verification/gpu
 --no-build`.
