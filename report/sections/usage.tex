@@ -628,6 +628,19 @@ run.
   \end{tabularx}
 \end{table}
 
+Two settings cost accuracy without any message. The first is the plain damping which the
+solver adds to its side layers under a free surface, i.e.\ \code{pml_sponge} under
+\code{[boundary]} (\cref{sec:numerics:cpml}). Where a stiff layer traps surface waves along
+the sides, this damping sends part of them back. On the layered test of
+\cref{sec:benchmarks:loh1} it raises the radial envelope misfit from
+\valqty[round-mode=places,round-precision=1]{benchmarks/loh1/h50_em_r}{\percent} to
+\valqty[round-mode=places,round-precision=1]{benchmarks/loh1/sponge50_em_r}{\percent}. We
+therefore set \code{pml_sponge = 0} where $\vp/\vs$ near the surface is ordinary.
+
+The second is the length of the record. Removing the time error spreads the cut end of a
+record over its last samples (\cref{sec:numerics:tdt}). A run should therefore last longer
+than the window which is compared, and in the same test one second more is enough.
+
 When a result looks wrong and no message explains it, the snapshots are the quickest check.
 A wave that returns from the edge of the grid points to the absorbing layers, whereas a
 ragged wavefront points to the sampling. Note that the tests of \cref{sec:verification} can
