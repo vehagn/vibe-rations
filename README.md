@@ -675,7 +675,10 @@ Collino & Tsogka (2001). Along a free surface, CPMLs can grow without bound when
 waves in a high-Poisson's-ratio medium run into them (Festa et al. 2005); the side layers then
 also damp every field by $\exp(-p\, d\, \xi^3 \Delta t)$ per step, with $\xi \in [0, 1]$ the
 depth into the layer and $p = 0.2$ (`pml_sponge`), in the spirit of the multiaxial PML of
-Meza-Fajardo & Papageorgiou (2008).
+Meza-Fajardo & Papageorgiou (2008). That damping isn't perfectly matched: where a stiff
+layer traps surface waves along the sides for a whole record it sends part of them back
+(LOH.1's radial envelope misfit rises from 4% to 14%), so set `pml_sponge = 0` when
+$v_p/v_s$ near the surface is ordinary.
 
 **Sources and receivers.** Receivers interpolate staggered velocities onto nodes from as
 many values as the stencil spans, fewer near the edges of the grid, with weights optimised
@@ -863,6 +866,14 @@ removed) unless stated:
 | 2D: a line explosion and a line force against their closed forms (`tests/common/line.rs`), 100–250 m | 0.002–0.006% and 0.0002–0.0005% |
 | 2D: reciprocity, the dot-product test, gradients, the Born run and the Hessian's products, as in 3D | as accurate as in 3D or better (the research log's "A 2D solver") |
 | The Hessian between chosen nodes from one Born run per column (`hessian_block`) against whole products, with a free surface and water, in 3D and 2D | $\le 2.1 \times 10^{-7}$ of the matrix |
+
+Beyond closed forms, `examples/loh1.toml` is LOH.1, the layer-over-half-space test of the
+PEER/SCEC validation of 3D codes (Day et al. 2001), compared with its frequency–wavenumber
+reference solution (`examples/loh1/fetch.sh` fetches it). At the station 10 km from the
+epicentre the envelope and phase misfits of Kristeková et al. (2006) are 2.0–4.1% and
+1.1–1.5% on the example's 50 m grid, and 1.2–2.8% and 0.4–0.7% at 25 m. The report's
+benchmarks section sets these beside published codes' (`just report-run benchmarks/loh1`;
+the research log's entry of 2026-11-30).
 
 ## Towards elastic FWI
 
