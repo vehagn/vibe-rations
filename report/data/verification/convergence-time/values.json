@@ -1,0 +1,11 @@
+{
+  "floor": 0.0001,
+  "kept_courant": 0.9,
+  "kept_far_percent": 3.93777,
+  "kept_near_percent": 1.96918,
+  "order_far": 2.00281,
+  "order_near": 2.00316,
+  "points_per_wavelength": 6.928,
+  "removed_percent_least": 0.000582181,
+  "removed_percent_most": 0.00181059
+}

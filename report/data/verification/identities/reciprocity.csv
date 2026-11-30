@@ -1,0 +1,6 @@
+dimensions,order,surface,pairs,difference
+3,4,mirror,9,7.84685e-7
+3,8,mirror,9,7.26959e-7
+2,4,mirror,12,4.53811e-7
+2,8,mirror,12,5.29662e-7
+3,8,slope,9,1.11117e-6

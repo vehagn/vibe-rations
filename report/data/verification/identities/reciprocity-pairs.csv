@@ -1,0 +1,52 @@
+dimensions,order,surface,positions,force,component,difference
+3,4,mirror,on nodes,z,vx,2.48689e-7
+3,4,mirror,on nodes,x,vy,7.84685e-7
+3,4,mirror,on nodes,z,vz,3.56303e-7
+3,4,mirror,between nodes,z,vx,3.34294e-7
+3,4,mirror,between nodes,x,vy,5.20710e-7
+3,4,mirror,between nodes,z,vz,3.00438e-7
+3,4,mirror,between nodes below the surface,z,vx,2.06003e-7
+3,4,mirror,between nodes below the surface,x,vy,5.90207e-7
+3,4,mirror,between nodes below the surface,z,vz,2.42860e-7
+3,8,mirror,on nodes,z,vx,3.89118e-7
+3,8,mirror,on nodes,x,vy,7.26959e-7
+3,8,mirror,on nodes,z,vz,3.90591e-7
+3,8,mirror,between nodes,z,vx,5.72939e-7
+3,8,mirror,between nodes,x,vy,5.77848e-7
+3,8,mirror,between nodes,z,vz,3.69526e-7
+3,8,mirror,between nodes below the surface,z,vx,4.39021e-7
+3,8,mirror,between nodes below the surface,x,vy,6.80280e-7
+3,8,mirror,between nodes below the surface,z,vz,2.00600e-7
+2,4,mirror,on nodes,z,vx,2.62468e-7
+2,4,mirror,on nodes,x,vz,2.73499e-7
+2,4,mirror,on nodes,z,vz,4.05677e-7
+2,4,mirror,on nodes,y,vy,2.26963e-7
+2,4,mirror,between nodes,z,vx,2.64072e-7
+2,4,mirror,between nodes,x,vz,2.67620e-7
+2,4,mirror,between nodes,z,vz,3.20884e-7
+2,4,mirror,between nodes,y,vy,3.21325e-7
+2,4,mirror,between nodes below the surface,z,vx,4.53811e-7
+2,4,mirror,between nodes below the surface,x,vz,1.89004e-7
+2,4,mirror,between nodes below the surface,z,vz,4.46366e-7
+2,4,mirror,between nodes below the surface,y,vy,2.56709e-7
+2,8,mirror,on nodes,z,vx,2.40173e-7
+2,8,mirror,on nodes,x,vz,2.69902e-7
+2,8,mirror,on nodes,z,vz,5.29662e-7
+2,8,mirror,on nodes,y,vy,3.68106e-7
+2,8,mirror,between nodes,z,vx,1.86120e-7
+2,8,mirror,between nodes,x,vz,3.30773e-7
+2,8,mirror,between nodes,z,vz,4.07257e-7
+2,8,mirror,between nodes,y,vy,4.37921e-7
+2,8,mirror,between nodes below the surface,z,vx,2.72924e-7
+2,8,mirror,between nodes below the surface,x,vz,2.55260e-7
+2,8,mirror,between nodes below the surface,z,vz,3.63941e-7
+2,8,mirror,between nodes below the surface,y,vy,3.39188e-7
+3,8,slope,on nodes,z,vx,7.87201e-7
+3,8,slope,on nodes,x,vy,7.26959e-7
+3,8,slope,on nodes,z,vz,1.11117e-6
+3,8,slope,between nodes,z,vx,8.99342e-7
+3,8,slope,between nodes,x,vy,5.77848e-7
+3,8,slope,between nodes,z,vz,4.45401e-7
+3,8,slope,between nodes below the surface,z,vx,4.17078e-7
+3,8,slope,between nodes below the surface,x,vy,7.66612e-7
+3,8,slope,between nodes below the surface,z,vz,4.00893e-7

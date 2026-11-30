@@ -1,0 +1,13 @@
+{
+  "courant": 0.85,
+  "explosion_percent_least": 0.0046514,
+  "explosion_percent_most": 0.0074261,
+  "explosion_points_per_wavelength": 8.0,
+  "force_percent_least": 0.000841844,
+  "force_percent_most": 0.00549284,
+  "force_points_per_wavelength": 6.928,
+  "rho": 2500.0,
+  "scheme": "order 8, optimised",
+  "vp": 3000.0,
+  "vs": 1732.0
+}
