@@ -393,7 +393,7 @@ A small misfit does not mean that the model is recovered, though. The lower pane
 \cref{fig:usage:inversion} show the true change in $\vs$ above the inverted one. The
 inversion puts a faster region where the sphere is, with $\vs$ raised by up to
 \valqty[round-mode=places,round-precision=1]{usage/inversion/vs_largest_percent}{\percent}
-of the true \valqty[round-mode=places,round-precision=0]%
+where the true model has \valqty[round-mode=places,round-precision=0]%
 {usage/inversion/vs_contrast_percent}{\percent}. The top right panel shows slower lobes above
 and below it, of \valqty[round-mode=places,round-precision=1]%
 {usage/inversion/vs_lobe_above_percent}{\percent} and
@@ -493,11 +493,11 @@ A grid with one node across $y$ is a 2D run in the $x$--$z$ plane. Nothing varie
 $y$, so a source is a line along $y$ and its strength is per metre of that line. The file
 \file{report/experiments/usage/plane/explosion.toml} is the first run's survey cut down in
 this way, where only the grid and the $y$ coordinates differ. We see the difference in the
-first line of what \code{check} prints for it, which is
+first three lines of what \code{check} prints for it, which are
 \lstinputlisting[style=output,lastline=3]{\data/usage/plane/check.txt}
 
-The 2D run has \val{usage/plane/line_nodes} nodes where the 3D run has
-\val{usage/plane/point_nodes}, and needs
+The 2D run has \valnum{usage/plane/line_nodes} nodes where the 3D run has
+\valnum{usage/plane/point_nodes}, and needs
 \valqty[round-mode=places,round-precision=1]{usage/plane/line_memory_mib}{MiB} against
 \valqty[round-mode=places,round-precision=0]{usage/plane/point_memory_mib}{MiB}. Its time
 step is \valnum[round-mode=places,round-precision=3]{usage/plane/dt_ratio} times longer,
