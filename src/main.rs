@@ -2,7 +2,7 @@ use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
 use anyhow::{Context, Result, ensure};
-use clap::{Parser, Subcommand};
+use clap::{Parser, Subcommand, ValueEnum};
 
 use vibe_rations::config::{Config, shot_dir};
 use vibe_rations::gradient::{Strategy, balancing_weights, gradient_with, l2_misfit};
@@ -51,10 +51,26 @@ enum Command {
         /// directory, as an inversion takes them.
         #[arg(long, conflicts_with = "remote")]
         shots: bool,
-        /// Step it on this machine's NVIDIA GPU instead of its CPU, with the same results bit
-        /// for bit. Needs the NVIDIA driver and CUDA's run-time compiler (libnvrtc).
+        /// Step it on this machine's GPU instead of its CPU, with the same results bit for
+        /// bit: through CUDA (--gpu=cuda: an NVIDIA GPU, its driver and CUDA's run-time
+        /// compiler, libnvrtc) or OpenCL (--gpu=opencl: any GPU whose driver brings OpenCL).
+        /// --gpu alone takes CUDA where it is, else OpenCL.
+        #[arg(
+            long,
+            value_enum,
+            value_name = "HOW",
+            num_args = 0..=1,
+            require_equals = true,
+            default_missing_value = "auto",
+            conflicts_with = "remote"
+        )]
+        gpu: Option<Gpu>,
+        /// Step with fused multiply-adds, a product and the sum it feeds rounded once instead
+        /// of twice: on the CPU where it has them (x86-64 with AVX2 and FMA, 64-bit ARM), with
+        /// --gpu on the card. The results are then close to the default's, no longer the same
+        /// bit for bit.
         #[arg(long, conflicts_with = "remote")]
-        gpu: bool,
+        fma: bool,
     },
     /// Keep simulations for clients that come and go: the command line's `--remote` and the
     /// web page. Listens on localhost only by default; reach it through an SSH tunnel.
@@ -99,11 +115,19 @@ enum Command {
         /// Where to write results, instead of the configuration's [output] dir.
         #[arg(long)]
         out: Option<PathBuf>,
-        /// Step the forward and gradient runs on this machine's NVIDIA GPU, with the same
-        /// results bit for bit (`VIBE_RATIONS_CUDA_FMAD=on` lets it fuse products into sums,
-        /// and then they differ). Gradients replay checkpoints, whatever `reconstruct` says.
-        #[arg(long)]
-        gpu: bool,
+        /// Step the forward and gradient runs on this machine's GPU, with the same results
+        /// bit for bit, through CUDA or OpenCL as `run --gpu` takes them
+        /// (`VIBE_RATIONS_SIMD=fma` lets the card fuse products into sums, and then they
+        /// differ). Gradients replay checkpoints, whatever `reconstruct` says.
+        #[arg(
+            long,
+            value_enum,
+            value_name = "HOW",
+            num_args = 0..=1,
+            require_equals = true,
+            default_missing_value = "auto"
+        )]
+        gpu: Option<Gpu>,
     },
     /// The gradient of the L2 misfit to observed traces with respect to vp, vs and ρ.
     ///
@@ -127,10 +151,18 @@ enum Command {
         balance: bool,
         #[command(flatten)]
         strategy: StrategyArgs,
-        /// Step it on this machine's NVIDIA GPU, with the same results bit for bit; it
-        /// replays checkpoints.
-        #[arg(long, conflicts_with_all = ["reconstruct", "surface"])]
-        gpu: bool,
+        /// Step it on this machine's GPU, with the same results bit for bit, through CUDA or
+        /// OpenCL as `run --gpu` takes them; it replays checkpoints.
+        #[arg(
+            long,
+            value_enum,
+            value_name = "HOW",
+            num_args = 0..=1,
+            require_equals = true,
+            default_missing_value = "auto",
+            conflicts_with_all = ["reconstruct", "surface"]
+        )]
+        gpu: Option<Gpu>,
     },
     /// Make model files from a 2D section: SEG-Y files of vp, vs and ρ, a trace per x position
     /// and a sample per depth, the first at the surface.
@@ -341,14 +373,21 @@ fn run() -> Result<()> {
             quiet,
             shots,
             gpu,
+            fma,
             ..
         } => {
-            let (cfg, sim, _) = load(&config, Kind::Run)?;
+            let (cfg, mut sim, _) = load(&config, Kind::Run)?;
             let out = out.unwrap_or_else(|| cfg.output.dir.clone());
+            // On a GPU the card fuses; the CPU's loops step nothing there.
+            let fuse = |sim: &mut Simulation| match fma && gpu.is_none() {
+                true => sim.fuse(),
+                false => Ok(()),
+            };
+            fuse(&mut sim)?;
             report(&sim);
             let run = |sim: &mut Simulation, dir: &Path| -> Result<()> {
-                if gpu {
-                    run_on_gpu(sim, dir, !quiet)?;
+                if let Some(how) = gpu {
+                    run_on_gpu(sim, dir, how, fma, !quiet)?;
                 } else {
                     sim.run(Some(dir), !quiet)?;
                 }
@@ -359,13 +398,13 @@ fn run() -> Result<()> {
                 drop(sim);
                 for s in 0..cfg.sources.len() {
                     let mut shot = Simulation::new(&cfg.shot(s)?, base(&config))?;
+                    fuse(&mut shot)?;
                     if !quiet {
                         eprintln!("shot {} of {}", s + 1, cfg.sources.len());
                     }
                     run(&mut shot, &out.join(shot_dir(s)))?;
                 }
             } else {
-                let mut sim = sim;
                 run(&mut sim, &out)?;
             }
             eprintln!("wrote {}", out.display());
@@ -586,18 +625,18 @@ fn run() -> Result<()> {
                 "the starting misfit and gradient, {} shot(s)",
                 cfg.sources.len()
             );
-            let compute = if gpu {
+            let compute = if let Some(how) = gpu {
                 if cfg.inversion.as_ref().is_some_and(|i| i.reconstruct) {
                     eprintln!(
                         "on the GPU the gradient runs replay checkpoints instead of rebuilding"
                     );
                 }
-                gpu_compute()?
+                gpu_compute(how)?
             } else {
                 Compute::Cpu
             };
             let mut inversion = Inversion::from_config_on(&cfg, base(&config), compute)?;
-            if gpu {
+            if gpu.is_some() {
                 eprintln!("device    {}", inversion.device().unwrap_or_default());
             }
             eprintln!(
@@ -696,8 +735,8 @@ fn run() -> Result<()> {
             };
             eprintln!("running forward, then the adjoint back with the forward run replayed");
             let adjoint_source = |r: &Receivers| l2_misfit(&r.traces, &data, &weights);
-            let run = if gpu {
-                gradient_on_gpu(&mut sim, adjoint_source)?
+            let run = if let Some(how) = gpu {
+                gradient_on_gpu(&mut sim, adjoint_source, how)?
             } else {
                 gradient_with(&mut sim, adjoint_source, strategy)?
             };
@@ -795,26 +834,76 @@ fn load(path: &Path, kind: Kind) -> Result<(Config, Simulation, memory::Memory)>
     Ok((cfg, sim, m))
 }
 
-/// Runs `sim` on this machine's GPU (`run --gpu`).
+/// How `--gpu` reaches the GPU.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, ValueEnum)]
+enum Gpu {
+    /// CUDA where it is, else OpenCL.
+    Auto,
+    /// An NVIDIA GPU through its driver, the kernels compiled by NVRTC.
+    Cuda,
+    /// Any GPU through its OpenCL driver.
+    Opencl,
+}
+
+/// A device's kernels: a GPU's here.
 #[cfg(unix)]
-fn run_on_gpu(sim: &mut Simulation, out: &Path, progress: bool) -> Result<()> {
-    let device = vibe_rations::cuda::Cuda::open()?;
-    vibe_rations::cuda::run(sim, device, Some(out), progress)
+type Card = Box<dyn vibe_rations::cuda::Device>;
+
+/// Whether a card is to fuse products into sums: as `run --fma` asks (`asked`), or as the
+/// variable that asks it of the CPU's loops does, which is all `gradient` and `invert` have.
+#[cfg(unix)]
+fn fuses(asked: bool) -> bool {
+    asked
+        || std::env::var(vibe_rations::simd::SIMD_VARIABLE)
+            .is_ok_and(|v| v.trim().eq_ignore_ascii_case("fma"))
+}
+
+/// Opens this machine's GPU as `how` says, to fuse products into sums if `fused`.
+#[cfg(unix)]
+fn open_gpu(how: Gpu, fused: bool) -> Result<Card> {
+    use vibe_rations::cuda::{self, Cuda, OpenCl};
+    // CUDA needs its compiler as well as the driver, which often comes without it.
+    let nvidia = || Cuda::open().and_then(|device| cuda::nvrtc_found().map(|()| device));
+    Ok(match how {
+        Gpu::Cuda => Box::new(Cuda::open()?.fuse(fused)),
+        Gpu::Opencl => Box::new(OpenCl::open()?.fuse(fused)),
+        Gpu::Auto => match nvidia() {
+            Ok(device) => Box::new(device.fuse(fused)),
+            Err(no_cuda) => match OpenCl::open() {
+                Ok(device) => Box::new(device.fuse(fused)),
+                Err(no_opencl) => {
+                    anyhow::bail!("no GPU to run on. CUDA: {no_cuda:#}. OpenCL: {no_opencl:#}")
+                }
+            },
+        },
+    })
+}
+
+/// What `--gpu` answers elsewhere.
+#[cfg(not(unix))]
+const NOT_HERE: &str = "--gpu finds a GPU's driver as Unix systems load libraries; not here";
+
+/// Runs `sim` on this machine's GPU (`run --gpu`), reached as `how` says, with fused
+/// multiply-adds if `fma`.
+#[cfg(unix)]
+fn run_on_gpu(sim: &mut Simulation, out: &Path, how: Gpu, fma: bool, progress: bool) -> Result<()> {
+    vibe_rations::cuda::run(sim, open_gpu(how, fuses(fma))?, Some(out), progress)
 }
 
 #[cfg(not(unix))]
-fn run_on_gpu(_: &mut Simulation, _: &Path, _: bool) -> Result<()> {
-    anyhow::bail!("--gpu finds the NVIDIA driver as Unix systems load libraries; not here")
+fn run_on_gpu(_: &mut Simulation, _: &Path, _: Gpu, _: bool, _: bool) -> Result<()> {
+    anyhow::bail!(NOT_HERE)
 }
 
-/// The gradient of `sim` on this machine's GPU (`gradient --gpu`).
+/// The gradient of `sim` on this machine's GPU (`gradient --gpu`), reached as `how` says.
 #[cfg(unix)]
 fn gradient_on_gpu(
     sim: &mut Simulation,
     adjoint_source: impl FnOnce(&Receivers) -> Result<(f64, Vec<Vec<f32>>)>,
+    how: Gpu,
 ) -> Result<vibe_rations::gradient::Run> {
-    let device = vibe_rations::cuda::Cuda::open()?;
-    eprintln!("device    {}", vibe_rations::cuda::Device::name(&device));
+    let device = open_gpu(how, fuses(false))?;
+    eprintln!("device    {}", device.name());
     vibe_rations::cuda::gradient(sim, adjoint_source, None, device)
 }
 
@@ -822,22 +911,34 @@ fn gradient_on_gpu(
 fn gradient_on_gpu(
     _: &mut Simulation,
     _: impl FnOnce(&Receivers) -> Result<(f64, Vec<Vec<f32>>)>,
+    _: Gpu,
 ) -> Result<vibe_rations::gradient::Run> {
-    anyhow::bail!("--gpu finds the NVIDIA driver as Unix systems load libraries; not here")
+    anyhow::bail!(NOT_HERE)
 }
 
 /// An inversion's runs on this machine's GPU, each opening it afresh (`invert --gpu`).
 #[cfg(unix)]
-fn gpu_compute() -> Result<Compute> {
-    fn open() -> Result<Box<dyn vibe_rations::cuda::Device>> {
-        Ok(Box::new(vibe_rations::cuda::Cuda::open()?))
+fn gpu_compute(how: Gpu) -> Result<Compute> {
+    // A function for each way, since an inversion keeps a function and nothing with it.
+    fn auto() -> Result<Card> {
+        open_gpu(Gpu::Auto, fuses(false))
     }
-    Ok(Compute::Device(open))
+    fn cuda() -> Result<Card> {
+        open_gpu(Gpu::Cuda, fuses(false))
+    }
+    fn opencl() -> Result<Card> {
+        open_gpu(Gpu::Opencl, fuses(false))
+    }
+    Ok(Compute::Device(match how {
+        Gpu::Auto => auto,
+        Gpu::Cuda => cuda,
+        Gpu::Opencl => opencl,
+    }))
 }
 
 #[cfg(not(unix))]
-fn gpu_compute() -> Result<Compute> {
-    anyhow::bail!("--gpu finds the NVIDIA driver as Unix systems load libraries; not here")
+fn gpu_compute(_: Gpu) -> Result<Compute> {
+    anyhow::bail!(NOT_HERE)
 }
 
 fn report(sim: &Simulation) {

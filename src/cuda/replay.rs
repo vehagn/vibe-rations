@@ -30,6 +30,12 @@ pub fn gradient<D: Device>(
     device: D,
 ) -> Result<Run> {
     ensure!(sim.solver.step == 0, "the forward run must start at rest");
+    ensure!(
+        device.doubles(),
+        "{} has no double precision, in which a gradient's correlations are summed: it steps \
+         forward runs only",
+        device.name()
+    );
     let steps = sim.steps;
     let every = checkpoint_interval(steps, checkpoint_every);
     let device = Shared::new(device);

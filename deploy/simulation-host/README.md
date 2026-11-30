@@ -80,6 +80,11 @@ They came with the system, and were found there, unrecorded, when `run --gpu` wa
   `libnvrtc-builtins12.4` 12.4.127~12.4.1-2 (the run-time compiler, `libnvrtc.so.12`), the
   CUDA libraries and profilers, and gcc 14.2.0 (`build-essential`). `run --gpu` needs only
   the driver, `libcuda1` and `libnvrtc12` of all this.
+- OpenCL came with the same transaction, pulled in by the driver: `ocl-icd-libopencl1`
+  (`libOpenCL.so.1`, the library that finds each vendor's driver), `nvidia-opencl-common`
+  (`/etc/OpenCL/vendors/nvidia.icd`) and `nvidia-opencl-icd` (NVIDIA's OpenCL 3.0).
+  `run --gpu=opencl` needs those and the driver, and nothing of CUDA's toolkit (found
+  2026-11-28, recorded 2026-11-30; nothing was installed for it).
 - `setup.sh` redoes it with `GPU=nvidia` (the same command; it then needs a reboot to load
   the driver, and `contrib non-free non-free-firmware` in apt's sources, as the installer
   left them here). That step of the script has not been run on a machine yet.
@@ -89,6 +94,7 @@ They came with the system, and were found there, unrecorded, when `run --gpu` wa
 - `/srv/data/scratch/cuda-smoke/` holds the first check of 2026-11-27 (`smoke.c`, 9 kB,
   and its binary, built with the gcc there): a kernel compiled by NVRTC and launched through
   the driver's API, its arithmetic the CPU's bit for bit with fused multiply-adds off.
+  `/srv/data/scratch/opencl-smoke/` holds the same check through OpenCL, of 2026-11-28.
 
 ```bash
 # On gauss, in a worktree of the clone: build in the dev container, run on the host.

@@ -2086,9 +2086,10 @@ mod tests {
     }
 
     /// On a device the inversion takes the CPU's steps bit for bit: the misfits, the
-    /// gradients and the models, here on the GPU's kernels run by this CPU, with water so the
-    /// free surface, the fluid and the sponge all act. On a device the gradient runs replay
-    /// checkpoints even where `reconstruct` asks to rebuild.
+    /// gradients and the models, here on the GPU's kernels run by this CPU and, where there
+    /// is one, by an OpenCL driver, with water so the free surface, the fluid and the sponge
+    /// all act. On a device the gradient runs replay checkpoints even where `reconstruct`
+    /// asks to rebuild.
     #[cfg(unix)]
     #[test]
     fn an_inversion_on_the_kernels_is_the_cpus_bit_for_bit() {
@@ -2137,6 +2138,26 @@ mod tests {
         assert!(misfits[2] < misfits[0], "{misfits:?}");
         assert_eq!(misfits, misfits_d);
         assert!(g == g_d && vp == vp_d && vs == vs_d);
+        // And through an OpenCL driver, where one computes in double precision.
+        fn opencl() -> Result<Box<dyn crate::cuda::Device>> {
+            Ok(Box::new(crate::cuda::OpenCl::open_any()?))
+        }
+        let required = std::env::var_os(crate::cuda::REQUIRE_OPENCL).is_some();
+        match crate::cuda::OpenCl::open_any() {
+            Ok(device) if crate::cuda::Device::doubles(&device) && device.exact() => {
+                eprintln!("and on {}", crate::cuda::Device::name(&device));
+                drop(device);
+                let (_, misfits_o, g_o, vp_o, vs_o) = run(Compute::Device(opencl), "");
+                assert_eq!(misfits, misfits_o);
+                assert!(g == g_o && vp == vp_o && vs == vs_o);
+            }
+            Ok(device) => eprintln!(
+                "{} can't make the CPU's bits, skipped",
+                crate::cuda::Device::name(&device)
+            ),
+            Err(e) if required => panic!("no OpenCL: {e:#}"),
+            Err(e) => eprintln!("no OpenCL device to test on, skipped: {e:#}"),
+        }
     }
 
     /// With `reconstruct` (the default) the gradient runs rebuild each forward wavefield
