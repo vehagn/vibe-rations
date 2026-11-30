@@ -1403,6 +1403,13 @@ On any machine, two tests compare it with the CPU's, namely
 \code{an_inversion_on_the_kernels_is_the_cpus_bit_for_bit}. On a machine with a card,
 \code{a_gpu_makes_the_solvers_gradient_bit_for_bit} does the same on the GPU.
 
+The Born run and the Hessian of \cref{sec:numerics:hessian} run on the card as well, both
+as products and as entries between nodes. An inversion with \code{--gpu} takes its Hessian
+products there. On any machine, the tests
+\code{the_hessian_on_the_kernels_is_the_solvers_bit_for_bit} and
+\code{the_hessian_between_nodes_on_the_kernels_is_the_solvers_bit_for_bit} compare them
+with the CPU's.
+
 \paragraph{Other cards.} The kernel source is OpenCL C as well as CUDA C, so
 \code{--gpu=opencl} runs the same kernels on a card whose driver brings OpenCL. A driver
 need not keep the CPU's arithmetic. It may fuse a product into a sum, round a quotient
@@ -1418,9 +1425,10 @@ no gradients.
 \paragraph{In the code.} The bands live in \file{src/solver.rs} and the choice of loops in
 \file{src/simd.rs}. The environment variable \code{VIBE_RATIONS_SIMD=off} selects the plain
 loops, and \code{VIBE_RATIONS_SIMD=fma} the fused ones. \file{src/cuda.rs} and
-\file{src/cuda/kernels.cu} hold the GPU backend, \file{src/cuda/replay.rs} holds the
-gradient on it, and \file{src/cuda/opencl.rs} reaches a card through OpenCL. The research
-log (\file{docs/research-log.md}) records the measured speeds of each.
+\file{src/cuda/kernels.cu} hold the GPU backend. \file{src/cuda/replay.rs} holds the
+gradient on it, \file{src/cuda/hessian.rs} the Hessian, and \file{src/cuda/opencl.rs}
+reaches a card through OpenCL. The research log (\file{docs/research-log.md}) records the
+measured speeds of each.
 
 \subsection{Exact and approximate}
 \label{sec:numerics:exact}
@@ -1446,6 +1454,7 @@ Any number of threads and any split into bands & \code{any_split_into_blocks_ste
 AVX2 loops and plain loops & \code{the_avx2_loops_step_as_the_plain_ones_bit_for_bit} \\
 GPU kernels and CPU loops & \code{the_kernels_step_as_the_solver_bit_for_bit} \\
 The gradient on the GPU kernels and on the CPU & \code{a_gradient_on_the_kernels_is_the_solvers_bit_for_bit} \\
+The Hessian on the GPU kernels and on the CPU & \code{the_hessian_on_the_kernels_is_the_solvers_bit_for_bit} \\
 A 2D step and a 3D slab constant along $y$ & \code{a_2d_grid_steps_as_a_3d_slab_constant_along_y} \\
 The gradient for any checkpoint interval & \code{checkpoint_intervals_give_identical_gradients} \\
 \addlinespace

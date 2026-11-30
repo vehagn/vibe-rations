@@ -255,6 +255,9 @@
     \ifx\vrcommit\empty\else, commit \texttt{\vrcommit}\fi
     \ifx\vrstatus\vrcurrent\else\ (\statusmark{\vrstatus})\fi.%
   \else\missing{#1}\fi}
+% \expcommit{usage/explosion}: the commit an experiment's data were made at.
+\newcommand{\expcommit}[1]{\ifcsname vr@exp@\detokenize{#1}@commit\endcsname
+  \commit{\csname vr@exp@\detokenize{#1}@commit\endcsname}\else\missing{#1}\fi}
 % \commands{usage/explosion}: the experiment's commands, as a listing.
 \newcommand{\commands}[1]{\vrcommands#1\relax}
 \def\vrcommands#1/#2\relax{\IfFileExists{\gen/commands/#1--#2.sh}

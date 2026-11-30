@@ -134,17 +134,24 @@ A rerun of an experiment on the same machine should therefore reproduce its comm
 byte for byte. The exceptions are the dates and durations in \code{provenance.json}, and
 any output which prints a speed or the memory the machine has free.
 
-We have seen this twice so far. The explosion's traces and the determinism experiment's
-hashes were first made at commit \commit{c4adf5a}. They were
-made again at \commit{d006bb8} and, after the solver's sources had changed, at
-\commit{c6004d5}. Git records no change in either file.
+We have seen this at every rerun so far. The explosion's traces and the determinism
+experiment's hashes were first made at commit \commit{c4adf5a}. They have been made again
+after each change to the solver's sources since, most recently at
+\expcommit{reproducibility/determinism}. Git records no change in either file.
 
 Across machines the last digits can differ, though. The repository's notes in
-\file{AGENTS.md} record one such case between Linux and macOS. The time step differed in
-its last bit there, and the traces agreed to $6 \times 10^{-12}$ of their peak instead of
-bit for bit. The six significant digits of the committed files hide most of such a difference.
-A rerun elsewhere should still be expected to match to about that many digits, and not to
-produce identical files.
+\file{AGENTS.md} record two such cases. Between Linux and macOS the time step differed in
+its last bit, and the traces agreed to $6 \times 10^{-12}$ of their peak instead of bit for
+bit.
+
+Between two Linux machines the C library was the cause. It picks its versions of the
+exponential, the sine, and the cosine by the processor's instruction set, and the time step
+again differed in its last bit. A GPU takes its time step from its host, so its results
+follow the host's.
+
+The six significant digits of the committed files hide most of such a difference. A rerun
+elsewhere should still be expected to agree in its leading digits, and not to produce
+identical files.
 
 \subsection{The experiments}
 \label{sec:reproducibility:experiments}
