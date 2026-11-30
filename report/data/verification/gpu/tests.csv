@@ -1,0 +1,8 @@
+test,backend,compares,cases,passed
+a_gpu_steps_as_the_solver_bit_for_bit,cuda,the time step,3,yes
+an_opencl_device_steps_as_the_solver_bit_for_bit,opencl,the time step,3,yes
+a_gpu_makes_the_solvers_gradient_bit_for_bit,cuda,a gradient,3,yes
+an_opencl_device_makes_the_solvers_gradient_bit_for_bit,opencl,a gradient,3,yes
+a_gpu_makes_the_solvers_hessian_bit_for_bit,cuda,the Born run and a Hessian product,3,yes
+an_opencl_device_makes_the_solvers_hessian_bit_for_bit,opencl,the Born run and a Hessian product,3,yes
+a_gpu_makes_the_solvers_hessian_between_nodes_bit_for_bit,cuda,the Hessian between nodes,3,yes
