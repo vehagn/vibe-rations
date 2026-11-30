@@ -16,6 +16,13 @@ the simulation. The adjoint run is the transpose of the forward run to
 \vsci{identities/gradient} (\cref{sec:verification:adjoint}). An optimiser built on the
 solver therefore descends the misfit which the solver computes.
 
+That gradient is also close to the kernel of the wave equation itself. With
+\vnum{kernels/coarse_points_per_wavelength} points per shortest S wavelength, the two
+differ by \vpct{kernels/S_coarse_fields_percent} for $\vs$ once both sample the model
+alike (\cref{sec:verification:kernels}). Node by node they differ by
+\vpct{kernels/S_coarse_total_percent}, which is how the grid samples the model. Gradients
+from two codes must therefore sample the model alike before they are compared.
+
 The second is that a result does not depend on which of the solver's loops made it. A run,
 a gradient, and an inversion give the same bytes on a GPU as on the CPU
 (\cref{sec:verification:gpu}). A rerun on one machine reproduces its traces bit for bit
