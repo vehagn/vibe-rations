@@ -79,7 +79,7 @@ shows the example's settings.
 \lstinputlisting[style=toml,firstline=8]{\repo/examples/explosion.toml}
 Positions are in metres from the first grid node, $z$ points down, and the free surface is
 at $z = 0$. Note that nothing in the file sets the time step. It follows from the grid
-spacing and the fastest wave speed (\cref{sec:numerics}).
+spacing and the fastest wave speed (\cref{sec:numerics:dispersion}).
 
 Before we spend time on a run, we can ask what it will be by running
 \begin{lstlisting}[style=shell]
@@ -196,10 +196,10 @@ holds the sample times.
 \end{table}
 
 Two details matter when the traces are compared with other data. The first is that the
-velocities are staggered in time against the stresses (\cref{sec:numerics}), so the first
-velocity sample is at half a time step and not at zero. The second is that the solver
+velocities are staggered in time against the stresses (\cref{sec:numerics:step}). The first
+velocity sample is therefore at half a time step and not at zero. The second is that the solver
 removes the time-stepping error from the traces by default, though not from the snapshots
-(\cref{sec:numerics}). A snapshot therefore shows the wavefield as the scheme computes it,
+(\cref{sec:numerics:tdt}). A snapshot therefore shows the wavefield as the scheme computes it,
 whereas a trace shows it corrected.
 
 \subsection{Describing a run}
@@ -242,8 +242,8 @@ key is an error, so a misspelt setting does not pass silently.
 \end{table}
 
 Sources and receivers do not have to sit on grid nodes. A position between nodes is
-interpolated with weights as long as the stencil (\cref{sec:numerics}), so we place them
-where the survey has them. The wavelet is the moment rate of a moment-tensor source and the
+interpolated with weights as long as the stencil (\cref{sec:numerics:points}), so we place
+them where the survey has them. The wavelet is the moment rate of a moment-tensor source and the
 force of a force source. A Ricker wavelet peaks at one, which makes its amplitude a peak
 rate. A Gaussian has unit area instead, so its amplitude is the final moment.
 
@@ -251,8 +251,8 @@ There are three ways to describe the model, and they combine. Horizontal layers 
 simple tests, and spheres add an anomaly to them. For anything else, \code{[model.files]}
 names three arrays shaped $(n_z, n_y, n_x)$, or $(n_z, n_x)$ for a section that is the same
 at every $y$. The subcommand \code{extrude} makes such files from a 2D section stored as
-SEG-Y, which is how the Marmousi2 model \citep{martin2006} of \cref{sec:benchmarks}
-enters.
+SEG-Y, which is how the Marmousi2 model \citep{martin2006} of
+\cref{sec:benchmarks:models} enters.
 
 \subsection{Sizing a run}
 \label{sec:usage:sizing}
@@ -266,7 +266,7 @@ explosion above has \valnum[round-mode=places,round-precision=1]%
 \valqty{usage/explosion/max_frequency}{Hz}.
 
 The time step follows from the spacing and the fastest wave. By default the solver steps at
-0.85 of the stability limit (\cref{sec:numerics}), which gives the explosion its
+0.85 of the stability limit (\cref{sec:numerics:dispersion}), which gives the explosion its
 \valqty[round-mode=places,round-precision=3]{usage/explosion/dt_ms}{ms} against a limit of
 \valqty[round-mode=places,round-precision=3]{usage/explosion/dt_stable_ms}{ms}. Halving the
 spacing therefore multiplies the work by 16 in 3D, since there are eight times the nodes and
@@ -292,7 +292,7 @@ model.
 \label{sec:usage:gradient}
 
 The gradient of a misfit says how the fit between simulated and observed traces changes when
-the model changes at a node (\cref{sec:theory}). In this section's example, the
+the model changes at a node (\cref{sec:theory:adjoint}). In this section's example, the
 gradient with respect to $\vs$ is negative in a sphere which the starting model lacks, at
 \valqty[round-mode=places,round-precision=0]{usage/inversion/gradient_vs_sphere_percent}%
 {\percent} of its largest size. We first set up a true and a starting model, before we make
@@ -326,7 +326,7 @@ vibe-rations gradient work/start.toml --observed work/observed --out work/gradie
 which ends by printing the three lines below.
 \lstinputlisting[style=output,firstline=9,lastline=11]{\data/usage/inversion/gradient.txt}
 The run goes forward once, and then steps the adjoint wavefield back while it replays the
-forward one from checkpoints (\cref{sec:theory}). It holds
+forward one from checkpoints (\cref{sec:numerics:reverse}). It holds
 \valqty[round-mode=places,round-precision=0]{usage/inversion/gradient_memory_mib}{MiB} at
 most, against \valqty[round-mode=places,round-precision=1]%
 {usage/inversion/forward_memory_mib}{MiB} for the forward run alone. The output directory
@@ -381,7 +381,7 @@ therefore preconditions the gradient and holds the shallow part of the model fix
 
 An inversion repeats the gradient for every source, and steps the model with the
 limited-memory quasi-Newton method L-BFGS \citep{nocedal1980,liu1989} until the simulated
-traces fit the observed ones (\cref{sec:theory}). From the starting model of
+traces fit the observed ones (\cref{sec:theory:inverse,sec:theory:hessian}). From the starting model of
 \cref{sec:usage:gradient}, \val{usage/inversion/iterations} iterations bring the misfit to
 \valqty[round-mode=places,round-precision=1]{usage/inversion/final_percent}{\percent} of its
 start, whereas
@@ -438,8 +438,8 @@ wavelength \valqty{usage/inversion/p_wavelength}{m}, against a sphere
 \valqty{usage/inversion/sphere_diameter}{m} across. The traces therefore only hold a
 smoothed picture of the sphere, and hardly any of its $\vp$. A survey with
 \val{usage/inversion/shots} sources and \val{usage/inversion/receivers} receivers adds
-little to that. The inversion studies on Marmousi2 in \cref{sec:benchmarks} show what a
-realistic survey recovers.
+little to that. The inversion studies on Marmousi2 in \cref{sec:benchmarks:inversion} show
+what a realistic survey recovers.
 
 \begin{figure}[htb]
   \centering
@@ -536,7 +536,7 @@ The 2D run has \valnum{usage/plane/line_nodes} nodes where the 3D run has
 \valqty[round-mode=places,round-precision=0]{usage/plane/point_memory_mib}{MiB}. Its time
 step is \valnum[round-mode=places,round-precision=3]{usage/plane/dt_ratio} times longer,
 since the stability limit of a 2D grid is $\sqrt{3/2}$ times that of a cube with the same
-spacing (\cref{sec:numerics}). Gradients and inversions work on a 2D grid unchanged, which
+spacing (\cref{sec:numerics:2d}). Gradients and inversions work on a 2D grid unchanged, which
 makes it the place to try an idea before paying for it in 3D.
 
 A line source is not a point source, though, so the traces of the two runs should differ in
@@ -583,7 +583,8 @@ runs \code{out/mac/vibe-rations} with all of its cores.
 On a machine with an NVIDIA GPU, \code{vibe-rations run <config> --gpu} takes every time
 step on the card. With the same flag, \code{gradient} and \code{invert} compute their
 gradients there too. The repository's tests step the GPU's kernels against the CPU's and
-compare every value, and the results are reported to be the same bit for bit.
+compare every value, and the results are reported to be the same bit for bit
+(\cref{sec:numerics:backends}).
 
 A larger machine can also do the computing for a smaller one. It runs
 \code{vibe-rations serve}, and \code{vibe-rations run <config> --remote <host>} sends it the
