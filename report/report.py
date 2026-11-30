@@ -473,7 +473,10 @@ def cmd_render(_args: argparse.Namespace) -> int:
             facts.append(rf"Status \statusmark{{stale}}, since these changed: {listed}")
         elif status == "dirty":
             facts.append(r"Status \statusmark{dirty}, made with uncommitted changes")
-        appendix.append(". ".join(fact.rstrip(".") for fact in facts) + ".")
+        # Ragged, as the file names below: a path or a processor's name has few places to break.
+        appendix.append(
+            "{\\raggedright " + ". ".join(fact.rstrip(".") for fact in facts) + ".\\par}"
+        )
         appendix.append(rf"\lstinputlisting[style=shell]{{\gen/commands/{name}.sh}}")
         if made and made["files"]:
             listed = ", ".join(rf"\code{{{f}}}" for f in made["files"])
