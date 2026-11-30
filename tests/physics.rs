@@ -6,10 +6,44 @@
 
 mod common;
 
+use common::report::Report;
 use common::*;
 use vibe_rations::gradient::Strategy;
 use vibe_rations::receiver::Component;
 use vibe_rations::source::Wavelet;
+
+/// Where the numbers of the identities below go for the report, as tables beside what each
+/// check prints (`report/experiments/verification/`): the report quotes what the tests that
+/// gate every commit measured, not a copy of them.
+fn record() -> Report {
+    Report::new("identities")
+}
+
+fn dimensions(two_d: bool) -> i32 {
+    if two_d { 2 } else { 3 }
+}
+
+/// How the top of the grid is treated, as a table's cell.
+fn surface(free_surface: bool, slope: bool) -> &'static str {
+    match (free_surface, slope) {
+        (false, _) => "none",
+        (true, false) => "mirror",
+        (true, true) => "slope",
+    }
+}
+
+/// A check's label as a table's cells: its dimensions, whether the forward wavefield was
+/// rebuilt, and the rest without the commas a cell can't hold.
+fn case(label: &str) -> (i32, bool, String) {
+    let two_d = label.starts_with("2D, ") || label.ends_with(", 2D") || label.ends_with(" in 2D");
+    let rest = label
+        .trim_start_matches("2D, ")
+        .trim_end_matches(", 2D")
+        .trim_end_matches(" in 2D");
+    let rebuilt = rest.starts_with("rebuilt, ");
+    let rest = rest.trim_start_matches("rebuilt, ").replace(", ", "; ");
+    (dimensions(two_d), rebuilt, rest)
+}
 
 /// At the default: 0.005–0.007%; with Taylor's coefficients 0.002–0.006%, as they are near
 /// exact for waves this long (8 points per shortest P wavelength). Opting out of the
@@ -553,18 +587,22 @@ fn reciprocity_in(order: usize, surface_slope: bool, two_d: bool) {
     let unit =
         |axis: usize| std::array::from_fn::<f64, 3, _>(|i| if i == axis { 1e9 } else { 0.0 });
     let components = [Component::Vx, Component::Vy, Component::Vz];
+    // For the report: the largest difference over every pair of this model.
+    let (mut largest, mut pairs_run) = (0.0f64, 0usize);
     // On the nodes, A on the free surface; between nodes, A on the surface and then just
     // below it, between the surface and the first node, where both interpolate across the
     // mirror images.
-    for (label, a, b) in [
-        ("", [180.0, 220.0, 0.0], [420.0, 260.0, 230.0]),
+    for (label, place, a, b) in [
+        ("", "on nodes", [180.0, 220.0, 0.0], [420.0, 260.0, 230.0]),
         (
             ", between nodes",
+            "between nodes",
             [183.7, 216.1, 0.0],
             [416.3, 263.8, 227.4],
         ),
         (
             ", between nodes, A below the surface",
+            "between nodes below the surface",
             [176.2, 223.9, 4.1],
             [416.3, 263.8, 227.4],
         ),
@@ -594,12 +632,36 @@ fn reciprocity_in(order: usize, surface_slope: bool, two_d: bool) {
                 components[j].name(),
                 worst / peak
             );
+            record().row(
+                "reciprocity-pairs",
+                &[
+                    ("dimensions", dimensions(two_d).into()),
+                    ("order", order.into()),
+                    ("surface", surface(true, surface_slope).into()),
+                    ("positions", place.into()),
+                    ("force", ["x", "y", "z"][i].into()),
+                    ("component", components[j].name().into()),
+                    ("difference", (worst / peak).into()),
+                ],
+            );
+            (largest, pairs_run) = (largest.max(worst / peak), pairs_run + 1);
             assert!(
                 peak > 0.0 && worst < 1e-4 * peak,
                 "{label} {i}->{j}: {worst} vs peak {peak}"
             );
         }
     }
+    record().row(
+        "reciprocity",
+        &[
+            ("dimensions", dimensions(two_d).into()),
+            ("order", order.into()),
+            ("surface", surface(true, surface_slope).into()),
+            ("pairs", pairs_run.into()),
+            ("difference", largest.into()),
+        ],
+    );
+    record().worst("reciprocity", largest);
 }
 
 /// A long run with a free surface, a water layer, soft sediments and the absorbing layers
@@ -928,6 +990,29 @@ fn dot_product_in(
          every {every}, shifted {shift:?}: ⟨Fw, d̃⟩ {forward:.6e}, ⟨w, Fᵀd̃⟩ {backward:.6e}, \
          difference {e:.1e}"
     );
+    record().row(
+        "dot-product",
+        &[
+            ("dimensions", dimensions(two_d).into()),
+            ("order", order.into()),
+            ("walls", walls.into()),
+            ("surface", surface(free_surface, surface_slope).into()),
+            ("signal", signal.into()),
+            ("every", every.into()),
+            (
+                "positions",
+                if shift == [0.0; 3] {
+                    "on nodes"
+                } else {
+                    "between nodes"
+                }
+                .into(),
+            ),
+            ("steps", steps.into()),
+            ("difference", e.into()),
+        ],
+    );
+    record().worst("dot_product", e);
     e
 }
 
@@ -1071,6 +1156,7 @@ fn the_rebuilt_wavefield_follows_the_run() {
                 "rebuilt wavefield, order {order}, {label}: {} steps, at most {worst:.1e}",
                 setup(&text).steps
             );
+            record_drift(3, &format!("order {order}; {label}"), &text, worst);
             assert!(worst < 5e-6, "order {order}, {label}: {worst}");
         }
     }
@@ -1081,7 +1167,22 @@ fn the_rebuilt_wavefield_follows_the_run() {
         "rebuilt wavefield, walls and water: {} steps, at most {worst:.1e}",
         setup(&water).steps
     );
+    record_drift(3, "walls and water", &water, worst);
     assert!(worst < 5e-6, "walls and water: {worst}");
+}
+
+/// A row of the report's table of the rebuilt wavefield's drift ([`record`]).
+fn record_drift(dimensions: i32, case: &str, config: &str, drift: f64) {
+    record().row(
+        "rebuilt-wavefield",
+        &[
+            ("dimensions", dimensions.into()),
+            ("case", case.into()),
+            ("steps", setup(config).steps.into()),
+            ("drift", drift.into()),
+        ],
+    );
+    record().worst("rebuilt_wavefield", drift);
 }
 
 /// The gradient from the rebuilt wavefield against the one from the replay, at every node
@@ -1147,6 +1248,15 @@ fn rebuilt_gradients_match_the_replay() {
                 "rebuilt gradient, {label}, segments of {}: off by {worst:.1e}",
                 r.checkpoint_every
             );
+            record().row(
+                "rebuilt-gradient",
+                &[
+                    ("case", label.into()),
+                    ("segment", r.checkpoint_every.into()),
+                    ("difference", worst.into()),
+                ],
+            );
+            record().worst("rebuilt_gradient", worst);
             assert!(worst < 3e-6, "{label}, {segment:?}: {worst}");
         }
     }
@@ -1353,6 +1463,8 @@ fn gradient_check(
     let inside = |i: usize, j: usize, k: usize| {
         (pml..nx - pml).contains(&i) && across(ny, pml).contains(&j) && k < nz - pml
     };
+    // For the report: each parameter's errors at h, at h/2 and extrapolated.
+    let mut measured: Vec<[f64; 3]> = Vec::new();
     for (name, grad, seed) in [("vp", &g_vp, 3), ("vs", &g_vs, 4), ("rho", &g_rho, 5)] {
         let u: Vec<f64> = noise(g.interior_len(), seed)
             .iter()
@@ -1406,12 +1518,32 @@ fn gradient_check(
             e(fine),
             e(extrapolated)
         );
+        measured.push([e(coarse), e(fine), e(extrapolated)]);
         assert!(
             e(extrapolated) < 1.5e-4,
             "{name}, {label}: {}",
             e(extrapolated)
         );
     }
+    let (dimensions, rebuilt, model) = case(label);
+    let plain = measured.iter().fold(0.0f64, |m, e| m.max(e[1]));
+    record().row(
+        "gradient",
+        &[
+            ("dimensions", dimensions.into()),
+            ("case", model.into()),
+            (
+                "wavefield",
+                if rebuilt { "rebuilt" } else { "replayed" }.into(),
+            ),
+            ("vp", measured[0][2].into()),
+            ("vs", measured[1][2].into()),
+            ("rho", measured[2][2].into()),
+            // The plain central differences at the smaller step, the worst parameter's.
+            ("plain", plain.into()),
+        ],
+    );
+    record().worst("gradient", measured.iter().fold(0.0f64, |m, e| m.max(e[2])));
 }
 
 /// The Born run is the forward run's derivative and the gradient its transpose: for a random
@@ -1471,6 +1603,8 @@ fn born_check(label: &str, pml: usize, config: &dyn Fn([f64; 3]) -> String) {
             }
         }
     }
+    // For the report: each parameter's extrapolated error and its transpose's.
+    let mut measured: Vec<[f64; 2]> = Vec::new();
     for (p, seed) in [(0, 13), (1, 14), (2, 15)] {
         let name = ["vp", "vs", "rho"][p];
         let u: Vec<f64> = noise(g.interior_len(), seed)
@@ -1572,6 +1706,7 @@ fn born_check(label: &str, pml: usize, config: &dyn Fn([f64; 3]) -> String) {
             error(&fine),
             error(&extrapolated)
         );
+        measured.push([error(&extrapolated), transpose]);
         assert!(
             error(&extrapolated) < 5e-4,
             "{label}, {name}: {}",
@@ -1579,6 +1714,21 @@ fn born_check(label: &str, pml: usize, config: &dyn Fn([f64; 3]) -> String) {
         );
         assert!(transpose < 1e-6, "{label}, {name}: {transpose}");
     }
+    let (dimensions, _, model) = case(label);
+    let transpose = measured.iter().fold(0.0f64, |m, e| m.max(e[1]));
+    record().row(
+        "born",
+        &[
+            ("dimensions", dimensions.into()),
+            ("case", model.into()),
+            ("vp", measured[0][0].into()),
+            ("vs", measured[1][0].into()),
+            ("rho", measured[2][0].into()),
+            ("transpose", transpose.into()),
+        ],
+    );
+    record().worst("born", measured.iter().fold(0.0f64, |m, e| m.max(e[0])));
+    record().worst("born_transpose", transpose);
 }
 
 /// The Hessian's product is the gradient's derivative, second-order terms and all: for a
@@ -1649,6 +1799,8 @@ fn hessian_check(label: &str, pml: usize, config: &dyn Fn([f64; 3]) -> String) {
             }
         }
     }
+    // For the report: each parameter's extrapolated error and Gauss–Newton's distance.
+    let mut measured: Vec<[f64; 2]> = Vec::new();
     for (p, seed) in [(0, 23), (1, 24), (2, 25)] {
         let name = ["vp", "vs", "rho"][p];
         let u: Vec<f64> = noise(g.interior_len(), seed)
@@ -1724,6 +1876,7 @@ fn hessian_check(label: &str, pml: usize, config: &dyn Fn([f64; 3]) -> String) {
             error(&extrapolated),
             error(&gauss_newton)
         );
+        measured.push([error(&extrapolated), error(&gauss_newton)]);
         assert!(
             error(&extrapolated) < 5e-4,
             "{label}, {name}: {}",
@@ -1731,6 +1884,21 @@ fn hessian_check(label: &str, pml: usize, config: &dyn Fn([f64; 3]) -> String) {
         );
         assert!(error(&gauss_newton) > 5e-3, "{label}, {name}");
     }
+    let (dimensions, _, model) = case(label);
+    // How far the Gauss–Newton product is from the full one, the nearest parameter's.
+    let gauss_newton = measured.iter().fold(f64::INFINITY, |m, e| m.min(e[1]));
+    record().row(
+        "hessian",
+        &[
+            ("dimensions", dimensions.into()),
+            ("case", model.into()),
+            ("vp", measured[0][0].into()),
+            ("vs", measured[1][0].into()),
+            ("rho", measured[2][0].into()),
+            ("gauss-newton", gauss_newton.into()),
+        ],
+    );
+    record().worst("hessian", measured.iter().fold(0.0f64, |m, e| m.max(e[0])));
 }
 
 /// The Hessian between a few nodes from one Born run per column
@@ -1860,6 +2028,20 @@ fn hessian_block_check(label: &str, at: &[[usize; 3]], config: &dyn Fn([f64; 3])
          Gauss–Newton {:.1e} of the Hessian apart",
         apart(&gauss_newton, &hessian)
     );
+    let (dimensions, _, model) = case(label);
+    record().row(
+        "hessian-block",
+        &[
+            ("dimensions", dimensions.into()),
+            ("case", model.into()),
+            ("nodes", n.into()),
+            ("products", whole.into()),
+            ("term", term.into()),
+            ("asymmetry", asymmetry.into()),
+            ("gauss-newton", apart(&gauss_newton, &hessian).into()),
+        ],
+    );
+    record().worst("hessian_block", whole.max(term));
     assert!(whole < 2e-6, "{label}: {whole}");
     assert!(term < 2e-6, "{label}: {term}");
     assert!(asymmetry < 2e-6, "{label}: {asymmetry}");
@@ -2114,6 +2296,18 @@ fn inversion_gradient_check_in(label: &str, settings: &str, h: f64, two_d: bool)
         e(coarse),
         e(fine),
         e(extrapolated)
+    );
+    record().row(
+        "inversion-gradient",
+        &[
+            ("dimensions", dimensions(two_d).into()),
+            ("case", case(label).2.into()),
+            ("step", h.into()),
+            ("predicted", predicted.into()),
+            ("coarse", e(coarse).into()),
+            ("fine", e(fine).into()),
+            ("extrapolated", e(extrapolated).into()),
+        ],
     );
     e(extrapolated)
 }
@@ -2523,6 +2717,12 @@ fn the_rebuilt_wavefield_follows_the_run_in_2d() {
             "rebuilt wavefield, 2D, {label}: {} steps, at most {worst:.1e}",
             setup(&text).steps
         );
+        let name = if label == "walls and water" {
+            label.to_string()
+        } else {
+            format!("order 8; {label}")
+        };
+        record_drift(2, &name, &text, worst);
         assert!(worst < 5e-6, "2D, {label}: {worst}");
     }
 }
@@ -2586,6 +2786,13 @@ fn the_inversions_hessian_products_are_symmetric_in_2d() {
         let (a, b) = (dot(&u, &hv), dot(&v, &hu));
         let asymmetry = (a - b).abs() / (dot(&u, &hu).abs() * dot(&v, &hv).abs()).sqrt();
         println!("{name} products, 2D: u·Hv {a:.6e}, v·Hu {b:.6e}, asymmetry {asymmetry:.1e}");
+        record().row(
+            "hessian-symmetry",
+            &[
+                ("product", if full { "full" } else { "Gauss-Newton" }.into()),
+                ("asymmetry", asymmetry.into()),
+            ],
+        );
         assert!(asymmetry < 1e-5, "{name}: {asymmetry}");
         products.push(hu);
     }
@@ -2596,6 +2803,7 @@ fn the_inversions_hessian_products_are_symmetric_in_2d() {
         .collect();
     let apart = norm(&d) / norm(&products[1]);
     println!("full against Gauss–Newton, 2D: {apart:.1e}");
+    record().value("hessian_full_against_gauss_newton", apart);
     assert!(apart > 1e-3, "{apart}");
 }
 

@@ -1,0 +1,68 @@
+{
+  "experiment": "verification/interface",
+  "title": "Plane waves reflected and transmitted at a planar interface",
+  "tier": "study",
+  "commit": "8a6cab01efec2fe5237a04697d6ec6ebf989ccb5",
+  "commit_date": "2026-11-30T11:38:08+00:00",
+  "dirty": [],
+  "sources": {
+    "src": "bf551a2baa0beeb5f63b5fe7460279c5a5b9b47e",
+    "Cargo.toml": "107f038e16b2b27e296fe506d55fbbfaf89aef8c",
+    "Cargo.lock": "efddc5699461ceb705d12d4c5ed663d76e18a97e",
+    "rust-toolchain.toml": "16b999867609bbdf6a9de66fae29f9460fc9ec8b",
+    "report/experiments/verification/interface.toml": "f3d3ec60d72870f460bc8b16493a9a6eb20403d8",
+    "tests/verification.rs": "bb87e39a52988a973df071444444700b0313c7ad",
+    "tests/common": "6fb0a911d5c7ed727a3ad4a295a56863a236464d"
+  },
+  "date": "2026-11-30T11:44:37Z",
+  "machine": {
+    "label": "",
+    "cpu": "Intel(R) Xeon(R) Processor @ 2.10GHz",
+    "architecture": "x86_64",
+    "threads": 4,
+    "memory_gib": 15.7,
+    "system": "Linux 6.18.44-fc-v880"
+  },
+  "toolchain": "rustc 1.99.1 (58cf8f9c3 2026-10-13)",
+  "commands": [
+    {
+      "run": "cargo test --release --test verification a_planar_interface -- --ignored --exact --nocapture --test-threads 1",
+      "seconds": 149.0
+    }
+  ],
+  "seconds": 149.0,
+  "files": {
+    "interface-P-above.csv": {
+      "bytes": 11379,
+      "sha256": "9e38d08fdd8e99ba8528189c08a27f6b4c9da02ca792fc5efc22b01786bb9119"
+    },
+    "interface-P-below.csv": {
+      "bytes": 11586,
+      "sha256": "35586bc72e255a35f865a3941c2bab1b20382fb3d98ff0468effcbfd1fa05c03"
+    },
+    "interface-S-above.csv": {
+      "bytes": 11970,
+      "sha256": "60eb05cae3c4b561e857cb90142431c97658624f86fdb6e1fac8be54c70b305d"
+    },
+    "interface-S-below.csv": {
+      "bytes": 12185,
+      "sha256": "3f51e6f6b675ac58451953532cdeda5db1a0da13c487b3f4c149be5af7d7c096"
+    },
+    "interface.csv": {
+      "bytes": 5433,
+      "sha256": "ee59eb3ffddbac4e7516532968a9cfb04796808bb17c024d4f54623c172d063a"
+    },
+    "reflected.csv": {
+      "bytes": 567,
+      "sha256": "bc0c8d19b9408f8b5ad950703b3461b649ddc9ba4d3d88d555651514456109ea"
+    },
+    "transmitted.csv": {
+      "bytes": 567,
+      "sha256": "f7dd2ed38297c1787c1201adab76ebd31abf6bc6f63efc63de36461553425575"
+    },
+    "values.json": {
+      "bytes": 1547,
+      "sha256": "da46d55e744d526e0c7ef51cc622cb05973856aee8f23e8dac11fe8524194a35"
+    }
+  }
+}

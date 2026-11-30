@@ -1,0 +1,10 @@
+# The misfit against Stokes's solution and the explosion's by grid spacing, for Taylor stencils
+# of order 4 to 16 and the optimised order 8, with the time error removed: the observed orders
+# of convergence in 3D.
+
+title = "Convergence in space: the misfit against closed forms by spacing and order, in 3D"
+tier = "study"
+depends = ["tests/verification.rs", "tests/common"]
+
+[[command]]
+run = "cargo test --release --test verification convergence_in_space -- --ignored --exact --nocapture --test-threads 1"

@@ -1,0 +1,19 @@
+dimensions,order,walls,surface,signal,every,positions,steps,difference
+3,4,rigid,mirror,white,1,on nodes,418,6.85475e-8
+3,4,cpml,mirror,band-limited,2,on nodes,418,3.95492e-8
+3,4,cpml,none,white,1,on nodes,418,5.86914e-8
+3,8,rigid,mirror,white,1,on nodes,471,3.75210e-8
+3,8,cpml,mirror,band-limited,2,on nodes,471,4.70470e-9
+3,8,cpml,none,white,1,on nodes,471,6.02040e-8
+3,8,rigid,mirror,white,1,between nodes,471,3.82163e-10
+3,8,cpml,mirror,band-limited,2,between nodes,471,5.94263e-8
+2,4,rigid,mirror,white,1,on nodes,342,5.31904e-9
+2,4,cpml,mirror,band-limited,2,on nodes,342,6.64199e-8
+2,4,cpml,none,white,1,on nodes,342,4.91809e-8
+2,8,rigid,mirror,white,1,on nodes,385,2.98189e-8
+2,8,cpml,mirror,band-limited,2,on nodes,385,6.62431e-8
+2,8,cpml,none,white,1,on nodes,385,5.46904e-8
+2,8,rigid,mirror,white,1,between nodes,385,2.27901e-8
+2,8,cpml,mirror,band-limited,2,between nodes,385,8.13460e-9
+3,8,rigid,slope,white,1,on nodes,471,1.59023e-8
+3,8,rigid,slope,white,1,between nodes,471,9.59380e-8

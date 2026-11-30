@@ -1,0 +1,9 @@
+dimensions,case,steps,drift
+3,order 4; free surface,253,8.03378e-7
+3,order 4; layers all round,253,9.01252e-7
+3,order 8; free surface,285,8.02718e-7
+3,order 8; layers all round,285,1.01376e-6
+3,walls and water,216,1.77699e-6
+2,order 8; free surface,233,1.00604e-6
+2,order 8; layers all round,233,3.83272e-7
+2,walls and water,183,3.45905e-7

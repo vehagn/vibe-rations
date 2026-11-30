@@ -15,6 +15,7 @@
 //! its layers allow.
 
 use vibe_rations::config::{Config, Interfaces};
+use vibe_rations::fd::Stencil;
 use vibe_rations::grid::Grid;
 use vibe_rations::model::Model;
 use vibe_rations::receiver::Component;
@@ -56,6 +57,15 @@ pub struct PlaneWave {
     pub interface: f64,
     pub above: f64,
     pub below: f64,
+    /// Lines added to the configuration's `[scheme]` section, e.g. the coefficients.
+    pub scheme: String,
+    /// Lines added to its `[time]` section, e.g. the Courant fraction.
+    pub time: String,
+    /// Seconds run beyond the last arrival's end, for waves a coarse grid delays.
+    pub extra: f64,
+    /// Nodes between the lower receiver and the bottom layer: more keeps what the layer sends
+    /// back out of a longer record.
+    pub margin: usize,
 }
 
 /// Arrivals of the wavelet: (amplitude, delay).
@@ -66,6 +76,9 @@ pub struct Traces {
     pub above: Vec<f64>,
     pub below: Vec<f64>,
     pub times: Vec<f64>,
+    /// The run's time step and the operator it differentiated with.
+    pub dt: f64,
+    pub stencil: Stencil,
 }
 
 /// How a trace compares with one exact arrival, over that arrival's window.
@@ -120,6 +133,10 @@ impl PlaneWave {
             interface: (k_interface + delta) * spacing,
             above: k_above * spacing,
             below: (k_interface + gap_below as f64) * spacing,
+            scheme: String::new(),
+            time: String::new(),
+            extra: 0.0,
+            margin: 10,
         }
     }
 
@@ -167,7 +184,7 @@ impl PlaneWave {
     pub fn duration(&self) -> f64 {
         let (above, below) = self.exact();
         let last = above.iter().chain(&below).map(|a| a.1).fold(0.0, f64::max);
-        last + 2.4 / self.f0 + 0.02
+        last + 2.4 / self.f0 + 0.02 + self.extra
     }
 
     /// Runs it with the two media as layers, the lower one's top at the interface, meeting the
@@ -176,7 +193,7 @@ impl PlaneWave {
     pub fn run(&self, medium: Option<&dyn Fn(f64) -> [f64; 3]>) -> Traces {
         let h = self.spacing;
         let across = 2 * PML + 5;
-        let nz = (self.below / h).round() as usize + 10 + PML;
+        let nz = (self.below / h).round() as usize + self.margin + PML;
         let c = (across / 2) as f64 * h;
         let (source, component) = match self.wave {
             Wave::P => (format!("explosion = {MOMENT:e}"), "vz"),
@@ -195,8 +212,10 @@ impl PlaneWave {
             spacing = {h}
             [time]
             duration = {duration}
+            {time}
             [scheme]
             order = {order}
+            {scheme}
             [boundary]
             pml_width = {PML}
             free_surface = false
@@ -216,6 +235,8 @@ impl PlaneWave {
             position = [{c}, {c}, {zb}]
             "#,
             duration = self.duration(),
+            time = self.time,
+            scheme = self.scheme,
             order = self.order,
             interfaces = match self.interfaces {
                 Interfaces::Nodes => "nodes",
@@ -307,6 +328,8 @@ impl PlaneWave {
             above: trace(&sim, c, 0),
             below: trace(&sim, c, 1),
             times: sim.sample_times(),
+            dt: sim.solver.dt,
+            stencil: sim.solver.stencil.clone(),
         }
     }
 

@@ -1,0 +1,9 @@
+# The same in 2D: a line explosion and a line force on a grid one node across y against their
+# closed forms (tests/common/line.rs).
+
+title = "A line explosion and a line force in 2D against their closed forms"
+tier = "quick"
+depends = ["tests/verification.rs", "tests/common"]
+
+[[command]]
+run = "cargo test --release --test verification line_sources -- --ignored --exact --nocapture --test-threads 1"

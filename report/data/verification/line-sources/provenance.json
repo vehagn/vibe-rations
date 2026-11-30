@@ -1,0 +1,60 @@
+{
+  "experiment": "verification/line-sources",
+  "title": "A line explosion and a line force in 2D against their closed forms",
+  "tier": "quick",
+  "commit": "8a6cab01efec2fe5237a04697d6ec6ebf989ccb5",
+  "commit_date": "2026-11-30T11:38:08+00:00",
+  "dirty": [],
+  "sources": {
+    "src": "bf551a2baa0beeb5f63b5fe7460279c5a5b9b47e",
+    "Cargo.toml": "107f038e16b2b27e296fe506d55fbbfaf89aef8c",
+    "Cargo.lock": "efddc5699461ceb705d12d4c5ed663d76e18a97e",
+    "rust-toolchain.toml": "16b999867609bbdf6a9de66fae29f9460fc9ec8b",
+    "report/experiments/verification/line-sources.toml": "f84a83c8148c3d251cfb4178042a364b109e921f",
+    "tests/verification.rs": "bb87e39a52988a973df071444444700b0313c7ad",
+    "tests/common": "6fb0a911d5c7ed727a3ad4a295a56863a236464d"
+  },
+  "date": "2026-11-30T11:39:35Z",
+  "machine": {
+    "label": "",
+    "cpu": "Intel(R) Xeon(R) Processor @ 2.10GHz",
+    "architecture": "x86_64",
+    "threads": 4,
+    "memory_gib": 15.7,
+    "system": "Linux 6.18.44-fc-v880"
+  },
+  "toolchain": "rustc 1.99.1 (58cf8f9c3 2026-10-13)",
+  "commands": [
+    {
+      "run": "cargo test --release --test verification line_sources -- --ignored --exact --nocapture --test-threads 1",
+      "seconds": 2.9
+    }
+  ],
+  "seconds": 2.9,
+  "files": {
+    "explosion-pressure.csv": {
+      "bytes": 8897,
+      "sha256": "e948f7d77ceb34a63b1ebc9aecc940068b58f690b78492f8586cd9bd70a95e93"
+    },
+    "explosion-radial.csv": {
+      "bytes": 8910,
+      "sha256": "e97a7707b078d3ca64fe2c5f62021849ab4fb0b0ae3be6fe50ab79a367373de9"
+    },
+    "force-across.csv": {
+      "bytes": 11675,
+      "sha256": "2955cf7ddc8f0ae604c5a6b66ea387d945fc314aad0775e9bb6e86c0d937d0b9"
+    },
+    "force-along.csv": {
+      "bytes": 11770,
+      "sha256": "6bb5822733f80b2fd54966099890ede47eb471ba4ce8116c593c9255b99ddf12"
+    },
+    "misfits.csv": {
+      "bytes": 1213,
+      "sha256": "04569b8e16d2261fb2ce903ef2705acbd2a033ca6793ea80a18e2415f176a06e"
+    },
+    "values.json": {
+      "bytes": 159,
+      "sha256": "269061de4c044d332f2bc9f4b43882eb470ab7b1bf7cda0ac63c520da8426cef"
+    }
+  }
+}

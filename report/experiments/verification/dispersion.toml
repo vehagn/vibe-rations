@@ -1,0 +1,10 @@
+# The phase velocity of a plane S wave measured between two receivers, by points per
+# wavelength, against the scheme's von Neumann dispersion relation: orders 2, 4 and 8, the
+# time error kept and removed, Taylor and optimised coefficients.
+
+title = "Measured phase velocities against the scheme's dispersion relation"
+tier = "study"
+depends = ["tests/verification.rs", "tests/common"]
+
+[[command]]
+run = "cargo test --release --test verification dispersion -- --ignored --exact --nocapture --test-threads 1"

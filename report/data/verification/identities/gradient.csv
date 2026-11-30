@@ -1,0 +1,11 @@
+dimensions,case,wavefield,vp,vs,rho,plain
+3,order 4,replayed,8.51525e-6,6.93047e-5,2.48683e-6,3.21482e-2
+3,order 8,replayed,2.29182e-6,7.43815e-5,1.24225e-5,3.56292e-2
+3,between nodes; order 8,replayed,2.44474e-7,7.27081e-5,1.10414e-5,4.11796e-2
+2,order 8,replayed,1.78519e-6,3.51111e-5,3.24298e-7,1.27944e-2
+2,walls and water,replayed,2.83055e-6,2.41424e-6,5.77964e-6,2.87145e-3
+2,order 8,rebuilt,1.75254e-6,3.51438e-5,3.02665e-7,1.27944e-2
+3,order 4,rebuilt,8.59887e-6,6.93751e-5,2.57117e-6,3.21483e-2
+3,order 8,rebuilt,2.29575e-6,7.44023e-5,1.23932e-5,3.56293e-2
+3,walls and water,rebuilt,5.41874e-6,9.12378e-6,5.09384e-6,2.75845e-2
+3,walls and water,replayed,5.37742e-6,9.12759e-6,5.09663e-6,2.75844e-2
