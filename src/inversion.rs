@@ -2216,15 +2216,18 @@ mod tests {
             Ok(Box::new(crate::cuda::OpenCl::open_any()?))
         }
         let required = std::env::var_os(crate::cuda::REQUIRE_OPENCL).is_some();
-        match opencl() {
-            Ok(device) if device.doubles() => {
-                eprintln!("and on {}", device.name());
+        match crate::cuda::OpenCl::open_any() {
+            Ok(device) if crate::cuda::Device::doubles(&device) && device.exact() => {
+                eprintln!("and on {}", crate::cuda::Device::name(&device));
                 drop(device);
                 let (_, misfits_o, g_o, vp_o, vs_o) = run(Compute::Device(opencl), "");
                 assert_eq!(misfits, misfits_o);
                 assert!(g == g_o && vp == vp_o && vs == vs_o);
             }
-            Ok(device) => eprintln!("{} has no double precision, skipped", device.name()),
+            Ok(device) => eprintln!(
+                "{} can't make the CPU's bits, skipped",
+                crate::cuda::Device::name(&device)
+            ),
             Err(e) if required => panic!("no OpenCL: {e:#}"),
             Err(e) => eprintln!("no OpenCL device to test on, skipped: {e:#}"),
         }

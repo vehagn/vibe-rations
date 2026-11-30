@@ -49,7 +49,7 @@ mod replay;
 pub use driver::{Cuda, NVRTC_VARIABLE, compile, nvrtc_found};
 pub use hessian::{born, hessian_block, hessian_product};
 pub use host::Host;
-pub use opencl::{OPENCL_DEVICE_VARIABLE, OPENCL_VARIABLE, OpenCl};
+pub use opencl::{OPENCL_DEVICE_VARIABLE, OPENCL_OPTIONS_VARIABLE, OPENCL_VARIABLE, OpenCl};
 pub use replay::gradient;
 
 /// The kernels' source: CUDA C and OpenCL C at once, in what they share with C.
@@ -1247,11 +1247,12 @@ mod tests {
         }
     }
 
-    /// Runs `text` on the CPU and on `device`, whose kernels fuse products into sums, and
-    /// wants every array within [`FUSED_APART`] of its largest value of the solver's. Each
-    /// case's largest difference is printed.
+    /// Runs `text` on the CPU and on `device`, whose arithmetic is not the CPU's (products
+    /// fused into sums, or what its name says its driver does), and wants every array
+    /// within [`FUSED_APART`] of its largest value of the solver's. Each case's largest
+    /// difference is printed.
     fn runs_close<D: Device>(name: &str, text: &str, device: D) {
-        assert!(device.name().contains("fused"));
+        assert!(device.name().contains("bit for bit"), "{}", device.name());
         let mut cpu = simulation(text);
         cpu.run(None, false).unwrap();
         let mut gpu = simulation(text);
@@ -1317,8 +1318,12 @@ mod tests {
         for (name, text) in CASES {
             let Some(device) = opencl() else { return };
             eprintln!("{name} on {}", device.name());
-            assert!(device.denormals(), "a device without denormal numbers");
-            runs_alike(name, text, device);
+            if device.exact() {
+                runs_alike(name, text, device);
+            } else {
+                // A device whose arithmetic is not the CPU's (the M1 Max's GPU) stays close.
+                runs_close(name, text, device);
+            }
         }
     }
 
@@ -1427,8 +1432,8 @@ mod tests {
     fn an_opencl_device_makes_the_solvers_gradient_bit_for_bit() {
         for (name, text) in CASES {
             let Some(device) = opencl() else { return };
-            if !device.doubles() {
-                return eprintln!("{} has no double precision, skipped", device.name());
+            if !device.doubles() || !device.exact() {
+                return eprintln!("{} can't make the solver's bits, skipped", device.name());
             }
             eprintln!("{name} on {}", device.name());
             gradients_alike(name, text, device);
