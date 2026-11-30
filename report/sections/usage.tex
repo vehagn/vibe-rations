@@ -198,8 +198,8 @@ holds the sample times.
 Two details matter when the traces are compared with other data. The first is that the
 velocities are staggered in time against the stresses (\cref{sec:numerics:step}). The first
 velocity sample is therefore at half a time step and not at zero. The second is that the solver
-removes the time-stepping error from the traces by default, though not from the snapshots
-(\cref{sec:numerics:tdt}). A snapshot therefore shows the wavefield as the scheme computes it,
+removes the time error of its scheme from the traces by default, though not from the
+snapshots (\cref{sec:numerics:tdt}). A snapshot therefore shows the wavefield as the scheme computes it,
 whereas a trace shows it corrected.
 
 \subsection{Describing a run}
@@ -222,7 +222,7 @@ key is an error, so a misspelt setting does not pass silently.
     \code{[time]} & The duration, and either the time step or the fraction of the stability
       limit to step at.\\
     \code{[scheme]} & The order of the spatial stencils (8 by default), their coefficients,
-      and whether the time-stepping error is removed from the traces.\\
+      and whether the time error is removed from the traces.\\
     \code{[boundary]} & The width of the absorbing layers and whether the top is a free
       surface.\\
     \code{[[model.layer]]} & A horizontal layer by its top, $\vp$, $\vs$, and $\rho$. A layer
@@ -547,7 +547,7 @@ broader, and its largest swing comes
 be explained by the line itself, whose parts farther along $y$ reach the receiver later.
 
 Note that a 2D trace also takes longer to die out than a 3D one, for the same reason. The
-solver removes the time-stepping error from the whole record at once, so a 2D run should
+solver removes the time error from the whole record at once, so a 2D run should
 record past the time that matters. The configuration here runs for twice the
 \qty{0.4}{s} that \cref{fig:usage:plane} shows.
 
