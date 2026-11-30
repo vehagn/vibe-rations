@@ -395,9 +395,8 @@ impl Compiler {
     }
 }
 
-/// Compiles CUDA C `source` with NVRTC to PTX, the GPU's assembly, as text ending in a NUL,
-/// with NVRTC's version: what the driver then compiles for its GPU. It needs no GPU.
-pub fn compile(source: &str, options: &[String]) -> Result<(Vec<u8>, String)> {
+/// NVRTC's library, opened.
+fn nvrtc() -> Result<Library> {
     let names = match std::env::var(NVRTC_VARIABLE) {
         Ok(path) if !path.trim().is_empty() => vec![path],
         _ => [
@@ -409,11 +408,22 @@ pub fn compile(source: &str, options: &[String]) -> Result<(Vec<u8>, String)> {
         .map(String::from)
         .to_vec(),
     };
-    let l = Library::open(&names).with_context(|| {
+    Library::open(&names).with_context(|| {
         format!(
             "no NVRTC here to compile the kernels (CUDA's libnvrtc; {NVRTC_VARIABLE} can name it)"
         )
-    })?;
+    })
+}
+
+/// Whether NVRTC is here to compile the kernels for CUDA; the error says what is missing.
+pub fn nvrtc_found() -> Result<()> {
+    nvrtc().map(|_| ())
+}
+
+/// Compiles CUDA C `source` with NVRTC to PTX, the GPU's assembly, as text ending in a NUL,
+/// with NVRTC's version: what the driver then compiles for its GPU. It needs no GPU.
+pub fn compile(source: &str, options: &[String]) -> Result<(Vec<u8>, String)> {
+    let l = nvrtc()?;
     // SAFETY (all): each type is the function's in nvrtc.h.
     let c = unsafe {
         Compiler {

@@ -2,7 +2,7 @@ use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
 use anyhow::{Context, Result, ensure};
-use clap::{Parser, Subcommand};
+use clap::{Parser, Subcommand, ValueEnum};
 
 use vibe_rations::config::{Config, shot_dir};
 use vibe_rations::gradient::{Strategy, balancing_weights, gradient_with, l2_misfit};
@@ -50,10 +50,20 @@ enum Command {
         /// directory, as an inversion takes them.
         #[arg(long, conflicts_with = "remote")]
         shots: bool,
-        /// Step it on this machine's NVIDIA GPU instead of its CPU, with the same results bit
-        /// for bit. Needs the NVIDIA driver and CUDA's run-time compiler (libnvrtc).
-        #[arg(long, conflicts_with = "remote")]
-        gpu: bool,
+        /// Step it on this machine's GPU instead of its CPU, with the same results bit for
+        /// bit: through CUDA (--gpu=cuda: an NVIDIA GPU, its driver and CUDA's run-time
+        /// compiler, libnvrtc) or OpenCL (--gpu=opencl: any GPU whose driver brings OpenCL).
+        /// --gpu alone takes CUDA where it is, else OpenCL.
+        #[arg(
+            long,
+            value_enum,
+            value_name = "HOW",
+            num_args = 0..=1,
+            require_equals = true,
+            default_missing_value = "auto",
+            conflicts_with = "remote"
+        )]
+        gpu: Option<Gpu>,
         /// Step with fused multiply-adds, a product and the sum it feeds rounded once instead
         /// of twice: on the CPU where it has them (x86-64 with AVX2 and FMA, 64-bit ARM), with
         /// --gpu on the card. The results are then close to the default's, no longer the same
@@ -343,15 +353,15 @@ fn run() -> Result<()> {
             let (cfg, mut sim, _) = load(&config, Kind::Run)?;
             let out = out.unwrap_or_else(|| cfg.output.dir.clone());
             // On a GPU the card fuses; the CPU's loops step nothing there.
-            let fuse = |sim: &mut Simulation| match fma && !gpu {
+            let fuse = |sim: &mut Simulation| match fma && gpu.is_none() {
                 true => sim.fuse(),
                 false => Ok(()),
             };
             fuse(&mut sim)?;
             report(&sim);
             let run = |sim: &mut Simulation, dir: &Path| -> Result<()> {
-                if gpu {
-                    run_on_gpu(sim, dir, fma, !quiet)?;
+                if let Some(how) = gpu {
+                    run_on_gpu(sim, dir, how, fma, !quiet)?;
                 } else {
                     sim.run(Some(dir), !quiet)?;
                 }
@@ -783,16 +793,42 @@ fn load(path: &Path, kind: Kind) -> Result<(Config, Simulation, memory::Memory)>
     Ok((cfg, sim, m))
 }
 
-/// Runs `sim` on this machine's GPU (`run --gpu`), with fused multiply-adds if `fma`.
+/// How `run --gpu` reaches the GPU.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, ValueEnum)]
+enum Gpu {
+    /// CUDA where it is, else OpenCL.
+    Auto,
+    /// An NVIDIA GPU through its driver, the kernels compiled by NVRTC.
+    Cuda,
+    /// Any GPU through its OpenCL driver.
+    Opencl,
+}
+
+/// Runs `sim` on this machine's GPU (`run --gpu`), reached as `how` says, with fused
+/// multiply-adds if `fma`.
 #[cfg(unix)]
-fn run_on_gpu(sim: &mut Simulation, out: &Path, fma: bool, progress: bool) -> Result<()> {
-    let device = vibe_rations::cuda::Cuda::open()?.fuse(fma);
-    vibe_rations::cuda::run(sim, device, Some(out), progress)
+fn run_on_gpu(sim: &mut Simulation, out: &Path, how: Gpu, fma: bool, progress: bool) -> Result<()> {
+    use vibe_rations::cuda::{self, Cuda, OpenCl};
+    // CUDA needs its compiler as well as the driver, which often comes without it.
+    let nvidia = || Cuda::open().and_then(|device| cuda::nvrtc_found().map(|()| device));
+    match how {
+        Gpu::Cuda => cuda::run(sim, Cuda::open()?.fuse(fma), Some(out), progress),
+        Gpu::Opencl => cuda::run(sim, OpenCl::open()?.fuse(fma), Some(out), progress),
+        Gpu::Auto => match nvidia() {
+            Ok(device) => cuda::run(sim, device.fuse(fma), Some(out), progress),
+            Err(no_cuda) => match OpenCl::open() {
+                Ok(device) => cuda::run(sim, device.fuse(fma), Some(out), progress),
+                Err(no_opencl) => {
+                    anyhow::bail!("no GPU to run on. CUDA: {no_cuda:#}. OpenCL: {no_opencl:#}")
+                }
+            },
+        },
+    }
 }
 
 #[cfg(not(unix))]
-fn run_on_gpu(_: &mut Simulation, _: &Path, _: bool, _: bool) -> Result<()> {
-    anyhow::bail!("--gpu finds the NVIDIA driver as Unix systems load libraries; not here")
+fn run_on_gpu(_: &mut Simulation, _: &Path, _: Gpu, _: bool, _: bool) -> Result<()> {
+    anyhow::bail!("--gpu finds a GPU's driver as Unix systems load libraries; not here")
 }
 
 fn report(sim: &Simulation) {

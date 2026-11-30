@@ -57,7 +57,7 @@ Task guides in `.claude/skills/*/SKILL.md`; any agent can read them:
 
 ```
 src/
-  main.rs        the CLI: run [--remote | --shots | --gpu] | check | memory | gradient | invert | extrude | serve | remote
+  main.rs        the CLI: run [--remote | --shots | --gpu[=cuda|opencl]] [--fma] | check | memory | gradient | invert | extrude | serve | remote
   adjoint.rs     the adjoint run: residuals back through the forward solver, reversed
   born.rs        the Born run beside the forward one: the traces' change for a model change, J δm
   gradient.rs    misfit gradients for ρ, λ, μ (and vp, vs): checkpointed replay or the field
@@ -76,10 +76,11 @@ src/
                  free surface, PointOp
   simd.rs        which compiled update loops run: AVX2 chosen at run time, or the plain ones
                  (`VIBE_RATIONS_SIMD=off`)
-  cuda.rs        the time step on an NVIDIA GPU (`run --gpu`): a solver's state on a Device,
-                 stepped by cuda/kernels.cu (CUDA C compiled at run time); cuda/driver.rs finds
-                 the driver and NVRTC with the system's loader, cuda/host.rs and host.c run the
-                 same kernels on a CPU for the tests
+  cuda.rs        the time step on a GPU (`run --gpu`): a solver's state on a Device, stepped
+                 by cuda/kernels.cu (one source for CUDA C and OpenCL C, compiled at run
+                 time); cuda/driver.rs finds NVIDIA's driver and NVRTC with the system's
+                 loader, cuda/opencl.rs any GPU's OpenCL driver, cuda/host.rs and host.c run
+                 the same kernels on a CPU for the tests
   fd.rs          the staggered Stencil (Taylor or optimised, order 2–16), a row at a time
   cpml.rs        CPML profiles and memory slabs, the sponge factors
   source.rs      wavelets, moment tensors, how sources enter the grid
@@ -171,6 +172,33 @@ examples/        annotated configurations; the marmousi2 ones need `just marmous
 Decisions and lessons, newest first. Add to them when you learn something the code
 doesn't show.
 
+- **The GPU's kernels through OpenCL** (`run --gpu=opencl`, `src/cuda/opencl.rs`,
+  2026-11-30). For cards that aren't NVIDIA's, and NVIDIA's without CUDA's toolkit: the same
+  kernels, the same `GpuSolver`, another `Device`. No second algorithm and no second source:
+  `kernels.cu` words what CUDA C and OpenCL C say differently through a dozen macros
+  (`KERNEL`, `F(q)`, `ARRAY(name)`, `FIELD(q)`, `GID(x)`, `GLOBAL`, `INLINE`), whose CUDA
+  side expands to what was there before (NVRTC's assembly for the velocity, stress, damp and
+  mirror kernels is unchanged byte for byte). Two things differ underneath. An OpenCL kernel
+  may take no addresses inside a structure, so there the 32 arrays are parameters after the
+  structure, which starts at `n` (`Args::addresses`, `Args::numbers`,
+  `Device::args_bytes`); and an array is a buffer the driver names, so the "addresses" a
+  `Device` hands out are those names and nothing may add to one. A kernel must be given all
+  its parameters: an array a run hasn't got (no sponge, no sources yet) is an eight-byte
+  buffer kept for that. **`#pragma OPENCL FP_CONTRACT OFF`** heads the source: NVIDIA's
+  OpenCL compiler fuses by default (1.6 of 4 million values differed in a first trial), and
+  with the pragma the results are the CPU's bit for bit. Words OpenCL C keeps for itself bit
+  once (`half`): keep to plain names in the kernels. One buffer is at most a quarter of the
+  card's memory on NVIDIA's driver (2026 MiB of the GTX 1080's 8 GiB), which is why the
+  arrays stay seventeen buffers and are not one. OpenCL tells a device's memory but not how
+  much is free. `ocl-icd`, the OpenCL library on most Linux systems, answers "no platforms"
+  to a thread that asks while another thread's first call is still finding them (it failed
+  one of two tests run together): the listing is behind a lock. Without a GPU, test it on a
+  CPU's driver: PoCL from PyPI's `pocl-binary-distribution` wheel, unpacked, an `.icd` file
+  holding the path of its `libpocl`, and `OCL_ICD_VENDORS=<that file's directory>
+  VIBE_RATIONS_OPENCL_REQUIRED=1 cargo test --release --lib cuda`; the tests take any device
+  (`OpenCl::open_any`), `run --gpu=opencl` only a GPU unless `VIBE_RATIONS_OPENCL_DEVICE`
+  names another (`portable` for PoCL). There `examples/layered.toml`'s files are the CPU's
+  byte for byte, at a third of the CPU loops' speed.
 - **The step on a GPU** (`run --gpu`, `src/cuda.rs`, `src/cuda/`; the log's "The time step
   on a GPU", 2026-11-27). The whole step on an NVIDIA card, a thread a node, the CPU's results
   **bit for bit**: the kernels (`cuda/kernels.cu`) do each node's operations in the solver's

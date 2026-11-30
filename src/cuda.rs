@@ -1,4 +1,4 @@
-//! The time step on an NVIDIA GPU.
+//! The time step on a GPU.
 //!
 //! A [`GpuSolver`] holds a [`Solver`]'s wavefield, material and absorbing layers on a
 //! [`Device`] and steps them there with the kernels of `cuda/kernels.cu`: one thread per node
@@ -14,11 +14,13 @@
 //! the run, what the receivers' terms read in chunks, the largest velocity now and then, and
 //! the fields when a snapshot or the end of the run wants them.
 //!
-//! Nothing is linked when this is built: the kernels are CUDA C source held in the binary,
-//! compiled when a run starts by NVRTC and launched through the driver's API, both found at
-//! run time ([`Cuda`]). A build is the same with or without a GPU, and the same kernels
-//! compile for a CPU ([`Host`]), where a test steps them a thread at a time against the
-//! solver. Forward runs only so far ([`run`]); gradients and inversions step on the CPU.
+//! Nothing is linked when this is built: the kernels are source held in the binary, written
+//! in what CUDA C and OpenCL C share and compiled when a run starts, for an NVIDIA GPU by
+//! NVRTC and launched through the driver's API ([`Cuda`]), for any GPU by its OpenCL driver
+//! ([`OpenCl`]), all found at run time. A build is the same with or without a GPU, and the
+//! same kernels compile for a CPU ([`Host`]), where a test steps them a thread at a time
+//! against the solver. Forward runs only so far ([`run`]); gradients and inversions step on
+//! the CPU.
 
 use std::ops::Range;
 use std::path::Path;
@@ -35,11 +37,13 @@ use crate::source::Source;
 
 mod driver;
 mod host;
+mod opencl;
 
-pub use driver::{Cuda, NVRTC_VARIABLE, compile};
+pub use driver::{Cuda, NVRTC_VARIABLE, compile, nvrtc_found};
 pub use host::Host;
+pub use opencl::{OPENCL_DEVICE_VARIABLE, OPENCL_VARIABLE, OpenCl};
 
-/// The kernels' source: CUDA C, in what it shares with C.
+/// The kernels' source: CUDA C and OpenCL C at once, in what they share with C.
 pub const KERNELS: &str = include_str!("cuda/kernels.cu");
 
 /// The environment variable that sets the threads along x, y and z of a block of the
@@ -123,11 +127,58 @@ pub struct Args {
     c: [[f32; 8]; 3],
 }
 
-/// Somewhere the kernels run: a GPU ([`Cuda`]), or a CPU standing in for one ([`Host`]).
+impl Args {
+    /// The addresses it starts with.
+    pub(crate) const ADDRESSES: usize = 32;
+
+    /// The arrays' addresses, in the structure's order: what an OpenCL kernel takes as its
+    /// parameters after the structure.
+    pub(crate) fn addresses(&self) -> [u64; Self::ADDRESSES] {
+        let rest = [
+            self.profile,
+            self.sponge,
+            self.term_field,
+            self.term_index,
+            self.term_weight,
+            self.term_source,
+            self.values,
+            self.gathered,
+            self.peak,
+        ];
+        let mut all = (self.f.iter())
+            .chain(&self.m)
+            .chain(&self.psi_v)
+            .chain(&self.psi_s)
+            .chain(&rest)
+            .copied();
+        std::array::from_fn(|_| all.next().expect("32 addresses"))
+    }
+
+    /// What follows the addresses, as bytes: the whole structure where a kernel takes its
+    /// arrays as parameters.
+    pub(crate) fn numbers(&self) -> &[u8] {
+        let whole: *const Args = self;
+        let from = std::mem::offset_of!(Args, n);
+        // SAFETY: the structure's last bytes, which are four-byte numbers without padding
+        // (a test checks its layout).
+        unsafe {
+            std::slice::from_raw_parts(whole.cast::<u8>().add(from), size_of::<Args>() - from)
+        }
+    }
+}
+
+/// Somewhere the kernels run: a GPU ([`Cuda`], [`OpenCl`]), or a CPU standing in for one
+/// ([`Host`]).
 /// Memory is addressed as the device addresses it, and freed with the device.
 pub trait Device {
     /// What it is, for people.
     fn name(&self) -> String;
+
+    /// Bytes of the structure its kernels take: all of [`Args`], unless the arrays reach
+    /// them another way.
+    fn args_bytes(&self) -> usize {
+        size_of::<Args>()
+    }
 
     /// Makes the kernels ready for stencils `half_length` nodes long each way.
     fn prepare(&mut self, half_length: usize) -> Result<()>;
@@ -336,7 +387,7 @@ impl<D: Device> GpuSolver<D> {
         let mut back = [0.0f32; 4];
         self.device.download(self.args.peak, bytes_mut(&mut back))?;
         ensure!(
-            back == [size_of::<Args>() as f32, 0x5eed as f32, -3.5, 0.625],
+            back == [self.device.args_bytes() as f32, 0x5eed as f32, -3.5, 0.625],
             "the kernels read their arguments differently from how they are passed \
              ({back:?} came back)"
         );
@@ -890,45 +941,93 @@ mod tests {
         }
     }
 
+    /// Runs `text` on the CPU and on `device`, whose kernels fuse products into sums, and
+    /// wants every array within [`FUSED_APART`] of its largest value of the solver's. Each
+    /// case's largest difference is printed.
+    fn runs_close<D: Device>(name: &str, text: &str, device: D) {
+        assert!(device.name().contains("fused"));
+        let mut cpu = simulation(text);
+        cpu.run(None, false).unwrap();
+        let mut gpu = simulation(text);
+        run(&mut gpu, device, None, false).unwrap();
+        assert_eq!(gpu.solver.step, cpu.solver.step);
+        let (mut worst, mut changed) = (0.0f32, 0);
+        for ((what, a), (_, b)) in bits(&cpu).into_iter().zip(bits(&gpu)) {
+            assert_eq!(a.len(), b.len(), "{name}, {what}");
+            let pairs = || {
+                a.iter()
+                    .zip(&b)
+                    .map(|(&x, &y)| (f32::from_bits(x), f32::from_bits(y)))
+            };
+            let peak = pairs().fold(0.0f32, |m, (x, _)| m.max(x.abs()));
+            let apart = pairs().fold(0.0f32, |m, (x, y)| m.max((x - y).abs()));
+            assert!(apart.is_finite(), "{name}, {what}: not finite");
+            if peak > 0.0 {
+                worst = worst.max(apart / peak);
+                assert!(
+                    apart <= FUSED_APART * peak,
+                    "{name}, {what}: {:.3e} of its largest value apart",
+                    apart / peak
+                );
+            }
+            changed += a.iter().zip(&b).filter(|(x, y)| x != y).count();
+        }
+        eprintln!(
+            "{name}: fused, {changed} values differ, by up to {worst:.3e} of an array's peak"
+        );
+    }
+
     /// With fused multiply-adds (`run --gpu --fma`) a GPU's results are the solver's no longer,
     /// but stay close: products feeding sums are rounded once instead of twice, an error of
-    /// half a unit in the last place a time, here and there. Each array's largest difference
-    /// is printed as a fraction of the array's largest value.
+    /// half a unit in the last place a time, here and there.
     #[test]
     fn a_gpu_with_fused_multiply_adds_stays_close_to_the_solver() {
         for (name, text) in CASES {
             let Some(device) = gpu() else { return };
             let device = device.fuse(true);
-            assert!(device.fused() && device.name().contains("fused"));
-            let mut cpu = simulation(text);
-            cpu.run(None, false).unwrap();
-            let mut gpu = simulation(text);
-            run(&mut gpu, device, None, false).unwrap();
-            assert_eq!(gpu.solver.step, cpu.solver.step);
-            let (mut worst, mut changed) = (0.0f32, 0);
-            for ((what, a), (_, b)) in bits(&cpu).into_iter().zip(bits(&gpu)) {
-                assert_eq!(a.len(), b.len(), "{name}, {what}");
-                let pairs = || {
-                    a.iter()
-                        .zip(&b)
-                        .map(|(&x, &y)| (f32::from_bits(x), f32::from_bits(y)))
-                };
-                let peak = pairs().fold(0.0f32, |m, (x, _)| m.max(x.abs()));
-                let apart = pairs().fold(0.0f32, |m, (x, y)| m.max((x - y).abs()));
-                assert!(apart.is_finite(), "{name}, {what}: not finite");
-                if peak > 0.0 {
-                    worst = worst.max(apart / peak);
-                    assert!(
-                        apart <= FUSED_APART * peak,
-                        "{name}, {what}: {:.3e} of its largest value apart",
-                        apart / peak
-                    );
-                }
-                changed += a.iter().zip(&b).filter(|(x, y)| x != y).count();
+            assert!(device.fused());
+            runs_close(name, text, device);
+        }
+    }
+
+    /// The environment variable that makes the OpenCL tests fail, instead of pass idly, where
+    /// there is no OpenCL device.
+    const REQUIRE_OPENCL: &str = "VIBE_RATIONS_OPENCL_REQUIRED";
+
+    /// An OpenCL device to test on, a CPU's if there is no GPU's, or None where there is none
+    /// (unless [`REQUIRE_OPENCL`] is set).
+    fn opencl() -> Option<OpenCl> {
+        match OpenCl::open_any() {
+            Ok(device) => Some(device),
+            Err(e) if std::env::var_os(REQUIRE_OPENCL).is_some() => panic!("no OpenCL: {e:#}"),
+            Err(e) => {
+                eprintln!("no OpenCL device to test on, skipped: {e:#}");
+                None
             }
-            eprintln!(
-                "{name}: fused, {changed} values differ, by up to {worst:.3e} of an array's peak"
-            );
+        }
+    }
+
+    /// The kernels compiled as OpenCL C by a driver, where there is one, leave the same bits
+    /// as the CPU: the arrays reach them as parameters and the structure holds the numbers
+    /// alone, and nothing else differs.
+    #[test]
+    fn an_opencl_device_steps_as_the_solver_bit_for_bit() {
+        for (name, text) in CASES {
+            let Some(device) = opencl() else { return };
+            eprintln!("{name} on {}", device.name());
+            assert!(device.denormals(), "a device without denormal numbers");
+            runs_alike(name, text, device);
+        }
+    }
+
+    /// And with fused multiply-adds they stay close to it.
+    #[test]
+    fn an_opencl_device_with_fused_multiply_adds_stays_close_to_the_solver() {
+        for (name, text) in CASES {
+            let Some(device) = opencl() else { return };
+            let device = device.fuse(true);
+            assert!(device.fused());
+            runs_close(name, text, device);
         }
     }
 
@@ -1000,11 +1099,24 @@ mod tests {
         // 32 addresses and 52 four-byte members, with no padding: cuda/kernels.cu.
         assert_eq!(size_of::<Args>(), 32 * 8 + 52 * 4);
         assert_eq!(align_of::<Args>(), 8);
-        assert_eq!(std::mem::offset_of!(Args, n), 256);
+        assert_eq!(std::mem::offset_of!(Args, n), 8 * Args::ADDRESSES);
+        let mut args = Args::default();
+        (args.f[0], args.m[0], args.psi_v[0], args.psi_s[0]) = (1, 10, 18, 21);
+        (args.profile, args.peak) = (24, 32);
+        (args.n[0], args.c[2][7]) = (7, 0.625);
+        let at = args.addresses();
+        assert_eq!(
+            (at[0], at[9], at[17], at[20], at[23], at[31]),
+            (1, 10, 18, 21, 24, 32)
+        );
+        let numbers = args.numbers();
+        assert_eq!(numbers.len(), 52 * 4);
+        assert_eq!(numbers[..4], 7i32.to_ne_bytes());
+        assert_eq!(numbers[numbers.len() - 4..], 0.625f32.to_ne_bytes());
         assert_eq!(std::mem::offset_of!(Args, c), size_of::<Args>() - 96);
         for (k, kernel) in Kernel::ALL.into_iter().enumerate() {
             assert_eq!(kernel as usize, k);
-            assert!(KERNELS.contains(&format!("__global__ void {}(Args a)", kernel.name())));
+            assert!(KERNELS.contains(&format!("KERNEL({})", kernel.name())));
         }
     }
 }

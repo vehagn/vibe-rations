@@ -1,12 +1,14 @@
-/* The time step's kernels for an NVIDIA GPU: CUDA C, compiled when a run starts (NVRTC). They
- * are written in what C and CUDA C++ share, so the same source also compiles for a CPU
- * (host.c), where a test runs it a thread at a time against the solver.
+/* The time step's kernels for a GPU, compiled when a run starts: CUDA C for an NVIDIA GPU
+ * (NVRTC), OpenCL C for any other. They are written in what C, CUDA C++ and OpenCL C share,
+ * with the few words that differ behind the macros below, so the same source also compiles for
+ * a CPU (host.c), where a test runs it a thread at a time against the solver.
  *
  * One thread updates one node, doing what the solver's rows do (src/solver.rs, src/fd.rs,
  * src/cpml.rs) in the same order with the same single-precision operations, so the results
  * are the solver's bit for bit as long as no product is fused into a sum (NVRTC's
- * --fmad=false; a compiler's -ffp-contract=off). Keep it so: when the solver's arithmetic
- * changes, this must follow.
+ * --fmad=false; a compiler's -ffp-contract=off; OpenCL's FP_CONTRACT OFF, which the OpenCL
+ * device writes above this source). Keep it so: when the solver's arithmetic changes, this
+ * must follow.
  *
  * Arrays are the solver's padded ones, x fastest. STENCIL_L, the stencil's half-length, is
  * defined when compiling for a GPU, so that the loops over it unroll.
@@ -17,8 +19,11 @@ extern "C" {
 #endif
 
 /* Everything a kernel reads, passed by value. Eight-byte members first, then an even number
- * of four-byte ones, so that it has no padding: Args in src/cuda.rs mirrors it. */
+ * of four-byte ones, so that it has no padding: Args in src/cuda.rs mirrors it. An OpenCL
+ * kernel may take no addresses in a structure, so there the arrays are its parameters after
+ * the structure, in this order (ARRAYS below), and the structure starts at n. */
 typedef struct Args {
+#ifndef __OPENCL_VERSION__
     float *f[9];        /* vx vy vz sxx syy szz sxy sxz syz */
     float *m[8];        /* bx by bz lam l2m mxy mxz myz, each times dt */
     float *psi_v[3];    /* CPML memory of the velocity update along x, y, z */
@@ -32,6 +37,7 @@ typedef struct Args {
     float *values;      /* the sources' values: a row per step */
     float *gathered;    /* what the receivers' terms read: a row per sample */
     float *peak;        /* the largest velocity of each row of nodes */
+#endif
     int n[3];           /* interior nodes */
     int halo[3];
     int padded[3];
@@ -55,8 +61,52 @@ typedef struct Args {
 #define STENCIL_L a.l
 #endif
 
+/* What the languages word differently. KERNEL(name) opens a kernel, whose arguments are `a`;
+ * F(q), M(q), PSI_V(q), PSI_S(q) and ARRAY(name) are its arrays, q written as a digit;
+ * FIELD(q) is field q for a q worked out as it runs, in a kernel that says FIELDS first;
+ * GLOBAL marks a pointer into an array; GID(x) is the thread's index along x among all the
+ * threads of the launch, whatever their blocks. */
+#ifdef __OPENCL_VERSION__
+#define GLOBAL __global
+#define INLINE
+#define ARRAYS \
+    GLOBAL float *f0, GLOBAL float *f1, GLOBAL float *f2, GLOBAL float *f3, GLOBAL float *f4, \
+    GLOBAL float *f5, GLOBAL float *f6, GLOBAL float *f7, GLOBAL float *f8, \
+    GLOBAL float *m0, GLOBAL float *m1, GLOBAL float *m2, GLOBAL float *m3, GLOBAL float *m4, \
+    GLOBAL float *m5, GLOBAL float *m6, GLOBAL float *m7, \
+    GLOBAL float *psi_v0, GLOBAL float *psi_v1, GLOBAL float *psi_v2, \
+    GLOBAL float *psi_s0, GLOBAL float *psi_s1, GLOBAL float *psi_s2, \
+    GLOBAL float *profile_, GLOBAL float *sponge_, GLOBAL int *term_field_, \
+    GLOBAL int *term_index_, GLOBAL float *term_weight_, GLOBAL int *term_source_, \
+    GLOBAL float *values_, GLOBAL float *gathered_, GLOBAL float *peak_
+#define KERNEL(name) __kernel void name(Args a, ARRAYS)
+#define F(q) f##q
+#define M(q) m##q
+#define PSI_V(q) psi_v##q
+#define PSI_S(q) psi_s##q
+#define ARRAY(name) name##_
+#define FIELDS GLOBAL float *fields[9] = {f0, f1, f2, f3, f4, f5, f6, f7, f8};
+#define FIELD(q) fields[q]
+#define GID(d) ((int)get_global_id(AXIS_##d))
+#define AXIS_x 0
+#define AXIS_y 1
+#define AXIS_z 2
+#else
+#define GLOBAL
+#define INLINE static __forceinline__ __device__
+#define KERNEL(name) __global__ void name(Args a)
+#define F(q) a.f[q]
+#define M(q) a.m[q]
+#define PSI_V(q) a.psi_v[q]
+#define PSI_S(q) a.psi_s[q]
+#define ARRAY(name) a.name
+#define FIELDS
+#define FIELD(q) a.f[q]
+#define GID(d) (blockIdx.d * blockDim.d + threadIdx.d)
+#endif
+
 /* The derivative half a node forward of r along stride s (Stencil::forward). */
-static __forceinline__ __device__ float forward(const float *f, int r, int s, const float *c, int l)
+INLINE float forward(GLOBAL const float *f, int r, int s, const float *c, int l)
 {
     float d = c[0] * (f[r + s] - f[r]);
     for (int k = 1; k < l; k++)
@@ -65,7 +115,7 @@ static __forceinline__ __device__ float forward(const float *f, int r, int s, co
 }
 
 /* The derivative half a node backward of r (Stencil::backward). */
-static __forceinline__ __device__ float backward(const float *f, int r, int s, const float *c, int l)
+INLINE float backward(GLOBAL const float *f, int r, int s, const float *c, int l)
 {
     float d = c[0] * (f[r] - f[r - s]);
     for (int k = 1; k < l; k++)
@@ -75,7 +125,7 @@ static __forceinline__ __device__ float backward(const float *f, int r, int s, c
 
 /* The slab index of node p of n along an axis with layers lo and hi wide, or -1 outside
  * them (CpmlAxis::slab). */
-static __forceinline__ __device__ int slab(int p, int n, int lo, int hi)
+INLINE int slab(int p, int n, int lo, int hi)
 {
     if (p < lo)
         return p;
@@ -86,7 +136,7 @@ static __forceinline__ __device__ int slab(int p, int n, int lo, int hi)
 
 /* A derivative d damped by a layer (cpml::update): p holds a, b and 1/kappa for w slab
  * nodes each, psi its memory. */
-static __forceinline__ __device__ float damped(float d, float *psi, const float *p, int w, int s)
+INLINE float damped(float d, GLOBAL float *psi, GLOBAL const float *p, int w, int s)
 {
     float memory = p[w + s] * *psi + p[s] * d;
     *psi = memory;
@@ -96,9 +146,9 @@ static __forceinline__ __device__ float damped(float d, float *psi, const float 
 /* The node (i, j, k) a thread of a sweep over the interior updates, and its padded index r;
  * a thread past the last node has none. */
 #define NODE \
-    int i = blockIdx.x * blockDim.x + threadIdx.x; \
-    int j = blockIdx.y * blockDim.y + threadIdx.y; \
-    int k = blockIdx.z * blockDim.z + threadIdx.z; \
+    int i = GID(x); \
+    int j = GID(y); \
+    int k = GID(z); \
     if (i >= a.n[0] || j >= a.n[1] || k >= a.n[2]) \
         return; \
     int r = ((k + a.halo[2]) * a.padded[1] + j + a.halo[1]) * a.padded[0] + i + a.halo[0];
@@ -109,12 +159,12 @@ static __forceinline__ __device__ float damped(float d, float *psi, const float 
     const int sz = a.padded[0] * a.padded[1];
 
 /* Adds sign times the velocity increment (VelocityUpdate::row). */
-__global__ void velocity(Args a)
+KERNEL(velocity)
 {
     NODE
     STRIDES
-    const float *sxx = a.f[3], *syy = a.f[4], *szz = a.f[5];
-    const float *sxy = a.f[6], *sxz = a.f[7], *syz = a.f[8];
+    GLOBAL const float *sxx = F(3), *syy = F(4), *szz = F(5);
+    GLOBAL const float *sxy = F(6), *sxz = F(7), *syz = F(8);
     const int l = STENCIL_L;
     float d0 = forward(sxx, r, 1, a.c[0], l);   /* dx sxx at i+1/2 */
     float d2 = backward(sxz, r, sz, a.c[2], l); /* dz sxz at k */
@@ -133,12 +183,12 @@ __global__ void velocity(Args a)
      * (Outputs::row). At half nodes: dx sxx, dy syy and dz szz; the rest at nodes. */
     if (a.layers) {
         int w, s;
-        const float *p;
+        GLOBAL const float *p;
         w = a.lo[0] + a.hi[0];
         s = slab(i, a.n[0], a.lo[0], a.hi[0]);
         if (s >= 0) {
-            float *q = a.psi_v[0] + (k * a.n[1] + j) * 3 * w + s;
-            p = a.profile + a.profile_at[0];
+            GLOBAL float *q = PSI_V(0) + (k * a.n[1] + j) * 3 * w + s;
+            p = ARRAY(profile) + a.profile_at[0];
             d0 = damped(d0, q, p + 3 * w, w, s);
             d3 = damped(d3, q + w, p, w, s);
             d6 = damped(d6, q + 2 * w, p, w, s);
@@ -146,8 +196,8 @@ __global__ void velocity(Args a)
         w = a.lo[1] + a.hi[1];
         s = slab(j, a.n[1], a.lo[1], a.hi[1]);
         if (s >= 0) {
-            float *q = a.psi_v[1] + (k * w + s) * 3 * a.n[0] + i;
-            p = a.profile + a.profile_at[1];
+            GLOBAL float *q = PSI_V(1) + (k * w + s) * 3 * a.n[0] + i;
+            p = ARRAY(profile) + a.profile_at[1];
             d1 = damped(d1, q, p, w, s);
             d4 = damped(d4, q + a.n[0], p + 3 * w, w, s);
             d7 = damped(d7, q + 2 * a.n[0], p, w, s);
@@ -155,24 +205,24 @@ __global__ void velocity(Args a)
         w = a.lo[2] + a.hi[2];
         s = slab(k, a.n[2], a.lo[2], a.hi[2]);
         if (s >= 0) {
-            float *q = a.psi_v[2] + (s * a.n[1] + j) * 3 * a.n[0] + i;
-            p = a.profile + a.profile_at[2];
+            GLOBAL float *q = PSI_V(2) + (s * a.n[1] + j) * 3 * a.n[0] + i;
+            p = ARRAY(profile) + a.profile_at[2];
             d2 = damped(d2, q, p, w, s);
             d5 = damped(d5, q + a.n[0], p, w, s);
             d8 = damped(d8, q + 2 * a.n[0], p + 3 * w, w, s);
         }
     }
-    a.f[0][r] += a.sign * (a.m[0][r] * (d0 + d1 + d2));
-    a.f[1][r] += a.sign * (a.m[1][r] * (d3 + d4 + d5));
-    a.f[2][r] += a.sign * (a.m[2][r] * (d6 + d7 + d8));
+    F(0)[r] += a.sign * (M(0)[r] * (d0 + d1 + d2));
+    F(1)[r] += a.sign * (M(1)[r] * (d3 + d4 + d5));
+    F(2)[r] += a.sign * (M(2)[r] * (d6 + d7 + d8));
 }
 
 /* Adds sign times the stress increment (StressUpdate::row). */
-__global__ void stress(Args a)
+KERNEL(stress)
 {
     NODE
     STRIDES
-    const float *vx = a.f[0], *vy = a.f[1], *vz = a.f[2];
+    GLOBAL const float *vx = F(0), *vy = F(1), *vz = F(2);
     const int l = STENCIL_L;
     const int surface = a.free_surface && k == 0;
     float d0 = backward(vx, r, 1, a.c[0], l); /* dx vx at i */
@@ -191,12 +241,12 @@ __global__ void stress(Args a)
     /* At nodes: dx vx, dy vy and dz vz (the first along each axis); the rest at half nodes. */
     if (a.layers) {
         int w, s;
-        const float *p;
+        GLOBAL const float *p;
         w = a.lo[0] + a.hi[0];
         s = slab(i, a.n[0], a.lo[0], a.hi[0]);
         if (s >= 0) {
-            float *q = a.psi_s[0] + (k * a.n[1] + j) * 3 * w + s;
-            p = a.profile + a.profile_at[0];
+            GLOBAL float *q = PSI_S(0) + (k * a.n[1] + j) * 3 * w + s;
+            p = ARRAY(profile) + a.profile_at[0];
             d0 = damped(d0, q, p, w, s);
             d4 = damped(d4, q + w, p + 3 * w, w, s);
             d6 = damped(d6, q + 2 * w, p + 3 * w, w, s);
@@ -204,8 +254,8 @@ __global__ void stress(Args a)
         w = a.lo[1] + a.hi[1];
         s = slab(j, a.n[1], a.lo[1], a.hi[1]);
         if (s >= 0) {
-            float *q = a.psi_s[1] + (k * w + s) * 3 * a.n[0] + i;
-            p = a.profile + a.profile_at[1];
+            GLOBAL float *q = PSI_S(1) + (k * w + s) * 3 * a.n[0] + i;
+            p = ARRAY(profile) + a.profile_at[1];
             d1 = damped(d1, q, p, w, s);
             d3 = damped(d3, q + a.n[0], p + 3 * w, w, s);
             d8 = damped(d8, q + 2 * a.n[0], p + 3 * w, w, s);
@@ -213,36 +263,37 @@ __global__ void stress(Args a)
         w = a.lo[2] + a.hi[2];
         s = slab(k, a.n[2], a.lo[2], a.hi[2]);
         if (s >= 0) {
-            float *q = a.psi_s[2] + (s * a.n[1] + j) * 3 * a.n[0] + i;
-            p = a.profile + a.profile_at[2];
+            GLOBAL float *q = PSI_S(2) + (s * a.n[1] + j) * 3 * a.n[0] + i;
+            p = ARRAY(profile) + a.profile_at[2];
             d2 = damped(d2, q, p, w, s);
             d5 = damped(d5, q + a.n[0], p + 3 * w, w, s);
             d7 = damped(d7, q + 2 * a.n[0], p + 3 * w, w, s);
         }
     }
-    const float lam = a.m[3][r], l2m = a.m[4][r];
+    const float lam = M(3)[r], l2m = M(4)[r];
     if (surface) {
         /* With szz = 0, dz vz = -lam/(lam + 2 mu) (dx vx + dy vy). */
         const float q = l2m > 0.0f ? lam * lam / l2m : 0.0f;
         const float u = l2m - q, v = lam - q;
-        a.f[3][r] += a.sign * (u * d0 + v * d1);
-        a.f[4][r] += a.sign * (v * d0 + u * d1);
-        a.f[5][r] = 0.0f;
+        F(3)[r] += a.sign * (u * d0 + v * d1);
+        F(4)[r] += a.sign * (v * d0 + u * d1);
+        F(5)[r] = 0.0f;
     } else {
-        a.f[3][r] += a.sign * (l2m * d0 + lam * (d1 + d2));
-        a.f[4][r] += a.sign * (l2m * d1 + lam * (d0 + d2));
-        a.f[5][r] += a.sign * (l2m * d2 + lam * (d0 + d1));
+        F(3)[r] += a.sign * (l2m * d0 + lam * (d1 + d2));
+        F(4)[r] += a.sign * (l2m * d1 + lam * (d0 + d2));
+        F(5)[r] += a.sign * (l2m * d2 + lam * (d0 + d1));
     }
-    a.f[6][r] += a.sign * (a.m[5][r] * (d3 + d4));
-    a.f[7][r] += a.sign * (a.m[6][r] * (d5 + d6));
-    a.f[8][r] += a.sign * (a.m[7][r] * (d7 + d8));
+    F(6)[r] += a.sign * (M(5)[r] * (d3 + d4));
+    F(7)[r] += a.sign * (M(6)[r] * (d5 + d6));
+    F(8)[r] += a.sign * (M(7)[r] * (d7 + d8));
 }
 
 /* Damps every field inside the side layers by the sponge's factors (Solver::damp_layers). */
-__global__ void damp(Args a)
+KERNEL(damp)
 {
     NODE
-    const float *fx = a.sponge, *fy = fx + a.n[0], *fz = fy + a.n[1];
+    FIELDS
+    GLOBAL const float *fx = ARRAY(sponge), *fy = fx + a.n[0], *fz = fy + a.n[1];
     const float yz = fy[j] * fz[k];
     float factor;
     if (yz < 1.0f)
@@ -252,68 +303,74 @@ __global__ void damp(Args a)
     else
         return;
     for (int q = 0; q < 9; q++)
-        a.f[q][r] *= factor;
+        FIELD(q)[r] *= factor;
 }
 
 /* Mirrors the velocities (which = 0), or szz, sxz and syz (1), across the free surface with
  * sign (Solver::mirror_velocity, Solver::mirror_stress): a thread for each value of a padded
  * plane and each plane above the surface. */
-__global__ void mirror(Args a)
+KERNEL(mirror)
 {
-    const int p = blockIdx.x * blockDim.x + threadIdx.x;
-    const int m = blockIdx.y * blockDim.y + threadIdx.y + 1;
+    const int p = GID(x);
+    const int m = GID(y) + 1;
     const int len = a.padded[0] * a.padded[1];
     const int s = a.halo[2]; /* the surface's plane */
     if (p >= len || m > s)
         return;
-    /* A plane above takes the plane as far below; what sits half a node down, the one before. */
-    const int above = (s - m) * len + p, on = (s + m) * len + p, half = on - len;
+    /* A plane above takes the plane as far below; what sits half a node down, the one before
+     * that. */
+    const int above = (s - m) * len + p, on = (s + m) * len + p, before = on - len;
     if (a.which == 0) {
-        a.f[0][above] = a.sign * a.f[0][on];
-        a.f[1][above] = a.sign * a.f[1][on];
-        a.f[2][above] = a.sign * a.f[2][half];
+        F(0)[above] = a.sign * F(0)[on];
+        F(1)[above] = a.sign * F(1)[on];
+        F(2)[above] = a.sign * F(2)[before];
     } else {
-        a.f[5][above] = a.sign * a.f[5][on];
-        a.f[7][above] = a.sign * a.f[7][half];
-        a.f[8][above] = a.sign * a.f[8][half];
+        F(5)[above] = a.sign * F(5)[on];
+        F(7)[above] = a.sign * F(7)[before];
+        F(8)[above] = a.sign * F(8)[before];
     }
 }
 
 /* Adds the sources' terms from..to for step `row`, one after another as the solver does
  * (PointOp::inject): one thread, since terms may share a value. */
-__global__ void inject(Args a)
+KERNEL(inject)
 {
-    if (blockIdx.x != 0 || threadIdx.x != 0)
+    if (GID(x) != 0)
         return;
-    const float *value = a.values + a.row * a.sources;
+    FIELDS
+    GLOBAL const float *value = ARRAY(values) + a.row * a.sources;
     for (int t = a.from; t < a.to; t++)
-        a.f[a.term_field[t]][a.term_index[t]] += a.term_weight[t] * value[a.term_source[t]];
+        FIELD(ARRAY(term_field)[t])[ARRAY(term_index)[t]] +=
+            ARRAY(term_weight)[t] * value[ARRAY(term_source)[t]];
 }
 
 /* Copies what the receivers' terms from..to read into row `row` of gathered; the weighted
  * sums are taken where the traces are kept. */
-__global__ void gather(Args a)
+KERNEL(gather)
 {
-    const int t = a.from + blockIdx.x * blockDim.x + threadIdx.x;
+    const int t = a.from + GID(x);
     if (t >= a.to)
         return;
-    a.gathered[a.row * (a.to - a.from) + t - a.from] = a.f[a.term_field[t]][a.term_index[t]];
+    FIELDS
+    ARRAY(gathered)[a.row * (a.to - a.from) + t - a.from] =
+        FIELD(ARRAY(term_field)[t])[ARRAY(term_index)[t]];
 }
 
 /* The largest particle-velocity component of each row of nodes, or infinity if any is not
  * finite (Solver::peak_velocity): a thread per row. */
-__global__ void peak(Args a)
+KERNEL(peak)
 {
-    const int j = blockIdx.x * blockDim.x + threadIdx.x;
-    const int k = blockIdx.y * blockDim.y + threadIdx.y;
+    const int j = GID(x);
+    const int k = GID(y);
     if (j >= a.n[1] || k >= a.n[2])
         return;
     const int r = ((k + a.halo[2]) * a.padded[1] + j + a.halo[1]) * a.padded[0] + a.halo[0];
     const float largest = 3.4028235e38f;
     float best = 0.0f;
+    FIELDS
     for (int q = 0; q < 3; q++) {
         for (int i = 0; i < a.n[0]; i++) {
-            float x = a.f[q][r + i];
+            float x = FIELD(q)[r + i];
             x = x < 0.0f ? -x : x;
             if (!(x <= largest))
                 x = largest * 2.0f;
@@ -321,18 +378,18 @@ __global__ void peak(Args a)
                 best = x;
         }
     }
-    a.peak[k * a.n[1] + j] = best;
+    ARRAY(peak)[k * a.n[1] + j] = best;
 }
 
 /* Tells whether the structure arrived as it was sent: its size and its last members. */
-__global__ void layout(Args a)
+KERNEL(layout)
 {
-    if (blockIdx.x != 0 || threadIdx.x != 0)
+    if (GID(x) != 0)
         return;
-    a.peak[0] = (float)sizeof(Args);
-    a.peak[1] = (float)a.check;
-    a.peak[2] = a.sign;
-    a.peak[3] = a.c[2][7];
+    ARRAY(peak)[0] = (float)sizeof(Args);
+    ARRAY(peak)[1] = (float)a.check;
+    ARRAY(peak)[2] = a.sign;
+    ARRAY(peak)[3] = a.c[2][7];
 }
 
 #ifdef __cplusplus

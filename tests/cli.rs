@@ -187,8 +187,9 @@ fn files(dir: &Path) -> Vec<PathBuf> {
     found
 }
 
-/// With --gpu the run steps on an NVIDIA GPU and writes what `run` writes, byte for byte;
-/// where there is no GPU, or nothing to compile its kernels, it says what is missing.
+/// With --gpu the run steps on a GPU, through CUDA or OpenCL, and writes what `run` writes,
+/// byte for byte; where there is no GPU, or nothing to compile its kernels, it says what is
+/// missing. --gpu=opencl and --gpu=cuda ask for one of the two.
 #[test]
 fn run_on_a_gpu_writes_what_run_writes_or_says_what_is_missing() {
     let dir = scratch("gpu");
@@ -222,7 +223,8 @@ fn run_on_a_gpu_writes_what_run_writes_or_says_what_is_missing() {
                 let b: serde_json::Value = serde_json::from_slice(&b).unwrap();
                 assert!(a.get("device").is_none());
                 a["device"] = b["device"].clone();
-                assert!(b["device"].as_str().unwrap().contains("CUDA"), "{b}");
+                let device = b["device"].as_str().unwrap();
+                assert!(device.contains("CUDA") || device.contains("OpenCL"), "{b}");
                 assert_eq!(a, b);
             } else {
                 assert!(a == b, "{} differs", file.display());
@@ -230,14 +232,61 @@ fn run_on_a_gpu_writes_what_run_writes_or_says_what_is_missing() {
         }
     } else {
         let err = stderr(&on_gpu);
-        assert!(
-            err.contains("no NVIDIA driver here")
-                || err.contains("no CUDA device here")
-                || err.contains("no NVRTC here"),
-            "{err}"
-        );
+        // Both ways are named, each with what it lacks.
+        assert!(err.contains("no GPU to run on. CUDA: no "), "{err}");
+        assert!(err.contains("OpenCL: no "), "{err}");
         assert!(!gpu.join("run.json").exists());
     }
+    // Each way by name: the same files, or its own word on what is missing.
+    for (how, device, missing) in [
+        (
+            "--gpu=cuda",
+            "CUDA",
+            &[
+                "no NVIDIA driver here",
+                "no CUDA device here",
+                "no NVRTC here",
+            ][..],
+        ),
+        (
+            "--gpu=opencl",
+            "OpenCL",
+            &[
+                "no OpenCL here",
+                "no OpenCL device here",
+                "no GPU among the OpenCL devices",
+            ][..],
+        ),
+    ] {
+        let named = dir.join(device);
+        let ran = run(&named, &[how]);
+        if ran.status.success() {
+            assert!(on_gpu.status.success(), "{how} ran, --gpu alone did not");
+            for file in files(&gpu) {
+                let (a, b) = (
+                    fs::read(gpu.join(&file)).unwrap(),
+                    fs::read(named.join(&file)).unwrap(),
+                );
+                if file.ends_with("run.json") {
+                    let info: serde_json::Value = serde_json::from_slice(&b).unwrap();
+                    assert!(info["device"].as_str().unwrap().contains(device), "{info}");
+                } else {
+                    assert!(a == b, "{how}: {} differs", file.display());
+                }
+            }
+        } else {
+            let err = stderr(&ran);
+            assert!(missing.iter().any(|m| err.contains(m)), "{how}: {err}");
+            assert!(!named.join("run.json").exists());
+        }
+    }
+    let unknown = run(&gpu, &["--gpu=metal"]);
+    assert!(!unknown.status.success());
+    assert!(
+        stderr(&unknown).contains("possible values"),
+        "{}",
+        stderr(&unknown)
+    );
     // With fused multiply-adds: a run that says so in `run.json`, with the same files, or the
     // same word on what is missing.
     let fused = dir.join("fused");

@@ -40,7 +40,7 @@ Then, in the container:
 | `just check <config>` | Sets a run up without running it: grid, time step, accuracy, memory |
 | `just memory <config>` | The memory a run needs, part by part, without setting it up (see "Memory"); `--gradient` or `--invert` for those runs |
 | `just remote-up <host>`, `just tunnel <host>` | On the host: start the solver server on a remote machine, and reach it (see "Remote runs") |
-| `just run <config>` | Runs a simulation; `--shots` fires the sources one at a time, into `shot-NNN/`; `--gpu` steps it on an NVIDIA GPU (see "Speed") |
+| `just run <config>` | Runs a simulation; `--shots` fires the sources one at a time, into `shot-NNN/`; `--gpu` steps it on a GPU (see "Speed") |
 | `just gradient <config> <observed>` | The misfit gradient for $v_p$, $v_s$ and $\rho$ against traces in `<observed>` |
 | `just invert <config>` | Inverts observed traces for the model with L-BFGS, as `[inversion]` says |
 | `just web` | Builds the web app into `web/dist` |
@@ -399,9 +399,9 @@ with desktop apps running alongside (the research log's 2026-11-26 entry):
 The bands pay on large grids there too, but the central part, whose planes stay in cache and
 whose 41 rows make only 11 bands for 10 unequal cores, lost 16%, and its gradient 20%.
 
-### On an NVIDIA GPU
+### On a GPU
 
-`vibe-rations run <config> --gpu` takes every step on the machine's NVIDIA GPU instead: the
+`vibe-rations run <config> --gpu` takes every step on the machine's GPU instead: the
 updates, the absorbing layers, the free surface, the sources and the receivers. Each thread
 there updates one node with the solver's own operations in the solver's order, compiled
 without fused multiply-adds, so the results are the CPU's bit for bit: every trace, gather
@@ -409,10 +409,20 @@ and snapshot is the same file, and `run.json` gains a `device` line. The CPU sta
 reference; tests step the same kernels against the solver and compare every value, on a GPU
 where there is one and, since their source also compiles as C, on the CPU everywhere else.
 
-Nothing more is needed to build it. The kernels are CUDA C held in the binary, compiled as a
-run starts by CUDA's run-time compiler (`libnvrtc`) and run through the driver (`libcuda`),
-both looked for on the machine at that moment; where one is missing, `--gpu` says which.
-Forward runs only so far: `gradient` and `invert` step on the CPU.
+It reaches the card one of two ways, and `--gpu` alone takes the first that is there:
+
+- **CUDA** (`--gpu=cuda`), for an NVIDIA card: CUDA's run-time compiler (`libnvrtc`) compiles
+  the kernels as a run starts, and the driver (`libcuda`) runs them.
+- **OpenCL** (`--gpu=opencl`), for any card whose driver brings OpenCL, an NVIDIA card's
+  among them (which then needs nothing of CUDA's): the driver compiles the kernels itself.
+  `VIBE_RATIONS_OPENCL_DEVICE` picks a device by a part of its name where the first GPU isn't
+  the one wanted.
+
+Both compile the one source held in the binary (`src/cuda/kernels.cu`, written in what C,
+CUDA C and OpenCL C share), told not to fuse products into sums, so both give the CPU's
+bits. Nothing more is needed to build it: the libraries are looked for on the machine when a
+run asks, and where one is missing `--gpu` says which. Forward runs only so far: `gradient`
+and `invert` step on the CPU.
 
 On gauss's GeForce GTX 1080 (from 2016, 8 GiB), the runs above, beside gauss's CPU timed
 the same night on the idle machine and the M1 Max's figures above (the research log's "The
@@ -426,9 +436,9 @@ time step on a GPU"):
 
 The whole section's 19.3 M nodes take 1.6 of the card's 8 GiB. `VIBE_RATIONS_CUDA_BLOCK` sets
 the threads of a block along $x$, $y$ and $z$ (`32,4,4`, the fastest of thirteen shapes
-there); `VIBE_RATIONS_CUDA_FMAD=on` lets the compiler fuse products into sums, which was 2%
-slower there and no longer the CPU's bits; `VIBE_RATIONS_NVRTC` names the compiler's library
-where the loader doesn't find it.
+there); `--fma` with `--gpu` lets the compiler fuse products into sums, which was 2% slower there and
+no longer the CPU's bits; `VIBE_RATIONS_NVRTC` names CUDA's compiler's library, and
+`VIBE_RATIONS_OPENCL` OpenCL's, where the loader doesn't find them.
 
 ## Remote runs
 
