@@ -2,11 +2,11 @@
   "experiment": "usage/inversion",
   "title": "The tutorial's gradient and inversion: a faster sphere under two sources",
   "tier": "quick",
-  "commit": "d006bb881eefceac9fcc9cbe1acfd48ba4ddede1",
-  "commit_date": "2026-11-30T06:19:24+00:00",
+  "commit": "c6004d50a6da366519eba6f950ed9d325407c090",
+  "commit_date": "2026-11-30T11:14:36+00:00",
   "dirty": [],
   "sources": {
-    "src": "7dbacccaf26952ed1ccc469e8239f6376fac0466",
+    "src": "bf551a2baa0beeb5f63b5fe7460279c5a5b9b47e",
     "Cargo.toml": "107f038e16b2b27e296fe506d55fbbfaf89aef8c",
     "Cargo.lock": "efddc5699461ceb705d12d4c5ed663d76e18a97e",
     "rust-toolchain.toml": "16b999867609bbdf6a9de66fae29f9460fc9ec8b",
@@ -15,7 +15,7 @@
     "report/experiments/usage/inversion.toml": "52698c80e5acb0946517e21fadea5d8540715cf8",
     "report/reportlib": "211ac04682f97ee04e7dfbd517394073ddb03fdb"
   },
-  "date": "2026-11-30T06:19:46Z",
+  "date": "2026-11-30T11:16:33Z",
   "machine": {
     "label": "",
     "cpu": "Intel(R) Xeon(R) Processor @ 2.10GHz",
@@ -41,7 +41,7 @@
     },
     {
       "run": "vibe-rations gradient report/build/raw/usage/inversion/start.toml --observed report/build/raw/usage/inversion/observed --out report/build/raw/usage/inversion/gradient",
-      "seconds": 1.1,
+      "seconds": 1.0,
       "output": "gradient.txt"
     },
     {
@@ -50,7 +50,7 @@
     },
     {
       "run": "vibe-rations invert report/build/raw/usage/inversion/start.toml --out report/build/raw/usage/inversion/inverted",
-      "seconds": 13.7,
+      "seconds": 13.2,
       "output": "invert.txt"
     },
     {
@@ -58,7 +58,7 @@
       "seconds": 0.2
     }
   ],
-  "seconds": 15.9,
+  "seconds": 15.3,
   "files": {
     "gradient.txt": {
       "bytes": 904,

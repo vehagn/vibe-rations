@@ -2,11 +2,11 @@
   "experiment": "usage/plane",
   "title": "The tutorial's 2D run: the explosion as a line source",
   "tier": "quick",
-  "commit": "d006bb881eefceac9fcc9cbe1acfd48ba4ddede1",
-  "commit_date": "2026-11-30T06:19:24+00:00",
+  "commit": "c6004d50a6da366519eba6f950ed9d325407c090",
+  "commit_date": "2026-11-30T11:14:36+00:00",
   "dirty": [],
   "sources": {
-    "src": "7dbacccaf26952ed1ccc469e8239f6376fac0466",
+    "src": "bf551a2baa0beeb5f63b5fe7460279c5a5b9b47e",
     "Cargo.toml": "107f038e16b2b27e296fe506d55fbbfaf89aef8c",
     "Cargo.lock": "efddc5699461ceb705d12d4c5ed663d76e18a97e",
     "rust-toolchain.toml": "16b999867609bbdf6a9de66fae29f9460fc9ec8b",
@@ -16,7 +16,7 @@
     "examples/explosion.toml": "914dbcb2bb97fc05989c590208823c8cf9c41e0b",
     "report/reportlib": "211ac04682f97ee04e7dfbd517394073ddb03fdb"
   },
-  "date": "2026-11-30T06:19:51Z",
+  "date": "2026-11-30T11:16:40Z",
   "machine": {
     "label": "",
     "cpu": "Intel(R) Xeon(R) Processor @ 2.10GHz",
@@ -38,14 +38,14 @@
     },
     {
       "run": "vibe-rations run examples/explosion.toml --out report/build/raw/usage/plane/point --quiet",
-      "seconds": 4.6
+      "seconds": 6.3
     },
     {
       "run": "python3 report/experiments/usage/plane.py report/build/raw/usage/plane report/data/usage/plane",
-      "seconds": 0.0
+      "seconds": 0.1
     }
   ],
-  "seconds": 5.0,
+  "seconds": 6.8,
   "files": {
     "check.txt": {
       "bytes": 605,
