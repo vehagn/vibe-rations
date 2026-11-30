@@ -2,21 +2,21 @@
   "experiment": "benchmarks/loh1-fine",
   "title": "LOH.1 on finer grids",
   "tier": "heavy",
-  "commit": "1d726cbb5754605282312e7d13e36ca20314b200",
-  "commit_date": "2026-11-30T06:32:10+00:00",
+  "commit": "02adc4af53a057a84455d6d52b9f23a51fcf4c65",
+  "commit_date": "2026-11-30T16:14:05+00:00",
   "dirty": [],
   "sources": {
-    "src": "7dbacccaf26952ed1ccc469e8239f6376fac0466",
+    "src": "bf551a2baa0beeb5f63b5fe7460279c5a5b9b47e",
     "Cargo.toml": "107f038e16b2b27e296fe506d55fbbfaf89aef8c",
     "Cargo.lock": "efddc5699461ceb705d12d4c5ed663d76e18a97e",
     "rust-toolchain.toml": "16b999867609bbdf6a9de66fae29f9460fc9ec8b",
     "report/experiments/benchmarks/loh1-fine.toml": "5ec05cf958248c35d8cefaeef601179686ecd920",
-    "examples/loh1.toml": "084108cf1960fa7d68ee4d2e029a37f0a52ebe67",
+    "examples/loh1.toml": "12d05247c6d9927a9187760d1a52b52bca4539b1",
     "examples/loh1/fetch.sh": "d0611783a17e5535204a883ffbf8d2ebda3a821f",
-    "report/experiments/benchmarks/loh1.py": "e2b572913afbc8df08d604a86dd69426cafb8bfc",
+    "report/experiments/benchmarks/loh1.py": "167a0ca490dc39e6ef9238a2796d0a62e5431803",
     "report/reportlib": "211ac04682f97ee04e7dfbd517394073ddb03fdb"
   },
-  "date": "2026-11-30T07:56:15Z",
+  "date": "2026-11-30T17:16:44Z",
   "machine": {
     "label": "",
     "cpu": "Intel(R) Xeon(R) Processor @ 2.10GHz",
@@ -33,30 +33,30 @@
     },
     {
       "run": "python3 report/experiments/benchmarks/loh1.py run report/build/raw/benchmarks/loh1-fine h33",
-      "seconds": 892.0
+      "seconds": 1046.5
     },
     {
       "run": "python3 report/experiments/benchmarks/loh1.py run report/build/raw/benchmarks/loh1-fine h25",
-      "seconds": 2807.9
+      "seconds": 2689.0
     },
     {
       "run": "python3 report/experiments/benchmarks/loh1.py reduce report/build/raw/benchmarks/loh1-fine report/data/benchmarks/loh1-fine h33 h25",
-      "seconds": 6.2
+      "seconds": 5.6
     }
   ],
-  "seconds": 3706.1,
+  "seconds": 3741.1,
   "files": {
     "grids.csv": {
-      "bytes": 401,
-      "sha256": "1ccf8a95cbed91401969c6094eb3df010fe39b09ff44ec301a124de4418936fb"
+      "bytes": 404,
+      "sha256": "bc29e709036dcaf60deb910028706449767fd95f43f25dcf76d6e90253d9e430"
     },
     "traces.csv": {
       "bytes": 55515,
       "sha256": "10fb3f7aff96cfcce332994c450f44069ddf3b771e57930ff74f7c8a1fb35ad7"
     },
     "values.json": {
-      "bytes": 1028,
-      "sha256": "3e97f5a47233d038824edf1af2c70e12d7639ea69a31c358033aa5a95d80f792"
+      "bytes": 1029,
+      "sha256": "c11d3dec25c2ba868fab1ef648db6ada1499863ae91818cb6c3dca1c6bd4486f"
     }
   }
 }
