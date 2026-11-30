@@ -1,0 +1,19 @@
+# The tutorial's 2D run (report/sections/usage.tex): the first run's survey on a grid one node
+# across y, and beside it the 3D run again, to compare the two traces above the source.
+
+title = "The tutorial's 2D run: the explosion as a line source"
+tier = "quick"
+depends = ["examples/explosion.toml", "report/reportlib"]
+
+[[command]]
+run = "vibe-rations check report/experiments/usage/plane/explosion.toml"
+output = "check.txt"
+
+[[command]]
+run = "vibe-rations run report/experiments/usage/plane/explosion.toml --out {raw}/line --quiet"
+
+[[command]]
+run = "vibe-rations run examples/explosion.toml --out {raw}/point --quiet"
+
+[[command]]
+run = "python3 report/experiments/usage/plane.py {raw} {data}"

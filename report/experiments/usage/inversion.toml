@@ -1,0 +1,32 @@
+# The tutorial's gradient and inversion (report/sections/usage.tex): a homogeneous start
+# (inversion/start.toml), observed traces from the same survey over a faster sphere
+# (inversion/truth.toml). `invert` looks for the observed traces relative to its
+# configuration, so the two files are copied to where the runs write.
+
+title = "The tutorial's gradient and inversion: a faster sphere under two sources"
+tier = "quick"
+depends = ["report/reportlib"]
+
+[[command]]
+run = "cp report/experiments/usage/inversion/truth.toml report/experiments/usage/inversion/start.toml {raw}/"
+
+[[command]]
+run = "vibe-rations run {raw}/truth.toml --out {raw}/observed --quiet"
+
+[[command]]
+run = "vibe-rations memory {raw}/start.toml --gradient"
+output = "memory_gradient.txt"
+
+[[command]]
+run = "vibe-rations gradient {raw}/start.toml --observed {raw}/observed --out {raw}/gradient"
+output = "gradient.txt"
+
+[[command]]
+run = "vibe-rations run --shots {raw}/truth.toml --out {raw}/shots --quiet"
+
+[[command]]
+run = "vibe-rations invert {raw}/start.toml --out {raw}/inverted"
+output = "invert.txt"
+
+[[command]]
+run = "python3 report/experiments/usage/inversion.py {raw} {data}"

@@ -1,0 +1,8 @@
+      31 MiB  wavefield: 9 arrays on the padded grid
+      27 MiB  material: 8 arrays on the padded grid
+    7.82 MiB  model: vp, vs and rho
+      13 MiB  absorbing layers' memory
+    4.17 KiB  sources' pre-warped time series
+     296 KiB  traces
+      79 MiB  at most, plus a few MiB
+      15 GiB  available now
