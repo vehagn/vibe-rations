@@ -19,11 +19,14 @@
 //! NVRTC and launched through the driver's API ([`Cuda`]), for any GPU by its OpenCL driver
 //! ([`OpenCl`]), all found at run time. A build is the same with or without a GPU, and the
 //! same kernels compile for a CPU ([`Host`]), where a test steps them a thread at a time
-//! against the solver. Forward runs only so far ([`run`]); gradients and inversions step on
-//! the CPU.
+//! against the solver. Forward runs ([`run`]) and gradients replayed from checkpoints
+//! ([`gradient`], `cuda/replay.rs`), and so inversions; rebuilding the forward wavefield, the
+//! receivers' runs and the Hessian step on the CPU.
 
+use std::cell::RefCell;
 use std::ops::Range;
 use std::path::Path;
+use std::rc::Rc;
 use std::time::{Duration, Instant};
 
 use anyhow::{Context, Result, bail, ensure};
@@ -32,16 +35,18 @@ use crate::cpml::Stagger;
 use crate::grid::Grid;
 use crate::receiver::Receivers;
 use crate::simulation::{Simulation, human_time};
-use crate::solver::{Field, PointOp, Solver};
+use crate::solver::{Field, PointOp, Solver, State};
 use crate::source::Source;
 
 mod driver;
 mod host;
 mod opencl;
+mod replay;
 
 pub use driver::{Cuda, NVRTC_VARIABLE, compile, nvrtc_found};
 pub use host::Host;
 pub use opencl::{OPENCL_DEVICE_VARIABLE, OPENCL_VARIABLE, OpenCl};
+pub use replay::gradient;
 
 /// The kernels' source: CUDA C and OpenCL C at once, in what they share with C.
 pub const KERNELS: &str = include_str!("cuda/kernels.cu");
@@ -61,10 +66,13 @@ pub enum Kernel {
     Gather,
     Peak,
     Layout,
+    Strain,
+    Correlate,
+    Copy,
 }
 
 impl Kernel {
-    pub const ALL: [Kernel; 8] = [
+    pub const ALL: [Kernel; 11] = [
         Kernel::Velocity,
         Kernel::Stress,
         Kernel::Damp,
@@ -73,6 +81,9 @@ impl Kernel {
         Kernel::Gather,
         Kernel::Peak,
         Kernel::Layout,
+        Kernel::Strain,
+        Kernel::Correlate,
+        Kernel::Copy,
     ];
 
     /// Its function's name in the source.
@@ -86,6 +97,9 @@ impl Kernel {
             Kernel::Gather => "gather",
             Kernel::Peak => "peak",
             Kernel::Layout => "layout",
+            Kernel::Strain => "strain",
+            Kernel::Correlate => "correlate",
+            Kernel::Copy => "copy",
         }
     }
 }
@@ -108,6 +122,14 @@ pub struct Args {
     values: u64,
     gathered: u64,
     peak: u64,
+    v: [u64; 3],
+    e: [u64; 6],
+    ea: [u64; 6],
+    before: [u64; 3],
+    after: [u64; 3],
+    sums: u64,
+    lit: u64,
+    volume: f64,
     n: [i32; 3],
     halo: [i32; 3],
     padded: [i32; 3],
@@ -123,18 +145,20 @@ pub struct Args {
     row: i32,
     sources: i32,
     check: i32,
+    skip: i32,
+    pad: i32,
     sign: f32,
     c: [[f32; 8]; 3],
 }
 
 impl Args {
     /// The addresses it starts with.
-    pub(crate) const ADDRESSES: usize = 32;
+    pub(crate) const ADDRESSES: usize = 55;
 
     /// The arrays' addresses, in the structure's order: what an OpenCL kernel takes as its
     /// parameters after the structure.
     pub(crate) fn addresses(&self) -> [u64; Self::ADDRESSES] {
-        let rest = [
+        let singles = [
             self.profile,
             self.sponge,
             self.term_field,
@@ -145,22 +169,32 @@ impl Args {
             self.gathered,
             self.peak,
         ];
+        let sums = [self.sums, self.lit];
         let mut all = (self.f.iter())
             .chain(&self.m)
             .chain(&self.psi_v)
             .chain(&self.psi_s)
-            .chain(&rest)
+            .chain(&singles)
+            .chain(&self.v)
+            .chain(&self.e)
+            .chain(&self.ea)
+            .chain(&self.before)
+            .chain(&self.after)
+            .chain(&sums)
             .copied();
-        std::array::from_fn(|_| all.next().expect("32 addresses"))
+        std::array::from_fn(|_| {
+            all.next()
+                .expect("as many addresses as the structure holds")
+        })
     }
 
     /// What follows the addresses, as bytes: the whole structure where a kernel takes its
     /// arrays as parameters.
     pub(crate) fn numbers(&self) -> &[u8] {
         let whole: *const Args = self;
-        let from = std::mem::offset_of!(Args, n);
-        // SAFETY: the structure's last bytes, which are four-byte numbers without padding
-        // (a test checks its layout).
+        let from = std::mem::offset_of!(Args, volume);
+        // SAFETY: the structure's last bytes, an eight-byte number and four-byte ones without
+        // padding (a test checks its layout).
         unsafe {
             std::slice::from_raw_parts(whole.cast::<u8>().add(from), size_of::<Args>() - from)
         }
@@ -178,6 +212,12 @@ pub trait Device {
     /// them another way.
     fn args_bytes(&self) -> usize {
         size_of::<Args>()
+    }
+
+    /// Whether it computes in double precision, in which a gradient's correlations are
+    /// summed: a device without it steps forward runs only.
+    fn doubles(&self) -> bool {
+        true
     }
 
     /// Makes the kernels ready for stencils `half_length` nodes long each way.
@@ -209,6 +249,124 @@ pub trait Device {
     fn wait(&mut self) -> Result<()>;
 }
 
+impl<D: Device + ?Sized> Device for Box<D> {
+    fn name(&self) -> String {
+        (**self).name()
+    }
+
+    fn args_bytes(&self) -> usize {
+        (**self).args_bytes()
+    }
+
+    fn doubles(&self) -> bool {
+        (**self).doubles()
+    }
+
+    fn prepare(&mut self, half_length: usize) -> Result<()> {
+        (**self).prepare(half_length)
+    }
+
+    fn free_bytes(&mut self) -> Result<Option<usize>> {
+        (**self).free_bytes()
+    }
+
+    fn alloc(&mut self, bytes: usize) -> Result<u64> {
+        (**self).alloc(bytes)
+    }
+
+    fn upload(&mut self, to: u64, data: &[u8]) -> Result<()> {
+        (**self).upload(to, data)
+    }
+
+    fn download(&mut self, from: u64, out: &mut [u8]) -> Result<()> {
+        (**self).download(from, out)
+    }
+
+    fn launch(
+        &mut self,
+        kernel: Kernel,
+        grid: [u32; 3],
+        block: [u32; 3],
+        args: &Args,
+    ) -> Result<()> {
+        (**self).launch(kernel, grid, block, args)
+    }
+
+    fn wait(&mut self) -> Result<()> {
+        (**self).wait()
+    }
+}
+
+/// One device that several hold, each launching on it in turn: what is launched runs in the
+/// order launched, whoever launched it. The kernels are compiled once for each stencil
+/// length.
+pub struct Shared<D>(Rc<RefCell<(D, Option<usize>)>>);
+
+impl<D> Shared<D> {
+    pub fn new(device: D) -> Self {
+        Self(Rc::new(RefCell::new((device, None))))
+    }
+}
+
+impl<D> Clone for Shared<D> {
+    fn clone(&self) -> Self {
+        Self(Rc::clone(&self.0))
+    }
+}
+
+impl<D: Device> Device for Shared<D> {
+    fn name(&self) -> String {
+        self.0.borrow().0.name()
+    }
+
+    fn args_bytes(&self) -> usize {
+        self.0.borrow().0.args_bytes()
+    }
+
+    fn doubles(&self) -> bool {
+        self.0.borrow().0.doubles()
+    }
+
+    fn prepare(&mut self, half_length: usize) -> Result<()> {
+        let mut held = self.0.borrow_mut();
+        if held.1 != Some(half_length) {
+            held.0.prepare(half_length)?;
+            held.1 = Some(half_length);
+        }
+        Ok(())
+    }
+
+    fn free_bytes(&mut self) -> Result<Option<usize>> {
+        self.0.borrow_mut().0.free_bytes()
+    }
+
+    fn alloc(&mut self, bytes: usize) -> Result<u64> {
+        self.0.borrow_mut().0.alloc(bytes)
+    }
+
+    fn upload(&mut self, to: u64, data: &[u8]) -> Result<()> {
+        self.0.borrow_mut().0.upload(to, data)
+    }
+
+    fn download(&mut self, from: u64, out: &mut [u8]) -> Result<()> {
+        self.0.borrow_mut().0.download(from, out)
+    }
+
+    fn launch(
+        &mut self,
+        kernel: Kernel,
+        grid: [u32; 3],
+        block: [u32; 3],
+        args: &Args,
+    ) -> Result<()> {
+        self.0.borrow_mut().0.launch(kernel, grid, block, args)
+    }
+
+    fn wait(&mut self) -> Result<()> {
+        self.0.borrow_mut().0.wait()
+    }
+}
+
 /// The values of a slice as bytes, to cross to a device.
 fn bytes<T: Plain>(v: &[T]) -> &[u8] {
     // SAFETY: `Plain` types have no padding and any bytes are a value of them.
@@ -224,6 +382,8 @@ fn bytes_mut<T: Plain>(v: &mut [T]) -> &mut [u8] {
 trait Plain: Copy {}
 impl Plain for f32 {}
 impl Plain for i32 {}
+impl Plain for f64 {}
+impl Plain for [f64; 8] {}
 
 /// Threads per block of the short kernels that run along one index.
 const LINE: u32 = 256;
@@ -397,32 +557,83 @@ impl<D: Device> GpuSolver<D> {
     /// Takes `solver`'s fields, layers' memory and step count.
     pub fn upload(&mut self, solver: &Solver) -> Result<()> {
         ensure!(solver.grid == self.grid, "another grid's solver");
-        for (at, values) in self.args.f.into_iter().zip(solver.fields.arrays()) {
+        self.upload_parts(solver.fields.arrays(), solver.layers(), solver.step)
+    }
+
+    /// Takes up `state`, one of this solver's ([`Solver::state`]).
+    pub fn upload_state(&mut self, state: &State) -> Result<()> {
+        self.upload_parts(state.fields().arrays(), state.layers(), state.step())
+    }
+
+    fn upload_parts(
+        &mut self,
+        fields: [&Vec<f32>; 9],
+        [psi_v, psi_s]: [&[Vec<f32>; 3]; 2],
+        step: usize,
+    ) -> Result<()> {
+        ensure!(
+            fields.iter().all(|f| f.len() == self.grid.padded_len()),
+            "another grid's fields"
+        );
+        for (at, values) in self.args.f.into_iter().zip(fields) {
             self.device.upload(at, bytes(values))?;
         }
-        let [psi_v, psi_s] = solver.layers();
         for (at, values) in
             (self.args.psi_v.into_iter().zip(psi_v)).chain(self.args.psi_s.into_iter().zip(psi_s))
         {
             self.device.upload(at, bytes(values))?;
         }
-        self.step = solver.step;
+        self.step = step;
         Ok(())
     }
 
     /// Gives `solver` the fields, the layers' memory and the step count held here.
     pub fn download(&mut self, solver: &mut Solver) -> Result<()> {
         ensure!(solver.grid == self.grid, "another grid's solver");
-        for (at, values) in self.args.f.into_iter().zip(solver.fields.arrays_mut()) {
-            self.device.download(at, bytes_mut(values))?;
-        }
-        let [psi_v, psi_s] = solver.layers_mut();
-        for (at, values) in
-            (self.args.psi_v.into_iter().zip(psi_v)).chain(self.args.psi_s.into_iter().zip(psi_s))
-        {
-            self.device.download(at, bytes_mut(values))?;
-        }
+        // Apart from the solver for a moment, to borrow both.
+        let mut fields = std::mem::replace(&mut solver.fields, crate::solver::Fields::zeros(0));
+        let done = Self::download_parts(
+            &mut self.device,
+            &self.args,
+            fields.arrays_mut(),
+            solver.layers_mut(),
+        );
+        solver.fields = fields;
+        done?;
         solver.step = self.step;
+        Ok(())
+    }
+
+    /// Gives `state` (one of this solver's) the fields, the layers' memory and the step count
+    /// held here.
+    pub fn download_state(&mut self, state: &mut State) -> Result<()> {
+        let (fields, layers, step) = state.parts_mut();
+        ensure!(
+            fields
+                .arrays()
+                .iter()
+                .all(|f| f.len() == self.grid.padded_len()),
+            "another grid's state"
+        );
+        Self::download_parts(&mut self.device, &self.args, fields.arrays_mut(), layers)?;
+        *step = self.step;
+        Ok(())
+    }
+
+    fn download_parts(
+        device: &mut D,
+        args: &Args,
+        fields: [&mut Vec<f32>; 9],
+        [psi_v, psi_s]: [&mut [Vec<f32>; 3]; 2],
+    ) -> Result<()> {
+        for (at, values) in args.f.into_iter().zip(fields) {
+            device.download(at, bytes_mut(values))?;
+        }
+        for (at, values) in (args.psi_v.into_iter().zip(psi_v.iter_mut()))
+            .chain(args.psi_s.into_iter().zip(psi_s.iter_mut()))
+        {
+            device.download(at, bytes_mut(values))?;
+        }
         Ok(())
     }
 
@@ -435,32 +646,13 @@ impl<D: Device> GpuSolver<D> {
         steps: usize,
         receivers: &Receivers,
     ) -> Result<()> {
-        let mut terms = Terms::default();
         // Forces, then moment tensors: each kind in the sources' order, as a step adds them.
-        for forces in [true, false] {
-            let start = terms.len();
-            for (s, source) in sources.iter().enumerate() {
-                if source.is_force() == forces {
-                    terms.extend(&source.op, s);
-                }
-            }
-            let range = start..terms.len();
-            if forces {
-                self.forces = range;
-            } else {
-                self.moments = range;
-            }
-        }
-        let start = terms.len();
-        for op in receivers.ops.iter().flatten() {
-            terms.extend(op, 0);
-        }
-        self.receivers = start..terms.len();
-        ensure!(
-            terms.len() < i32::MAX as usize && steps < i32::MAX as usize,
-            "too many terms"
-        );
-
+        let of_kind = |forces: bool| -> Vec<(&PointOp, usize)> {
+            (sources.iter().enumerate())
+                .filter(|(_, s)| s.is_force() == forces)
+                .map(|(i, s)| (&s.op, i))
+                .collect()
+        };
         // What each source adds at each step, as Solver::step_with asks for it: a force with
         // the velocities at n·dt, a moment tensor with the stresses half a step later.
         let mut values = Vec::with_capacity(steps * sources.len());
@@ -475,9 +667,66 @@ impl<D: Device> GpuSolver<D> {
                 values.push(source.value(n, t));
             }
         }
+        let receiving: Vec<&PointOp> = receivers.ops.iter().flatten().collect();
+        self.attach_ops(
+            [&of_kind(true), &of_kind(false)],
+            sources.len(),
+            &values,
+            steps,
+            &receiving,
+            receivers.samples,
+        )
+    }
+
+    /// Puts on the device what a run of `steps` steps adds and reads: `added` the operators
+    /// added with the velocities, then those added with the stresses, each with its column in
+    /// the row of `columns` values that `values` holds for each step; and the operators of the
+    /// receivers, which read `samples` samples.
+    fn attach_ops(
+        &mut self,
+        added: [&[(&PointOp, usize)]; 2],
+        columns: usize,
+        values: &[f32],
+        steps: usize,
+        receivers: &[&PointOp],
+        samples: usize,
+    ) -> Result<()> {
+        ensure!(
+            values.len() == steps * columns
+                && added
+                    .iter()
+                    .flat_map(|a| a.iter())
+                    .all(|&(_, c)| c < columns),
+            "{} values for {steps} steps of {columns}",
+            values.len()
+        );
+        let mut terms = Terms::default();
+        for (k, ops) in added.into_iter().enumerate() {
+            let start = terms.len();
+            for &(op, column) in ops {
+                terms.extend(op, column);
+            }
+            let range = start..terms.len();
+            if k == 0 {
+                self.forces = range;
+            } else {
+                self.moments = range;
+            }
+        }
+        let start = terms.len();
+        for op in receivers {
+            terms.extend(op, 0);
+        }
+        self.receivers = start..terms.len();
+        ensure!(
+            terms.len() < i32::MAX as usize
+                && steps < i32::MAX as usize
+                && values.len() < i32::MAX as usize,
+            "too many terms"
+        );
         self.steps = steps;
-        self.args.sources = sources.len() as i32;
-        self.args.values = self.put(&values)?;
+        self.args.sources = columns as i32;
+        self.args.values = self.put(values)?;
         self.args.term_field = self.put(&terms.field)?;
         self.args.term_index = self.put(&terms.index)?;
         self.args.term_weight = self.put(&terms.weight)?;
@@ -485,8 +734,8 @@ impl<D: Device> GpuSolver<D> {
 
         let row = 4 * self.receivers.len();
         self.chunk = match row {
-            0 => receivers.samples.max(1),
-            _ => (GATHERED_BYTES / row).clamp(1, receivers.samples.max(1)),
+            0 => samples.max(1),
+            _ => (GATHERED_BYTES / row).clamp(1, samples.max(1)),
         };
         self.held = 0;
         self.args.gathered = self.reserve(self.chunk * row)?;
@@ -736,6 +985,11 @@ pub fn run<D: Device>(
     sim.finish();
     Ok(())
 }
+
+/// The environment variable that makes the OpenCL tests fail, instead of pass idly, where
+/// there is no OpenCL device.
+#[cfg(test)]
+pub(crate) const REQUIRE_OPENCL: &str = "VIBE_RATIONS_OPENCL_REQUIRED";
 
 #[cfg(test)]
 mod tests {
@@ -990,10 +1244,6 @@ mod tests {
         }
     }
 
-    /// The environment variable that makes the OpenCL tests fail, instead of pass idly, where
-    /// there is no OpenCL device.
-    const REQUIRE_OPENCL: &str = "VIBE_RATIONS_OPENCL_REQUIRED";
-
     /// An OpenCL device to test on, a CPU's if there is no GPU's, or None where there is none
     /// (unless [`REQUIRE_OPENCL`] is set).
     fn opencl() -> Option<OpenCl> {
@@ -1061,7 +1311,99 @@ mod tests {
         assert!(gpu.memory_bytes() > 17 * 4 * sim.solver.grid.padded_len());
     }
 
-    /// NVRTC, where there is one, compiles the kernels without fusing any product into a sum.
+    /// The L2 misfit of the traces against no data: residuals the traces themselves, so
+    /// that every receiver drives the adjoint run.
+    fn no_data(r: &Receivers) -> Result<(f64, Vec<Vec<f32>>)> {
+        let misfit = r.traces.iter().flatten().map(|&x| 0.5 * (x as f64).powi(2));
+        Ok((misfit.sum(), r.traces.clone()))
+    }
+
+    /// A gradient of `text` on `device`, with another checkpoint interval than the CPU's,
+    /// leaves the CPU's bits: the gradient, the illumination, the misfit, the traces and the
+    /// forward run's last state.
+    fn gradients_alike<D: Device>(name: &str, text: &str, device: D) {
+        let mut cpu = simulation(text);
+        let a = crate::gradient::gradient(&mut cpu, no_data, None).unwrap();
+        let mut gpu = simulation(text);
+        let on = device.name();
+        let b = gradient(&mut gpu, no_data, Some(7), device).unwrap();
+        assert_ne!(a.checkpoint_every, b.checkpoint_every);
+        assert!(
+            a.gradient.mu.iter().any(|&g| g != 0.0),
+            "{name}: nothing to compare"
+        );
+        assert_eq!(a.misfit.to_bits(), b.misfit.to_bits(), "{name}: the misfit");
+        let parts = [
+            ("ρ", &a.gradient.rho, &b.gradient.rho),
+            ("λ", &a.gradient.lambda, &b.gradient.lambda),
+            ("μ", &a.gradient.mu, &b.gradient.mu),
+            ("the illumination", &a.illumination, &b.illumination),
+        ];
+        for (what, x, y) in parts {
+            let differ = x.iter().zip(y).filter(|(p, q)| p.to_bits() != q.to_bits());
+            assert!(
+                x.len() == y.len() && differ.count() == 0,
+                "{name}, {what}: values differ on {on}"
+            );
+        }
+        let traces = |s: &Simulation| bits(s).into_iter().filter(|(w, _)| w.starts_with("traces"));
+        assert!(traces(&cpu).eq(traces(&gpu)), "{name}: the traces");
+    }
+
+    /// Water over rock under a free surface with pressure receivers, a full space at order
+    /// 4, and a 2D grid at order 16.
+    #[test]
+    fn a_gradient_on_the_kernels_is_the_solvers_bit_for_bit() {
+        for (name, text) in CASES {
+            gradients_alike(name, text, Host::build().unwrap());
+        }
+    }
+
+    /// A GPU, where there is one, makes the CPU's gradients too.
+    #[test]
+    fn a_gpu_makes_the_solvers_gradient_bit_for_bit() {
+        for (name, text) in CASES {
+            let Some(device) = gpu() else { return };
+            eprintln!("{name} on {}", device.name());
+            gradients_alike(name, text, device);
+        }
+    }
+
+    /// And so does an OpenCL device that computes in double precision, as a gradient's sums
+    /// need.
+    #[test]
+    fn an_opencl_device_makes_the_solvers_gradient_bit_for_bit() {
+        for (name, text) in CASES {
+            let Some(device) = opencl() else { return };
+            if !device.doubles() {
+                return eprintln!("{} has no double precision, skipped", device.name());
+            }
+            eprintln!("{name} on {}", device.name());
+            gradients_alike(name, text, device);
+        }
+    }
+
+    /// A device without double precision still steps as the solver, with the source compiled
+    /// without what needs it, and refuses a gradient before running anything.
+    #[test]
+    fn an_opencl_device_without_double_precision_steps_and_refuses_gradients() {
+        let (name, text) = CASES[0];
+        let Some(device) = opencl() else { return };
+        let device = device.without_doubles();
+        assert!(!device.doubles());
+        runs_alike(name, text, device);
+        let device = opencl().unwrap().without_doubles();
+        let mut sim = simulation(text);
+        let Err(refused) = gradient(&mut sim, no_data, None, device) else {
+            panic!("a gradient without double precision");
+        };
+        assert!(
+            format!("{refused:#}").contains("no double precision"),
+            "{refused:#}"
+        );
+        assert_eq!(sim.solver.step, 0);
+    }
+
     #[test]
     fn nvrtc_compiles_the_kernels_without_fused_multiply_adds() {
         let options = |fused: bool| {
@@ -1096,22 +1438,26 @@ mod tests {
 
     #[test]
     fn the_arguments_are_laid_out_as_the_kernels_declare_them() {
-        // 32 addresses and 52 four-byte members, with no padding: cuda/kernels.cu.
-        assert_eq!(size_of::<Args>(), 32 * 8 + 52 * 4);
+        // 55 addresses, a double and 54 four-byte members, with no padding: cuda/kernels.cu.
+        assert_eq!(size_of::<Args>(), 56 * 8 + 54 * 4);
         assert_eq!(align_of::<Args>(), 8);
-        assert_eq!(std::mem::offset_of!(Args, n), 8 * Args::ADDRESSES);
+        assert_eq!(std::mem::offset_of!(Args, volume), 8 * Args::ADDRESSES);
+        assert_eq!(std::mem::offset_of!(Args, n), 448);
         let mut args = Args::default();
         (args.f[0], args.m[0], args.psi_v[0], args.psi_s[0]) = (1, 10, 18, 21);
         (args.profile, args.peak) = (24, 32);
-        (args.n[0], args.c[2][7]) = (7, 0.625);
+        (args.v[0], args.e[0], args.ea[0]) = (33, 36, 42);
+        (args.before[0], args.after[0], args.sums, args.lit) = (48, 51, 54, 55);
+        (args.volume, args.n[0], args.c[2][7]) = (0.375, 7, 0.625);
         let at = args.addresses();
         assert_eq!(
-            (at[0], at[9], at[17], at[20], at[23], at[31]),
-            (1, 10, 18, 21, 24, 32)
+            [0, 9, 17, 20, 23, 31, 32, 35, 41, 47, 50, 53, 54].map(|k| at[k]),
+            [1, 10, 18, 21, 24, 32, 33, 36, 42, 48, 51, 54, 55]
         );
         let numbers = args.numbers();
-        assert_eq!(numbers.len(), 52 * 4);
-        assert_eq!(numbers[..4], 7i32.to_ne_bytes());
+        assert_eq!(numbers.len(), 8 + 54 * 4);
+        assert_eq!(numbers[..8], 0.375f64.to_ne_bytes());
+        assert_eq!(numbers[8..12], 7i32.to_ne_bytes());
         assert_eq!(numbers[numbers.len() - 4..], 0.625f32.to_ne_bytes());
         assert_eq!(std::mem::offset_of!(Args, c), size_of::<Args>() - 96);
         for (k, kernel) in Kernel::ALL.into_iter().enumerate() {

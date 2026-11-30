@@ -428,8 +428,15 @@ It reaches the card one of two ways, and `--gpu` alone takes the first that is t
 Both compile the one source held in the binary (`src/cuda/kernels.cu`, written in what C,
 CUDA C and OpenCL C share), told not to fuse products into sums, so both give the CPU's
 bits. Nothing more is needed to build it: the libraries are looked for on the machine when a
-run asks, and where one is missing `--gpu` says which. Forward runs only so far: `gradient`
-and `invert` step on the CPU.
+run asks, and where one is missing `--gpu` says which.
+
+`gradient --gpu` and `invert --gpu` take the gradient there too, by either route
+(`--gpu=cuda`, `--gpu=opencl`): the forward run, keeping its checkpoints on the host, the
+adjoint run, the replay and the correlations, so an inversion's misfits, gradients and models
+are the CPU's bit for bit. They replay checkpoints (`--reconstruct`, `--surface` and the
+receivers' runs and Hessian of `[inversion]` stay on the CPU). The correlations are summed in
+double precision, as the CPU sums them, so through OpenCL a gradient needs a device that has
+it; one without steps forward runs only, and says so.
 
 On gauss's GeForce GTX 1080 (from 2016, 8 GiB), the runs above, beside gauss's CPU timed
 the same night on the idle machine and the M1 Max's figures above (the research log's "The
@@ -443,8 +450,9 @@ time step on a GPU"):
 
 The whole section's 19.3 M nodes take 1.6 of the card's 8 GiB. `VIBE_RATIONS_CUDA_BLOCK` sets
 the threads of a block along $x$, $y$ and $z$ (`32,4,4`, the fastest of thirteen shapes
-there); `--fma` with `--gpu` lets the compiler fuse products into sums, which is 2% slower there and
-no longer the CPU's bits. `VIBE_RATIONS_NVRTC` names CUDA's compiler's library, and
+there); `--fma` with `--gpu` lets the compiler fuse products into sums
+(`VIBE_RATIONS_SIMD=fma` asks the same of `gradient --gpu` and `invert --gpu`), which is 2%
+slower there and no longer the CPU's bits. `VIBE_RATIONS_NVRTC` names CUDA's compiler's library, and
 `VIBE_RATIONS_OPENCL` OpenCL's, where the loader doesn't find them.
 
 Through OpenCL the same card steps at the same speed (475, 497 and 651 Mcell/s for the three

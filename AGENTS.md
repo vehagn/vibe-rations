@@ -58,7 +58,7 @@ Task guides in `.claude/skills/*/SKILL.md`; any agent can read them:
 
 ```
 src/
-  main.rs        the CLI: run [--remote | --shots | --gpu[=cuda|opencl]] [--fma] | check | memory | gradient | invert | extrude | serve | remote
+  main.rs        the CLI: run [--remote | --shots | --gpu[=cuda|opencl]] [--fma] | check | memory | gradient [--gpu] | invert [--gpu] | extrude | serve | remote
   adjoint.rs     the adjoint run: residuals back through the forward solver, reversed
   born.rs        the Born run beside the forward one: the traces' change for a model change, J δm
   gradient.rs    misfit gradients for ρ, λ, μ (and vp, vs): checkpointed replay or the field
@@ -81,8 +81,10 @@ src/
                  `VIBE_RATIONS_SIMD=fma`); the loops' Arithmetic (Separate, Fused)
   cuda.rs        the time step on a GPU (`run --gpu`): a solver's state on a Device, stepped
                  by cuda/kernels.cu (one source for CUDA C and OpenCL C, compiled at run
-                 time); cuda/driver.rs finds NVIDIA's driver and NVRTC with the system's
-                 loader, cuda/opencl.rs any GPU's OpenCL driver, cuda/host.rs and host.c run
+                 time); cuda/replay.rs the checkpointed gradient there (`gradient --gpu`,
+                 `invert --gpu`); cuda/driver.rs finds NVIDIA's driver and NVRTC with the
+                 system's loader, cuda/opencl.rs any GPU's OpenCL driver, cuda/host.rs and
+                 host.c run
                  the same kernels on a CPU for the tests
   fd.rs          the staggered Stencil (Taylor or optimised, order 2–16), a row at a time
   cpml.rs        CPML profiles and memory slabs, the sponge factors
@@ -179,22 +181,31 @@ examples/        annotated configurations; the marmousi2 ones need `just marmous
 Decisions and lessons, newest first. Add to them when you learn something the code
 doesn't show.
 
-- **The GPU's kernels through OpenCL** (`run --gpu=opencl`, `src/cuda/opencl.rs`,
-  2026-11-30). For cards that aren't NVIDIA's, and NVIDIA's without CUDA's toolkit: the same
+- **The GPU's kernels through OpenCL** (`run --gpu=opencl`, `gradient` and `invert`
+  likewise, `src/cuda/opencl.rs`, 2026-11-30). For cards that aren't NVIDIA's, and NVIDIA's without CUDA's toolkit: the same
   kernels, the same `GpuSolver`, another `Device`. No second algorithm and no second source:
   `kernels.cu` words what CUDA C and OpenCL C say differently through a dozen macros
   (`KERNEL`, `F(q)`, `ARRAY(name)`, `FIELD(q)`, `GID(x)`, `GLOBAL`, `INLINE`), whose CUDA
   side expands to what was there before (NVRTC's assembly is unchanged byte for byte for
-  six of the eight kernels; `inject` and `layout` reword their test for the one thread). Two things differ underneath. An OpenCL kernel
-  may take no addresses inside a structure, so there the 32 arrays are parameters after the
-  structure, which starts at `n` (`Args::addresses`, `Args::numbers`,
-  `Device::args_bytes`); and an array is a buffer the driver names, so the "addresses" a
+  nine of the eleven kernels; `inject` and `layout` reword their test for the one thread).
+  Two things differ underneath. An OpenCL kernel may take no addresses inside a structure,
+  so there the 55 arrays are parameters after the structure, which starts at `volume`
+  (`Args::addresses`, `Args::numbers`, `Device::args_bytes`); and an array is a buffer the driver names, so the "addresses" a
   `Device` hands out are those names and nothing may add to one. A kernel must be given all
   its parameters: an array a run hasn't got (no sponge, no sources yet) is an eight-byte
   buffer kept for that. **`#pragma OPENCL FP_CONTRACT OFF`** heads the source: NVIDIA's
   OpenCL compiler fuses by default (1.6 of 4 million values differed in a first trial), and
   with the pragma the results are the CPU's bit for bit. Words OpenCL C keeps for itself bit
-  once (`half`): keep to plain names in the kernels. One buffer is at most a quarter of the
+  once (`half`): keep to plain names in the kernels. **Double precision is optional in
+  OpenCL**, and a gradient's sums are doubles: where a device has none (`Device::doubles`)
+  the source is compiled without `correlate` (`DOUBLES`), the structure's `volume` becomes
+  two ints of the same size (`Wide`), and `gradient --gpu` refuses before it runs. A 64-bit
+  integer is `long` in OpenCL C, which has no `long long`, and `long long` in CUDA C
+  (`LONG`). **A new
+  kernel** takes its arrays through the macros (`V(q)`, `E(q)`, `ARRAY(sums)`), never
+  `a.name`, and a new array goes into `Args`, its Rust mirror, `Args::addresses` and the
+  OpenCL parameter list (`ARRAYS`) in the same place; the layout test and the OpenCL tests
+  catch a miss. One buffer is at most a quarter of the
   card's memory on NVIDIA's driver (2026 MiB of the GTX 1080's 8 GiB), which is why the
   arrays stay seventeen buffers and are not one. OpenCL tells a device's memory but not how
   much is free. `ocl-icd`, the OpenCL library on most Linux systems, answers "no platforms"
@@ -283,8 +294,28 @@ doesn't show.
   (`nvcc -arch=sm_61 --fmad=false -DSTENCIL_L=4 -Xptxas -v -c src/cuda/kernels.cu`).
   The dev container sees no GPU (gauss's Docker has no NVIDIA runtime): build there, run the
   binary and the lib's test binary from the host (`VIBE_RATIONS_CUDA_REQUIRED=1` makes a
-  missing card a failure). Forward runs only; `run.json`'s `kernels` is then still the CPU's
-  loops, which step nothing, and `device` says what did.
+  missing card a failure). `run.json`'s `kernels` is then still the CPU's loops, which step
+  nothing, and `device` says what did. **Gradients and inversions** (`gradient --gpu`,
+  `invert --gpu`, `inversion::Compute`, `cuda/replay.rs`; 2026-11-28): the checkpointed
+  replay with everything on the card but the checkpoints (on the host), bit for bit, three
+  kernels more (`strain`, `correlate` in double precision, `copy`); the adjoint's residuals
+  enter through `inject` with zeros skipped (`skip`), as `Adjoint` skips them, and the
+  pressure residuals into the adjoint strain through `inject` with `which` 1. When
+  `gradient::correlate`, `Solver::strain_rate`, `PressureResiduals::add` or `Adjoint`'s
+  injections change, the kernels and `replay.rs` must follow
+  (`a_gradient_on_the_kernels_is_the_solvers_bit_for_bit` and
+  `an_inversion_on_the_kernels_is_the_cpus_bit_for_bit` catch a miss without a GPU). There
+  is no `cuMemFree`: memory goes with the context, so each run opens the card afresh (an
+  inversion's `Compute::Device` is a function that opens it) and NVRTC's PTX is kept per
+  process. On gauss (the log's "Inversions on a GPU", 2026-11-28) 30 iterations on
+  Marmousi2's central part took 1 h 34 min on the card against 5 h 31 min on the CPU (an
+  iteration 183 s against 642 s, 3.5 times; a shot's gradient 3.4 times, below the forward
+  step's 4.4), and on Gullfaks's 3.8 M-node extrusion 3 h 52 min against 15 h 34 min (4.0
+  times; 6.0 of the card's 8 GiB), with every iteration's model the CPU's bit for bit in
+  both; fused multiply-adds were 1% slower and drifted to $3$–$7 \times 10^{-3}$ of a value
+  by iteration 30. So inversions on gauss go to the card. Each iteration's line-search trial is
+  a forward run that the gradient at the accepted model then repeats: 14% of an iteration
+  on the card, 18% on the CPU.
 - **2D runs** (`points = [nx, 1, nz]`; `Grid::is_2d`, `Grid::spans`, `cpml::layer_widths`;
   the log's "A 2D solver", 2026-11-27). Plane strain on the 3D code, not a second solver: the
   kernels skip the $y$-derivatives, so a 2D step is bit for bit the 3D step of a field

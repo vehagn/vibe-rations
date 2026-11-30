@@ -184,6 +184,7 @@ const CL_DEVICE_MAX_WORK_GROUP_SIZE: u32 = 0x1004;
 const CL_DEVICE_MAX_WORK_ITEM_SIZES: u32 = 0x1005;
 const CL_DEVICE_MAX_MEM_ALLOC_SIZE: u32 = 0x1010;
 const CL_DEVICE_SINGLE_FP_CONFIG: u32 = 0x101B;
+const CL_DEVICE_DOUBLE_FP_CONFIG: u32 = 0x1032;
 const CL_DEVICE_GLOBAL_MEM_SIZE: u32 = 0x101F;
 const CL_DEVICE_NAME: u32 = 0x102B;
 const CL_DEVICE_VERSION: u32 = 0x102F;
@@ -316,6 +317,8 @@ pub struct OpenCl {
     fused: bool,
     /// Whether it computes with denormal numbers.
     denormals: bool,
+    /// Whether it computes in double precision, which a gradient's sums need.
+    doubles: bool,
     /// The most threads in a group, and along each axis of one.
     group: usize,
     along: [usize; 3],
@@ -414,6 +417,9 @@ impl OpenCl {
         let along = sizes(CL_DEVICE_MAX_WORK_ITEM_SIZES)?;
         ensure!(along.len() >= 3, "a device of fewer than three dimensions");
         let config = numbers(api.device_info, device, CL_DEVICE_SINGLE_FP_CONFIG)?[0];
+        // No capabilities at all is how a device says it has no double precision.
+        let doubles = numbers(api.device_info, device, CL_DEVICE_DOUBLE_FP_CONFIG)
+            .is_ok_and(|config| config.first().is_some_and(|&c| c != 0));
         let mut code = 0;
         // SAFETY: the calls as cl.h declares them; the device is one the library listed.
         let (context, queue, nothing) = unsafe {
@@ -440,6 +446,7 @@ impl OpenCl {
             version: text(api.device_info, device, CL_DEVICE_VERSION)?,
             fused: false,
             denormals: config & CL_FP_DENORM != 0,
+            doubles,
             group: sizes(CL_DEVICE_MAX_WORK_GROUP_SIZE)?[0],
             along: [along[0], along[1], along[2]],
             largest: sizes(CL_DEVICE_MAX_MEM_ALLOC_SIZE)?[0],
@@ -464,6 +471,13 @@ impl OpenCl {
     /// results are the CPU's bit for bit only while none arise.
     pub fn denormals(&self) -> bool {
         self.denormals
+    }
+
+    /// The device as if it had no double precision, for a test of what such a device does.
+    #[cfg(test)]
+    pub(super) fn without_doubles(mut self) -> Self {
+        self.doubles = false;
+        self
     }
 
     /// The buffer the address `at` names, with its size; no address is the buffer that
@@ -522,12 +536,18 @@ impl Device for OpenCl {
         size_of::<Args>() - 8 * ARRAYS
     }
 
+    fn doubles(&self) -> bool {
+        self.doubles
+    }
+
     fn prepare(&mut self, half_length: usize) -> Result<()> {
         // FP_CONTRACT is OpenCL C's word on fusing; a driver's default is its own.
         let contract = if self.fused { "ON" } else { "OFF" };
         let source = format!("#pragma OPENCL FP_CONTRACT {contract}\n{KERNELS}");
         let source = CString::new(source)?;
-        let options = CString::new(format!("-DSTENCIL_L={half_length}"))?;
+        // Without double precision the source leaves out what needs it.
+        let doubles = if self.doubles { " -DDOUBLES=1" } else { "" };
+        let options = CString::new(format!("-DSTENCIL_L={half_length}{doubles}"))?;
         let mut code = 0;
         let mut kernels = [null_mut(); Kernel::ALL.len()];
         // SAFETY: the calls as cl.h declares them, on NUL-terminated strings that outlive
@@ -566,6 +586,9 @@ impl Device for OpenCl {
                 bail!("{e}\n{}", words.trim_end_matches('\0').trim_end());
             }
             for (k, kernel) in kernels.iter_mut().zip(Kernel::ALL) {
+                if kernel == Kernel::Correlate && !self.doubles {
+                    continue;
+                }
                 let name = CString::new(kernel.name())?;
                 *k = (self.api.kernel)(program, name.as_ptr(), &mut code);
                 check(code, "clCreateKernel")?;
@@ -671,6 +694,7 @@ impl Device for OpenCl {
     ) -> Result<()> {
         let kernels = self.kernels.context("the kernels are not compiled yet")?;
         let function = kernels[kernel as usize];
+        ensure!(!function.is_null(), "{} is not compiled", kernel.name());
         let numbers = args.numbers();
         // SAFETY: the kernel's first parameter is the structure of the numbers, by value,
         // copied before the call returns; the others are buffers of this context.

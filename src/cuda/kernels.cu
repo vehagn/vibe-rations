@@ -18,10 +18,30 @@
 extern "C" {
 #endif
 
+/* Double precision, which a gradient's sums are kept in. An OpenCL device may be without it
+ * (DOUBLES is defined when compiling for one that has it): the correlations then can't run
+ * there, and what is double below only keeps its place. Sixty-four-bit integers are `long`
+ * in OpenCL C, which has no `long long`. */
+#ifdef __OPENCL_VERSION__
+#define LONG long
+#else
+#define LONG long long
+#endif
+#if defined(__OPENCL_VERSION__) && !defined(DOUBLES)
+typedef struct Wide {
+    int halves[2];
+} Wide;
+#else
+#ifdef __OPENCL_VERSION__
+#pragma OPENCL EXTENSION cl_khr_fp64 : enable
+#endif
+typedef double Wide;
+#endif
+
 /* Everything a kernel reads, passed by value. Eight-byte members first, then an even number
  * of four-byte ones, so that it has no padding: Args in src/cuda.rs mirrors it. An OpenCL
  * kernel may take no addresses in a structure, so there the arrays are its parameters after
- * the structure, in this order (ARRAYS below), and the structure starts at n. */
+ * the structure, in this order (ARRAYS below), and the structure starts at volume. */
 typedef struct Args {
 #ifndef __OPENCL_VERSION__
     float *f[9];        /* vx vy vz sxx syy szz sxy sxz syz */
@@ -37,7 +57,16 @@ typedef struct Args {
     float *values;      /* the sources' values: a row per step */
     float *gathered;    /* what the receivers' terms read: a row per sample */
     float *peak;        /* the largest velocity of each row of nodes */
+    /* A gradient's (cuda/replay.rs): */
+    float *v[3];        /* the velocities strain differentiates, or copy copies into */
+    float *e[6];        /* the strain rates strain writes or adds to; what inject adds to with which 1 */
+    float *ea[6];       /* the adjoint strain correlate reads */
+    float *before[3];   /* the forward velocities before the step correlated, */
+    float *after[3];    /* and after it */
+    double *sums;       /* the correlations' sums, eight a padded node (gradient::Sums) */
+    double *lit;        /* the illumination, one an interior node */
 #endif
+    Wide volume;        /* a cell's volume */
     int n[3];           /* interior nodes */
     int halo[3];
     int padded[3];
@@ -47,12 +76,15 @@ typedef struct Args {
     int l;              /* the stencil's half-length */
     int free_surface;
     int layers;         /* whether the CPML acts */
-    int which;          /* mirror: 0 the velocities, 1 the stresses */
+    int which;          /* mirror: 0 the velocities, 1 the stresses; inject: 0 into the fields, 1
+                         * into e; strain: 0 writes, 1 adds */
     int from;           /* the first term to inject or gather, */
     int to;             /* and the one after the last */
     int row;            /* the step whose values to inject; the sample to gather into */
     int sources;        /* values in a row */
     int check;          /* layout: comes back if the structure arrived whole */
+    int skip;           /* inject: leaves out terms whose value is zero, as the adjoint does */
+    int pad;            /* keeps the four-byte members even */
     float sign;         /* +1 a step, -1 a step taken back; the mirrors' sign */
     float c[3][8];      /* the stencil's coefficients over the spacing along x, y, z */
 } Args;
@@ -62,8 +94,10 @@ typedef struct Args {
 #endif
 
 /* What the languages word differently. KERNEL(name) opens a kernel, whose arguments are `a`;
- * F(q), M(q), PSI_V(q), PSI_S(q) and ARRAY(name) are its arrays, q written as a digit;
- * FIELD(q) is field q for a q worked out as it runs, in a kernel that says FIELDS first;
+ * F(q), M(q), PSI_V(q), PSI_S(q), V(q), E(q), EA(q), BEFORE(q), AFTER(q) and ARRAY(name) are
+ * its arrays, q written as a digit; FIELD(q) is field q for a q worked out as it runs, in a
+ * kernel that says FIELDS first, and INTO(q) after TARGETS what `which` says a source adds
+ * to, field q or e's q;
  * GLOBAL marks a pointer into an array; GID(x) is the thread's index along x among all the
  * threads of the launch, whatever their blocks. */
 #ifdef __OPENCL_VERSION__
@@ -78,16 +112,35 @@ typedef struct Args {
     GLOBAL float *psi_s0, GLOBAL float *psi_s1, GLOBAL float *psi_s2, \
     GLOBAL float *profile_, GLOBAL float *sponge_, GLOBAL int *term_field_, \
     GLOBAL int *term_index_, GLOBAL float *term_weight_, GLOBAL int *term_source_, \
-    GLOBAL float *values_, GLOBAL float *gathered_, GLOBAL float *peak_
+    GLOBAL float *values_, GLOBAL float *gathered_, GLOBAL float *peak_, \
+    GLOBAL float *v0, GLOBAL float *v1, GLOBAL float *v2, \
+    GLOBAL float *e0, GLOBAL float *e1, GLOBAL float *e2, GLOBAL float *e3, GLOBAL float *e4, \
+    GLOBAL float *e5, \
+    GLOBAL float *ea0, GLOBAL float *ea1, GLOBAL float *ea2, GLOBAL float *ea3, \
+    GLOBAL float *ea4, GLOBAL float *ea5, \
+    GLOBAL float *before0, GLOBAL float *before1, GLOBAL float *before2, \
+    GLOBAL float *after0, GLOBAL float *after1, GLOBAL float *after2, \
+    GLOBAL Wide *sums_, GLOBAL Wide *lit_
 #define KERNEL(name) __kernel void name(Args a, ARRAYS)
 #define F(q) f##q
 #define M(q) m##q
 #define PSI_V(q) psi_v##q
 #define PSI_S(q) psi_s##q
+#define V(q) v##q
+#define E(q) e##q
+#define EA(q) ea##q
+#define BEFORE(q) before##q
+#define AFTER(q) after##q
 #define ARRAY(name) name##_
 #define FIELDS GLOBAL float *fields[9] = {f0, f1, f2, f3, f4, f5, f6, f7, f8};
 #define FIELD(q) fields[q]
+#define TARGETS                                                                       \
+    GLOBAL float *targets[9] = {a.which ? e0 : f0, a.which ? e1 : f1, a.which ? e2 : f2, \
+                                a.which ? e3 : f3, a.which ? e4 : f4, a.which ? e5 : f5, \
+                                f6,                f7,                f8};
+#define INTO(q) targets[q]
 #define GID(d) ((int)get_global_id(AXIS_##d))
+#define GID64(d) ((LONG)get_global_id(AXIS_##d))
 #define AXIS_x 0
 #define AXIS_y 1
 #define AXIS_z 2
@@ -99,10 +152,18 @@ typedef struct Args {
 #define M(q) a.m[q]
 #define PSI_V(q) a.psi_v[q]
 #define PSI_S(q) a.psi_s[q]
+#define V(q) a.v[q]
+#define E(q) a.e[q]
+#define EA(q) a.ea[q]
+#define BEFORE(q) a.before[q]
+#define AFTER(q) a.after[q]
 #define ARRAY(name) a.name
 #define FIELDS
 #define FIELD(q) a.f[q]
+#define TARGETS float **targets = a.which ? a.e : a.f;
+#define INTO(q) targets[q]
 #define GID(d) (blockIdx.d * blockDim.d + threadIdx.d)
+#define GID64(d) ((LONG)blockIdx.d * blockDim.d + threadIdx.d)
 #endif
 
 /* The derivative half a node forward of r along stride s (Stencil::forward). */
@@ -332,16 +393,21 @@ KERNEL(mirror)
 }
 
 /* Adds the sources' terms from..to for step `row`, one after another as the solver does
- * (PointOp::inject): one thread, since terms may share a value. */
+ * (PointOp::inject): one thread, since terms may share a value. Into the fields, or with
+ * which 1 into e (the adjoint strain, as gradient::PressureResiduals::add does); with skip,
+ * a term whose value is zero adds nothing, as in Adjoint's injections. */
 KERNEL(inject)
 {
     if (GID(x) != 0)
         return;
-    FIELDS
+    TARGETS
     GLOBAL const float *value = ARRAY(values) + a.row * a.sources;
-    for (int t = a.from; t < a.to; t++)
-        FIELD(ARRAY(term_field)[t])[ARRAY(term_index)[t]] +=
-            ARRAY(term_weight)[t] * value[ARRAY(term_source)[t]];
+    for (int t = a.from; t < a.to; t++) {
+        const float x = value[ARRAY(term_source)[t]];
+        if (a.skip && x == 0.0f)
+            continue;
+        INTO(ARRAY(term_field)[t])[ARRAY(term_index)[t]] += ARRAY(term_weight)[t] * x;
+    }
 }
 
 /* Copies what the receivers' terms from..to read into row `row` of gathered; the weighted
@@ -379,6 +445,97 @@ KERNEL(peak)
         }
     }
     ARRAY(peak)[k * a.n[1] + j] = best;
+}
+
+/* The strain rates of the velocities v (Solver::strain_rate): dx vx, dy vy, dz vz,
+ * dy vx + dx vy, dz vx + dx vz and dz vy + dy vz, each where the stress it changes sits,
+ * written into e, or with which 1 added to it (Solver::add_strain_rate), each sum of two
+ * derivatives rounded before it is added. Without the layers; on the free surface dz vz is
+ * zero. */
+KERNEL(strain)
+{
+    NODE
+    STRIDES
+    GLOBAL const float *vx = V(0), *vy = V(1), *vz = V(2);
+    const int l = STENCIL_L;
+    float d0 = backward(vx, r, 1, a.c[0], l);
+    float d2 = a.free_surface && k == 0 ? 0.0f : backward(vz, r, sz, a.c[2], l);
+    float d4 = forward(vy, r, 1, a.c[0], l);
+    float d5 = forward(vx, r, sz, a.c[2], l);
+    float d6 = forward(vz, r, 1, a.c[0], l);
+    float d7 = forward(vy, r, sz, a.c[2], l);
+    float d1 = 0.0f, d3 = 0.0f, d8 = 0.0f;
+    if (a.n[1] > 1) {
+        d1 = backward(vy, r, sy, a.c[1], l);
+        d3 = forward(vx, r, sy, a.c[1], l);
+        d8 = forward(vz, r, sy, a.c[1], l);
+    }
+    if (a.which) {
+        E(0)[r] += d0;
+        E(1)[r] += d1;
+        E(2)[r] += d2;
+        E(3)[r] += d3 + d4;
+        E(4)[r] += d5 + d6;
+        E(5)[r] += d7 + d8;
+    } else {
+        E(0)[r] = d0;
+        E(1)[r] = d1;
+        E(2)[r] = d2;
+        E(3)[r] = d3 + d4;
+        E(4)[r] = d5 + d6;
+        E(5)[r] = d7 + d8;
+    }
+}
+
+/* Adds a forward step's correlations with the adjoint step that pairs with it
+ * (gradient::correlate), in double precision and in its order: -W ea (x) e for the stiffness,
+ * the adjoint velocities (the fields' first three) times the forward velocities' change for
+ * the density, and |after|^2 to the illumination. Only where there is double precision. */
+#if !defined(__OPENCL_VERSION__) || defined(DOUBLES)
+KERNEL(correlate)
+{
+    NODE
+    const int surface = a.free_surface && k == 0;
+    /* A cell's share is half on the free surface for what sits on it (Solver::cell_share). */
+    const double w_normal = a.volume * (surface ? 0.5 : 1.0);
+    const double w_xy = w_normal, w_xz = a.volume, w_yz = a.volume;
+    const double xx = -w_normal * (double)EA(0)[r];
+    const double yy = -w_normal * (double)EA(1)[r];
+    const double zz = -w_normal * (double)EA(2)[r];
+    const double exx = E(0)[r], eyy = E(1)[r], ezz = E(2)[r];
+    GLOBAL double *sum = ARRAY(sums) + (LONG)8 * r;
+    if (surface) {
+        sum[3] += xx * exx + yy * eyy;
+        sum[4] += xx * eyy + yy * exx;
+    } else {
+        sum[3] += xx * exx + yy * eyy + zz * ezz;
+        sum[4] += xx * (eyy + ezz) + yy * (exx + ezz) + zz * (exx + eyy);
+    }
+    sum[5] += -w_xy * (double)EA(3)[r] * (double)E(3)[r];
+    sum[6] += -w_xz * (double)EA(4)[r] * (double)E(4)[r];
+    sum[7] += -w_yz * (double)EA(5)[r] * (double)E(5)[r];
+    sum[0] += (double)F(0)[r] * (double)(AFTER(0)[r] - BEFORE(0)[r]);
+    sum[1] += (double)F(1)[r] * (double)(AFTER(1)[r] - BEFORE(1)[r]);
+    sum[2] += (double)F(2)[r] * (double)(AFTER(2)[r] - BEFORE(2)[r]);
+    const double x0 = AFTER(0)[r];
+    double energy = x0 * x0;
+    const double x1 = AFTER(1)[r];
+    energy = energy + x1 * x1;
+    const double x2 = AFTER(2)[r];
+    energy = energy + x2 * x2;
+    ARRAY(lit)[((LONG)k * a.n[1] + j) * a.n[0] + i] += energy;
+}
+#endif
+
+/* Copies the velocities, the whole padded arrays, into v: a thread a value. */
+KERNEL(copy)
+{
+    const LONG t = GID64(x);
+    if (t >= (LONG)a.padded[0] * a.padded[1] * a.padded[2])
+        return;
+    V(0)[t] = F(0)[t];
+    V(1)[t] = F(1)[t];
+    V(2)[t] = F(2)[t];
 }
 
 /* Tells whether the structure arrived as it was sent: its size and its last members. */
