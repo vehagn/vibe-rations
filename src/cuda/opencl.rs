@@ -211,6 +211,11 @@ const CL_DEVICE_TYPE_GPU: u64 = 1 << 2;
 const CL_DEVICE_TYPE_ALL: u64 = 0xFFFF_FFFF;
 /// The device computes with denormal numbers, as a CPU does.
 const CL_FP_DENORM: u64 = 1 << 0;
+/// The device can divide to the correctly rounded quotient, if its compiler is asked to.
+const CL_FP_CORRECTLY_ROUNDED_DIVIDE_SQRT: u64 = 1 << 7;
+/// Asks for it: OpenCL lets a quotient be 2.5 units in the last place off otherwise, and
+/// NVIDIA's are (2026-11-30).
+const ROUNDED: &str = "-cl-fp32-correctly-rounded-divide-sqrt";
 const CL_MEM_READ_WRITE: u64 = 1 << 0;
 const CL_PROGRAM_BUILD_LOG: u32 = 0x1183;
 const CL_TRUE: u32 = 1;
@@ -347,6 +352,8 @@ pub struct OpenCl {
     fused: bool,
     /// Whether it computes with denormal numbers.
     denormals: bool,
+    /// Whether its compiler is asked for correctly rounded quotients ([`ROUNDED`]).
+    rounded: bool,
     /// Whether it computes in double precision, which a gradient's sums need.
     doubles: bool,
     /// What its compiler did to the probe's arithmetic, asked to leave it alone.
@@ -478,6 +485,7 @@ impl OpenCl {
             version: text(api.device_info, device, CL_DEVICE_VERSION)?,
             fused: false,
             denormals: config & CL_FP_DENORM != 0,
+            rounded: config & CL_FP_CORRECTLY_ROUNDED_DIVIDE_SQRT != 0,
             doubles,
             kept: Kept {
                 products: true,
@@ -500,7 +508,8 @@ impl OpenCl {
     fn build(&self, source: &str, options: &str) -> Result<Handle> {
         let source = CString::new(source)?;
         let more = std::env::var(OPENCL_OPTIONS_VARIABLE).unwrap_or_default();
-        let options = CString::new(format!("{options} {}", more.trim()))?;
+        let rounded = if self.rounded { ROUNDED } else { "" };
+        let options = CString::new(format!("{options} {rounded} {}", more.trim()))?;
         let mut code = 0;
         // SAFETY: the calls as cl.h declares them, on NUL-terminated strings that outlive
         // them; the build log is read into as much room as the driver asks for.
@@ -556,7 +565,14 @@ impl OpenCl {
             x[43 + i] = 3.0 + 0.11 * (i * i) as f32;
         }
         let quotients: [f32; 32] = std::array::from_fn(|i| x[11 + i] / x[43 + i]);
-        let program = self.build(PROBE, "")?;
+        // A compiler that refuses the option its device offers is left without it.
+        let program = match self.build(PROBE, "") {
+            Err(_) if self.rounded => {
+                self.rounded = false;
+                self.build(PROBE, "")?
+            }
+            built => built?,
+        };
         let at = self.alloc(size_of_val(&x))?;
         let (buffer, _) = self.buffer(at)?;
         let mut code = 0;

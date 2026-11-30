@@ -1195,11 +1195,12 @@ mod tests {
         }
     }
 
-    /// Runs `text` on the CPU and on `device`, whose kernels fuse products into sums, and
-    /// wants every array within [`FUSED_APART`] of its largest value of the solver's. Each
-    /// case's largest difference is printed.
+    /// Runs `text` on the CPU and on `device`, whose arithmetic is not the CPU's (products
+    /// fused into sums, or what its name says its driver does), and wants every array
+    /// within [`FUSED_APART`] of its largest value of the solver's. Each case's largest
+    /// difference is printed.
     fn runs_close<D: Device>(name: &str, text: &str, device: D) {
-        assert!(device.name().contains("fused"));
+        assert!(device.name().contains("bit for bit"), "{}", device.name());
         let mut cpu = simulation(text);
         cpu.run(None, false).unwrap();
         let mut gpu = simulation(text);
@@ -1268,7 +1269,7 @@ mod tests {
             if device.exact() {
                 runs_alike(name, text, device);
             } else {
-                // A driver that fuses or reorders whatever it is told (Apple's) stays close.
+                // A device whose arithmetic is not the CPU's (the M1 Max's GPU) stays close.
                 runs_close(name, text, device);
             }
         }

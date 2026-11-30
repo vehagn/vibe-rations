@@ -225,7 +225,10 @@ doesn't show.
   against the CPU's 103.5 s, the same files from all three. **A driver may not keep the
   CPU's arithmetic**, so a device tests it when it opens (`OpenCl::probe`: a product into a
   sum, a sum of three, a denormal product, 32 quotients), `run.json`'s device line says what
-  it found, and the tests ask for the CPU's bits only where `OpenCl::exact` holds. **On the
+  it found, and the tests ask for the CPU's bits only where `OpenCl::exact` holds. It caught
+  NVIDIA's quotients, which OpenCL lets be 2.5 units in the last place off: the source is
+  compiled with `-cl-fp32-correctly-rounded-divide-sqrt` where a device offers it, so a new
+  division in the kernels is safe there. **On the
   M1 Max** (Apple's OpenCL 1.2, 2026-11-30) `layered.toml` steps at 682–700 Mcells/s against
   the CPU's 217–221, without spinning a core, but 22 of its 26 files differ, the traces by
   $2 \times 10^{-5}$ of the peak, and it has no double precision, so no gradients. The cause

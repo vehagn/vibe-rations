@@ -5521,7 +5521,11 @@ and what does it cost against CUDA on the card we have?
   product that lands among the denormal numbers and 32 quotients, and the host compares them
   with its own. `run.json`'s device line then says "the CPU's arithmetic" or what failed, and
   the tests ask for the CPU's bits only where it passed (`OpenCl::exact`).
-  `VIBE_RATIONS_OPENCL_OPTIONS` adds to the compiler's options, for trials.
+  `VIBE_RATIONS_OPENCL_OPTIONS` adds to the compiler's options, for trials. It found one
+  thing on the GTX 1080: OpenCL lets a single-precision quotient be 2.5 units in the last
+  place off, and some of NVIDIA's 32 were, though the runs' files had been the CPU's (the
+  kernels divide once, at the free surface). So the source is compiled with
+  `-cl-fp32-correctly-rounded-divide-sqrt` where the device offers it.
 
 **Results.** Without a card (a cloud container, PoCL's OpenCL driver for the CPU): the three
 test cases leave the solver's bits, and `examples/layered.toml`'s files are the CPU's byte
