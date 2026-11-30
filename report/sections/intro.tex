@@ -3,17 +3,13 @@
 \label{sec:intro}
 
 \vr{} is a simulator of elastic waves in three dimensions, written as the forward engine for
-full waveform inversion (FWI). On the layered test LOH.1 \citep{day2001}, its envelope and
-phase misfits to the reference solution are
-\valqty[round-mode=places,round-precision=1]{benchmarks/loh1/h50_em_mean}{\percent} and
-\valqty[round-mode=places,round-precision=1]{benchmarks/loh1/h50_pm_mean}{\percent} on a \qty{50}{m}
-grid (\cref{tab:intro:results}).
-% TODO: result. One sentence with the verification section's headline number goes here,
-% before LOH.1's.
-\pending{the main result against closed-form solutions in one sentence, with its number,
-  once the verification section stands}
-This report states what the solver computes, shows how well it computes it, and explains how
-to use it.
+full waveform inversion (FWI). In a homogeneous full space it reproduces the closed-form
+solutions to within \vpct{full-space/explosion_percent_most}. On the layered test LOH.1
+\citep{day2001}, its envelope and phase misfits to the reference solution are
+\lohpct{loh1/h50_em_mean} and \lohpct{loh1/h50_pm_mean} on a \qty{50}{m} grid. A free
+surface costs the most, with up to \vpct{lamb/mirror_coarse_percent_most} against Lamb's
+problem on a coarse grid (\cref{tab:intro:results}). This report states what the solver
+computes, shows how well it computes it, and explains how to use it.
 
 FWI estimates the Earth's elastic properties by fitting whole recorded seismograms with
 simulated ones \citep{tarantola1984,mora1987,fichtner2011}. Each iteration simulates the
@@ -44,10 +40,10 @@ equations and the gradients built on them. \Cref{sec:numerics} gives the discret
 from the stencils and their stability limit to the absorbing layers, the free surface, and
 how sources, receivers, and interfaces are put on the grid.
 
-We then show that the solver is right in \cref{sec:verification}, which compares whole
+We then measure how right the solver is in \cref{sec:verification}, which compares whole
 simulations with closed-form solutions. It also checks the properties an inversion depends
 on, e.g.\ reciprocity and the gradients. Lastly, \cref{sec:benchmarks} places the solver
-beside published work.
+beside published work, and \cref{sec:conclusion} gathers what follows and what limits it.
 
 The solver is still being developed, so an account of its accuracy typed by hand would be
 out of date at the next commit. This report is generated instead. Each table, figure, and
@@ -70,36 +66,60 @@ at it.
 \begin{table}[htb]
   \centering
   \caption{The report's main results. Each value is read from the data of the experiment
-    behind the section named beside it. The misfits to LOH.1 are those of the envelope and
-    of the phase, averaged over the three components.}
+    behind the section named beside it. A misfit is relative to the reference. Those to
+    LOH.1 are of the envelope and of the phase, averaged over the three components.}
   \label{tab:intro:results}
   \begin{tabularx}{\linewidth}{@{}>{\raggedright\arraybackslash}Xll@{}}
     \toprule
     Result & Value & Section\\
     \midrule
-    % TODO: result. The verification section's rows go first: the full space, Lamb's
-    % problem, an interface, reciprocity, the adjoint, and the gradient.
-    Misfits to LOH.1's reference solution on a \qty{50}{m} grid &
-      \valqty[round-mode=places,round-precision=1]{benchmarks/loh1/h50_em_mean}{\percent} and \valqty[round-mode=places,round-precision=1]{benchmarks/loh1/h50_pm_mean}{\percent} &
-      \ref{sec:benchmarks:loh1}\\
-    The same on a \qty{25}{m} grid &
-      \valqty[round-mode=places,round-precision=1]{benchmarks/loh1-fine/h25_em_mean}{\percent} and \valqty[round-mode=places,round-precision=1]{benchmarks/loh1-fine/h25_pm_mean}{\percent} &
-      \ref{sec:benchmarks:loh1}\\
-    The same on the \qty{100}{m} grid of the codes which first ran the test &
-      \valqty[round-mode=places,round-precision=1]{benchmarks/loh1/narrow100_em_mean}{\percent} and \valqty[round-mode=places,round-precision=1]{benchmarks/loh1/narrow100_pm_mean}{\percent} &
-      \ref{sec:benchmarks:loh1}\\
-    Fewer nodes at order \val{numerics/stencils/order} than at order 4 in 3D, for the same
-      phase accuracy & \val{numerics/stencils/nodes_4_over_8} times &
-      \ref{sec:numerics:dispersion}\\
+    \multicolumn{3}{@{}l}{\emph{Against closed-form solutions}}\\
+    Misfit of an explosion and of a point force in a full space &
+      up to \vpct{full-space/explosion_percent_most} and
+      \vpct{full-space/force_percent_most} & \ref{sec:verification:full-space}\\
+    Observed order in space of the stencils of order 2, 4, and 8 &
+      \vnum[3]{convergence-2d/S_order_2_far}, \vnum[3]{convergence-2d/S_order_4_far}, and
+      \vnum[3]{convergence-2d/S_order_8_far} & \ref{sec:verification:convergence}\\
+    Misfit of plane P and S waves reflected by an interface &
+      \vpct{interface/P_band_limited_reflected_percent} and
+      \vpct{interface/S_band_limited_reflected_percent} & \ref{sec:verification:interface}\\
+    Misfit to Lamb's problem at \vnum{lamb/coarse_points_per_wavelength} and
+      \vnum{lamb/fine_points_per_wavelength} points per Rayleigh wavelength &
+      up to \vpct{lamb/mirror_coarse_percent_most} and
+      \vpct{lamb/mirror_fine_percent_most} & \ref{sec:verification:lamb}\\
+    \addlinespace
+    \multicolumn{3}{@{}l}{\emph{Identities which an inversion rests on}}\\
+    The adjoint run as the transpose of the forward run &
+      to \vsci{identities/dot_product} & \ref{sec:verification:adjoint}\\
+    Reciprocity & to \vsci{identities/reciprocity} & \ref{sec:verification:reciprocity}\\
+    The gradient against finite differences &
+      to \vsci{identities/gradient} & \ref{sec:verification:adjoint}\\
+    Arrays of a run, a gradient, and an inversion on a GPU beside the CPU's &
+      \val{verification/gpu/arrays}, \val{verification/gpu/identical} &
+      \ref{sec:verification:gpu}\\
     Trace files of one run made three ways on one machine &
       \val{reproducibility/determinism/files}, \val{reproducibility/determinism/identical} &
       \ref{sec:reproducibility:exact}\\
+    \addlinespace
+    \multicolumn{3}{@{}l}{\emph{Against published work}}\\
+    Misfits to LOH.1's reference solution on a \qty{50}{m} grid &
+      \lohpct{loh1/h50_em_mean} and \lohpct{loh1/h50_pm_mean} &
+      \ref{sec:benchmarks:loh1}\\
+    The same on a \qty{25}{m} grid &
+      \lohpct{loh1-fine/h25_em_mean} and \lohpct{loh1-fine/h25_pm_mean} &
+      \ref{sec:benchmarks:loh1}\\
+    The same on the \qty{100}{m} grid of the codes which first ran the test &
+      \lohpct{loh1/narrow100_em_mean} and \lohpct{loh1/narrow100_pm_mean} &
+      \ref{sec:benchmarks:loh1}\\
+    \addlinespace
+    \multicolumn{3}{@{}l}{\emph{The scheme and its use}}\\
+    Fewer nodes at order \val{numerics/stencils/order} than at order 4 in 3D, for the same
+      phase accuracy & \val{numerics/stencils/nodes_4_over_8} times &
+      \ref{sec:numerics:dispersion}\\
     Misfit left by the tutorial's inversion after \val{usage/inversion/iterations}
-      iterations & \valqty[round-mode=places,round-precision=1]{usage/inversion/final_percent}{\percent} &
+      iterations &
+      \valqty[round-mode=places,round-precision=1]{usage/inversion/final_percent}{\percent} &
       \ref{sec:usage:inversion}\\
     \bottomrule
   \end{tabularx}
 \end{table}
-
-\pending{the verification section's rows of \cref{tab:intro:results}, once that section
-  stands}

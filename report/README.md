@@ -27,7 +27,7 @@ report/
   main.tex               the document: \input of the preamble and of each section
   preamble.tex           packages, styles and the shared macros (colours.tex: the palette)
   sections/<section>.tex abstract, intro, usage, theory, numerics, verification, benchmarks,
-                         reproducibility: one file each, one owner each
+                         conclusion, reproducibility: one file each, one owner each
   figures/<section>/     hand-made figures: TikZ files and static pictures
   experiments/<section>/<name>.toml   an experiment: its title, tier and commands; what it
                          needs sits beside it under the same name: scripts (<name>.py) and
@@ -73,6 +73,10 @@ output = "check.txt"   # keep what it prints in {data}/check.txt, to show in the
   commands, and then writes `provenance.json`: the commit, uncommitted changes in what the
   experiment depends on, the hash of each thing it depends on, the commands with their
   durations, the machine, the toolchain, and every file's size and SHA-256.
+  The machine is its processor, threads, memory and system, never its host name;
+  `VIBE_RATIONS_REPORT_MACHINE` adds a label. The toolchain is what `rustc --version` prints.
+  On a host which runs a binary built elsewhere (`--no-build`) and has no `rustc`, set
+  `VIBE_RATIONS_REPORT_TOOLCHAIN` to the version which built it.
 - **Committed data are small text.** Thin a curve to a few hundred points
   (`reportlib.thin`), write floats with six significant digits (`reportlib.write_csv`), keep
   rasters to small PNGs. `run` warns about a file over 512 KiB or a directory over 2 MiB.

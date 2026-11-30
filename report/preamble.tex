@@ -47,6 +47,19 @@
 % A percentage is set closed up, 5.4%, whether it comes through \qty or is typed as \%.
 \DeclareSIUnit[quantity-product={}]{\percent}{\%}
 
+% A value of verification/<experiment>/<key> to #1 significant figures (two unless given):
+% plain, in per cent, and as a power of ten. The verification section defines the same three
+% for itself. They are here too because the abstract, the introduction and the conclusion
+% quote that section's results.
+\providecommand{\vnum}[2][2]{\valnum[round-mode=figures,round-precision=#1,
+  exponent-mode=fixed,fixed-exponent=0]{verification/#2}}
+\providecommand{\vpct}[2][2]{\valqty[round-mode=figures,round-precision=#1,
+  exponent-mode=fixed,fixed-exponent=0]{verification/#2}{\percent}}
+\providecommand{\vsci}[2][2]{\valnum[round-mode=figures,round-precision=#1,
+  exponent-mode=scientific]{verification/#2}}
+% A misfit of LOH.1 in per cent to one decimal, from benchmarks/<experiment>/<key>.
+\newcommand{\lohpct}[1]{\valqty[round-mode=places,round-precision=1]{benchmarks/#1}{\percent}}
+
 % ---------------------------------------------------------------------------------------------
 % Where things are, from report/ (where LaTeX runs)
 

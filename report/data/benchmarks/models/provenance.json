@@ -2,11 +2,11 @@
   "experiment": "benchmarks/models",
   "title": "Marmousi2 on the solver's grid",
   "tier": "heavy",
-  "commit": "827bb2fcad48c917b2740e96889d2a712b927068",
-  "commit_date": "2026-11-30T06:24:33+00:00",
+  "commit": "c6aa8b9db15cb0f5785cba6847d7e270087babda",
+  "commit_date": "2026-11-30T11:41:41+00:00",
   "dirty": [],
   "sources": {
-    "src": "7dbacccaf26952ed1ccc469e8239f6376fac0466",
+    "src": "bf551a2baa0beeb5f63b5fe7460279c5a5b9b47e",
     "Cargo.toml": "107f038e16b2b27e296fe506d55fbbfaf89aef8c",
     "Cargo.lock": "efddc5699461ceb705d12d4c5ed663d76e18a97e",
     "rust-toolchain.toml": "16b999867609bbdf6a9de66fae29f9460fc9ec8b",
@@ -16,7 +16,7 @@
     "examples/marmousi2/marmousi2.sha256": "117c654363cb8c5b271344108f24e0fcc1eea0c0",
     "report/reportlib": "211ac04682f97ee04e7dfbd517394073ddb03fdb"
   },
-  "date": "2026-11-30T06:24:42Z",
+  "date": "2026-11-30T11:42:54Z",
   "machine": {
     "label": "",
     "cpu": "Intel(R) Xeon(R) Processor @ 2.10GHz",
@@ -29,10 +29,10 @@
   "commands": [
     {
       "run": "python3 report/experiments/benchmarks/models.py report/data/benchmarks/models",
-      "seconds": 0.8
+      "seconds": 0.7
     }
   ],
-  "seconds": 0.8,
+  "seconds": 0.7,
   "files": {
     "marmousi2_rho.png": {
       "bytes": 42044,

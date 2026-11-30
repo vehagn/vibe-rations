@@ -90,7 +90,7 @@ which prints the summary below.
 The line to read first is \code{accuracy}. It counts the grid points per shortest
 wavelength, i.e.\ for the slowest wave at the highest frequency the source emits with any
 strength. For a Ricker wavelet, the solver takes that frequency to be 2.5 times the dominant
-one. \Cref{sec:verification} shows what accuracy a given sampling buys.
+one. \Cref{sec:verification:convergence} shows what accuracy a given sampling buys.
 
 With the set-up checked, we start the run with
 \begin{lstlisting}[style=shell]
@@ -260,10 +260,17 @@ SEG-Y, which is how the Marmousi2 model \citep{martin2006} of
 Three numbers decide what a run costs, namely the grid spacing, the time step, and the
 memory. The spacing follows from the slowest wave and the highest frequency. With the
 default eighth-order stencils, \code{check} warns when the grid has fewer than 3.5 points per
-shortest wavelength, and \cref{sec:verification} measures the error at a given sampling. The
-explosion above has \valnum[round-mode=places,round-precision=1]%
+shortest wavelength, and \cref{sec:verification:convergence} measures the error at a given
+sampling. The explosion above has \valnum[round-mode=places,round-precision=1]%
 {usage/explosion/points_per_wavelength} points for its slowest wave at
 \valqty{usage/explosion/max_frequency}{Hz}.
+
+A free surface asks for more than the warning does. Surface waves are the hardest waves for
+the scheme. At \vnum{lamb/coarse_points_per_wavelength} points per Rayleigh wavelength the
+solver misfits Lamb's problem by up to \vpct{lamb/mirror_coarse_percent_most}, and at
+\vnum{lamb/fine_points_per_wavelength} points it still misfits by up to
+\vpct{lamb/mirror_fine_percent_most} (\cref{sec:verification:lamb}). A run whose surface
+waves matter therefore needs a far finer grid than one of body waves.
 
 The time step follows from the spacing and the fastest wave. By default the solver steps at
 0.85 of the stability limit (\cref{sec:numerics:dispersion}), which gives the explosion its

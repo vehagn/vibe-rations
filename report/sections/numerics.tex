@@ -160,7 +160,7 @@ accurately it reflects, depends on how the medium is sampled near it and not on 
 the stencil \citep{moczo2002,mittet2017}. For layered models \vr{} by default band-limits
 the density and the compliances across each interface before it samples them. Where the
 contrast is too strong for that, it averages over the cell instead. The key is \code{[model]
-interfaces}, and \cref{sec:verification} measures the effect against exact reflection
+interfaces}, and \cref{sec:verification:interface} measures the effect against exact reflection
 coefficients.
 
 \paragraph{In the code.} \code{Material::new} in \file{src/solver.rs} computes
@@ -609,7 +609,7 @@ is \val{numerics/stencils/courant_kept_order_8} of the limit.
 
 With the transform every order runs at \val{numerics/stencils/courant} of the limit, which
 is where the \val{numerics/stencils/steps_kept_over_removed} times fewer steps of order 8
-come from. \Cref{sec:verification} measures what this does to the traces.
+come from. \Cref{sec:verification:time} measures what this does to the traces.
 
 \begin{figure}[htb]
   \centering
@@ -755,14 +755,15 @@ energy
 \end{equation}
 the discrete counterpart of \eqref{eq:theory:energy} up to the factor $\dt$ in $\tens B$
 and $\tens C$, was not conserved. With the even mirror, reciprocity and the transpose of the
-forward run hold to round-off, which \cref{sec:verification} measures.
+forward run hold to round-off, which
+\cref{sec:verification:reciprocity,sec:verification:adjoint} measure.
 
 \paragraph{What it costs.} The even mirror is not what the boundary condition says. The
 true $v_z$ has the slope $\partial_z v_z = -\lambda/(\lambda + 2\mu)\,(\partial_x v_x +
 \partial_y v_y)$ at the surface, so its even image has a kink there, and a long stencil
 differentiates across the kink. We should therefore expect the surface to be second-order
 accurate whatever the order of the stencil. This is what we see. The free surface is the
-largest error of the solver for surface waves, and \cref{sec:verification} measures it
+largest error of the solver for surface waves, and \cref{sec:verification:lamb} measures it
 against the closed-form solution of \citet{pekeris1955} for Lamb's problem.
 
 There are alternatives which we have not implemented. \citet{kristek2002} replace the
@@ -847,7 +848,7 @@ After the stress update we multiply every field inside the layers on the sides b
 $\exp(-q\,d\,x^{3}\,\dt)$ with $q = \val{numerics/stencils/pml_sponge}$. The damping does
 not depend on the direction of travel, and it rises later than $d$ itself, which keeps its
 own reflection small. It is only applied when there is a free surface.
-\Cref{sec:verification} measures the reflection of the layers with and without it.
+\Cref{sec:verification:layers} measures the reflection of the layers with and without it.
 
 \paragraph{The layers and the adjoint.} Inside a layer the step is not of the form
 \eqref{eq:numerics:step}, since the memory variables add state and damping. The adjoint run
@@ -930,7 +931,7 @@ One weakness is left at the free surface. The even image of $v_z$ has a kink on 
 surface, and an interpolation across it reads $v_z$ as if from a little below the surface.
 The option \code{[boundary] surface_slope} continues the images with the slope of the field
 at the surface, estimated from the values below it. It is linear in the fields, so sources
-stay the transposes of receivers. It is off by default, and \cref{sec:verification} shows
+stay the transposes of receivers. It is off by default, and \cref{sec:verification:lamb} shows
 what it changes.
 
 \paragraph{In the code.} \code{Solver::field_weights} in \file{src/solver.rs} returns the
@@ -1072,7 +1073,7 @@ $\langle\tens A^{-1}\vect a, \vect b\rangle$ and $\langle\vect a, \tens A^{-\mat
 T}\vect b\rangle$ should agree to round-off. The first is the forward run read at the
 receivers, and the second is the adjoint run read at the source. The test
 \code{the_adjoint_run_is_the_transpose_of_the_forward_run} checks this with rigid walls and
-with absorbing layers, and \cref{sec:verification} reports the numbers.
+with absorbing layers, and \cref{sec:verification:adjoint} reports the numbers.
 
 Inside the absorbing layers the step is not \eqref{eq:numerics:step}, as discussed in
 \cref{sec:numerics:cpml}, and the adjoint run uses the same layers as the forward run. The
@@ -1133,7 +1134,7 @@ the result to $\vp$, $\vs$, and $\rho$ node by node.
 All of this is exact differentiation of the discrete misfit. Nothing is interpolated or
 smoothed along the way, and the fourth requirement of \cref{sec:theory:asks} holds to
 round-off. The test \code{the_gradient_matches_finite_differences} compares the result with
-differences of the misfit, and \cref{sec:verification} reports how closely they agree.
+differences of the misfit, and \cref{sec:verification:adjoint} reports how closely they agree.
 
 \paragraph{Scale.} The discrete misfit sums samples where the continuous misfit
 \eqref{eq:theory:misfit} integrates over time. A node also stands for a cell of volume $V$.
@@ -1219,7 +1220,7 @@ difference accumulates over a segment as a drift of single-precision round-off. 
 therefore expect the rebuilt field to follow the forward field to a small multiple of that
 round-off, which restarting each segment from a checkpoint resets. The tests
 \code{the_rebuilt_wavefield_follows_the_run} and \code{rebuilt_gradients_match_the_replay}
-bound it, and \cref{sec:verification} reports what we measure.
+bound it, and \cref{sec:verification:adjoint} reports what we measure.
 
 Inside the layers the rebuilt field means nothing, as for the adjoint field. An inversion
 rebuilds by default, and \code{vibe-rations gradient} replays checkpoints unless given
