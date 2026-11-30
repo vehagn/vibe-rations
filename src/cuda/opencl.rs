@@ -27,6 +27,23 @@ pub const OPENCL_VARIABLE: &str = "VIBE_RATIONS_OPENCL";
 /// whatever its case, instead of the first GPU: `VIBE_RATIONS_OPENCL_DEVICE=intel`.
 pub const OPENCL_DEVICE_VARIABLE: &str = "VIBE_RATIONS_OPENCL_DEVICE";
 
+/// The environment variable whose words are added to the options the driver's compiler
+/// gets, for trying what a driver makes of them (`-cl-opt-disable`).
+pub const OPENCL_OPTIONS_VARIABLE: &str = "VIBE_RATIONS_OPENCL_OPTIONS";
+
+/// A kernel that tells what a driver's compiler does to arithmetic it was asked to leave
+/// alone: a product and a sum that differ when fused, a sum that differs when reordered,
+/// and a product that is a denormal number.
+const PROBE: &str = "\
+#pragma OPENCL FP_CONTRACT OFF
+__kernel void probe(__global float *x)
+{
+    x[8] = x[0] * x[1] + x[2];
+    x[9] = x[3] + x[4] + x[5];
+    x[10] = x[6] * x[7];
+}
+";
+
 /// Platforms, devices, contexts, queues, buffers, programs and kernels are all pointers.
 type Handle = *mut c_void;
 
@@ -295,6 +312,15 @@ fn found(api: &Api) -> Result<Vec<Found>> {
 /// Arrays a kernel takes after its structure.
 const ARRAYS: usize = Args::ADDRESSES;
 
+/// What a driver made of the probe: whether it kept a product apart from the sum it feeds,
+/// a sum's order, and a denormal number.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct Kept {
+    products: bool,
+    order: bool,
+    denormals: bool,
+}
+
 /// A device of this machine through its OpenCL driver, with a context and a queue of its own.
 pub struct OpenCl {
     api: Api,
@@ -319,6 +345,8 @@ pub struct OpenCl {
     denormals: bool,
     /// Whether it computes in double precision, which a gradient's sums need.
     doubles: bool,
+    /// What its compiler did to the probe's arithmetic, asked to leave it alone.
+    kept: Kept,
     /// The most threads in a group, and along each axis of one.
     group: usize,
     along: [usize; 3],
@@ -431,7 +459,7 @@ impl OpenCl {
             check(code, "clCreateBuffer")?;
             (context, queue, nothing)
         };
-        Ok(Self {
+        let mut opened = Self {
             api,
             device,
             context,
@@ -447,12 +475,153 @@ impl OpenCl {
             fused: false,
             denormals: config & CL_FP_DENORM != 0,
             doubles,
+            kept: Kept {
+                products: true,
+                order: true,
+                denormals: true,
+            },
             group: sizes(CL_DEVICE_MAX_WORK_GROUP_SIZE)?[0],
             along: [along[0], along[1], along[2]],
             largest: sizes(CL_DEVICE_MAX_MEM_ALLOC_SIZE)?[0],
             memory: sizes(CL_DEVICE_GLOBAL_MEM_SIZE)?[0],
             held: 0,
+        };
+        opened.kept = opened.probe()?;
+        Ok(opened)
+    }
+
+    /// Compiles `source` for the device with `options` and whatever
+    /// [`OPENCL_OPTIONS_VARIABLE`] adds; an error comes with the compiler's words.
+    fn build(&self, source: &str, options: &str) -> Result<Handle> {
+        let source = CString::new(source)?;
+        let more = std::env::var(OPENCL_OPTIONS_VARIABLE).unwrap_or_default();
+        let options = CString::new(format!("{options} {}", more.trim()))?;
+        let mut code = 0;
+        // SAFETY: the calls as cl.h declares them, on NUL-terminated strings that outlive
+        // them; the build log is read into as much room as the driver asks for.
+        unsafe {
+            let text = source.as_ptr();
+            let program = (self.api.program)(self.context, 1, &text, null(), &mut code);
+            check(code, "clCreateProgramWithSource")?;
+            let built = (self.api.build)(
+                program,
+                1,
+                &self.device,
+                options.as_ptr(),
+                null(),
+                null_mut(),
+            );
+            if let Err(e) = check(built, "compiling the kernels") {
+                let api = self.api;
+                let device = self.device;
+                let log = move |of, which, size, out, back| {
+                    // clGetProgramBuildInfo takes the device as well.
+                    (api.build_info)(of, device, which, size, out, back)
+                };
+                let mut size = 0;
+                log(program, CL_PROGRAM_BUILD_LOG, 0, null_mut(), &mut size);
+                let mut words = vec![0u8; size];
+                log(
+                    program,
+                    CL_PROGRAM_BUILD_LOG,
+                    size,
+                    words.as_mut_ptr().cast(),
+                    null_mut(),
+                );
+                (self.api.release_program)(program);
+                let words = String::from_utf8_lossy(&words);
+                bail!("{e}\n{}", words.trim_end_matches('\0').trim_end());
+            }
+            Ok(program)
+        }
+    }
+
+    /// Runs [`PROBE`] once: what this driver's compiler does to arithmetic it is asked to
+    /// leave as written. The numbers reach it as data, so nothing is worked out beforehand.
+    fn probe(&mut self) -> Result<Kept> {
+        // 1 + 2⁻¹² squared is 1 + 2⁻¹¹ + 2⁻²⁴, which rounds to 1 + 2⁻¹¹: taking that away
+        // leaves nothing, unless the product was never rounded. 1 + 10⁸ is 10⁸ in single
+        // precision, so taking 10⁸ away leaves nothing, unless that was done first.
+        let a = 1.0 + 2f32.powi(-12);
+        let mut x = [a, a, -(a * a), 1.0, 1e8, -1e8, 1e-30, 1e-10, 7.0, 7.0, 7.0];
+        let program = self.build(PROBE, "")?;
+        let at = self.alloc(size_of_val(&x))?;
+        let (buffer, _) = self.buffer(at)?;
+        let mut code = 0;
+        let one = [1usize; 3];
+        // SAFETY: the probe's one parameter is a buffer of this context, eleven numbers
+        // long as the kernel reads and writes; the queue copies what it needs.
+        let ran = unsafe {
+            (self.api.write)(
+                self.queue,
+                buffer,
+                CL_TRUE,
+                0,
+                size_of_val(&x),
+                x.as_ptr().cast(),
+                0,
+                null(),
+                null_mut(),
+            );
+            let kernel = (self.api.kernel)(program, c"probe".as_ptr(), &mut code);
+            let ran = check(code, "clCreateKernel").and_then(|()| {
+                check(
+                    (self.api.argument)(kernel, 0, size_of::<Handle>(), (&raw const buffer).cast()),
+                    "clSetKernelArg",
+                )?;
+                check(
+                    (self.api.enqueue)(
+                        self.queue,
+                        kernel,
+                        3,
+                        null(),
+                        one.as_ptr(),
+                        null(),
+                        0,
+                        null(),
+                        null_mut(),
+                    ),
+                    "the probe",
+                )?;
+                check(
+                    (self.api.read)(
+                        self.queue,
+                        buffer,
+                        CL_TRUE,
+                        0,
+                        size_of_val(&x),
+                        x.as_mut_ptr().cast(),
+                        0,
+                        null(),
+                        null_mut(),
+                    ),
+                    "clEnqueueReadBuffer",
+                )
+            });
+            if !kernel.is_null() {
+                (self.api.release_kernel)(kernel);
+            }
+            (self.api.release_program)(program);
+            ran
+        };
+        // The probe's buffer goes back, so a run's memory is counted from nothing.
+        let (held, bytes) = self.buffers.pop().context("the probe's buffer")?;
+        // SAFETY: the buffer made above, which nothing queued still uses.
+        unsafe { (self.api.release_buffer)(held) };
+        self.held -= bytes;
+        ran?;
+        Ok(Kept {
+            products: x[8] == 0.0,
+            order: x[9] == 0.0,
+            denormals: x[10] != 0.0,
         })
+    }
+
+    /// Whether the driver's compiler, asked to, left the arithmetic as it is written and
+    /// the device computes with denormal numbers: then, and only then, its results are the
+    /// CPU's bit for bit. Apple's doesn't (2026-11-30).
+    pub fn exact(&self) -> bool {
+        !self.fused && self.kept.products && self.kept.order && self.kept.denormals
     }
 
     /// Whether the kernels may fuse products into sums ([`OpenCl::fuse`]).
@@ -470,7 +639,7 @@ impl OpenCl {
     /// Whether the device computes with denormal numbers, as the CPU does: without them its
     /// results are the CPU's bit for bit only while none arise.
     pub fn denormals(&self) -> bool {
-        self.denormals
+        self.denormals && self.kept.denormals
     }
 
     /// The device as if it had no double precision, for a test of what such a device does.
@@ -518,10 +687,24 @@ impl Drop for OpenCl {
 
 impl Device for OpenCl {
     fn name(&self) -> String {
-        let arithmetic = match (self.fused, self.denormals) {
-            (true, _) => "products fused into sums: not the CPU's results bit for bit",
-            (false, true) => "the CPU's arithmetic",
-            (false, false) => {
+        let arithmetic = match (self.fused, self.kept, self.denormals()) {
+            (true, ..) => "products fused into sums: not the CPU's results bit for bit",
+            (
+                false,
+                Kept {
+                    products: false, ..
+                },
+                _,
+            ) => {
+                "its compiler fuses products into sums whatever it is told: close to the \
+                 CPU's results, not the same bit for bit"
+            }
+            (false, Kept { order: false, .. }, _) => {
+                "its compiler reorders sums whatever it is told: close to the CPU's results, \
+                 not the same bit for bit"
+            }
+            (false, _, true) => "the CPU's arithmetic",
+            (false, _, false) => {
                 "the CPU's arithmetic but for denormal numbers, which it hasn't got: the \
                  CPU's results bit for bit only while none arise"
             }
@@ -544,47 +727,15 @@ impl Device for OpenCl {
         // FP_CONTRACT is OpenCL C's word on fusing; a driver's default is its own.
         let contract = if self.fused { "ON" } else { "OFF" };
         let source = format!("#pragma OPENCL FP_CONTRACT {contract}\n{KERNELS}");
-        let source = CString::new(source)?;
         // Without double precision the source leaves out what needs it.
         let doubles = if self.doubles { " -DDOUBLES=1" } else { "" };
-        let options = CString::new(format!("-DSTENCIL_L={half_length}{doubles}"))?;
+        let program = self.build(&source, &format!("-DSTENCIL_L={half_length}{doubles}"))?;
+        self.program = program;
         let mut code = 0;
         let mut kernels = [null_mut(); Kernel::ALL.len()];
-        // SAFETY: the calls as cl.h declares them, on NUL-terminated strings that outlive
-        // them; the build log is read into as much room as the driver asks for.
+        // SAFETY: the calls as cl.h declares them, on a program built for this device and
+        // NUL-terminated names.
         unsafe {
-            let text = source.as_ptr();
-            let program = (self.api.program)(self.context, 1, &text, null(), &mut code);
-            check(code, "clCreateProgramWithSource")?;
-            self.program = program;
-            let built = (self.api.build)(
-                program,
-                1,
-                &self.device,
-                options.as_ptr(),
-                null(),
-                null_mut(),
-            );
-            if let Err(e) = check(built, "compiling the kernels") {
-                let api = self.api;
-                let device = self.device;
-                let log = move |of, which, size, out, back| {
-                    // clGetProgramBuildInfo takes the device as well.
-                    (api.build_info)(of, device, which, size, out, back)
-                };
-                let mut size = 0;
-                log(program, CL_PROGRAM_BUILD_LOG, 0, null_mut(), &mut size);
-                let mut words = vec![0u8; size];
-                log(
-                    program,
-                    CL_PROGRAM_BUILD_LOG,
-                    size,
-                    words.as_mut_ptr().cast(),
-                    null_mut(),
-                );
-                let words = String::from_utf8_lossy(&words);
-                bail!("{e}\n{}", words.trim_end_matches('\0').trim_end());
-            }
             for (k, kernel) in kernels.iter_mut().zip(Kernel::ALL) {
                 if kernel == Kernel::Correlate && !self.doubles {
                     continue;

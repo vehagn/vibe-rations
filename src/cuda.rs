@@ -45,7 +45,7 @@ mod replay;
 
 pub use driver::{Cuda, NVRTC_VARIABLE, compile, nvrtc_found};
 pub use host::Host;
-pub use opencl::{OPENCL_DEVICE_VARIABLE, OPENCL_VARIABLE, OpenCl};
+pub use opencl::{OPENCL_DEVICE_VARIABLE, OPENCL_OPTIONS_VARIABLE, OPENCL_VARIABLE, OpenCl};
 pub use replay::gradient;
 
 /// The kernels' source: CUDA C and OpenCL C at once, in what they share with C.
@@ -1265,8 +1265,12 @@ mod tests {
         for (name, text) in CASES {
             let Some(device) = opencl() else { return };
             eprintln!("{name} on {}", device.name());
-            assert!(device.denormals(), "a device without denormal numbers");
-            runs_alike(name, text, device);
+            if device.exact() {
+                runs_alike(name, text, device);
+            } else {
+                // A driver that fuses or reorders whatever it is told (Apple's) stays close.
+                runs_close(name, text, device);
+            }
         }
     }
 
@@ -1375,8 +1379,8 @@ mod tests {
     fn an_opencl_device_makes_the_solvers_gradient_bit_for_bit() {
         for (name, text) in CASES {
             let Some(device) = opencl() else { return };
-            if !device.doubles() {
-                return eprintln!("{} has no double precision, skipped", device.name());
+            if !device.doubles() || !device.exact() {
+                return eprintln!("{} can't make the solver's bits, skipped", device.name());
             }
             eprintln!("{name} on {}", device.name());
             gradients_alike(name, text, device);
