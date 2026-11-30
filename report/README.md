@@ -27,7 +27,7 @@ report/
   main.tex               the document: \input of the preamble and of each section
   preamble.tex           packages, styles and the shared macros (colours.tex: the palette)
   sections/<section>.tex abstract, intro, usage, theory, numerics, verification, benchmarks,
-                         conclusion, reproducibility: one file each, one owner each
+                         hessian, conclusion, reproducibility: one file each, one owner each
   figures/<section>/     hand-made figures: TikZ files and static pictures
   experiments/<section>/<name>.toml   an experiment: its title, tier and commands; what it
                          needs sits beside it under the same name: scripts (<name>.py) and
