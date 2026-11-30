@@ -5528,6 +5528,126 @@ minutes on 4 cores), `just in report-run benchmarks/loh1-fine` (62 minutes, 4.6 
 `just in report-run benchmarks/loh1-limit`; the reduced results are in
 `report/data/benchmarks/`. The example alone: `just in run examples/loh1.toml`.
 
+## 2026-11-30 — The report's verification studies
+
+**Question.** The report (`report/`) needs tables and figures which show that the solver is
+numerically correct, each made by a command at a commit. Which checks does that take beyond
+the physics tests' pass or fail, and what do they measure?
+
+**Method.** `tests/verification.rs` holds one ignored test per experiment of
+`report/experiments/verification/` (`just verification [name]`), each writing CSV tables,
+curves and the numbers the text quotes through `tests/common/report.rs`. `tests/physics.rs`
+records its identities the same way (`verification/identities`), and
+`report/experiments/verification/gpu.py` compares runs on the CPU and with `--gpu` byte for
+byte. The medium is the tests'
+Poisson solid (3000 m/s, 1732 m/s, 2500 kg/m³) unless said; misfits are
+$\lVert s - \hat s \rVert / \lVert \hat s \rVert$ over a trace; points per wavelength are
+counted at $2.5 f_0$. Everything ran in the cloud container (4 threads) but the GPU
+comparison, which ran on gauss (GTX 1080).
+
+**Results.**
+
+*Closed forms, the default scheme.* An explosion and a point force in a full space, 81³
+nodes at 10 m: 0.0047–0.0074% and 0.0008–0.0055% (8.0 points per shortest P wavelength, 6.9
+per S). A line explosion and line forces in 2D: 0.0018–0.0055% and 0.0002–0.0005%.
+
+*Convergence in space.* A force across a line of two receivers (600 and 1200 m, the far
+one 17.3 shortest S wavelengths away), the time error removed, Taylor stencils, the order
+fitted over the three finest grids above a floor:
+
+| Order | 2 | 4 | 8 | 12 | 16 |
+|---|---|---|---|---|---|
+| 2D, far | 2.003 | 3.988 | 7.85 | 10.41 | 11.97 |
+| 3D, far |  | 3.981 | 7.55 | 9.43 | 11.68 |
+
+(P waves from an explosion in 3D: 3.97 and 7.64.) Orders 12 and 16 reach the floor on grids
+of 3 to 6 points per shortest wavelength, where their error sits near $3 f_0$ and the
+leading term doesn't rule yet; their slopes steepen from grid to grid until the floor, so
+the fitted orders are lower bounds. At 4.6 points per shortest wavelength the default's
+optimised stencil misfits by 0.10% at 1200 m in 3D (0.074% in 2D) against Taylor order 8's
+0.80% (0.57%), and lies below it on every grid above the floor. Two things floored the
+study before it worked. **A Ricker wavelet with the default delay $1.2/f_0$ starts at
+$1.9 \times 10^{-5}$ of its peak**, a step the grid can't carry: every scheme and spacing
+stopped at about $1.6 \times 10^{-5}$ until the delay was $1.6/f_0$ ($5 \times 10^{-10}$).
+And waves grazing the side layers left $10^{-4}$ to $6 \times 10^{-4}$ at the far receiver
+with layers of 12 to 20 nodes: the 3D survey has layers 360 m thick (floor $10^{-4}$), the
+2D one 480 m ($10^{-5}$).
+
+*Convergence in time.* Order 12 at 6.9 points per shortest wavelength, the step from 0.9 to
+0.1 of the limit: order 2.003 at both receivers with the time error kept (3.9% at 1200 m at
+0.9 of the limit), and $6 \times 10^{-6}$ to $1.8 \times 10^{-5}$ at every step with it
+removed, which is that grid's error in space.
+
+*Dispersion.* The phase velocity of a plane S wave between two receivers 500 m apart
+(exactly 1D, $h$ = 10 m, 25 Hz) against the von Neumann relation solved for $k$ at each
+$\omega$: the two agree to $2.4 \times 10^{-5}$ of the speed at order 2, $1.3 \times 10^{-5}$
+at order 4 and 3 to $5 \times 10^{-7}$ at order 8 (time error kept, removed, optimised),
+down to 3.0–3.6 points per wavelength, where the error itself is 16%, 8.4% and 1–2%.
+
+*Stability.* Rigid boxes of noise (32³ and 48² nodes, orders 2 to 16 and the optimised
+stencil) stepped 2000 times: at 0.9 of the limit and at it the largest velocity stays within
+4.2 times the start; at 1.01 and 1.05 the growth per step is 1.275–1.312 and 1.837–1.859
+against $(s + \sqrt{s^2 - 1})^2$ = 1.3266 and 1.8773, a little below since a box doesn't hold
+exactly the fastest-growing wave.
+
+*Energy.* The leapfrog energy $\frac12 v^{n+\frac12} W B^{-1} v^{n-\frac12} + \frac12
+\sigma^n W C^{-1} \sigma^n$ of a rigid box with two layers and a sphere changes by at most
+$5.4 \times 10^{-9}$ of itself over 3 s after the source stops (orders 4 and 8, optimised):
+a random walk, no trend. The 9.4 s soft-sediment run under water drains to
+$3.3 \times 10^{-6}$ (order 4) and $1.3 \times 10^{-6}$ (order 8) of its peak.
+
+*The layers by thickness*, as the largest difference from a run in a box too large to
+return anything, over the direct wave's peak:
+
+| Nodes | 5 | 8 | 10 | 12 | 16 | 20 | 24 | 30 |
+|---|---|---|---|---|---|---|---|---|
+| No free surface | 4.0e-3 | 7.0e-4 | 1.7e-4 | 8.7e-5 | 1.4e-5 | 6.8e-6 | 4.2e-6 | 2.4e-6 |
+| A free surface | 1.0e-2 | 3.4e-3 | 1.9e-3 | 1.1e-3 | 3.6e-4 | 1.7e-4 | 8.7e-5 | 3.3e-5 |
+| A free surface, `pml_sponge = 0` | 3.6e-3 | 6.3e-4 | 1.5e-4 | 7.7e-5 | 1.4e-5 | 5.9e-6 | 3.6e-6 | 2.0e-6 |
+
+**Along a free surface the plain damping is the whole of the layers' extra reflection**: 28
+times at the default 20 nodes. Without it the layers reflect what they do with no free
+surface. (LOH.1, the entry above, shows the same damping on trapped surface waves.)
+
+*A planar interface* and *Lamb's problem* repeat `just interfaces` and `just accuracy` for
+the report, with the orders fitted. Reflected plane waves on three grids: midway between
+nodes 0.72% (P) and 7.5% (S) at orders 1.96 and 2.02; on a node, sampled at the nodes, 35%
+and 57% at orders 1.00 and 0.96; band-limited 1.2% and 12.6% at 1.84 and 1.90, a quarter of a
+node off the same. Lamb's problem from 10 m to 2.5 m (10.6 to 42 points per Rayleigh
+wavelength), four receivers: mirrored 15.5–28.2% down to 3.3–3.8%, at orders of only
+1.12–1.47; with `surface_slope` 14.6–27.2% down to 1.3–2.2%, at 1.77–1.81. At 330 m the
+mirrored Rayleigh wave is 1.24% of its travel time early at 10 m and 0.09% at 2.5 m (second
+order), but its largest swing is 4.9%, 5.8%, 5.4%, 4.5% and 3.3% too large: the kink's
+excess, which is what holds the mirror's order below two.
+
+*Identities* (the physics tests, recorded): reciprocity $\le 7.8 \times 10^{-7}$ mirrored
+and $1.1 \times 10^{-6}$ with the slope; the dot-product test $\le 9.6 \times 10^{-8}$ over 18
+cases; gradients against extrapolated differences $\le 7.4 \times 10^{-5}$ (plain central
+differences 0.3–4%); Born $\le 1.6 \times 10^{-4}$ and its transpose $\le 1.6 \times 10^{-7}$;
+Hessian products $\le 6.3 \times 10^{-5}$ with Gauss–Newton 1.5–4.0% apart; the rebuilt field
+$\le 1.8 \times 10^{-6}$ and its gradient $\le 6.2 \times 10^{-7}$.
+
+*A GPU against the CPU* on gauss: three forward runs (`examples/explosion.toml`,
+`examples/layered.toml`, the tutorial's 2D run), the tutorial's gradient and its
+five-iteration inversion with `reconstruct = false`: 20 arrays, 3.3 MB, every byte the
+same, and so are the gradient's misfit and the inversion's misfit, step, trials and largest
+change at each iteration.
+
+**Decision.** The studies stay ignored tests that the report's generator runs; their
+reduced results are `report/data/verification/`, and `report/sections/verification.tex`
+reads every number from them. A convergence study here uses a wavelet delayed by $1.6/f_0$
+and thick layers. `pml_sponge` stays on by default (stability under soft sediments), with
+its cost now measured for body waves as well as for LOH.1's surface waves. The mirror stays
+the default free surface; the report states its order as measured, 1.1–1.5, not as second.
+
+**Reproduce.** `just verification <test>` writes one study's tables into
+`out/report/<study>/` (`just verification` all twelve, about 75 minutes on 4 cores, of which
+`convergence_in_time` 32 and `convergence_in_space` 23). For the report's data: `just
+report-run verification/<name>` at a clean commit, or `just report-run --stale`.
+`verification/gpu` needs an NVIDIA card: on the host, with the solver built in the
+container, `PATH=$PWD/target/release:$PATH python3 report/report.py run verification/gpu
+--no-build`.
+
 ## Open questions
 
 - **A test that discriminates the misfits.** The slow start (2026-11-21) left the deep model
