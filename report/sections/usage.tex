@@ -579,9 +579,9 @@ record past the time that matters. The configuration here runs for twice the
 \subsection{Other machines}
 \label{sec:usage:machines}
 
-The commands above run anywhere the container does. Three other places are worth knowing,
-though we have not run them for this report, since they need hardware a reader may not have.
-The research log in \file{docs/research-log.md} holds the measurements behind them.
+The commands above run anywhere the container does. Three other places are worth knowing.
+They need hardware a reader may not have, so the tutorial does not run them. The research
+log in \file{docs/research-log.md} holds the measurements behind them.
 
 On a Mac with Apple silicon, the container is a virtual machine with part of the host's
 cores and memory. Running \code{just in mac} builds the program for macOS, and the host then
@@ -589,9 +589,12 @@ runs \code{out/mac/vibe-rations} with all of its cores.
 
 On a machine with an NVIDIA GPU, \code{vibe-rations run <config> --gpu} takes every time
 step on the card. With the same flag, \code{gradient} and \code{invert} compute their
-gradients there too. The repository's tests step the GPU's kernels against the CPU's and
-compare every value, and the results are reported to be the same bit for bit
-(\cref{sec:numerics:backends}).
+gradients there too. The results are the CPU's byte for byte
+(\cref{sec:verification:gpu}).
+
+A card which is not NVIDIA's can run the same kernels through OpenCL, with
+\code{--gpu=opencl}. Such a card need not keep the CPU's arithmetic. The run therefore
+tests it first, and says in \file{run.json} what it found (\cref{sec:numerics:backends}).
 
 A larger machine can also do the computing for a smaller one. It runs
 \code{vibe-rations serve}, and \code{vibe-rations run <config> --remote <host>} sends it the

@@ -57,7 +57,7 @@ Adjoint & the forward solver, stepped in reverse order & \code{gradient}, \code{
 Gradient & discrete correlations, with the forward field replayed or rebuilt &
   & \ref{sec:numerics:gradient}, \ref{sec:numerics:reverse} \\
 Hessian & products by a Born run and a second adjoint run & & \ref{sec:numerics:hessian} \\
-Hardware & threads and AVX2 on a CPU, or an NVIDIA GPU &
+Hardware & threads and AVX2 on a CPU, or a GPU through CUDA or OpenCL &
   \code{--gpu} on \code{run}, \code{gradient}, \code{invert} &
   \ref{sec:numerics:backends} \\
 \bottomrule
@@ -1351,10 +1351,13 @@ inversion reaches them through \code{Inversion::gauss_newton_product} and
 The step \eqref{eq:numerics:step} is the same arithmetic at every node, which suits both the
 vector units of a CPU and a GPU. This subsection describes how the solver runs it on each.
 
-One rule governs both, which is that every backend gives the same bits. A result then does
-not depend on the number of threads, the vector unit, or the card which computed it. A
-faster backend can also be tested against the plain one with no tolerance. The operating
-system is the one exception we know of, which \cref{sec:reproducibility:exact} describes.
+One rule governs both, which is that every backend gives the same bits by default. A result
+then does not depend on the number of threads, the vector unit, or the card which computed
+it. A faster backend can also be tested against the plain one with no tolerance.
+
+We know of three exceptions. The operating system is one, which
+\cref{sec:reproducibility:exact} describes. The other two are an option on the command line
+and the driver of a card, and this subsection describes both.
 
 \paragraph{Single precision.} All fields are 32-bit floats, which halves the memory and the
 memory traffic of double precision. The update loops are limited by memory bandwidth, so
@@ -1376,6 +1379,11 @@ and the copy of the loops. The tests
 \code{the_avx2_loops_step_as_the_plain_ones_bit_for_bit} check this, and
 \cref{tab:reproducibility:determinism} repeats the check on whole runs.
 
+A third copy of the loops does fuse a product into the sum it feeds, and it runs only when
+\code{run --fma} asks for it. Its results are close to the default's and no longer the same
+bits, so it is not the default. The test
+\code{the_fused_loops_stay_close_to_the_plain_ones} bounds the difference.
+
 \paragraph{A GPU.} With \code{run --gpu} the whole step runs on an NVIDIA GPU, with one
 thread per node. Staggered-grid schemes have run on GPUs for some time
 \citep{michea2010}, and clusters of CPUs before that \citep{bohlen2002}. Our kernels are
@@ -1395,11 +1403,24 @@ On any machine, two tests compare it with the CPU's, namely
 \code{an_inversion_on_the_kernels_is_the_cpus_bit_for_bit}. On a machine with a card,
 \code{a_gpu_makes_the_solvers_gradient_bit_for_bit} does the same on the GPU.
 
+\paragraph{Other cards.} The kernel source is OpenCL C as well as CUDA C, so
+\code{--gpu=opencl} runs the same kernels on a card whose driver brings OpenCL. A driver
+need not keep the CPU's arithmetic. It may fuse a product into a sum, round a quotient
+loosely, or lack denormal numbers. The solver therefore tests the arithmetic of a card when
+it opens it, and \file{run.json} says what it found.
+
+Only a card which passes that test is expected to give the CPU's bits. The research log
+records two cards so far. On an NVIDIA card the files of a run through OpenCL are those
+through CUDA and those of the CPU, byte for byte. On the GPU of an Apple M1 Max they are
+not, and we have not found the cause. That GPU also lacks double precision, so it computes
+no gradients.
+
 \paragraph{In the code.} The bands live in \file{src/solver.rs} and the choice of loops in
 \file{src/simd.rs}. The environment variable \code{VIBE_RATIONS_SIMD=off} selects the plain
-loops. \file{src/cuda.rs} and \file{src/cuda/kernels.cu} hold the GPU backend, and
-\file{src/cuda/replay.rs} holds the gradient on it. The research log
-(\file{docs/research-log.md}) records the measured speeds of each.
+loops, and \code{VIBE_RATIONS_SIMD=fma} the fused ones. \file{src/cuda.rs} and
+\file{src/cuda/kernels.cu} hold the GPU backend, \file{src/cuda/replay.rs} holds the
+gradient on it, and \file{src/cuda/opencl.rs} reaches a card through OpenCL. The research
+log (\file{docs/research-log.md}) records the measured speeds of each.
 
 \subsection{Exact and approximate}
 \label{sec:numerics:exact}

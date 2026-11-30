@@ -31,7 +31,8 @@ in 3D or, on a grid one node across, in 2D.
 Around the forward solver it has what an inversion needs. There is an adjoint run, with
 gradients with respect to $\vp$, $\vs$, and $\rho$ and several misfit functions. There are
 also Born and Hessian-vector products, and a preconditioned L-BFGS inversion. The solver is
-written in Rust and runs on CPUs, on an NVIDIA GPU, and in a web browser as WebAssembly.
+written in Rust and runs on CPUs, on GPUs through CUDA or OpenCL, and in a web browser as
+WebAssembly.
 
 The report has four aims. We first teach the solver's use in \cref{sec:usage}, a tutorial
 which starts from a fresh clone of the repository. Next, we state the method.
