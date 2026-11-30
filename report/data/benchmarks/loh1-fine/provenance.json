@@ -2,11 +2,11 @@
   "experiment": "benchmarks/loh1-fine",
   "title": "LOH.1 on finer grids",
   "tier": "heavy",
-  "commit": "02adc4af53a057a84455d6d52b9f23a51fcf4c65",
-  "commit_date": "2026-11-30T16:14:05+00:00",
+  "commit": "608d257bbebbf2083db1aca23554c3027e2e1c33",
+  "commit_date": "2026-11-30T22:21:39+00:00",
   "dirty": [],
   "sources": {
-    "src": "bf551a2baa0beeb5f63b5fe7460279c5a5b9b47e",
+    "src": "9e9fee1bb50a1c05b4f2dd765eb374d62d9e0de1",
     "Cargo.toml": "107f038e16b2b27e296fe506d55fbbfaf89aef8c",
     "Cargo.lock": "efddc5699461ceb705d12d4c5ed663d76e18a97e",
     "rust-toolchain.toml": "16b999867609bbdf6a9de66fae29f9460fc9ec8b",
@@ -16,7 +16,7 @@
     "report/experiments/benchmarks/loh1.py": "167a0ca490dc39e6ef9238a2796d0a62e5431803",
     "report/reportlib": "211ac04682f97ee04e7dfbd517394073ddb03fdb"
   },
-  "date": "2026-11-30T17:16:44Z",
+  "date": "2026-11-30T23:22:55Z",
   "machine": {
     "label": "",
     "cpu": "Intel(R) Xeon(R) Processor @ 2.10GHz",
@@ -33,30 +33,30 @@
     },
     {
       "run": "python3 report/experiments/benchmarks/loh1.py run report/build/raw/benchmarks/loh1-fine h33",
-      "seconds": 1046.5
+      "seconds": 890.9
     },
     {
       "run": "python3 report/experiments/benchmarks/loh1.py run report/build/raw/benchmarks/loh1-fine h25",
-      "seconds": 2689.0
+      "seconds": 2773.4
     },
     {
       "run": "python3 report/experiments/benchmarks/loh1.py reduce report/build/raw/benchmarks/loh1-fine report/data/benchmarks/loh1-fine h33 h25",
-      "seconds": 5.6
+      "seconds": 5.3
     }
   ],
-  "seconds": 3741.1,
+  "seconds": 3669.6,
   "files": {
     "grids.csv": {
-      "bytes": 404,
-      "sha256": "bc29e709036dcaf60deb910028706449767fd95f43f25dcf76d6e90253d9e430"
+      "bytes": 403,
+      "sha256": "b8296dce45e860ba62441153e0e42cd12a81f0bb81a4ddda5731f8230c3687ab"
     },
     "traces.csv": {
       "bytes": 55515,
       "sha256": "10fb3f7aff96cfcce332994c450f44069ddf3b771e57930ff74f7c8a1fb35ad7"
     },
     "values.json": {
-      "bytes": 1029,
-      "sha256": "c11d3dec25c2ba868fab1ef648db6ada1499863ae91818cb6c3dca1c6bd4486f"
+      "bytes": 1028,
+      "sha256": "f5ad26244cab667c1a3b0752daa398411474e745bd38be39eeac5fcb2bd1dae4"
     }
   }
 }
