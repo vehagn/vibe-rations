@@ -1,0 +1,12 @@
+# The physics tests themselves (`just physics`, part of what must pass before every commit),
+# which record what they measure for the report: reciprocity, the adjoint's dot-product test,
+# the rebuilt wavefield, and the gradient, the Born run and the Hessian against finite
+# differences. The command fails if any tolerance is exceeded, so these data exist only for a
+# commit that passes.
+
+title = "The physics tests: reciprocity, the adjoint, and the derivatives against finite differences"
+tier = "study"
+depends = ["tests/physics.rs", "tests/common"]
+
+[[command]]
+run = "cargo test --release --test physics -- --nocapture --test-threads 1"

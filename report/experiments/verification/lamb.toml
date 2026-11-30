@@ -1,0 +1,10 @@
+# Lamb's problem: a vertical force on the free surface of a Poisson solid against Pekeris's
+# closed form (tests/common/lamb.rs), on grids from 10 m to 2.5 m, with the fields mirrored
+# across the surface and continued with their slope.
+
+title = "A vertical force on a free surface against Pekeris's solution of Lamb's problem"
+tier = "study"
+depends = ["tests/verification.rs", "tests/common"]
+
+[[command]]
+run = "cargo test --release --test verification lambs_problem -- --ignored --exact --nocapture --test-threads 1"

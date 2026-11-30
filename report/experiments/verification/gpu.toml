@@ -1,0 +1,59 @@
+# The same runs made on the CPU and on an NVIDIA GPU (`--gpu`), compared byte for byte: three
+# forward runs, and the tutorial's gradient and inversion with the forward field replayed from
+# checkpoints, as the GPU does it. The dev container sees no GPU, so build there
+# (`cargo build --release`) and run this on the host:
+# `PATH=$PWD/target/release:$PATH python3 report/report.py run verification/gpu --no-build`.
+
+title = "Runs, a gradient and an inversion on an NVIDIA GPU against the CPU's, byte for byte"
+tier = "heavy"
+needs = "an NVIDIA GPU with its driver and NVRTC; the solver built beforehand (--no-build)"
+depends = [
+  "examples/explosion.toml",
+  "examples/layered.toml",
+  "report/experiments/usage/plane/explosion.toml",
+  "report/experiments/usage/inversion",
+  "report/reportlib",
+]
+
+[[command]]
+run = "vibe-rations run examples/explosion.toml --out {raw}/explosion-cpu --quiet"
+
+[[command]]
+run = "vibe-rations run examples/explosion.toml --out {raw}/explosion-gpu --quiet --gpu"
+
+[[command]]
+run = "vibe-rations run examples/layered.toml --out {raw}/layered-cpu --quiet"
+
+[[command]]
+run = "vibe-rations run examples/layered.toml --out {raw}/layered-gpu --quiet --gpu"
+
+[[command]]
+run = "vibe-rations run report/experiments/usage/plane/explosion.toml --out {raw}/plane-cpu --quiet"
+
+[[command]]
+run = "vibe-rations run report/experiments/usage/plane/explosion.toml --out {raw}/plane-gpu --quiet --gpu"
+
+[[command]]
+run = "python3 report/experiments/verification/gpu.py configs {raw}"
+
+[[command]]
+run = "vibe-rations run {raw}/truth.toml --out {raw}/observed --quiet"
+
+[[command]]
+run = "vibe-rations gradient {raw}/start.toml --observed {raw}/observed --out {raw}/gradient-cpu"
+
+[[command]]
+run = "vibe-rations gradient {raw}/start.toml --observed {raw}/observed --out {raw}/gradient-gpu --gpu"
+
+[[command]]
+run = "vibe-rations run --shots {raw}/truth.toml --out {raw}/shots --quiet"
+
+[[command]]
+run = "vibe-rations invert {raw}/start.toml --out {raw}/inversion-cpu"
+
+[[command]]
+run = "vibe-rations invert {raw}/start.toml --out {raw}/inversion-gpu --gpu"
+output = "invert_gpu.txt"
+
+[[command]]
+run = "python3 report/experiments/verification/gpu.py compare {raw} {data}"
