@@ -2,11 +2,11 @@
   "experiment": "reproducibility/determinism",
   "title": "The same run three ways: all threads, one thread, and without AVX2",
   "tier": "quick",
-  "commit": "d006bb881eefceac9fcc9cbe1acfd48ba4ddede1",
-  "commit_date": "2026-11-30T06:19:24+00:00",
+  "commit": "c6004d50a6da366519eba6f950ed9d325407c090",
+  "commit_date": "2026-11-30T11:14:36+00:00",
   "dirty": [],
   "sources": {
-    "src": "7dbacccaf26952ed1ccc469e8239f6376fac0466",
+    "src": "bf551a2baa0beeb5f63b5fe7460279c5a5b9b47e",
     "Cargo.toml": "107f038e16b2b27e296fe506d55fbbfaf89aef8c",
     "Cargo.lock": "efddc5699461ceb705d12d4c5ed663d76e18a97e",
     "rust-toolchain.toml": "16b999867609bbdf6a9de66fae29f9460fc9ec8b",
@@ -14,7 +14,7 @@
     "report/experiments/reproducibility/determinism.toml": "1fd48ba5ec0390f8ab643060a0dfcd4061f9e23e",
     "examples/explosion.toml": "914dbcb2bb97fc05989c590208823c8cf9c41e0b"
   },
-  "date": "2026-11-30T06:20:16Z",
+  "date": "2026-11-30T11:17:08Z",
   "machine": {
     "label": "",
     "cpu": "Intel(R) Xeon(R) Processor @ 2.10GHz",
@@ -27,22 +27,22 @@
   "commands": [
     {
       "run": "vibe-rations run examples/explosion.toml --out report/build/raw/reproducibility/determinism/threads-all --quiet",
-      "seconds": 4.9
+      "seconds": 6.1
     },
     {
       "run": "vibe-rations run examples/explosion.toml --out report/build/raw/reproducibility/determinism/threads-one --quiet --threads 1",
-      "seconds": 15.3
+      "seconds": 15.1
     },
     {
       "run": "VIBE_RATIONS_SIMD=off vibe-rations run examples/explosion.toml --out report/build/raw/reproducibility/determinism/plain-loops --quiet",
-      "seconds": 5.1
+      "seconds": 6.1
     },
     {
       "run": "python3 report/experiments/reproducibility/determinism.py report/build/raw/reproducibility/determinism report/data/reproducibility/determinism",
       "seconds": 0.0
     }
   ],
-  "seconds": 25.3,
+  "seconds": 27.3,
   "files": {
     "hashes.csv": {
       "bytes": 239,

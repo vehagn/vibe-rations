@@ -1,0 +1,34 @@
+% A gradient run: the forward run keeps checkpoints, and the adjoint run goes back through the
+% steps. Each segment of the forward field is replayed from its checkpoint just before the
+% adjoint run needs it.
+\begin{tikzpicture}[x=1.02cm, y=1cm, >=Stealth,
+    lab/.style={font=\footnotesize, inner sep=1.5pt},
+    run/.style={->, line width=1.1pt, #1},
+    cp/.style={rectangle, fill=vrblue, inner sep=2.2pt},
+    tick/.style={black!45, line width=0.4pt}]
+  % Step axis.
+  \draw[tick, ->] (0,-0.3) -- (12.6,-0.3) node[lab, right] {step};
+  \foreach \x/\l in {0/0, 3/k, 6/2k, 9/3k, 12/N}
+    \draw[tick] (\x,-0.22) -- (\x,-0.38) node[lab, below] {$\l$};
+  % 1. The forward run with its checkpoints.
+  \node[lab, anchor=east] at (-0.25,3.4) {1.\ forward run};
+  \draw[run=vrblue] (0,3.4) -- (12,3.4);
+  \foreach \x in {0,3,6,9} \node[cp] at (\x,3.4) {};
+  \node[lab, above=3pt, vrblue!80!black] at (4.5,3.4) {a checkpoint of the whole state every $k$ steps};
+  % 2. The adjoint run, right to left.
+  \node[lab, anchor=east] at (-0.25,0.6) {2.\ adjoint run};
+  \draw[run=vrorange] (12,0.6) -- (0,0.6);
+  \node[lab, above=2pt, vrorange!80!black] at (10.5,0.6) {from the residuals};
+  % The segment in use.
+  \fill[vrblue!10] (6,1.55) rectangle (9,2.75);
+  \draw[run=vrblue, line width=0.8pt] (6.1,2.4) -- (8.9,2.4);
+  \draw[run=vrblue, line width=0.8pt, densely dashed] (8.9,1.9) -- (6.1,1.9);
+  \node[cp] at (6,2.4) {};
+  \node[lab, anchor=west, text width=3.2cm, align=left] at (9.2,2.15)
+    {a segment replayed from its checkpoint and kept, then read backwards};
+  \draw[black!55, line width=0.5pt, densely dotted] (7.5,1.9) -- (7.5,0.6);
+  \node[circle, draw=black, fill=white, line width=0.6pt, inner sep=1.8pt] at (7.5,0.6) {};
+  \node[lab, anchor=east, text width=5.2cm, align=right] at (5.75,2.15)
+    {forward step $n$ meets adjoint step $m = N - 1 - n$, and their product is added to
+     the gradient};
+\end{tikzpicture}
