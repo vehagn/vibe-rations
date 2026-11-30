@@ -168,24 +168,9 @@ pub fn line_search(
     project: impl Fn(&mut [f64]),
     mut value: impl FnMut(&[f64]) -> Result<f64>,
 ) -> Result<Option<Step>> {
-    // Unknowns a small step down the gradient leaves where they are: pinned to a bound.
-    let largest_g = g.iter().fold(0.0f64, |m, v| m.max(v.abs()));
-    if largest_g == 0.0 {
+    let Some(pinned) = pinned_unknowns(x, g, &project) else {
         return Ok(None);
-    }
-    let mut probe: Vec<f64> = x
-        .iter()
-        .zip(g)
-        .map(|(x, g)| x - 1e-6 * g / largest_g)
-        .collect();
-    project(&mut probe);
-    // (A zero gradient also leaves an unknown in place, but no bound holds it there.)
-    let pinned: Vec<bool> = probe
-        .iter()
-        .zip(x)
-        .zip(g)
-        .map(|((p, x), g)| p == x && *g != 0.0)
-        .collect();
+    };
     let reduced: Vec<f64> = g
         .iter()
         .zip(&pinned)
@@ -220,47 +205,21 @@ pub fn line_search(
             let scale = cap / largest;
             d.iter_mut().for_each(|v| *v *= scale);
         }
-        const ARMIJO: f64 = 1e-4;
-        let mut alpha = 1.0;
-        for _ in 0..8 {
-            trials += 1;
-            let mut t: Vec<f64> = x.iter().zip(&d).map(|(a, b)| a + alpha * b).collect();
-            project(&mut t);
-            let s: Vec<f64> = t.iter().zip(x).map(|(a, b)| a - b).collect();
-            // What the gradient predicts for the step actually taken, after projection.
-            let predicted = dot(g, &s);
-            let ft = match value(&t) {
-                Ok(v) if v.is_finite() => v,
-                Ok(_) => {
-                    alpha *= 0.5;
-                    continue;
-                }
-                Err(e) => {
-                    errors += 1;
-                    last_error = Some(e);
-                    alpha *= 0.5;
-                    continue;
-                }
-            };
-            if predicted < 0.0 && ft <= f + ARMIJO * predicted {
-                return Ok(Some(Step {
-                    x: t,
-                    value: ft,
-                    length: alpha,
-                    trials,
-                    restarted,
-                }));
-            }
-            // The minimum of the parabola through f, its slope and ft, kept within [0.1, 0.5]
-            // of the step that failed.
-            let slope = predicted / alpha;
-            let curvature = ft - f - slope * alpha;
-            let next = if curvature > 0.0 && slope < 0.0 {
-                -slope * alpha * alpha / (2.0 * curvature)
-            } else {
-                0.5 * alpha
-            };
-            alpha = next.clamp(0.1 * alpha, 0.5 * alpha);
+        let mut tries = Tries::default();
+        if let Some((t, value, length)) = armijo(x, f, g, &d, &project, &mut value, &mut tries) {
+            trials += tries.trials;
+            return Ok(Some(Step {
+                x: t,
+                value,
+                length,
+                trials,
+                restarted,
+            }));
+        }
+        trials += tries.trials;
+        errors += tries.errors;
+        if tries.last_error.is_some() {
+            last_error = tries.last_error;
         }
         if lbfgs.is_empty() {
             break;
@@ -272,6 +231,194 @@ pub fn line_search(
         Some(e) if errors == trials => Err(e),
         _ => Ok(None),
     }
+}
+
+/// What a search along one direction tried.
+#[derive(Default)]
+struct Tries {
+    trials: usize,
+    errors: usize,
+    last_error: Option<anyhow::Error>,
+}
+
+/// Unknowns a small step down the gradient `g` leaves where they are at `x`: pinned to a bound.
+/// None if the gradient vanishes.
+fn pinned_unknowns(x: &[f64], g: &[f64], project: impl Fn(&mut [f64])) -> Option<Vec<bool>> {
+    let largest_g = g.iter().fold(0.0f64, |m, v| m.max(v.abs()));
+    if largest_g == 0.0 {
+        return None;
+    }
+    let mut probe: Vec<f64> = x
+        .iter()
+        .zip(g)
+        .map(|(x, g)| x - 1e-6 * g / largest_g)
+        .collect();
+    project(&mut probe);
+    // (A zero gradient also leaves an unknown in place, but no bound holds it there.)
+    Some(
+        probe
+            .iter()
+            .zip(x)
+            .zip(g)
+            .map(|((p, x), g)| p == x && *g != 0.0)
+            .collect(),
+    )
+}
+
+/// Armijo backtracking from `x` (value `f`, gradient `g`) along `d`, its trials projected by
+/// `project`: up to eight, each shortened by quadratic interpolation. The point, its value and
+/// the fraction of `d` taken, or None.
+fn armijo(
+    x: &[f64],
+    f: f64,
+    g: &[f64],
+    d: &[f64],
+    project: impl Fn(&mut [f64]),
+    mut value: impl FnMut(&[f64]) -> Result<f64>,
+    tries: &mut Tries,
+) -> Option<(Vec<f64>, f64, f64)> {
+    const ARMIJO: f64 = 1e-4;
+    let mut alpha = 1.0;
+    for _ in 0..8 {
+        tries.trials += 1;
+        let mut t: Vec<f64> = x.iter().zip(d).map(|(a, b)| a + alpha * b).collect();
+        project(&mut t);
+        let s: Vec<f64> = t.iter().zip(x).map(|(a, b)| a - b).collect();
+        // What the gradient predicts for the step actually taken, after projection.
+        let predicted = dot(g, &s);
+        let ft = match value(&t) {
+            Ok(v) if v.is_finite() => v,
+            Ok(_) => {
+                alpha *= 0.5;
+                continue;
+            }
+            Err(e) => {
+                tries.errors += 1;
+                tries.last_error = Some(e);
+                alpha *= 0.5;
+                continue;
+            }
+        };
+        if predicted < 0.0 && ft <= f + ARMIJO * predicted {
+            return Some((t, ft, alpha));
+        }
+        // The minimum of the parabola through f, its slope and ft, kept within [0.1, 0.5]
+        // of the step that failed.
+        let slope = predicted / alpha;
+        let curvature = ft - f - slope * alpha;
+        let next = if curvature > 0.0 && slope < 0.0 {
+            -slope * alpha * alpha / (2.0 * curvature)
+        } else {
+            0.5 * alpha
+        };
+        alpha = next.clamp(0.1 * alpha, 0.5 * alpha);
+    }
+    None
+}
+
+/// Which Hessian a truncated Newton step solves with.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum Curvature {
+    /// JᵀWJ ([`Inversion::gauss_newton_product`]): positive semi-definite.
+    GaussNewton,
+    /// The whole Hessian, its second-order terms included ([`Inversion::hessian_product`]).
+    Full,
+}
+
+/// A truncated Newton step's inner solve: the direction and how it was found.
+#[derive(Clone, Debug, Serialize)]
+pub struct Inner {
+    #[serde(skip)]
+    pub direction: Vec<f64>,
+    /// Hessian products computed.
+    pub products: usize,
+    /// √(rᵀPr / gᵀPg) at the end, r = Hd + g.
+    pub residual: f64,
+    /// Whether it stopped on a direction of zero or negative curvature.
+    pub negative_curvature: bool,
+    /// pᵀHp / pᵀp for each search direction p: Rayleigh quotients of the Hessian.
+    pub curvatures: Vec<f64>,
+    /// The quadratic model's change for the direction, gᵀd + ½dᵀHd.
+    pub predicted: f64,
+}
+
+/// Solves H d = -g approximately by preconditioned conjugate gradients from d = 0 (Nocedal &
+/// Wright 2006, algorithm 7.1, with a preconditioner; Métivier et al. 2013), `product`
+/// applying H. `pinned` unknowns are held at zero in every direction and product, so the
+/// solve is on the free ones. It stops when √(rᵀPr) falls below `tolerance` times √(gᵀPg),
+/// after `max_products` products, or on a direction p with pᵀHp ≤ 0: then the direction
+/// found so far, or -Pg if that is the first.
+pub fn truncated_cg(
+    g: &[f64],
+    pinned: &[bool],
+    preconditioner: Option<&[f64]>,
+    max_products: usize,
+    tolerance: f64,
+    mut product: impl FnMut(&[f64]) -> Result<Vec<f64>>,
+) -> Result<Inner> {
+    let n = g.len();
+    let free = |v: &mut [f64]| {
+        v.iter_mut()
+            .zip(pinned)
+            .filter(|(_, p)| **p)
+            .for_each(|(v, _)| *v = 0.0);
+    };
+    let precondition = |v: &[f64]| -> Vec<f64> {
+        let mut z = v.to_vec();
+        if let Some(p) = preconditioner {
+            z.iter_mut().zip(p).for_each(|(z, p)| *z *= p);
+        }
+        free(&mut z);
+        z
+    };
+    let mut r = g.to_vec();
+    free(&mut r);
+    let mut z = precondition(&r);
+    let mut rz = dot(&r, &z);
+    let start = rz.sqrt();
+    let mut d = vec![0.0; n];
+    let mut dhd = 0.0;
+    let mut p: Vec<f64> = z.iter().map(|z| -z).collect();
+    let mut inner = Inner {
+        direction: Vec::new(),
+        products: 0,
+        residual: 1.0,
+        negative_curvature: false,
+        curvatures: Vec::new(),
+        predicted: 0.0,
+    };
+    while start > 0.0 && inner.products < max_products {
+        let mut hp = product(&p)?;
+        free(&mut hp);
+        inner.products += 1;
+        let php = dot(&p, &hp);
+        inner.curvatures.push(php / dot(&p, &p));
+        if php <= 0.0 {
+            inner.negative_curvature = true;
+            if inner.products == 1 {
+                d = p;
+            }
+            break;
+        }
+        let alpha = rz / php;
+        // dᵀHd for the new d, from the old one: p is H-conjugate to d.
+        dhd += alpha * alpha * php;
+        axpy(&mut d, alpha, &p);
+        axpy(&mut r, alpha, &hp);
+        z = precondition(&r);
+        let rz_new = dot(&r, &z);
+        inner.residual = rz_new.max(0.0).sqrt() / start;
+        if inner.residual <= tolerance {
+            break;
+        }
+        let beta = rz_new / rz;
+        rz = rz_new;
+        p.iter_mut().zip(&z).for_each(|(p, z)| *p = -z + beta * *p);
+    }
+    inner.predicted = dot(g, &d) + 0.5 * dhd;
+    inner.direction = d;
+    Ok(inner)
 }
 
 fn dot(a: &[f64], b: &[f64]) -> f64 {
@@ -1394,6 +1541,141 @@ impl Inversion {
         Ok(Some(it))
     }
 
+    /// One truncated Newton iteration in place of L-BFGS's: the direction from
+    /// [`truncated_cg`] on `curvature`'s Hessian products at the model as it stands (at most
+    /// `max_products`, to a relative residual of `tolerance`), preconditioned as L-BFGS's,
+    /// scaled so that no value changes by more than `max_step`; Armijo backtracking along it
+    /// from the whole step; then the gradient at the accepted model. L-BFGS's memory is left
+    /// alone. None if no step lowers the misfit, with the inner solve.
+    pub fn newton_iterate(
+        &mut self,
+        curvature: Curvature,
+        max_products: usize,
+        tolerance: f64,
+    ) -> Result<(Option<Iteration>, Inner)> {
+        let project = |t: &mut [f64]| self.project(t);
+        let Some(pinned) = pinned_unknowns(&self.x, &self.g, project) else {
+            let inner = truncated_cg(&self.g, &[], None, 0, tolerance, |_| unreachable!())?;
+            return Ok((None, inner));
+        };
+        let model = self.model.clone();
+        let inner = truncated_cg(
+            &self.g,
+            &pinned,
+            self.preconditioner.as_deref(),
+            max_products,
+            tolerance,
+            |v| match curvature {
+                Curvature::GaussNewton => self.gauss_newton_product(&model, v),
+                Curvature::Full => self.hessian_product(&model, v),
+            },
+        )?;
+        let mut d = inner.direction.clone();
+        let largest = d.iter().fold(0.0f64, |m, v| m.max(v.abs()));
+        if largest == 0.0 || dot(&self.g, &d) >= 0.0 {
+            return Ok((None, inner));
+        }
+        if largest > self.limits.max {
+            let scale = self.limits.max / largest;
+            d.iter_mut().for_each(|v| *v *= scale);
+        }
+        let mut tries = Tries::default();
+        let found = {
+            let this = &*self;
+            armijo(
+                &this.x,
+                this.misfit,
+                &this.g,
+                &d,
+                |t| this.project(t),
+                |t| this.misfit_of(&this.model_at(t)),
+                &mut tries,
+            )
+        };
+        let Some((x, _, length)) = found else {
+            return match tries.last_error {
+                Some(e) if tries.errors == tries.trials => Err(e),
+                _ => Ok((None, inner)),
+            };
+        };
+        let model = self.model_at(&x);
+        let extra = 8 * x.len() + model.memory_bytes();
+        let Evaluation {
+            misfit,
+            gradient,
+            illumination,
+            memory_bytes,
+        } = self.evaluate_holding(&model, extra)?;
+        self.memory_bytes = self.memory_bytes.max(memory_bytes);
+        ensure!(
+            misfit.is_finite(),
+            "the misfit isn't finite after iteration {}",
+            self.iteration + 1
+        );
+        let largest_change = x
+            .iter()
+            .zip(&self.x)
+            .map(|(a, b)| ((1.0 + a) / (1.0 + b) - 1.0).abs())
+            .fold(0.0, f64::max);
+        self.preconditioner = self.preconditioner_for(&illumination);
+        self.x = x;
+        self.g = gradient;
+        self.misfit = misfit;
+        self.model = model;
+        self.iteration += 1;
+        let it = Iteration {
+            iteration: self.iteration,
+            stage: self.stage,
+            misfit,
+            step: length,
+            trials: tries.trials,
+            largest_change,
+            memory: self.lbfgs.len(),
+            restarted: false,
+        };
+        self.history.push(it.clone());
+        Ok((Some(it), inner))
+    }
+
+    /// Holds the model fixed at every node `keep` turns down, besides those `fixed_above` and
+    /// `fixed_below` hold: for a study whose free region isn't a range of depths. Then the
+    /// gradient and preconditioner afresh for the unknowns left (one gradient run per shot),
+    /// and L-BFGS's memory dropped. The model must not have moved from the start.
+    pub fn hold(&mut self, keep: impl Fn(usize) -> bool) -> Result<()> {
+        ensure!(
+            self.iteration == 0,
+            "the free nodes change only before the first iteration"
+        );
+        let mut mask = Vec::with_capacity(self.x.len());
+        for (_, nodes) in &mut self.free {
+            mask.extend(nodes.iter().map(|&n| keep(n)));
+            nodes.retain(|&n| keep(n));
+        }
+        let mut kept = mask.iter();
+        self.x.retain(|_| *kept.next().unwrap());
+        if let Some(h) = &mut self.hessian_diagonal {
+            let mut kept = mask.iter();
+            h.retain(|_| *kept.next().unwrap());
+        }
+        self.lbfgs.clear();
+        let e = self.evaluate(&self.model)?;
+        self.memory_bytes = self.memory_bytes.max(e.memory_bytes);
+        self.misfit = e.misfit;
+        self.g = e.gradient;
+        self.preconditioner = self.preconditioner_for(&e.illumination);
+        Ok(())
+    }
+
+    /// The gradient with respect to the unknowns at the model as it stands.
+    pub fn gradient(&self) -> &[f64] {
+        &self.g
+    }
+
+    /// The diagonal preconditioner the directions are multiplied by, if any.
+    pub fn preconditioner(&self) -> Option<&[f64]> {
+        self.preconditioner.as_deref()
+    }
+
     /// What `invert` writes after each iteration, into `out`: the model as it stands
     /// ([`Model::write`]) and `inversion.json`, with the settings, every stage begun and the
     /// misfit it started from, every iteration, the most memory held so far, and why the
@@ -1595,6 +1877,61 @@ impl Observed {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Truncated conjugate gradients: on a positive definite matrix, preconditioned or not,
+    /// they solve H d = -g in at most n products, with the quadratic model's change ½gᵀd; with
+    /// unknowns pinned they solve on the others and leave those at zero; on an indefinite
+    /// matrix whose first direction has negative curvature they return -Pg, flagged.
+    #[test]
+    fn truncated_conjugate_gradients_solve_newtons_equations() {
+        let h = [
+            [4.0, 1.0, 0.5, 0.0],
+            [1.0, 3.0, 0.2, 0.1],
+            [0.5, 0.2, 2.0, 0.3],
+            [0.0, 0.1, 0.3, 1.0],
+        ];
+        let apply = |h: [[f64; 4]; 4], v: &[f64]| -> Result<Vec<f64>> {
+            Ok(h.iter().map(|row| dot(row, v)).collect())
+        };
+        let g = [1.0, -2.0, 0.5, 3.0];
+        for p in [None, Some([0.25, 0.5, 1.0, 2.0])] {
+            let inner = truncated_cg(
+                &g,
+                &[false; 4],
+                p.as_ref().map(|p| &p[..]),
+                10,
+                1e-12,
+                |v| apply(h, v),
+            )
+            .unwrap();
+            let hd = apply(h, &inner.direction).unwrap();
+            let r: f64 = hd.iter().zip(&g).map(|(a, b)| (a + b).abs()).sum();
+            assert!(r < 1e-10, "{r}");
+            assert!(inner.products <= 4 && !inner.negative_curvature);
+            assert!((inner.predicted - 0.5 * dot(&g, &inner.direction)).abs() < 1e-12);
+        }
+        let pinned = [false, true, false, false];
+        let inner = truncated_cg(&g, &pinned, None, 10, 1e-12, |v| apply(h, v)).unwrap();
+        assert_eq!(inner.direction[1], 0.0);
+        let hd = apply(h, &inner.direction).unwrap();
+        for i in [0, 2, 3] {
+            assert!((hd[i] + g[i]).abs() < 1e-10, "{i}: {}", hd[i] + g[i]);
+        }
+        let mut indefinite = h;
+        indefinite[0][0] = -40.0;
+        let p = [0.5, 0.5, 0.5, 0.5];
+        let inner = truncated_cg(
+            &[1.0, 0.0, 0.0, 0.0],
+            &[false; 4],
+            Some(&p),
+            10,
+            1e-12,
+            |v| apply(indefinite, v),
+        )
+        .unwrap();
+        assert!(inner.negative_curvature && inner.products == 1);
+        assert_eq!(inner.direction, vec![-0.5, 0.0, 0.0, 0.0]);
+    }
 
     /// Minimises with L-BFGS and the line search as Inversion does, from `x`, returning the
     /// end point and the iterations it took.
