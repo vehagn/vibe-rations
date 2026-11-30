@@ -15,4 +15,4 @@ iteration   2: misfit 2.318085e-5 (21.1% of the stage's start), step 1.00 after 
 iteration   3: misfit 1.605312e-5 (14.6% of the stage's start), step 1.00 after 1 trial(s), largest change 0.3%
 iteration   4: misfit 9.421121e-6 (8.6% of the stage's start), step 1.00 after 1 trial(s), largest change 0.6%
 iteration   5: misfit 5.937889e-6 (5.4% of the stage's start), step 1.00 after 1 trial(s), largest change 0.4%
-wrote report/build/raw/verification/gpu/inversion-gpu
+wrote report/build/raw/verification/gpu/inversion-cuda

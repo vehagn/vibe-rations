@@ -1,12 +1,15 @@
-# The same runs made on the CPU and on an NVIDIA GPU (`--gpu`), compared byte for byte: three
-# forward runs, and the tutorial's gradient and inversion with the forward field replayed from
-# checkpoints, as the GPU does it. The dev container sees no GPU, so build there
-# (`cargo build --release`) and run this on the host:
+# The same runs made on the CPU and on an NVIDIA GPU, through CUDA (`--gpu=cuda`) and through
+# OpenCL (`--gpu=opencl`), compared byte for byte: three forward runs, and the tutorial's
+# gradient and inversion with the forward field replayed from checkpoints, as a GPU does it.
+# Then the library's tests that need a card, which hold what the command line doesn't reach:
+# the Born run, the Hessian's products and the Hessian between nodes. The dev container sees
+# no GPU, so build there (`cargo build --release && cargo test --release --lib --no-run`) and
+# run this on the host:
 # `PATH=$PWD/target/release:$PATH python3 report/report.py run verification/gpu --no-build`.
 
-title = "Runs, a gradient and an inversion on an NVIDIA GPU against the CPU's, byte for byte"
+title = "Runs, a gradient, an inversion and the Hessian on an NVIDIA GPU, through CUDA and OpenCL, against the CPU's, bit for bit"
 tier = "heavy"
-needs = "an NVIDIA GPU with its driver and NVRTC; the solver built beforehand (--no-build)"
+needs = "an NVIDIA GPU with its driver, NVRTC and OpenCL; the solver and the library's tests built beforehand (--no-build)"
 depends = [
   "examples/explosion.toml",
   "examples/layered.toml",
@@ -19,19 +22,28 @@ depends = [
 run = "vibe-rations run examples/explosion.toml --out {raw}/explosion-cpu --quiet"
 
 [[command]]
-run = "vibe-rations run examples/explosion.toml --out {raw}/explosion-gpu --quiet --gpu"
+run = "vibe-rations run examples/explosion.toml --out {raw}/explosion-cuda --quiet --gpu=cuda"
+
+[[command]]
+run = "vibe-rations run examples/explosion.toml --out {raw}/explosion-opencl --quiet --gpu=opencl"
 
 [[command]]
 run = "vibe-rations run examples/layered.toml --out {raw}/layered-cpu --quiet"
 
 [[command]]
-run = "vibe-rations run examples/layered.toml --out {raw}/layered-gpu --quiet --gpu"
+run = "vibe-rations run examples/layered.toml --out {raw}/layered-cuda --quiet --gpu=cuda"
+
+[[command]]
+run = "vibe-rations run examples/layered.toml --out {raw}/layered-opencl --quiet --gpu=opencl"
 
 [[command]]
 run = "vibe-rations run report/experiments/usage/plane/explosion.toml --out {raw}/plane-cpu --quiet"
 
 [[command]]
-run = "vibe-rations run report/experiments/usage/plane/explosion.toml --out {raw}/plane-gpu --quiet --gpu"
+run = "vibe-rations run report/experiments/usage/plane/explosion.toml --out {raw}/plane-cuda --quiet --gpu=cuda"
+
+[[command]]
+run = "vibe-rations run report/experiments/usage/plane/explosion.toml --out {raw}/plane-opencl --quiet --gpu=opencl"
 
 [[command]]
 run = "python3 report/experiments/verification/gpu.py configs {raw}"
@@ -43,7 +55,10 @@ run = "vibe-rations run {raw}/truth.toml --out {raw}/observed --quiet"
 run = "vibe-rations gradient {raw}/start.toml --observed {raw}/observed --out {raw}/gradient-cpu"
 
 [[command]]
-run = "vibe-rations gradient {raw}/start.toml --observed {raw}/observed --out {raw}/gradient-gpu --gpu"
+run = "vibe-rations gradient {raw}/start.toml --observed {raw}/observed --out {raw}/gradient-cuda --gpu=cuda"
+
+[[command]]
+run = "vibe-rations gradient {raw}/start.toml --observed {raw}/observed --out {raw}/gradient-opencl --gpu=opencl"
 
 [[command]]
 run = "vibe-rations run --shots {raw}/truth.toml --out {raw}/shots --quiet"
@@ -52,8 +67,15 @@ run = "vibe-rations run --shots {raw}/truth.toml --out {raw}/shots --quiet"
 run = "vibe-rations invert {raw}/start.toml --out {raw}/inversion-cpu"
 
 [[command]]
-run = "vibe-rations invert {raw}/start.toml --out {raw}/inversion-gpu --gpu"
+run = "vibe-rations invert {raw}/start.toml --out {raw}/inversion-cuda --gpu=cuda"
 output = "invert_gpu.txt"
+
+[[command]]
+run = "vibe-rations invert {raw}/start.toml --out {raw}/inversion-opencl --gpu=opencl"
+output = "invert_opencl.txt"
+
+[[command]]
+run = "python3 report/experiments/verification/gpu.py tests {raw} {data}"
 
 [[command]]
 run = "python3 report/experiments/verification/gpu.py compare {raw} {data}"
