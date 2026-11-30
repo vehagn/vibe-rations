@@ -33,7 +33,7 @@ pub const OPENCL_OPTIONS_VARIABLE: &str = "VIBE_RATIONS_OPENCL_OPTIONS";
 
 /// A kernel that tells what a driver's compiler does to arithmetic it was asked to leave
 /// alone: a product and a sum that differ when fused, a sum that differs when reordered,
-/// and a product that is a denormal number.
+/// a product that is a denormal number, and quotients, which a GPU may round its own way.
 const PROBE: &str = "\
 #pragma OPENCL FP_CONTRACT OFF
 __kernel void probe(__global float *x)
@@ -41,6 +41,8 @@ __kernel void probe(__global float *x)
     x[8] = x[0] * x[1] + x[2];
     x[9] = x[3] + x[4] + x[5];
     x[10] = x[6] * x[7];
+    for (int i = 0; i < 32; i++)
+        x[75 + i] = x[11 + i] / x[43 + i];
 }
 ";
 
@@ -319,6 +321,8 @@ struct Kept {
     products: bool,
     order: bool,
     denormals: bool,
+    /// Whether its quotients are the correctly rounded ones.
+    quotients: bool,
 }
 
 /// A device of this machine through its OpenCL driver, with a context and a queue of its own.
@@ -479,6 +483,7 @@ impl OpenCl {
                 products: true,
                 order: true,
                 denormals: true,
+                quotients: true,
             },
             group: sizes(CL_DEVICE_MAX_WORK_GROUP_SIZE)?[0],
             along: [along[0], along[1], along[2]],
@@ -543,14 +548,21 @@ impl OpenCl {
         // leaves nothing, unless the product was never rounded. 1 + 10⁸ is 10⁸ in single
         // precision, so taking 10⁸ away leaves nothing, unless that was done first.
         let a = 1.0 + 2f32.powi(-12);
-        let mut x = [a, a, -(a * a), 1.0, 1e8, -1e8, 1e-30, 1e-10, 7.0, 7.0, 7.0];
+        let mut x = [7.0f32; 107];
+        x[..8].copy_from_slice(&[a, a, -(a * a), 1.0, 1e8, -1e8, 1e-30, 1e-10]);
+        // Thirty-two quotients of numbers of no special form.
+        for i in 0..32 {
+            x[11 + i] = 1.0 + 0.37 * i as f32 + 1.0 / (3 + i) as f32;
+            x[43 + i] = 3.0 + 0.11 * (i * i) as f32;
+        }
+        let quotients: [f32; 32] = std::array::from_fn(|i| x[11 + i] / x[43 + i]);
         let program = self.build(PROBE, "")?;
         let at = self.alloc(size_of_val(&x))?;
         let (buffer, _) = self.buffer(at)?;
         let mut code = 0;
         let one = [1usize; 3];
-        // SAFETY: the probe's one parameter is a buffer of this context, eleven numbers
-        // long as the kernel reads and writes; the queue copies what it needs.
+        // SAFETY: the probe's one parameter is a buffer of this context, as long as the
+        // kernel reads and writes; the queue copies what it needs.
         let ran = unsafe {
             (self.api.write)(
                 self.queue,
@@ -614,6 +626,7 @@ impl OpenCl {
             products: x[8] == 0.0,
             order: x[9] == 0.0,
             denormals: x[10] != 0.0,
+            quotients: x[75..] == quotients,
         })
     }
 
@@ -621,7 +634,13 @@ impl OpenCl {
     /// the device computes with denormal numbers: then, and only then, its results are the
     /// CPU's bit for bit. Apple's doesn't (2026-11-30).
     pub fn exact(&self) -> bool {
-        !self.fused && self.kept.products && self.kept.order && self.kept.denormals
+        let Kept {
+            products,
+            order,
+            denormals,
+            quotients,
+        } = self.kept;
+        !self.fused && products && order && denormals && quotients
     }
 
     /// Whether the kernels may fuse products into sums ([`OpenCl::fuse`]).
@@ -701,6 +720,16 @@ impl Device for OpenCl {
             }
             (false, Kept { order: false, .. }, _) => {
                 "its compiler reorders sums whatever it is told: close to the CPU's results, \
+                 not the same bit for bit"
+            }
+            (
+                false,
+                Kept {
+                    quotients: false, ..
+                },
+                _,
+            ) => {
+                "its quotients are not the correctly rounded ones: close to the CPU's results, \
                  not the same bit for bit"
             }
             (false, _, true) => "the CPU's arithmetic",
