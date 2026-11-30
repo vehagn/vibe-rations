@@ -25,6 +25,9 @@ run = "python3 report/experiments/benchmarks/loh1.py run {raw} h50"
 run = "python3 report/experiments/benchmarks/loh1.py run {raw} wide100"
 
 [[command]]
+run = "python3 report/experiments/benchmarks/loh1.py run {raw} short100"
+
+[[command]]
 run = "python3 report/experiments/benchmarks/loh1.py run {raw} sponge100"
 
 [[command]]
@@ -46,4 +49,4 @@ run = "python3 report/experiments/benchmarks/loh1.py run {raw} narrow50"
 run = "python3 report/experiments/benchmarks/loh1.py run {raw} order4"
 
 [[command]]
-run = "python3 report/experiments/benchmarks/loh1.py reduce {raw} {data} h100 h67 h50 wide100 sponge100 sponge50 slope50 nodes50 narrow100 narrow50 order4"
+run = "python3 report/experiments/benchmarks/loh1.py reduce {raw} {data} h100 h67 h50 wide100 short100 sponge100 sponge50 slope50 nodes50 narrow100 narrow50 order4"

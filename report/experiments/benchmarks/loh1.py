@@ -42,7 +42,8 @@ OMEGA0 = 6.0
 # What each variant changes in the example: the spacing (m), and optionally the distance from
 # the source and the last station to the box's sides (`margin`, 3 km in the example) with
 # the box's depth, the side layers' plain damping, the slope-continued mirror at the free
-# surface, the model's sampling at the interface, the scheme, and the source's spread.
+# surface, the model's sampling at the interface, the scheme, the source's spread, and the
+# record's length (s).
 VARIANTS = {
     "h100": {"spacing": 100.0, "label": "100 m"},
     "h67": {"spacing": 200.0 / 3.0, "label": "66.7 m"},
@@ -55,6 +56,7 @@ VARIANTS = {
         "depth": 17000.0,
         "label": "100 m; sides 15 km away",
     },
+    "short100": {"spacing": 100.0, "duration": 9.0, "label": "100 m; record of 9 s"},
     "sponge100": {"spacing": 100.0, "sponge": 0.2, "label": "100 m; plain damping 0.2"},
     "sponge50": {"spacing": 50.0, "sponge": 0.2, "label": "50 m; plain damping 0.2"},
     "slope50": {"spacing": 50.0, "slope": True, "label": "50 m; slope-continued mirror"},
@@ -95,6 +97,8 @@ def configuration(name: str) -> str:
     swap(r"^to = .*$", f"to = [{margin + 6000}, {margin + 8000}, 0.0]")
     slope = "\nsurface_slope = true" if variant.get("slope") else ""
     swap(r"^pml_sponge = .*$", f"pml_sponge = {variant.get('sponge', 0.0)}{slope}")
+    if "duration" in variant:
+        swap(r"^duration = .*$", f"duration = {variant['duration']}")
     if "spread" in variant:
         spread = variant["spread"]
         frequency = 1 / (math.pi * spread * math.sqrt(2))
@@ -280,6 +284,8 @@ def reduce(raw: Path, data: Path, names: list[str]) -> None:
             row[f"l2_{key}"] = 100 * l2(traces[name][key], references[spreads[name]][1][key])
             row[f"em_{key}"] = 100 * em
             row[f"pm_{key}"] = 100 * pm
+        for measure in ("l2", "em", "pm"):
+            row[f"{measure}_mean"] = sum(row[f"{measure}_{key}"] for key in parts) / 3
         rows.append(row)
         for column, value in row.items():
             if column not in ("run", "label"):
@@ -300,6 +306,17 @@ def reduce(raw: Path, data: Path, names: list[str]) -> None:
             if name in traces:
                 for key in parts:
                     values[f"{name}_from_wide_{key}"] = 100 * l2(traces[name][key], traces["wide100"][key])
+
+    # What ending the record at the window's end costs: the same run with 9 and with 10 s,
+    # as the misfit between the two and as their largest difference over the longer one's
+    # peak.
+    if "short100" in traces and "h100" in traces:
+        for key in parts:
+            short, long = traces["short100"][key], traces["h100"][key]
+            values[f"short100_from_h100_{key}"] = 100 * l2(short, long)
+            values[f"short100_end_{key}"] = (
+                100 * max(abs(a - b) for a, b in zip(short, long)) / max(abs(b) for b in long)
+            )
 
     # The curves: the reference and every run with the example's source, at every other
     # sample of the reference.
