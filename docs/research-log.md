@@ -5618,8 +5618,8 @@ the physics tests' pass or fail, and what do they measure?
 curves and the numbers the text quotes through `tests/common/report.rs`. `tests/physics.rs`
 records its identities the same way (`verification/identities`), `by_grid_spacing` of
 `tests/gradient_accuracy.rs` its study (`verification/kernels`), and
-`report/experiments/verification/gpu.py` compares runs on the CPU and with `--gpu` byte for
-byte. The medium is the tests' Poisson solid (3000 m/s, 1732 m/s, 2500 kg/m³) unless said; misfits are
+`report/experiments/verification/gpu.py` compares runs on the CPU, with `--gpu=cuda` and with
+`--gpu=opencl` byte for byte, and runs the library's tests which need a card. The medium is the tests' Poisson solid (3000 m/s, 1732 m/s, 2500 kg/m³) unless said; misfits are
 $\lVert s - \hat s \rVert / \lVert \hat s \rVert$ over a trace; points per wavelength are
 counted at $2.5 f_0$. Everything ran in the cloud container (4 threads) but the GPU
 comparison, which ran on gauss (GTX 1080).
@@ -5715,11 +5715,19 @@ at 3.5 points down to 0.008%, the same at the nodes and sampled alike since $\la
 on the node, against a trace's 0.10% down to 0.04–0.05%. Along the Gaussian, sampled alike,
 +0.19% ($v_s$) and −0.10% ($v_p$) at 3.5 points.
 
-*A GPU against the CPU* on gauss: three forward runs (`examples/explosion.toml`,
-`examples/layered.toml`, the tutorial's 2D run), the tutorial's gradient and its
-five-iteration inversion with `reconstruct = false`: 20 arrays, 3.3 MB, every byte the
-same, and so are the gradient's misfit and the inversion's misfit, step, trials and largest
-change at each iteration.
+*A GPU against the CPU* on gauss, through CUDA and through OpenCL: three forward runs
+(`examples/explosion.toml`, `examples/layered.toml`, the tutorial's 2D run), the tutorial's
+gradient and its five-iteration inversion with `reconstruct = false`. Each set is 20 arrays,
+3.3 MB, and both of the card's sets are the CPU's in every byte (40 comparisons). So are the
+gradient's misfit and the inversion's misfit, step, trials and largest change at each
+iteration. No command makes a Born run or a product of the Hessian by itself, so the
+experiment also runs the library's seven tests which need a card, each alone: the step, a
+gradient, and the Born run with a Hessian product through CUDA and through OpenCL, and the
+Hessian between nodes through CUDA, three small models each. Seven of seven pass. A test
+counts as failed there if it finds no card, skips, or runs on a device which does not keep
+the CPU's arithmetic, since without a card such a test passes idly. The CPU's 20 arrays are
+byte for byte those of the run at 8a6cab0, before the CPU's rows became generic over the
+arithmetic (`--fma`) and before the card's step gained the Born run's hooks.
 
 **Decision.** The studies stay ignored tests that the report's generator runs; their
 reduced results are `report/data/verification/`, and `report/sections/verification.tex`
@@ -5733,9 +5741,13 @@ the default free surface; the report states its order as measured, 1.1–1.5, no
 `convergence_in_time` 32 and `convergence_in_space` 23). For the report's data: `just
 report-run verification/<name>` at a clean commit, or `just report-run --stale`.
 `verification/kernels` is `by_grid_spacing` of `tests/gradient_accuracy.rs` (17 minutes).
-`verification/gpu` needs an NVIDIA card: on the host, with the solver built in the
-container, `PATH=$PWD/target/release:$PATH python3 report/report.py run verification/gpu
---no-build`.
+`verification/gpu` needs an NVIDIA card with its driver, NVRTC and OpenCL (2.4 minutes on
+gauss). Build in the container (`cargo build --release && cargo test --release --lib
+--no-run`), then on the host `PATH=$PWD/target/release:$PATH python3 report/report.py run
+verification/gpu --no-build`, with `VIBE_RATIONS_REPORT_TOOLCHAIN` set to the container's
+`rustc --version` where the host has no `rustc`. Run as another user than the checkout's
+owner, git refuses the repository and the provenance comes out with no commit: give that one
+process `GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=safe.directory GIT_CONFIG_VALUE_0=<checkout>`.
 
 ## 2026-11-30 — The GPU's kernels through OpenCL
 
