@@ -3,8 +3,12 @@
 \label{sec:intro}
 
 \vr{} is a simulator of elastic waves in three dimensions, written as the forward engine for
-full waveform inversion (FWI). This report states what the solver computes, shows how well
-it computes it, and explains how to use it.
+full waveform inversion (FWI).
+% TODO: result. One sentence with the verification section's headline number goes here.
+\pending{the main result in one sentence, with its number, once the verification section
+  stands}
+This report states what the solver computes, shows how well it computes it, and explains how
+to use it.
 
 FWI estimates the Earth's elastic properties by fitting whole recorded seismograms with
 simulated ones \citep{tarantola1984,mora1987,fichtner2011}. Each iteration simulates the
@@ -20,12 +24,14 @@ of this report.
 
 The solver integrates the isotropic elastic wave equation in its velocity--stress form on a
 staggered grid \citep{virieux1986,levander1988,graves1996}. It has convolutional perfectly
-matched layers (CPML) on the sides \citep{komatitsch2007} and a free surface on top, and it
-runs in 3D or, on a grid one node across, in 2D. Around the forward solver it has what an
-inversion needs, namely the adjoint run, gradients with respect to $\vp$, $\vs$, and $\rho$,
-several misfit functions, Born and Hessian-vector products, and a preconditioned L-BFGS
-inversion. It is written in Rust and runs on CPUs, on an NVIDIA GPU for forward runs, and in
-a web browser as WebAssembly.
+matched layers (CPML) on the sides \citep{komatitsch2007} and a free surface on top. It runs
+in 3D or, on a grid one node across, in 2D.
+
+Around the forward solver it has what an inversion needs. There is an adjoint run, with
+gradients with respect to $\vp$, $\vs$, and $\rho$ and several misfit functions. There are
+also Born and Hessian-vector products, and a preconditioned L-BFGS inversion. The solver is
+written in Rust and runs on CPUs, on an NVIDIA GPU for forward runs, and in a web browser as
+WebAssembly.
 
 The report has four aims. We first teach the solver's use in \cref{sec:usage}, a tutorial
 which starts from a fresh clone of the repository. Next, we state the method.

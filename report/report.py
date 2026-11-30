@@ -456,23 +456,24 @@ def cmd_render(_args: argparse.Namespace) -> int:
             section = e.id.split("/")[0]
             appendix.append(rf"\subsection*{{Experiments of \code{{{section}}}}}")
         appendix.append(rf"\experimententry{{{e.id}}}{{{tex(e.title)}}}")
+        # A sentence each, so the entry ends before its listing of commands.
         facts = [f"Tier \\code{{{e.tier}}}"]
         if e.needs:
-            facts.append(f"needs {tex(e.needs)}")
+            facts.append(f"Needs {tex(e.needs)}")
         if made:
             facts.append(
-                f"made on {made['date'][:10]} at commit \\commit{{{made['commit']}}} "
+                f"Made on {made['date'][:10]} at commit \\commit{{{made['commit']}}} "
                 f"in {duration(made['seconds'])}, on {tex(machine_text(made['machine']))}, "
                 f"with {tex(made['toolchain'])}"
             )
         if status == "missing":
-            facts.append(r"\statusmark{missing}: no data yet")
+            facts.append(r"Status \statusmark{missing}, with no data yet")
         elif status == "stale":
             listed = ", ".join(rf"\code{{{p}}}" for p in why)
-            facts.append(rf"\statusmark{{stale}}: {listed} changed since")
+            facts.append(rf"Status \statusmark{{stale}}, since these changed: {listed}")
         elif status == "dirty":
-            facts.append(r"\statusmark{dirty}: made with uncommitted changes")
-        appendix.append("; ".join(facts) + ".")
+            facts.append(r"Status \statusmark{dirty}, made with uncommitted changes")
+        appendix.append(". ".join(fact.rstrip(".") for fact in facts) + ".")
         appendix.append(rf"\lstinputlisting[style=shell]{{\gen/commands/{name}.sh}}")
         if made and made["files"]:
             listed = ", ".join(rf"\code{{{f}}}" for f in made["files"])
