@@ -1,0 +1,18 @@
+grid      36 × 32 × 26 nodes, spacing 10 × 10 × 10 m, extent 350 × 310 × 250 m
+model     vp 2400–2400 m/s, vs 1300–1300 m/s, rho 2100–2100 kg/m³
+time      dt 1.4000 ms (77% of the 1.8277 ms limit), 215 steps to 0.301 s
+accuracy  4.3 points per shortest wavelength (1300 m/s at 30.0 Hz), order-8 stencils optimised up to k·h = 1.45, time dispersion removed from the traces
+boundary  absorbing layers 8 nodes thick, free surface on top
+output    2 source(s), 24 receiver(s) × 215 samples of vx, vy, vz, 0 snapshot series
+kernels   avx2
+memory    5.14 MiB at most; `vibe-rations memory` itemises it
+inversion 65 MiB at most, with a gradient run per shot and L-BFGS's memory; `vibe-rations memory --invert` itemises it
+the starting misfit and gradient, 2 shot(s)
+device    NVIDIA GeForce GTX 1080 (OpenCL 3.0 CUDA, NVIDIA CUDA; the CPU's arithmetic)
+7680 unknowns; misfit 1.098805e-4
+iteration   1: misfit 5.840761e-5 (53.2% of the stage's start), step 1.00 after 1 trial(s), largest change 2.0%
+iteration   2: misfit 2.318085e-5 (21.1% of the stage's start), step 1.00 after 1 trial(s), largest change 0.6%
+iteration   3: misfit 1.605312e-5 (14.6% of the stage's start), step 1.00 after 1 trial(s), largest change 0.3%
+iteration   4: misfit 9.421121e-6 (8.6% of the stage's start), step 1.00 after 1 trial(s), largest change 0.6%
+iteration   5: misfit 5.937889e-6 (5.4% of the stage's start), step 1.00 after 1 trial(s), largest change 0.4%
+wrote report/build/raw/verification/gpu/inversion-opencl

@@ -63,6 +63,28 @@ def git(*args: str) -> str:
     return done.stdout.strip() if done.returncode == 0 else ""
 
 
+def commit() -> str:
+    """The commit checked out, without which a run records nothing worth keeping. git
+    refuses a checkout owned by another user (`safe.directory`; root in a clone that isn't
+    root's), and then says nothing of commits or contents, so that stops here with git's
+    own words."""
+    try:
+        done = subprocess.run(
+            ["git", "rev-parse", "HEAD"], cwd=ROOT, capture_output=True, text=True, check=False
+        )
+    except FileNotFoundError:
+        raise SystemExit(
+            "no git here, and a run's data record the commit they were made at"
+        ) from None
+    found = done.stdout.strip()
+    if done.returncode != 0 or not found:
+        raise SystemExit(
+            f"git gives no commit for {ROOT}, and a run's data record the one they were "
+            f"made at:\n  {done.stderr.strip() or 'git rev-parse HEAD printed nothing'}"
+        )
+    return found
+
+
 def object_hash(path: str) -> str:
     """The hash of a path's content in the commit checked out: a tree's or a file's."""
     return git("rev-parse", "--verify", "--quiet", f"HEAD:{path}")
@@ -114,10 +136,14 @@ class Experiment:
         made = self.provenance()
         if made is None:
             return "missing", []
+        if not made.get("commit"):
+            return "stale", ["no commit recorded"]
+        # A hash that is missing on either side says nothing, so it counts as a change:
+        # two empty ones must not read as the same content.
         changed = [
             path
             for path in self.depends
-            if made["sources"].get(path, "") != object_hash(path)
+            if not made["sources"].get(path) or made["sources"][path] != object_hash(path)
         ]
         if changed:
             return "stale", changed
@@ -215,6 +241,14 @@ def toolchain_text() -> str:
 
 def run_experiment(e: Experiment, solver: Path | None, toolchain: str) -> bool:
     print(f"\n== {e.id}: {e.title}", flush=True)
+    # What the run starts from, read before anything is removed: data that could not say
+    # what they were made from would pass for current or never be, so there is no run.
+    made_at = commit()
+    sources = {path: object_hash(path) for path in e.depends}
+    absent = [path for path, found in sources.items() if not found]
+    if absent:
+        print(f"   not in the commit checked out, though it depends on them: {', '.join(absent)}")
+        return False
     dirty = git("status", "--porcelain", "--", *e.depends).splitlines()
     if dirty:
         print("   uncommitted changes in what it depends on; its data will say so:")
@@ -282,10 +316,10 @@ def run_experiment(e: Experiment, solver: Path | None, toolchain: str) -> bool:
         "experiment": e.id,
         "title": e.title,
         "tier": e.tier,
-        "commit": git("rev-parse", "HEAD"),
-        "commit_date": git("log", "-1", "--format=%cI"),
+        "commit": made_at,
+        "commit_date": git("log", "-1", "--format=%cI", made_at),
         "dirty": dirty,
-        "sources": {path: object_hash(path) for path in e.depends},
+        "sources": sources,
         "date": datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
         "machine": machine(),
         "toolchain": toolchain,
@@ -322,6 +356,7 @@ def cmd_run(args: argparse.Namespace) -> int:
             for command in e.commands:
                 print(f"  $ {e.shown(command['run'])}")
         return 0
+    commit()  # before the build: a checkout git won't read stops here, with nothing made
     solver = None if args.no_build else build_solver()
     toolchain = toolchain_text()
     failed = []

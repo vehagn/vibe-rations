@@ -2,11 +2,11 @@
   "experiment": "verification/identities",
   "title": "The physics tests: reciprocity, the adjoint, and the derivatives against finite differences",
   "tier": "study",
-  "commit": "8a6cab01efec2fe5237a04697d6ec6ebf989ccb5",
-  "commit_date": "2026-11-30T11:38:08+00:00",
+  "commit": "06b11ac13ca00aa1a0e363ede8e8426677e56493",
+  "commit_date": "2026-11-30T22:00:39+00:00",
   "dirty": [],
   "sources": {
-    "src": "bf551a2baa0beeb5f63b5fe7460279c5a5b9b47e",
+    "src": "9e9fee1bb50a1c05b4f2dd765eb374d62d9e0de1",
     "Cargo.toml": "107f038e16b2b27e296fe506d55fbbfaf89aef8c",
     "Cargo.lock": "efddc5699461ceb705d12d4c5ed663d76e18a97e",
     "rust-toolchain.toml": "16b999867609bbdf6a9de66fae29f9460fc9ec8b",
@@ -14,7 +14,7 @@
     "tests/physics.rs": "35d3a00515cb6b5f97d8b5edc5a22d023a01ef1a",
     "tests/common": "6fb0a911d5c7ed727a3ad4a295a56863a236464d"
   },
-  "date": "2026-11-30T11:55:31Z",
+  "date": "2026-11-30T22:08:21Z",
   "machine": {
     "label": "",
     "cpu": "Intel(R) Xeon(R) Processor @ 2.10GHz",
@@ -27,10 +27,10 @@
   "commands": [
     {
       "run": "cargo test --release --test physics -- --nocapture --test-threads 1",
-      "seconds": 653.9
+      "seconds": 560.1
     }
   ],
-  "seconds": 653.9,
+  "seconds": 560.1,
   "files": {
     "born.csv": {
       "bytes": 322,
