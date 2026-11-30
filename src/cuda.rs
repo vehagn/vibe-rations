@@ -1593,8 +1593,8 @@ mod tests {
     fn an_opencl_device_makes_the_solvers_hessian_bit_for_bit() {
         for (name, text) in CASES {
             let Some(device) = opencl() else { return };
-            if !device.doubles() {
-                return eprintln!("{} has no double precision, skipped", device.name());
+            if !device.doubles() || !device.exact() {
+                return eprintln!("{} can't make the solver's bits, skipped", device.name());
             }
             eprintln!("{name} on {}", device.name());
             drop(device);
