@@ -158,15 +158,18 @@ def tests(raw: Path, data: Path) -> None:
         log.append(f"== {name}\n{run.stdout}{run.stderr}")
         (raw / "tests.log").write_text("\n".join(log))
         short = name.rsplit("::", 1)[-1]
-        # Each case a test runs says `<case> on <device>`. One that finds the device unable
-        # to make the CPU's bits says so and passes: that is not a pass here.
-        devices = re.findall(r"^.+? on (.+)$", run.stderr, flags=re.M)
+        # Each case a test runs says `<case> on <device>`, the device with its driver in
+        # brackets. A test that finds the device unable to make the CPU's bits says so and
+        # passes, skipped or held only close to them: neither is a pass here.
+        devices = re.findall(r"^.+? on (.+ \((?:CUDA,|OpenCL ).*\))$", run.stderr, flags=re.M)
         if run.returncode != 0 or "test result: ok. 1 passed" not in run.stdout:
             sys.exit(f"{short} failed:\n{run.stdout}{run.stderr}")
         if "skipped" in run.stderr or not devices:
             sys.exit(f"{short} ran nothing on a card:\n{run.stderr}")
         if any(backend_of(d) != backend for d in devices):
             sys.exit(f"{short} ran on {sorted(set(devices))}, not through {backend}")
+        if any("the CPU's arithmetic" not in d for d in devices):
+            sys.exit(f"{short} ran on a device whose arithmetic is not the CPU's: {devices[0]}")
         rows.append([short, backend, what, len(devices), "yes"])
     reportlib.write_csv(data / "tests.csv", ["test", "backend", "compares", "cases", "passed"], rows)
 
