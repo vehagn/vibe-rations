@@ -198,6 +198,21 @@ def sha256(path: Path) -> str:
     return digest.hexdigest()
 
 
+def toolchain_text() -> str:
+    """The compiler's version for the provenance. A host that runs a binary built elsewhere
+    (`--no-build`) may have no rustc: VIBE_RATIONS_REPORT_TOOLCHAIN then says what built it."""
+    stated = os.environ.get("VIBE_RATIONS_REPORT_TOOLCHAIN", "").strip()
+    if stated:
+        return stated
+    try:
+        found = subprocess.run(
+            ["rustc", "--version"], cwd=ROOT, capture_output=True, text=True, check=False
+        ).stdout.strip()
+    except FileNotFoundError:
+        found = ""
+    return found or "unknown (no rustc on this host)"
+
+
 def run_experiment(e: Experiment, solver: Path | None, toolchain: str) -> bool:
     print(f"\n== {e.id}: {e.title}", flush=True)
     dirty = git("status", "--porcelain", "--", *e.depends).splitlines()
@@ -308,9 +323,7 @@ def cmd_run(args: argparse.Namespace) -> int:
                 print(f"  $ {e.shown(command['run'])}")
         return 0
     solver = None if args.no_build else build_solver()
-    toolchain = subprocess.run(
-        ["rustc", "--version"], cwd=ROOT, capture_output=True, text=True, check=False
-    ).stdout.strip()
+    toolchain = toolchain_text()
     failed = []
     for e in chosen:
         if not run_experiment(e, solver, toolchain):
