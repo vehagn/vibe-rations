@@ -1,0 +1,109 @@
+{
+  "experiment": "verification/gpu",
+  "title": "Runs, a gradient and an inversion on an NVIDIA GPU against the CPU's, byte for byte",
+  "tier": "heavy",
+  "commit": "8a6cab01efec2fe5237a04697d6ec6ebf989ccb5",
+  "commit_date": "2026-11-30T11:38:08Z",
+  "dirty": [],
+  "sources": {
+    "src": "bf551a2baa0beeb5f63b5fe7460279c5a5b9b47e",
+    "Cargo.toml": "107f038e16b2b27e296fe506d55fbbfaf89aef8c",
+    "Cargo.lock": "efddc5699461ceb705d12d4c5ed663d76e18a97e",
+    "rust-toolchain.toml": "16b999867609bbdf6a9de66fae29f9460fc9ec8b",
+    "report/experiments/verification/gpu.py": "1f73f1c69d4ebd218f45d66397f73baf5e31bcac",
+    "report/experiments/verification/gpu.toml": "7463a5a6329dde080f7ac877b1d95048bb3277ce",
+    "examples/explosion.toml": "914dbcb2bb97fc05989c590208823c8cf9c41e0b",
+    "examples/layered.toml": "37a739187055b715a0b0aeaf7ccd3cfaa72383f8",
+    "report/experiments/usage/plane/explosion.toml": "4410ddd0357cb622100054b25200f2a22dc937b7",
+    "report/experiments/usage/inversion": "11e82dd78d25d15e6d16388ad337c18a552acb5f",
+    "report/reportlib": "211ac04682f97ee04e7dfbd517394073ddb03fdb"
+  },
+  "date": "2026-11-30T11:41:51Z",
+  "machine": {
+    "label": "gauss",
+    "cpu": "Intel(R) Xeon(R) CPU E5-1650 v3 @ 3.50GHz",
+    "architecture": "x86_64",
+    "threads": 12,
+    "memory_gib": 62.7,
+    "system": "Linux 6.12.117+deb13-amd64"
+  },
+  "toolchain": "rustc 1.99.1 (58cf8f9c3 2026-10-13)",
+  "commands": [
+    {
+      "run": "vibe-rations run examples/explosion.toml --out report/build/raw/verification/gpu/explosion-cpu --quiet",
+      "seconds": 4.2
+    },
+    {
+      "run": "vibe-rations run examples/explosion.toml --out report/build/raw/verification/gpu/explosion-gpu --quiet --gpu",
+      "seconds": 1.9
+    },
+    {
+      "run": "vibe-rations run examples/layered.toml --out report/build/raw/verification/gpu/layered-cpu --quiet",
+      "seconds": 20.9
+    },
+    {
+      "run": "vibe-rations run examples/layered.toml --out report/build/raw/verification/gpu/layered-gpu --quiet --gpu",
+      "seconds": 5.8
+    },
+    {
+      "run": "vibe-rations run report/experiments/usage/plane/explosion.toml --out report/build/raw/verification/gpu/plane-cpu --quiet",
+      "seconds": 0.2
+    },
+    {
+      "run": "vibe-rations run report/experiments/usage/plane/explosion.toml --out report/build/raw/verification/gpu/plane-gpu --quiet --gpu",
+      "seconds": 0.5
+    },
+    {
+      "run": "python3 report/experiments/verification/gpu.py configs report/build/raw/verification/gpu",
+      "seconds": 0.0
+    },
+    {
+      "run": "vibe-rations run report/build/raw/verification/gpu/truth.toml --out report/build/raw/verification/gpu/observed --quiet",
+      "seconds": 0.2
+    },
+    {
+      "run": "vibe-rations gradient report/build/raw/verification/gpu/start.toml --observed report/build/raw/verification/gpu/observed --out report/build/raw/verification/gpu/gradient-cpu",
+      "seconds": 0.6
+    },
+    {
+      "run": "vibe-rations gradient report/build/raw/verification/gpu/start.toml --observed report/build/raw/verification/gpu/observed --out report/build/raw/verification/gpu/gradient-gpu --gpu",
+      "seconds": 0.8
+    },
+    {
+      "run": "vibe-rations run --shots report/build/raw/verification/gpu/truth.toml --out report/build/raw/verification/gpu/shots --quiet",
+      "seconds": 0.3
+    },
+    {
+      "run": "vibe-rations invert report/build/raw/verification/gpu/start.toml --out report/build/raw/verification/gpu/inversion-cpu",
+      "seconds": 7.5
+    },
+    {
+      "run": "vibe-rations invert report/build/raw/verification/gpu/start.toml --out report/build/raw/verification/gpu/inversion-gpu --gpu",
+      "seconds": 6.6,
+      "output": "invert_gpu.txt"
+    },
+    {
+      "run": "python3 report/experiments/verification/gpu.py compare report/build/raw/verification/gpu report/data/verification/gpu",
+      "seconds": 0.1
+    }
+  ],
+  "seconds": 49.6,
+  "files": {
+    "hashes.csv": {
+      "bytes": 1125,
+      "sha256": "5a31d7cc2db63f21a1388fa6a8553e464936ebe7df9917eac3e7228fd5b3fe4d"
+    },
+    "invert_gpu.txt": {
+      "bytes": 1507,
+      "sha256": "ca87b8b5d9457ac8806c21bb920c3dc20613211b83c0bd1c3845a23c4b33ab81"
+    },
+    "runs.csv": {
+      "bytes": 222,
+      "sha256": "f16bee835804e9f90e0e07658089a30f2043f13600429ba32df84f845c1a2b02"
+    },
+    "values.json": {
+      "bytes": 520,
+      "sha256": "3cbadf97c38fe59da4f923aad0b2eab46c277603cf6a71af39ac140d985c3a93"
+    }
+  }
+}
