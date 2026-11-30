@@ -1,0 +1,8 @@
+grid      101 × 1 × 67 nodes, spacing 12 × 1 × 12 m, extent 1200 × 0 × 792 m
+model     vp 3000–3000 m/s, vs 1730–1730 m/s, rho 2400–2400 kg/m³
+time      dt 1.8349 ms (85% of the 2.1587 ms limit), 436 steps to 0.800 s
+accuracy  4.8 points per shortest wavelength (1730 m/s at 30.0 Hz), order-8 stencils optimised up to k·h = 1.31, time dispersion removed from the traces
+boundary  absorbing layers 15 nodes thick, free surface on top
+output    1 source(s), 71 receiver(s) × 436 samples of vx, vz, 0 snapshot series
+kernels   avx2
+memory    951 KiB at most; `vibe-rations memory` itemises it
