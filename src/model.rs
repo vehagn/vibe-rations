@@ -9,6 +9,7 @@ use anyhow::{Context, Result, bail, ensure};
 
 use crate::config::{Interfaces, LayerConfig, ModelConfig, ModelFiles, Parameter};
 use crate::grid::Grid;
+use crate::maths;
 use crate::npy;
 
 /// How far either side of an interface its band-limited step reaches, in nodes. Measured with
@@ -53,9 +54,9 @@ fn kernel_integral(a: f64) -> f64 {
         let sinc = if x == 0.0 {
             1.0
         } else {
-            (PI * x).sin() / (PI * x)
+            maths::sin(PI * x) / (PI * x)
         };
-        sinc * (0.5 + 0.5 * (PI * x / w).cos())
+        sinc * (0.5 + 0.5 * maths::cos(PI * x / w))
     };
     let n = 2 * ((32.0 * a).ceil() as usize).max(1);
     let h = a / n as f64;

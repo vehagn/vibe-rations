@@ -16,6 +16,7 @@ use std::sync::Mutex;
 
 use anyhow::{Result, ensure};
 
+use crate::maths;
 use crate::simd::Arithmetic;
 
 /// The longest stencil offered: 16 points.
@@ -229,7 +230,7 @@ impl Stencil {
                     .interpolation
                     .iter()
                     .enumerate()
-                    .map(|(n, w)| 2.0 * w * ((n as f64 + 0.5) * x).cos())
+                    .map(|(n, w)| 2.0 * w * maths::cos((n as f64 + 0.5) * x))
                     .sum();
                 (r - 1.0).abs()
             })
@@ -242,7 +243,7 @@ impl Stencil {
         self.coefficients
             .iter()
             .enumerate()
-            .map(|(n, c)| 2.0 * c * ((2 * n + 1) as f64 * x / 2.0).sin())
+            .map(|(n, c)| 2.0 * c * maths::sin((2 * n + 1) as f64 * x / 2.0))
             .sum()
     }
 
@@ -427,7 +428,7 @@ fn derivative_rows(l: usize, band: f64) -> Vec<Row> {
     // K(x) = 2 sin(x/2) + Σ_{n≥2} cₙ gₙ(x), gₙ(x) = 2 sin((2n-1)x/2) - 2(2n-1) sin(x/2).
     let g = |n: usize, x: f64| {
         let m = (2 * n - 1) as f64;
-        2.0 * (m * x / 2.0).sin() - 2.0 * m * (x / 2.0).sin()
+        2.0 * maths::sin(m * x / 2.0) - 2.0 * m * maths::sin(x / 2.0)
     };
     let mut rows = Vec::new();
     for d in directions(6) {
@@ -438,7 +439,7 @@ fn derivative_rows(l: usize, band: f64) -> Vec<Row> {
                 .collect();
             let b = -d
                 .iter()
-                .map(|&di| di * (2.0 * (xi * di / 2.0).sin() - xi * di))
+                .map(|&di| di * (2.0 * maths::sin(xi * di / 2.0) - xi * di))
                 .sum::<f64>();
             rows.push(weighted(a, b, xi / band));
         }
@@ -453,9 +454,9 @@ fn interpolation_rows(l: usize, band: f64) -> Vec<Row> {
         .map(|s| {
             let x = band * s as f64 / 200.0;
             let a = (2..=l)
-                .map(|n| 2.0 * (((n as f64 - 0.5) * x).cos() - (x / 2.0).cos()))
+                .map(|n| 2.0 * (maths::cos((n as f64 - 0.5) * x) - maths::cos(x / 2.0)))
                 .collect();
-            weighted(a, 1.0 - (x / 2.0).cos(), x / band)
+            weighted(a, 1.0 - maths::cos(x / 2.0), x / band)
         })
         .collect()
 }
@@ -506,7 +507,7 @@ fn lawson(rows: &[Row], group: usize) -> (Vec<f64>, f64) {
             .chunks(group)
             .map(|g| match g {
                 [row] => error(row).abs(),
-                [re, im] => error(re).hypot(error(im)),
+                [re, im] => maths::hypot(error(re), error(im)),
                 _ => unreachable!("groups of one or two rows"),
             })
             .collect();

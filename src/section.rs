@@ -7,6 +7,7 @@
 use std::ops::Range;
 use std::path::Path;
 
+use crate::maths;
 use anyhow::{Context, Result, bail, ensure};
 
 /// One property of a 2D section: `traces` columns of `samples` values each, a trace at a time.
@@ -313,7 +314,7 @@ pub fn smooth_solid(plane: &mut [f32], solid: &[bool], nx: usize, sigma: f64) {
     let nz = plane.len() / nx;
     let r = (3.0 * sigma).ceil() as usize;
     let w: Vec<f64> = (0..=r)
-        .map(|d| (-0.5 * (d as f64 / sigma).powi(2)).exp())
+        .map(|d| maths::exp(-0.5 * (d as f64 / sigma).powi(2)))
         .collect();
     // One pass of the kernel along x (`step` 1) or z (`step` nx), truncated at the edges.
     let blur = |v: &[f64], along_x: bool| -> Vec<f64> {

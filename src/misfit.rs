@@ -17,6 +17,7 @@ use crate::config::{
     Config, InversionConfig, MisfitKind, MuteConfig, MuteShape, MuteSide, StageConfig,
 };
 use crate::gradient::{balancing_weights, l2_misfit};
+use crate::maths;
 use crate::receiver::Component;
 use crate::simulation::Simulation;
 
@@ -96,7 +97,7 @@ pub fn mute_weight(mute: &MuteConfig, t: f64, offset: f64) -> f64 {
             } else if past >= mute.spare_taper {
                 1.0
             } else {
-                0.5 * (1.0 - (std::f64::consts::PI * past / mute.spare_taper).cos())
+                0.5 * (1.0 - maths::cos(std::f64::consts::PI * past / mute.spare_taper))
             }
         }
     };
@@ -110,9 +111,9 @@ pub fn mute_weight(mute: &MuteConfig, t: f64, offset: f64) -> f64 {
         1.0
     } else {
         match mute.shape {
-            MuteShape::Exponential => (-past / mute.taper).exp(),
+            MuteShape::Exponential => maths::exp(-past / mute.taper),
             MuteShape::Cosine if past >= mute.taper => 0.0,
-            MuteShape::Cosine => 0.5 * (1.0 + (std::f64::consts::PI * past / mute.taper).cos()),
+            MuteShape::Cosine => 0.5 * (1.0 + maths::cos(std::f64::consts::PI * past / mute.taper)),
         }
     };
     let w = mute.weight + (1.0 - mute.weight) * kept;
@@ -169,7 +170,7 @@ pub fn offsets(cfg: &Config) -> Result<Vec<f64>> {
         .map(|p| {
             let r = at(p)?;
             let (dx, dy) = (r[0] - source[0], r[1] - source[1]);
-            Ok(dx.hypot(dy).copysign(dx))
+            Ok(maths::hypot(dx, dy).copysign(dx))
         })
         .collect()
 }
@@ -216,11 +217,12 @@ impl Lowpass {
             "the corner frequency {corner} Hz must lie between 0 and 0.8 of the traces' \
              Nyquist frequency, {nyquist} Hz"
         );
-        let k = (std::f64::consts::PI * corner * interval).tan();
+        let k = maths::tan(std::f64::consts::PI * corner * interval);
         let mut sections = Vec::with_capacity(order.div_ceil(2));
         for i in 0..order / 2 {
             // s² + 2ζ s + 1 for each pair of conjugate poles, ζ = sin(π(2i + 1)/(2n)).
-            let a = 2.0 * (std::f64::consts::PI * (2 * i + 1) as f64 / (2 * order) as f64).sin();
+            let a =
+                2.0 * maths::sin(std::f64::consts::PI * (2 * i + 1) as f64 / (2 * order) as f64);
             let norm = 1.0 / (1.0 + a * k + k * k);
             let b0 = k * k * norm;
             sections.push([
@@ -253,7 +255,7 @@ impl Lowpass {
                 }
             })
             .fold(0.0f64, f64::max);
-        let pad = (1.1 * 1e6f64.ln() / -radius.ln()).ceil() as usize;
+        let pad = (1.1 * maths::ln(1e6f64) / -maths::ln(radius)).ceil() as usize;
         Ok(Self { sections, pad })
     }
 
@@ -939,25 +941,25 @@ impl Gabor {
         let half = (3.0 * sigma / interval).ceil() as usize;
         let df = 1.0 / (4.0 * PI * sigma);
         let nyquist = 0.5 / interval;
-        let norm = interval / (2.0 * PI).sqrt() * (PI * sigma * sigma).powf(-0.25);
+        let norm = interval / (2.0 * PI).sqrt() * maths::powf(PI * sigma * sigma, -0.25);
         let mut frequencies = Vec::new();
         for j in 1.. {
             let f = j as f64 * df;
             if f > 1.2 * f_hi || f >= nyquist * (1.0 - 1e-9) {
                 break;
             }
-            let low = 1.0 - (-(4.0 * f / f0).powi(2)).exp();
+            let low = 1.0 - maths::exp(-(4.0 * f / f0).powi(2));
             let high = if f <= f_hi {
                 1.0
             } else {
-                (-10.0 * (f / f_hi - 1.0)).exp()
+                maths::exp(-10.0 * (f / f_hi - 1.0))
             };
             let w = 2.0 * PI * f;
             let kernel = (0..=2 * half)
                 .map(|i| {
                     let t = (i as f64 - half as f64) * interval;
-                    let g = norm * (-0.5 * (t / sigma).powi(2)).exp();
-                    let (sin, cos) = (w * t).sin_cos();
+                    let g = norm * maths::exp(-0.5 * (t / sigma).powi(2));
+                    let (sin, cos) = maths::sin_cos(w * t);
                     (g * cos, -g * sin)
                 })
                 .collect();
@@ -1037,7 +1039,10 @@ impl Gabor {
 fn phase_trace(s: &[f64], d: &[f32], gabor: &Gabor, derivative: bool) -> (f64, Vec<f64>, f64) {
     let d: Vec<f64> = d.iter().map(|&v| v as f64).collect();
     let z0 = gabor.transform(&d);
-    let largest = z0.iter().map(|&(r, i)| r.hypot(i)).fold(0.0f64, f64::max);
+    let largest = z0
+        .iter()
+        .map(|&(r, i)| maths::hypot(r, i))
+        .fold(0.0f64, f64::max);
     let mut g = if derivative {
         vec![0.0; s.len()]
     } else {
@@ -1053,7 +1058,7 @@ fn phase_trace(s: &[f64], d: &[f32], gabor: &Gabor, derivative: bool) -> (f64, V
     let mut weights = 0.0;
     let mut a = Vec::with_capacity(if derivative { z.len() } else { 0 });
     for (i, (&(zr, zi), &(or, oi))) in z.iter().zip(&z0).enumerate() {
-        let r = or.hypot(oi) / largest;
+        let r = maths::hypot(or, oi) / largest;
         let w2 = if r >= PHASE_CUT {
             (gabor.frequencies[i % per_window].0 * r).powi(2)
         } else {

@@ -32,6 +32,7 @@ use crate::config::{Coefficients, Config, InversionConfig, Parameter, StageConfi
 use crate::gradient::{Strategy, gradient_with, illuminate};
 use crate::grid::Grid;
 use crate::hessian::hessian_product;
+use crate::maths;
 use crate::misfit::{Measure, Misfit};
 use crate::model::Model;
 use crate::npy;
@@ -1570,7 +1571,7 @@ fn smooth_within(grid: &Grid, nodes: &[usize], values: &mut [f64], sigma: f64) {
         let stride = [1, nx, nx * ny][axis];
         let reach = ((3.0 * sigma / grid.h[axis]).ceil() as usize).min(len.saturating_sub(1));
         let kernel: Vec<f64> = (0..=reach)
-            .map(|j| (-0.5 * (j as f64 * grid.h[axis] / sigma).powi(2)).exp())
+            .map(|j| maths::exp(-0.5 * (j as f64 * grid.h[axis] / sigma).powi(2)))
             .collect();
         for field in [&mut sums, &mut weights] {
             for first in (0..n).filter(|&i| (i / stride) % len == 0) {

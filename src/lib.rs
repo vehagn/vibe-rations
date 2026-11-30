@@ -19,6 +19,7 @@ pub mod grid;
 pub mod hessian;
 pub mod image;
 pub mod inversion;
+pub mod maths;
 pub mod memory;
 pub mod misfit;
 pub mod model;
