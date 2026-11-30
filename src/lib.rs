@@ -29,6 +29,7 @@ pub mod remote;
 pub mod section;
 #[cfg(feature = "cli")]
 pub mod server;
+pub mod shots;
 pub mod simd;
 pub mod simulation;
 pub mod snapshot;
