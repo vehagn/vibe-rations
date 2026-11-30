@@ -5080,7 +5080,8 @@ thirteen on both (510 and 662). Longer rows lose (64 × 4 × 4: 434 and 615; 128
 520), and so do short rows with more of them (16 × 16 × 2: 406 and 405). All thirteen gave the
 same bits.
 
-*Fused multiply-adds buy nothing* (`VIBE_RATIONS_CUDA_FMAD=on`): 498 and 649, 2% slower, and
+*Fused multiply-adds buy nothing* (`VIBE_RATIONS_CUDA_FMAD=on` then, `--gpu --fma` since
+the entry of 2026-11-28): 498 and 649, 2% slower, and
 nearly every trace value then differs from the CPU's, by up to $2.3 \times 10^{-5}$ of the
 largest on `layered.toml` and $2.3 \times 10^{-6}$ after the whole section's 300 steps. The
 step is limited by memory, not arithmetic, so bit-for-bit agreement costs nothing.
@@ -5247,6 +5248,156 @@ $v_p$ before $v_s$ and $v_z$ before $v_x$) and not on the start.
 `thin_true_top_l2`, `west_thin_true_top_l2`; about 77 minutes each on gauss),
 `true_top_phase_check` (15 minutes), after `just marmousi2`;
 `cargo test --release --test marmousi2_study the_true_top` for the blend.
+
+## 2026-11-28 — Fused multiply-adds as an option
+
+**Question.** A fused multiply-add rounds $ab + c$ once instead of twice, and a CPU or a GPU
+does it in one instruction. The update loops have never used it, since a fused product rounds
+differently and the plain, the AVX2 and the GPU's steps are held together bit for bit. How
+much faster is the step with it, on the CPU and on the card, and how far do the results move?
+
+**Design** (`run --fma`; `VIBE_RATIONS_SIMD=fma` for every command; `src/simd.rs`).
+
+- *A third copy of the loops.* The rows are generic over `simd::Arithmetic`, whose
+  `product_plus(a, b, c)` is `a * b + c` for `Separate` and `a.mul_add(b, c)` for `Fused`.
+  The plain and the AVX2 copies take `Separate` and compile to what they were. The fused copy
+  (`Kernels::Fma`) is compiled with AVX2 and FMA on x86-64 and picked only when asked for and
+  the CPU has both. On 64-bit ARM it is the plain build, where the instruction always exists.
+  WebAssembly has none.
+- *What is fused:* each term of a derivative into the sum so far (`Stencil::accumulate`),
+  the CPML's memory and its damped derivative (`cpml::update`), the material's factor times
+  the sum of derivatives into the field (`add_sum`), and the first product of a normal
+  stress's row. Writing `add_sum` as a product plus a sum took `(sign * b) * s` for
+  `sign * (b * s)`, which is the same bits for a sign of $\pm 1$.
+- *On the card* `--fma` with `--gpu` hands the choice to the compiler (NVRTC's `--fmad=true`,
+  OpenCL's `FP_CONTRACT ON`), which fuses what it likes. The environment variable
+  `VIBE_RATIONS_CUDA_FMAD` of the entry above is gone.
+- *Off by default*, and the default never picks it.
+
+**Results** (gauss, idle, tree `52f2a72`; CPU on 12 threads, three runs each and the median
+with every run within 1% of it; the card two runs each; default and fused alternating).
+
+| Run | CPU default | CPU fused | | GTX 1080 default | GTX 1080 fused | |
+|---|---|---|---|---|---|---|
+| `layered.toml` | 109 | 111 | +1.8% | 446 | 439 | −1.6% |
+| the same without its snapshots | 110 | 113 | +2.7% | 511 | 501 | −2.0% |
+| Marmousi2's central part | 114 | 117 | +2.6% | 503 | 494 | −1.8% |
+| the whole section's grid, 300 steps | 116 | 118 | +1.7% | 662 | 651 | −1.7% |
+
+Mcells/s. By wall time the CPU's runs are 1.7–2.9% shorter. A gradient of the central part
+with checkpoints took 101.8 s fused against 103.5 s (−1.7%), one run each.
+
+How far the traces move, as the largest difference over the default's largest value, worst
+file of each run:
+
+| Run | CPU fused from CPU default | GPU fused from GPU default | CPU fused from GPU fused |
+|---|---|---|---|
+| `layered.toml` (1,666 steps) | $2.1 \times 10^{-5}$ | $2.3 \times 10^{-5}$ | $2.3 \times 10^{-5}$ |
+| Marmousi2's central part | $5.1 \times 10^{-6}$ | $5.8 \times 10^{-6}$ | $6.0 \times 10^{-6}$ |
+| the whole section's grid, 300 steps | $2.9 \times 10^{-6}$ | $2.3 \times 10^{-6}$ | $2.1 \times 10^{-6}$ |
+
+Nearly every value differs in its last bits. The fused gradient is within
+$4.5 \times 10^{-7}$ ($v_p$), $4.6 \times 10^{-7}$ ($\rho$) and $2.6 \times 10^{-6}$ ($v_s$)
+of the default's. A fused run repeats bit for bit, on the CPU and on the card, but the two
+fuse different products and so differ from each other as much as each does from the default.
+With the option off nothing moved: `just physics` prints the same 284 lines as main
+(`0dd7470`), and the default loops' output files are main's byte for byte (`layered.toml`
+27 files, without snapshots 9, the central part 7, `run.json` included).
+
+A first look in a cloud container (4 shared cores, noisy) had shown 6% on `layered.toml`
+(104 against 98 Mcells/s). On the idle machine it is 2–3%.
+
+**Decision.** The option stays and stays off. On gauss's CPU it buys 2–3%, on the card it
+costs 2%, and either way the step is limited by memory more than by arithmetic. Against that,
+the default's results are the same bits from the plain loops, the AVX2 loops, CUDA and OpenCL,
+which is what lets the tests compare bits instead of defending a tolerance. Not measured: the
+M1 Max, where the fused copy is the only other one (`out/mac/vibe-rations run
+examples/layered.toml --fma` against the same without).
+
+**Reproduce.** `vibe-rations run examples/layered.toml --out out/default` and the same with
+`--fma --out out/fused` (and both with `--gpu`), then compare the `.npy` traces.
+`cargo test --release --lib the_fused -- --nocapture` prints how many values of a small run
+differ and by how much (176,217, by up to $6.9 \times 10^{-7}$ of an array's peak), and
+`cargo test --release --lib cuda -- --nocapture` the same for a card.
+
+## 2026-11-30 — The GPU's kernels through OpenCL
+
+**Question.** `run --gpu` needs an NVIDIA card and CUDA's compiler. Can the same step run on
+other cards without a second algorithm or a second copy of the kernels, still bit for bit,
+and what does it cost against CUDA on the card we have?
+
+**Design** (`run --gpu=opencl`; `src/cuda/opencl.rs`).
+
+- *OpenCL, of the routes there are.* It is the one interface that NVIDIA's, AMD's, Intel's
+  and Apple's drivers all bring, its kernels are C, and it compiles them at run time as NVRTC
+  does. So it fits what is here: source in the binary, a library opened when a run asks,
+  nothing linked and no crate. Left aside, from what we know of them and without trying any:
+  HIP and SYCL (a C++ toolchain when building), Metal (its own language, called from
+  Objective-C), and WebGPU, which is the route for the browser and a second source in WGSL.
+- *One source.* `cuda/kernels.cu` is now CUDA C and OpenCL C at once. What the two word
+  differently sits behind a dozen macros, and the CUDA side of each expands to what was there:
+  NVRTC's assembly for six of the eight kernels is unchanged byte for byte, the two updates
+  among them. The other two, `inject` and `layout`, run on one thread and reword their test
+  for it.
+- *Two differences underneath.* An OpenCL kernel may not take addresses inside a structure,
+  so there the 32 arrays are its parameters and the structure holds the numbers alone. And an
+  array is a buffer the driver names, not an address, so nothing may be added to one, which
+  the step never did.
+- *The pragma.* NVIDIA's OpenCL compiler fuses products into sums by default: in a first
+  trial with a small kernel 1,631,964 of 4,000,000 values differed from the CPU's, by up to
+  $4.8 \times 10^{-7}$. With `#pragma OPENCL FP_CONTRACT OFF` at the head of the source none
+  did.
+- *Which route.* `--gpu=cuda` and `--gpu=opencl` ask for one. `--gpu` alone takes CUDA where
+  the driver and NVRTC both are, else OpenCL, so an NVIDIA card with the driver but without
+  CUDA's toolkit runs too.
+
+**Results.** Without a card (a cloud container, PoCL's OpenCL driver for the CPU): the three
+test cases leave the solver's bits, and `examples/layered.toml`'s files are the CPU's byte
+for byte, at 33 Mcells/s against the loops' 104 there.
+
+On gauss's GTX 1080 (tree `3ce638b`, NVIDIA's OpenCL 3.0 from the driver's own packages,
+nothing installed): every output file of the four runs is the same through OpenCL as through
+CUDA and from the CPU, `run.json`'s device line apart (27, 9, 7 and 7 files), and the tests
+pass with both routes required. Idle machine, two runs each, alternating:
+
+| Run | CUDA | OpenCL | CUDA wall | OpenCL wall | CUDA CPU time | OpenCL CPU time |
+|---|---|---|---|---|---|---|
+| `layered.toml` | 446 | 475 | 5.8 s | 5.3 s | 1.7 s | 5.5 s |
+| the same without its snapshots | 510 | 500 | 5.2 s | 5.0 s | 1.1 s | 5.3 s |
+| Marmousi2's central part | 503 | 497 | 5.7 s | 5.5 s | 1.1 s | 5.7 s |
+| the whole section's grid, 300 steps | 661 | 651 | 11.8 s | 11.6 s | 3.0 s | 11.6 s |
+
+Mcells/s while stepping, then the whole run. The two runs of each pair agree within 0.5%.
+
+- *The same speed.* OpenCL steps 1–2% slower where nothing is fetched and 6% faster with
+  `layered.toml`'s snapshots, and its whole runs are 0.2–0.5 s shorter. NVIDIA's OpenCL
+  compiles to PTX, the assembly NVRTC writes too, so the step itself should not differ much.
+- *It keeps a core busy.* The OpenCL run's CPU time is its wall time: NVIDIA's driver spins
+  while it waits, where the CUDA context is asked to sleep (`CU_CTX_SCHED_BLOCKING_SYNC`).
+  That is probably also why fetching snapshots is faster through OpenCL, though we have not
+  tested it. OpenCL has no standard setting for it.
+- *Starting:* a seven-step run takes 0.78 s the first time and 0.44 s after through OpenCL,
+  0.73 s and 0.63 s through CUDA.
+- *Memory:* 1,665 MiB of the card for the whole section's grid either way. One OpenCL buffer
+  is at most 2,026 MiB there, a quarter of the card, which is why the arrays stay seventeen
+  buffers.
+- *Fused* (`--gpu=opencl --fma`): 471 Mcells/s on `layered.toml` against 475, the traces
+  $2.9 \times 10^{-5}$ of the peak from the default's, and not CUDA's fused bits either.
+
+**Decision.** OpenCL stays as the second route to a card, with the same kernels and the same
+bits, and `--gpu` alone still prefers CUDA where it is whole: the speed is the same and CUDA
+leaves the CPU alone. Not run yet: any card that isn't NVIDIA's, which is what it is for.
+AMD's and Intel's drivers and Apple's OpenCL (1.2, deprecated but present) should take the
+same source, since it keeps to OpenCL C 1.2, but that is an expectation and not a result.
+The M1 Max is the first to try (`out/mac/vibe-rations run examples/layered.toml
+--gpu=opencl`).
+
+**Reproduce.** With a card: `VIBE_RATIONS_OPENCL_REQUIRED=1 cargo test --release --lib cuda
+-- --nocapture`, and `vibe-rations run examples/layered.toml --gpu=opencl --out out/opencl`
+against the same without `--gpu`, then `diff -r`. Without one: unpack PyPI's
+`pocl-binary-distribution` wheel, write the path of its `libpocl` into a file `pocl.icd`,
+and run the tests with `OCL_ICD_VENDORS` naming that file's directory (`run` then needs
+`VIBE_RATIONS_OPENCL_DEVICE=portable`, since PoCL's device is a CPU).
 
 ## Open questions
 

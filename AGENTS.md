@@ -77,7 +77,8 @@ src/
   solver.rs      fields, staggered material, the update kernels (bands of rows marching up),
                  free surface, PointOp
   simd.rs        which compiled update loops run: AVX2 chosen at run time, or the plain ones
-                 (`VIBE_RATIONS_SIMD=off`)
+                 (`VIBE_RATIONS_SIMD=off`), or the fused ones when asked (`run --fma`,
+                 `VIBE_RATIONS_SIMD=fma`); the loops' Arithmetic (Separate, Fused)
   cuda.rs        the time step on a GPU (`run --gpu`): a solver's state on a Device, stepped
                  by cuda/kernels.cu (one source for CUDA C and OpenCL C, compiled at run
                  time); cuda/driver.rs finds NVIDIA's driver and NVRTC with the system's
@@ -183,8 +184,8 @@ doesn't show.
   kernels, the same `GpuSolver`, another `Device`. No second algorithm and no second source:
   `kernels.cu` words what CUDA C and OpenCL C say differently through a dozen macros
   (`KERNEL`, `F(q)`, `ARRAY(name)`, `FIELD(q)`, `GID(x)`, `GLOBAL`, `INLINE`), whose CUDA
-  side expands to what was there before (NVRTC's assembly for the velocity, stress, damp and
-  mirror kernels is unchanged byte for byte). Two things differ underneath. An OpenCL kernel
+  side expands to what was there before (NVRTC's assembly is unchanged byte for byte for
+  six of the eight kernels; `inject` and `layout` reword their test for the one thread). Two things differ underneath. An OpenCL kernel
   may take no addresses inside a structure, so there the 32 arrays are parameters after the
   structure, which starts at `n` (`Args::addresses`, `Args::numbers`,
   `Device::args_bytes`); and an array is a buffer the driver names, so the "addresses" a
@@ -204,7 +205,24 @@ doesn't show.
   VIBE_RATIONS_OPENCL_REQUIRED=1 cargo test --release --lib cuda`; the tests take any device
   (`OpenCl::open_any`), `run --gpu=opencl` only a GPU unless `VIBE_RATIONS_OPENCL_DEVICE`
   names another (`portable` for PoCL). There `examples/layered.toml`'s files are the CPU's
-  byte for byte, at a third of the CPU loops' speed.
+  byte for byte, at a third of the CPU loops' speed. **On gauss's GTX 1080** (the log's "The
+  GPU's kernels through OpenCL"): the files of four runs the same through OpenCL, CUDA and
+  the CPU; 475–651 Mcells/s against CUDA's 446–661, so the same speed; but NVIDIA's OpenCL
+  spins a CPU core while it waits (CPU time equal to wall time), which CUDA's blocking
+  context doesn't, so `--gpu` alone prefers CUDA where the driver and NVRTC both are. No
+  card other than NVIDIA's has run it yet.
+- **Fused multiply-adds are an option, off** (`run --fma`, `VIBE_RATIONS_SIMD=fma`,
+  `Kernels::Fma`, `simd::Arithmetic`; the log's "Fused multiply-adds as an option",
+  2026-11-28). The rows are generic over the arithmetic: `Separate` (`a * b + c`) in the
+  plain and AVX2 copies, which compile to what they were, and `Fused` (`mul_add`) in a third
+  copy (x86-64 with AVX2 and FMA, 64-bit ARM always, WebAssembly never), picked only when
+  asked. On gauss 2–3% faster on the CPU (109–116 to 111–118 Mcells/s) and 2% slower on the
+  card, the traces $2 \times 10^{-5}$ of the peak from the default's after
+  `layered.toml`, a gradient $10^{-7}$–$10^{-6}$; CPU-fused and GPU-fused are not the same
+  bits either. Not worth the default: every other copy of the step gives the same bits.
+  Write new arithmetic in the rows through `A::product_plus` where a product feeds a sum, and
+  anything that must match a pass of the rows must take the solver's kernels
+  (`Solver::strain_rate_at` does). Not timed on the Mac.
 - **The Hessian as a matrix between nodes** (`hessian::hessian_block`,
   `tests/hessian_poster.rs`, `just hessian-poster <name>`; the log's "The SEG 2018 poster's
   Hessian matrix", 2026-11-27). $H = G + B + B^T + L$ between chosen nodes from one forward,
@@ -895,7 +913,8 @@ doesn't show.
   FMA, picked at run time (`VIBE_RATIONS_SIMD=off`: the plain ones; `kernels` in `run.json`).
   Results are bit for bit the same either way and however the work is split, and must stay
   so: everything called in the loops is `#[inline(always)]` (a call left out of line runs
-  plain code inside the AVX2 copy), and no `mul_add` or FMA there (it rounds differently).
+  plain code inside the AVX2 copy), and no `mul_add` or FMA in those two copies (it rounds
+  differently; the fused copy above is a third, by request).
   On gauss the default build went from 91 to 111 Mcell/s on `layered.toml` and 85 to 114 on
   the whole Marmousi2 section's grid, a central gradient from 119 to 102 s, and a native
   build no longer pays (1–3%). AVX2 alone gave 11–27%, so the default build was limited by

@@ -367,6 +367,13 @@ bit of the results:
   copy, compiled with NEON and SIMD128. A build for the host's CPU (`RUSTFLAGS="-C
   target-cpu=native"`) compiles the plain copy with its features too, so to run without AVX2
   use the default build with the variable.
+- **Fused multiply-adds, if asked for.** `run --fma` steps with a third copy of the loops, in
+  which a product and the sum it feeds are rounded once instead of twice
+  (`VIBE_RATIONS_SIMD=fma` does the same for every command). It needs AVX2 and FMA on x86-64
+  and is always there on Apple silicon. On gauss it is 2–3% faster, and the traces then
+  differ from the default's in their last bits, by up to $2 \times 10^{-5}$ of the peak after
+  `examples/layered.toml`'s 1,666 steps. It is off by default, since the default's results
+  are the same bits from every copy of the loops and from a GPU.
 - **A gradient step's correlations in one pass** over the sums they add to, and the adjoint
   strain rate added in place.
 
@@ -436,9 +443,14 @@ time step on a GPU"):
 
 The whole section's 19.3 M nodes take 1.6 of the card's 8 GiB. `VIBE_RATIONS_CUDA_BLOCK` sets
 the threads of a block along $x$, $y$ and $z$ (`32,4,4`, the fastest of thirteen shapes
-there); `--fma` with `--gpu` lets the compiler fuse products into sums, which was 2% slower there and
-no longer the CPU's bits; `VIBE_RATIONS_NVRTC` names CUDA's compiler's library, and
+there); `--fma` with `--gpu` lets the compiler fuse products into sums, which is 2% slower there and
+no longer the CPU's bits. `VIBE_RATIONS_NVRTC` names CUDA's compiler's library, and
 `VIBE_RATIONS_OPENCL` OpenCL's, where the loader doesn't find them.
+
+Through OpenCL the same card steps at the same speed (475, 497 and 651 Mcell/s for the three
+runs above) and writes the same files, but NVIDIA's driver keeps one CPU core busy while it
+waits, which CUDA doesn't. No card other than NVIDIA's has run it yet (the research log's "The
+GPU's kernels through OpenCL").
 
 ## Remote runs
 
