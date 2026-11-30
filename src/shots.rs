@@ -129,7 +129,21 @@ fn gradient_here(
 /// How long each worker took over its last shot of each kind of job (seconds), by the
 /// worker's place in the list, so that shots go where they finish soonest.
 #[derive(Default)]
-pub struct Pace(Mutex<HashMap<(&'static str, usize), f64>>);
+pub struct Pace {
+    last: Mutex<HashMap<(&'static str, usize), f64>>,
+    /// Every shot since [`Pace::drain`] was last asked.
+    taken: Mutex<Vec<Taken>>,
+}
+
+/// A shot a worker ran.
+#[derive(Clone, Debug)]
+pub struct Taken {
+    pub kind: &'static str,
+    pub shot: usize,
+    /// The worker's place in the list.
+    pub worker: usize,
+    pub seconds: f64,
+}
 
 /// Runs `job(worker, w, shot)` for every one of `shots` shots, `w` the worker's place in
 /// `workers`, and hands the results to `fold` in the shots' order. One worker runs them in
@@ -195,7 +209,7 @@ pub fn spread<T: Send>(
                         None => job(worker, w, s),
                     };
                     if result.is_ok() {
-                        pace.set(kind, w, began.elapsed().as_secs_f64());
+                        pace.set(kind, s, w, began.elapsed().as_secs_f64());
                     }
                     if let Ok(mut b) = board.lock() {
                         b.started[w] = None;
@@ -248,12 +262,28 @@ pub fn spread<T: Send>(
 
 impl Pace {
     fn of(&self, kind: &'static str, w: usize) -> Option<f64> {
-        self.0.lock().ok()?.get(&(kind, w)).copied()
+        self.last.lock().ok()?.get(&(kind, w)).copied()
     }
-    fn set(&self, kind: &'static str, w: usize, seconds: f64) {
-        if let Ok(mut m) = self.0.lock() {
-            m.insert((kind, w), seconds);
+    fn set(&self, kind: &'static str, shot: usize, worker: usize, seconds: f64) {
+        if let Ok(mut m) = self.last.lock() {
+            m.insert((kind, worker), seconds);
         }
+        if let Ok(mut t) = self.taken.lock() {
+            t.push(Taken {
+                kind,
+                shot,
+                worker,
+                seconds,
+            });
+        }
+    }
+
+    /// The shots run since this was last asked, in the order they finished.
+    pub fn drain(&self) -> Vec<Taken> {
+        self.taken
+            .lock()
+            .map(|mut t| t.split_off(0))
+            .unwrap_or_default()
     }
 }
 

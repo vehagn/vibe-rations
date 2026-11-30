@@ -701,9 +701,9 @@ fn run() -> Result<()> {
             }
             if !others.is_empty() {
                 eprintln!("shots spread over:");
-                eprintln!("  {}", Worker::Here(compute).describe());
-                for w in &others {
-                    eprintln!("  {}", w.describe());
+                eprintln!("  w0 {}", Worker::Here(compute).describe());
+                for (w, worker) in others.iter().enumerate() {
+                    eprintln!("  w{} {}", w + 1, worker.describe());
                 }
             }
             let mut inversion =
@@ -716,6 +716,7 @@ fn run() -> Result<()> {
                 inversion.unknowns(),
                 inversion.misfit()
             );
+            print_shots(&inversion);
             inversion.write_outputs(&out, None)?;
             let stages = inversion.stages().to_vec();
             for (s, stage) in stages.iter().enumerate() {
@@ -753,6 +754,7 @@ fn run() -> Result<()> {
                         100.0 * it.largest_change,
                         if it.restarted { ", restarted" } else { "" }
                     );
+                    print_shots(&inversion);
                     inversion.write_outputs(&out, None)?;
                 }
             }
@@ -1011,6 +1013,22 @@ fn gpu_compute(how: Gpu) -> Result<Compute> {
 #[cfg(not(unix))]
 fn gpu_compute(_: Gpu) -> Result<Compute> {
     anyhow::bail!(NOT_HERE)
+}
+
+/// Which worker took each shot since the last time, and how long it took, for an inversion
+/// spread over several (by their places in the list printed at the start).
+fn print_shots(inversion: &Inversion) {
+    let taken = inversion.shots_taken();
+    for kind in ["gradient", "forward"] {
+        let line: Vec<String> = taken
+            .iter()
+            .filter(|t| t.kind == kind)
+            .map(|t| format!("{}:w{} {:.1}s", t.shot, t.worker, t.seconds))
+            .collect();
+        if !line.is_empty() {
+            eprintln!("  {kind} shots  {}", line.join("  "));
+        }
+    }
 }
 
 fn report(sim: &Simulation) {

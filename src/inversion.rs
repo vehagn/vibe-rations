@@ -956,6 +956,12 @@ impl Inversion {
         Ok(total)
     }
 
+    /// The shots spread over workers since this was last asked: which took which, and how
+    /// long it took (none on a single worker).
+    pub fn shots_taken(&self) -> Vec<crate::shots::Taken> {
+        self.pace.drain()
+    }
+
     /// The workers the shots spread over: `here`, the inversion's own, first.
     fn workers<'a>(&'a self, here: &'a Worker) -> Vec<&'a Worker> {
         std::iter::once(here).chain(&self.others).collect()
