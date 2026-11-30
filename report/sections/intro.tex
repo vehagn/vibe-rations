@@ -9,8 +9,8 @@ it computes it, and explains how to use it.
 FWI estimates the Earth's elastic properties by fitting whole recorded seismograms with
 simulated ones \citep{tarantola1984,mora1987,fichtner2011}. Each iteration simulates the
 wavefield of every source in the current model. It then sends the misfit between simulated
-and recorded traces back through the model as an adjoint wavefield, and correlates the two
-wavefields to get the gradient of the misfit with respect to the model \citep{tromp2005}.
+and recorded traces back through the model as an adjoint wavefield. Correlating the two
+wavefields gives the gradient of the misfit with respect to the model \citep{tromp2005}.
 
 Everything an inversion concludes therefore rests on the simulator. An error in the
 simulated wavefield cannot be told apart from an error in the model. A gradient which is not
@@ -32,10 +32,12 @@ which starts from a fresh clone of the repository. Next, we state the method.
 \Cref{sec:theory} derives the equations the solver integrates, together with the adjoint
 equations and the gradients built on them. \Cref{sec:numerics} gives the discrete scheme,
 from the stencils and their stability limit to the absorbing layers, the free surface, and
-how sources, receivers, and interfaces are put on the grid. We then show that the solver is
-right in \cref{sec:verification}, which compares whole simulations with closed-form solutions
-and checks the properties an inversion depends on, e.g.\ reciprocity and the gradients.
-Lastly, \cref{sec:benchmarks} places the solver beside published work.
+how sources, receivers, and interfaces are put on the grid.
+
+We then show that the solver is right in \cref{sec:verification}, which compares whole
+simulations with closed-form solutions. It also checks the properties an inversion depends
+on, e.g.\ reciprocity and the gradients. Lastly, \cref{sec:benchmarks} places the solver
+beside published work.
 
 The solver is still being developed, so an account of its accuracy typed by hand would be
 out of date at the next commit. This report is generated instead. Each table, figure, and

@@ -292,8 +292,8 @@ same half-space without the sphere.
 The two files share three settings that would otherwise follow each model, which are
 \lstinputlisting[style=toml,linerange={14-28}]{experiments/usage/inversion/start.toml}
 in the starting model's file. Both runs then take the same time step, use the same stencil
-coefficients, and damp alike in the absorbing layers. Without them, the traces would differ
-because the operators differ, and not only because the models do.
+coefficients, and damp alike in the absorbing layers. Without them, part of the difference
+between the traces would come from the operators, which says nothing about the model.
 
 We copy the two files to a working directory, here \code{work}, and make the observed traces
 by running
