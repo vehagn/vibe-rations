@@ -2,11 +2,11 @@
   "experiment": "benchmarks/loh1",
   "title": "LOH.1: a layer over a half-space against its frequency\u2013wavenumber solution",
   "tier": "study",
-  "commit": "c6aa8b9db15cb0f5785cba6847d7e270087babda",
-  "commit_date": "2026-11-30T11:41:41+00:00",
+  "commit": "8cb1d0680932033725e169a40019aaa66c905e1d",
+  "commit_date": "2026-11-30T21:52:16+00:00",
   "dirty": [],
   "sources": {
-    "src": "bf551a2baa0beeb5f63b5fe7460279c5a5b9b47e",
+    "src": "9e9fee1bb50a1c05b4f2dd765eb374d62d9e0de1",
     "Cargo.toml": "107f038e16b2b27e296fe506d55fbbfaf89aef8c",
     "Cargo.lock": "efddc5699461ceb705d12d4c5ed663d76e18a97e",
     "rust-toolchain.toml": "16b999867609bbdf6a9de66fae29f9460fc9ec8b",
@@ -16,7 +16,7 @@
     "examples/loh1/fetch.sh": "d0611783a17e5535204a883ffbf8d2ebda3a821f",
     "report/reportlib": "211ac04682f97ee04e7dfbd517394073ddb03fdb"
   },
-  "date": "2026-11-30T12:15:11Z",
+  "date": "2026-11-30T22:21:30Z",
   "machine": {
     "label": "",
     "cpu": "Intel(R) Xeon(R) Processor @ 2.10GHz",
@@ -33,74 +33,74 @@
     },
     {
       "run": "python3 report/experiments/benchmarks/loh1.py run report/build/raw/benchmarks/loh1 h100",
-      "seconds": 18.4
+      "seconds": 16.3
     },
     {
       "run": "python3 report/experiments/benchmarks/loh1.py run report/build/raw/benchmarks/loh1 h67",
-      "seconds": 86.2
+      "seconds": 68.9
     },
     {
       "run": "python3 report/experiments/benchmarks/loh1.py run report/build/raw/benchmarks/loh1 h50",
-      "seconds": 259.9
+      "seconds": 208.8
     },
     {
       "run": "python3 report/experiments/benchmarks/loh1.py run report/build/raw/benchmarks/loh1 wide100",
-      "seconds": 483.9
+      "seconds": 377.0
     },
     {
       "run": "python3 report/experiments/benchmarks/loh1.py run report/build/raw/benchmarks/loh1 short100",
-      "seconds": 15.2
+      "seconds": 14.8
     },
     {
       "run": "python3 report/experiments/benchmarks/loh1.py run report/build/raw/benchmarks/loh1 sponge100",
-      "seconds": 19.5
+      "seconds": 18.4
     },
     {
       "run": "python3 report/experiments/benchmarks/loh1.py run report/build/raw/benchmarks/loh1 sponge50",
-      "seconds": 279.2
+      "seconds": 245.6
     },
     {
       "run": "python3 report/experiments/benchmarks/loh1.py run report/build/raw/benchmarks/loh1 slope50",
-      "seconds": 233.5
+      "seconds": 205.5
     },
     {
       "run": "python3 report/experiments/benchmarks/loh1.py run report/build/raw/benchmarks/loh1 nodes50",
-      "seconds": 234.0
+      "seconds": 190.3
     },
     {
       "run": "python3 report/experiments/benchmarks/loh1.py run report/build/raw/benchmarks/loh1 narrow100",
-      "seconds": 18.7
+      "seconds": 15.5
     },
     {
       "run": "python3 report/experiments/benchmarks/loh1.py run report/build/raw/benchmarks/loh1 narrow50",
-      "seconds": 246.7
+      "seconds": 191.0
     },
     {
       "run": "python3 report/experiments/benchmarks/loh1.py run report/build/raw/benchmarks/loh1 order4",
-      "seconds": 10.3
+      "seconds": 9.0
     },
     {
       "run": "python3 report/experiments/benchmarks/loh1.py reduce report/build/raw/benchmarks/loh1 report/data/benchmarks/loh1 h100 h67 h50 wide100 short100 sponge100 sponge50 slope50 nodes50 narrow100 narrow50 order4",
-      "seconds": 31.5
+      "seconds": 22.3
     }
   ],
-  "seconds": 1937.0,
+  "seconds": 1583.4,
   "files": {
     "grids.csv": {
       "bytes": 555,
-      "sha256": "46c4e55573543fb51aa78c6ed30d6495f9c915766e35384c22608f96505f7f63"
+      "sha256": "7063eaa794e7c028e679c56517e10a1bff3e45062a80357e8a461c536707bcea"
     },
     "traces.csv": {
       "bytes": 178004,
       "sha256": "3c4ae03daf8482f20bfb7ac6d5b4171ab4e5f001ad09a4fa0d108c0dbab0f026"
     },
     "values.json": {
-      "bytes": 6358,
-      "sha256": "c90bf9345b09afd1247793b7cc167e0c407b104958c72f29ccd5d9839c4a0eaf"
+      "bytes": 6357,
+      "sha256": "2566805a362556912b3970b72bd30edbe7127f9b9542597a0f18e5e049168255"
     },
     "variants.csv": {
-      "bytes": 1624,
-      "sha256": "116a9a7e1728585e257e3485aee2c2057b9a12748505dd4de99f2686bba226be"
+      "bytes": 1617,
+      "sha256": "1ce3b86f2305145071a2a62778fd7befbd636390652bc0ab9911df130e2626a6"
     }
   }
 }
