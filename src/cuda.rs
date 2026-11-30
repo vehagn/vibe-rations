@@ -1,4 +1,4 @@
-//! The time step on an NVIDIA GPU.
+//! The time step on a GPU.
 //!
 //! A [`GpuSolver`] holds a [`Solver`]'s wavefield, material and absorbing layers on a
 //! [`Device`] and steps them there with the kernels of `cuda/kernels.cu`: one thread per node
@@ -14,13 +14,14 @@
 //! the run, what the receivers' terms read in chunks, the largest velocity now and then, and
 //! the fields when a snapshot or the end of the run wants them.
 //!
-//! Nothing is linked when this is built: the kernels are CUDA C source held in the binary,
-//! compiled when a run starts by NVRTC and launched through the driver's API, both found at
-//! run time ([`Cuda`]). A build is the same with or without a GPU, and the same kernels
-//! compile for a CPU ([`Host`]), where a test steps them a thread at a time against the
-//! solver. Forward runs ([`run`]) and gradients replayed from checkpoints ([`gradient`],
-//! `cuda/replay.rs`), and so inversions; rebuilding the forward wavefield, the receivers' runs
-//! and the Hessian step on the CPU.
+//! Nothing is linked when this is built: the kernels are source held in the binary, written
+//! in what CUDA C and OpenCL C share and compiled when a run starts, for an NVIDIA GPU by
+//! NVRTC and launched through the driver's API ([`Cuda`]), for any GPU by its OpenCL driver
+//! ([`OpenCl`]), all found at run time. A build is the same with or without a GPU, and the
+//! same kernels compile for a CPU ([`Host`]), where a test steps them a thread at a time
+//! against the solver. Forward runs ([`run`]) and gradients replayed from checkpoints
+//! ([`gradient`], `cuda/replay.rs`), and so inversions; rebuilding the forward wavefield, the
+//! receivers' runs and the Hessian step on the CPU.
 
 use std::cell::RefCell;
 use std::ops::Range;
@@ -39,13 +40,15 @@ use crate::source::Source;
 
 mod driver;
 mod host;
+mod opencl;
 mod replay;
 
-pub use driver::{Cuda, FMAD_VARIABLE, NVRTC_VARIABLE, compile};
+pub use driver::{Cuda, NVRTC_VARIABLE, compile, nvrtc_found};
 pub use host::Host;
+pub use opencl::{OPENCL_DEVICE_VARIABLE, OPENCL_OPTIONS_VARIABLE, OPENCL_VARIABLE, OpenCl};
 pub use replay::gradient;
 
-/// The kernels' source: CUDA C, in what it shares with C.
+/// The kernels' source: CUDA C and OpenCL C at once, in what they share with C.
 pub const KERNELS: &str = include_str!("cuda/kernels.cu");
 
 /// The environment variable that sets the threads along x, y and z of a block of the
@@ -148,11 +151,74 @@ pub struct Args {
     c: [[f32; 8]; 3],
 }
 
-/// Somewhere the kernels run: a GPU ([`Cuda`]), or a CPU standing in for one ([`Host`]).
+impl Args {
+    /// The addresses it starts with.
+    pub(crate) const ADDRESSES: usize = 55;
+
+    /// The arrays' addresses, in the structure's order: what an OpenCL kernel takes as its
+    /// parameters after the structure.
+    pub(crate) fn addresses(&self) -> [u64; Self::ADDRESSES] {
+        let singles = [
+            self.profile,
+            self.sponge,
+            self.term_field,
+            self.term_index,
+            self.term_weight,
+            self.term_source,
+            self.values,
+            self.gathered,
+            self.peak,
+        ];
+        let sums = [self.sums, self.lit];
+        let mut all = (self.f.iter())
+            .chain(&self.m)
+            .chain(&self.psi_v)
+            .chain(&self.psi_s)
+            .chain(&singles)
+            .chain(&self.v)
+            .chain(&self.e)
+            .chain(&self.ea)
+            .chain(&self.before)
+            .chain(&self.after)
+            .chain(&sums)
+            .copied();
+        std::array::from_fn(|_| {
+            all.next()
+                .expect("as many addresses as the structure holds")
+        })
+    }
+
+    /// What follows the addresses, as bytes: the whole structure where a kernel takes its
+    /// arrays as parameters.
+    pub(crate) fn numbers(&self) -> &[u8] {
+        let whole: *const Args = self;
+        let from = std::mem::offset_of!(Args, volume);
+        // SAFETY: the structure's last bytes, an eight-byte number and four-byte ones without
+        // padding (a test checks its layout).
+        unsafe {
+            std::slice::from_raw_parts(whole.cast::<u8>().add(from), size_of::<Args>() - from)
+        }
+    }
+}
+
+/// Somewhere the kernels run: a GPU ([`Cuda`], [`OpenCl`]), or a CPU standing in for one
+/// ([`Host`]).
 /// Memory is addressed as the device addresses it, and freed with the device.
 pub trait Device {
     /// What it is, for people.
     fn name(&self) -> String;
+
+    /// Bytes of the structure its kernels take: all of [`Args`], unless the arrays reach
+    /// them another way.
+    fn args_bytes(&self) -> usize {
+        size_of::<Args>()
+    }
+
+    /// Whether it computes in double precision, in which a gradient's correlations are
+    /// summed: a device without it steps forward runs only.
+    fn doubles(&self) -> bool {
+        true
+    }
 
     /// Makes the kernels ready for stencils `half_length` nodes long each way.
     fn prepare(&mut self, half_length: usize) -> Result<()>;
@@ -186,6 +252,14 @@ pub trait Device {
 impl<D: Device + ?Sized> Device for Box<D> {
     fn name(&self) -> String {
         (**self).name()
+    }
+
+    fn args_bytes(&self) -> usize {
+        (**self).args_bytes()
+    }
+
+    fn doubles(&self) -> bool {
+        (**self).doubles()
     }
 
     fn prepare(&mut self, half_length: usize) -> Result<()> {
@@ -243,6 +317,14 @@ impl<D> Clone for Shared<D> {
 impl<D: Device> Device for Shared<D> {
     fn name(&self) -> String {
         self.0.borrow().0.name()
+    }
+
+    fn args_bytes(&self) -> usize {
+        self.0.borrow().0.args_bytes()
+    }
+
+    fn doubles(&self) -> bool {
+        self.0.borrow().0.doubles()
     }
 
     fn prepare(&mut self, half_length: usize) -> Result<()> {
@@ -465,7 +547,7 @@ impl<D: Device> GpuSolver<D> {
         let mut back = [0.0f32; 4];
         self.device.download(self.args.peak, bytes_mut(&mut back))?;
         ensure!(
-            back == [size_of::<Args>() as f32, 0x5eed as f32, -3.5, 0.625],
+            back == [self.device.args_bytes() as f32, 0x5eed as f32, -3.5, 0.625],
             "the kernels read their arguments differently from how they are passed \
              ({back:?} came back)"
         );
@@ -904,6 +986,11 @@ pub fn run<D: Device>(
     Ok(())
 }
 
+/// The environment variable that makes the OpenCL tests fail, instead of pass idly, where
+/// there is no OpenCL device.
+#[cfg(test)]
+pub(crate) const REQUIRE_OPENCL: &str = "VIBE_RATIONS_OPENCL_REQUIRED";
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1082,10 +1169,14 @@ mod tests {
     /// there is no GPU: set it where there should be one.
     const REQUIRE: &str = "VIBE_RATIONS_CUDA_REQUIRED";
 
+    /// How far from the solver's a fused run's values may be, as a fraction of their array's
+    /// largest.
+    const FUSED_APART: f32 = 1e-4;
+
     /// A GPU to test on, or None where there is none (unless [`REQUIRE`] is set).
     fn gpu() -> Option<Cuda> {
         match Cuda::open() {
-            Ok(device) => Some(device.fuse(false)),
+            Ok(device) => Some(device),
             Err(e) if std::env::var_os(REQUIRE).is_some() => panic!("no GPU: {e:#}"),
             Err(e) => {
                 eprintln!("no GPU to test on, skipped: {e:#}");
@@ -1101,6 +1192,97 @@ mod tests {
             let Some(device) = gpu() else { return };
             eprintln!("{name} on {}", device.name());
             runs_alike(name, text, device);
+        }
+    }
+
+    /// Runs `text` on the CPU and on `device`, whose arithmetic is not the CPU's (products
+    /// fused into sums, or what its name says its driver does), and wants every array
+    /// within [`FUSED_APART`] of its largest value of the solver's. Each case's largest
+    /// difference is printed.
+    fn runs_close<D: Device>(name: &str, text: &str, device: D) {
+        assert!(device.name().contains("bit for bit"), "{}", device.name());
+        let mut cpu = simulation(text);
+        cpu.run(None, false).unwrap();
+        let mut gpu = simulation(text);
+        run(&mut gpu, device, None, false).unwrap();
+        assert_eq!(gpu.solver.step, cpu.solver.step);
+        let (mut worst, mut changed) = (0.0f32, 0);
+        for ((what, a), (_, b)) in bits(&cpu).into_iter().zip(bits(&gpu)) {
+            assert_eq!(a.len(), b.len(), "{name}, {what}");
+            let pairs = || {
+                a.iter()
+                    .zip(&b)
+                    .map(|(&x, &y)| (f32::from_bits(x), f32::from_bits(y)))
+            };
+            let peak = pairs().fold(0.0f32, |m, (x, _)| m.max(x.abs()));
+            let apart = pairs().fold(0.0f32, |m, (x, y)| m.max((x - y).abs()));
+            assert!(apart.is_finite(), "{name}, {what}: not finite");
+            if peak > 0.0 {
+                worst = worst.max(apart / peak);
+                assert!(
+                    apart <= FUSED_APART * peak,
+                    "{name}, {what}: {:.3e} of its largest value apart",
+                    apart / peak
+                );
+            }
+            changed += a.iter().zip(&b).filter(|(x, y)| x != y).count();
+        }
+        eprintln!(
+            "{name}: fused, {changed} values differ, by up to {worst:.3e} of an array's peak"
+        );
+    }
+
+    /// With fused multiply-adds (`run --gpu --fma`) a GPU's results are the solver's no longer,
+    /// but stay close: products feeding sums are rounded once instead of twice, an error of
+    /// half a unit in the last place a time, here and there.
+    #[test]
+    fn a_gpu_with_fused_multiply_adds_stays_close_to_the_solver() {
+        for (name, text) in CASES {
+            let Some(device) = gpu() else { return };
+            let device = device.fuse(true);
+            assert!(device.fused());
+            runs_close(name, text, device);
+        }
+    }
+
+    /// An OpenCL device to test on, a CPU's if there is no GPU's, or None where there is none
+    /// (unless [`REQUIRE_OPENCL`] is set).
+    fn opencl() -> Option<OpenCl> {
+        match OpenCl::open_any() {
+            Ok(device) => Some(device),
+            Err(e) if std::env::var_os(REQUIRE_OPENCL).is_some() => panic!("no OpenCL: {e:#}"),
+            Err(e) => {
+                eprintln!("no OpenCL device to test on, skipped: {e:#}");
+                None
+            }
+        }
+    }
+
+    /// The kernels compiled as OpenCL C by a driver, where there is one, leave the same bits
+    /// as the CPU: the arrays reach them as parameters and the structure holds the numbers
+    /// alone, and nothing else differs.
+    #[test]
+    fn an_opencl_device_steps_as_the_solver_bit_for_bit() {
+        for (name, text) in CASES {
+            let Some(device) = opencl() else { return };
+            eprintln!("{name} on {}", device.name());
+            if device.exact() {
+                runs_alike(name, text, device);
+            } else {
+                // A device whose arithmetic is not the CPU's (the M1 Max's GPU) stays close.
+                runs_close(name, text, device);
+            }
+        }
+    }
+
+    /// And with fused multiply-adds they stay close to it.
+    #[test]
+    fn an_opencl_device_with_fused_multiply_adds_stays_close_to_the_solver() {
+        for (name, text) in CASES {
+            let Some(device) = opencl() else { return };
+            let device = device.fuse(true);
+            assert!(device.fused());
+            runs_close(name, text, device);
         }
     }
 
@@ -1192,7 +1374,41 @@ mod tests {
         }
     }
 
-    /// NVRTC, where there is one, compiles the kernels without fusing any product into a sum.
+    /// And so does an OpenCL device that computes in double precision, as a gradient's sums
+    /// need.
+    #[test]
+    fn an_opencl_device_makes_the_solvers_gradient_bit_for_bit() {
+        for (name, text) in CASES {
+            let Some(device) = opencl() else { return };
+            if !device.doubles() || !device.exact() {
+                return eprintln!("{} can't make the solver's bits, skipped", device.name());
+            }
+            eprintln!("{name} on {}", device.name());
+            gradients_alike(name, text, device);
+        }
+    }
+
+    /// A device without double precision still steps as the solver, with the source compiled
+    /// without what needs it, and refuses a gradient before running anything.
+    #[test]
+    fn an_opencl_device_without_double_precision_steps_and_refuses_gradients() {
+        let (name, text) = CASES[0];
+        let Some(device) = opencl() else { return };
+        let device = device.without_doubles();
+        assert!(!device.doubles());
+        runs_alike(name, text, device);
+        let device = opencl().unwrap().without_doubles();
+        let mut sim = simulation(text);
+        let Err(refused) = gradient(&mut sim, no_data, None, device) else {
+            panic!("a gradient without double precision");
+        };
+        assert!(
+            format!("{refused:#}").contains("no double precision"),
+            "{refused:#}"
+        );
+        assert_eq!(sim.solver.step, 0);
+    }
+
     #[test]
     fn nvrtc_compiles_the_kernels_without_fused_multiply_adds() {
         let options = |fused: bool| {
@@ -1230,11 +1446,28 @@ mod tests {
         // 55 addresses, a double and 54 four-byte members, with no padding: cuda/kernels.cu.
         assert_eq!(size_of::<Args>(), 56 * 8 + 54 * 4);
         assert_eq!(align_of::<Args>(), 8);
+        assert_eq!(std::mem::offset_of!(Args, volume), 8 * Args::ADDRESSES);
         assert_eq!(std::mem::offset_of!(Args, n), 448);
+        let mut args = Args::default();
+        (args.f[0], args.m[0], args.psi_v[0], args.psi_s[0]) = (1, 10, 18, 21);
+        (args.profile, args.peak) = (24, 32);
+        (args.v[0], args.e[0], args.ea[0]) = (33, 36, 42);
+        (args.before[0], args.after[0], args.sums, args.lit) = (48, 51, 54, 55);
+        (args.volume, args.n[0], args.c[2][7]) = (0.375, 7, 0.625);
+        let at = args.addresses();
+        assert_eq!(
+            [0, 9, 17, 20, 23, 31, 32, 35, 41, 47, 50, 53, 54].map(|k| at[k]),
+            [1, 10, 18, 21, 24, 32, 33, 36, 42, 48, 51, 54, 55]
+        );
+        let numbers = args.numbers();
+        assert_eq!(numbers.len(), 8 + 54 * 4);
+        assert_eq!(numbers[..8], 0.375f64.to_ne_bytes());
+        assert_eq!(numbers[8..12], 7i32.to_ne_bytes());
+        assert_eq!(numbers[numbers.len() - 4..], 0.625f32.to_ne_bytes());
         assert_eq!(std::mem::offset_of!(Args, c), size_of::<Args>() - 96);
         for (k, kernel) in Kernel::ALL.into_iter().enumerate() {
             assert_eq!(kernel as usize, k);
-            assert!(KERNELS.contains(&format!("__global__ void {}(Args a)", kernel.name())));
+            assert!(KERNELS.contains(&format!("KERNEL({})", kernel.name())));
         }
     }
 }

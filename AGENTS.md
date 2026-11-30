@@ -61,7 +61,7 @@ Task guides in `.claude/skills/*/SKILL.md`; any agent can read them:
 
 ```
 src/
-  main.rs        the CLI: run [--remote | --shots | --gpu] | check | memory | gradient [--gpu] | invert [--gpu] | extrude | serve | remote
+  main.rs        the CLI: run [--remote | --shots | --gpu[=cuda|opencl]] [--fma] | check | memory | gradient [--gpu] | invert [--gpu] | extrude | serve | remote
   adjoint.rs     the adjoint run: residuals back through the forward solver, reversed
   born.rs        the Born run beside the forward one: the traces' change for a model change, J δm
   gradient.rs    misfit gradients for ρ, λ, μ (and vp, vs): checkpointed replay or the field
@@ -80,11 +80,14 @@ src/
   solver.rs      fields, staggered material, the update kernels (bands of rows marching up),
                  free surface, PointOp
   simd.rs        which compiled update loops run: AVX2 chosen at run time, or the plain ones
-                 (`VIBE_RATIONS_SIMD=off`)
-  cuda.rs        the time step on an NVIDIA GPU (`run --gpu`): a solver's state on a Device,
-                 stepped by cuda/kernels.cu (CUDA C compiled at run time); cuda/replay.rs the
-                 checkpointed gradient there (`gradient --gpu`, `invert --gpu`); cuda/driver.rs
-                 finds the driver and NVRTC with the system's loader, cuda/host.rs and host.c run
+                 (`VIBE_RATIONS_SIMD=off`), or the fused ones when asked (`run --fma`,
+                 `VIBE_RATIONS_SIMD=fma`); the loops' Arithmetic (Separate, Fused)
+  cuda.rs        the time step on a GPU (`run --gpu`): a solver's state on a Device, stepped
+                 by cuda/kernels.cu (one source for CUDA C and OpenCL C, compiled at run
+                 time); cuda/replay.rs the checkpointed gradient there (`gradient --gpu`,
+                 `invert --gpu`); cuda/driver.rs finds NVIDIA's driver and NVRTC with the
+                 system's loader, cuda/opencl.rs any GPU's OpenCL driver, cuda/host.rs and
+                 host.c run
                  the same kernels on a CPU for the tests
   fd.rs          the staggered Stencil (Taylor or optimised, order 2–16), a row at a time
   cpml.rs        CPML profiles and memory slabs, the sponge factors
@@ -257,6 +260,75 @@ doesn't show.
   and nothing else beyond the dev container; the bibliography is `docs/references.bib` itself.
   No host names go into provenance (the repository is public): the machine is its processor,
   threads, memory and system, with `VIBE_RATIONS_REPORT_MACHINE` for a label such as `gauss`.
+- **The GPU's kernels through OpenCL** (`run --gpu=opencl`, `gradient` and `invert`
+  likewise, `src/cuda/opencl.rs`, 2026-11-30). For cards that aren't NVIDIA's, and NVIDIA's without CUDA's toolkit: the same
+  kernels, the same `GpuSolver`, another `Device`. No second algorithm and no second source:
+  `kernels.cu` words what CUDA C and OpenCL C say differently through a dozen macros
+  (`KERNEL`, `F(q)`, `ARRAY(name)`, `FIELD(q)`, `GID(x)`, `GLOBAL`, `INLINE`), whose CUDA
+  side expands to what was there before (NVRTC's assembly is unchanged byte for byte for
+  nine of the eleven kernels; `inject` and `layout` reword their test for the one thread).
+  Two things differ underneath. An OpenCL kernel may take no addresses inside a structure,
+  so there the 55 arrays are parameters after the structure, which starts at `volume`
+  (`Args::addresses`, `Args::numbers`, `Device::args_bytes`); and an array is a buffer the driver names, so the "addresses" a
+  `Device` hands out are those names and nothing may add to one. A kernel must be given all
+  its parameters: an array a run hasn't got (no sponge, no sources yet) is an eight-byte
+  buffer kept for that. **`#pragma OPENCL FP_CONTRACT OFF`** heads the source: NVIDIA's
+  OpenCL compiler fuses by default (1.6 of 4 million values differed in a first trial), and
+  with the pragma the results are the CPU's bit for bit. Words OpenCL C keeps for itself bit
+  once (`half`): keep to plain names in the kernels. **Double precision is optional in
+  OpenCL**, and a gradient's sums are doubles: where a device has none (`Device::doubles`)
+  the source is compiled without `correlate` (`DOUBLES`), the structure's `volume` becomes
+  two ints of the same size (`Wide`), and `gradient --gpu` refuses before it runs. A 64-bit
+  integer is `long` in OpenCL C, which has no `long long`, and `long long` in CUDA C
+  (`LONG`). **A new
+  kernel** takes its arrays through the macros (`V(q)`, `E(q)`, `ARRAY(sums)`), never
+  `a.name`, and a new array goes into `Args`, its Rust mirror, `Args::addresses` and the
+  OpenCL parameter list (`ARRAYS`) in the same place; the layout test and the OpenCL tests
+  catch a miss. One buffer is at most a quarter of the
+  card's memory on NVIDIA's driver (2026 MiB of the GTX 1080's 8 GiB), which is why the
+  arrays stay seventeen buffers and are not one. OpenCL tells a device's memory but not how
+  much is free. `ocl-icd`, the OpenCL library on most Linux systems, answers "no platforms"
+  to a thread that asks while another thread's first call is still finding them (it failed
+  one of two tests run together): the listing is behind a lock. Without a GPU, test it on a
+  CPU's driver: PoCL from PyPI's `pocl-binary-distribution` wheel, unpacked, an `.icd` file
+  holding the path of its `libpocl`, and `OCL_ICD_VENDORS=<that file's directory>
+  VIBE_RATIONS_OPENCL_REQUIRED=1 cargo test --release --lib cuda`; the tests take any device
+  (`OpenCl::open_any`), `run --gpu=opencl` only a GPU unless `VIBE_RATIONS_OPENCL_DEVICE`
+  names another (`portable` for PoCL). There `examples/layered.toml`'s files are the CPU's
+  byte for byte, at a third of the CPU loops' speed. **On gauss's GTX 1080** (the log's "The
+  GPU's kernels through OpenCL"): the files of four runs the same through OpenCL, CUDA and
+  the CPU; 475–651 Mcells/s against CUDA's 446–661, so the same speed; but NVIDIA's OpenCL
+  spins a CPU core while it waits (CPU time equal to wall time), which CUDA's blocking
+  context doesn't, so `--gpu` alone prefers CUDA where the driver and NVRTC both are. A
+  gradient of Marmousi2's central part takes 30.3 s through OpenCL and 31.5 s through CUDA
+  against the CPU's 103.5 s, the same files from all three. **A driver may not keep the
+  CPU's arithmetic**, so a device tests it when it opens (`OpenCl::probe`: a product into a
+  sum, a sum of three, a denormal product, 32 quotients), `run.json`'s device line says what
+  it found, and the tests ask for the CPU's bits only where `OpenCl::exact` holds. It caught
+  NVIDIA's quotients, which OpenCL lets be 2.5 units in the last place off: the source is
+  compiled with `-cl-fp32-correctly-rounded-divide-sqrt` where a device offers it, so a new
+  division in the kernels is safe there. **On the
+  M1 Max** (Apple's OpenCL 1.2, 2026-11-30) `layered.toml` steps at 682–700 Mcells/s against
+  the CPU's 217–221, without spinning a core, but 22 of its 26 files differ, the traces by
+  $2 \times 10^{-5}$ of the peak, and it has no double precision, so no gradients. The cause
+  is not found: the compiler neither fuses nor reorders, `-cl-opt-disable`
+  (`VIBE_RATIONS_OPENCL_OPTIONS`) writes the same traces, the free surface's division is not
+  it, and the GPU's missing denormal numbers (the first differences, $10^{-45}$) don't
+  explain $10^{-5}$. Next would be stepping the card beside the solver to the first node that
+  differs. No AMD or Intel card has run it yet.
+- **Fused multiply-adds are an option, off** (`run --fma`, `VIBE_RATIONS_SIMD=fma`,
+  `Kernels::Fma`, `simd::Arithmetic`; the log's "Fused multiply-adds as an option",
+  2026-11-28). The rows are generic over the arithmetic: `Separate` (`a * b + c`) in the
+  plain and AVX2 copies, which compile to what they were, and `Fused` (`mul_add`) in a third
+  copy (x86-64 with AVX2 and FMA, 64-bit ARM always, WebAssembly never), picked only when
+  asked. On gauss 2–3% faster on the CPU (109–116 to 111–118 Mcells/s) and 2% slower on the
+  card, the traces $2 \times 10^{-5}$ of the peak from the default's after
+  `layered.toml`, a gradient $10^{-7}$–$10^{-6}$; CPU-fused and GPU-fused are not the same
+  bits either. Not worth the default: every other copy of the step gives the same bits.
+  Write new arithmetic in the rows through `A::product_plus` where a product feeds a sum, and
+  anything that must match a pass of the rows must take the solver's kernels
+  (`Solver::strain_rate_at` does). On the M1 Max the fused copy is 6–7% faster (217–221 to
+  232–235 Mcells/s).
 - **The Hessian as a matrix between nodes** (`hessian::hessian_block`,
   `tests/hessian_poster.rs`, `just hessian-poster <name>`; the log's "The SEG 2018 poster's
   Hessian matrix", 2026-11-27). $H = G + B + B^T + L$ between chosen nodes from one forward,
@@ -967,7 +1039,8 @@ doesn't show.
   FMA, picked at run time (`VIBE_RATIONS_SIMD=off`: the plain ones; `kernels` in `run.json`).
   Results are bit for bit the same either way and however the work is split, and must stay
   so: everything called in the loops is `#[inline(always)]` (a call left out of line runs
-  plain code inside the AVX2 copy), and no `mul_add` or FMA there (it rounds differently).
+  plain code inside the AVX2 copy), and no `mul_add` or FMA in those two copies (it rounds
+  differently; the fused copy above is a third, by request).
   On gauss the default build went from 91 to 111 Mcell/s on `layered.toml` and 85 to 114 on
   the whole Marmousi2 section's grid, a central gradient from 119 to 102 s, and a native
   build no longer pays (1–3%). AVX2 alone gave 11–27%, so the default build was limited by
