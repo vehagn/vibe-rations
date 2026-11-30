@@ -5587,6 +5587,77 @@ and run the tests with `OCL_ICD_VENDORS` naming that file's directory (`run` the
 <dir> --gpu=opencl`, the same with `--gpu=cuda` and without `--gpu`, then `cmp` the `.npy`
 files.
 
+## 2026-11-30 — The Hessian on a GPU
+
+**Question.** The forward step, gradients and inversions run on the card bit for bit. Can the
+Hessian's three routes (the Born run, its products $H\,\delta m$, and its entries between
+nodes, the poster study's blocks) run there too, still bit for bit, and how much faster?
+
+**Design** (`src/cuda/hessian.rs`; `cuda::born`, `cuda::hessian_product`,
+`cuda::hessian_block`).
+
+- *The Born run is the step with sources.* `GpuSolver::step_with` takes a hook after the
+  velocity update and one after the stress update, where the CPU's Born run adds its sources.
+  Two kernels fill them: `scatter_velocity` adds $\delta B/B$ times the forward velocity
+  change, `scatter_stress` $\delta M$ times the forward strain rate, with the free surface's
+  plane-stress moduli on the surface plane, as `MaterialChange` does.
+- *A product* runs the forward and Born fields together, keeping both at checkpoints on the
+  host, then the adjoint and the changed adjoint backwards with three correlations summed in
+  double precision. The CPU's set-up of the adjoint pair (`hessian::Adjoints`) and its
+  conversion of the sums (`Product::new`) are shared, so only the time loop is new.
+- *A block* first runs the gradient, keeping nine values a position a step at the nodes'
+  positions (forward velocity change and strain rate, adjoint velocity and strain), gathered
+  on the card and downloaded. Each column's Born run then injects its one cell's change from
+  the kept forward values (`scatter_at`) and correlates at the nodes with the kept adjoint
+  values (`correlate_at`), one column after another. The CPU's `Column` and
+  `Block::assemble` turn the sums into the matrix, so its parts are the CPU's.
+
+**Checks.** On the kernels' CPU stand-in (`cuda::Host`): the Born traces, both products and
+the block equal the CPU's bit for bit with a free surface, water and pressure receivers, in a
+full space at order 4, and on a 2D grid at order 16. Only the 2D grid's solid surface
+exercises `scatter_at`'s surface branch: under water $\lambda$ and $\mu$'s columns are zero
+and $v_x$'s strain vanishes, so a mutation there passed the 3D case and failed the 2D one.
+The inversion's products and its probes' diagonal on the kernels are the CPU's bit for bit.
+On noether's GTX 1080 the lib's 17 GPU tests pass through CUDA and through OpenCL (NVIDIA's
+OpenCL 3.0), and `just ci` passed on gauss on the same tree (295 tests).
+
+**Results** (the poster study's blocks, `the block between … in N s`):
+
+| Case | Grid | Columns | GTX 1080, CUDA | CPU |
+|---|---|---|---|---|
+| `poster_2d` | 133 × 133, 352 steps | 303 | 9 s (OpenCL 18 s) | 22 s (four cloud cores; noether's eight threads the same) |
+| `coarse` | 83 × 37 × 83, 431 steps | 141 | 42 s | 432 s (four cloud cores), 489 s (noether) |
+| `poster` | 133 × 37 × 133, 431 steps | 303 | 227 s | 1751 s (gauss, 12 threads), 2280 s (four cloud cores) |
+
+The 3D block is 7.7 times faster on the card than on gauss's whole CPU, and the process's
+peak memory is about the CPU's (1.27 against 1.31 GiB). In 2D the grid is too small to fill
+the card. Every output file of `poster_2d` and `coarse` is the same through CUDA, OpenCL and
+noether's CPU, byte for byte.
+
+**A finding about bits across machines.** gauss's CPU first gave other bits than noether's
+card in 3D: nine of ten files differed, `times.f64` too, so $\Delta t$ did. The card isn't
+the cause: gauss's own GTX 1080 gives gauss's CPU bits, and the plain loops, the AVX2 loops
+and eight threads all agree on each machine. glibc picks FMA versions of `exp`, `sin` and
+`cos` on CPUs that have FMA (gauss's Haswell, the cloud's) and not on noether's Ivy Bridge,
+which moves $\Delta t$'s last bit and everything after it. In the 3D block that is
+$1.2 \times 10^{-13}$ of the Hessian's largest entry, $1.7 \times 10^{-14}$ of the
+Gauss–Newton part and about $3 \times 10^{-6}$ of the scattered and local parts and the
+gradient. With `GLIBC_TUNABLES=glibc.cpu.hwcaps=-FMA,-AVX2` gauss's CPU gives noether's bits
+in every file (1762 s against 1751 s).
+
+**Decision.** The Hessian goes to the card whenever there is one: `hessian_block`, products
+and the inversion's probes take a `Device`, and `VIBE_RATIONS_HESSIAN_GPU` sends the poster
+study there. Bits are compared on one machine, or with glibc's FMA turned off everywhere.
+Work split across machines must carry $\Delta t$ and the operator from one place, or turn FMA
+off in glibc on every host, or its parts won't share bits.
+
+**Reproduce.** Build on gauss (`cargo test --release --lib --test hessian_poster --no-run`
+in the dev container), then on a host with the card:
+`VIBE_RATIONS_CUDA_REQUIRED=1 VIBE_RATIONS_OPENCL_REQUIRED=1 <lib tests> cuda --test-threads 1`,
+and `VIBE_RATIONS_HESSIAN_GPU=cuda <hessian_poster> --ignored --nocapture --exact poster`
+(or `coarse`, `poster_2d`; `opencl` likewise); without the variable for the CPU. Results on
+noether in `/srv/data/hessian-gpu`, on gauss in `/srv/data/hessian-gpu`.
+
 ## Open questions
 
 - **A test that discriminates the misfits.** The slow start (2026-11-21) left the deep model

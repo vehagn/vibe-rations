@@ -182,6 +182,31 @@ examples/        annotated configurations; the marmousi2 ones need `just marmous
 Decisions and lessons, newest first. Add to them when you learn something the code
 doesn't show.
 
+- **The Hessian on a GPU** (`cuda::born`, `cuda::hessian_product`, `cuda::hessian_block`,
+  `src/cuda/hessian.rs`; the log's "The Hessian on a GPU", 2026-11-30). The CPU's three
+  routes on the card, bit for bit: the Born run's sources enter through hooks in the step
+  (`GpuSolver::step_with`: after the velocity update, before the mirror; after the stress
+  update, before the sponge), `scatter_velocity` and `scatter_stress` spreading the model's
+  change as `MaterialChange` does, free surface included; a product replays checkpoints with
+  the forward and Born fields and both adjoint fields on the card; a block's gradient run
+  keeps nine values a position a step there (`Keeper`) and each column's Born run reads them
+  through `scatter_at` and `correlate_at`. When `MaterialChange`, `hessian::add_factors_change`,
+  `Column` or `Block::assemble` change, the kernels and `cuda/hessian.rs` must follow
+  (`the_hessian_on_the_kernels_is_the_solvers_bit_for_bit` and
+  `the_hessian_between_nodes_on_the_kernels_is_the_solvers_bit_for_bit` catch a miss without a
+  GPU; only the 2D case's solid surface exercises `scatter_at`'s surface branch). Double
+  precision is required. The inversion's Gauss–Newton and full products and its probes follow
+  `Compute::Device`. On noether's GTX 1080 the poster's 3D block took 227 s against 1751 s on
+  gauss's twelve threads (7.7 times) and 2280 s on four cloud cores; the coarse one 42 s
+  against 432 s; 2D 9 s against 22 s. **A CPU's bits depend on its machine's libm**: glibc
+  picks FMA versions of `exp`, `sin` and `cos` where the CPU has FMA (gauss, the cloud) and
+  not on noether's Ivy Bridge, which moves $\Delta t$'s last bit and everything after it
+  ($10^{-13}$ of the Hessian, $3 \times 10^{-6}$ of the gradient). The GPU's host computes
+  $\Delta t$, so a card gives its own host's bits. `GLIBC_TUNABLES=glibc.cpu.hwcaps=-FMA,-AVX2`
+  on gauss gave noether's bits in every file, at no cost measured. So compare bits on one
+  machine, and work split across machines (shots, columns) mixes bits unless the run's
+  $\Delta t$ and operator are worked out once and sent with it, or every host turns FMA off
+  in glibc.
 - **The GPU's kernels through OpenCL** (`run --gpu=opencl`, `gradient` and `invert`
   likewise, `src/cuda/opencl.rs`, 2026-11-30). For cards that aren't NVIDIA's, and NVIDIA's without CUDA's toolkit: the same
   kernels, the same `GpuSolver`, another `Device`. No second algorithm and no second source:
