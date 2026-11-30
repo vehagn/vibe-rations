@@ -261,8 +261,23 @@ pub fn spread<T: Send>(
 }
 
 impl Pace {
+    /// How long worker `w` takes over a shot of `kind`: its last one, or, before it has run
+    /// one, its last of another kind scaled as a worker that has run both found them. In a
+    /// trial, the CPU had a gradient's pace but no forward run's, took a forward shot from
+    /// two GPUs as soon as the line search began (22 s against their 5 s), and held the
+    /// iteration up by 6 s.
     fn of(&self, kind: &'static str, w: usize) -> Option<f64> {
-        self.last.lock().ok()?.get(&(kind, w)).copied()
+        let last = self.last.lock().ok()?;
+        if let Some(&t) = last.get(&(kind, w)) {
+            return Some(t);
+        }
+        last.iter()
+            .filter(|((k, v), _)| *v == w && *k != kind)
+            .find_map(|(&(other, _), &t)| {
+                last.iter()
+                    .filter(|((k, _), _)| *k == other)
+                    .find_map(|(&(_, u), &theirs)| Some(t * last.get(&(kind, u))? / theirs))
+            })
     }
     fn set(&self, kind: &'static str, shot: usize, worker: usize, seconds: f64) {
         if let Ok(mut m) = self.last.lock() {
@@ -796,5 +811,21 @@ mod tests {
         b.started = vec![None, Some(Instant::now()), Some(Instant::now())];
         assert!(!b.worth(0, &seconds));
         assert!(b.worth(0, &|v: usize| (v > 0).then_some(1.0)));
+    }
+
+    /// A worker that has run one kind of job but not another is paced at the second as a
+    /// worker that has run both found their ratio.
+    #[test]
+    fn a_pace_carries_over_between_kinds() {
+        let pace = Pace::default();
+        pace.set("gradient", 0, 1, 26.0);
+        assert_eq!(pace.of("forward", 1), None);
+        pace.set("forward", 0, 1, 5.2);
+        pace.set("gradient", 1, 2, 104.0);
+        assert_eq!(pace.of("gradient", 2), Some(104.0));
+        assert_eq!(pace.of("forward", 2), Some(104.0 * 5.2 / 26.0));
+        assert_eq!(pace.of("forward", 0), None);
+        assert_eq!(pace.drain().len(), 3);
+        assert!(pace.drain().is_empty());
     }
 }
