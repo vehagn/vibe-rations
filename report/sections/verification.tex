@@ -1276,8 +1276,10 @@ the wavefields, which the rest of this section measures.
 The second comes from where the scheme keeps the model. It does not use the density and
 the moduli of a node at the node only. It averages them onto the staggered positions
 around the node by \eqref{eq:numerics:averaging}, so a change at a node acts half a cell
-away as well. The gradient at a node is therefore the kernel averaged over those
-positions. It should differ from the kernel at the node by a term of second order in $h$.
+away as well.
+
+The gradient at a node is therefore the kernel averaged over those positions. It should
+differ from the kernel at the node by a term of second order in $h$.
 The speed $\vp$ enters through $\lambda$ alone, which the scheme uses at the node only. For
 $\vp$ there should therefore be no such term.
 
