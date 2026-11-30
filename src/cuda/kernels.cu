@@ -91,6 +91,9 @@ typedef struct Args {
 
 #ifndef STENCIL_L
 #define STENCIL_L a.l
+#define STENCIL_L_OF(args) ((args)->l)
+#else
+#define STENCIL_L_OF(args) STENCIL_L
 #endif
 
 /* What the languages word differently. KERNEL(name) opens a kernel, whose arguments are `a`;
@@ -447,63 +450,75 @@ KERNEL(peak)
     ARRAY(peak)[k * a.n[1] + j] = best;
 }
 
-/* The strain rates of the velocities v (Solver::strain_rate): dx vx, dy vy, dz vz,
- * dy vx + dx vy, dz vx + dx vz and dz vy + dy vz, each where the stress it changes sits,
- * written into e, or with which 1 added to it (Solver::add_strain_rate), each sum of two
- * derivatives rounded before it is added. Without the layers; on the free surface dz vz is
- * zero. */
+/* The strain rates of the velocities vx, vy, vz at node r on interior plane k
+ * (Solver::strain_rate_at): dx vx, dy vy, dz vz, dy vx + dx vy, dz vx + dx vz and
+ * dz vy + dy vz, each where the stress it changes sits and each sum of two derivatives
+ * rounded, into e. Without the layers; on the free surface dz vz is zero. */
+INLINE void strain_rates(GLOBAL const float *vx, GLOBAL const float *vy, GLOBAL const float *vz,
+                         int r, int k, const Args *a, float *e)
+{
+    const int sy = a->padded[0];
+    const int sz = a->padded[0] * a->padded[1];
+    const int l = STENCIL_L_OF(a);
+    float d0 = backward(vx, r, 1, a->c[0], l);
+    float d2 = a->free_surface && k == 0 ? 0.0f : backward(vz, r, sz, a->c[2], l);
+    float d4 = forward(vy, r, 1, a->c[0], l);
+    float d5 = forward(vx, r, sz, a->c[2], l);
+    float d6 = forward(vz, r, 1, a->c[0], l);
+    float d7 = forward(vy, r, sz, a->c[2], l);
+    float d1 = 0.0f, d3 = 0.0f, d8 = 0.0f;
+    if (a->n[1] > 1) {
+        d1 = backward(vy, r, sy, a->c[1], l);
+        d3 = forward(vx, r, sy, a->c[1], l);
+        d8 = forward(vz, r, sy, a->c[1], l);
+    }
+    e[0] = d0;
+    e[1] = d1;
+    e[2] = d2;
+    e[3] = d3 + d4;
+    e[4] = d5 + d6;
+    e[5] = d7 + d8;
+}
+
+/* The strain rates of the velocities v (Solver::strain_rate), written into e, or with
+ * which 1 added to it (Solver::add_strain_rate). */
 KERNEL(strain)
 {
     NODE
-    STRIDES
-    GLOBAL const float *vx = V(0), *vy = V(1), *vz = V(2);
-    const int l = STENCIL_L;
-    float d0 = backward(vx, r, 1, a.c[0], l);
-    float d2 = a.free_surface && k == 0 ? 0.0f : backward(vz, r, sz, a.c[2], l);
-    float d4 = forward(vy, r, 1, a.c[0], l);
-    float d5 = forward(vx, r, sz, a.c[2], l);
-    float d6 = forward(vz, r, 1, a.c[0], l);
-    float d7 = forward(vy, r, sz, a.c[2], l);
-    float d1 = 0.0f, d3 = 0.0f, d8 = 0.0f;
-    if (a.n[1] > 1) {
-        d1 = backward(vy, r, sy, a.c[1], l);
-        d3 = forward(vx, r, sy, a.c[1], l);
-        d8 = forward(vz, r, sy, a.c[1], l);
-    }
+    float d[6];
+    strain_rates(V(0), V(1), V(2), r, k, &a, d);
     if (a.which) {
-        E(0)[r] += d0;
-        E(1)[r] += d1;
-        E(2)[r] += d2;
-        E(3)[r] += d3 + d4;
-        E(4)[r] += d5 + d6;
-        E(5)[r] += d7 + d8;
+        E(0)[r] += d[0];
+        E(1)[r] += d[1];
+        E(2)[r] += d[2];
+        E(3)[r] += d[3];
+        E(4)[r] += d[4];
+        E(5)[r] += d[5];
     } else {
-        E(0)[r] = d0;
-        E(1)[r] = d1;
-        E(2)[r] = d2;
-        E(3)[r] = d3 + d4;
-        E(4)[r] = d5 + d6;
-        E(5)[r] = d7 + d8;
+        E(0)[r] = d[0];
+        E(1)[r] = d[1];
+        E(2)[r] = d[2];
+        E(3)[r] = d[3];
+        E(4)[r] = d[4];
+        E(5)[r] = d[5];
     }
 }
 
-/* Adds a forward step's correlations with the adjoint step that pairs with it
- * (gradient::correlate), in double precision and in its order: -W ea (x) e for the stiffness,
- * the adjoint velocities (the fields' first three) times the forward velocities' change for
- * the density, and |after|^2 to the illumination. Only where there is double precision. */
 #if !defined(__OPENCL_VERSION__) || defined(DOUBLES)
-KERNEL(correlate)
+/* Adds a forward step's correlations with the adjoint step that pairs with it at one
+ * position (gradient::correlate_at), in double precision and in its order: -W ea (x) e for
+ * the stiffness, the adjoint velocities v times the forward velocities' change for the
+ * density. On the free surface (surface) a cell's share is half for what sits on it
+ * (Solver::cell_share). */
+INLINE void correlate_terms(GLOBAL Wide *sum, double volume, int surface, const float *ea,
+                            const float *e, const float *v, const float *change)
 {
-    NODE
-    const int surface = a.free_surface && k == 0;
-    /* A cell's share is half on the free surface for what sits on it (Solver::cell_share). */
-    const double w_normal = a.volume * (surface ? 0.5 : 1.0);
-    const double w_xy = w_normal, w_xz = a.volume, w_yz = a.volume;
-    const double xx = -w_normal * (double)EA(0)[r];
-    const double yy = -w_normal * (double)EA(1)[r];
-    const double zz = -w_normal * (double)EA(2)[r];
-    const double exx = E(0)[r], eyy = E(1)[r], ezz = E(2)[r];
-    GLOBAL double *sum = ARRAY(sums) + (LONG)8 * r;
+    const double w_normal = volume * (surface ? 0.5 : 1.0);
+    const double w_xy = w_normal, w_xz = volume, w_yz = volume;
+    const double xx = -w_normal * (double)ea[0];
+    const double yy = -w_normal * (double)ea[1];
+    const double zz = -w_normal * (double)ea[2];
+    const double exx = e[0], eyy = e[1], ezz = e[2];
     if (surface) {
         sum[3] += xx * exx + yy * eyy;
         sum[4] += xx * eyy + yy * exx;
@@ -511,12 +526,43 @@ KERNEL(correlate)
         sum[3] += xx * exx + yy * eyy + zz * ezz;
         sum[4] += xx * (eyy + ezz) + yy * (exx + ezz) + zz * (exx + eyy);
     }
-    sum[5] += -w_xy * (double)EA(3)[r] * (double)E(3)[r];
-    sum[6] += -w_xz * (double)EA(4)[r] * (double)E(4)[r];
-    sum[7] += -w_yz * (double)EA(5)[r] * (double)E(5)[r];
-    sum[0] += (double)F(0)[r] * (double)(AFTER(0)[r] - BEFORE(0)[r]);
-    sum[1] += (double)F(1)[r] * (double)(AFTER(1)[r] - BEFORE(1)[r]);
-    sum[2] += (double)F(2)[r] * (double)(AFTER(2)[r] - BEFORE(2)[r]);
+    sum[5] += -w_xy * (double)ea[3] * (double)e[3];
+    sum[6] += -w_xz * (double)ea[4] * (double)e[4];
+    sum[7] += -w_yz * (double)ea[5] * (double)e[5];
+    sum[0] += (double)v[0] * (double)change[0];
+    sum[1] += (double)v[1] * (double)change[1];
+    sum[2] += (double)v[2] * (double)change[2];
+}
+
+/* Adds a forward step's correlations with the adjoint step that pairs with it
+ * (gradient::correlate) at every node: the adjoint strain ea, the forward strain rates e,
+ * the adjoint velocities (the fields' first three) and the forward velocities' change from
+ * before to after; and |after|^2 to the illumination. Only where there is double
+ * precision. */
+KERNEL(correlate)
+{
+    NODE
+    float ea[6], e[6], v[3], change[3];
+    ea[0] = EA(0)[r];
+    ea[1] = EA(1)[r];
+    ea[2] = EA(2)[r];
+    ea[3] = EA(3)[r];
+    ea[4] = EA(4)[r];
+    ea[5] = EA(5)[r];
+    e[0] = E(0)[r];
+    e[1] = E(1)[r];
+    e[2] = E(2)[r];
+    e[3] = E(3)[r];
+    e[4] = E(4)[r];
+    e[5] = E(5)[r];
+    v[0] = F(0)[r];
+    v[1] = F(1)[r];
+    v[2] = F(2)[r];
+    change[0] = AFTER(0)[r] - BEFORE(0)[r];
+    change[1] = AFTER(1)[r] - BEFORE(1)[r];
+    change[2] = AFTER(2)[r] - BEFORE(2)[r];
+    correlate_terms(ARRAY(sums) + (LONG)8 * r, a.volume, a.free_surface && k == 0, ea, e, v,
+                    change);
     const double x0 = AFTER(0)[r];
     double energy = x0 * x0;
     const double x1 = AFTER(1)[r];
@@ -525,7 +571,73 @@ KERNEL(correlate)
     energy = energy + x2 * x2;
     ARRAY(lit)[((LONG)k * a.n[1] + j) * a.n[0] + i] += energy;
 }
+
+/* The same at a few positions, for a Born run of hessian::hessian_block's: at padded
+ * position term_index[t] (t below `to`), the strain rates of the fields' velocities, their
+ * change since before[0] held them (three a position, which then takes them for the next
+ * step), and the adjoint velocities and strain kept for step `row` in gathered (nine a
+ * position), into sums (eight a position). A thread a position. */
+KERNEL(correlate_at)
+{
+    const int t = GID(x);
+    if (t >= a.to)
+        return;
+    const int p = ARRAY(term_index)[t];
+    const int k = p / (a.padded[0] * a.padded[1]) - a.halo[2];
+    float e[6], change[3];
+    strain_rates(F(0), F(1), F(2), p, k, &a, e);
+    GLOBAL float *before = BEFORE(0) + 3 * t;
+    const float now[3] = {F(0)[p], F(1)[p], F(2)[p]};
+    for (int q = 0; q < 3; q++) {
+        change[q] = now[q] - before[q];
+        before[q] = now[q];
+    }
+    GLOBAL const float *kept = ARRAY(gathered) + ((LONG)a.row * a.to + t) * 9;
+    float v[3], ea[6];
+    for (int q = 0; q < 3; q++)
+        v[q] = kept[q];
+    for (int q = 0; q < 6; q++)
+        ea[q] = kept[3 + q];
+    correlate_terms(ARRAY(sums) + (LONG)8 * t, a.volume, a.free_surface && k == 0, ea, e, v,
+                    change);
+}
 #endif
+
+/* The Born run of hessian::hessian_block's column at a few positions (born::add_velocity_at
+ * with which 0, born::add_stress_at with 1): at padded position term_index[t] (t below
+ * `to`), the material's change there in m[0] (eight a position: dB/B for vx, vy and vz, the
+ * changes of l2m and lam, then of the three shear moduli) times the forward run's values
+ * kept for step `row` in values (nine a position: the velocities' change over the step,
+ * then the strain rates). The CPU's add_stress_at then zeroes szz on the free surface,
+ * which the stress update has just done. A thread a position. */
+KERNEL(scatter_at)
+{
+    const int t = GID(x);
+    if (t >= a.to)
+        return;
+    const int p = ARRAY(term_index)[t];
+    GLOBAL const float *m = M(0) + 8 * t;
+    GLOBAL const float *u = ARRAY(values) + ((LONG)a.row * a.to + t) * 9;
+    if (a.which == 0) {
+        F(0)[p] += m[0] * u[0];
+        F(1)[p] += m[1] * u[1];
+        F(2)[p] += m[2] * u[2];
+        return;
+    }
+    const float l2m = m[3], lam = m[4];
+    const float exx = u[3], eyy = u[4], ezz = u[5];
+    if (a.free_surface && p / (a.padded[0] * a.padded[1]) == a.halo[2]) {
+        F(3)[p] += l2m * exx + lam * eyy;
+        F(4)[p] += l2m * eyy + lam * exx;
+    } else {
+        F(3)[p] += l2m * exx + lam * (eyy + ezz);
+        F(4)[p] += l2m * eyy + lam * (exx + ezz);
+        F(5)[p] += l2m * ezz + lam * (exx + eyy);
+    }
+    F(6)[p] += m[5] * u[6];
+    F(7)[p] += m[6] * u[7];
+    F(8)[p] += m[7] * u[8];
+}
 
 /* Copies the velocities, the whole padded arrays, into v: a thread a value. */
 KERNEL(copy)
@@ -536,6 +648,48 @@ KERNEL(copy)
     V(0)[t] = F(0)[t];
     V(1)[t] = F(1)[t];
     V(2)[t] = F(2)[t];
+}
+
+/* The Born run's sources with the velocities (born::MaterialChange::add_velocity): the
+ * change of the material in m, as the material's bx, by and bz sit (dB/B), times another
+ * run's velocities' change over its step, after minus before; a thread a value of the whole
+ * padded arrays. */
+KERNEL(scatter_velocity)
+{
+    const LONG t = GID64(x);
+    if (t >= (LONG)a.padded[0] * a.padded[1] * a.padded[2])
+        return;
+    F(0)[t] += M(0)[t] * (AFTER(0)[t] - BEFORE(0)[t]);
+    F(1)[t] += M(1)[t] * (AFTER(1)[t] - BEFORE(1)[t]);
+    F(2)[t] += M(2)[t] * (AFTER(2)[t] - BEFORE(2)[t]);
+}
+
+/* And with the stresses (MaterialChange::add_stress): the moduli's change in m, as the
+ * material's sit, times the strain rates e. On the free surface's plane the plane-stress
+ * moduli's change acts on exx and eyy alone, and szz stays zero at its nodes. */
+KERNEL(scatter_stress)
+{
+    const LONG t = GID64(x);
+    const LONG plane = (LONG)a.padded[0] * a.padded[1];
+    if (t >= plane * a.padded[2])
+        return;
+    const float lam = M(3)[t], l2m = M(4)[t];
+    const float exx = E(0)[t], eyy = E(1)[t], ezz = E(2)[t];
+    if (a.free_surface && t / plane == a.halo[2]) {
+        F(3)[t] += l2m * exx + lam * eyy;
+        F(4)[t] += l2m * eyy + lam * exx;
+        const int i = (int)(t % a.padded[0]) - a.halo[0];
+        const int j = (int)(t / a.padded[0] % a.padded[1]) - a.halo[1];
+        if (i >= 0 && i < a.n[0] && j >= 0 && j < a.n[1])
+            F(5)[t] = 0.0f;
+    } else {
+        F(3)[t] += l2m * exx + lam * (eyy + ezz);
+        F(4)[t] += l2m * eyy + lam * (exx + ezz);
+        F(5)[t] += l2m * ezz + lam * (exx + eyy);
+    }
+    F(6)[t] += M(5)[t] * E(3)[t];
+    F(7)[t] += M(6)[t] * E(4)[t];
+    F(8)[t] += M(7)[t] * E(5)[t];
 }
 
 /* Tells whether the structure arrived as it was sent: its size and its last members. */

@@ -85,7 +85,8 @@ src/
   cuda.rs        the time step on a GPU (`run --gpu`): a solver's state on a Device, stepped
                  by cuda/kernels.cu (one source for CUDA C and OpenCL C, compiled at run
                  time); cuda/replay.rs the checkpointed gradient there (`gradient --gpu`,
-                 `invert --gpu`); cuda/driver.rs finds NVIDIA's driver and NVRTC with the
+                 `invert --gpu`); cuda/hessian.rs the Born run, the Hessian's products and
+                 its entries between nodes there; cuda/driver.rs finds NVIDIA's driver and NVRTC with the
                  system's loader, cuda/opencl.rs any GPU's OpenCL driver, cuda/host.rs and
                  host.c run
                  the same kernels on a CPU for the tests
@@ -260,6 +261,31 @@ doesn't show.
   and nothing else beyond the dev container; the bibliography is `docs/references.bib` itself.
   No host names go into provenance (the repository is public): the machine is its processor,
   threads, memory and system, with `VIBE_RATIONS_REPORT_MACHINE` for a label such as `gauss`.
+- **The Hessian on a GPU** (`cuda::born`, `cuda::hessian_product`, `cuda::hessian_block`,
+  `src/cuda/hessian.rs`; the log's "The Hessian on a GPU", 2026-11-30). The CPU's three
+  routes on the card, bit for bit: the Born run's sources enter through hooks in the step
+  (`GpuSolver::step_with`: after the velocity update, before the mirror; after the stress
+  update, before the sponge), `scatter_velocity` and `scatter_stress` spreading the model's
+  change as `MaterialChange` does, free surface included; a product replays checkpoints with
+  the forward and Born fields and both adjoint fields on the card; a block's gradient run
+  keeps nine values a position a step there (`Keeper`) and each column's Born run reads them
+  through `scatter_at` and `correlate_at`. When `MaterialChange`, `hessian::add_factors_change`,
+  `Column` or `Block::assemble` change, the kernels and `cuda/hessian.rs` must follow
+  (`the_hessian_on_the_kernels_is_the_solvers_bit_for_bit` and
+  `the_hessian_between_nodes_on_the_kernels_is_the_solvers_bit_for_bit` catch a miss without a
+  GPU; only the 2D case's solid surface exercises `scatter_at`'s surface branch). Double
+  precision is required. The inversion's Gauss–Newton and full products and its probes follow
+  `Compute::Device`. On noether's GTX 1080 the poster's 3D block took 227 s against 1751 s on
+  gauss's twelve threads (7.7 times) and 2280 s on four cloud cores; the coarse one 42 s
+  against 432 s; 2D 9 s against 22 s. **A CPU's bits depend on its machine's libm**: glibc
+  picks FMA versions of `exp`, `sin` and `cos` where the CPU has FMA (gauss, the cloud) and
+  not on noether's Ivy Bridge, which moves $\Delta t$'s last bit and everything after it
+  ($10^{-13}$ of the Hessian, $3 \times 10^{-6}$ of the gradient). The GPU's host computes
+  $\Delta t$, so a card gives its own host's bits. `GLIBC_TUNABLES=glibc.cpu.hwcaps=-FMA,-AVX2`
+  on gauss gave noether's bits in every file, at no cost measured. So compare bits on one
+  machine, and work split across machines (shots, columns) mixes bits unless the run's
+  $\Delta t$ and operator are worked out once and sent with it, or every host turns FMA off
+  in glibc.
 - **The GPU's kernels through OpenCL** (`run --gpu=opencl`, `gradient` and `invert`
   likewise, `src/cuda/opencl.rs`, 2026-11-30). For cards that aren't NVIDIA's, and NVIDIA's without CUDA's toolkit: the same
   kernels, the same `GpuSolver`, another `Device`. No second algorithm and no second source:

@@ -231,6 +231,22 @@ impl MaterialChange {
         (count(&mut here.iter().flatten().copied()) == all).then_some(here)
     }
 
+    /// Its arrays in the order of the material's own (`Material`, and so a GPU's): δB/B
+    /// for vx, vy and vz, then the changes of lam and l2m, then of the three shear moduli.
+    #[cfg(unix)]
+    pub(crate) fn arrays(&self) -> [&[f32]; 8] {
+        [
+            &self.b[0],
+            &self.b[1],
+            &self.b[2],
+            &self.lam,
+            &self.l2m,
+            &self.shear[0],
+            &self.shear[1],
+            &self.shear[2],
+        ]
+    }
+
     pub(crate) fn memory_bytes(&self) -> usize {
         4 * self
             .b
