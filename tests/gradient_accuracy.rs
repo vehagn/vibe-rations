@@ -23,6 +23,7 @@ mod common;
 
 use std::time::Instant;
 
+use common::report::{self, Report};
 use common::stokes::{Medium, Problem, Pulse, Ricker, stokes, velocity_kernels};
 use common::*;
 use vibe_rations::gradient::{gradient, l2_misfit};
@@ -355,15 +356,19 @@ fn measure(
     exact_residual: bool,
     blob_ref: [f64; 3],
 ) -> Measured {
-    let p = problem(wave, h);
     let o = run(wave, h, scheme, exact_residual);
+    measured(&problem(wave, h), h, &o, blob_ref)
+}
+
+/// What [`measure`] makes of a run.
+fn measured(p: &Problem, h: f64, o: &Outcome, blob_ref: [f64; 3]) -> Measured {
     let m = medium();
     let out = |region| {
         let (pts, got): (Vec<[f64; 3]>, Vec<[f64; 3]>) = o
             .points
             .iter()
             .zip(&o.kernels)
-            .filter(|(x, _)| selected(&p, **x, region))
+            .filter(|(x, _)| selected(p, **x, region))
             .map(|(x, k)| (*x, *k))
             .unzip();
         let velocities = |k: Vec<[f64; 3]>| -> Vec<[f64; 3]> {
@@ -379,7 +384,7 @@ fn measure(
     };
     let fresnel = out(Region::Fresnel);
     let plane = out(Region::Plane);
-    let centre = midpoint(&p);
+    let centre = midpoint(p);
     let rel = [m.vp, m.vs, m.rho];
     let sampled = velocity_kernels(
         &m,
@@ -456,19 +461,118 @@ fn reference(wave: Wave) -> [f64; 3] {
     exact_blob(&problem(wave, 10.0), 10.0)
 }
 
+/// The wave's own kernel (vs for S, vp for P) across the path at its midpoint, on the plane
+/// through source and receiver: the offset from the path, then the solver's, the exact one at
+/// the nodes and the exact one as the grid samples the model, each over the exact one's
+/// largest magnitude.
+fn profile(p: &Problem, h: f64, o: &Outcome, main: usize) -> [Vec<f64>; 4] {
+    let centre = midpoint(p);
+    let (points, got): (Vec<[f64; 3]>, Vec<f64>) = o
+        .points
+        .iter()
+        .zip(&o.kernels)
+        .filter(|(x, _)| (x[0] - centre[0]).abs() < 1e-6 * h)
+        .map(|(x, k)| (*x, k[main]))
+        .unzip();
+    let m = medium();
+    let of = |k: Vec<[f64; 3]>| -> Vec<f64> {
+        k.into_iter()
+            .map(|k| velocity_kernels(&m, k)[main])
+            .collect()
+    };
+    let exact = of(p.kernels(&points, 1e-3));
+    let sampled = of(p.grid_kernels(&points, h, 1e-3));
+    let top = exact.iter().fold(0.0f64, |m, v| m.max(v.abs()));
+    let scaled = |v: &[f64]| v.iter().map(|x| x / top).collect::<Vec<f64>>();
+    [
+        points.iter().map(|x| x[1] - centre[1]).collect(),
+        scaled(&got),
+        scaled(&exact),
+        scaled(&sampled),
+    ]
+}
+
 /// The default scheme (order 8, optimised coefficients, C = 0.85, the time error removed) on
-/// grids from 3.5 to 8.7 points per shortest S wavelength.
+/// grids from 3.5 to 8.7 points per shortest S wavelength. The report's experiment
+/// `verification/kernels`: its table, the kernels across the path on the coarsest grid, and
+/// the numbers its text quotes.
 #[test]
 #[ignore = "a study, not a check: run with `just gradient-accuracy`"]
 fn by_grid_spacing() {
+    let data = Report::new("kernels");
+    data.value("distance", L);
+    data.value("wavelengths", L / SHORTEST);
+    data.value("dominant_wavelengths", L / DOMINANT);
+    data.value("coarse_spacing", SPACINGS[0]);
+    data.value("coarse_points_per_wavelength", SHORTEST / SPACINGS[0]);
+    data.value("fine_spacing", SPACINGS[SPACINGS.len() - 1]);
+    data.value(
+        "fine_points_per_wavelength",
+        SHORTEST / SPACINGS[SPACINGS.len() - 1],
+    );
     for wave in [Wave::S, Wave::P] {
+        let (main, name) = main_parameter(wave);
         let reference = reference(wave);
         println!("\n{wave:?}, the default scheme, by grid spacing");
         header(wave);
+        let mut total = Vec::new();
         for h in SPACINGS {
-            let m = measure(wave, h, DEFAULT, false, reference);
+            let p = problem(wave, h);
+            let o = run(wave, h, DEFAULT, false);
+            let m = measured(&p, h, &o, reference);
             row(&format!("h = {h} m: {:.2} ppw", SHORTEST / h), &m, wave);
+            data.row(
+                "kernels",
+                &[
+                    ("wave", format!("{wave:?}").into()),
+                    ("parameter", name.into()),
+                    ("h", h.into()),
+                    ("ppw", (SHORTEST / h).into()),
+                    ("trace", m.trace_error.into()),
+                    ("total", m.fresnel.total[main].0.into()),
+                    ("fields", m.fresnel.fields[main].0.into()),
+                    ("sampling", m.fresnel.sampling[main].0.into()),
+                    ("plane", m.plane.fields[main].0.into()),
+                    ("along", m.blob[main].into()),
+                    ("along-fields", m.blob_fields[main].into()),
+                ],
+            );
+            total.push(m.fresnel.total[main].0);
+            for (grid, spacing) in [
+                ("coarse", SPACINGS[0]),
+                ("fine", SPACINGS[SPACINGS.len() - 1]),
+            ] {
+                if h == spacing {
+                    for (key, value) in [
+                        ("trace", m.trace_error),
+                        ("total", m.fresnel.total[main].0),
+                        ("fields", m.fresnel.fields[main].0),
+                        ("along", m.blob[main]),
+                        ("along_fields", m.blob_fields[main]),
+                    ] {
+                        data.value(&format!("{wave:?}_{grid}_{key}_percent"), 100.0 * value);
+                    }
+                }
+            }
+            if h == SPACINGS[0] {
+                let [y, solver, exact, sampled] = profile(&p, h, &o, main);
+                data.curves(
+                    &format!("kernels-across-{wave:?}"),
+                    &[
+                        ("y", &y),
+                        ("solver", &solver),
+                        ("exact", &exact),
+                        ("sampled", &sampled),
+                    ],
+                );
+            }
         }
+        // The order at which the difference from the exact kernels at the nodes falls: the
+        // grid's sampling of the model, second order.
+        data.value(
+            &format!("{wave:?}_total_order"),
+            report::order_of(&SPACINGS, &total),
+        );
     }
 }
 

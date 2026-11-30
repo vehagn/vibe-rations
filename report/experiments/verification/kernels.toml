@@ -1,0 +1,10 @@
+# The solver's gradient against the exact sensitivity kernels of a homogeneous full space, by
+# grid spacing: `tests/gradient_accuracy.rs`'s study `by_grid_spacing`, whose closed forms are
+# `tests/common/stokes.rs`.
+
+title = "The gradient against the exact kernels of a full space, by grid spacing"
+tier = "study"
+depends = ["tests/gradient_accuracy.rs", "tests/common"]
+
+[[command]]
+run = "cargo test --release --test gradient_accuracy by_grid_spacing -- --ignored --exact --nocapture --test-threads 1"
