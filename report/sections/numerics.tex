@@ -848,7 +848,11 @@ After the stress update we multiply every field inside the layers on the sides b
 $\exp(-q\,d\,x^{3}\,\dt)$ with $q = \val{numerics/stencils/pml_sponge}$. The damping does
 not depend on the direction of travel, and it rises later than $d$ itself, which keeps its
 own reflection small. It is only applied when there is a free surface.
-\Cref{sec:verification:layers} measures the reflection of the layers with and without it.
+
+The damping has a price. Along a free surface, layers of
+\val{verification/absorbing-layers/default_width} nodes return
+\vsci{absorbing-layers/default_with} of the peak of the direct wave with it, and
+\vsci{absorbing-layers/default_undamped} without it (\cref{sec:verification:layers}).
 
 \paragraph{The layers and the adjoint.} Inside a layer the step is not of the form
 \eqref{eq:numerics:step}, since the memory variables add state and damping. The adjoint run
@@ -1145,7 +1149,7 @@ therefore related as
   \label{eq:numerics:scale}
 \end{equation}
 up to the discretisation error. We use this relation when we compare gradients with
-closed-form kernels in \cref{sec:verification}.
+closed-form kernels in \cref{sec:verification:kernels}.
 
 \paragraph{Illumination.} The pass which accumulates \eqref{eq:numerics:correlations} also
 sums the squared forward velocity at every node. An inversion divides the gradient by this
