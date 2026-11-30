@@ -5345,28 +5345,31 @@ instead of 5.
 2 Hz Ricker wavelet, 451 seafloor receivers of $v_x$ and $v_z$, 1,740 steps of 2.3 ms; the
 start smoothed over 250 m as Marmousi2's is; $v_p$ and $v_s$ inverted below 220 m (2,192,106
 unknowns), 30 iterations, checkpoints. Its observed data took 67 s for the five shots on the
-card against 5 min 19 s on the CPU (4.8 times), every trace and picture the same. The card's
-two inversions, each alone on the machine:
+card against 5 min 19 s on the CPU (4.8 times), every trace and picture the same. The three
+inversions, one after another, each alone on the machine:
 
-| | GTX 1080 | GTX 1080, fused |
-|---|---|---|
-| The start: misfit and gradient, 5 shots | 386 s | 388 s |
-| An iteration, median (range), one trial | 449 s (447–449) | 452 s (445–452) |
-| Iteration 24, two trials (step 0.44) | 513 s | 516 s |
-| 30 iterations, end to end | 3 h 51 min 47 s | 3 h 53 min 8 s |
-| The host's CPU time (share) | 2,050 s (14%) | 2,049 s (14%) |
-| Largest resident size, on the host and on the card | 6.98 GiB, 5,997 MiB | 6.98 GiB, 5,997 MiB |
+| | gauss's CPU | GTX 1080 | Ratio | GTX 1080, fused |
+|---|---|---|---|---|
+| The start: misfit and gradient, 5 shots | 1,486 s | 386 s | 3.85 | 388 s |
+| An iteration, median (range), one trial | 1,807 s (1,799–1,811) | 449 s (447–449) | 4.03 | 452 s (445–452) |
+| Iteration 24, two trials (step 0.44) | 2,134 s | 513 s | 4.16 | 516 s |
+| 30 iterations, end to end | 15 h 33 min 45 s | 3 h 51 min 47 s | 4.03 | 3 h 53 min 8 s |
+| The host's CPU time (share) | 499,582 s (891%) | 2,050 s (14%) | | 2,049 s (14%) |
+| Largest resident size | 11.36 GiB | 6.98 GiB | | 6.98 GiB |
+| On the card | | 5,997 MiB | | 5,997 MiB |
 
-The CPU's start took 1,486 s, 3.85 times the card's (a shot's gradient 297 s against 77 s,
-nearer the forward step's ratio than on Marmousi2's smaller grid), with the starting misfit
-the card's to the last bit (0.2686085567660892); its iterations run until early on
-30 November. On this grid the card was at 100% use at the median in the forward passes too
-(575 MiB) as well as in the gradients' adjoint passes (5,997 MiB). With fused multiply-adds
-the start's misfit differs in the eighth digit (0.26860851957 against 0.26860855677) and the
-models diverge faster than on Marmousi2: $v_p$'s largest difference $9.5 \times 10^{-5}$ of a
-value at iteration 2, $2.1 \times 10^{-3}$ at 10 and $5.5 \times 10^{-3}$ at 30 ($v_s$
-$7.3 \times 10^{-3}$; rms $6 \times 10^{-6}$ and $7 \times 10^{-6}$), the final misfits
-0.0042638 against 0.0042640, the errors against the truth the same to four digits.
+The card's inversion is the CPU's to the last bit here too: all 31 misfits, and at every
+iteration each of the grid's 3,832,650 values of $v_p$ and of $v_s$, through iteration 24's
+shortened step. On this larger grid the card gains more: a shot's gradient 297 s against
+77 s (3.85 times, against Marmousi2's 3.38), a trial's forward run 64 s against 12.6 s (5.1),
+and the card was at 100% use at the median in the forward passes (575 MiB) as well as in
+the gradients' adjoint passes (5,997 MiB). The trial is 18% of the CPU's iteration and 14% of
+the card's, as on Marmousi2. With fused multiply-adds the start's misfit differs in the
+eighth digit (0.26860851957 against 0.26860855677) and the models diverge faster than on
+Marmousi2: $v_p$'s largest difference $9.5 \times 10^{-5}$ of a value at iteration 2,
+$2.1 \times 10^{-3}$ at 10 and $5.5 \times 10^{-3}$ at 30 ($v_s$ $7.3 \times 10^{-3}$; rms
+$6 \times 10^{-6}$ and $7 \times 10^{-6}$), the final misfits 0.0042638 against 0.0042640,
+the errors against the truth the same to four digits.
 
 The inversion brought the misfit down to 1.59% of the start, every step at its first trial
 but iteration 24's, yet the model is no closer to the truth overall: within four nodes of
@@ -5377,14 +5380,14 @@ the receivers' plane $|m - m_{\text{true}}| / |m_0 - m_{\text{true}}|$ is 1.012 
 
 **Decision.** `gradient --gpu` and `invert --gpu` stay as options, with the CPU the reference
 and the default and the tests holding the two together bit for bit with or without a card.
-On gauss an inversion is 3.5 times faster on the card on Marmousi2's central part and its
-start 3.85 times on Gullfaks's larger grid, at the CPU's results, so inversions there go to
-the card. Gullfaks's grid, 3.8 M nodes, takes 5,997 MiB of the card's 8,192 with the default
-checkpoint interval, so at this record length about 5 M nodes fit without a shorter one.
-Fused multiply-adds stay off. Two leads, neither tried: when the line search's first trial is
-a gradient run rather than a forward run, an accepted trial (all but one of the 60 card
-iterations here) needs no second forward pass, which would save 14% of an iteration on the
-card and 18% on the CPU on Marmousi2 at the same bits; and copying the checkpoints
+On gauss an inversion is 3.5 times faster on the card on Marmousi2's central part and 4.0
+times on Gullfaks's grid, with 2.75 times as many nodes, at the CPU's results to the last
+bit, so inversions there go to the card. Gullfaks's 3.8 M nodes take 5,997 MiB of the card's
+8,192 at the default checkpoint interval, so at that record length about 5 M fit without a
+shorter one. Fused multiply-adds stay off. Two leads, neither tried: when the line search's
+first trial is a gradient run rather than a forward run, an accepted trial (all here but
+Gullfaks's iteration 24) needs no second forward pass, which would save 14% of an iteration
+on the card and 18% on the CPU, on both grids, at the same bits; and copying the checkpoints
 asynchronously, into pinned memory, may lift the card's forward passes on small grids from
 53–78% use.
 
@@ -5397,6 +5400,8 @@ out/cpugpu/cpu/out`, the same with `--gpu` into `out/cpugpu/gpu`, and with
 `python3 docs/analysis/compare_inversions.py marmousi2 <config>
 examples/marmousi2/25m-central out/cpugpu/cpu out/cpugpu/gpu out/cpugpu/gpu-fma` (numpy).
 About 5.5 hours on the CPU and 1.6 on the card.
+Gullfaks's model is the maintainer's and stays out of the repository; its runs were the same
+commands on its extrusion (15.6 hours on the CPU, 3.9 on the card).
 
 ## Open questions
 

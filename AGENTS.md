@@ -254,9 +254,10 @@ doesn't show.
   process. On gauss (the log's "Inversions on a GPU", 2026-11-28) 30 iterations on
   Marmousi2's central part took 1 h 34 min on the card against 5 h 31 min on the CPU (an
   iteration 183 s against 642 s, 3.5 times; a shot's gradient 3.4 times, below the forward
-  step's 4.4), with every iteration's model the CPU's bit for bit and 2.4 GiB on the card;
-  fused multiply-adds were 1% slower and drifted to $2.9 \times 10^{-3}$ of a value by
-  iteration 30. So inversions on gauss go to the card. Each iteration's line-search trial is
+  step's 4.4), and on Gullfaks's 3.8 M-node extrusion 3 h 52 min against 15 h 34 min (4.0
+  times; 6.0 of the card's 8 GiB), with every iteration's model the CPU's bit for bit in
+  both; fused multiply-adds were 1% slower and drifted to $3$–$7 \times 10^{-3}$ of a value
+  by iteration 30. So inversions on gauss go to the card. Each iteration's line-search trial is
   a forward run that the gradient at the accepted model then repeats: 14% of an iteration
   on the card, 18% on the CPU.
 - **2D runs** (`points = [nx, 1, nz]`; `Grid::is_2d`, `Grid::spans`, `cpml::layer_widths`;
