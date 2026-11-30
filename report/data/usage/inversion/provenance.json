@@ -2,11 +2,11 @@
   "experiment": "usage/inversion",
   "title": "The tutorial's gradient and inversion: a faster sphere under two sources",
   "tier": "quick",
-  "commit": "c6004d50a6da366519eba6f950ed9d325407c090",
-  "commit_date": "2026-11-30T11:14:36+00:00",
+  "commit": "8790c7b511a3c7c914faa91c5a8ce909add9b8b3",
+  "commit_date": "2026-11-30T21:32:17+00:00",
   "dirty": [],
   "sources": {
-    "src": "bf551a2baa0beeb5f63b5fe7460279c5a5b9b47e",
+    "src": "b3c11aaffd98a13f717f90d1ee2fe63365d1e389",
     "Cargo.toml": "107f038e16b2b27e296fe506d55fbbfaf89aef8c",
     "Cargo.lock": "efddc5699461ceb705d12d4c5ed663d76e18a97e",
     "rust-toolchain.toml": "16b999867609bbdf6a9de66fae29f9460fc9ec8b",
@@ -15,10 +15,10 @@
     "report/experiments/usage/inversion.toml": "52698c80e5acb0946517e21fadea5d8540715cf8",
     "report/reportlib": "211ac04682f97ee04e7dfbd517394073ddb03fdb"
   },
-  "date": "2026-11-30T11:16:33Z",
+  "date": "2026-11-30T21:33:30Z",
   "machine": {
     "label": "",
-    "cpu": "Intel(R) Xeon(R) Processor @ 2.10GHz",
+    "cpu": "Intel(R) Xeon(R) Processor @ 2.30GHz",
     "architecture": "x86_64",
     "threads": 4,
     "memory_gib": 15.7,
@@ -46,19 +46,19 @@
     },
     {
       "run": "vibe-rations run --shots report/build/raw/usage/inversion/truth.toml --out report/build/raw/usage/inversion/shots --quiet",
-      "seconds": 0.6
+      "seconds": 0.5
     },
     {
       "run": "vibe-rations invert report/build/raw/usage/inversion/start.toml --out report/build/raw/usage/inversion/inverted",
-      "seconds": 13.2,
+      "seconds": 14.4,
       "output": "invert.txt"
     },
     {
       "run": "python3 report/experiments/usage/inversion.py report/build/raw/usage/inversion report/data/usage/inversion",
-      "seconds": 0.2
+      "seconds": 0.1
     }
   ],
-  "seconds": 15.3,
+  "seconds": 16.3,
   "files": {
     "gradient.txt": {
       "bytes": 904,

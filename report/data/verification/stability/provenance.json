@@ -2,11 +2,11 @@
   "experiment": "verification/stability",
   "title": "The time step's stability limit: bounded at it, growing above it",
   "tier": "quick",
-  "commit": "e50ff2b182577ba632be4f0d880784bfceb66ea6",
-  "commit_date": "2026-11-30T16:32:01+00:00",
+  "commit": "8790c7b511a3c7c914faa91c5a8ce909add9b8b3",
+  "commit_date": "2026-11-30T21:32:17+00:00",
   "dirty": [],
   "sources": {
-    "src": "bf551a2baa0beeb5f63b5fe7460279c5a5b9b47e",
+    "src": "b3c11aaffd98a13f717f90d1ee2fe63365d1e389",
     "Cargo.toml": "107f038e16b2b27e296fe506d55fbbfaf89aef8c",
     "Cargo.lock": "efddc5699461ceb705d12d4c5ed663d76e18a97e",
     "rust-toolchain.toml": "16b999867609bbdf6a9de66fae29f9460fc9ec8b",
@@ -14,7 +14,7 @@
     "tests/verification.rs": "795cb1836f6575617c98124a5b997629498b534e",
     "tests/common": "6fb0a911d5c7ed727a3ad4a295a56863a236464d"
   },
-  "date": "2026-11-30T16:41:59Z",
+  "date": "2026-11-30T21:34:59Z",
   "machine": {
     "label": "",
     "cpu": "Intel(R) Xeon(R) Processor @ 2.30GHz",
@@ -27,10 +27,10 @@
   "commands": [
     {
       "run": "cargo test --release --test verification stability -- --ignored --exact --nocapture --test-threads 1",
-      "seconds": 28.3
+      "seconds": 20.1
     }
   ],
-  "seconds": 28.3,
+  "seconds": 20.1,
   "files": {
     "stability.csv": {
       "bytes": 908,
