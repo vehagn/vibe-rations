@@ -5521,9 +5521,9 @@ cloud container's 4 cores):
 
 Every measure falls with the spacing: faster than first order from 100 to 50 m, about first
 order below for L2 and PM, slower for EM. The peaks are 1.50, 1.44 and 1.31 m/s. The
-times are the committed run's. A run earlier the same day, on the sources before main's
-merge, took 15, 72, 199, 892 and 2808 s and gave the same traces byte for byte: the cloud
-container's speed varies by up to 30%, so read its times loosely.
+times are one run's. Three runs the same day, on main's sources as they moved, gave the
+same traces byte for byte and took 15–18, 69–86, 199–260, 891–1047 and 2689–2808 s: the
+cloud container's speed varies by up to 30%, so read its times loosely.
 
 **Results: the limit is not the reference** (`benchmarks/loh1-limit`). The traces at 33.3
 and 25 m differ from each other by 2.0 / 1.6 / 1.5% (L2), less than either differs from the
@@ -5542,7 +5542,7 @@ show it.
 | Run | L2 | EM | PM |
 |---|---|---|---|
 | 100 m | 29.6 / 20.2 / 18.5 | 10.4 / 4.2 / 4.7 | 4.6 / 4.0 / 3.0 |
-| 100 m, sides 15 km away (23.5 M nodes, 484 s, 2.07 GiB) | 29.6 / 20.2 / 18.5 | 10.4 / 4.2 / 4.7 | 4.6 / 4.0 / 3.0 |
+| 100 m, sides 15 km away (23.5 M nodes, 373–484 s, 2.07 GiB) | 29.6 / 20.2 / 18.5 | 10.4 / 4.2 / 4.7 | 4.6 / 4.0 / 3.0 |
 | 100 m, record of 9 s | 29.6 / 20.2 / 18.5 | 10.4 / 4.2 / 4.7 | 4.6 / 4.0 / 3.0 |
 | 100 m, `pml_sponge = 0.2` | 30.6 / 21.7 / 18.8 | 14.4 / 9.5 / 5.8 | 5.8 / 5.0 / 3.1 |
 | 50 m | 9.9 / 7.0 / 7.0 | 4.1 / 2.0 / 2.0 | 1.5 / 1.2 / 1.1 |
