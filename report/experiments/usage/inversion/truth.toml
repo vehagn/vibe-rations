@@ -1,0 +1,64 @@
+# The tutorial's gradient and inversion, the true model: start.toml's survey over a
+# half-space with a faster sphere. Its traces are the observed data.
+
+[grid]
+points = [36, 32, 26]
+spacing = 10.0
+
+[time]
+duration = 0.3
+# Both configurations step alike, at a time step the faster of the two models allows, so
+# the observed and the simulated traces share their sample times.
+dt = 0.0014
+
+# The same stencil coefficients in both: optimised coefficients follow a model's slowest
+# wave, and are pinned here at its sampling (1300 m/s at 30 Hz on a 10 m grid).
+[scheme]
+optimised_for = 4.33
+
+[boundary]
+pml_width = 8
+# The absorbing layers' damping is set from the fastest wave: the true model's, in both.
+pml_vp_max = 2640.0
+
+[[model.layer]]
+top = 0.0
+vp = 2400.0
+vs = 1300.0
+rho = 2100.0
+
+# What the inversion should find: a sphere a tenth faster, below the sources.
+[[model.sphere]]
+center = [175.0, 155.0, 115.0]
+radius = 25.0
+vp = 2640.0
+vs = 1430.0
+rho = 2100.0
+
+[[source]]
+position = [130.0, 155.0, 30.0]
+force = [0.0, 0.0, 1e9]
+wavelet = { kind = "ricker", frequency = 12.0 }
+
+[[source]]
+position = [220.0, 155.0, 30.0]
+force = [1e9, 0.0, 0.0]
+wavelet = { kind = "ricker", frequency = 12.0 }
+
+[receivers]
+components = ["vx", "vy", "vz"]
+
+# Two lines along x, four nodes clear of the absorbing layers: receivers whose interpolation
+# reaches into them read damped values, and the gradient is no longer exact.
+[[receivers.line]]
+from = [120.0, 120.0, 0.0]
+to = [230.0, 120.0, 0.0]
+count = 12
+
+[[receivers.line]]
+from = [120.0, 190.0, 0.0]
+to = [230.0, 190.0, 0.0]
+count = 12
+
+[output]
+dir = "observed"
