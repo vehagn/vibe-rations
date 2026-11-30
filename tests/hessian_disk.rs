@@ -22,7 +22,8 @@
 //! - `costs`: one forward run, gradient and product of each kind over the edges' shots, timed,
 //!   to put the cases' work on one scale.
 //!
-//! Each case writes `out/hessian-disk/<case>/`: `history.jsonl` (per iteration: misfit, the
+//! Each case writes `out/hessian-disk/<case>/` (under `$VIBE_RATIONS_REPORT_RAW` when the
+//! report's generator runs it): `history.jsonl` (per iteration: misfit, the
 //! scores below, the work done so far, the inner solve), models after chosen iterations, and
 //! for `_psf` the columns as `.npy` and `blocks.json`. Scores, over the disk and a 100 m margin
 //! (`target`) and over every free node (`free`), with r = m/m₀ - 1 and the truth's a: the error
@@ -246,8 +247,12 @@ fn scores(s: &Setup, model: &Model, within: f64) -> serde_json::Value {
     serde_json::Value::Object(out)
 }
 
+/// `out/hessian-disk/<case>`, or under the report's raw directory when its generator runs it.
 fn out_dir(case: &str) -> PathBuf {
-    let dir = Path::new("out/hessian-disk").join(case);
+    let base = std::env::var_os("VIBE_RATIONS_REPORT_RAW")
+        .map(PathBuf::from)
+        .unwrap_or_else(|| PathBuf::from("out/hessian-disk"));
+    let dir = base.join(case);
     fs::create_dir_all(&dir).unwrap();
     dir
 }
