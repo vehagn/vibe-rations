@@ -91,10 +91,16 @@ def write_csv(
             f.write(",".join(cells) + "\n")
 
 
-def write_values(directory: Path | str, values: dict) -> None:
-    """values.json: the numbers and words the text quotes as \\val{<experiment>/<key>}."""
+def write_values(directory: Path | str, values: dict, digits: int = 6) -> None:
+    """values.json: the numbers and words the text quotes as \\val{<experiment>/<key>}.
+    Floats are kept to `digits` significant digits, like the CSV files', so \\val prints
+    10 and not 10.000000000000009; whole numbers and words stand as they are."""
+    rounded = {
+        key: float(number(value, digits)) if isinstance(value, float) else value
+        for key, value in values.items()
+    }
     path = Path(directory) / "values.json"
-    path.write_text(json.dumps(values, indent=2, ensure_ascii=False) + "\n")
+    path.write_text(json.dumps(rounded, indent=2, ensure_ascii=False) + "\n")
 
 
 # The report's colour maps, as report/preamble.tex defines them for pgfplots (`vrdiverging`,

@@ -59,6 +59,9 @@ reportlib.write_values(
         "steps": facts["steps"],
         "duration": facts["duration"],
         "order": facts["order"],
+        "pml_width": facts["pml_width"],
+        # The nodes along x between the absorbing layers.
+        "interior_x": facts["points"][0] - 2 * facts["pml_width"],
         "points_per_wavelength": facts["points_per_wavelength"],
         "max_frequency": facts["max_frequency"],
         "memory_mib": facts["memory_bytes"] / 2**20,

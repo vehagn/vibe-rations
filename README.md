@@ -14,6 +14,11 @@ Citations use the keys of [`docs/references.bib`](docs/references.bib); the
 [research log](docs/research-log.md) records the experiments behind the design, for the
 paper this simulator is meant to support.
 
+The [report](report/README.md) states the method, verifies it against analytic solutions
+and published work, and teaches the program's use. `just in report` builds its PDF
+(`report/build/vibe-rations-report.pdf`) from results committed with the commit and the
+commands that made them, and the `report` workflow attaches the PDF to every push.
+
 ```
 step   1783/1783  t 2.5000 s  peak |v| 2.447e-3 m/s  200 Mcells/s  0s left
 ```
