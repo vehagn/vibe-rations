@@ -70,6 +70,14 @@ accuracy *name:
 gradient-accuracy *args:
     cargo test --release --test gradient_accuracy {{ args }} -- --ignored --nocapture --test-threads 1
 
+# The report's verification studies, or one by its test's name (`just verification
+# stability`): closed forms, convergence, dispersion, stability and energy, printed and
+# written as tables under out/report/<study>/. `just report-run verification` runs them as the
+# report's experiments instead, into report/data with their provenance.
+[group("check")]
+verification *name:
+    cargo test --release --test verification {{ name }} -- --ignored --nocapture --test-threads 1
+
 # The interface study: plane waves reflected and transmitted at a planar interface, by where it
 # falls between the nodes, how layers are put on them and the stencil order (about 3 minutes).
 [group("check")]

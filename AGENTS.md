@@ -20,6 +20,7 @@ opens a shell there instead.
 | `just test` | Everything | ~3 min |
 | `just accuracy [name]` | The stencil order and time step study, Lamb's problem on finer grids, and the free surface's excess by frequency and depth (prints tables) | ~11 min |
 | `just interfaces` | The interface study: plane waves at a planar interface, by its position between nodes, the layers' sampling and the order | ~3 min |
+| `just verification [name]` | The report's verification studies: closed forms, convergence in space and time, dispersion, stability, energy, the layers (tables into `out/report/<study>/`; `just report-run verification` makes the report's data) | ~1 h, most under 5 min each |
 | `just study [name]` | The inversion study: misfits, stages and preconditioning on small surveys | ~30 min |
 | `just drift` | How far the rebuilt forward wavefield drifts, from the band (`gradient --reconstruct`) and inside a surface (`--surface`) | ~20 min |
 | `just gradient-accuracy [name]` | The solver's gradients against the exact kernels of a homogeneous full space | ~40 min |
@@ -135,6 +136,11 @@ tests/
                  (ignored; `just drift`)
   gradient_accuracy.rs  gradients against the exact kernels (studies ignored; `just
                  gradient-accuracy`), and a baseline at the coarsest grid
+  verification.rs  the report's verification studies, one test per experiment of
+                 `report/experiments/verification/`: closed forms in 3D and 2D, Lamb's problem
+                 and a planar interface by grid, convergence in space and time, dispersion
+                 against the von Neumann relation, the stability limit, energy in a closed
+                 box, the layers by width (ignored; `just verification [name]`)
   hessian_study.rs  the Hessian probed on the sphere survey: point-spread functions from
                  differences of the gradient, the Gauss–Newton diagonal from random probes (ignored)
   hessian_poster.rs  the Hessian matrix along a column under the source, after the SEG 2018
@@ -143,7 +149,9 @@ tests/
   analytic_inversion.rs  the inversion against Born's Gauss–Newton solution in a full space:
                  J from Stokes's solution, checked against the kernels; studies ignored
   common/        closed-form solutions and setup helpers the tests share (`planar`: a 3D
-                 configuration cut to 2D along y = 0); stokes.rs: a point
+                 configuration cut to 2D along y = 0); report.rs: tables, curves and values
+                 written for the report where `VIBE_RATIONS_REPORT_DATA` points (else
+                 `out/report/<study>/`), which `physics.rs` uses too; stokes.rs: a point
                  force's field with its gradient for any time function, and the exact kernels;
                  plane.rs: plane waves at normal incidence on an interface, kept exactly 1D,
                  and their exact answer; lamb.rs: Pekeris's closed form for a vertical force
