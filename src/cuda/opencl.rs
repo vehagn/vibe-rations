@@ -631,16 +631,17 @@ impl OpenCl {
     }
 
     /// Whether the driver's compiler, asked to, left the arithmetic as it is written and
-    /// the device computes with denormal numbers: then, and only then, its results are the
-    /// CPU's bit for bit. Apple's doesn't (2026-11-30).
+    /// the device computes with denormal numbers: without either its results are not the
+    /// CPU's bit for bit. An M1 Max has no denormal numbers, and its traces end 2 × 10⁻⁵ of
+    /// their peak from the CPU's, which is more than those explain (2026-11-30).
     pub fn exact(&self) -> bool {
         let Kept {
             products,
             order,
-            denormals,
             quotients,
+            ..
         } = self.kept;
-        !self.fused && products && order && denormals && quotients
+        !self.fused && products && order && quotients && self.denormals()
     }
 
     /// Whether the kernels may fuse products into sums ([`OpenCl::fuse`]).
@@ -734,8 +735,8 @@ impl Device for OpenCl {
             }
             (false, _, true) => "the CPU's arithmetic",
             (false, _, false) => {
-                "the CPU's arithmetic but for denormal numbers, which it hasn't got: the \
-                 CPU's results bit for bit only while none arise"
+                "it has no denormal numbers, which a run meets ahead of its waves: close to \
+                 the CPU's results, not the same bit for bit"
             }
         };
         format!(
