@@ -24,10 +24,13 @@ alike (\cref{sec:verification:kernels}). Node by node they differ by
 from two codes must therefore sample the model alike before they are compared.
 
 The second is that a result does not depend on which of the solver's loops made it. A run,
-a gradient, and an inversion give the same bytes on an NVIDIA GPU as on the CPU
+a gradient, and an inversion give the same bytes on an NVIDIA GPU as on the CPU, through
+CUDA and through OpenCL. The Born run and the Hessian have the CPU's bits there as well
 (\cref{sec:verification:gpu}). A rerun on one machine reproduces its traces bit for bit
-(\cref{sec:reproducibility:exact}). Between machines the last digits can differ. They can
-also differ on a card whose driver does not keep the CPU's arithmetic
+(\cref{sec:reproducibility:exact}).
+
+There are two limits to this. Between machines the last digits can differ. They can also
+differ on a card whose driver does not keep the CPU's arithmetic
 (\cref{sec:numerics:backends}).
 
 The third is that a change to the solver can be judged by numbers. Every value in this

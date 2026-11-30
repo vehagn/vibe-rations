@@ -1408,7 +1408,7 @@ as products and as entries between nodes. An inversion with \code{--gpu} takes i
 products there. On any machine, the tests
 \code{the_hessian_on_the_kernels_is_the_solvers_bit_for_bit} and
 \code{the_hessian_between_nodes_on_the_kernels_is_the_solvers_bit_for_bit} compare them
-with the CPU's.
+with the CPU's. \Cref{sec:verification:gpu} runs their counterparts on a card.
 
 \paragraph{Other cards.} The kernel source is OpenCL C as well as CUDA C, so
 \code{--gpu=opencl} runs the same kernels on a card whose driver brings OpenCL. A driver
@@ -1416,11 +1416,11 @@ need not keep the CPU's arithmetic. It may fuse a product into a sum, round a qu
 loosely, or lack denormal numbers. The solver therefore tests the arithmetic of a card when
 it opens it, and \file{run.json} says what it found.
 
-Only a card which passes that test is expected to give the CPU's bits. The research log
-records two cards so far. On an NVIDIA card the files of a run through OpenCL are those
-through CUDA and those of the CPU, byte for byte. On the GPU of an Apple M1 Max they are
-not, and we have not found the cause. That GPU also lacks double precision, so it computes
-no gradients.
+Only a card which passes that test is expected to give the CPU's bits. We have tried two
+cards so far. On an NVIDIA card the files of a run through OpenCL are those through CUDA
+and those of the CPU, byte for byte (\cref{sec:verification:gpu}). On the GPU of an Apple
+M1 Max they are not, as the research log records, and we have not found the cause. That
+GPU also lacks double precision, so it computes no gradients.
 
 \paragraph{In the code.} The bands live in \file{src/solver.rs} and the choice of loops in
 \file{src/simd.rs}. The environment variable \code{VIBE_RATIONS_SIMD=off} selects the plain
