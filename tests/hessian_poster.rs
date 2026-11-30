@@ -52,6 +52,10 @@
 //!   the grid's or the boundary's.
 //! - `trials_differenced`: Born traces and columns from differences of whole runs with the
 //!   steps the code behind the poster took, against the exact ones.
+//!
+//! With `VIBE_RATIONS_HESSIAN_GPU=cuda` (or `opencl`) the blocks and the products run on this
+//! machine's GPU ([`vibe_rations::cuda::hessian_block`], [`vibe_rations::cuda::hessian_product`]),
+//! bit for bit as on the CPU.
 
 mod common;
 
@@ -527,16 +531,23 @@ fn product(s: &Survey, p: Parameter, node: usize) -> Column {
     let change = Change::from_velocities(model, by_ref);
     let mut sim = Simulation::with_model(&shot.config, model.clone()).unwrap();
     let mut born = Vec::new();
-    let product = hessian_product(
-        &mut sim,
-        &change,
-        |r| shot.misfit.evaluate(&r.traces),
-        |d| {
-            born = d[0].clone();
-            shot.misfit.gauss_newton_source(d)
-        },
-        None,
-    )
+    let adjoint_source = |r: &vibe_rations::receiver::Receivers| shot.misfit.evaluate(&r.traces);
+    let curvature = |d: &[Vec<f32>]| {
+        born = d[0].clone();
+        shot.misfit.gauss_newton_source(d)
+    };
+    let product = match gpu() {
+        #[cfg(unix)]
+        Some(device) => vibe_rations::cuda::hessian_product(
+            &mut sim,
+            &change,
+            adjoint_source,
+            curvature,
+            None,
+            device,
+        ),
+        _ => hessian_product(&mut sim, &change, adjoint_source, curvature, None),
+    }
     .unwrap();
     let [first, second] = &product.terms;
     let kernels = [
@@ -745,16 +756,55 @@ fn exact_traces(s: &Survey) -> Vec<Vec<f64>> {
     traces
 }
 
+/// The environment variable that sends the blocks and the products to this machine's GPU:
+/// `cuda` or `opencl`.
+const GPU: &str = "VIBE_RATIONS_HESSIAN_GPU";
+
+/// The GPU [`GPU`] asks for, if it asks.
+#[cfg(unix)]
+fn gpu() -> Option<Box<dyn vibe_rations::cuda::Device>> {
+    use vibe_rations::cuda::{Cuda, OpenCl};
+    let how = std::env::var(GPU).ok()?;
+    let device: Box<dyn vibe_rations::cuda::Device> = match how.as_str() {
+        "cuda" => Box::new(Cuda::open().unwrap()),
+        "opencl" => Box::new(OpenCl::open().unwrap()),
+        _ => panic!("{GPU}={how}: cuda or opencl"),
+    };
+    println!("on {}", device.name());
+    Some(device)
+}
+
+#[cfg(not(unix))]
+fn gpu() -> Option<()> {
+    assert!(std::env::var_os(GPU).is_none(), "{GPU}: no GPU here");
+    None
+}
+
 /// The matrix between the column's nodes from one forward run, one adjoint run and a Born
-/// run per column ([`hessian_block`]), `at_once` Born runs side by side.
+/// run per column ([`hessian_block`]), `at_once` Born runs side by side on the CPU, one after
+/// another on a GPU.
 fn block(s: &Survey, at_once: usize) -> Block {
     let shot = &s.inv.shots[0];
     let mut sim = Simulation::with_model(&shot.config, s.inv.model.clone()).unwrap();
+    let adjoint_source = |r: &vibe_rations::receiver::Receivers| shot.misfit.evaluate(&r.traces);
+    let curvature = |d: &[Vec<f32>]| shot.misfit.gauss_newton_source(d);
+    #[cfg(unix)]
+    if let Some(device) = gpu() {
+        return vibe_rations::cuda::hessian_block(
+            &mut sim,
+            &s.column,
+            adjoint_source,
+            curvature,
+            None,
+            device,
+        )
+        .unwrap();
+    }
     hessian_block(
         &mut sim,
         &s.column,
-        |r| shot.misfit.evaluate(&r.traces),
-        |d| shot.misfit.gauss_newton_source(d),
+        adjoint_source,
+        curvature,
         None,
         at_once,
     )

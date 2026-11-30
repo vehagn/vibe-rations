@@ -397,8 +397,9 @@ pub enum Compute {
     Cpu,
     /// A device that each run opens afresh (crate::cuda), such as a GPU: its gradient runs
     /// replay checkpoints whatever `reconstruct` says, and every run is the CPU's bit for
-    /// bit unless the device fuses products into sums. The receivers' runs, the Hessian's
-    /// probes and its products still step on the CPU.
+    /// bit unless the device fuses products into sums. That includes the Hessian's probes and
+    /// its products, Gauss–Newton's and the full one's; the receivers' runs still step on the
+    /// CPU.
     #[cfg(unix)]
     Device(fn() -> Result<Box<dyn crate::cuda::Device>>),
 }
@@ -1062,10 +1063,21 @@ impl Inversion {
         let mut sum = [vec![0.0; n], vec![0.0; n], vec![0.0; n]];
         for shot in &self.shots {
             let mut sim = Simulation::with_model(&shot.config, model.clone())?;
-            let scattered = born(&mut sim, &change)?.traces;
-            let source = shot.misfit.gauss_newton_source(&scattered)?;
+            let scattered = match self.compute {
+                Compute::Cpu => born(&mut sim, &change)?,
+                #[cfg(unix)]
+                Compute::Device(open) => crate::cuda::born(&mut sim, &change, open()?)?,
+            };
+            let source = shot.misfit.gauss_newton_source(&scattered.traces)?;
             let mut sim = Simulation::with_model(&shot.config, model.clone())?;
-            let run = gradient_with(&mut sim, |_| Ok((0.0, source)), Strategy::default())?;
+            let adjoint_source = |_: &crate::receiver::Receivers| Ok((0.0, source));
+            let run = match self.compute {
+                Compute::Cpu => gradient_with(&mut sim, adjoint_source, Strategy::default())?,
+                #[cfg(unix)]
+                Compute::Device(open) => {
+                    crate::cuda::gradient(&mut sim, adjoint_source, None, open()?)?
+                }
+            };
             for (s, g) in sum.iter_mut().zip(run.gradient.velocities(model)) {
                 s.iter_mut().zip(g).for_each(|(s, g)| *s += g);
             }
@@ -1086,13 +1098,22 @@ impl Inversion {
         let mut sum = [vec![0.0; n], vec![0.0; n], vec![0.0; n]];
         for shot in &self.shots {
             let mut sim = Simulation::with_model(&shot.config, model.clone())?;
-            let product = hessian_product(
-                &mut sim,
-                &change,
-                |r| shot.misfit.evaluate(&r.traces),
-                |d| shot.misfit.gauss_newton_source(d),
-                None,
-            )?;
+            let adjoint_source = |r: &crate::receiver::Receivers| shot.misfit.evaluate(&r.traces);
+            let curvature = |d: &[Vec<f32>]| shot.misfit.gauss_newton_source(d);
+            let product = match self.compute {
+                Compute::Cpu => {
+                    hessian_product(&mut sim, &change, adjoint_source, curvature, None)?
+                }
+                #[cfg(unix)]
+                Compute::Device(open) => crate::cuda::hessian_product(
+                    &mut sim,
+                    &change,
+                    adjoint_source,
+                    curvature,
+                    None,
+                    open()?,
+                )?,
+            };
             for (s, g) in sum.iter_mut().zip(product.velocities(model, speeds)) {
                 s.iter_mut().zip(g).for_each(|(s, g)| *s += g);
             }
@@ -1191,11 +1212,15 @@ impl Inversion {
             let mut sum = [vec![0.0; n], vec![0.0; n], vec![0.0; n]];
             for shot in &self.shots {
                 let mut sim = Simulation::with_model(&shot.config, model.clone())?;
-                let run = gradient_with(
-                    &mut sim,
-                    |_| Ok((0.0, shot.misfit.probe(draw))),
-                    self.strategy(),
-                )?;
+                let adjoint_source =
+                    |_: &crate::receiver::Receivers| Ok((0.0, shot.misfit.probe(draw)));
+                let run = match self.compute {
+                    Compute::Cpu => gradient_with(&mut sim, adjoint_source, self.strategy())?,
+                    #[cfg(unix)]
+                    Compute::Device(open) => {
+                        crate::cuda::gradient(&mut sim, adjoint_source, None, open()?)?
+                    }
+                };
                 peak = peak.max(held + run.memory_bytes);
                 for (s, g) in sum.iter_mut().zip(run.gradient.velocities(model)) {
                     s.iter_mut().zip(g).for_each(|(s, g)| *s += g);
@@ -2083,6 +2108,54 @@ mod tests {
             assert_eq!(g[n], inv.g[i] as f32);
         }
         assert!(inv.gradient_of(Parameter::Vp).is_none());
+    }
+
+    /// The Hessian's products, Gauss–Newton's and the full one's at a residual, and the
+    /// Gauss–Newton diagonal's probes on a device are the CPU's bit for bit, with checkpoints
+    /// replayed on both.
+    #[cfg(unix)]
+    #[test]
+    fn the_hessians_products_and_probes_on_the_kernels_are_the_cpus_bit_for_bit() {
+        let cfg = survey(
+            &format!("{SOLID}\n[scheme]\norder = 4"),
+            "parameters = [\"vp\", \"vs\", \"rho\"]\nfixed_above = 20.0\nreconstruct = false",
+        );
+        let mut model = start(&cfg);
+        model.vs.iter_mut().for_each(|v| *v *= 0.95);
+        model.rho.iter_mut().for_each(|v| *v *= 0.97);
+        fn host() -> Result<Box<dyn crate::cuda::Device>> {
+            Ok(Box::new(crate::cuda::Host::build()?))
+        }
+        let settings = cfg.inversion.clone().unwrap();
+        let on = |compute| {
+            Inversion::new_on(
+                &cfg,
+                model.clone(),
+                vec![recorded(&cfg)],
+                &settings,
+                compute,
+            )
+            .unwrap()
+        };
+        let (cpu, device) = (on(Compute::Cpu), on(Compute::Device(host)));
+        let mut rng = 5u64;
+        let u: Vec<f64> = (0..cpu.unknowns())
+            .map(|_| (splitmix64(&mut rng) >> 11) as f64 / (1u64 << 53) as f64)
+            .collect();
+        let bits = |v: Vec<f64>| v.into_iter().map(f64::to_bits).collect::<Vec<_>>();
+        let gauss_newton =
+            |inv: &Inversion| bits(inv.gauss_newton_product(&inv.model, &u).unwrap());
+        let full = |inv: &Inversion| bits(inv.hessian_product(&inv.model, &u).unwrap());
+        let diagonal =
+            |inv: &Inversion| bits(inv.gauss_newton_diagonal(&inv.model, 2, 3).unwrap().0);
+        assert!(
+            gauss_newton(&cpu) == gauss_newton(&device),
+            "Gauss–Newton's products"
+        );
+        let product = full(&cpu);
+        assert!(product != gauss_newton(&cpu), "no residual to compare with");
+        assert!(product == full(&device), "the full products");
+        assert!(diagonal(&cpu) == diagonal(&device), "the probes' diagonal");
     }
 
     /// On a device the inversion takes the CPU's steps bit for bit: the misfits, the

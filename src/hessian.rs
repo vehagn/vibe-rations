@@ -140,34 +140,18 @@ pub fn hessian_product(
     sim.finish();
     let (misfit, residuals) = adjoint_source(&sim.receivers)?;
     let changes = curvature(&scattering.traces(sim)?)?;
-    ensure!(
-        misfit.is_finite()
-            && residuals
-                .iter()
-                .chain(&changes)
-                .flatten()
-                .all(|r| r.is_finite()),
-        "the misfit or its derivatives aren't finite; check the observed data"
-    );
-    let residuals = sim.recorded_residuals(residuals);
-    let changes = sim.recorded_residuals(changes);
-    let pressure = PressureResiduals::new(sim, &residuals);
-    let changed_pressure = PressureResiduals::new(sim, &changes);
-    let mut adjoint = Adjoint::new(sim, residuals)?;
-    let mut changed = Adjoint::new(sim, changes)?;
+    let Adjoints {
+        pressure,
+        changed_pressure,
+        mut adjoint,
+        mut changed,
+        mut adjoint_strain,
+        mut changed_adjoint_strain,
+    } = Adjoints::new(sim, &scattering.material, misfit, residuals, changes)?;
 
     let g = sim.solver.grid;
     let len = g.padded_len();
     let six = || std::array::from_fn::<_, 6, _>(|_| vec![0.0f32; len]);
-    // The adjoint strains ε̃ and δε̃, from ε̃ᴺ and δε̃ᴺ; the changed run starts with δM ε̃ᴺ
-    // besides its own residuals.
-    let (mut adjoint_strain, mut changed_adjoint_strain) = (six(), six());
-    pressure.add(&mut adjoint_strain, steps);
-    changed_pressure.add(&mut changed_adjoint_strain, steps);
-    {
-        let (forward, material) = (&sim.solver, &scattering.material);
-        changed.add_to_start(|f| material.add_stress(forward, f, &adjoint_strain));
-    }
     // The forward and Born strain rates, and ε̃⁽ⁿ⁾ - ε̃⁽ⁿ⁺¹⁾.
     let (mut strain, mut born_strain, mut adjoint_step) = (six(), six(), six());
     // The adjoint velocities before the step under way.
@@ -274,26 +258,99 @@ pub fn hessian_product(
     }
 
     drop((checkpoints, segment));
-    let gradient = to_nodes(&sim.solver, &sums);
-    let terms = [
-        to_nodes(&sim.solver, &born_sums),
-        to_nodes(&sim.solver, &changed_sums),
-    ];
-    let [scattered, changed] = &terms;
-    let add = |a: &[f64], b: &[f64]| a.iter().zip(b).map(|(x, y)| x + y).collect();
-    let mut product = Gradient {
-        rho: add(&changed.rho, &scattered.rho),
-        lambda: add(&changed.lambda, &scattered.lambda),
-        mu: add(&changed.mu, &scattered.mu),
-    };
-    add_factors_change(&sim.solver, &sums, change, &mut product);
-    Ok(Product {
-        gradient,
-        product,
-        terms,
+    Ok(Product::new(
+        &sim.solver,
+        change,
+        [&sums, &born_sums, &changed_sums],
         misfit,
-        memory_bytes: peak_bytes,
-    })
+        peak_bytes,
+    ))
+}
+
+/// The adjoint runs of a Hessian product, at their start ([`hessian_product`]'s): the
+/// pressure residuals and their change, the adjoint run and its change, and the adjoint
+/// strains ε̃ᴺ and δε̃ᴺ they start from, the changed run starting with δM ε̃ᴺ besides its own
+/// residuals.
+pub(crate) struct Adjoints {
+    pub(crate) pressure: PressureResiduals,
+    pub(crate) changed_pressure: PressureResiduals,
+    pub(crate) adjoint: Adjoint,
+    pub(crate) changed: Adjoint,
+    pub(crate) adjoint_strain: [Vec<f32>; 6],
+    pub(crate) changed_adjoint_strain: [Vec<f32>; 6],
+}
+
+impl Adjoints {
+    /// From the misfit, its derivative in every sample and its second derivative applied to
+    /// the Born traces, as the closures gave them; `sim` finished, `material` the change's.
+    pub(crate) fn new(
+        sim: &Simulation,
+        material: &MaterialChange,
+        misfit: f64,
+        residuals: Vec<Vec<f32>>,
+        changes: Vec<Vec<f32>>,
+    ) -> Result<Self> {
+        ensure!(
+            misfit.is_finite()
+                && residuals
+                    .iter()
+                    .chain(&changes)
+                    .flatten()
+                    .all(|r| r.is_finite()),
+            "the misfit or its derivatives aren't finite; check the observed data"
+        );
+        let residuals = sim.recorded_residuals(residuals);
+        let changes = sim.recorded_residuals(changes);
+        let pressure = PressureResiduals::new(sim, &residuals);
+        let changed_pressure = PressureResiduals::new(sim, &changes);
+        let adjoint = Adjoint::new(sim, residuals)?;
+        let mut changed = Adjoint::new(sim, changes)?;
+        let len = sim.solver.grid.padded_len();
+        let six = || std::array::from_fn::<_, 6, _>(|_| vec![0.0f32; len]);
+        let (mut adjoint_strain, mut changed_adjoint_strain) = (six(), six());
+        pressure.add(&mut adjoint_strain, sim.steps);
+        changed_pressure.add(&mut changed_adjoint_strain, sim.steps);
+        let forward = &sim.solver;
+        changed.add_to_start(|f| material.add_stress(forward, f, &adjoint_strain));
+        Ok(Self {
+            pressure,
+            changed_pressure,
+            adjoint,
+            changed,
+            adjoint_strain,
+            changed_adjoint_strain,
+        })
+    }
+}
+
+impl Product {
+    /// From the sums S(u, ũ), S(δu, ũ) and S(u, δũ) of a run of `s` and the model change
+    /// `change`: [`to_nodes`] of each, and δT S(u, ũ).
+    pub(crate) fn new(
+        s: &Solver,
+        change: &Change,
+        [sums, born_sums, changed_sums]: [&Sums; 3],
+        misfit: f64,
+        memory_bytes: usize,
+    ) -> Self {
+        let gradient = to_nodes(s, sums);
+        let terms = [to_nodes(s, born_sums), to_nodes(s, changed_sums)];
+        let [scattered, changed] = &terms;
+        let add = |a: &[f64], b: &[f64]| a.iter().zip(b).map(|(x, y)| x + y).collect();
+        let mut product = Gradient {
+            rho: add(&changed.rho, &scattered.rho),
+            lambda: add(&changed.lambda, &scattered.lambda),
+            mu: add(&changed.mu, &scattered.mu),
+        };
+        add_factors_change(s, sums, change, &mut product);
+        Self {
+            gradient,
+            product,
+            terms,
+            misfit,
+            memory_bytes,
+        }
+    }
 }
 
 /// Adds δT S: the change of `gradient::to_nodes`'s factors for the model change `change`,
@@ -506,6 +563,20 @@ impl Block {
     }
 }
 
+/// [`positions_around`] `nodes`, once each checked to be the grid's nodes, each once.
+pub(crate) fn positions_of(g: &Grid, nodes: &[usize]) -> Result<Vec<usize>> {
+    let interior = g.interior_len();
+    ensure!(
+        nodes.iter().all(|&m| m < interior),
+        "a node is outside the grid's {interior}"
+    );
+    let mut sorted = nodes.to_vec();
+    sorted.sort_unstable();
+    sorted.dedup();
+    ensure!(sorted.len() == nodes.len(), "a node is given twice");
+    Ok(positions_around(g, nodes))
+}
+
 /// The staggered positions a change at `nodes` moves, and whose sums reach them through
 /// [`to_nodes`]: each node's own and the one before it along every axis and pair of axes
 /// (padded indices, sorted).
@@ -529,7 +600,7 @@ fn positions_around(g: &Grid, nodes: &[usize]) -> Vec<usize> {
 }
 
 /// What one Born run of [`hessian_block`] leaves.
-struct Column {
+pub(crate) struct Column {
     /// The size of the change it ran with; the rest is per unit of it.
     scale: f64,
     traces: Vec<Vec<f32>>,
@@ -562,17 +633,7 @@ pub fn hessian_block(
     let g = sim.solver.grid;
     let len = g.padded_len();
     let interior = g.interior_len();
-    ensure!(
-        nodes.iter().all(|&m| m < interior),
-        "a node is outside the grid's {interior}"
-    );
-    {
-        let mut sorted = nodes.to_vec();
-        sorted.sort_unstable();
-        sorted.dedup();
-        ensure!(sorted.len() == nodes.len(), "a node is given twice");
-    }
-    let points = positions_around(&g, nodes);
+    let points = positions_of(&g, nodes)?;
     let np = points.len();
 
     // The gradient run, as `gradient_with` replays it from checkpoints.
@@ -689,18 +750,7 @@ pub fn hessian_block(
     let forward = &sim.solver;
     let plane = g.plane_len();
     let run = |column: usize| -> Result<Column> {
-        let (parameter, node) = (column / n, nodes[column % n]);
-        let model = &forward.model;
-        // A change the size of the node's own values, for a Born wavefield about the forward
-        // one's size in single precision.
-        let (rho, vp) = (model.rho[node] as f64, model.vp[node] as f64);
-        let scale = if parameter == 0 { rho } else { rho * vp * vp };
-        let mut change = Change {
-            rho: vec![0.0; interior],
-            lambda: vec![0.0; interior],
-            mu: vec![0.0; interior],
-        };
-        [&mut change.rho, &mut change.lambda, &mut change.mu][parameter][node] = scale;
+        let (scale, change) = column_change(forward, nodes, column);
         let Some(material) = MaterialChange::new(forward, &change).at(&points) else {
             bail!("a node's change moves the material beyond the positions kept");
         };
@@ -741,25 +791,10 @@ pub fn hessian_block(
             solver.peak_velocity().is_finite(),
             "a Born wavefield blew up"
         );
-        let scattered = to_nodes(forward, &born_sums);
-        let mut factors = Gradient {
-            rho: vec![0.0; interior],
-            lambda: vec![0.0; interior],
-            mu: vec![0.0; interior],
-        };
-        add_factors_change(forward, &sums, &change, &mut factors);
-        let at_nodes = |g: &Gradient| -> Vec<f64> {
-            [&g.rho, &g.lambda, &g.mu]
-                .iter()
-                .flat_map(|values| nodes.iter().map(|&m| values[m] / scale))
-                .collect()
-        };
-        Ok(Column {
-            scale,
-            traces: unwarped(sim, &receivers),
-            scattered: at_nodes(&scattered),
-            factors: at_nodes(&factors),
-        })
+        let traces = unwarped(sim, &receivers);
+        Ok(Column::new(
+            forward, nodes, &sums, &change, scale, &born_sums, traces,
+        ))
     };
     let columns: Vec<usize> = (0..side).collect();
     let at_once = at_once.clamp(1, side.max(1));
@@ -775,49 +810,7 @@ pub fn hessian_block(
             .collect()
     };
 
-    let mut block = Block {
-        nodes: nodes.to_vec(),
-        gradient,
-        misfit,
-        jacobian: Vec::with_capacity(side),
-        gauss_newton: vec![0.0; side * side],
-        scattered: vec![0.0; side * side],
-        factors: vec![0.0; side * side],
-        memory_bytes: 0,
-    };
-    for (b, column) in columns.iter().enumerate() {
-        let curved = curvature(&column.traces)?;
-        let through: Vec<f64> = columns
-            .par_iter()
-            .map(|other| {
-                let dot: f64 = other
-                    .traces
-                    .iter()
-                    .flatten()
-                    .zip(curved.iter().flatten())
-                    .map(|(&x, &y)| x as f64 * y as f64)
-                    .sum();
-                dot / (other.scale * column.scale)
-            })
-            .collect();
-        let rows = through.iter().zip(&column.scattered).zip(&column.factors);
-        for (a, ((&through, &scattered), &factors)) in rows.enumerate() {
-            block.gauss_newton[a * side + b] = through;
-            block.scattered[a * side + b] = scattered;
-            block.factors[a * side + b] = factors;
-        }
-    }
-    let traces: usize = columns
-        .iter()
-        .flat_map(|c| &c.traces)
-        .map(|t| 4 * t.len())
-        .sum();
-    for column in columns {
-        let per_unit = (1.0 / column.scale) as f32;
-        let mut traces = column.traces;
-        traces.iter_mut().flatten().for_each(|t| *t *= per_unit);
-        block.jacobian.push(traces);
-    }
+    let (mut block, traces) = Block::assemble(nodes, gradient, misfit, columns, curvature)?;
     // A Born run under way: its solver, the material's change and the sums, the change and
     // two kernels at the nodes.
     let born = forward.memory_bytes() + 4 * len * 8 + 64 * len + 8 * interior * 9;
@@ -829,4 +822,116 @@ pub fn hessian_block(
         + 3 * 8 * side * side;
     block.memory_bytes = peak_bytes.max(second);
     Ok(block)
+}
+
+/// The change [`hessian_block`] makes for its column `column` (a parameter's nodes together):
+/// its parameter at its node changed by the size of the node's own value, for a Born
+/// wavefield about the forward one's size in single precision; and that size.
+pub(crate) fn column_change(forward: &Solver, nodes: &[usize], column: usize) -> (f64, Change) {
+    let n = nodes.len();
+    let interior = forward.grid.interior_len();
+    let (parameter, node) = (column / n, nodes[column % n]);
+    let model = &forward.model;
+    let (rho, vp) = (model.rho[node] as f64, model.vp[node] as f64);
+    let scale = if parameter == 0 { rho } else { rho * vp * vp };
+    let mut change = Change {
+        rho: vec![0.0; interior],
+        lambda: vec![0.0; interior],
+        mu: vec![0.0; interior],
+    };
+    [&mut change.rho, &mut change.lambda, &mut change.mu][parameter][node] = scale;
+    (scale, change)
+}
+
+impl Column {
+    /// What the Born run of `change` (of size `scale`, [`column_change`]) left: its sums
+    /// `born_sums` against the adjoint run and its traces; `sums` the gradient's.
+    pub(crate) fn new(
+        forward: &Solver,
+        nodes: &[usize],
+        sums: &Sums,
+        change: &Change,
+        scale: f64,
+        born_sums: &Sums,
+        traces: Vec<Vec<f32>>,
+    ) -> Self {
+        let interior = forward.grid.interior_len();
+        let scattered = to_nodes(forward, born_sums);
+        let mut factors = Gradient {
+            rho: vec![0.0; interior],
+            lambda: vec![0.0; interior],
+            mu: vec![0.0; interior],
+        };
+        add_factors_change(forward, sums, change, &mut factors);
+        let at_nodes = |g: &Gradient| -> Vec<f64> {
+            [&g.rho, &g.lambda, &g.mu]
+                .iter()
+                .flat_map(|values| nodes.iter().map(|&m| values[m] / scale))
+                .collect()
+        };
+        Self {
+            scale,
+            traces,
+            scattered: at_nodes(&scattered),
+            factors: at_nodes(&factors),
+        }
+    }
+}
+
+impl Block {
+    /// The block between `nodes` from its columns in order, the gradient and the misfit;
+    /// with the bytes the columns' traces held. Its `memory_bytes` is left at 0.
+    pub(crate) fn assemble(
+        nodes: &[usize],
+        gradient: Gradient,
+        misfit: f64,
+        columns: Vec<Column>,
+        curvature: impl Fn(&[Vec<f32>]) -> Result<Vec<Vec<f32>>>,
+    ) -> Result<(Self, usize)> {
+        let side = 3 * nodes.len();
+        let mut block = Block {
+            nodes: nodes.to_vec(),
+            gradient,
+            misfit,
+            jacobian: Vec::with_capacity(side),
+            gauss_newton: vec![0.0; side * side],
+            scattered: vec![0.0; side * side],
+            factors: vec![0.0; side * side],
+            memory_bytes: 0,
+        };
+        for (b, column) in columns.iter().enumerate() {
+            let curved = curvature(&column.traces)?;
+            let through: Vec<f64> = columns
+                .par_iter()
+                .map(|other| {
+                    let dot: f64 = other
+                        .traces
+                        .iter()
+                        .flatten()
+                        .zip(curved.iter().flatten())
+                        .map(|(&x, &y)| x as f64 * y as f64)
+                        .sum();
+                    dot / (other.scale * column.scale)
+                })
+                .collect();
+            let rows = through.iter().zip(&column.scattered).zip(&column.factors);
+            for (a, ((&through, &scattered), &factors)) in rows.enumerate() {
+                block.gauss_newton[a * side + b] = through;
+                block.scattered[a * side + b] = scattered;
+                block.factors[a * side + b] = factors;
+            }
+        }
+        let traces: usize = columns
+            .iter()
+            .flat_map(|c| &c.traces)
+            .map(|t| 4 * t.len())
+            .sum();
+        for column in columns {
+            let per_unit = (1.0 / column.scale) as f32;
+            let mut traces = column.traces;
+            traces.iter_mut().flatten().for_each(|t| *t *= per_unit);
+            block.jacobian.push(traces);
+        }
+        Ok((block, traces))
+    }
 }
