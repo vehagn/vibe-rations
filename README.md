@@ -434,7 +434,11 @@ run asks, and where one is missing `--gpu` says which.
 (`--gpu=cuda`, `--gpu=opencl`): the forward run, keeping its checkpoints on the host, the
 adjoint run, the replay and the correlations, so an inversion's misfits, gradients and models
 are the CPU's bit for bit. They replay checkpoints (`--reconstruct`, `--surface` and the
-receivers' runs and Hessian of `[inversion]` stay on the CPU). The correlations are summed in
+receivers' runs of `[inversion]` stay on the CPU). The Hessian goes there too, bit for bit:
+an inversion's Gauss–Newton diagonal (`hessian_probes`) and its products, and in the library
+the Born run, the Hessian's products and its entries between nodes (`cuda::born`,
+`cuda::hessian_product`, `cuda::hessian_block`; `VIBE_RATIONS_HESSIAN_GPU=cuda just
+hessian-poster <name>` runs the poster study's blocks on the card). The correlations are summed in
 double precision, as the CPU sums them, so through OpenCL a gradient needs a device that has
 it; one without steps forward runs only, and says so.
 

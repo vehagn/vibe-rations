@@ -29,6 +29,35 @@ pub fn gradient<D: Device>(
     checkpoint_every: Option<usize>,
     device: D,
 ) -> Result<Run> {
+    let replayed = replay(sim, adjoint_source, checkpoint_every, device, &[])?;
+    Ok(replayed.run)
+}
+
+/// What [`replay`] leaves besides the gradient run.
+pub(super) struct Replayed<D: Device> {
+    pub(super) run: Run,
+    /// The correlations' sums the gradient came from.
+    pub(super) sums: Sums,
+    /// The forward run on the device, as the last replay left it.
+    pub(super) forward: GpuSolver<Shared<D>>,
+    /// Per step and position asked for, as `hessian_block` keeps them on the CPU: the
+    /// forward velocities' change over the step and its strain rates, and the adjoint
+    /// velocities and strain that the step's correlations read.
+    pub(super) kept: [Vec<[f32; 9]>; 2],
+    /// Where the device holds them, a row of nine values a position for each step: the
+    /// adjoint run's as kept, the forward run's with the velocities after each step rather
+    /// than their change.
+    pub(super) kept_at: [u64; 2],
+}
+
+/// [`gradient`], keeping the values at the padded positions `points` for every step.
+pub(super) fn replay<D: Device>(
+    sim: &mut Simulation,
+    adjoint_source: impl FnOnce(&Receivers) -> Result<(f64, Vec<Vec<f32>>)>,
+    checkpoint_every: Option<usize>,
+    device: D,
+    points: &[usize],
+) -> Result<Replayed<D>> {
     ensure!(sim.solver.step == 0, "the forward run must start at rest");
     ensure!(
         device.doubles(),
@@ -88,6 +117,7 @@ pub fn gradient<D: Device>(
 
     let mut c = Correlations::new(device, &back, &pressure, every, len, g.interior_len())?;
     c.add_pressure(&pressure, steps)?;
+    let mut keeper = Keeper::new(&mut c.device, points, steps)?;
     for (s, checkpoint) in checkpoints.iter().enumerate().rev() {
         let start = s * every;
         let end = (start + every).min(steps);
@@ -108,6 +138,12 @@ pub fn gradient<D: Device>(
                 "adjoint and forward out of step"
             );
             c.correlate(&back, before, after)?;
+            if let Some(k) = &mut keeper {
+                let ([vx, vy, vz], [a, b, d, e, f, h]) = (c.segment[after], c.strain);
+                k.keep(&mut c.device, n, 0, [vx, vy, vz, a, b, d, e, f, h])?;
+                let ([vx, vy, vz, ..], [a, b, d, e, f, h]) = (back.args.f, c.adjoint_strain);
+                k.keep(&mut c.device, n, 1, [vx, vy, vz, a, b, d, e, f, h])?;
+            }
             // ε̃⁽ⁿ⁾ = ε̃⁽ⁿ⁺¹⁾ + e(ṽ⁽ⁿ⁺½⁾) - W⁻¹ r_σ⁽ⁿ⁾.
             c.add_adjoint_strain_rate(&back)?;
             c.add_pressure(&pressure, n)?;
@@ -117,6 +153,31 @@ pub fn gradient<D: Device>(
         }
     }
 
+    let kept_at = keeper.as_ref().map_or([0; 2], |k| k.rows);
+    let kept = match keeper {
+        // The velocities' change from the velocities after each step, those before the
+        // first from the run's start.
+        Some(k) => {
+            let start = checkpoints[0].fields().velocities();
+            let initial: Vec<[f32; 3]> = points.iter().map(|&p| start.map(|v| v[p])).collect();
+            let [mut forward, adjoint] = k.fetch(&mut c.device)?;
+            let np = points.len();
+            for n in (0..steps).rev() {
+                for i in 0..np {
+                    let previous = match n {
+                        0 => initial[i],
+                        _ => std::array::from_fn(|q| forward[(n - 1) * np + i][q]),
+                    };
+                    let value = &mut forward[n * np + i];
+                    for q in 0..3 {
+                        value[q] -= previous[q];
+                    }
+                }
+            }
+            [forward, adjoint]
+        }
+        None => [Vec::new(), Vec::new()],
+    };
     let (sums, illumination) = c.finish()?;
     // On the host: the run, the checkpoints and the sums.
     let held: usize = checkpoints
@@ -124,14 +185,109 @@ pub fn gradient<D: Device>(
         .map(crate::solver::State::memory_bytes)
         .sum();
     let memory_bytes = sim.memory_bytes() + held + 64 * len + 8 * illumination.len();
-    Ok(Run {
+    let run = Run {
         gradient: to_nodes(&sim.solver, &sums),
         misfit,
         checkpoint_every: every,
         memory_bytes,
         illumination,
         strategy: Strategy::Checkpoints { every: Some(every) },
+    };
+    Ok(Replayed {
+        run,
+        sums,
+        forward,
+        kept,
+        kept_at,
     })
+}
+
+/// What keeps the values at a few positions for every step on the device: each step's row
+/// of nine values a position, read by the receivers' kernel from nine arrays at a time.
+struct Keeper {
+    args: Args,
+    /// The forward run's rows and the adjoint run's.
+    rows: [u64; 2],
+    points: usize,
+    steps: usize,
+}
+
+impl Keeper {
+    /// For the padded positions `points` over `steps` steps; `None` for none.
+    fn new<D: Device>(
+        device: &mut Shared<D>,
+        points: &[usize],
+        steps: usize,
+    ) -> Result<Option<Self>> {
+        if points.is_empty() {
+            return Ok(None);
+        }
+        let width = 9 * points.len();
+        ensure!(
+            steps * width < i32::MAX as usize,
+            "too many positions to keep for {steps} steps"
+        );
+        let bytes_needed = 2 * 4 * steps * width;
+        if let Some(free) = device.free_bytes()? {
+            ensure!(
+                bytes_needed <= free,
+                "the positions' values need {:.2} GiB more on the GPU, which has {:.2} GiB free",
+                bytes_needed as f64 / (1u64 << 30) as f64,
+                free as f64 / (1u64 << 30) as f64
+            );
+        }
+        let field: Vec<i32> = (0..points.len()).flat_map(|_| 0..9).collect();
+        let index: Vec<i32> = points.iter().flat_map(|&p| [p as i32; 9]).collect();
+        let mut put = |data: &[u8]| -> Result<u64> {
+            let at = device.alloc(data.len())?;
+            device.upload(at, data)?;
+            Ok(at)
+        };
+        let args = Args {
+            term_field: put(bytes(&field))?,
+            term_index: put(bytes(&index))?,
+            from: 0,
+            to: width as i32,
+            ..Args::default()
+        };
+        let rows = [
+            device.alloc(4 * steps * width)?,
+            device.alloc(4 * steps * width)?,
+        ];
+        Ok(Some(Self {
+            args,
+            rows,
+            points: points.len(),
+            steps,
+        }))
+    }
+
+    /// Copies what `arrays` hold at the positions into row `n` of run `which`'s rows.
+    fn keep<D: Device>(
+        &mut self,
+        device: &mut Shared<D>,
+        n: usize,
+        which: usize,
+        arrays: [u64; 9],
+    ) -> Result<()> {
+        let args = Args {
+            f: arrays,
+            gathered: self.rows[which],
+            row: n as i32,
+            ..self.args
+        };
+        let grid = [(9 * self.points as u32).div_ceil(LINE), 1, 1];
+        device.launch(Kernel::Gather, grid, [LINE, 1, 1], &args)
+    }
+
+    /// Both runs' rows.
+    fn fetch<D: Device>(&self, device: &mut Shared<D>) -> Result<[Vec<[f32; 9]>; 2]> {
+        let mut out = [(); 2].map(|_| vec![[0.0f32; 9]; self.steps * self.points]);
+        for (rows, at) in out.iter_mut().zip(self.rows) {
+            device.download(at, bytes_mut(rows))?;
+        }
+        Ok(out)
+    }
 }
 
 /// The arrays a gradient run correlates into, on the device, and a segment's velocities.
@@ -203,49 +359,11 @@ impl<D: Device> Correlations<D> {
         args.ea = c.adjoint_strain;
         c.args = args;
 
-        let (terms, values, samples) = pressure.parts();
-        if let Some(values) = values {
-            let receivers = terms.len();
-            let (mut field, mut index, mut weight, mut source) = (vec![], vec![], vec![], vec![]);
-            for (r, terms) in terms.iter().enumerate() {
-                for &(component, p, w) in terms {
-                    field.push(component as i32);
-                    index.push(p as i32);
-                    weight.push(w);
-                    source.push(r as i32);
-                }
-            }
-            // By sample, a row of the receivers' values each.
-            let mut by_sample = vec![0.0f32; values.len()];
-            for r in 0..receivers {
-                for s in 0..samples {
-                    by_sample[s * receivers + r] = values[r * samples + s];
-                }
-            }
-            ensure!(
-                field.len() < i32::MAX as usize && by_sample.len() < i32::MAX as usize,
-                "too many pressure terms"
-            );
-            let mut put = |data: &[u8]| -> Result<u64> {
-                let at = c.device.alloc(data.len())?;
-                c.device.upload(at, data)?;
-                Ok(at)
-            };
-            c.pressure = Some(Args {
-                term_field: put(bytes(&field))?,
-                term_index: put(bytes(&index))?,
-                term_weight: put(bytes(&weight))?,
-                term_source: put(bytes(&source))?,
-                values: put(bytes(&by_sample))?,
-                sources: receivers as i32,
-                from: 0,
-                to: field.len() as i32,
-                which: 1,
-                skip: 0,
-                e: c.adjoint_strain,
-                ..c.args
-            });
-        }
+        let base = Args {
+            e: c.adjoint_strain,
+            ..c.args
+        };
+        c.pressure = pressure_terms(&mut c.device, pressure, base)?;
         Ok(c)
     }
 
@@ -302,14 +420,7 @@ impl<D: Device> Correlations<D> {
 
     /// [`PressureResiduals::add`] for `n`.
     fn add_pressure(&mut self, pressure: &PressureResiduals, n: usize) -> Result<()> {
-        let (Some(args), Some(sample)) = (&self.pressure, pressure.sample_for(n)) else {
-            return Ok(());
-        };
-        let args = Args {
-            row: sample as i32,
-            ..*args
-        };
-        self.device.launch(Kernel::Inject, [1; 3], [1; 3], &args)
+        add_pressure(&mut self.device, &self.pressure, pressure, n, None)
     }
 
     fn sweep(&mut self, on: &GpuSolver<Shared<D>>, kernel: Kernel, args: &Args) -> Result<()> {
@@ -326,4 +437,76 @@ impl<D: Device> Correlations<D> {
             .download(self.args.lit, bytes_mut(&mut illumination))?;
         Ok((sums, illumination))
     }
+}
+
+/// `pressure`'s terms and values on `device` (by sample, a row of the receivers' values
+/// each), with what [`add_pressure`] launches to add them to `base`'s strain `e`; `None`
+/// if pressure wasn't recorded.
+pub(super) fn pressure_terms<D: Device>(
+    device: &mut Shared<D>,
+    pressure: &PressureResiduals,
+    base: Args,
+) -> Result<Option<Args>> {
+    let (terms, values, samples) = pressure.parts();
+    let Some(values) = values else {
+        return Ok(None);
+    };
+    let receivers = terms.len();
+    let (mut field, mut index, mut weight, mut source) = (vec![], vec![], vec![], vec![]);
+    for (r, terms) in terms.iter().enumerate() {
+        for &(component, p, w) in terms {
+            field.push(component as i32);
+            index.push(p as i32);
+            weight.push(w);
+            source.push(r as i32);
+        }
+    }
+    let mut by_sample = vec![0.0f32; values.len()];
+    for r in 0..receivers {
+        for s in 0..samples {
+            by_sample[s * receivers + r] = values[r * samples + s];
+        }
+    }
+    ensure!(
+        field.len() < i32::MAX as usize && by_sample.len() < i32::MAX as usize,
+        "too many pressure terms"
+    );
+    let mut put = |data: &[u8]| -> Result<u64> {
+        let at = device.alloc(data.len())?;
+        device.upload(at, data)?;
+        Ok(at)
+    };
+    Ok(Some(Args {
+        term_field: put(bytes(&field))?,
+        term_index: put(bytes(&index))?,
+        term_weight: put(bytes(&weight))?,
+        term_source: put(bytes(&source))?,
+        values: put(bytes(&by_sample))?,
+        sources: receivers as i32,
+        from: 0,
+        to: field.len() as i32,
+        which: 1,
+        skip: 0,
+        ..base
+    }))
+}
+
+/// [`PressureResiduals::add`] for `n` on `device`, through `terms` from [`pressure_terms`],
+/// into the strain `into` or else the one they were made with.
+pub(super) fn add_pressure<D: Device>(
+    device: &mut Shared<D>,
+    terms: &Option<Args>,
+    pressure: &PressureResiduals,
+    n: usize,
+    into: Option<[u64; 6]>,
+) -> Result<()> {
+    let (Some(args), Some(sample)) = (terms, pressure.sample_for(n)) else {
+        return Ok(());
+    };
+    let args = Args {
+        row: sample as i32,
+        e: into.unwrap_or(args.e),
+        ..*args
+    };
+    device.launch(Kernel::Inject, [1; 3], [1; 3], &args)
 }

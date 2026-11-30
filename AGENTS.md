@@ -82,7 +82,8 @@ src/
   cuda.rs        the time step on a GPU (`run --gpu`): a solver's state on a Device, stepped
                  by cuda/kernels.cu (one source for CUDA C and OpenCL C, compiled at run
                  time); cuda/replay.rs the checkpointed gradient there (`gradient --gpu`,
-                 `invert --gpu`); cuda/driver.rs finds NVIDIA's driver and NVRTC with the
+                 `invert --gpu`); cuda/hessian.rs the Born run, the Hessian's products and
+                 its entries between nodes there; cuda/driver.rs finds NVIDIA's driver and NVRTC with the
                  system's loader, cuda/opencl.rs any GPU's OpenCL driver, cuda/host.rs and
                  host.c run
                  the same kernels on a CPU for the tests

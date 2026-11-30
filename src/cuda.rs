@@ -19,9 +19,11 @@
 //! NVRTC and launched through the driver's API ([`Cuda`]), for any GPU by its OpenCL driver
 //! ([`OpenCl`]), all found at run time. A build is the same with or without a GPU, and the
 //! same kernels compile for a CPU ([`Host`]), where a test steps them a thread at a time
-//! against the solver. Forward runs ([`run`]) and gradients replayed from checkpoints
-//! ([`gradient`], `cuda/replay.rs`), and so inversions; rebuilding the forward wavefield, the
-//! receivers' runs and the Hessian step on the CPU.
+//! against the solver. Forward runs ([`run`]), gradients replayed from checkpoints
+//! ([`gradient`], `cuda/replay.rs`) and so inversions, and the Born run and the Hessian's
+//! products and entries between nodes ([`born`], [`hessian_product`], [`hessian_block`],
+//! `cuda/hessian.rs`); rebuilding the forward wavefield and the receivers' runs step on the
+//! CPU.
 
 use std::cell::RefCell;
 use std::ops::Range;
@@ -39,11 +41,13 @@ use crate::solver::{Field, PointOp, Solver, State};
 use crate::source::Source;
 
 mod driver;
+mod hessian;
 mod host;
 mod opencl;
 mod replay;
 
 pub use driver::{Cuda, NVRTC_VARIABLE, compile, nvrtc_found};
+pub use hessian::{born, hessian_block, hessian_product};
 pub use host::Host;
 pub use opencl::{OPENCL_DEVICE_VARIABLE, OPENCL_VARIABLE, OpenCl};
 pub use replay::gradient;
@@ -69,10 +73,14 @@ pub enum Kernel {
     Strain,
     Correlate,
     Copy,
+    ScatterVelocity,
+    ScatterStress,
+    ScatterAt,
+    CorrelateAt,
 }
 
 impl Kernel {
-    pub const ALL: [Kernel; 11] = [
+    pub const ALL: [Kernel; 15] = [
         Kernel::Velocity,
         Kernel::Stress,
         Kernel::Damp,
@@ -84,7 +92,16 @@ impl Kernel {
         Kernel::Strain,
         Kernel::Correlate,
         Kernel::Copy,
+        Kernel::ScatterVelocity,
+        Kernel::ScatterStress,
+        Kernel::ScatterAt,
+        Kernel::CorrelateAt,
     ];
+
+    /// Whether it sums in double precision, and so exists only on a device that has it.
+    pub fn needs_doubles(self) -> bool {
+        matches!(self, Kernel::Correlate | Kernel::CorrelateAt)
+    }
 
     /// Its function's name in the source.
     pub fn name(self) -> &'static str {
@@ -100,6 +117,10 @@ impl Kernel {
             Kernel::Strain => "strain",
             Kernel::Correlate => "correlate",
             Kernel::Copy => "copy",
+            Kernel::ScatterVelocity => "scatter_velocity",
+            Kernel::ScatterStress => "scatter_stress",
+            Kernel::ScatterAt => "scatter_at",
+            Kernel::CorrelateAt => "correlate_at",
         }
     }
 }
@@ -384,6 +405,7 @@ impl Plain for f32 {}
 impl Plain for i32 {}
 impl Plain for f64 {}
 impl Plain for [f64; 8] {}
+impl Plain for [f32; 9] {}
 
 /// Threads per block of the short kernels that run along one index.
 const LINE: u32 = 256;
@@ -744,14 +766,26 @@ impl<D: Device> GpuSolver<D> {
 
     /// Advances one step, with the sources attached: [`Solver::step_with`], in its order.
     pub fn step(&mut self) -> Result<()> {
+        self.step_with(|_| Ok(()), |_| Ok(()))
+    }
+
+    /// [`GpuSolver::step`], `velocity` and `stress` adding sources of their own after the
+    /// attached ones, where [`Solver::step_with`] calls its `force` and `moment`.
+    fn step_with(
+        &mut self,
+        velocity: impl FnOnce(&mut Self) -> Result<()>,
+        stress: impl FnOnce(&mut Self) -> Result<()>,
+    ) -> Result<()> {
         (self.args.sign, self.args.layers) = (1.0, 1);
         self.sweep(Kernel::Velocity)?;
         self.inject(self.forces.clone())?;
+        velocity(self)?;
         if self.free_surface {
             self.mirror(0, 1.0)?;
         }
         self.sweep(Kernel::Stress)?;
         self.inject(self.moments.clone())?;
+        stress(self)?;
         if self.sponge {
             self.sweep(Kernel::Damp)?;
         }
@@ -764,8 +798,26 @@ impl<D: Device> GpuSolver<D> {
 
     /// Launches a kernel that takes a thread per node.
     fn sweep(&mut self, kernel: Kernel) -> Result<()> {
+        let args = self.args;
+        self.sweep_with(kernel, &args)
+    }
+
+    /// Launches a kernel that takes a thread per node, with `args`.
+    fn sweep_with(&mut self, kernel: Kernel, args: &Args) -> Result<()> {
         let grid = std::array::from_fn(|a| (self.grid.n[a] as u32).div_ceil(self.block[a]));
-        self.device.launch(kernel, grid, self.block, &self.args)
+        self.device.launch(kernel, grid, self.block, args)
+    }
+
+    /// Launches a kernel that takes a thread per value of a padded array, with `args`.
+    fn along(&mut self, kernel: Kernel, args: &Args) -> Result<()> {
+        let grid = [(self.grid.padded_len() as u32).div_ceil(LINE), 1, 1];
+        self.device.launch(kernel, grid, [LINE, 1, 1], args)
+    }
+
+    /// Where its velocities are.
+    fn velocities(&self) -> [u64; 3] {
+        let [vx, vy, vz, ..] = self.args.f;
+        [vx, vy, vz]
     }
 
     /// Adds the sources' terms `terms` for the step being taken, if they have values for it.
@@ -1380,6 +1432,168 @@ mod tests {
             }
             eprintln!("{name} on {}", device.name());
             gradients_alike(name, text, device);
+        }
+    }
+
+    /// A change of every node's ρ, λ and μ by a few percent, smooth and different for each.
+    fn some_change(sim: &Simulation) -> crate::born::Change {
+        let m = &sim.solver.model;
+        let wave = |i: usize, k: f64| 0.02 * (k * i as f64).sin();
+        let mut change = crate::born::Change {
+            rho: vec![],
+            lambda: vec![],
+            mu: vec![],
+        };
+        for i in 0..m.vp.len() {
+            let (vp, vs, rho) = (m.vp[i] as f64, m.vs[i] as f64, m.rho[i] as f64);
+            change.rho.push(rho * wave(i, 0.37));
+            change.lambda.push(rho * vp * vp * wave(i, 0.11));
+            change.mu.push(rho * vs * vs * wave(i, 0.23));
+        }
+        change
+    }
+
+    fn same_bits(
+        name: &str,
+        what: &str,
+        a: &crate::gradient::Gradient,
+        b: &crate::gradient::Gradient,
+    ) {
+        for (part, x, y) in [
+            ("ρ", &a.rho, &b.rho),
+            ("λ", &a.lambda, &b.lambda),
+            ("μ", &a.mu, &b.mu),
+        ] {
+            let differ = x.iter().zip(y).filter(|(p, q)| p.to_bits() != q.to_bits());
+            assert!(
+                x.len() == y.len() && differ.count() == 0,
+                "{name}, {what} in {part}: values differ"
+            );
+        }
+    }
+
+    /// A Born run and a Hessian product of `text` on devices from `device`, the product with
+    /// another checkpoint interval than the CPU's, leave the CPU's bits: the Born traces, the
+    /// product, both its terms, the gradient, the misfit and the traces.
+    fn hessians_alike<D: Device>(name: &str, text: &str, device: impl Fn() -> D) {
+        let curvature = |d: &[Vec<f32>]| Ok(d.to_vec());
+        let mut cpu = simulation(text);
+        let change = some_change(&cpu);
+        let a = crate::born::born(&mut cpu, &change).unwrap();
+        let mut gpu = simulation(text);
+        let b = born(&mut gpu, &change, device()).unwrap();
+        assert!(
+            a.traces.iter().flatten().any(|&t| t != 0.0),
+            "{name}: no Born traces"
+        );
+        assert!(a.traces == b.traces, "{name}: the Born traces");
+        let traces = |s: &Simulation| bits(s).into_iter().filter(|(w, _)| w.starts_with("traces"));
+        assert!(traces(&cpu).eq(traces(&gpu)), "{name}: the traces");
+
+        let mut cpu = simulation(text);
+        let a =
+            crate::hessian::hessian_product(&mut cpu, &change, no_data, curvature, None).unwrap();
+        let mut gpu = simulation(text);
+        let b = hessian_product(&mut gpu, &change, no_data, curvature, Some(7), device()).unwrap();
+        assert!(
+            a.product.mu.iter().any(|&g| g != 0.0) && a.terms[0].mu.iter().any(|&g| g != 0.0),
+            "{name}: nothing to compare"
+        );
+        assert_eq!(a.misfit.to_bits(), b.misfit.to_bits(), "{name}: the misfit");
+        same_bits(name, "the product", &a.product, &b.product);
+        same_bits(name, "the Born run's term", &a.terms[0], &b.terms[0]);
+        same_bits(name, "the changed adjoint's term", &a.terms[1], &b.terms[1]);
+        same_bits(name, "the gradient", &a.gradient, &b.gradient);
+        assert!(traces(&cpu).eq(traces(&gpu)), "{name}: the traces");
+    }
+
+    /// The Hessian between a few nodes in the middle of `text`'s grid and one on its top, on
+    /// devices from `device`, with another checkpoint interval, leaves the CPU's bits: every
+    /// matrix, the Born traces, the gradient and the misfit.
+    fn blocks_alike<D: Device>(name: &str, text: &str, device: impl Fn() -> D) {
+        let curvature = |d: &[Vec<f32>]| Ok(d.to_vec());
+        let mut cpu = simulation(text);
+        let g = cpu.solver.grid;
+        let [nx, ny, nz] = g.n;
+        let node = |i: usize, j: usize, k: usize| g.interior_idx(i, j, k);
+        let (i, j, k) = (nx / 2, ny / 2, nz / 2);
+        let nodes = [
+            node(i, j, k),
+            node(i + 1, j, k),
+            node(i, j, k + 1),
+            node(i, j, 0),
+        ];
+        let a =
+            crate::hessian::hessian_block(&mut cpu, &nodes, no_data, curvature, None, 1).unwrap();
+        let mut gpu = simulation(text);
+        let b = hessian_block(&mut gpu, &nodes, no_data, curvature, Some(7), device()).unwrap();
+        assert!(
+            a.scattered.iter().any(|&x| x != 0.0) && a.gauss_newton.iter().any(|&x| x != 0.0),
+            "{name}: nothing to compare"
+        );
+        assert_eq!(a.misfit.to_bits(), b.misfit.to_bits(), "{name}: the misfit");
+        let bits = |v: &[f64]| v.iter().map(|x| x.to_bits()).collect::<Vec<_>>();
+        assert!(
+            bits(&a.gauss_newton) == bits(&b.gauss_newton),
+            "{name}: JᵀWJ"
+        );
+        assert!(bits(&a.scattered) == bits(&b.scattered), "{name}: B");
+        assert!(bits(&a.factors) == bits(&b.factors), "{name}: δT S");
+        assert!(a.jacobian == b.jacobian, "{name}: the Born traces");
+        same_bits(name, "the gradient", &a.gradient, &b.gradient);
+    }
+
+    /// The three cases; the 2D grid's top is solid, where the free surface's branch of the
+    /// scattering acts (under water the surface's λ and μ change nothing).
+    #[test]
+    fn the_hessian_between_nodes_on_the_kernels_is_the_solvers_bit_for_bit() {
+        for (name, text) in CASES {
+            blocks_alike(name, text, || Host::build().unwrap());
+        }
+    }
+
+    /// A GPU, where there is one, makes the CPU's Hessian between nodes too.
+    #[test]
+    fn a_gpu_makes_the_solvers_hessian_between_nodes_bit_for_bit() {
+        for (name, text) in CASES {
+            let Some(device) = gpu() else { return };
+            eprintln!("{name} on {}", device.name());
+            drop(device);
+            blocks_alike(name, text, || gpu().unwrap());
+        }
+    }
+
+    /// Water over rock under a free surface with pressure receivers, a full space at order
+    /// 4, and a 2D grid at order 16.
+    #[test]
+    fn the_hessian_on_the_kernels_is_the_solvers_bit_for_bit() {
+        for (name, text) in CASES {
+            hessians_alike(name, text, || Host::build().unwrap());
+        }
+    }
+
+    /// A GPU, where there is one, makes the CPU's Hessian products too.
+    #[test]
+    fn a_gpu_makes_the_solvers_hessian_bit_for_bit() {
+        for (name, text) in CASES {
+            let Some(device) = gpu() else { return };
+            eprintln!("{name} on {}", device.name());
+            drop(device);
+            hessians_alike(name, text, || gpu().unwrap());
+        }
+    }
+
+    /// And so does an OpenCL device with double precision.
+    #[test]
+    fn an_opencl_device_makes_the_solvers_hessian_bit_for_bit() {
+        for (name, text) in CASES {
+            let Some(device) = opencl() else { return };
+            if !device.doubles() {
+                return eprintln!("{} has no double precision, skipped", device.name());
+            }
+            eprintln!("{name} on {}", device.name());
+            drop(device);
+            hessians_alike(name, text, || opencl().unwrap());
         }
     }
 
