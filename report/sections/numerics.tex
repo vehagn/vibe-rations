@@ -57,7 +57,8 @@ Adjoint & the forward solver, stepped in reverse order & \code{gradient}, \code{
 Gradient & discrete correlations, with the forward field replayed or rebuilt &
   & \ref{sec:numerics:gradient}, \ref{sec:numerics:reverse} \\
 Hessian & products by a Born run and a second adjoint run & & \ref{sec:numerics:hessian} \\
-Hardware & threads and AVX2 on a CPU, or an NVIDIA GPU & \code{run --gpu} &
+Hardware & threads and AVX2 on a CPU, or an NVIDIA GPU &
+  \code{--gpu} on \code{run}, \code{gradient}, \code{invert} &
   \ref{sec:numerics:backends} \\
 \bottomrule
 \end{tabularx}
@@ -1391,8 +1392,9 @@ On any machine, two tests compare it with the CPU's, namely
 
 \paragraph{In the code.} The bands live in \file{src/solver.rs} and the choice of loops in
 \file{src/simd.rs}. The environment variable \code{VIBE_RATIONS_SIMD=off} selects the plain
-loops. \file{src/cuda.rs} and \file{src/cuda/kernels.cu} hold the GPU backend. The research
-log (\file{docs/research-log.md}) records the measured speeds of each.
+loops. \file{src/cuda.rs} and \file{src/cuda/kernels.cu} hold the GPU backend, and
+\file{src/cuda/replay.rs} holds the gradient on it. The research log
+(\file{docs/research-log.md}) records the measured speeds of each.
 
 \subsection{Exact and approximate}
 \label{sec:numerics:exact}
@@ -1417,6 +1419,7 @@ Property & Checked by \\
 Any number of threads and any split into bands & \code{any_split_into_blocks_steps_the_same_bit_for_bit} \\
 AVX2 loops and plain loops & \code{the_avx2_loops_step_as_the_plain_ones_bit_for_bit} \\
 GPU kernels and CPU loops & \code{the_kernels_step_as_the_solver_bit_for_bit} \\
+The gradient on the GPU kernels and on the CPU & \code{a_gradient_on_the_kernels_is_the_solvers_bit_for_bit} \\
 A 2D step and a 3D slab constant along $y$ & \code{a_2d_grid_steps_as_a_3d_slab_constant_along_y} \\
 The gradient for any checkpoint interval & \code{checkpoint_intervals_give_identical_gradients} \\
 \addlinespace
