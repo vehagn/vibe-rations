@@ -5,23 +5,35 @@
 % A misfit of the LOH.1 experiments, to one decimal: \loh{h50_em_r}, \lohfine{h25_em_r}.
 \providecommand{\loh}[1]{\valnum[round-mode=places,round-precision=1]{benchmarks/loh1/#1}}
 \providecommand{\lohfine}[1]{\valnum[round-mode=places,round-precision=1]{benchmarks/loh1-fine/#1}}
+\providecommand{\lohlimit}[1]{\valnum[round-mode=places,round-precision=1]{benchmarks/loh1-limit/#1}}
 \pgfplotstableset{misfit/.style={fixed, fixed zerofill, precision=1}}
 % The figures and tables of LOH.1 read its experiment's CSV files, and a missing one stops
 % the build. Without them the results are left out, and the text says so.
 \newif\ifbenchmarksloh
 \IfFileExists{\data/benchmarks/loh1/traces.csv}{\benchmarkslohtrue}{\benchmarkslohfalse}
 
-This section sets the solver beside results that other people have published.
-\Cref{sec:verification} tests it against closed-form solutions, which exist only for simple
-media. Here we look at problems without a closed form, where a community has agreed on a
-reference answer, or where published studies report numbers that we can set ours against.
+This section sets the solver beside results that other people have published. LOH.1 is a
+layer over a half-space with a published reference solution \citep{day2001}. On a
+\qty{50}{m} grid the solver's envelope and phase misfits to it are \loh{h50_em_mean}\% and
+\loh{h50_pm_mean}\%, averaged over the three components. On the \qty{100}{m} grid of the
+codes that first ran this geometry, its envelope misfit is \loh{narrow100_em_mean}\%. Four
+of those codes have 16--32\% on the variant of the test with attenuation.
 
-We first show the models that the comparisons use. Next, we run LOH.1, a layer over a
-half-space from a validation exercise for earthquake simulation codes \citep{day2001}, and
-measure the misfit to its reference solution, before we set that misfit beside those of
-published codes. Lastly, we compare our elastic inversions of Marmousi2 and our wavefield
-reconstruction with the published ones. Note that we have not run any other code ourselves.
-Every number of another code is the one its authors report.
+The solver's elastic inversions of Marmousi2 do not yet match the published ones. A control
+run shows that the soft seabed, which the published studies remove, is what separates them.
+
+\Cref{sec:verification} tests the solver against closed-form solutions, which exist only
+for simple media. Here we look at problems without a closed form, where a community has
+agreed on a reference answer, or where published studies report numbers to set ours
+against.
+
+We first show the models that the comparisons use. Next, we run LOH.1 and measure the
+misfit to its reference solution, before we set that misfit beside those of published
+codes. Lastly, we compare our elastic inversions of Marmousi2 and our wavefield
+reconstruction with the published ones.
+
+Note that we have not run any other code ourselves. Every number of another code is the one
+its authors report.
 
 \subsection{The models}
 \label{sec:benchmarks:models}
@@ -71,8 +83,8 @@ repository's tests and \cref{sec:usage} use, and we only list them here.
 
 Marmousi2 is not kept in the repository. The command \code{just marmousi2} fetches its
 \qty{467}{MB} of SEG-Y files, checks their SHA-256 sums, and averages them onto the solver's
-nodes, with harmonic means of the moduli as \citet{backus1962} prescribes for thin layers.
-\Cref{fig:benchmarks:marmousi2} shows the result at \qty{25}{m}. The inversions of
+nodes. The averages of the moduli are harmonic means, as \citet{backus1962} prescribes for
+thin layers. \Cref{fig:benchmarks:marmousi2} shows the result at \qty{25}{m}. The inversions of
 \cref{sec:benchmarks:inversion} use its central \qty{6}{km} and keep its western \qty{6}{km}
 as a held-out part, which we use to check what was tuned on the centre.
 
@@ -117,16 +129,17 @@ as a held-out part, which we use to check what was tuned on the centre.
   \caption{Marmousi2 as the solver's grid holds it at \qty{25}{m}, with the P velocity
     (top), the S velocity (middle), and the density (bottom). The dashed lines bound the
     western and central parts that the inversions use. Note the pale band under the seafloor
-    in the middle panel, where the S velocity is a fifth of the P velocity.
+    in the middle panel, where the S velocity is about a quarter of the P velocity.
     \source{benchmarks/models}}
   \label{fig:benchmarks:marmousi2}
 \end{figure}
 
 The soft sediments under the seafloor decide how hard Marmousi2 is for an elastic
 inversion. \Cref{fig:benchmarks:profile} shows a depth profile through the middle of the
-central part. The S velocity starts at a few hundred metres per second, which sets the grid
-spacing, and it stays below a quarter of the P velocity for the first few hundred metres.
-We return to what this means for a comparison with published inversions in
+central part. The S velocity starts at
+\valqty[round-mode=places,round-precision=0]{benchmarks/models/vs_min_solid}{m/s} in the
+model, which sets the grid spacing. In this profile it stays near a quarter of the P velocity
+for the first \qty{300}{m} under the seafloor. We return to what this means for a comparison with published inversions in
 \cref{sec:benchmarks:inversion}.
 
 \begin{figure}[htb]
@@ -150,8 +163,8 @@ We return to what this means for a comparison with published inversions in
     \end{axis}
   \end{tikzpicture}
   \caption{Marmousi2 along depth at $x = \valqty{benchmarks/models/profile_x}{m}$, with
-    the model (solid) and the smooth model that the inversions start from (dashed), which is
-    the model smoothed by a Gaussian of \qty{250}{m} below the seafloor.
+    the model (solid) and the smooth model that the inversions start from (dashed). The
+    start is the model smoothed by a Gaussian of \qty{250}{m} below the seafloor.
     \source{benchmarks/models}}
   \label{fig:benchmarks:profile}
 \end{figure}
@@ -164,13 +177,21 @@ so we do not show it here.
 
 LOH.1 is the first test of the code validation that the Pacific Earthquake Engineering
 Research Center and the Southern California Earthquake Center organised for 3D
-earthquake simulation codes \citep{day2001}. It has since become a standard first test of
-such codes \citep[e.g.\ ][]{dumbser2006,petersson2014}. A strike-slip point source sits
-\qty{2}{km} deep in the half-space of \cref{tab:benchmarks:models}, and ten stations record
-the velocity on the free surface along a line from the epicentre. \Cref{fig:benchmarks:loh1}
-shows the geometry. The last station is \qty{10}{km} from the epicentre, and for this
-station the organisers distributed a reference solution, computed in the
-frequency--wavenumber domain with a method based on that of \citet{apsel1983}.
+earthquake simulation codes \citep{day2001}. On the \qty{50}{m} grid of our example, the
+solver matches its reference solution with envelope misfits of
+\loh{h50_em_t}--\loh{h50_em_r}\% and phase misfits of \loh{h50_pm_v}--\loh{h50_pm_r}\%.
+At \qty{25}{m} they are \lohfine{h25_em_v}--\lohfine{h25_em_r}\% and
+\lohfine{h25_pm_t}--\lohfine{h25_pm_r}\%. The test also shows that the plain damping of
+the solver's side layers must be switched off here, and that the sampling of the interface
+decides the phase misfit.
+
+The test has become a standard first test of such codes
+\citep[e.g.\ ][]{dumbser2006,petersson2014}. A strike-slip point source sits \qty{2}{km}
+deep in the half-space of \cref{tab:benchmarks:models}. Ten stations record the velocity
+on the free surface along a line from the epicentre, and \cref{fig:benchmarks:loh1} shows
+the geometry. The last station is \qty{10}{km} from the epicentre. For this station the
+organisers distributed a reference solution, computed in the frequency--wavenumber domain
+with a method based on that of \citet{apsel1983}.
 
 \begin{figure}[htb]
   \centering
@@ -222,20 +243,20 @@ where $M_0 = \qty{e18}{N.m}$ and $t_0 = 6\sigma$. We take the spread
 $\sigma = \valqty{benchmarks/loh1/spread}{s}$ as the SW4 code runs the test
 \citep{petersson2014}, and we also run the organisers' \qty{0.05}{s} below. In the
 configuration this is the wavelet \code{gaussian} with
-\code{frequency} $= 1/(\pi\sigma\sqrt{2})$ and \code{delay} $= t_0$. The reference solution
-is the response to a spike of moment rate, sampled every
+\code{frequency} $= 1/(\pi\sigma\sqrt{2})$ and \code{delay} $= t_0$.
+
+The reference solution is the response to a spike of moment rate, sampled every
 \valqty{benchmarks/loh1/reference_interval_ms}{ms}, so we convolve it with
-(\ref{eq:benchmarks:gaussian}). The file is the one in the SW4 repository%
+(\ref{eq:benchmarks:gaussian}). The file is the one in the SW4 repository.%
 \footnote{\url{https://github.com/geodynamics/sw4}, \code{tools/LOH.1_prose3} at the tag
   \code{v3.0}. SW4 is under the GPL, so the script fetches the file and checks its SHA-256
-  sum, and the file is not copied into this repository.},
-and the commands
+  sum, and the file is not copied into this repository.}
+The following commands fetch it, run the example, and redo the comparison of this section.
 \begin{lstlisting}[style=shell]
 examples/loh1/fetch.sh             # the reference solution, into data/loh1 (117 kB)
 just in run examples/loh1.toml     # the test on the 50 m grid
-just in report-run benchmarks/loh1 # every run of this section, about 35 minutes
+just in report-run benchmarks/loh1 # all runs but the two finest grids
 \end{lstlisting}
-fetch it, run the example, and redo the comparison of this section.
 
 We change three things from the test's description, and each is checked below. The box is
 smaller, with the sides \qty{3}{km} from the source and from the last station where the
@@ -251,32 +272,36 @@ relative root-mean-square misfit
   E_2 = \sqrt{\frac{\sum_i (s_i - r_i)^2}{\sum_i r_i^2}},
   \label{eq:benchmarks:l2}
 \end{equation}
-which mixes errors of amplitude and of timing. To tell them apart, the earthquake
-simulation community uses the envelope and phase misfits of \citet{kristekova2006}. With
+which mixes errors of amplitude and of timing.
+
+To tell them apart, the earthquake simulation community uses the envelope and phase
+misfits of \citet{kristekova2006}. With
 $W(t, f)$ the continuous wavelet transform of a trace with a Morlet wavelet, they are
 \begin{equation}
   \mathrm{EM} = \sqrt{\frac{\sum_{f}\sum_{t} \bigl(\lvert W_s\rvert - \lvert W_r\rvert\bigr)^2}
     {\sum_{f}\sum_{t} \lvert W_r\rvert^2}}
   \qquad\text{and}\qquad
   \mathrm{PM} = \sqrt{\frac{\sum_{f}\sum_{t} \bigl(\lvert W_r\rvert\,
-    \arg(W_s / W_r) / \pi\bigr)^2}{\sum_{f}\sum_{t} \lvert W_r\rvert^2}},
+    \arg(W_s / W_r) / \pi\bigr)^2}{\sum_{f}\sum_{t} \lvert W_r\rvert^2}}.
   \label{eq:benchmarks:empm}
 \end{equation}
-where the sums run over the times of the record and over
-\val{benchmarks/loh1/frequencies} frequencies spaced evenly in their logarithm from
-\valqty{benchmarks/loh1/band_low}{Hz} to \valqty{benchmarks/loh1/band_high}{Hz}. A
-phase misfit of 1 is half a cycle everywhere. We compute both as ObsPy does
-\citep{beyreuther2010}, though with the standard library of Python alone. On trial runs
-of this test the script \file{report/experiments/benchmarks/loh1.py} gave the same
-percentages as ObsPy to their second decimal.
+The sums run over the times of the record and over \val{benchmarks/loh1/frequencies}
+frequencies, spaced evenly in their logarithm from \valqty{benchmarks/loh1/band_low}{Hz}
+to \valqty{benchmarks/loh1/band_high}{Hz}. A phase misfit of 1 is half a cycle everywhere.
+
+We compute both as ObsPy does \citep{beyreuther2010}, though with the standard library of
+Python alone. On trial runs of this test the script
+\file{report/experiments/benchmarks/loh1.py} gave the same percentages as ObsPy to their
+second decimal.
 
 \ifbenchmarksloh
 \paragraph{Results.}
 On the \qty{50}{m} grid of the example the solver's traces lie on the reference
 (\cref{fig:benchmarks:loh1-traces}). The envelope misfits are \loh{h50_em_r}\%,
 \loh{h50_em_t}\%, and \loh{h50_em_v}\% for the radial, transverse, and vertical parts, and
-the phase misfits are \loh{h50_pm_r}\%, \loh{h50_pm_t}\%, and \loh{h50_pm_v}\%. This grid
-has \loh{h50_ppw} points per shortest S wavelength by the solver's own measure, which takes
+the phase misfits are \loh{h50_pm_r}\%, \loh{h50_pm_t}\%, and \loh{h50_pm_v}\%.
+
+This grid has \loh{h50_ppw} points per shortest S wavelength by the solver's own measure, which takes
 2.5 times the wavelet's \code{frequency} as the highest frequency. At the \qty{5}{Hz}
 that the test names as its highest, the S wave of the layer has 8 points per wavelength.
 The run takes
@@ -316,10 +341,22 @@ and \valqty[round-mode=places,round-precision=1]{benchmarks/loh1/h50_gib}{GiB}.
 
 \Cref{tab:benchmarks:loh1-grids} and \cref{fig:benchmarks:loh1-convergence} show the same
 comparison on five grids. All three measures fall with the spacing. From \qty{100}{m} to
-\qty{50}{m} they fall faster than the spacing does, and below \qty{50}{m} more slowly. We
-expect the fine end to be limited by the free surface, where \cref{sec:verification} finds
-an amplitude error of first order for a receiver on the surface. The variants below test
-this explanation.
+\qty{50}{m} they fall faster than the spacing does. Below \qty{50}{m} the measure
+(\ref{eq:benchmarks:l2}) and the phase misfit fall about as fast as the spacing, and the
+envelope misfit more slowly.
+
+To see what the solver converges to, we extrapolate the traces of the two finest grids to
+zero spacing. With an error of second order in the spacing, the extrapolated traces still
+differ from the reference by \lohlimit{order2_l2_r}\%, \lohlimit{order2_l2_t}\%, and
+\lohlimit{order2_l2_v}\% in the measure (\ref{eq:benchmarks:l2}). They are larger than
+the reference by \lohlimit{order2_excess_r}\%, \lohlimit{order2_excess_t}\%, and
+\lohlimit{order2_excess_v}\% in amplitude. With an error of first order they differ more.
+\source{benchmarks/loh1-limit}
+
+The solver therefore converges to traces that lie a few per cent from the reference, and
+we have not found the cause. The box and the length of the record are checked below, and
+neither accounts for it. Note that the published misfits of
+\cref{tab:benchmarks:loh1-published} do not fall with the order of the method either.
 
 \pgfplotstableread{\data/benchmarks/loh1/grids.csv}\lohgrids
 \IfFileExists{\data/benchmarks/loh1-fine/grids.csv}{%
@@ -364,7 +401,7 @@ this explanation.
   \begin{tikzpicture}
     \begin{groupplot}[
         group style={group size=3 by 1, horizontal sep=3.4em},
-        width=0.37\linewidth, height=0.36\linewidth,
+        width=0.355\linewidth, height=0.36\linewidth,
         xmode=log, ymode=log, x dir=reverse, log ticks with fixed point,
         xlabel={$\dx$ (m)}, xtick={25,50,100}, xmin=20, xmax=125,
       ]
@@ -440,23 +477,25 @@ nearly those of our box. The traces of the two boxes differ by \loh{h100_from_wi
 \loh{h100_mcells} million nodes where the description needs \loh{wide100_mcells} million.
 
 \emph{The record.} The solver removes the time error of its scheme from the traces after
-the run (\cref{sec:numerics}), and this transform spreads the cut end of a record over its
+the run (\cref{sec:numerics:tdt}), and this transform spreads the cut end of a record over its
 last samples. The fourth row ends the record at the \valqty{benchmarks/loh1/window}{s} that
 the test compares. Its traces differ from those of the longer record by at most
 \loh{short100_end_r}\%, \loh{short100_end_t}\%, and \loh{short100_end_v}\% of their
-peaks, and the largest difference is at the very end. A second more of record keeps this
-out of the comparison.
+peaks, and the largest difference is in the last samples. A second more of record keeps
+this out of the comparison.
 
 \emph{The plain damping of the side layers.} With a free surface the solver by default adds
 a plain damping to its side layers, which keeps them stable where soft sediments reach the
-surface (\cref{sec:numerics}). Here this damping should not be needed, and it is not
+surface (\cref{sec:numerics:cpml}). Here this damping should not be needed, and it is not
 harmless. With it, the traces at \qty{100}{m} differ from those of the large box by
 \loh{sponge100_from_wide_r}\%, \loh{sponge100_from_wide_t}\%, and
-\loh{sponge100_from_wide_v}\%, and the envelope misfit of the radial part at \qty{50}{m}
-rises from \loh{h50_em_r}\% to \loh{sponge50_em_r}\%. \Cref{fig:benchmarks:loh1-sponge}
-shows where. The layer traps surface waves that travel along the sides for the whole
-record, and the plain damping reflects a part of them. This is the main lesson of the test
-for the solver's users, and the example's configuration says so.
+\loh{sponge100_from_wide_v}\%. The envelope misfit of the radial part at \qty{50}{m}
+rises from \loh{h50_em_r}\% to \loh{sponge50_em_r}\%, and \cref{fig:benchmarks:loh1-sponge}
+shows where.
+
+The layer traps surface waves that travel along the sides for the whole record, and the
+plain damping reflects a part of them. This is the main lesson of the test for the solver's
+users, and the example's configuration says so.
 
 \begin{figure}[htb]
   \centering
@@ -480,39 +519,50 @@ for the solver's users, and the example's configuration says so.
 \end{figure}
 
 \emph{The free surface.} The option \code{surface_slope} continues the mirrored fields
-above the free surface with their slope, which removes most of the first-order amplitude
-error of a receiver on the surface (\cref{sec:verification}). If that error limits the
-misfit here, the option should lower the envelope misfits. On the \qty{50}{m} grid they
-change from \loh{h50_em_r}\%, \loh{h50_em_t}\%, and \loh{h50_em_v}\% to
-\loh{slope50_em_r}\%, \loh{slope50_em_t}\%, and \loh{slope50_em_v}\%.
+above the free surface with their slope. This removes most of the first-order amplitude
+error of a vertical receiver on the surface (\cref{sec:numerics:points}). If that error
+limits the misfit here, the option should lower it.
+
+It only changes the vertical velocity, since the horizontal velocities are recorded on
+their own plane. The envelope misfit of
+the vertical part falls from \loh{h50_em_v}\% to \loh{slope50_em_v}\%, and its phase
+misfit from \loh{h50_pm_v}\% to \loh{slope50_pm_v}\%. The receiver's reading is thus a
+part of the vertical misfit and no part of the horizontal ones.
 
 \emph{The interface.} By default the solver band-limits the layers before it samples them
-(\cref{sec:numerics}). Sampled at the nodes instead, the interface acts half a node away
-from where it is. The row of this variant shows the cost on the \qty{50}{m} grid, where
-the phase misfits change from \loh{h50_pm_r}\%, \loh{h50_pm_t}\%, and \loh{h50_pm_v}\% to
-\loh{nodes50_pm_r}\%, \loh{nodes50_pm_t}\%, and \loh{nodes50_pm_v}\%.
+(\cref{sec:numerics:material}). Sampled at the nodes instead, the interface acts half a node away
+from where it is. This is the largest effect in the table.
+
+On the \qty{50}{m} grid the phase misfits rise from \loh{h50_pm_r}\%, \loh{h50_pm_t}\%, and \loh{h50_pm_v}\% to
+\loh{nodes50_pm_r}\%, \loh{nodes50_pm_t}\%, and \loh{nodes50_pm_v}\%. Half a node is
+\qty{25}{m} here, a fortieth of the layer's thickness, and the surface waves carry that
+error over \qty{10}{km}.
 
 \emph{The source.} The narrower Gaussian of the organisers, with a spread of
-\qty{0.05}{s}, has more energy at the top of the band. On the same grids its misfits are
-larger, as they should be, and these rows are the ones we set beside the published
-numbers below.
+\qty{0.05}{s}, has more energy at the top of the band. We expect larger misfits on the
+same grids, and the two rows of this source show them. These rows are the ones that we set
+beside the published numbers below.
 
 \emph{The scheme.} The last row runs the \qty{100}{m} grid with the organisers' source,
-fourth-order stencils, and no removal of the time error. This is the kind of scheme and the
-grid that the finite-difference codes of the original exercise had.
+fourth-order stencils with Taylor coefficients, and no removal of the time error. This is the kind of scheme and the
+grid that the finite-difference codes of the original exercise had. Its mean envelope and
+phase misfits are \loh{order4_em_mean}\% and \loh{order4_pm_mean}\%, where the default
+scheme has \loh{narrow100_em_mean}\% and \loh{narrow100_pm_mean}\% on the same grid.
 
 \paragraph{Published codes.}
 \Cref{tab:benchmarks:loh1-published} collects the envelope and phase misfits that we have
 found in print for this geometry. \citet{kristekova2006} introduce the two misfits with the
 solutions that four codes of the exercise submitted for LOH.3, which is LOH.1 with
 attenuation added. Three of these are fourth-order staggered-grid finite-difference codes
-on \qty{100}{m} grids, and the fourth is a finite-element code. \citet{hermann2011} gives
-the misfits of LOH.1 for a discontinuous Galerkin method of orders four to six on a
+on \qty{100}{m} grids, and the fourth is a finite-element code.
+
+\citet{hermann2011} gives the misfits of LOH.1 for a discontinuous Galerkin method of orders four to six on a
 tetrahedral mesh, the method of \citet{dumbser2006}. Note that this is a thesis, and that
 we have not found the same table in a journal.
 
 \begin{table}[htb]
   \centering\small
+  \setlength{\tabcolsep}{4.5pt}
   \begin{tabular}{@{}llcccccccc@{}}
     \toprule
     & & \multicolumn{4}{c}{EM (\%)} & \multicolumn{4}{c}{PM (\%)} \\
@@ -528,7 +578,7 @@ we have not found the same table in a journal.
     ADER-DG, order 5 & LOH.1 & 4.7 & 5.0 & 3.0 & 4.2 & 1.4 & 1.3 & 1.1 & 1.3 \\
     ADER-DG, order 6 & LOH.1 & 6.2 & 5.9 & 3.7 & 5.3 & 1.7 & 1.0 & 1.4 & 1.4 \\
     \addlinespace
-    \vr, \qty{100}{m}, order 4 with its time error & LOH.1 & \loh{order4_em_r} & \loh{order4_em_t}
+    \vr, \qty{100}{m}, order 4 & LOH.1 & \loh{order4_em_r} & \loh{order4_em_t}
       & \loh{order4_em_v} & \loh{order4_em_mean} & \loh{order4_pm_r} & \loh{order4_pm_t}
       & \loh{order4_pm_v} & \loh{order4_pm_mean} \\
     \vr, \qty{100}{m} & LOH.1 & \loh{narrow100_em_r} & \loh{narrow100_em_t}
@@ -541,29 +591,36 @@ we have not found the same table in a journal.
   \end{tabular}
   \caption{Envelope and phase misfits to the reference solution at the station
     \qty{10}{km} from the epicentre. The first four rows are the averages that
-    \citet{kristekova2006} report for LOH.3, and the next three are from table~2.1 of
+    \citet{kristekova2006} report for LOH.3. The next three are from table~2.1 of
     \citet{hermann2011}, with means over the components that we have added. The last
-    three rows are the solver's with the organisers' source spread of \qty{0.05}{s}, and
-    the last two of these use its default scheme. \source{benchmarks/loh1}}
+    three rows are the solver's with the organisers' source spread of \qty{0.05}{s}. The
+    row of order 4 keeps the time error of its scheme, and the last two rows use the
+    default scheme. \source{benchmarks/loh1}}
   \label{tab:benchmarks:loh1-published}
 \end{table}
 
 The comparison is not like for like, and we say where. LOH.3 has attenuation, which the
-solver does not model, so the first four rows also contain the error of how each code
-handles attenuation. The published numbers may differ from ours in the frequency band of
-the misfit, in the number of frequencies, and in how the reference was filtered, none of
-which we could check. With these caveats, the solver's misfits on the \qty{100}{m} grid of
-the original codes are below those of the four codes, and on the \qty{50}{m} grid they are
-at the level of the discontinuous Galerkin method. \citet{bielak2010} take an envelope
-misfit below \qty{30}{\percent} and a phase misfit below \qty{20}{\percent} as a good
-comparison between codes, and every run of \cref{tab:benchmarks:loh1-grids} is well inside
-both.
+solver does not model. The first four rows therefore also contain the error of how each
+code handles attenuation. The published numbers may also differ from ours in the frequency
+band of the misfit, in the number of frequencies, and in how the reference was filtered.
+We could not check these.
+
+With these caveats, the solver's mean misfits on the \qty{100}{m} grid are below those of
+the four codes of the exercise. They are \loh{narrow100_em_mean}\% against 16--32\% for
+the envelope, and \loh{narrow100_pm_mean}\% against 9--24\% for the phase. On the
+\qty{50}{m} grid they are at the level of the discontinuous Galerkin method, with
+\loh{narrow50_em_mean}\% against 4.2--5.3\% and \loh{narrow50_pm_mean}\% against
+1.3--1.4\%.
+
+\citet{bielak2010} take an envelope misfit below \qty{30}{\percent} and a
+phase misfit below \qty{20}{\percent} as a good comparison between codes. Every run of
+\cref{tab:benchmarks:loh1-grids} is well inside both.
 
 The costs differ more than the misfits do. \citet{dumbser2006} report about 31 hours on 64
 processors for LOH.1 at order five, on a mesh of \num{249338} tetrahedra. The run on the
 \qty{50}{m} grid takes
 \valqty[round-mode=places,round-precision=0]{benchmarks/loh1/h50_seconds}{s} on four
-cores, though twenty years of hardware lie between the two, and an unstructured mesh buys
+cores. Twenty years of hardware lie between the two, though, and an unstructured mesh buys
 freedom that this test does not need.
 \else
 \pending{the results of LOH.1, which need the data of the experiment
@@ -573,18 +630,25 @@ freedom that this test does not need.
 \subsection{Elastic inversions of Marmousi2}
 \label{sec:benchmarks:inversion}
 
-The second comparison is of inversions, not of wavefields. The repository's research log
+On the hard seabed that the published studies use, five iterations of our inversion leave
+\qty{34.3}{\percent} of the misfit. The update of $\vs$ then points towards the truth at
+every depth. On Marmousi2 as it is, they leave \qty{57.9}{\percent}, and the update of
+$\vs$ points away from the truth below \qty{750}{m}.
+
+This second comparison is of inversions, not of wavefields. The repository's research log
 (\file{docs/research-log.md}) records a study of elastic full waveform inversion on
 Marmousi2, and \file{docs/marmousi2-literature.md} sets it beside the published elastic
 inversions of the same model. We only summarise both here. Each inversion takes 45 to 75
-minutes, and the report's generator does not rerun them yet, so the numbers of this
-subsection are those of the log, with the command that reproduces each.
+minutes, and the report's generator does not rerun them yet. The numbers of this
+subsection are therefore those of the log, with the command that reproduces each.
 
 \Cref{tab:benchmarks:marmousi2-studies} lists the published studies. Two things stand out.
 First, every study that describes its model raises the shear velocities before it inverts.
 \citet{kohn2012} cap Poisson's ratio at 0.25, which replaces the soft seabed of
-\cref{fig:benchmarks:profile} with a hard one, and \citet{jeong2012} and \citet{cao2022} do
-the same. Second, almost no study reports a number for the recovered model.
+\cref{fig:benchmarks:profile} with a hard one, and \citet{jeong2012} and \citet{cao2022}
+raise them in similar ways.
+
+Second, almost no study reports a number for the recovered model.
 \citet{pan2018} are the exception, with the error of the final model relative to the error
 of the start,
 \begin{equation}
@@ -621,13 +685,15 @@ which is the measure that our study uses as well.
 \end{table}
 
 Our survey has five explosions and 201 ocean-bottom receivers over the central
-\qty{6}{km}, and it inverts $\vp$ and $\vs$ with five iterations of L-BFGS from the smooth
+\qty{6}{km}. It inverts $\vp$ and $\vs$ with five iterations of L-BFGS from the smooth
 start of \cref{fig:benchmarks:profile}. \Cref{tab:benchmarks:marmousi2-results} gives the
 measure (\ref{eq:benchmarks:error-ratio}) by depth, together with the cosine between the
-update and the true update. On the model as it is, the plain L2 misfit moves $\vs$ away
-from the truth below \qty{750}{m}. The slow waves along the soft seafloor carry most of
-the misfit, and the start predicts them more than half a cycle wrong. Muting these waves
-stops the damage, though $\vs$ then barely moves at those depths.
+update and the true update.
+
+On the model as it is, the plain L2 misfit moves $\vs$ away from the truth below
+\qty{750}{m}. The slow waves along the soft seafloor carry most of the misfit, and the
+start predicts them more than half a cycle wrong. Muting these waves stops the damage,
+though $\vs$ then barely moves at those depths.
 
 \begin{table}[htb]
   \centering\small
@@ -661,49 +727,63 @@ stops the damage, though $\vs$ then barely moves at those depths.
 The published successes are on the hard seabed, so the fair comparison is our own survey
 on that model. The lower half of \cref{tab:benchmarks:marmousi2-results} is this control,
 with Poisson's ratio capped at 0.25 in the model and in the start
-(\code{vibe-rations extrude --max-poisson 0.25}). Without the soft seabed, $\vs$ moves
-towards the truth at every depth, and the L2 misfit falls to \qty{34.3}{\percent} of the
-start's where it stays at \qty{57.9}{\percent} on the model as it is. This means that the
-soft seabed, which the published studies remove, is what separates our results from
-theirs.
+(\code{vibe-rations extrude --max-poisson 0.25}). Without the soft seabed, the update of
+$\vs$ points towards the truth in every band, and with the mute its error no longer grows
+in any of them. The L2 misfit falls to \qty{34.3}{\percent} of the start's, where it stays
+at \qty{57.9}{\percent} on the model as it is. This means that the soft seabed, which the
+published studies remove, is what separates our results from theirs.
 
 Over all the free nodes our error ratios after five iterations are 0.999 and 1.000 for
-$\vp$ and $\vs$ with the mute, against the 0.83 and 0.72 of \citet{pan2018} after 40
-iterations. We do not read this as a like-for-like result. Their band is \qtyrange{3}{8}{Hz}
-where ours is a \qty{1.2}{Hz} wavelet, they run eight times as many iterations, and they do
-not state which part of the model they invert. A run of ours at their frequencies on the
-hard seabed is the comparison that remains to be made.
+$\vp$ and $\vs$ with the mute. \citet{pan2018} report 0.83 and 0.72 after 40 iterations.
+We do not read this as a like-for-like result.
+
+Their bands are \qtyrange{3}{5}{Hz} and
+then \qtyrange{3}{8}{Hz} where ours is a \qty{1.2}{Hz} wavelet, and they run eight times as
+many iterations. They also do not state which part of the model they invert. A run of ours
+at their frequencies on the hard seabed is the comparison that remains to be made.
 
 \subsection{Wavefield reconstruction}
 \label{sec:benchmarks:reconstruction}
 
-The gradient of an inversion needs the forward wavefield in reverse time. \citet{aaker2020gji}
-rebuild it from the velocities and tractions recorded on a closed surface one node wide.
-They name the surface's corners as the place of the largest error, and warn against a
-surface near a contact between fluid and solid. The solver has its own method, which records a band as wide as the
-stencil and undoes each time step exactly (\cref{sec:numerics}). We implemented the method
-of Aaker et al.\ beside it (\code{vibe-rations gradient --surface}) to compare the two on
-the same solver.
+On the same solver, the surface method of \citet{aaker2020gji} gives a gradient that is off
+by up to \num{4e-3} of its largest value at eighth order. The solver's own band gives
+\numrange{e-7}{e-6}, with five times the records.
+
+The gradient of an inversion needs the forward wavefield in reverse time.
+\citet{aaker2020gji} rebuild it from the velocities and tractions recorded on a closed
+surface one node wide. They name the surface's corners as the place of the largest error,
+and warn against a surface near a contact between fluid and solid. The solver has its own
+method, which records a band as wide as the stencil and undoes each time step exactly
+(\cref{sec:numerics:reverse}). We implemented the method of Aaker et al.\ beside it
+(\code{vibe-rations gradient --surface}) to compare the two on the same solver.
 
 At second order the surface method is exact here as well, and the gradient agrees with the
 replayed one to \num{1.4e-7}. At eighth order the rebuilt field is off by up to
-\num{6e-3} of its peak a node inside the surface, and the gradient by up to \num{4e-3} of
-its largest value, where the band gives \numrange{e-7}{e-6}. The surface needs a fifth
-of the band's records, so the gradient of \file{examples/layered.toml} takes
-\qty{1.00}{GiB} against \qty{1.70}{GiB}. We also see the two weaknesses that Aaker et al.\
-name. A surface in the water multiplies the late error by thousands, and one on the seabed
-gives the largest error that we measured. The numbers are from the research log's entry of
-2026-11-27, and \code{just in drift} reproduces them. We keep the band for inversions and
-the surface for comparison.
+\num{6e-3} of its peak a node inside the surface. The gradient is then off by up to
+\num{4e-3} of its largest value, where the band gives \numrange{e-7}{e-6}. The surface
+needs a fifth of the band's records, so the gradient of \file{examples/layered.toml} takes
+\qty{1.00}{GiB} against \qty{1.70}{GiB}.
+
+We also see the two weaknesses that Aaker et al.\ name. A surface in the water multiplies
+the late error by thousands, and one on the seabed gives the largest error that we
+measured. The numbers are from the research log's entry of 2026-11-27, and
+\code{just in drift} reproduces them. We keep the band for inversions and the surface for
+comparison.
 
 \subsection{What the comparisons say}
 \label{sec:benchmarks:summary}
 
-On the one test with an independent reference solution, LOH.1, the solver converges to the
-reference, and on the grid of the original exercise its misfits are below the published
-ones of that exercise. The test also taught us two things about the solver. The plain
-damping of the side layers must be switched off where surface waves are trapped, and a
-record should run a little longer than the window that is compared.
+LOH.1 is the one test here with a reference solution that is independent of the solver.
+The solver's misfit to it falls with the spacing, and on the grid of the original exercise
+it is below the misfits published for that exercise. Two caveats belong with this result.
+The published numbers are for the variant of the test with attenuation. The solver's
+traces also tend to a limit a few per cent from the reference, and we do not know whether
+the difference is the solver's or the reference's.
+
+Two things follow for the solver's users. The plain damping of the side layers should be
+switched off where a layer traps surface waves. A record should also run a little longer
+than the window that is compared. The inversions follow the same pattern as the published
+ones only on the hard seabed that those studies use.
 
 Three comparisons remain to be made. We have not run another code, e.g.\ SPECFEM3D or
 SOFI3D, on the same problem with the same measures. We have not run the tests of the

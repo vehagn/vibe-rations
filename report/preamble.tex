@@ -44,6 +44,8 @@
 \sisetup{group-separator={\,},group-minimum-digits=5,per-mode=symbol,
   range-phrase={--},range-units=single}
 \DeclareSIUnit{\cell}{cell}
+% A percentage is set closed up, 5.4%, whether it comes through \qty or is typed as \%.
+\DeclareSIUnit[quantity-product={}]{\percent}{\%}
 
 % ---------------------------------------------------------------------------------------------
 % Where things are, from report/ (where LaTeX runs)

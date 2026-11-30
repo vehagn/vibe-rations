@@ -164,7 +164,8 @@ tests/
   cli.rs         the binary, run as a process
   remote.rs      the server and client as processes: same results as local, reattach, restart
   examples.rs    every example sets up without warnings
-examples/        annotated configurations; the marmousi2 ones need `just marmousi2`'s model files
+examples/        annotated configurations; the marmousi2 ones need `just marmousi2`'s model
+                 files, and loh1's reference solution comes from `examples/loh1/fetch.sh`
 ```
 
 ## Conventions
@@ -196,6 +197,27 @@ examples/        annotated configurations; the marmousi2 ones need `just marmous
 Decisions and lessons, newest first. Add to them when you learn something the code
 doesn't show.
 
+- **LOH.1 against its reference** (`examples/loh1.toml`, `examples/loh1/fetch.sh`, the
+  report's `benchmarks/loh1*` experiments; the log's 2026-11-30 entry). The first check
+  against an independent reference on a community's problem (Day et al. 2001): at the last
+  station, 10 km out, the example's 50 m grid has envelope misfits of 2.0–4.1% and phase
+  misfits of 1.1–1.5% (Kristeková et al. 2006), and 1.2–2.8% and 0.4–0.7% at 25 m. What it
+  taught: (1) **the plain damping (`pml_sponge`, on by default along a free surface)
+  reflects surface waves trapped in a layer**: the radial envelope misfit went from 4.1 to
+  14.0% at 50 m and the traces 8% off; set it to 0 where the near-surface's $v_p/v_s$ is
+  ordinary. (2) **Sampled at the nodes, the interface costs 11 times the phase misfit**
+  (1.3 → 14.3%): band-limited layers matter most where surface waves run far along an
+  interface. (3) A record cut where the compared window ends is up to 2.2% of the peak off
+  in its last samples (the time-dispersion transform's un-warp), so run a second longer
+  than is compared. (4) The 12 × 14 × 5 km box gives the described 36 × 38 × 17 km box's
+  traces to 0.09%. (5) **The traces converge to 2–4% (L2) from the reference, 1–2% larger**,
+  cause unknown (the reference's processing or the solver's interface; an open question in
+  the log), so don't read an L2 misfit below about 3% there as the solver's error. The
+  reference file is SW4's (GPL): fetched and checked by SHA-256, never committed. Envelope
+  and phase misfits are computed in `report/experiments/benchmarks/loh1.py` as ObsPy does,
+  with the standard library (ObsPy's percentages to 0.01). `examples/loh1.toml`,
+  `fetch.sh` and `loh1.py` are what the experiments depend on: a change to any makes 90
+  minutes of report data stale, so settle them before a rerun.
 - **The solver report** (`report/`, `just report`, 2026-11-28; `report/README.md` has the
   conventions). Its numbers, tables and figures come from experiments: a manifest of commands
   per experiment, the results reduced to small text files and committed with the commit,
