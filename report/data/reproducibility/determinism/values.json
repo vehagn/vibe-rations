@@ -1,0 +1,6 @@
+{
+  "identical": "identical",
+  "files": 3,
+  "kernels_default": "avx2",
+  "kernels_off": "plain"
+}
