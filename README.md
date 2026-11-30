@@ -458,9 +458,15 @@ slower there and no longer the CPU's bits. `VIBE_RATIONS_NVRTC` names CUDA's com
 Through OpenCL the same card steps at the same speed (475, 497 and 651 Mcell/s for the three
 runs above) and writes the same files, but NVIDIA's driver keeps one CPU core busy while it
 waits, which CUDA doesn't. A gradient of Marmousi2's central part takes 30 s by either route
-against the CPU's 104 s, the same files from all three. No card other than NVIDIA's has run
-it yet (the research log's "The
-GPU's kernels through OpenCL").
+against the CPU's 104 s, the same files from all three.
+
+On an M1 Max, through Apple's OpenCL, `examples/layered.toml` steps at 682–700 Mcell/s
+against the CPU's 217–221. The results are not the CPU's bits there: the traces differ by
+$2 \times 10^{-5}$ of their peak, and we have not found why. The GPU has no double
+precision either, so it steps forward runs and makes no gradients. A device tests its
+arithmetic when it opens, and `run.json`'s `device` says whether it is the CPU's.
+`VIBE_RATIONS_OPENCL_OPTIONS` adds to the OpenCL compiler's options. No AMD or Intel card has
+run it yet (the research log's "The GPU's kernels through OpenCL").
 
 ## Remote runs
 

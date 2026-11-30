@@ -5312,9 +5312,10 @@ A first look in a cloud container (4 shared cores, noisy) had shown 6% on `layer
 **Decision.** The option stays and stays off. On gauss's CPU it buys 2–3%, on the card it
 costs 2%, and either way the step is limited by memory more than by arithmetic. Against that,
 the default's results are the same bits from the plain loops, the AVX2 loops, CUDA and OpenCL,
-which is what lets the tests compare bits instead of defending a tolerance. Not measured: the
-M1 Max, where the fused copy is the only other one (`out/mac/vibe-rations run
-examples/layered.toml --fma` against the same without).
+which is what lets the tests compare bits instead of defending a tolerance. On the M1 Max, where
+the fused copy is the only other one, it buys 6–7% (221 and 217 to 235 and 232 Mcells/s on
+`layered.toml`, 2026-11-30), with the traces $2 \times 10^{-5}$ of the peak from the
+default's.
 
 **Reproduce.** `vibe-rations run examples/layered.toml --out out/default` and the same with
 `--fma --out out/fused` (and both with `--gpu`), then compare the `.npy` traces.
@@ -5514,8 +5515,13 @@ and what does it cost against CUDA on the card we have?
   new. The correlations are summed in double precision, which OpenCL makes optional
   (`cl_khr_fp64`). Where a device has none the source is compiled without `correlate`, the
   one double in the structure becomes two ints of its size, and a gradient is refused before
-  it runs: such a device steps forward runs only. We have not met one. Apple's GPUs may be
-  one, which the Mac will tell.
+  it runs: such a device steps forward runs only. The M1 Max's GPU is one (below).
+- *What a driver does to the arithmetic* is asked when a device opens (`OpenCl::probe`), since
+  the pragma is a request: a small kernel computes a product into a sum, a sum of three, a
+  product that lands among the denormal numbers and 32 quotients, and the host compares them
+  with its own. `run.json`'s device line then says "the CPU's arithmetic" or what failed, and
+  the tests ask for the CPU's bits only where it passed (`OpenCl::exact`).
+  `VIBE_RATIONS_OPENCL_OPTIONS` adds to the compiler's options, for trials.
 
 **Results.** Without a card (a cloud container, PoCL's OpenCL driver for the CPU): the three
 test cases leave the solver's bits, and `examples/layered.toml`'s files are the CPU's byte
@@ -5569,13 +5575,52 @@ times the CPU's speed by either route, and through OpenCL it again keeps one cor
 as long as it runs. Fused (`VIBE_RATIONS_SIMD=fma` with `--gpu=opencl`) it takes 30.4 s, and
 $v_s$'s gradient is $2.7 \times 10^{-6}$ of its largest value from the default's.
 
+On an M1 Max (macOS 27.2, Apple's OpenCL 1.2, the binary cross-compiled by `just mac`, tree
+`ca8bacd`; two runs each of `layered.toml` under `caffeinate -i`):
+
+| Run | Mcells/s | Wall | CPU time |
+|---|---|---|---|
+| the CPU, 10 threads | 221, 217 | 10.3, 10.5 s | 75, 78 s |
+| the CPU with `--fma` | 235, 232 | 9.7, 9.8 s | 76, 76 s |
+| `--gpu=opencl` | 700, 682 | 4.3, 3.5 s | 1.7, 1.7 s |
+| `--gpu=opencl --fma` | 703, 674 | 3.7, 3.6 s | 1.6, 1.7 s |
+
+- *It runs, three times faster than the CPU.* Apple's driver took the source as it is. It
+  doesn't keep a core busy, as NVIDIA's does.
+- *Not the CPU's bits.* 22 of the 26 files differ. The traces are $2.2 \times 10^{-5}$
+  ($v_x$), $2.3 \times 10^{-5}$ ($v_y$) and $1.6 \times 10^{-5}$ ($v_z$) of their peak from
+  the CPU's. That is the size of fusing: the CPU's own `--fma` is 1.9–$2.1 \times 10^{-5}$
+  from its default there, and the card with `--fma` 2.1–$3.7 \times 10^{-5}$.
+- *No gradients.* The GPU has no double precision, so `gradient --gpu=opencl` refuses in
+  0.14 s, as designed.
+- *Fused on the CPU* is 6–7% faster there, against gauss's 2–3%. On the card it changes
+  nothing we can measure.
+
+Why the bits differ we have not found. What we ruled out, each with a run there:
+
+- *Fusing and reordering.* The probe (above, written for this) finds neither: the product
+  into a sum, the sum of three and the 32 quotients are the host's bits.
+- *The optimiser.* With `-cl-opt-disable` the run steps at 96 Mcells/s and writes the same
+  traces as the optimised one.
+- *The one division* in the kernels, at the free surface. Without the free surface the
+  traces differ as much ($1.4 \times 10^{-4}$ to $1.1 \times 10^{-3}$ of far smaller
+  peaks).
+
+What we did find: the GPU has no denormal numbers. With the time-dispersion transform off,
+the first samples that differ are the CPU's smallest denormals, $-1.4 \times 10^{-45}$, which
+the card writes as zero: sample 11 for $v_z$, 17 for $v_x$ and $v_y$, ahead of the wave. But
+the differences then grow to $10^{-4}$ of the peak, and a flushed $10^{-45}$ in a stable
+linear scheme should stay that small. So something else differs, in an operation the probe
+doesn't make or in a place it doesn't look. The next test is to step the card beside the
+solver and find the first node that differs by more than a denormal. We have not run it.
+
 **Decision.** OpenCL stays as the second route to a card, with the same kernels and the same
 bits, and `--gpu` alone still prefers CUDA where it is whole: the speed is the same and CUDA
-leaves the CPU alone. Not run yet: any card that isn't NVIDIA's, which is what it is for.
-AMD's and Intel's drivers and Apple's OpenCL (1.2, deprecated but present) should take the
-same source, since it keeps to OpenCL C 1.2, but that is an expectation and not a result.
-The M1 Max is the first to try (`out/mac/vibe-rations run examples/layered.toml
---gpu=opencl`).
+leaves the CPU alone. The same bits hold on NVIDIA's card and on PoCL, not on the M1 Max:
+there OpenCL is a fast forward run within $2 \times 10^{-5}$ of the CPU's and makes no
+gradients, and the run's device line says that it is not bit for bit. Not run yet: AMD's and
+Intel's cards. Their drivers should take the same source, since it keeps to OpenCL C 1.2,
+but that is an expectation and not a result.
 
 **Reproduce.** With a card: `VIBE_RATIONS_OPENCL_REQUIRED=1 cargo test --release --lib cuda
 -- --nocapture`, and `vibe-rations run examples/layered.toml --gpu=opencl --out out/opencl`
@@ -5585,7 +5630,9 @@ and run the tests with `OCL_ICD_VENDORS` naming that file's directory (`run` the
 `VIBE_RATIONS_OPENCL_DEVICE=portable`, since PoCL's device is a CPU). The gradient:
 `vibe-rations gradient examples/marmousi2/central.toml --observed <observed traces> --out
 <dir> --gpu=opencl`, the same with `--gpu=cuda` and without `--gpu`, then `cmp` the `.npy`
-files.
+files. On a Mac: `just in mac`, then `caffeinate -i out/mac/vibe-rations run
+examples/layered.toml --gpu=opencl --out out/mac-opencl/gpu` and the same without `--gpu`,
+with `--fma`, and with `VIBE_RATIONS_OPENCL_OPTIONS=-cl-opt-disable`.
 
 ## Open questions
 
