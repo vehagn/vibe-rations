@@ -5403,6 +5403,131 @@ About 5.5 hours on the CPU and 1.6 on the card.
 Gullfaks's model is the maintainer's and stays out of the repository; its runs were the same
 commands on its extrusion (15.6 hours on the CPU, 3.9 on the card).
 
+## 2026-11-30 — LOH.1: a layer over a half-space against its frequency–wavenumber solution
+
+**Question.** Every check so far is against a closed form in a simple medium, or against the
+solver itself. How far is the solver from an independent reference on a problem a community
+agreed on, and how does that compare with what other codes have published? LOH.1 [@day2001]
+is that problem for 3D elastic codes: a 1 km layer ($v_p$ 4000 m/s, $v_s$ 2000 m/s, $\rho$
+2600 kg/m³) over a half-space (6000, 3464, 2700) under a free surface, a strike-slip point
+source ($M_{xy} = 10^{18}$ N m) 2 km deep, and the surface's velocity at ten stations along
+the direction (0.6, 0.8), the last 10 km from the epicentre, compared over 9 s.
+
+**Method** (`examples/loh1.toml`, `examples/loh1/fetch.sh`,
+`report/experiments/benchmarks/loh1.py`; the report's experiments `benchmarks/loh1`,
+`benchmarks/loh1-fine` and `benchmarks/loh1-limit`). The reference is the
+frequency–wavenumber solution for the last station, by a method after [@apsel1983], as SW4
+distributes it [@petersson2014]: `tools/LOH.1_prose3` at SW4's tag v3.0, fetched and checked
+by SHA-256, not copied (SW4 is under the GPL). It is the response to a spike of moment rate
+sampled every 8 ms, convolved here with the source's moment rate, a unit-area Gaussian of
+spread $\sigma = 0.06$ s delayed $6\sigma$ as SW4 runs the test (the organisers' 0.05 s as a
+variant). In a configuration that is the wavelet `gaussian` with `frequency`
+$= 1/(\pi\sigma\sqrt2)$ and `delay` $= 6\sigma$. The box is 12 × 14 × 5 km, layers included,
+with its sides 3 km from the source and from the last station; the run is 10 s, of which the
+first 9 s are compared; `pml_sponge = 0`. The horizontal velocity is turned to its radial and
+transverse parts and each trace interpolated to the reference's times. Measures: the
+relative L2 misfit, and the envelope and phase misfits EM and PM of [@kristekova2006]
+(Morlet wavelet, $\omega_0 = 6$, 40 frequencies spaced evenly in their logarithm from 0.25
+to 5 Hz), computed as ObsPy does [@beyreuther2010] but with Python's standard library (the
+same percentages as ObsPy to 0.01 on trial runs).
+
+**Results: the grids** (the default scheme; radial / transverse / vertical, in percent;
+points per shortest S wavelength at 2.5 times the wavelet's `frequency`; wall times on the
+cloud container's 4 cores):
+
+| $h$ (m) | Points | Nodes | Time | L2 | EM | PM |
+|---|---|---|---|---|---|---|
+| 100 | 2.1 | 0.87 M | 15 s | 29.6 / 20.2 / 18.5 | 10.4 / 4.2 / 4.7 | 4.6 / 4.0 / 3.0 |
+| 66.7 | 3.1 | 2.9 M | 72 s | 15.5 / 11.1 / 10.5 | 5.7 / 2.6 / 2.8 | 2.4 / 2.1 / 1.6 |
+| 50 (the example) | 4.2 | 6.8 M | 199 s | 9.9 / 7.0 / 7.0 | 4.1 / 2.0 / 2.0 | 1.5 / 1.2 / 1.1 |
+| 33.3 | 6.3 | 22.9 M | 892 s | 5.8 / 3.7 / 4.0 | 3.1 / 1.6 / 1.4 | 0.9 / 0.6 / 0.7 |
+| 25 | 8.3 | 54.2 M | 2808 s | 4.6 / 2.7 / 2.9 | 2.8 / 1.5 / 1.2 | 0.7 / 0.4 / 0.6 |
+
+Every measure falls with the spacing: faster than first order from 100 to 50 m, about first
+order below for L2 and PM, slower for EM. The peaks are 1.50, 1.44 and 1.31 m/s.
+
+**Results: the limit is not the reference** (`benchmarks/loh1-limit`). The traces at 33.3
+and 25 m differ from each other by 2.0 / 1.6 / 1.5% (L2), less than either differs from the
+reference. Extrapolated to zero spacing as a second-order error, they still differ from the
+reference by 4.1 / 2.6 / 2.3% and are 1.8 / 1.6 / 1.0% larger in amplitude (the projection
+onto the reference); as a first-order error, by 5.8 / 4.6 / 3.7% and 1.4 / 1.5 / 1.2%. So the
+solver converges to traces a few percent from the reference, about 1–2% larger. The box and
+the record's end (below) are ruled out. Not tested: the reference's own accuracy and
+processing (its 8 ms sampling, the convolution, its own truncation in wavenumber), and what
+is left of the interface after band-limiting. The published discontinuous Galerkin misfits
+(below) don't fall with the order either, which fits a floor of the reference's, but doesn't
+show it.
+
+**Results: one change at a time** (L2, EM, PM as above):
+
+| Run | L2 | EM | PM |
+|---|---|---|---|
+| 100 m | 29.6 / 20.2 / 18.5 | 10.4 / 4.2 / 4.7 | 4.6 / 4.0 / 3.0 |
+| 100 m, sides 15 km away (23.5 M nodes, 373 s, 2.07 GiB) | 29.6 / 20.2 / 18.5 | 10.4 / 4.2 / 4.7 | 4.6 / 4.0 / 3.0 |
+| 100 m, record of 9 s | 29.6 / 20.2 / 18.5 | 10.4 / 4.2 / 4.7 | 4.6 / 4.0 / 3.0 |
+| 100 m, `pml_sponge = 0.2` | 30.6 / 21.7 / 18.8 | 14.4 / 9.5 / 5.8 | 5.8 / 5.0 / 3.1 |
+| 50 m | 9.9 / 7.0 / 7.0 | 4.1 / 2.0 / 2.0 | 1.5 / 1.2 / 1.1 |
+| 50 m, `pml_sponge = 0.2` | 13.9 / 12.7 / 8.0 | 14.0 / 9.9 / 4.7 | 4.6 / 4.0 / 1.6 |
+| 50 m, `surface_slope` | 9.9 / 7.0 / 5.7 | 4.1 / 2.0 / 1.7 | 1.5 / 1.2 / 0.8 |
+| 50 m, `interfaces = "nodes"` | 79.1 / 56.3 / 45.9 | 9.2 / 6.7 / 7.7 | 18.8 / 13.4 / 10.9 |
+| 100 m, $\sigma = 0.05$ s | 42.2 / 24.4 / 27.3 | 13.3 / 4.9 / 5.8 | 5.8 / 4.7 / 3.8 |
+| 50 m, $\sigma = 0.05$ s | 13.2 / 8.8 / 9.9 | 4.8 / 2.3 / 2.4 | 1.8 / 1.5 / 1.4 |
+| 100 m, $\sigma = 0.05$ s, order 4, Taylor, time error kept | 61.7 / 44.0 / 41.8 | 14.5 / 6.9 / 6.7 | 8.5 / 5.9 / 5.5 |
+
+1. *The box.* The test's description puts the boundaries 15 km from the source (36 × 38 ×
+   17 km). At 100 m that box's traces differ from the small box's by 0.09 / 0.02 / 0.06%
+   (L2): the layers let the test run on 27 times fewer nodes.
+2. *The record's end.* Removing the time error spreads a record's cut end over its last
+   samples. A record that ends at 9 s differs from the 10 s one's first 9 s by 0.11 / 0.003 /
+   0.34% (L2), and by up to 0.54 / 0.01 / 2.19% of the peak, at the very end. Hence 10 s.
+3. *The plain damping reflects the trapped surface waves.* With the default
+   `pml_sponge = 0.2` the traces at 100 m differ from the large box's by 7.9 / 7.9 / 3.2%
+   (0.09 / 0.02 / 0.06% without it), and at 50 m the radial EM rises from 4.1 to 14.0% and
+   the transverse from 2.0 to 9.9%, from about 5.5 s on. The layer traps Love and Rayleigh
+   waves that run along the sides for the whole record, and the damping, which is not
+   perfectly matched, sends part of them back. The model has $v_p/v_s$ of 2 and 1.73, far
+   from the 3.3 that made the CPML unstable along a free surface (2026-11-20), so nothing
+   here needs it.
+4. *The free surface's reading.* `surface_slope` changes only the vertical trace (the
+   horizontal velocities are read on their own plane): EM 2.0 → 1.7%, PM 1.1 → 0.8%, L2
+   7.0 → 5.7%. The mirrored $v_z$'s kink (2026-11-23) is part of the vertical misfit and
+   none of the horizontal.
+5. *The interface's sampling is the largest effect.* Sampled at the nodes, the interface on
+   a node acts half a node (25 m, a fortieth of the layer) away, and the surface waves carry
+   that over 10 km: PM 1.5 / 1.2 / 1.1 → 18.8 / 13.4 / 10.9%, L2 to 46–79%. Band-limited
+   layers (2026-11-22) are worth 11 times in phase here.
+6. *The scheme.* On the 100 m grid of the original exercise, with the organisers' source,
+   order 4 with Taylor coefficients and its time error has mean EM 9.4% and PM 6.6%; the
+   default scheme 8.0% and 4.8%. At 1.7 points per shortest S wavelength neither is in its
+   range.
+
+**Against published numbers** (none of the codes was run here). [@kristekova2006] introduce
+EM and PM with the solutions four codes submitted for LOH.3, which is LOH.1 with
+attenuation: three fourth-order staggered finite-difference codes on 100 m grids (UCBL
+EM 16% / PM 21%, UCSB 20 / 24, WCC1 32 / 20) and a finite-element code (CMUN 31 / 9). Ours
+at 100 m with the organisers' source: 8.0 / 4.8 (means of the three components). Not like
+for like: LOH.3 includes each code's handling of attenuation, and their band and processing
+could not be checked. [@hermann2011] (a thesis; table 2.1) gives LOH.1 for the ADER-DG
+method of [@dumbser2006] at orders 4, 5, 6: mean EM 5.0, 4.2, 5.3% and PM 1.4, 1.3, 1.4%.
+Ours at 50 m with the organisers' source: 3.2 and 1.6%. [@bielak2010] take EM below 30% and
+PM below 20% as a good match between codes; every grid here is well inside. [@dumbser2006]
+report about 31 hours on 64 processors at order 5 (249,338 tetrahedra); the 50 m grid here
+takes 199 s on 4 cores, twenty years of hardware later.
+
+**Decisions.** (1) `examples/loh1.toml` is the example and the report's code comparison
+(`report/sections/benchmarks.tex`), with `pml_sponge = 0`, a 10 s record and the small box,
+each justified by a run above. (2) `pml_sponge = 0.2` stays the default, since it is what
+keeps soft sediments along a free surface stable, but it is not harmless where a layer traps
+surface waves: switch it off when $v_p/v_s$ near the surface is ordinary (the README and
+the report say so). (3) Band-limited interfaces are confirmed as the default on a problem
+with an independent reference. (4) `surface_slope` stays opt-in: it helps the vertical
+trace only. (5) Compare a window that ends before the record does.
+
+**Reproduce.** `examples/loh1/fetch.sh`, then `just in report-run benchmarks/loh1` (26
+minutes on 4 cores), `just in report-run benchmarks/loh1-fine` (62 minutes, 4.6 GiB) and
+`just in report-run benchmarks/loh1-limit`; the reduced results are in
+`report/data/benchmarks/`. The example alone: `just in run examples/loh1.toml`.
+
 ## Open questions
 
 - **A test that discriminates the misfits.** The slow start (2026-11-21) left the deep model
@@ -5538,3 +5663,12 @@ commands on its extrusion (15.6 hours on the CPU, 3.9 on the card).
   point-spread functions of $G$ at nodes a few wavelengths apart (one Born run for many
   nodes) make a preconditioner that beats the illumination, which the diagonal alone did
   not (2026-11-27, "The Hessian").
+- **LOH.1's limit, and the plain damping's default.** The solver's traces converge to a few
+  percent from LOH.1's frequency–wavenumber reference, 1–2% larger (2026-11-30). Is it the
+  reference's (its sampling and processing), or the solver's (the interface after
+  band-limiting, the source)? A second reference would say: another code's converged
+  traces (SPECFEM3D, SW4), or the same solution recomputed. And the plain damping that
+  keeps soft sediments stable changes the traces by 8% there, by reflecting the trapped
+  surface waves: should
+  `pml_sponge` follow the near-surface's $v_p/v_s$ instead of being on whenever there is a
+  free surface, and how small can it be where it is needed?

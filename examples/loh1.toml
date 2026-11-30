@@ -4,13 +4,13 @@
 # the epicentre. A frequency–wavenumber solution for that station is the reference:
 #
 #   examples/loh1/fetch.sh            the reference solution, into data/loh1/ (117 kB)
-#   just run examples/loh1.toml       about 4 minutes on four cores, 0.7 GiB
+#   just run examples/loh1.toml       about 3 minutes on four cores, 0.7 GiB
 #   just report-run benchmarks/loh1   the comparison, on this and other grids, for the report
 #
 # Here the source and stations sit 3 km inside a 12 × 14 × 5 km box, absorbing layers
 # included; the test's own description puts the boundaries 15 km away, for codes whose
 # boundaries reflect more. The report's experiment runs that box too: the traces agree within
-# 0.6%.
+# 0.1%.
 
 [grid]
 points = [241, 281, 101]
