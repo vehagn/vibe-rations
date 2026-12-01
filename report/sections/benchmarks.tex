@@ -101,7 +101,8 @@ as a held-out part, which we use to check what was tuned on the centre.
         xticklabel={\pgfmathparse{\tick/1000}\pgfmathprintnumber{\pgfmathresult}},
         yticklabel={\pgfmathparse{\tick/1000}\pgfmathprintnumber{\pgfmathresult}},
         colormap name=viridis, colorbar,
-        colorbar style={width=2.5mm, y dir=normal, ytick distance=1000, scaled ticks=false,
+        colorbar style={width=2.5mm, axis equal image=false, y dir=normal, ytick distance=1000,
+          scaled ticks=false,
           yticklabel={\pgfmathparse{\tick/1000}\pgfmathprintnumber{\pgfmathresult}},
           tick label style={font=\footnotesize}, label style={font=\footnotesize}},
       ]
