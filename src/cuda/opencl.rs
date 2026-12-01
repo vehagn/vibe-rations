@@ -783,7 +783,7 @@ impl Device for OpenCl {
         // NUL-terminated names.
         unsafe {
             for (k, kernel) in kernels.iter_mut().zip(Kernel::ALL) {
-                if kernel == Kernel::Correlate && !self.doubles {
+                if kernel.needs_doubles() && !self.doubles {
                     continue;
                 }
                 let name = CString::new(kernel.name())?;

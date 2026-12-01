@@ -9,6 +9,7 @@ use vibe_rations::gradient::{Strategy, balancing_weights, gradient_with, l2_misf
 use vibe_rations::inversion::{Compute, Inversion};
 use vibe_rations::npy;
 use vibe_rations::receiver::Receivers;
+use vibe_rations::shots::Worker;
 use vibe_rations::simulation::{self, Simulation};
 use vibe_rations::{memory, remote, section, server};
 
@@ -119,6 +120,31 @@ enum Command {
         /// bit for bit, through CUDA or OpenCL as `run --gpu` takes them
         /// (`VIBE_RATIONS_SIMD=fma` lets the card fuse products into sums, and then they
         /// differ). Gradients replay checkpoints, whatever `reconstruct` says.
+        #[arg(
+            long,
+            value_enum,
+            value_name = "HOW",
+            num_args = 0..=1,
+            require_equals = true,
+            default_missing_value = "auto"
+        )]
+        gpu: Option<Gpu>,
+        /// With --gpu: the CPU takes shots too, each worker the next shot whenever it is
+        /// free, on a pool of threads that leaves the GPU one. The results are the same bit
+        /// for bit; every gradient run then replays checkpoints.
+        #[arg(long, requires = "gpu")]
+        cpu: bool,
+        /// A shell command that starts `vibe-rations worker` on another machine, such as
+        /// `ssh noether /srv/data/bin/vibe-rations worker --gpu`, to take shots as well
+        /// (repeat it for more). It must be built from the same code; its runs are this
+        /// machine's bit for bit only if it sets them up alike (the same maths library).
+        #[arg(long, value_name = "COMMAND")]
+        worker: Vec<String>,
+    },
+    /// Take shots of an inversion run elsewhere (`invert --worker`), reading jobs on standard
+    /// input and answering on standard output, until the input ends.
+    Worker {
+        /// Step the runs on this machine's GPU, as `invert --gpu` does.
         #[arg(
             long,
             value_enum,
@@ -610,7 +636,25 @@ fn run() -> Result<()> {
                 range(&m.rho, false),
             );
         }
-        Command::Invert { config, out, gpu } => {
+        Command::Worker { gpu } => {
+            let compute = match gpu {
+                Some(how) => gpu_compute(how)?,
+                None => Compute::Cpu,
+            };
+            let host = std::fs::read_to_string("/etc/hostname")
+                .map(|h| h.trim().to_string())
+                .unwrap_or_else(|_| "?".into());
+            let about = format!("{} on {host}", Worker::Here(compute).describe());
+            eprintln!("worker: {about}");
+            vibe_rations::shots::serve(std::io::stdin(), std::io::stdout(), compute, &about)?;
+        }
+        Command::Invert {
+            config,
+            out,
+            gpu,
+            cpu,
+            worker,
+        } => {
             let (cfg, sim, planned) = load(&config, Kind::Invert)?;
             let out = out.unwrap_or_else(|| cfg.output.dir.clone());
             report(&sim);
@@ -635,7 +679,35 @@ fn run() -> Result<()> {
             } else {
                 Compute::Cpu
             };
-            let mut inversion = Inversion::from_config_on(&cfg, base(&config), compute)?;
+            let mut others = Vec::new();
+            if cpu {
+                // The CPU's gradient runs are held beside the GPU's.
+                let checkpoints = Kind::Gradient(Strategy::Checkpoints { every: None });
+                let both = planned.peak + plan(&cfg, &config, checkpoints)?.peak;
+                if let Some(free) = memory::available() {
+                    ensure!(
+                        both <= free,
+                        "with the CPU beside the GPU the inversion needs {} but only {} is \
+                         available",
+                        memory::human(both),
+                        memory::human(free)
+                    );
+                }
+                others.push(Worker::Here(Compute::Cpu));
+            }
+            for command in &worker {
+                let remote = vibe_rations::shots::Remote::start(command)?;
+                others.push(Worker::Process(Box::new(remote)));
+            }
+            if !others.is_empty() {
+                eprintln!("shots spread over:");
+                eprintln!("  w0 {}", Worker::Here(compute).describe());
+                for (w, worker) in others.iter().enumerate() {
+                    eprintln!("  w{} {}", w + 1, worker.describe());
+                }
+            }
+            let mut inversion =
+                Inversion::from_config_spread(&cfg, base(&config), compute, others)?;
             if gpu.is_some() {
                 eprintln!("device    {}", inversion.device().unwrap_or_default());
             }
@@ -644,6 +716,7 @@ fn run() -> Result<()> {
                 inversion.unknowns(),
                 inversion.misfit()
             );
+            print_shots(&inversion);
             inversion.write_outputs(&out, None)?;
             let stages = inversion.stages().to_vec();
             for (s, stage) in stages.iter().enumerate() {
@@ -681,6 +754,7 @@ fn run() -> Result<()> {
                         100.0 * it.largest_change,
                         if it.restarted { ", restarted" } else { "" }
                     );
+                    print_shots(&inversion);
                     inversion.write_outputs(&out, None)?;
                 }
             }
@@ -939,6 +1013,22 @@ fn gpu_compute(how: Gpu) -> Result<Compute> {
 #[cfg(not(unix))]
 fn gpu_compute(_: Gpu) -> Result<Compute> {
     anyhow::bail!(NOT_HERE)
+}
+
+/// Which worker took each shot since the last time, and how long it took, for an inversion
+/// spread over several (by their places in the list printed at the start).
+fn print_shots(inversion: &Inversion) {
+    let taken = inversion.shots_taken();
+    for kind in ["gradient", "forward"] {
+        let line: Vec<String> = taken
+            .iter()
+            .filter(|t| t.kind == kind)
+            .map(|t| format!("{}:w{} {:.1}s", t.shot, t.worker, t.seconds))
+            .collect();
+        if !line.is_empty() {
+            eprintln!("  {kind} shots  {}", line.join("  "));
+        }
+    }
 }
 
 fn report(sim: &Simulation) {

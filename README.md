@@ -434,7 +434,13 @@ run asks, and where one is missing `--gpu` says which.
 (`--gpu=cuda`, `--gpu=opencl`): the forward run, keeping its checkpoints on the host, the
 adjoint run, the replay and the correlations, so an inversion's misfits, gradients and models
 are the CPU's bit for bit. They replay checkpoints (`--reconstruct`, `--surface` and the
-receivers' runs and Hessian of `[inversion]` stay on the CPU). The correlations are summed in
+receivers' runs of `[inversion]` stay on the CPU). The Hessian goes there too, bit for bit:
+an inversion's Gauss–Newton diagonal (`hessian_probes`) and its products, and in the library
+the Born run, the Hessian's products and its entries between nodes (`cuda::born`,
+`cuda::hessian_product`, `cuda::hessian_block`; `VIBE_RATIONS_HESSIAN_GPU=cuda just
+hessian-poster <name>` runs the poster study's blocks on the card). The poster's 3D block, 303
+columns on 133 × 37 × 133 nodes, takes 227 s on a GTX 1080 against 1751 s on all twelve
+threads of the six-core Xeon beside it. The correlations are summed in
 double precision, as the CPU sums them, so through OpenCL a gradient needs a device that has
 it; one without steps forward runs only, and says so.
 
@@ -467,6 +473,37 @@ precision either, so it steps forward runs and makes no gradients. A device test
 arithmetic when it opens, and `run.json`'s `device` says whether it is the CPU's.
 `VIBE_RATIONS_OPENCL_OPTIONS` adds to the OpenCL compiler's options. No AMD or Intel card has
 run it yet (the research log's "The GPU's kernels through OpenCL").
+
+### Over several workers and machines
+
+An inversion's shots are independent until their gradients are summed, so `invert` can hand
+them to several workers at once. `--cpu` with `--gpu` adds the machine's CPU beside its card,
+and each `--worker <command>` adds a process that the command starts, most often on another
+machine:
+
+```sh
+vibe-rations invert central.toml --gpu --cpu \
+    --worker "ssh noether vibe-rations worker --gpu"
+```
+
+`vibe-rations worker [--gpu]` takes shots from its standard input and answers on its standard
+output; the other machine needs only the same build, since the configuration and the model
+travel with the jobs. Each worker takes the next shot when it is free, unless the shots left would
+finish sooner without it, and the results are added in shot order, so the models, misfits and
+history are those of one worker, bit for bit. Every machine computes the set-up's
+transcendental functions with the same pure-Rust library (`src/maths.rs`), so their bits
+agree. The output lists which worker took each shot and how long it took.
+
+On Marmousi2's central part (5 shots, 3 iterations; the research log's "Shots spread over
+workers and machines"):
+
+| Workers | Wall time | Faster |
+|---|---|---|
+| gauss's GTX 1080 | 10:23 | 1 |
+| + gauss's CPU (`--cpu`) | 8:11 | 1.27 |
+| + noether's GTX 1080 (`--worker`, over ssh) | 6:04 | 1.71 |
+
+The Hessian's products and probes stay on the inversion's own worker.
 
 ## Remote runs
 

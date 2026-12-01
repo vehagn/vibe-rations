@@ -22,6 +22,7 @@
 use std::collections::VecDeque;
 use std::path::Path;
 use std::sync::Arc;
+use std::sync::atomic::{AtomicU64, Ordering};
 
 use anyhow::{Context, Result, bail, ensure};
 use serde::Serialize;
@@ -31,9 +32,11 @@ use crate::config::{Coefficients, Config, InversionConfig, Parameter, StageConfi
 use crate::gradient::{Strategy, gradient_with, illuminate};
 use crate::grid::Grid;
 use crate::hessian::hessian_product;
+use crate::maths;
 use crate::misfit::{Measure, Misfit};
 use crate::model::Model;
 use crate::npy;
+use crate::shots::{Pace, ShotGradient, Worker, spread};
 use crate::simulation::{Simulation, stable_dt, timing};
 
 /// The limited-memory BFGS approximation of the inverse Hessian: the last few changes of the
@@ -544,8 +547,9 @@ pub enum Compute {
     Cpu,
     /// A device that each run opens afresh (crate::cuda), such as a GPU: its gradient runs
     /// replay checkpoints whatever `reconstruct` says, and every run is the CPU's bit for
-    /// bit unless the device fuses products into sums. The receivers' runs, the Hessian's
-    /// probes and its products still step on the CPU.
+    /// bit unless the device fuses products into sums. That includes the Hessian's probes and
+    /// its products, Gauss–Newton's and the full one's; the receivers' runs still step on the
+    /// CPU.
     #[cfg(unix)]
     Device(fn() -> Result<Box<dyn crate::cuda::Device>>),
 }
@@ -592,6 +596,12 @@ pub struct Inversion {
     /// Where the runs step, and the device's name if not on the CPU.
     compute: Compute,
     device: Option<String>,
+    /// Workers that take shots of the forward and gradient runs alongside `compute`
+    /// ([`crate::shots`]), and a count that names each model they are sent.
+    others: Vec<Worker>,
+    generation: AtomicU64,
+    /// How long each worker took over its last shot, to share the next ones by.
+    pace: Pace,
 }
 
 impl Inversion {
@@ -603,6 +613,17 @@ impl Inversion {
 
     /// [`Inversion::from_config`], its runs stepping where `compute` says.
     pub fn from_config_on(cfg: &Config, base: &Path, compute: Compute) -> Result<Self> {
+        Self::from_config_spread(cfg, base, compute, Vec::new())
+    }
+
+    /// [`Inversion::from_config_on`], with `others` taking shots of the forward and
+    /// gradient runs alongside `compute` ([`Inversion::new_spread`]).
+    pub fn from_config_spread(
+        cfg: &Config,
+        base: &Path,
+        compute: Compute,
+        others: Vec<Worker>,
+    ) -> Result<Self> {
         let settings = cfg
             .inversion
             .clone()
@@ -621,7 +642,7 @@ impl Inversion {
                 Observed::load(cfg, &shot)
             })
             .collect::<Result<Vec<_>>>()?;
-        Self::new_on(cfg, model, observed, &settings, compute)
+        Self::new_spread(cfg, model, observed, &settings, compute, others)
     }
 
     /// Sets up an inversion of `start` against `observed` traces, one set per source of `cfg`
@@ -642,6 +663,22 @@ impl Inversion {
         observed: Vec<Observed>,
         settings: &InversionConfig,
         compute: Compute,
+    ) -> Result<Self> {
+        Self::new_spread(cfg, start, observed, settings, compute, Vec::new())
+    }
+
+    /// [`Inversion::new_on`], with `others` taking shots of the forward and gradient runs
+    /// alongside `compute`, each the next shot whenever it is free, every gradient run then
+    /// replaying checkpoints. The results are those on `compute` alone, bit for bit, as far
+    /// as the workers set runs up alike. The Hessian's products and probes and the
+    /// receivers' runs stay on `compute`.
+    pub fn new_spread(
+        cfg: &Config,
+        start: Model,
+        observed: Vec<Observed>,
+        settings: &InversionConfig,
+        compute: Compute,
+        others: Vec<Worker>,
     ) -> Result<Self> {
         // Open the device once first, so that a machine without one fails before the work.
         let device = match compute {
@@ -879,6 +916,9 @@ impl Inversion {
             memory_bytes: 0,
             compute,
             device,
+            others,
+            generation: AtomicU64::new(0),
+            pace: Pace::default(),
         };
         ensure!(
             settings.water_level > 0.0,
@@ -1043,17 +1083,36 @@ impl Inversion {
 
     /// The misfit of `model`, summed over the shots: a forward run each.
     pub fn misfit_of(&self, model: &Model) -> Result<f64> {
+        let here = Worker::Here(self.compute);
+        let generation = self.generation.fetch_add(1, Ordering::Relaxed);
         let mut total = 0.0;
-        for shot in &self.shots {
-            let mut sim = Simulation::with_model(&shot.config, model.clone())?;
-            match self.compute {
-                Compute::Cpu => sim.run(None, false)?,
-                #[cfg(unix)]
-                Compute::Device(open) => crate::cuda::run(&mut sim, open()?, None, false)?,
-            }
-            total += shot.misfit.value(&sim.receivers.traces)?;
-        }
+        spread(
+            &self.workers(&here),
+            self.shots.len(),
+            "forward",
+            &self.pace,
+            |worker, _, s| {
+                let shot = &self.shots[s];
+                let traces = worker.forward(&shot.config, model, generation)?;
+                shot.misfit.value(&traces)
+            },
+            |_, _, misfit| {
+                total += misfit;
+                Ok(())
+            },
+        )?;
         Ok(total)
+    }
+
+    /// The shots spread over workers since this was last asked: which took which, and how
+    /// long it took (none on a single worker).
+    pub fn shots_taken(&self) -> Vec<crate::shots::Taken> {
+        self.pace.drain()
+    }
+
+    /// The workers the shots spread over: `here`, the inversion's own, first.
+    fn workers<'a>(&'a self, here: &'a Worker) -> Vec<&'a Worker> {
+        std::iter::once(here).chain(&self.others).collect()
     }
 
     /// The misfit of `model`, its gradient with respect to the unknowns and the forward
@@ -1069,27 +1128,35 @@ impl Inversion {
         let mut sum = [vec![0.0; n], vec![0.0; n], vec![0.0; n]];
         let mut illumination = vec![0.0; n];
         let held = self.memory_held() + extra + 8 * 4 * n;
-        let mut memory_bytes = held;
-        for shot in &self.shots {
-            let mut sim = Simulation::with_model(&shot.config, model.clone())?;
-            let adjoint_source = |r: &crate::receiver::Receivers| shot.misfit.evaluate(&r.traces);
-            let run = match self.compute {
-                Compute::Cpu => gradient_with(&mut sim, adjoint_source, self.strategy())?,
-                #[cfg(unix)]
-                Compute::Device(open) => {
-                    crate::cuda::gradient(&mut sim, adjoint_source, None, open()?)?
+        let here = Worker::Here(self.compute);
+        let workers = self.workers(&here);
+        // The most each worker here held in a run; they may all hold it at once.
+        let mut largest = vec![0; workers.len()];
+        let strategy = self.strategy();
+        let generation = self.generation.fetch_add(1, Ordering::Relaxed);
+        spread(
+            &workers,
+            self.shots.len(),
+            "gradient",
+            &self.pace,
+            |worker, _, s| {
+                let shot = &self.shots[s];
+                let adjoint_source = |traces: &[Vec<f32>]| shot.misfit.evaluate(traces);
+                worker.gradient(&shot.config, model, generation, adjoint_source, strategy)
+            },
+            |_, w, run: ShotGradient| {
+                total += run.misfit;
+                largest[w] = largest[w].max(run.memory_bytes);
+                illumination
+                    .iter_mut()
+                    .zip(&run.illumination)
+                    .for_each(|(a, b)| *a += b);
+                for (s, g) in sum.iter_mut().zip(&run.velocities) {
+                    s.iter_mut().zip(g).for_each(|(s, g)| *s += g);
                 }
-            };
-            total += run.misfit;
-            memory_bytes = memory_bytes.max(held + run.memory_bytes);
-            illumination
-                .iter_mut()
-                .zip(&run.illumination)
-                .for_each(|(a, b)| *a += b);
-            for (s, g) in sum.iter_mut().zip(run.gradient.velocities(model)) {
-                s.iter_mut().zip(g).for_each(|(s, g)| *s += g);
-            }
-        }
+                Ok(())
+            },
+        )?;
         let mut g = Vec::with_capacity(self.x.len());
         for (p, nodes) in &self.free {
             // The sums are of vp, vs and ρ, in the order of `Parameter::ALL`.
@@ -1100,14 +1167,14 @@ impl Inversion {
             misfit: total,
             gradient: g,
             illumination,
-            memory_bytes,
+            memory_bytes: held + largest.iter().sum::<usize>(),
         })
     }
 
     /// How a gradient run gets each shot's forward wavefield back (`[inversion] reconstruct`;
-    /// on a device, always from checkpoints).
+    /// on a device or spread over workers, always from checkpoints).
     pub fn strategy(&self) -> Strategy {
-        if self.settings.reconstruct && self.device.is_none() {
+        if self.settings.reconstruct && self.device.is_none() && self.others.is_empty() {
             Strategy::Reconstruct { segment: None }
         } else {
             Strategy::default()
@@ -1209,10 +1276,21 @@ impl Inversion {
         let mut sum = [vec![0.0; n], vec![0.0; n], vec![0.0; n]];
         for shot in &self.shots {
             let mut sim = Simulation::with_model(&shot.config, model.clone())?;
-            let scattered = born(&mut sim, &change)?.traces;
-            let source = shot.misfit.gauss_newton_source(&scattered)?;
+            let scattered = match self.compute {
+                Compute::Cpu => born(&mut sim, &change)?,
+                #[cfg(unix)]
+                Compute::Device(open) => crate::cuda::born(&mut sim, &change, open()?)?,
+            };
+            let source = shot.misfit.gauss_newton_source(&scattered.traces)?;
             let mut sim = Simulation::with_model(&shot.config, model.clone())?;
-            let run = gradient_with(&mut sim, |_| Ok((0.0, source)), Strategy::default())?;
+            let adjoint_source = |_: &crate::receiver::Receivers| Ok((0.0, source));
+            let run = match self.compute {
+                Compute::Cpu => gradient_with(&mut sim, adjoint_source, Strategy::default())?,
+                #[cfg(unix)]
+                Compute::Device(open) => {
+                    crate::cuda::gradient(&mut sim, adjoint_source, None, open()?)?
+                }
+            };
             for (s, g) in sum.iter_mut().zip(run.gradient.velocities(model)) {
                 s.iter_mut().zip(g).for_each(|(s, g)| *s += g);
             }
@@ -1233,13 +1311,22 @@ impl Inversion {
         let mut sum = [vec![0.0; n], vec![0.0; n], vec![0.0; n]];
         for shot in &self.shots {
             let mut sim = Simulation::with_model(&shot.config, model.clone())?;
-            let product = hessian_product(
-                &mut sim,
-                &change,
-                |r| shot.misfit.evaluate(&r.traces),
-                |d| shot.misfit.gauss_newton_source(d),
-                None,
-            )?;
+            let adjoint_source = |r: &crate::receiver::Receivers| shot.misfit.evaluate(&r.traces);
+            let curvature = |d: &[Vec<f32>]| shot.misfit.gauss_newton_source(d);
+            let product = match self.compute {
+                Compute::Cpu => {
+                    hessian_product(&mut sim, &change, adjoint_source, curvature, None)?
+                }
+                #[cfg(unix)]
+                Compute::Device(open) => crate::cuda::hessian_product(
+                    &mut sim,
+                    &change,
+                    adjoint_source,
+                    curvature,
+                    None,
+                    open()?,
+                )?,
+            };
             for (s, g) in sum.iter_mut().zip(product.velocities(model, speeds)) {
                 s.iter_mut().zip(g).for_each(|(s, g)| *s += g);
             }
@@ -1338,11 +1425,15 @@ impl Inversion {
             let mut sum = [vec![0.0; n], vec![0.0; n], vec![0.0; n]];
             for shot in &self.shots {
                 let mut sim = Simulation::with_model(&shot.config, model.clone())?;
-                let run = gradient_with(
-                    &mut sim,
-                    |_| Ok((0.0, shot.misfit.probe(draw))),
-                    self.strategy(),
-                )?;
+                let adjoint_source =
+                    |_: &crate::receiver::Receivers| Ok((0.0, shot.misfit.probe(draw)));
+                let run = match self.compute {
+                    Compute::Cpu => gradient_with(&mut sim, adjoint_source, self.strategy())?,
+                    #[cfg(unix)]
+                    Compute::Device(open) => {
+                        crate::cuda::gradient(&mut sim, adjoint_source, None, open()?)?
+                    }
+                };
                 peak = peak.max(held + run.memory_bytes);
                 for (s, g) in sum.iter_mut().zip(run.gradient.velocities(model)) {
                     s.iter_mut().zip(g).for_each(|(s, g)| *s += g);
@@ -1762,7 +1853,7 @@ fn smooth_within(grid: &Grid, nodes: &[usize], values: &mut [f64], sigma: f64) {
         let stride = [1, nx, nx * ny][axis];
         let reach = ((3.0 * sigma / grid.h[axis]).ceil() as usize).min(len.saturating_sub(1));
         let kernel: Vec<f64> = (0..=reach)
-            .map(|j| (-0.5 * (j as f64 * grid.h[axis] / sigma).powi(2)).exp())
+            .map(|j| maths::exp(-0.5 * (j as f64 * grid.h[axis] / sigma).powi(2)))
             .collect();
         for field in [&mut sums, &mut weights] {
             for first in (0..n).filter(|&i| (i / stride) % len == 0) {
@@ -2422,6 +2513,54 @@ mod tests {
         assert!(inv.gradient_of(Parameter::Vp).is_none());
     }
 
+    /// The Hessian's products, Gauss–Newton's and the full one's at a residual, and the
+    /// Gauss–Newton diagonal's probes on a device are the CPU's bit for bit, with checkpoints
+    /// replayed on both.
+    #[cfg(unix)]
+    #[test]
+    fn the_hessians_products_and_probes_on_the_kernels_are_the_cpus_bit_for_bit() {
+        let cfg = survey(
+            &format!("{SOLID}\n[scheme]\norder = 4"),
+            "parameters = [\"vp\", \"vs\", \"rho\"]\nfixed_above = 20.0\nreconstruct = false",
+        );
+        let mut model = start(&cfg);
+        model.vs.iter_mut().for_each(|v| *v *= 0.95);
+        model.rho.iter_mut().for_each(|v| *v *= 0.97);
+        fn host() -> Result<Box<dyn crate::cuda::Device>> {
+            Ok(Box::new(crate::cuda::Host::build()?))
+        }
+        let settings = cfg.inversion.clone().unwrap();
+        let on = |compute| {
+            Inversion::new_on(
+                &cfg,
+                model.clone(),
+                vec![recorded(&cfg)],
+                &settings,
+                compute,
+            )
+            .unwrap()
+        };
+        let (cpu, device) = (on(Compute::Cpu), on(Compute::Device(host)));
+        let mut rng = 5u64;
+        let u: Vec<f64> = (0..cpu.unknowns())
+            .map(|_| (splitmix64(&mut rng) >> 11) as f64 / (1u64 << 53) as f64)
+            .collect();
+        let bits = |v: Vec<f64>| v.into_iter().map(f64::to_bits).collect::<Vec<_>>();
+        let gauss_newton =
+            |inv: &Inversion| bits(inv.gauss_newton_product(&inv.model, &u).unwrap());
+        let full = |inv: &Inversion| bits(inv.hessian_product(&inv.model, &u).unwrap());
+        let diagonal =
+            |inv: &Inversion| bits(inv.gauss_newton_diagonal(&inv.model, 2, 3).unwrap().0);
+        assert!(
+            gauss_newton(&cpu) == gauss_newton(&device),
+            "Gauss–Newton's products"
+        );
+        let product = full(&cpu);
+        assert!(product != gauss_newton(&cpu), "no residual to compare with");
+        assert!(product == full(&device), "the full products");
+        assert!(diagonal(&cpu) == diagonal(&device), "the probes' diagonal");
+    }
+
     /// On a device the inversion takes the CPU's steps bit for bit: the misfits, the
     /// gradients and the models, here on the GPU's kernels run by this CPU and, where there
     /// is one, by an OpenCL driver, with water so the free surface, the fluid and the sponge
@@ -2495,6 +2634,95 @@ mod tests {
             Err(e) if required => panic!("no OpenCL: {e:#}"),
             Err(e) => eprintln!("no OpenCL device to test on, skipped: {e:#}"),
         }
+    }
+
+    /// Shots spread over workers give the inversion on one bit for bit, whichever worker
+    /// takes which shot: here the CPU, the GPU's kernels run by this CPU, and a worker
+    /// answering through pipes as `vibe-rations worker` does. A worker's failed job leaves it
+    /// ready for the next.
+    #[cfg(unix)]
+    #[test]
+    fn shots_spread_over_workers_invert_as_on_one_bit_for_bit() {
+        use crate::shots::{Remote, serve};
+        let layers = |vs: &str| {
+            format!(
+                "[[model.layer]]\ntop = 0.0\nvp = 1500.0\nvs = 0.0\nrho = 1000.0\n\
+                 [[model.layer]]\ntop = 30.0\nvp = 2000.0\nvs = {vs}\nrho = 2000.0\n\
+                 [[source]]\nposition = [60.0, 70.0, 60.0]\nexplosion = 1e12\n\
+                 wavelet = {{ kind = \"ricker\", frequency = 25.0 }}\n\
+                 [[source]]\nposition = [100.0, 90.0, 70.0]\nexplosion = 1e12\n\
+                 wavelet = {{ kind = \"ricker\", frequency = 25.0 }}"
+            )
+        };
+        let truth = survey(&layers("1350.0"), "");
+        let observed = || (0..3).map(|s| recorded(&truth.shot(s).unwrap())).collect();
+        fn host() -> Result<Box<dyn crate::cuda::Device>> {
+            Ok(Box::new(crate::cuda::Host::build()?))
+        }
+        let piped = || {
+            let (from_worker, to_inversion) = std::io::pipe().unwrap();
+            let (from_inversion, to_worker) = std::io::pipe().unwrap();
+            std::thread::spawn(move || {
+                serve(from_inversion, to_inversion, Compute::Cpu, "a thread").unwrap()
+            });
+            let remote = Remote::over("a thread", Box::new(from_worker), Box::new(to_worker));
+            remote.unwrap()
+        };
+        let run = |compute: Compute, others: Vec<Worker>, extra: &str| {
+            let cfg = survey(
+                &layers("1300.0"),
+                &format!("parameters = [\"vp\", \"vs\"]\n{extra}"),
+            );
+            let settings = cfg.inversion.clone().unwrap();
+            let mut inv =
+                Inversion::new_spread(&cfg, start(&cfg), observed(), &settings, compute, others)
+                    .unwrap();
+            let mut misfits = vec![inv.misfit()];
+            for _ in 0..2 {
+                misfits.push(inv.iterate().unwrap().expect("a step").misfit);
+            }
+            let bits = |v: &[f32]| v.iter().map(|x| x.to_bits()).collect::<Vec<_>>();
+            let g: Vec<u64> = inv.g.iter().map(|x| x.to_bits()).collect();
+            let strategy = inv.strategy();
+            (
+                strategy,
+                misfits,
+                g,
+                bits(&inv.model.vp),
+                bits(&inv.model.vs),
+            )
+        };
+        let alone = run(Compute::Cpu, Vec::new(), "reconstruct = false");
+        assert!(alone.1[2] < alone.1[0], "{:?}", alone.1);
+        let device = Worker::Here(Compute::Device(host));
+        let spread = run(
+            Compute::Cpu,
+            vec![device, Worker::Process(Box::new(piped()))],
+            "",
+        );
+        assert_eq!(spread, alone);
+        let cpu = Worker::Here(Compute::Cpu);
+        let spread = run(
+            Compute::Device(host),
+            vec![Worker::Process(Box::new(piped())), cpu],
+            "",
+        );
+        assert_eq!(spread, alone);
+
+        // A job that fails, here for a grid that isn't the model's, is reported, and the
+        // worker takes the next.
+        let worker = Worker::Process(Box::new(piped()));
+        let shot = truth.shot(1).unwrap();
+        let model = start(&shot);
+        let mut wrong = shot.clone();
+        wrong.grid.points[0] += 1;
+        let e = worker.forward(&wrong, &model, 7).unwrap_err();
+        assert!(format!("{e:#}").contains("grid"), "{e:#}");
+        let traces = worker.forward(&shot, &model, 7).unwrap();
+        let here = Worker::Here(Compute::Cpu)
+            .forward(&shot, &model, 0)
+            .unwrap();
+        assert_eq!(traces, here);
     }
 
     /// With `reconstruct` (the default) the gradient runs rebuild each forward wavefield
