@@ -119,6 +119,45 @@ pub fn hessian_product(
     curvature: impl FnOnce(&[Vec<f32>]) -> Result<Vec<Vec<f32>>>,
     checkpoint_every: Option<usize>,
 ) -> Result<Product> {
+    hessian_product_watched(
+        sim,
+        change,
+        adjoint_source,
+        curvature,
+        checkpoint_every,
+        |_, _, _| {},
+    )
+}
+
+/// One of the four wavefields of a Hessian product, as [`hessian_product_watched`] shows them.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Wavefield {
+    /// The forward run, u: the sources' field in the model as it is (the incident field).
+    Forward,
+    /// The Born run, δu: what the forward run scatters off the model's change, once.
+    Born,
+    /// The adjoint run, ũ: the residuals sent back from the receivers.
+    Adjoint,
+    /// The adjoint run's change, δũ (the second-order adjoint field): driven from the
+    /// receivers by the Born traces, which is all of it at zero residual, and from within
+    /// the medium by the adjoint run scattered off the model's change.
+    ChangedAdjoint,
+}
+
+/// [`hessian_product`], showing `watch` each wavefield after each step, without changing a
+/// bit of the product: the forward and Born runs as they first run, forward step n = 0, 1,
+/// …, and the adjoint run and its change as they run back, after the step that pairs with
+/// forward step n = N − 1, …, 0 (their velocities the adjoint of the forward velocities at
+/// (n + ½)·dt, as [`Adjoint::forward_step`] says). For pictures of the fields, such as the
+/// report's.
+pub fn hessian_product_watched(
+    sim: &mut Simulation,
+    change: &Change,
+    adjoint_source: impl FnOnce(&Receivers) -> Result<(f64, Vec<Vec<f32>>)>,
+    curvature: impl FnOnce(&[Vec<f32>]) -> Result<Vec<Vec<f32>>>,
+    checkpoint_every: Option<usize>,
+    mut watch: impl FnMut(Wavefield, usize, &Solver),
+) -> Result<Product> {
     let steps = sim.steps;
     let every = checkpoint_interval(steps, checkpoint_every);
     let mut scattering = Scattering::new(sim, change)?;
@@ -130,6 +169,8 @@ pub fn hessian_product(
             checkpoints.push([sim.solver.state(), scattering.solver.state()]);
         }
         scattering.advance(sim, true);
+        watch(Wavefield::Forward, n, &sim.solver);
+        watch(Wavefield::Born, n, &scattering.solver);
         if (n.is_multiple_of(100) || n + 1 == steps)
             && !(sim.solver.peak_velocity().is_finite()
                 && scattering.solver.peak_velocity().is_finite())
@@ -213,6 +254,8 @@ pub fn hessian_product(
                 |f| material.add_velocity(f, &ahead, back),
                 |f| material.add_stress(forward, f, &adjoint_step),
             );
+            watch(Wavefield::Adjoint, n, &adjoint.solver);
+            watch(Wavefield::ChangedAdjoint, n, &changed.solver);
             // S(u, ũ), as the gradient takes it; S(u, δũ); S(δu, ũ).
             let adjoint_strains = [&adjoint_strain, &strain];
             correlate(
@@ -933,5 +976,132 @@ impl Block {
             block.jacobian.push(traces);
         }
         Ok((block, traces))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::config::Config;
+
+    /// A small 2D run with a disc in a homogeneous solid: a force, two receivers.
+    fn small(disc_vs: f64) -> Simulation {
+        let cfg = Config::from_toml(&format!(
+            r#"
+            [grid]
+            points = [40, 1, 36]
+            spacing = 10.0
+            [time]
+            duration = 0.08
+            dt = 0.001
+            [boundary]
+            pml_width = 6
+            pml_vp_max = 2000.0
+            free_surface = false
+            [[model.layer]]
+            top = 0.0
+            vp = 2000.0
+            vs = 1100.0
+            rho = 2000.0
+            [[model.sphere]]
+            center = [200.0, 0.0, 220.0]
+            radius = 40.0
+            vp = 2000.0
+            vs = {disc_vs}
+            rho = 2000.0
+            [[source]]
+            position = [150.0, 0.0, 100.0]
+            force = [0.0, 0.0, 1e9]
+            wavelet = {{ kind = "ricker", frequency = 40.0 }}
+            [receivers]
+            components = ["vx", "vz"]
+            [[receivers.point]]
+            position = [120.0, 0.0, 90.0]
+            [[receivers.point]]
+            position = [260.0, 0.0, 90.0]
+            "#
+        ))
+        .unwrap();
+        Simulation::new(&cfg, std::path::Path::new(".")).unwrap()
+    }
+
+    /// Watching a product's wavefields changes no bit of it; the watcher sees each field at
+    /// every step, the forward pair forward in time and the adjoint pair back; and with no
+    /// residual it sees no adjoint field, while the Born field and the adjoint run's change
+    /// (all Gauss–Newton then) are there.
+    #[test]
+    fn watching_a_product_changes_nothing_and_shows_every_step() {
+        let mut observed = small(1000.0);
+        observed.run(None, false).unwrap();
+        let observed = observed.receivers.traces;
+        let start = small(1100.0);
+        let (steps, model) = (start.steps, start.solver.model.clone());
+        let len = model.vs.len();
+        let mut dvs = vec![0.0; len];
+        dvs[start.solver.grid.interior_idx(25, 0, 12)] = 50.0;
+        let zero = vec![0.0; len];
+        let change = Change::from_velocities(&model, [&zero, &dvs, &zero]);
+        let residuals = |r: &Receivers| {
+            let res: Vec<Vec<f32>> = r
+                .traces
+                .iter()
+                .zip(&observed)
+                .map(|(s, d)| s.iter().zip(d).map(|(s, d)| s - d).collect())
+                .collect();
+            Ok((1.0, res))
+        };
+        let silent =
+            |r: &Receivers| Ok((0.0, r.traces.iter().map(|t| vec![0.0; t.len()]).collect()));
+        let curvature = |d: &[Vec<f32>]| Ok(d.to_vec());
+
+        let plain =
+            hessian_product(&mut small(1100.0), &change, residuals, curvature, None).unwrap();
+        let mut seen: Vec<(Wavefield, usize, f32)> = Vec::new();
+        let watched = hessian_product_watched(
+            &mut small(1100.0),
+            &change,
+            residuals,
+            curvature,
+            None,
+            |w, n, s| seen.push((w, n, s.peak_velocity())),
+        )
+        .unwrap();
+        for (a, b) in [
+            (&plain.product, &watched.product),
+            (&plain.gradient, &watched.gradient),
+        ] {
+            assert_eq!(a.rho, b.rho);
+            assert_eq!(a.lambda, b.lambda);
+            assert_eq!(a.mu, b.mu);
+        }
+        let order = |which: Wavefield| -> Vec<usize> {
+            seen.iter().filter(|s| s.0 == which).map(|s| s.1).collect()
+        };
+        let ahead: Vec<usize> = (0..steps).collect();
+        let back: Vec<usize> = (0..steps).rev().collect();
+        assert_eq!(order(Wavefield::Forward), ahead);
+        assert_eq!(order(Wavefield::Born), ahead);
+        assert_eq!(order(Wavefield::Adjoint), back);
+        assert_eq!(order(Wavefield::ChangedAdjoint), back);
+        let peak = |seen: &[(Wavefield, usize, f32)], which: Wavefield| {
+            seen.iter()
+                .filter(|s| s.0 == which)
+                .fold(0.0f32, |m, s| m.max(s.2))
+        };
+        assert!(peak(&seen, Wavefield::Adjoint) > 0.0);
+
+        let mut quiet = Vec::new();
+        hessian_product_watched(
+            &mut small(1100.0),
+            &change,
+            silent,
+            curvature,
+            None,
+            |w, n, s| quiet.push((w, n, s.peak_velocity())),
+        )
+        .unwrap();
+        assert_eq!(peak(&quiet, Wavefield::Adjoint), 0.0);
+        assert!(peak(&quiet, Wavefield::Born) > 0.0);
+        assert!(peak(&quiet, Wavefield::ChangedAdjoint) > 0.0);
     }
 }
