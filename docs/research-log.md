@@ -5522,8 +5522,10 @@ cloud container's 4 cores):
 Every measure falls with the spacing: faster than first order from 100 to 50 m, about first
 order below for L2 and PM, slower for EM. The peaks are 1.50, 1.44 and 1.31 m/s. The
 times are one run's. Three runs the same day, on main's sources as they moved, gave the
-same traces byte for byte and took 15–18, 69–86, 199–260, 891–1047 and 2689–2808 s: the
-cloud container's speed varies by up to 30%, so read its times loosely.
+same traces byte for byte. A fourth on 1 December, after set-up and misfits took `exp`, `sin`
+and `cos` from the pure-Rust `libm`, moved the traces by at most $7 \times 10^{-13}$ of their
+peaks and no misfit in its sixth figure. The four took 15–19, 69–86, 199–260, 891–1047 and
+2689–2949 s: the cloud container's speed varies by up to 30%, so read its times loosely.
 
 **Results: the limit is not the reference** (`benchmarks/loh1-limit`). The traces at 33.3
 and 25 m differ from each other by 2.0 / 1.6 / 1.5% (L2), less than either differs from the
