@@ -1,0 +1,32 @@
+# LOH.1 run by a second code, SW4 v3.0 (examples/loh1/sw4.sh fetches and builds it), on one
+# grid at 100 and 50 m and with a finer grid in the layer, against the same reference as
+# benchmarks/loh1. loh1-sw4.py writes each run's SW4 input, runs it on every core and
+# reduces the station 10 km from the epicentre as loh1.py does. About 55 minutes on four
+# cores; the box the test describes (wide100) needs 5 GiB. It never runs this solver.
+
+title = "LOH.1 run by SW4, a second code"
+tier = "study"
+needs = "SW4 v3.0, built by examples/loh1/sw4.sh: the network once, git, an MPI C++ compiler, BLAS and LAPACK"
+solver = false
+depends = ["examples/loh1/fetch.sh", "examples/loh1/sw4.sh", "report/experiments/benchmarks/loh1.py", "report/reportlib"]
+
+[[command]]
+run = "examples/loh1/fetch.sh"
+
+[[command]]
+run = "examples/loh1/sw4.sh"
+
+[[command]]
+run = "python3 report/experiments/benchmarks/loh1-sw4.py run {raw} s100"
+
+[[command]]
+run = "python3 report/experiments/benchmarks/loh1-sw4.py run {raw} m50"
+
+[[command]]
+run = "python3 report/experiments/benchmarks/loh1-sw4.py run {raw} s50"
+
+[[command]]
+run = "python3 report/experiments/benchmarks/loh1-sw4.py run {raw} wide100"
+
+[[command]]
+run = "python3 report/experiments/benchmarks/loh1-sw4.py reduce {raw} {data} s100 m50 s50 wide100"
