@@ -5729,6 +5729,30 @@ the CPU's arithmetic, since without a card such a test passes idly. The CPU's 20
 byte for byte those of the run at 8a6cab0, before the CPU's rows became generic over the
 arithmetic (`--fma`) and before the card's step gained the Born run's hooks.
 
+*Rerun on the pure-Rust maths library* (2026-12-01, main's 5230cf5 merged: set-up and
+misfits take `exp`, `sin` and `cos` from `libm`). All fifteen experiments were rerun.
+`absorbing-layers` and `dispersion` kept every byte but their provenance. Elsewhere values
+moved in their last digits. The drain's residue at order 8 moved in its fourth (after
+10,000 steps), and the 2D and 3D orders by at most 0.005. Lamb with the slope, the
+interface, the time study and the kernels' finest grid moved in their fifth or sixth. The
+identities' 2D
+walls-and-water case moved most, as round-off and the extrapolation's error do: Born's ρ
+$8.1 \times 10^{-5}$ to $9.8 \times 10^{-5}$, its transpose $9.9 \times 10^{-8}$ to
+$1.7 \times 10^{-7}$, the Hessian's product $3.5 \times 10^{-5}$ to $3.8 \times 10^{-5}$, and
+the block against the products $7.2 \times 10^{-8}$ to $1.7 \times 10^{-7}$ (each above the
+number in its test's doc comment; every test passes). On gauss's card the velocity traces'
+hashes moved, the same through the CPU, CUDA and OpenCL, and all 40 comparisons and seven
+card tests still pass.
+
+*The kernel of $v_s$ on a plane* (2026-12-01, `fig:verification:kernels-plane`): on the
+coarsest grid (20 m, 73 × 37 nodes, 2579 compared), the solver's kernel differs from the
+exact one at the nodes by 5.7% of its norm, and from the exact one sampled alike by 0.27%.
+Node by node the largest differences sit about 100 m beside the source and the receiver,
+where the kernel changes most from one node to the next. Sampled alike, what remains is a
+band along the path with the kernel's own sign: on the line between the two the solver's
+kernel is 0.30–0.36% stronger, and off the first Fresnel zone the difference is small and
+of either sign.
+
 **Decision.** The studies stay ignored tests that the report's generator runs; their
 reduced results are `report/data/verification/`, and `report/sections/verification.tex`
 reads every number from them. A convergence study here uses a wavelet delayed by $1.6/f_0$
@@ -5740,7 +5764,8 @@ the default free surface; the report states its order as measured, 1.1–1.5, no
 `out/report/<study>/` (`just verification` all twelve, about 75 minutes on 4 cores, of which
 `convergence_in_time` 32 and `convergence_in_space` 23). For the report's data: `just
 report-run verification/<name>` at a clean commit, or `just report-run --stale`.
-`verification/kernels` is `by_grid_spacing` of `tests/gradient_accuracy.rs` (17 minutes).
+`verification/kernels` is `by_grid_spacing` of `tests/gradient_accuracy.rs` (16 minutes),
+then `kernels.py`, which draws the plane of the S kernel from the raw CSV the test leaves.
 `verification/gpu` needs an NVIDIA card with its driver, NVRTC and OpenCL (2.4 minutes on
 gauss). Build in the container (`cargo build --release && cargo test --release --lib
 --no-run`), then on the host `PATH=$PWD/target/release:$PATH python3 report/report.py run
