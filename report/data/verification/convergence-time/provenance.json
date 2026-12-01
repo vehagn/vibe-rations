@@ -2,35 +2,35 @@
   "experiment": "verification/convergence-time",
   "title": "Convergence in time: the misfit by time step, with the time error kept and removed",
   "tier": "study",
-  "commit": "786f5e3289f4946a6fe2d041be88e3993ff0b3d0",
-  "commit_date": "2026-11-30T23:01:51+00:00",
+  "commit": "0edb03696750b3cf2ea0fa3ed745bb9ce8d8c88d",
+  "commit_date": "2026-12-01T10:37:15+00:00",
   "dirty": [],
   "sources": {
-    "src": "9e9fee1bb50a1c05b4f2dd765eb374d62d9e0de1",
-    "Cargo.toml": "107f038e16b2b27e296fe506d55fbbfaf89aef8c",
-    "Cargo.lock": "efddc5699461ceb705d12d4c5ed663d76e18a97e",
+    "src": "c34adef81ffa77caa8da7daeee723bbc5979aaf0",
+    "Cargo.toml": "ba6a5938932989d0bd44503b44c3337394835fd5",
+    "Cargo.lock": "baae44c805479602680493328009c714cf16981e",
     "rust-toolchain.toml": "16b999867609bbdf6a9de66fae29f9460fc9ec8b",
     "report/experiments/verification/convergence-time.toml": "c9864eb3ba47615c0ded7c0e65259b9207dd7508",
     "tests/verification.rs": "795cb1836f6575617c98124a5b997629498b534e",
     "tests/common": "6fb0a911d5c7ed727a3ad4a295a56863a236464d"
   },
-  "date": "2026-11-30T23:27:59Z",
+  "date": "2026-12-01T11:22:42Z",
   "machine": {
     "label": "",
-    "cpu": "Intel(R) Xeon(R) Processor @ 2.10GHz",
+    "cpu": "Intel(R) Xeon(R) Processor @ 2.30GHz",
     "architecture": "x86_64",
     "threads": 4,
     "memory_gib": 15.7,
-    "system": "Linux 6.18.44-fc-v880"
+    "system": "Linux 6.18.44-fc-v1045"
   },
   "toolchain": "rustc 1.99.1 (58cf8f9c3 2026-10-13)",
   "commands": [
     {
       "run": "cargo test --release --test verification convergence_in_time -- --ignored --exact --nocapture --test-threads 1",
-      "seconds": 1579.8
+      "seconds": 1449.7
     }
   ],
-  "seconds": 1579.8,
+  "seconds": 1449.7,
   "files": {
     "time-kept.csv": {
       "bytes": 212,
@@ -42,15 +42,15 @@
     },
     "time-removed.csv": {
       "bytes": 116,
-      "sha256": "3bbe8e6ebb2b876c7883e22bc6144d11d9ff06b93c71521183c57515e2603eb5"
+      "sha256": "91bed69fd85d9341e61b5154ad95bb4f35ac279bf994774f9cbadca64766b626"
     },
     "time.csv": {
       "bytes": 557,
-      "sha256": "10bd037db1fc0f54eb27faabb84a70f2259dc6cc3f81e2f6828d247c1cb39f25"
+      "sha256": "5f7e283c04672c57cc88e03c857e967a454f95e9840307c40c5332ffcb653b1a"
     },
     "values.json": {
       "bytes": 269,
-      "sha256": "0ea4a3ecceb5764ea80ca13c9bc06df0a03e52366c7f36a740b60f6126151f2f"
+      "sha256": "d2376a7b0f9b7440b3dc80ba99f2a12a810d97a7853694eca6541ed7655d0928"
     }
   }
 }
