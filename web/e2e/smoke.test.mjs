@@ -378,7 +378,11 @@ test("an example in files opened first gets its memory in the list too", SLOW, (
     );
     const [, memory] = (await label("marmousi2-2d.toml")).match(/^Marmousi2 2D · 34 k nodes · ([^·]+)$/);
     assert.match(await page.textContent("#memory-total"), new RegExp(`^Memory: ${memory.replace(".", "\\.")} of `));
-    assert.match(await label("marmousi2-50m.toml"), /^Marmousi2 50 m 3D · /);
+    // The other examples' texts are fetched one at a time after the set-up, and may still be
+    // on their way: each is sized as it comes.
+    await lib.waitUntil(page, "Marmousi2 50 m's size in the list", () =>
+      /^Marmousi2 50 m 3D · /.test(document.querySelector('#example option[value="marmousi2-50m.toml"]').textContent),
+    );
   }),
 );
 
