@@ -2,57 +2,57 @@
   "experiment": "benchmarks/models",
   "title": "Marmousi2 on the solver's grid",
   "tier": "heavy",
-  "commit": "8cb1d0680932033725e169a40019aaa66c905e1d",
-  "commit_date": "2026-11-30T21:52:16+00:00",
+  "commit": "e19ba6a0a71f6c4b0e1d87ad26caac7a0dfbe3ba",
+  "commit_date": "2026-12-01T10:15:30+00:00",
   "dirty": [],
   "sources": {
-    "src": "9e9fee1bb50a1c05b4f2dd765eb374d62d9e0de1",
-    "Cargo.toml": "107f038e16b2b27e296fe506d55fbbfaf89aef8c",
-    "Cargo.lock": "efddc5699461ceb705d12d4c5ed663d76e18a97e",
+    "src": "c34adef81ffa77caa8da7daeee723bbc5979aaf0",
+    "Cargo.toml": "ba6a5938932989d0bd44503b44c3337394835fd5",
+    "Cargo.lock": "baae44c805479602680493328009c714cf16981e",
     "rust-toolchain.toml": "16b999867609bbdf6a9de66fae29f9460fc9ec8b",
-    "report/experiments/benchmarks/models.py": "16c094bd329bd32fc7154b6985037ebf0dd315b8",
+    "report/experiments/benchmarks/models.py": "173f7925e914bd4d0aa8637f15641ecc6035c37f",
     "report/experiments/benchmarks/models.toml": "17cce2cf894ef44cc1068260ef1b19cc0f3d6885",
     "examples/marmousi2/convert.sh": "1dde320d56567b868a4324446d8036944c04d4cd",
     "examples/marmousi2/marmousi2.sha256": "117c654363cb8c5b271344108f24e0fcc1eea0c0",
-    "report/reportlib": "211ac04682f97ee04e7dfbd517394073ddb03fdb"
+    "report/reportlib": "33025e56347e91e721448b667d40a67e87b3cabf"
   },
-  "date": "2026-11-30T21:55:07Z",
+  "date": "2026-12-01T10:15:43Z",
   "machine": {
     "label": "",
     "cpu": "Intel(R) Xeon(R) Processor @ 2.10GHz",
     "architecture": "x86_64",
     "threads": 4,
     "memory_gib": 15.7,
-    "system": "Linux 6.18.44-fc-v880"
+    "system": "Linux 6.18.44-fc-v1045"
   },
   "toolchain": "rustc 1.99.1 (58cf8f9c3 2026-10-13)",
   "commands": [
     {
       "run": "python3 report/experiments/benchmarks/models.py report/data/benchmarks/models",
-      "seconds": 1.1
+      "seconds": 0.9
     }
   ],
-  "seconds": 1.1,
+  "seconds": 0.9,
   "files": {
     "marmousi2_rho.png": {
-      "bytes": 42044,
-      "sha256": "9fb2cff713ae203babb6a82fcdcc9af5d974140c15de6e004cc8cc1967f10e6b"
+      "bytes": 50883,
+      "sha256": "116993fd1a90022453dee46a08178c9da12e749e08b926fbb33b11767e8e5c38"
     },
     "marmousi2_vp.png": {
-      "bytes": 50420,
-      "sha256": "dfd7006f339c8bd191f7b7a9115e9356784151d11ef76e10625d4454c6e270f6"
+      "bytes": 50172,
+      "sha256": "3f4ffefd155aba2b1a6aaaaf4e2a1ab679df753c69eaba0f94c61af445b33a0a"
     },
     "marmousi2_vp_start.png": {
-      "bytes": 24001,
-      "sha256": "2bfa37584b2e11e9cc016b8b7d969ea1a7db6f7d884431f3c51d3231eff9ea19"
+      "bytes": 24690,
+      "sha256": "df083c480d65170157f46c041154d8aedaf904062f1ac9ff38745a12fde1a912"
     },
     "marmousi2_vs.png": {
-      "bytes": 50985,
-      "sha256": "728a23ed9846f021bbcb9e0d39cc670112556697f655f3c687b5ccbbfcda6476"
+      "bytes": 50968,
+      "sha256": "5849d9cadd366a90d5b6fe70ed43066c30422caa24664d0c9af1f8a85cc225a3"
     },
     "marmousi2_vs_start.png": {
-      "bytes": 23894,
-      "sha256": "202bee5c7df56d35402365f73668b12bfdc379a6e6059e9a64f375cc859af316"
+      "bytes": 24001,
+      "sha256": "9b4f6eefc9ab422963d0349d47a606338376abe04c9eafccf93fafdb21416dbe"
     },
     "profile.csv": {
       "bytes": 5601,

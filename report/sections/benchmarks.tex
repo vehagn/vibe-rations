@@ -101,7 +101,8 @@ as a held-out part, which we use to check what was tuned on the centre.
         xticklabel={\pgfmathparse{\tick/1000}\pgfmathprintnumber{\pgfmathresult}},
         yticklabel={\pgfmathparse{\tick/1000}\pgfmathprintnumber{\pgfmathresult}},
         colormap name=viridis, colorbar,
-        colorbar style={width=2.5mm, y dir=normal, ytick distance=1000, scaled ticks=false,
+        colorbar style={width=2.5mm, axis equal image=false, y dir=normal, ytick distance=1000,
+          scaled ticks=false,
           yticklabel={\pgfmathparse{\tick/1000}\pgfmathprintnumber{\pgfmathresult}},
           tick label style={font=\footnotesize}, label style={font=\footnotesize}},
       ]
@@ -128,7 +129,7 @@ as a held-out part, which we use to check what was tuned on the centre.
   \end{tikzpicture}
   \caption{Marmousi2 as the solver's grid holds it at \qty{25}{m}, with the P velocity
     (top), the S velocity (middle), and the density (bottom). The dashed lines bound the
-    western and central parts that the inversions use. Note the pale band under the seafloor
+    western and central parts that the inversions use. Note the dark band under the seafloor
     in the middle panel, where the S velocity is about a quarter of the P velocity.
     \source{benchmarks/models}}
   \label{fig:benchmarks:marmousi2}
@@ -337,6 +338,48 @@ and \valqty[round-mode=places,round-precision=1]{benchmarks/loh1/h50_gib}{GiB}.
     solver on the \qty{50}{m} grid, the frequency--wavenumber reference, and their
     difference. The vertical axis points down. \source{benchmarks/loh1}}
   \label{fig:benchmarks:loh1-traces}
+\end{figure}
+
+\Cref{fig:benchmarks:loh1-surface} shows the same run's vertical velocity over the whole
+free surface. The source radiates in four lobes, and the stations lie inside one of them,
+away from the nodal lines.
+
+\begin{figure}[htb]
+  \centering
+  \begin{tikzpicture}
+    \begin{groupplot}[
+        group style={group size=3 by 1, horizontal sep=0.6em, y descriptions at=edge left},
+        width=0.31\linewidth, axis equal image, enlargelimits=false, grid=none, axis on top,
+        xmin=\val{benchmarks/loh1/surface_x0_km}, xmax=\val{benchmarks/loh1/surface_x1_km},
+        ymin=\val{benchmarks/loh1/surface_y0_km}, ymax=\val{benchmarks/loh1/surface_y1_km},
+        xtick distance=4, ytick distance=4, xlabel={$x$ (km)}, ylabel={$y$ (km)},
+        tick label style={font=\scriptsize}, label style={font=\footnotesize},
+        title style={font=\footnotesize},
+        colormap name=vrdiverging, point meta min=-1, point meta max=1,
+      ]
+      \newcommand{\surfacepanel}[2]{%
+        \nextgroupplot[title={$t = \valqty[round-mode=places,round-precision=1]%
+          {benchmarks/loh1/surface_#1_time}{s}$}, #2]
+        \addplot graphics[xmin=\val{benchmarks/loh1/surface_x0_km},
+          xmax=\val{benchmarks/loh1/surface_x1_km}, ymin=\val{benchmarks/loh1/surface_y0_km},
+          ymax=\val{benchmarks/loh1/surface_y1_km}] {\data/benchmarks/loh1/surface_#1.png};
+        \addplot[only marks, mark=triangle*, mark size=1.5pt, black, point meta=none,
+          samples at={1,...,10}] ({3 + 0.6*x}, {3 + 0.8*x});
+        \node[star, star points=5, fill=black, inner sep=1.1pt] at (axis cs:3,3) {};
+      }
+      \surfacepanel{a}{}
+      \surfacepanel{b}{}
+      \surfacepanel{c}{colorbar, colorbar style={ylabel={$v_z$ over its largest size},
+        ytick={-1,0,1}}}
+    \end{groupplot}
+  \end{tikzpicture}
+  \caption{The vertical velocity on the free surface of LOH.1 at three times, from the run on
+    the \qty{50}{m} grid, with the absorbing layers cut away. The star is the epicentre, the
+    triangles are the ten stations, and positive is down. Each picture is on its own scale,
+    symmetric about zero. Unlike the traces, the pictures still hold the time error that
+    \cref{sec:numerics:tdt} removes. Note the nodal lines along $x$ and $y$ through the
+    epicentre, which part the strike-slip source's four lobes. \source{benchmarks/loh1}}
+  \label{fig:benchmarks:loh1-surface}
 \end{figure}
 
 \Cref{tab:benchmarks:loh1-grids} and \cref{fig:benchmarks:loh1-convergence} show the same

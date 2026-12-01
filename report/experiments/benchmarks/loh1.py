@@ -9,7 +9,8 @@ grids and with the settings changed one at a time.
 `vibe-rations run` and notes how long that took. `reduce` compares the velocity at the station
 10 km from the epicentre with the reference (examples/loh1/fetch.sh fetches it), as the
 L2 misfit and as the envelope and phase misfits of Kristeková et al. (2006), and writes the
-tables, curves and values the report shows.
+tables, curves and values the report shows, with pictures of the surface's vertical velocity
+from the run at 50 m.
 """
 
 import cmath
@@ -38,6 +39,17 @@ BAND = (0.25, 5.0)
 FREQUENCIES = 40
 # The Morlet wavelet's frequency, as Kristeková et al. take it.
 OMEGA0 = 6.0
+# The times (s) of the pictures of the free surface's vertical velocity, from the run that
+# keeps it (`surface` below), and the run's snapshot of that plane, kept every second.
+PICTURES = {"a": 2.0, "b": 4.0, "c": 6.0}
+SURFACE = """[[snapshot]]
+field = "vz"
+plane = "xy"
+at = 0.0
+interval = 1.0
+formats = ["npy"]
+
+"""
 
 # What each variant changes in the example: the spacing (m), and optionally the distance from
 # the source and the last station to the box's sides (`margin`, 3 km in the example) with
@@ -47,7 +59,7 @@ OMEGA0 = 6.0
 VARIANTS = {
     "h100": {"spacing": 100.0, "label": "100 m"},
     "h67": {"spacing": 200.0 / 3.0, "label": "66.7 m"},
-    "h50": {"spacing": 50.0, "label": "50 m (the example)"},
+    "h50": {"spacing": 50.0, "label": "50 m (the example)", "surface": True},
     "h33": {"spacing": 100.0 / 3.0, "label": "33.3 m"},
     "h25": {"spacing": 25.0, "label": "25 m"},
     "wide100": {
@@ -112,6 +124,9 @@ def configuration(name: str) -> str:
         swap(r"^\[\[model\.layer\]\]\ntop = 0\.0$", variant["model"] + "[[model.layer]]\ntop = 0.0")
     if "scheme" in variant:
         text += "\n[scheme]\n" + variant["scheme"]
+    # A snapshot only reads the wavefield, so the run's traces stay as they are.
+    if variant.get("surface"):
+        swap(r"^\[output\]$", SURFACE + "[output]")
     return f"# {name}: examples/loh1.toml as report/experiments/benchmarks/loh1.py changed it\n\n{text}"
 
 
@@ -346,7 +361,39 @@ def reduce(raw: Path, data: Path, names: list[str]) -> None:
             "peak_v": max(abs(x) for x in exact["v"]),
         }
     )
+    for name in names:
+        if VARIANTS[name].get("surface"):
+            values.update(pictures(raw / name, data))
     reportlib.write_values(data, values)
+
+
+def pictures(directory: Path, data: Path) -> dict[str, float]:
+    """The free surface's vertical velocity at the times of PICTURES, without the absorbing
+    layers and with y up, each in the diverging colour map scaled to its own largest value;
+    and the values a figure needs to place them, with the picture's edges in km."""
+    facts = json.loads((directory / "run.json").read_text())
+    dt, h, layer = facts["dt"], facts["spacing"][0], facts["pml_width"]
+    nx, ny, _ = facts["points"]
+    stills = sorted((directory / "snapshots").glob("vz_xy0_*.npy"))
+    values = {
+        "surface_x0_km": layer * h / 1000,
+        "surface_x1_km": (nx - 1 - layer) * h / 1000,
+        "surface_y0_km": layer * h / 1000,
+        "surface_y1_km": (ny - 1 - layer) * h / 1000,
+    }
+    for label, seconds in PICTURES.items():
+        best = min(stills, key=lambda p: abs(int(p.stem.rsplit("_", 1)[1]) * dt - seconds))
+        shape, field = reportlib.load_npy(best)
+        assert list(shape) == [ny, nx], f"{best}: shape {shape}"
+        rows = [
+            [field[j * nx + i] for i in range(layer, nx - layer)]
+            for j in range(ny - 1 - layer, layer - 1, -1)
+        ]
+        peak = max(abs(x) for row in rows for x in row)
+        reportlib.write_png(data / f"surface_{label}.png", rows, -peak, peak, "diverging")
+        values[f"surface_{label}_time"] = int(best.stem.rsplit("_", 1)[1]) * dt
+        values[f"surface_{label}_peak"] = peak
+    return values
 
 
 if __name__ == "__main__":
