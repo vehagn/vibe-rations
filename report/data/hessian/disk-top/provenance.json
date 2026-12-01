@@ -1,0 +1,433 @@
+{
+  "experiment": "hessian/disk-top",
+  "title": "What the Hessian adds: a disk with shots on the top alone",
+  "tier": "heavy",
+  "commit": "9ec6ec8ac88c03cdeb87d71d83b28d8ebbec2791",
+  "commit_date": "2026-12-01T09:46:26Z",
+  "dirty": [],
+  "sources": {
+    "src": "c34adef81ffa77caa8da7daeee723bbc5979aaf0",
+    "Cargo.toml": "ba6a5938932989d0bd44503b44c3337394835fd5",
+    "Cargo.lock": "baae44c805479602680493328009c714cf16981e",
+    "rust-toolchain.toml": "16b999867609bbdf6a9de66fae29f9460fc9ec8b",
+    "report/experiments/hessian/disk-top.toml": "e1bdcdb8d18219264ad6094ea7a3ff5af0f15fad",
+    "tests/hessian_disk.rs": "713a1f9fee067ffdaad7e382b6948052c72c3814",
+    "report/experiments/hessian/disk.py": "89acfd9dcefbdcf92ae90dc317b3a8f4aec795aa",
+    "report/reportlib": "33025e56347e91e721448b667d40a67e87b3cabf"
+  },
+  "date": "2026-12-01T11:34:23Z",
+  "machine": {
+    "label": "M1 Max",
+    "cpu": "Apple M1 Max",
+    "architecture": "arm64",
+    "threads": 10,
+    "memory_gib": 32.0,
+    "system": "Darwin 27.2.0"
+  },
+  "toolchain": "rustc 1.99.1 (58cf8f9c3 2026-10-13)",
+  "commands": [
+    {
+      "run": "python3 report/experiments/hessian/disk.py run report/build/raw/hessian/disk-top top 1",
+      "seconds": 6176.0
+    },
+    {
+      "run": "python3 report/experiments/hessian/disk.py reduce report/build/raw/hessian/disk-top report/data/hessian/disk-top top",
+      "seconds": 1.1
+    }
+  ],
+  "seconds": 6177.1,
+  "files": {
+    "adaptive.csv": {
+      "bytes": 605,
+      "sha256": "1752ff9624e4c61f8bc754abc5f16b409157bc2036637d93ac78a181eb2d79e2"
+    },
+    "blocks.csv": {
+      "bytes": 1756,
+      "sha256": "64a09da124c668464ec066a41f8d0266513d2e30efe663711ae4bf7b826ed726"
+    },
+    "column-top_20_psf-start-full-rho-rho.png": {
+      "bytes": 5936,
+      "sha256": "eabd902491032983782176733e57088c838807f6a8fb4cddfddb3c5c5750fd0b"
+    },
+    "column-top_20_psf-start-full-rho-vp.png": {
+      "bytes": 2266,
+      "sha256": "ab3aaf5734e224780b426d9c9977b4e07a4096d76a18d11e2a2ff5329b36766c"
+    },
+    "column-top_20_psf-start-full-rho-vs.png": {
+      "bytes": 5839,
+      "sha256": "b01115f6ff4fcaea1ef8ce5764c6164fbe1bd909101ce38a5340218fdc1f705f"
+    },
+    "column-top_20_psf-start-full-vp-rho.png": {
+      "bytes": 8350,
+      "sha256": "8bbac05e4286e3510d37c6c76c4214a7bbb9d4b50d293b07cebf3e37b3d78a9a"
+    },
+    "column-top_20_psf-start-full-vp-vp.png": {
+      "bytes": 6254,
+      "sha256": "f5bcdebe03f18d1717d13b3e0dfdd90f168465d1c08d8bdf5d70350a3068c5de"
+    },
+    "column-top_20_psf-start-full-vp-vs.png": {
+      "bytes": 7807,
+      "sha256": "3e0ffbfaa6d4386e2f4d2398df0be0a46f53a972226a315a2246e9c69c739ba5"
+    },
+    "column-top_20_psf-start-full-vs-rho.png": {
+      "bytes": 5862,
+      "sha256": "2fa081bade6f8231e57e32c75dfc348f55faffa41ecd54a58b92ffb1284e7b64"
+    },
+    "column-top_20_psf-start-full-vs-vp.png": {
+      "bytes": 1802,
+      "sha256": "bbad00c493e3c2a064fbd9d91d5140b99a81d20a8242a21884b64db27ee988bb"
+    },
+    "column-top_20_psf-start-full-vs-vs.png": {
+      "bytes": 5916,
+      "sha256": "dbdfc0bb4b7ea6386938527dd3f3133ba5fb95f1e52c22d6e9e524ac384ea129"
+    },
+    "column-top_20_psf-start-gn-rho-rho.png": {
+      "bytes": 5813,
+      "sha256": "33bca20a402a534170c6855454c4547d36dc14b6cc6620a3a5e8fa1429df4abe"
+    },
+    "column-top_20_psf-start-gn-rho-vp.png": {
+      "bytes": 2125,
+      "sha256": "12ae5e53a53bb1512b37f4c1c67891357865a7a95d75f086d89a474dc6c1cadd"
+    },
+    "column-top_20_psf-start-gn-rho-vs.png": {
+      "bytes": 5668,
+      "sha256": "ecc5f5aab6fbedf820612f63815d352f4ee119d775082ab9af947897173e0ebd"
+    },
+    "column-top_20_psf-start-gn-vp-rho.png": {
+      "bytes": 7447,
+      "sha256": "3bbe5c65b70d5ae37af2696a77bc6cf897545acccf08bf014966ec07cc698615"
+    },
+    "column-top_20_psf-start-gn-vp-vp.png": {
+      "bytes": 5635,
+      "sha256": "6d8225ad97885dc5839635805f5d9c2e2b27492ee25efb112ae7ad8ddcc4effa"
+    },
+    "column-top_20_psf-start-gn-vp-vs.png": {
+      "bytes": 6654,
+      "sha256": "65916cc40c350deee5165efbe33ae43e1c9f3a4c1a46ec172f773c31ac3eb54b"
+    },
+    "column-top_20_psf-start-gn-vs-rho.png": {
+      "bytes": 5769,
+      "sha256": "8fd208e6fb8a663de5ddc9cf82fb40284facc7cfd7f14041137c38cc9262eb56"
+    },
+    "column-top_20_psf-start-gn-vs-vp.png": {
+      "bytes": 1734,
+      "sha256": "8032e97f410f725a7683d530355190633f88e3b29729dbbcce79987b4477c24a"
+    },
+    "column-top_20_psf-start-gn-vs-vs.png": {
+      "bytes": 5749,
+      "sha256": "53e68d93a5cb8d50a89d5528ff09a16988782d4e4d49e77c856982bd7609ea76"
+    },
+    "column-top_20_psf-truth-gn-rho-rho.png": {
+      "bytes": 5037,
+      "sha256": "4ba270d0b147ea2c7c04ad6f503ab30e3ae89d1493dfe987fe1cb14aebf8bd30"
+    },
+    "column-top_20_psf-truth-gn-rho-vp.png": {
+      "bytes": 1607,
+      "sha256": "0eb7e95bb74b71d3e0659ef4788c93fe4d04642bee399e8f1a12e4b040e37a95"
+    },
+    "column-top_20_psf-truth-gn-rho-vs.png": {
+      "bytes": 5201,
+      "sha256": "dfd2e295bad243cc44cf6a4057a5e36cfe4913992e1b524d659daeeaa02325ef"
+    },
+    "column-top_20_psf-truth-gn-vp-rho.png": {
+      "bytes": 9263,
+      "sha256": "5e13296d9df60795b27471e9346187b8a7ddd258e78294f43e1c297a406161c1"
+    },
+    "column-top_20_psf-truth-gn-vp-vp.png": {
+      "bytes": 7649,
+      "sha256": "80a474d29ca016e96cb39fba125561310d937f74962832fb3c657bbbf2293985"
+    },
+    "column-top_20_psf-truth-gn-vp-vs.png": {
+      "bytes": 8188,
+      "sha256": "4666690c5c739dec0da4d6ae2960e44aeaf088b9d674b17e227cf15eb796b4b0"
+    },
+    "column-top_20_psf-truth-gn-vs-rho.png": {
+      "bytes": 4383,
+      "sha256": "738e6984c440ef7a677a88ad1394f3918cf7962bbaf724e457853e68957f8dff"
+    },
+    "column-top_20_psf-truth-gn-vs-vp.png": {
+      "bytes": 891,
+      "sha256": "b89e7a54f1205eaafb3671888e07665ca7a08f82eb4b1893baa981628d6a7bdd"
+    },
+    "column-top_20_psf-truth-gn-vs-vs.png": {
+      "bytes": 4501,
+      "sha256": "8d58a7227b48b920a8a2e186e6a322fc077c868fea4c7bd7d6c4df7b987f7c5d"
+    },
+    "column-top_2_psf-start-full-rho-rho.png": {
+      "bytes": 5742,
+      "sha256": "e848a4b9192f5f3a0fa43f4deeea75d36f3853761b7c239554608b071f0459c7"
+    },
+    "column-top_2_psf-start-full-rho-vp.png": {
+      "bytes": 2066,
+      "sha256": "7e38eb3e8458b93bacfb74b339645900e54c890f5794bc08b5515c5283798822"
+    },
+    "column-top_2_psf-start-full-rho-vs.png": {
+      "bytes": 5810,
+      "sha256": "b10856f6b3cac3658b5b016492c5b8a26feb60a7004b2347228e1bd100b1b34d"
+    },
+    "column-top_2_psf-start-full-vp-rho.png": {
+      "bytes": 7915,
+      "sha256": "84fd97fffe8d5b17ed775a0c312d5610afe4237f48c27aa065faa366d036a4ae"
+    },
+    "column-top_2_psf-start-full-vp-vp.png": {
+      "bytes": 5993,
+      "sha256": "7f2bba731c42261424e8b5632a2a7a03f97c5822b10cc24e5c72145840889987"
+    },
+    "column-top_2_psf-start-full-vp-vs.png": {
+      "bytes": 6975,
+      "sha256": "40b32b2cf0b5ceb20bfd21d0765088daf086e316246e8bec1a9e10a210462658"
+    },
+    "column-top_2_psf-start-full-vs-rho.png": {
+      "bytes": 5725,
+      "sha256": "2e8401c5f95ec9b156777c609ac6c04b6141a5f0cb8616d39ec05af1129bac35"
+    },
+    "column-top_2_psf-start-full-vs-vp.png": {
+      "bytes": 1612,
+      "sha256": "ccb5d33e5b6907f03c7a8d34494f512aa42edbc7ebc0c2ce05d44586cd12a9a5"
+    },
+    "column-top_2_psf-start-full-vs-vs.png": {
+      "bytes": 6034,
+      "sha256": "9d81362c5a4f37c51156300ff08553392e2179e3ff5c1c768832db51c1f0df0b"
+    },
+    "column-top_2_psf-start-gn-rho-rho.png": {
+      "bytes": 5739,
+      "sha256": "a654bfe93f3674020ca48e9cc077663b3251c84cdcf5ca66530ff6e4833f48ba"
+    },
+    "column-top_2_psf-start-gn-rho-vp.png": {
+      "bytes": 2043,
+      "sha256": "ded66e5527697d5cfe657ae9a87976110d01b417081077bf17c7cb55349b7bac"
+    },
+    "column-top_2_psf-start-gn-rho-vs.png": {
+      "bytes": 5837,
+      "sha256": "34c08e8b532984cf2a09ffc81c4f5b95a04e1c6c0c51dff671cd0aa9e5c9a676"
+    },
+    "column-top_2_psf-start-gn-vp-rho.png": {
+      "bytes": 7592,
+      "sha256": "a40151e6bc716062dc9c0867a551ed8ac177e801bf4f2cc0568dd6d8b4f8120d"
+    },
+    "column-top_2_psf-start-gn-vp-vp.png": {
+      "bytes": 5639,
+      "sha256": "1fd3ee0627ce7c17ac85a078e460f92ab065fc03a51521845972e4fb6d60724a"
+    },
+    "column-top_2_psf-start-gn-vp-vs.png": {
+      "bytes": 6618,
+      "sha256": "ae325239d03e75249f02b5a2d125973fddffcc93cfc68728d8cdb079dd55e9f1"
+    },
+    "column-top_2_psf-start-gn-vs-rho.png": {
+      "bytes": 5709,
+      "sha256": "b438fce836d571bc801cf27e859e17c6ea377ab65ecf42f2379c22697693ced1"
+    },
+    "column-top_2_psf-start-gn-vs-vp.png": {
+      "bytes": 1576,
+      "sha256": "d3fe789505a4821fb2991d55958a6c112503286f22c6677798bb7cb426c828e4"
+    },
+    "column-top_2_psf-start-gn-vs-vs.png": {
+      "bytes": 6048,
+      "sha256": "cb39dfa4c0e037cee6c97b143bdbb403687433f8db226ae6283ab96c24b2d391"
+    },
+    "column-top_2_psf-truth-gn-rho-rho.png": {
+      "bytes": 5758,
+      "sha256": "a80273eb515c8df98a2dbc6469ad6ee259f13099127b8558508416c393721730"
+    },
+    "column-top_2_psf-truth-gn-rho-vp.png": {
+      "bytes": 1975,
+      "sha256": "640f524401611e1a0ad2268f9e88206c1bfdf70f329dfc877e892d98526b594a"
+    },
+    "column-top_2_psf-truth-gn-rho-vs.png": {
+      "bytes": 5781,
+      "sha256": "dc90caf91edd59cf091bbf96cb8a606aeb05888dd6930c81a0c1f41ba1d4dfde"
+    },
+    "column-top_2_psf-truth-gn-vp-rho.png": {
+      "bytes": 7746,
+      "sha256": "854ec25eebae27ef290941c9498e54b29f1169226177a75317275ab78e667bb6"
+    },
+    "column-top_2_psf-truth-gn-vp-vp.png": {
+      "bytes": 5806,
+      "sha256": "01043b6eab901095fb24b7dc5f78ad27b4ef20ac9a846fc5e0bf57e778e188dd"
+    },
+    "column-top_2_psf-truth-gn-vp-vs.png": {
+      "bytes": 6788,
+      "sha256": "40610ee6cdc321c24716e972086c634a190790f8217b0366ce778edf622713ca"
+    },
+    "column-top_2_psf-truth-gn-vs-rho.png": {
+      "bytes": 5638,
+      "sha256": "2724102984b42611e8cd055f608f73b95ae32894a48a24d9c8a8c9208de36485"
+    },
+    "column-top_2_psf-truth-gn-vs-vp.png": {
+      "bytes": 1451,
+      "sha256": "52fcd30eb20486f6620a504fbf3f0ac0cced735a2dbb6674e76f590aca49dcb7"
+    },
+    "column-top_2_psf-truth-gn-vs-vs.png": {
+      "bytes": 5916,
+      "sha256": "26913a6de7978d6e65de56b6ab641d83c58d2b4577335c1382eb8f84b997fe97"
+    },
+    "equal-work.csv": {
+      "bytes": 538,
+      "sha256": "b5f3f135530d4eb5eb262babcc8bcd6a99d488a47df7801ef9d7544cd02b0f91"
+    },
+    "model-top_20_gn-rho.png": {
+      "bytes": 8783,
+      "sha256": "f68492e0fafe5bc922b63a6d05a62bad2fe1e64383596bd276d1f2bd20405746"
+    },
+    "model-top_20_gn-vp.png": {
+      "bytes": 8035,
+      "sha256": "4302972bd2dd0d4b96df02919235898ec81020f6b420b25e5229c55ac5acc472"
+    },
+    "model-top_20_gn-vs.png": {
+      "bytes": 9165,
+      "sha256": "aefb9a02dc42c0eacdf6541d3ccc6ec491373a677043d0ebc11c192e7a14266d"
+    },
+    "model-top_20_gn5-rho.png": {
+      "bytes": 8341,
+      "sha256": "0798f0ee349f6342648f041ae89ad00796df34ba413c5c159f0d3acb2bcdfd2f"
+    },
+    "model-top_20_gn5-vp.png": {
+      "bytes": 7153,
+      "sha256": "da80a5ee120d21936c53bfb13184f55bb8989a4e3789b535b4d99a46e09b910b"
+    },
+    "model-top_20_gn5-vs.png": {
+      "bytes": 8873,
+      "sha256": "39af0e8b2e6d58c6020e15fd8394c8100290eded67adc38dd289b4d7df213f4a"
+    },
+    "model-top_20_lbfgs-rho.png": {
+      "bytes": 9894,
+      "sha256": "64c761437d3c815bca5aab8992ad804559bfb332dc8530e85bab28b6560eff58"
+    },
+    "model-top_20_lbfgs-vp.png": {
+      "bytes": 9614,
+      "sha256": "2a53df84df815bcb8485d26728934d365f3e8cf11a8935932f39d94daf2ebca7"
+    },
+    "model-top_20_lbfgs-vs.png": {
+      "bytes": 10332,
+      "sha256": "8a43baf277d66f1eadfb143b12d28b784653b61401a1b0d66318e331dec5a3bc"
+    },
+    "model-top_20_newton-rho.png": {
+      "bytes": 8739,
+      "sha256": "44740939aa79496b41020a5de8c54edaf2d568322fda741cc85581551770e7a5"
+    },
+    "model-top_20_newton-vp.png": {
+      "bytes": 7826,
+      "sha256": "c32aaefa5374603ad5a93622bed4e77701a65b5f52465ec130f0aecab9414d49"
+    },
+    "model-top_20_newton-vs.png": {
+      "bytes": 9095,
+      "sha256": "992c344f4411390d35ed42b1da8e9c2c7f70f771418f93efe78d475f84a97a73"
+    },
+    "model-top_20_newton5-rho.png": {
+      "bytes": 8475,
+      "sha256": "350fa8ea0bbb83234df9542036edabebb525145d452d967185759aebcab79c73"
+    },
+    "model-top_20_newton5-vp.png": {
+      "bytes": 7527,
+      "sha256": "2cf4b7e45843c6d1c701edb598c5073ceae4a22222f15b433a88840051f8c8b6"
+    },
+    "model-top_20_newton5-vs.png": {
+      "bytes": 8890,
+      "sha256": "939881f8b1cd713bf6f58dd77b5ea06c499d647eb25a9a360ed568471771a249"
+    },
+    "model-top_2_gn-rho.png": {
+      "bytes": 5464,
+      "sha256": "38bb8701fcda4cab1b008992ad60e789bf9c311c8ec5105a1defeef2ebc81151"
+    },
+    "model-top_2_gn-vp.png": {
+      "bytes": 6326,
+      "sha256": "cb5bb70a1c9cbc08ae1425d94afb8e489af6accf4aec3e3fa6cb70b67906a1a4"
+    },
+    "model-top_2_gn-vs.png": {
+      "bytes": 6902,
+      "sha256": "a4c80cad9710740faddc976a7758fbb7d2484e1286c238d32a0aa0364f5b2fb4"
+    },
+    "model-top_2_gn5-rho.png": {
+      "bytes": 5283,
+      "sha256": "7252d1af9bb48360fcb65190b74002362c4b2c1f846651c57e20ea7e9fd32938"
+    },
+    "model-top_2_gn5-vp.png": {
+      "bytes": 6097,
+      "sha256": "6290c9c2922161f8d3346d7ce0f2817a25cd37f014f4259b083f314c618e4055"
+    },
+    "model-top_2_gn5-vs.png": {
+      "bytes": 6631,
+      "sha256": "3adc4526a0ba5e3c1f4f20f39ecb6f57a292183e8d1b35414c7d5c7104f93073"
+    },
+    "model-top_2_lbfgs-rho.png": {
+      "bytes": 6465,
+      "sha256": "9a57305df6d3142c6a6d2cff7693c402f0545b8367c59dbcd54928c95dd5fe0f"
+    },
+    "model-top_2_lbfgs-vp.png": {
+      "bytes": 7784,
+      "sha256": "0cc03af9d3d6513d8f1cd43468e364a03330578b857952ba12d2ab3e7cde9c1e"
+    },
+    "model-top_2_lbfgs-vs.png": {
+      "bytes": 7987,
+      "sha256": "b427bbef661853b02a8c8d4acf82f652073500d8dbd6dba7645f292392612725"
+    },
+    "model-top_2_newton-rho.png": {
+      "bytes": 5449,
+      "sha256": "2c8829d1151280a2c5d2a5faeb14062f289e0f1ef43999ad699299f522bd7cfc"
+    },
+    "model-top_2_newton-vp.png": {
+      "bytes": 6331,
+      "sha256": "335d481dcff4ce424e4f507cdc637f529b18bd2dc92e80c3e58af785f3751ce0"
+    },
+    "model-top_2_newton-vs.png": {
+      "bytes": 6908,
+      "sha256": "97a67b8150b15a9b1d862a21c7e7e496036e70405dfc6732be24a0cd7328468d"
+    },
+    "model-top_2_newton5-rho.png": {
+      "bytes": 5283,
+      "sha256": "8eab802130a1bdb17c2f33d671ed2a15a47bbe753377a3b2141eeded2c5a8b85"
+    },
+    "model-top_2_newton5-vp.png": {
+      "bytes": 6119,
+      "sha256": "da143bb8d3ef46da16ea5396fa99ed2bc1f59e513e6a9a779ab2249bc5a667a6"
+    },
+    "model-top_2_newton5-vs.png": {
+      "bytes": 6648,
+      "sha256": "45c15de92bd8318ac9a72b8988d8090fe8ab0f939816c06edaf99176c54cdfce"
+    },
+    "top_20_gn.csv": {
+      "bytes": 1474,
+      "sha256": "f9227e3f88ad8b2848308b78e5546fcaa84acc685f0b7a09da991abc38d815b0"
+    },
+    "top_20_gn5.csv": {
+      "bytes": 2762,
+      "sha256": "b9e3d45fe9abf91bbd3ba674165f166240f09c1af4b40f8250f70187d48f00b7"
+    },
+    "top_20_lbfgs.csv": {
+      "bytes": 21651,
+      "sha256": "5bec778ec3dfcf64dcaa1d426838002403fb57be0131f66d4676701d34ac1c81"
+    },
+    "top_20_newton.csv": {
+      "bytes": 1482,
+      "sha256": "e56dd915008ee194bf11540b09aa740a686e44c6000ed6e10f3038119cdc95fc"
+    },
+    "top_20_newton5.csv": {
+      "bytes": 2761,
+      "sha256": "5dc86d56a20ff30a2f41a5e7a76c2fabd70825b17bd6d85d739561013d25bce5"
+    },
+    "top_2_gn.csv": {
+      "bytes": 1499,
+      "sha256": "94991a0edfe316156104fce09c0cb90fdd8266cb59a1991868deda277f556f52"
+    },
+    "top_2_gn5.csv": {
+      "bytes": 2806,
+      "sha256": "0fdf37d5b3e4a6b1460b0ced025d575aa82f99988ccc58cf4badcaa88499457e"
+    },
+    "top_2_lbfgs.csv": {
+      "bytes": 21819,
+      "sha256": "98ca1fa190cd41eea4c8045ff8d60d20e802ff45e852b3857728dba28299f187"
+    },
+    "top_2_newton.csv": {
+      "bytes": 1497,
+      "sha256": "d341d9496b6b714a590954294952d3b277722d5572bf0f51ba6731a8d6c346d1"
+    },
+    "top_2_newton5.csv": {
+      "bytes": 2796,
+      "sha256": "1fcdd67b77b0d8e46bba11c3686f202373561ef78a0341018bcfb693bda0e299"
+    },
+    "values.json": {
+      "bytes": 6613,
+      "sha256": "89f2f4ff0d3c9cbb56cc10ef6518cd425c9a38e480d64ec7f775ef09bda1ca17"
+    }
+  }
+}
