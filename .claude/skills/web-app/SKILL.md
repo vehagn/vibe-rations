@@ -165,7 +165,10 @@ just web-e2e       # those, then the page in headless Chromium (under a minute)
   dark one, and on a phone receivers drawn at least 8 px apart; a 2D run's plane said in the
   View (`#plane-2d`) rather than offered, and its inversion's picture without planes across
   y or a position along y, titled "in 2D", its scale ticked; an inversion too large for the
-  page said at the top of its tab, on the screen the tabs scroll to (1366 × 768, a phone) (an init script logs what
+  page said at the top of its tab, on the screen the tabs scroll to (1366 × 768, a phone); on
+  a phone the subtitle and the gather's title on one line each, the scale's caption never
+  broken inside "colour ∝ √|vz|", and sliders, Loop, check boxes' lines and summaries at least
+  30 px tall (`@media (pointer: coarse)` in style.css) (an init script logs what
   each canvas draws, `recordDrawing`: texts with their boxes, marks with their places); every
   axis of the examples' sections (2D, wider than 2 km, Marmousi2's, a 3D surface) and of the
   gather in one unit, given in its title (plot.js's `lengthAxis`: "depth (km)" over bare

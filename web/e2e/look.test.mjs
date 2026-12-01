@@ -410,3 +410,49 @@ test("an inversion too large for the page says so at the top of its tab, on a la
     });
   }
 });
+
+test("on a phone the words keep to their lines and the controls are a finger's size", SLOW, () =>
+  withPage("phone-polish", { context: { ...lib.playwright().devices["iPhone 13"], deviceScaleFactor: 1 } }, async (page) => {
+    await lib.waitReady(page);
+    const mark = await lib.statusMark(page);
+    await page.click("#run-bar-play");
+    await lib.waitStep(page, 200);
+    await page.click("#run-bar-play");
+    await lib.waitStatus(page, "Paused", { since: mark });
+    await lib.waitUntil(page, "the replay", () => !document.querySelector("#replay").hidden);
+    const lines = (selector) =>
+      page.$eval(selector, (e) => Math.round(e.getBoundingClientRect().height / parseFloat(getComputedStyle(e).lineHeight)));
+    // What the page is, and the gather's title, each on a line.
+    assert.equal(await lines(".brand p"), 1, "the subtitle wraps");
+    assert.equal(await lines("#gather-panel figcaption"), 1, "the gather's title wraps");
+    // The scale's caption may wrap, but not inside "colour ∝ √|vz|".
+    const tops = await page.$eval("#legend-caption", (caption) => {
+      const text = caption.textContent;
+      const at = (i) => {
+        // The text node and offset holding character i.
+        const walker = document.createTreeWalker(caption, NodeFilter.SHOW_TEXT);
+        for (let node = walker.nextNode(); node; node = walker.nextNode()) {
+          if (i < node.length) {
+            const range = document.createRange();
+            range.setStart(node, i);
+            range.setEnd(node, i + 1);
+            return Math.round(range.getBoundingClientRect().top);
+          }
+          i -= node.length;
+        }
+      };
+      return [at(text.indexOf("colour")), at(text.indexOf("√"))];
+    });
+    assert.equal(tops[0], tops[1], "\"√|vz|\" is on a line of its own, apart from \"colour ∝\"");
+    // Sliders, Loop, the check boxes' lines and summaries at least 32 px tall (16-20 before).
+    const heights = await page.evaluate(() =>
+      Object.fromEntries(
+        ["#scrub", "#gain", "#loop", "#live", "#memory-total"].map((s) => {
+          const e = document.querySelector(s);
+          return [s, (e.type === "checkbox" ? e.closest("label") : e).getBoundingClientRect().height];
+        }),
+      ),
+    );
+    for (const [s, h] of Object.entries(heights)) assert.ok(h >= 30, `${s} is ${h.toFixed(0)} px tall: ${JSON.stringify(heights)}`);
+  }),
+);

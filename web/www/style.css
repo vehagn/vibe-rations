@@ -536,6 +536,31 @@ kbd {
   }
 }
 
+/* Under a finger, controls a finger can take: sliders, the Loop button, check boxes' lines
+   and summaries at least 32 px tall (WCAG 2.5.8 asks 24; they were 16-20). */
+@media (pointer: coarse) {
+  input[type="range"] {
+    height: 32px;
+  }
+
+  button.loop {
+    min-height: 40px;
+  }
+
+  .check-line,
+  .checks label {
+    min-height: 32px;
+  }
+
+  details summary {
+    padding: 6px 0;
+  }
+}
+
+.nowrap {
+  white-space: nowrap;
+}
+
 /* The run bar: on a phone, play and pause, progress and time stay at hand. */
 .run-bar {
   display: none;
@@ -1048,6 +1073,33 @@ canvas.misfit {
 }
 
 @media (max-width: 860px) {
+  /* The name and the status on a line, what it is under them across the width, in one line:
+     beside the status it wrapped to two. */
+  header {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) auto;
+    align-items: center;
+    gap: 2px 12px;
+    padding: 10px 16px;
+  }
+
+  .brand {
+    display: contents;
+  }
+
+  .brand h1 {
+    grid-area: 1 / 1;
+  }
+
+  header .status {
+    grid-area: 1 / 2;
+  }
+
+  .brand p {
+    grid-area: 2 / 1 / 3 / 3;
+    font-size: 13px;
+  }
+
   /* minmax(0, …): a wide line inside (a parse error's quote, which doesn't wrap) scrolls
      there rather than widening the page. */
   main {

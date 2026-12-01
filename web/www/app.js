@@ -964,7 +964,11 @@ function drawLegend(field, clip, mapName) {
   $("#legend-ticks").replaceChildren(
     ...ticks(clip, "sqrt").map((t) => el("span", { textContent: `${t.si}${unit}`, style: `left: ${100 * t.position}%` })),
   );
-  writeText($("#legend-caption"), `${field}: ${MEANING[field]} · colour ∝ √|${field}|`);
+  const caption = $("#legend-caption");
+  if (caption.textContent !== `${field}: ${MEANING[field]} · colour ∝ √|${field}|`) {
+    // "colour ∝ √|vz|" on one line: a phone's width broke it before "√|vz|".
+    caption.replaceChildren(`${field}: ${MEANING[field]} · `, el("span", { className: "nowrap", textContent: `colour ∝ √|${field}|` }));
+  }
   $("#legend-caption").title = "The colour follows the square root of the value, so that weak waves show beside strong ones";
 }
 
