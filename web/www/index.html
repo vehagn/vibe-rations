@@ -90,11 +90,13 @@
             </div>
             <div class="field">
               Plane
-              <div class="segmented" role="radiogroup" aria-label="Plane">
+              <div id="planes" class="segmented" role="radiogroup" aria-label="Plane">
                 <label><input type="radio" name="plane" value="xz" checked><span>xz</span></label>
                 <label><input type="radio" name="plane" value="yz"><span>yz</span></label>
                 <label><input type="radio" name="plane" value="xy"><span>xy</span></label>
               </div>
+              <!-- A 2D run has the one. -->
+              <span id="plane-2d" class="hint flat" hidden>x–z, the 2D run's only plane</span>
             </div>
             <label id="position-field" class="field">
               <span class="split">Position <output id="position-label"></output></span>
@@ -391,7 +393,8 @@
               <option value="model">model</option>
               <option value="descent">−gradient</option>
             </select>
-            <div class="segmented" role="radiogroup" aria-label="Inversion plane">
+            <!-- Hidden for a 2D grid, whose x–z plane is the one. -->
+            <div id="fwi-planes" class="segmented" role="radiogroup" aria-label="Inversion plane">
               <label><input type="radio" name="fwi-plane" value="xz" checked><span>xz</span></label>
               <label><input type="radio" name="fwi-plane" value="yz"><span>yz</span></label>
               <label><input type="radio" name="fwi-plane" value="xy"><span>xy</span></label>
@@ -399,10 +402,11 @@
             <input id="fwi-position" type="range" min="0" max="0" value="0" aria-label="Inversion plane position">
           </div>
           <canvas id="inversion" class="section"></canvas>
-          <div class="legend" aria-hidden="true">
-            <span id="fwi-legend-min"></span>
-            <span id="fwi-legend-bar" class="bar"></span>
-            <span id="fwi-legend-max"></span>
+          <!-- Its colour scale, as the section's: the colours, ticks under them, what they mean. -->
+          <div id="fwi-legend" class="legend scale" hidden>
+            <span id="fwi-legend-bar" class="bar" aria-hidden="true"></span>
+            <div id="fwi-legend-ticks" class="ticks"></div>
+            <p id="fwi-legend-caption" class="caption"></p>
           </div>
           <p id="fwi-picture-note" class="hint" hidden></p>
           <canvas id="misfit" class="misfit"></canvas>

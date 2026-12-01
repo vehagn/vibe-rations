@@ -3,13 +3,15 @@
 // the server) a unit at a time, with its misfit per iteration and pictures of the model, its
 // update, the true update and the gradient.
 
-import { editConfig, lut, readSettings, synthetic, truthAcross } from "./config.js";
+import { editConfig, lut, readSettings, synthetic, ticks, truthAcross } from "./config.js";
 import { aspectOf, clearCanvas, fitHeight, gradient, lengthAxis, misfitChart, plot } from "./plot.js";
 import { $, el, download, formatLength, formatSigned, showMemory, writeText } from "./util.js";
 
 const NORMAL_AXIS = { xy: 2, xz: 1, yz: 0 };
 const UNITS = { vp: "m/s", vs: "m/s", rho: "kg/m³" };
 const LABEL = { vp: "vp", vs: "vs", rho: "ρ" };
+/// What red and blue mean in a signed picture of each parameter: more, and less.
+const MORE = { vp: ["faster", "slower"], vs: ["faster", "slower"], rho: ["denser", "lighter"] };
 
 let hooks = {
   solver: () => null,
@@ -122,6 +124,7 @@ function start(iterations) {
   }
   const s = readSettings(configs.start);
   state.grid = s.grid;
+  fitPlanes();
   state.view.index = Math.min(state.view.index || middle(state.view.plane), s.grid.points[NORMAL_AXIS[state.view.plane]] - 1);
   if (!state.view.index) state.view.index = middle(state.view.plane);
   state.view.parameter = s.inversion.parameters.includes(state.view.parameter) ? state.view.parameter : s.inversion.parameters[0];
@@ -145,11 +148,25 @@ function start(iterations) {
 export function attached({ start, truth }) {
   const s = readSettings(start);
   state.grid = s.grid;
+  fitPlanes();
   state.view.index = middle(state.view.plane);
   $("#truth").value = truth;
   $("#inversion-panel").hidden = false;
   updateSlider();
   sendView();
+}
+
+/// The planes a grid offers: a 2D one has its x–z plane alone (those across y are a node thick)
+/// and no position along y to choose, as the View has it.
+function fitPlanes() {
+  const flat = state.grid.points[1] === 1;
+  $("#fwi-planes").hidden = flat;
+  $("#fwi-position").hidden = flat;
+  if (flat && state.view.plane !== "xz") {
+    state.view.plane = "xz";
+    state.view.index = 0;
+    document.querySelector('input[name="fwi-plane"][value="xz"]').checked = true;
+  }
 }
 
 function middle(plane) {
@@ -261,6 +278,7 @@ export function showFrame(f) {
 function draw() {
   const canvas = $("#inversion");
   const f = state.frame;
+  $("#fwi-legend").hidden = true;
   if (!state.grid || !f?.section) return clearCanvas(canvas);
   const { points, spacing } = state.grid;
   const extents = { x: (points[0] - 1) * spacing[0], y: (points[1] - 1) * spacing[1], z: (points[2] - 1) * spacing[2] };
@@ -282,16 +300,42 @@ function draw() {
     markers,
   });
   const { parameter, show } = state.view;
-  const unit = show === "descent" ? "" : ` ${UNITS[parameter]}`;
-  $("#fwi-legend-min").textContent = `${formatSigned(f.low)}${unit}`;
-  $("#fwi-legend-max").textContent = `${show === "model" ? "" : "+"}${formatSigned(f.clip)}${unit}`;
-  // A model is viridis whatever the page's colour map; the signed pictures are in the map.
+  drawLegend(f, parameter, show);
+  const what = { model: "the model", update: "the update, m − m₀", "true-update": "the true update", descent: "−gradient, the way the misfit falls fastest" }[show];
+  $("#inversion-title").textContent =
+    points[1] === 1
+      ? `${LABEL[parameter]}: ${what}, on the x–z plane, in 2D`
+      : `${LABEL[parameter]}: ${what}, on the ${state.view.plane} plane at ${["x", "y", "z"][axis]} = ${formatLength(state.view.index * spacing[axis])}`;
+}
+
+/// The picture's colour scale, as the section's: a bar of its colours, ticks under it and
+/// what the colours mean. A model is viridis from its least to its largest value whatever the
+/// page's colour map; the signed pictures (updates, the gradient) are in the map, from −clip
+/// to +clip (Rust's `image::ticks`, linear).
+function drawLegend(f, parameter, show) {
+  const unit = UNITS[parameter];
   const bar = $("#fwi-legend-bar");
   bar.dataset.scale = show === "model" ? "sequential" : "signed";
   bar.style.background = show === "model" ? "" : gradient(lut(hooks.map()));
-  const what = { model: "the model", update: "the update, m − m₀", "true-update": "the true update", descent: "−gradient, the way the misfit falls fastest" }[show];
-  $("#inversion-title").textContent =
-    `${LABEL[parameter]}: ${what}, on the ${state.view.plane} plane at ${["x", "y", "z"][axis]} = ${formatLength(state.view.index * spacing[axis])}`;
+  const marks =
+    show === "model"
+      ? [0, 0.5, 1].map((position) => ({ position, text: `${formatSigned(f.low + position * (f.clip - f.low))} ${unit}` }))
+      : ticks(f.clip, "linear").map((t) => ({
+          position: t.position,
+          // m/s takes a prefix (km/s, mm/s); kg/m³ and the gradient, which has no unit, don't.
+          text: show === "descent" ? t.label : unit === "m/s" ? `${t.si}${unit}` : `${t.label} ${unit}`,
+        }));
+  $("#fwi-legend-ticks").replaceChildren(...marks.map((m) => el("span", { textContent: m.text, style: `left: ${100 * m.position}%` })));
+  const [more, less] = MORE[parameter];
+  writeText(
+    $("#fwi-legend-caption"),
+    show === "model"
+      ? `${LABEL[parameter]} in ${unit}`
+      : show === "descent"
+        ? `${LABEL[parameter]}: red where ${more} would fit the data better, blue ${less}`
+        : `${LABEL[parameter]}: red ${more} than the start, blue ${less}`,
+  );
+  $("#fwi-legend").hidden = false;
 }
 
 function drawMisfit() {

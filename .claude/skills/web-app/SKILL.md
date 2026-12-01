@@ -95,7 +95,10 @@ solver…". Check:
 - **FWI:** Gradient, then Invert, on the explosion example with the default true model (a
   sphere): the stage line counts shots, the start and iterations, the history table and the
   misfit chart fill in, and the inversion panel draws the update, the true update, the model
-  and −gradient for vp, vs, ρ on any plane; Stop waits for the unit in progress;
+  and −gradient for vp, vs, ρ on any plane (a 2D grid's x–z plane alone, with no position
+  along y), with a scale like the section's (the map's bar, `ticks(clip, "linear")`, what red
+  means; a model's viridis from its least to its largest value); Stop waits for the unit in
+  progress;
 - **Command:** the commands name the file and machine typed there; Copy copies; the downloads
   give the configuration, and the inversion's start and truth;
 - **Replay:** paused or done, the scrubber under the section goes back through the run (the
@@ -158,7 +161,9 @@ just web-e2e       # those, then the page in headless Chromium (under a minute)
   controls under the picture's scale and key, in no colour of the data's; the play button
   over the picture before the first step and off it (no opaque pixel under it) once paused;
   the source's star 3:1 against a white picture and no light pixel around the receivers on a
-  dark one, and on a phone receivers drawn at least 8 px apart (an init script logs what
+  dark one, and on a phone receivers drawn at least 8 px apart; a 2D run's plane said in the
+  View (`#plane-2d`) rather than offered, and its inversion's picture without planes across
+  y or a position along y, titled "in 2D", its scale ticked (an init script logs what
   each canvas draws, `recordDrawing`: texts with their boxes, marks with their places); every
   axis of the examples' sections (2D, wider than 2 km, Marmousi2's, a 3D surface) and of the
   gather in one unit, given in its title (plot.js's `lengthAxis`: "depth (km)" over bare

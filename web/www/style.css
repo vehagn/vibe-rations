@@ -276,6 +276,11 @@ textarea {
   text-transform: uppercase;
 }
 
+/* A 2D run's one plane, said where the planes would be offered. */
+.hint.flat {
+  margin: 0;
+}
+
 /* Under the section on a phone, the first of what to look for. */
 .look.brief {
   margin-top: 10px;

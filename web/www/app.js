@@ -617,6 +617,9 @@ function setupView(info, { fresh = false } = {}) {
   // choose along y, and vy is SH, which only a force along y drives.
   const flat = info.points[1] === 1;
   for (const plane of ["yz", "xy"]) $(`input[name="plane"][value="${plane}"]`).closest("label").hidden = flat;
+  // Not a lone "xz" bar the width of the sidebar: the plane, said.
+  $("#planes").hidden = flat;
+  $("#plane-2d").hidden = !flat;
   if (flat) setPlane("xz");
   $("#position-field").hidden = flat;
   $("#field-vy .sh").hidden = !flat;

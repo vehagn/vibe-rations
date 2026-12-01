@@ -362,3 +362,32 @@ test("on a laptop's screen the gather starts on the first screen, under the sect
     });
   }
 });
+
+test("a 2D run is 2D everywhere: one plane said, not offered, and the inversion's scale ticked", SLOW, () =>
+  withPage("2d-everywhere", {}, async (page) => {
+    await lib.waitReady(page);
+    assert.match(await page.textContent("#info"), /2D plane strain/);
+    // The View: no lone "xz" bar across the sidebar, the plane said instead.
+    assert.ok(await page.isHidden("#planes"));
+    assert.ok(await page.isVisible("#plane-2d"));
+    // The inversion's picture: no planes across y, which are a node thick, nor a position
+    // along y; its title says 2D, and its scale is the section's kind.
+    await page.click("#tab-fwi");
+    const mark = await lib.statusMark(page);
+    await page.click("#fwi-gradient");
+    await lib.waitStatus(page, "Inversion done", { since: mark, timeout: 120_000 });
+    await lib.waitUntil(page, "a picture of the gradient", () => !document.querySelector("#fwi-legend").hidden);
+    assert.ok(await page.isHidden("#fwi-planes"), "the inversion offers planes across y");
+    assert.ok(await page.isHidden("#fwi-position"), "the inversion offers a position along y");
+    assert.equal(await page.textContent("#inversion-title"), "vs: −gradient, the way the misfit falls fastest, on the x–z plane, in 2D");
+    const ticks = await page.$$eval("#fwi-legend-ticks span", (spans) => spans.map((s) => s.textContent));
+    assert.equal(ticks.length, 5, JSON.stringify(ticks));
+    assert.equal(ticks[2], "0");
+    assert.equal(ticks[0], `−${ticks[4]}`);
+    assert.match(await page.textContent("#fwi-legend-caption"), /^vs: red where faster would fit the data better, blue slower$/);
+    // The model: viridis from its least to its largest speed, in m/s.
+    await page.selectOption("#fwi-show", "model");
+    await lib.waitUntil(page, "the model's scale", () => / m\/s$/.test(document.querySelector("#fwi-legend-ticks span:last-child")?.textContent ?? ""));
+    assert.equal(await page.textContent("#fwi-legend-caption"), "vs in m/s");
+  }),
+);
