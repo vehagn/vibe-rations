@@ -98,6 +98,14 @@ study *args:
 hessian-poster name:
     cargo test --release --test hessian_poster -- --ignored --nocapture --exact {{ name }}
 
+# What the Hessian adds, on a disk: one case by its test's name, written under
+# out/hessian-disk (`just hessian-disk edges_2_gn`; `disk_costs` times the runs). The test's header
+# lists the cases: L-BFGS against truncated Gauss–Newton and full Newton, and Hessian columns,
+# for shots on all four sides or the top alone. Minutes to a few hours each.
+[group("check")]
+hessian-disk name:
+    cargo test --release --test hessian_disk -- --ignored --nocapture --exact {{ name }}
+
 # The reconstruction study: how far the forward wavefield rebuilt backwards drifts, in the
 # field and the gradient, by run length, order, time step and boundary, from the band around
 # the layers and inside a surface (about 20 minutes; `just drift surface` for the surface's).

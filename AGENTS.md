@@ -24,6 +24,7 @@ opens a shell there instead.
 | `just study [name]` | The inversion study: misfits, stages and preconditioning on small surveys | ~30 min |
 | `just drift` | How far the rebuilt forward wavefield drifts, from the band (`gradient --reconstruct`) and inside a surface (`--surface`) | ~20 min |
 | `just gradient-accuracy [name]` | The solver's gradients against the exact kernels of a homogeneous full space | ~40 min |
+| `just hessian-disk <name>` | What the Hessian adds on a 2D disk: L-BFGS against truncated Gauss–Newton and Newton, Hessian columns, shots on all sides or the top, into `out/hessian-disk` | minutes to hours a case |
 | `just hessian-poster <name>` | One case of the Hessian matrix along a column (the SEG 2018 poster's survey and its trials), into `out/hessian-poster` | seconds to minutes (3D: 46 min) |
 | `just lint` | rustfmt check and clippy with `-D warnings` | |
 | `just ci` | `lint` then `test`: what must pass before every commit | |
@@ -66,7 +67,8 @@ src/
   born.rs        the Born run beside the forward one: the traces' change for a model change, J δm
   gradient.rs    misfit gradients for ρ, λ, μ (and vp, vs): checkpointed replay or the field
                  rebuilt backwards from the band or inside a surface (Strategy), correlations
-  inversion.rs   preconditioned L-BFGS over shots: relative unknowns, bounds, line search, stages
+  inversion.rs   preconditioned L-BFGS over shots: relative unknowns, bounds, line search, stages;
+                 truncated Newton steps on Hessian products (`newton_iterate`)
   shots.rs       an inversion's shots spread over workers (the CPU, a GPU, `vibe-rations worker`
                  processes over ssh), each taking the next shot when free, summed in shot order
   maths.rs       exp, sin, cos, ln and the rest from the pure-Rust `libm`, the same bits on every
@@ -155,6 +157,9 @@ tests/
   hessian_poster.rs  the Hessian matrix along a column under the source, after the SEG 2018
                  poster: exact blocks against closed forms, the misfit's own curvature, and
                  trials of what is numerical (ignored; `just hessian-poster <name>`)
+  hessian_disk.rs  what the Hessian adds on a disk: L-BFGS against truncated Gauss–Newton and
+                 full Newton (`Inversion::newton_iterate`), Hessian columns and parameter
+                 coupling, shots on all four sides or the top alone (ignored; `just hessian-disk`)
   analytic_inversion.rs  the inversion against Born's Gauss–Newton solution in a full space:
                  J from Stokes's solution, checked against the kernels; studies ignored
   common/        closed-form solutions and setup helpers the tests share (`planar`: a 3D
