@@ -195,6 +195,9 @@ web-test: web-dist
 [group("web")]
 web-e2e: web-dist
     #!/usr/bin/env bash
+    # Emptied once, before the test files run side by side, so the screenshots there are all
+    # this run's: one file emptying it as it started took others' already taken.
+    rm -rf web/e2e/out
     exec node --test --test-force-exit 'web/test/*.test.mjs' 'web/e2e/*.test.mjs'
 
 [private]

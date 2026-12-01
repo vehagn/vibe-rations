@@ -18,7 +18,6 @@ let browser, isolated, plain;
 // One at a time, so that after() closes whatever started even when the rest failed to: a
 // server left listening would keep the run from ever ending.
 before(async () => {
-  lib.clearScreenshots();
   isolated = await lib.servePage();
   plain = await lib.servePage({ plain: true });
   browser = await chromium.launch();

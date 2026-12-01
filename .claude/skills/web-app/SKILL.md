@@ -230,7 +230,8 @@ just web-e2e       # those, then the page in headless Chromium (about 1.5 min)
   test that leaves a message in `#error` (unless `expectError`) and adds what the page ran
   into to any failure. Wait through these helpers, not a bare `page.waitForFunction`,
   which only times out, without the cause.
-- Screenshots of each state land in `web/e2e/out/` (git-ignored): look at them.
+- Screenshots of each state land in `web/e2e/out/` (git-ignored; `just web-e2e` empties it
+  first, a test file run alone adds to it): look at them.
   `WEB_DIST=<dir>` tests another build, e.g. a copy with a deliberately broken worker.js,
   to see a new check fail.
 - Playwright comes from a global install, found through NODE_PATH or `npm root -g`; there

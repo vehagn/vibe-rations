@@ -4,7 +4,7 @@
 
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
-import { mkdirSync, rmSync } from "node:fs";
+import { mkdirSync } from "node:fs";
 import { createRequire } from "node:module";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -227,11 +227,6 @@ export async function applyConfig(page, toml) {
   await page.click("#tab-settings");
   await page.fill("#editor", toml);
   await page.click("#apply");
-}
-
-/// Empties web/e2e/out/, so what is there afterwards is this run's.
-export function clearScreenshots() {
-  rmSync(OUT, { recursive: true, force: true });
 }
 
 /// A full-page screenshot in web/e2e/out/, to look at when a test fails or the page changes.
