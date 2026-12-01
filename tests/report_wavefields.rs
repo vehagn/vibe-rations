@@ -29,6 +29,11 @@ use vibe_rations::receiver::Receivers;
 use vibe_rations::simulation::Simulation;
 use vibe_rations::solver::Solver;
 
+/// The misfit and its derivative in every sample, from the receivers.
+type AdjointSource<'a> = &'a dyn Fn(&Receivers) -> anyhow::Result<(f64, Vec<Vec<f32>>)>;
+/// The misfit's second derivative in the samples, applied to the Born traces.
+type Curvature<'a> = &'a dyn Fn(&[Vec<f32>]) -> anyhow::Result<Vec<Vec<f32>>>;
+
 /// The survey, with the disc of the true model when `disc` is set.
 fn survey(disc: bool) -> String {
     let disc = if disc {
@@ -191,8 +196,8 @@ fn wavefields() {
     let raw = dir("VIBE_RATIONS_REPORT_RAW", "raw");
     let shape = [NZ - 2 * PML, NX - 2 * PML];
     let product = |label: &str,
-                   adjoint_source: &dyn Fn(&Receivers) -> anyhow::Result<(f64, Vec<Vec<f32>>)>,
-                   curvature: &dyn Fn(&[Vec<f32>]) -> anyhow::Result<Vec<Vec<f32>>>,
+                   adjoint_source: AdjointSource,
+                   curvature: Curvature,
                    keep: &[Wavefield]|
      -> Product {
         let mut sim = Simulation::new(&start, base).unwrap();
