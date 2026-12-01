@@ -34,6 +34,86 @@ const box = (page, selector) =>
     return { left: r.left, right: r.right, top: r.top + scrollY, bottom: r.bottom + scrollY, width: r.width, height: r.height };
   });
 
+/// Keeps a log of what each canvas has drawn since it was last cleared whole (`__drawn[id]`):
+/// texts with their boxes in CSS pixels, and the marks (filled paths) with where they were
+/// put and their colour. Run before the page loads (`addInitScript`).
+const recordDrawing = () => {
+  window.__drawn = {};
+  const P = CanvasRenderingContext2D.prototype;
+  const { clearRect, fillText, fill } = P;
+  const log = (ctx) => (window.__drawn[ctx.canvas.id] ??= []);
+  P.clearRect = function (x, y, ...rest) {
+    if (x === 0 && y === 0) window.__drawn[this.canvas.id] = [];
+    return clearRect.call(this, x, y, ...rest);
+  };
+  P.fillText = function (text, x, y, ...rest) {
+    const t = this.getTransform();
+    const m = this.measureText(text);
+    const corners = [
+      [x - m.actualBoundingBoxLeft, y - m.actualBoundingBoxAscent],
+      [x + m.actualBoundingBoxRight, y - m.actualBoundingBoxAscent],
+      [x - m.actualBoundingBoxLeft, y + m.actualBoundingBoxDescent],
+      [x + m.actualBoundingBoxRight, y + m.actualBoundingBoxDescent],
+    ].map(([u, v]) => new DOMPoint(u, v).matrixTransform(t));
+    const dpr = devicePixelRatio;
+    const xs = corners.map((c) => c.x / dpr);
+    const ys = corners.map((c) => c.y / dpr);
+    log(this).push({
+      kind: "text",
+      text: String(text),
+      align: this.textAlign,
+      rotated: Math.abs(t.b) > 1e-9,
+      box: { left: Math.min(...xs), right: Math.max(...xs), top: Math.min(...ys), bottom: Math.max(...ys) },
+    });
+    return fillText.call(this, text, x, y, ...rest);
+  };
+  P.fill = function (path, ...rest) {
+    if (path instanceof Path2D) {
+      const t = this.getTransform();
+      log(this).push({ kind: "mark", colour: this.fillStyle, x: t.e / devicePixelRatio, y: t.f / devicePixelRatio });
+    }
+    return fill.call(this, path, ...rest);
+  };
+};
+
+/// What a canvas has drawn since it was last cleared (recordDrawing).
+const drawn = (page, id) => page.evaluate((id) => window.__drawn[id] ?? [], id);
+
+/// WCAG's contrast ratio of two sRGB colours, [r, g, b] from 0 to 255.
+function contrast(a, b) {
+  const linear = (c) => ((c /= 255) <= 0.03928 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4);
+  const lum = ([r, g, b]) => 0.2126 * linear(r) + 0.7152 * linear(g) + 0.0722 * linear(b);
+  const [hi, lo] = [lum(a), lum(b)].sort((x, y) => y - x);
+  return (hi + 0.05) / (lo + 0.05);
+}
+
+/// The section canvas's pixels within `r` of a point (CSS pixels), [r, g, b, alpha] each.
+const pixelsAround = (page, { x, y }, r) =>
+  page.evaluate(
+    ({ x, y, r }) => {
+      const canvas = document.querySelector("#section");
+      const s = canvas.width / canvas.getBoundingClientRect().width;
+      const [x0, y0] = [Math.max(0, Math.round((x - r) * s)), Math.max(0, Math.round((y - r) * s))];
+      const size = Math.round(2 * r * s);
+      const { data } = canvas.getContext("2d").getImageData(x0, y0, size, size);
+      const out = [];
+      for (let i = 0; i < data.length; i += 4) out.push([data[i], data[i + 1], data[i + 2], data[i + 3]]);
+      return out;
+    },
+    { x, y, r },
+  );
+
+/// The page's panel colour, [r, g, b].
+const panelColour = (page) =>
+  page.evaluate(() => {
+    const probe = document.createElement("i");
+    probe.style.color = "var(--panel)";
+    document.body.append(probe);
+    const rgb = getComputedStyle(probe).color.match(/\d+/g).slice(0, 3).map(Number);
+    probe.remove();
+    return rgb;
+  });
+
 /// Sets tiny.toml up, runs it to step 40 and pauses it.
 async function pausedTiny(page) {
   await lib.waitReady(page);
@@ -113,4 +193,53 @@ test("the play button is over the picture before the first step, and off it when
     await page.click("#play-overlay");
     await lib.waitStatus(page, "Running", { since: mark });
   }),
+);
+
+const SOURCE = "#f5b400";
+const RECEIVER = "#1f8a4c";
+
+test("the source's star stands out on a white picture, and receivers have no white edges on a dark one", SLOW, async () => {
+  // Light, before the run: the 2D explosion's section is white around its source.
+  await withPage("marks-light", { prepare: (page) => page.addInitScript(recordDrawing) }, async (page) => {
+    await lib.waitReady(page);
+    const star = (await drawn(page, "section")).find((d) => d.kind === "mark" && d.colour === SOURCE);
+    assert.ok(star, "no source drawn");
+    const panel = await panelColour(page);
+    // WCAG 1.4.11: a mark needs 3:1 against what is around it; yellow alone has 1.8:1.
+    const best = Math.max(...(await pixelsAround(page, star, 11)).filter((p) => p[3] === 255).map((p) => contrast(p, panel)));
+    assert.ok(best >= 3, `the star's strongest contrast with the white picture is ${best.toFixed(2)}:1`);
+  });
+  // Dark: receivers outlined in white made a white zigzag along the surface.
+  await withPage("marks-dark", { context: { colorScheme: "dark" }, prepare: (page) => page.addInitScript(recordDrawing) }, async (page) => {
+    await lib.waitReady(page);
+    const receivers = (await drawn(page, "section")).filter((d) => d.kind === "mark" && d.colour === RECEIVER);
+    assert.ok(receivers.length > 2, "no receivers drawn");
+    const linear = (c) => ((c /= 255) <= 0.03928 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4);
+    const lum = ([r, g, b]) => 0.2126 * linear(r) + 0.7152 * linear(g) + 0.0722 * linear(b);
+    let light = 0;
+    for (const r of receivers) light += (await pixelsAround(page, r, 6)).filter((p) => p[3] > 128 && lum(p) > 0.4).length;
+    assert.equal(light, 0, `${light} light pixels around the receivers on a dark page`);
+  });
+});
+
+test("on a phone the receivers' marks stay apart, the line's ends marked", SLOW, () =>
+  withPage(
+    "marks-phone",
+    { context: { ...lib.playwright().devices["iPhone 13"], deviceScaleFactor: 1 }, prepare: (page) => page.addInitScript(recordDrawing) },
+    async (page) => {
+      await lib.waitReady(page);
+      const receivers = (await drawn(page, "section")).filter((d) => d.kind === "mark" && d.colour === RECEIVER);
+      assert.ok(receivers.length > 2, "no receivers drawn");
+      for (let i = 1; i < receivers.length; i++) {
+        const gap = Math.hypot(receivers[i].x - receivers[i - 1].x, receivers[i].y - receivers[i - 1].y);
+        assert.ok(gap >= 8, `receivers ${i - 1} and ${i} drawn ${gap.toFixed(1)} px apart, under marks 8 px wide`);
+      }
+      // The line still spans what it spans: 0 to 1000 m of the 2D explosion's 1200.
+      const info = await page.evaluate(() => document.querySelector("#info").textContent);
+      assert.match(info, /101 × 1 × 67/);
+      const xs = receivers.map((r) => r.x);
+      const section = await box(page, "#section");
+      assert.ok(Math.max(...xs) - Math.min(...xs) > 0.5 * section.width, "the receivers' line lost its ends");
+    },
+  ),
 );

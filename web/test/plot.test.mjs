@@ -2,7 +2,7 @@
 
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { aspectOf, gatherAxes, ticks } from "../www/plot.js";
+import { MARK_GAP, aspectOf, gatherAxes, spaced, ticks } from "../www/plot.js";
 
 test("a gather's receiver axis puts each number at its column's middle", () => {
   const { x } = gatherAxes({ receivers: 71, first_sample_time: 7.5e-4, sample_interval: 1.5e-3, samples: 534 });
@@ -45,4 +45,26 @@ test("ticks are round numbers within the range", () => {
   assert.deepEqual(ticks(0, 1000, 5), [0, 200, 400, 600, 800, 1000]);
   assert.deepEqual(ticks(0.5, 71.5, 8), [10, 20, 30, 40, 50, 60, 70]);
   assert.deepEqual(ticks(3, 3, 5), [3]);
+});
+
+test("receivers closer than a mark are drawn every so many, the line's ends always", () => {
+  // 71 receivers across 186 px of a phone's picture, 2.6 px apart, under marks 8 px wide.
+  const line = Array.from({ length: 71 }, (_, i) => ({ x: 60 + (i * 186) / 70, y: 10 }));
+  const drawn = spaced(line, MARK_GAP);
+  assert.equal(drawn[0], line[0]);
+  assert.equal(drawn.at(-1), line.at(-1));
+  for (let i = 1; i < drawn.length; i++) assert.ok(drawn[i].x - drawn[i - 1].x >= MARK_GAP, `${drawn[i - 1].x} and ${drawn[i].x}`);
+  // Evenly: the last gap is like the others.
+  const gaps = drawn.slice(1).map((p, i) => p.x - drawn[i].x);
+  assert.ok(Math.max(...gaps) / Math.min(...gaps) < 1.3, `gaps from ${Math.min(...gaps)} to ${Math.max(...gaps)} px`);
+  // As many as fit: none dropped that had room.
+  assert.ok(drawn.length >= Math.floor(186 / (MARK_GAP + 3)), `${drawn.length} drawn`);
+  // Apart already, every one stays, in order.
+  const wide = Array.from({ length: 20 }, (_, i) => ({ x: 12 * i, y: 0 }));
+  assert.deepEqual(spaced(wide, MARK_GAP), wide);
+  // A grid of them thins across and along.
+  const grid = [];
+  for (let j = 0; j < 30; j++) for (let i = 0; i < 30; i++) grid.push({ x: 3 * i, y: 3 * j });
+  const kept = spaced(grid, MARK_GAP);
+  for (const [a, p] of kept.entries()) for (const q of kept.slice(a + 1)) assert.ok(Math.hypot(p.x - q.x, p.y - q.y) >= MARK_GAP || q === grid.at(-1));
 });

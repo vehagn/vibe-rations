@@ -156,7 +156,10 @@ just web-e2e       # those, then the page in headless Chromium (under a minute)
   server served the page).
 - `web/e2e/look.test.mjs` measures how the page looks rather than eyeing it: the replay's
   controls under the picture's scale and key, in no colour of the data's; the play button
-  over the picture before the first step and off it (no opaque pixel under it) once paused.
+  over the picture before the first step and off it (no opaque pixel under it) once paused;
+  the source's star 3:1 against a white picture and no light pixel around the receivers on a
+  dark one, and on a phone receivers drawn at least 8 px apart (an init script logs what
+  each canvas draws, `recordDrawing`: texts with their boxes, marks with their places).
 - `web/e2e/limit.test.mjs` runs only with `WEB_E2E_HEAVY=1` (it takes 4 GiB in one
   browser, too much beside the other tests on CI's runners): the threaded page sets up and
   steps a run 7 MB under the limit, and refuses one 3 MB over it. Run it after a change to
@@ -354,6 +357,9 @@ util.js's `writeText` only when their text changes; the status dot's pulse stops
   map's `lut` as a bar, `#legend-ticks` from `ticks`, and `#legend-caption` saying what red
   means for the field (positive: +x, +y, down for vz, compression for p); `#key` lists the
   marks and shades the picture shows (plot.js's `MARKER` paths for the source and receivers,
+  outlined as on the picture: the yellow star in a dark rim, 3:1 on any picture where yellow
+  alone is 1.8:1 on white, receivers in the panel's colour; receivers closer than `MARK_GAP`
+  are thinned evenly, `spaced`, the line's ends kept,
   and `colourMaps()`'s `layers` and `fastest`, `Map::over` at snapshot.rs's `LAYER_SHADE` and
   `1 - FASTER_DARKER`, for the absorbing layers and faster rock).
 - `just in unit` runs the web crate's tests; `just in lint` also runs clippy on the

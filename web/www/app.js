@@ -954,11 +954,13 @@ function drawKey(info, markers, mapName) {
   const swatch = (rgb) => el("span", { className: "swatch", style: `background: rgb(${rgb.join(" ")})` });
   const svg = (kind) => {
     const icon = document.createElementNS("http://www.w3.org/2000/svg", "svg");
-    icon.setAttribute("viewBox", "-8 -8 16 16");
+    icon.setAttribute("viewBox", "-10 -10 20 20");
     icon.setAttribute("aria-hidden", "true");
     const path = document.createElementNS("http://www.w3.org/2000/svg", "path");
     path.setAttribute("d", MARKER[kind].path);
     path.setAttribute("fill", MARKER[kind].fill);
+    // Outlined as on the picture (the panel's colour unless the mark has its own).
+    path.setAttribute("stroke", MARKER[kind].stroke ?? "var(--panel)");
     icon.append(path);
     return icon;
   };

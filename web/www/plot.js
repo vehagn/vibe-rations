@@ -110,24 +110,83 @@ export function plot(canvas, image, { x, y, aspect, smooth, markers, format, cur
     ctx.restore();
   }
 
-  for (const m of markers) {
+  // Receivers closer than a mark's width merge into a band (71 across a phone's 186 px): every
+  // so many is drawn instead, the line's ends always. Sources go on top.
+  const placed = markers.map((m) => ({ ...m, x: px(m.x), y: py(m.y) }));
+  const receivers = spaced(
+    placed.filter((m) => m.kind === "receiver"),
+    MARK_GAP,
+  );
+  const panel = style.getPropertyValue("--panel").trim();
+  for (const m of [...receivers, ...placed.filter((m) => m.kind !== "receiver")]) {
     ctx.save();
-    ctx.translate(px(m.x), py(m.y));
+    ctx.translate(m.x, m.y);
     const path = new Path2D(MARKER[m.kind].path);
     ctx.fillStyle = MARKER[m.kind].fill;
     ctx.fill(path);
-    ctx.strokeStyle = "#ffffff";
+    ctx.strokeStyle = MARKER[m.kind].stroke ?? panel;
+    ctx.lineWidth = 1;
     ctx.stroke(path);
     ctx.restore();
   }
 }
 
 /// The marks of sources and receivers, as SVG paths around the point marked, for the
-/// pictures and their key alike.
+/// pictures and their key alike, with their outlines (null: the panel's colour). The source's
+/// yellow is 1.8:1 on a white picture, too faint alone (WCAG 1.4.11 asks 3:1 of a mark): its
+/// dark rim is 8:1 there and sets it off from any colour. Receivers are outlined in the
+/// panel's colour, which parts neighbours without the white edges that drew a white zigzag on
+/// a dark page.
 export const MARKER = {
-  source: { path: star(7, 3), fill: "#f5b400" },
-  receiver: { path: "M-4 -5H4L0 2Z", fill: "#1f8a4c" },
+  source: { path: star(9, 4), fill: "#f5b400", stroke: "rgb(0 0 0 / 0.7)" },
+  receiver: { path: "M-4 -5H4L0 2Z", fill: "#1f8a4c", stroke: null },
 };
+
+/// The least distance between the receivers drawn, in CSS pixels: a mark's width and a gap.
+export const MARK_GAP = 10;
+
+/// Of points {x, y} in a line's order, some at least `gap` apart, the first and last among
+/// them: along a line, evenly by index (every k-th, k from the typical spacing, spread so the
+/// last gap is like the others); otherwise (a grid, say) each that is that far from every one
+/// kept so far, in order. Points far enough apart all stay.
+export function spaced(points, gap) {
+  const n = points.length;
+  if (n < 3) return points;
+  const steps = points.slice(1).map((p, i) => Math.hypot(p.x - points[i].x, p.y - points[i].y)).sort((a, b) => a - b);
+  const k = Math.ceil(gap / Math.max(steps[Math.floor(steps.length / 2)], 1e-9));
+  if (k <= 1 && steps[0] >= gap) return points;
+  const m = Math.max(2, Math.floor((n - 1) / k) + 1);
+  const even = Array.from({ length: m }, (_, j) => points[Math.round((j * (n - 1)) / (m - 1))]);
+  const cells = new Cells(gap);
+  if (even.every((p) => cells.keep(p))) return even;
+  // Not a line: the first and last, then each in turn that has room.
+  const kept = new Cells(gap);
+  kept.keep(points[0]);
+  kept.keep(points[n - 1]);
+  return [points[0], ...points.slice(1, -1).filter((p) => kept.keep(p)), points[n - 1]];
+}
+
+/// Points kept in cells `size` wide, so that those near a point are found without looking at
+/// them all.
+class Cells {
+  constructor(size) {
+    this.size = size;
+    this.cells = new Map();
+  }
+
+  /// Keeps `p` unless one kept is nearer than `size`; whether it did.
+  keep(p) {
+    const [i, j] = [Math.floor(p.x / this.size), Math.floor(p.y / this.size)];
+    for (let di = -1; di <= 1; di++) {
+      for (let dj = -1; dj <= 1; dj++) {
+        for (const q of this.cells.get(`${i + di} ${j + dj}`) ?? []) if (Math.hypot(p.x - q.x, p.y - q.y) < this.size) return false;
+      }
+    }
+    const key = `${i} ${j}`;
+    this.cells.set(key, [...(this.cells.get(key) ?? []), p]);
+    return true;
+  }
+}
 
 /// A CSS gradient through a map's colours (lut(): RGBA, from -1 to +1), at `stops` of them.
 export function gradient(rgba, stops = 17) {
