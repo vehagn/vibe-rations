@@ -1,8 +1,8 @@
 {
   "explosion_steps": 534,
   "explosion_nodes": 683467,
-  "gradient_steps": 215,
-  "gradient_nodes": 29952,
+  "gradient_steps": 858,
+  "gradient_nodes": 1780125,
   "inversion_iterations": 5,
   "layered_steps": 1666,
   "layered_nodes": 1347921,
@@ -18,7 +18,7 @@
   "backends": 2,
   "arrays": 20,
   "comparisons": 40,
-  "megabytes": 3.28492,
+  "megabytes": 45.4768,
   "tests": 7,
   "tests_passed": 7,
   "hessian_tests": 3
