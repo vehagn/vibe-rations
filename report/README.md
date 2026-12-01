@@ -54,6 +54,7 @@ title = "A point force in a homogeneous full space against Stokes's solution"
 tier = "quick"     # quick: up to two minutes; study: up to an hour; heavy: longer, or needs
                    # a large machine or downloaded data (say which under `needs`)
 depends = ["tests/report_verification.rs", "tests/common"]   # besides the solver itself
+# solver = false   # only for an experiment that runs another code and never this solver
 
 [[command]]
 run = "cargo test --release --test report_verification stokes -- --ignored --exact --nocapture"
@@ -87,8 +88,9 @@ output = "check.txt"   # keep what it prints in {data}/check.txt, to show in the
   rasters to small PNGs. `run` warns about a file over 512 KiB or a directory over 2 MiB.
   Bulky outputs stay in `{raw}`.
 - **Status.** An experiment is *missing* without data; *stale* when anything it depends on
-  (`src`, `Cargo.toml`, `Cargo.lock`, `rust-toolchain.toml`, its manifest, scripts and inputs,
-  and its `depends`) differs from what its data were made from; *dirty* when it ran with uncommitted
+  (`src`, `Cargo.toml`, `Cargo.lock`, `rust-toolchain.toml` unless it says `solver = false`,
+  its manifest, scripts and inputs, and its `depends`) differs from what its data were made
+  from; *dirty* when it ran with uncommitted
   changes in those; otherwise *current*. The PDF marks every figure, table and appendix
   entry whose experiment isn't current, and `report.py check` fails if any isn't. So: commit
   the code, run the experiment, commit its data.
