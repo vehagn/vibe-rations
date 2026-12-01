@@ -2,35 +2,35 @@
   "experiment": "verification/absorbing-layers",
   "title": "The absorbing layers' reflection by their width",
   "tier": "study",
-  "commit": "8cb1d0680932033725e169a40019aaa66c905e1d",
-  "commit_date": "2026-11-30T21:52:16+00:00",
+  "commit": "0fa8d8bef0e17ebbddcf6b7ebb81630efed3ac9f",
+  "commit_date": "2026-12-01T10:05:25+00:00",
   "dirty": [],
   "sources": {
-    "src": "9e9fee1bb50a1c05b4f2dd765eb374d62d9e0de1",
-    "Cargo.toml": "107f038e16b2b27e296fe506d55fbbfaf89aef8c",
-    "Cargo.lock": "efddc5699461ceb705d12d4c5ed663d76e18a97e",
+    "src": "c34adef81ffa77caa8da7daeee723bbc5979aaf0",
+    "Cargo.toml": "ba6a5938932989d0bd44503b44c3337394835fd5",
+    "Cargo.lock": "baae44c805479602680493328009c714cf16981e",
     "rust-toolchain.toml": "16b999867609bbdf6a9de66fae29f9460fc9ec8b",
     "report/experiments/verification/absorbing-layers.toml": "31e231bc73374cc9bdd98a4ee1cb31ecd005588e",
     "tests/verification.rs": "795cb1836f6575617c98124a5b997629498b534e",
     "tests/common": "6fb0a911d5c7ed727a3ad4a295a56863a236464d"
   },
-  "date": "2026-11-30T21:56:16Z",
+  "date": "2026-12-01T10:08:54Z",
   "machine": {
     "label": "",
-    "cpu": "Intel(R) Xeon(R) Processor @ 2.10GHz",
+    "cpu": "Intel(R) Xeon(R) Processor @ 2.30GHz",
     "architecture": "x86_64",
     "threads": 4,
     "memory_gib": 15.7,
-    "system": "Linux 6.18.44-fc-v880"
+    "system": "Linux 6.18.44-fc-v1045"
   },
   "toolchain": "rustc 1.99.1 (58cf8f9c3 2026-10-13)",
   "commands": [
     {
       "run": "cargo test --release --test verification absorbing_layers -- --ignored --exact --nocapture --test-threads 1",
-      "seconds": 64.2
+      "seconds": 63.3
     }
   ],
-  "seconds": 64.2,
+  "seconds": 63.3,
   "files": {
     "layers.csv": {
       "bytes": 314,
