@@ -5899,11 +5899,38 @@ quality for its cost: L-BFGS, which builds its curvature from gradients, matches
 and the second-order part only hurts where it makes the Hessian indefinite. What the Hessian
 does add is the resolution and coupling L-BFGS never states: here that $v_s$ and $\rho$ are
 coupled at 0.59 from every side and 0.83 from the top, while $v_p$ stands nearly apart. Not yet
-settled: inner budgets other than 10 products and a fixed 0.1 (Eisenstat–Walker forcing, 3–5
-products), a free surface on the top survey, and the 3D sphere.
+settled: a free surface on the top survey, and the 3D sphere. Smaller, adaptive inner budgets
+(below) leave the verdict as it is.
+
+**Smaller inner budgets** (`_gn5`, `_newton5`, e749068, run on the Mac on 2026-12-01). The same
+steps with at most 5 products each, to Eisenstat and Walker's second forcing term
+[@eisenstat1996] (the tolerance $0.9\,(\lVert g_k\rVert/\lVert g_{k-1}\rVert)^2$ in the
+preconditioner's norm, safeguarded, capped at 0.9, starting at 0.5), for 24 steps. Each against
+the fixed budget and L-BFGS at its own final work ($v_p$ error, $v_s$ error, $\rho$ cross-talk;
+\* past L-BFGS's last iteration, at 251–253, so its final model):
+
+| Case | Work | Adaptive, 5 | Fixed, 10 | L-BFGS |
+|---|---|---|---|---|
+| edges 20%, Gauss–Newton | 178 | 0.274, 0.175, 0.043 | 0.271, 0.174, 0.042 | 0.250, 0.160, 0.043 |
+| edges 20%, Newton | 256 | 0.277, 0.177, 0.042 | 0.298, 0.190, 0.097 | 0.230, 0.149, 0.053\* |
+| top 2%, Gauss–Newton | 180 | 0.884, 0.854, 0.103 | 0.870, 0.837, 0.111 | 0.783, 0.717, 0.136 |
+| top 2%, Newton | 279 | 0.885, 0.854, 0.103 | 0.875, 0.837, 0.111 | 0.736, 0.653, 0.159\* |
+| top 20%, Gauss–Newton | 162 | 0.915, 0.869, 0.345 | 0.902, 0.896, 0.371 | 0.756, 0.775, 0.463 |
+| top 20%, Newton | 270 | 0.907, 0.853, 0.355 | 0.954, 0.788, 0.371 | 0.677, 0.714, 0.473\* |
+
+Gauss–Newton ends within 0.03 of the fixed budget; L-BFGS still leads in every case. Full Newton
+gains most from the edges at 20%: its first two steps met negative curvature after 2 and 3
+products instead of 10, so its $\rho$ cross-talk stays at 0.042 (0.097 with the fixed budget at the
+same work, after a peak of 0.64) and its model matches Gauss–Newton's, still behind L-BFGS (0.277
+against 0.230). From the top at 2% the two kinds take the same steps to three digits, the
+second-order part being negligible there, so Newton only pays 1.7 times more a product. Neither
+budget solves the inner equations from the top: after a few steps the tolerance cycles through
+0.48, 0.90 and 0.73, a step of 5 products whose preconditioned residual ends above 1 being followed
+by a step of one product, which is a scaled gradient step.
 
 **Reproduce:** `just hessian-disk <case>` for each of `{edges,top}_{2,20}_{lbfgs,gn,newton,psf}`
-(0.8–4.5 hours each on one to three threads) and `disk_costs`; or the report's experiments
+and `{edges,top}_{2,20}_{gn5,newton5}` (0.6–4.5 hours each on one to three threads) and
+`disk_costs`; or the report's experiments
 `hessian/disk-edges` and `hessian/disk-top` (`report/experiments/hessian/disk.py` reduces them).
 
 ## Open questions
