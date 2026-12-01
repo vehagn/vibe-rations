@@ -175,6 +175,10 @@ tests/
   report_wavefields.rs  the four wavefields of one Hessian product in 2D (forward, Born,
                  adjoint, second adjoint split into its Gauss–Newton and second-order parts),
                  for the report's theory section (ignored; the experiment `theory/wavefields`)
+  report_contributions.rs  the same survey with eight shots: the gradient, both parts of the
+                 Hessian's product for a change inside the disc and at its mirror image, and
+                 one step each from L-BFGS, Gauss–Newton and full Newton (ignored; the
+                 experiment `theory/contributions`)
   report_numerics.rs  what the report's "Numerical method" section quotes about the scheme:
                  coefficients, stability limits, dispersion curves, defaults, read from the
                  code with no simulation (ignored; the experiment `numerics/stencils`)

@@ -67,6 +67,10 @@ for place, part in measured["parts"].items():
     values[f"{place}_second_order_percent"] = 100 * part["second_over_gauss_newton"]
     values[f"{place}_gauss_newton_curvature"] = part["gauss_newton_curvature"]
     values[f"{place}_second_order_curvature"] = part["second_order_curvature"]
+    # How much the second-order part adds to the curvature along the change, v'Sv / v'Gv.
+    values[f"{place}_curvature_percent"] = (
+        100 * part["second_order_curvature"] / part["gauss_newton_curvature"]
+    )
 for name, step in measured["steps"].items():
     values[f"step_{name}_misfit_percent"] = 100 * step["misfit"]
     values[f"step_{name}_products"] = step["products"]
@@ -93,7 +97,7 @@ values.update(
         "disc_x": facts["disc"][0],
         "disc_z": facts["disc"][1],
         "disc_radius": facts["disc"][2],
-        "mirror_x": facts["mirror_x"],
+        "mirror_line_x": facts["mirror_x"],
         "change_width": facts["change"][0],
         "change_percent": 100 * facts["change"][1],
         "fixed_above": facts["fixed_above"],
