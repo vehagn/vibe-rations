@@ -1,0 +1,14 @@
+# The wavefields of one Hessian product (report/sections/theory.tex): a 2D survey over a
+# slower disc, the product taken at the homogeneous start for a small change of vs between
+# the receivers and the disc, three ways (whole, Gauss-Newton, second-order part). The test
+# keeps the vertical velocity of each field at a few times; the script draws them.
+
+title = "The forward, Born, adjoint and second-order adjoint fields of a Hessian product"
+tier = "quick"
+depends = ["tests/report_wavefields.rs", "report/reportlib"]
+
+[[command]]
+run = "cargo test --release --test report_wavefields wavefields -- --ignored --exact --nocapture"
+
+[[command]]
+run = "python3 report/experiments/theory/wavefields.py {raw} {data}"

@@ -1343,7 +1343,9 @@ which buries a small second-order term under the Gauss--Newton one.
 \paragraph{In the code.} \file{src/born.rs} holds the Born run and \file{src/hessian.rs}
 holds the products, with \code{hessian::hessian_block} for the entries between nodes. An
 inversion reaches them through \code{Inversion::gauss_newton_product} and
-\code{Inversion::hessian_product}.
+\code{Inversion::hessian_product}. \code{hessian::hessian_product_watched} hands each of the
+four wavefields to a closure after every step, which is how \cref{fig:theory:wavefields}
+was drawn.
 
 \subsection{Backends}
 \label{sec:numerics:backends}

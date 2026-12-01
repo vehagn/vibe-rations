@@ -167,6 +167,9 @@ tests/
                  on the surface of a Poisson solid, and the survey that tests it; line.rs:
                  the 2D line explosion and line force; explosion.rs: an explosion's pressure
                  and a point scatterer's Born pressure, as the grid spreads a node's change
+  report_wavefields.rs  the four wavefields of one Hessian product in 2D (forward, Born,
+                 adjoint, second adjoint split into its Gauss–Newton and second-order parts),
+                 for the report's theory section (ignored; the experiment `theory/wavefields`)
   report_numerics.rs  what the report's "Numerical method" section quotes about the scheme:
                  coefficients, stability limits, dispersion curves, defaults, read from the
                  code with no simulation (ignored; the experiment `numerics/stencils`)

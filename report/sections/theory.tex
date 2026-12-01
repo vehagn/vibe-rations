@@ -714,6 +714,160 @@ Hessian product $\tens H\,\delta\vect m$ & 1 forward, 1 Born, 2 adjoint (the gra
 \end{tabularx}
 \end{table}
 
+\paragraph{The four fields.} A product therefore needs four wavefields, and the literature
+names each of them. \Cref{fig:theory:wavefields} shows all four in one survey in two
+dimensions. They are computed by the solver's own product, which
+\cref{sec:numerics:hessian} describes.
+\begin{itemize}
+  \item The \emph{forward field} $\vect w$ is the source's field in the current model, as
+    in any simulation. \citet{metivier2013} call it the \emph{incident wavefield}.
+  \item The \emph{adjoint field} $\tilde{\vect w}$ is the residual sent back into the model
+    from the receivers, backwards in time \citep{tarantola1984,plessix2006}. It is the
+    adjoint state of \citet{metivier2013}, and it vanishes when the data are fitted.
+  \item The \emph{Born field} $\delta\vect w$ is what the forward field scatters, once, off
+    the model change $\delta\vect m$. \citet{fichtner2011hessian} call it the
+    \emph{scattered forward field}. Its samples at the receivers are $\tens J\,\delta\vect
+    m$.
+  \item The \emph{second adjoint field} $\delta\tilde{\vect w}$ is the change of the
+    adjoint field. It is the \emph{scattered adjoint field} of \citet{fichtner2011hessian}
+    and the \emph{second-order adjoint state} of \citet{metivier2013}.
+\end{itemize}
+
+The second adjoint field has the two sources of \eqref{eq:theory:secondadjoint}, so the
+figure shows it twice. Driven by the Born field's samples alone, it gives the Gauss--Newton
+product. This is the part which \citet{metivier2013} solve for on its own. Driven by the
+adjoint field which scatters off $\delta\vect m$, it gives the second-order part.
+
+The second-order part also takes the Born field against the adjoint field, the second term
+of \eqref{eq:theory:hessianproduct}. Every piece of it carries the residual, so it vanishes
+when the data are fitted. The Born samples are why \citet{fichtner2011hessian} note that
+their scattered adjoint field is caused by more than scattering.
+
+\Cref{fig:theory:kernels} shows what the fields add up to. The gradient lights up the paths
+from the source and from the receivers to the disc, which is what the residual comes from.
+The Gauss--Newton product is a blurred copy of $\delta\vect m$, since it compares how the
+change and its neighbours alter the data. The second-order part is
+\valqty[round-mode=figures,round-precision=2]{theory/wavefields/second_order_percent}{\percent}
+of the Gauss--Newton product in size here. It is spread along the paths which join
+$\delta\vect m$ to the disc. Taken apart this way, the two parts add up to the whole product
+to within \vsci{theory/wavefields/closure} of its size.
+
+\begin{figure}[p]
+  \centering
+  \begin{tikzpicture}
+    \begin{groupplot}[
+        group style={group size=3 by 5, horizontal sep=0.6em, vertical sep=0.6em,
+          x descriptions at=edge bottom, y descriptions at=edge left},
+        xz section, width=0.37\linewidth,
+        xmin=\val{theory/wavefields/x_min}, xmax=\val{theory/wavefields/x_max},
+        ymin=\val{theory/wavefields/z_min}, ymax=\val{theory/wavefields/z_max},
+        xtick={500,1000,1500}, ytick={400,800},
+        tick label style={font=\scriptsize}, label style={font=\footnotesize},
+        title style={font=\footnotesize},
+        ylabel style={align=center},
+      ]
+      \newcommand{\wavefieldpanel}[3]{%
+        \nextgroupplot[#3]
+        \addplot graphics[xmin=\val{theory/wavefields/x_min},
+          xmax=\val{theory/wavefields/x_max}, ymin=\val{theory/wavefields/z_min},
+          ymax=\val{theory/wavefields/z_max}] {\data/theory/wavefields/#1_#2.png};
+        \draw[black, line width=0.4pt]
+          (axis cs:\val{theory/wavefields/disc_x},\val{theory/wavefields/disc_z})
+          circle [radius=\val{theory/wavefields/disc_radius}];
+        \draw[black, line width=0.4pt, densely dotted]
+          (axis cs:\val{theory/wavefields/change_x},\val{theory/wavefields/change_z})
+          circle [radius=40];
+        \draw[black, line width=0.4pt, densely dashed]
+          (axis cs:\val{theory/wavefields/line_from},\val{theory/wavefields/line_z}) --
+          (axis cs:\val{theory/wavefields/line_to},\val{theory/wavefields/line_z});
+        \node[star, star points=5, fill=black, inner sep=1.1pt] at
+          (axis cs:\val{theory/wavefields/source_x},\val{theory/wavefields/source_z}) {};
+      }
+      \wavefieldpanel{forward}{1}{ylabel={Forward\\$\vect w$},
+        title={$t = \valqty[round-mode=places,round-precision=2]{theory/wavefields/time_0}{s}$}}
+      \wavefieldpanel{forward}{2}{title={$t = \valqty[round-mode=places,round-precision=2]%
+        {theory/wavefields/time_1}{s}$}}
+      \wavefieldpanel{forward}{3}{title={$t = \valqty[round-mode=places,round-precision=2]%
+        {theory/wavefields/time_2}{s}$}}
+      \wavefieldpanel{born}{1}{ylabel={Born\\$\delta\vect w$}}
+      \wavefieldpanel{born}{2}{}
+      \wavefieldpanel{born}{3}{}
+      \wavefieldpanel{adjoint}{1}{ylabel={Adjoint\\$\tilde{\vect w}$}}
+      \wavefieldpanel{adjoint}{2}{}
+      \wavefieldpanel{adjoint}{3}{}
+      \wavefieldpanel{changed_gauss_newton}{1}{ylabel={Second adjoint,\\Gauss--Newton}}
+      \wavefieldpanel{changed_gauss_newton}{2}{}
+      \wavefieldpanel{changed_gauss_newton}{3}{}
+      \wavefieldpanel{changed_second_order}{1}{ylabel={Second adjoint,\\second-order}}
+      \wavefieldpanel{changed_second_order}{2}{}
+      \wavefieldpanel{changed_second_order}{3}{}
+    \end{groupplot}
+  \end{tikzpicture}
+  \caption{The four fields of one Hessian product, as the vertical velocity at three times.
+    A vertical force (star) fires into a homogeneous solid, and the receivers (dashed line)
+    record a slower disc (circle) which the model lacks. The product is taken for a small
+    change of $\vs$ at the dotted circle. The top row is the forward field, and the
+    second row is what it scatters off the change. The third row is the residual, the disc's
+    scattered wave, sent back from the receivers. The last two rows are the second adjoint
+    field, driven by the Born field's samples (Gauss--Newton part) and by the adjoint field
+    scattering off the change (second-order part). Each row is on its own scale, symmetric
+    about zero, and saturates at
+    \valqty[round-mode=places,round-precision=0]{theory/wavefields/clip_percent}{\percent}
+    of its largest value. Note that the adjoint fields run backwards in time.
+    \source{theory/wavefields}}
+  \label{fig:theory:wavefields}
+\end{figure}
+
+\begin{figure}[htbp]
+  \centering
+  \begin{tikzpicture}
+    \begin{groupplot}[
+        group style={group size=2 by 2, horizontal sep=0.6em, vertical sep=2.2em,
+          x descriptions at=edge bottom, y descriptions at=edge left},
+        xz section, width=0.5\linewidth,
+        xmin=\val{theory/wavefields/x_min}, xmax=\val{theory/wavefields/x_max},
+        ymin=\val{theory/wavefields/z_min}, ymax=\val{theory/wavefields/z_max},
+        xtick={500,1000,1500}, ytick={400,800},
+        tick label style={font=\scriptsize}, label style={font=\footnotesize},
+        title style={font=\footnotesize},
+      ]
+      \newcommand{\kernelpanel}[2]{%
+        \nextgroupplot[#2]
+        \addplot graphics[xmin=\val{theory/wavefields/x_min},
+          xmax=\val{theory/wavefields/x_max}, ymin=\val{theory/wavefields/z_min},
+          ymax=\val{theory/wavefields/z_max}] {\data/theory/wavefields/#1.png};
+        \draw[black, line width=0.4pt]
+          (axis cs:\val{theory/wavefields/disc_x},\val{theory/wavefields/disc_z})
+          circle [radius=\val{theory/wavefields/disc_radius}];
+        \draw[black, line width=0.4pt, densely dotted]
+          (axis cs:\val{theory/wavefields/change_x},\val{theory/wavefields/change_z})
+          circle [radius=40];
+        \draw[black, line width=0.4pt, densely dashed]
+          (axis cs:\val{theory/wavefields/line_from},\val{theory/wavefields/line_z}) --
+          (axis cs:\val{theory/wavefields/line_to},\val{theory/wavefields/line_z});
+        \node[star, star points=5, fill=black, inner sep=1.1pt] at
+          (axis cs:\val{theory/wavefields/source_x},\val{theory/wavefields/source_z}) {};
+      }
+      \kernelpanel{true_vs}{title={True model, $\vs$}, colormap name=viridis, colorbar,
+        point meta min=\val{theory/wavefields/true_vs_min},
+        point meta max=\val{theory/wavefields/true_vs_max},
+        colorbar style={width=2mm, ytick distance=100,
+          tick label style={font=\scriptsize}, ylabel={$\vs$ (m/s)}}}
+      \kernelpanel{gradient}{title={Gradient $\vect g$}}
+      \kernelpanel{product_gauss_newton}{title={Gauss--Newton part $\tens G\,\delta\vect m$}}
+      \kernelpanel{product_second_order}{title={Second-order part}}
+    \end{groupplot}
+  \end{tikzpicture}
+  \caption{What the fields of \cref{fig:theory:wavefields} add up to, in $\vs$. Top left is
+    the true model, which differs from the homogeneous start only in the disc. Top right is
+    the gradient at the start, and below are the two parts of the Hessian's product with the
+    change at the dotted circle. Each signed panel is on its own scale, symmetric about
+    zero, with blue negative. The second-order part is
+    \valqty[round-mode=figures,round-precision=2]{theory/wavefields/second_order_percent}{\percent}
+    of the Gauss--Newton part in size. \source{theory/wavefields}}
+  \label{fig:theory:kernels}
+\end{figure}
+
 \paragraph{Using curvature.} With products available, we can solve Newton's equation $\tens
 H\,\vect p = -\vect g$ approximately by a few conjugate-gradient iterations which cost one
 product each. This is the truncated Newton method
