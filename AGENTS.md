@@ -869,7 +869,14 @@ doesn't show.
   thinned to every other one when full so the whole run stays covered; being pictures, a
   change of view (field, plane, position, gain, colour map) starts it afresh, which is why
   frames carry the view they were drawn in. A replay of raw values (M4) would keep it across
-  views.
+  views. **The page's look is measured, not eyed** (`web/e2e/look.test.mjs`, the M2 review,
+  2026-12-01): positions come from `getBoundingClientRect`, texts and marks from a log of what
+  each canvas drew (an init script over `fillText` and `fill`), colours from its pixels, and
+  WCAG's ratios are computed: the replay under the scale, the paused play button off the
+  picture, the marks' and the play button's contrast, one unit per axis and no label touching
+  another, the gather on a laptop's first screen (so the section takes at most 52% of the
+  window's height beside the sidebar), a phone's lines and touch targets. When the page's look
+  changes on purpose, change or add a check there.
 - **`web/dist` is emptied, not deleted**, on each build: `just serve` bind-mounts it, and a
   mount of a deleted directory serves 404s until the server restarts.
 - **Compute:** compile in the dev container; running what it builds on the host is fine (the
