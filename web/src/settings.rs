@@ -396,8 +396,8 @@ pub fn commands(input: &Json) -> Result<Json> {
     let sources = input["sources"].as_u64().unwrap_or(1);
     let mut out = vec![
         json!({ "what": "Run it here", "command": format!("vibe-rations run {f}") }),
-        json!({ "what": "Set it up only: grid, time step, accuracy, memory",
-                "command": format!("vibe-rations check {f}") }),
+        json!({ "what": "Plan it, allocating nothing: time step, accuracy, memory and disk",
+                "command": format!("vibe-rations plan {f}") }),
         json!({ "what": "In a checkout of the repository (the dev container)",
                 "command": format!("just run {f}") }),
         json!({ "what": "On another machine, headless; the run carries on there",
@@ -1148,6 +1148,9 @@ dir = "out/test"
         assert!(all.contains(&"vibe-rations run explosion.toml"));
         assert!(all.contains(&"vibe-rations run --remote me@box --detach explosion.toml"));
         assert!(all.contains(&"just run explosion.toml"));
+        // `check` sets the run up, allocating it; `plan` doesn't.
+        assert!(all.contains(&"vibe-rations plan explosion.toml"));
+        assert!(!all.iter().any(|c| c.contains(" check ")));
         assert!(
             !all.iter()
                 .any(|c| c.contains("--shots") || c.contains("attach"))

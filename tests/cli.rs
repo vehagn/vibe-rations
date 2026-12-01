@@ -123,6 +123,92 @@ fn memory_itemises_a_model_without_building_it() {
     fs::remove_dir_all(dir).unwrap();
 }
 
+/// `plan` describes a run without setting it up, for people or as JSON, with the warnings
+/// `check` gives; it answers for a model larger than this machine, which `check` refuses.
+#[test]
+fn plan_answers_where_check_is_refused() {
+    let out = vibe(&["plan", "examples/explosion.toml"]);
+    let text = String::from_utf8_lossy(&out.stdout).into_owned();
+    assert!(out.status.success(), "{}", stderr(&out));
+    for label in [
+        "grid", "nodes", "time", "accuracy", "output", "work", "memory", "disk",
+    ] {
+        assert!(
+            text.lines().any(|l| l.starts_with(label)),
+            "no {label} line in\n{text}"
+        );
+    }
+    for what in ["gradient --reconstruct", "run --gpu", "run writes"] {
+        assert!(text.contains(what), "no {what} in\n{text}");
+    }
+    // As JSON, the steps `check` sets up.
+    let out = vibe(&["plan", "--json", "examples/explosion.toml"]);
+    assert!(out.status.success(), "{}", stderr(&out));
+    let plan: serde_json::Value = serde_json::from_slice(&out.stdout).unwrap();
+    let checked = stderr(&vibe(&["check", "examples/explosion.toml"]));
+    let steps = format!(", {} steps to", plan["steps"]);
+    assert!(checked.contains(&steps), "{steps} not in\n{checked}");
+    assert_eq!(plan["warnings"], serde_json::json!([]));
+    assert!(
+        plan["memory"]["gradient"]["checkpoints"]["peak"]
+            .as_u64()
+            .unwrap()
+            > 0
+    );
+
+    let dir = scratch("plan");
+    // Thin layers: the same warning as `check`'s, on stderr.
+    let thin = dir.join("thin.toml");
+    fs::write(&thin, TINY.replace("pml_width = 8", "pml_width = 6")).unwrap();
+    let warnings = |out: &Output| -> Vec<String> {
+        stderr(out)
+            .lines()
+            .filter(|l| l.starts_with("warning:"))
+            .map(str::to_string)
+            .collect()
+    };
+    let planned = vibe(&["plan", thin.to_str().unwrap()]);
+    assert!(planned.status.success(), "{}", stderr(&planned));
+    let checked = vibe(&["check", thin.to_str().unwrap()]);
+    assert_eq!(warnings(&planned).len(), 1, "{}", stderr(&planned));
+    assert_eq!(warnings(&planned), warnings(&checked));
+
+    let huge = dir.join("huge.toml");
+    fs::write(
+        &huge,
+        TINY.replace("points = [24, 24, 20]", "points = [4000, 4000, 2000]"),
+    )
+    .unwrap();
+    let out = vibe(&["plan", "--json", huge.to_str().unwrap()]);
+    assert!(out.status.success(), "{}", stderr(&out));
+    let plan: serde_json::Value = serde_json::from_slice(&out.stdout).unwrap();
+    let need = plan["memory"]["run"]["peak"].as_u64().unwrap();
+    assert!(need > 1 << 40, "{need}");
+    let out = vibe(&["plan", huge.to_str().unwrap()]);
+    assert!(out.status.success(), "{}", stderr(&out));
+    if Path::new("/proc/meminfo").exists() {
+        let text = String::from_utf8_lossy(&out.stdout).into_owned();
+        assert!(text.contains("more than is available"), "{text}");
+        let out = vibe(&["check", huge.to_str().unwrap()]);
+        assert!(!out.status.success());
+        assert!(stderr(&out).contains("only"), "{}", stderr(&out));
+    }
+    // What can't be set up can't be planned either, and says why.
+    let off = dir.join("off.toml");
+    fs::write(
+        &off,
+        TINY.replace(
+            "position = [120.0, 120.0, 60.0]",
+            "position = [120.0, 120.0, 600.0]",
+        ),
+    )
+    .unwrap();
+    let out = vibe(&["plan", off.to_str().unwrap()]);
+    assert!(!out.status.success());
+    assert!(stderr(&out).contains("off the grid"), "{}", stderr(&out));
+    fs::remove_dir_all(dir).unwrap();
+}
+
 #[test]
 fn run_writes_traces_gathers_snapshots_and_settings() {
     let dir = scratch("run");

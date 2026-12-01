@@ -435,6 +435,8 @@ test("lists the commands and downloads the configuration", SLOW, () =>
     const file = await page.inputValue("#command-file");
     // The local run, and the remote one, which also starts `vibe-rations run`.
     assert.ok(commands.includes(`vibe-rations run ${file}`), `no \`vibe-rations run ${file}\` in ${JSON.stringify(commands)}`);
+    // Planned without allocating it: `check` would set the run up.
+    assert.ok(commands.includes(`vibe-rations plan ${file}`), `no \`vibe-rations plan ${file}\` in ${JSON.stringify(commands)}`);
     assert.ok(
       commands.some((c) => c.startsWith("vibe-rations run --remote ") && c.endsWith(` ${file}`)),
       `no \`vibe-rations run --remote … ${file}\` in ${JSON.stringify(commands)}`,

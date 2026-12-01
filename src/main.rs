@@ -7,6 +7,7 @@ use clap::{Parser, Subcommand};
 use vibe_rations::config::{Config, shot_dir};
 use vibe_rations::gradient::{Strategy, balancing_weights, gradient_with, l2_misfit};
 use vibe_rations::inversion::Inversion;
+use vibe_rations::model::Files;
 use vibe_rations::npy;
 use vibe_rations::simulation::{self, Simulation};
 use vibe_rations::{memory, remote, section, server};
@@ -80,6 +81,16 @@ enum Command {
         port: u16,
         #[command(subcommand)]
         action: RemoteAction,
+    },
+    /// Plan a simulation without setting it up or allocating anything, however large: grid,
+    /// time step, accuracy and warnings, the memory each way of running it needs (run,
+    /// --shots, --gpu, gradient, invert), and what it writes.
+    Plan {
+        /// The TOML configuration.
+        config: PathBuf,
+        /// Print the plan as JSON (`memory::Preview`), for programs.
+        #[arg(long)]
+        json: bool,
     },
     /// Set up a simulation without running it: grid, time step, accuracy and memory.
     Check {
@@ -359,6 +370,19 @@ fn run() -> Result<()> {
                 run(&mut sim, &out)?;
             }
             eprintln!("wrote {}", out.display());
+        }
+        Command::Plan { config, json } => {
+            let cfg = Config::load(&config)?;
+            let p = memory::preview(&cfg, Files::Dir(base(&config)))
+                .with_context(|| format!("planning {}", config.display()))?;
+            if json {
+                println!("{}", serde_json::to_string_pretty(&p)?);
+            } else {
+                println!("{}", p.summary(memory::available()));
+                for w in &p.warnings {
+                    eprintln!("warning: {w}");
+                }
+            }
         }
         Command::Check { config } => {
             let (_, sim, _) = load(&config, Kind::Run)?;

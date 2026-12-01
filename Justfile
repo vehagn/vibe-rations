@@ -269,6 +269,12 @@ marmousi2-bench:
 check config:
     cargo run --release -- check {{ config }}
 
+# Plan a simulation without setting it up, however large: grid, time step, accuracy, the
+# memory of each way to run it, and what it writes (`--json` for programs)
+[group("simulate")]
+plan config *args:
+    cargo run --release -- plan {{ config }} {{ args }}
+
 # Starts `vibe-rations serve` on a remote machine with Docker (or Podman: ENGINE=podman), from
 # the published image, if it isn't running already. Its runs and results live in the
 # vibe-rations volume there, or where the machine's /etc/vibe-rations.conf says (`data=...`,

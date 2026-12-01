@@ -871,6 +871,144 @@ pub fn preview(cfg: &Config, files: Files) -> Result<Preview> {
     })
 }
 
+impl Preview {
+    /// The plan for people, as `vibe-rations plan` prints it: the run's grid, time step,
+    /// accuracy and outputs, then the memory each way of running it needs, marked where it is
+    /// more than `available`, and what it writes. The warnings are left to the caller.
+    pub fn summary(&self, available: Option<u64>) -> String {
+        let mut s = String::new();
+        let [nx, ny, nz] = self.points;
+        let [dx, dy, dz] = self.spacing;
+        let [ex, ey, ez] = self.extent;
+        let plane = if self.is_2d {
+            ": 2D, the x–z plane"
+        } else {
+            ""
+        };
+        let _ = writeln!(
+            s,
+            "grid      {nx} × {ny} × {nz} nodes{plane}, spacing {dx} × {dy} × {dz} m, extent \
+             {ex} × {ey} × {ez} m"
+        );
+        let n = &self.nodes;
+        let _ = writeln!(
+            s,
+            "nodes     {} on the grid, {} with the halo, {:.0}% of them in the absorbing layers",
+            count(n.interior),
+            count(n.padded),
+            100.0 * n.in_layers as f64 / n.interior.max(1) as f64
+        );
+        let _ = writeln!(
+            s,
+            "time      dt {:.4} ms ({:.0}% of the {:.4} ms limit), {} steps to {:.3} s",
+            self.dt * 1e3,
+            100.0 * self.courant,
+            self.dt_stable * 1e3,
+            count(self.steps as u64),
+            self.duration
+        );
+        let _ = writeln!(
+            s,
+            "accuracy  {:.1} points per shortest wavelength{} ({:.0} m/s at {:.1} Hz), order-{} \
+             stencils{}",
+            self.points_per_wavelength,
+            if self.points_per_wavelength < self.min_points_per_wavelength {
+                format!(
+                    ", fewer than the {} it wants",
+                    self.min_points_per_wavelength
+                )
+            } else {
+                format!(", {} or more wanted", self.min_points_per_wavelength)
+            },
+            self.slowest_wave,
+            self.max_frequency,
+            self.order,
+            match self.band {
+                Some(b) => format!(" optimised up to k·h = {b:.2}"),
+                None => String::new(),
+            }
+        );
+        let _ = writeln!(
+            s,
+            "output    {} source(s), {} receiver(s) × {} samples of {}, {} snapshot series",
+            self.sources,
+            count(self.receivers as u64),
+            count(self.samples as u64),
+            if self.components.is_empty() {
+                "nothing".to_string()
+            } else {
+                self.components.join(", ")
+            },
+            self.disk
+                .snapshots
+                .iter()
+                .map(|f| (&f.field, &f.plane, f.index))
+                .collect::<std::collections::BTreeSet<_>>()
+                .len()
+        );
+        let _ = writeln!(
+            s,
+            "work      {:.3e} cell updates a run",
+            self.cell_updates as f64
+        );
+        let m = &self.memory;
+        let mut rows: Vec<(u64, String)> = vec![(m.run.peak, "run".into())];
+        if self.sources > 1 {
+            rows.push((m.shot.peak, "run --shots, a shot at a time".into()));
+        }
+        let g = &m.gradient;
+        rows.extend([
+            (g.checkpoints.peak, "gradient".into()),
+            (g.reconstruct.peak, "gradient --reconstruct".into()),
+            (g.surface.peak, "gradient --surface".into()),
+        ]);
+        if let Some(i) = &m.invert {
+            let (now, other) = if i.reconstructs {
+                (&i.reconstruct, &i.checkpoints)
+            } else {
+                (&i.checkpoints, &i.reconstruct)
+            };
+            rows.push((
+                now.peak,
+                format!("invert ({} shot(s), {} iterations)", i.shots, i.iterations),
+            ));
+            rows.push((
+                other.peak,
+                format!("invert with reconstruct = {}", !i.reconstructs),
+            ));
+        }
+        for (r, (bytes, what)) in rows.iter().enumerate() {
+            let over = match available {
+                Some(a) if *bytes > a => ": more than is available",
+                _ => "",
+            };
+            let label = if r == 0 { "memory" } else { "" };
+            let _ = writeln!(s, "{label:<6}  {:>10}  {what}{over}", human(*bytes));
+        }
+        let _ = writeln!(
+            s,
+            "        {:>10}  run --gpu: on the GPU, at most",
+            human(m.gpu_device)
+        );
+        if let Some(a) = available {
+            let _ = writeln!(s, "        {:>10}  available now", human(a));
+        }
+        let d = &self.disk;
+        let snapshots: u64 = d.snapshots.iter().map(|f| f.bytes).sum();
+        let _ = write!(
+            s,
+            "disk    {:>10}  run writes, at most: traces {}, gathers {}, snapshots {}, \
+             run.json {}",
+            human(d.total),
+            human(d.traces),
+            human(d.gathers),
+            human(snapshots),
+            human(d.run_json)
+        );
+        s
+    }
+}
+
 /// What `run` writes for `cfg` ([`Disk`]).
 fn disk(cfg: &Config, grid: &Grid, timing: &Timing, layout: &Layout, run: &Memory) -> Disk {
     let receivers = layout.receivers.len();
@@ -1090,6 +1228,19 @@ fn linux_available() -> Option<u64> {
         (Some(a), Some(b)) => Some(a.min(b)),
         (a, b) => a.or(b),
     }
+}
+
+/// A count for people, its thousands apart: 1,611.
+fn count(n: u64) -> String {
+    let digits = n.to_string();
+    let mut s = String::new();
+    for (i, c) in digits.chars().enumerate() {
+        if i > 0 && (digits.len() - i).is_multiple_of(3) {
+            s.push(',');
+        }
+        s.push(c);
+    }
+    s
 }
 
 /// Bytes for people: B, KiB, MiB or GiB.
@@ -1775,6 +1926,53 @@ mod tests {
         std::fs::remove_dir_all(dir).unwrap();
     }
 
+    /// The plan reads for people: a line for each part, each way of running it marked where
+    /// it needs more than there is.
+    #[test]
+    fn a_plan_reads_for_people() {
+        let text = format!(
+            "{BASE}\n[inversion]\nobserved = \"o\"\n[[snapshot]]\nfield = \"vz\"\n\
+             plane = \"xz\"\nat = 180.0\ninterval = 0.05\nformats = [\"png\", \"npy\"]"
+        );
+        let p = preview(
+            &Config::from_toml(&text).unwrap(),
+            Files::Dir(Path::new(".")),
+        )
+        .unwrap();
+        let s = p.summary(Some(20 << 20));
+        for label in [
+            "grid", "nodes", "time", "accuracy", "output", "work", "memory", "disk",
+        ] {
+            assert!(
+                s.lines().any(|l| l.starts_with(label)),
+                "no {label} line in\n{s}"
+            );
+        }
+        for what in [
+            "  run\n",
+            "run --shots",
+            "gradient --reconstruct",
+            "gradient --surface",
+            "invert (2 shot(s), 10 iterations)",
+            "invert with reconstruct = false",
+            "run --gpu",
+            "available now",
+            "1 snapshot series",
+        ] {
+            assert!(s.contains(what), "no {what} in\n{s}");
+        }
+        // 20 MiB is enough for the run, not for a gradient.
+        let line = |what: &str| {
+            s.lines()
+                .find(|l| l.ends_with(what) || l.contains(&format!("{what}:")))
+                .unwrap()
+                .to_string()
+        };
+        assert!(!line("  run").contains("more than"), "{s}");
+        assert!(line("  gradient").contains("more than is available"), "{s}");
+        assert!(!p.summary(None).contains("available"));
+    }
+
     #[test]
     fn grows_with_the_grid_and_reads_for_people() {
         let small = estimate(&Config::from_toml(BASE).unwrap(), Path::new(".")).unwrap();
@@ -1783,6 +1981,10 @@ mod tests {
         // About a thousand times the nodes, though only the arrays on the grid scale so.
         assert!(big.resident > 500 * small.resident);
         assert_eq!(human(512), "512 B");
+        assert_eq!(
+            [0, 999, 1000, 1611, 683_467, 1_234_567].map(count),
+            ["0", "999", "1,000", "1,611", "683,467", "1,234,567"]
+        );
         assert_eq!(human(78 << 20), "78 MiB");
         assert_eq!(human(5 * (1 << 30) + (1 << 29)), "5.50 GiB");
         assert!(small.table().contains("wavefield"));

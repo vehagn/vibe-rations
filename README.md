@@ -37,7 +37,8 @@ Then, in the container:
 | `just test` | All tests, optimised |
 | `just lint` | rustfmt and clippy with `-D warnings`, and a check that versions pinned in several files agree |
 | `just ci` | Lint, then all tests: what must pass before a commit |
-| `just check <config>` | Sets a run up without running it: grid, time step, accuracy, memory |
+| `just plan <config>` | Plans a run without setting it up, however large: grid, time step, accuracy, warnings, the memory of each way to run it, what it writes (see "Memory"); `--json` for programs |
+| `just check <config>` | Sets a run up without running it (allocating it): grid, time step, accuracy, memory |
 | `just memory <config>` | The memory a run needs, part by part, without setting it up (see "Memory"); `--gradient` or `--invert` for those runs |
 | `just remote-up <host>`, `just tunnel <host>` | On the host: start the solver server on a remote machine, and reach it (see "Remote runs") |
 | `just run <config>` | Runs a simulation; `--shots` fires the sources one at a time, into `shot-NNN/`; `--gpu` steps it on an NVIDIA GPU (see "Speed") |
@@ -129,7 +130,7 @@ The configuration's TOML is the whole story, and four tabs work on it:
   files (which the browser's inversions can't read), the tab says so at its top, holds
   Invert and Gradient back, and offers to load the sphere-inversion example instead.
 - **Command**: the command lines that run the configuration without the page (`vibe-rations
-  run`, `check`, `just run`, `run --remote … --detach`, and `remote … attach|fetch` for the
+  run`, `plan`, `just run`, `run --remote … --detach`, and `remote … attach|fetch` for the
   run on the page's server), with Copy buttons and a download of the TOML; for the inversion,
   its start and truth as two files with the same time step, layers and coefficients, and the
   commands that make the observed traces from the truth and invert them (`run --shots`, then
@@ -346,8 +347,31 @@ weight = 0.01   # far below the P waves' amplitude over the later waves', or tho
 
 ## Memory
 
-`just memory <config>` (`vibe-rations memory`) works out what a run needs without building
-it, so a model of any size gets an answer at once:
+`just plan <config>` (`vibe-rations plan`) plans a run without building it, so a model of
+any size gets an answer at once: what `check` would print (the grid, the time step against
+its limit, points per wavelength against the fewest its order wants, the warnings), then
+the memory of each way to run it, marked where it is more than this machine has, and what
+it writes:
+
+```
+memory     170 MiB  run
+          4.56 GiB  gradient
+          2.44 GiB  gradient --reconstruct
+           568 MiB  gradient --surface
+           215 MiB  run --gpu: on the GPU, at most
+            15 GiB  available now
+disk      8.61 MiB  run writes, at most: traces 3.11 MiB, gathers 2.34 MiB, snapshots 3.16 MiB, run.json 1.96 KiB
+```
+
+That is `examples/marmousi2-central.toml`. With several sources it adds `run --shots` (one
+shot at a time), and with an `[inversion]` both ways of inverting. On the GPU the run holds
+its wavefield, material and layers there, and up to 64 MiB of the receivers' readings before
+it fetches them. The traces' and `.npy` snapshots' sizes are exact; PNGs are counted
+uncompressed, which they seldom come near. `--json` prints it all for programs
+(`memory::Preview`): the web page's plan and the server's `POST /api/plan` give the same.
+`check` is unchanged: it sets the run up, and so refuses one larger than the machine.
+
+`just memory <config>` (`vibe-rations memory`) itemises one of them, part by part:
 
 ```
       14 GiB  wavefield: 9 arrays on the padded grid
