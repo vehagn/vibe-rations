@@ -119,7 +119,7 @@ container, which has no Node (AGENTS.md, Notes, "The page's tests"):
 
 ```bash
 just web-test      # Node unit tests: util.js, and the wasm's JSON through web/dist/pkg (seconds)
-just web-e2e       # those, then the page in headless Chromium (under a minute)
+just web-e2e       # those, then the page in headless Chromium (about 1.5 min)
 ```
 
 - `web/test/util.test.mjs` and `plot.test.mjs` import `web/www/util.js` and `plot.js`'s pure

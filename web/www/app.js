@@ -378,7 +378,7 @@ async function loadExamples() {
 const examples = new Map();
 let sizing = false;
 
-/// Puts each example's size in the list ("Explosion 2D · 6.8 k nodes · 1.36 MiB"), once: their
+/// Puts each example's size in the list ("Explosion 2D · 6.8 k nodes · 1.19 MiB"), once: their
 /// texts are fetched one at a time after the first set-up, not in the burst of the page's
 /// loading, and sized (`sizeOf`, which may design a stencil, a tenth of a second on this
 /// thread) while no run plays, or all at once when the list is opened. One whose model is in

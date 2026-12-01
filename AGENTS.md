@@ -36,7 +36,7 @@ opens a shell there instead.
 | `just marmousi2-bench` | Time forward and gradient runs on it at orders 4 and 8, with their memory | ~10 min |
 | `just mac-test <test>` | Build an integration test for macOS into `out/mac/<test>`; run it on the host from the repository (`out/mac/marmousi2_study west_l2 --ignored --exact --nocapture --test-threads 1`). Not `cli`, `examples` or `remote` | ~30 s |
 | `just web` | Build the web app (both WebAssembly variants) into `web/dist` | ~1 min cold |
-| `just web-test` / `just web-e2e` | Where Node 22 (and Playwright) are, not in the dev container: the page's unit tests / those and the built page in headless Chromium (the `web-app` skill) | seconds / <1 min |
+| `just web-test` / `just web-e2e` | Where Node 22 (and Playwright) are, not in the dev container: the page's unit tests / those and the built page in headless Chromium (the `web-app` skill) | seconds / about 1.5 min |
 | `just mac` | Cross-compile the command line for macOS on Apple silicon into `out/mac/vibe-rations`, to run on the host | ~1 min cold |
 | `just serve` | On the host: serve `web/dist` at http://localhost:8088 like production | |
 
@@ -851,12 +851,15 @@ doesn't show.
   round-off, 20–40 orders of magnitude down, at full colour (`view.rs`, `CLIP_MEMORY`,
   `CLIP_OF_THE_GRID`). Drawing a section costs ~2 ms. **Small
   runs are paced** (`scheduler.js`, 2026-11-29): watched, a run takes at least 8 s
-  (`PACE_MS`), 60 pictures a second at most, since `explosion-2d.toml`'s 1,236 steps were over
-  in four 50 ms chunks. The pace is time's: each picture takes the run's share of `PACE_MS`
+  (`PACE_MS`), 60 pictures a second at most, since `explosion-2d.toml`'s steps (1,236 then) were
+  over in four 50 ms chunks. The pace is time's: each picture takes the run's share of `PACE_MS`
   for the time the one before took, so a run that would take longer by itself isn't slowed. A
   fixed 480 pictures at first added their drawing 480 times, and doubled layered-2d's 9.6 s
   and Marmousi2 2D's 11.3 s (the M2 review). The speed then reads "paced to watch", and with
-  live pictures off nothing is paced. **Colour
+  live pictures off nothing is paced. Known nit (M2's verification, 2026-12-01): a run just
+  over the pace by itself (layered-2d, Marmousi2 2D: 11 and 12 s, paced or not) has the odd
+  picture whose chunk comes in under the pace, so "paced to watch" flashes for that one
+  picture, 2 to 8 times a run; hysteresis on `paced` would hide it. **Colour
   maps** (`image::Map`, 2026-11-29): the page and the server draw in `classic`, `dark` or
   `grey`, 256-entry tables, with the model blended under the wavefield as a change of
   lightness fading with the colour (`section_rgba_mapped`) rather than multiplied into every
