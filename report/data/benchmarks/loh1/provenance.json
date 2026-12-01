@@ -2,28 +2,28 @@
   "experiment": "benchmarks/loh1",
   "title": "LOH.1: a layer over a half-space against its frequency\u2013wavenumber solution",
   "tier": "study",
-  "commit": "8cb1d0680932033725e169a40019aaa66c905e1d",
-  "commit_date": "2026-11-30T21:52:16+00:00",
+  "commit": "e19ba6a0a71f6c4b0e1d87ad26caac7a0dfbe3ba",
+  "commit_date": "2026-12-01T10:15:30+00:00",
   "dirty": [],
   "sources": {
-    "src": "9e9fee1bb50a1c05b4f2dd765eb374d62d9e0de1",
-    "Cargo.toml": "107f038e16b2b27e296fe506d55fbbfaf89aef8c",
-    "Cargo.lock": "efddc5699461ceb705d12d4c5ed663d76e18a97e",
+    "src": "c34adef81ffa77caa8da7daeee723bbc5979aaf0",
+    "Cargo.toml": "ba6a5938932989d0bd44503b44c3337394835fd5",
+    "Cargo.lock": "baae44c805479602680493328009c714cf16981e",
     "rust-toolchain.toml": "16b999867609bbdf6a9de66fae29f9460fc9ec8b",
-    "report/experiments/benchmarks/loh1.py": "167a0ca490dc39e6ef9238a2796d0a62e5431803",
+    "report/experiments/benchmarks/loh1.py": "4b75c8878da46a03843d901bdff26f8d8dd9587c",
     "report/experiments/benchmarks/loh1.toml": "b8b47803d43b016170b0532e2efcc6b6294eef53",
     "examples/loh1.toml": "12d05247c6d9927a9187760d1a52b52bca4539b1",
     "examples/loh1/fetch.sh": "d0611783a17e5535204a883ffbf8d2ebda3a821f",
-    "report/reportlib": "211ac04682f97ee04e7dfbd517394073ddb03fdb"
+    "report/reportlib": "33025e56347e91e721448b667d40a67e87b3cabf"
   },
-  "date": "2026-11-30T22:21:30Z",
+  "date": "2026-12-01T10:43:31Z",
   "machine": {
     "label": "",
     "cpu": "Intel(R) Xeon(R) Processor @ 2.10GHz",
     "architecture": "x86_64",
     "threads": 4,
     "memory_gib": 15.7,
-    "system": "Linux 6.18.44-fc-v880"
+    "system": "Linux 6.18.44-fc-v1045"
   },
   "toolchain": "rustc 1.99.1 (58cf8f9c3 2026-10-13)",
   "commands": [
@@ -33,74 +33,86 @@
     },
     {
       "run": "python3 report/experiments/benchmarks/loh1.py run report/build/raw/benchmarks/loh1 h100",
-      "seconds": 16.3
+      "seconds": 18.6
     },
     {
       "run": "python3 report/experiments/benchmarks/loh1.py run report/build/raw/benchmarks/loh1 h67",
-      "seconds": 68.9
+      "seconds": 77.1
     },
     {
       "run": "python3 report/experiments/benchmarks/loh1.py run report/build/raw/benchmarks/loh1 h50",
-      "seconds": 208.8
+      "seconds": 223.1
     },
     {
       "run": "python3 report/experiments/benchmarks/loh1.py run report/build/raw/benchmarks/loh1 wide100",
-      "seconds": 377.0
+      "seconds": 411.1
     },
     {
       "run": "python3 report/experiments/benchmarks/loh1.py run report/build/raw/benchmarks/loh1 short100",
-      "seconds": 14.8
-    },
-    {
-      "run": "python3 report/experiments/benchmarks/loh1.py run report/build/raw/benchmarks/loh1 sponge100",
-      "seconds": 18.4
-    },
-    {
-      "run": "python3 report/experiments/benchmarks/loh1.py run report/build/raw/benchmarks/loh1 sponge50",
-      "seconds": 245.6
-    },
-    {
-      "run": "python3 report/experiments/benchmarks/loh1.py run report/build/raw/benchmarks/loh1 slope50",
-      "seconds": 205.5
-    },
-    {
-      "run": "python3 report/experiments/benchmarks/loh1.py run report/build/raw/benchmarks/loh1 nodes50",
-      "seconds": 190.3
-    },
-    {
-      "run": "python3 report/experiments/benchmarks/loh1.py run report/build/raw/benchmarks/loh1 narrow100",
       "seconds": 15.5
     },
     {
+      "run": "python3 report/experiments/benchmarks/loh1.py run report/build/raw/benchmarks/loh1 sponge100",
+      "seconds": 19.4
+    },
+    {
+      "run": "python3 report/experiments/benchmarks/loh1.py run report/build/raw/benchmarks/loh1 sponge50",
+      "seconds": 247.9
+    },
+    {
+      "run": "python3 report/experiments/benchmarks/loh1.py run report/build/raw/benchmarks/loh1 slope50",
+      "seconds": 203.0
+    },
+    {
+      "run": "python3 report/experiments/benchmarks/loh1.py run report/build/raw/benchmarks/loh1 nodes50",
+      "seconds": 197.8
+    },
+    {
+      "run": "python3 report/experiments/benchmarks/loh1.py run report/build/raw/benchmarks/loh1 narrow100",
+      "seconds": 16.7
+    },
+    {
       "run": "python3 report/experiments/benchmarks/loh1.py run report/build/raw/benchmarks/loh1 narrow50",
-      "seconds": 191.0
+      "seconds": 204.7
     },
     {
       "run": "python3 report/experiments/benchmarks/loh1.py run report/build/raw/benchmarks/loh1 order4",
-      "seconds": 9.0
+      "seconds": 9.3
     },
     {
       "run": "python3 report/experiments/benchmarks/loh1.py reduce report/build/raw/benchmarks/loh1 report/data/benchmarks/loh1 h100 h67 h50 wide100 short100 sponge100 sponge50 slope50 nodes50 narrow100 narrow50 order4",
-      "seconds": 22.3
+      "seconds": 23.4
     }
   ],
-  "seconds": 1583.4,
+  "seconds": 1667.6,
   "files": {
     "grids.csv": {
-      "bytes": 555,
-      "sha256": "7063eaa794e7c028e679c56517e10a1bff3e45062a80357e8a461c536707bcea"
+      "bytes": 553,
+      "sha256": "d82dc0cad8dc48dc080a36e7f1d5c8a52acc7bf3a6a3b916be7f9a7575b919f3"
+    },
+    "surface_a.png": {
+      "bytes": 56110,
+      "sha256": "123f1ee9884e8d62ff714f6d5b59a3c0686dd4d64afe9abc68fd7e7cf7a7094c"
+    },
+    "surface_b.png": {
+      "bytes": 51460,
+      "sha256": "fb6d6e82d730829d50d23438310671d9166614ab4cc8875608a4d282861d3a8c"
+    },
+    "surface_c.png": {
+      "bytes": 35364,
+      "sha256": "b840e29fa6603a39e2dd4c3bf635716d16a6e6ebd1a85c122da6225e6860d61b"
     },
     "traces.csv": {
-      "bytes": 178004,
-      "sha256": "3c4ae03daf8482f20bfb7ac6d5b4171ab4e5f001ad09a4fa0d108c0dbab0f026"
+      "bytes": 178008,
+      "sha256": "d3834a95d0826eb1af9e8985f1d168db14a9ed0668381d98f0d36a9a7a8dec8c"
     },
     "values.json": {
-      "bytes": 6357,
-      "sha256": "2566805a362556912b3970b72bd30edbe7127f9b9542597a0f18e5e049168255"
+      "bytes": 6629,
+      "sha256": "438dc6e04ce3173c2f5d6ed3c080feeb9c615c265bb95d976cd11c2b99086466"
     },
     "variants.csv": {
-      "bytes": 1617,
-      "sha256": "1ce3b86f2305145071a2a62778fd7befbd636390652bc0ab9911df130e2626a6"
+      "bytes": 1619,
+      "sha256": "0de8f10a6aff3c6d59ea0cc076e6af8784ea4355b076c025e11e623850a7e5db"
     }
   }
 }
