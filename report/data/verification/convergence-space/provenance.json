@@ -2,83 +2,83 @@
   "experiment": "verification/convergence-space",
   "title": "Convergence in space: the misfit against closed forms by spacing and order, in 3D",
   "tier": "study",
-  "commit": "a39948dfb4ca91b38f252e2f8ad8866d7b9e7d27",
-  "commit_date": "2026-11-30T22:40:15+00:00",
+  "commit": "1b61b0b76f5577288ec25d5c957236405a04da72",
+  "commit_date": "2026-12-01T10:30:44+00:00",
   "dirty": [],
   "sources": {
-    "src": "9e9fee1bb50a1c05b4f2dd765eb374d62d9e0de1",
-    "Cargo.toml": "107f038e16b2b27e296fe506d55fbbfaf89aef8c",
-    "Cargo.lock": "efddc5699461ceb705d12d4c5ed663d76e18a97e",
+    "src": "c34adef81ffa77caa8da7daeee723bbc5979aaf0",
+    "Cargo.toml": "ba6a5938932989d0bd44503b44c3337394835fd5",
+    "Cargo.lock": "baae44c805479602680493328009c714cf16981e",
     "rust-toolchain.toml": "16b999867609bbdf6a9de66fae29f9460fc9ec8b",
     "report/experiments/verification/convergence-space.toml": "28c6f111e6020eb0d21193d048e467a3940c064c",
     "tests/verification.rs": "795cb1836f6575617c98124a5b997629498b534e",
     "tests/common": "6fb0a911d5c7ed727a3ad4a295a56863a236464d"
   },
-  "date": "2026-11-30T23:01:39Z",
+  "date": "2026-12-01T10:58:33Z",
   "machine": {
     "label": "",
-    "cpu": "Intel(R) Xeon(R) Processor @ 2.10GHz",
+    "cpu": "Intel(R) Xeon(R) Processor @ 2.30GHz",
     "architecture": "x86_64",
     "threads": 4,
     "memory_gib": 15.7,
-    "system": "Linux 6.18.44-fc-v880"
+    "system": "Linux 6.18.44-fc-v1045"
   },
   "toolchain": "rustc 1.99.1 (58cf8f9c3 2026-10-13)",
   "commands": [
     {
       "run": "cargo test --release --test verification convergence_in_space -- --ignored --exact --nocapture --test-threads 1",
-      "seconds": 1291.7
+      "seconds": 1284.2
     }
   ],
-  "seconds": 1291.7,
+  "seconds": 1284.2,
   "files": {
     "space-P-far.csv": {
       "bytes": 318,
-      "sha256": "f26f055741d7ed7736d4464e941acfbcc918df16dee3bb0202a8692f5c191b83"
+      "sha256": "c88f96cf76494d865e5084673494f47ace20c356da84a65f3eb4dfa8611ed5b3"
     },
     "space-P-order-4.csv": {
       "bytes": 267,
-      "sha256": "09a2e0e1976ceb16b90ff6da0b46860aad12be9bfa27a4e10a4f5cb7530a1e9f"
+      "sha256": "64b2652918b00eb2712c470ec64e97e6b50a137db3b76c9f8feed534f4115764"
     },
     "space-P-order-8.csv": {
       "bytes": 267,
-      "sha256": "2238153e8c379aa23b160dccadea380ec08c8c3277ac4404c0452f688c328609"
+      "sha256": "6d21384212b974bf7853e81efba5954760dfc2bbfe4bc6703efdea207f4a85ae"
     },
     "space-S-far.csv": {
       "bytes": 528,
-      "sha256": "2eeec66424db9e39a3db8aa563dfda238c7742132638a23326b3c0769366f0bf"
+      "sha256": "39b116aff6485efde4f82526997b7dea91478d1c7da8dfa3e6ebdd559bdaba89"
     },
     "space-S-order-12.csv": {
       "bytes": 225,
-      "sha256": "3c37a81c9bec80c7239402cf5cb92c985dd9ffc153188c0d1974ac8ba42b54dc"
+      "sha256": "6f0c71211b918640ee6065d9af5aad590b45c1dabefd1e57e169ba95ce54f095"
     },
     "space-S-order-16.csv": {
       "bytes": 183,
-      "sha256": "9d9d12dcf6eeff6b68085d7b0f204440ca91c1e0b08129519b26739f7192cba7"
+      "sha256": "55c53a00233275fb26bfcd6bfae5e426935feddc12a343067146860c9f25087c"
     },
     "space-S-order-4.csv": {
       "bytes": 267,
-      "sha256": "a81d5b6d0d129bae09316833a1fbb0e5bb07706907d0930245a74083e1704b7a"
+      "sha256": "1902d60ab5ca75d1069c6638bf9434d69385c030cd23cfac1de367abad6836fe"
     },
     "space-S-order-8-optimised.csv": {
       "bytes": 267,
-      "sha256": "893c52165d19d261e7e53ed60bded2e482a4c288d27a7306e75402a1fae17dfb"
+      "sha256": "12484b8efb08ba9190d238099842dd3eba64a62779f53eaadfed2e6d0a98e4fa"
     },
     "space-S-order-8.csv": {
       "bytes": 267,
-      "sha256": "55ca0717ff09632b1dcbf9b26052845b8a24b2fd7f9efd4cc7896edf8c4b8c44"
+      "sha256": "b78c1ff768886d95912642e6bd0c787bb534bd4515a9898ea11630ff70d859c7"
     },
     "space-orders.csv": {
       "bytes": 226,
-      "sha256": "60fc3da7330c24bb3818b273024eb6148452ccf941dfd3c841eb716c0028c7e6"
+      "sha256": "808492eea01214b92b5c0f64e7e7f8f68a85434e2b97f6f26db12f1c31457510"
     },
     "space.csv": {
       "bytes": 2124,
-      "sha256": "b414c783a1b6064351a9cb220f1a49c22aec87efa0932acb73d957e7f5cc0969"
+      "sha256": "b275c554e7519e01919e8d8f50c736e167543c31bf8798ac0371085845c52982"
     },
     "values.json": {
-      "bytes": 692,
-      "sha256": "ecb2655a0254960d813f44e9f5061ee7b9d1619ba83214bb167d1322db5983fa"
+      "bytes": 690,
+      "sha256": "5d7dcc7b44b20020735460c917bea70954af78183e34b7efac41b1e6c86b8f05"
     }
   }
 }
