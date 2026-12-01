@@ -1,0 +1,149 @@
+{
+  "experiment": "theory/wavefields",
+  "title": "The forward, Born, adjoint and second-order adjoint fields of a Hessian product",
+  "tier": "quick",
+  "commit": "f55c94756476b8698929e420f332db391a59ed6a",
+  "commit_date": "2026-12-01T09:42:34+00:00",
+  "dirty": [],
+  "sources": {
+    "src": "c34adef81ffa77caa8da7daeee723bbc5979aaf0",
+    "Cargo.toml": "ba6a5938932989d0bd44503b44c3337394835fd5",
+    "Cargo.lock": "baae44c805479602680493328009c714cf16981e",
+    "rust-toolchain.toml": "16b999867609bbdf6a9de66fae29f9460fc9ec8b",
+    "report/experiments/theory/wavefields.py": "d0c5cd0df8a3ded00035a3281a85c692e0b8052a",
+    "report/experiments/theory/wavefields.toml": "d522ddcb7826de916474846353a5f41ad9f213b7",
+    "tests/report_wavefields.rs": "ce4fb77ef4d0719a2944404c56d88a663d25f7ac",
+    "report/reportlib": "33025e56347e91e721448b667d40a67e87b3cabf"
+  },
+  "date": "2026-12-01T09:43:13Z",
+  "machine": {
+    "label": "",
+    "cpu": "Intel(R) Xeon(R) Processor @ 2.10GHz",
+    "architecture": "x86_64",
+    "threads": 4,
+    "memory_gib": 15.7,
+    "system": "Linux 6.18.44-fc-v1045"
+  },
+  "toolchain": "rustc 1.99.1 (58cf8f9c3 2026-10-13)",
+  "commands": [
+    {
+      "run": "cargo test --release --test report_wavefields wavefields -- --ignored --exact --nocapture",
+      "seconds": 38.0
+    },
+    {
+      "run": "python3 report/experiments/theory/wavefields.py report/build/raw/theory/wavefields report/data/theory/wavefields",
+      "seconds": 0.8
+    }
+  ],
+  "seconds": 38.8,
+  "files": {
+    "adjoint_1.png": {
+      "bytes": 21149,
+      "sha256": "a4d246344f796d02fca32ebd2ff3f19b0a6b04bc6ee58add1cd6660771075864"
+    },
+    "adjoint_2.png": {
+      "bytes": 25823,
+      "sha256": "430cb0cd499d7bd47c485a501e8b4a469c1afd91d0f95b6e41dddaa9a11d88ad"
+    },
+    "adjoint_3.png": {
+      "bytes": 24896,
+      "sha256": "424b4c25d2e030243027773a94182e8f48033c4af413fecdb478b699a10e5698"
+    },
+    "adjoint_4.png": {
+      "bytes": 22537,
+      "sha256": "a2ec28cf6ae3988f10e11069c982cbca2477adb6ba2cafb74179545d9d23ab54"
+    },
+    "born_1.png": {
+      "bytes": 8049,
+      "sha256": "0d2dce3f2db32f750b6938c00a8f3968a88cfb16d24cf4512fb9593dd74c2a36"
+    },
+    "born_2.png": {
+      "bytes": 17628,
+      "sha256": "9a4d809ab09d293117f131bf6ad23eeeeedfffccd18cf5c46ebd82495dd35a5f"
+    },
+    "born_3.png": {
+      "bytes": 20703,
+      "sha256": "82fb52eba28dc8c2cce177894954e8064ac1fe911e2cc2fad77c03b5f9732627"
+    },
+    "born_4.png": {
+      "bytes": 14539,
+      "sha256": "e98f53701e5699715fe5fb6d1f8f8af96fef9d5eee36bc60503acd1f8ec63c9d"
+    },
+    "change.png": {
+      "bytes": 1165,
+      "sha256": "bcaeda20307f7b3deb28fa2521b2fbaf7697445fadf97fde836651c9e863acb3"
+    },
+    "changed_gauss_newton_1.png": {
+      "bytes": 21981,
+      "sha256": "7e38751772032226d1a150edfbe19bce0afa61c455a6b399a0c1dc581654bbd9"
+    },
+    "changed_gauss_newton_2.png": {
+      "bytes": 16862,
+      "sha256": "36b06c1e849b9c46f704dc5309ddb8a440d08ade89d0bcabdbd1595031432f77"
+    },
+    "changed_gauss_newton_3.png": {
+      "bytes": 11930,
+      "sha256": "47e0a10c5ab7bf597640c93e5fe76859e7ca1376e13d326115971260a2e2bacf"
+    },
+    "changed_gauss_newton_4.png": {
+      "bytes": 4664,
+      "sha256": "7a4066788b1971a8cd0cf2be642980fdedc0101e8e0433b83c2b59208c003840"
+    },
+    "changed_second_order_1.png": {
+      "bytes": 26564,
+      "sha256": "0d53c47b4d1d8356b99e23a88d327ae5bfaa7be0de8a4739f107606d616dd22b"
+    },
+    "changed_second_order_2.png": {
+      "bytes": 26826,
+      "sha256": "477dcdb01273209150575457cd87ad8f39bbfe32ea1895f4db9c15f15d3ad920"
+    },
+    "changed_second_order_3.png": {
+      "bytes": 20417,
+      "sha256": "61119f40e0a299e0ac8c983d76a06b5da6290a01dfa9195dd7643b94a7f7d1b7"
+    },
+    "changed_second_order_4.png": {
+      "bytes": 10160,
+      "sha256": "354bea5545a9f0762bfc94fb6da41c2618de5613d10d9b7d1c37ffe6d17246f6"
+    },
+    "forward_1.png": {
+      "bytes": 17343,
+      "sha256": "67d6faa64c343182fe3cb53bddadaf0f6ae8fb5395841327d985eedb8fbefa51"
+    },
+    "forward_2.png": {
+      "bytes": 14552,
+      "sha256": "77386a191f15e71aaf8b7fd20f1cc37ac2c72df8ce05756e3b4905d7cc9d6ecf"
+    },
+    "forward_3.png": {
+      "bytes": 10740,
+      "sha256": "aafd1c01a24b97abf0892230870604d4282ddd1c4e03646c7ecf6a66f508f438"
+    },
+    "forward_4.png": {
+      "bytes": 8774,
+      "sha256": "b9730e0b11af9bf7313acfd8d73fdc0cbac0fe389dfcbf1b0d5ea115c327c7d1"
+    },
+    "gradient.png": {
+      "bytes": 19748,
+      "sha256": "bef8c5cc6b22ddc6985c2ca1f8a7ba11c6c1ad6e68d4b103833a9d49331bc354"
+    },
+    "product.png": {
+      "bytes": 14770,
+      "sha256": "20a7034b664c092b094f786cda7963f2e6c63c6556739757d084be18abb47938"
+    },
+    "product_gauss_newton.png": {
+      "bytes": 13797,
+      "sha256": "a458aadca5364a6fdf6fafcdd61eaffcbf6991bdcf86533dd7560644b4f0a684"
+    },
+    "product_second_order.png": {
+      "bytes": 17203,
+      "sha256": "d3dd686d1770c539bf898c2f833a19049b7e41f6668c1caf01cc602f4a44d22a"
+    },
+    "true_vs.png": {
+      "bytes": 937,
+      "sha256": "6559de21b0c549001e02fbe3c4eb1bbc23e61e77c02325a7bc7f5b988468112d"
+    },
+    "values.json": {
+      "bytes": 721,
+      "sha256": "2b2bb998e500ed0cf63edd758b8d6844b9f8f700d28c92ee1efe9c52b95a905e"
+    }
+  }
+}
