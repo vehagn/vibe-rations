@@ -452,6 +452,29 @@ canvas.gather {
   outline-offset: 3px;
 }
 
+/* A paused run's: small, in the corner under the y axis's labels and left of the x axis's,
+   off the picture (centred, it covered the source and its radiation pattern, which is where
+   one pauses to look). */
+.play-overlay[data-paused] {
+  left: 6px;
+  top: auto;
+  bottom: 2px;
+  width: 38px;
+  height: 38px;
+  box-shadow: 0 2px 8px rgb(0 0 0 / 0.25);
+  transform: none;
+}
+
+.play-overlay[data-paused] svg {
+  width: 20px;
+  height: 20px;
+  margin-left: 2px;
+}
+
+.play-overlay[data-paused]:hover:not(:disabled) {
+  transform: scale(1.06);
+}
+
 /* Space starts and pauses: said beside Run where there is a keyboard. */
 .key-hint {
   color: var(--muted);

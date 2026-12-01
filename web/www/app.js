@@ -807,6 +807,9 @@ function syncRunControls() {
   // Not over a picture of the replay: Run, Space or the run bar resume from where the run is.
   overlay.hidden = run.disabled || state.running || state.done || replaying();
   overlay.setAttribute("aria-label", label);
+  // Over the middle of the picture only before the run's first step; paused, the picture is
+  // what was paused for, so the button keeps to its corner (style.css).
+  overlay.toggleAttribute("data-paused", state.step > 0);
   const play = $("#run-bar-play");
   play.disabled = run.disabled;
   play.setAttribute("aria-label", label);

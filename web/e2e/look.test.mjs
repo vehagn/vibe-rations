@@ -70,3 +70,47 @@ test("the replay's controls sit under the picture's scale and key, in no colour 
     assert.notEqual(accent, red, "the scrubber is drawn in the data's red");
   }),
 );
+
+/// How much of the section's picture lies under an element: the share of the canvas's pixels
+/// under its box that are opaque (the picture is; the margins around it, but for the axes'
+/// labels, aren't).
+const pictureUnder = (page, selector) =>
+  page.evaluate((selector) => {
+    const canvas = document.querySelector("#section");
+    const c = canvas.getBoundingClientRect();
+    const e = document.querySelector(selector).getBoundingClientRect();
+    const scale = canvas.width / c.width;
+    const x = Math.max(0, Math.round((e.left - c.left) * scale));
+    const y = Math.max(0, Math.round((e.top - c.top) * scale));
+    const w = Math.min(canvas.width - x, Math.round(e.width * scale));
+    const h = Math.min(canvas.height - y, Math.round(e.height * scale));
+    const { data } = canvas.getContext("2d").getImageData(x, y, w, h);
+    let opaque = 0;
+    for (let i = 3; i < data.length; i += 4) opaque += data[i] === 255;
+    return opaque / (data.length / 4);
+  }, selector);
+
+test("the play button is over the picture before the first step, and off it when paused", SLOW, () =>
+  withPage("play-paused", {}, async (page) => {
+    await lib.waitReady(page);
+    // Ready: the big button in the middle says what to do.
+    assert.ok(await page.isVisible("#play-overlay"));
+    const ready = await pictureUnder(page, "#play-overlay");
+    assert.ok(ready > 0.9, `the play button is over ${(100 * ready).toFixed(0)}% picture before the run`);
+    // Paused, the picture is what one paused for: the button keeps to the margin.
+    const mark = await lib.statusMark(page);
+    await page.click("#play-overlay");
+    await lib.waitStep(page, 100);
+    await page.click("#run");
+    await lib.waitStatus(page, "Paused", { since: mark });
+    assert.ok(await page.isVisible("#play-overlay"));
+    assert.equal(await page.getAttribute("#play-overlay", "aria-label"), "Resume");
+    const paused = await pictureUnder(page, "#play-overlay");
+    assert.ok(paused < 0.05, `the paused run's play button covers ${(100 * paused).toFixed(0)}% picture`);
+    // Still inside the figure, and it resumes.
+    const [button, stage] = await Promise.all([box(page, "#play-overlay"), box(page, ".stage")]);
+    assert.ok(button.left >= stage.left && button.bottom <= stage.bottom, "the play button is outside the picture's frame");
+    await page.click("#play-overlay");
+    await lib.waitStatus(page, "Running", { since: mark });
+  }),
+);

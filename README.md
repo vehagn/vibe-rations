@@ -79,9 +79,9 @@ once it is looked at); so does any example this small (2D,
 or under $5 \times 10^8$ cell updates), unless the browser asks for reduced motion or the
 address has `?autoplay=0`. Small runs are paced to play over about 8 seconds (60 pictures a
 second at most) rather than flash past; one that takes longer by itself isn't slowed, and with
-**Live pictures** off they run flat out. A play button sits over the section while there is a run to start or resume, Space
-starts and pauses, and on a phone a bar at the bottom of the screen keeps play, progress and
-time at hand. While a run is paused, or once it is done, a scrubber under the section goes
+**Live pictures** off they run flat out. A play button sits over the section before a run
+starts (in its corner, off the picture, once it is paused), Space starts and pauses, and on a
+phone a bar at the bottom of the screen keeps play, progress and time at hand. While a run is paused, or once it is done, a scrubber under the section goes
 back through its pictures (the time, step and a line across the gather follow it) and
 **Loop** plays them round; Run or Resume goes back to the run as it stands. The page keeps
 about 256 MB of pictures, every other one once that is full, so the whole run stays covered;

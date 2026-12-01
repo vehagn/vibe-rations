@@ -155,7 +155,8 @@ just web-e2e       # those, then the page in headless Chromium (under a minute)
   console error or failed request fails a test, except the 404 for `/api/info` (no run
   server served the page).
 - `web/e2e/look.test.mjs` measures how the page looks rather than eyeing it: the replay's
-  controls under the picture's scale and key, in no colour of the data's.
+  controls under the picture's scale and key, in no colour of the data's; the play button
+  over the picture before the first step and off it (no opaque pixel under it) once paused.
 - `web/e2e/limit.test.mjs` runs only with `WEB_E2E_HEAVY=1` (it takes 4 GiB in one
   browser, too much beside the other tests on CI's runners): the threaded page sets up and
   steps a run 7 MB under the limit, and refuses one 3 MB over it. Run it after a change to
@@ -293,7 +294,8 @@ util.js's `writeText` only when their text changes; the status dot's pulse stops
   `visibilitychange`), unless another set-up or a run or pause came first, since hidden it
   would run to the end without a picture. `lib.mjs`'s `openPage` adds
   `?autoplay=0` unless given `autoplay: true`, so tests start paused. `#play-overlay` (over the
-  section while there is a run to start or resume) and the phone's `#run-bar` (under 860 px:
+  section's middle before the first step, small in its bottom-left corner, off the picture,
+  once paused) and the phone's `#run-bar` (under 860 px:
   `#run-bar-play`, progress, time) follow `#run` through a MutationObserver.
 - **Replay** (`replay.js`): the page keeps the run's sections, `{step, time, clip, bitmap,
   width, height}`, within `BUDGET` (256 MB of bitmaps; a sixteenth of `navigator.deviceMemory`
