@@ -897,6 +897,95 @@ of its size.
   \label{fig:theory:kernels}
 \end{figure}
 
+With more shots, the second-order part shows where the model is wrong.
+\Cref{fig:theory:contributions} takes the survey of \cref{fig:theory:wavefields} with
+\val{theory/contributions/shots} shots along its line, placed symmetrically about $x =
+\valqty{theory/contributions/mirror_line_x}{m}$. The change of $\vs$ now sits either inside the disc or at
+its mirror image across that line, where the start is right. The model is held above
+\valqty{theory/contributions/fixed_above}{m}, where the sources make the gradient largest and least
+reliable.
+
+The two Gauss--Newton parts are mirror images of each other. They do not depend on the
+residual, so they cannot tell the two places apart. Their curvature along the change,
+$\delta\vect m^T\tens G\,\delta\vect m$, is the same to four digits.
+
+The second-order parts differ. Inside the disc the second-order part is
+\valqty[round-mode=places,round-precision=0]{theory/contributions/inside_second_order_percent}{\percent} of
+the Gauss--Newton part in size, and it adds
+\valqty[round-mode=places,round-precision=0]{theory/contributions/inside_curvature_percent}{\percent} to the
+curvature along the change. At the mirror image it is
+\valqty[round-mode=places,round-precision=0]{theory/contributions/mirror_second_order_percent}{\percent} in
+size and adds \valqty[round-mode=places,round-precision=0]{theory/contributions/mirror_curvature_percent}{\percent}.
+The second-order part is the only one of the three which knows where the residual is made.
+
+\begin{figure}[htbp]
+  \centering
+  \begin{tikzpicture}
+    \begin{groupplot}[
+        group style={group size=2 by 3, horizontal sep=0.6em, vertical sep=2.2em,
+          x descriptions at=edge bottom, y descriptions at=edge left},
+        xz section, width=0.5\linewidth,
+        xmin=\val{theory/contributions/x_min}, xmax=\val{theory/contributions/x_max},
+        ymin=\val{theory/contributions/z_min}, ymax=\val{theory/contributions/z_max},
+        xtick={500,1000,1500}, ytick={400,800},
+        tick label style={font=\scriptsize}, label style={font=\footnotesize},
+        title style={font=\footnotesize},
+      ]
+      % A panel with the disc, the receivers' line, the shots, and where the model is held
+      % (above the grey line); #3 is the place of the change, or nothing.
+      \newcommand{\contributionpanel}[3]{%
+        \nextgroupplot[#2]
+        \addplot graphics[xmin=\val{theory/contributions/x_min},
+          xmax=\val{theory/contributions/x_max}, ymin=\val{theory/contributions/z_min},
+          ymax=\val{theory/contributions/z_max}] {\data/theory/contributions/#1.png};
+        \draw[black, line width=0.4pt]
+          (axis cs:\val{theory/contributions/disc_x},\val{theory/contributions/disc_z})
+          circle [radius=\val{theory/contributions/disc_radius}];
+        \ifx\relax#3\relax\else
+          \draw[black, line width=0.4pt, densely dotted]
+            (axis cs:\val{theory/contributions/#3_x},\val{theory/contributions/#3_z})
+            circle [radius=40];
+        \fi
+        \draw[vrgrey, line width=0.4pt]
+          (axis cs:\val{theory/contributions/x_min},\val{theory/contributions/fixed_above}) --
+          (axis cs:\val{theory/contributions/x_max},\val{theory/contributions/fixed_above});
+        \draw[black, line width=0.4pt, densely dashed]
+          (axis cs:\val{theory/contributions/line_from},\val{theory/contributions/line_z}) --
+          (axis cs:\val{theory/contributions/line_to},\val{theory/contributions/line_z});
+        \foreach \x in {0,...,7}
+          \node[star, star points=5, fill=black, inner sep=0.9pt] at
+            (axis cs:{\val{theory/contributions/shot_first_x}
+              + \x*\val{theory/contributions/shot_spacing}},\val{theory/contributions/line_z}) {};
+      }
+      \contributionpanel{true_vs}{title={True model, change of $\vs$}, colormap name=viridis,
+        colorbar, point meta min=-\val{theory/contributions/true_vs_percent},
+        point meta max=\val{theory/contributions/true_vs_percent},
+        colorbar style={width=2mm, tick label style={font=\scriptsize},
+          ylabel={\%}}}{}
+      \contributionpanel{gradient}{title={Gradient $\vect g$}}{}
+      \contributionpanel{gauss_newton_mirror}{title={Gauss--Newton part, mirror image}}{mirror}
+      \contributionpanel{gauss_newton_inside}{title={Gauss--Newton part, inside the disc}}{inside}
+      \contributionpanel{second_order_mirror}{title={Second-order part, mirror image,
+        $\times\valnum[round-mode=figures,round-precision=2]%
+        {theory/contributions/gauss_newton_over_second_order}$}}{mirror}
+      \contributionpanel{second_order_inside}{title={Second-order part, inside the disc,
+        $\times\valnum[round-mode=figures,round-precision=2]%
+        {theory/contributions/gauss_newton_over_second_order}$}}{inside}
+    \end{groupplot}
+  \end{tikzpicture}
+  \caption{The gradient and the Hessian's two parts with \val{theory/contributions/shots} shots (stars)
+    on the receivers' line (dashed), in $\vs$. Top left is the true model's change from the
+    homogeneous start, and top right the gradient there. Below are the Gauss--Newton and
+    second-order parts of the product with a change of $\vs$ at the dotted circles, at the
+    mirror image (left) and inside the disc (right). The model is held above the grey line.
+    Signed panels are blue where negative, and each row is on one scale, symmetric about
+    zero. The second-order row is magnified
+    $\valnum[round-mode=figures,round-precision=2]{theory/contributions/gauss_newton_over_second_order}$
+    times against the Gauss--Newton row.
+    \source{theory/contributions}}
+  \label{fig:theory:contributions}
+\end{figure}
+
 \paragraph{Using curvature.} With products available, we can solve Newton's equation $\tens
 H\,\vect p = -\vect g$ approximately by a few conjugate-gradient iterations which cost one
 product each. This is the truncated Newton method
@@ -911,6 +1000,73 @@ Gauss--Newton Hessian and corrects for the survey lighting the model unevenly
 \citep{shin2001}. Whether the exact Hessian adds information which these approximations
 miss, and at what cost, is an open question. The products of \cref{sec:numerics:hessian}
 are our tool for examining it.
+
+\Cref{fig:theory:steps} gives a first look, with one step each from the start of
+\cref{fig:theory:contributions}. The first step of L-BFGS goes down the preconditioned
+gradient, scaled by a line search, and leaves
+\valqty[round-mode=places,round-precision=0]{theory/contributions/step_gradient_misfit_percent}{\percent} of
+the misfit. A truncated Gauss--Newton step of \val{theory/contributions/products} products leaves
+\valqty[round-mode=places,round-precision=1]{theory/contributions/step_gauss_newton_misfit_percent}{\percent},
+and a truncated full Newton step of as many products
+\valqty[round-mode=places,round-precision=1]{theory/contributions/step_full_misfit_percent}{\percent}.
+
+Both Newton steps outline the disc's top and bottom, with changes of up to
+\valqty[round-mode=places,round-precision=1]{theory/contributions/step_percent}{\percent}
+against the disc's
+\valqty[round-mode=places,round-precision=0]{theory/contributions/true_vs_percent}{\percent}.
+Neither recovers its middle, which a survey from above sees poorly. The second-order part changes
+the step little here, as \cref{fig:theory:contributions} suggests. Note that each Newton
+step costs \val{theory/contributions/products} Hessian products more than the step down the gradient.
+\Cref{sec:hessian} compares the three at equal work.
+
+\begin{figure}[htbp]
+  \centering
+  \begin{tikzpicture}
+    \begin{groupplot}[
+        group style={group size=3 by 1, horizontal sep=0.6em,
+          x descriptions at=edge bottom, y descriptions at=edge left},
+        xz section, width=0.36\linewidth,
+        xmin=\val{theory/contributions/x_min}, xmax=\val{theory/contributions/x_max},
+        ymin=\val{theory/contributions/z_min}, ymax=\val{theory/contributions/z_max},
+        xtick={500,1000,1500}, ytick={400,800},
+        tick label style={font=\scriptsize}, label style={font=\footnotesize},
+        title style={font=\footnotesize, align=center},
+        colormap name=viridis,
+        point meta min=-\val{theory/contributions/step_percent},
+        point meta max=\val{theory/contributions/step_percent},
+      ]
+      \newcommand{\steppanel}[2]{%
+        \nextgroupplot[#2]
+        \addplot graphics[xmin=\val{theory/contributions/x_min},
+          xmax=\val{theory/contributions/x_max}, ymin=\val{theory/contributions/z_min},
+          ymax=\val{theory/contributions/z_max}] {\data/theory/contributions/step_#1.png};
+        \draw[white, line width=0.5pt]
+          (axis cs:\val{theory/contributions/disc_x},\val{theory/contributions/disc_z})
+          circle [radius=\val{theory/contributions/disc_radius}];
+      }
+      \steppanel{gradient}{title={Gradient alone (L-BFGS)\\misfit
+        \valqty[round-mode=places,round-precision=0]%
+        {theory/contributions/step_gradient_misfit_percent}{\percent}}}
+      \steppanel{gauss_newton}{title={Gauss--Newton\\misfit
+        \valqty[round-mode=places,round-precision=0]%
+        {theory/contributions/step_gauss_newton_misfit_percent}{\percent}}}
+      \steppanel{full}{title={Full Hessian\\misfit
+        \valqty[round-mode=places,round-precision=0]%
+        {theory/contributions/step_full_misfit_percent}{\percent}},
+        colorbar, colorbar style={width=2mm, tick label style={font=\scriptsize},
+          ylabel={Change of $\vs$ (\%)}}}
+    \end{groupplot}
+  \end{tikzpicture}
+  \caption{One model update each from the homogeneous start of
+    \cref{fig:theory:contributions}, as the change of $\vs$, on one scale. Left is the first
+    step of L-BFGS, the preconditioned gradient scaled by a line search. Middle and right are
+    truncated Newton steps on the Gauss--Newton and on the full Hessian, of at most
+    \val{theory/contributions/products} conjugate-gradient products each. The titles give the misfit after the
+    step against the start's. The circle is the true disc, where $\vs$ is
+    \valqty[round-mode=places,round-precision=0]{theory/contributions/true_vs_percent}{\percent} lower.
+    \source{theory/contributions}}
+  \label{fig:theory:steps}
+\end{figure}
 \forvegard{The research question about the Hessian, in your own words: what you want to know
   that it adds, and why that matters.}
 

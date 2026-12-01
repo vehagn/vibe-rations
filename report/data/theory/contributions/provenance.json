@@ -1,0 +1,81 @@
+{
+  "experiment": "theory/contributions",
+  "title": "What the gradient and the Hessian's two parts contribute, with eight shots",
+  "tier": "quick",
+  "commit": "42a078c1f86d9b0237fd8581a4f3c221334feffd",
+  "commit_date": "2026-12-01T20:18:22+00:00",
+  "dirty": [],
+  "sources": {
+    "src": "c34adef81ffa77caa8da7daeee723bbc5979aaf0",
+    "Cargo.toml": "ba6a5938932989d0bd44503b44c3337394835fd5",
+    "Cargo.lock": "baae44c805479602680493328009c714cf16981e",
+    "rust-toolchain.toml": "16b999867609bbdf6a9de66fae29f9460fc9ec8b",
+    "report/experiments/theory/contributions.py": "bd810e15c38374506f125166e0e2fe2d70d70118",
+    "report/experiments/theory/contributions.toml": "64875071f29518b2b2e4711b2382e48cd93780f4",
+    "tests/report_contributions.rs": "1d88aa5121139aaa6c5d0d266669c9e659feb36e",
+    "report/reportlib": "33025e56347e91e721448b667d40a67e87b3cabf"
+  },
+  "date": "2026-12-01T20:32:55Z",
+  "machine": {
+    "label": "",
+    "cpu": "Intel(R) Xeon(R) Processor @ 2.10GHz",
+    "architecture": "x86_64",
+    "threads": 4,
+    "memory_gib": 15.7,
+    "system": "Linux 6.18.44-fc-v1045"
+  },
+  "toolchain": "rustc 1.99.1 (58cf8f9c3 2026-10-13)",
+  "commands": [
+    {
+      "run": "cargo test --release --test report_contributions contributions -- --ignored --exact --nocapture",
+      "seconds": 870.0
+    },
+    {
+      "run": "python3 report/experiments/theory/contributions.py report/build/raw/theory/contributions report/data/theory/contributions",
+      "seconds": 0.4
+    }
+  ],
+  "seconds": 870.4,
+  "files": {
+    "gauss_newton_inside.png": {
+      "bytes": 11994,
+      "sha256": "9da07582f3bd1d65cd1728bf7b644e8ad2fda433eea282a5074cf036f60fed43"
+    },
+    "gauss_newton_mirror.png": {
+      "bytes": 12034,
+      "sha256": "be1345328d3c959d702be41904b155357d2d682a6112d439bf1abac7c5f6556b"
+    },
+    "gradient.png": {
+      "bytes": 14780,
+      "sha256": "eb29599ceeaed299e1827d8594bf01ad883266add6954cee605e7ce3a873b1ea"
+    },
+    "second_order_inside.png": {
+      "bytes": 13148,
+      "sha256": "f44649bcb1b7fe7e30ba59729fba50f65501e6e90cc6b7c861d729ad568713e3"
+    },
+    "second_order_mirror.png": {
+      "bytes": 8188,
+      "sha256": "08c13553bb2899394482ca686bcf0a203fe3ace8e0cf2959974a1696195f90ee"
+    },
+    "step_full.png": {
+      "bytes": 9912,
+      "sha256": "0d1ba4854082ec8815b9ff9d4bc17c57dfe291ec5a21bfda78de4d6456165601"
+    },
+    "step_gauss_newton.png": {
+      "bytes": 9249,
+      "sha256": "eb95f38f4fa208186f8639fd249b4b14dc9a289af6edcac1fe46ef19ebdc6489"
+    },
+    "step_gradient.png": {
+      "bytes": 6217,
+      "sha256": "e319eff0facd291936e430a9732cf9ddd216d68c047a3fa0762b18abb8317b45"
+    },
+    "true_vs.png": {
+      "bytes": 936,
+      "sha256": "a68e8263d9985a6a5330516931bf3ca86357bd6b144c4e9314618f0a4ae584b4"
+    },
+    "values.json": {
+      "bytes": 1588,
+      "sha256": "4e9cd1b168dd091e3d0c726bcfe8cf8ed95dff9d4d2374eea17236a797107ab7"
+    }
+  }
+}
