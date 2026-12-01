@@ -5641,6 +5641,92 @@ files. On a Mac: `just in mac`, then `caffeinate -i out/mac/vibe-rations run
 examples/layered.toml --gpu=opencl --out out/mac-opencl/gpu` and the same without `--gpu`,
 with `--fma`, and with `VIBE_RATIONS_OPENCL_OPTIONS=-cl-opt-disable`.
 
+## 2026-12-01 — What the Hessian adds: a disk seen from every side or from the top
+
+**Question.** The first test of the main research question: does the Hessian add information
+beyond the gradient, and what? Three parts: (1) does a step that uses exact Hessian products
+recover a better model than the gradient-based L-BFGS for the same work; (2) is any gain in the
+Gauss–Newton part or the second-order part; (3) what do the Hessian's columns say about
+resolution and the coupling of $v_p$, $v_s$ and $\rho$? And how does each answer change when
+the shots and receivers surround the target, or lie on the top side alone?
+
+**Method** (`tests/hessian_disk.rs`, `just hessian-disk <case>`). A homogeneous Poisson solid
+($v_p$ 3000 m/s, $v_s$ 1732 m/s, $\rho$ 2500 kg/m³) in 2D, 1.2 km square outside 20 nodes of
+CPML at 10 m, no free surface. At the centre a disk 100 m in radius has $v_p$ higher and $v_s$
+lower by the same fraction (2% or 20%) and $\rho$ unchanged. The inversion starts from the
+background, inverts all three inside a circle 400 m in radius (held elsewhere, clear of the
+sources and receivers), so any $\rho$ is cross-talk. Sources: 10 Hz Ricker line forces along
+$z$ and $x$ in turn, eight a side, 50 m inside the layers; two-component receivers every 20 m on
+the same lines. *Edges*: all four sides (32 shots). *Top*: the top side alone (8 shots), the top
+still absorbing, so the surveys differ in aperture alone. L2 with the balancing weights, the
+illumination preconditioner, $\Delta t$, layers and coefficients' band shared by start and
+truth (`shared_operator`), checkpoints replayed. Methods: L-BFGS as `invert` runs it (200
+iterations); truncated Gauss–Newton and truncated full Newton (`Inversion::newton_iterate`):
+preconditioned conjugate gradients on exact products, at most 10 a step, to a relative residual
+of 0.1, stopping on non-positive curvature [@metivier2013; @nocedal2006], 12 steps. Scores over
+the disk and 100 m about it, with $r = m/m_0 - 1$ and the truth's $a$: the error ratio
+$\lVert r - a\rVert/\lVert a\rVert$ for $v_p$ and $v_s$, and $\lVert r_\rho\rVert / \lVert
+a_{v_p}\rVert$ as $\rho$'s cross-talk. Work in gradient runs per shot, from one shot of each
+kind timed on two cloud threads: a forward run 0.25, a Gauss–Newton product 1.78, a full one
+2.97. Hessian columns for Gaussian bumps ($\sigma$ = 10 m) of each parameter at the disk's
+centre, its right and top edges and 250 m right of the centre, Gauss–Newton and full at the
+start, Gauss–Newton at the truth; the 3 × 3 block between the bumps gives each point's coupling.
+The 16 cases ran side by side (2026-11-30 night, commit 3587272): edges at 2% on the Mac, edges
+at 20% on gauss, the top on noether.
+
+**Results.** *Models at equal work* (each survey and contrast at the smallest final work of its
+three methods, 204–229 gradient runs per shot; $v_p$ error, $v_s$ error, $\rho$ cross-talk):
+
+| Survey, contrast | L-BFGS | Gauss–Newton | Newton |
+|---|---|---|---|
+| edges, 2% | 0.247, 0.181, 0.035 | 0.259, 0.190, 0.036 | 0.267, 0.194, 0.038 |
+| edges, 20% | 0.243, 0.155, 0.048 | 0.268, 0.172, 0.041 | 0.307, 0.200, 0.111 |
+| top, 2% | 0.753, 0.674, 0.150 | 0.861, 0.825, 0.114 | 0.883, 0.848, 0.107 |
+| top, 20% | 0.695, 0.728, 0.476 | 0.879, 0.875, 0.385 | 0.963, 0.799, 0.360 |
+
+L-BFGS reaches the lowest misfit and the smallest $v_p$ and $v_s$ errors in all four; nowhere
+does a Hessian-based step beat it at the same work. Early on they tie: on the edges at 2%, two
+Gauss–Newton steps (28 gradient runs a shot) and 20 L-BFGS iterations (28) give 0.30 and 0.21
+both. From the edges every method ends near the same model (2%: 0.25–0.26 and 0.18–0.19 after
+200 L-BFGS iterations or 12 Newton steps): the data's resolution, not the optimiser, sets it.
+From the top, after a few steps the inner solves use all 10 products with relative residuals of
+0.6–1.0, so each step gains little, while L-BFGS keeps lowering the error at a steady rate. The
+truncated steps' quadratic model predicts the misfit's fall to 4–5 digits at 2% (Gauss–Newton
+and Newton alike); at 20% from the edges, Newton's first two steps met negative curvature and
+predicted twice the fall that came, and its $\rho$ cross-talk rose to 0.64 before falling. Full
+Newton costs 1.7 times Gauss–Newton a product and is never better.
+
+*The Hessian's columns* (Gauss–Newton at the start, at the centre; correlations from the 3 × 3
+block):
+
+| Survey | $v_p$–$v_s$ | $v_p$–$\rho$ | $v_s$–$\rho$ | diagonal $v_p : v_s : \rho$ |
+|---|---|---|---|---|
+| edges | −0.12 | 0.12 | 0.59 | 1 : 11.4 : 4.8 |
+| top | −0.09 | 0.23 | 0.83 | 1 : 9.9 : 9.7 |
+
+From the edges the blocks at the centre, edges and outside agree within 10% (the illumination is
+even); from the top the disk's top edge has 1.6 times the centre's diagonal. Seen from the top,
+$v_s$ and $\rho$ trade off strongly (0.83), as reflections of an impedance would; that is where
+the top's $\rho$ cross-talk comes from. *Gauss–Newton against full*: from the edges at 2% the
+full diagonal at the centre differs by +44% ($v_p$), −20% ($v_s$), −12% ($\rho$), mostly the
+cell's self-term that the 10 m bump carries (the poster's finding); 250 m outside it is within
+4%. At 20% from the edges the full Hessian's $v_s$ and $\rho$ diagonals at the disk are
+*negative* (−0.24 and −0.07 against +0.31 and +0.13): indefinite, which is what turned Newton's
+first steps. From the top the full and Gauss–Newton blocks differ by under 15% at 2% and 27% for
+$v_p$ at 20%: reflections carry a smaller second-order part than transmission through the disk.
+
+**Decision.** In this setting the Hessian, used as truncated Newton steps, adds no model
+quality for its cost: L-BFGS, which builds its curvature from gradients, matches or beats it,
+and the second-order part only hurts where it makes the Hessian indefinite. What the Hessian
+does add is the resolution and coupling L-BFGS never states: here that $v_s$ and $\rho$ are
+coupled at 0.59 from every side and 0.83 from the top, while $v_p$ stands nearly apart. Not yet
+settled: inner budgets other than 10 products and a fixed 0.1 (Eisenstat–Walker forcing, 3–5
+products), a free surface on the top survey, and the 3D sphere.
+
+**Reproduce:** `just hessian-disk <case>` for each of `{edges,top}_{2,20}_{lbfgs,gn,newton,psf}`
+(0.8–4.5 hours each on one to three threads) and `disk_costs`; or the report's experiments
+`hessian/disk-edges` and `hessian/disk-top` (`report/experiments/hessian/disk.py` reduces them).
+
 ## Open questions
 
 - **A test that discriminates the misfits.** The slow start (2026-11-21) left the deep model
