@@ -1,0 +1,6 @@
+run,kind,arrays,bytes,others,numbers,cuda,opencl,identical
+explosion,forward,3,305832,19,0,yes,yes,yes
+gradient,gradient,7,423100,4,1,yes,yes,yes
+inversion,inversion,3,359808,0,20,yes,yes,yes
+layered,forward,4,1946400,22,0,yes,yes,yes
+plane,forward,3,249776,3,0,yes,yes,yes

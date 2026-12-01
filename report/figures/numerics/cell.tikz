@@ -1,0 +1,57 @@
+% One cell of the staggered grid, with node (i, j, k) at its upper front left corner: where
+% each field sits. x to the right, y into the page, z down.
+\begin{tikzpicture}[x={(3.4cm,0cm)}, y={(1.45cm,1.05cm)}, z={(0cm,-3.4cm)}, >=Stealth,
+    edge/.style={black!40, line width=0.4pt},
+    hidden/.style={black!30, line width=0.4pt, densely dashed},
+    node dot/.style={circle, fill=black, inner sep=2.1pt},
+    corner/.style={circle, draw=black!55, fill=white, inner sep=1.5pt},
+    vel/.style={->, vrblue, line width=1.3pt},
+    shear/.style={rectangle, fill=vrorange, inner sep=2.4pt},
+    lab/.style={font=\footnotesize, inner sep=2pt}]
+  % The cell: hidden edges first.
+  \draw[hidden] (0,1,1) -- (0,1,0) (0,1,1) -- (1,1,1) (0,1,1) -- (0,0,1);
+  \draw[edge] (0,0,0) -- (1,0,0) -- (1,0,1) -- (0,0,1) -- cycle;
+  \draw[edge] (0,0,0) -- (0,1,0) -- (1,1,0) -- (1,0,0);
+  \draw[edge] (1,1,0) -- (1,1,1) -- (1,0,1);
+  % Axes.
+  \begin{scope}[shift={(-0.62,0,0.02)}, black!70, line width=0.5pt]
+    \draw[->] (0,0,0) -- (0.3,0,0) node[lab, right] {$x$};
+    \draw[->] (0,0,0) -- (0,0.36,0) node[lab, above right] {$y$};
+    \draw[->] (0,0,0) -- (0,0,0.3) node[lab, below] {$z$ (down)};
+  \end{scope}
+  % The neighbouring nodes.
+  \foreach \p in {(1,0,0),(0,1,0),(1,1,0),(0,0,1),(1,0,1),(1,1,1),(0,1,1)} \node[corner] at \p {};
+  % Shear stresses on the faces' centres.
+  \node[shear] (sxy) at (0.5,0.5,0) {};
+  \node[shear] (sxz) at (0.5,0,0.5) {};
+  \node[shear, opacity=0.55] (syz) at (0,0.5,0.5) {};
+  \node[lab, right=3pt] at (sxy) {$\sigma_{xy}$};
+  \node[lab, right=3pt] at (sxz) {$\sigma_{xz}$};
+  \node[lab, right=3pt] at (syz) {$\sigma_{yz}$};
+  % Velocities on the edges' midpoints, drawn along their own direction.
+  \draw[vel] (0.39,0,0) -- (0.61,0,0);
+  \draw[vel] (0,0.38,0) -- (0,0.62,0);
+  \draw[vel] (0,0,0.39) -- (0,0,0.61);
+  \node[lab, below=2pt, vrblue!80!black] at (0.5,0,0) {$v_x$};
+  \node[lab, left=3pt, vrblue!80!black] at (0,0.5,0) {$v_y$};
+  \node[lab, left=2pt, vrblue!80!black] at (0,0,0.5) {$v_z$};
+  % The node itself.
+  \node[node dot] (n) at (0,0,0) {};
+  \node[lab, above left=1pt and 2pt] at (n) {$(i, j, k)$};
+  % Legend.
+  \begin{scope}[shift={(1.62,0,0.02)}]
+    \node[node dot] at (0,0,0) {};
+    \node[lab, right=5pt, text width=5.6cm, align=left] at (0,0,0)
+      {node, with $\sigma_{xx}$, $\sigma_{yy}$, $\sigma_{zz}$ and the model $\rho$, $\lambda$, $\mu$};
+    \draw[vel] (-0.05,0,0.32) -- (0.05,0,0.32);
+    \node[lab, right=5pt, text width=5.6cm, align=left] at (0,0,0.32)
+      {velocities, half a node along their own axis, with $\Delta t/\rho$ averaged from two nodes};
+    \node[shear] at (0,0,0.68) {};
+    \node[lab, right=5pt, text width=5.6cm, align=left] at (0,0,0.68)
+      {shear stresses, half a node along both of their axes, with $\Delta t\,\mu$ averaged
+       from four nodes};
+    \node[corner] at (0,0,0.99) {};
+    \node[lab, right=5pt, text width=5.6cm, align=left] at (0,0,0.99)
+      {neighbouring nodes};
+  \end{scope}
+\end{tikzpicture}

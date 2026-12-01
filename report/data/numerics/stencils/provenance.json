@@ -1,0 +1,78 @@
+{
+  "experiment": "numerics/stencils",
+  "title": "The stencils' coefficients, stability and dispersion, and the scheme's defaults",
+  "tier": "quick",
+  "commit": "8f796f04794b11270c2b546b123b658527bf9bc7",
+  "commit_date": "2026-11-30T21:39:50+00:00",
+  "dirty": [],
+  "sources": {
+    "src": "9e9fee1bb50a1c05b4f2dd765eb374d62d9e0de1",
+    "Cargo.toml": "107f038e16b2b27e296fe506d55fbbfaf89aef8c",
+    "Cargo.lock": "efddc5699461ceb705d12d4c5ed663d76e18a97e",
+    "rust-toolchain.toml": "16b999867609bbdf6a9de66fae29f9460fc9ec8b",
+    "report/experiments/numerics/stencils.toml": "afb3456ad7608694f2cfd36b8e109a4b6fb1634c",
+    "tests/report_numerics.rs": "bcc85a369c959e4cb5fcb5c12efcd8c80a30d2c2",
+    "examples/layered.toml": "37a739187055b715a0b0aeaf7ccd3cfaa72383f8"
+  },
+  "date": "2026-11-30T21:51:11Z",
+  "machine": {
+    "label": "",
+    "cpu": "Intel(R) Xeon(R) Processor @ 2.30GHz",
+    "architecture": "x86_64",
+    "threads": 4,
+    "memory_gib": 15.7,
+    "system": "Linux 6.18.44-fc-v880"
+  },
+  "toolchain": "rustc 1.99.1 (58cf8f9c3 2026-10-13)",
+  "commands": [
+    {
+      "run": "cargo test --release --test report_numerics stencils -- --ignored --exact",
+      "seconds": 9.4
+    },
+    {
+      "run": "vibe-rations check examples/layered.toml",
+      "seconds": 0.1,
+      "output": "check.txt"
+    },
+    {
+      "run": "vibe-rations memory examples/layered.toml --gradient | grep -v 'available now'",
+      "seconds": 0.0,
+      "output": "memory.txt"
+    }
+  ],
+  "seconds": 9.5,
+  "files": {
+    "check.txt": {
+      "bytes": 615,
+      "sha256": "4aa702fed32c994fd58be3f975cbc1ea3fbfce33f4ec0b169481120338da0f6a"
+    },
+    "coefficients.csv": {
+      "bytes": 314,
+      "sha256": "a4a2760fa41ae70984a41a90392ddaddef3d6beb1d4e1cc8ca3e0e8dd3351a09"
+    },
+    "dispersion.csv": {
+      "bytes": 15907,
+      "sha256": "35eab79454f8046061bf6085891a2205b2278c72074bee4d7adacaa4240279ac"
+    },
+    "leapfrog.csv": {
+      "bytes": 16631,
+      "sha256": "26ec72a77723673a6dcd7385a6d6efc91f988f4cd67933816434ae722308e383"
+    },
+    "memory.txt": {
+      "bytes": 785,
+      "sha256": "210ccd5f80aab8112bfb1ab078b781f263169e23fda958f01986fea70323ae20"
+    },
+    "optimised.csv": {
+      "bytes": 299,
+      "sha256": "14d270f7a25e4c68b12cf444c2a4ddcc16f8f03547f6c0cf6ce69882c6d3d240"
+    },
+    "orders.csv": {
+      "bytes": 369,
+      "sha256": "81d664bf9b00e6df525462d0509fa2f25484002129b91a06196760bebe15cbeb"
+    },
+    "values.json": {
+      "bytes": 893,
+      "sha256": "bef6d9f32e77eedf96a1919ce5b7e40c822200ca8773c5838b4ed9a431eff83b"
+    }
+  }
+}

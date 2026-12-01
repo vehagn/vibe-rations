@@ -1,0 +1,41 @@
+% One time step: which values each update reads, and when sources enter and receivers read.
+% Time runs to the right, 4.4 cm a step: stresses on whole steps, velocities on half steps.
+\begin{tikzpicture}[x=4.4cm, y=1cm, >=Stealth,
+    box/.style={draw=#1, fill=#1!8, rounded corners=1.5pt, line width=0.6pt,
+      minimum height=0.62cm, minimum width=1.25cm, font=\small, inner sep=2pt},
+    dep/.style={->, line width=0.7pt, black!70},
+    note/.style={font=\footnotesize, text=black!75, align=center, inner sep=1.5pt},
+    when/.style={font=\scriptsize, text=black!55, inner sep=1.5pt},
+    src/.style={->, line width=0.7pt, vraqua!70!black},
+    read/.style={line width=0.5pt, black!55, densely dotted}]
+  % Stresses on whole steps, velocities on half steps.
+  \node[note, anchor=east] at (-0.82,1.2) {stresses};
+  \node[note, anchor=east] at (-0.82,-1.2) {velocities};
+  \node[box=vrorange] (s0) at (0,1.2) {$\tens\sigma^{n}$};
+  \node[box=vrorange] (s1) at (1,1.2) {$\tens\sigma^{n+1}$};
+  \node[box=vrblue] (v0) at (-0.5,-1.2) {$\vect v^{n-1/2}$};
+  \node[box=vrblue] (v1) at (0.5,-1.2) {$\vect v^{n+1/2}$};
+  \node[box=vrblue, opacity=0.45] (v2) at (1.5,-1.2) {$\vect v^{n+3/2}$};
+  % When each is held.
+  \node[when, above=1pt] at (s0.north) {$t = n\dt$};
+  \node[when, above=1pt] at (s1.north) {$(n+1)\dt$};
+  \node[when, below=1pt] at (v0.south) {$(n-\tfrac12)\dt$};
+  \node[when, below=1pt] at (v1.south) {$(n+\tfrac12)\dt$};
+  \node[when, below=1pt, opacity=0.6] at (v2.south) {$(n+\tfrac32)\dt$};
+  % What each update reads.
+  \draw[dep] (v0) -- (v1);
+  \draw[dep] (s0) -- node[note, pos=0.5, left=4pt] {1.\ $+\,\tens B\,\tens D\,\tens\sigma^{n}$} (v1);
+  \draw[dep] (s0) -- (s1);
+  \draw[dep] (v1) -- node[note, pos=0.5, right=4pt] {2.\ $+\,\tens C\,\tens D'\vect v^{n+1/2}$} (s1);
+  \draw[dep, opacity=0.4] (v1) -- (v2);
+  % Sources.
+  \draw[src] (-0.05,-2.75) node[note, below, text=vraqua!55!black] {forces, at $n\dt$}
+    -- ($(v1.south west)+(0.01,0.04)$);
+  \draw[src] (0.45,2.75) node[note, above, text=vraqua!55!black] {moment rates, at $(n+\tfrac12)\dt$}
+    -- ($(s1.north west)+(0.01,-0.04)$);
+  % Receivers.
+  \draw[read] (s1.east) -- ++(0.1,0) node[note, anchor=west] {pressure is read here};
+  \draw[read] (v1.south east) -- ++(0.1,-0.9) node[note, anchor=west] {velocity is read here};
+  % Time.
+  \draw[->, black!55] (-0.75,-3.6) -- (1.75,-3.6) node[note, right] {time};
+\end{tikzpicture}

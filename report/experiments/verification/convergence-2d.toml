@@ -1,0 +1,9 @@
+# The same in 2D against the line force's closed form, where finer grids are cheap: orders 2 to
+# 16 over a wider range of spacings.
+
+title = "Convergence in space: the misfit against the line force's closed form, in 2D"
+tier = "study"
+depends = ["tests/verification.rs", "tests/common"]
+
+[[command]]
+run = "cargo test --release --test verification convergence_in_2d -- --ignored --exact --nocapture --test-threads 1"

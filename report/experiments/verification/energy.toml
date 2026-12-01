@@ -1,0 +1,9 @@
+# The discrete energy of a closed box (rigid walls, two layers and a sphere) over a few
+# thousand steps: the leapfrog scheme conserves it to round-off.
+
+title = "The discrete energy of a closed box over time"
+tier = "quick"
+depends = ["tests/verification.rs", "tests/common"]
+
+[[command]]
+run = "cargo test --release --test verification energy_in_a_closed_box -- --ignored --exact --nocapture --test-threads 1"

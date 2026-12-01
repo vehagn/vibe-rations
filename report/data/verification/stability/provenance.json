@@ -1,0 +1,44 @@
+{
+  "experiment": "verification/stability",
+  "title": "The time step's stability limit: bounded at it, growing above it",
+  "tier": "quick",
+  "commit": "8f796f04794b11270c2b546b123b658527bf9bc7",
+  "commit_date": "2026-11-30T21:39:50+00:00",
+  "dirty": [],
+  "sources": {
+    "src": "9e9fee1bb50a1c05b4f2dd765eb374d62d9e0de1",
+    "Cargo.toml": "107f038e16b2b27e296fe506d55fbbfaf89aef8c",
+    "Cargo.lock": "efddc5699461ceb705d12d4c5ed663d76e18a97e",
+    "rust-toolchain.toml": "16b999867609bbdf6a9de66fae29f9460fc9ec8b",
+    "report/experiments/verification/stability.toml": "e7d4d8d0bc5368a09a876bcc967499cab85a42a2",
+    "tests/verification.rs": "795cb1836f6575617c98124a5b997629498b534e",
+    "tests/common": "6fb0a911d5c7ed727a3ad4a295a56863a236464d"
+  },
+  "date": "2026-11-30T21:52:08Z",
+  "machine": {
+    "label": "",
+    "cpu": "Intel(R) Xeon(R) Processor @ 2.30GHz",
+    "architecture": "x86_64",
+    "threads": 4,
+    "memory_gib": 15.7,
+    "system": "Linux 6.18.44-fc-v880"
+  },
+  "toolchain": "rustc 1.99.1 (58cf8f9c3 2026-10-13)",
+  "commands": [
+    {
+      "run": "cargo test --release --test verification stability -- --ignored --exact --nocapture --test-threads 1",
+      "seconds": 23.4
+    }
+  ],
+  "seconds": 23.4,
+  "files": {
+    "stability.csv": {
+      "bytes": 908,
+      "sha256": "3cd28b85f5350a53dbad581682d074129c6fb2d0e94d2404354dc9dd6754fec7"
+    },
+    "values.json": {
+      "bytes": 208,
+      "sha256": "f22e1cc20867e277e502c257864e92830a3c802684a47fbfb423c7442feee82d"
+    }
+  }
+}

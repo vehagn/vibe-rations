@@ -1,0 +1,20 @@
+# What the "Numerical method" section quotes about the scheme itself (report/sections/numerics.tex):
+# the stencils' coefficients, stability limits and phase errors, the dispersion curves with
+# and without leapfrog's time error, and the defaults, all read from the solver's code by a
+# test that runs no simulation; then how one example's run and gradient are set up.
+
+title = "The stencils' coefficients, stability and dispersion, and the scheme's defaults"
+tier = "quick"
+depends = ["tests/report_numerics.rs", "examples/layered.toml"]
+
+[[command]]
+run = "cargo test --release --test report_numerics stencils -- --ignored --exact"
+
+[[command]]
+run = "vibe-rations check examples/layered.toml"
+output = "check.txt"
+
+# Without the line that says how much memory this machine has free just now.
+[[command]]
+run = "vibe-rations memory examples/layered.toml --gradient | grep -v 'available now'"
+output = "memory.txt"

@@ -1,0 +1,64 @@
+% Owned by the skeleton thread.
+% Caveats and consequences only. Every number here is stated first in the section it points
+% at, and nothing new is introduced.
+\section{Conclusion}
+\label{sec:conclusion}
+
+In a smooth medium the solver reproduces closed-form solutions to within
+\vpct{full-space/explosion_percent_most}, and the identities which an inversion rests on
+hold to round-off. It is least accurate at a free surface and at interfaces. This section
+gathers what follows from the results of \cref{sec:verification,sec:benchmarks}, and what
+limits them. It adds no result of its own.
+
+Three things follow for full waveform inversion. The first is that the gradient is that of
+the simulation. The adjoint run is the transpose of the forward run to
+\vsci{identities/dot_product}, and the gradient agrees with finite differences to within
+\vsci{identities/gradient} (\cref{sec:verification:adjoint}). An optimiser built on the
+solver therefore descends the misfit which the solver computes.
+
+That gradient is also close to the kernel of the wave equation itself. With
+\vnum{kernels/coarse_points_per_wavelength} points per shortest S wavelength, the two
+differ by \vpct{kernels/S_coarse_fields_percent} for $\vs$ once both sample the model
+alike (\cref{sec:verification:kernels}). Node by node they differ by
+\vpct{kernels/S_coarse_total_percent}, which is how the grid samples the model. Gradients
+from two codes must therefore sample the model alike before they are compared.
+
+The second is that a result does not depend on which of the solver's loops made it. A run,
+a gradient, and an inversion give the same bytes on an NVIDIA GPU as on the CPU, through
+CUDA and through OpenCL. The Born run and the Hessian have the CPU's bits there as well
+(\cref{sec:verification:gpu}). A rerun on one machine reproduces its traces bit for bit
+(\cref{sec:reproducibility:exact}).
+
+There are two limits to this. Between machines the last digits can differ. They can also
+differ on a card whose driver does not keep the CPU's arithmetic
+(\cref{sec:numerics:backends}).
+
+The third is that a change to the solver can be judged by numbers. Every value in this
+report comes from an experiment which can be rerun. A change therefore shows up as a
+difference in the report's own tables (\cref{sec:reproducibility}).
+
+These results come with caveats, and the free surface is the largest. At
+\vnum{lamb/coarse_points_per_wavelength} points per Rayleigh wavelength the solver misfits
+Lamb's problem by up to \vpct{lamb/mirror_coarse_percent_most}. This error falls at an
+order of \vnum{lamb/mirror_order_least} to \vnum{lamb/mirror_order_most} only, whatever the
+stencil (\cref{sec:verification:lamb}). Surface waves therefore need a far finer grid than
+body waves do.
+
+Interfaces come second. There the sampling of the model sets the error, and not the
+stencil. On the coarsest grid of \cref{sec:verification:interface}, a reflected S wave
+misfits by \vpct{interface/S_band_limited_reflected_percent}, and the error falls at
+second order.
+
+The comparison with published work is narrower than we would like. LOH.1 is its one test
+with an independent reference, and the solver's traces tend to a limit a few per cent from
+that reference (\cref{sec:benchmarks:loh1}). We do not know whether the difference is the
+solver's or the reference's. The solver's elastic inversions of Marmousi2 do not yet match
+the published ones either (\cref{sec:benchmarks:inversion}).
+
+Lastly, the checks leave gaps, which \cref{sec:verification:limits} lists. No closed form
+covers a heterogeneous 3D model. We have measured neither the error of an interface which
+dips nor that of a fluid over a solid. The solver also models neither anisotropy,
+attenuation, nor topography, so the report says nothing about them.
+% TODO(Vegard): what comes next, and in which order? The caveats above each name work which
+% remains (the free surface, another code on LOH.1, Marmousi2 on a hard seabed), but the
+% priorities are yours to state.

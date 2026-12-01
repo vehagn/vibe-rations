@@ -1,0 +1,76 @@
+% The four terms of the Hessian as scattering paths. Blue: forward; orange: adjoint.
+\begin{tikzpicture}[x=1cm, y=1cm, >=Stealth,
+    fwd/.style={draw=vrblue, line width=0.9pt, ->},
+    adj/.style={draw=vrorange, line width=0.9pt, ->},
+    scat/.style={circle, fill=#1, inner sep=1.5pt},
+    meet/.style={circle, draw=black, line width=0.7pt, inner sep=2.6pt},
+    lab/.style={font=\footnotesize, inner sep=1pt},
+    ttl/.style={font=\small\bfseries, anchor=south west}]
+  \newcommand{\panel}[2]{% origin x, title
+    \begin{scope}[shift={(#1,0)}]
+      \draw[black!25, line width=0.4pt] (0,0) rectangle (3.5,3.1);
+      \node[ttl] at (-0.02,3.12) {#2};
+      % receivers and source along the top
+      \foreach \x in {0.35,0.7,...,3.3} \fill[black!55] (\x,2.75) ++(-0.045,0) -- ++(0.09,0) -- ++(-0.045,-0.09) -- cycle;
+      \node[star, star points=5, star point ratio=2.2, fill=vrblue, inner sep=1.3pt] (s) at (1.75,2.72) {};
+    \end{scope}}
+  % (a) Gauss–Newton
+  \panel{0}{$G_{ab}$: Gauss--Newton}
+  \begin{scope}[shift={(0,0)}]
+    \coordinate (s) at (1.75,2.72);
+    \node[scat=vrblue] (a) at (1.25,1.75) {};
+    \node[scat=vrblue] (b) at (2.25,0.6) {};
+    \node[lab, left=2pt] at (a) {$a$};
+    \node[lab, right=2pt] at (b) {$b$};
+    \draw[fwd] (s) -- (a);
+    \draw[fwd] (s) -- (b);
+    \draw[fwd, dashed] (a) -- (0.72,2.68);
+    \draw[fwd, dashed] (b) -- (2.82,2.68);
+    \draw[fwd, dashed] (a) -- (2.4,2.68);
+    \draw[fwd, dashed] (b) -- (1.1,2.68);
+    \node[lab, text width=3.4cm, align=center, anchor=north] at (1.75,-0.08)
+      {two Born fields,\\compared at the receivers};
+  \end{scope}
+  % (b) B_ab
+  \panel{3.85}{$B_{ab}$}
+  \begin{scope}[shift={(3.85,0)}]
+    \coordinate (s) at (1.75,2.72);
+    \node[meet] (a) at (1.25,1.75) {};
+    \node[scat=vrblue] (b) at (2.25,0.6) {};
+    \node[lab, left=3pt] at (a) {$a$};
+    \node[lab, right=2pt] at (b) {$b$};
+    \draw[fwd] (s) -- (b);
+    \draw[fwd, dashed] (b) -- (a);
+    \draw[adj] (0.72,2.68) -- (a);
+    \draw[adj] (2.4,2.68) to[bend left=8] (a);
+    \node[lab, text width=3.4cm, align=center, anchor=north] at (1.75,-0.08)
+      {Born field of $b$ meets\\the adjoint field at $a$};
+  \end{scope}
+  % (c) B_ba
+  \panel{7.7}{$B_{ba}$}
+  \begin{scope}[shift={(7.7,0)}]
+    \coordinate (s) at (1.75,2.72);
+    \node[scat=vrblue] (a) at (1.25,1.75) {};
+    \node[meet] (b) at (2.25,0.6) {};
+    \node[lab, left=2pt] at (a) {$a$};
+    \node[lab, right=3pt] at (b) {$b$};
+    \draw[fwd] (s) -- (a);
+    \draw[fwd, dashed] (a) -- (b);
+    \draw[adj] (1.1,2.68) to[bend right=10] (b);
+    \draw[adj] (2.82,2.68) -- (b);
+    \node[lab, text width=3.4cm, align=center, anchor=north] at (1.75,-0.08)
+      {Born field of $a$ meets\\the adjoint field at $b$};
+  \end{scope}
+  % (d) local
+  \panel{11.55}{$L_{ab}$: local}
+  \begin{scope}[shift={(11.55,0)}]
+    \coordinate (s) at (1.75,2.72);
+    \node[meet] (a) at (1.75,1.1) {};
+    \node[lab, right=4pt] at (a) {$a = b$};
+    \draw[fwd] (s) -- (a);
+    \draw[adj] (0.72,2.68) -- (a);
+    \draw[adj] (2.82,2.68) -- (a);
+    \node[lab, text width=3.4cm, align=center, anchor=north] at (1.75,-0.08)
+      {the gradient's meeting, times\\$\partial^2 A/\partial m_a\partial m_b$};
+  \end{scope}
+\end{tikzpicture}

@@ -1,0 +1,10 @@
+{
+  "bounded": 4.17696,
+  "growth_1_least": 1.27505,
+  "growth_1_most": 1.31151,
+  "growth_5_least": 1.83657,
+  "growth_5_most": 1.85916,
+  "predicted_1": 1.32658,
+  "predicted_5": 1.87733,
+  "steps": 2000
+}

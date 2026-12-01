@@ -1,0 +1,84 @@
+{
+  "experiment": "verification/identities",
+  "title": "The physics tests: reciprocity, the adjoint, and the derivatives against finite differences",
+  "tier": "study",
+  "commit": "06b11ac13ca00aa1a0e363ede8e8426677e56493",
+  "commit_date": "2026-11-30T22:00:39+00:00",
+  "dirty": [],
+  "sources": {
+    "src": "9e9fee1bb50a1c05b4f2dd765eb374d62d9e0de1",
+    "Cargo.toml": "107f038e16b2b27e296fe506d55fbbfaf89aef8c",
+    "Cargo.lock": "efddc5699461ceb705d12d4c5ed663d76e18a97e",
+    "rust-toolchain.toml": "16b999867609bbdf6a9de66fae29f9460fc9ec8b",
+    "report/experiments/verification/identities.toml": "45351e94b390d57196c742927b440c6f91be3c5f",
+    "tests/physics.rs": "35d3a00515cb6b5f97d8b5edc5a22d023a01ef1a",
+    "tests/common": "6fb0a911d5c7ed727a3ad4a295a56863a236464d"
+  },
+  "date": "2026-11-30T22:08:21Z",
+  "machine": {
+    "label": "",
+    "cpu": "Intel(R) Xeon(R) Processor @ 2.10GHz",
+    "architecture": "x86_64",
+    "threads": 4,
+    "memory_gib": 15.7,
+    "system": "Linux 6.18.44-fc-v880"
+  },
+  "toolchain": "rustc 1.99.1 (58cf8f9c3 2026-10-13)",
+  "commands": [
+    {
+      "run": "cargo test --release --test physics -- --nocapture --test-threads 1",
+      "seconds": 560.1
+    }
+  ],
+  "seconds": 560.1,
+  "files": {
+    "born.csv": {
+      "bytes": 322,
+      "sha256": "0ad9f3c6f14eccaa79b948959d09a33311edafbee741863c01e4fda1d4b48372"
+    },
+    "dot-product.csv": {
+      "bytes": 1001,
+      "sha256": "06ed6890e23eec3a6242ffa9accf32f73a303355ef1d356dacaaa37d8552eb3b"
+    },
+    "gradient.csv": {
+      "bytes": 707,
+      "sha256": "6cc0493dcc7780041256b7120af96d235656c99312985c9250c4a9b04f8bf2ef"
+    },
+    "hessian-block.csv": {
+      "bytes": 298,
+      "sha256": "b4f3f6165fdeb7bcab29c294b211457a4bed744bf9e88604e04cfbbb5dbe0afa"
+    },
+    "hessian-symmetry.csv": {
+      "bytes": 58,
+      "sha256": "58a32217f4ee4cf08ad3ecbf191f549db3bb55783cc9b3c8951a371ddf672e8b"
+    },
+    "hessian.csv": {
+      "bytes": 271,
+      "sha256": "be50107b895adf77df1c28d6223d67f3ff4789e08cff004c8354382699be73b1"
+    },
+    "inversion-gradient.csv": {
+      "bytes": 600,
+      "sha256": "8f7f8da34da6a110c794f44e98c7595d9290557aed5a59e85296b4cde508d9ab"
+    },
+    "rebuilt-gradient.csv": {
+      "bytes": 175,
+      "sha256": "d8bf03b712b751f9f632edebeae970669162c5607e261261a2c827cd4f13278f"
+    },
+    "rebuilt-wavefield.csv": {
+      "bytes": 340,
+      "sha256": "2b37737784adda687118132b7c80b9963af461b37305117192c1f1a13982800e"
+    },
+    "reciprocity-pairs.csv": {
+      "bytes": 2365,
+      "sha256": "7b9033d974e67d323177e5c42d2076793b1537ecb0c98dcc271dcc2d694e00fd"
+    },
+    "reciprocity.csv": {
+      "bytes": 163,
+      "sha256": "03b65e1eab2b668f69889ca5092ea088bf69cb18d5e1a48f8f447adf211348c2"
+    },
+    "values.json": {
+      "bytes": 318,
+      "sha256": "1628ecb00374ba4f16b1f49fd0a2ff38e228cebc26d23028e4cc79c79b38c387"
+    }
+  }
+}

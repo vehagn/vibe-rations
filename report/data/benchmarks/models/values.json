@@ -1,0 +1,16 @@
+{
+  "spacing": 25.0,
+  "profile_x": 9000.0,
+  "nx": 681,
+  "nz": 141,
+  "extent_x": 17000.0,
+  "extent_z": 3500.0,
+  "vp_min": 1028.0,
+  "vp_max": 4700.0,
+  "vs_min": 0.0,
+  "vs_max": 2795.09,
+  "rho_min": 1010.0,
+  "rho_max": 2627.0,
+  "vs_min_solid": 303.154,
+  "seafloor_depth": 475.0
+}

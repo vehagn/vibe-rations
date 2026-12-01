@@ -1,0 +1,11 @@
+# Marmousi2 as the solver's grid holds it at 25 m, drawn for the report: the true model and the
+# smooth start of the inversions the section compares with published ones. The model isn't in
+# the repository (467 MB of SEG-Y): `just marmousi2` fetches it and makes the sections.
+
+title = "Marmousi2 on the solver's grid"
+tier = "heavy"
+needs = "the Marmousi2 model files: `just marmousi2` (467 MB, once)"
+depends = ["examples/marmousi2/convert.sh", "examples/marmousi2/marmousi2.sha256", "report/reportlib"]
+
+[[command]]
+run = "python3 report/experiments/benchmarks/models.py {data}"

@@ -1,0 +1,18 @@
+{
+  "line_steps": 436,
+  "line_dt_ms": 1.83487,
+  "line_nodes": 6767,
+  "line_memory_mib": 0.928417,
+  "line_peak": 1.71586,
+  "line_peak_time_ms": 193.579,
+  "line_tail_percent": 0.00192252,
+  "point_steps": 534,
+  "point_dt_ms": 1.49817,
+  "point_nodes": 683467,
+  "point_memory_mib": 78.6974,
+  "point_peak": 0.0064185,
+  "point_peak_time_ms": 186.522,
+  "point_tail_percent": 0.0020433,
+  "dt_ratio": 1.22474,
+  "peak_delay_ms": 7.05722
+}

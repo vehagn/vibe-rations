@@ -1,0 +1,8 @@
+dimensions,case,step,predicted,coarse,fine,extrapolated
+3,inversion gradient,1.00000e-2,-1.93567e-1,2.45719e-2,6.14227e-3,9.48783e-7
+2,inversion gradient,1.00000e-2,-5.04367e-1,9.93670e-3,2.48546e-3,1.71082e-6
+3,filtered l2,1.00000e-2,-1.67825e-1,6.38992e-2,1.59771e-2,3.08690e-6
+3,filtered traveltime,1.00000e-3,-2.90004e-4,6.32159e-5,7.53860e-5,1.21587e-4
+3,phase,1.00000e-2,-2.16821e-1,5.69476e-4,1.43335e-4,1.28760e-6
+3,filtered l2; late arrivals down-weighted,1.00000e-2,-1.97396e-1,4.96087e-2,1.23903e-2,1.58557e-5
+3,windowed time shifts,1.00000e-3,-9.51500e-5,3.34194e-6,7.02675e-5,9.25760e-5
