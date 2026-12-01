@@ -1355,9 +1355,9 @@ One rule governs both, which is that every backend gives the same bits by defaul
 then does not depend on the number of threads, the vector unit, or the card which computed
 it. A faster backend can also be tested against the plain one with no tolerance.
 
-We know of three exceptions. The operating system is one, which
-\cref{sec:reproducibility:exact} describes. The other two are an option on the command line
-and the driver of a card, and this subsection describes both.
+We know of two exceptions, namely an option on the command line and the driver of a card.
+This subsection describes both. It ends with what makes two machines give the same bits,
+which lets an inversion spread its shots over several of them.
 
 \paragraph{Single precision.} All fields are 32-bit floats, which halves the memory and the
 memory traffic of double precision. The update loops are limited by memory bandwidth, so
@@ -1422,13 +1422,39 @@ and those of the CPU, byte for byte (\cref{sec:verification:gpu}). On the GPU of
 M1 Max they are not, as the research log records, and we have not found the cause. That
 GPU also lacks double precision, so it computes no gradients.
 
+\paragraph{Several workers.} The shots of an inversion are independent until their
+gradients are summed. The solver can therefore hand them to several workers at once, i.e.\
+the CPU, a card, and processes on other machines. Each worker takes the next shot when it is
+free. The misfits and the gradients are then added in shot order, whichever worker finished
+first. The sums are therefore those of one worker, bit for bit.
+
+A slow worker must not hold the others up. The solver times every worker, and a worker
+takes a shot only if the shots left would not finish sooner without it. On any machine, the
+test \code{shots_spread_over_workers_invert_as_on_one_bit_for_bit} inverts three shots on
+the CPU alone and spread over three kinds of worker. It finds the same models bit for bit.
+
+\paragraph{The same bits on every machine.} Workers on two machines must set a run up
+alike, or their shots belong to slightly different operators. The set-up passes through the
+exponential, the sine, and the cosine, in the wavelets, the layers' profiles, the stencil's
+design, and the time-dispersion transform. A system's maths library need not round these
+alike on every processor, and \cref{sec:reproducibility:exact} records a case where it did
+not.
+
+The solver therefore takes these functions from one library of its own, which is the same
+code on every machine. What it leaves to the processor are operations which IEEE~754 rounds
+exactly, such as the square root \citep{goldberg1991}. The update loops themselves only
+add, subtract, multiply, and divide.
+
 \paragraph{In the code.} The bands live in \file{src/solver.rs} and the choice of loops in
 \file{src/simd.rs}. The environment variable \code{VIBE_RATIONS_SIMD=off} selects the plain
 loops, and \code{VIBE_RATIONS_SIMD=fma} the fused ones. \file{src/cuda.rs} and
 \file{src/cuda/kernels.cu} hold the GPU backend. \file{src/cuda/replay.rs} holds the
 gradient on it, \file{src/cuda/hessian.rs} the Hessian, and \file{src/cuda/opencl.rs}
-reaches a card through OpenCL. The research log (\file{docs/research-log.md}) records the
-measured speeds of each.
+reaches a card through OpenCL.
+
+\file{src/shots.rs} spreads the shots over workers, and \file{src/maths.rs} holds the
+functions which every machine computes alike. The research log
+(\file{docs/research-log.md}) records the measured speeds of each.
 
 \subsection{Exact and approximate}
 \label{sec:numerics:exact}
@@ -1455,6 +1481,7 @@ AVX2 loops and plain loops & \code{the_avx2_loops_step_as_the_plain_ones_bit_for
 GPU kernels and CPU loops & \code{the_kernels_step_as_the_solver_bit_for_bit} \\
 The gradient on the GPU kernels and on the CPU & \code{a_gradient_on_the_kernels_is_the_solvers_bit_for_bit} \\
 The Hessian on the GPU kernels and on the CPU & \code{the_hessian_on_the_kernels_is_the_solvers_bit_for_bit} \\
+An inversion's shots on one worker and spread over several & \code{shots_spread_over_workers_invert_as_on_one_bit_for_bit} \\
 A 2D step and a 3D slab constant along $y$ & \code{a_2d_grid_steps_as_a_3d_slab_constant_along_y} \\
 The gradient for any checkpoint interval & \code{checkpoint_intervals_give_identical_gradients} \\
 \addlinespace

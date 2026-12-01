@@ -579,7 +579,7 @@ record past the time that matters. The configuration here runs for twice the
 \subsection{Other machines}
 \label{sec:usage:machines}
 
-The commands above run anywhere the container does. Three other places are worth knowing.
+The commands above run anywhere the container does. A few other places are worth knowing.
 They need hardware a reader may not have, so the tutorial does not run them. The research
 log in \file{docs/research-log.md} holds the measurements behind them.
 
@@ -595,6 +595,19 @@ gradients there too. The results are the CPU's byte for byte
 A card which is not NVIDIA's can run the same kernels through OpenCL, with
 \code{--gpu=opencl}. Such a card need not keep the CPU's arithmetic. The run therefore
 tests it first, and says in \file{run.json} what it found (\cref{sec:numerics:backends}).
+
+An inversion can spread its shots over several workers at once. With \code{--gpu}, the flag
+\code{--cpu} adds the machine's CPU beside its card. Each \code{--worker} adds a process
+which its command starts, most often on another machine.
+\begin{lstlisting}[style=shell]
+vibe-rations invert <config> --gpu --cpu \
+    --worker "ssh <host> vibe-rations worker --gpu"
+\end{lstlisting}
+
+The other machine needs only the same build, since the configuration and the model travel
+with each job. The models and the misfits are those of one worker, bit for bit
+(\cref{sec:numerics:backends}). In the research log's trial of five shots, a second card on
+another machine made the inversion 1.71 times faster.
 
 A larger machine can also do the computing for a smaller one. It runs
 \code{vibe-rations serve}, and \code{vibe-rations run <config> --remote <host>} sends it the
