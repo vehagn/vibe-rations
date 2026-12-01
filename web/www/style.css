@@ -518,19 +518,24 @@ kbd {
   white-space: nowrap;
 }
 
-/* The replay: back through the run's pictures, or round them in a loop. */
+/* The replay: back through the run's pictures, or round them in a loop. Under the picture's
+   scale and key, set off from them by a rule, and grey, not in a colour of the data's: a red
+   bar beside the colour bar read as part of it. */
 .replay {
   display: flex;
   align-items: center;
   gap: 10px;
   width: min(100%, 560px);
-  margin: 10px auto 0;
+  margin: 12px auto 0;
+  padding-top: 10px;
+  border-top: 1px solid var(--line);
 }
 
 .replay input[type="range"] {
   flex: 1;
   min-width: 0;
   margin: 0;
+  accent-color: var(--muted);
 }
 
 .replay output {

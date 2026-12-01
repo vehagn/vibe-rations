@@ -38,8 +38,8 @@ web/www/             index.html, app.js (wiring), worker.js (loads the WebAssemb
 web/build.sh         → web/dist: pkg/ (1 thread), pkg-threads/ (rayon on workers), page, examples
 web/sws.toml         static-web-server: COOP/COEP headers, no-cache, /health
 web/e2e/             serve.mjs (sws.toml's headers on node:http), lib.mjs, smoke.test.mjs,
-                     robust.test.mjs and server.test.mjs (Playwright), fixtures/, out/
-                     (screenshots, ignored)
+                     look.test.mjs, robust.test.mjs and server.test.mjs (Playwright),
+                     fixtures/, out/ (screenshots, ignored)
 web/test/            Node unit tests: util.js, plot.js's axes, scheduler.js with fake solvers,
                      remote.js's retries, replay.js's budget, and the wasm's wrappers through
                      web/dist/pkg
@@ -154,6 +154,8 @@ just web-e2e       # those, then the page in headless Chromium (under a minute)
   every example in `examples/index.json` sets up. Any page error,
   console error or failed request fails a test, except the 404 for `/api/info` (no run
   server served the page).
+- `web/e2e/look.test.mjs` measures how the page looks rather than eyeing it: the replay's
+  controls under the picture's scale and key, in no colour of the data's.
 - `web/e2e/limit.test.mjs` runs only with `WEB_E2E_HEAVY=1` (it takes 4 GiB in one
   browser, too much beside the other tests on CI's runners): the threaded page sets up and
   steps a run 7 MB under the limit, and refuses one 3 MB over it. Run it after a change to

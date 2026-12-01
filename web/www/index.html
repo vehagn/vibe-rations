@@ -353,8 +353,16 @@
               <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M8 5.5v13l11-6.5z"/></svg>
             </button>
           </div>
+          <!-- The colour scale, once there is a wavefield, and a key to the marks. -->
+          <div id="section-legend" class="legend scale" hidden>
+            <canvas id="legend-bar" class="bar" width="256" height="1" aria-hidden="true"></canvas>
+            <div id="legend-ticks" class="ticks"></div>
+            <p id="legend-caption" class="caption"></p>
+          </div>
+          <ul id="key" class="key" hidden></ul>
           <!-- Back through the run's pictures, or round them in a loop, while it is paused or
-               once it is done. -->
+               once it is done: under the picture's scale and key, which belong to the picture,
+               and in no colour of the data's, so that it doesn't read as part of the scale. -->
           <div id="replay" class="replay" hidden>
             <button id="loop" class="loop" aria-pressed="false" title="Play the run's pictures again and again">
               <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 11V9a3 3 0 0 1 3-3h10V3l4 4-4 4V8H7a1 1 0 0 0-1 1v2zm16 2v2a3 3 0 0 1-3 3H7v3l-4-4 4-4v3h10a1 1 0 0 0 1-1v-2z"/></svg>
@@ -364,13 +372,6 @@
               title="The run's pictures so far: drag back through them. Changing the view starts them afresh.">
             <output id="scrub-time" for="scrub"></output>
           </div>
-          <!-- The colour scale, once there is a wavefield, and a key to the marks. -->
-          <div id="section-legend" class="legend scale" hidden>
-            <canvas id="legend-bar" class="bar" width="256" height="1" aria-hidden="true"></canvas>
-            <div id="legend-ticks" class="ticks"></div>
-            <p id="legend-caption" class="caption"></p>
-          </div>
-          <ul id="key" class="key" hidden></ul>
         </figure>
         <figure id="inversion-panel" class="panel" hidden>
           <figcaption id="inversion-title">Inversion</figcaption>
