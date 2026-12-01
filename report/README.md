@@ -115,7 +115,7 @@ $\rho$), `vrdiverging` for signed fields, differences, updates and gradients, al
 limits symmetric about zero, and `vrsequential` for magnitudes; `reportlib.write_png` draws
 with the same ones (`"viridis"`, `"diverging"`, `"sequential"`).
 
-A missing value or experiment prints as a red **[? name]** rather than stopping the build.
+A missing value or experiment prints as a red **[? name]** rather than stopping the build (in a table as a bare **[?]**, so that the name doesn't widen its column).
 
 ## Conventions
 
