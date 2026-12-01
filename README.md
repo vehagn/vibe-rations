@@ -126,8 +126,8 @@ The configuration's TOML is the whole story, and four tabs work on it:
   plane. `examples/sphere-inversion.toml` takes about a minute in a browser. A gradient needs
   about 25 times a forward run's memory, and a browser gives WebAssembly 4 GiB, so larger
   inversions belong on a run server (below); for one over the limit, or with its model in
-  files (which the browser's inversions can't read), the tab offers to load the
-  sphere-inversion example instead.
+  files (which the browser's inversions can't read), the tab says so at its top, holds
+  Invert and Gradient back, and offers to load the sphere-inversion example instead.
 - **Command**: the command lines that run the configuration without the page (`vibe-rations
   run`, `check`, `just run`, `run --remote … --detach`, and `remote … attach|fetch` for the
   run on the page's server), with Copy buttons and a download of the TOML; for the inversion,

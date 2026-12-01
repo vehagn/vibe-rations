@@ -146,7 +146,8 @@ just web-e2e       # those, then the page in headless Chromium (under a minute)
   scrubber, and opening a summary rather than pausing; the
   list of examples' sizes (the memory line's figure; Marmousi2 2D's once set up, opened
   first too) and the Look for box; the 3D explosion's inversion (4.51 GiB) offering the sphere-inversion
-  example, which fits; the paused
+  example, which fits, on the screen the tab opens to and with Invert and Gradient disabled
+  until it is loaded; the paused
   wavefield's colour scale has five ticks from ±clip through 0, its caption and key; no tab is wider
   than a 412 px phone; a fresh load plays the 2D explosion to Done by itself (within 30 s:
   room, not a speed), and with reduced motion doesn't, the play button over the section
@@ -163,7 +164,8 @@ just web-e2e       # those, then the page in headless Chromium (under a minute)
   the source's star 3:1 against a white picture and no light pixel around the receivers on a
   dark one, and on a phone receivers drawn at least 8 px apart; a 2D run's plane said in the
   View (`#plane-2d`) rather than offered, and its inversion's picture without planes across
-  y or a position along y, titled "in 2D", its scale ticked (an init script logs what
+  y or a position along y, titled "in 2D", its scale ticked; an inversion too large for the
+  page said at the top of its tab, on the screen the tabs scroll to (1366 × 768, a phone) (an init script logs what
   each canvas draws, `recordDrawing`: texts with their boxes, marks with their places); every
   axis of the examples' sections (2D, wider than 2 km, Marmousi2's, a 3D surface) and of the
   gather in one unit, given in its title (plot.js's `lengthAxis`: "depth (km)" over bare
@@ -344,7 +346,10 @@ util.js's `writeText` only when their text changes; the status dot's pulse stops
   "Explosion 2D · vertical velocity (vz) on the x–z plane", the example's name only while its
   text is unedited) and `#section-time` the time of the picture on the screen, the replay's
   too. The FWI tab offers `#fwi-load-example` (the sphere-inversion
-  example) when its estimate is over the limit or the model is in files.
+  example) when its estimate is over the limit or the model is in files: first in the tab,
+  saying why (`#fwi-instead-why`: "This inversion needs 4.51 GiB of memory; a browser gives
+  one at most 3.88 GiB."), with Invert and Gradient disabled meanwhile, their titles saying
+  why.
 - **Draw nothing nobody sees:** the page sends `live: false` while it is hidden
   (`visibilitychange`) as well as with Live pictures off, and a `view` without a gather
   while the gather panel is hidden (under two receivers). A `frame`'s speed is the run's own

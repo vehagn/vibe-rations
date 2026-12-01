@@ -245,6 +245,11 @@
         <div class="tab-panel" data-panel="fwi" role="tabpanel" aria-labelledby="tab-fwi" hidden>
           <section id="fwi">
             <h2>Inversion</h2>
+            <!-- An inversion this page can't run, said first, with one it can. -->
+            <div id="fwi-instead" class="instead" role="note" hidden>
+              <span id="fwi-instead-why"></span>
+              <button id="fwi-load-example" class="primary">Load the sphere-inversion example</button>
+            </div>
             <p class="hint">
               L-BFGS on synthetic data, each source a shot: the configuration's model is where it
               starts, and the true model below makes the observed traces.
@@ -294,11 +299,6 @@
               <summary id="fwi-memory-total"></summary>
               <dl id="fwi-memory-parts" class="info"></dl>
             </details>
-            <!-- An inversion this page can't run, and one it can. -->
-            <div id="fwi-instead" class="instead" hidden>
-              <span id="fwi-instead-why"></span>
-              <button id="fwi-load-example">Load the sphere-inversion example</button>
-            </div>
             <div class="row actions">
               <button id="fwi-gradient" title="The observed traces, then the misfit and its gradient at the start">Gradient</button>
               <button id="fwi-run" class="primary">Invert</button>

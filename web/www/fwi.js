@@ -5,7 +5,7 @@
 
 import { editConfig, lut, readSettings, synthetic, ticks, truthAcross } from "./config.js";
 import { aspectOf, clearCanvas, fitHeight, gradient, lengthAxis, misfitChart, plot } from "./plot.js";
-import { $, el, download, formatLength, formatSigned, showMemory, writeText } from "./util.js";
+import { $, el, download, formatBytesPair, formatLength, formatSigned, showMemory, writeText } from "./util.js";
 
 const NORMAL_AXIS = { xy: 2, xz: 1, yz: 0 };
 const UNITS = { vp: "m/s", vs: "m/s", rho: "kg/m³" };
@@ -34,12 +34,16 @@ const state = {
   frame: null,
   view: { parameter: "vs", show: "update", plane: "xz", index: 0 },
   estimate: 0,
-  // Why the configuration can't be inverted here, as far as its text says (model files).
+  // Why the configuration can't be inverted here, as far as its text says (model files), and
+  // why it can't at all (that, or its memory): Invert and Gradient wait while there is a reason.
   cannot: null,
+  blocked: null,
 };
 
 export function initFwi(h) {
   hooks = h;
+  // Their own titles, for when they aren't saying why they can't start.
+  for (const id of ["#fwi-run", "#fwi-gradient"]) $(id).dataset.title = $(id).title;
   $("#fwi-run").addEventListener("click", () => start(null));
   $("#fwi-gradient").addEventListener("click", () => start(0));
   $("#fwi-stop").addEventListener("click", () => {
@@ -204,8 +208,7 @@ export function showStatus({ status, running, cleared }) {
     $("#inversion-panel").hidden = true;
   }
   const s = state.status;
-  $("#fwi-run").disabled = running;
-  $("#fwi-gradient").disabled = running;
+  syncStart();
   const done = s?.stage === "done";
   const resumable = !running && s && !done;
   $("#fwi-stop").disabled = !running && !resumable;
@@ -376,19 +379,33 @@ export function estimateFwi() {
 export function showEstimate({ id, memory, error }) {
   if (id !== `fwi-${state.estimate}`) return;
   showMemory($("#fwi-memory"), memory, error, { what: "The inversion's memory" });
-  // Over the limit, the memory line says so in red: the offer needs no reason of its own.
   const over = !error && memory.limit != null && memory.peak > memory.limit;
-  offerInstead(over ? "" : state.cannot);
+  if (!over) return offerInstead(state.cannot);
+  const [need, limit] = formatBytesPair(memory.peak, memory.limit);
+  const where = memory.where === "server" ? "the server has" : "a browser gives one at most";
+  offerInstead(`This inversion needs ${need} of memory; ${where} ${limit}.`);
 }
 
-/// Offers an example that can be inverted here, saying why (`reason`, "" when the memory line
-/// says it), or offers none (null).
+/// Says why the configuration can't be inverted here (`reason`), first in the tab, with an
+/// example that can be to load instead, and holds Invert and Gradient back; or, with no
+/// reason (null), offers nothing and lets them go.
 function offerInstead(reason) {
-  const file = reason !== null ? hooks.instead() : null;
-  $("#fwi-instead").hidden = !file;
-  if (!file) return;
+  state.blocked = reason;
+  syncStart();
+  $("#fwi-instead").hidden = reason === null;
+  if (reason === null) return;
   writeText($("#fwi-instead-why"), reason);
-  $("#fwi-instead-why").hidden = !reason;
+  $("#fwi-load-example").hidden = !hooks.instead();
+}
+
+/// Invert and Gradient: not while an inversion runs, nor while it couldn't (the reason, at the
+/// top of the tab, says why on hover too).
+function syncStart() {
+  for (const id of ["#fwi-run", "#fwi-gradient"]) {
+    const button = $(id);
+    button.disabled = state.running || state.blocked !== null;
+    button.title = state.blocked !== null ? `${state.blocked} (See the top of the tab.)` : button.dataset.title;
+  }
 }
 
 /// Shows why the inversion can't be set up, or clears the last such message.

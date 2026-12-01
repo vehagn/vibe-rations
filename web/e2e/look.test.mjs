@@ -391,3 +391,22 @@ test("a 2D run is 2D everywhere: one plane said, not offered, and the inversion'
     assert.equal(await page.textContent("#fwi-legend-caption"), "vs in m/s");
   }),
 );
+
+test("an inversion too large for the page says so at the top of its tab, on a laptop and a phone", SLOW, async () => {
+  for (const [name, context] of [
+    ["laptop", { viewport: { width: 1366, height: 768 } }],
+    ["phone", { ...lib.playwright().devices["iPhone 13"], deviceScaleFactor: 1 }],
+  ]) {
+    await withPage(`fwi-offer-${name}`, { query: "?example=explosion", context }, async (page) => {
+      await lib.waitReady(page);
+      await page.click("#tab-fwi");
+      await lib.waitUntil(page, "the offer", () => !document.querySelector("#fwi-instead").hidden);
+      // Scrolled as far as the tabs (a phone's are under the pictures), the offer is on the screen.
+      await page.$eval(".tabs", (tabs) => tabs.scrollIntoView({ block: "start" }));
+      const offer = await page.$eval("#fwi-instead", (e) => e.getBoundingClientRect().bottom);
+      const end = await page.evaluate(() => (getComputedStyle(document.querySelector("#run-bar")).position === "fixed" ? document.querySelector("#run-bar").getBoundingClientRect().top : innerHeight));
+      assert.ok(offer <= end, `the offer ends at ${offer}, below the screen's ${end}`);
+      assert.ok(await page.isDisabled("#fwi-run"));
+    });
+  }
+});

@@ -388,12 +388,22 @@ test("an inversion too large for the page offers the sphere-inversion example", 
     await page.click("#tab-fwi");
     await lib.waitUntil(page, "the inversion's memory", () => document.querySelector("#fwi-memory").dataset.over === "true");
     assert.ok(await page.isVisible("#fwi-instead"), "no example offered");
+    // Said first, with why, on the screen the tab opens to; and nothing starts what can't run.
+    assert.match(await page.textContent("#fwi-instead-why"), /^This inversion needs 4\.51 GiB of memory; a browser gives one at most 3\.88 GiB\.$/);
+    const offer = await page.$eval("#fwi-instead", (e) => e.getBoundingClientRect().bottom);
+    assert.ok(offer <= (await page.evaluate(() => innerHeight)), `the offer ends at ${offer}, below the first screen`);
+    assert.ok(await page.isDisabled("#fwi-run"), "Invert can be pressed");
+    assert.ok(await page.isDisabled("#fwi-gradient"), "Gradient can be pressed");
+    assert.match(await page.getAttribute("#fwi-run", "title"), /^This inversion needs/);
     const mark = await lib.statusMark(page);
     await page.click("#fwi-load-example");
     await lib.waitStatus(page, "Ready to run", { since: mark });
     assert.equal(await page.inputValue("#example"), "sphere-inversion.toml");
     await lib.waitUntil(page, "the sphere inversion's memory", () => document.querySelector("#fwi-memory").dataset.over === "false");
     assert.ok(await page.isHidden("#fwi-instead"));
+    assert.ok(await page.isEnabled("#fwi-run"));
+    assert.ok(await page.isEnabled("#fwi-gradient"));
+    assert.equal(await page.getAttribute("#fwi-gradient", "title"), "The observed traces, then the misfit and its gradient at the start");
   }),
 );
 
