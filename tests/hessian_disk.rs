@@ -42,6 +42,7 @@ use std::time::Instant;
 use serde_json::json;
 use vibe_rations::config::{Config, Parameter};
 use vibe_rations::inversion::{Curvature, Inversion, Observed, shared_operator};
+use vibe_rations::maths;
 use vibe_rations::model::Model;
 use vibe_rations::npy;
 use vibe_rations::simulation::Simulation;
@@ -429,7 +430,7 @@ fn bump(s: &Setup, p: Parameter, x: f64, z: f64) -> Vec<f64> {
                 let pos = g.position([n % nx, 0, n / nx]);
                 let r2 = (pos[0] - x).powi(2) + (pos[2] - z).powi(2);
                 if r2 <= 900.0 {
-                    v[offset + i] = (-r2 / 200.0).exp();
+                    v[offset + i] = maths::exp(-r2 / 200.0);
                 }
             }
         }
