@@ -110,8 +110,10 @@ output = "check.txt"   # keep what it prints in {data}/check.txt, to show in the
 Figures are pgfplots reading the CSVs, so they are redrawn at every build and share the
 text's fonts. The solver's curve is `solver` (blue), an exact or published answer
 `reference` (black, dashed), their difference `difference`; further curves take the cycle
-list's colours in order. Colour maps: `colormap name=vrdiverging` for signed fields,
-`vrsequential` for magnitudes; `reportlib.write_png` draws with the same ones.
+list's colours in order. Colour maps: `colormap name=viridis` for models ($v_p$, $v_s$,
+$\rho$), `vrdiverging` for signed fields, differences, updates and gradients, always with
+limits symmetric about zero, and `vrsequential` for magnitudes; `reportlib.write_png` draws
+with the same ones (`"viridis"`, `"diverging"`, `"sequential"`).
 
 A missing value or experiment prints as a red **[? name]** rather than stopping the build.
 

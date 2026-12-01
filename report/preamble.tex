@@ -204,7 +204,12 @@
   % A section with z pointing down, for pictures and models: \begin{axis}[xz section, ...]
   xz section/.style={y dir=reverse, axis equal image, enlargelimits=false, grid=none,
     axis on top, xlabel={$x$ (m)}, ylabel={$z$ (m)}},
-  colormap={vrdiverging}{rgb255=(27,100,190) rgb255=(239,239,239) rgb255=(214,58,59)},
+  % Models are drawn with pgfplots' own `viridis`; signed fields, differences, and gradients
+  % with `vrdiverging` (ColorBrewer's RdBu, blue negative), always symmetric about zero; and
+  % magnitudes with `vrsequential`. report/reportlib's COLORMAPS draws PNGs with the same stops.
+  colormap={vrdiverging}{rgb255=(5,48,97) rgb255=(33,102,172) rgb255=(67,147,195)
+    rgb255=(146,197,222) rgb255=(209,229,240) rgb255=(247,247,247) rgb255=(253,219,199)
+    rgb255=(244,165,130) rgb255=(214,96,77) rgb255=(178,24,43) rgb255=(103,0,31)},
   colormap={vrsequential}{rgb255=(244,248,254) rgb255=(157,200,247) rgb255=(37,125,224)
     rgb255=(14,61,126)},
 }
