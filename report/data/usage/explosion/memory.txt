@@ -5,4 +5,4 @@
     4.17 KiB  sources' pre-warped time series
      296 KiB  traces
       79 MiB  at most, plus a few MiB
-      15 GiB  available now
+      11 GiB  available now

@@ -20,7 +20,13 @@
   "receiver_last_x": 1020.0,
   "source_x": 600.0,
   "source_z": 300.0,
-  "snapshot_a_time": 0.148318,
-  "snapshot_b_time": 0.247197,
-  "snapshot_c_time": 0.346076
+  "snapshot_a_time": 0.14926,
+  "snapshot_b_time": 0.248766,
+  "snapshot_c_time": 0.348273,
+  "finer_spacing": 4.0,
+  "finer_factor": 3.0,
+  "finer_nx": 301,
+  "finer_nz": 199,
+  "finer_extent_x": 1200.0,
+  "finer_extent_z": 792.0
 }
