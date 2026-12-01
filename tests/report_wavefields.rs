@@ -93,7 +93,7 @@ const CHANGE: f64 = 0.01;
 /// The times of the pictures, in seconds.
 const TIMES: [f64; 6] = [0.3, 0.45, 0.6, 0.75, 0.9, 1.05];
 /// Which of them the report shows.
-const SHOWN: [usize; 3] = [1, 2, 3];
+const SHOWN: [usize; 4] = [1, 2, 3, 4];
 
 /// Where the files go: where `report/report.py run` says, and otherwise under `out/report/`.
 fn dir(variable: &str, kind: &str) -> PathBuf {

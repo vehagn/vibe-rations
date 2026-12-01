@@ -733,6 +733,17 @@ dimensions. They are computed by the solver's own product, which
     and the \emph{second-order adjoint state} of \citet{metivier2013}.
 \end{itemize}
 
+The pictures follow the steps of a product. By
+\valqty[round-mode=places,round-precision=2]{theory/wavefields/time_0}{s} the forward
+field has reached the change, and the Born field leaves it. The adjoint field runs the
+other way. It enters from the receivers, passes the change, and focuses on the disc at
+about \valqty[round-mode=places,round-precision=2]{theory/wavefields/time_1}{s}, when the
+forward field scattered there.
+
+The second adjoint field's Gauss--Newton part focuses on the
+change in the same way, since it is the Born field sent back. Its second-order part starts
+at the change when the adjoint field passes it, and spreads from there backwards in time.
+
 The second adjoint field has the two sources of \eqref{eq:theory:secondadjoint}, so the
 figure shows it twice. Driven by the Born field's samples alone, it gives the Gauss--Newton
 product. This is the part which \citet{metivier2013} solve for on its own. Driven by the
@@ -743,22 +754,25 @@ of \eqref{eq:theory:hessianproduct}. Every piece of it carries the residual, so 
 when the data are fitted. The Born samples are why \citet{fichtner2011hessian} note that
 their scattered adjoint field is caused by more than scattering.
 
-\Cref{fig:theory:kernels} shows what the fields add up to. The gradient lights up the paths
-from the source and from the receivers to the disc, which is what the residual comes from.
-The Gauss--Newton product is a blurred copy of $\delta\vect m$, since it compares how the
-change and its neighbours alter the data. The second-order part is
+\Cref{fig:theory:kernels} shows what the fields add up to. The gradient is largest at the
+disc, where the residual comes from, with fainter bands along the paths from the source and
+to the receivers. The Gauss--Newton product is a smeared copy of $\delta\vect m$, with bands
+of alternating sign. A survey from one side, in a limited band of frequencies, sees only some
+of the change's wavenumbers, and the product shows which.
+
+The second-order part is
 \valqty[round-mode=figures,round-precision=2]{theory/wavefields/second_order_percent}{\percent}
-of the Gauss--Newton product in size here. It is spread along the paths which join
-$\delta\vect m$ to the disc. Taken apart this way, the two parts add up to the whole product
+of the Gauss--Newton part in size here. It does not sit at $\delta\vect m$ but at the disc,
+where the residual is made. Taken apart this way, the two parts add up to the whole product
 to within \vsci{theory/wavefields/closure} of its size.
 
 \begin{figure}[p]
   \centering
   \begin{tikzpicture}
     \begin{groupplot}[
-        group style={group size=3 by 5, horizontal sep=0.6em, vertical sep=0.6em,
+        group style={group size=4 by 5, horizontal sep=0.5em, vertical sep=0.5em,
           x descriptions at=edge bottom, y descriptions at=edge left},
-        xz section, width=0.37\linewidth,
+        xz section, width=0.29\linewidth,
         xmin=\val{theory/wavefields/x_min}, xmax=\val{theory/wavefields/x_max},
         ymin=\val{theory/wavefields/z_min}, ymax=\val{theory/wavefields/z_max},
         xtick={500,1000,1500}, ytick={400,800},
@@ -783,27 +797,29 @@ to within \vsci{theory/wavefields/closure} of its size.
         \node[star, star points=5, fill=black, inner sep=1.1pt] at
           (axis cs:\val{theory/wavefields/source_x},\val{theory/wavefields/source_z}) {};
       }
-      \wavefieldpanel{forward}{1}{ylabel={Forward\\$\vect w$},
-        title={$t = \valqty[round-mode=places,round-precision=2]{theory/wavefields/time_0}{s}$}}
-      \wavefieldpanel{forward}{2}{title={$t = \valqty[round-mode=places,round-precision=2]%
-        {theory/wavefields/time_1}{s}$}}
-      \wavefieldpanel{forward}{3}{title={$t = \valqty[round-mode=places,round-precision=2]%
-        {theory/wavefields/time_2}{s}$}}
+      \wavefieldpanel{forward}{1}{ylabel={Forward\\$\vect w$}, title={$t = \valqty[round-mode=places,round-precision=2]{theory/wavefields/time_0}{s}$}}
+      \wavefieldpanel{forward}{2}{title={$t = \valqty[round-mode=places,round-precision=2]{theory/wavefields/time_1}{s}$}}
+      \wavefieldpanel{forward}{3}{title={$t = \valqty[round-mode=places,round-precision=2]{theory/wavefields/time_2}{s}$}}
+      \wavefieldpanel{forward}{4}{title={$t = \valqty[round-mode=places,round-precision=2]{theory/wavefields/time_3}{s}$}}
       \wavefieldpanel{born}{1}{ylabel={Born\\$\delta\vect w$}}
       \wavefieldpanel{born}{2}{}
       \wavefieldpanel{born}{3}{}
+      \wavefieldpanel{born}{4}{}
       \wavefieldpanel{adjoint}{1}{ylabel={Adjoint\\$\tilde{\vect w}$}}
       \wavefieldpanel{adjoint}{2}{}
       \wavefieldpanel{adjoint}{3}{}
+      \wavefieldpanel{adjoint}{4}{}
       \wavefieldpanel{changed_gauss_newton}{1}{ylabel={Second adjoint,\\Gauss--Newton}}
       \wavefieldpanel{changed_gauss_newton}{2}{}
       \wavefieldpanel{changed_gauss_newton}{3}{}
+      \wavefieldpanel{changed_gauss_newton}{4}{}
       \wavefieldpanel{changed_second_order}{1}{ylabel={Second adjoint,\\second-order}}
       \wavefieldpanel{changed_second_order}{2}{}
       \wavefieldpanel{changed_second_order}{3}{}
+      \wavefieldpanel{changed_second_order}{4}{}
     \end{groupplot}
   \end{tikzpicture}
-  \caption{The four fields of one Hessian product, as the vertical velocity at three times.
+  \caption{The four fields of one Hessian product, as the vertical velocity at four times.
     A vertical force (star) fires into a homogeneous solid, and the receivers (dashed line)
     record a slower disc (circle) which the model lacks. The product is taken for a small
     change of $\vs$ at the dotted circle. The top row is the forward field, and the
