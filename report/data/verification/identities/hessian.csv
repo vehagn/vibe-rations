@@ -2,4 +2,4 @@ dimensions,case,vp,vs,rho,gauss-newton
 3,order 8,1.56674e-5,3.55453e-6,1.83096e-5,1.48011e-2
 3,walls and water,9.49967e-6,8.20429e-6,6.28125e-5,1.64063e-2
 2,order 8,1.79492e-5,3.40953e-6,1.55113e-5,3.95531e-2
-2,walls and water,3.34675e-6,4.55842e-6,3.48558e-5,2.14149e-2
+2,walls and water,4.10349e-6,5.51148e-6,3.77174e-5,2.14148e-2
