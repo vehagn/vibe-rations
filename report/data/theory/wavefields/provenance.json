@@ -2,8 +2,8 @@
   "experiment": "theory/wavefields",
   "title": "The forward, Born, adjoint and second-order adjoint fields of a Hessian product",
   "tier": "quick",
-  "commit": "f55c94756476b8698929e420f332db391a59ed6a",
-  "commit_date": "2026-12-01T09:42:34+00:00",
+  "commit": "7816c424b88d2c3570616f84896b99f5b1bcdcd5",
+  "commit_date": "2026-12-01T09:55:36+00:00",
   "dirty": [],
   "sources": {
     "src": "c34adef81ffa77caa8da7daeee723bbc5979aaf0",
@@ -12,10 +12,10 @@
     "rust-toolchain.toml": "16b999867609bbdf6a9de66fae29f9460fc9ec8b",
     "report/experiments/theory/wavefields.py": "d0c5cd0df8a3ded00035a3281a85c692e0b8052a",
     "report/experiments/theory/wavefields.toml": "d522ddcb7826de916474846353a5f41ad9f213b7",
-    "tests/report_wavefields.rs": "ce4fb77ef4d0719a2944404c56d88a663d25f7ac",
+    "tests/report_wavefields.rs": "08189b73f54cbe750a3c672cd3ad73c6827c5d42",
     "report/reportlib": "33025e56347e91e721448b667d40a67e87b3cabf"
   },
-  "date": "2026-12-01T09:43:13Z",
+  "date": "2026-12-01T10:03:19Z",
   "machine": {
     "label": "",
     "cpu": "Intel(R) Xeon(R) Processor @ 2.10GHz",
@@ -28,14 +28,14 @@
   "commands": [
     {
       "run": "cargo test --release --test report_wavefields wavefields -- --ignored --exact --nocapture",
-      "seconds": 38.0
+      "seconds": 34.5
     },
     {
       "run": "python3 report/experiments/theory/wavefields.py report/build/raw/theory/wavefields report/data/theory/wavefields",
       "seconds": 0.8
     }
   ],
-  "seconds": 38.8,
+  "seconds": 35.3,
   "files": {
     "adjoint_1.png": {
       "bytes": 21149,

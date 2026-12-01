@@ -2,34 +2,34 @@
   "experiment": "usage/plane",
   "title": "The tutorial's 2D run: the explosion as a line source",
   "tier": "quick",
-  "commit": "8f796f04794b11270c2b546b123b658527bf9bc7",
-  "commit_date": "2026-11-30T21:39:50+00:00",
+  "commit": "7816c424b88d2c3570616f84896b99f5b1bcdcd5",
+  "commit_date": "2026-12-01T09:55:36+00:00",
   "dirty": [],
   "sources": {
-    "src": "9e9fee1bb50a1c05b4f2dd765eb374d62d9e0de1",
-    "Cargo.toml": "107f038e16b2b27e296fe506d55fbbfaf89aef8c",
-    "Cargo.lock": "efddc5699461ceb705d12d4c5ed663d76e18a97e",
+    "src": "c34adef81ffa77caa8da7daeee723bbc5979aaf0",
+    "Cargo.toml": "ba6a5938932989d0bd44503b44c3337394835fd5",
+    "Cargo.lock": "baae44c805479602680493328009c714cf16981e",
     "rust-toolchain.toml": "16b999867609bbdf6a9de66fae29f9460fc9ec8b",
     "report/experiments/usage/plane": "b5c8a6df21b7d321f4f36548b6e42ec519edf0ee",
     "report/experiments/usage/plane.py": "78459cca49b341a559b322c0363dfe87fe221a6b",
     "report/experiments/usage/plane.toml": "74015c931b2fe0ad47fef27a47038e43c39a5edc",
     "examples/explosion.toml": "914dbcb2bb97fc05989c590208823c8cf9c41e0b",
-    "report/reportlib": "211ac04682f97ee04e7dfbd517394073ddb03fdb"
+    "report/reportlib": "33025e56347e91e721448b667d40a67e87b3cabf"
   },
-  "date": "2026-11-30T21:50:40Z",
+  "date": "2026-12-01T10:03:50Z",
   "machine": {
     "label": "",
-    "cpu": "Intel(R) Xeon(R) Processor @ 2.30GHz",
+    "cpu": "Intel(R) Xeon(R) Processor @ 2.10GHz",
     "architecture": "x86_64",
     "threads": 4,
     "memory_gib": 15.7,
-    "system": "Linux 6.18.44-fc-v880"
+    "system": "Linux 6.18.44-fc-v1045"
   },
   "toolchain": "rustc 1.99.1 (58cf8f9c3 2026-10-13)",
   "commands": [
     {
       "run": "vibe-rations check report/experiments/usage/plane/explosion.toml",
-      "seconds": 0.0,
+      "seconds": 0.1,
       "output": "check.txt"
     },
     {
@@ -38,14 +38,14 @@
     },
     {
       "run": "vibe-rations run examples/explosion.toml --out report/build/raw/usage/plane/point --quiet",
-      "seconds": 4.1
+      "seconds": 5.6
     },
     {
       "run": "python3 report/experiments/usage/plane.py report/build/raw/usage/plane report/data/usage/plane",
-      "seconds": 0.0
+      "seconds": 0.1
     }
   ],
-  "seconds": 4.4,
+  "seconds": 6.1,
   "files": {
     "check.txt": {
       "bytes": 605,

@@ -2,51 +2,51 @@
   "experiment": "reproducibility/determinism",
   "title": "The same run three ways: all threads, one thread, and without AVX2",
   "tier": "quick",
-  "commit": "8f796f04794b11270c2b546b123b658527bf9bc7",
-  "commit_date": "2026-11-30T21:39:50+00:00",
+  "commit": "7816c424b88d2c3570616f84896b99f5b1bcdcd5",
+  "commit_date": "2026-12-01T09:55:36+00:00",
   "dirty": [],
   "sources": {
-    "src": "9e9fee1bb50a1c05b4f2dd765eb374d62d9e0de1",
-    "Cargo.toml": "107f038e16b2b27e296fe506d55fbbfaf89aef8c",
-    "Cargo.lock": "efddc5699461ceb705d12d4c5ed663d76e18a97e",
+    "src": "c34adef81ffa77caa8da7daeee723bbc5979aaf0",
+    "Cargo.toml": "ba6a5938932989d0bd44503b44c3337394835fd5",
+    "Cargo.lock": "baae44c805479602680493328009c714cf16981e",
     "rust-toolchain.toml": "16b999867609bbdf6a9de66fae29f9460fc9ec8b",
     "report/experiments/reproducibility/determinism.py": "4a5362b6b6dbc8b20bd90abb06a9efcd2371f64e",
     "report/experiments/reproducibility/determinism.toml": "1fd48ba5ec0390f8ab643060a0dfcd4061f9e23e",
     "examples/explosion.toml": "914dbcb2bb97fc05989c590208823c8cf9c41e0b"
   },
-  "date": "2026-11-30T21:51:02Z",
+  "date": "2026-12-01T10:02:44Z",
   "machine": {
     "label": "",
-    "cpu": "Intel(R) Xeon(R) Processor @ 2.30GHz",
+    "cpu": "Intel(R) Xeon(R) Processor @ 2.10GHz",
     "architecture": "x86_64",
     "threads": 4,
     "memory_gib": 15.7,
-    "system": "Linux 6.18.44-fc-v880"
+    "system": "Linux 6.18.44-fc-v1045"
   },
   "toolchain": "rustc 1.99.1 (58cf8f9c3 2026-10-13)",
   "commands": [
     {
       "run": "vibe-rations run examples/explosion.toml --out report/build/raw/reproducibility/determinism/threads-all --quiet",
-      "seconds": 4.4
+      "seconds": 5.9
     },
     {
       "run": "vibe-rations run examples/explosion.toml --out report/build/raw/reproducibility/determinism/threads-one --quiet --threads 1",
-      "seconds": 11.9
+      "seconds": 18.3
     },
     {
       "run": "VIBE_RATIONS_SIMD=off vibe-rations run examples/explosion.toml --out report/build/raw/reproducibility/determinism/plain-loops --quiet",
-      "seconds": 5.6
+      "seconds": 6.9
     },
     {
       "run": "python3 report/experiments/reproducibility/determinism.py report/build/raw/reproducibility/determinism report/data/reproducibility/determinism",
       "seconds": 0.1
     }
   ],
-  "seconds": 22.0,
+  "seconds": 31.2,
   "files": {
     "hashes.csv": {
       "bytes": 239,
-      "sha256": "5cfa152194e8339267ce74fce6992bf8406ee7c806488399f97ce94681ec2732"
+      "sha256": "bb1a242fc34af17583d3a47d105d70da04bdcc6a100b763a840ddddde7e2fe9f"
     },
     "values.json": {
       "bytes": 100,

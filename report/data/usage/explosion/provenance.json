@@ -2,27 +2,27 @@
   "experiment": "usage/explosion",
   "title": "The tutorial's first run: an explosion under a free surface",
   "tier": "quick",
-  "commit": "8f796f04794b11270c2b546b123b658527bf9bc7",
-  "commit_date": "2026-11-30T21:39:50+00:00",
+  "commit": "7816c424b88d2c3570616f84896b99f5b1bcdcd5",
+  "commit_date": "2026-12-01T09:55:36+00:00",
   "dirty": [],
   "sources": {
-    "src": "9e9fee1bb50a1c05b4f2dd765eb374d62d9e0de1",
-    "Cargo.toml": "107f038e16b2b27e296fe506d55fbbfaf89aef8c",
-    "Cargo.lock": "efddc5699461ceb705d12d4c5ed663d76e18a97e",
+    "src": "c34adef81ffa77caa8da7daeee723bbc5979aaf0",
+    "Cargo.toml": "ba6a5938932989d0bd44503b44c3337394835fd5",
+    "Cargo.lock": "baae44c805479602680493328009c714cf16981e",
     "rust-toolchain.toml": "16b999867609bbdf6a9de66fae29f9460fc9ec8b",
     "report/experiments/usage/explosion.py": "152cfb50156de385c41b659c195e73df6b241653",
     "report/experiments/usage/explosion.toml": "7578172b631788989570e7687adeddbaa5eb6bb4",
     "examples/explosion.toml": "914dbcb2bb97fc05989c590208823c8cf9c41e0b",
-    "report/reportlib": "211ac04682f97ee04e7dfbd517394073ddb03fdb"
+    "report/reportlib": "33025e56347e91e721448b667d40a67e87b3cabf"
   },
-  "date": "2026-11-30T21:50:19Z",
+  "date": "2026-12-01T10:03:25Z",
   "machine": {
     "label": "",
-    "cpu": "Intel(R) Xeon(R) Processor @ 2.30GHz",
+    "cpu": "Intel(R) Xeon(R) Processor @ 2.10GHz",
     "architecture": "x86_64",
     "threads": 4,
     "memory_gib": 15.7,
-    "system": "Linux 6.18.44-fc-v880"
+    "system": "Linux 6.18.44-fc-v1045"
   },
   "toolchain": "rustc 1.99.1 (58cf8f9c3 2026-10-13)",
   "commands": [
@@ -38,14 +38,14 @@
     },
     {
       "run": "vibe-rations run examples/explosion.toml --out report/build/raw/usage/explosion/run --quiet",
-      "seconds": 4.4
+      "seconds": 5.9
     },
     {
       "run": "python3 report/experiments/usage/explosion.py report/build/raw/usage/explosion/run report/data/usage/explosion",
       "seconds": 0.0
     }
   ],
-  "seconds": 4.5,
+  "seconds": 6.0,
   "files": {
     "check.txt": {
       "bytes": 610,
@@ -69,7 +69,7 @@
     },
     "traces.csv": {
       "bytes": 28710,
-      "sha256": "33f2b2d1f9aa5c05ce4dc5437aa6cc72c2d247e592aeb7f1d94e9f267d2bbdee"
+      "sha256": "5e0805531a62f0a81b3c508c0285eb11cbf0124601d95b707370080c2d408368"
     },
     "values.json": {
       "bytes": 540,
