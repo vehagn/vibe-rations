@@ -1096,19 +1096,20 @@ pub struct Band {
     face_len: [usize; 6],
 }
 
-/// The values and runs of a [`Band`], counted without building it.
+/// The values and runs of a [`Band`], counted without building it, in 64 bits: a 32-bit build
+/// (the browser's) plans runs larger than it could hold.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct BandSize {
     /// Values in one record, one state's band.
-    pub values: usize,
+    pub values: u64,
     /// Runs of contiguous indices it is read and written through.
-    pub runs: usize,
+    pub runs: u64,
 }
 
 impl BandSize {
     /// Bytes the runs take.
-    pub fn runs_bytes(&self) -> usize {
-        self.runs * std::mem::size_of::<(usize, usize)>()
+    pub fn runs_bytes(&self) -> u64 {
+        self.runs * std::mem::size_of::<(usize, usize)>() as u64
     }
 }
 
@@ -1190,10 +1191,10 @@ impl Band {
         free_surface: bool,
         reach: [usize; 3],
     ) -> BandSize {
-        let [x, y, z] = interior.each_ref().map(|r| r.len());
-        let [l, ly, _] = reach;
+        let [x, y, z] = interior.each_ref().map(|r| r.len() as u64);
+        let [l, ly, _] = reach.map(|r| r as u64);
         let up = if free_surface { 0 } else { l };
-        let some = |n: usize, runs: usize| if n > 0 { runs } else { 0 };
+        let some = |n: u64, runs: u64| if n > 0 { runs } else { 0 };
         let shell = (x + 2 * l) * (y + 2 * ly) * (z + up + l) - x * y * z;
         let shell_runs = if l == 0 {
             0

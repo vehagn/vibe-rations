@@ -52,6 +52,33 @@ export const truthAcross = (truth, text) => wasm.truthAcross(truth, text);
 /// its first paragraph and its "# Look for:" paragraph (null without one), each on one line.
 export const describe = (text) => JSON.parse(wasm.describe(text));
 
+/// The model files the configuration names, as it names them (relative to it), each once: what
+/// `plan` and the solver need. None if it has none, or doesn't parse.
+export const modelFiles = (text) => wasm.Simulator.modelFiles(text);
+
+/// The run's plan, allocating nothing, however large: what `vibe-rations plan --json` prints and
+/// the server's POST /api/plan answers (memory::Preview). {points, spacing, extent, is_2d,
+/// nodes: {interior, padded, halo, layers, in_layers}, order, coefficients, band,
+/// remove_time_dispersion, dt, dt_stable, courant, steps, duration, samples, sample_interval,
+/// points_per_wavelength, min_points_per_wavelength, max_frequency, dominant_frequency,
+/// slowest_wave, vp_max, cell_updates, sources, receivers, components, warnings, memory: {run,
+/// shot, gradient: {checkpoints, reconstruct, surface}, invert: null or {reconstruct,
+/// checkpoints, reconstructs, shots, iterations, unknowns}, gpu_device}, disk: {traces, gathers,
+/// snapshots: [{field, plane, index, format, count, bytes}], run_json, model, total}}; each
+/// memory is {parts, resident, peak} in bytes. `files` holds the model files it names, as
+/// [name, bytes] pairs (a Map will do), bytes a Uint8Array. On the page's own thread, so it
+/// answers while the solver is busy and in server mode. Throws if the configuration can't run,
+/// in set-up's words, or a model file is missing, naming it.
+export function plan(text, files = []) {
+  const held = new wasm.ModelFiles();
+  try {
+    for (const [name, bytes] of files) held.add(name, bytes);
+    return JSON.parse(wasm.plan(text, held));
+  } finally {
+    held.free();
+  }
+}
+
 /// How large a run of the configuration is: {points, nodes, memory}, `memory` the bytes the
 /// memory line would give, or null when its model is in files (which set its time step, and so
 /// its traces' length). Throws if it isn't a valid configuration.

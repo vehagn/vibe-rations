@@ -351,6 +351,23 @@ pub fn describe_config(text: &str) -> String {
     settings::describe(text).to_string()
 }
 
+/// The plan of a run of `config`, without setting it up or allocating it, as JSON
+/// (`memory::Preview`, what `vibe-rations plan --json` prints): its grid, time step, accuracy,
+/// warnings, the memory of each way to run it and what it writes, however large it is.
+/// `files` holds the model files it names, as for [`Simulator::new`]; it throws, naming the
+/// file, if one isn't there, and as setting it up would for a configuration that can't run.
+#[wasm_bindgen]
+pub fn plan(config: &str, files: &ModelFiles) -> Result<String, JsError> {
+    plan_json(config, &files.0).map_err(js)
+}
+
+/// [`plan`]'s JSON, natively.
+pub fn plan_json(config: &str, files: &[(String, Vec<u8>)]) -> Result<String> {
+    let cfg = Config::from_toml(config)?;
+    let preview = memory::preview(&cfg, Files::Memory(files))?;
+    Ok(serde_json::to_string(&preview)?)
+}
+
 /// How large a run of `config` is, as JSON ([`size`]).
 #[wasm_bindgen(js_name = sizeOf)]
 pub fn size_of(config: &str) -> Result<String, JsError> {
@@ -576,6 +593,45 @@ mod tests {
         let e = format!("{:#}", setup(&grown(CONFIG), &[]).err().unwrap());
         assert!(e.contains("at most 3.88 GiB"), "{e}");
         assert!(estimate(&grown(CONFIG), &[]).unwrap().peak > BROWSER_LIMIT);
+    }
+
+    /// The plan is the command line's (`plan --json`), for a run far too large for the browser
+    /// too, and takes the model files the page holds, naming one it lacks.
+    #[test]
+    fn plans_what_it_would_not_set_up() {
+        let planned: memory::Preview =
+            serde_json::from_str(&plan_json(CONFIG, &[]).unwrap()).unwrap();
+        let cfg = Config::from_toml(CONFIG).unwrap();
+        assert_eq!(
+            planned,
+            memory::preview(&cfg, Files::Dir(Path::new("."))).unwrap()
+        );
+        assert_eq!(planned.memory.run, estimate(CONFIG, &[]).unwrap());
+        let big: memory::Preview =
+            serde_json::from_str(&plan_json(&grown(CONFIG), &[]).unwrap()).unwrap();
+        assert!(big.memory.run.peak > BROWSER_LIMIT);
+        assert!(setup(&grown(CONFIG), &[]).is_err());
+        // A section of vp and vs in files, (nz, nx), its speeds the plan's extremes.
+        let section = |v: f32| {
+            let values: Vec<f32> = (0..16 * 24).map(|i| v + (i % 7) as f32).collect();
+            vibe_rations::npy::to_bytes(&[16, 24], &values).unwrap()
+        };
+        let text = CONFIG.replace(
+            "[[model.layer]]\n        top = 0.0\n        vp = 2000.0\n        vs = 1000.0\n        \
+             rho = 2000.0",
+            "[model.files]\nvp = \"m/vp.npy\"\nvs = \"m/vs.npy\"\nrho = \"m/rho.npy\"",
+        );
+        assert_ne!(text, CONFIG);
+        let files = vec![
+            ("m/vp.npy".to_string(), section(2400.0)),
+            ("m/vs.npy".to_string(), section(1200.0)),
+            ("m/rho.npy".to_string(), section(2000.0)),
+        ];
+        let p: memory::Preview = serde_json::from_str(&plan_json(&text, &files).unwrap()).unwrap();
+        assert_eq!((p.vp_max, p.slowest_wave), (2406.0, 1200.0));
+        assert_eq!(p.steps, setup(&text, &files).unwrap().sim.steps);
+        let e = format!("{:#}", plan_json(&text, &files[1..]).unwrap_err());
+        assert!(e.contains("m/vp.npy wasn't given"), "{e}");
     }
 
     /// The test configuration on a grid far too large for a browser.

@@ -23,7 +23,8 @@ model in TOML makes the observed traces, and `settings::synthetic` pins one time
 run the configuration (and the inversion) without the page, and downloads their files.
 
 ```
-web/src/lib.rs       Simulator → View, Inverter → InversionView (wasm-bindgen; tested natively)
+web/src/lib.rs       Simulator → View, Inverter → InversionView (wasm-bindgen; tested natively);
+                     plan(toml, ModelFiles) → memory::preview's JSON, allocating nothing
 web/src/settings.rs  read/edit the TOML, the commands, the inversion's pair of configurations,
                      the forward part (without [inversion]: an FWI edit leaves it unchanged),
                      one configuration's [inversion] put into another (Revert), a
@@ -128,6 +129,7 @@ just web-e2e       # those, then the page in headless Chromium (about 1.5 min)
   do) and ticks it releases by hand, so a race is a deterministic test; `wasm.test.mjs` loads
   `web/dist/pkg` with `initSync` and pins what `readSettings`, `commands`, `forwardPart`,
   `withInversionOf`, `to2d`, `to3d`, `truthAcross`, `ticks`, `colourMaps`, `lut`, `describe`, `sizeOf`,
+  `plan` (memory::Preview's keys, a grid past 32 bits of nodes, model files from bytes),
   `Simulator.estimateMemory` and a stepped `Simulator` (its sections and gathers in each
   colour map) hand JavaScript; `replay.test.mjs` checks the replay keeps its budget by
   thinning, still from the run's start to its newest picture, and closes each bitmap it drops.
@@ -337,6 +339,14 @@ util.js's `writeText` only when their text changes; the status dot's pulse stops
   show. `ask("run")` goes back live; `load` and attaching clear it; a frame of another view
   (`frame.view`) restarts it. Its interface (`add`, `at`, `find`, `length`, `last`,
   `restart`, `clear`) is all the page uses, so a replay of raw values (M4) can take its place.
+- **The plan** (`plan(text, files)` in config.js; `plan` in `web/src/lib.rs`, over
+  `memory::preview`): what `vibe-rations plan --json` prints and the server's `POST
+  /api/plan` answers, for any configuration, however large (counted in 64 bits, so a 32-bit
+  wasm plans 2000³ nodes), on the page's own thread: it works in server mode and while the
+  worker is busy. `files` are `[name, Uint8Array]` pairs of the model files `modelFiles(text)`
+  names, as the solver takes them; a missing one throws, naming it. Up to a tenth of a second
+  for a stencil design, and model files copied into wasm each call: cache, and don't plan on
+  every keystroke. The shape: `config.js`'s doc comment.
 - **The list of examples** reads `exampleTitle(file) · formatCount(nodes) nodes · memory`
   (util.js; `sizeOf` in config.js, `size` in `web/src/lib.rs`): the texts are fetched one at a
   time after the first set-up (not in the page load's burst, which a busy `vibe-rations

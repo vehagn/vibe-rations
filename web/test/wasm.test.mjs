@@ -251,3 +251,98 @@ test("a Simulator sets up, steps and draws; one too big is refused", () => {
     files.free();
   }
 });
+
+/// An .npy file of float32 `values` in `shape`, as numpy writes one.
+function npy(shape, values) {
+  let dict = `{'descr': '<f4', 'fortran_order': False, 'shape': (${shape.join(", ")}${shape.length === 1 ? "," : ""}), }`;
+  dict += " ".repeat((64 - ((10 + dict.length + 1) % 64)) % 64) + "\n";
+  const bytes = new Uint8Array(10 + dict.length + 4 * values.length);
+  bytes.set([0x93, ...new TextEncoder().encode("NUMPY"), 1, 0]);
+  new DataView(bytes.buffer).setUint16(8, dict.length, true);
+  bytes.set(new TextEncoder().encode(dict), 10);
+  new Float32Array(bytes.buffer, 10 + dict.length).set(values);
+  return bytes;
+}
+
+test("plan gives a run's plan, allocating nothing, in memory::Preview's shape", () => {
+  const files = new wasm.ModelFiles();
+  try {
+    const p = JSON.parse(wasm.plan(explosion, files));
+    assert.deepEqual(Object.keys(p).sort(), [
+      "band", "cell_updates", "coefficients", "components", "courant", "disk", "dominant_frequency", "dt",
+      "dt_stable", "duration", "extent", "is_2d", "max_frequency", "memory", "min_points_per_wavelength",
+      "nodes", "order", "points", "points_per_wavelength", "receivers", "remove_time_dispersion",
+      "sample_interval", "samples", "slowest_wave", "sources", "spacing", "steps", "vp_max", "warnings",
+    ]);
+    assert.deepEqual(p.points, [101, 101, 67]);
+    assert.equal(p.is_2d, false);
+    assert.deepEqual(Object.keys(p.nodes).sort(), ["halo", "in_layers", "interior", "layers", "padded"]);
+    assert.equal(p.nodes.interior, 101 * 101 * 67);
+    assert.equal(p.cell_updates, p.nodes.interior * p.steps);
+    assert.ok(Number.isInteger(p.steps) && p.steps > 0);
+    assert.ok(p.dt > 0 && p.dt < p.dt_stable && Math.abs(p.courant - p.dt / p.dt_stable) < 1e-12);
+    assert.ok(p.points_per_wavelength >= p.min_points_per_wavelength);
+    assert.deepEqual(p.warnings, []);
+    assert.deepEqual(p.components, ["vx", "vz"]);
+    assert.deepEqual(Object.keys(p.memory).sort(), ["gpu_device", "gradient", "invert", "run", "shot"]);
+    assert.deepEqual(Object.keys(p.memory.gradient).sort(), ["checkpoints", "reconstruct", "surface"]);
+    for (const m of [p.memory.run, p.memory.shot, ...Object.values(p.memory.gradient)]) {
+      assert.deepEqual(Object.keys(m).sort(), ["parts", "peak", "resident"]);
+    }
+    // The memory line's estimate is the run's (it writes no volume snapshot).
+    assert.equal(p.memory.run.peak, JSON.parse(wasm.Simulator.estimateMemory(explosion, files)).peak);
+    assert.ok(p.memory.gradient.checkpoints.peak > p.memory.gradient.reconstruct.peak);
+    assert.equal(p.memory.invert, null);
+    assert.ok(p.memory.gpu_device > 17 * 4 * p.nodes.padded);
+    assert.deepEqual(Object.keys(p.disk).sort(), ["gathers", "model", "run_json", "snapshots", "total", "traces"]);
+    assert.deepEqual(p.disk.snapshots.map((f) => Object.keys(f).sort()), [["bytes", "count", "field", "format", "index", "plane"]]);
+    assert.deepEqual(
+      p.disk.snapshots.map(({ field, plane, index, format }) => [field, plane, index, format]),
+      [["vz", "xz", 50, "png"]],
+    );
+
+    // An inversion's both ways, with its size.
+    const inversion = JSON.parse(wasm.plan(example("sphere-inversion.toml"), files)).memory.invert;
+    assert.deepEqual(Object.keys(inversion).sort(), ["checkpoints", "iterations", "reconstruct", "reconstructs", "shots", "unknowns"]);
+    assert.deepEqual([inversion.shots, inversion.iterations, inversion.reconstructs], [2, 5, true]);
+
+    // Far beyond the browser, and beyond 32 bits of nodes: counted, not wrapped round.
+    const huge = JSON.parse(wasm.plan(explosion.replace("[101, 101, 67]", "[2000, 2000, 2000]"), files));
+    assert.equal(huge.nodes.interior, 8e9);
+    assert.ok(huge.memory.run.peak > 68 * 8e9, `${huge.memory.run.peak}`);
+    assert.ok(huge.memory.gradient.checkpoints.peak > huge.memory.run.peak);
+
+    // What set-up would refuse, in its words.
+    assert.throws(() => wasm.plan(explosion.replace("[600.0, 600.0, 300.0]", "[600.0, 600.0, 3000.0]"), files), /off the grid/);
+  } finally {
+    files.free();
+  }
+});
+
+test("plan reads the model files the page holds, and names one it lacks", () => {
+  const text = example("marmousi2-2d.toml");
+  const names = wasm.Simulator.modelFiles(text);
+  assert.equal(names.length, 3);
+  // Sections (nz, nx) of the grid's size: vp, vs, rho.
+  const s = JSON.parse(wasm.readSettings(text));
+  const [nx, , nz] = s.grid.points;
+  const section = (base) => npy([nz, nx], Array.from({ length: nz * nx }, (_, i) => base + (i % 11)));
+  const given = [section(2000), section(800), section(2100)];
+  const files = new wasm.ModelFiles();
+  try {
+    names.forEach((name, i) => files.add(name, given[i]));
+    const p = JSON.parse(wasm.plan(text, files));
+    assert.equal(p.vp_max, 2010);
+    assert.equal(p.slowest_wave, 800);
+  } finally {
+    files.free();
+  }
+  const fewer = new wasm.ModelFiles();
+  try {
+    fewer.add(names[1], given[1]);
+    fewer.add(names[2], given[2]);
+    assert.throws(() => wasm.plan(text, fewer), new RegExp(`${names[0]} wasn't given`));
+  } finally {
+    fewer.free();
+  }
+});

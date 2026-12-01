@@ -257,7 +257,7 @@ impl Plan {
     fn reconstruction_parts(&self, segment: Option<usize>, observed: Part) -> Vec<Part> {
         let padded = self.padded_nodes();
         let band = self.band();
-        let record = 4 * band.values as u64;
+        let record = 4 * band.values;
         let k = reconstruction_segment(self.steps, self.checkpoint_bytes(), record, segment);
         let checkpoints = self.steps.div_ceil(k).saturating_sub(1);
         let mut parts = self.adjoint_parts(observed);
@@ -276,7 +276,7 @@ impl Plan {
                 ),
                 k as u64 * record,
             ),
-            part("the band's index runs", band.runs_bytes() as u64),
+            part("the band's index runs", band.runs_bytes()),
             part(
                 "the velocities after the step being taken back",
                 4 * 3 * padded,
@@ -308,7 +308,7 @@ impl Plan {
                 values: 0,
                 operator_bytes: 0,
             });
-        let record = 4 * size.values as u64;
+        let record = 4 * size.values;
         let k = reconstruction_segment(self.steps, self.checkpoint_bytes(), record, segment);
         let checkpoints = self.steps.div_ceil(k).saturating_sub(1);
         let mut parts = self.adjoint_parts(observed);
@@ -327,7 +327,7 @@ impl Plan {
                 ),
                 (k as u64 + 1) * record,
             ),
-            part("the surface's operators", size.operator_bytes as u64),
+            part("the surface's operators", size.operator_bytes),
             part(
                 "the velocities after the step being taken back",
                 4 * 3 * padded,
@@ -1110,7 +1110,7 @@ fn run_json(cfg: &Config, grid: &Grid, timing: &Timing, layout: &Layout, run: &M
         band: timing.stencil.band(),
         kernels: Kernels::chosen(),
         device: None,
-        memory_bytes: run.peak as usize,
+        memory_bytes: usize::try_from(run.peak).unwrap_or(usize::MAX),
         memory: run.clone(),
         sources: layout.sources.iter().map(|s| s.info.clone()).collect(),
         receivers: layout.receivers.len(),

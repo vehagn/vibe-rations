@@ -1109,7 +1109,7 @@ mod tests {
             let reach = sim.solver.grid.reach(sim.solver.stencil.half_length());
             let size = Band::size(&interior, free, reach);
             assert_eq!(
-                (band.len(), band.memory_bytes()),
+                (band.len() as u64, band.memory_bytes() as u64),
                 (size.values, size.runs_bytes())
             );
             let len = band.len();
