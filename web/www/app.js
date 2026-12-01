@@ -21,7 +21,7 @@ import {
 import { initForm, newConfiguration, refreshForm, settings } from "./form.js";
 import { initCommands, nameCommands, refreshCommands } from "./commands.js";
 import * as fwi from "./fwi.js";
-import { aspectOf, clearCanvas, colourBar, fitHeight, gatherAxes, MARKER, plot } from "./plot.js";
+import { aspectOf, clearCanvas, colourBar, fitHeight, gatherAxes, lengthAxis, MARKER, plot } from "./plot.js";
 import { Replay, budgetFor } from "./replay.js";
 import {
   $,
@@ -900,12 +900,11 @@ function drawSection() {
   const aspect = aspectOf(extents[h], extents[v]);
   fitHeight(canvas, aspect);
   plot(canvas, section.bitmap, {
-    x: [0, extents[h], h === "z" ? "depth" : h],
-    y: [0, extents[v], v === "z" ? "depth" : v],
+    x: lengthAxis(extents[h], h === "z" ? "depth" : h),
+    y: lengthAxis(extents[v], v === "z" ? "depth" : v),
     aspect,
     smooth: true,
     markers,
-    format: formatLength,
   });
   if (section.clip > 0) drawLegend(view.field, section.clip, view.map);
   drawKey(info, markers, view.map);
@@ -984,7 +983,6 @@ function drawGather() {
     ...gatherAxes(info),
     smooth: false,
     markers: [],
-    format: formatLength,
     // A picture of the replay: the moment it shows, across the traces.
     cursor: replaying() ? shown()?.time : undefined,
   });

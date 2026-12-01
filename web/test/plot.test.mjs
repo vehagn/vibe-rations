@@ -2,7 +2,7 @@
 
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { MARK_GAP, aspectOf, gatherAxes, spaced, ticks } from "../www/plot.js";
+import { MARK_GAP, aspectOf, gatherAxes, lengthAxis, spaced, ticks } from "../www/plot.js";
 
 test("a gather's receiver axis puts each number at its column's middle", () => {
   const { x } = gatherAxes({ receivers: 71, first_sample_time: 7.5e-4, sample_interval: 1.5e-3, samples: 534 });
@@ -23,11 +23,12 @@ test("a gather's time axis starts at the first sample and holds the last for an 
   const { y } = gatherAxes({ receivers: 71, first_sample_time: 7.5e-4, sample_interval: 1.5e-3, samples: 534 });
   assert.equal(y[0], 7.5e-4);
   assert.ok(Math.abs(y[1] - (7.5e-4 + 534 * 1.5e-3)) < 1e-12);
-  assert.equal(y[2], "time");
-  assert.equal(y[3](0.4), "0.4 s");
+  // The unit in the title, the ticks bare numbers, as on the section's axes.
+  assert.equal(y[2], "time (s)");
+  assert.equal(y[3](0.4), "0.4");
   // Its ticks start at 0 s, half a sample before the first, labelled at the top edge.
   assert.equal(y[4], 0);
-  assert.deepEqual(ticks(y[4], y[1], 8).slice(0, 2).map(y[3]), ["0 s", "0.2 s"]);
+  assert.deepEqual(ticks(y[4], y[1], 8).slice(0, 2).map(y[3]), ["0", "0.2"]);
   // A record that starts later starts its ticks where it starts.
   const late = gatherAxes({ receivers: 2, first_sample_time: 0.5, sample_interval: 1e-3, samples: 100 });
   assert.equal(late.y[4], 0.5);
@@ -67,4 +68,17 @@ test("receivers closer than a mark are drawn every so many, the line's ends alwa
   for (let j = 0; j < 30; j++) for (let i = 0; i < 30; i++) grid.push({ x: 3 * i, y: 3 * j });
   const kept = spaced(grid, MARK_GAP);
   for (const [a, p] of kept.entries()) for (const q of kept.slice(a + 1)) assert.ok(Math.hypot(p.x - q.x, p.y - q.y) >= MARK_GAP || q === grid.at(-1));
+});
+
+test("a length axis has one unit, in its title, from its extent", () => {
+  // Under 2 km, metres: "1000", never "1000 m" beside "2 km".
+  const [first, last, title, label] = lengthAxis(1200, "x");
+  assert.deepEqual([first, last, title], [0, 1200, "x (m)"]);
+  assert.deepEqual(ticks(0, 1200, 6).map(label), ["0", "200", "400", "600", "800", "1000", "1200"]);
+  // From 2 km, kilometres throughout.
+  const depth = lengthAxis(3500, "depth");
+  assert.equal(depth[2], "depth (km)");
+  assert.deepEqual(ticks(0, 3500, 8).map(depth[3]), ["0", "0.5", "1", "1.5", "2", "2.5", "3", "3.5"]);
+  assert.deepEqual(ticks(0, 6000, 6).map(lengthAxis(6000, "x")[3]), ["0", "1", "2", "3", "4", "5", "6"]);
+  assert.equal(lengthAxis(792, "depth")[3](12.5), "12.5");
 });

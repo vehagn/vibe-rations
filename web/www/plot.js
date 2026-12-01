@@ -43,7 +43,7 @@ function prepare(canvas) {
 /// ticks run from `from` (default `first`; a round number just before it, labelled at the
 /// edge) to `last`. With `aspect` (width / height) the image keeps its proportions. A
 /// `cursor`, a value along y, is marked by a dashed line across the image (a gather's time).
-export function plot(canvas, image, { x, y, aspect, smooth, markers, format, cursor }) {
+export function plot(canvas, image, { x, y, aspect, smooth, markers, cursor }) {
   const p = prepare(canvas);
   if (!p) return;
   const { ctx, box, style, ink } = p;
@@ -65,33 +65,44 @@ export function plot(canvas, image, { x, y, aspect, smooth, markers, format, cur
   ctx.lineWidth = 1;
   ctx.strokeRect(left + 0.5, top + 0.5, w - 1, h - 1);
   ctx.fillStyle = ink;
-  ctx.font = `${narrow ? 11 : 12}px ${style.getPropertyValue("--font").trim()}`;
+  const size = narrow ? 11 : 12;
+  ctx.font = `${size}px ${style.getPropertyValue("--font").trim()}`;
 
-  const fx = x[3] ?? format;
-  const fy = y[3] ?? format;
+  const fx = x[3] ?? String;
+  const fy = y[3] ?? String;
   // A tick before the first value sits at the edge.
   const px = (v) => left + ((Math.max(v, x[0]) - x[0]) / (x[1] - x[0] || 1)) * w;
   const py = (v) => top + ((Math.max(v, y[0]) - y[0]) / (y[1] - y[0] || 1)) * h;
   ctx.textAlign = "center";
   ctx.textBaseline = "top";
+  // The x axis's labels, kept so the y axis's keep clear of them where the two start.
+  const taken = [];
   // A format that gives "" leaves the tick out.
   for (const t of ticks(x[4] ?? x[0], x[1], Math.max(2, Math.floor(w / 85)))) {
     const label = fx(t);
     if (label === "") continue;
     ctx.fillRect(px(t), top + h, 1, 4);
     ctx.fillText(label, px(t), top + h + 6);
+    const half = ctx.measureText(label).width / 2;
+    taken.push({ left: px(t) - half, right: px(t) + half, top: top + h + 6, bottom: top + h + 6 + size });
   }
   ctx.fillText(x[2], left + w / 2, top + h + (narrow ? 22 : 24));
   ctx.textAlign = "right";
   ctx.textBaseline = "middle";
+  let widest = 0;
   for (const t of ticks(y[4] ?? y[0], y[1], Math.max(2, Math.floor(h / 45)))) {
     const label = fy(t);
     if (label === "") continue;
     ctx.fillRect(left - 4, py(t), 4, 1);
+    const width = ctx.measureText(label).width;
+    const box = { left: left - 7 - width, right: left - 7, top: py(t) - size / 2, bottom: py(t) + size / 2 };
+    if (taken.some((b) => overlap(b, box, 2))) continue; // the tick stays, unlabelled
     ctx.fillText(label, left - 7, py(t));
+    widest = Math.max(widest, width);
   }
+  // Its title just left of its widest label, wherever the picture sits in the canvas.
   ctx.save();
-  ctx.translate(narrow ? 8 : 12, top + h / 2);
+  ctx.translate(Math.max(size / 2 + 2, left - 7 - widest - 8 - size / 2), top + h / 2);
   ctx.rotate(-Math.PI / 2);
   ctx.textAlign = "center";
   ctx.fillText(y[2], 0, 0);
@@ -129,6 +140,17 @@ export function plot(canvas, image, { x, y, aspect, smooth, markers, format, cur
     ctx.stroke(path);
     ctx.restore();
   }
+}
+
+/// Whether two boxes {left, right, top, bottom} come within `gap` of each other.
+const overlap = (a, b, gap = 0) => a.left < b.right + gap && b.left < a.right + gap && a.top < b.bottom + gap && b.top < a.bottom + gap;
+
+/// An axis of lengths from 0 to `extent` metres, for plot(): its ticks bare numbers in one
+/// unit, kilometres from 2 km on, with the unit in its title ("x (km)", "depth (m)"), rather
+/// than "1000 m" beside "2 km" on one axis.
+export function lengthAxis(extent, name) {
+  const km = Math.abs(extent) >= 2000;
+  return [0, extent, `${name} (${km ? "km" : "m"})`, km ? (m) => `${+(m / 1000).toFixed(2)}` : (m) => `${+m.toFixed(1)}`];
 }
 
 /// The marks of sources and receivers, as SVG paths around the point marked, for the
@@ -228,10 +250,13 @@ export function misfitChart(canvas, values) {
   ctx.font = `12px ${style.getPropertyValue("--font").trim()}`;
   ctx.textAlign = "right";
   ctx.textBaseline = "middle";
+  let widest = 0;
   for (let d = 0; d <= decades; d++) {
     const s = 10 ** -d;
+    const label = d === 0 ? "100%" : d <= 3 ? `${+(100 * s).toPrecision(1)}%` : `1e${2 - d}%`;
     ctx.fillRect(margin.left - 4, py(s), 4, 1);
-    ctx.fillText(d === 0 ? "100%" : d <= 3 ? `${+(100 * s).toPrecision(1)}%` : `1e${2 - d}%`, margin.left - 7, py(s));
+    ctx.fillText(label, margin.left - 7, py(s));
+    widest = Math.max(widest, ctx.measureText(label).width);
   }
   ctx.textAlign = "center";
   ctx.textBaseline = "top";
@@ -242,8 +267,9 @@ export function misfitChart(canvas, values) {
   }
   ctx.fillText("iteration", margin.left + w / 2, margin.top + h + 20);
   ctx.save();
-  ctx.translate(12, margin.top + h / 2);
+  ctx.translate(Math.max(8, margin.left - 7 - widest - 14), margin.top + h / 2);
   ctx.rotate(-Math.PI / 2);
+  ctx.textBaseline = "middle";
   ctx.fillText("misfit", 0, 0);
   ctx.restore();
   const accent = style.getPropertyValue("--accent").trim();
@@ -276,7 +302,7 @@ function star(outer, inner) {
 export function gatherAxes({ receivers, first_sample_time: t0, sample_interval: dt, samples }) {
   return {
     x: [0.5, receivers + 0.5, "receiver", (v) => (Number.isInteger(v) ? String(v) : "")],
-    y: [t0, t0 + samples * dt, "time", (v) => `${+v.toFixed(3)} s`, t0 > 0 && t0 <= dt ? 0 : t0],
+    y: [t0, t0 + samples * dt, "time (s)", (v) => `${+v.toFixed(3)}`, t0 > 0 && t0 <= dt ? 0 : t0],
   };
 }
 

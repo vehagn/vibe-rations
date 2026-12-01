@@ -243,3 +243,61 @@ test("on a phone the receivers' marks stay apart, the line's ends marked", SLOW,
     },
   ),
 );
+
+/// What is wrong with the axes a canvas drew, from its drawing log: tick labels with units of
+/// their own rather than numbers under a title that gives the unit, a y axis's title away from
+/// its labels, and labels on each other. `titles` matches what the axes' titles must read.
+function axesProblems(texts, titles) {
+  const problems = [];
+  const yTitle = texts.find((t) => t.rotated);
+  const yTicks = texts.filter((t) => !t.rotated && t.align === "right");
+  const centred = texts.filter((t) => !t.rotated && t.align === "center");
+  if (!yTitle || !yTicks.length || centred.length < 2) return [`no axes drawn: ${JSON.stringify(texts.map((t) => t.text))}`];
+  // The x axis's title is under its labels.
+  const xTitle = centred.reduce((a, b) => (b.box.top > a.box.top ? b : a));
+  const xTicks = centred.filter((t) => t !== xTitle);
+  for (const t of [...xTicks, ...yTicks]) if (!/^\d+(\.\d+)?$/.test(t.text)) problems.push(`the tick "${t.text}" isn't a number`);
+  for (const t of [xTitle, yTitle]) if (!titles.test(t.text)) problems.push(`the axis title "${t.text}"`);
+  const gap = Math.min(...yTicks.map((t) => t.box.left)) - yTitle.box.right;
+  if (!(gap > 0 && gap <= 16)) problems.push(`the y axis's title is ${gap.toFixed(0)} px from its widest label`);
+  const near = (a, b) => a.left < b.right + 1 && b.left < a.right + 1 && a.top < b.bottom + 1 && b.top < a.bottom + 1;
+  for (const [i, a] of texts.entries()) {
+    for (const b of texts.slice(i + 1)) if (near(a.box, b.box)) problems.push(`"${a.text}" touches "${b.text}"`);
+  }
+  return problems;
+}
+
+test("each axis has one unit, in its title beside its labels, and no label touches another", SLOW, () =>
+  withPage("axes", { prepare: (page) => page.addInitScript(recordDrawing) }, async (page) => {
+    await lib.waitReady(page);
+    const examples = await page.$$eval("#example option", (os) => os.map((o) => o.value));
+    // A small one, one wider than 2 km (layered-2d: 6 km by 2), Marmousi2's 2D section where
+    // the build has it (3.5 km deep), and a 3D one on its surface plane.
+    for (const file of ["explosion-2d.toml", "layered-2d.toml", "marmousi2-2d.toml", "layered.toml"]) {
+      if (!examples.includes(file)) continue;
+      if ((await page.inputValue("#example")) !== file) {
+        const mark = await lib.statusMark(page);
+        await page.selectOption("#example", file);
+        await lib.waitStatus(page, "Ready to run", { since: mark, timeout: 120_000 });
+      }
+      await lib.waitUntil(page, "the section", () => (window.__drawn.section ?? []).some((d) => d.rotated));
+      const texts = (await drawn(page, "section")).filter((d) => d.kind === "text");
+      assert.deepEqual(axesProblems(texts, /^(x|y|depth) \((m|km)\)$/), [], `${file}'s section`);
+    }
+    // The gather's time axis, in seconds.
+    const texts = (await drawn(page, "gather")).filter((d) => d.kind === "text");
+    assert.deepEqual(axesProblems(texts, /^(receiver|time \(s\))$/), [], "the gather");
+  }),
+);
+
+test("on a phone the section's axes keep their labels apart too", SLOW, () =>
+  withPage(
+    "axes-phone",
+    { context: { ...lib.playwright().devices["iPhone 13"], deviceScaleFactor: 1 }, prepare: (page) => page.addInitScript(recordDrawing) },
+    async (page) => {
+      await lib.waitReady(page);
+      const texts = (await drawn(page, "section")).filter((d) => d.kind === "text");
+      assert.deepEqual(axesProblems(texts, /^(x|depth) \((m|km)\)$/), []);
+    },
+  ),
+);

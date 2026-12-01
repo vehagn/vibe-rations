@@ -4,7 +4,7 @@
 // update, the true update and the gradient.
 
 import { editConfig, lut, readSettings, synthetic, truthAcross } from "./config.js";
-import { aspectOf, clearCanvas, fitHeight, gradient, misfitChart, plot } from "./plot.js";
+import { aspectOf, clearCanvas, fitHeight, gradient, lengthAxis, misfitChart, plot } from "./plot.js";
 import { $, el, download, formatLength, formatSigned, showMemory, writeText } from "./util.js";
 
 const NORMAL_AXIS = { xy: 2, xz: 1, yz: 0 };
@@ -275,12 +275,11 @@ function draw() {
   const aspect = aspectOf(extents[h], extents[v]);
   fitHeight(canvas, aspect);
   plot(canvas, f.section.bitmap, {
-    x: [0, extents[h], h === "z" ? "depth" : h],
-    y: [0, extents[v], v === "z" ? "depth" : v],
+    x: lengthAxis(extents[h], h === "z" ? "depth" : h),
+    y: lengthAxis(extents[v], v === "z" ? "depth" : v),
     aspect,
     smooth: true,
     markers,
-    format: formatLength,
   });
   const { parameter, show } = state.view;
   const unit = show === "descent" ? "" : ` ${UNITS[parameter]}`;

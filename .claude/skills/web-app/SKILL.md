@@ -120,7 +120,7 @@ just web-e2e       # those, then the page in headless Chromium (under a minute)
 ```
 
 - `web/test/util.test.mjs` and `plot.test.mjs` import `web/www/util.js` and `plot.js`'s pure
-  parts (formats, ticks, a gather's axes) directly; `scheduler.test.mjs` drives
+  parts (formats, ticks, a gather's and a length's axes, the receivers' marks thinned) directly; `scheduler.test.mjs` drives
   `scheduler.js` with fake simulations and inversions (a freed one throws, as wasm-bindgen's
   do) and ticks it releases by hand, so a race is a deterministic test; `wasm.test.mjs` loads
   `web/dist/pkg` with `initSync` and pins what `readSettings`, `commands`, `forwardPart`,
@@ -159,7 +159,11 @@ just web-e2e       # those, then the page in headless Chromium (under a minute)
   over the picture before the first step and off it (no opaque pixel under it) once paused;
   the source's star 3:1 against a white picture and no light pixel around the receivers on a
   dark one, and on a phone receivers drawn at least 8 px apart (an init script logs what
-  each canvas draws, `recordDrawing`: texts with their boxes, marks with their places).
+  each canvas draws, `recordDrawing`: texts with their boxes, marks with their places); every
+  axis of the examples' sections (2D, wider than 2 km, Marmousi2's, a 3D surface) and of the
+  gather in one unit, given in its title (plot.js's `lengthAxis`: "depth (km)" over bare
+  numbers, never "1000 m" beside "2 km"), the y title within 16 px of its widest label, and no
+  label touching another, on a phone too.
 - `web/e2e/limit.test.mjs` runs only with `WEB_E2E_HEAVY=1` (it takes 4 GiB in one
   browser, too much beside the other tests on CI's runners): the threaded page sets up and
   steps a run 7 MB under the limit, and refuses one 3 MB over it. Run it after a change to
