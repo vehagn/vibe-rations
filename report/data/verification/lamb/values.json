@@ -19,11 +19,11 @@
   "slope_coarse_percent_least": 14.628,
   "slope_coarse_percent_most": 27.2446,
   "slope_coarse_swing_percent": -2.73074,
-  "slope_early_order": 1.83508,
-  "slope_fine_early_percent": 0.0982602,
-  "slope_fine_percent_least": 1.28674,
-  "slope_fine_percent_most": 2.24908,
-  "slope_fine_swing_percent": 0.831781,
-  "slope_order_least": 1.77283,
+  "slope_early_order": 1.83499,
+  "slope_fine_early_percent": 0.0982743,
+  "slope_fine_percent_least": 1.28675,
+  "slope_fine_percent_most": 2.24909,
+  "slope_fine_swing_percent": 0.831845,
+  "slope_order_least": 1.77282,
   "slope_order_most": 1.80763
 }
