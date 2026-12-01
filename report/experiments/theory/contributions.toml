@@ -1,0 +1,16 @@
+# What the gradient and the Hessian's two parts contribute (report/sections/theory.tex): the
+# survey of theory/wavefields with eight shots along its line, the gradient at the
+# homogeneous start, the Gauss-Newton and second-order parts of the Hessian's product with a
+# small change of vs inside the slower disc and at its mirror image across the survey's
+# centre line, and one model update each from the gradient alone, from Gauss-Newton and from
+# the full Hessian.
+
+title = "What the gradient and the Hessian's two parts contribute, with eight shots"
+tier = "quick"
+depends = ["tests/report_contributions.rs", "report/reportlib"]
+
+[[command]]
+run = "cargo test --release --test report_contributions contributions -- --ignored --exact --nocapture"
+
+[[command]]
+run = "python3 report/experiments/theory/contributions.py {raw} {data}"
