@@ -61,12 +61,16 @@ Task guides in `.claude/skills/*/SKILL.md`; any agent can read them:
 
 ```
 src/
-  main.rs        the CLI: run [--remote | --shots | --gpu[=cuda|opencl]] [--fma] | check | memory | gradient [--gpu] | invert [--gpu] | extrude | serve | remote
+  main.rs        the CLI: run [--remote | --shots | --gpu[=cuda|opencl]] [--fma] | check | memory | gradient [--gpu] | invert [--gpu [--cpu]] [--worker CMD] | worker [--gpu] | extrude | serve | remote
   adjoint.rs     the adjoint run: residuals back through the forward solver, reversed
   born.rs        the Born run beside the forward one: the traces' change for a model change, J δm
   gradient.rs    misfit gradients for ρ, λ, μ (and vp, vs): checkpointed replay or the field
                  rebuilt backwards from the band or inside a surface (Strategy), correlations
   inversion.rs   preconditioned L-BFGS over shots: relative unknowns, bounds, line search, stages
+  shots.rs       an inversion's shots spread over workers (the CPU, a GPU, `vibe-rations worker`
+                 processes over ssh), each taking the next shot when free, summed in shot order
+  maths.rs       exp, sin, cos, ln and the rest from the pure-Rust `libm`, the same bits on every
+                 machine
   misfit.rs      misfits and their exact derivatives: L2, time shifts, phase; zero-phase low-pass,
                  mutes and windows
   config.rs      the TOML configuration (serde, deny_unknown_fields); default_courant
@@ -202,6 +206,37 @@ examples/        annotated configurations; the marmousi2 ones need `just marmous
 Decisions and lessons, newest first. Add to them when you learn something the code
 doesn't show.
 
+- **Shots spread over workers and machines** (`src/shots.rs`, `invert --gpu --cpu`,
+  `invert --worker "ssh noether vibe-rations worker --gpu"`, `vibe-rations worker`; the log's
+  "Shots spread over workers and machines", 2026-11-30). Each worker is a thread that takes
+  the next shot when it is free, and the results are folded in shot order, so a spread
+  inversion is a single worker's bit for bit, however the shots fall; spread gradients
+  replay checkpoints, as a card does, so every worker's gradient is the same. A worker takes a shot only if the shots left, each planned to the earliest finish
+  from the workers' last times (`Pace`, per kind: `gradient`, `forward`), give it one, so a
+  slow CPU doesn't hold a round up; a pace carries over between kinds by the ratio on a
+  worker that has run both, and an untimed CPU is taken as 4 times a device (`CPU_SLOWER`):
+  without that, beside two GPUs it took a shot of the start and of the first line search
+  before anything was timed and held both up (104 s against 26 s, 22 s against 5 s). A
+  worker process talks a binary protocol over its standard input and output (`PROTOCOL`,
+  checked in the greeting: build both ends from the same code); the misfit stays with the
+  inversion, so the worker sends traces, takes residuals and returns the gradient in double
+  precision; the model is sent only when it changes. The configuration goes as TOML
+  (`Config::to_toml`), which must read back as written (`configurations_read_back_as_written`
+  tries every example): a new configuration field needs `Serialize` and a name that
+  round-trips. A failed job leaves a worker in step; a broken pipe ends it. The Hessian's
+  products and probes stay on the inversion's own worker. With `--cpu` beside a card the
+  CPU's pool has a thread fewer for each card, which its feeding thread needs. On Marmousi2's
+  central part (5 shots, 3 iterations): gauss's GTX 1080 10:23, with gauss's CPU 8:11 (1.27
+  times; the CPU takes one shot in five), with noether's GTX 1080 over ssh 6:04 (1.71 times;
+  a shot there costs 0.5–0.8 s more, ssh carried 100 MB/s), every model the same file.
+  **Bits across machines need one maths library** (`src/maths.rs`): glibc's `exp`, `sin`,
+  `cos` differ by CPU (above), so set-up and misfits take them from the pure-Rust `libm`
+  crate, whose only code by CPU is for operations IEEE rounds exactly (`sqrt`, `fma`, `rint`).
+  `examples/layered.toml`'s files are now the same on gauss's CPU and card, noether's CPU and
+  card and the cloud, and it costs nothing measurable (22.5 and 22.1 s against 21.6 and
+  22.3 s in the cloud; 10:25 against 10:23 on gauss). Use `maths::exp` and the rest for any
+  new transcendental function; `sqrt` and `powi` stay std's (exactly rounded, or plain
+  products).
 - **The report's verification studies** (`tests/verification.rs`, `just verification
   [name]`, the report's `verification/*` experiments; the log's 2026-11-30 entry). One
   ignored test per experiment, written through `tests/common/report.rs`; `tests/physics.rs`
@@ -285,15 +320,13 @@ doesn't show.
   precision is required. The inversion's Gauss–Newton and full products and its probes follow
   `Compute::Device`. On noether's GTX 1080 the poster's 3D block took 227 s against 1751 s on
   gauss's twelve threads (7.7 times) and 2280 s on four cloud cores; the coarse one 42 s
-  against 432 s; 2D 9 s against 22 s. **A CPU's bits depend on its machine's libm**: glibc
+  against 432 s; 2D 9 s against 22 s. **A CPU's bits depended on its machine's libm**: glibc
   picks FMA versions of `exp`, `sin` and `cos` where the CPU has FMA (gauss, the cloud) and
-  not on noether's Ivy Bridge, which moves $\Delta t$'s last bit and everything after it
+  not on noether's Ivy Bridge, which moved $\Delta t$'s last bit and everything after it
   ($10^{-13}$ of the Hessian, $3 \times 10^{-6}$ of the gradient). The GPU's host computes
-  $\Delta t$, so a card gives its own host's bits. `GLIBC_TUNABLES=glibc.cpu.hwcaps=-FMA,-AVX2`
-  on gauss gave noether's bits in every file, at no cost measured. So compare bits on one
-  machine, and work split across machines (shots, columns) mixes bits unless the run's
-  $\Delta t$ and operator are worked out once and sent with it, or every host turns FMA off
-  in glibc.
+  $\Delta t$, so a card gives its own host's bits. Since the shots were spread over machines
+  the code takes those functions from `crate::maths` (below), so every machine gives the same
+  bits and `GLIBC_TUNABLES` is no longer needed.
 - **The GPU's kernels through OpenCL** (`run --gpu=opencl`, `gradient` and `invert`
   likewise, `src/cuda/opencl.rs`, 2026-11-30). For cards that aren't NVIDIA's, and NVIDIA's without CUDA's toolkit: the same
   kernels, the same `GpuSolver`, another `Device`. No second algorithm and no second source:

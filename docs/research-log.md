@@ -5983,6 +5983,114 @@ and `VIBE_RATIONS_HESSIAN_GPU=cuda <hessian_poster> --ignored --nocapture --exac
 (or `coarse`, `poster_2d`; `opencl` likewise); without the variable for the CPU. Results on
 noether in `/srv/data/hessian-gpu`, on gauss in `/srv/data/hessian-gpu`.
 
+## 2026-11-30 — Shots spread over workers and machines
+
+**Question.** An inversion's shots are independent until their gradients are summed. Can the
+CPU and the GPU of one machine, and the GPUs of several machines, share them with every result
+unchanged bit for bit, and how much faster is it?
+
+**Design** (`src/shots.rs`; `invert --gpu --cpu`, `invert --worker <command>`,
+`vibe-rations worker [--gpu]`).
+
+- *Workers.* A worker is this process's CPU or card (`Worker::Here`) or a process that a
+  command starts (`Worker::Process`), usually `ssh <host> vibe-rations worker --gpu`. Each
+  runs in a thread of its own and takes the next shot when it is free.
+- *Bit for bit.* The shots' misfits, illuminations and gradients are folded in shot order,
+  whichever worker finished first, so the sums are a single worker's. Spread gradients
+  replay checkpoints, as a card does.
+- *A worker process* talks a binary protocol over its standard input and output: the
+  configuration as TOML (`Config::to_toml`, which reads back as written for every example and
+  every shot of it), the model as $v_p$, $v_s$, $\rho$ when it has changed, then a job. The
+  misfit stays with the inversion: the worker sends the traces, takes back the residuals and
+  returns the gradient in double precision with the illumination. A failed job leaves the
+  worker in step; a broken pipe ends it.
+- *When a worker takes a shot.* Each worker's last time over a shot is kept per kind of run
+  (`gradient`, `forward`). A worker takes the next shot only if the shots left, each planned
+  to the worker that would finish it first, give it one; otherwise it waits, since a slow
+  worker's shot would end the round later than the fast ones' would. A time carries over
+  between kinds by the ratio on a worker that has run both, and a CPU not yet timed is taken
+  as 4 times a device (`CPU_SLOWER`; gauss's CPU against its GTX 1080, below).
+- *A CPU beside a card* gets a pool of the machine's threads less one for each card, which
+  feeds it.
+- The Hessian's products and probes stay on the inversion's own worker.
+
+**Checks.** A library test inverts three shots on the CPU alone and spread over the CPU, the
+kernels' CPU stand-in (`cuda::Host`) and a worker on a pipe, in two orders: the models are
+the same bit for bit, and a job given a wrong grid fails without unsettling the next. The CLI
+test runs `invert` alone and with `--worker "vibe-rations worker"`: the same files byte for
+byte. `just ci` passed on gauss with the CPU's prior below (7c95fd1, 300 tests).
+
+**Results** (`examples/marmousi2/central.toml`, 5 shots, 3 iterations, on the idle gauss;
+noether over ssh on the same network):
+
+| Run | Workers | Wall time | Start | Iterations | Peak memory (gauss) |
+|---|---|---|---|---|---|
+| a | gauss's GTX 1080 | 10:22.8 | 136.0 s | 161–163 s | 2.84 GiB |
+| b | + gauss's CPU | 8:11.4 (1.27 times) | 106.1 s | 128 s | 9.10 GiB |
+| c | gauss's and noether's GTX 1080 | 6:03.5 (1.71 times) | 79.6 s | 94.2–94.7 s | 3.38 GiB |
+| d | all three | 6:34.8 (1.58 times) | 105.8 s | 100.8, 94.5, 93.3 s | 7.29 GiB |
+| d3 | all three, the CPU's prior | 6:03.4 (1.72 times) | 79.6 s | 94.1, 94.6, 94.7 s | 3.02 GiB |
+
+In b the card took four gradient shots of each round (about 26 s each) and the CPU one
+(105 s), so the CPU is 4.0 times slower than the card. In c gauss's card took three and
+noether's two; a shot on noether costs 0.5–0.8 s more (2–3%), mostly the traces and
+gradient over ssh at about 100 MB/s. The forward runs of the line search took 5.2–5.4 s on
+either card. Every model, misfit and history file of a, b, c and d is the same file, and the
+misfits are 0.6604494, 0.6418386, 0.5527304 and 0.4838006.
+
+In d the CPU took a shot at the start, before anything had been timed, and held the start up
+to its 104 s against c's 80 s; in the first line search it took a forward shot (22 s against
+the cards' 5 s) for the same reason, since every forward shot goes out before any has been
+timed. Carrying a time over between kinds didn't help there (d2: 105.9 s and 101.2 s), as no
+worker had run both. So a CPU not yet timed is now taken as 4 times a device, as b
+measured: beside one card it still takes one shot of five (the card's fourth would end with
+it), beside two none, which a unit test checks (`a_cpu_is_taken_as_four_times_slower_until_timed`).
+Rerun so (d3, 7c95fd1), the CPU took no shot at the start or in any iteration, and d3 took
+c's time: gauss's card three shots a round, noether's two. Its models and misfits are a2's
+byte for byte.
+
+**The same bits on every machine.** With glibc's own functions, c and d would mix bits:
+its `exp`, `sin` and `cos` differ between gauss's Haswell and noether's Ivy Bridge (the log's
+"The Hessian on a GPU"), which moves $\Delta t$'s last bit, so the two machines' shots would
+belong to slightly different operators. Round 1 therefore ran under
+`GLIBC_TUNABLES=glibc.cpu.hwcaps=-FMA,-AVX2`. Instead, every
+transcendental function of the set-up and the misfits (the wavelets, the absorbing layers'
+profiles, band-limited interfaces, the stencil's design, the time-dispersion transform, the
+misfits' filters and smoothing) now comes from
+the pure-Rust `libm` crate (`src/maths.rs`), whose only code chosen by CPU is for operations
+that IEEE 754 rounds exactly. `examples/layered.toml`'s files are the same on gauss's CPU
+(AVX2 loops) and card, noether's CPU (plain loops) and card, and the cloud. It costs nothing
+measurable: `layered.toml` took 22.5 and 22.1 s in the cloud against 21.6 and 22.3 s with
+glibc, the set-up 0.14–0.15 s either way, and run a again (a2, no tunable) 10:24.8 against
+10:22.8. a2's models are a's byte for byte, and c2's and d2's are a2's: on these runs
+`libm` and glibc's plain functions agree in every bit.
+
+**Decision.** Inversions on gauss take noether's card beside gauss's (1.71 times); gauss's
+CPU adds 27% beside one card and nothing beside two, where it is now left idle. `libm` is the
+maths library everywhere, so shots, and later Hessian columns, can go to any machine without
+mixing bits. Vegard's Mac (a CPU at about twice gauss's, no double precision on its GPU) is
+not tried yet.
+
+**Reproduce.** Build the CLI on gauss in the dev container and copy the binary to the same
+path on noether (`/srv/data/spread/vibe-rations`); give gauss's root an ssh key that noether's
+root accepts. `central.toml` is `examples/marmousi2/central.toml` with `iterations = 3`,
+`reconstruct = false`, absolute model paths and the observed traces of the log's "Inversions
+on a GPU" (`/srv/data/cpugpu/marmousi2-observed`). Then, from the worktree:
+
+```sh
+V=/srv/data/spread/vibe-rations
+W="ssh noether $V worker --gpu=cuda"
+/usr/bin/time -v $V invert central.toml --gpu=cuda --out gpu                       # a
+/usr/bin/time -v $V invert central.toml --gpu=cuda --cpu --out gpu-cpu             # b
+/usr/bin/time -v $V invert central.toml --gpu=cuda --worker "$W" --out gpu-noether # c
+/usr/bin/time -v $V invert central.toml --gpu=cuda --cpu --worker "$W" --out all   # d
+```
+
+Round 1 ran these at 346f5a6 under `GLIBC_TUNABLES=glibc.cpu.hwcaps=-FMA,-AVX2`, round 2 (a2,
+c2, d2) at 30e4144 with `libm` and no tunable, d3 at 7c95fd1. Scripts (`runs.sh`, `runs2.sh`,
+`queue3.sh`), logs and results
+are in gauss's `/srv/data/vibe-rations/out/wt-spread/out/spread/`.
+
 ## Open questions
 
 - **A test that discriminates the misfits.** The slow start (2026-11-21) left the deep model
