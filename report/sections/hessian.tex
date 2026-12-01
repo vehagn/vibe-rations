@@ -2,4 +2,390 @@
 \section{What the Hessian adds}
 \label{sec:hessian}
 
-\pending{this section}
+% A value of the disk's experiments: \hde{20_lbfgs_vs_error_at_budget} (all edges),
+% \hdt{...} (the top alone), to two decimals; \hdeT and \hdtT to three, for the tables.
+\providecommand{\hde}[1]{\valnum[round-mode=places,round-precision=2]{hessian/disk-edges/#1}}
+\providecommand{\hdt}[1]{\valnum[round-mode=places,round-precision=2]{hessian/disk-top/#1}}
+\providecommand{\hdeT}[1]{\valnum[round-mode=places,round-precision=3]{hessian/disk-edges/#1}}
+\providecommand{\hdtT}[1]{\valnum[round-mode=places,round-precision=3]{hessian/disk-top/#1}}
+% The figures read the experiments' CSV files and pictures, and a missing one stops the
+% build. Without them the figures are left out, and the text says so.
+\newif\ifhessiandisk
+\IfFileExists{\data/hessian/disk-edges/equal-work.csv}{%
+  \IfFileExists{\data/hessian/disk-top/equal-work.csv}{\hessiandisktrue}{\hessiandiskfalse}}%
+  {\hessiandiskfalse}
+
+On a disk in a homogeneous solid, steps on the exact Hessian give no better model than
+L-BFGS does for the same work. Seen from all four sides at a contrast of 20\%, L-BFGS
+recovers $\vs$ to an error of \hde{20_lbfgs_vs_error_at_budget}, against
+\hde{20_gn_vs_error_at_budget} for truncated Gauss--Newton and
+\hde{20_newton_vs_error_at_budget} for truncated full Newton. Seen from the top alone the gap
+is wider, at \hdt{20_lbfgs_vs_error_at_budget}, \hdt{20_gn_vs_error_at_budget}, and
+\hdt{20_newton_vs_error_at_budget}. What the Hessian does add is something L-BFGS never
+states: how the parameters trade off. Its columns at the disk couple $\vs$ and $\rho$ at a
+correlation of \hde{2_start_gn_vs_rho} from every side and \hdt{2_start_gn_vs_rho} from the
+top, while $\vp$ stands nearly apart.
+
+\Cref{sec:theory:hessian} leaves open whether the exact Hessian adds information which the
+gradient and L-BFGS miss, and at what cost. This section takes a first look at that question
+on the simplest model we could think of. We split it in three. Does a step on the Hessian
+recover a better model for the same work? Is any gain in the Gauss--Newton part or in the
+second-order part? And what do the Hessian's columns say about resolution and about the
+coupling of $\vp$, $\vs$, and $\rho$?
+
+We first describe the disk, the two surveys, and the three methods. Next, we compare the
+models that the methods reach for the same work, and check that the verdict holds when the
+Newton steps solve their equations less exactly. Lastly, we read the Hessian's columns at
+the disk.
+\ifhessiandisk\else
+The experiments' data are not in this build, so their figures are left out.
+\fi
+
+\subsection{A disk seen from every side or from the top}
+\label{sec:hessian:setup}
+
+The model is a Poisson solid in 2D, with $\vp = \qty{3000}{m/s}$, $\vs = \qty{1732}{m/s}$,
+and $\rho = \qty{2500}{kg/m^3}$. It fills a square of \qty{1.2}{km} on a \qty{10}{m} grid,
+inside 20 nodes of CPML and with no free surface. At the centre a disk of radius
+\qty{100}{m} has $\vp$ higher and $\vs$ lower by the same fraction, 2\% or 20\%, while
+$\rho$ is unchanged. Any change of $\rho$ that an inversion finds is therefore cross-talk.
+
+The sources are line forces with a \qty{10}{Hz} Ricker wavelet, along $z$ and $x$ in turn,
+eight to a side and \qty{50}{m} inside the layers. Two-component receivers sit every
+\qty{20}{m} on the same lines. The first survey has shots and receivers on all four sides
+(32 shots). The second keeps only those on the top (8 shots). Its top still absorbs, so the
+two surveys differ in their aperture alone. A free surface on top comes later.
+
+Each inversion starts from the homogeneous background. It inverts $\vp$, $\vs$, and $\rho$
+as relative changes $m/m_0 - 1$ inside a circle of radius \qty{400}{m} about the disk, and
+holds them fixed elsewhere, clear of the sources and receivers. The misfit is L2, the
+preconditioner is the illumination of \cref{sec:theory:hessian}, and the time step, layers,
+and coefficients are those of the start, as in every inversion of \vr{}.
+
+We compare three methods. \emph{L-BFGS} is the method of \code{invert}, run for 200
+iterations. \emph{Truncated Gauss--Newton} and \emph{truncated full Newton} solve Newton's
+equations $\tens H\,\vect p = -\vect g$ by preconditioned conjugate gradients on exact
+products (\cref{sec:numerics:hessian}), with the same preconditioner
+\citep{metivier2013,nocedal2006}. Each step takes at most 10 products and stops at a
+relative residual of 0.1, or as soon as the curvature along a search direction is not
+positive. The step then goes through the same backtracking line search as L-BFGS. We run 12
+such steps, in \code{Inversion::newton_iterate}.
+
+The methods' costs differ, so we count their work in one unit, the gradient run of one shot.
+Timed on one shot, a forward run costs \hde{cost_forward_gradients} of these, a
+Gauss--Newton product \hde{cost_gauss_newton_gradients}, and a full product
+\hde{cost_full_gradients}. We count from the start, since the observed traces and the first
+gradient are the same for all three.
+
+We score a model over the disk and \qty{100}{m} about it. With $r = m/m_0 - 1$ and the
+truth's $a$, the error of $\vp$ is $\lVert r - a\rVert / \lVert a\rVert$, and the same for
+$\vs$. It is 1 at the start and 0 at the truth. The cross-talk into $\rho$ is
+$\lVert r_\rho\rVert / \lVert a_{\vp}\rVert$, which starts at 0.
+
+\subsection{Models at equal work}
+\label{sec:hessian:models}
+
+L-BFGS reaches the smallest errors of $\vp$ and $\vs$ in all four cases, and no step on the
+Hessian beats it for the same work. \Cref{tab:hessian:equal} compares the three methods at
+the smallest final work of the three, and \cref{fig:hessian:convergence} shows how the error
+of $\vs$ falls with the work.
+
+\newcommand{\hdrow}[4]{#1 & #2 & #3 & \csname hd#4T\endcsname{#2_#3_vp_error_at_budget}
+  & \csname hd#4T\endcsname{#2_#3_vs_error_at_budget}
+  & \csname hd#4T\endcsname{#2_#3_rho_crosstalk_at_budget}}
+\begin{table}[htb]
+  \centering\small
+  \begin{tabular}{@{}llcccc@{}}
+    \toprule
+    Survey & Contrast & Method & $\vp$ error & $\vs$ error & $\rho$ cross-talk \\
+    \midrule
+    \hdrow{All edges}{2}{lbfgs}{e} \\
+    & (work \hde{2_budget}) & gn & \hdeT{2_gn_vp_error_at_budget} & \hdeT{2_gn_vs_error_at_budget} & \hdeT{2_gn_rho_crosstalk_at_budget} \\
+    & & newton & \hdeT{2_newton_vp_error_at_budget} & \hdeT{2_newton_vs_error_at_budget} & \hdeT{2_newton_rho_crosstalk_at_budget} \\
+    \addlinespace
+    \hdrow{}{20}{lbfgs}{e} \\
+    & (work \hde{20_budget}) & gn & \hdeT{20_gn_vp_error_at_budget} & \hdeT{20_gn_vs_error_at_budget} & \hdeT{20_gn_rho_crosstalk_at_budget} \\
+    & & newton & \hdeT{20_newton_vp_error_at_budget} & \hdeT{20_newton_vs_error_at_budget} & \hdeT{20_newton_rho_crosstalk_at_budget} \\
+    \midrule
+    \hdrow{Top alone}{2}{lbfgs}{t} \\
+    & (work \hdt{2_budget}) & gn & \hdtT{2_gn_vp_error_at_budget} & \hdtT{2_gn_vs_error_at_budget} & \hdtT{2_gn_rho_crosstalk_at_budget} \\
+    & & newton & \hdtT{2_newton_vp_error_at_budget} & \hdtT{2_newton_vs_error_at_budget} & \hdtT{2_newton_rho_crosstalk_at_budget} \\
+    \addlinespace
+    \hdrow{}{20}{lbfgs}{t} \\
+    & (work \hdt{20_budget}) & gn & \hdtT{20_gn_vp_error_at_budget} & \hdtT{20_gn_vs_error_at_budget} & \hdtT{20_gn_rho_crosstalk_at_budget} \\
+    & & newton & \hdtT{20_newton_vp_error_at_budget} & \hdtT{20_newton_vs_error_at_budget} & \hdtT{20_newton_rho_crosstalk_at_budget} \\
+    \bottomrule
+  \end{tabular}
+  \caption{The disk's models at equal work: L-BFGS (lbfgs), truncated Gauss--Newton (gn),
+    and truncated full Newton (newton), each survey and contrast at the smallest final work
+    of its three methods, in gradient runs of one shot. The scores are over the disk and
+    \qty{100}{m} about it, and interpolated in the work between iterations. \source{hessian/disk-edges}
+    \source{hessian/disk-top}}
+  \label{tab:hessian:equal}
+\end{table}
+
+\ifhessiandisk
+\begin{figure}[htb]
+  \centering
+  \begin{tikzpicture}
+    \begin{groupplot}[
+        group style={group size=2 by 2, horizontal sep=1.2cm, vertical sep=1.4cm},
+        width=0.47\linewidth, height=0.36\linewidth,
+        xmin=0, ymin=0, ymax=1.05, xlabel={Work (gradient runs of one shot)},
+        ylabel={$\vs$ error}, legend style={font=\footnotesize}, legend pos=north east,
+      ]
+      \nextgroupplot[title={All edges, 2\%}]
+      \addplot[solver] table[x=work, y=target_vs_error] {\data/hessian/disk-edges/edges_2_lbfgs.csv};
+      \addplot[vrorange, densely dashed, mark=*, mark size=1pt] table[x=work, y=target_vs_error] {\data/hessian/disk-edges/edges_2_gn.csv};
+      \addplot[vrgreen, loosely dashed, mark=square*, mark size=1pt] table[x=work, y=target_vs_error] {\data/hessian/disk-edges/edges_2_newton.csv};
+      \legend{L-BFGS, Gauss--Newton, full Newton}
+      \nextgroupplot[title={All edges, 20\%}]
+      \addplot[solver] table[x=work, y=target_vs_error] {\data/hessian/disk-edges/edges_20_lbfgs.csv};
+      \addplot[vrorange, densely dashed, mark=*, mark size=1pt] table[x=work, y=target_vs_error] {\data/hessian/disk-edges/edges_20_gn.csv};
+      \addplot[vrgreen, loosely dashed, mark=square*, mark size=1pt] table[x=work, y=target_vs_error] {\data/hessian/disk-edges/edges_20_newton.csv};
+      \nextgroupplot[title={Top alone, 2\%}]
+      \addplot[solver] table[x=work, y=target_vs_error] {\data/hessian/disk-top/top_2_lbfgs.csv};
+      \addplot[vrorange, densely dashed, mark=*, mark size=1pt] table[x=work, y=target_vs_error] {\data/hessian/disk-top/top_2_gn.csv};
+      \addplot[vrgreen, loosely dashed, mark=square*, mark size=1pt] table[x=work, y=target_vs_error] {\data/hessian/disk-top/top_2_newton.csv};
+      \nextgroupplot[title={Top alone, 20\%}]
+      \addplot[solver] table[x=work, y=target_vs_error] {\data/hessian/disk-top/top_20_lbfgs.csv};
+      \addplot[vrorange, densely dashed, mark=*, mark size=1pt] table[x=work, y=target_vs_error] {\data/hessian/disk-top/top_20_gn.csv};
+      \addplot[vrgreen, loosely dashed, mark=square*, mark size=1pt] table[x=work, y=target_vs_error] {\data/hessian/disk-top/top_20_newton.csv};
+    \end{groupplot}
+  \end{tikzpicture}
+  \caption{The error of $\vs$ over the disk against the work, for L-BFGS (each iteration)
+    and the truncated Newton steps (marks). \source{hessian/disk-edges} \source{hessian/disk-top}}
+  \label{fig:hessian:convergence}
+\end{figure}
+\fi
+
+From every side the three methods end near the same model. At 2\% the errors of $\vp$ and
+$\vs$ settle at about \hde{2_lbfgs_vp_error} and \hde{2_lbfgs_vs_error} after 200 L-BFGS
+iterations, and at \hde{2_gn_vp_error} and \hde{2_gn_vs_error} after 12 Gauss--Newton steps.
+That floor is the data's resolution, not the optimiser's. A disk \qty{200}{m} across is
+little more than one S wavelength at \qty{10}{Hz}, and no method can sharpen it beyond what
+the survey's wavenumbers hold.
+
+From the top the steps on the Hessian fall behind. After a few steps their inner solves use
+all 10 products and still end far from a solution, so each step gains little. L-BFGS, which
+costs a gradient an iteration, keeps lowering the error at a steady rate.
+
+Full Newton costs \hde{cost_full_gradients} gradients a product against
+\hde{cost_gauss_newton_gradients} for Gauss--Newton, and it is never the better of the two.
+From every side at 20\% its first steps met negative curvature
+(\hde{20_newton_negative_curvature} times), which the second-order part brings in at the
+disk (\cref{sec:hessian:columns}). Those steps overshot, and its $\rho$ cross-talk rose
+before it fell.
+
+\ifhessiandisk
+\begin{figure}[htb]
+  \centering
+  \begin{tikzpicture}
+    \begin{groupplot}[
+        group style={group size=3 by 2, horizontal sep=0.35cm, vertical sep=0.9cm,
+          x descriptions at=edge bottom, y descriptions at=edge left},
+        xz section, width=0.36\linewidth,
+        xmin=-405, xmax=405, ymin=-405, ymax=405,
+        xtick={-400,-200,0,200,400}, ytick={-400,-200,0,200,400},
+        xlabel={$x - x_0$ (m)}, ylabel={$z - z_0$ (m)},
+        tick label style={font=\footnotesize}, title style={font=\small},
+        colormap name=vrdiverging, point meta min=-1, point meta max=1,
+      ]
+      \nextgroupplot[title={$\vp$, all edges}]
+      \addplot graphics[xmin=-405, xmax=405, ymin=-405, ymax=405] {\data/hessian/disk-edges/model-edges_20_lbfgs-vp.png};
+      \addplot[black, densely dashed, domain=0:360, samples=73] ({100*cos(x)}, {100*sin(x)});
+      \nextgroupplot[title={$\vs$, all edges}]
+      \addplot graphics[xmin=-405, xmax=405, ymin=-405, ymax=405] {\data/hessian/disk-edges/model-edges_20_lbfgs-vs.png};
+      \addplot[black, densely dashed, domain=0:360, samples=73] ({100*cos(x)}, {100*sin(x)});
+      \nextgroupplot[title={$\rho$, all edges}, colorbar, colorbar style={width=2.5mm,
+          tick label style={font=\footnotesize}}]
+      \addplot graphics[xmin=-405, xmax=405, ymin=-405, ymax=405] {\data/hessian/disk-edges/model-edges_20_lbfgs-rho.png};
+      \addplot[black, densely dashed, domain=0:360, samples=73] ({100*cos(x)}, {100*sin(x)});
+      \nextgroupplot[title={$\vp$, top alone}]
+      \addplot graphics[xmin=-405, xmax=405, ymin=-405, ymax=405] {\data/hessian/disk-top/model-top_20_lbfgs-vp.png};
+      \addplot[black, densely dashed, domain=0:360, samples=73] ({100*cos(x)}, {100*sin(x)});
+      \nextgroupplot[title={$\vs$, top alone}]
+      \addplot graphics[xmin=-405, xmax=405, ymin=-405, ymax=405] {\data/hessian/disk-top/model-top_20_lbfgs-vs.png};
+      \addplot[black, densely dashed, domain=0:360, samples=73] ({100*cos(x)}, {100*sin(x)});
+      \nextgroupplot[title={$\rho$, top alone}, colorbar, colorbar style={width=2.5mm,
+          tick label style={font=\footnotesize}}]
+      \addplot graphics[xmin=-405, xmax=405, ymin=-405, ymax=405] {\data/hessian/disk-top/model-top_20_lbfgs-rho.png};
+      \addplot[black, densely dashed, domain=0:360, samples=73] ({100*cos(x)}, {100*sin(x)});
+    \end{groupplot}
+  \end{tikzpicture}
+  \caption{The last L-BFGS models of the disk at 20\%, from every side (top row) and from
+    the top alone (bottom row), as $m/m_0 - 1$ divided by the contrast. The truth is $+1$
+    for $\vp$ and $-1$ for $\vs$ inside the dashed circle, and $0$ for $\rho$ everywhere.
+    The top survey's sources and receivers lie \qty{550}{m} above the disk's centre.
+    \source{hessian/disk-edges} \source{hessian/disk-top}}
+  \label{fig:hessian:models}
+\end{figure}
+\fi
+
+\Cref{fig:hessian:models} shows what the numbers mean. From every side L-BFGS recovers the
+disk as a round blob of the right sign in $\vp$ and $\vs$, with little in $\rho$. From the
+top it recovers a disk smeared along the vertical, with $\rho$ tracking $\vs$. A survey on
+one side sees the disk mostly in reflection, which constrains the vertical wavenumbers and
+the impedance, not the speeds themselves.
+
+\subsection{Smaller inner budgets}
+\label{sec:hessian:budgets}
+
+Solving Newton's equations less exactly does not change the verdict. A truncated Newton
+method can waste work on inner solves far from the solution, so we ran the steps again with
+at most 5 products each. Their tolerance follows Eisenstat and Walker's second forcing term
+\citep{eisenstat1996}, $0.9\,(\lVert\vect g_k\rVert / \lVert\vect g_{k-1}\rVert)^2$ in the
+preconditioner's norm, capped at 0.9. It is loose while the gradient falls slowly and tight
+when it falls fast. We ran 24 such steps, at 20\% from every side and at both contrasts from
+the top.
+
+\newcommand{\hdbudget}[4]{#1 & #2 & \csname hd#4\endcsname{#2_#3_work} &
+  \csname hd#4T\endcsname{#2_#3_vp_error}, \csname hd#4T\endcsname{#2_#3_vs_error} &
+  \csname hd#4T\endcsname{#2_#3_fixed_vp_error}, \csname hd#4T\endcsname{#2_#3_fixed_vs_error} &
+  \csname hd#4T\endcsname{#2_#3_lbfgs_vp_error}, \csname hd#4T\endcsname{#2_#3_lbfgs_vs_error}}
+\begin{table}[htb]
+  \centering\small
+  \begin{tabular}{@{}lllccc@{}}
+    \toprule
+    & & & \multicolumn{3}{c}{$\vp$ and $\vs$ errors} \\
+    \cmidrule(l){4-6}
+    Survey, contrast & Method & Work & 5 products, adaptive & 10 products, 0.1 & L-BFGS \\
+    \midrule
+    All edges, 20\% & \hdbudget{gn}{20}{gn5}{e} \\
+    & \hdbudget{newton}{20}{newton5}{e} \\
+    \addlinespace
+    Top alone, 2\% & \hdbudget{gn}{2}{gn5}{t} \\
+    & \hdbudget{newton}{2}{newton5}{t} \\
+    \addlinespace
+    Top alone, 20\% & \hdbudget{gn}{20}{gn5}{t} \\
+    & \hdbudget{newton}{20}{newton5}{t} \\
+    \bottomrule
+  \end{tabular}
+  \caption{Truncated Newton steps of at most 5 products to an adaptive tolerance, against
+    the steps of at most 10 products to a relative residual of 0.1 and against L-BFGS, each
+    at the adaptive run's final work. Where that work lies past L-BFGS's last iteration, the
+    L-BFGS column holds its last model. \source{hessian/disk-edges} \source{hessian/disk-top}}
+  \label{tab:hessian:budgets}
+\end{table}
+
+\Cref{tab:hessian:budgets} shows that Gauss--Newton ends close to where the fixed budget
+took it, and L-BFGS still leads in every case. Full Newton gains the most. From every side
+at 20\% its first two steps met negative curvature after a few products instead of 10, so
+they stayed short. Its $\rho$ cross-talk ends at \hde{20_newton5_rho_crosstalk} against
+\hde{20_newton5_fixed_rho_crosstalk} with the fixed budget at the same work. It still trails
+L-BFGS. From the top at 2\% the two kinds of Newton step take the same path to three digits,
+since the second-order part is negligible there, so full Newton only pays more a product.
+
+Neither budget solves the inner equations from the top. After a few steps the adaptive
+tolerance cycles. A step of 5 products whose residual ends above its start is followed by a
+step of one product, which is a scaled gradient step. The Hessian seen from one side is too
+poorly conditioned for a handful of products to invert it, while L-BFGS never tries.
+
+\subsection{What the Hessian's columns say}
+\label{sec:hessian:columns}
+
+The Hessian's columns at the disk show $\vs$ and $\rho$ coupled, more so from the top, and
+$\vp$ nearly apart. A column is the Hessian applied to a Gaussian bump ($\sigma =
+\qty{10}{m}$) of one parameter at one point. Its part in each parameter says how a change
+there is confused with changes elsewhere and in the other parameters. We take columns at the
+disk's centre, at its right and top edges, and \qty{250}{m} to the right of the centre. We
+take the Gauss--Newton and full Hessians at the start, and the Gauss--Newton Hessian at the
+truth, where the residual vanishes and the two are the same. The block of $3 \times 3$
+entries between the three bumps at one point gives the parameters' coupling there, as
+correlations $H_{ab}/\sqrt{H_{aa}H_{bb}}$.
+
+\begin{table}[htb]
+  \centering\small
+  \begin{tabular}{@{}llccc@{}}
+    \toprule
+    Survey & Hessian & $\vp$--$\vs$ & $\vp$--$\rho$ & $\vs$--$\rho$ \\
+    \midrule
+    All edges & Gauss--Newton, start & \hde{2_start_gn_vp_vs} & \hde{2_start_gn_vp_rho} & \hde{2_start_gn_vs_rho} \\
+    & Gauss--Newton, truth at 20\% & \hde{20_truth_gn_vp_vs} & \hde{20_truth_gn_vp_rho} & \hde{20_truth_gn_vs_rho} \\
+    & full, start, 2\% & \hde{2_start_full_vp_vs} & \hde{2_start_full_vp_rho} & \hde{2_start_full_vs_rho} \\
+    & full, start, 20\% & \hde{20_start_full_vp_vs} & \hde{20_start_full_vp_rho} & \hde{20_start_full_vs_rho} \\
+    \midrule
+    Top alone & Gauss--Newton, start & \hdt{2_start_gn_vp_vs} & \hdt{2_start_gn_vp_rho} & \hdt{2_start_gn_vs_rho} \\
+    & Gauss--Newton, truth at 20\% & \hdt{20_truth_gn_vp_vs} & \hdt{20_truth_gn_vp_rho} & \hdt{20_truth_gn_vs_rho} \\
+    & full, start, 2\% & \hdt{2_start_full_vp_vs} & \hdt{2_start_full_vp_rho} & \hdt{2_start_full_vs_rho} \\
+    & full, start, 20\% & \hdt{20_start_full_vp_vs} & \hdt{20_start_full_vp_rho} & \hdt{20_start_full_vs_rho} \\
+    \bottomrule
+  \end{tabular}
+  \caption{The coupling of the parameters at the disk's centre, as correlations in the
+    $3 \times 3$ block of the Hessian between bumps of $\vp$, $\vs$, and $\rho$ there. The
+    Gauss--Newton Hessian at the start is the same at both contrasts. Where the full
+    Hessian's diagonal is negative, the correlation is taken with its magnitude.
+    \source{hessian/disk-edges} \source{hessian/disk-top}}
+  \label{tab:hessian:coupling}
+\end{table}
+
+\Cref{tab:hessian:coupling} gives the correlations at the centre. From every side $\vs$ and
+$\rho$ correlate at \hde{2_start_gn_vs_rho} and $\vp$ at little more than \hde{2_start_gn_vp_rho}
+with either. From the top the coupling of $\vs$ and $\rho$ rises to \hdt{2_start_gn_vs_rho}.
+Data that see the disk mostly in reflection constrain the impedance, a product of speed and
+density, and that is where the top survey's $\rho$ cross-talk in \cref{tab:hessian:equal}
+comes from. L-BFGS builds its curvature from the same gradients, but it never states such a
+trade-off.
+
+\ifhessiandisk
+\begin{figure}[htb]
+  \centering
+  \begin{tikzpicture}
+    \begin{groupplot}[
+        group style={group size=2 by 2, horizontal sep=0.35cm, vertical sep=0.9cm,
+          x descriptions at=edge bottom, y descriptions at=edge left},
+        xz section, width=0.4\linewidth,
+        xmin=-405, xmax=405, ymin=-405, ymax=405,
+        xtick={-400,-200,0,200,400}, ytick={-400,-200,0,200,400},
+        xlabel={$x - x_0$ (m)}, ylabel={$z - z_0$ (m)},
+        tick label style={font=\footnotesize}, title style={font=\small},
+        colormap name=vrdiverging, point meta min=-1, point meta max=1,
+      ]
+      \nextgroupplot[title={Its $\vs$ part, all edges}]
+      \addplot graphics[xmin=-405, xmax=405, ymin=-405, ymax=405] {\data/hessian/disk-edges/column-edges_2_psf-start-gn-vs-vs.png};
+      \nextgroupplot[title={Its $\rho$ part, all edges}, colorbar, colorbar style={width=2.5mm,
+          tick label style={font=\footnotesize}}]
+      \addplot graphics[xmin=-405, xmax=405, ymin=-405, ymax=405] {\data/hessian/disk-edges/column-edges_2_psf-start-gn-vs-rho.png};
+      \nextgroupplot[title={Its $\vs$ part, top alone}]
+      \addplot graphics[xmin=-405, xmax=405, ymin=-405, ymax=405] {\data/hessian/disk-top/column-top_2_psf-start-gn-vs-vs.png};
+      \nextgroupplot[title={Its $\rho$ part, top alone}, colorbar, colorbar style={width=2.5mm,
+          tick label style={font=\footnotesize}}]
+      \addplot graphics[xmin=-405, xmax=405, ymin=-405, ymax=405] {\data/hessian/disk-top/column-top_2_psf-start-gn-vs-rho.png};
+    \end{groupplot}
+  \end{tikzpicture}
+  \caption{The Gauss--Newton Hessian's column for a bump of $\vs$ at the disk's centre, in
+    the homogeneous start, from every side (top row) and from the top alone (bottom row).
+    Each part is divided by the largest magnitude of the $\vs$ part.
+    \source{hessian/disk-edges} \source{hessian/disk-top}}
+  \label{fig:hessian:columns}
+\end{figure}
+\fi
+
+\Cref{fig:hessian:columns} shows the same in space. From every side the column of a $\vs$
+bump is a compact spot, the point-spread function of a survey that sees the point from all
+directions. From the top it stretches along the vertical, and its $\rho$ part has the shape
+of its $\vs$ part. The resolution and the trade-off are both there to read, which no
+gradient-based optimiser gives.
+
+The second-order part matters at the disk and little elsewhere. From every side at 2\% the
+full Hessian's diagonal at the centre differs from the Gauss--Newton one, as the cell's own
+change screens itself. \qty{250}{m} outside the disk the two agree closely. At 20\% from
+every side the full Hessian's diagonal of $\vs$ at the centre is negative,
+\hde{20_start_full_vs_diagonal} against \hde{20_start_gn_vs_diagonal} for Gauss--Newton, and
+so is that of $\rho$. The full Hessian is indefinite there, which is what turned full
+Newton's first steps. From the top the two Hessians differ less, since reflections carry a
+smaller second-order part than waves passing through the disk.
+
+\subsection{What this does not settle}
+\label{sec:hessian:open}
+
+These results come from one small target in a homogeneous start, in 2D and with absorbing
+boundaries. In that setting the Hessian adds no model quality for its cost, and its value is
+what it says about resolution and coupling. Three things could change that. A free surface
+on the top survey brings surface waves and multiples, and with them a larger residual and
+second-order part. A sphere in 3D, seen from six faces or from the top, has more unknowns
+for the same data. And a model with layers, where reflections dominate, may make the
+coupling of $\vs$ and $\rho$ the main obstacle that Newton steps could address. We leave
+those for the next runs.
+% TODO(Vegard): does this section answer the question the way you put it in the theory
+% section, and which of the three follow-ups comes first?
