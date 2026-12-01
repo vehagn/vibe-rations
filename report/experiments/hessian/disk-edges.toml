@@ -3,6 +3,10 @@
 # Hessian's columns at the disk (tests/hessian_disk.rs). Ten cases side by side, about eight
 # hours on gauss's six cores.
 
+# The hosts have no cargo, so build in the dev container (`cargo build --release &&
+# cargo test --release --test hessian_disk --no-run`) and run this on the host:
+# `PATH=$PWD/target/release:$PATH python3 report/report.py run hessian/disk-edges --no-build`.
+
 title = "What the Hessian adds: a disk with shots on every side"
 tier = "heavy"
 needs = "about eight hours on six cores, the ten cases side by side on two threads each"

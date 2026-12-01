@@ -3,6 +3,10 @@
 # and the Hessian's columns at the disk (tests/hessian_disk.rs). Twelve cases side by side,
 # about seven hours on eight threads.
 
+# The hosts have no cargo, so build in the dev container (`cargo build --release &&
+# cargo test --release --test hessian_disk --no-run`) and run this on the host:
+# `PATH=$PWD/target/release:$PATH python3 report/report.py run hessian/disk-top --no-build`.
+
 title = "What the Hessian adds: a disk with shots on the top alone"
 tier = "heavy"
 needs = "about seven hours on eight threads, the twelve cases side by side on one thread each"

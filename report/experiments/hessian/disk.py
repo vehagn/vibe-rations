@@ -8,7 +8,8 @@ report's Hessian section reads.
 truncated full Newton, Hessian columns), the two Newton kinds again with smaller, adaptive inner
 budgets (`gn5`, `newton5`: at 20% from the edges, at both contrasts from the top), and `disk_costs`, which times each kind of run so that
 the cases' work is counted on one scale, in gradient runs per shot. `run` starts the cases at
-once, each on `<threads>` threads, and fails if any does.
+once, each on `<threads>` threads, and fails if any does. Without cargo it runs the test built
+beforehand beside the solver (`cargo test --release --test hessian_disk --no-run`).
 
 Written by `reduce`:
 - `<case>.csv` for each inversion: work, misfit relative to the start's, and the scores over the
@@ -31,6 +32,7 @@ from __future__ import annotations
 import json
 import math
 import os
+import shutil
 import subprocess
 import sys
 from pathlib import Path
@@ -52,9 +54,23 @@ def cases(survey: str) -> list[str]:
     return fixed + [f"{survey}_{c}_{m}5" for c in ADAPTIVE[survey] for m in ("gn", "newton")]
 
 
+def test_command() -> list[str]:
+    """`cargo test` where there is cargo; else the test's binary built beside the solver first
+    on PATH (its `deps/`), for a host that runs what was built elsewhere (`--no-build`)."""
+    if shutil.which("cargo"):
+        return ["cargo", "test", "--release", "--test", "hessian_disk", "--"]
+    solver = shutil.which("vibe-rations")
+    deps = (Path(solver).resolve().parent if solver else Path("target/release")) / "deps"
+    built = sorted((p for p in deps.glob("hessian_disk-*") if p.is_file() and not p.suffix),
+                   key=lambda p: p.stat().st_mtime)
+    if not built:
+        sys.exit(f"no cargo, and no hessian_disk test built in {deps}")
+    return [str(built[-1])]
+
+
 def run(raw: Path, survey: str, threads: int) -> None:
     env = dict(os.environ, VIBE_RATIONS_REPORT_RAW=str(raw), RAYON_NUM_THREADS=str(threads))
-    test = ["cargo", "test", "--release", "--test", "hessian_disk", "--"]
+    test = test_command()
     flags = ["--ignored", "--exact", "--nocapture", "--test-threads", "1"]
     (raw / "logs").mkdir(parents=True, exist_ok=True)
     subprocess.run(test + flags + ["disk_costs"], env=env, check=True,
