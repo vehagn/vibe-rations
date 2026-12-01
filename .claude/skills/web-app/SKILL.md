@@ -363,8 +363,10 @@ util.js's `writeText` only when their text changes; the status dot's pulse stops
   `stopInversion` and `resumeInversion` bump a generation, and a loop goes on only while the
   generation and the object it steps are its own, checked after every await; every call
   into WebAssembly for a picture happens before its first await. Running stops an inversion
-  and inverting pauses a run. Keep it so when adding a handler, with a test in
-  `scheduler.test.mjs`.
+  and inverting pauses a run. A redraw draws only the run its view was asked for: a load
+  handled while it waits for its tick sets up a run the page will send its own view for (in
+  the old one a plane could be off the new grid). Keep it so when adding a handler, with a
+  test in `scheduler.test.mjs`.
 - Logic worth testing goes in Rust: `settings.rs` (natively tested) for anything about the
   configuration's text or the commands, `view.rs` and `image.rs` for pictures. The
   JavaScript only wires.

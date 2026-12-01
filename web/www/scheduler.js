@@ -275,11 +275,15 @@ export class Scheduler {
     try {
       while (r.stale) {
         r.stale = false;
+        // The run the view was asked for: a load that comes in with the requests below sets
+        // up another, which the page sends its own view for once it is set up (drawn in this
+        // one, a plane could be off its grid).
+        const sim = this.sim;
         // Later requests waiting in the queue update the view first.
         await this.tick();
         if (which === "run") {
           // A running loop draws the latest view after its chunk.
-          if (this.sim && !this.running) await this.frame(this.sim);
+          if (this.sim && this.sim === sim && !this.running) await this.frame(this.sim);
         } else if (this.inv && !this.inverting) {
           await this.inversionFrame(this.inv);
         }

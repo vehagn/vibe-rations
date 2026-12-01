@@ -533,3 +533,26 @@ test("a run not watched (live pictures off) isn't paced", async () => {
   assert.deepEqual(slept, []);
   assert.ok(!h.sent.filter((m) => m.type === "frame").at(-1).paced);
 });
+
+test("a picture asked for before a set-up isn't drawn of the run set up after it", async () => {
+  // The page's view of the run before (a plane through x = 600 m, index 50) arrives, then a
+  // configuration whose grid is smaller; the redraw waiting for its tick must not draw the new
+  // run in the old view (it would be off its grid), but wait for the view the page sends once
+  // the new run is set up.
+  const h = harness();
+  await h.handle("load", { toml: "a" });
+  await h.handle("view", { view: { plane: "yz", index: 50 } });
+  assert.equal(h.waiting(), 1, "the redraw waits on a tick");
+  await h.handle("load", { toml: "b" });
+  await h.release();
+  const [, b] = h.Simulator.made;
+  assert.ok(!b.freed);
+  assert.equal(h.log.slice(h.log.lastIndexOf("info")).filter((c) => c === "section").length, 0, "b drawn in a's view");
+  assert.deepEqual(errors(h.sent), []);
+  // The page's view for b, once b is set up, is drawn.
+  await h.handle("view", { view: { plane: "xz", index: 16 } });
+  await h.release();
+  const frames = h.sent.filter((m) => m.type === "frame");
+  assert.deepEqual(frames.at(-1).view.index, 16);
+  assert.equal(frames.filter((f) => f.view.index === 50).length, 0);
+});
