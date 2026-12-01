@@ -1293,8 +1293,9 @@ gives the exact kernel \emph{as the grid samples the model}. What separates the 
 from it is the error of the wavefields alone.
 
 \paragraph{What we see.} \Cref{tab:verification:kernels} lists both differences by grid
-spacing, and \cref{fig:verification:kernels} shows the kernels across the path on the
-coarsest grid.
+spacing. \Cref{fig:verification:kernels} shows the kernels across the path on the coarsest
+grid, and \cref{fig:verification:kernels-plane} shows the kernel of $\vs$ on the whole
+plane there.
 
 Node by node, the difference for $\vs$ falls from \vpct{kernels/S_coarse_total_percent} to
 \vpct{kernels/S_fine_total_percent} as the grid is refined, at an order of
@@ -1302,6 +1303,15 @@ Node by node, the difference for $\vs$ falls from \vpct{kernels/S_coarse_total_p
 \vpct{kernels/S_coarse_fields_percent} on the coarsest grid and
 \vpct{kernels/S_fine_fields_percent} on the finest. For $\vp$ the two differences are the
 same number on every grid, as they should be.
+
+On the plane the kernel of the solver and the exact kernel look alike. Node by node, their
+difference is largest close to the source and the receiver, where the kernel varies most
+from one node to the next. Sampled alike, what remains is a band along the path, with the
+sign of the kernel. On the line between the source and the receiver, the kernel of the
+solver is \vpct{kernels/plane_path_excess_least_percent} to
+\vpct{kernels/plane_path_excess_most_percent} stronger than the exact one. Over the first
+Fresnel zone this is the \vpct{kernels/S_coarse_fields_percent} of
+\cref{tab:verification:kernels}.
 
 On the coarsest grid the trace of the S wave misfits by
 \vpct{kernels/S_coarse_trace_percent}. The wavefields therefore put less error into this
@@ -1396,6 +1406,68 @@ alike before they are compared.
     barely visible. For $\vp$ the two exact kernels are the same.
     \source{verification/kernels}}
   \label{fig:verification:kernels}
+\end{figure}
+
+\begin{figure}[htb]
+  \centering
+  \begin{tikzpicture}
+    \begin{groupplot}[
+        group style={group size=2 by 2, horizontal sep=0.8em, vertical sep=2.6em,
+          x descriptions at=edge bottom, y descriptions at=edge left},
+        axis equal image, enlargelimits=false, axis on top, grid=none,
+        width=0.53\linewidth,
+        xmin=-\val{verification/kernels/plane_half_length},
+        xmax=\val{verification/kernels/plane_half_length},
+        ymin=-\val{verification/kernels/plane_half_width},
+        ymax=\val{verification/kernels/plane_half_width},
+        xtick={-600,-300,0,300,600}, ytick={-300,0,300},
+        xlabel={Along the path (m)}, ylabel={Across (m)},
+        tick label style={font=\scriptsize}, label style={font=\footnotesize},
+        title style={font=\footnotesize},
+      ]
+      \newcommand{\kernelpanel}[2]{%
+        \nextgroupplot[title={#2}]
+        \addplot graphics[xmin=-\val{verification/kernels/plane_half_length},
+          xmax=\val{verification/kernels/plane_half_length},
+          ymin=-\val{verification/kernels/plane_half_width},
+          ymax=\val{verification/kernels/plane_half_width}]
+          {\data/verification/kernels/plane-S-#1.png};
+        \draw[black, densely dashed, line width=0.4pt]
+          (axis cs:\val{verification/kernels/source_offset},0)
+          circle [radius=\val{verification/kernels/left_out_radius}];
+        \draw[black, densely dashed, line width=0.4pt]
+          (axis cs:\val{verification/kernels/receiver_offset},0)
+          circle [radius=\val{verification/kernels/left_out_radius}];
+        \node[star, star points=5, fill=black, inner sep=1.1pt] at
+          (axis cs:\val{verification/kernels/source_offset},0) {};
+        \node[regular polygon, regular polygon sides=3, fill=black, inner sep=1.1pt] at
+          (axis cs:\val{verification/kernels/receiver_offset},0) {};
+      }
+      \kernelpanel{solver}{Solver}
+      \kernelpanel{exact}{Exact at the nodes}
+      \kernelpanel{difference}{Their difference
+        $\times\,\val{verification/kernels/plane_difference_factor}$}
+      \kernelpanel{difference-sampled}{Solver less exact, sampled alike,
+        $\times\,\val{verification/kernels/plane_sampled_factor}$}
+    \end{groupplot}
+  \end{tikzpicture}
+
+  \smallskip
+  \begin{tikzpicture}
+    \begin{axis}[hide axis, scale only axis, width=0.5\linewidth, height=1em,
+        colormap name=vrdiverging, point meta min=-1, point meta max=1,
+        colorbar horizontal,
+        colorbar style={width=0.5\linewidth, height=0.6em, xtick={-1,-0.5,0,0.5,1},
+          tick label style={font=\scriptsize}, xlabel={Kernel / peak},
+          xlabel style={font=\footnotesize}}]
+      \addplot[draw=none] coordinates {(0,0)};
+    \end{axis}
+  \end{tikzpicture}
+  \caption{The kernel of $\vs$ on the plane through the source (star) and the receiver
+    (triangle), on the coarsest grid. All four panels share one colour scale. Inside the
+    dashed circles the kernels are singular, and nothing is drawn or compared.
+    \source{verification/kernels}}
+  \label{fig:verification:kernels-plane}
 \end{figure}
 
 \subsection{The same results on a GPU}
