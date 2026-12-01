@@ -29,9 +29,11 @@ CUDA and through OpenCL. The Born run and the Hessian have the CPU's bits there 
 (\cref{sec:verification:gpu}). A rerun on one machine reproduces its traces bit for bit
 (\cref{sec:reproducibility:exact}).
 
-There are two limits to this. Between machines the last digits can differ. They can also
-differ on a card whose driver does not keep the CPU's arithmetic
-(\cref{sec:numerics:backends}).
+An inversion may therefore spread its shots over several workers and machines, and its
+models are still those of one worker, bit for bit (\cref{sec:numerics:backends}). There are
+two limits to this. A card whose driver does not keep the CPU's arithmetic gives other bits.
+Between Linux and macOS we have not checked since the solver took its own maths library
+(\cref{sec:reproducibility:exact}).
 
 The third is that a change to the solver can be judged by numbers. Every value in this
 report comes from an experiment which can be rerun. A change therefore shows up as a
