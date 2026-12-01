@@ -127,7 +127,9 @@ with distance, and at the two largest offsets a second, slower arrival follows i
 \end{figure}
 
 The run also draws the section through the source every \qty{50}{ms}, and
-\cref{fig:usage:snapshots} shows three of those snapshots. We see the P wave reach the free
+\cref{fig:usage:snapshots} shows three of those snapshots. The figure takes them from the
+same example on a grid \val{usage/explosion/finer_factor} times as fine, at
+\valqty{usage/explosion/finer_spacing}{m}, so that they show more detail. We see the P wave reach the free
 surface and return as a P wave and an S wave. We also see that nothing comes back from the
 sides and the bottom, where the absorbing layers take what reaches them.
 
@@ -156,7 +158,8 @@ sides and the bottom, where the absorbing layers take what reaches them.
     \end{groupplot}
   \end{tikzpicture}
   \caption{The vertical velocity on the vertical section through the source, as the solver's
-    snapshots draw it. Red is downwards, and the colour follows the square root of the
+    snapshots draw it, on a grid of \valqty{usage/explosion/finer_spacing}{m} instead of the
+    example's \valqty{usage/explosion/spacing}{m}. Red is downwards, and the colour follows the square root of the
     amplitude, so weak arrivals show. The darker band along the sides and the bottom is the
     absorbing layers. \source{usage/explosion}}
   \label{fig:usage:snapshots}
