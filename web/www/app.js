@@ -46,6 +46,8 @@ const MEANING = {
   vz: "red moves down (+z), blue up",
   p: "red is compression, blue tension",
 };
+/// What each field is, in words, for the section's title.
+const FIELD_WORDS = { vx: "velocity along x", vy: "velocity along y", vz: "vertical velocity", p: "pressure" };
 const NORMAL_AXIS = { xy: 2, xz: 1, yz: 0 };
 /// An example this small (cells × steps) plays by itself when chosen, as a 2D one does.
 const AUTOPLAY_CELL_STEPS = 5e8;
@@ -470,6 +472,9 @@ function showDescription(text) {
   $("#example-description").textContent = d.about;
   $("#example-look").hidden = !d.look_for;
   $("#example-look-text").textContent = d.look_for ?? "";
+  // Under the section on a phone (style.css), its first clause.
+  $("#section-look").hidden = !d.look_for;
+  $("#section-look-text").textContent = d.look_for?.split(/[;.](?:\s|$)/)[0] ?? "";
 }
 
 /// Puts a configuration in the editor and has everything that follows it catch up.
@@ -883,8 +888,9 @@ function drawSection() {
   // No scale before there is a wavefield to scale, and no key without a picture.
   $("#section-legend").hidden = !(info && section?.clip > 0);
   $("#key").hidden = !(info && section);
-  // Nothing set up: no title for a picture there isn't.
+  // Nothing set up: no title for a picture there isn't, nor a time.
   if (!info) $("#section-title").textContent = "Wavefield";
+  writeText($("#section-time"), info && section ? `t = ${section.time.toFixed(3)} s` : "");
   if (!info || !section) return clearCanvas(canvas);
   const [nx, ny, nz] = info.points;
   const [dx, dy, dz] = info.spacing;
@@ -908,10 +914,22 @@ function drawSection() {
   });
   if (section.clip > 0) drawLegend(view.field, section.clip, view.map);
   drawKey(info, markers, view.map);
-  $("#section-title").textContent =
-    ny === 1
-      ? `${view.field} in 2D, on the x–z plane`
-      : `${view.field} on the ${view.plane} plane at ${["x", "y", "z"][axis]} = ${formatLength(view.index * info.spacing[axis])}`;
+  $("#section-title").textContent = sectionTitle(info, view);
+}
+
+/// The section's title, in words: the example (unless its configuration was edited), the field
+/// and the plane: "Explosion 2D · vertical velocity (vz) on the x–z plane".
+function sectionTitle(info, view) {
+  const flat = info.points[1] === 1;
+  const axis = NORMAL_AXIS[view.plane];
+  const words = flat && view.field === "vy" ? "SH velocity" : FIELD_WORDS[view.field];
+  const where = flat ? "on the x–z plane" : `on the ${view.plane} plane at ${"xyz"[axis]} = ${formatLength(view.index * info.spacing[axis])}`;
+  const what = `${words} (${view.field}) ${where}`;
+  const file = state.loadedAs?.example;
+  if (file && examples.get(file)?.text === state.loaded) {
+    return `${exampleTitle(file).replace(/\s*\b[23]D\b/, "")} ${flat ? "2D" : "3D"} · ${what}`;
+  }
+  return `${what[0].toUpperCase()}${what.slice(1)}${flat ? ", in 2D" : ""}`;
 }
 
 /// A colour map the pictures are drawn in (`name`, by default the page's), as colourMaps()

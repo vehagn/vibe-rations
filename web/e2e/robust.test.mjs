@@ -517,7 +517,7 @@ test("a 2D grid shows its x–z plane, SH and kind, and gets a disc for a sphere
     await lib.waitStep(page, 100);
     await page.click("#run");
     await lib.waitStatus(page, "Paused", { since: mark });
-    assert.equal(await page.textContent("#section-title"), "vz in 2D, on the x–z plane");
+    assert.equal(await page.textContent("#section-title"), "Vertical velocity (vz) on the x–z plane, in 2D");
     const colours = await lib.canvasColours(page, "#section");
     assert.ok(colours > 100, `the xz section shows ${colours} colours: no wavefield`);
     // Back to a 3D run, the planes across y come back, and vy is no longer SH.
@@ -626,7 +626,7 @@ test("an example starts where its first snapshot looks", SLOW, () =>
       assert.deepEqual(await view(), { field: "vz", plane: "xy", position: "0", label: "z = 0 m" });
       // Its title comes with its first picture, after the set-up.
       await page.waitForFunction(() => document.querySelector("#section-title").textContent !== "Wavefield", null, { timeout: 10_000 });
-      assert.equal(await page.textContent("#section-title"), "vz on the xy plane at z = 0 m");
+      assert.equal(await page.textContent("#section-title"), "Layered 3D · vertical velocity (vz) on the xy plane at z = 0 m");
       // Its layers: faster rock below, which the key says is darker. No source on this plane.
       const key = await page.$$eval("#key li", (items) => items.map((i) => i.textContent));
       assert.deepEqual(key, ["receivers", "darker band: absorbing layers", "darker: faster rock"]);

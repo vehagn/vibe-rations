@@ -163,7 +163,9 @@ just web-e2e       # those, then the page in headless Chromium (under a minute)
   axis of the examples' sections (2D, wider than 2 km, Marmousi2's, a 3D surface) and of the
   gather in one unit, given in its title (plot.js's `lengthAxis`: "depth (km)" over bare
   numbers, never "1000 m" beside "2 km"), the y title within 16 px of its widest label, and no
-  label touching another, on a phone too.
+  label touching another, on a phone too; a first look's words (a subtitle that doesn't say
+  3D over a 2D run, the title in words, the picture's time live and in the replay) and on a
+  phone the first clause of "Look for" above the run bar.
 - `web/e2e/limit.test.mjs` runs only with `WEB_E2E_HEAVY=1` (it takes 4 GiB in one
   browser, too much beside the other tests on CI's runners): the threaded page sets up and
   steps a run 7 MB under the limit, and refuses one 3 MB over it. Run it after a change to
@@ -329,7 +331,11 @@ util.js's `writeText` only when their text changes; the status dot's pulse stops
   one too (its text is the list's from `loadExample` on, so the estimate that comes before
   the list is sized is kept as its `peak`). Under
   the description (`describe`: the first paragraph), `#example-look` shows the example's
-  `# Look for:` paragraph. The FWI tab offers `#fwi-load-example` (the sphere-inversion
+  `# Look for:` paragraph, and on a phone `#section-look` its first clause under the section,
+  on the first screen. The section's title says what it shows in words (`sectionTitle`:
+  "Explosion 2D · vertical velocity (vz) on the x–z plane", the example's name only while its
+  text is unedited) and `#section-time` the time of the picture on the screen, the replay's
+  too. The FWI tab offers `#fwi-load-example` (the sphere-inversion
   example) when its estimate is over the limit or the model is in files.
 - **Draw nothing nobody sees:** the page sends `live: false` while it is hidden
   (`visibilitychange`) as well as with Live pictures off, and a `view` without a gather

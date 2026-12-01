@@ -267,6 +267,17 @@ textarea {
   text-transform: uppercase;
 }
 
+/* Under the section on a phone, the first of what to look for. */
+.look.brief {
+  margin-top: 10px;
+}
+
+@media (min-width: 861px) {
+  .look.brief {
+    display: none;
+  }
+}
+
 /* An inversion too large for the page, and a smaller one to load instead. */
 .instead {
   display: flex;
@@ -396,6 +407,18 @@ input[type="range"] {
 figcaption {
   margin-bottom: 6px;
   color: var(--muted);
+}
+
+/* The section's title, wrapping in its column, and the time of its picture at the right. */
+.title-row {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: baseline;
+  gap: 12px;
+}
+
+.title-row #section-title {
+  color: var(--ink);
 }
 
 canvas {

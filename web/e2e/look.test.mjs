@@ -301,3 +301,44 @@ test("on a phone the section's axes keep their labels apart too", SLOW, () =>
     },
   ),
 );
+
+test("a first look says what the picture is: the example and its field in words, and its time", SLOW, () =>
+  withPage("first-words", {}, async (page) => {
+    await lib.waitReady(page);
+    // Not "3D" alone over a 2D run.
+    assert.match(await page.textContent(".brand p"), /\b2D\b/);
+    await lib.waitUntil(page, "the section's title", () => document.querySelector("#section-title").textContent !== "Wavefield");
+    assert.equal(await page.textContent("#section-title"), "Explosion 2D · vertical velocity (vz) on the x–z plane");
+    assert.equal(await page.textContent("#section-time"), "t = 0.000 s");
+    // The time is the picture's, live and in the replay.
+    const mark = await lib.statusMark(page);
+    await page.click("#run");
+    await lib.waitStep(page, 200);
+    await page.click("#run");
+    await lib.waitStatus(page, "Paused", { since: mark });
+    const live = parseFloat((await page.textContent("#section-time")).slice(4));
+    assert.ok(live > 0.1, `the picture's time reads ${live} s at step 200 or later`);
+    assert.equal((await page.textContent("#stat-time")).split(" /")[0], live.toFixed(3));
+    await page.$eval("#scrub", (input) => {
+      input.value = "0";
+      input.dispatchEvent(new Event("input", { bubbles: true }));
+    });
+    assert.equal(await page.textContent("#section-time"), "t = 0.000 s");
+    // On a wide screen the sidebar says what to look for, beside the picture.
+    assert.ok(await page.isHidden("#section-look"));
+    assert.ok(await page.isVisible("#example-look"));
+  }),
+);
+
+test("on a phone the first screen says what to look for, under the picture", SLOW, () =>
+  withPage("first-words-phone", { context: { ...lib.playwright().devices["iPhone 13"], deviceScaleFactor: 1 } }, async (page) => {
+    await lib.waitReady(page);
+    assert.ok(await page.isVisible("#section-look"));
+    assert.match(await page.textContent("#section-look-text"), /^the P wave's circle growing from the source$/);
+    // Above the run bar on the first screen, with the title.
+    const [look, bar, title] = await Promise.all([box(page, "#section-look"), box(page, "#run-bar"), box(page, "#section-title")]);
+    assert.ok(look.bottom <= bar.top, `"Look for" ends at ${look.bottom}, under the run bar at ${bar.top}`);
+    assert.match(await page.textContent("#section-title"), /^Explosion 2D · vertical velocity/);
+    assert.ok(title.top >= 0 && title.bottom <= bar.top);
+  }),
+);

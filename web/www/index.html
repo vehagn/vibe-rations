@@ -4,7 +4,7 @@
     <meta charset="utf-8">
     <meta name="viewport" content="width=device-width, initial-scale=1">
     <title>vibe-rations</title>
-    <meta name="description" content="3D elastic seismic waves, simulated in your browser with WebAssembly.">
+    <meta name="description" content="Seismic waves in 2D and 3D, simulated in your browser with WebAssembly.">
     <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Cpath d='M2 16h5l3-9 5 18 4-14 3 8 2-3h6' fill='none' stroke='%23d1495b' stroke-width='3' stroke-linejoin='round'/%3E%3C/svg%3E">
     <link rel="stylesheet" href="style.css">
     <script type="module" src="app.js"></script>
@@ -13,7 +13,7 @@
     <header>
       <div class="brand">
         <h1>vibe-rations</h1>
-        <p>3D elastic waves, computed in your browser</p>
+        <p>Seismic waves in 2D and 3D, computed in your browser</p>
       </div>
       <span id="status" class="status" data-kind="busy" role="status" aria-live="polite">Loading the solver…</span>
     </header>
@@ -345,7 +345,8 @@
 
       <div id="views" class="views">
         <figure class="panel">
-          <figcaption id="section-title">Wavefield</figcaption>
+          <!-- What the picture is, in words (the example, the field, the plane), and when. -->
+          <figcaption class="title-row"><span id="section-title">Wavefield</span> <output id="section-time" title="The time of the picture"></output></figcaption>
           <div class="stage">
             <canvas id="section" class="section"></canvas>
             <!-- Over the picture while there is a run to start or resume. -->
@@ -360,6 +361,9 @@
             <p id="legend-caption" class="caption"></p>
           </div>
           <ul id="key" class="key" hidden></ul>
+          <!-- On a phone the example's "Look for" is a long way down: what to watch first comes
+               with the picture. -->
+          <p id="section-look" class="look brief" hidden><strong>Look for</strong> <span id="section-look-text"></span></p>
           <!-- Back through the run's pictures, or round them in a loop, while it is paused or
                once it is done: under the picture's scale and key, which belong to the picture,
                and in no colour of the data's, so that it doesn't read as part of the scale. -->

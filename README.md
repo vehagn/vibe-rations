@@ -90,7 +90,9 @@ mode) the pictures are drawn in a dark colour map, blue and red out of the panel
 rather than the command line's blue, white and red. The list of examples gives each one's
 size ("Explosion 2D · 6.8 k nodes · 1.19 MiB"; the memory of one whose model is in files
 once it has been set up), and an example says what to look for in its run (its `# Look for:`
-paragraph).
+paragraph; on a phone its first words come under the picture). The section's title says what
+it shows in words, "Explosion 2D · vertical velocity (vz) on the x–z plane", and the time of
+the picture beside it.
 The visitor's computer does all the work, in a Web Worker; the server only hands out files,
 so it costs next to nothing to host.
 
