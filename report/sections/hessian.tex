@@ -239,7 +239,7 @@ preconditioner's norm, capped at 0.9. It is loose while the gradient falls slowl
 when it falls fast. We ran 24 such steps, at 20\% from every side and at both contrasts from
 the top.
 
-\newcommand{\hdbudget}[4]{#1 & #2 & \csname hd#4\endcsname{#2_#3_work} &
+\newcommand{\hdbudget}[4]{#1 & \csname hd#4\endcsname{#2_#3_work} &
   \csname hd#4T\endcsname{#2_#3_vp_error}, \csname hd#4T\endcsname{#2_#3_vs_error} &
   \csname hd#4T\endcsname{#2_#3_fixed_vp_error}, \csname hd#4T\endcsname{#2_#3_fixed_vs_error} &
   \csname hd#4T\endcsname{#2_#3_lbfgs_vp_error}, \csname hd#4T\endcsname{#2_#3_lbfgs_vs_error}}
