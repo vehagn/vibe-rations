@@ -1,17 +1,17 @@
-    2.05 MiB  wavefield: 9 arrays on the padded grid
-    1.83 MiB  material: 8 arrays on the padded grid
-     351 KiB  model: vp, vs and rho
-     879 KiB  absorbing layers' memory
-    3.36 KiB  sources' pre-warped time series
-      60 KiB  traces
-    5.08 MiB  the adjoint's solver, the same again
-      60 KiB  observed traces
-      60 KiB  residuals
-      26 MiB  checkpoints: 9, every 26 steps, of the wavefield and layers' memory
-      18 MiB  a replayed segment: 27 copies of the velocities
-    3.65 MiB  correlation sums: 8 per padded node, in double precision
-     234 KiB  illumination: Σ|v|² per node, in double precision
-    2.74 MiB  forward and adjoint strains: 12 arrays on the padded grid
-      62 MiB  at most, plus a few MiB
-      36 MiB  at most with --reconstruct
+      74 MiB  wavefield: 9 arrays on the padded grid
+      66 MiB  material: 8 arrays on the padded grid
+      20 MiB  model: vp, vs and rho
+      52 MiB  absorbing layers' memory
+      13 KiB  sources' pre-warped time series
+     241 KiB  traces
+     213 MiB  the adjoint's solver, the same again
+     241 KiB  observed traces
+     241 KiB  residuals
+    2.10 GiB  checkpoints: 17, every 51 steps, of the wavefield and layers' memory
+    1.26 GiB  a replayed segment: 52 copies of the velocities
+     132 MiB  correlation sums: 8 per padded node, in double precision
+      14 MiB  illumination: Σ|v|² per node, in double precision
+      99 MiB  forward and adjoint strains: 12 arrays on the padded grid
+    4.01 GiB  at most, plus a few MiB
+    1.53 GiB  at most with --reconstruct
       15 GiB  available now
