@@ -47,8 +47,9 @@ on, e.g.\ reciprocity and the gradients. Lastly, \cref{sec:benchmarks} places th
 beside published work.
 
 \Cref{sec:hessian} then puts the solver to use on a question of its own, namely whether the
-Hessian adds information to an inversion, and what. \Cref{sec:conclusion} gathers what
-follows and what limits it.
+Hessian adds information to an inversion, and what. On a disk, steps on the exact Hessian
+give no better model than L-BFGS for the same work. Its columns show instead how $\vs$ and
+$\rho$ trade off. \Cref{sec:conclusion} gathers what follows and what limits it.
 
 The solver is still being developed, so an account of its accuracy typed by hand would be
 out of date at the next commit. This report is generated instead. Each table, figure, and
@@ -121,6 +122,20 @@ at it.
     The same on the \qty{100}{m} grid of the codes which first ran the test &
       \lohpct{loh1/narrow100_em_mean} and \lohpct{loh1/narrow100_pm_mean} &
       \ref{sec:benchmarks:loh1}\\
+    \addlinespace
+    \multicolumn{3}{@{}l}{\emph{What the Hessian adds}}\\
+    Error in $\vs$ on a disk at a contrast of 20\%, seen from every side, after the same
+      work by L-BFGS, truncated Gauss--Newton, and truncated full Newton &
+      \valnum[round-mode=places,round-precision=2]{hessian/disk-edges/20_lbfgs_vs_error_at_budget},
+      \valnum[round-mode=places,round-precision=2]{hessian/disk-edges/20_gn_vs_error_at_budget},
+      and
+      \valnum[round-mode=places,round-precision=2]{hessian/disk-edges/20_newton_vs_error_at_budget}
+      & \ref{sec:hessian:models}\\
+    Correlation of $\vs$ and $\rho$ in the Gauss--Newton Hessian at the disk, seen from
+      every side and from the top &
+      \valnum[round-mode=places,round-precision=2]{hessian/disk-edges/2_start_gn_vs_rho} and
+      \valnum[round-mode=places,round-precision=2]{hessian/disk-top/2_start_gn_vs_rho} &
+      \ref{sec:hessian:columns}\\
     \addlinespace
     \multicolumn{3}{@{}l}{\emph{The scheme and its use}}\\
     Fewer nodes at order \val{numerics/stencils/order} than at order 4 in 3D, for the same

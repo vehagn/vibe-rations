@@ -7,10 +7,10 @@
 In a smooth medium the solver reproduces closed-form solutions to within
 \vpct{full-space/explosion_percent_most}, and the identities which an inversion rests on
 hold to round-off. It is least accurate at a free surface and at interfaces. This section
-gathers what follows from the results of \cref{sec:verification,sec:benchmarks}, and what
-limits them. It adds no result of its own.
+gathers what follows from the results of \cref{sec:verification,sec:benchmarks,sec:hessian},
+and what limits them. It adds no result of its own.
 
-Three things follow for full waveform inversion. The first is that the gradient is that of
+Four things follow for full waveform inversion. The first is that the gradient is that of
 the simulation. The adjoint run is the transpose of the forward run to
 \vsci{identities/dot_product}, and the gradient agrees with finite differences to within
 \vsci{identities/gradient} (\cref{sec:verification:adjoint}). An optimiser built on the
@@ -39,6 +39,18 @@ The third is that a change to the solver can be judged by numbers. Every value i
 report comes from an experiment which can be rerun. A change therefore shows up as a
 difference in the report's own tables (\cref{sec:reproducibility}).
 
+The fourth is that, on a disk, the exact Hessian buys no better model than L-BFGS for the
+same work. At a contrast of 20\% seen from every side, L-BFGS recovers $\vs$ to an error of
+\valnum[round-mode=places,round-precision=2]{hessian/disk-edges/20_lbfgs_vs_error_at_budget},
+and truncated Gauss--Newton to
+\valnum[round-mode=places,round-precision=2]{hessian/disk-edges/20_gn_vs_error_at_budget}
+(\cref{sec:hessian:models}). What the Hessian adds is the coupling of the parameters, which
+L-BFGS never states. Its columns tie $\vs$ to $\rho$ at a correlation of
+\valnum[round-mode=places,round-precision=2]{hessian/disk-edges/2_start_gn_vs_rho} from every
+side (\cref{sec:hessian:columns}).
+% TODO(Vegard): what this means for the research question, i.e. whether and where the
+% Hessian is worth its cost, is yours to say.
+
 These results come with caveats, and the free surface is the largest. At
 \vnum{lamb/coarse_points_per_wavelength} points per Rayleigh wavelength the solver misfits
 Lamb's problem by up to \vpct{lamb/mirror_coarse_percent_most}. This error falls at an
@@ -56,6 +68,10 @@ with an independent reference, and the solver's traces tend to a limit a few per
 that reference (\cref{sec:benchmarks:loh1}). We do not know whether the difference is the
 solver's or the reference's. The solver's elastic inversions of Marmousi2 do not yet match
 the published ones either (\cref{sec:benchmarks:inversion}).
+
+The Hessian's verdict rests on one small target in a homogeneous start, in 2D, with
+boundaries which absorb. A free surface, a 3D target, or a layered model may change it
+(\cref{sec:hessian:open}).
 
 Lastly, the checks leave gaps, which \cref{sec:verification:limits} lists. No closed form
 covers a heterogeneous 3D model. We have measured neither the error of an interface which
