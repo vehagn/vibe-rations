@@ -228,7 +228,21 @@
 \newcommand{\builddate}{unknown}
 \newif\ifbuilddirty
 
-\newcommand{\missing}[1]{\textcolor{vrred}{\textbf{[?\,\detokenize{#1}]}}}
+% A missing value names its key in the text. In a table the key would set the column's width
+% and squeeze the rest, so there it is a bare mark, and the caption's source names the
+% experiment.
+\newif\ifvrintable
+\AddToHook{env/tabular/begin}{\vrintabletrue}
+\AddToHook{env/tabularx/begin}{\vrintabletrue}
+% In the text the key may break after a slash or an underscore.
+\ExplSyntaxOn
+\cs_new_protected:Npn \vrbreakablekey #1
+  {
+    \str_map_inline:nn {#1}
+      { ##1 \str_if_eq:nnT {##1} {/} { \allowbreak } \str_if_eq:nnT {##1} {_} { \allowbreak } }
+  }
+\ExplSyntaxOff
+\newcommand{\missing}[1]{\textcolor{vrred}{\textbf{\ifvrintable[?]\else[?\,\vrbreakablekey{#1}]\fi}}}
 \def\vrcurrent{current}
 \DeclareRobustCommand{\statusmark}[1]{%
   \edef\vrstatus{#1}\ifx\vrstatus\vrcurrent current\else\textcolor{vrred}{\textbf{#1}}\fi}
