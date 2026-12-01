@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Draws Marmousi2 as the solver's grid holds it, for the report's pictures of the models:
 the sections `just marmousi2` makes at 25 m (examples/marmousi2/25m and 25m-smooth), as small
-PNGs in the report's colours, with a depth profile through the middle of the central part.
+PNGs in viridis, the report's colour map for models, with a depth profile through the middle of the central part.
 
     python3 report/experiments/benchmarks/models.py <data directory>
 """
@@ -40,7 +40,7 @@ values.update({"nx": nx, "nz": nz, "extent_x": (nx - 1) * SPACING, "extent_z": (
 for name, rows in fields.items():
     scale = fields[name.removesuffix("_start")]
     lo, hi = min(map(min, scale)), max(map(max, scale))
-    reportlib.write_png(data / f"marmousi2_{name}.png", rows, lo, hi)
+    reportlib.write_png(data / f"marmousi2_{name}.png", rows, lo, hi, "viridis")
     if not name.endswith("_start"):
         values[f"{name}_min"], values[f"{name}_max"] = lo, hi
 

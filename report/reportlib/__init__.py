@@ -103,10 +103,23 @@ def write_values(directory: Path | str, values: dict, digits: int = 6) -> None:
     path.write_text(json.dumps(rounded, indent=2, ensure_ascii=False) + "\n")
 
 
-# The report's colour maps, as report/preamble.tex defines them for pgfplots (`vrdiverging`,
-# `vrsequential`), so a PNG drawn here matches a colour bar drawn there.
+# The report's colour maps, as report/preamble.tex defines them for pgfplots, so a PNG drawn
+# here matches a colour bar drawn there: `viridis` for models (pgfplots' own viridis, whose
+# stops these are), `diverging` for signed fields, differences and gradients, drawn
+# symmetric about zero (`vrdiverging`: ColorBrewer's RdBu, blue negative), and `sequential`
+# for magnitudes (`vrsequential`).
 COLORMAPS = {
-    "diverging": [(0x1B, 0x64, 0xBE), (0xEF, 0xEF, 0xEF), (0xD6, 0x3A, 0x3B)],
+    "viridis": [
+        (68, 1, 84), (72, 23, 105), (71, 42, 122), (67, 61, 132), (61, 78, 138),
+        (53, 94, 141), (46, 109, 142), (41, 123, 142), (35, 137, 141), (31, 151, 139),
+        (33, 165, 133), (46, 179, 124), (70, 192, 111), (101, 203, 94), (137, 213, 72),
+        (176, 221, 47), (216, 226, 25), (253, 231, 37),
+    ],
+    "diverging": [
+        (0x05, 0x30, 0x61), (0x21, 0x66, 0xAC), (0x43, 0x93, 0xC3), (0x92, 0xC5, 0xDE),
+        (0xD1, 0xE5, 0xF0), (0xF7, 0xF7, 0xF7), (0xFD, 0xDB, 0xC7), (0xF4, 0xA5, 0x82),
+        (0xD6, 0x60, 0x4D), (0xB2, 0x18, 0x2B), (0x67, 0x00, 0x1F),
+    ],
     "sequential": [(0xF4, 0xF8, 0xFE), (0x9D, 0xC8, 0xF7), (0x25, 0x7D, 0xE0), (0x0E, 0x3D, 0x7E)],
 }
 

@@ -139,19 +139,22 @@ experiment's hashes were first made at commit \commit{c4adf5a}. They have been m
 after each change to the solver's sources since, most recently at
 \expcommit{reproducibility/determinism}. Git records no change in either file.
 
-Across machines the last digits can differ, though. The repository's notes in
-\file{AGENTS.md} record two such cases. Between Linux and macOS the time step differed in
+Across machines the last digits used to differ. The repository's notes in \file{AGENTS.md}
+record two such cases. Between two Linux machines the C library was the cause. It picks its
+versions of the exponential, the sine, and the cosine by the processor's instruction set, and
+the time step differed in its last bit. Between Linux and macOS the time step also differed in
 its last bit, and the traces agreed to $6 \times 10^{-12}$ of their peak instead of bit for
 bit.
 
-Between two Linux machines the C library was the cause. It picks its versions of the
-exponential, the sine, and the cosine by the processor's instruction set, and the time step
-again differed in its last bit. A GPU takes its time step from its host, so its results
-follow the host's.
+The solver now takes those functions from a library of its own, the same code on every
+machine (\cref{sec:numerics:backends}). Since then the example \file{examples/layered.toml}
+writes the same files in the cloud container and on two Linux machines with different
+processors, on the CPU and on the card of each, as the research log records. No Mac has been
+tried since the change.
 
-The six significant digits of the committed files hide most of such a difference. A rerun
-elsewhere should still be expected to agree in its leading digits, and not to produce
-identical files.
+A rerun on another Linux machine should therefore give identical files. On macOS we do not
+know yet. There the six significant digits of the committed files would hide most of a
+difference in the last bit.
 
 \subsection{The experiments}
 \label{sec:reproducibility:experiments}
