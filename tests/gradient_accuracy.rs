@@ -21,6 +21,7 @@
 
 mod common;
 
+use std::path::PathBuf;
 use std::time::Instant;
 
 use common::report::{self, Report};
@@ -492,9 +493,72 @@ fn profile(p: &Problem, h: f64, o: &Outcome, main: usize) -> [Vec<f64>; 4] {
     ]
 }
 
+/// The wave's own kernel on the whole plane through source and receiver, as rows of the
+/// offset along the path and across it from the midpoint, the solver's, the exact one at the
+/// nodes, the exact one as the grid samples the model, and whether the point is compared
+/// (1) or lies within half a dominant wavelength of the source or receiver (0, where the
+/// exact kernels are singular and left at 0). Kernels are over the exact one's largest
+/// magnitude among the compared points.
+fn plane(p: &Problem, h: f64, o: &Outcome, main: usize) -> Vec<[f64; 6]> {
+    let centre = midpoint(p);
+    let clear: Vec<bool> = o
+        .points
+        .iter()
+        .map(|x| selected(p, *x, Region::Plane))
+        .collect();
+    let compared: Vec<[f64; 3]> = o
+        .points
+        .iter()
+        .zip(&clear)
+        .filter(|(_, c)| **c)
+        .map(|(x, _)| *x)
+        .collect();
+    let m = medium();
+    let of = |k: Vec<[f64; 3]>| -> Vec<f64> {
+        k.into_iter()
+            .map(|k| velocity_kernels(&m, k)[main])
+            .collect()
+    };
+    let exact = of(p.kernels(&compared, 1e-3));
+    let sampled = of(p.grid_kernels(&compared, h, 1e-3));
+    let top = exact.iter().fold(0.0f64, |m, v| m.max(v.abs()));
+    let mut next = exact.iter().zip(&sampled);
+    o.points
+        .iter()
+        .zip(&o.kernels)
+        .zip(&clear)
+        .map(|((x, k), &c)| {
+            let (e, s) = if c {
+                next.next().unwrap()
+            } else {
+                (&0.0, &0.0)
+            };
+            [
+                x[0] - centre[0],
+                x[1] - centre[1],
+                k[main] / top,
+                e / top,
+                s / top,
+                if c { 1.0 } else { 0.0 },
+            ]
+        })
+        .collect()
+}
+
+/// Where outputs go that only the experiment's script reads: the generator's raw directory,
+/// or beside the study's tables when it isn't running.
+fn raw_dir(data: &Report) -> PathBuf {
+    let dir = std::env::var_os("VIBE_RATIONS_REPORT_RAW")
+        .map(PathBuf::from)
+        .unwrap_or_else(|| data.dir().join("raw"));
+    std::fs::create_dir_all(&dir).expect("a directory for the raw outputs");
+    dir
+}
+
 /// The default scheme (order 8, optimised coefficients, C = 0.85, the time error removed) on
 /// grids from 3.5 to 8.7 points per shortest S wavelength. The report's experiment
-/// `verification/kernels`: its table, the kernels across the path on the coarsest grid, and
+/// `verification/kernels`: its table, the kernels across the path on the coarsest grid, the
+/// S wave's on the whole plane there (into the raw directory, for `kernels.py` to draw), and
 /// the numbers its text quotes.
 #[test]
 #[ignore = "a study, not a check: run with `just gradient-accuracy`"]
@@ -510,6 +574,11 @@ fn by_grid_spacing() {
         "fine_points_per_wavelength",
         SHORTEST / SPACINGS[SPACINGS.len() - 1],
     );
+    data.value("plane_half_length", PAD + 0.5 * L);
+    data.value("plane_half_width", HALF);
+    data.value("source_offset", -0.5 * L);
+    data.value("receiver_offset", 0.5 * L);
+    data.value("left_out_radius", 0.5 * DOMINANT);
     for wave in [Wave::S, Wave::P] {
         let (main, name) = main_parameter(wave);
         let reference = reference(wave);
@@ -565,6 +634,17 @@ fn by_grid_spacing() {
                         ("sampled", &sampled),
                     ],
                 );
+                if wave == Wave::S {
+                    let rows = plane(&p, h, &o, main);
+                    let mut text = String::from("x,y,solver,exact,sampled,compared\n");
+                    for r in &rows {
+                        let cells: Vec<String> = r.iter().map(|v| format!("{v:e}")).collect();
+                        text += &cells.join(",");
+                        text.push('\n');
+                    }
+                    std::fs::write(raw_dir(&data).join("plane-S.csv"), text)
+                        .expect("the plane's kernels");
+                }
             }
         }
         // The order at which the difference from the exact kernels at the nodes falls: the
