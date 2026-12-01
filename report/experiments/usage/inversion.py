@@ -46,7 +46,15 @@ facts = json.loads((raw / "gradient" / "gradient.json").read_text())
 (_, _, _), g = reportlib.load_npy(raw / "gradient" / "grad_vs.npy")
 plane = [[at(g, i, j, k) for i in range(nx)] for k in range(nz)]
 peak, peak_k, peak_i = max((abs(plane[k][i]), k, i) for k in range(nz) for i in range(nx))
-reportlib.write_png(data / "gradient_vs.png", plane, -peak, peak, "diverging", 8)
+# Next to the sources the gradient is tens of times larger than anywhere the inversion may
+# change the model, and on its own scale the sphere would hardly show. So the picture's colours
+# stop at the largest value at or below the fixed depth, outside the layers, and saturate above.
+shown = max(
+    abs(plane[k][i])
+    for k in range(math.ceil(fixed / h), nz - width)
+    for i in range(width, nx - width)
+)
+reportlib.write_png(data / "gradient_vs.png", plane, -shown, shown, "diverging", 8)
 in_sphere = max(
     (abs(plane[k][i]), plane[k][i]) for k in range(nz) for i in range(nx) if inside(i, j, k)
 )[1]
@@ -161,6 +169,11 @@ reportlib.write_values(
         "gradient_vs_peak_z": peak_k * h,
         # The gradient's largest value at the sphere's nodes, signed, against that peak.
         "gradient_vs_sphere_percent": 100 * in_sphere / peak,
+        # How far the picture's colours reach, against the peak; and the sphere's value on
+        # the picture's scale.
+        "gradient_vs_shown_percent": 100 * shown / peak,
+        "gradient_vs_peak_over_shown": peak / shown,
+        "gradient_vs_sphere_shown": in_sphere / shown,
         "forward_memory_mib": run["memory_bytes"] / 2**20,
         "gradient_memory_mib": facts["memory_bytes"] / 2**20,
         "gradient_checkpoint_every": facts["checkpoint_every"],

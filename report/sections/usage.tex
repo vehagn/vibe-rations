@@ -303,10 +303,9 @@ model.
 
 The gradient of a misfit says how the fit between simulated and observed traces changes when
 the model changes at a node (\cref{sec:theory:adjoint}). In this section's example, the
-gradient with respect to $\vs$ is negative in a sphere which the starting model lacks, at
-\valqty[round-mode=places,round-precision=0]{usage/inversion/gradient_vs_sphere_percent}%
-{\percent} of its largest size. We first set up a true and a starting model, before we make
-observed traces and compute the gradient.
+gradient with respect to $\vs$ is negative in a sphere which the starting model lacks,
+though it is largest next to the sources. We first set up a true and a starting model, before
+we make observed traces and compute the gradient.
 
 To compute a gradient we need observed traces, a model to start from, and one survey for
 both. Two configurations kept beside this section's experiment provide them. The true model
@@ -345,11 +344,15 @@ files, and \code{gradient.json} with the misfit.
 
 Raising $\vs$ inside the sphere brings the starting model closer to the true one, so the
 gradient with respect to $\vs$ should be negative there. \Cref{fig:usage:gradient} shows
-that it is, at \valqty[round-mode=places,round-precision=0]%
-{usage/inversion/gradient_vs_sphere_percent}{\percent} of its largest size. The largest
-values lie around the sources, though, where the wavefield is strongest. A step straight
-down this gradient would mostly change the model next to the sources. The inversion below
-therefore preconditions the gradient and holds the shallow part of the model fixed.
+that it is. Its largest values lie around the sources, though, where the wavefield is
+strongest. There it is
+\valnum[round-mode=places,round-precision=0]{usage/inversion/gradient_vs_peak_over_shown} times
+its largest size below \valqty{usage/inversion/fixed_above}{m}, where the figure's colours
+stop.
+
+A step straight down this gradient would mostly change the model next to the sources. The
+inversion below therefore preconditions the gradient and holds the model above
+\valqty{usage/inversion/fixed_above}{m} fixed.
 
 \begin{figure}[htb]
   \centering
@@ -359,7 +362,8 @@ therefore preconditions the gradient and holds the shallow part of the model fix
         xmin=\val{usage/inversion/image_xmin}, xmax=\val{usage/inversion/image_xmax},
         ymin=\val{usage/inversion/image_zmin}, ymax=\val{usage/inversion/image_zmax},
         colorbar, colormap name=vrdiverging, point meta min=-1, point meta max=1,
-        colorbar style={ylabel={$\partial\chi/\partial\vs$ over its largest size},
+        colorbar style={ylabel={$\partial\chi/\partial\vs$ over its largest below
+          \valqty{usage/inversion/fixed_above}{m}},
           ytick={-1,-0.5,0,0.5,1}},
       ]
       \addplot graphics[
@@ -369,20 +373,26 @@ therefore preconditions the gradient and holds the shallow part of the model fix
       \draw[black, line width=0.7pt]
         (axis cs:\val{usage/inversion/sphere_x},\val{usage/inversion/sphere_z})
         circle [radius=\val{usage/inversion/sphere_plane_radius}];
-      \addplot[only marks, mark=triangle*, mark size=2.5pt, black] coordinates {
+      \addplot[only marks, mark=triangle*, mark size=2.5pt, black, mark options={fill=white}] coordinates {
         (\val{usage/inversion/source_1_x},\val{usage/inversion/source_depth})
         (\val{usage/inversion/source_2_x},\val{usage/inversion/source_depth})};
       \draw[black, densely dashed, line width=0.5pt]
         (axis cs:\val{usage/inversion/layers_x_low},\val{usage/inversion/image_zmin})
         |- (axis cs:\val{usage/inversion/layers_x_high},\val{usage/inversion/layers_z})
         -- (axis cs:\val{usage/inversion/layers_x_high},\val{usage/inversion/image_zmin});
+      \draw[black, densely dotted, line width=0.5pt]
+        (axis cs:\val{usage/inversion/layers_x_low},\val{usage/inversion/fixed_above})
+        -- (axis cs:\val{usage/inversion/layers_x_high},\val{usage/inversion/fixed_above});
     \end{axis}
   \end{tikzpicture}
   \caption{The gradient of the misfit with respect to $\vs$ at the starting model, on the
     plane of nodes at $y = \valqty{usage/inversion/plane_y}{m}$. Each square is a node, the
-    circle is the true model's sphere, the triangles are the sources, and the dashed line is
-    where the absorbing layers begin. The gradient is negative (blue) in the sphere and
-    largest next to the sources. \source{usage/inversion}}
+    circle is the true model's sphere and the triangles are the sources. The dotted line lies
+    \valqty{usage/inversion/fixed_above}{m} down, and the dashed line is where the absorbing
+    layers begin. The colours stop at the gradient's largest size below the dotted line. They
+    saturate next to the sources, where it is up to
+    \valnum[round-mode=places,round-precision=0]{usage/inversion/gradient_vs_peak_over_shown}
+    times as large. The gradient is negative (blue) in the sphere. \source{usage/inversion}}
   \label{fig:usage:gradient}
 \end{figure}
 
