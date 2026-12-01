@@ -952,16 +952,13 @@ The second-order part is the only one of the three which knows where the residua
         \draw[black, line width=0.4pt, densely dashed]
           (axis cs:\val{theory/contributions/line_from},\val{theory/contributions/line_z}) --
           (axis cs:\val{theory/contributions/line_to},\val{theory/contributions/line_z});
-        \foreach \x in {0,...,7}
-          \node[star, star points=5, fill=black, inner sep=0.9pt] at
-            (axis cs:{\val{theory/contributions/shot_first_x}
-              + \x*\val{theory/contributions/shot_spacing}},\val{theory/contributions/line_z}) {};
+        \addplot[only marks, mark=star, mark size=1.6pt, black,
+          samples=\val{theory/contributions/shots},
+          domain=0:\val{theory/contributions/shots}-1]
+          ({\val{theory/contributions/shot_first_x} + x*\val{theory/contributions/shot_spacing}},
+           {\val{theory/contributions/line_z}});
       }
-      \contributionpanel{true_vs}{title={True model, change of $\vs$}, colormap name=viridis,
-        colorbar, point meta min=-\val{theory/contributions/true_vs_percent},
-        point meta max=\val{theory/contributions/true_vs_percent},
-        colorbar style={width=2mm, tick label style={font=\scriptsize},
-          ylabel={\%}}}{}
+      \contributionpanel{true_vs}{title={True model, change of $\vs$}}{}
       \contributionpanel{gradient}{title={Gradient $\vect g$}}{}
       \contributionpanel{gauss_newton_mirror}{title={Gauss--Newton part, mirror image}}{mirror}
       \contributionpanel{gauss_newton_inside}{title={Gauss--Newton part, inside the disc}}{inside}
@@ -975,7 +972,9 @@ The second-order part is the only one of the three which knows where the residua
   \end{tikzpicture}
   \caption{The gradient and the Hessian's two parts with \val{theory/contributions/shots} shots (stars)
     on the receivers' line (dashed), in $\vs$. Top left is the true model's change from the
-    homogeneous start, and top right the gradient there. Below are the Gauss--Newton and
+    homogeneous start (\valqty[round-mode=places,round-precision=0]%
+    {theory/contributions/true_vs_percent}{\percent} lower in the disc, in viridis), and top
+    right the gradient there. Below are the Gauss--Newton and
     second-order parts of the product with a change of $\vs$ at the dotted circles, at the
     mirror image (left) and inside the disc (right). The model is held above the grey line.
     Signed panels are blue where negative, and each row is on one scale, symmetric about
@@ -1001,6 +1000,9 @@ Gauss--Newton Hessian and corrects for the survey lighting the model unevenly
 miss, and at what cost, is an open question. The products of \cref{sec:numerics:hessian}
 are our tool for examining it.
 
+We postulate that we can use the extra information provided by the Hessian to draw better
+conclusions about parameter crosstalk, and give error estimates on the inversion.
+
 \Cref{fig:theory:steps} gives a first look, with one step each from the start of
 \cref{fig:theory:contributions}. The first step of L-BFGS goes down the preconditioned
 gradient, scaled by a line search, and leaves
@@ -1025,7 +1027,7 @@ step costs \val{theory/contributions/products} Hessian products more than the st
     \begin{groupplot}[
         group style={group size=3 by 1, horizontal sep=0.6em,
           x descriptions at=edge bottom, y descriptions at=edge left},
-        xz section, width=0.36\linewidth,
+        xz section, width=0.35\linewidth,
         xmin=\val{theory/contributions/x_min}, xmax=\val{theory/contributions/x_max},
         ymin=\val{theory/contributions/z_min}, ymax=\val{theory/contributions/z_max},
         xtick={500,1000,1500}, ytick={400,800},
@@ -1053,7 +1055,7 @@ step costs \val{theory/contributions/products} Hessian products more than the st
       \steppanel{full}{title={Full Hessian\\misfit
         \valqty[round-mode=places,round-precision=0]%
         {theory/contributions/step_full_misfit_percent}{\percent}},
-        colorbar, colorbar style={width=2mm, tick label style={font=\scriptsize},
+        colorbar, colorbar style={width=2mm, y dir=normal, tick label style={font=\scriptsize},
           ylabel={Change of $\vs$ (\%)}}}
     \end{groupplot}
   \end{tikzpicture}
@@ -1067,8 +1069,6 @@ step costs \val{theory/contributions/products} Hessian products more than the st
     \source{theory/contributions}}
   \label{fig:theory:steps}
 \end{figure}
-\forvegard{The research question about the Hessian, in your own words: what you want to know
-  that it adds, and why that matters.}
 
 \subsection{Requirements on the numerics}
 \label{sec:theory:asks}
