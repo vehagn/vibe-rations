@@ -136,6 +136,7 @@ A missing value or experiment prints as a red **[? name]** rather than stopping 
   program's name; listings in the styles `shell`, `toml`, `rust`, `python` and `output`, and
   `\lstinputlisting[style=toml]{\repo/examples/explosion.toml}` to show a file as it is.
 - **Boxes:** `keybox` for a point worth remembering, `trybox` for something to try,
-  `\pending{...}` for text still to be written (it shows in the PDF).
+  `\pending{...}` for text still to be written (it shows in the PDF), and `\forvegard{...}` for a
+  passage only the author can write: a box in the PDF saying what it should settle.
 - **Claims:** a number in the text is a `\val`, or stands next to the experiment it came
   from. "Bit for bit" is claimed only where a test or an experiment checked it.

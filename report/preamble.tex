@@ -159,6 +159,12 @@
 \newtcolorbox{trybox}[1][]{enhanced,breakable,colback=vraqua!5,colframe=vraqua!60!black,
   boxrule=0.5pt,arc=1.5pt,left=6pt,right=6pt,top=5pt,bottom=5pt,fonttitle=\bfseries,
   title={Try it},#1}
+% A passage the author writes himself: a box in the PDF that says what it should settle, so he
+% can find it. Replace the call with the passage once it is written.
+\newtcolorbox{vrforauthor}{enhanced,breakable,colback=vrorange!7,colframe=vrorange!85!black,
+  boxrule=0.6pt,arc=1.5pt,left=6pt,right=6pt,top=4pt,bottom=4pt,fonttitle=\bfseries\small,
+  title={For Vegard to write}}
+\newcommand{\forvegard}[1]{\begin{vrforauthor}\small #1\end{vrforauthor}}
 % Text still to be written: visible in the PDF, so nobody takes a stub for a section.
 \newcommand{\pending}[1]{\par\noindent\textcolor{vrorange!85!black}{\itshape
   [Still to be written: #1]}\par}
