@@ -1035,9 +1035,12 @@ doesn't show.
   over the first half of their runs; reciprocity $\le 5.3 \times 10^{-7}$; the dot-product
   test $\le 6.6 \times 10^{-8}$; gradients against finite differences $\le 3.5 \times 10^{-5}$
   ($v_s$; rebuilt the same); the rebuilt wavefield $\le 1.0 \times 10^{-6}$; Born
-  $\le 8.1 \times 10^{-5}$ and its transpose $\le 9.9 \times 10^{-8}$; the Hessian's product
-  $\le 3.5 \times 10^{-5}$; the inversion's gradient $1.7 \times 10^{-6}$ and its products'
-  asymmetry $\le 3.0 \times 10^{-8}$. With Taylor coefficients: 0.002–0.006% (near exact
+  $\le 9.8 \times 10^{-5}$ and its transpose $\le 1.7 \times 10^{-7}$; the Hessian's product
+  $\le 3.8 \times 10^{-5}$ (the three were $8.1 \times 10^{-5}$, $9.9 \times 10^{-8}$ and
+  $3.5 \times 10^{-5}$ before set-up took its maths from `libm`, which moved the
+  walls-and-water case's last bits: round-off and the extrapolation's error, not the scheme);
+  the inversion's gradient $1.7 \times 10^{-6}$ and its products' asymmetry
+  $\le 3.0 \times 10^{-8}$. With Taylor coefficients: 0.002–0.006% (near exact
   for these long waves), 0.001–0.008%, 2.53%, the same layers, $\le 7 \times 10^{-7}$. With
   the time error kept at $C = 0.3$ (the default before): 0.07–0.19%, 0.03–0.09%, 2.40%,
   $3.9 \times 10^{-4}$, $2.1 \times 10^{-3}$ and $1.9 \times 10^{-6}$; with cubic receivers

@@ -5738,11 +5738,19 @@ moved in their last digits. The drain's residue at order 8 moved in its fourth (
 10,000 steps), and the 2D and 3D orders by at most 0.005. Lamb with the slope, the
 interface, the time study and the kernels' finest grid moved in their fifth or sixth. The
 identities' 2D
-walls-and-water case moved most, as round-off and the extrapolation's error do: Born's ρ
-$8.1 \times 10^{-5}$ to $9.8 \times 10^{-5}$, its transpose $9.9 \times 10^{-8}$ to
-$1.7 \times 10^{-7}$, the Hessian's product $3.5 \times 10^{-5}$ to $3.8 \times 10^{-5}$, and
-the block against the products $7.2 \times 10^{-8}$ to $1.7 \times 10^{-7}$ (each above the
-number in its test's doc comment; every test passes). On gauss's card the velocity traces'
+walls-and-water case moved most: Born's ρ $8.1 \times 10^{-5}$ to $9.8 \times 10^{-5}$,
+its transpose $9.9 \times 10^{-8}$ to $1.7 \times 10^{-7}$, the Hessian's product
+$3.5 \times 10^{-5}$ to $3.8 \times 10^{-5}$, and the block's Born-against-adjoint term
+$7.2 \times 10^{-8}$ to $1.7 \times 10^{-7}$ of the products' (the whole block
+$5.7 \times 10^{-8}$ to $1.1 \times 10^{-7}$). Its gradient check moved too, both ways
+($v_p$ $2.8 \times 10^{-6}$ to $4.5 \times 10^{-6}$, $v_s$ $2.4 \times 10^{-6}$ to
+$1.1 \times 10^{-7}$). These checks measure round-off in single precision (the transposes,
+the block) or the extrapolation's error (ρ's plain differences stall at about $10^{-4}$), so
+new last bits in the set-up move them by factors which mean nothing about the scheme. Every
+test passes with room (the tolerances are $5 \times 10^{-4}$, $10^{-6}$ and
+$2 \times 10^{-6}$). Since `libm` is a deliberate change which trades these baselines for
+others, AGENTS.md's 2D baselines and the tests' doc comments now record the numbers before
+and after it. On gauss's card the velocity traces'
 hashes moved, the same through the CPU, CUDA and OpenCL, and all 40 comparisons and seven
 card tests still pass.
 

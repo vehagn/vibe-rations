@@ -1911,10 +1911,12 @@ fn hessian_check(label: &str, pml: usize, config: &dyn Fn([f64; 3]) -> String) {
 ///
 /// Measured, ‖block - products‖ / ‖products‖ over the matrix: order 8, the Hessian 6.8e-8
 /// and the term 6.7e-8; walls and water 2.1e-7 and 3.1e-8; in 2D 1.2e-7 and 2.7e-8, and
-/// 5.7e-8 and 7.2e-8. The block's own asymmetry 3.7e-9 and 2.0e-9 (1.5e-9 and 6.8e-9 in
-/// 2D), against the products' few 10⁻⁷: its second-order part is B + Bᵀ by construction, and
-/// JᵀWJ inner products in double precision. Gauss–Newton is 0.77 and 2.6 of the Hessian
-/// apart (0.64 and 0.15 in 2D), so the second-order part is large here.
+/// 1.1e-7 and 1.7e-7 (5.7e-8 and 7.2e-8 before the set-up took its maths from `libm` and
+/// moved its last bits). The block's own asymmetry 3.7e-9 and 2.0e-9 (1.5e-9 and 4.3e-9 in
+/// 2D, the latter 6.8e-9 before `libm`), against the products' few 10⁻⁷: its second-order
+/// part is B + Bᵀ by construction, and JᵀWJ inner products in double precision. Gauss–Newton
+/// is 0.77 and 2.6 of the Hessian apart (0.64 and 0.15 in 2D), so the second-order part is
+/// large here.
 #[test]
 fn the_hessian_between_nodes_is_the_products() {
     hessian_block_check(
@@ -2671,7 +2673,9 @@ fn the_adjoint_run_is_the_transpose_of_the_forward_run_in_2d() {
 /// and every source lie in the plane, and the walls-and-water force along y drives SH.
 ///
 /// Measured, extrapolated, down the gradient: order 8 vp 1.8e-6, vs 3.5e-5, ρ 3.2e-7 (rebuilt
-/// 1.8e-6, 3.5e-5, 3.0e-7); walls and water vp 2.8e-6, vs 2.4e-6, ρ 5.8e-6.
+/// 1.8e-6, 3.5e-5, 3.0e-7); walls and water vp 4.5e-6, vs 1.1e-7, ρ 2.0e-6, which were
+/// 2.8e-6, 2.4e-6, 5.8e-6 before the set-up took its maths from `libm` (`src/maths.rs`) and
+/// moved its last bits.
 #[test]
 fn the_gradient_matches_finite_differences_in_2d() {
     gradient_check(
@@ -2729,7 +2733,9 @@ fn the_rebuilt_wavefield_follows_the_run_in_2d() {
 
 /// [`the_born_run_is_the_derivative_and_the_gradient_its_transpose`] in 2D. Measured (vp, vs,
 /// ρ): order 8 2.9e-5, 7.9e-6, 6.1e-5, the transposes 2.1e-8, 4.6e-8, 2.2e-8; walls and water
-/// 1.5e-5, 1.9e-5, 8.1e-5, and 3.4e-8, 2.6e-8, 9.9e-8.
+/// 1.3e-5, 1.3e-5, 9.8e-5, and 2.4e-9, 1.9e-8, 1.7e-7. Those were 1.5e-5, 1.9e-5, 8.1e-5,
+/// and 3.4e-8, 2.6e-8, 9.9e-8 before the set-up took its maths from `libm` (`src/maths.rs`)
+/// and moved its last bits.
 #[test]
 fn the_born_run_is_the_derivative_and_the_gradient_its_transpose_in_2d() {
     born_check("2D, order 8", 8, &|sphere| {
@@ -2742,7 +2748,9 @@ fn the_born_run_is_the_derivative_and_the_gradient_its_transpose_in_2d() {
 
 /// [`the_hessian_product_is_the_gradients_derivative`] in 2D. Measured (vp, vs, ρ): order 8
 /// 1.8e-5, 3.4e-6, 1.6e-5, with the Gauss–Newton product 1.0e-1, 4.0e-2, 4.5e-2 apart; walls
-/// and water 3.3e-6, 4.6e-6, 3.5e-5, and 2.1e-2, 3.4e-2, 4.6e-2 apart.
+/// and water 4.1e-6, 5.5e-6, 3.8e-5, and 2.1e-2, 3.4e-2, 4.6e-2 apart. Walls and water were
+/// 3.3e-6, 4.6e-6, 3.5e-5 before the set-up took its maths from `libm` (`src/maths.rs`) and
+/// moved its last bits.
 #[test]
 fn the_hessian_product_is_the_gradients_derivative_in_2d() {
     hessian_check("2D, order 8", 8, &|sphere| {
