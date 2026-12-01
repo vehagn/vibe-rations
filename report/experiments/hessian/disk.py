@@ -5,7 +5,8 @@ report's Hessian section reads.
     python3 report/experiments/hessian/disk.py reduce {raw} {data} <survey>
 
 `<survey>` is `edges` or `top`: its eight cases (2% and 20%; L-BFGS, truncated Gauss-Newton,
-truncated full Newton, Hessian columns) and `disk_costs`, which times each kind of run so that
+truncated full Newton, Hessian columns), the two Newton kinds again with smaller, adaptive inner
+budgets (`gn5`, `newton5`: at 20% from the edges, at both contrasts from the top), and `disk_costs`, which times each kind of run so that
 the cases' work is counted on one scale, in gradient runs per shot. `run` starts the cases at
 once, each on `<threads>` threads, and fails if any does.
 
@@ -14,6 +15,8 @@ Written by `reduce`:
   target (the disk and 100 m about it) and over every free node;
 - `equal-work.csv`: each case's scores at the smallest final work among a survey and contrast's
   three methods, interpolated in the work between iterations;
+- `adaptive.csv`: each adaptive case's last scores, and the fixed budget's and L-BFGS's at the
+  same work (their last, if they stop short of it);
 - `blocks.csv`: the 3 x 3 Hessian blocks between the parameters' bumps at each point, as
   diagonals and correlations;
 - `model-<case>-<p>.png`: each inversion's last model, r = m/m0 - 1 of p in the free square,
@@ -38,12 +41,15 @@ import reportlib  # noqa: E402
 CONTRASTS = {"2": 0.02, "20": 0.2}
 METHODS = ["lbfgs", "gn", "newton"]
 PARAMETERS = ["vp", "vs", "rho"]
+# The contrasts each survey's Newton steps also run with smaller, adaptive inner budgets.
+ADAPTIVE = {"edges": ["20"], "top": ["2", "20"]}
 # The free square around the disk: nodes 40 to 120 of the 161 along x and z.
 LO, HI = 40, 121
 
 
 def cases(survey: str) -> list[str]:
-    return [f"{survey}_{c}_{m}" for c in CONTRASTS for m in METHODS + ["psf"]]
+    fixed = [f"{survey}_{c}_{m}" for c in CONTRASTS for m in METHODS + ["psf"]]
+    return fixed + [f"{survey}_{c}_{m}5" for c in ADAPTIVE[survey] for m in ("gn", "newton")]
 
 
 def run(raw: Path, survey: str, threads: int) -> None:
@@ -92,60 +98,84 @@ def crop(values, nx: int) -> list[list[float]]:
     return [[values[k * nx + i] for i in range(LO, HI)] for k in range(LO, HI)]
 
 
+HEADER = ["work", "misfit"] + [f"target_{s}" for s in SCORES] + [f"free_{s}" for s in SCORES]
+
+
+def track(raw: Path, data: Path, case: str, key: str, contrast: float, costs: dict,
+          values: dict) -> list[list[float]]:
+    """One inversion's rows, written as `<case>.csv`, its last values under `key` and its last
+    model's pictures."""
+    lines = history(raw, case)
+    first = lines[0]["misfit"]
+    rows = [
+        [work(l, lines[0], costs), l["misfit"] / first]
+        + [l["target"][s] for s in SCORES]
+        + [l["free"][s] for s in SCORES]
+        for l in lines
+    ]
+    reportlib.write_csv(data / f"{case}.csv", HEADER, rows)
+    last = rows[-1]
+    values[f"{key}_iterations"] = lines[-1]["iteration"]
+    values[f"{key}_work"] = last[0]
+    values[f"{key}_misfit_percent"] = 100 * last[1]
+    for s, v in zip(SCORES, last[2:7]):
+        values[f"{key}_{s}"] = v
+    if not key.endswith("lbfgs"):
+        inner = [l["extra"]["more"]["inner"] for l in lines[1:] if "more" in l["extra"]]
+        values[f"{key}_negative_curvature"] = sum(i["negative_curvature"] for i in inner)
+    # The last model, scaled by the contrast.
+    model = raw / case / f"model-{lines[-1]['iteration']}"
+    if not model.exists():
+        kept = sorted((p for p in (raw / case).glob("model-*")),
+                      key=lambda p: int(p.name.split("-")[1]))
+        model = kept[-1]
+    for p in PARAMETERS:
+        shape, v = reportlib.load_npy(model / f"{p}.npy")
+        nx = shape[-1]
+        start = {"vp": 3000.0, "vs": 1732.0, "rho": 2500.0}[p]
+        rel = [(x / start - 1.0) / contrast for x in v]
+        reportlib.write_png(data / f"model-{case}-{p}.png", crop(rel, nx), -1.0, 1.0,
+                            "diverging", scale=2)
+    return rows
+
+
 def reduce(raw: Path, data: Path, survey: str) -> None:
     costs = json.loads((raw / "costs" / "costs.json").read_text())
     values: dict[str, object] = {
         f"cost_{k}_gradients": costs[k] / costs["gradient"]
         for k in ("forward", "gauss_newton", "full")
     }
-    header = ["work", "misfit"] + [f"target_{s}" for s in SCORES] + [f"free_{s}" for s in SCORES]
-    table = []
+    table, tracks = [], {}
     for c, contrast in CONTRASTS.items():
-        tracks = {}
-        for m in METHODS:
-            case = f"{survey}_{c}_{m}"
-            lines = history(raw, case)
-            first = lines[0]["misfit"]
-            rows = [
-                [work(l, lines[0], costs), l["misfit"] / first]
-                + [l["target"][s] for s in SCORES]
-                + [l["free"][s] for s in SCORES]
-                for l in lines
-            ]
-            reportlib.write_csv(data / f"{case}.csv", header, rows)
-            tracks[m] = rows
-            last = rows[-1]
-            key = f"{c}_{m}"
-            values[f"{key}_iterations"] = lines[-1]["iteration"]
-            values[f"{key}_work"] = last[0]
-            values[f"{key}_misfit_percent"] = 100 * last[1]
-            for s, v in zip(SCORES, last[2:7]):
-                values[f"{key}_{s}"] = v
-            if m != "lbfgs":
-                inner = [l["extra"]["more"]["inner"] for l in lines[1:] if "more" in l["extra"]]
-                values[f"{key}_negative_curvature"] = sum(i["negative_curvature"] for i in inner)
-            # The last model, scaled by the contrast.
-            model = raw / case / f"model-{lines[-1]['iteration']}"
-            if not model.exists():
-                kept = sorted((p for p in (raw / case).glob("model-*")),
-                              key=lambda p: int(p.name.split("-")[1]))
-                model = kept[-1]
-            for p in PARAMETERS:
-                shape, v = reportlib.load_npy(model / f"{p}.npy")
-                nx = shape[-1]
-                start = {"vp": 3000.0, "vs": 1732.0, "rho": 2500.0}[p]
-                rel = [(x / start - 1.0) / contrast for x in v]
-                reportlib.write_png(data / f"model-{case}-{p}.png", crop(rel, nx), -1.0, 1.0,
-                                    "diverging", scale=2)
-        budget = min(rows[-1][0] for rows in tracks.values())
+        tracks[c] = {m: track(raw, data, f"{survey}_{c}_{m}", f"{c}_{m}", contrast, costs, values)
+                     for m in METHODS}
+        budget = min(rows[-1][0] for rows in tracks[c].values())
         values[f"{c}_budget"] = budget
-        for m, rows in tracks.items():
+        for m, rows in tracks[c].items():
             r = at_work(rows, budget)
             table.append([survey, c, m, budget, r[1]] + r[2:7])
             for s, v in zip(SCORES, r[2:7]):
                 values[f"{c}_{m}_{s}_at_budget"] = v
     reportlib.write_csv(data / "equal-work.csv",
                         ["survey", "contrast", "method", "work", "misfit"] + SCORES, table)
+
+    # The smaller, adaptive inner budgets against the fixed one and L-BFGS at the same work.
+    table = []
+    for c in ADAPTIVE[survey]:
+        for m in ("gn", "newton"):
+            rows = track(raw, data, f"{survey}_{c}_{m}5", f"{c}_{m}5", CONTRASTS[c], costs,
+                         values)
+            w = rows[-1][0]
+            fixed, lbfgs = at_work(tracks[c][m], w), at_work(tracks[c]["lbfgs"], w)
+            table.append([survey, c, m, w] + rows[-1][2:5] + fixed[2:5] + lbfgs[2:5]
+                         + [int(w > tracks[c]["lbfgs"][-1][0])])
+            for s, f, l in zip(SCORES[:3], fixed[2:5], lbfgs[2:5]):
+                values[f"{c}_{m}5_fixed_{s}"] = f
+                values[f"{c}_{m}5_lbfgs_{s}"] = l
+    reportlib.write_csv(data / "adaptive.csv",
+                        ["survey", "contrast", "method", "work"]
+                        + [f"{k}_{s}" for k in ("adaptive", "fixed", "lbfgs") for s in SCORES[:3]]
+                        + ["lbfgs_ended"], table)
 
     rows = []
     for c in CONTRASTS:
