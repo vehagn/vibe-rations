@@ -11,12 +11,15 @@ export const NARROW_MARGIN = { left: 56, right: 22, top: 10, bottom: 40 };
 export const marginFor = (width) => (width < NARROW ? NARROW_MARGIN : MARGIN);
 
 /// Makes a canvas as tall as an image of this aspect needs at its width, within limits, so
-/// there's no empty band under a wide section.
+/// there's no empty band under a wide section. Beside the sidebar (a laptop's screen, wider
+/// than 860 px) at most 52% of the window's height, so that the gather under it starts on the
+/// first screen (at 1440 × 900 its first third of a second, where the 2D explosion's hyperbola
+/// is); 65% when the pictures have the width to themselves.
 export function fitHeight(canvas, aspect) {
   const width = canvas.getBoundingClientRect().width;
   const m = marginFor(width);
   const fit = (width - m.left - m.right) / aspect + m.top + m.bottom;
-  const max = Math.min(window.innerHeight * 0.65, 680);
+  const max = Math.min(window.innerHeight * (window.innerWidth > 860 ? 0.52 : 0.65), 680);
   canvas.style.height = `${Math.round(Math.max(180, Math.min(max, fit)))}px`;
 }
 

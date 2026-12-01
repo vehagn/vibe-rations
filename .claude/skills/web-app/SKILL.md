@@ -165,7 +165,10 @@ just web-e2e       # those, then the page in headless Chromium (under a minute)
   numbers, never "1000 m" beside "2 km"), the y title within 16 px of its widest label, and no
   label touching another, on a phone too; a first look's words (a subtitle that doesn't say
   3D over a 2D run, the title in words, the picture's time live and in the replay) and on a
-  phone the first clause of "Look for" above the run bar.
+  phone the first clause of "Look for" above the run bar; at 1440 × 900 and 1366 × 768, as
+  the 2D explosion plays, at least 30% of the gather on the first screen (plot.js's
+  `fitHeight` gives the section at most 52% of the window's height beside the sidebar, 65%
+  on a phone, and the header's name and subtitle share a line there).
 - `web/e2e/limit.test.mjs` runs only with `WEB_E2E_HEAVY=1` (it takes 4 GiB in one
   browser, too much beside the other tests on CI's runners): the threaded page sets up and
   steps a run 7 MB under the limit, and refuses one 3 MB over it. Run it after a change to

@@ -342,3 +342,23 @@ test("on a phone the first screen says what to look for, under the picture", SLO
     assert.ok(title.top >= 0 && title.bottom <= bar.top);
   }),
 );
+
+test("on a laptop's screen the gather starts on the first screen, under the section", SLOW, async () => {
+  // The 2D explosion's gather, as it plays by itself (its scale and key under the section):
+  // its hyperbola from 0.1 s at the middle, over 0.6 s; 30% of the canvas shows its top.
+  for (const viewport of [
+    { width: 1440, height: 900 },
+    { width: 1366, height: 768 },
+  ]) {
+    await withPage(`gather-fold-${viewport.width}`, { viewport, autoplay: true }, async (page) => {
+      await lib.waitReady(page);
+      await lib.waitUntil(page, "the scale and key", () => !document.querySelector("#section-legend").hidden && !document.querySelector("#key").hidden);
+      const gather = await box(page, "#gather");
+      const shown = (viewport.height - gather.top) / gather.height;
+      assert.ok(shown >= 0.3, `${(100 * shown).toFixed(0)}% of the gather is on the first screen at ${viewport.width} × ${viewport.height}`);
+      // The section still the larger: most of the first screen's height.
+      const section = await box(page, "#section");
+      assert.ok(section.height >= 0.5 * viewport.height, `the section is ${section.height} px tall`);
+    });
+  }
+});

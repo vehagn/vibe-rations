@@ -83,6 +83,15 @@ header {
   color: var(--muted);
 }
 
+/* On a wide screen the name and what it is share a line: the height goes to the pictures. */
+@media (min-width: 861px) {
+  .brand {
+    display: flex;
+    align-items: baseline;
+    gap: 14px;
+  }
+}
+
 .status {
   display: inline-flex;
   align-items: center;
@@ -637,7 +646,7 @@ button.loop[aria-pressed="true"] {
   justify-items: stretch;
   gap: 0;
   width: min(100% - 32px, 400px);
-  margin: 8px auto 0;
+  margin: 4px auto 0;
   padding: 0 26px;
 }
 
@@ -689,7 +698,7 @@ button.loop[aria-pressed="true"] {
   flex-wrap: wrap;
   justify-content: center;
   gap: 4px 16px;
-  margin: 6px 0 0;
+  margin: 4px 0 0;
   padding: 0;
   list-style: none;
   color: var(--muted);
