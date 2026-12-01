@@ -10,7 +10,7 @@ use crate::grid::Grid;
 use crate::receiver::Component;
 use crate::source::{Mechanism, Wavelet, double_couple};
 
-#[derive(Debug, Clone, Deserialize)]
+#[derive(Debug, Clone, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
 pub struct Config {
     pub grid: GridConfig,
@@ -35,6 +35,12 @@ pub struct Config {
 impl Config {
     pub fn from_toml(text: &str) -> Result<Self> {
         Ok(toml::from_str(text)?)
+    }
+
+    /// The configuration written out, for another process to read back with
+    /// [`Config::from_toml`] as the same configuration, every number to the bit.
+    pub fn to_toml(&self) -> Result<String> {
+        Ok(toml::to_string(self)?)
     }
 
     pub fn load(path: &Path) -> Result<Self> {
@@ -63,7 +69,7 @@ pub fn shot_dir(s: usize) -> String {
     format!("shot-{s:03}")
 }
 
-#[derive(Debug, Clone, Deserialize)]
+#[derive(Debug, Clone, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
 pub struct GridConfig {
     /// Nodes along x, y and z. One along y makes a 2D run in the x–z plane (plane strain:
@@ -74,7 +80,7 @@ pub struct GridConfig {
     pub spacing: Spacing,
 }
 
-#[derive(Debug, Clone, Copy, Deserialize)]
+#[derive(Debug, Clone, Copy, Deserialize, Serialize)]
 #[serde(untagged)]
 pub enum Spacing {
     Uniform(f64),
@@ -97,7 +103,7 @@ impl GridConfig {
     }
 }
 
-#[derive(Debug, Clone, Deserialize)]
+#[derive(Debug, Clone, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
 pub struct TimeConfig {
     /// Simulated time, in seconds.
@@ -121,7 +127,7 @@ pub fn default_courant(order: usize, remove_time_dispersion: bool) -> f64 {
     }
 }
 
-#[derive(Debug, Clone, Deserialize)]
+#[derive(Debug, Clone, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
 pub struct BoundaryConfig {
     /// Thickness of the absorbing layers, in nodes.
@@ -188,7 +194,7 @@ fn default_pml_sponge() -> f64 {
 }
 
 /// The numerical scheme.
-#[derive(Debug, Clone, Deserialize)]
+#[derive(Debug, Clone, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
 pub struct SchemeConfig {
     /// Order of the staggered spatial derivatives: 2, 4, ..., 16. Eighth order with the time
@@ -242,7 +248,7 @@ fn default_order() -> usize {
 }
 
 /// The elastic model: horizontal layers or `.npy` files, then optional spheres on top.
-#[derive(Debug, Clone, Deserialize)]
+#[derive(Debug, Clone, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
 pub struct ModelConfig {
     #[serde(default, rename = "layer")]
@@ -282,7 +288,7 @@ pub enum Interfaces {
 }
 
 /// A layer from depth `top` down to the next layer's top. Speeds in m/s, density in kg/m³.
-#[derive(Debug, Clone, Deserialize)]
+#[derive(Debug, Clone, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
 pub struct LayerConfig {
     pub top: f64,
@@ -292,7 +298,7 @@ pub struct LayerConfig {
 }
 
 /// `.npy` arrays of shape (nz, ny, nx), float32 or float64, relative to the configuration.
-#[derive(Debug, Clone, Deserialize)]
+#[derive(Debug, Clone, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
 pub struct ModelFiles {
     pub vp: PathBuf,
@@ -300,7 +306,7 @@ pub struct ModelFiles {
     pub rho: PathBuf,
 }
 
-#[derive(Debug, Clone, Deserialize)]
+#[derive(Debug, Clone, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
 pub struct SphereConfig {
     pub center: [f64; 3],
@@ -315,7 +321,7 @@ pub struct SphereConfig {
 /// The wavelet is the moment rate of a moment-tensor source and the force of a force
 /// source. A Ricker wavelet peaks at 1, so its amplitude is the peak moment rate (N·m/s) or
 /// force (N); a Gaussian has unit area, so its amplitude is the final moment (N·m) or impulse.
-#[derive(Debug, Clone, Deserialize)]
+#[derive(Debug, Clone, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
 pub struct SourceConfig {
     /// Position in metres, anywhere on the grid: between nodes the source spreads onto the
@@ -355,7 +361,7 @@ impl SourceConfig {
     }
 }
 
-#[derive(Debug, Clone, Deserialize)]
+#[derive(Debug, Clone, Deserialize, Serialize)]
 #[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
 pub enum WaveletConfig {
     /// Peak frequency `frequency`; centred at `delay` seconds, by default 1.2 / frequency.
@@ -378,7 +384,7 @@ impl WaveletConfig {
 }
 
 /// Moment-tensor components in N·m (or N·m/s with a Ricker wavelet).
-#[derive(Debug, Clone, Default, Deserialize)]
+#[derive(Debug, Clone, Default, Deserialize, Serialize)]
 #[serde(deny_unknown_fields, default)]
 pub struct MomentConfig {
     pub xx: f64,
@@ -390,7 +396,7 @@ pub struct MomentConfig {
 }
 
 /// A shear dislocation, angles in degrees (Aki & Richards; x north, y east, z down).
-#[derive(Debug, Clone, Deserialize)]
+#[derive(Debug, Clone, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
 pub struct DoubleCoupleConfig {
     pub strike: f64,
@@ -399,7 +405,7 @@ pub struct DoubleCoupleConfig {
     pub m0: f64,
 }
 
-#[derive(Debug, Clone, Deserialize)]
+#[derive(Debug, Clone, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
 pub struct ReceiversConfig {
     #[serde(default = "default_components")]
@@ -425,7 +431,7 @@ fn default_components() -> Vec<Component> {
 }
 
 /// `count` receivers evenly spaced from `from` to `to`, both included.
-#[derive(Debug, Clone, Deserialize)]
+#[derive(Debug, Clone, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
 pub struct LineConfig {
     pub from: [f64; 3],
@@ -433,7 +439,7 @@ pub struct LineConfig {
     pub count: usize,
 }
 
-#[derive(Debug, Clone, Deserialize)]
+#[derive(Debug, Clone, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
 pub struct PointConfig {
     pub position: [f64; 3],
@@ -464,7 +470,7 @@ impl ReceiversConfig {
     }
 }
 
-#[derive(Debug, Clone, Deserialize)]
+#[derive(Debug, Clone, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
 pub struct SnapshotConfig {
     pub field: Component,
@@ -481,7 +487,7 @@ pub struct SnapshotConfig {
     pub clip: Option<f64>,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize, Serialize)]
 #[serde(rename_all = "lowercase")]
 pub enum PlaneKind {
     Xy,
@@ -521,7 +527,7 @@ impl PlaneKind {
     }
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize, Serialize)]
 #[serde(rename_all = "lowercase")]
 pub enum Format {
     Png,
@@ -872,7 +878,7 @@ fn default_water_level() -> f64 {
     1e-3
 }
 
-#[derive(Debug, Clone, Deserialize)]
+#[derive(Debug, Clone, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
 pub struct OutputConfig {
     /// Where results go, relative to the working directory.
@@ -902,6 +908,37 @@ fn default_record_every() -> usize {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Every example, and every shot of it, reads back from its TOML as itself: a worker
+    /// process gets an inversion's shots this way.
+    #[test]
+    fn configurations_read_back_as_written() {
+        let mut read = 0;
+        for entry in walk(Path::new(concat!(env!("CARGO_MANIFEST_DIR"), "/examples"))) {
+            let cfg = Config::load(&entry).unwrap();
+            let shots = (0..cfg.sources.len()).map(|s| cfg.shot(s).unwrap());
+            for c in std::iter::once(cfg.clone()).chain(shots) {
+                let text = c.to_toml().unwrap();
+                let back = Config::from_toml(&text).unwrap_or_else(|e| panic!("{e:#}\n{text}"));
+                assert_eq!(format!("{back:?}"), format!("{c:?}"), "{}", entry.display());
+            }
+            read += 1;
+        }
+        assert!(read >= 10, "only {read} examples");
+    }
+
+    fn walk(dir: &Path) -> Vec<std::path::PathBuf> {
+        let mut found = Vec::new();
+        for e in fs::read_dir(dir).unwrap() {
+            let path = e.unwrap().path();
+            if path.is_dir() {
+                found.extend(walk(&path));
+            } else if path.extension().is_some_and(|x| x == "toml") {
+                found.push(path);
+            }
+        }
+        found
+    }
 
     const MINIMAL: &str = r#"
         [grid]

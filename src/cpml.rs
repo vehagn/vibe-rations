@@ -5,6 +5,7 @@
 //! (the "slab"): the first `lo` and the last `hi` nodes along the axis, in that order.
 
 use crate::grid::Grid;
+use crate::maths;
 use crate::simd::Arithmetic;
 
 /// How the layers damp.
@@ -47,7 +48,7 @@ pub fn layer_widths(grid: &Grid, width: usize, free_surface: bool) -> [(usize, u
 /// thick: 1e-2 for 5 nodes, 1e-3 for 10, 1e-4 for 20.
 pub fn default_reflection(width: usize) -> f64 {
     let w = width.max(2) as f64;
-    10f64.powf(-((w.log10() - 1.0) / 2f64.log10() + 3.0))
+    maths::powf(10f64, -((maths::log10(w) - 1.0) / maths::log10(2f64) + 3.0))
 }
 
 /// Coefficients for each node in a slab.
@@ -103,7 +104,7 @@ impl CpmlAxis {
                 .reflection
                 .unwrap_or_else(|| default_reflection(width));
             let thickness = width as f64 * h;
-            let d0 = -(settings.power + 1.0) * settings.vp_max * r.ln() / (2.0 * thickness);
+            let d0 = -(settings.power + 1.0) * settings.vp_max * maths::ln(r) / (2.0 * thickness);
             push(&mut node, at_node / width as f64, d0, dt, settings);
             push(&mut half, at_half / width as f64, d0, dt, settings);
         }
@@ -139,7 +140,7 @@ impl CpmlAxis {
                 Some(s) => {
                     // d x³ rises later than d itself, which reflects less.
                     let x = self.node.x[s] as f64;
-                    (-sponge * self.node.d[s] as f64 * x.powi(3) * dt).exp() as f32
+                    maths::exp(-sponge * self.node.d[s] as f64 * x.powi(3) * dt) as f32
                 }
                 None => 1.0,
             })
@@ -241,11 +242,11 @@ fn update<A: Arithmetic>(d: &mut [f32], psi: &mut [f32], a: &[f32], b: &[f32], i
 /// Appends the coefficients at normalised depth `x` into the layer (0 at its inner edge).
 fn push(p: &mut Profile, x: f64, d0: f64, dt: f64, s: &PmlSettings) {
     let x = x.clamp(0.0, 1.0);
-    let xp = x.powf(s.power);
+    let xp = maths::powf(x, s.power);
     let d = d0 * xp;
     let kappa = 1.0 + (s.kappa_max - 1.0) * xp;
     let alpha = s.alpha_max * (1.0 - x);
-    let b = (-(d / kappa + alpha) * dt).exp();
+    let b = maths::exp(-(d / kappa + alpha) * dt);
     let a = if d > 0.0 {
         d * (b - 1.0) / (kappa * (d + kappa * alpha))
     } else {

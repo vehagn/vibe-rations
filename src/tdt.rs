@@ -28,6 +28,7 @@
 //! nothing wraps round. [`Warp::apply_transpose`] is what an adjoint source needs when the
 //! misfit is measured on transformed traces.
 
+use crate::maths;
 use std::f64::consts::PI;
 
 /// A linear map from samples x(t₀ + nΔ) to samples y(t₀ + mΔ), n, m < len: y's spectrum at
@@ -50,7 +51,7 @@ impl Warp {
     /// ω′ = (2/dt) sin(ω dt/2), up to `f_max` Hz.
     pub fn to_leapfrog(dt: f64, t0: f64, interval: f64, len: usize, f_max: f64) -> Self {
         Self::new(t0, interval, len, f_max, |w| {
-            (w * dt <= PI).then(|| 2.0 / dt * (0.5 * w * dt).sin())
+            (w * dt <= PI).then(|| 2.0 / dt * maths::sin(0.5 * w * dt))
         })
     }
 
@@ -58,7 +59,7 @@ impl Warp {
     /// the input's at ω = (2/dt) arcsin(ω′ dt/2), up to `f_max` Hz.
     pub fn from_leapfrog(dt: f64, t0: f64, interval: f64, len: usize, f_max: f64) -> Self {
         Self::new(t0, interval, len, f_max, |w| {
-            (0.5 * w * dt < 1.0).then(|| 2.0 / dt * (0.5 * w * dt).asin())
+            (0.5 * w * dt < 1.0).then(|| 2.0 / dt * maths::asin(0.5 * w * dt))
         })
     }
 
@@ -178,7 +179,7 @@ struct Phasor(f64, f64);
 impl Phasor {
     /// e^{i·angle}.
     fn of(angle: f64) -> Phasor {
-        let (s, c) = angle.sin_cos();
+        let (s, c) = maths::sin_cos(angle);
         Phasor(c, s)
     }
 

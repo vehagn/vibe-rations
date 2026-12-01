@@ -474,6 +474,37 @@ arithmetic when it opens, and `run.json`'s `device` says whether it is the CPU's
 `VIBE_RATIONS_OPENCL_OPTIONS` adds to the OpenCL compiler's options. No AMD or Intel card has
 run it yet (the research log's "The GPU's kernels through OpenCL").
 
+### Over several workers and machines
+
+An inversion's shots are independent until their gradients are summed, so `invert` can hand
+them to several workers at once. `--cpu` with `--gpu` adds the machine's CPU beside its card,
+and each `--worker <command>` adds a process that the command starts, most often on another
+machine:
+
+```sh
+vibe-rations invert central.toml --gpu --cpu \
+    --worker "ssh noether vibe-rations worker --gpu"
+```
+
+`vibe-rations worker [--gpu]` takes shots from its standard input and answers on its standard
+output; the other machine needs only the same build, since the configuration and the model
+travel with the jobs. Each worker takes the next shot when it is free, unless the shots left would
+finish sooner without it, and the results are added in shot order, so the models, misfits and
+history are those of one worker, bit for bit. Every machine computes the set-up's
+transcendental functions with the same pure-Rust library (`src/maths.rs`), so their bits
+agree. The output lists which worker took each shot and how long it took.
+
+On Marmousi2's central part (5 shots, 3 iterations; the research log's "Shots spread over
+workers and machines"):
+
+| Workers | Wall time | Faster |
+|---|---|---|
+| gauss's GTX 1080 | 10:23 | 1 |
+| + gauss's CPU (`--cpu`) | 8:11 | 1.27 |
+| + noether's GTX 1080 (`--worker`, over ssh) | 6:04 | 1.71 |
+
+The Hessian's products and probes stay on the inversion's own worker.
+
 ## Remote runs
 
 A machine with more cores and memory can do the computing for both the command line and the
