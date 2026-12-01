@@ -49,6 +49,13 @@ L-BFGS never states. Its columns tie $\vs$ to $\rho$ at a correlation of
 \valnum[round-mode=places,round-precision=2]{hessian/disk-edges/2_start_gn_vs_rho} from every
 side (\cref{sec:hessian:columns}).
 
+Between the nodes of a column under a source, the Hessian is its Gauss--Newton part to about
+\valqty[round-mode=figures,round-precision=1]{hessian/between-nodes/plain_second_over_gauss_newton_pct}{\percent}
+when the boundaries absorb (\cref{sec:hessian:between-nodes}). Its second-order part sits on
+the diagonal as $-3g_a/\vp$, a node screening its own change, and grows against the
+Gauss--Newton part as the cells shrink. Where the residual is large, the curvature along the
+true change turns negative.
+
 The disk is one data point for the research question of \cref{sec:theory:hessian}. How to
 turn the Hessian's coupling into statements on crosstalk and error estimates is still open.
 

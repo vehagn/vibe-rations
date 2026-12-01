@@ -49,7 +49,8 @@ beside published work.
 \Cref{sec:hessian} then puts the solver to use on a question of its own, namely whether the
 Hessian adds information to an inversion, and what. On a disk, steps on the exact Hessian
 give no better model than L-BFGS for the same work. Its columns show instead how $\vs$ and
-$\rho$ trade off. \Cref{sec:conclusion} gathers what follows and what limits it.
+$\rho$ trade off. Between the nodes under a source, the Hessian is its Gauss--Newton part
+unless the residual is large. \Cref{sec:conclusion} gathers what follows and what limits it.
 
 The solver is still being developed, so an account of its accuracy typed by hand would be
 out of date at the next commit. This report is generated instead. Each table, figure, and
@@ -136,6 +137,11 @@ at it.
       \valnum[round-mode=places,round-precision=2]{hessian/disk-edges/2_start_gn_vs_rho} and
       \valnum[round-mode=places,round-precision=2]{hessian/disk-top/2_start_gn_vs_rho} &
       \ref{sec:hessian:columns}\\
+    Second-order part of the Hessian between the nodes under a source, against its
+      Gauss--Newton part, with absorbing layers and over a reflecting floor &
+      \valqty[round-mode=figures,round-precision=1]{hessian/between-nodes/plain_second_over_gauss_newton_pct}{\percent}
+      and \valnum[round-mode=figures,round-precision=2]{hessian/between-nodes/floor_second_over_gauss_newton}
+      times & \ref{sec:hessian:between-nodes}\\
     \addlinespace
     \multicolumn{3}{@{}l}{\emph{The scheme and its use}}\\
     Fewer nodes at order \val{numerics/stencils/order} than at order 4 in 3D, for the same

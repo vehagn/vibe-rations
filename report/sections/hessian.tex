@@ -35,8 +35,9 @@ coupling of $\vp$, $\vs$, and $\rho$?
 
 We first describe the disk, the two surveys, and the three methods. Next, we compare the
 models that the methods reach for the same work, and check that the verdict holds when the
-Newton steps solve their equations less exactly. Lastly, we read the Hessian's columns at
-the disk.
+Newton steps solve their equations less exactly. Then we read the Hessian's columns at the
+disk. Lastly, we compute the Hessian between the nodes of a column under a source. We then
+see what in it belongs to the survey, and what to the grid and the boundaries.
 \ifhessiandisk\else
 The experiments' data are not in this build, so their figures are left out.
 \fi
@@ -388,6 +389,256 @@ every side the full Hessian's diagonal of $\vs$ at the centre is negative,
 so is that of $\rho$. The full Hessian is indefinite there, which is what turned full
 Newton's first steps. From the top the two Hessians differ less, since reflections carry a
 smaller second-order part than waves passing through the disk.
+
+\subsection{The Hessian between nodes}
+\label{sec:hessian:between-nodes}
+
+% A value of the experiment hessian/between-nodes: \hbn[figures]{key}; \hbnpct{key} for a
+% fraction shown in per cent (the experiment writes it as key_pct), \hbnp for one already in
+% per cent, and \hbnsci in powers of ten.
+\providecommand{\hbn}[2][2]{\valnum[round-mode=figures,round-precision=#1]{hessian/between-nodes/#2}}
+\providecommand{\hbnpct}[2][2]{\valqty[round-mode=figures,round-precision=#1]%
+  {hessian/between-nodes/#2_pct}{\percent}}
+\providecommand{\hbnp}[2][2]{\valqty[round-mode=figures,round-precision=#1]{hessian/between-nodes/#2}{\percent}}
+\providecommand{\hbnsci}[2][2]{\valnum[round-mode=figures,round-precision=#1,
+  exponent-mode=scientific]{hessian/between-nodes/#2}}
+
+Between the nodes of a column under a source, the exact Hessian of a homogeneous survey is
+its Gauss--Newton part to about \hbnpct[1]{plain_second_over_gauss_newton}. What is left sits
+on the diagonal, where it is the gradient times a constant, and it grows as the cells shrink.
+Where the residual is large, the second-order part outgrows the Gauss--Newton part. The
+curvature along the true change then turns negative, and a Newton step has no minimum to go
+to.
+
+Products give the Hessian along one direction at a time. Between a few chosen nodes we can
+instead compute the entries themselves, split into the parts of \eqref{eq:theory:hessian}
+(\cref{sec:numerics:hessian}). This takes one forward run, one adjoint run, and one Born run
+per column, and each part comes at its own scale. The entries agree with whole products to
+\vsci{identities/hessian_block}.
+
+\paragraph{The survey.} The model is a homogeneous square \qty{1}{km} on a side, with $\vp =
+\qty{1500}{m/s}$, $\vs = \qty{1000}{m/s}$ and $\rho = \qty{1000}{kg/m^3}$. A pressure source
+with a \qty{10}{Hz} Ricker wavelet sits \qty{30}{m} under the top, at the middle, and
+pressure receivers line that depth every \qty{10}{m}. The observed data come from a disc of
+radius \qty{200}{m} at the centre, \num{100} higher in each of $\vp$, $\vs$ and $\rho$, with
+its edge smoothed over \qty{30}{m}.
+
+The grid is 2D with a spacing of \valqty{hessian/between-nodes/spacing}{m}, absorbing layers
+surround the square, and the record is
+\valqty[round-mode=places,round-precision=2]{hessian/between-nodes/duration}{s} long. The
+matrix holds the \val{hessian/between-nodes/nodes} nodes under the source in each
+parameter, which makes \val{hessian/between-nodes/columns} columns. A second version puts a
+reflecting half-space \qty{20}{m} under the square, so that the wave crosses the disc twice
+before it is recorded.
+
+The parts can be checked against closed forms in 3D, where a point scatterer's field is
+known (\cref{sec:verification:full-space}). We take a coarser 3D version of the survey, at
+\valqty{hessian/between-nodes/coarse_spacing}{m} and \qty{5}{Hz}. There the Born gathers of
+the nodes from \valqty{hessian/between-nodes/coarse_closed_from}{m} down lie within
+\hbnp{coarse_born_vp_worst_percent}, \hbnp{coarse_born_vs_worst_percent} and
+\hbnp{coarse_born_rho_worst_percent} of the point scatterer's for $\vp$, $\vs$ and $\rho$.
+The Gauss--Newton part built from them is within \hbnp{coarse_gauss_newton_percent} of the
+one built from the closed form.
+
+\paragraph{Two parts.} \Cref{fig:hessian:matrix} shows the matrix from
+\valqty{hessian/between-nodes/deep_from}{m} to \valqty{hessian/between-nodes/picture_to}{m}
+down. The Gauss--Newton part is a band along each block's diagonal, about \qty{150}{m} wide,
+which oscillates with depth. Its blocks between parameters are as strong as those within
+them. At the disc's centre the Born gathers of $\vp$ and $\rho$ correlate at
+\hbn{plain_coupling_vp_rho}, those of $\vp$ and $\vs$ at \hbn{plain_coupling_vp_vs}, and those
+of $\vs$ and $\rho$ at \hbn{plain_coupling_vs_rho}. One source and pressure receivers on one
+side can barely tell $\vp$ and $\rho$ apart there, the same coupling which \cref{sec:hessian:columns} finds at
+the disk.
+
+With absorbing layers the second-order part is \hbnpct[1]{plain_second_over_gauss_newton} of
+the Gauss--Newton part in size, and \hbnpct{plain_second_on_node_share} of it lies on the
+nodes' own entries. Over the floor the Gauss--Newton part's $\vp$ block gains a broad positive
+part. The floor's reflection crosses every node of the column, and a change of $\vp$ at any of
+them delays it alike. The residual's energy there is
+\hbn{floor_over_plain_misfit} times larger, and the second-order part is
+\hbn{floor_second_over_gauss_newton} times the Gauss--Newton part. It then fills the
+diagonals of every block with one sign.
+
+\begin{figure}[htb]
+  \centering
+  % A panel of the matrix: \matrixpanel{png}{title}{options}, with lines between the blocks.
+  \newcommand{\matrixpanel}[3]{%
+    \nextgroupplot[title={#2}, #3]
+    \addplot graphics[xmin=0, xmax=3, ymin=0, ymax=3] {\data/hessian/between-nodes/#1.png};
+    \draw[white, line width=0.4pt] (axis cs:1,0) -- (axis cs:1,3) (axis cs:2,0) -- (axis cs:2,3)
+      (axis cs:0,1) -- (axis cs:3,1) (axis cs:0,2) -- (axis cs:3,2);}
+  \begin{tikzpicture}
+    \begin{groupplot}[
+        group style={group size=2 by 2, horizontal sep=0.35cm, vertical sep=1.1cm,
+          x descriptions at=edge bottom, y descriptions at=edge left},
+        width=0.46\linewidth, axis equal image, enlargelimits=false,
+        grid=none, axis on top, y dir=reverse, xmin=0, xmax=3, ymin=0, ymax=3,
+        xtick={0.5,1.5,2.5}, ytick={0.5,1.5,2.5},
+        xticklabels={$\vp$, $\vs$, $\rho$}, yticklabels={$\vp$, $\vs$, $\rho$},
+        tick style={draw=none}, title style={font=\small},
+        colormap name=viridis, point meta min=-1, point meta max=1,
+        colorbar style={width=2.5mm, axis equal image=false, y dir=normal,
+          ytick={-1,-0.5,0,0.5,1}, yticklabels={$-1$,$-0.25$,$0$,$0.25$,$1$},
+          tick label style={font=\footnotesize}},
+      ]
+      \matrixpanel{plain-gauss-newton}{Gauss--Newton}{}
+      \matrixpanel{floor-gauss-newton}{Gauss--Newton, floor}{colorbar}
+      \matrixpanel{plain-second}{Second order, ${}\times\hbn[1]{plain_second_factor}$}{}
+      \matrixpanel{floor-second}{Second order, floor,
+        ${}\times\hbn[1]{floor_second_factor}$}{colorbar}
+    \end{groupplot}
+  \end{tikzpicture}
+  \caption{The Hessian between the nodes \valqty{hessian/between-nodes/deep_from}{m} to
+    \valqty{hessian/between-nodes/picture_to}{m} under the source, in blocks of $\vp$, $\vs$
+    and $\rho$, each running down from its top left corner. The top row is the Gauss--Newton
+    part, and the bottom row the second-order part, with absorbing layers (left) and over the
+    floor (right). The entries are in relative changes and divided by $d_a d_b$, where $d_a^2$
+    is the largest of node $a$'s three Gauss--Newton diagonal entries. The Gauss--Newton part
+    then lies within $\pm1$, and the second-order parts are multiplied by the factors in their
+    titles. The colours follow the square root of an entry's size, so that small entries
+    show. \source{hessian/between-nodes}}
+  \label{fig:hessian:matrix}
+\end{figure}
+
+\paragraph{The diagonal.} The second-order part's diagonal is the node's own change screening
+itself. A cell much smaller than a wavelength answers its own change as if the field were
+static, so a change $\delta\lambda$ acts as $\delta\lambda / (1 + \delta\lambda/(\lambda +
+2\mu))$. In $\vp$ this makes the diagonal $S_{aa} = -3 g_a / \vp$, the gradient at the node
+times a constant. \Cref{fig:hessian:diagonal} shows it for both surveys. The fitted slope is
+$\hbn[3]{plain_diagonal_slope_e3} \times 10^{-3}$ with absorbing layers and
+$\hbn[3]{floor_diagonal_slope_e3} \times 10^{-3}$ over the floor, against $-3/\vp =
+\hbn[3]{minus_three_over_vp_e3} \times 10^{-3}$.
+
+Since the constant does not depend on the cell, the diagonal says nothing about resolution.
+It grows against the Gauss--Newton diagonal as the cells shrink, as
+\cref{tab:hessian:self} shows. In 2D a node's Born gather scales with its cell's area $h^2$,
+so $G_{aa}$ falls as $h^4$ and $S_{aa}/G_{aa}$ grows as $1/h^2$. A picture of the matrix
+therefore has a diagonal which depends on the grid. Matrices from different grids compare as
+densities: $g_a\,\Delta t/h^2$ for the gradient, $X_{ab}\,\Delta t/h^4$ between different
+nodes, and $S_{aa}\,\Delta t/h^2$ for a node with itself.
+
+\begin{table}[htb]
+  \centering\small
+  \begin{tabular}{@{}lcccc@{}}
+    \toprule
+    Spacing & \qty{20}{m} & \qty{10}{m} & \qty{5}{m} & \qty{2.5}{m} \\
+    \midrule
+    Slope of $S_{aa}$ on $g_a$ ($10^{-3}$\,s/m) & \hbn[3]{self_h20_slope_e3} &
+      \hbn[3]{self_h10_slope_e3} & \hbn[3]{self_h5_slope_e3} & \hbn[3]{self_h2_5_slope_e3} \\
+    Median $\lvert S_{aa}\rvert / G_{aa}$ & \hbn{self_h20_over_gauss_newton} &
+      \hbn{self_h10_over_gauss_newton} & \hbn{self_h5_over_gauss_newton} &
+      \hbn{self_h2_5_over_gauss_newton} \\
+    \bottomrule
+  \end{tabular}
+  \caption{The second-order part's diagonal for $\vp$ on four grids, with absorbing layers,
+    on the nodes from \valqty{hessian/between-nodes/trial_column_from}{m} to
+    \valqty{hessian/between-nodes/trial_column_to}{m} every
+    \valqty{hessian/between-nodes/trial_column_step}{m}. The slope tends to $-3/\vp =
+    \hbn[3]{minus_three_over_vp_e3} \times 10^{-3}$\,s/m. \source{hessian/between-nodes}}
+  \label{tab:hessian:self}
+\end{table}
+
+\paragraph{Along the true change.} The matrix shows the Hessian between nodes, but a step
+moves many nodes at once. Along the change from the start to the true model, $\vect v$, the
+two quadratic models of the misfit differ much more than their entries do. With absorbing
+layers, Gauss--Newton's quadratic has its minimum at \hbn{plain_towards_gauss_newton_minimum}
+of the way, the full Hessian's at \hbn{plain_towards_newton_minimum}, and the misfit itself at
+\hbn{plain_towards_measured_minimum}. The second-order part's entries are small, but summed
+over the disc they take most of the curvature away.
+
+Over the floor $\vect v^T\tens H\vect v$
+is negative, $\hbnsci{floor_towards_curvature}$ against
+$\vect v^T\tens G\vect v = \hbnsci{floor_towards_gauss_newton}$. The start then lies where
+the misfit curves down along $\vect v$, and a Newton step has no minimum to aim at.
+Gauss--Newton's quadratic stops at \hbn{floor_towards_gauss_newton_minimum} of the way.
+
+\begin{figure}[htb]
+  \centering
+  \begin{tikzpicture}
+    \begin{groupplot}[
+        group style={group size=2 by 2, horizontal sep=1.2cm, vertical sep=1.8cm},
+        width=0.47\linewidth, height=0.34\linewidth,
+      ]
+      \nextgroupplot[title={Diagonal, absorbing layers}, xlabel={Depth (m)},
+        ylabel={Over its largest}, legend pos=south west, legend style={font=\footnotesize}]
+      \addplot[solver] table[x=z, y=second] {\data/hessian/between-nodes/plain-diagonal.csv};
+      \addplot[reference] table[x=z, y=minus_three_g_over_vp] {\data/hessian/between-nodes/plain-diagonal.csv};
+      \legend{$S_{aa}$, $-3g_a/\vp$}
+      \nextgroupplot[title={Diagonal, over the floor}, xlabel={Depth (m)}]
+      \addplot[solver] table[x=z, y=second] {\data/hessian/between-nodes/floor-diagonal.csv};
+      \addplot[reference] table[x=z, y=minus_three_g_over_vp] {\data/hessian/between-nodes/floor-diagonal.csv};
+      \nextgroupplot[title={Along $\vect v$, absorbing layers}, xlabel={Step along $\vect v$},
+        ylabel={Misfit over the start's}, ymin=-0.2, ymax=2, legend pos=north east,
+        legend style={font=\footnotesize}]
+      \addplot[only marks, mark=*, black] table[x=step, y=misfit] {\data/hessian/between-nodes/plain-towards.csv};
+      \addplot[vrorange, densely dashed] table[x=step, y=gauss_newton] {\data/hessian/between-nodes/plain-towards.csv};
+      \addplot[vrgreen, solid] table[x=step, y=newton] {\data/hessian/between-nodes/plain-towards.csv};
+      \legend{Measured, Gauss--Newton, Full}
+      \nextgroupplot[title={Along $\vect v$, over the floor}, xlabel={Step along $\vect v$},
+        ymin=-0.2, ymax=2]
+      \addplot[only marks, mark=*, black] table[x=step, y=misfit] {\data/hessian/between-nodes/floor-towards.csv};
+      \addplot[vrorange, densely dashed] table[x=step, y=gauss_newton] {\data/hessian/between-nodes/floor-towards.csv};
+      \addplot[vrgreen, solid] table[x=step, y=newton] {\data/hessian/between-nodes/floor-towards.csv};
+    \end{groupplot}
+  \end{tikzpicture}
+  \caption{Top, the second-order part's diagonal for $\vp$ down the column against $-3g_a/\vp$,
+    both over the largest of the diagonal. Bottom, the misfit along the change from the start
+    to the true model, measured and as Gauss--Newton's and the full Hessian's quadratic
+    models. At 1 the model is the true one. \source{hessian/between-nodes}}
+  \label{fig:hessian:diagonal}
+\end{figure}
+
+\paragraph{What moves the matrix.} \Cref{tab:hessian:trials} compares the matrix on a
+column of fixed depths, with one thing changed at a time, as densities. On the
+\qty{10}{m} grid the gradient, the Gauss--Newton part and the second-order part between
+nodes lie within \hbnpct{trial_h10_gradient}, \hbnpct{trial_h10_gauss_newton} and
+\hbnpct{trial_h10_second_apart} of the \qty{2.5}{m} grid's. The differences fall by about
+four or five for each halving of the spacing, so they are second order.
+
+At \qty{32}{Hz} the \qty{10}{m} grid fails. It carries nothing above $v/2h$, which is
+\qty{75}{Hz} for P and \qty{50}{Hz} for S, inside the wavelet's band. The residual is then \hbn{residual_f32_h10_over_h2_5} times the
+\qty{2.5}{m} grid's, mostly the difference of two runs' numerical errors. The second-order
+part between nodes has a cosine of \hbn{trial_f32_h10_second_apart_cosine} with the \qty{2.5}{m} grid's. On the
+\qty{5}{m} grid the cosine is \hbn{trial_f32_h5_second_apart_cosine}.
+
+Rigid walls instead of absorbing layers turn every entry into an interference pattern. With
+walls two nodes outside the square and a record of
+\valqty[round-mode=places,round-precision=1]{hessian/between-nodes/box_duration}{s}, moving
+the walls by one node changes the second-order part between nodes by
+\hbnpct{trial_walls1_second_apart} or \hbnpct{trial_walls3_second_apart}. A study of the
+Hessian therefore needs layers which are checked to absorb.
+
+\begin{table}[htb]
+  \centering\small
+  \begin{tabular}{@{}llcccc@{}}
+    \toprule
+    Changed & Against & Gradient & Gauss--Newton & Second order & Cosine \\
+    \midrule
+    \qty{20}{m} grid & \qty{2.5}{m} & \hbnpct{trial_h20_gradient} & \hbnpct{trial_h20_gauss_newton} & \hbnpct{trial_h20_second_apart} & \hbn[3]{trial_h20_second_apart_cosine} \\
+    \qty{10}{m} grid & \qty{2.5}{m} & \hbnpct{trial_h10_gradient} & \hbnpct{trial_h10_gauss_newton} & \hbnpct{trial_h10_second_apart} & \hbn[3]{trial_h10_second_apart_cosine} \\
+    \qty{5}{m} grid & \qty{2.5}{m} & \hbnpct{trial_h5_gradient} & \hbnpct{trial_h5_gauss_newton} & \hbnpct{trial_h5_second_apart} & \hbn[3]{trial_h5_second_apart_cosine} \\
+    \qty{32}{Hz}, \qty{10}{m} & \qty{2.5}{m} & $\hbn{trial_f32_h10_gradient}\times$ & \hbnpct{trial_f32_h10_gauss_newton} & $\hbn{trial_f32_h10_second_apart}\times$ & \hbn[1]{trial_f32_h10_second_apart_cosine} \\
+    \qty{32}{Hz}, \qty{5}{m} & \qty{2.5}{m} & \hbnpct{trial_f32_h5_gradient} & \hbnpct{trial_f32_h5_gauss_newton} & \hbnpct{trial_f32_h5_second_apart} & \hbn[3]{trial_f32_h5_second_apart_cosine} \\
+    Walls \qty{10}{m} out & \qty{20}{m} out & \hbnpct{trial_walls1_gradient} & \hbnpct{trial_walls1_gauss_newton} & \hbnpct{trial_walls1_second_apart} & \hbn[3]{trial_walls1_second_apart_cosine} \\
+    Walls \qty{30}{m} out & \qty{20}{m} out & \hbnpct{trial_walls3_gradient} & \hbnpct{trial_walls3_gauss_newton} & \hbnpct{trial_walls3_second_apart} & \hbn[3]{trial_walls3_second_apart_cosine} \\
+    \bottomrule
+  \end{tabular}
+  \caption{How far the matrix moves when one thing changes, as the relative difference of
+    the densities from the matrix it is compared with, or as a multiple of its size: the gradient on the column, the
+    Gauss--Newton part, and the second-order part between nodes at least two apart, with the
+    cosine of the last pair. The column runs from
+    \valqty{hessian/between-nodes/trial_column_from}{m} to
+    \valqty{hessian/between-nodes/trial_column_to}{m} every
+    \valqty{hessian/between-nodes/trial_column_step}{m}, the wavelet is \qty{10}{Hz} unless
+    stated, and the walls replace the absorbing layers. \source{hessian/between-nodes}}
+  \label{tab:hessian:trials}
+\end{table}
+
+So on this survey the Hessian between nodes holds two kinds of information. The
+Gauss--Newton part holds the resolution and the coupling of the parameters. The second-order
+part is small entry by entry, but along an extended change it can dominate the curvature.
+Its sign there tells whether a quadratic model of the misfit holds at all. That sign costs
+one product along the search direction.
 
 \subsection{What this does not settle}
 \label{sec:hessian:open}

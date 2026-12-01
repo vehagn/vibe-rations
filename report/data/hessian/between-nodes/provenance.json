@@ -1,0 +1,106 @@
+{
+  "experiment": "hessian/between-nodes",
+  "title": "The Hessian between the nodes of a column under a source",
+  "tier": "study",
+  "commit": "2cdd375005d7f5f511576b4efd8757465c5c0ada",
+  "commit_date": "2026-12-01T21:55:30+00:00",
+  "dirty": [],
+  "sources": {
+    "src": "c34adef81ffa77caa8da7daeee723bbc5979aaf0",
+    "Cargo.toml": "ba6a5938932989d0bd44503b44c3337394835fd5",
+    "Cargo.lock": "baae44c805479602680493328009c714cf16981e",
+    "rust-toolchain.toml": "16b999867609bbdf6a9de66fae29f9460fc9ec8b",
+    "report/experiments/hessian/between-nodes.py": "7322b52eb90ad523dea5cac72d6f82573007b635",
+    "report/experiments/hessian/between-nodes.toml": "b92be38e82ce9ce7bb17ae9816b908956516a79f",
+    "tests/hessian_poster.rs": "a1486fa0f1e6626a61dc6f75a2b2a18fd76c595f",
+    "tests/common": "6fb0a911d5c7ed727a3ad4a295a56863a236464d",
+    "report/reportlib": "33025e56347e91e721448b667d40a67e87b3cabf"
+  },
+  "date": "2026-12-01T22:30:45Z",
+  "machine": {
+    "label": "",
+    "cpu": "Intel(R) Xeon(R) Processor @ 2.10GHz",
+    "architecture": "x86_64",
+    "threads": 4,
+    "memory_gib": 15.7,
+    "system": "Linux 6.18.44-fc-v1045"
+  },
+  "toolchain": "rustc 1.99.1 (58cf8f9c3 2026-10-13)",
+  "commands": [
+    {
+      "run": "cargo test --release --test hessian_poster poster_2d_long -- --ignored --exact --nocapture",
+      "seconds": 58.1
+    },
+    {
+      "run": "cargo test --release --test hessian_poster poster_2d_floor -- --ignored --exact --nocapture",
+      "seconds": 108.2
+    },
+    {
+      "run": "cargo test --release --test hessian_poster poster_2d_towards -- --ignored --exact --nocapture",
+      "seconds": 30.1
+    },
+    {
+      "run": "cargo test --release --test hessian_poster poster_2d_floor_towards -- --ignored --exact --nocapture",
+      "seconds": 56.5
+    },
+    {
+      "run": "cargo test --release --test hessian_poster trials_spacing -- --ignored --exact --nocapture",
+      "seconds": 155.7
+    },
+    {
+      "run": "cargo test --release --test hessian_poster trials_report -- --ignored --exact --nocapture",
+      "seconds": 1238.4
+    },
+    {
+      "run": "cargo test --release --test hessian_poster coarse -- --ignored --exact --nocapture",
+      "seconds": 462.8
+    },
+    {
+      "run": "python3 report/experiments/hessian/between-nodes.py report/build/raw/hessian/between-nodes report/data/hessian/between-nodes",
+      "seconds": 1.0
+    }
+  ],
+  "seconds": 2110.8,
+  "files": {
+    "floor-diagonal.csv": {
+      "bytes": 2003,
+      "sha256": "80ff6b2a13a66fde369246b41a925913e8ad67e539f8cd33817e5293375fd8f3"
+    },
+    "floor-gauss-newton.png": {
+      "bytes": 43206,
+      "sha256": "4e618c91a4a59f2b20a48576abad5ab16c81803cdc5ec9f343b99a2026817b0e"
+    },
+    "floor-second.png": {
+      "bytes": 26532,
+      "sha256": "4bb12d9666d74b54e3c64f9b2ee4069b1a037c6e5f5262b35cc0c1cd2b59e098"
+    },
+    "floor-towards.csv": {
+      "bytes": 528,
+      "sha256": "1b6a25153de14259b452d5a2cf5fcff5d65b0b619e416eab344da68a4b234a9a"
+    },
+    "plain-diagonal.csv": {
+      "bytes": 2295,
+      "sha256": "a2ac9ca01989102516c83dffcf7a4177fd5404ca0ab814569cc60a2494ed4186"
+    },
+    "plain-gauss-newton.png": {
+      "bytes": 33409,
+      "sha256": "8ed15e7b07deb09fc4018cd5d708e7f50d6487faa7785857955b2ea87cd68a63"
+    },
+    "plain-second.png": {
+      "bytes": 33190,
+      "sha256": "b4803c83221cf8343a69f40083a4090b79613ac77612edc435c44516415f74b3"
+    },
+    "plain-towards.csv": {
+      "bytes": 548,
+      "sha256": "211383e9724e804938ff0a328b95667130b745cdb6fc4ed2bf42b58a573d509b"
+    },
+    "trials.csv": {
+      "bytes": 431,
+      "sha256": "f1abe4575831b7fec1fae98503ae51e5545fa9b8c2773397687c98a98b7ef9da"
+    },
+    "values.json": {
+      "bytes": 5640,
+      "sha256": "09f848e835603d64949f5d89e96ad10cd3edd8911e7583e68ab302eb29fb6d09"
+    }
+  }
+}
