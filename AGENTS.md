@@ -156,7 +156,9 @@ tests/
                  differences of the gradient, the Gauss–Newton diagonal from random probes (ignored)
   hessian_poster.rs  the Hessian matrix along a column under the source, after the SEG 2018
                  poster: exact blocks against closed forms, the misfit's own curvature, and
-                 trials of what is numerical (ignored; `just hessian-poster <name>`)
+                 trials of what is numerical (ignored; `just hessian-poster <name>`); the
+                 report's experiment `hessian/between-nodes` runs some of them (`trials_report`),
+                 writing where `VIBE_RATIONS_REPORT_RAW` points
   hessian_disk.rs  what the Hessian adds on a disk: L-BFGS against truncated Gauss–Newton and
                  full Newton (`Inversion::newton_iterate`), Hessian columns and parameter
                  coupling, shots on all four sides or the top alone (ignored; `just hessian-disk`)
