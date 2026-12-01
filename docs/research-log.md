@@ -5747,8 +5747,7 @@ unchanged bit for bit, and how much faster is it?
 kernels' CPU stand-in (`cuda::Host`) and a worker on a pipe, in two orders: the models are
 the same bit for bit, and a job given a wrong grid fails without unsettling the next. The CLI
 test runs `invert` alone and with `--worker "vibe-rations worker"`: the same files byte for
-byte. `just ci` passed on gauss at 30e4144 (299 tests), and the whole suite in the cloud with
-the CPU's prior below (300).
+byte. `just ci` passed on gauss with the CPU's prior below (7c95fd1, 300 tests).
 
 **Results** (`examples/marmousi2/central.toml`, 5 shots, 3 iterations, on the idle gauss;
 noether over ssh on the same network):
@@ -5759,6 +5758,7 @@ noether over ssh on the same network):
 | b | + gauss's CPU | 8:11.4 (1.27 times) | 106.1 s | 128 s | 9.10 GiB |
 | c | gauss's and noether's GTX 1080 | 6:03.5 (1.71 times) | 79.6 s | 94.2–94.7 s | 3.38 GiB |
 | d | all three | 6:34.8 (1.58 times) | 105.8 s | 100.8, 94.5, 93.3 s | 7.29 GiB |
+| d3 | all three, the CPU's prior | 6:03.4 (1.72 times) | 79.6 s | 94.1, 94.6, 94.7 s | 3.02 GiB |
 
 In b the card took four gradient shots of each round (about 26 s each) and the CPU one
 (105 s), so the CPU is 4.0 times slower than the card. In c gauss's card took three and
@@ -5774,7 +5774,9 @@ timed. Carrying a time over between kinds didn't help there (d2: 105.9 s and 101
 worker had run both. So a CPU not yet timed is now taken as 4 times a device, as b
 measured: beside one card it still takes one shot of five (the card's fourth would end with
 it), beside two none, which a unit test checks (`a_cpu_is_taken_as_four_times_slower_until_timed`).
-d is then c with the CPU idle; the rerun on gauss waits for the machines to be free.
+Rerun so (d3, 7c95fd1), the CPU took no shot at the start or in any iteration, and d3 took
+c's time: gauss's card three shots a round, noether's two. Its models and misfits are a2's
+byte for byte.
 
 **The same bits on every machine.** With glibc's own functions, c and d would mix bits:
 its `exp`, `sin` and `cos` differ between gauss's Haswell and noether's Ivy Bridge (the log's
@@ -5814,7 +5816,8 @@ W="ssh noether $V worker --gpu=cuda"
 ```
 
 Round 1 ran these at 346f5a6 under `GLIBC_TUNABLES=glibc.cpu.hwcaps=-FMA,-AVX2`, round 2 (a2,
-c2, d2) at 30e4144 with `libm` and no tunable. Scripts (`runs.sh`, `runs2.sh`), logs and results
+c2, d2) at 30e4144 with `libm` and no tunable, d3 at 7c95fd1. Scripts (`runs.sh`, `runs2.sh`,
+`queue3.sh`), logs and results
 are in gauss's `/srv/data/vibe-rations/out/wt-spread/out/spread/`.
 
 ## Open questions
