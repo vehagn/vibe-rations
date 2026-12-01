@@ -178,7 +178,7 @@ impl Plain for i32 {}
 const LINE: u32 = 256;
 
 /// Bytes of receivers' readings kept on the device before they are fetched.
-const GATHERED_BYTES: usize = 64 << 20;
+const GATHERED_BYTES: usize = crate::memory::GPU_RECEIVER_BUFFER as usize;
 
 /// A solver's wavefield on a device, stepped there.
 pub struct GpuSolver<D: Device> {
@@ -914,6 +914,30 @@ mod tests {
         assert_eq!(sim.receivers.recorded(), cpu.receivers.recorded());
         assert_eq!(bits(&sim), bits(&cpu));
         assert!(gpu.memory_bytes() > 17 * 4 * sim.solver.grid.padded_len());
+    }
+
+    /// A plan counts what a run holds on the device ([`crate::memory::Memories::gpu_device`]):
+    /// all of it but the operators' weights, and the receivers' readings at their most.
+    #[test]
+    fn a_plan_counts_what_the_device_holds() {
+        for (name, text) in CASES {
+            let cfg = Config::from_toml(text).unwrap();
+            let planned = crate::memory::preview(&cfg, crate::model::Files::Dir(Path::new(".")))
+                .unwrap()
+                .memory
+                .gpu_device;
+            let sim = simulation(text);
+            let mut gpu = GpuSolver::new(Host::build().unwrap(), &sim.solver).unwrap();
+            gpu.attach(&sim.sources, sim.steps, &sim.receivers).unwrap();
+            let weights = 16 * gpu.receivers.end;
+            let readings = gpu.chunk * 4 * gpu.receivers.len();
+            assert!(readings > 0 && readings < GATHERED_BYTES, "{name}");
+            assert_eq!(
+                gpu.memory_bytes() - weights - readings + GATHERED_BYTES,
+                planned as usize,
+                "{name}"
+            );
+        }
     }
 
     /// NVRTC, where there is one, compiles the kernels without fusing any product into a sum.

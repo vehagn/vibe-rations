@@ -220,6 +220,173 @@ pub(crate) fn timing(cfg: &Config, grid: &Grid, vp_max: f64, slowest: f64) -> Re
     })
 }
 
+/// Where a run's sources, receivers and snapshots sit on its grid, and what it warns about,
+/// worked out and checked from the configuration and its timing alone, before anything is
+/// allocated. [`Simulation::new`] and [`crate::memory::preview`] share it, so a plan refuses
+/// and warns about just what setting the run up would.
+pub(crate) struct Layout {
+    pub sources: Vec<Placed>,
+    /// The receivers' grid coordinates.
+    pub receivers: Vec<[f64; 3]>,
+    /// Samples each trace records.
+    pub samples: usize,
+    /// Each snapshot's node along its plane's normal (0 for a volume), and the steps between
+    /// two.
+    pub snapshots: Vec<(usize, usize)>,
+    pub warnings: Vec<String>,
+}
+
+/// A source on the grid.
+pub(crate) struct Placed {
+    /// Its grid coordinates.
+    pub point: [f64; 3],
+    pub mechanism: Mechanism,
+    pub info: SourceInfo,
+}
+
+/// The run's [`Layout`] on `grid` (with its halo), with `timing` for a model whose fastest P
+/// speed is `vp_max`. Refuses what doesn't fit (sources, receivers or snapshot planes off the
+/// grid, layers that leave no room) and settings that mean nothing, in the order setting up
+/// always met them.
+pub(crate) fn layout(cfg: &Config, grid: &Grid, timing: &Timing, vp_max: f64) -> Result<Layout> {
+    let mut warnings = Vec::new();
+    let min_ppw = min_points_per_wavelength(cfg.scheme.order, cfg.scheme.coefficients);
+    let (ppw, slowest, f_max) = (timing.ppw, timing.slowest, timing.f_max);
+    if ppw < min_ppw {
+        warnings.push(format!(
+            "only {ppw:.1} grid points per shortest wavelength ({slowest} m/s at {f_max:.1} Hz); \
+             at order {} {min_ppw} or more keeps numerical dispersion small",
+            cfg.scheme.order
+        ));
+    }
+
+    let b = &cfg.boundary;
+    let w = b.pml_width;
+    let widths = layer_widths(grid, w, b.free_surface);
+    for (a, axis) in ["x", "y", "z"].iter().enumerate() {
+        let layers = widths[a].0 + widths[a].1;
+        ensure!(
+            !grid.spans(a) || grid.n[a] > layers + 4,
+            "{} nodes along {axis} leave no room inside absorbing layers {w} nodes thick",
+            grid.n[a]
+        );
+    }
+    if w > 0 && w < 8 {
+        warnings.push(format!(
+            "absorbing layers {w} nodes thick will reflect noticeably; 10 or more is better"
+        ));
+    }
+    ensure!(b.pml_sponge >= 0.0, "pml_sponge can't be negative");
+    ensure!(
+        b.pml_vp_max.unwrap_or(vp_max) > 0.0,
+        "pml_vp_max must be positive"
+    );
+
+    let mut sources = Vec::new();
+    for (s, wavelet) in cfg.sources.iter().zip(&timing.wavelets) {
+        let point = grid
+            .coordinates(s.position)
+            .with_context(|| format!("source at {:?} is off the grid", s.position))?;
+        if in_layers(grid, &widths, point) {
+            warnings.push(format!(
+                "source at {:?} is inside an absorbing layer",
+                s.position
+            ));
+        }
+        let mechanism = s.mechanism()?;
+        let info = SourceInfo {
+            position: std::array::from_fn(|a| point[a] * grid.h[a]),
+            mechanism: match mechanism {
+                Mechanism::Moment(m) => format!("moment tensor {m:?}"),
+                Mechanism::Force(f) => format!("force {f:?}"),
+            },
+            dominant_frequency: wavelet.dominant_frequency(),
+        };
+        sources.push(Placed {
+            point,
+            mechanism,
+            info,
+        });
+    }
+
+    let record_every = cfg.output.record_every;
+    ensure!(record_every >= 1, "record_every must be at least 1");
+    let samples = timing.steps.div_ceil(record_every);
+    let mut receivers = Vec::new();
+    for p in cfg.receivers.positions()? {
+        let point = grid
+            .coordinates(p)
+            .with_context(|| format!("receiver at {p:?} is off the grid"))?;
+        receivers.push(point);
+    }
+    let inside = receivers
+        .iter()
+        .filter(|&&p| in_layers(grid, &widths, p))
+        .count();
+    if inside > 0 {
+        warnings.push(format!(
+            "{inside} receiver(s) inside the absorbing layers will record damped waves"
+        ));
+    }
+    ensure!(
+        !cfg.receivers.components.is_empty() || receivers.is_empty(),
+        "receivers need at least one component"
+    );
+    // A second copy records nothing new, and the adjoint would back-propagate both.
+    for (i, c) in cfg.receivers.components.iter().enumerate() {
+        ensure!(
+            !cfg.receivers.components[..i].contains(c),
+            "the receivers list {} twice",
+            c.name()
+        );
+    }
+    if let Some(w) = Kernels::warning() {
+        warnings.push(w.to_string());
+    }
+
+    let mut snapshots = Vec::new();
+    for s in &cfg.snapshots {
+        ensure!(s.interval > 0.0, "a snapshot interval must be positive");
+        let index = s
+            .plane
+            .normal()
+            .map(|a| {
+                let r = (s.at / grid.h[a]).round();
+                ensure!(
+                    (0.0..grid.n[a] as f64).contains(&r),
+                    "snapshot plane at {} m is off the grid",
+                    s.at
+                );
+                Ok(r as usize)
+            })
+            .transpose()?
+            .unwrap_or(0);
+        ensure!(
+            !s.formats.is_empty(),
+            "a snapshot needs at least one format"
+        );
+        snapshots.push((index, ((s.interval / timing.dt).round() as usize).max(1)));
+    }
+    Ok(Layout {
+        sources,
+        receivers,
+        samples,
+        snapshots,
+        warnings,
+    })
+}
+
+/// Whether grid coordinates `point` are in the absorbing layers `widths` ([`layer_widths`]):
+/// the node nearest them along some axis is, as [`Solver::in_layers`] finds once there is a
+/// solver.
+fn in_layers(grid: &Grid, widths: &[(usize, usize); 3], point: [f64; 3]) -> bool {
+    (0..3).any(|a| {
+        let p = point[a].round() as usize;
+        let (lo, hi) = widths[a];
+        p < lo || p >= grid.n[a] - hi
+    })
+}
+
 impl Simulation {
     /// Sets up a run; `base` is the directory relative paths in the configuration start from.
     pub fn new(cfg: &Config, base: &Path) -> Result<Self> {
@@ -273,8 +440,15 @@ impl Simulation {
     /// The rest of [`Simulation::new`], for a validated model on the configuration's grid.
     fn set_up(cfg: &Config, model: Model) -> Result<Self> {
         let grid = model.grid;
-        let mut warnings = Vec::new();
         let [_, vp_max] = model.vp_range();
+        let timing = timing(cfg, &grid, vp_max, model.slowest_wave())?;
+        let Layout {
+            sources: placed,
+            receivers: points,
+            samples,
+            snapshots: placed_snapshots,
+            warnings,
+        } = layout(cfg, &grid, &timing, vp_max)?;
         let Timing {
             stencil,
             dt,
@@ -285,42 +459,16 @@ impl Simulation {
             f_max,
             f_dominant,
             wavelets,
-        } = timing(cfg, &grid, vp_max, model.slowest_wave())?;
-
-        let min_ppw = min_points_per_wavelength(cfg.scheme.order, cfg.scheme.coefficients);
-        if ppw < min_ppw {
-            warnings.push(format!(
-                "only {ppw:.1} grid points per shortest wavelength ({slowest} m/s at {f_max:.1} Hz); \
-                 at order {} {min_ppw} or more keeps numerical dispersion small",
-                cfg.scheme.order
-            ));
-        }
+        } = timing;
 
         let b = &cfg.boundary;
         let w = b.pml_width;
-        let widths = layer_widths(&grid, w, b.free_surface);
-        for (a, axis) in ["x", "y", "z"].iter().enumerate() {
-            let layers = widths[a].0 + widths[a].1;
-            ensure!(
-                !grid.spans(a) || grid.n[a] > layers + 4,
-                "{} nodes along {axis} leave no room inside absorbing layers {w} nodes thick",
-                grid.n[a]
-            );
-        }
-        if w > 0 && w < 8 {
-            warnings.push(format!(
-                "absorbing layers {w} nodes thick will reflect noticeably; 10 or more is better"
-            ));
-        }
-        ensure!(b.pml_sponge >= 0.0, "pml_sponge can't be negative");
-        let pml_vp = b.pml_vp_max.unwrap_or(vp_max);
-        ensure!(pml_vp > 0.0, "pml_vp_max must be positive");
         let pml = PmlSettings {
             power: b.pml_power,
             reflection: b.pml_reflection,
             kappa_max: b.pml_kappa_max,
             alpha_max: PI * b.pml_alpha_frequency.unwrap_or(f_dominant),
-            vp_max: pml_vp,
+            vp_max: b.pml_vp_max.unwrap_or(vp_max),
             sponge: b.pml_sponge,
         };
         let solver = Solver::new(model, dt, w, b.free_surface, &pml)
@@ -329,96 +477,31 @@ impl Simulation {
 
         let mut sources = Vec::new();
         let mut source_info = Vec::new();
-        for (s, wavelet) in cfg.sources.iter().zip(wavelets) {
-            let point = grid
-                .coordinates(s.position)
-                .with_context(|| format!("source at {:?} is off the grid", s.position))?;
-            if solver.in_layers(point) {
-                warnings.push(format!(
-                    "source at {:?} is inside an absorbing layer",
-                    s.position
-                ));
-            }
-            let mechanism = s.mechanism()?;
-            source_info.push(SourceInfo {
-                position: std::array::from_fn(|a| point[a] * grid.h[a]),
-                mechanism: match mechanism {
-                    Mechanism::Moment(m) => format!("moment tensor {m:?}"),
-                    Mechanism::Force(f) => format!("force {f:?}"),
-                },
-                dominant_frequency: wavelet.dominant_frequency(),
-            });
-            let mut source = Source::new(&solver, point, mechanism, wavelet);
+        for (placed, wavelet) in placed.into_iter().zip(wavelets) {
+            let mut source = Source::new(&solver, placed.point, placed.mechanism, wavelet);
             if cfg.scheme.remove_time_dispersion {
                 source.remove_time_dispersion(dt, steps, TRANSFORM_BAND * f_max);
             }
             sources.push(source);
+            source_info.push(placed.info);
         }
 
         let record_every = cfg.output.record_every;
-        ensure!(record_every >= 1, "record_every must be at least 1");
-        let samples = steps.div_ceil(record_every);
-        let mut points = Vec::new();
-        for p in cfg.receivers.positions()? {
-            let point = grid
-                .coordinates(p)
-                .with_context(|| format!("receiver at {p:?} is off the grid"))?;
-            points.push(point);
-        }
-        let in_layers = points.iter().filter(|&&p| solver.in_layers(p)).count();
-        if in_layers > 0 {
-            warnings.push(format!(
-                "{in_layers} receiver(s) inside the absorbing layers will record damped waves"
-            ));
-        }
-        ensure!(
-            !cfg.receivers.components.is_empty() || points.is_empty(),
-            "receivers need at least one component"
-        );
-        // A second copy records nothing new, and the adjoint would back-propagate both.
-        for (i, c) in cfg.receivers.components.iter().enumerate() {
-            ensure!(
-                !cfg.receivers.components[..i].contains(c),
-                "the receivers list {} twice",
-                c.name()
-            );
-        }
         let receivers = Receivers::new(&solver, points, cfg.receivers.components.clone(), samples);
-        if let Some(w) = Kernels::warning() {
-            warnings.push(w.to_string());
-        }
-
-        let mut snapshots = Vec::new();
-        for s in &cfg.snapshots {
-            ensure!(s.interval > 0.0, "a snapshot interval must be positive");
-            let index = s
-                .plane
-                .normal()
-                .map(|a| {
-                    let r = (s.at / grid.h[a]).round();
-                    ensure!(
-                        (0.0..grid.n[a] as f64).contains(&r),
-                        "snapshot plane at {} m is off the grid",
-                        s.at
-                    );
-                    Ok(r as usize)
-                })
-                .transpose()?
-                .unwrap_or(0);
-            ensure!(
-                !s.formats.is_empty(),
-                "a snapshot needs at least one format"
-            );
-            snapshots.push(Snapshot {
+        let snapshots: Vec<Snapshot> = cfg
+            .snapshots
+            .iter()
+            .zip(placed_snapshots)
+            .map(|(s, (index, every))| Snapshot {
                 component: s.field,
                 plane: s.plane,
                 index,
-                every: ((s.interval / dt).round() as usize).max(1),
+                every,
                 png: s.formats.contains(&Format::Png),
                 npy: s.formats.contains(&Format::Npy),
                 clip: s.clip.map(|c| c as f32),
-            });
-        }
+            })
+            .collect();
 
         let memory = Plan::new(cfg, grid, steps)?.memory();
         let m = &solver.model;

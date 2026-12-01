@@ -72,7 +72,8 @@ src/
                  y makes it 2D
   hessian.rs     the Hessian's products H δm, second-order terms included: Born and two adjoint
                  runs, replayed from checkpoints
-  memory.rs      the memory a run needs, from its configuration alone
+  memory.rs      a run planned from its configuration alone, without building it (preview):
+                 time step, warnings, the memory of each way of running it, the disk it fills
   model.rs       vp, vs, rho on the nodes: layers, .npy files (on disk or in memory), spheres
   solver.rs      fields, staggered material, the update kernels (bands of rows marching up),
                  free surface, PointOp

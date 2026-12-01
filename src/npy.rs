@@ -35,6 +35,18 @@ fn header(shape: &[usize], len: usize) -> Result<Vec<u8>> {
         shape.iter().product::<usize>() == len,
         "shape {shape:?} doesn't fit {len} values"
     );
+    Ok(header_for(shape))
+}
+
+/// Bytes of the `.npy` file [`write`] writes for an array of `shape`: its header and four
+/// bytes a value. Counted in 64 bits, so a 32-bit build (WebAssembly) can plan files larger
+/// than it could hold.
+pub fn file_len(shape: &[usize]) -> u64 {
+    header_for(shape).len() as u64 + 4 * shape.iter().map(|&n| n as u64).product::<u64>()
+}
+
+/// [`header`] for any shape.
+fn header_for(shape: &[usize]) -> Vec<u8> {
     let dims: Vec<String> = shape.iter().map(usize::to_string).collect();
     let shape = if dims.len() == 1 {
         format!("({},)", dims[0])
@@ -48,7 +60,7 @@ fn header(shape: &[usize], len: usize) -> Result<Vec<u8>> {
     let mut bytes = b"\x93NUMPY\x01\x00".to_vec();
     bytes.extend((dict.len() as u16).to_le_bytes());
     bytes.extend(dict.as_bytes());
-    Ok(bytes)
+    bytes
 }
 
 /// Reads an array of float32 or float64 values, as float32.
@@ -229,6 +241,7 @@ mod tests {
             let header_len = u16::from_le_bytes([bytes[8], bytes[9]]) as usize;
             assert_eq!((10 + header_len) % 64, 0);
             assert_eq!(to_bytes(&shape, &data).unwrap(), bytes);
+            assert_eq!(file_len(&shape), bytes.len() as u64);
             assert_eq!(read(&path).unwrap(), (shape.clone(), data.clone()));
             // In pieces, the same values.
             let mut s = stream(&path).unwrap();

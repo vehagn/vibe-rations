@@ -1,11 +1,15 @@
 //! Every configuration in `examples/` and `examples/marmousi2/` parses and sets up, without
-//! warnings. Marmousi2's model files are made by `just marmousi2`, not kept in the repository:
-//! until they are, the configurations that need them are only parsed.
+//! warnings, as its plan (`memory::preview`) says. Marmousi2's model files are made by `just
+//! marmousi2`, not kept in the repository: until they are, the configurations that need them
+//! are only parsed.
 
 use std::fs;
 use std::path::Path;
 
 use vibe_rations::config::Config;
+use vibe_rations::gradient::Strategy;
+use vibe_rations::memory;
+use vibe_rations::model::Files;
 use vibe_rations::simulation::Simulation;
 
 /// Checks every configuration in `dir`; returns how many there were and how many set up.
@@ -37,9 +41,46 @@ fn check(dir: &Path) -> (usize, usize) {
             path.display(),
             sim.info.warnings
         );
+        plans_as_it_sets_up(&path, &cfg, &sim, dir);
         set_up += 1;
     }
     (seen, set_up)
+}
+
+/// The plan of `cfg` (from `path`, its files in `dir`) says what setting it up gave `sim`,
+/// and its memory for each way of running it is what the estimates give.
+fn plans_as_it_sets_up(path: &Path, cfg: &Config, sim: &Simulation, dir: &Path) {
+    let name = path.display();
+    let p = memory::preview(cfg, Files::Dir(dir)).unwrap_or_else(|e| panic!("{name}: {e:#}"));
+    let i = &sim.info;
+    assert_eq!((p.dt, p.steps), (i.dt, i.steps), "{name}");
+    assert_eq!(p.points_per_wavelength, i.points_per_wavelength, "{name}");
+    assert_eq!(p.warnings, i.warnings, "{name}");
+    assert_eq!(p.memory.run, memory::estimate(cfg, dir).unwrap(), "{name}");
+    assert_eq!(p.memory.run, i.memory, "{name}");
+    let g = &p.memory.gradient;
+    for (m, strategy) in [
+        (&g.checkpoints, Strategy::Checkpoints { every: None }),
+        (&g.reconstruct, Strategy::Reconstruct { segment: None }),
+        (
+            &g.surface,
+            Strategy::Surface {
+                segment: None,
+                inset: None,
+            },
+        ),
+    ] {
+        let estimated = memory::estimate_gradient_with(cfg, dir, strategy).unwrap();
+        assert_eq!(*m, estimated, "{name}: {strategy:?}");
+    }
+    assert_eq!(p.memory.invert.is_some(), cfg.inversion.is_some(), "{name}");
+    if let Some(inv) = &p.memory.invert {
+        for (m, reconstruct) in [(&inv.reconstruct, true), (&inv.checkpoints, false)] {
+            let mut cfg = cfg.clone();
+            cfg.inversion.as_mut().unwrap().reconstruct = reconstruct;
+            assert_eq!(*m, memory::estimate_inversion(&cfg, dir).unwrap(), "{name}");
+        }
+    }
 }
 
 #[test]

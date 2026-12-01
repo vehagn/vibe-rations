@@ -201,15 +201,17 @@ impl Default for Strategy {
 /// checkpoint, as on large grids.
 pub fn reconstruction_segment(
     steps: usize,
-    checkpoint_bytes: usize,
-    record_bytes: usize,
+    checkpoint_bytes: u64,
+    record_bytes: u64,
     requested: Option<usize>,
 ) -> usize {
     let steps = steps.max(1);
     match requested {
         Some(k) => k.clamp(1, steps),
         None => (1..=steps)
-            .min_by_key(|&k| (steps.div_ceil(k) - 1) * checkpoint_bytes + k * record_bytes)
+            .min_by_key(|&k| {
+                (steps.div_ceil(k) - 1) as u64 * checkpoint_bytes + k as u64 * record_bytes
+            })
             .expect("at least one step"),
     }
 }
@@ -277,13 +279,13 @@ pub fn gradient_with(
             (every, Strategy::Checkpoints { every: Some(every) })
         }
         Strategy::Reconstruct { segment } => {
-            let record = 4 * band.as_ref().map_or(0, Band::len);
-            let k = reconstruction_segment(steps, sim.solver.state_bytes(), record, segment);
+            let record = 4 * band.as_ref().map_or(0, Band::len) as u64;
+            let k = reconstruction_segment(steps, sim.solver.state_bytes() as u64, record, segment);
             (k, Strategy::Reconstruct { segment: Some(k) })
         }
         Strategy::Surface { segment, inset } => {
-            let record = 4 * surface.as_ref().map_or(0, Surface::len);
-            let k = reconstruction_segment(steps, sim.solver.state_bytes(), record, segment);
+            let record = 4 * surface.as_ref().map_or(0, Surface::len) as u64;
+            let k = reconstruction_segment(steps, sim.solver.state_bytes() as u64, record, segment);
             let inset = inset.unwrap_or(sim.solver.stencil.half_length());
             (
                 k,
