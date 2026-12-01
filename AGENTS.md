@@ -645,7 +645,9 @@ doesn't show.
   connections first to grow the pool: rarer, not gone, since one of seven `just web-e2e`
   runs on 2026-11-29 still timed out its first page load, and two back to back later that
   day while another test file inverted in its browser; with that test lighter, three runs
-  passed). A busy server (a run stepping)
+  passed; during M2's review fixes and verification, 2026-11-29 to 12-01, it timed out
+  server.test's first page load in 4 of 15 full runs, which passed when run again). A busy
+  server (a run stepping)
   may do this to a visitor; the fix is the server's (another HTTP server, or a patched
   pool). The page's files carry ETags (length and modification time) and come back as an
   empty 304 when unchanged, for metered lines; a 304 has no Content-Type, since caches take
