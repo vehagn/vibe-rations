@@ -388,11 +388,12 @@ test("an example in files opened first gets its memory in the list too", SLOW, (
 test("an inversion too large for the page offers the sphere-inversion example", SLOW, () =>
   withPage("fwi-instead", { query: "?example=explosion" }, async (page) => {
     await lib.waitReady(page);
+    await lib.applyTooLarge(page);
     await page.click("#tab-fwi");
     await lib.waitUntil(page, "the inversion's memory", () => document.querySelector("#fwi-memory").dataset.over === "true");
     assert.ok(await page.isVisible("#fwi-instead"), "no example offered");
     // Said first, with why, on the screen the tab opens to; and nothing starts what can't run.
-    assert.match(await page.textContent("#fwi-instead-why"), /^This inversion needs 4\.51 GiB of memory; a browser gives one at most 3\.88 GiB\.$/);
+    assert.match(await page.textContent("#fwi-instead-why"), /^This inversion needs 4\.70 GiB of memory; a browser gives one at most 3\.88 GiB\.$/);
     const offer = await page.$eval("#fwi-instead", (e) => e.getBoundingClientRect().bottom);
     assert.ok(offer <= (await page.evaluate(() => innerHeight)), `the offer ends at ${offer}, below the first screen`);
     assert.ok(await page.isDisabled("#fwi-run"), "Invert can be pressed");

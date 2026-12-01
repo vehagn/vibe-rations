@@ -3,7 +3,10 @@
 // parses these JSON strings; these checks pin their shapes.
 
 import assert from "node:assert/strict";
-import { existsSync, readFileSync } from "node:fs";
+import { execFileSync } from "node:child_process";
+import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { test } from "node:test";
 import { pathToFileURL } from "node:url";
 
@@ -346,3 +349,35 @@ test("plan reads the model files the page holds, and names one it lacks", () => 
     fewer.free();
   }
 });
+
+// The command line, natively, 64 bits wide: what the browser's 32-bit WebAssembly must count
+// as it does. Built by `cargo build --release`; the test skips without it.
+const bin = new URL("../../target/release/vibe-rations", import.meta.url);
+
+test(
+  "the browser counts an inversion's memory as the command line does",
+  { skip: !existsSync(bin) && "no target/release/vibe-rations (cargo build --release)" },
+  () => {
+    // A gradient run's segments were chosen by sums of bytes in 32 bits, which wrapped round:
+    // the explosion's inversion read 4.51 GiB (and set up as much) where it needs 0.78.
+    const dir = mkdtempSync(join(tmpdir(), "vibe-rations-wasm-"));
+    try {
+      for (const name of ["explosion.toml", "layered.toml"]) {
+        const text = example(name);
+        const { start } = JSON.parse(wasm.synthetic(text, wasm.defaultTruth(text), "observed"));
+        const path = join(dir, name);
+        writeFileSync(path, start);
+        const native = JSON.parse(execFileSync(bin.pathname, ["plan", "--json", path], { encoding: "utf8" }));
+        const browser = JSON.parse(wasm.Inverter.estimateMemory(start));
+        // The browser's adds its pictures of the models, and holds indices in 4 bytes, not 8.
+        const indices = ["the band's index runs", "the free nodes' indices"];
+        const counted = browser.parts
+          .filter((p) => !p.what.startsWith("pictures"))
+          .map((p) => (indices.includes(p.what) ? { ...p, bytes: 2 * p.bytes } : p));
+        assert.deepEqual(counted, native.memory.invert.reconstruct.parts, name);
+      }
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  },
+);

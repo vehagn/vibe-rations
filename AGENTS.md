@@ -181,6 +181,17 @@ examples/        annotated configurations; the marmousi2 ones need `just marmous
 Decisions and lessons, newest first. Add to them when you learn something the code
 doesn't show.
 
+- **Count bytes in 64 bits: the browser's WebAssembly is 32-bit** (found 2026-12-01 making
+  `memory::preview`). `usize` is 4 bytes there, and release builds wrap on overflow, silently.
+  `gradient::reconstruction_segment` chose a gradient run's segment length from sums of bytes
+  in `usize`, which wrapped round for any 3D grid: in the browser the explosion's inversion
+  took 97 checkpoints of 6-step segments, 4.51 GiB, where natively it takes 4 of 118 steps,
+  0.78 GiB, so the page refused it (and `layered`'s, 4.77 against 2.01 GiB). Sizes in
+  `memory.rs`, `Band::size`, `Surface::size` and `npy::file_len` are now `u64`, so the page
+  plans any run (`plan` counts 2000³ nodes exactly); `wasm.test.mjs` checks the browser's
+  inversion estimate against `plan --json`'s, part by part. Indices stay `usize` (4 bytes in
+  the browser, 8 natively), and the estimates count them so.
+
 - **Marmousi2's 2D section grew slowly in its bottom layer** (found 2026-11-29 making
   `examples/marmousi2-2d.toml`; cured there with `pml_alpha_frequency = 5.0` after the M2
   review; the log's "Marmousi2's sections run long"). Run on past its 4 s with the layers' α at the source's 1.2 Hz (the default, α_max =

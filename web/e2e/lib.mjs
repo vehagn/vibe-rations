@@ -229,6 +229,17 @@ export async function applyConfig(page, toml) {
   await page.click("#apply");
 }
 
+/// Sets up the explosion example (loaded already) on a grid of 241 × 241 × 81 nodes: its run
+/// fits the browser (459 MiB), its inversion doesn't (4.70 GiB of the 3.88 a browser gives).
+export async function applyTooLarge(page) {
+  const toml = await page.inputValue("#editor");
+  const larger = toml.replace("points = [101, 101, 67]", "points = [241, 241, 81]");
+  assert.notEqual(larger, toml, "the explosion's grid isn't [101, 101, 67]");
+  const mark = await statusMark(page);
+  await applyConfig(page, larger);
+  await waitStatus(page, "Ready to run", { since: mark });
+}
+
 /// A full-page screenshot in web/e2e/out/, to look at when a test fails or the page changes.
 export async function screenshot(page, name) {
   mkdirSync(OUT, { recursive: true });

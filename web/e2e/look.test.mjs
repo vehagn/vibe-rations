@@ -411,6 +411,7 @@ test("an inversion too large for the page says so at the top of its tab, on a la
   ]) {
     await withPage(`fwi-offer-${name}`, { query: "?example=explosion", context }, async (page) => {
       await lib.waitReady(page);
+      await lib.applyTooLarge(page);
       await page.click("#tab-fwi");
       await lib.waitUntil(page, "the offer", () => !document.querySelector("#fwi-instead").hidden);
       // Scrolled as far as the tabs (a phone's are under the pictures), the offer is on the screen.
