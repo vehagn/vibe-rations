@@ -14,7 +14,10 @@
 //! The cases, for each survey and contrast:
 //! - `_lbfgs`: L-BFGS as `invert` runs it, 200 iterations;
 //! - `_gn`, `_newton`: truncated Newton on Gauss–Newton or full Hessian products
-//!   (`Inversion::newton_iterate`), 12 iterations of at most 10 products each;
+//!   (`Inversion::newton_iterate`), 12 iterations of at most 10 products each, to a relative
+//!   residual of 0.1;
+//! - `_gn5`, `_newton5`: the same, 24 iterations of at most 5 products each, to Eisenstat and
+//!   Walker's adaptive tolerance (`Budget::Adaptive`);
 //! - `_psf`: Hessian columns for Gaussian bumps (σ = 10 m) of each parameter at the disk's
 //!   centre, its right and top edges and 250 m right of the centre: Gauss–Newton and full at
 //!   the start, Gauss–Newton at the truth (no residual there, so the full one is the same).
@@ -306,7 +309,28 @@ fn keep(i: usize) -> bool {
     matches!(i, 0..=3 | 5 | 8 | 12 | 20 | 30 | 50 | 75 | 100 | 150 | 200)
 }
 
-fn invert(case: &str, survey: Survey, contrast: f64, method: Option<Curvature>) {
+/// How hard each truncated Newton step solves its equations.
+#[derive(Clone, Copy)]
+enum Budget {
+    /// At most 10 products, to a relative residual of 0.1, for 12 steps.
+    Fixed,
+    /// At most 5 products, to Eisenstat and Walker's (1996, `eisenstat1996`) second forcing
+    /// term: the tolerance 0.9 (‖g‖/‖g′‖)² from the preconditioned norms of this step's
+    /// gradient g and the last one's g′, safeguarded by 0.9 η′² and capped at 0.9, starting at
+    /// 0.5; for 24 steps.
+    Adaptive,
+}
+
+/// The gradient's norm in the preconditioner's metric, as `truncated_cg` measures residuals.
+fn preconditioned_norm(inversion: &Inversion) -> f64 {
+    let g = inversion.gradient();
+    match inversion.preconditioner() {
+        Some(p) => g.iter().zip(p).map(|(g, p)| g * g * p).sum::<f64>().sqrt(),
+        None => g.iter().map(|g| g * g).sum::<f64>().sqrt(),
+    }
+}
+
+fn invert(case: &str, survey: Survey, contrast: f64, method: Option<(Curvature, Budget)>) {
     let dir = out_dir(case);
     let clock = Instant::now();
     let mut s = setup(survey, contrast);
@@ -333,20 +357,41 @@ fn invert(case: &str, survey: Survey, contrast: f64, method: Option<Curvature>) 
     let iterations = match (quick(), method) {
         (true, _) => 2,
         (false, None) => 200,
-        (false, Some(_)) => 12,
+        (false, Some((_, Budget::Fixed))) => 12,
+        (false, Some((_, Budget::Adaptive))) => 24,
     };
+    let (mut forcing, mut last_norm) = (0.5, preconditioned_norm(&s.inversion));
     for i in 1..=iterations {
         let (it, extra) = match method {
             None => (s.inversion.iterate().unwrap(), json!({})),
-            Some(curvature) => {
+            Some((curvature, budget)) => {
                 let before = s.inversion.misfit();
-                let (it, inner) = s.inversion.newton_iterate(curvature, 10, 0.1).unwrap();
+                let (products, tolerance) = match budget {
+                    Budget::Fixed => (10, 0.1),
+                    Budget::Adaptive => {
+                        let norm = preconditioned_norm(&s.inversion);
+                        if i > 1 {
+                            let floor = 0.9 * forcing * forcing;
+                            let next = 0.9 * (norm / last_norm).powi(2);
+                            forcing = (if floor > 0.1 { next.max(floor) } else { next }).min(0.9);
+                        }
+                        last_norm = norm;
+                        (5, forcing)
+                    }
+                };
+                let (it, inner) = s
+                    .inversion
+                    .newton_iterate(curvature, products, tolerance)
+                    .unwrap();
                 match curvature {
                     Curvature::GaussNewton => work.gauss_newton += inner.products * shots,
                     Curvature::Full => work.full += inner.products * shots,
                 }
                 let actual = s.inversion.misfit() - before;
-                (it, json!({"inner": inner, "actual": actual}))
+                (
+                    it,
+                    json!({"inner": inner, "actual": actual, "tolerance": tolerance}),
+                )
             }
         };
         let Some(it) = it else {
@@ -358,7 +403,7 @@ fn invert(case: &str, survey: Survey, contrast: f64, method: Option<Curvature>) 
         work.gradient += shots;
         let extra = json!({"iteration": it, "more": extra});
         record(&mut log, &s, i, clock.elapsed().as_secs_f64(), work, extra);
-        if keep(i) {
+        if keep(i) || i == iterations {
             s.inversion
                 .model
                 .write(&mkdir(&dir.join(format!("model-{i}"))))
@@ -502,10 +547,20 @@ macro_rules! cases {
         invert(stringify!($name), Survey::$survey, $contrast, None)
     };
     (@run $name:ident, $survey:ident, $contrast:expr, gn) => {
-        invert(stringify!($name), Survey::$survey, $contrast, Some(Curvature::GaussNewton))
+        invert(stringify!($name), Survey::$survey, $contrast,
+               Some((Curvature::GaussNewton, Budget::Fixed)))
+    };
+    (@run $name:ident, $survey:ident, $contrast:expr, gn5) => {
+        invert(stringify!($name), Survey::$survey, $contrast,
+               Some((Curvature::GaussNewton, Budget::Adaptive)))
     };
     (@run $name:ident, $survey:ident, $contrast:expr, newton) => {
-        invert(stringify!($name), Survey::$survey, $contrast, Some(Curvature::Full))
+        invert(stringify!($name), Survey::$survey, $contrast,
+               Some((Curvature::Full, Budget::Fixed)))
+    };
+    (@run $name:ident, $survey:ident, $contrast:expr, newton5) => {
+        invert(stringify!($name), Survey::$survey, $contrast,
+               Some((Curvature::Full, Budget::Adaptive)))
     };
     (@run $name:ident, $survey:ident, $contrast:expr, psf) => {
         point_spread(stringify!($name), Survey::$survey, $contrast)
@@ -517,18 +572,26 @@ cases! {
     edges_2_gn: Edges, 0.02, gn;
     edges_2_newton: Edges, 0.02, newton;
     edges_2_psf: Edges, 0.02, psf;
+    edges_2_gn5: Edges, 0.02, gn5;
+    edges_2_newton5: Edges, 0.02, newton5;
     edges_20_lbfgs: Edges, 0.2, lbfgs;
     edges_20_gn: Edges, 0.2, gn;
     edges_20_newton: Edges, 0.2, newton;
     edges_20_psf: Edges, 0.2, psf;
+    edges_20_gn5: Edges, 0.2, gn5;
+    edges_20_newton5: Edges, 0.2, newton5;
     top_2_lbfgs: Top, 0.02, lbfgs;
     top_2_gn: Top, 0.02, gn;
     top_2_newton: Top, 0.02, newton;
     top_2_psf: Top, 0.02, psf;
+    top_2_gn5: Top, 0.02, gn5;
+    top_2_newton5: Top, 0.02, newton5;
     top_20_lbfgs: Top, 0.2, lbfgs;
     top_20_gn: Top, 0.2, gn;
     top_20_newton: Top, 0.2, newton;
     top_20_psf: Top, 0.2, psf;
+    top_20_gn5: Top, 0.2, gn5;
+    top_20_newton5: Top, 0.2, newton5;
 }
 
 #[test]
