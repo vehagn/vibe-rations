@@ -79,6 +79,10 @@ const recordDrawing = () => {
 /// What a canvas has drawn since it was last cleared (recordDrawing).
 const drawn = (page, id) => page.evaluate((id) => window.__drawn[id] ?? [], id);
 
+/// Waits until the section's picture is drawn: its time is written as it is (app.js's
+/// drawSection), in the same turn.
+const waitPicture = (page) => lib.waitUntil(page, "the section's picture", () => document.querySelector("#section-time").textContent !== "");
+
 /// WCAG's contrast ratio of two sRGB colours, [r, g, b] from 0 to 255.
 function contrast(a, b) {
   const linear = (c) => ((c /= 255) <= 0.03928 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4);
@@ -173,6 +177,7 @@ const pictureUnder = (page, selector) =>
 test("the play button is over the picture before the first step, and off it when paused", SLOW, () =>
   withPage("play-paused", {}, async (page) => {
     await lib.waitReady(page);
+    await waitPicture(page);
     // Ready: the big button in the middle says what to do.
     assert.ok(await page.isVisible("#play-overlay"));
     const ready = await pictureUnder(page, "#play-overlay");
@@ -202,6 +207,7 @@ test("the source's star stands out on a white picture, and receivers have no whi
   // Light, before the run: the 2D explosion's section is white around its source.
   await withPage("marks-light", { prepare: (page) => page.addInitScript(recordDrawing) }, async (page) => {
     await lib.waitReady(page);
+    await waitPicture(page);
     const star = (await drawn(page, "section")).find((d) => d.kind === "mark" && d.colour === SOURCE);
     assert.ok(star, "no source drawn");
     const panel = await panelColour(page);
@@ -212,6 +218,7 @@ test("the source's star stands out on a white picture, and receivers have no whi
   // Dark: receivers outlined in white made a white zigzag along the surface.
   await withPage("marks-dark", { context: { colorScheme: "dark" }, prepare: (page) => page.addInitScript(recordDrawing) }, async (page) => {
     await lib.waitReady(page);
+    await waitPicture(page);
     const receivers = (await drawn(page, "section")).filter((d) => d.kind === "mark" && d.colour === RECEIVER);
     assert.ok(receivers.length > 2, "no receivers drawn");
     const linear = (c) => ((c /= 255) <= 0.03928 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4);
@@ -228,6 +235,7 @@ test("on a phone the receivers' marks stay apart, the line's ends marked", SLOW,
     { context: { ...lib.playwright().devices["iPhone 13"], deviceScaleFactor: 1 }, prepare: (page) => page.addInitScript(recordDrawing) },
     async (page) => {
       await lib.waitReady(page);
+      await waitPicture(page);
       const receivers = (await drawn(page, "section")).filter((d) => d.kind === "mark" && d.colour === RECEIVER);
       assert.ok(receivers.length > 2, "no receivers drawn");
       for (let i = 1; i < receivers.length; i++) {
@@ -280,11 +288,14 @@ test("each axis has one unit, in its title beside its labels, and no label touch
         await page.selectOption("#example", file);
         await lib.waitStatus(page, "Ready to run", { since: mark, timeout: 120_000 });
       }
-      await lib.waitUntil(page, "the section", () => (window.__drawn.section ?? []).some((d) => d.rotated));
+      // Its own picture, not the one before it: the title, written once it is drawn, names it.
+      const name = { "explosion-2d.toml": "Explosion 2D", "layered-2d.toml": "Layered 2D", "marmousi2-2d.toml": "Marmousi2 2D", "layered.toml": "Layered 3D" }[file];
+      await lib.waitUntil(page, `${name}'s section`, (name) => document.querySelector("#section-title").textContent.startsWith(`${name} ·`), name);
       const texts = (await drawn(page, "section")).filter((d) => d.kind === "text");
       assert.deepEqual(axesProblems(texts, /^(x|y|depth) \((m|km)\)$/), [], `${file}'s section`);
     }
     // The gather's time axis, in seconds.
+    await lib.waitUntil(page, "the gather's axes", () => (window.__drawn.gather ?? []).some((d) => d.rotated));
     const texts = (await drawn(page, "gather")).filter((d) => d.kind === "text");
     assert.deepEqual(axesProblems(texts, /^(receiver|time \(s\))$/), [], "the gather");
   }),
@@ -296,6 +307,7 @@ test("on a phone the section's axes keep their labels apart too", SLOW, () =>
     { context: { ...lib.playwright().devices["iPhone 13"], deviceScaleFactor: 1 }, prepare: (page) => page.addInitScript(recordDrawing) },
     async (page) => {
       await lib.waitReady(page);
+      await waitPicture(page);
       const texts = (await drawn(page, "section")).filter((d) => d.kind === "text");
       assert.deepEqual(axesProblems(texts, /^(x|depth) \((m|km)\)$/), []);
     },
@@ -461,6 +473,7 @@ test("the play button stands out from the picture under it, on a light page and 
   for (const colorScheme of ["light", "dark"]) {
     await withPage(`play-contrast-${colorScheme}`, { context: { colorScheme } }, async (page) => {
       await lib.waitReady(page);
+      await waitPicture(page);
       assert.ok(await page.isVisible("#play-overlay"));
       // Its disc, laid over the picture's colour at its middle (WCAG 1.4.11: 3:1).
       const [disc, picture] = await page.evaluate(() => {
