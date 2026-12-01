@@ -2,8 +2,8 @@
   "experiment": "usage/inversion",
   "title": "The tutorial's gradient and inversion: a faster sphere under two sources",
   "tier": "quick",
-  "commit": "7816c424b88d2c3570616f84896b99f5b1bcdcd5",
-  "commit_date": "2026-12-01T09:55:36+00:00",
+  "commit": "c5e9b0e203ea2bc9c2d31a9ab272093125d2667e",
+  "commit_date": "2026-12-01T19:42:15+00:00",
   "dirty": [],
   "sources": {
     "src": "c34adef81ffa77caa8da7daeee723bbc5979aaf0",
@@ -11,11 +11,11 @@
     "Cargo.lock": "baae44c805479602680493328009c714cf16981e",
     "rust-toolchain.toml": "16b999867609bbdf6a9de66fae29f9460fc9ec8b",
     "report/experiments/usage/inversion": "11e82dd78d25d15e6d16388ad337c18a552acb5f",
-    "report/experiments/usage/inversion.py": "03a86190743f42a305b401dbd79b0e777d16b216",
+    "report/experiments/usage/inversion.py": "d72b4405d4e4f6e07d37bd3995fa5a785cab5504",
     "report/experiments/usage/inversion.toml": "52698c80e5acb0946517e21fadea5d8540715cf8",
     "report/reportlib": "33025e56347e91e721448b667d40a67e87b3cabf"
   },
-  "date": "2026-12-01T10:03:44Z",
+  "date": "2026-12-01T19:42:45Z",
   "machine": {
     "label": "",
     "cpu": "Intel(R) Xeon(R) Processor @ 2.10GHz",
@@ -32,11 +32,11 @@
     },
     {
       "run": "vibe-rations run report/build/raw/usage/inversion/truth.toml --out report/build/raw/usage/inversion/observed --quiet",
-      "seconds": 0.3
+      "seconds": 0.9
     },
     {
       "run": "vibe-rations memory report/build/raw/usage/inversion/start.toml --gradient",
-      "seconds": 0.0,
+      "seconds": 0.1,
       "output": "memory_gradient.txt"
     },
     {
@@ -50,7 +50,7 @@
     },
     {
       "run": "vibe-rations invert report/build/raw/usage/inversion/start.toml --out report/build/raw/usage/inversion/inverted",
-      "seconds": 17.0,
+      "seconds": 13.7,
       "output": "invert.txt"
     },
     {
@@ -58,7 +58,7 @@
       "seconds": 0.2
     }
   ],
-  "seconds": 19.0,
+  "seconds": 16.4,
   "files": {
     "gradient.txt": {
       "bytes": 904,
@@ -89,12 +89,12 @@
       "sha256": "3d5a756d0b1609238da01df9092de8f4219199f74705c7e24dff7b247492ecec"
     },
     "vs_inverted.png": {
-      "bytes": 1542,
-      "sha256": "ff3ef972f5f334280ec3199554b78628534a57215291f9e140abb90927b443a8"
+      "bytes": 1454,
+      "sha256": "150f39bbbf6590e14b52eb9f1cfff22e47aab7acaba8de3ffb069be0c55f2c71"
     },
     "vs_true.png": {
-      "bytes": 550,
-      "sha256": "496e50a78f103da0ffbf1bd2cb4ec32fc736bb9e88b78a7b345cbff978978219"
+      "bytes": 558,
+      "sha256": "fb54b78be7fb9ba7501cf724c45a7ad468c8655ec540087e076c9fe183fdb9e8"
     }
   }
 }
