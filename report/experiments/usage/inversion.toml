@@ -4,7 +4,8 @@
 # configuration, so the two files are copied to where the runs write.
 
 title = "The tutorial's gradient and inversion: a faster sphere under two sources"
-tier = "quick"
+tier = "study"
+needs = "about half an hour on four cores, and 1.7 GiB"
 depends = ["report/reportlib"]
 
 [[command]]

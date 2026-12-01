@@ -2,22 +2,22 @@
 # half-space with a faster sphere. Its traces are the observed data.
 
 [grid]
-points = [36, 32, 26]
-spacing = 10.0
+points = [141, 125, 101]
+spacing = 2.5
 
 [time]
 duration = 0.3
 # Both configurations step alike, at a time step the faster of the two models allows, so
 # the observed and the simulated traces share their sample times.
-dt = 0.0014
+dt = 0.00035
 
 # The same stencil coefficients in both: optimised coefficients follow a model's slowest
-# wave, and are pinned here at its sampling (1300 m/s at 30 Hz on a 10 m grid).
+# wave, and are pinned here at its sampling (1300 m/s at 30 Hz on a 2.5 m grid).
 [scheme]
-optimised_for = 4.33
+optimised_for = 17.33
 
 [boundary]
-pml_width = 8
+pml_width = 32
 # The absorbing layers' damping is set from the fastest wave: the true model's, in both.
 pml_vp_max = 2640.0
 
@@ -48,7 +48,7 @@ wavelet = { kind = "ricker", frequency = 12.0 }
 [receivers]
 components = ["vx", "vy", "vz"]
 
-# Two lines along x, four nodes clear of the absorbing layers: receivers whose interpolation
+# Two lines along x, 16 nodes clear of the absorbing layers: receivers whose interpolation
 # reaches into them read damped values, and the gradient is no longer exact.
 [[receivers.line]]
 from = [120.0, 120.0, 0.0]
