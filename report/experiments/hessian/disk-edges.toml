@@ -1,0 +1,14 @@
+# The disk seen from all four sides: L-BFGS against truncated Gauss–Newton and full Newton at
+# 2% and 20%, and the Hessian's columns at the disk (tests/hessian_disk.rs). Eight cases side
+# by side, about six hours on gauss's six cores.
+
+title = "What the Hessian adds: a disk with shots on every side"
+tier = "heavy"
+needs = "about six hours on six cores, the eight cases side by side on two threads each"
+depends = ["tests/hessian_disk.rs", "report/experiments/hessian/disk.py", "report/reportlib"]
+
+[[command]]
+run = "python3 report/experiments/hessian/disk.py run {raw} edges 2"
+
+[[command]]
+run = "python3 report/experiments/hessian/disk.py reduce {raw} {data} edges"

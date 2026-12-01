@@ -1,0 +1,14 @@
+# The disk seen from the top side alone, the top still absorbing: L-BFGS against truncated
+# Gauss–Newton and full Newton at 2% and 20%, and the Hessian's columns at the disk
+# (tests/hessian_disk.rs). Eight cases side by side, about six hours on eight threads.
+
+title = "What the Hessian adds: a disk with shots on the top alone"
+tier = "heavy"
+needs = "about six hours on eight threads, the eight cases side by side on one thread each"
+depends = ["tests/hessian_disk.rs", "report/experiments/hessian/disk.py", "report/reportlib"]
+
+[[command]]
+run = "python3 report/experiments/hessian/disk.py run {raw} top 1"
+
+[[command]]
+run = "python3 report/experiments/hessian/disk.py reduce {raw} {data} top"
