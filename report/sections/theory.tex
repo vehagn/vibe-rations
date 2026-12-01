@@ -715,9 +715,9 @@ Hessian product $\tens H\,\delta\vect m$ & 1 forward, 1 Born, 2 adjoint (the gra
 \end{table}
 
 \paragraph{The four fields.} A product therefore needs four wavefields, and the literature
-names each of them. \Cref{fig:theory:wavefields} shows all four in one survey in two
-dimensions. They are computed by the solver's own product, which
-\cref{sec:numerics:hessian} describes.
+names each of them. \Cref{fig:theory:runs} shows which drives which.
+\Cref{fig:theory:wavefields} shows all four in one survey in two dimensions. They are
+computed by the solver's own product, which \cref{sec:numerics:hessian} describes.
 \begin{itemize}
   \item The \emph{forward field} $\vect w$ is the source's field in the current model, as
     in any simulation. \citet{metivier2013} call it the \emph{incident wavefield}.
@@ -732,6 +732,17 @@ dimensions. They are computed by the solver's own product, which
     adjoint field. It is the \emph{scattered adjoint field} of \citet{fichtner2011hessian}
     and the \emph{second-order adjoint state} of \citet{metivier2013}.
 \end{itemize}
+
+\begin{figure}[tbp]
+  \centering
+  \input{figures/theory/runs.tikz}
+  \caption{The four runs of one Hessian product, and what drives each. The blue fields run
+    forward in time from the source, and the orange ones backwards from the receivers. Each
+    field on the left scatters off the model change $\delta\vect m$ into the field on its
+    right. The second adjoint field has two sources, and each makes one part of the
+    product. Beneath each name is what the literature also calls the field.}
+  \label{fig:theory:runs}
+\end{figure}
 
 The pictures follow the steps of a product. By
 \valqty[round-mode=places,round-precision=2]{theory/wavefields/time_0}{s} the forward
