@@ -492,6 +492,20 @@ canvas.gather {
   outline-offset: 3px;
 }
 
+/* On a dark page a dark disc vanished into the dark picture (1.05:1): there it is light, its
+   arrow dark. */
+@media (prefers-color-scheme: dark) {
+  .play-overlay {
+    background: rgb(230 233 238 / 0.85);
+    color: var(--bg);
+    box-shadow: 0 6px 24px rgb(0 0 0 / 0.45);
+  }
+
+  .play-overlay:hover:not(:disabled) {
+    color: var(--accent-ink);
+  }
+}
+
 /* A paused run's: small, in the corner under the y axis's labels and left of the x axis's,
    off the picture (centred, it covered the source and its radiation pattern, which is where
    one pauses to look). */

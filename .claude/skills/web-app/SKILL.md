@@ -160,7 +160,8 @@ just web-e2e       # those, then the page in headless Chromium (under a minute)
   server served the page).
 - `web/e2e/look.test.mjs` measures how the page looks rather than eyeing it: the replay's
   controls under the picture's scale and key, in no colour of the data's; the play button
-  over the picture before the first step and off it (no opaque pixel under it) once paused;
+  over the picture before the first step and off it (no opaque pixel under it) once paused,
+  its disc 3:1 against the picture under it on a light page and a dark one (light there);
   the source's star 3:1 against a white picture and no light pixel around the receivers on a
   dark one, and on a phone receivers drawn at least 8 px apart; a 2D run's plane said in the
   View (`#plane-2d`) rather than offered, and its inversion's picture without planes across

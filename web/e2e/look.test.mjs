@@ -456,3 +456,26 @@ test("on a phone the words keep to their lines and the controls are a finger's s
     for (const [s, h] of Object.entries(heights)) assert.ok(h >= 30, `${s} is ${h.toFixed(0)} px tall: ${JSON.stringify(heights)}`);
   }),
 );
+
+test("the play button stands out from the picture under it, on a light page and a dark one", SLOW, async () => {
+  for (const colorScheme of ["light", "dark"]) {
+    await withPage(`play-contrast-${colorScheme}`, { context: { colorScheme } }, async (page) => {
+      await lib.waitReady(page);
+      assert.ok(await page.isVisible("#play-overlay"));
+      // Its disc, laid over the picture's colour at its middle (WCAG 1.4.11: 3:1).
+      const [disc, picture] = await page.evaluate(() => {
+        const button = document.querySelector("#play-overlay");
+        const canvas = document.querySelector("#section");
+        const b = button.getBoundingClientRect();
+        const c = canvas.getBoundingClientRect();
+        const s = canvas.width / c.width;
+        const at = (x, y) => [...canvas.getContext("2d").getImageData(Math.round(x * s), Math.round(y * s), 1, 1).data];
+        const under = at(b.left + b.width / 2 - c.left, b.top + b.height / 2 - c.top);
+        const [r, g, bl, a = 1] = getComputedStyle(button).backgroundColor.match(/[\d.]+/g).map(Number);
+        return [[r, g, bl].map((v, i) => a * v + (1 - a) * under[i]), under.slice(0, 3)];
+      });
+      const ratio = contrast(disc, picture);
+      assert.ok(ratio >= 3, `the play button's disc is ${ratio.toFixed(2)}:1 against the picture`);
+    });
+  }
+});
