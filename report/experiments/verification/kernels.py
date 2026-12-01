@@ -54,4 +54,16 @@ values = json.loads(path.read_text())
 values["plane_difference_factor"] = DIFFERENCE
 values["plane_sampled_factor"] = SAMPLED
 values["plane_points"] = len(points)
+
+# How much stronger the solver's kernel is than the exact one sampled alike, on the line
+# between source and receiver, outside the circles left out around them.
+inside = values["source_offset"] + values["left_out_radius"]
+outside = values["receiver_offset"] - values["left_out_radius"]
+excess = [
+    100 * (p["solver"] / p["sampled"] - 1)
+    for p in points
+    if p["y"] == 0 and p["compared"] and inside < p["x"] < outside
+]
+values["plane_path_excess_least_percent"] = min(excess)
+values["plane_path_excess_most_percent"] = max(excess)
 reportlib.write_values(data, values)
