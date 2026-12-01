@@ -71,8 +71,10 @@ for name in ("vp", "vs"):
     if name == "vs":
         # Each against its own largest change: the inverted model's is a fraction of the
         # true one's, and on the true model's scale it would hardly show.
-        reportlib.write_png(data / "vs_true.png", true, -contrast, contrast, "diverging", 8)
-        reportlib.write_png(data / "vs_inverted.png", found, -largest, largest, "diverging", 8)
+        # Models in viridis, on a range centred on zero, so that an unchanged node has the
+        # same colour in both pictures.
+        reportlib.write_png(data / "vs_true.png", true, -contrast, contrast, "viridis", 8)
+        reportlib.write_png(data / "vs_inverted.png", found, -largest, largest, "viridis", 8)
     for k in range(nz):
         profile[k] += [100 * true[k][column], 100 * found[k][column]]
     # How far the model still is from the truth, as a fraction of how far the start was, over
