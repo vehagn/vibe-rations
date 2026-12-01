@@ -56,15 +56,16 @@ def cases(survey: str) -> list[str]:
 
 def test_command() -> list[str]:
     """`cargo test` where there is cargo; else the test's binary built beside the solver first
-    on PATH (its `deps/`), for a host that runs what was built elsewhere (`--no-build`)."""
+    on PATH, for a host that runs what was built elsewhere (`--no-build`): in its `deps/` from
+    `cargo test --no-run`, or beside it from `just mac-test hessian_disk`."""
     if shutil.which("cargo"):
         return ["cargo", "test", "--release", "--test", "hessian_disk", "--"]
     solver = shutil.which("vibe-rations")
-    deps = (Path(solver).resolve().parent if solver else Path("target/release")) / "deps"
-    built = sorted((p for p in deps.glob("hessian_disk-*") if p.is_file() and not p.suffix),
-                   key=lambda p: p.stat().st_mtime)
+    home = Path(solver).resolve().parent if solver else Path("target/release")
+    built = sorted((p for d in (home, home / "deps") for p in d.glob("hessian_disk*")
+                    if p.is_file() and not p.suffix), key=lambda p: p.stat().st_mtime)
     if not built:
-        sys.exit(f"no cargo, and no hessian_disk test built in {deps}")
+        sys.exit(f"no cargo, and no hessian_disk test built in {home} or its deps/")
     return [str(built[-1])]
 
 
