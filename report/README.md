@@ -111,9 +111,18 @@ Figures are pgfplots reading the CSVs, so they are redrawn at every build and sh
 text's fonts. The solver's curve is `solver` (blue), an exact or published answer
 `reference` (black, dashed), their difference `difference`; further curves take the cycle
 list's colours in order. Colour maps: `colormap name=viridis` for models ($v_p$, $v_s$,
-$\rho$), `vrdiverging` for signed fields, differences, updates and gradients, always with
-limits symmetric about zero, and `vrsequential` for magnitudes; `reportlib.write_png` draws
+$\rho$) and whatever is drawn as one: a model's change, an inverted model, a Hessian's
+column. A change takes limits symmetric about zero, so that no change has one colour.
+`vrdiverging` is for wavefields, gradients, kernels and other signed fields, always with
+limits symmetric about zero, and `vrsequential` for magnitudes. `reportlib.write_png` draws
 with the same ones (`"viridis"`, `"diverging"`, `"sequential"`).
+
+A PNG written in the diverging map can be drawn in viridis without rerunning its experiment:
+`\inviridis{<section>/<experiment>/<file>.png}` names the copy that `report.py render`
+redraws under `build/gen/viridis/`. Each colour goes back to its value along the diverging
+map and forward through viridis, to a unit in a colour's last bit. The Hessian's disk
+figures use it, since their runs took eleven hours. Keep `disk.py` writing the diverging
+map: a change there makes their data stale, and `\inviridis` reads no other map.
 
 A missing value or experiment prints as a red **[? name]** rather than stopping the build (in a table as a bare **[?]**, so that the name doesn't widen its column).
 

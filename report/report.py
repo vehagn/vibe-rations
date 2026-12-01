@@ -32,6 +32,7 @@ import subprocess
 import sys
 import time
 import tomllib
+import zlib
 from pathlib import Path
 
 REPORT = Path(__file__).resolve().parent
@@ -463,6 +464,81 @@ def without_notes(bib: str) -> str:
         i = j + 1 if bib[j] == "\n" else j
 
 
+# Figures that \inviridis{<data path>} redraws: PNGs an experiment wrote in the diverging map,
+# drawn again in viridis when the PDF is built. Each colour goes back to its value along the
+# diverging map and forward through viridis, so the picture is what the experiment would have
+# written in viridis, to a unit in a colour's last bit. It spares the Hessian's disk runs
+# (eleven hours) a rerun for a change of colour, and leaves their data current.
+INVIRIDIS = re.compile(r"\\inviridis\{([^{}\\]+)\}")
+
+
+def read_rgb_png(path: Path) -> tuple[int, int, bytes]:
+    """Width, height and RGB bytes of a PNG as reportlib.write_png writes them: 8-bit RGB,
+    no interlacing, every row unfiltered."""
+    blob = path.read_bytes()
+    if blob[:8] != b"\x89PNG\r\n\x1a\n":
+        raise ValueError(f"{path}: not a PNG")
+    at, idat, header = 8, b"", b""
+    while at < len(blob):
+        length = int.from_bytes(blob[at : at + 4], "big")
+        kind, body = blob[at + 4 : at + 8], blob[at + 8 : at + 8 + length]
+        if kind == b"IHDR":
+            header = body
+        elif kind == b"IDAT":
+            idat += body
+        at += 12 + length
+    width, height = int.from_bytes(header[0:4], "big"), int.from_bytes(header[4:8], "big")
+    if header[8:13] != bytes([8, 2, 0, 0, 0]):
+        raise ValueError(f"{path}: not an 8-bit RGB PNG as reportlib writes them")
+    raw = zlib.decompress(idat)
+    stride = 1 + 3 * width
+    if any(raw[r * stride] != 0 for r in range(height)):
+        raise ValueError(f"{path}: filtered rows, not as reportlib writes them")
+    return width, height, b"".join(raw[r * stride + 1 : (r + 1) * stride] for r in range(height))
+
+
+def redraw_in_viridis(source: Path, target: Path) -> None:
+    """A PNG written in the diverging map, drawn again in viridis (see INVIRIDIS)."""
+    sys.path.insert(0, str(REPORT))
+    import reportlib
+
+    stops = reportlib.COLORMAPS["diverging"]
+    # Every colour the map gives, with the range of values that give it; a value is taken
+    # from the middle of its colour's range.
+    steps = 4096 * (len(stops) - 1)
+    ranges: dict[tuple[int, int, int], list[float]] = {}
+    for n in range(steps + 1):
+        x = n / steps
+        ranges.setdefault(reportlib._colour(stops, x), [x, x])[1] = x
+    middle = {colour: (a + b) / 2 for colour, (a, b) in ranges.items()}
+
+    def value(colour: tuple[int, int, int]) -> float:
+        if colour not in middle:
+            nearest = min(middle, key=lambda c: sum((p - q) ** 2 for p, q in zip(c, colour)))
+            middle[colour] = middle[nearest]
+        return middle[colour]
+
+    width, height, rgb = read_rgb_png(source)
+    rows = [
+        [value(tuple(rgb[3 * (r * width + i) : 3 * (r * width + i) + 3])) for i in range(width)]
+        for r in range(height)
+    ]
+    target.parent.mkdir(parents=True, exist_ok=True)
+    reportlib.write_png(target, rows, 0.0, 1.0, "viridis")
+
+
+def redraw_figures() -> None:
+    r"""Every PNG that the report's TeX names through \inviridis, redrawn under build/gen."""
+    wanted = set()
+    for source in sorted([*REPORT.glob("*.tex"), *REPORT.glob("sections/*.tex"),
+                          *REPORT.glob("figures/**/*.tikz")]):
+        # Comments are left out: one may show the macro without naming a file.
+        text = re.sub(r"(?<!\\)%.*", "", source.read_text())
+        wanted.update(INVIRIDIS.findall(text))
+    for name in sorted(wanted):
+        redraw_in_viridis(DATA / name, GEN / "viridis" / name)
+
+
 def cmd_render(_args: argparse.Namespace) -> int:
     shutil.rmtree(GEN, ignore_errors=True)
     (GEN / "commands").mkdir(parents=True)
@@ -478,6 +554,7 @@ def cmd_render(_args: argparse.Namespace) -> int:
         rf"\builddirty{'true' if changes else 'false'}",
     ]
     (GEN / "build.tex").write_text("\n".join(build) + "\n")
+    redraw_figures()
 
     values = ["% Written by report/report.py render: do not edit."]
     defs = ["% Written by report/report.py render: do not edit."]

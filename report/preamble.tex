@@ -65,6 +65,9 @@
 
 \newcommand{\data}{data}        % report/data: the experiments' committed results
 \newcommand{\gen}{build/gen}    % what `report.py render` writes
+% A PNG an experiment wrote in the diverging map, as `report.py render` redraws it in viridis
+% (report/README.md, "Colours"): \inviridis{<section>/<experiment>/<file>.png}.
+\newcommand{\inviridis}[1]{\gen/viridis/#1}
 \newcommand{\repo}{..}          % the repository's root, to list its files
 \newcommand{\repourl}{https://github.com/vehagn/vibe-rations}
 

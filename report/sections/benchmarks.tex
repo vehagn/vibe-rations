@@ -196,9 +196,10 @@ with a method based on that of \citet{apsel1983}.
 
 \begin{figure}[htb]
   \centering
-  \begin{tikzpicture}[x=0.72cm, y=-0.72cm, font=\small]
-    \fill[vrblue!10] (-3,0) rectangle (13,1);
-    \fill[vrblue!25] (-3,1) rectangle (13,5);
+  % Each layer in viridis by its vs, on the colour bar's scale from 0 to 4 km/s.
+  \begin{tikzpicture}[x=0.66cm, y=-0.72cm, font=\small]
+    \fill[/pgfplots/color of colormap={500 of viridis}] (-3,0) rectangle (13,1);
+    \fill[/pgfplots/color of colormap={866 of viridis}] (-3,1) rectangle (13,5);
     \fill[pattern=north east lines, pattern color=black!35] (-3,0) rectangle (-2,5)
       (12,0) rectangle (13,5) (-3,4) rectangle (13,5);
     \draw[black!60] (-3,0) rectangle (13,5);
@@ -220,9 +221,13 @@ with a method based on that of \citet{apsel1983}.
     \node[anchor=west] at (6,2.6) {$\vp = 6000$, $\vs = \qty{3464}{m/s}$};
     \node[anchor=east] at (-3.1,5) {\qty{5}{km}};
     \node[anchor=north] at (5,5.1) {absorbing layers (hatched)};
-  \end{tikzpicture}
+  \end{tikzpicture}\hspace{0.6em}%
+  \raisebox{0.62cm}{\pgfplotscolorbardrawstandalone[colormap name=viridis,
+    point meta min=0, point meta max=4, colorbar style={width=2.5mm, height=3.6cm,
+      ytick distance=1, ylabel={$\vs$ (km/s)}, tick label style={font=\small},
+      label style={font=\small}}]}
   \caption{LOH.1 in the vertical plane through the source (star) and the ten stations
-    (triangles), not to scale along the line. The stations lie along the direction
+    (triangles), not to scale along the line. Each layer is coloured by its $\vs$. The stations lie along the direction
     $(0.6, 0.8)$ in the horizontal plane.}
   \label{fig:benchmarks:loh1}
 \end{figure}

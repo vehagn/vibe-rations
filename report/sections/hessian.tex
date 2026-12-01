@@ -204,25 +204,25 @@ before it fell.
           ytick={-1,0,1}, tick label style={font=\footnotesize}},
         xlabel={$x - x_0$ (m)}, ylabel={$z - z_0$ (m)},
         tick label style={font=\footnotesize}, title style={font=\small},
-        colormap name=vrdiverging, point meta min=-1, point meta max=1,
+        colormap name=viridis, point meta min=-1, point meta max=1,
       ]
       \nextgroupplot[title={$\vp$, all edges}]
-      \addplot graphics[xmin=-405, xmax=405, ymin=-405, ymax=405] {\data/hessian/disk-edges/model-edges_20_lbfgs-vp.png};
+      \addplot graphics[xmin=-405, xmax=405, ymin=-405, ymax=405] {\inviridis{hessian/disk-edges/model-edges_20_lbfgs-vp.png}};
       \addplot[black, densely dashed, domain=0:360, samples=73] ({100*cos(x)}, {100*sin(x)});
       \nextgroupplot[title={$\vs$, all edges}]
-      \addplot graphics[xmin=-405, xmax=405, ymin=-405, ymax=405] {\data/hessian/disk-edges/model-edges_20_lbfgs-vs.png};
+      \addplot graphics[xmin=-405, xmax=405, ymin=-405, ymax=405] {\inviridis{hessian/disk-edges/model-edges_20_lbfgs-vs.png}};
       \addplot[black, densely dashed, domain=0:360, samples=73] ({100*cos(x)}, {100*sin(x)});
       \nextgroupplot[title={$\rho$, all edges}, colorbar]
-      \addplot graphics[xmin=-405, xmax=405, ymin=-405, ymax=405] {\data/hessian/disk-edges/model-edges_20_lbfgs-rho.png};
+      \addplot graphics[xmin=-405, xmax=405, ymin=-405, ymax=405] {\inviridis{hessian/disk-edges/model-edges_20_lbfgs-rho.png}};
       \addplot[black, densely dashed, domain=0:360, samples=73] ({100*cos(x)}, {100*sin(x)});
       \nextgroupplot[title={$\vp$, top alone}]
-      \addplot graphics[xmin=-405, xmax=405, ymin=-405, ymax=405] {\data/hessian/disk-top/model-top_20_lbfgs-vp.png};
+      \addplot graphics[xmin=-405, xmax=405, ymin=-405, ymax=405] {\inviridis{hessian/disk-top/model-top_20_lbfgs-vp.png}};
       \addplot[black, densely dashed, domain=0:360, samples=73] ({100*cos(x)}, {100*sin(x)});
       \nextgroupplot[title={$\vs$, top alone}]
-      \addplot graphics[xmin=-405, xmax=405, ymin=-405, ymax=405] {\data/hessian/disk-top/model-top_20_lbfgs-vs.png};
+      \addplot graphics[xmin=-405, xmax=405, ymin=-405, ymax=405] {\inviridis{hessian/disk-top/model-top_20_lbfgs-vs.png}};
       \addplot[black, densely dashed, domain=0:360, samples=73] ({100*cos(x)}, {100*sin(x)});
       \nextgroupplot[title={$\rho$, top alone}, colorbar]
-      \addplot graphics[xmin=-405, xmax=405, ymin=-405, ymax=405] {\data/hessian/disk-top/model-top_20_lbfgs-rho.png};
+      \addplot graphics[xmin=-405, xmax=405, ymin=-405, ymax=405] {\inviridis{hessian/disk-top/model-top_20_lbfgs-rho.png}};
       \addplot[black, densely dashed, domain=0:360, samples=73] ({100*cos(x)}, {100*sin(x)});
     \end{groupplot}
   \end{tikzpicture}
@@ -354,16 +354,16 @@ trade-off.
           ytick={-1,0,1}, tick label style={font=\footnotesize}},
         xlabel={$x - x_0$ (m)}, ylabel={$z - z_0$ (m)},
         tick label style={font=\footnotesize}, title style={font=\small},
-        colormap name=vrdiverging, point meta min=-1, point meta max=1,
+        colormap name=viridis, point meta min=-1, point meta max=1,
       ]
       \nextgroupplot[title={Its $\vs$ part, all edges}]
-      \addplot graphics[xmin=-405, xmax=405, ymin=-405, ymax=405] {\data/hessian/disk-edges/column-edges_2_psf-start-gn-vs-vs.png};
+      \addplot graphics[xmin=-405, xmax=405, ymin=-405, ymax=405] {\inviridis{hessian/disk-edges/column-edges_2_psf-start-gn-vs-vs.png}};
       \nextgroupplot[title={Its $\rho$ part, all edges}, colorbar]
-      \addplot graphics[xmin=-405, xmax=405, ymin=-405, ymax=405] {\data/hessian/disk-edges/column-edges_2_psf-start-gn-vs-rho.png};
+      \addplot graphics[xmin=-405, xmax=405, ymin=-405, ymax=405] {\inviridis{hessian/disk-edges/column-edges_2_psf-start-gn-vs-rho.png}};
       \nextgroupplot[title={Its $\vs$ part, top alone}]
-      \addplot graphics[xmin=-405, xmax=405, ymin=-405, ymax=405] {\data/hessian/disk-top/column-top_2_psf-start-gn-vs-vs.png};
+      \addplot graphics[xmin=-405, xmax=405, ymin=-405, ymax=405] {\inviridis{hessian/disk-top/column-top_2_psf-start-gn-vs-vs.png}};
       \nextgroupplot[title={Its $\rho$ part, top alone}, colorbar]
-      \addplot graphics[xmin=-405, xmax=405, ymin=-405, ymax=405] {\data/hessian/disk-top/column-top_2_psf-start-gn-vs-rho.png};
+      \addplot graphics[xmin=-405, xmax=405, ymin=-405, ymax=405] {\inviridis{hessian/disk-top/column-top_2_psf-start-gn-vs-rho.png}};
     \end{groupplot}
   \end{tikzpicture}
   \caption{The Gauss--Newton Hessian's column for a bump of $\vs$ at the disk's centre, in
