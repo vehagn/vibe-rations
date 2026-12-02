@@ -11,7 +11,7 @@
 title = "Error bars and cross-talk from the Hessian: every side, at the start"
 tier = "heavy"
 needs = "about four and a half hours on ten cores"
-depends = ["tests/hessian_posterior.rs", "report/experiments/hessian/posterior.py", "report/reportlib"]
+depends = ["tests/hessian_posterior.rs", "tests/posterior", "report/experiments/hessian/posterior.py", "report/reportlib"]
 
 [[command]]
 run = "python3 report/experiments/hessian/posterior.py run {raw} 0 edges_start"

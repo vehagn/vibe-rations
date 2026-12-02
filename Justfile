@@ -109,7 +109,7 @@ hessian-disk name:
 # Error bars and cross-talk from the Hessian on the same disk, into out/hessian-posterior
 # (`just hessian-posterior edges_start`): the cases are `edges_start`, `edges_final`,
 # `top_start` and `top_final`, and `edges_drawn` and `top_drawn` for a truth drawn from the
-# prior. Hours each from all four sides.
+# prior. Hours each from all four sides on a CPU; `POSTERIOR_DEVICE=cuda` puts them on the GPU.
 [group("check")]
 hessian-posterior name:
     cargo test --release --test hessian_posterior -- --ignored --nocapture --exact {{ name }}
