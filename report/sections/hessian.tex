@@ -8,6 +8,12 @@
 \providecommand{\hdt}[1]{\valnum[round-mode=places,round-precision=2]{hessian/disk-top/#1}}
 \providecommand{\hdeT}[1]{\valnum[round-mode=places,round-precision=3]{hessian/disk-edges/#1}}
 \providecommand{\hdtT}[1]{\valnum[round-mode=places,round-precision=3]{hessian/disk-top/#1}}
+% A value of the posterior's experiments: \hpn{top}{start_30_dof} to two significant figures,
+% \hpd to whole numbers, \hpp to two decimals.
+\providecommand{\hpn}[3][2]{\valnum[round-mode=figures,round-precision=#1,
+  exponent-mode=fixed,fixed-exponent=0]{hessian/posterior-#2/#3}}
+\providecommand{\hpd}[2]{\valnum[round-mode=places,round-precision=0]{hessian/posterior-#1/#2}}
+\providecommand{\hpp}[2]{\valnum[round-mode=places,round-precision=2]{hessian/posterior-#1/#2}}
 % The figures read the experiments' CSV files and pictures, and a missing one stops the
 % build. Without them the figures are left out, and the text says so.
 \newif\ifhessiandisk
@@ -26,6 +32,10 @@ states: how the parameters trade off. Its columns at the disk couple $\vs$ and $
 correlation of \hde{2_start_gn_vs_rho} from every side and \hdt{2_start_gn_vs_rho} from the
 top, while $\vp$ stands nearly apart.
 
+With a prior and a noise level, the Hessian also gives error bars. At \qty{30}{\percent} noise the data pin $\vs$ at the disk down to
+\hpn{edges-start}{start_30_std_vs_target} of the prior's standard deviation from every side,
+but only to \hpn{top}{start_30_std_vs_target} from the top.
+
 \Cref{sec:theory:hessian} leaves open whether the exact Hessian adds information which the
 gradient and L-BFGS miss, and at what cost. This section takes a first look at that question
 on the simplest model we could think of, and splits it in three. Does a step on the Hessian
@@ -36,8 +46,9 @@ coupling of $\vp$, $\vs$, and $\rho$?
 We first describe the disk, the two surveys, and the three methods. Next, we compare the
 models that the methods reach for the same work, and check that the verdict holds when the
 Newton steps solve their equations less exactly. Then we read the Hessian's columns at the
-disk. Lastly, we compute the Hessian between the nodes of a column under a source. We then
-see what in it belongs to the survey, and what to the grid and the boundaries.
+disk, and the Hessian between the nodes of a column under a source. There we sort what
+belongs to the survey from what belongs to the grid and the boundaries. Lastly, we turn
+the Hessian into error bars and cross-talk, and test them against the inversions.
 \ifhessiandisk\else
 The experiments' data are not in this build, so their figures are left out.
 \fi
@@ -640,12 +651,315 @@ part is small entry by entry, but along an extended change it can dominate the c
 Its sign there tells whether a quadratic model of the misfit holds at all. That sign costs
 one product along the search direction.
 
+\subsection{Error bars and cross-talk}
+\label{sec:hessian:posterior}
+
+\newif\ifhessianposterior
+\IfFileExists{\data/hessian/posterior-edges-start/levels-edges_start.csv}{%
+  \IfFileExists{\data/hessian/posterior-top/levels-top_final.csv}{\hessianposteriortrue}{\hessianposteriorfalse}}%
+  {\hessianposteriorfalse}
+\newif\ifhessianedgesfinal
+\IfFileExists{\data/hessian/posterior-edges-final/levels-edges_final.csv}{\hessianedgesfinaltrue}{\hessianedgesfinalfalse}
+
+With a prior and a noise level, the Gauss--Newton Hessian gives error bars and cross-talk
+that L-BFGS never states. Take \qty{30}{\percent} noise and the survey from every side.
+The data then shrink the prior's standard deviation at the disk to
+\hpn{edges-start}{start_30_std_vs_target} of itself for $\vs$ and
+\hpn{edges-start}{start_30_std_rho_target} for $\rho$, and no two parameters correlate by
+more than \hpp{edges-start}{start_30_corr_vp_vs_target}.
+
+Seen from the top in the homogeneous start, the same numbers are
+\hpn{top}{start_30_std_vs_target} and \hpn{top}{start_30_std_rho_target}, and $\vp$ and
+$\rho$ correlate at \hpp{top}{start_30_corr_vp_rho_target}. At the model L-BFGS reaches from
+the top, the standard deviation of $\vs$ falls to \hpn{top}{final_30_std_vs_target} of the
+prior's, and the correlation to \hpp{top}{final_30_corr_vp_rho_target}. So the error bars depend on the model as much as on
+the survey.
+
+This subsection asks what the Hessian says about the uncertainty of the disk's inversions. We
+first describe the linearised posterior and how we approximate it, before we read its
+spectrum, its error bars and its correlations. Next, we compare its prediction of the
+recovered disk with what L-BFGS recovered. Lastly, we test the error bars against the
+inversions' actual errors.
+
+\paragraph{The linearised posterior.} Around a model $\vect m$, with Gaussian noise in the
+data and a Gaussian prior on the relative unknowns, the posterior is Gaussian too
+\citep{tarantola1984,buithanh2013}. Its covariance is
+\begin{equation}
+  \label{eq:hessian:posterior}
+  \tens{C} = \sigma^2 \tens{L} \left(\sigma^2 c\, \tens{L}\T \tens{G} \tens{L} + \tens{I}\right)^{-1}
+    \tens{L}\T,
+\end{equation}
+where $\tens{G}$ is the Gauss--Newton Hessian of the balanced L2 misfit at $\vect m$ and
+$\sigma^2 \tens{L} \tens{L}\T$ is the prior's covariance. We take $\tens{L}$ to smooth a white field on
+the whole grid by a Gaussian of width \qty{80}{m} and read it at the free nodes. The
+prior is then a stationary field of standard deviation $\sigma = 0.1$, whose correlation
+falls to $1/e$ at \qty{160}{m}, about one S wavelength.
+
+The weight $c = N / \eta^2$ holds the noise. Here $\eta$ is the noise's rms relative to each component's, and $N$ counts the
+independent samples in the data's band up to \qty{25}{Hz}. Only $\sigma^2 c$ enters, so a
+level $\eta$ stands for every $\sigma / \eta$ alike. We try $\eta$ from \qty{1}{\percent}
+to \qty{100}{\percent}.
+
+The prior is not a statement about the disk. It says which models we are willing to
+consider, smooth on the scale of a wavelength, and the posterior says how much of them the
+data pin down. Zhu et al.\ (\citeyear{zhu2016}) use the same construction for acoustic
+inversion, with a prior from migration. Fichtner and Trampert (\citeyear{fichtner2011resolution})
+read resolution from Hessian-vector products without a prior.
+
+\paragraph{A low-rank Hessian.} The matrix in \eqref{eq:hessian:posterior} has
+\num{77763} rows, three parameters on each of the grid's $161 \times 161$ nodes, so we
+never form it. Instead we approximate $\tens{A} = \tens{L}\T \tens{G} \tens{L}$ by its leading
+eigenpairs, with a randomised Nystr\"om approximation \citep{halko2011,tropp2017}. Each
+block of 32 random vectors costs 32 Gauss--Newton products, which run side by side.
+
+Before a block joins, it tells how much the approximation still leaves out. We stop when
+that weighs less than one degree of freedom at \qty{3}{\percent} noise. Otherwise we stop
+at \hpd{edges-start}{start_rank} products from every side and \hpd{top}{start_rank} from
+the top, which is where both surveys stopped. The directions left out count as unresolved, so the error bars err
+large.
+
+That bound decides which noise levels we can trust. What the approximation leaves out is
+worth at most \hpd{edges-start}{start_100_left_out_dof} degrees of freedom at
+\qty{100}{\percent} noise from every side, against \hpd{edges-start}{start_100_dof} that
+it holds. At \qty{30}{\percent} the bound is \hpd{edges-start}{start_30_left_out_dof}, and at
+\qty{3}{\percent} it is useless. We therefore read the posterior at \qty{30}{\percent} and
+\qty{100}{\percent}, and treat the lower levels as bounds. The Gauss--Newton products are
+computed in single precision, so we expect directions whose curvature falls below about
+$10^{-6}$ of the largest to be lost in round-off at any noise level.
+
+The approximation takes \hpn{edges-start}{start_product_seconds} seconds a product from
+every side, with 32 shots on \hpd{edges-start}{start_threads} threads, and
+\hpn[3]{edges-start}{start_seconds} seconds in all. From the top, with 8 shots on two
+threads, it takes \hpn{top}{start_product_seconds} seconds a product.
+
+\ifhessianposterior
+\begin{figure}[htb]
+  \centering
+  \begin{tikzpicture}
+    \begin{axis}[
+        width=0.8\linewidth, height=0.5\linewidth,
+        ymode=log, xmin=0, xmax=770, ymin=1e-8, ymax=1e4,
+        xlabel={Rank}, ylabel={Eigenvalue $\mu$ of $\tens{L}\T \tens{G} \tens{L}$},
+        legend pos=north east,
+      ]
+      \addplot[vrblue, solid, line width=0.9pt] table[x=rank, y=mu]
+        {\data/hessian/posterior-edges-start/spectrum-edges_start.csv};
+      \addlegendentry{Every side, start}
+      \ifhessianedgesfinal
+      \addplot[vrblue, densely dashed, line width=0.9pt] table[x=rank, y=mu]
+        {\data/hessian/posterior-edges-final/spectrum-edges_final.csv};
+      \addlegendentry{Every side, L-BFGS's model}
+      \fi
+      \addplot[vrorange, solid, line width=0.9pt] table[x=rank, y=mu]
+        {\data/hessian/posterior-top/spectrum-top_start.csv};
+      \addlegendentry{Top, start}
+      \addplot[vrorange, densely dashed, line width=0.9pt] table[x=rank, y=mu]
+        {\data/hessian/posterior-top/spectrum-top_final.csv};
+      \addlegendentry{Top, L-BFGS's model}
+      \addplot[vrblue, dotted, line width=0.7pt, forget plot] table[x=rank, y=mu]
+        {\data/hessian/posterior-edges-start/threshold-30.csv};
+      \addplot[vrorange, dotted, line width=0.7pt, forget plot] table[x=rank, y=mu]
+        {\data/hessian/posterior-top/threshold-30.csv};
+      \addplot[vrblue, dotted, line width=0.7pt, forget plot] table[x=rank, y=mu]
+        {\data/hessian/posterior-edges-start/threshold-100.csv};
+      \addplot[vrorange, dotted, line width=0.7pt, forget plot] table[x=rank, y=mu]
+        {\data/hessian/posterior-top/threshold-100.csv};
+    \end{axis}
+  \end{tikzpicture}
+  \caption{The spectrum of the prior-preconditioned Gauss--Newton Hessian on the disk, at
+    the homogeneous start and at the model L-BFGS reaches after 200 iterations at a contrast
+    of \qty{20}{\percent}. A direction counts as resolved where $\sigma^2 c \mu > 1$. The
+    dotted lines mark that threshold at \qty{30}{\percent} (lower) and \qty{100}{\percent}
+    noise (upper), each in its survey's colour. Eigenvalues below about $10^{-6}$ of the
+    largest are lost in the products' round-off. \source{hessian/posterior-edges-start}
+    \source{hessian/posterior-top}}
+  \label{fig:hessian:spectrum}
+\end{figure}
+\fi
+
+\paragraph{What the data resolve.} The data resolve a few hundred of the
+\hpd{top}{start_unknowns} unknowns. From every side at the start, the number of degrees of
+freedom, $\sum_i \lambda_i / (1 + \lambda_i)$ with $\lambda_i = \sigma^2 c \mu_i$, is
+\hpd{edges-start}{start_30_dof} at \qty{30}{\percent} noise and
+\hpd{edges-start}{start_100_dof} at \qty{100}{\percent}. From the top it is
+\hpd{top}{start_30_dof} and \hpd{top}{start_100_dof}. \Cref{fig:hessian:spectrum} shows
+why the counts differ so little. Both spectra fall by six to eight orders of magnitude over
+the first 256 ranks, and the thresholds cross them where they are steep.
+
+The eigenvectors say which parameter the data see first. From every side the largest is
+almost pure $\vs$, $\vp$ joins at rank \hpd{edges-start}{start_first_rank_vp}, and $\rho$
+makes up a tenth of the eigenvectors only from rank \hpd{edges-start}{start_first_rank_rho}.
+From the top every eigenvector mixes all three from the first. That is the cross-talk of
+\cref{sec:hessian:columns}, seen in the whole Hessian instead of one column.
+
+\newcommand{\hprow}[3]{#1 & \hpd{#2}{#3_30_dof} & \hpd{#2}{#3_100_dof}
+  & \hpn{#2}{#3_30_std_vp_target} & \hpn{#2}{#3_30_std_vs_target}
+  & \hpn{#2}{#3_30_std_rho_target} & \hpp{#2}{#3_30_corr_vp_vs_target}
+  & \hpp{#2}{#3_30_corr_vp_rho_target} & \hpp{#2}{#3_30_corr_vs_rho_target}}
+\begin{table}[htb]
+  \centering\small
+  \begin{tabular}{@{}lcccccccc@{}}
+    \toprule
+    & \multicolumn{2}{c}{Resolved} & \multicolumn{3}{c}{Standard deviation} &
+      \multicolumn{3}{c}{Correlation} \\
+    \cmidrule(lr){2-3} \cmidrule(lr){4-6} \cmidrule(l){7-9}
+    Case & \qty{30}{\percent} & \qty{100}{\percent} & $\vp$ & $\vs$ & $\rho$ &
+      $\vp$--$\vs$ & $\vp$--$\rho$ & $\vs$--$\rho$ \\
+    \midrule
+    \hprow{Every side, start}{edges-start}{start} \\
+    \hprow{Every side, L-BFGS's model}{edges-final}{final} \\
+    \hprow{Top, start}{top}{start} \\
+    \hprow{Top, L-BFGS's model}{top}{final} \\
+    \bottomrule
+  \end{tabular}
+  \caption{The linearised posterior on the disk: the degrees of freedom the data resolve at
+    \qty{30}{\percent} and \qty{100}{\percent} noise, and at \qty{30}{\percent} the
+    posterior's standard deviation over the prior's and the correlations between parameters
+    at the same node, both averaged over the nodes within \qty{200}{m} of the disk's centre.
+    \source{hessian/posterior-edges-start} \source{hessian/posterior-edges-final}
+    \source{hessian/posterior-top}}
+  \label{tab:hessian:posterior}
+\end{table}
+
+\paragraph{Error bars and correlations.} \Cref{tab:hessian:posterior} and
+\cref{fig:hessian:posterior} hold the posterior at \qty{30}{\percent} noise. From every side
+the error bars at the disk are a few per cent of the prior's, and they are nearly uniform
+over the free square. The correlations are weak, the largest
+\hpp{edges-start}{start_30_corr_vp_vs_target} between $\vp$ and $\vs$.
+
+From the top at the
+start the error bars are half the prior's, and they grow with depth. There all three
+parameters correlate, $\vp$ with $\vs$ at \hpp{top}{start_30_corr_vp_vs_target}, $\vp$ with
+$\rho$ at \hpp{top}{start_30_corr_vp_rho_target}, and $\vs$ with $\rho$ at
+\hpp{top}{start_30_corr_vs_rho_target}. A change of $\rho$ the data cannot tell from a
+change of the velocities is exactly what makes $\rho$'s recovery unreliable.
+
+At L-BFGS's model from the top the error bars shrink, for $\vs$ from
+\hpn{top}{start_30_std_vs_target} to \hpn{top}{final_30_std_vs_target} of the prior's. The homogeneous start
+sends nothing back from the target except what the target itself scatters. Under a smooth
+prior that is almost invisible, since a reflection sees wavelengths of half the wave's. The
+model L-BFGS reaches has the disk in it, which scatters waves through the target on their
+way back up. This is an observation on one model, not a rule, though it says that error bars
+must be taken at the model they describe.
+
+\begin{figure}[htb]
+  \centering
+  % A row of the posterior: \posteriorrow{experiment}{case}{title}{first panel}{last panel},
+  % the last two for the bottom row's colour bars.
+  \newcommand{\posteriorrow}[5]{%
+    \nextgroupplot[title={#3: $\sigma_{\vs}$}, colormap name=viridis, point meta min=0,
+      point meta max=1, #4]
+    \addplot graphics[xmin=-405, xmax=405, ymin=-405, ymax=405]
+      {\data/hessian/posterior-#1/std-#2-30-vs.png};
+    \nextgroupplot[title={$\vp$--$\vs$}]
+    \addplot graphics[xmin=-405, xmax=405, ymin=-405, ymax=405]
+      {\data/hessian/posterior-#1/corr-#2-30-vp-vs.png};
+    \nextgroupplot[title={$\vp$--$\rho$}]
+    \addplot graphics[xmin=-405, xmax=405, ymin=-405, ymax=405]
+      {\data/hessian/posterior-#1/corr-#2-30-vp-rho.png};
+    \nextgroupplot[title={$\vs$--$\rho$}, #5]
+    \addplot graphics[xmin=-405, xmax=405, ymin=-405, ymax=405]
+      {\data/hessian/posterior-#1/corr-#2-30-vs-rho.png};}
+  \begin{tikzpicture}
+    \begin{groupplot}[
+        group style={group size=4 by 3, horizontal sep=0.2cm, vertical sep=0.8cm,
+          x descriptions at=edge bottom, y descriptions at=edge left},
+        xz section, width=0.29\linewidth,
+        xmin=-405, xmax=405, ymin=-405, ymax=405,
+        xtick={-300,0,300}, ytick={-300,0,300},
+        xlabel={$x - x_0$ (m)}, ylabel={$z - z_0$ (m)},
+        tick label style={font=\scriptsize}, title style={font=\footnotesize},
+        colormap name=vrdiverging, point meta min=-1, point meta max=1,
+        colorbar style={height=1.5mm, width=3cm,
+          axis equal image=false, tick label style={font=\scriptsize}},
+      ]
+      \posteriorrow{edges-start}{edges_start}{Every side, start}{}{}
+      \posteriorrow{top}{top_start}{Top, start}{}{}
+      \posteriorrow{top}{top_final}{Top, L-BFGS}%
+        {colorbar horizontal, colorbar style={xtick={0,0.5,1}, width=3cm, height=1.5mm,
+          axis equal image=false, scale only axis}}%
+        {colorbar horizontal, colorbar style={xtick={-1,0,1}, width=3cm, height=1.5mm,
+          axis equal image=false, scale only axis}}
+    \end{groupplot}
+  \end{tikzpicture}
+  \caption{The posterior at \qty{30}{\percent} noise, over the free square: the standard
+    deviation of $\vs$ over the prior's (first column, 0 to 1), and the correlations between
+    parameters at the same node ($-1$ to $1$). The disk's centre is at the origin, and the
+    top survey lies \qty{550}{m} above it. \source{hessian/posterior-edges-start}
+    \source{hessian/posterior-top}}
+  \label{fig:hessian:posterior}
+\end{figure}
+
+\paragraph{The recovered disk, predicted.} The posterior also predicts what a Bayesian
+inversion recovers. For the truth's anomaly $\vect a$, linearised at the start, that is the
+resolution
+\begin{equation}
+  \label{eq:hessian:resolution}
+  \tens{R} \vect a = \tens{C}\, c\, \tens{G} \vect a ,
+\end{equation}
+which we solve by conjugate gradients on exact products, preconditioned by the low-rank
+approximation. From every side at \qty{30}{\percent} noise it recovers the disk to errors of
+\hpp{edges-start}{start_30_resolved_target_vp_error} in $\vp$ and
+\hpp{edges-start}{start_30_resolved_target_vs_error} in $\vs$, with a cross-talk into $\rho$
+of \hpp{edges-start}{start_30_resolved_target_rho_crosstalk}. L-BFGS reached
+\hde{20_lbfgs_vp_error_at_budget}, \hde{20_lbfgs_vs_error_at_budget} and
+\hdeT{20_lbfgs_rho_crosstalk_at_budget}. From the top the prediction is
+\hpp{top}{start_30_resolved_target_vp_error}, \hpp{top}{start_30_resolved_target_vs_error}
+and \hpp{top}{start_30_resolved_target_rho_crosstalk}, against L-BFGS's
+\hdt{20_lbfgs_vp_error_at_budget}, \hdt{20_lbfgs_vs_error_at_budget} and
+\hdt{20_lbfgs_rho_crosstalk_at_budget}.
+
+So the posterior ranks the surveys as the inversions
+did, and it puts $\rho$'s cross-talk from the top within a factor of two before any
+inversion has run.
+
+The prediction is smoother than L-BFGS's model, since the prior allows nothing sharper than
+a wavelength, and so its errors from every side are larger. Below \qty{30}{\percent} noise it
+breaks down. From the top at \qty{1}{\percent} it returns vertical stripes, with an error in
+$\vp$ of \hpn{top}{start_1_resolved_target_vp_error} times the disk itself. A
+smooth model must then fit the disk's sharp reflections exactly, and the directions it needs
+are those whose curvature is round-off.
+
+\paragraph{Do the error bars hold?} At L-BFGS's model the inversion's error is far outside
+the error bars. From the top, at \qty{30}{\percent} noise, its rms over the disk is
+\hpn{top}{final_30_z_vs_target_rms} standard deviations for $\vs$ and
+\hpn{top}{final_30_z_rho_target_rms} for $\rho$, and still \hpn{top}{final_100_z_vs_target_rms}
+and \hpn{top}{final_100_z_rho_target_rms} at \qty{100}{\percent}. The test is unfair to the
+error bars, though. The disk's edge is all but impossible under a prior smoothed over
+\qty{80}{m}, so most of the error lies where the posterior has no say. The fair test inverts
+for a truth drawn from the prior itself.
+% TODO: result. The drawn truths (hessian/posterior-drawn-top, -edges) answer whether the
+% error bars hold where the prior is right.
+
+\paragraph{The second-order part.} From the top, the full Hessian's curvature is
+Gauss--Newton's to within \qty{1}{\percent} along the first eight eigenvectors at the start.
+At L-BFGS's model it is so along all 16 we tried. From every side at the start it is not. Along the first eigenvector the full
+curvature is \hpp{edges-start}{start_curvature_ratio_first} of Gauss--Newton's, and over the
+16 directions we tried it lies between \hpp{edges-start}{start_curvature_ratio_min} and
+\hpp{edges-start}{start_curvature_ratio_max} of it.
+
+Waves that pass through a disk of
+\qty{20}{\percent} contrast leave a large residual, and that residual is what the
+second-order part correlates. A posterior from Gauss--Newton there describes a quadratic
+that the misfit does not follow, which is one more reason to take error bars at the final
+model.
+
+\paragraph{The cost.} The error bars cost \hpd{edges-start}{start_rank} Gauss--Newton
+products from every side, each worth \hde{cost_gauss_newton_gradients} gradients
+(\cref{sec:hessian:setup}). That is about five times the work of the 200 L-BFGS iterations
+that made the model. The number of products grows with the number of directions the data
+resolve, roughly as the area over the square of the prior's correlation length. The central
+part of Marmousi2 would resolve of the order of ten thousand directions, and need several
+times as many products. There the posterior has to be local instead, read
+from the Hessian between chosen nodes (\cref{sec:hessian:between-nodes}) or from a few
+columns, as in \cref{sec:hessian:columns}.
+
 \subsection{What this does not settle}
 \label{sec:hessian:open}
 
 These results come from one small target in a homogeneous start, in 2D and with absorbing
 boundaries. In that setting the Hessian adds no model quality for its cost, and its value is
-what it says about resolution and coupling.
+what it says about resolution, coupling, and uncertainty.
 
 Three things could change that, and we leave them for the next runs. A free surface
 on the top survey brings surface waves and multiples, and with them a larger residual and
@@ -653,6 +967,13 @@ second-order part. A sphere in 3D, seen from six faces or from the top, has more
 for the same data. And a model with layers, where reflections dominate, may make the
 coupling of $\vs$ and $\rho$ the main obstacle that Newton steps could address.
 
-The disk is one data point for the question of \cref{sec:theory:hessian}, on parameter
-crosstalk and error estimates. We need more data before we can say whether the Hessian
-answers it.
+The error bars of \cref{sec:hessian:posterior} rest on a prior, a noise level, and a
+linearisation, and they cost several inversions. On larger models, such as Marmousi2 or
+Gullfaks, only local estimates are affordable, from the Hessian between chosen nodes. A free
+surface, as in LOH.1, adds surface waves whose second-order part may matter more than on
+the disk.
+
+On the disk, the Hessian answers the question of \cref{sec:theory:hessian} in part. It puts
+numbers on the cross-talk between parameters and on the error bars, which no gradient-based
+optimiser gives, and it ranks the two surveys as their inversions did.
+% TODO: result. Whether the error bars hold where the prior is right (the drawn truths).
