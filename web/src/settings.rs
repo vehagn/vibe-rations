@@ -2335,6 +2335,40 @@ pub fn bundle(
     files: &[(String, Vec<u8>)],
     input: &Json,
 ) -> Result<Vec<u8>> {
+    let mut zip = Vec::new();
+    for piece in bundle_pieces(file, toml, files, input)? {
+        match piece {
+            Piece::Bytes(bytes) => zip.extend(bytes),
+            Piece::File(name) => zip.extend(
+                &files
+                    .iter()
+                    .find(|(n, _)| *n == name)
+                    .expect("a file given")
+                    .1,
+            ),
+        }
+    }
+    Ok(zip)
+}
+
+/// A piece of a bundle ([`bundle_pieces`]): bytes written here, or a model file's bytes, by
+/// its name in `files`, as given.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Piece {
+    Bytes(Vec<u8>),
+    File(String),
+}
+
+/// [`bundle`]'s zip as the pieces it is made of, in order: the headers, the configuration,
+/// run.sh, README.md and the directory written here, and each model file by name, its CRC and
+/// size in the headers before it. A page joins them (a Blob of its own arrays) without copying
+/// the model files again, nor holding the zip, in its 32-bit WebAssembly.
+pub fn bundle_pieces(
+    file: &str,
+    toml: &str,
+    files: &[(String, Vec<u8>)],
+    input: &Json,
+) -> Result<Vec<Piece>> {
     let name = run_name(file);
     ensure!(
         inside(file) && !file.ends_with('/'),
@@ -2344,8 +2378,11 @@ pub fn bundle(
     let plan = vibe_rations::memory::preview(&cfg, vibe_rations::model::Files::Memory(files))?;
     let file = &normal(Path::new(file)).to_string_lossy().into_owned();
     let base = Path::new(file).parent().unwrap_or(Path::new(""));
-    let mut entries: Vec<(String, &[u8], bool)> =
-        vec![(format!("{name}/{file}"), toml.as_bytes(), false)];
+    let mut entries = vec![Entry::written(
+        format!("{name}/{file}"),
+        toml.as_bytes(),
+        false,
+    )];
     let mut names = Vec::new();
     for wanted in cfg.model.file_paths() {
         let wanted = wanted.to_string_lossy().into_owned();
@@ -2357,12 +2394,17 @@ pub fn bundle(
             "{wanted} lies outside the configuration's directory: a bundle holds model files \
              beside it or below"
         );
-        let (_, bytes) = files
+        let (given, bytes) = files
             .iter()
             .find(|(n, _)| *n == wanted)
             .with_context(|| format!("{wanted} wasn't given"))?;
         let path = normal(&base.join(&wanted)).to_string_lossy().into_owned();
-        entries.push((format!("{name}/{path}"), bytes, false));
+        entries.push(Entry {
+            name: format!("{name}/{path}"),
+            bytes,
+            file: Some(given),
+            executable: false,
+        });
         names.push(wanted);
     }
 
@@ -2413,8 +2455,16 @@ pub fn bundle(
         })
         .collect();
     let readme = bundle_readme(&name, file, &plan, &steps, &sizes, estimate, from_checkout);
-    entries.push((format!("{name}/run.sh"), script.as_bytes(), true));
-    entries.push((format!("{name}/README.md"), readme.as_bytes(), false));
+    entries.push(Entry::written(
+        format!("{name}/run.sh"),
+        script.as_bytes(),
+        true,
+    ));
+    entries.push(Entry::written(
+        format!("{name}/README.md"),
+        readme.as_bytes(),
+        false,
+    ));
     zip(&entries)
 }
 
@@ -2602,24 +2652,49 @@ fn bundle_readme(
     s
 }
 
-/// A zip of `entries` (name, bytes, executable), stored without compression: local headers,
-/// the data, the central directory and its end. Names are UTF-8; times the format's
-/// earliest, 1980-01-01, so the same files make the same bytes.
-fn zip(entries: &[(String, &[u8], bool)]) -> Result<Vec<u8>> {
+/// A file in a zip: its name there, its bytes, the name of the model file they are (whose
+/// bytes the zip's pieces leave to the caller) or none, and whether it runs.
+struct Entry<'a> {
+    name: String,
+    bytes: &'a [u8],
+    file: Option<&'a str>,
+    executable: bool,
+}
+
+impl<'a> Entry<'a> {
+    /// A file written here.
+    fn written(name: String, bytes: &'a [u8], executable: bool) -> Self {
+        Entry {
+            name,
+            bytes,
+            file: None,
+            executable,
+        }
+    }
+}
+
+/// A zip of `entries`, stored without compression, as its pieces ([`Piece`]): local headers,
+/// the data (a model file's by name), the central directory and its end. Names are UTF-8;
+/// times the format's earliest, 1980-01-01, so the same files make the same bytes.
+fn zip(entries: &[Entry]) -> Result<Vec<Piece>> {
     const DATE: u16 = (1 << 5) | 1; // 1980-01-01
     ensure!(entries.len() < 0xffff, "too many files for a zip");
+    let mut pieces = Vec::new();
     let mut out = Vec::new();
+    // Bytes before `out`, in the pieces so far.
+    let mut before = 0u64;
     let mut central = Vec::new();
-    let small = |n: usize, what: &str| -> Result<u32> {
+    let small = |n: u64, what: &str| -> Result<u32> {
         u32::try_from(n)
             .ok()
             .filter(|&n| n < u32::MAX)
             .with_context(|| format!("{what} is too large for a zip (4 GiB at most)"))
     };
-    for (name, bytes, executable) in entries {
-        let offset = small(out.len(), "the bundle")?;
-        let size = small(bytes.len(), name)?;
-        let crc = crc32(bytes);
+    for entry in entries {
+        let name = &entry.name;
+        let offset = small(before + out.len() as u64, "the bundle")?;
+        let size = small(entry.bytes.len() as u64, name)?;
+        let crc = crc32(entry.bytes);
         let flags: u16 = if name.is_ascii() { 0 } else { 1 << 11 };
         let name_len = u16::try_from(name.len()).context("a file name is too long for a zip")?;
         // version needed, flags, stored, time, date, crc, sizes, name, no extra
@@ -2638,7 +2713,14 @@ fn zip(entries: &[(String, &[u8], bool)]) -> Result<Vec<u8>> {
         out.extend(0x04034b50u32.to_le_bytes());
         common(&mut out);
         out.extend(name.as_bytes());
-        out.extend_from_slice(bytes);
+        match entry.file {
+            Some(file) => {
+                before += out.len() as u64 + entry.bytes.len() as u64;
+                pieces.push(Piece::Bytes(std::mem::take(&mut out)));
+                pieces.push(Piece::File(file.to_string()));
+            }
+            None => out.extend_from_slice(entry.bytes),
+        }
 
         central.extend(0x02014b50u32.to_le_bytes());
         // Made by Unix (3), zip 2.0, for the permissions in the external attributes.
@@ -2647,15 +2729,15 @@ fn zip(entries: &[(String, &[u8], bool)]) -> Result<Vec<u8>> {
         central.extend(0u16.to_le_bytes()); // comment
         central.extend(0u16.to_le_bytes()); // disk
         central.extend(0u16.to_le_bytes()); // internal attributes
-        let mode: u32 = if *executable { 0o100755 } else { 0o100644 };
+        let mode: u32 = if entry.executable { 0o100755 } else { 0o100644 };
         central.extend((mode << 16).to_le_bytes());
         central.extend(offset.to_le_bytes());
         central.extend(name.as_bytes());
     }
-    let start = small(out.len(), "the bundle")?;
-    let size = small(central.len(), "the bundle's directory")?;
+    let start = small(before + out.len() as u64, "the bundle")?;
+    let size = small(central.len() as u64, "the bundle's directory")?;
     out.extend(central);
-    small(out.len(), "the bundle")?;
+    small(before + out.len() as u64, "the bundle")?;
     let count = entries.len() as u16;
     out.extend(0x06054b50u32.to_le_bytes());
     out.extend(0u16.to_le_bytes());
@@ -2665,13 +2747,15 @@ fn zip(entries: &[(String, &[u8], bool)]) -> Result<Vec<u8>> {
     out.extend(size.to_le_bytes());
     out.extend(start.to_le_bytes());
     out.extend(0u16.to_le_bytes());
-    Ok(out)
+    pieces.push(Piece::Bytes(out));
+    Ok(pieces)
 }
 
-/// The CRC-32 a zip checks its files by (IEEE 802.3, reflected, 0xEDB88320).
+/// The CRC-32 a zip checks its files by (IEEE 802.3, reflected, 0xEDB88320), eight bytes a
+/// step ("slicing by 8"): a bundle's model files, hundreds of MB, on the page's own thread.
 fn crc32(bytes: &[u8]) -> u32 {
-    const TABLE: [u32; 256] = {
-        let mut t = [0u32; 256];
+    const TABLES: [[u32; 256]; 8] = {
+        let mut t = [[0u32; 256]; 8];
         let mut i = 0;
         while i < 256 {
             let mut c = i as u32;
@@ -2684,14 +2768,39 @@ fn crc32(bytes: &[u8]) -> u32 {
                 };
                 k += 1;
             }
-            t[i] = c;
+            t[0][i] = c;
+            i += 1;
+        }
+        let mut i = 0;
+        while i < 256 {
+            let mut k = 1;
+            while k < 8 {
+                let c = t[k - 1][i];
+                t[k][i] = t[0][(c & 0xff) as usize] ^ (c >> 8);
+                k += 1;
+            }
             i += 1;
         }
         t
     };
-    !bytes.iter().fold(!0u32, |c, &b| {
-        TABLE[((c ^ b as u32) & 0xff) as usize] ^ (c >> 8)
-    })
+    let mut c = !0u32;
+    let (eights, rest) = bytes.as_chunks::<8>();
+    for b in eights {
+        let lo = c ^ u32::from_le_bytes([b[0], b[1], b[2], b[3]]);
+        let hi = u32::from_le_bytes([b[4], b[5], b[6], b[7]]);
+        c = TABLES[7][(lo & 0xff) as usize]
+            ^ TABLES[6][((lo >> 8) & 0xff) as usize]
+            ^ TABLES[5][((lo >> 16) & 0xff) as usize]
+            ^ TABLES[4][(lo >> 24) as usize]
+            ^ TABLES[3][(hi & 0xff) as usize]
+            ^ TABLES[2][((hi >> 8) & 0xff) as usize]
+            ^ TABLES[1][((hi >> 16) & 0xff) as usize]
+            ^ TABLES[0][(hi >> 24) as usize];
+    }
+    for &b in rest {
+        c = TABLES[0][((c ^ b as u32) & 0xff) as usize] ^ (c >> 8);
+    }
+    !c
 }
 
 #[cfg(test)]
@@ -4262,6 +4371,65 @@ dir = "out/test"
             assert!(status.success(), "bash can't read\n{text}");
         }
         assert!(script(&json!({ "target": "moon" })).is_err());
+    }
+
+    /// A page joins the bundle's pieces with its own model files: the bytes written here hold
+    /// none of theirs, and the pieces joined are the bundle.
+    #[test]
+    fn a_bundles_pieces_leave_the_model_files_to_the_page() {
+        let (text, files) = with_model_files();
+        let input = json!({ "mode": "run", "target": "here" });
+        let pieces = bundle_pieces("a.toml", &text, &files, &input).unwrap();
+        let named: Vec<&str> = pieces
+            .iter()
+            .filter_map(|p| match p {
+                Piece::File(n) => Some(n.as_str()),
+                Piece::Bytes(_) => None,
+            })
+            .collect();
+        assert_eq!(named, ["m/vp.npy", "m/vs.npy", "m/rho.npy"]);
+        let written: usize = pieces
+            .iter()
+            .map(|p| match p {
+                Piece::Bytes(b) => b.len(),
+                Piece::File(_) => 0,
+            })
+            .sum();
+        let zip = bundle("a.toml", &text, &files, &input).unwrap();
+        let held: usize = files.iter().map(|(_, b)| b.len()).sum();
+        assert_eq!(written + held, zip.len());
+        assert!(written < 8192, "{written} bytes written");
+        assert_eq!(unzip(&zip).len(), 6);
+    }
+
+    /// Eight bytes a step, as one at a time: any length, any start.
+    #[test]
+    fn checks_files_as_zip_does() {
+        assert_eq!(crc32(b"123456789"), 0xCBF4_3926);
+        assert_eq!(crc32(b""), 0);
+        let bytewise = |bytes: &[u8]| {
+            !bytes.iter().fold(!0u32, |mut c, &b| {
+                c ^= b as u32;
+                for _ in 0..8 {
+                    c = if c & 1 == 1 {
+                        0xEDB8_8320 ^ (c >> 1)
+                    } else {
+                        c >> 1
+                    };
+                }
+                c
+            })
+        };
+        let bytes: Vec<u8> = (0..1000u32)
+            .map(|i| (i.wrapping_mul(2654435761) >> 13) as u8)
+            .collect();
+        for (from, to) in [(0, 1000), (3, 1000), (1, 8), (0, 7), (5, 21), (999, 1000)] {
+            assert_eq!(
+                crc32(&bytes[from..to]),
+                bytewise(&bytes[from..to]),
+                "{from}..{to}"
+            );
+        }
     }
 
     #[test]

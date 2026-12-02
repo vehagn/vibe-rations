@@ -438,6 +438,31 @@ async function downloadBundle(page) {
 
 const served25m = (name) => readFile(new URL(`../dist/examples/marmousi2/25m-central/${name}`, import.meta.url)).catch(() => null);
 
+test("a plan that traps the page's WebAssembly says why in words, and the page plans and bundles after", SLOW, () =>
+  withPage("plan-trap", { allow: /panicked at|capacity overflow/ }, async (page) => {
+    await lib.waitReady(page);
+    const toml = await page.inputValue("#editor");
+    // A billion receivers: the plan lists them, more than 32-bit WebAssembly can address.
+    const many = toml.replace(/^count = \d+/m, "count = 1000000000");
+    assert.notEqual(many, toml);
+    await page.click("#tab-settings");
+    await page.fill("#editor", many);
+    await page.click("#tab-plan");
+    await lib.waitUntil(page, "the plan's error", () => !document.querySelector("#plan-error").hidden);
+    const words = /^too large for the page's WebAssembly \((capacity overflow|out of the 4 GiB it can address)\); it has been started afresh$/;
+    assert.match(await page.textContent("#plan-error-text"), words);
+    assert.match(await page.textContent("#memory-why"), words);
+    await page.click("#download-bundle");
+    await lib.waitUntil(page, "the bundle's error", () => !document.querySelector("#bundle-error").hidden);
+    assert.match(await page.textContent("#bundle-error"), /^No bundle: too large for the page's WebAssembly/);
+    await typeAndPlan(page, toml.replace("points = [101, 1, 67]", "points = [121, 1, 67]"), [121, 1, 67]);
+    assert.ok(await page.isHidden("#plan-error"));
+    const download = page.waitForEvent("download");
+    await page.click("#download-bundle");
+    assert.match((await download).suggestedFilename(), /\.zip$/);
+  }),
+);
+
 test("the bundle is a zip of the configuration, the model files it names at their paths, and run.sh", SLOW, () =>
   withPage("plan-bundle", { query: "?example=marmousi2-central" }, async (page) => {
     await lib.waitReady(page);

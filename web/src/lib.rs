@@ -31,10 +31,30 @@ extern "C" {
 #[cfg(feature = "threads")]
 pub use wasm_bindgen_rayon::init_thread_pool;
 
-/// Sends panics to the console, which otherwise shows only "unreachable".
+/// The latest panic's message, until [`last_panic`] takes it.
+static PANIC: std::sync::Mutex<String> = std::sync::Mutex::new(String::new());
+
+/// Sends panics to the console, which otherwise shows only "unreachable", and keeps their
+/// message for [`last_panic`].
 #[wasm_bindgen(start)]
 pub fn start() {
-    std::panic::set_hook(Box::new(|info| error(&info.to_string())));
+    std::panic::set_hook(Box::new(|info| {
+        error(&info.to_string());
+        if let Ok(mut last) = PANIC.lock() {
+            *last = info.payload_as_str().unwrap_or("a panic").to_string();
+        }
+    }));
+}
+
+/// What the latest panic said ("capacity overflow"), taken, or "" since none: why a call
+/// trapped (a `WebAssembly.RuntimeError: unreachable`), for the page to say. Memory run out
+/// traps without a panic.
+#[wasm_bindgen(js_name = lastPanic)]
+pub fn last_panic() -> String {
+    PANIC
+        .lock()
+        .map(|mut last| std::mem::take(&mut *last))
+        .unwrap_or_default()
 }
 
 /// Pixels to draw.
@@ -431,22 +451,71 @@ pub fn estimate_time_json(plan: &str, mode: &str, profile: &str, watched: bool) 
     Ok(serde_json::to_string(&t)?)
 }
 
-/// A zip to take the run of `config` away ([`settings::bundle`]): under a directory named
-/// after `file`, the configuration as `file`, the model files it names from `files` at their
-/// paths, `run.sh` (the steps for `input`, JSON: what [`commands`] takes, its `mode`, `target`
-/// and flags, and `profile` for the README's time) and `README.md` (how to run it, its plan,
-/// what it writes). Stored, not compressed. Throws, naming it, for a model file missing.
+/// A zip to take the run of `config` away ([`settings::bundle`]), as the pieces the page joins
+/// ([`Bundle`]): under a directory named after `file`, the configuration as `file`, the model
+/// files it names from `files` at their paths, `run.sh` (the steps for `input`, JSON: what
+/// [`commands`] takes, its `mode`, `target` and flags, and `profile` for the README's time)
+/// and `README.md` (how to run it, its plan, what it writes). Stored, not compressed. Throws,
+/// naming it, for a model file missing.
 #[wasm_bindgen]
 pub fn bundle(
     file: &str,
     config: &str,
     files: &ModelFiles,
     input: &str,
-) -> Result<Vec<u8>, JsError> {
-    let input: serde_json::Value = serde_json::from_str(input)
-        .context("the input must be JSON")
-        .map_err(js)?;
-    settings::bundle(file, config, &files.0, &input).map_err(js)
+) -> Result<Bundle, JsError> {
+    bundle_of(file, config, &files.0, input).map_err(js)
+}
+
+/// [`bundle`], natively.
+pub fn bundle_of(
+    file: &str,
+    config: &str,
+    files: &[(String, Vec<u8>)],
+    input: &str,
+) -> Result<Bundle> {
+    let input: serde_json::Value = serde_json::from_str(input).context("the input must be JSON")?;
+    let mut bytes = Vec::new();
+    let mut layout = Vec::new();
+    for piece in settings::bundle_pieces(file, config, files, &input)? {
+        match piece {
+            settings::Piece::Bytes(b) => {
+                layout
+                    .push(serde_json::json!({ "from": bytes.len(), "to": bytes.len() + b.len() }));
+                bytes.extend(b);
+            }
+            settings::Piece::File(name) => layout.push(serde_json::json!({ "file": name })),
+        }
+    }
+    Ok(Bundle {
+        bytes,
+        layout: serde_json::Value::from(layout).to_string(),
+    })
+}
+
+/// A bundle in pieces: the bytes written here, and `layout`, JSON `[{from, to} | {file}]`, the
+/// zip's pieces in order: a stretch of those bytes, or the model file the page gave by that
+/// name, which it puts in place itself (a Blob of its own arrays), so that the files are
+/// copied into WebAssembly no more than the plan copied them, and the zip not at all.
+#[wasm_bindgen]
+pub struct Bundle {
+    bytes: Vec<u8>,
+    layout: String,
+}
+
+#[wasm_bindgen]
+impl Bundle {
+    /// The zip's pieces, JSON `[{from, to} | {file}]`.
+    #[wasm_bindgen(getter)]
+    pub fn layout(&self) -> String {
+        self.layout.clone()
+    }
+
+    /// The bytes written here, handed over (once).
+    #[wasm_bindgen(js_name = takeBytes)]
+    pub fn take_bytes(&mut self) -> Vec<u8> {
+        std::mem::take(&mut self.bytes)
+    }
 }
 
 /// How large a run of `config` is, as JSON ([`size`]).
@@ -952,6 +1021,47 @@ mod tests {
         );
         let e = format!("{:#}", setup(&text, &files[..2]).err().unwrap());
         assert!(e.contains("m/rho.npy wasn't given"), "{e}");
+    }
+
+    /// The page joins a bundle from its layout and its own files: the zip `settings::bundle`
+    /// writes, though the bytes written here hold none of the model files.
+    #[test]
+    fn a_bundle_is_joined_by_the_page_from_its_layout_and_files() {
+        let text = CONFIG.replace(
+            "[[model.layer]]\n        top = 0.0\n        vp = 2000.0\n        vs = 1000.0\n        rho = 2000.0",
+            "[model.files]\nvp = \"m/vp.npy\"\nvs = \"m/vs.npy\"\nrho = \"m/rho.npy\"",
+        );
+        let section = |v: f32| vibe_rations::npy::to_bytes(&[16, 24], &[v; 16 * 24]).unwrap();
+        let files = vec![
+            ("m/vp.npy".to_string(), section(2000.0)),
+            ("m/vs.npy".to_string(), section(1000.0)),
+            ("m/rho.npy".to_string(), section(2000.0)),
+        ];
+        let input = r#"{"mode": "run", "target": "here"}"#;
+        let mut made = bundle_of("a.toml", &text, &files, input).unwrap();
+        let bytes = made.take_bytes();
+        let layout: Vec<serde_json::Value> = serde_json::from_str(&made.layout()).unwrap();
+        let mut zip: Vec<u8> = Vec::new();
+        for piece in &layout {
+            match piece["file"].as_str() {
+                Some(name) => zip.extend(&files.iter().find(|(n, _)| n == name).unwrap().1),
+                None => {
+                    let (from, to) = (
+                        piece["from"].as_u64().unwrap(),
+                        piece["to"].as_u64().unwrap(),
+                    );
+                    zip.extend(&bytes[from as usize..to as usize]);
+                }
+            }
+        }
+        let input: serde_json::Value = serde_json::from_str(input).unwrap();
+        assert_eq!(
+            zip,
+            settings::bundle("a.toml", &text, &files, &input).unwrap()
+        );
+        assert_eq!(layout.iter().filter(|p| p["file"].is_string()).count(), 3);
+        assert!(bytes.len() < 8192, "{} bytes", bytes.len());
+        assert!(made.take_bytes().is_empty(), "handed over once");
     }
 
     /// The page's time estimates: by a profile's id or its own profile, from the plan's JSON.

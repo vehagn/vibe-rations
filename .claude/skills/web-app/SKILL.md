@@ -151,9 +151,13 @@ just web-e2e       # those, then the page in headless Chromium (about 1.5 min)
   `withInversionOf`, `to2d`, `to3d`, `truthAcross`, `ticks`, `colourMaps`, `lut`, `describe`, `sizeOf`,
   `plan` (memory::Preview's keys, a grid past 32 bits of nodes, model files from bytes),
   `profiles` and `estimateTime` (their keys, a time in s, min or h), `commands` (steps,
-  --gpu over SSH), `bundle` (a zip's names, a model file missing),
+  --gpu over SSH), `bundle` (its pieces, the model files left to the page; a zip's names, a
+  model file missing),
   `Simulator.estimateMemory` (and `browserMemory`, the same from a plan) and a stepped `Simulator` (its sections and gathers in each
-  colour map) hand JavaScript; `replay.test.mjs` checks the replay keeps its budget by
+  colour map) hand JavaScript; `config.test.mjs` loads `web/dist/config.js` itself (its
+  WebAssembly through a fetch of files): the model files copied in once and not decoded, a
+  bundle growing the heap by nothing, and a trap (a billion receivers) said in words, the
+  WebAssembly started afresh, planning and bundling after; `replay.test.mjs` checks the replay keeps its budget by
   thinning, still from the run's start to its newest picture, and closes each bitmap it drops.
 - `web/e2e/smoke.test.mjs` (node:test) starts `serve.mjs` on a free port, isolated and
   `--plain`, and checks: "Ready to run" within 10 s; every core and the threaded build's
@@ -406,8 +410,14 @@ util.js's `writeText` only when their text changes; the status dot's pulse stops
   segment percent-encoded: `modelUrl`, so a configuration reaches no other path or host),
   one at a time (a burst can stall `vibe-rations serve`), and remembers a 404. `files` are `[name, Uint8Array]` pairs of the model files `modelFiles(text)`
   names, as the solver takes them; a missing one throws, naming it. Up to a tenth of a second
-  for a stencil design, and model files copied into wasm each call: cache, and don't plan on
-  every keystroke. The shape: `config.js`'s doc comment.
+  for a stencil design; the model files are copied into wasm once and kept there while the
+  same ones (the same arrays by the same names) are planned (`held`), and read a piece at a
+  time: plan once per text, not on every keystroke. A trap in `plan` or `bundle` (a
+  `WebAssembly.RuntimeError`: a panic, whose message `lastPanic` gives, or the 4 GiB run out)
+  is said in words ("too large for the page's WebAssembly (capacity overflow); it has been
+  started afresh"), the files it held let go unfreed, and a fresh instance (the module
+  imported again, `?instance=N`) takes the calls after (`guarded`). The shape: `config.js`'s
+  doc comment.
 - **The Plan tab** (`plan.js`): reads `state.plan` (app.js plans the text as it is edited)
   and renders it; what it computes is Rust's: `browserMemory`, `estimateTime`, `commands`,
   `script` ("Copy all as script": the steps as a bash script, `settings::script`, run.sh's
@@ -450,8 +460,12 @@ util.js's `writeText` only when their text changes; the status dot's pulse stops
   wait and fetch): a script of the steps (run.sh) leaves them out. The tests parse every vibe-rations line they generate
   with the real `vibe_rations::cli::Cli` (`just in` recipes and the image's arguments
   mapped to it) and `bash -n` every line and the commands nested in it.
-- **The bundle** (`bundle(file, text, files, input)` in config.js; `settings::bundle`): a
-  zip written in Rust, stored without compression (decision D9), under a directory named
+- **The bundle** (`bundle(file, text, files, input)` in config.js, a Blob;
+  `settings::bundle`): a zip written in Rust, stored without compression (decision D9), as
+  pieces (`settings::bundle_pieces`, wasm's `Bundle`: the bytes written there and a layout
+  naming the model files between them) that the page joins into a Blob with its own arrays,
+  so neither the files (beyond the plan's `held` copy) nor the zip go into its 32-bit
+  WebAssembly; CRC-32 eight bytes a step. Under a directory named
   after the run: the configuration, its model files at the paths it names (refused, as
   set-up refuses them, if missing or misshapen; outside its directory refused too),
   `run.sh` (bash, `set -euo pipefail`, the `script` steps of `commands(input)` for the

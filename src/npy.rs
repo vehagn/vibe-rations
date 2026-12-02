@@ -109,10 +109,11 @@ fn holds_all(h: &Header, data: u64) -> Result<()> {
     Ok(())
 }
 
-/// An array read a piece at a time, as float32: for scanning files too large to hold.
-pub struct Stream {
+/// An array read a piece at a time, as float32: for scanning files too large to hold (or, in
+/// memory, [`stream_in`], too large to decode whole).
+pub struct Stream<R = BufReader<File>> {
     pub shape: Vec<usize>,
-    reader: BufReader<File>,
+    reader: R,
     wide: bool,
     left: usize,
     /// Where the values start in the file.
@@ -151,7 +152,22 @@ pub fn stream(path: &Path) -> Result<Stream> {
     })
 }
 
-impl Stream {
+/// An array held in memory read a piece at a time, decoding no more than a piece: an error
+/// where [`parse`] would give one.
+pub fn stream_in(bytes: &[u8]) -> Result<Stream<&[u8]>> {
+    let h = parse_header(bytes)?;
+    holds_all(&h, (bytes.len() - h.data_start) as u64)?;
+    let left = h.shape.iter().product();
+    Ok(Stream {
+        shape: h.shape,
+        reader: &bytes[h.data_start..],
+        wide: h.wide,
+        left,
+        data_start: h.data_start,
+    })
+}
+
+impl<R: Read> Stream<R> {
     /// The next `max` values or fewer, into `out`; false once there are none left.
     pub fn next_chunk(&mut self, out: &mut Vec<f32>, max: usize) -> Result<bool> {
         out.clear();

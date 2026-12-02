@@ -422,17 +422,26 @@ function zipNames(zip) {
   return names;
 }
 
-test("bundle is a zip of the configuration, its model files, run.sh and a README", () => {
+test("bundle is a zip of the configuration, its model files, run.sh and a README, in pieces the page joins", () => {
   const text = example("marmousi2-2d.toml");
   const names = wasm.Simulator.modelFiles(text);
   const s = JSON.parse(wasm.readSettings(text));
   const [nx, , nz] = s.grid.points;
   const files = new wasm.ModelFiles();
   try {
-    for (const [i, name] of names.entries()) files.add(name, npy([nz, nx], new Array(nz * nx).fill([2000, 800, 2100][i])));
+    const given = new Map(names.map((name, i) => [name, npy([nz, nx], new Array(nz * nx).fill([2000, 800, 2100][i]))]));
+    for (const [name, bytes] of given) files.add(name, bytes);
     const input = { mode: "run", target: { kind: "ssh", host: "me@box", gpu: true }, profile: "gpu" };
-    const zip = wasm.bundle("marmousi2-2d.toml", text, files, JSON.stringify(input));
-    assert.ok(zip instanceof Uint8Array);
+    const made = wasm.bundle("marmousi2-2d.toml", text, files, JSON.stringify(input));
+    const written = made.takeBytes();
+    const layout = JSON.parse(made.layout);
+    made.free();
+    // The model files are the page's to put in place: none of their bytes were written.
+    assert.deepEqual(layout.filter((p) => p.file).map((p) => p.file), names);
+    assert.ok(written.length < 64 * 1024, `${written.length} bytes`);
+    const pieces = layout.map((p) => (p.file ? given.get(p.file) : written.subarray(p.from, p.to)));
+    const zip = new Uint8Array(pieces.reduce((n, p) => n + p.length, 0));
+    pieces.reduce((at, p) => (zip.set(p, at), at + p.length), 0);
     assert.deepEqual([...zip.subarray(0, 4)], [0x50, 0x4b, 3, 4]);
     assert.deepEqual(zipNames(zip), [
       "marmousi2-2d/marmousi2-2d.toml",

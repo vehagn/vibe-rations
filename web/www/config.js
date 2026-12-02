@@ -2,9 +2,64 @@
 // WebAssembly build (web/src/settings.rs), whichever solver runs it: the form, the commands
 // and the inversion's pair of configurations all go through here.
 
-import init, * as wasm from "./pkg/vibe_rations_web.js";
+import init, * as first from "./pkg/vibe_rations_web.js";
+
+/// The page's WebAssembly: the first instance, or a fresh one after a trap (`guarded`).
+let wasm = first;
+let instances = 0;
 
 export const ready = init();
+
+/// Calls `call` into the page's WebAssembly and gives its result. A trap (a
+/// `WebAssembly.RuntimeError`: a panic, or its 4 GiB of memory run out) leaves the instance
+/// unsound, its objects borrowed for good: it is said in words, the model files it held are let
+/// go unfreed, and a fresh instance takes its place for the calls after.
+function guarded(call) {
+  try {
+    return call();
+  } catch (e) {
+    if (!(e instanceof WebAssembly.RuntimeError)) throw e;
+    let why = "";
+    try {
+      why = wasm.lastPanic();
+    } catch {}
+    kept = null;
+    renew();
+    throw new Error(
+      `too large for the page's WebAssembly (${why || "out of the 4 GiB it can address"}); it has been started afresh`,
+      { cause: e },
+    );
+  }
+}
+
+/// A fresh instance of the page's WebAssembly (its module imported again, with its own
+/// memory), for the calls after a trap; until it is ready they go to the old one.
+async function renew() {
+  try {
+    const fresh = await import(`./pkg/vibe_rations_web.js?instance=${++instances}`);
+    await fresh.default();
+    wasm = fresh;
+  } catch (e) {
+    console.error("the page's WebAssembly could not be started afresh", e);
+  }
+}
+
+/// The model files last handed to WebAssembly, kept there while plans (and bundles) are given
+/// the same ones, the same bytes by the same names: an edit plans without copying them in
+/// again, and a bundle copies none. Others take their place, freed.
+let kept = null;
+
+function held(files) {
+  const pairs = [...files];
+  const same = kept?.wasm === wasm && kept.pairs.length === pairs.length && kept.pairs.every(([n, b], i) => n === pairs[i][0] && b === pairs[i][1]);
+  if (same) return kept.files;
+  if (kept?.wasm === wasm) kept.files.free();
+  kept = null;
+  const given = new wasm.ModelFiles();
+  for (const [name, bytes] of pairs) given.add(name, bytes);
+  kept = { wasm, pairs, files: given };
+  return given;
+}
 
 /// What a configuration sets, defaults filled in; throws if it doesn't parse. Its `snapshots`
 /// are [{field, plane, at, index, interval, formats, clip}]: `index` is the node along the
@@ -84,16 +139,11 @@ export const modelFiles = (text) => wasm.Simulator.modelFiles(text);
 /// snapshots: [{field, plane, index, format, count, bytes}], run_json, model, total}}; each
 /// memory is {parts, resident, peak} in bytes. `files` holds the model files it names, as
 /// [name, bytes] pairs (a Map will do), bytes a Uint8Array. On the page's own thread, so it
-/// answers while the solver is busy and in server mode. Throws if the configuration can't run,
-/// in set-up's words, or a model file is missing, naming it.
+/// answers while the solver is busy and in server mode; the files stay in WebAssembly for the
+/// plans after (`held`). Throws if the configuration can't run, in set-up's words, or a model
+/// file is missing, naming it, or it is too large for the page's WebAssembly (`guarded`).
 export function plan(text, files = []) {
-  const held = new wasm.ModelFiles();
-  try {
-    for (const [name, bytes] of files) held.add(name, bytes);
-    return JSON.parse(wasm.plan(text, held));
-  } finally {
-    held.free();
-  }
+  return JSON.parse(guarded(() => wasm.plan(text, held(files))));
 }
 
 /// What the run `plan` (plan()'s result) describes would hold in this browser, as the memory line
@@ -120,22 +170,27 @@ export const profiles = () => JSON.parse(wasm.profiles());
 export const estimateTime = (plan, mode, profile, watched = false) =>
   JSON.parse(wasm.estimateTime(JSON.stringify(plan), JSON.stringify(mode), typeof profile === "string" ? profile : JSON.stringify(profile), watched));
 
-/// A zip (a Uint8Array) to take the run away: under a directory named after `file`, the
+/// A zip (a Blob) to take the run away: under a directory named after `file`, the
 /// configuration `text` as `file`, its model files from `files` ([name, Uint8Array] pairs or a
 /// Map, as plan() takes them) at the paths it names them by, run.sh (the commands() steps for
 /// `input`'s mode, target and flags that belong in a script, `set -euo pipefail`, the others as
 /// comments) and README.md (how to run it, its plan, what it writes and, with `input.profile`
 /// (an id or a profile), how long it takes). For a Mac or the dev container run.sh runs from
-/// the repository's checkout, where the bundle is unzipped. Stored, not compressed: the model
-/// files are copied once more while it is made. Throws for a model file missing, naming it,
-/// or a configuration that can't run.
+/// the repository's checkout, where the bundle is unzipped. Stored, not compressed. Rust
+/// writes the headers, CRCs and files of its own; the Blob takes the model files from `files`
+/// as they are: neither they (`held`, as the plan has them) nor the zip are copied into
+/// WebAssembly for it. Throws for a model file missing, naming it, or a configuration that
+/// can't run.
 export function bundle(file, text, files = [], input = {}) {
-  const held = new wasm.ModelFiles();
+  const pairs = [...files];
+  const made = guarded(() => wasm.bundle(file, text, held(pairs), JSON.stringify(input)));
   try {
-    for (const [name, bytes] of files) held.add(name, bytes);
-    return wasm.bundle(file, text, held, JSON.stringify(input));
+    const written = made.takeBytes();
+    const given = new Map(pairs);
+    const pieces = JSON.parse(made.layout).map((p) => (p.file === undefined ? written.subarray(p.from, p.to) : given.get(p.file)));
+    return new Blob(pieces, { type: "application/zip" });
   } finally {
-    held.free();
+    made.free();
   }
 }
 

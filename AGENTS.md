@@ -596,7 +596,10 @@ doesn't show.
   `Simulator.modelFiles` what a configuration names, gets those from `web/www/files.js` (the
   visitor's own, or fetched relative to `examples/`, once each; the page's thread has its own
   for the plan), and hands them over as `ModelFiles`; `Model`, `memory` and `Simulation` read them from
-  `Files::Memory` as they would from `Files::Dir`. Sections, (nz, nx), keep the downloads
+  `Files::Memory` as they would from `Files::Dir` (a plan's extremes a piece at a time,
+  `npy::stream_in`, decoding no copy of them: a 32-bit WebAssembly holds the files once; the
+  page keeps its plan's `ModelFiles` while the same files are planned, and a bundle is pieces
+  it joins with its own arrays, `settings::bundle_pieces`). Sections, (nz, nx), keep the downloads
   small: Marmousi2 at 25 m is 1.2 MB as sections against 47 MB as a 41-node-wide grid.
   Inversions in the browser (`Inverter`, `InversionView`) still take layers and spheres only:
   they read models from a directory, which the page hasn't got.

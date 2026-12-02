@@ -137,8 +137,7 @@ async function downloadBundle() {
     const pairs = await files.all(hooks.files());
     const machine = profile();
     const input = { ...stepsInput(), profile: machine.id === "this-browser" ? machine : machine.id };
-    const zip = bundle(file(), hooks.text(), pairs, input);
-    download(new Blob([zip], { type: "application/zip" }), `${stem()}.zip`);
+    download(bundle(file(), hooks.text(), pairs, input), `${stem()}.zip`);
     error.hidden = true;
   } catch (e) {
     error.textContent = `No bundle: ${e?.message ?? e}`;

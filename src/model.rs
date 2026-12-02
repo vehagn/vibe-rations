@@ -289,6 +289,30 @@ fn model_files(cfg: &ModelConfig) -> Result<Option<&ModelFiles>> {
     }
 }
 
+/// Hands `take` each node's (vp, vs) from the files' arrays, read a piece at a time; an error
+/// if they differ in shape.
+fn scan<R: std::io::Read>(
+    mut vp: npy::Stream<R>,
+    mut vs: npy::Stream<R>,
+    names: &ModelFiles,
+    take: &mut impl FnMut(f64, f64),
+) -> Result<()> {
+    ensure!(
+        vp.shape == vs.shape,
+        "{} and {} differ in shape",
+        names.vp.display(),
+        names.vs.display()
+    );
+    let (mut a, mut b) = (Vec::new(), Vec::new());
+    while vp.next_chunk(&mut a, 1 << 16)? {
+        vs.next_chunk(&mut b, 1 << 16)?;
+        for (&p, &s) in a.iter().zip(&b) {
+            take(p as f64, s as f64);
+        }
+    }
+    Ok(())
+}
+
 /// Isotropic elastic properties at every interior node, x fastest.
 #[derive(Clone, Debug)]
 pub struct Model {
@@ -381,7 +405,9 @@ impl Model {
                     take(vp as f32 as f64, vs as f32 as f64);
                 }
             }
-            // A section's values are the grid's, so its extremes are too.
+            // A section's values are the grid's, so its extremes are too. Read through a piece
+            // at a time, on disk or in memory (a page's 32-bit WebAssembly holds the files
+            // once, not decoded again).
             Some(names) => match files {
                 Files::Dir(base) => {
                     let open = |p: &Path| -> Result<npy::Stream> {
@@ -391,37 +417,16 @@ impl Model {
                         is_section(&s.shape, grid, p)?;
                         Ok(s)
                     };
-                    let (mut vp, mut vs) = (open(&names.vp)?, open(&names.vs)?);
-                    ensure!(
-                        vp.shape == vs.shape,
-                        "{} and {} differ in shape",
-                        names.vp.display(),
-                        names.vs.display()
-                    );
-                    let (mut a, mut b) = (Vec::new(), Vec::new());
-                    while vp.next_chunk(&mut a, 1 << 16)? {
-                        vs.next_chunk(&mut b, 1 << 16)?;
-                        for (&p, &s) in a.iter().zip(&b) {
-                            take(p as f64, s as f64);
-                        }
-                    }
+                    scan(open(&names.vp)?, open(&names.vs)?, names, &mut take)?;
                 }
                 Files::Memory(_) => {
-                    let read = |p: &Path| -> Result<Vec<f32>> {
-                        let (shape, data) = files.read(p)?;
-                        is_section(&shape, grid, p)?;
-                        Ok(data)
+                    let open = |p: &Path| -> Result<npy::Stream<&[u8]>> {
+                        let s = npy::stream_in(files.held(p)?)
+                            .with_context(|| format!("reading {}", p.display()))?;
+                        is_section(&s.shape, grid, p)?;
+                        Ok(s)
                     };
-                    let (vp, vs) = (read(&names.vp)?, read(&names.vs)?);
-                    ensure!(
-                        vp.len() == vs.len(),
-                        "{} and {} differ in shape",
-                        names.vp.display(),
-                        names.vs.display()
-                    );
-                    for (&p, &s) in vp.iter().zip(&vs) {
-                        take(p as f64, s as f64);
-                    }
+                    scan(open(&names.vp)?, open(&names.vs)?, names, &mut take)?;
                 }
             },
         }
