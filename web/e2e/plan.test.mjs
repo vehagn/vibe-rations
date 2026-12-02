@@ -178,6 +178,40 @@ test("Copy all as script copies the steps a script holds, the rest as comments",
   }),
 );
 
+test("where the page may not write the clipboard, Copy selects its command and Copy all as script shows the script, selected", SLOW, async () => {
+  // A host name over plain http is no secure context: no navigator.clipboard.
+  const insecure = await chromium.launch({ args: ["--host-resolver-rules=MAP planbox.test 127.0.0.1"] });
+  try {
+    // Not isolated there either: the browser says it ignores the page's COOP header.
+    const allow = /Cross-Origin-Opener-Policy header has been ignored/;
+    await lib.withPage(insecure, `http://planbox.test:${new URL(served.url).port}/`, "copy-insecure", { allow }, async (page) => {
+      await lib.waitReady(page);
+      assert.equal(await page.evaluate(() => window.isSecureContext || "clipboard" in navigator), false);
+      await page.click("#tab-plan");
+      const said = /^(Copied|Selected: copy it)$/;
+      const first = page.locator("#commands li.step").first();
+      await first.locator("button.copy").click();
+      assert.equal(await page.evaluate(() => String(getSelection())), await first.locator("code").textContent());
+      assert.match(await first.locator("button.copy").textContent(), said);
+      await page.click("#copy-script");
+      const shown = () =>
+        page.$eval("#script-text", (t) => ({ hidden: t.hidden, value: t.value, focused: document.activeElement === t, selected: t.value.slice(t.selectionStart, t.selectionEnd) }));
+      const script = await shown();
+      assert.equal(script.hidden, false);
+      assert.match(script.value, /set -euo pipefail/);
+      assert.ok(script.focused);
+      assert.equal(script.selected, script.value);
+      assert.match(await page.textContent("#copy-script"), said);
+      // It follows the steps.
+      await page.click(".plan-flags summary");
+      await page.fill("#command-file", "elsewhere.toml");
+      await lib.waitUntil(page, "the script of the new name", () => document.querySelector("#script-text").value.includes("elsewhere.toml"));
+    });
+  } finally {
+    await insecure.close();
+  }
+});
+
 test("a gradient's run is left to people until its observed traces are named, then takes them", SLOW, () =>
   withPage("plan-observed", {}, async (page) => {
     await lib.waitReady(page);

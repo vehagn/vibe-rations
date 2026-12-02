@@ -1057,6 +1057,11 @@ textarea.short {
   height: 180px;
 }
 
+/* The steps as a script, where the clipboard couldn't take them. */
+textarea.script-text {
+  height: auto;
+}
+
 /* The inversion. */
 .actions {
   margin-top: 10px;

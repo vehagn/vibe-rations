@@ -116,7 +116,9 @@ solver…". Check:
   or the model an inversion ends with; and what comes back from another machine); the Run (mode), Where (target), Machine (host) and
   Timed on (profile) choices and the file and flags, kept in localStorage; the steps by
   group with Copy buttons, "by hand" on those a script leaves out, warnings under them, and
-  Copy all as script; the run (and inversion) on the page's server to follow or fetch; the
+  Copy all as script (where the page may not write the clipboard, an origin that isn't
+  secure, `util.copy` selects the step's command, or shows the script in `#script-text`,
+  selected, and copies with `execCommand`); the run (and inversion) on the page's server to follow or fetch; the
   downloads give the configuration, and the inversion's start and truth;
 - **Replay:** paused or done, the scrubber under the section goes back through the run (the
   stats, the progress bars, the run bar's time and a dashed line across the gather follow
@@ -226,7 +228,9 @@ just web-e2e       # those, then the page in headless Chromium (about 1.5 min)
   points per wavelength; Over SSH, on a GPU gives `--gpu` in `tmux new -d`, and no place or
   mode gives a line with `--remote` and `--gpu` or `--shots`; the time reads in s, min or
   h, never 60 min or more nor 90 s or more, and hours for a long run; Copy all as script
-  (clipboard permissions) holds the script steps as lines and the by-hand ones as comments;
+  (clipboard permissions) holds the script steps as lines and the by-hand ones as comments,
+  and on `http://planbox.test` (no secure context) a Copy selects its command and Copy all
+  as script shows the script selected, following the steps;
   a gradient's run is by hand, saying to name its traces, until Observed traces is typed,
   then scripted with `--observed` that, kept over a reload; on a Mac or in the dev container
   the example's steps name `examples/<file>`, here the file, and edited it is the file with

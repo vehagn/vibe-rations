@@ -163,15 +163,31 @@ export function listNames(names, shown = 5) {
   return `${names.slice(0, shown).join(", ")} and ${names.length - shown} more`;
 }
 
-/// Copies text to the clipboard, saying so on `button` for a moment.
-export async function copy(text, button) {
+/// Copies `text` to the clipboard, saying so on `button` for a moment. Where the page may not
+/// write the clipboard (an origin that isn't secure has no navigator.clipboard), `shown` is
+/// selected and copied the old way (execCommand), or left selected for the visitor to copy:
+/// an element showing the text, or a textarea to show it in.
+export async function copy(text, button, shown) {
   try {
     await navigator.clipboard.writeText(text);
-    flash(button, "Copied");
-  } catch {
-    // Without clipboard access (an insecure origin), select it for the visitor to copy.
-    flash(button, "Select and copy");
+    return flash(button, "Copied");
+  } catch {} // no clipboard here, or no leave to write it
+  if (shown.tagName === "TEXTAREA") {
+    shown.value = text;
+    shown.hidden = false;
+    shown.focus();
+    shown.select();
+  } else {
+    const range = document.createRange();
+    range.selectNodeContents(shown);
+    getSelection().removeAllRanges();
+    getSelection().addRange(range);
   }
+  let copied = false;
+  try {
+    copied = document.execCommand("copy");
+  } catch {}
+  flash(button, copied ? "Copied" : "Selected: copy it");
 }
 
 function flash(button, text) {

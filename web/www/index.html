@@ -418,6 +418,8 @@
               <button id="download-bundle" class="primary" title="The configuration, its model files, run.sh with these steps and a README of what it writes, as a zip">Download bundle (.zip)</button>
               <button id="download-toml">Download the configuration</button>
             </div>
+            <!-- The script, shown and selected where the clipboard can't take it (an origin that isn't secure). -->
+            <textarea id="script-text" class="script-text" rows="10" readonly hidden aria-label="The steps as a script"></textarea>
             <p id="bundle-error" class="hint warn" hidden></p>
             <div id="page-run" hidden>
               <h3 class="group">The run on this page's server</h3>

@@ -102,7 +102,7 @@ export function initPlan(h) {
   $("#download-bundle").addEventListener("click", downloadBundle);
   $("#copy-script").addEventListener("click", (e) => {
     const input = stepsInput();
-    if (input) copy(script(input), e.currentTarget);
+    if (input) copy(script(input), e.currentTarget, $("#script-text"));
   });
   $("#download-fwi").addEventListener("click", () => {
     const pair = fwiPair();
@@ -482,6 +482,14 @@ function showSteps(plan) {
   }
   list("#commands", steps);
   $("#copy-script").disabled = !steps.some((s) => s.script);
+  // The script shown where the clipboard couldn't take it: the steps as they are now.
+  if (!$("#script-text").hidden) {
+    try {
+      $("#script-text").value = script(stepsInput(plan));
+    } catch {
+      $("#script-text").hidden = true;
+    }
+  }
   const run = hooks.run();
   $("#page-run").hidden = !run;
   if (run) {
@@ -536,7 +544,7 @@ function list(selector, steps) {
       items.push(el("li", { className: "group", textContent: GROUPS[group] ?? group }));
     }
     const button = el("button", { className: "copy", textContent: "Copy", title: "Copy the command" });
-    button.addEventListener("click", () => copy(step.command, button));
+    button.addEventListener("click", () => copy(step.command, button, button.previousElementSibling));
     const what = [el("span", { textContent: capital(step.what) })];
     if (step.script === false && selector === "#commands") {
       what.push(el("span", { className: "tag", textContent: "by hand", title: "Not in the script: for watching, it waits for Ctrl-C, or it needs what its warning says" }));
