@@ -12,8 +12,8 @@ reference's times (every other sample, as loh1.py keeps them) and the values the
 
 The inputs follow SW4's own (examples/scec/LOH.1-h50.in and loh.1-h50-mr.in at v3.0): the
 layer and the half-space as blocks, a Gaussian moment rate of spread 0.06 s, the super-grid
-damping layers outside a box as large as examples/loh1.toml's, though 60 grid sizes thick
-rather than SW4's 30 (LAYER). SW4 records displacement, so a Gaussian moment function
+damping layers outside the part of examples/loh1.toml's box that its absorbing layers leave
+at 50 m, though 60 grid sizes thick rather than SW4's 30 (LAYER). SW4 records displacement, so a Gaussian moment function
 there gives the velocity of a Gaussian moment rate here, which is what the reference holds.
 On one grid SW4's input puts a node on the interface, with the moduli averaged harmonically
 and the density arithmetically; with refinement the finer grid holds the layer, and the
@@ -37,14 +37,16 @@ from loh1 import SPREAD, WINDOW, Wavelets, envelope_and_phase, l2, reference  # 
 ROOT = Path(__file__).resolve().parents[3]
 SW4 = ROOT / "data/loh1/sw4/optimize_mp/sw4"
 
-# The test's geometry in this repository's frame (examples/loh1.toml): the box without its
-# absorbing layers, the source and the last station.
-BOX = (12000.0, 14000.0, 5000.0)
+# The test's geometry in this repository's frame (examples/loh1.toml): the part of its box
+# inside the absorbing layers at 50 m, from CORNER, the source and the last station.
+CORNER = (1000.0, 1000.0)
+BOX = (10000.0, 12000.0, 4000.0)
 SOURCE = (3000.0, 3000.0, 2000.0)
 STATION = (9000.0, 11000.0)
 # SW4's super-grid layers, in grid sizes of the coarsest grid, added outside BOX. SW4's default
 # of 30 moved the station's traces by 1.0-1.7% (L2) from those of the box the test describes,
-# at 100 and at 200 m alike, so it is the count that matters; 60 moved them by 0.14-0.17%.
+# at 100 and at 200 m alike, so it is the count that matters; 60 moved them by 0.02-0.03%,
+# with BOX as the whole of examples/loh1.toml's box or as now.
 LAYER = 60
 # The record (s), a second longer than the window compared, as in examples/loh1.toml.
 DURATION = 10.0
@@ -66,7 +68,10 @@ def geometry(variant: dict) -> tuple[tuple[float, float, float], tuple[float, fl
         # Sides 15 km from the source and the last station, 17 km deep, layers inside.
         return (36000.0, 38000.0, 17000.0), (15000.0 - SOURCE[0], 15000.0 - SOURCE[1])
     margin = LAYER * h
-    return (BOX[0] + 2 * margin, BOX[1] + 2 * margin, BOX[2] + margin), (margin, margin)
+    return (
+        (BOX[0] + 2 * margin, BOX[1] + 2 * margin, BOX[2] + margin),
+        (margin - CORNER[0], margin - CORNER[1]),
+    )
 
 
 def configuration(name: str) -> str:

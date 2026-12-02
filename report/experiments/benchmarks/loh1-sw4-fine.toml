@@ -1,10 +1,9 @@
-# LOH.1 run by SW4 at 50 m on one grid, as SW4's own input runs it, and with 25 m in the
-# layer and 50 m below: loh1-sw4.toml's experiment carried on, kept apart because it takes
-# about three and a half hours on four cores (10 GiB).
+# LOH.1 run by SW4 with 25 m in the layer and 50 m below: loh1-sw4.toml's experiment carried
+# on, kept apart because it takes about an hour and a half on four cores (8 GiB).
 
-title = "LOH.1 run by SW4 on finer grids"
+title = "LOH.1 run by SW4 on a finer grid"
 tier = "heavy"
-needs = "SW4 v3.0, built by examples/loh1/sw4.sh; 10 GiB of memory and about three and a half hours on four cores"
+needs = "SW4 v3.0, built by examples/loh1/sw4.sh; 8 GiB of memory and about 90 minutes on four cores"
 solver = false
 depends = ["examples/loh1/fetch.sh", "examples/loh1/sw4.sh", "report/experiments/benchmarks/loh1-sw4.py", "report/experiments/benchmarks/loh1.py", "report/reportlib"]
 
@@ -15,10 +14,7 @@ run = "examples/loh1/fetch.sh"
 run = "examples/loh1/sw4.sh"
 
 [[command]]
-run = "python3 report/experiments/benchmarks/loh1-sw4.py run {raw} s50"
-
-[[command]]
 run = "python3 report/experiments/benchmarks/loh1-sw4.py run {raw} m25"
 
 [[command]]
-run = "python3 report/experiments/benchmarks/loh1-sw4.py reduce {raw} {data} s50 m25"
+run = "python3 report/experiments/benchmarks/loh1-sw4.py reduce {raw} {data} m25"
