@@ -73,9 +73,11 @@ second order.
 
 The comparison with published work is narrower than we would like. LOH.1 is its one test
 with an independent reference, and the solver's traces tend to a limit a few per cent from
-that reference (\cref{sec:benchmarks:loh1}). We do not know whether the difference is the
-solver's or the reference's. The solver's elastic inversions of Marmousi2 do not yet match
-the published ones either (\cref{sec:benchmarks:inversion}).
+that reference (\cref{sec:benchmarks:loh1}). A second code, SW4, tends to traces about as
+far from it, and the reference holds a signal before any wave can arrive. A part of that
+limit is therefore the reference's, but the two codes' limits are still
+\lohpct{loh1-codes/limits_mean} apart. The solver's elastic inversions of Marmousi2 do not
+yet match the published ones either (\cref{sec:benchmarks:inversion}).
 
 The Hessian's verdict rests on one small target in a homogeneous start, in 2D, with
 boundaries which absorb. A free surface, a 3D target, or a layered model may change it
@@ -86,6 +88,5 @@ covers a heterogeneous 3D model. We have measured neither the error of an interf
 dips nor that of a fluid over a solid. The solver also models neither anisotropy,
 attenuation, nor topography, so the report says nothing about them.
 
-Each of these caveats names work which remains: the free surface, a second code on LOH.1,
-Marmousi2's inversion on a hard seabed, and more surveys for the Hessian. LOH.1 with a
-second code comes first, as we need that benchmark. Marmousi2 waits until after it.
+Each of these caveats names work which remains: the free surface, the rest of LOH.1's limit,
+Marmousi2's inversion on a hard seabed, and more surveys for the Hessian.
