@@ -68,6 +68,15 @@ It is ad-hoc signed by the linker and needs macOS 11 or later. On macOS, `run` a
 check a run against the memory `vm_stat` reports free or reclaimable, as they check
 `MemAvailable` on Linux.
 
+**On any other machine** (a workstation, a GPU server reached over SSH: where the web page's
+Plan tab and its bundles' `run.sh` call `vibe-rations`), install the command line from the
+checkout with Rust's `cargo`, onto `~/.cargo/bin`, which must be on the `PATH` that a
+non-interactive SSH shell gets too:
+
+```bash
+cargo install --locked --path .   # --gpu included: it finds CUDA on the machine when it runs
+```
+
 Working on the code with an agent: [AGENTS.md](AGENTS.md) has the conventions and the
 notes behind the numerics, and `.claude/skills/` has task guides.
 

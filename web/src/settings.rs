@@ -2429,8 +2429,9 @@ fn bundle_readme(
              {name}/run.sh\n\n"
         );
     } else {
-        s += "Wherever it is unzipped, with `vibe-rations` on the PATH:\n\n    bash \
-              run.sh\n\n";
+        s += "Wherever it is unzipped, with `vibe-rations` on the PATH here and wherever the \
+              steps run it (`cargo install --locked --path .` in the repository's checkout puts \
+              it there):\n\n    bash run.sh\n\n";
     }
     s += "It runs, in order:\n\n";
     for step in steps.iter().filter(|s| s.script) {
