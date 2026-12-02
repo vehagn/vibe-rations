@@ -20,6 +20,10 @@ export const HEADLESS_CHUNK_MS = 500;
 // PACE_MS anyway takes more steps a picture than that, and isn't slowed at all.
 export const PACE_MS = 8000;
 export const FRAME_MS = 1000 / 60;
+// A frame says the run is paced once this many pictures in a row were, and no longer once as
+// many weren't: a run about as long as PACE_MS by itself has the odd quick picture whose chunk
+// the pace cuts short, which said "paced to watch" for that one picture, then not.
+export const PACED_RUN = 3;
 // The speed is the run's own pace, pictures and pauses for messages included, over about the
 // last few seconds, so the time left it implies is honest.
 const SPEED_WINDOW_MS = 4000;
@@ -50,10 +54,13 @@ export class Scheduler {
     this.inv = null;
     this.inverting = false;
     this.inversionView = { parameter: "vs", show: "update", plane: "xz", index: 0, gain: 1, map: "classic" };
-    // Steps per chunk, adapted to the machine, and whether the pace cut the last one short;
-    // and the steps and time behind the speed figure.
+    // Steps per chunk, adapted to the machine, and whether the pace cut the last one short,
+    // how many in a row it did or didn't, and what the frames say (PACED_RUN); and the steps
+    // and time behind the speed figure.
     this.chunk = 1;
     this.paced = false;
+    this.pacedRun = 0;
+    this.saysPaced = false;
     this.work = { steps: 0, ms: 0 };
     // Loads so far: fetching model files lets a newer one start before an older one is done,
     // and only the newest may set up.
@@ -111,7 +118,7 @@ export class Scheduler {
       totalSteps: sim.totalSteps,
       time: sim.time,
       speed: this.speed(sim),
-      paced: this.paced,
+      paced: this.saysPaced,
       section: null,
       gather: null,
     };
@@ -166,7 +173,10 @@ export class Scheduler {
       // Watched, a picture takes no more than the run's share of PACE_MS for the time a
       // picture takes; `paced` when that is fewer steps than a chunk: the pace slows the run.
       const pace = this.live ? Math.max(1, Math.ceil((sim.totalSteps * Math.max(FRAME_MS, last)) / PACE_MS)) : Infinity;
-      this.paced = pace < this.chunk;
+      const paced = pace < this.chunk;
+      this.pacedRun = paced === this.paced ? this.pacedRun + 1 : 1;
+      this.paced = paced;
+      if (this.pacedRun >= PACED_RUN || !this.live) this.saysPaced = paced;
       let taken;
       try {
         taken = sim.advance(Math.min(this.chunk, pace));
@@ -320,6 +330,8 @@ export class Scheduler {
       if (ticket !== this.loads) return made?.free();
       this.sim = made;
       this.chunk = 1;
+      this.paced = this.saysPaced = false;
+      this.pacedRun = 0;
       this.work = { steps: 0, ms: 0 };
       this.send({ type: "loaded", info: JSON.parse(made.info()) });
       this.sendState();

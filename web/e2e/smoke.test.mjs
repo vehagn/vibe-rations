@@ -524,11 +524,14 @@ test("a fresh load plays the 2D explosion to the end by itself, within 30 s", SL
   withPage("autoplay", { autoplay: true }, async (page) => {
     await lib.waitReady(page);
     assert.equal(await page.inputValue("#example"), "explosion-2d.toml");
-    // No click: it runs, paced to be seen, and ends. (30 s is room, not a speed.)
+    // No click: it runs, paced to be seen (and says so), and ends. (30 s is room, not a speed.)
     await lib.waitStep(page, 30);
+    await lib.waitUntil(page, "the speed paced", () => document.querySelector("#stat-speed").textContent === "paced to watch");
     await lib.waitStatus(page, "Done", { timeout: 30_000 });
     const [step, total] = await lib.steps(page);
     assert.ok(step === total && total > 0, `stopped at ${step} of ${total}`);
+    // Done, nothing is paced: the speed line doesn't say it still is.
+    assert.equal(await page.textContent("#stat-speed"), "–");
     assert.ok(await page.isHidden("#play-overlay"));
     assert.ok((await lib.canvasColours(page, "#gather")) > 100, "no traces");
   }),

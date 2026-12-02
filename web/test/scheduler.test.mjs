@@ -469,8 +469,9 @@ test("a small run watched is paced: over PACE_MS, a picture every FRAME_MS", asy
   await h.release();
 });
 
-/// A run of `steps` on a clock that `ms` a step and `picture` ms a picture move, sleeps
-/// included, released until it is done: its frames, sleeps and the time it took.
+/// A run of `steps` on a clock that `ms` a step and `picture` ms a picture move (a number, or
+/// a function of the picture's index), sleeps included, released until it is done: its
+/// frames, sleeps and the time it took.
 async function timedRun({ steps, ms, picture }) {
   let clock = 0;
   const slept = [];
@@ -490,8 +491,9 @@ async function timedRun({ steps, ms, picture }) {
     clock += ms * taken;
     return taken;
   };
+  let pictures = 0;
   sim.section = (...view) => {
-    clock += picture;
+    clock += typeof picture === "function" ? picture(pictures++) : picture;
     return section.apply(sim, view);
   };
   h.handle("run");
@@ -518,6 +520,19 @@ test("a run that takes longer than PACE_MS by itself isn't paced", async () => {
   assert.ok(frames.every((f) => !f.paced), `paced at step ${frames.find((f) => f.paced)?.step}`);
   assert.deepEqual(slept, []);
   assert.ok(took < 18_500, `took ${took} ms`);
+});
+
+test("a run about as long as the pace by itself doesn't say it is paced for an odd picture", async () => {
+  // 6 s of stepping in chunks of 50 ms, 25 ms a picture, but every seventh in 10: about 9 s by
+  // itself, and the quick pictures' chunks come in under the pace, one at a time. The speed
+  // line flashed "paced to watch" for each of them.
+  const { frames, took } = await timedRun({ steps: 10_000, ms: 0.6, picture: (i) => (i % 7 === 3 ? 10 : 25) });
+  assert.ok(took > PACE_MS, `took ${took} ms`);
+  const flashes = frames.filter((f, i) => f.paced && !frames[i - 1]?.paced && !frames[i + 1]?.paced);
+  assert.deepEqual(flashes.map((f) => f.step), [], "paced for one picture");
+  // Past its first pictures, while the chunks find their size, it isn't paced at all.
+  const later = frames.slice(10);
+  assert.ok(later.every((f) => !f.paced), `paced at step ${later.find((f) => f.paced)?.step}`);
 });
 
 test("a run not watched (live pictures off) isn't paced", async () => {

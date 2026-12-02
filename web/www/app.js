@@ -253,6 +253,8 @@ const on = {
     else if (state.info) setStatus("ready", state.step > 0 ? "Paused" : "Ready to run");
     syncReplay();
     if (!running) sizeWaiting();
+    // Stopped: the speed line no longer says it is paced.
+    if (!running) updateProgress(state.progress);
     if (!running && state.speedSeen) {
       measuredSpeed({ speed: state.speedSeen, order: state.info?.order, threads: state.threads });
       state.speedSeen = null;
@@ -1332,9 +1334,10 @@ function updateProgress(progress) {
   $("#stat-time").textContent = `${at.time.toFixed(3)} / ${duration.toFixed(3)} s`;
   $("#run-bar-time").textContent = `${at.time.toFixed(2)} / ${duration.toFixed(2)} s`;
   $("#stat-step").textContent = `${at.step} / ${totalSteps}`;
-  // A small run watched is slowed to be seen (scheduler.js): its speed says so, not how fast
-  // the machine is.
-  $("#stat-speed").textContent = paced ? "paced to watch" : speed > 0 ? `${speed.toFixed(0)} Mcells/s` : "–";
+  // A small run watched is slowed to be seen (scheduler.js): its speed says so while it runs,
+  // not how fast the machine is; paused or done, nothing is paced, and there is no speed.
+  const pacing = paced && state.running;
+  $("#stat-speed").textContent = pacing ? "paced to watch" : speed > 0 && !paced ? `${speed.toFixed(0)} Mcells/s` : "–";
   $("#stat-speed").title = paced ? "A small run plays over a few seconds; with Live pictures off it runs flat out" : "";
   const cells = state.info ? state.info.points.reduce((a, b) => a * b, 1) : 0;
   const left = speed > 0 ? ((totalSteps - step) * cells) / (speed * 1e6) : NaN;

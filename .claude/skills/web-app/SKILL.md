@@ -178,7 +178,8 @@ just web-e2e       # those, then the page in headless Chromium (about 1.5 min)
   until it is loaded; the paused
   wavefield's colour scale has five ticks from ±clip through 0, its caption and key; no tab is wider
   than a 412 px phone; a fresh load plays the 2D explosion to Done by itself (within 30 s:
-  room, not a speed), and with reduced motion doesn't, the play button over the section
+  room, not a speed), its speed "paced to watch" while it runs and "–" once done, and with
+  reduced motion doesn't, the play button over the section
   starting it, nor opened hidden until it is seen; on a Pixel 7 the section's picture spans most of the width and the run bar's
   play button stays in view and plays and pauses; a
   dark page draws a dark section (mean luminance under 0.35, a light one over 0.65), its text
@@ -356,7 +357,10 @@ util.js's `writeText` only when their text changes; the status dot's pulse stops
   are the run's share of `PACE_MS` for the time the picture before took (its chunk, its
   drawing and the messages after it), so a 2D example plays over a few seconds instead of in
   four chunks, however long its pictures take; a `frame` then carries `paced: true` and the
-  page shows "paced to watch" for the speed. A run that would take longer than that by itself
+  page shows "paced to watch" for the speed while it runs ("–" once paused or done). A frame
+  says `paced` only once `PACED_RUN` pictures in a row were (and stops once as many weren't),
+  so a run about as long as the pace by itself doesn't flash it for an odd quick picture. A
+  run that would take longer than that by itself
   takes more steps a picture than the pace allows, and is neither slowed nor said to be; with
   live pictures off nothing is paced. The worker passes `sleep`; tests without it aren't
   paced.

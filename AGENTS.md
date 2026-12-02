@@ -879,10 +879,12 @@ doesn't show.
   for the time the one before took, so a run that would take longer by itself isn't slowed. A
   fixed 480 pictures at first added their drawing 480 times, and doubled layered-2d's 9.6 s
   and Marmousi2 2D's 11.3 s (the M2 review). The speed then reads "paced to watch", and with
-  live pictures off nothing is paced. Known nit (M2's verification, 2026-12-01): a run just
-  over the pace by itself (layered-2d, Marmousi2 2D: 11 and 12 s, paced or not) has the odd
-  picture whose chunk comes in under the pace, so "paced to watch" flashes for that one
-  picture, 2 to 8 times a run; hysteresis on `paced` would hide it. **Colour
+  live pictures off nothing is paced. A run just over the pace by itself (layered-2d,
+  Marmousi2 2D: 11 and 12 s, paced or not) has the odd picture whose chunk comes in under
+  the pace, so "paced to watch" flashed for that one picture, 2 to 8 times a run (M2's
+  verification): a frame now says `paced` once `PACED_RUN` (3) pictures in a row were, and
+  no longer once as many weren't, while the pace itself still applies picture by picture;
+  stopped (paused or done), the speed line says nothing is paced. **Colour
   maps** (`image::Map`, 2026-11-29): the page and the server draw in `classic`, `dark` or
   `grey`, 256-entry tables, with the model blended under the wavefield as a change of
   lightness fading with the colour (`section_rgba_mapped`) rather than multiplied into every
