@@ -114,6 +114,13 @@ hessian-disk name:
 hessian-posterior name:
     cargo test --release --test hessian_posterior -- --ignored --nocapture --exact {{ name }}
 
+# Error bars and cross-talk from the Hessian on a 2D section of LOH.1, with a free surface and a
+# surface survey, at the true model, into out/loh1-posterior (`just loh1-posterior loh1_true`).
+# Hours; `POSTERIOR_DEVICE=cuda` puts it on the GPU.
+[group("check")]
+loh1-posterior name:
+    cargo test --release --test loh1_posterior -- --ignored --nocapture --exact {{ name }}
+
 # The reconstruction study: how far the forward wavefield rebuilt backwards drifts, in the
 # field and the gradient, by run length, order, time step and boundary, from the band around
 # the layers and inside a surface (about 20 minutes; `just drift surface` for the surface's).

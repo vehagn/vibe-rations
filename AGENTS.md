@@ -165,7 +165,11 @@ tests/
                  coupling, shots on all four sides or the top alone (ignored; `just hessian-disk`)
   hessian_posterior.rs  error bars and cross-talk on the same disk: the linearised posterior
                  from a randomised low-rank Gauss–Newton Hessian (Nyström) under a smooth
-                 prior, at the start and at L-BFGS's model (ignored; `just hessian-posterior`)
+                 prior, at the start and at L-BFGS's model (ignored; `just hessian-posterior`);
+                 `POSTERIOR_DEVICE=cuda` steps its runs on the GPU
+  loh1_posterior.rs  the same posterior on a 2D section of LOH.1 with a free surface and a
+                 surface survey, at the true model, by depth (ignored; `just loh1-posterior`)
+  posterior/     what those two share: the prior, the Nyström approximation, the solves
   analytic_inversion.rs  the inversion against Born's Gauss–Newton solution in a full space:
                  J from Stokes's solution, checked against the kernels; studies ignored
   common/        closed-form solutions and setup helpers the tests share (`planar`: a 3D
