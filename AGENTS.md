@@ -61,6 +61,8 @@ Task guides in `.claude/skills/*/SKILL.md`; any agent can read them:
 ```
 src/
   main.rs        the CLI: run [--remote | --shots | --gpu] | plan | check | memory | gradient | invert | extrude | serve | remote
+  cli.rs         its arguments (clap's Cli), in the library so the page's commands are
+                 checked against the real parser
   adjoint.rs     the adjoint run: residuals back through the forward solver, reversed
   born.rs        the Born run beside the forward one: the traces' change for a model change, J δm
   gradient.rs    misfit gradients for ρ, λ, μ (and vp, vs): checkpointed replay or the field

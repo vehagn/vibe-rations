@@ -8,6 +8,8 @@
 
 pub mod adjoint;
 pub mod born;
+#[cfg(feature = "cli")]
+pub mod cli;
 pub mod config;
 pub mod cpml;
 // Libraries are found at run time with the system's loader, which a browser hasn't got.
