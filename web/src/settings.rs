@@ -820,21 +820,41 @@ fn server(o: &Options, target: &Target) -> Vec<Step> {
         w
     };
     let mut steps = Vec::new();
+    // The port the server listens on there, which its container publishes.
+    let there = target.port.unwrap_or(8088);
     if let Some(h) = &ssh_host {
+        // As `just remote-up` starts it, written out: the steps run without the checkout.
+        let config = "data=vibe-rations; [ -r /etc/vibe-rations.conf ] && . \
+                      /etc/vibe-rations.conf;";
+        let container = format!(
+            "docker run -d --name vibe-rations --restart unless-stopped -p \
+             127.0.0.1:{there}:8088 -v \"$data\":/data {IMAGE}"
+        );
         let mut start = match o.threads {
-            None => step(
-                "prepare",
-                "Start the run server there if it isn't running (from the repository's checkout; \
-                 Docker there)",
-                shell(&words(&["just", "remote-up", h])),
-                true,
-            ),
+            None => {
+                let mut s = step(
+                    "prepare",
+                    "Start the run server there if it isn't running, as `just remote-up` does \
+                     (Docker there)",
+                    shell(&words(&[
+                        "ssh",
+                        h,
+                        &format!("{config} docker start vibe-rations 2>/dev/null || {container}"),
+                    ])),
+                    true,
+                );
+                if there != 8088 {
+                    s.warning = Some(format!(
+                        "A vibe-rations container there already keeps the port it was started \
+                         with: remove it (docker rm -f vibe-rations) to serve on {there}."
+                    ));
+                }
+                s
+            }
             Some(n) => {
                 let serve = format!(
-                    "data=vibe-rations; [ -r /etc/vibe-rations.conf ] && . /etc/vibe-rations.conf; \
-                     docker rm -f vibe-rations; docker run -d --name vibe-rations --restart \
-                     unless-stopped -p 127.0.0.1:8088:8088 -v \"$data\":/data {IMAGE} --threads \
-                     {n} serve --listen 0.0.0.0:8088 --data /data --page /srv/page"
+                    "{config} docker rm -f vibe-rations; {container} --threads {n} serve \
+                     --listen 0.0.0.0:8088 --data /data --page /srv/page"
                 );
                 let mut s = step(
                     "prepare",
@@ -857,7 +877,8 @@ fn server(o: &Options, target: &Target) -> Vec<Step> {
     }
     steps.push(step(
         "plan",
-        "Plan it here, allocating nothing: time step, accuracy, memory and disk",
+        "Plan it here, allocating nothing: time step, accuracy, memory (against this machine's; \
+         the server sets it up against its own) and disk",
         shell(&words(&["vibe-rations", "plan", o.file])),
         true,
     ));
@@ -893,36 +914,40 @@ fn server(o: &Options, target: &Target) -> Vec<Step> {
         shell(&remote(&["list"])),
         false,
     ));
-    let mut attach = remote(&["attach", &id]);
-    if let Some(out) = o.out {
-        attach.extend(words(&["--out", out]));
-    }
+    // Into out/NAME, as over SSH, not out/<the run's id>.
+    let out = o.out.map_or(format!("out/{}", o.name), String::from);
+    let mut attach = remote(&["attach", &id, "--out", &out]);
     if o.quiet {
         attach.push("--quiet".into());
     }
     steps.push(step(
         "follow",
-        format!("Follow {this} until it finishes, then fetch its results"),
+        format!("Follow {this} until it finishes, then fetch {its} results into {out}"),
         shell(&attach),
         true,
     ));
     if let Some(h) = &ssh_host {
+        let forward = format!("8089:127.0.0.1:{there}");
         steps.push(step(
             "follow",
             "Watch it in the web page: open http://localhost:8089 while this runs (Ctrl-C \
-             closes it)",
-            shell(&words(&["just", "tunnel", h])),
+             closes it; `just tunnel` does the same)",
+            shell(&words(&[
+                "ssh",
+                "-N",
+                "-o",
+                "ExitOnForwardFailure=yes",
+                "-L",
+                &forward,
+                h,
+            ])),
             false,
         ));
     }
-    let mut fetch = remote(&["fetch", &id]);
-    if let Some(out) = o.out {
-        fetch.extend(words(&["--out", out]));
-    }
     steps.push(step(
         "fetch",
-        format!("Fetch {its} results now, without waiting"),
-        shell(&fetch),
+        format!("Fetch {its} results into {out} once it has finished, without following it"),
+        shell(&remote(&["fetch", &id, "--out", &out])),
         false,
     ));
     steps.push(step(
@@ -3334,20 +3359,21 @@ dir = "out/test"
                 "just in gradient a.toml obs --reconstruct --balance"
             ]
         );
-        // The run server, reached over SSH: started there, sent the run, followed, fetched.
+        // The run server, reached over SSH: started there, sent the run, followed, fetched
+        // into out/NAME, as over SSH.
         let server = steps(json!({ "file": "a.toml", "out": "out/a",
                                    "target": { "kind": "server", "host": "me@box" } }));
+        let id = "\"$id\"";
         assert_eq!(
-            lines(&server),
+            lines(&server)[1..],
             [
-                "just remote-up me@box",
-                "vibe-rations plan a.toml",
-                "id=$(vibe-rations run --remote me@box --detach a.toml)",
-                "vibe-rations remote me@box list",
-                "vibe-rations remote me@box attach \"$id\" --out out/a",
-                "just tunnel me@box",
-                "vibe-rations remote me@box fetch \"$id\" --out out/a",
-                "vibe-rations remote me@box cancel \"$id\"",
+                "vibe-rations plan a.toml".to_string(),
+                "id=$(vibe-rations run --remote me@box --detach a.toml)".into(),
+                "vibe-rations remote me@box list".into(),
+                format!("vibe-rations remote me@box attach {id} --out out/a"),
+                "ssh -N -o ExitOnForwardFailure=yes -L 8089:127.0.0.1:8088 me@box".into(),
+                format!("vibe-rations remote me@box fetch {id} --out out/a"),
+                format!("vibe-rations remote me@box cancel {id}"),
             ]
         );
         let script: Vec<&str> = server
@@ -3356,6 +3382,37 @@ dir = "out/test"
             .map(|s| s.command.as_str())
             .collect();
         assert_eq!(script.len(), 4, "{script:?}");
+        let unnamed = steps(json!({ "file": "b c.toml",
+                                    "target": { "kind": "server", "host": "me@box" } }));
+        assert!(
+            unnamed[4].command.ends_with(" --out out/b-c") && unnamed[4].what.contains("out/b-c"),
+            "{:?}",
+            unnamed[4]
+        );
+        // The server started as `just remote-up` starts it, written out, since the steps run
+        // without the checkout (run.sh wherever it is unzipped); its tunnel as `just tunnel`.
+        let justfile =
+            std::fs::read_to_string(Path::new(env!("CARGO_MANIFEST_DIR")).join("../Justfile"))
+                .unwrap();
+        let recipe = |name: &str| -> String {
+            let at = justfile.find(&format!("\n{name} host ")).unwrap();
+            let body = justfile[at..]
+                .lines()
+                .map(str::trim)
+                .find(|l| l.starts_with("ssh "))
+                .unwrap();
+            body.replace("{{ engine }}", "docker")
+                .replace("{{ image }}", IMAGE)
+                .replace("{{ port }}", "8089")
+                .replace("{{ host }}", "me@box")
+        };
+        assert!(justfile.contains(&format!("remote-up host image=\"{IMAGE}\":")));
+        assert_eq!(
+            shell_words(&server[0].command),
+            shell_words(&recipe("remote-up"))
+        );
+        assert_eq!(server[5].command, recipe("tunnel"));
+        assert!(!server.iter().any(|s| s.command.starts_with("just ")));
         // Its threads on the line that starts it.
         let threaded = steps(json!({ "target": { "kind": "server", "host": "me@box" },
                                      "threads": 6 }));
@@ -3371,15 +3428,6 @@ dir = "out/test"
                 .unwrap()
                 .contains("runs in progress")
         );
-        // ... as `just remote-up` starts it.
-        let justfile =
-            std::fs::read_to_string(Path::new(env!("CARGO_MANIFEST_DIR")).join("../Justfile"))
-                .unwrap();
-        assert!(justfile.contains(&format!("remote-up host image=\"{IMAGE}\":")));
-        assert!(justfile.contains(
-            "run -d --name vibe-rations --restart unless-stopped -p 127.0.0.1:8088:8088 -v \
-             \"$data\":/data {{ image }}"
-        ));
         assert!(serve.contains(
             "run -d --name vibe-rations --restart unless-stopped -p 127.0.0.1:8088:8088 -v \
              \"$data\":/data"
@@ -3392,8 +3440,8 @@ dir = "out/test"
             [
                 "vibe-rations plan 'my run.toml'",
                 "vibe-rations remote http://localhost:8089 list",
-                "vibe-rations remote http://localhost:8089 attach explosion-1-ab",
-                "vibe-rations remote http://localhost:8089 fetch explosion-1-ab",
+                "vibe-rations remote http://localhost:8089 attach explosion-1-ab --out out/my-run",
+                "vibe-rations remote http://localhost:8089 fetch explosion-1-ab --out out/my-run",
                 "vibe-rations remote http://localhost:8089 cancel explosion-1-ab",
             ]
         );
@@ -3674,6 +3722,63 @@ dir = "out/test"
                 "a/run.sh",
                 "a/README.md"
             ]
+        );
+    }
+
+    /// The run server's steps run without the checkout (run.sh wherever it is unzipped): the
+    /// server started as `just remote-up` starts it, its container publishing the port the
+    /// run and the tunnel use.
+    #[test]
+    fn the_run_servers_steps_need_no_checkout() {
+        let there = Machine::new(
+            "server",
+            &[
+                (
+                    "docker",
+                    "echo \"docker $*\" >> \"$HOME/docker.log\"\n[ \"$1\" = run ]",
+                ),
+                (
+                    "vibe-rations",
+                    "echo \"vibe-rations $*\" >> \"$HOME/vibe-rations.log\"",
+                ),
+            ],
+        );
+        for threads in [Json::Null, json!(6)] {
+            let all = steps(json!({ "target": { "kind": "server", "host": "me@box",
+                                                "port": 9000 }, "threads": threads }));
+            assert!(
+                !all.iter().any(|s| s.command.starts_with("just ")),
+                "{all:?}"
+            );
+            let (ok, said) = there.ssh(&all[0], &[]);
+            assert!(ok, "{said}");
+            let docker = there.read("docker.log");
+            let run = docker.lines().last().unwrap();
+            assert!(
+                run.starts_with(
+                    "docker run -d --name vibe-rations --restart unless-stopped -p \
+                                 127.0.0.1:9000:8088 -v vibe-rations:/data "
+                ),
+                "{run}"
+            );
+            for s in &all[2..] {
+                if s.command.contains("vibe-rations ") {
+                    assert!(s.command.contains(" --port 9000 "), "{}", s.command);
+                }
+            }
+            let tunnel = all
+                .iter()
+                .find(|s| s.command.starts_with("ssh -N"))
+                .unwrap();
+            assert!(
+                tunnel.command.contains(" -L 8089:127.0.0.1:9000 "),
+                "{tunnel:?}"
+            );
+        }
+        assert!(
+            there
+                .read("docker.log")
+                .contains("docker start vibe-rations")
         );
     }
 

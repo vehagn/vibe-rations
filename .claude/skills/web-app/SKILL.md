@@ -429,9 +429,11 @@ util.js's `writeText` only when their text changes; the status dot's pulse stops
   another's) is there, so run.sh run again waits instead of starting a second run; the wait
   fails with the log's tail when the status isn't 0. A test runs those remote halves with bash
   and stand-ins for tmux and vibe-rations (`Machine`), a failing run first; a
-  server's `--threads` goes on its serve line, `docker run … IMAGE --threads N serve …`,
-  kept to `just remote-up`'s by a test that reads the Justfile. `script: false` marks steps
-  for people only (tmux attach, `just tunnel`, list, fetch-now, cancel): a script of the
+  server is started as `just remote-up` starts it, written out (run.sh needs no checkout),
+  on the target's `port`, its `--threads` on its serve line, `docker run … IMAGE --threads N
+  serve …`, kept to `just remote-up`'s and `just tunnel`'s lines by a test that reads the
+  Justfile; its run's results come into `out/NAME` (`--out`). `script: false` marks steps
+  for people only (tmux attach, the tunnel, list, fetch, cancel): a script of the
   steps (run.sh) leaves them out. The tests parse every vibe-rations line they generate
   with the real `vibe_rations::cli::Cli` (`just in` recipes and the image's arguments
   mapped to it) and `bash -n` every line and the commands nested in it.

@@ -166,7 +166,7 @@ test("Copy all as script copies the steps a script holds, the rest as comments",
     const byHand = await page.$$eval("#commands li.step", (items) =>
       items.filter((i) => i.querySelector(".tag")).map((i) => i.querySelector("code").textContent),
     );
-    assert.ok(byHand.some((c) => / list$/.test(c)) && byHand.some((c) => /^just tunnel /.test(c)), JSON.stringify(byHand));
+    assert.ok(byHand.some((c) => / list$/.test(c)) && byHand.some((c) => /^ssh -N .* me@bigbox$/.test(c)), JSON.stringify(byHand));
     await page.click("#copy-script");
     const script = await page.evaluate(() => navigator.clipboard.readText());
     assert.match(script, /^#!\/usr\/bin\/env bash\n/);

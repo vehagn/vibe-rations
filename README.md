@@ -155,10 +155,11 @@ The configuration's TOML is the whole story, and four tabs work on it:
   (that machine's memory; a `vibe-rations` missing from its `PATH` shows at once); the run's
   output and exit status stay in `out/<name>/output.log` and `exit-status` there, the wait
   fails with the end of that output if the run failed, and the steps run again wait for the
-  run already started instead of starting another. A run server's `--threads` goes on the
-  line that starts it (`just remote-up`'s `docker run`), and the page's own run on its
-  server can be followed or fetched. For the inversion it gives its start and truth as
-  two files with the same time
+  run already started instead of starting another. A run server is started as `just
+  remote-up` starts it, written out, so the steps need no checkout, on the port given, with
+  `--threads` on the line that starts it; its run's results come back into `out/<name>`, as
+  over SSH. The page's own run on its server can be followed or
+  fetched. For the inversion it gives its start and truth as two files with the same time
   step, layers and coefficients, and the commands that make the observed traces from the
   truth and invert them (`run --shots`, then `invert`), which give what the page gives.
   The steps, times and memory come from `settings.rs` (`commands`, `script`,
@@ -585,6 +586,8 @@ vibe-rations run big.toml --remote me@bigbox --detach      # prints the run's id
 vibe-rations remote me@bigbox list                          # progress and time left
 vibe-rations remote me@bigbox fetch big-1795190000-1a2b     # its results, once done
 ```
+
+`attach` and `fetch` write into `out/<the run's id>` unless given `--out`.
 
 The destination can be anything `ssh` accepts, or a URL (`--remote http://localhost:8089`)
 for a tunnel opened another way. In the dev container, which has no SSH keys, open the tunnel on the

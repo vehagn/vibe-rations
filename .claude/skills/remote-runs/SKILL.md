@@ -109,13 +109,17 @@ fail the same way; a real browser doesn't.
   `available`; `/api/estimate` stays for its inversions.
 - **The page writes the commands for a run server** (its Plan tab, Where: A run server,
   the default when `vibe-rations serve` served it; `settings::commands` in
-  `web/src/settings.rs`): `just remote-up HOST`, `id=$(vibe-rations run --remote HOST
-  --detach F)`, then `remote HOST list|attach|fetch|cancel "$id"`; `--gpu`, `--shots`,
-  gradients and inversions over SSH in tmux instead (`--remote` conflicts with the first
-  two, and takes forward runs only). With threads it writes the server's own line, `ssh
-  HOST '… docker run … ghcr.io/vehagn/vibe-rations:main --threads N serve …'`, as
-  `remote-up` starts it: change `remote-up`'s `docker run` or the image and that line
-  (`IMAGE`) together; a test reads the Justfile to hold them alike.
+  `web/src/settings.rs`): the server started as `just remote-up HOST` starts it, written
+  out (`ssh HOST '…; docker start vibe-rations 2>/dev/null || docker run … -p
+  127.0.0.1:PORT:8088 …'`, so the steps and a bundle's run.sh need no checkout, and a
+  `port` is published), `id=$(vibe-rations run --remote HOST --detach F)`, then `remote HOST
+  list|attach|fetch|cancel "$id"`, attach and fetch with `--out out/NAME` as over SSH (not
+  `out/<id>`), and the tunnel as `just tunnel` opens it (`ssh -N -L 8089:127.0.0.1:PORT`);
+  `--gpu`, `--shots`, gradients and inversions over SSH in tmux instead (`--remote`
+  conflicts with the first two, and takes forward runs only). With threads it writes the
+  server's own line, `ssh HOST '… docker run … ghcr.io/vehagn/vibe-rations:main --threads N
+  serve …'`. Change `remote-up`'s or `tunnel`'s line or the image and those lines (`IMAGE`)
+  together; a test reads the Justfile to hold them alike.
 - A run's directory: `config.toml`, model files at their configured relative paths,
   `status.json`, `out/` (what `write_outputs` writes, plus `snapshots/`).
 
