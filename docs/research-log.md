@@ -6353,6 +6353,87 @@ report/report.py run benchmarks/loh1-sw4` (64 minutes on 4 cores),
 `benchmarks/loh1-sw4-fine` (85 minutes, 6.3 GiB) and `benchmarks/loh1-codes` (seconds),
 which reads the committed traces of `benchmarks/loh1`, `loh1-fine` and both SW4 experiments.
 
+## 2026-12-02 — Error bars and cross-talk from the Hessian
+
+**Question.** The maintainer's postulate for the Hessian (2026-12-01): its extra information
+lets us draw better conclusions about parameter cross-talk and give error estimates for an
+inversion. Can we put numbers on both for the disk of the previous entry, and do the error
+bars hold against what the inversions actually did?
+
+**Method** (`tests/hessian_posterior.rs`, `just hessian-posterior <case>`; the report's
+`hessian/posterior-*`). The linearised Gaussian posterior [@buithanh2013; @zhu2016] on the
+relative unknowns, $C = \sigma^2 L(\sigma^2 c\, L^T G L + I)^{-1} L^T$, with $G$ the
+Gauss–Newton Hessian of the balanced L2 misfit, $L$ a white field on the whole 161 × 161 grid
+smoothed by a Gaussian of 80 m (each parameter apart, cut at $5\sigma_s$) and read at the free
+nodes, $\sigma = 0.1$, and $c = N/\eta^2$ for band-limited noise whose rms is $\eta$ times each
+component's ($N$ = receivers × 2 · 25 Hz · 1.1 s), at $\eta$ = 1, 3, 10, 30 and 100%.
+$L^T G L$ by a randomised Nyström approximation [@halko2011; @tropp2017]: blocks of 32
+orthonormalised Gaussian vectors, products side by side, the shifted single-pass algorithm
+(shift $10^{-6}$ of the largest product, since the products are single precision), each new
+block held out first to estimate the trace left out; stop when that weighs under one degree of
+freedom at 3% or at 768 products (every side) or 384 (top). Then per level: degrees of freedom
+$\sum \lambda/(1+\lambda)$, pointwise standard deviation over the prior's, same-node
+correlations, and at the start the resolution $R a = C c G a$ of the truth's anomaly, solved by
+conjugate gradients on exact products preconditioned by the approximation (tolerance
+$10^{-3}$); at L-BFGS's model (200 iterations, `_final`) the error in standard deviations. Full
+against Gauss–Newton curvature along 16 eigenvectors. Cases `{edges,top}_{start,final}`, and
+`{edges,top}_drawn`: L-BFGS towards a truth drawn from the prior itself ($\sigma$ = 0.04, so
+that $v_p/v_s$ stays above 1.45 and the draw within the disk's time step), then as `_final`.
+
+**What failed first.** A prior smoothed over 40 m left a tail no thousand products exhaust.
+Smoothing restricted to the free nodes, or cut at $3\sigma_s$, left a floor of fine-scale
+directions (the cut's side lobes). $R a$ read off the eigenpairs divides the tail's error by
+small $\mu$ and came out 2.7 times too large at 1%; hence the conjugate gradients.
+
+**Results** (target: within 200 m of the centre; at 30% unless said):
+
+| Case | dof 30% / 100% | std $v_p$, $v_s$, $\rho$ | corr $v_p v_s$, $v_p\rho$, $v_s\rho$ |
+|---|---|---|---|
+| every side, start | 252 / 202 | 0.020, 0.011, 0.060 | 0.23, 0.01, 0.16 |
+| every side, L-BFGS | 249 / 200 | 0.022, 0.010, 0.059 | 0.16, −0.02, 0.17 |
+| top, start | 188 / 144 | 0.47, 0.44, 0.45 | 0.41, −0.60, −0.42 |
+| top, L-BFGS | 228 / 180 | 0.050, 0.031, 0.100 | 0.32, −0.14, 0.02 |
+
+- The approximation's bound on what it leaves out: 78 dof at 100% from every side (870 at
+  30%, useless at 3%); top 68 and 761. So read the posterior at 30–100% and the lower levels as
+  bounds. Products are single precision, so curvature below about $10^{-6}$ of the largest is
+  round-off.
+- Eigenvectors from every side: $v_s$ first, $v_p$ from rank 2, $\rho$ a tenth of them only from
+  rank 29. From the top all three mix from rank 1.
+- Error bars depend on the model: from the top $v_s$'s falls from 0.44 to 0.031 of the prior's
+  between the start and L-BFGS's model, the disk in the model sending waves back up through the
+  target.
+- Predicted recovery $R a$ at 30% against L-BFGS at 20% contrast ($v_p$, $v_s$ error, $\rho$
+  cross-talk): every side 0.40, 0.39, 0.074 against 0.25, 0.16, 0.045; top 0.70, 0.97, 0.61
+  against 0.72, 0.74, 0.47. Right ranking, $\rho$ within a factor of two; smoother, so larger
+  errors. Below 30% it breaks down: from the top at 1% vertical stripes, $v_p$ error 8.1.
+- The disk's L-BFGS error at L-BFGS's model, top, 30%: rms 29 standard deviations for $v_s$,
+  5.9 for $\rho$ (12 and 2.2 at 100%). The disk's sharp edge is all but impossible under the
+  80 m prior, so this does not test the error bars. Every side at 30%: 10 for $v_p$, 15 for
+  $v_s$, 0.84 for $\rho$.
+- Drawn truths, rms of L-BFGS's error in posterior standard deviations over the target. From
+  every side L-BFGS all but converges (relative error 0.0064 in $v_p$, 0.0065 in $v_s$): at 30%
+  $v_s$ 0.28, $\rho$ 0.18, $v_p$ 0.12; at 10% $v_s$ 0.66 (0.87 within one); over the whole free
+  region at 10% $v_s$ 1.7, where the approximation leaves out up to 1500 dof. From the top it
+  doesn't (error 0.74 in $v_p$, 0.41 in $v_s$): at 100% $v_s$ 0.97, $\rho$ 0.61, $v_p$ 3.2
+  (the broad $v_p$ anomaly L-BFGS barely touched); below 100% the errors stay and the error
+  bars shrink. So the error bars bound the error of a converged inversion, and of an
+  unconverged one only at the noise level that matches what it has resolved.
+- Full against Gauss–Newton curvature: top within 1% along the first 8 eigenvectors at the
+  start and all 16 at L-BFGS's model; every side at the start 0.46 along the first, 0.30–1.12
+  over the 16.
+- Cost: 768 products from every side (12,068 s on the M1 Max's ten threads, 14 s a product
+  of 32 shots), about five times the 200 L-BFGS iterations; 384 from the top (15 s a product on
+  two cloud threads).
+
+**Decision.** Error bars and cross-talk are worth stating for the disk, at 30–100% noise. A
+global low-rank posterior does not scale to Marmousi2 or Gullfaks (about ten thousand
+resolved directions); there use local estimates from the Hessian between nodes or columns.
+
+**Reproduce:** `just hessian-posterior <case>` for `{edges,top}_{start,final,drawn}` (2–8 hours
+each), or the report's `hessian/posterior-edges-start` (Mac), `-edges-final`, `-top`,
+`-drawn-top` and `-drawn-edges`.
+
 ## Open questions
 
 - **A test that discriminates the misfits.** The slow start (2026-11-21) left the deep model
