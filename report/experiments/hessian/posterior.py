@@ -5,8 +5,9 @@ survey's two cases run side by side, then reduced to what the report's Hessian s
     python3 report/experiments/hessian/posterior.py reduce {raw} {data} <case>...
 
 The cases are `<survey>_start`, the posterior at the homogeneous start with the resolution of
-the truth's anomaly, and `<survey>_final`, at the model L-BFGS reaches after 200 iterations at
-20%, with the inversion's actual error, for the surveys `edges` and `top`. `run` starts the
+the truth's anomaly, `<survey>_final`, at the model L-BFGS reaches after 200 iterations at
+20%, with the inversion's actual error, and `<survey>_drawn`, the same for a truth drawn from
+the prior, for the surveys `edges` and `top`. `run` starts the
 cases at once, each on `<threads>` threads (0: every core), and fails if any does. Without cargo it
 runs the test built beforehand beside the solver (`cargo test --release --test
 hessian_posterior --no-run`, or `just mac-test hessian_posterior`).
@@ -21,11 +22,13 @@ Written by `reduce`, for each case, its values under `start_` or `final_`:
   target, the same-node correlations averaged there, and for the start R a's scores;
 - `curvature-<case>.csv`: Gauss-Newton and full Hessian curvature along some eigenvectors;
 - `threshold-<eta>.csv`: the eigenvalue 1/(sigma^2 c) above which a direction is resolved at
-  noise level eta, as a line across the spectrum's plot;
+  noise level eta, as a line across the spectrum's plot (the disk's prior; `_drawn`'s is
+  narrower);
 - pictures of the free square: `std-<case>-<eta>-<p>.png` (0 to 1), `corr-<case>-<eta>-<p>-<q>.png`
   (-1 to 1), `resolved-<survey>-<eta>-<p>.png` (R a over the contrast, -1 to 1), `error-<survey>-<p>.png`
-  (the inversion's error over the contrast), `eigen-<case>-<i>-<p>.png` (scaled by the
-  vector's largest magnitude);
+  (the inversion's error over the contrast), `truth-<case>-<p>.png` and `error-<case>-<p>.png`
+  for `_drawn` (over 2.5 times its prior's standard deviation), `eigen-<case>-<i>-<p>.png`
+  (scaled by the vector's largest magnitude);
 - `values.json`.
 """
 
@@ -163,7 +166,8 @@ def reduce(raw: Path, data: Path, cases: list[str]) -> None:
         # Pictures.
         d = raw / case
         for eta in out["levels"]:
-            values[f"threshold_{eta}"] = 1.0 / out["levels"][eta]["weight"]
+            if key != "drawn":
+                values[f"threshold_{eta}"] = 1.0 / out["levels"][eta]["weight"]
             for p in PARAMETERS:
                 picture(d / f"std-{eta}-{p}.npy", data / f"std-{case}-{eta}-{p}.png", 0.0, 1.0,
                         "viridis", 1.0)
@@ -178,6 +182,11 @@ def reduce(raw: Path, data: Path, cases: list[str]) -> None:
             for p in PARAMETERS:
                 picture(d / f"error-{p}.npy", data / f"error-{survey}-{p}.png", -1.0, 1.0,
                         "diverging", 0.0, CONTRAST)
+        if key == "drawn":
+            for p in PARAMETERS:
+                for name in ("truth", "error"):
+                    picture(d / f"{name}-{p}.npy", data / f"{name}-{case}-{p}.png", -1.0, 1.0,
+                            "diverging", 0.0, 2.5 * out["prior_std"])
         for i in range(1, 5):
             maps = {p: d / f"eigen-{i}-{p}.npy" for p in PARAMETERS}
             if not all(m.exists() for m in maps.values()):

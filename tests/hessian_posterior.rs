@@ -34,7 +34,10 @@
 //!   an inversion recovers, ρ's cross-talk included (a product more, and for each level a
 //!   solve by conjugate gradients on exact products, at most 40);
 //! - `_final`: at the model L-BFGS reaches after 200 iterations (`tests/hessian_disk.rs`'s
-//!   `_20_lbfgs`, bit for bit), with its actual error against the error bars.
+//!   `_20_lbfgs`, bit for bit), with its actual error against the error bars;
+//! - `_drawn`: the same at the model L-BFGS reaches after 200 iterations towards a truth
+//!   drawn from the prior itself (`DRAWN_STD`), which tests the error bars where the prior is
+//!   right, as the disk's sharp edge, which the prior holds all but impossible, can't.
 //!
 //! Both also take Gauss–Newton and full Hessian products along 16 of the eigenvectors (L u),
 //! to see whether the second-order part changes the curvature where the data resolve the
@@ -88,6 +91,10 @@ const SMOOTHING: f64 = 80.0;
 /// Blocks of products between the eigen-decompositions that judge whether to stop.
 const EIGEN_EVERY: usize = 2;
 const PRIOR_STD: f64 = 0.1;
+/// The prior's standard deviation for `_drawn`, whose truth is drawn from it. At 0.1, vp and vs
+/// drawn apart would put vp/vs below √2 at a few per cent of the nodes; at 0.04 a draw stays
+/// within the disk's ±20% (and so its time step and band) and its vp/vs above 1.45.
+const DRAWN_STD: f64 = 0.04;
 /// The noise levels, relative to each component's rms, that the posterior is written for.
 const NOISE: [f64; 5] = [0.01, 0.03, 0.1, 0.3, 1.0];
 /// The level the approximation must hold to: what it leaves out weighs less than one degree
@@ -253,7 +260,7 @@ struct Setup {
 
 /// As `tests/hessian_disk.rs` sets an inversion up: the operator shared between the start and
 /// the truth, the observed traces from the truth, the free nodes inside `FREE_RADIUS`.
-fn setup(survey: Survey, contrast: f64) -> Setup {
+fn setup(survey: Survey, contrast: f64, truth: Truth) -> Setup {
     let base = Path::new(".");
     let mut start_cfg = Config::from_toml(&config(survey, None)).unwrap();
     let mut truth_cfg = Config::from_toml(&config(survey, Some(contrast))).unwrap();
@@ -265,7 +272,10 @@ fn setup(survey: Survey, contrast: f64) -> Setup {
     }
     let grid = Simulation::grid(&start_cfg).unwrap();
     let start = Model::from_config(grid, &start_cfg.model, base).unwrap();
-    let truth = Model::from_config(grid, &truth_cfg.model, base).unwrap();
+    let truth = match truth {
+        Truth::Disk => Model::from_config(grid, &truth_cfg.model, base).unwrap(),
+        Truth::Drawn => drawn(&start, survey),
+    };
     let observed: Vec<Observed> = (0..start_cfg.sources.len())
         .map(|s| {
             let mut sim =
@@ -294,6 +304,46 @@ fn setup(survey: Survey, contrast: f64) -> Setup {
 }
 
 const PARAMETERS: [Parameter; 3] = [Parameter::Vp, Parameter::Vs, Parameter::Rho];
+
+/// What the observed traces come from: the disk, or a draw from the prior.
+#[derive(Clone, Copy, PartialEq)]
+enum Truth {
+    Disk,
+    Drawn,
+}
+
+/// The start with x = `DRAWN_STD` L z at the free nodes, z white: a draw from the prior of
+/// `_drawn`, the same on every machine.
+fn drawn(start: &Model, survey: Survey) -> Model {
+    let (nx, nz) = (start.grid.n[0], start.grid.n[2]);
+    let free: Vec<usize> = (0..nx * nz)
+        .filter(|&n| distance(start, n) <= FREE_RADIUS)
+        .collect();
+    let prior = Prior::new(nx, nz, free.clone());
+    let mut normal = Normal(match survey {
+        Survey::Edges => 0x5eed_0003,
+        Survey::Top => 0x5eed_0004,
+    });
+    let z: Vec<f64> = (0..prior.len()).map(|_| normal.sample()).collect();
+    let x = prior.apply(&z);
+    let mut truth = start.clone();
+    for (p, values) in [&mut truth.vp, &mut truth.vs, &mut truth.rho]
+        .into_iter()
+        .enumerate()
+    {
+        for (i, &n) in free.iter().enumerate() {
+            let r = DRAWN_STD * x[p * free.len() + i];
+            assert!(r.abs() < CONTRAST, "a draw beyond the disk's operator");
+            values[n] = (values[n] as f64 * (1.0 + r)) as f32;
+        }
+    }
+    let ratio = free
+        .iter()
+        .map(|&n| truth.vp[n] / truth.vs[n])
+        .fold(f32::INFINITY, f32::min);
+    assert!(ratio > 1.45, "vp/vs falls to {ratio}");
+    truth
+}
 
 /// The free nodes, the same for every parameter, and their count.
 fn nodes(s: &Setup) -> &[usize] {
@@ -737,10 +787,14 @@ fn percent(eta: f64) -> String {
     format!("{}", (eta * 100.0).round())
 }
 
-fn posterior(case: &str, survey: Survey, at_final: bool) {
+fn posterior(case: &str, survey: Survey, at_final: bool, truth: Truth) {
     let dir = out_dir(case);
     let clock = Instant::now();
-    let mut s = setup(survey, CONTRAST);
+    let sigma = match truth {
+        Truth::Disk => PRIOR_STD,
+        Truth::Drawn => DRAWN_STD,
+    };
+    let mut s = setup(survey, CONTRAST, truth);
     let a = unknowns_of(&s, &s.truth);
     let mut out = serde_json::Map::new();
     if at_final {
@@ -761,6 +815,14 @@ fn posterior(case: &str, survey: Survey, at_final: bool) {
     let model = s.inversion.model.clone();
     let x = unknowns_of(&s, &model);
     out.insert("misfit".into(), json!(s.inversion.misfit()));
+    out.insert(
+        "truth".into(),
+        json!(if truth == Truth::Drawn {
+            "drawn"
+        } else {
+            "disk"
+        }),
+    );
     out.insert(
         "model_scores".into(),
         json!({"target": scores(&s, &x, &a, TARGET_RADIUS),
@@ -788,7 +850,7 @@ fn posterior(case: &str, survey: Survey, at_final: bool) {
     let mut low: Option<LowRank> = None;
     let mut last_left_out = None;
     let mut log = File::create(dir.join("nystrom.jsonl")).unwrap();
-    let stop = PRIOR_STD * PRIOR_STD * data_weight(survey, STOP_NOISE);
+    let stop = sigma * sigma * data_weight(survey, STOP_NOISE);
     while omega.len() < max_rank(survey) {
         let mut block: Vec<Vec<f64>> = (0..BLOCK)
             .map(|_| (0..n).map(|_| normal.sample()).collect())
@@ -843,7 +905,7 @@ fn posterior(case: &str, survey: Survey, at_final: bool) {
     out.insert("shift".into(), json!(low.shift));
     out.insert("unknowns".into(), json!(s.inversion.unknowns()));
     out.insert("whitened".into(), json!(n));
-    out.insert("prior_std".into(), json!(PRIOR_STD));
+    out.insert("prior_std".into(), json!(sigma));
     out.insert("smoothing".into(), json!(smoothing()));
     out.insert("receivers".into(), json!(receivers(survey)));
     out.insert("shots".into(), json!(s.inversion.shots.len()));
@@ -889,6 +951,10 @@ fn posterior(case: &str, survey: Survey, at_final: bool) {
         for (p, q) in PARAMETERS.iter().enumerate() {
             let name = format!("error-{}.npy", q.name());
             write_map(&dir, &name, &prior, &error[p * nn..(p + 1) * nn]);
+            if truth == Truth::Drawn {
+                let name = format!("truth-{}.npy", q.name());
+                write_map(&dir, &name, &prior, &a[p * nn..(p + 1) * nn]);
+            }
         }
     }
     let target: Vec<bool> = prior
@@ -904,14 +970,14 @@ fn posterior(case: &str, survey: Survey, at_final: bool) {
         NOISE
             .par_iter()
             .map(|&eta| {
-                let sc = PRIOR_STD * PRIOR_STD * data_weight(survey, eta);
+                let sc = sigma * sigma * data_weight(survey, eta);
                 resolve(&product, &low, g, sc)
             })
             .collect()
     });
     let mut levels = serde_json::Map::new();
     for (level_index, eta) in NOISE.into_iter().enumerate() {
-        let sc = PRIOR_STD * PRIOR_STD * data_weight(survey, eta);
+        let sc = sigma * sigma * data_weight(survey, eta);
         let d: Vec<f64> = low.values.iter().map(|m| sc * m / (1.0 + sc * m)).collect();
         let reduction: Vec<f64> = (0..3 * nn)
             .into_par_iter()
@@ -1004,7 +1070,7 @@ fn posterior(case: &str, survey: Survey, at_final: bool) {
                         .filter(|&i| !keep || target[i])
                         .map(|i| {
                             let j = p * nn + i;
-                            error[j] / (PRIOR_STD * variance[j].sqrt()).max(f64::MIN_POSITIVE)
+                            error[j] / (sigma * variance[j].sqrt()).max(f64::MIN_POSITIVE)
                         })
                         .collect();
                     let within = |k: f64| {
@@ -1055,25 +1121,37 @@ fn posterior(case: &str, survey: Survey, at_final: bool) {
 #[test]
 #[ignore]
 fn edges_start() {
-    posterior("edges_start", Survey::Edges, false);
+    posterior("edges_start", Survey::Edges, false, Truth::Disk);
 }
 
 #[test]
 #[ignore]
 fn edges_final() {
-    posterior("edges_final", Survey::Edges, true);
+    posterior("edges_final", Survey::Edges, true, Truth::Disk);
 }
 
 #[test]
 #[ignore]
 fn top_start() {
-    posterior("top_start", Survey::Top, false);
+    posterior("top_start", Survey::Top, false, Truth::Disk);
+}
+
+#[test]
+#[ignore]
+fn edges_drawn() {
+    posterior("edges_drawn", Survey::Edges, true, Truth::Drawn);
+}
+
+#[test]
+#[ignore]
+fn top_drawn() {
+    posterior("top_drawn", Survey::Top, true, Truth::Drawn);
 }
 
 #[test]
 #[ignore]
 fn top_final() {
-    posterior("top_final", Survey::Top, true);
+    posterior("top_final", Survey::Top, true, Truth::Disk);
 }
 
 /// The linear algebra on a small matrix with a known spectrum: Nyström from enough random
