@@ -1760,15 +1760,17 @@ pub fn profiles() -> Vec<Profile> {
         ),
         profile(
             "devcontainer",
-            "Dev container (4 cores of an Apple-silicon laptop, 8 GiB)",
+            "Dev container (8 cores of an Apple-silicon laptop, 24 GiB)",
             "cpu",
             [156.0, 181.0],
             8,
-            Some(4),
-            Some(8 * GIB),
+            Some(8),
+            Some(24 * GIB),
             "README, \"Marmousi2\" (`just marmousi2-bench`): the whole section at 178–181 \
              Mcell/s; the research log's Marmousi2 entry: its central part at 160–165; \
-             AGENTS.md, \"Performance\": layered.toml at 156",
+             AGENTS.md, \"Performance\": layered.toml at 156 on 4 cores, 176 on 8 (memory \
+             bandwidth limits it); 8 CPUs and 24 GiB since 2026-11-23 (AGENTS.md, \"Run \
+             natively on the host\")",
         ),
         profile(
             "apple-laptop",
@@ -2775,6 +2777,18 @@ dir = "out/test"
         }
         assert_eq!(t.equivalents, [1.0, 1.0]);
         assert_eq!(t.cell_updates, [p.cell_updates as f64; 2]);
+        // Its gradient fits the dev container as it is now (24 GiB; 8 until 2026-11-23).
+        let dev = profile("devcontainer").unwrap();
+        let need = Mode::Gradient(Rebuild::Checkpoints).peak(&p).unwrap();
+        assert!(need > 8 * GIB && need < dev.ram.unwrap(), "{need}");
+        let run = steps(
+            json!({ "target": { "kind": "devcontainer", "ram": dev.ram },
+            "mode": { "kind": "gradient" }, "plan": p }),
+        )
+        .into_iter()
+        .find(|s| s.group == "run")
+        .unwrap();
+        assert_eq!(run.warning, None);
     }
 
     /// Each way of running it, each machine: more work takes longer, the slower machine
