@@ -1,0 +1,11 @@
+# This solver's LOH.1 traces beside SW4's: the committed traces of benchmarks/loh1,
+# loh1-fine, loh1-sw4 and loh1-sw4-fine compared with each other and extrapolated to zero
+# spacing. It reads those experiments' data, so it goes stale when they change.
+
+title = "LOH.1: this solver beside SW4"
+tier = "quick"
+solver = false
+depends = ["report/data/benchmarks/loh1/traces.csv", "report/data/benchmarks/loh1-fine/traces.csv", "report/data/benchmarks/loh1-sw4/traces.csv", "report/data/benchmarks/loh1-sw4-fine/traces.csv", "report/reportlib"]
+
+[[command]]
+run = "python3 report/experiments/benchmarks/loh1-codes.py report/data/benchmarks {data}"
