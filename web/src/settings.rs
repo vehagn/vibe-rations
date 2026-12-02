@@ -2209,11 +2209,34 @@ fn inside(path: &str) -> bool {
             .all(|c| matches!(c, std::path::Component::Normal(_)))
 }
 
+/// Text as shell comments, a line each.
+fn comment(text: &str) -> String {
+    text.lines().map(|l| format!("# {l}\n")).collect()
+}
+
+/// The steps as lines of a script: those that belong in one, each after what it does (and its
+/// warning), the others as comments.
+fn steps_script(steps: &[Step]) -> String {
+    let mut s = String::new();
+    for step in steps {
+        s += "\n";
+        s += &comment(&format!("{}: {}", step.group, step.what));
+        if let Some(w) = &step.warning {
+            s += &comment(&format!("Warning: {w}"));
+        }
+        if step.script {
+            s += &step.command;
+            s += "\n";
+        } else {
+            s += &comment(&format!("By hand, not here: {}", step.command));
+        }
+    }
+    s
+}
+
 /// run.sh: the steps that belong in a script, each after what it does, the others as
 /// comments, for bash with `set -euo pipefail`.
 fn run_script(name: &str, file: &str, steps: &[Step], from_checkout: bool) -> String {
-    let comment =
-        |text: &str| -> String { text.lines().map(|l| format!("# {l}\n")).collect::<String>() };
     let mut s = String::from("#!/usr/bin/env bash\n");
     s += &comment(&format!(
         "{name}: {file}, planned and bundled by the vibe-rations web page. The steps that \
@@ -2231,20 +2254,28 @@ fn run_script(name: &str, file: &str, steps: &[Step], from_checkout: bool) -> St
     } else {
         s += "cd \"$(dirname \"$0\")\"\n";
     }
-    for step in steps {
-        s += "\n";
-        s += &comment(&format!("{}: {}", step.group, step.what));
-        if let Some(w) = &step.warning {
-            s += &comment(&format!("Warning: {w}"));
-        }
-        if step.script {
-            s += &step.command;
-            s += "\n";
-        } else {
-            s += &comment(&format!("By hand, not here: {}", step.command));
-        }
-    }
+    s += &steps_script(steps);
     s
+}
+
+/// The steps [`commands`] gives for `input`, as a script to paste into bash where the
+/// configuration is (for a Mac or the dev container, the repository's checkout): those that
+/// belong in a script, each after what it does, the others as comments, under `set -euo
+/// pipefail`. The page's "Copy all as script"; a bundle's run.sh is the same steps.
+pub fn script(input: &Json) -> Result<String> {
+    let steps: Vec<Step> = serde_json::from_value(commands(input)?)?;
+    let file = input["file"]
+        .as_str()
+        .filter(|f| !f.is_empty())
+        .unwrap_or("run.toml");
+    let mut s = String::from("#!/usr/bin/env bash\n");
+    s += &comment(&format!(
+        "{file}: the steps that run it, from where it is, as the vibe-rations web page planned \
+         them."
+    ));
+    s += "set -euo pipefail\n";
+    s += &steps_script(&steps);
+    Ok(s)
 }
 
 /// README.md: what the bundle holds, how to run it, its plan, what it writes and how long it
@@ -3419,6 +3450,42 @@ dir = "out/test"
             ("m/rho.npy".to_string(), section(2100.0)),
         ];
         (text, files)
+    }
+
+    #[test]
+    fn a_script_of_the_steps_holds_those_that_belong_in_one() {
+        for target in [
+            json!("here"),
+            json!({ "kind": "server", "host": "me@box" }),
+            json!({ "kind": "ssh", "host": "gpu box", "gpu": true }),
+            json!("mac"),
+        ] {
+            let input = json!({ "file": "my run.toml", "target": target, "files": ["m/vp.npy"] });
+            let text = script(&input).unwrap();
+            let steps: Vec<Step> = serde_json::from_value(commands(&input).unwrap()).unwrap();
+            assert!(
+                text.starts_with("#!/usr/bin/env bash\n# my run.toml: "),
+                "{text}"
+            );
+            assert!(text.contains("\nset -euo pipefail\n"));
+            let lines: Vec<&str> = text.lines().collect();
+            for step in &steps {
+                // In it as a line of its own, or only in a comment.
+                assert_eq!(
+                    lines.contains(&step.command.as_str()),
+                    step.script,
+                    "{target}: {}",
+                    step.command
+                );
+            }
+            assert!(steps.iter().any(|s| s.script));
+            let status = std::process::Command::new("bash")
+                .args(["-n", "-c", &text])
+                .status()
+                .expect("bash runs");
+            assert!(status.success(), "bash can't read\n{text}");
+        }
+        assert!(script(&json!({ "target": "moon" })).is_err());
     }
 
     #[test]

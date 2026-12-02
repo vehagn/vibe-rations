@@ -2,7 +2,7 @@
 // is WebAssembly in worker.js, on this machine, or, when `vibe-rations serve` served the page,
 // the server (remote.js); both answer the same messages. The configuration's text is the source
 // of truth: the settings form (form.js) and the inversion (fwi.js) edit it through config.js,
-// and the Command tab (commands.js) shows how to run it without the page.
+// and the Plan tab (plan.js) plans it and shows how to run it without the page.
 
 import { RemoteSolver, findServer, listRuns } from "./remote.js";
 import {
@@ -22,7 +22,7 @@ import {
   withInversionOf,
 } from "./config.js";
 import { initForm, newConfiguration, refreshForm, settings } from "./form.js";
-import { initCommands, nameCommands, refreshCommands } from "./commands.js";
+import { initPlan, measuredSpeed, nameCommands, refreshPlan } from "./plan.js";
 import { files } from "./files.js";
 import * as fwi from "./fwi.js";
 import { aspectOf, clearCanvas, colourBar, fitHeight, gatherAxes, lengthAxis, MARKER, plot } from "./plot.js";
@@ -172,6 +172,8 @@ const on = {
   async ready({ threads, isolated, server }) {
     await examplesLoaded;
     state.ready = true;
+    // This browser's threads, which its speeds are measured on (the Plan tab's profile).
+    if (!server) state.threads = threads;
     $("#stat-threads").textContent =
       (threads > 1 ? `${threads}` : isolated ? "1" : "1 (page not isolated)") + (server ? " on the server" : "");
     setStatus("ready", "Solver ready");
@@ -218,7 +220,7 @@ const on = {
     $("#run").textContent = "Run";
     setStatus("ready", "Ready to run");
     markEdited();
-    refreshCommands();
+    refreshPlan();
     sendView();
     state.setups += 1;
     if (state.runAfterLoad) {
@@ -249,6 +251,11 @@ const on = {
     else if (state.info) setStatus("ready", state.step > 0 ? "Paused" : "Ready to run");
     syncReplay();
     if (!running) sizeWaiting();
+    if (!running && state.speedSeen) {
+      measuredSpeed({ speed: state.speedSeen, order: state.info?.order, threads: state.threads });
+      state.speedSeen = null;
+      refreshPlan();
+    }
   },
   frame(f) {
     // Frames sent while a set-up is under way are the replaced run's, sent before the solver
@@ -276,6 +283,11 @@ const on = {
       state.gather = f.gather;
     }
     state.step = f.step;
+    // This browser's own speed, unpaced, on a 3D grid, once the run is under way: kept when it
+    // stops, for the Plan tab (2D grids run slower, and are timed as such).
+    if (state.compute === "browser" && !f.paced && f.speed > 0 && state.info?.points[1] > 1 && f.step >= 0.1 * f.totalSteps) {
+      state.speedSeen = f.speed;
+    }
     updateProgress(f);
     draw();
   },
@@ -289,7 +301,7 @@ const on = {
     if (message.running) setStatus("running", "Inverting");
     else if (message.status?.stage === "done") setStatus("done", "Inversion done");
     else if (message.status) setStatus("ready", "Inversion stopped");
-    refreshCommands();
+    refreshPlan();
   },
   inversionFrame(f) {
     fwi.showFrame(f);
@@ -490,7 +502,7 @@ function edited({ wait = 0 } = {}) {
     planText(text);
     refreshForm(text);
     markEdited();
-    refreshCommands();
+    refreshPlan();
     fwi.estimateFwi();
   };
   if (wait) following = setTimeout(run, wait);
@@ -553,12 +565,16 @@ async function planText(text, { again = false } = {}) {
 function showPlanned() {
   const planned = state.plan;
   if (!planned || !planned.text.trim()) return void ($("#memory").hidden = true);
-  if (planned.error) return showMemory($("#memory"), null, planned.error);
+  if (planned.error) {
+    showMemory($("#memory"), null, planned.error);
+    return refreshPlan();
+  }
   const memory =
     state.compute === "server"
       ? { ...planned.plan.memory.run, limit: state.serverInfo?.available ?? null, where: "server" }
       : browserMemory(planned.plan);
   showMemory($("#memory"), memory, null);
+  refreshPlan();
   // An example's own text, whose memory the list can't give without its model files: kept
   // for it, sized yet or not (the first example set up is planned before the list is sized).
   const example = examples.get($("#example").value);
@@ -593,7 +609,7 @@ function load(toml, { fresh = false } = {}) {
   draw();
   $("#run").disabled = true;
   setStatus("busy", "Setting up");
-  // The run is named after the Command tab's file, as the command line would name it.
+  // The run is named after the Plan tab's file, as the command line would name it.
   worker.postMessage({ type: "load", toml, name: `${stem()}.toml` });
 }
 
@@ -627,7 +643,7 @@ async function refreshRuns() {
 function showTab(name) {
   for (const tab of document.querySelectorAll('[role="tab"]')) tab.setAttribute("aria-selected", tab.dataset.tab === name);
   for (const panel of document.querySelectorAll(".tab-panel")) panel.hidden = panel.dataset.panel !== name;
-  if (name === "command") refreshCommands();
+  if (name === "plan") refreshPlan();
   if (name === "fwi") fwi.estimateFwi();
   try {
     localStorage.setItem("vibe-rations.tab", name);
@@ -1254,6 +1270,9 @@ function couldNotLoad(e) {
 
 /// Binds the tabs to the configuration and starts the solver.
 async function start() {
+  // Served by `vibe-rations serve`: its solver is offered, and used (and planned for).
+  const server = await findServer();
+  state.serverInfo = server;
   initForm({
     text: () => editor().value,
     change: setText,
@@ -1261,13 +1280,19 @@ async function start() {
     plan: () => (state.plan?.text === editor().value ? state.plan.plan ?? null : null),
     switched: fwi.followSwitch,
   });
-  initCommands({
+  initPlan({
     text: () => editor().value,
+    plan: () => state.plan,
+    files: () => modelFiles(editor().value),
     run: () => state.runId,
     inversionRun: () => state.inversionId,
-    server: () => state.compute === "server",
+    // Served by the run server: its solver may be the browser's now, but its plan is for it.
+    server: () => Boolean(state.serverInfo),
+    serverInfo: () => state.serverInfo,
+    threads: () => state.threads ?? null,
     truth: () => $("#truth").value,
     sources: () => settings()?.sources.length ?? 1,
+    inversion: () => settings()?.inversion ?? null,
     balance: () => (settings()?.inversion ?? settings()?.inversion_defaults)?.balance ?? true,
   });
   fwi.initFwi({
@@ -1304,10 +1329,7 @@ async function start() {
     if (tab && document.querySelector(`[data-panel="${tab}"]`)) showTab(tab);
   } catch {}
 
-  // Served by `vibe-rations serve`: offer its solver, and use it.
-  const server = await findServer();
   if (server) {
-    state.serverInfo = server;
     $("#compute").hidden = false;
     $('input[name="compute"][value="server"]').checked = true;
     useSolver("server");

@@ -282,6 +282,16 @@ pub fn commands(input: &str) -> Result<String, JsError> {
         .map_err(js)
 }
 
+/// The steps [`commands`] gives for `input`, as a script for bash ([`settings::script`]): the
+/// page's "Copy all as script".
+#[wasm_bindgen]
+pub fn script(input: &str) -> Result<String, JsError> {
+    let input: serde_json::Value = serde_json::from_str(input)
+        .context("the input must be JSON")
+        .map_err(js)?;
+    settings::script(&input).map_err(js)
+}
+
 /// A true model for a synthetic inversion of `text`: its model with a sphere added.
 #[wasm_bindgen(js_name = defaultTruth)]
 pub fn default_truth(text: &str) -> Result<String, JsError> {

@@ -47,7 +47,7 @@
           <button role="tab" id="tab-run" data-tab="run" aria-selected="true">Run</button>
           <button role="tab" id="tab-settings" data-tab="settings" aria-selected="false">Settings</button>
           <button role="tab" id="tab-fwi" data-tab="fwi" aria-selected="false">FWI</button>
-          <button role="tab" id="tab-command" data-tab="command" aria-selected="false">Command</button>
+          <button role="tab" id="tab-plan" data-tab="plan" aria-selected="false">Plan</button>
         </nav>
 
         <div class="tab-panel" data-panel="run" role="tabpanel" aria-labelledby="tab-run">
@@ -319,27 +319,105 @@
           </section>
         </div>
 
-        <div class="tab-panel" data-panel="command" role="tabpanel" aria-labelledby="tab-command" hidden>
-          <section>
-            <h2>Without the page</h2>
+        <div class="tab-panel" data-panel="plan" role="tabpanel" aria-labelledby="tab-plan" hidden>
+          <section id="plan" class="plan">
+            <h2>Plan a run</h2>
             <p class="hint">
-              The configuration as it is edited here, saved as the file below, runs headless with
-              <code>vibe-rations</code> (or <code>just</code> in a checkout of the repository).
+              The configuration as it is edited, worked out without setting it up: how accurate
+              its run is, the memory and time it takes, what it writes, and the commands that run
+              it with <code>vibe-rations</code>, here or on a larger machine.
             </p>
-            <label class="field">File <input id="command-file" spellcheck="false"></label>
-            <label class="field">Machine <input id="command-target" spellcheck="false" placeholder="user@host, or the server's URL"></label>
-            <ul id="commands" class="commands"></ul>
+            <div class="plan-choices">
+              <label class="field">Run
+                <select id="plan-mode">
+                  <option value="run">A forward run</option>
+                  <option value="shots">Each source as a shot</option>
+                  <option value="gradient">A gradient (checkpoints)</option>
+                  <option value="gradient-reconstruct">A gradient, rebuilt backwards</option>
+                  <option value="gradient-surface">A gradient, inside a surface</option>
+                  <option value="invert">The inversion</option>
+                </select>
+              </label>
+              <label class="field">Where
+                <select id="plan-target">
+                  <option value="here">This computer</option>
+                  <option value="mac">A Mac, natively</option>
+                  <option value="devcontainer">The dev container</option>
+                  <option value="server">A run server</option>
+                  <option value="ssh">Over SSH, in tmux</option>
+                  <option value="ssh-gpu">Over SSH, on a GPU</option>
+                </select>
+              </label>
+              <label class="field" id="plan-host-field">Machine
+                <input id="command-target" spellcheck="false" autocomplete="off" placeholder="user@host, or the server's URL">
+              </label>
+              <label class="field">Timed on
+                <select id="plan-profile"></select>
+              </label>
+            </div>
+            <details class="plan-flags">
+              <summary>File and flags</summary>
+              <div class="grid2">
+                <label>File <input id="command-file" spellcheck="false" autocomplete="off"></label>
+                <label>Threads <input id="plan-threads" type="number" min="1" step="1" placeholder="every core"></label>
+                <label>Results in <input id="plan-out" spellcheck="false" autocomplete="off" placeholder="as the file says"></label>
+              </div>
+              <label class="check-line"><input id="plan-quiet" type="checkbox"> Quiet: no progress lines</label>
+              <label class="check-line" id="plan-awake-field"><input id="plan-awake" type="checkbox" checked> Keep the Mac awake (caffeinate)</label>
+            </details>
+
+            <!-- Why there is no plan: the configuration's error. -->
+            <div id="plan-error" class="plan-error" role="note" hidden>
+              <strong>Not planned yet</strong>
+              <pre id="plan-error-text"></pre>
+            </div>
+
+            <div id="plan-facts" class="facts" hidden>
+              <article class="fact" id="plan-accuracy" aria-labelledby="plan-accuracy-title">
+                <header><h3 id="plan-accuracy-title">Accuracy</h3><span id="plan-accuracy-level" class="badge"></span></header>
+                <p class="headline"><strong id="plan-ppw"></strong> points per shortest wavelength</p>
+                <dl id="plan-accuracy-rows" class="rows"></dl>
+              </article>
+              <article class="fact" id="plan-memory" aria-labelledby="plan-memory-title">
+                <header><h3 id="plan-memory-title">Memory</h3><span id="plan-memory-mode" class="aside"></span></header>
+                <ul id="plan-memory-bars" class="bars"></ul>
+              </article>
+              <article class="fact" id="plan-time" aria-labelledby="plan-time-title">
+                <header><h3 id="plan-time-title">Time</h3><span id="plan-time-on" class="aside"></span></header>
+                <p class="headline"><strong id="plan-time-text"></strong></p>
+                <p id="plan-time-work" class="detail"></p>
+                <ul id="plan-time-notes" class="notes"></ul>
+              </article>
+              <article class="fact" id="plan-disk" aria-labelledby="plan-disk-title">
+                <header><h3 id="plan-disk-title">Disk</h3><span class="aside">a forward run</span></header>
+                <p class="headline"><strong id="plan-disk-total"></strong> written</p>
+                <dl id="plan-disk-rows" class="rows"></dl>
+                <p id="plan-fetch" class="detail" hidden></p>
+              </article>
+            </div>
+            <ul id="plan-warnings" class="warnings"></ul>
+          </section>
+
+          <section id="steps-section">
+            <h2>Steps</h2>
+            <ol id="commands" class="steps"></ol>
             <div class="row">
+              <button id="copy-script" title="The steps that belong in a script, for bash, each after what it does">Copy all as script</button>
               <button id="download-toml">Download the configuration</button>
             </div>
+            <div id="page-run" hidden>
+              <h3 class="group">The run on this page's server</h3>
+              <ol id="page-run-commands" class="steps"></ol>
+            </div>
           </section>
+
           <section>
             <h2>Inversion without the page</h2>
             <p class="hint">
               The start and the true model as two files, with the time step, absorbing layers and
               coefficients set for both, then the commands that make the observed traces and invert them.
             </p>
-            <ul id="fwi-commands" class="commands"></ul>
+            <ol id="fwi-commands" class="steps"></ol>
             <div class="row">
               <button id="download-fwi">Download the start and the truth</button>
             </div>

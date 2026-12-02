@@ -19,8 +19,10 @@ layout survive), loaded on the page's own thread from the single-threaded `pkg/`
 solver runs; edits show an Apply/Revert bar until applied. The **FWI** tab runs an inversion
 of synthetic data (`view::InversionView`): the configuration's model is the start, a true
 model in TOML makes the observed traces, and `settings::synthetic` pins one time step,
-`pml_vp_max` and `optimised_for` for both. The **Command** tab shows the command lines that
-run the configuration (and the inversion) without the page, and downloads their files.
+`pml_vp_max` and `optimised_for` for both. The **Plan** tab (`plan.js`) plans the
+configuration as it is edited, setting nothing up (any size): its accuracy, memory on each
+machine, time on one, disk; and the steps that run it (and the inversion) without the page,
+for the way and place chosen, with their files.
 
 ```
 web/src/lib.rs       Simulator → View, Inverter → InversionView (wasm-bindgen; tested natively);
@@ -35,7 +37,7 @@ web/src/settings.rs  read/edit the TOML, the commands, the inversion's pair of c
 web/www/             index.html, app.js (wiring), worker.js (loads the WebAssembly),
                      files.js (model files: the visitor's, or fetched once each),
                      scheduler.js (the worker's loops and handlers), remote.js, config.js
-                     (settings on the main thread), form.js, commands.js, fwi.js, plot.js,
+                     (settings on the main thread), form.js, plan.js (the Plan tab), fwi.js, plot.js,
                      replay.js (the run's pictures, to scrub back through), util.js,
                      style.css (no bundler, no npm)
 web/build.sh         → web/dist: pkg/ (1 thread), pkg-threads/ (rayon on workers), page, examples
@@ -104,9 +106,16 @@ solver…". Check:
   along y), with a scale like the section's (the map's bar, `ticks(clip, "linear")`, what red
   means; a model's viridis from its least to its largest value); Stop waits for the unit in
   progress;
-- **Command:** the commands name the file and machine typed there (`id=$(vibe-rations run
-  --remote …)` and `attach "$id"` for a server); Copy copies; the downloads give the
-  configuration, and the inversion's start and truth;
+- **Plan:** shown for every configuration, one too large for the browser too: Accuracy
+  (points per wavelength against the minimum, `#plan-ppw`, a badge enough / just enough /
+  too coarse; `#plan-dt` as a share of the stable step; `#plan-steps`; the waves; the grid),
+  Memory (a bar per place, `data-place` browser, server, machine, gpu, red over its room),
+  Time (`#plan-time-text`, on the profile chosen), Disk (what a forward run writes, and
+  what comes back from another machine); the Run (mode), Where (target), Machine (host) and
+  Timed on (profile) choices and the file and flags, kept in localStorage; the steps by
+  group with Copy buttons, "by hand" on those a script leaves out, warnings under them, and
+  Copy all as script; the run (and inversion) on the page's server to follow or fetch; the
+  downloads give the configuration, and the inversion's start and truth;
 - **Replay:** paused or done, the scrubber under the section goes back through the run (the
   stats, the progress bars, the run bar's time and a dashed line across the gather follow
   it), Loop plays it round, Run, Resume or Space (also once the scrubber has the focus) goes
@@ -147,8 +156,9 @@ just web-e2e       # those, then the page in headless Chromium (about 1.5 min)
   60 and Pause draws a wavefield; `fixtures/tiny.toml` (162 steps) runs to Done with a
   gather; a misspelt key shows `#error` and disables Run, and typed (not applied) shows in
   the memory line (`data-error`, the whole message in `#memory-why`); the Settings tab's dt
-  starts from the edited configuration's planned step; the Command tab lists
-  `vibe-rations run <file>` and its `--remote` form and downloads the TOML; a paused run
+  starts from the edited configuration's planned step; the Plan tab lists
+  `vibe-rations plan <file>` and `run <file>` here, the `--remote` form for a run server, and
+  downloads the TOML; a paused run
   scrubbed back to step 0, resumed live, then done and scrubbed to its middle (a time between
   0 and the duration, the progress bars there too, another picture than the last), Loop
   moving, Reset clearing it; a change of field or colour scheme ending the replay, the play
@@ -192,6 +202,15 @@ just web-e2e       # those, then the page in headless Chromium (about 1.5 min)
   the 2D explosion plays, at least 30% of the gather on the first screen (plot.js's
   `fitHeight` gives the section at most 52% of the window's height beside the sidebar, 65%
   on a phone, and the header's name and subtitle share a line there).
+- `web/e2e/plan.test.mjs` checks the Plan tab: Marmousi2's central part typed 1601 nodes
+  across y (4.7 GiB, not applied) turns the memory line red yet shows its dt, steps and
+  points per wavelength; Over SSH, on a GPU gives `--gpu` in `tmux new -d`, and no place or
+  mode gives a line with `--remote` and `--gpu` or `--shots`; the time reads in s, min or
+  h, never 60 min or more nor 90 s or more, and hours for a long run; Copy all as script
+  (clipboard permissions) holds the script steps as lines and the by-hand ones as comments;
+  a 3D run with live pictures off keeps this browser's speed (`vibe-rations.speed.<threads>`)
+  for its profile; the choices outlast a reload; on a phone, light and dark, the tab fits
+  the width and its words keep 4.5:1 against what is behind them.
 - `web/e2e/limit.test.mjs` runs only with `WEB_E2E_HEAVY=1` (it takes 4 GiB in one
   browser, too much beside the other tests on CI's runners): the threaded page sets up and
   steps a run 7 MB under the limit, and refuses one 3 MB over it. Run it after a change to
@@ -219,7 +238,8 @@ just web-e2e       # those, then the page in headless Chromium (about 1.5 min)
 - `web/e2e/server.test.mjs` serves the page with `target/release/vibe-rations serve`
   (`VIBE_RATIONS_BIN` for another; its tests skip, saying so, when it isn't built: `cargo
   build --release`, which CI's web job does) on a temporary data directory: the page runs on
-  the server, the run named after the Command tab's file; Marmousi2 2D (model files) gets
+  the server, the run named after the Plan tab's file (planned for that server by default);
+  Marmousi2 2D (model files) gets
   its memory line, planned on the page, against the server's; Run on a run another client already
   set running (the server's 409) follows it instead of reporting an error; a run whose
   requests fail for a while (`page.route` aborts them) shows "Reconnecting…" and still ends
@@ -269,7 +289,7 @@ Driving it from scripts: `#run` toggles run and pause (and, once the run is done
 again": it sets the configuration up afresh and runs it), `#reset` reloads the configuration,
 `#editor` and `#apply` hold and apply the TOML (dispatch an `input` event on `#editor` after
 setting it, so the form and memory follow), the tabs are `#tab-run`, `#tab-settings`,
-`#tab-fwi` and `#tab-command`, `#fwi-gradient`, `#fwi-run` and `#fwi-stop` drive the
+`#tab-fwi` and `#tab-plan`, `#fwi-gradient`, `#fwi-run` and `#fwi-stop` drive the
 inversion, and `#stat-step`, `#stat-speed`, `#stat-threads`, `#status` and `#fwi-stage` show
 progress (the last two are `role="status"` live regions, for screen readers, written through
 util.js's `writeText` only when their text changes; the status dot's pulse stops under
@@ -315,7 +335,7 @@ util.js's `writeText` only when their text changes; the status dot's pulse stops
   began (`changes`, `pending`, `fresh`), or of a run a load has replaced since, sends no
   frame or state, and following goes on; every request is built from the run id it started
   with, never `this.id` later. A poll asked for while one is ending polls once more. A run
-  is named after the Command tab's file.
+  is named after the Plan tab's file.
 - **Small runs are paced** (`scheduler.js`, `PACE_MS`, `FRAME_MS`): watched (live pictures
   on), a run takes at least 8 s, a picture at least 1/60 s: each picture takes the steps that
   are the run's share of `PACE_MS` for the time the picture before took (its chunk, its
@@ -363,6 +383,19 @@ util.js's `writeText` only when their text changes; the status dot's pulse stops
   names, as the solver takes them; a missing one throws, naming it. Up to a tenth of a second
   for a stencil design, and model files copied into wasm each call: cache, and don't plan on
   every keystroke. The shape: `config.js`'s doc comment.
+- **The Plan tab** (`plan.js`): reads `state.plan` (app.js plans the text as it is edited)
+  and renders it; what it computes is Rust's: `browserMemory`, `estimateTime`, `commands`,
+  `script` ("Copy all as script": the steps as a bash script, `settings::script`, run.sh's
+  formatting). Its choices: mode (run, shots with more than one source, a gradient by
+  strategy, the inversion with `[inversion]`), target (here, mac, devcontainer, server,
+  ssh, ssh-gpu: commands()'s with `gpu`), the host typed (`vibe-rations.command-target`),
+  the profile (each target's own until another is chosen: workstation, apple-laptop,
+  devcontainer, gpu), threads, out, quiet, keep awake (a Mac's); the target's `ram`,
+  `cores` and `gpu_memory` are the profile's, so the run step warns of more memory than it
+  has. "This browser" is a profile of its own: the speeds a 3D run here reached unpaced,
+  the latest five per thread count in localStorage (`measuredSpeed`, at the run's stop),
+  or, not measured yet, the README's browser on one thread or ten. On a wide screen the
+  sidebar widens to 440 px while the tab is open.
 - **The commands** (`commands(input)` in config.js; `settings::commands`): steps `{group,
   what, command, warning?, script}` grouped prepare, plan, run, follow, fetch, for a mode
   (run, shots, gradient by strategy, invert) and a target (here, mac, devcontainer, server,

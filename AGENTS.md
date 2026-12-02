@@ -112,7 +112,7 @@ web/
   www/           the page: index.html, app.js (wiring), worker.js (the solver here),
                  files.js (model files, the visitor's or fetched once each),
                  remote.js (the server's solver, same messages), config.js (settings.rs on
-                 the page's thread), form.js, commands.js, fwi.js, plot.js, replay.js (the
+                 the page's thread), form.js, plan.js (the Plan tab), fwi.js, plot.js, replay.js (the
                  run's pictures, to go back through), util.js, style.css
   build.sh       builds web/dist: single-threaded and threaded WebAssembly, page, examples
   sws.toml       static-web-server settings, with the cross-origin isolation headers

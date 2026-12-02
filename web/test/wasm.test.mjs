@@ -70,6 +70,17 @@ test("commands are {group, what, command, script} steps, with odd file names quo
   assert.throws(() => wasm.commands("not JSON"), /JSON/);
 });
 
+test("script gives the steps a script holds, for bash, the others as comments", () => {
+  const input = { file: "my run.toml", target: { kind: "server", host: "me@box" } };
+  const text = wasm.script(JSON.stringify(input));
+  const steps = JSON.parse(wasm.commands(JSON.stringify(input)));
+  assert.match(text, /^#!\/usr\/bin\/env bash\n/);
+  assert.match(text, /\nset -euo pipefail\n/);
+  const lines = text.split("\n");
+  for (const s of steps) assert.equal(lines.includes(s.command), s.script, s.command);
+  assert.throws(() => wasm.script("not JSON"), /JSON/);
+});
+
 test("forwardPart leaves out the inversion and nothing else", () => {
   const fwi = wasm.editConfig(explosion, JSON.stringify([{ path: "inversion.observed", value: "observed" }]));
   assert.notEqual(fwi, explosion);

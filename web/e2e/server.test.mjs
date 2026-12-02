@@ -1,6 +1,6 @@
 // The built page (web/dist) served by `vibe-rations serve` (target/release/vibe-rations, or
 // VIBE_RATIONS_BIN), which hands it the server's solver (remote.js): runs named after the
-// Command tab's file, a run the server says is running already when the page asks to run it,
+// Plan tab's file, a run the server says is running already when the page asks to run it,
 // a connection lost while following a run or pausing it, and a configuration applied while
 // a status of the run before is on its way. Skipped, saying why, when the binary isn't built:
 // `cargo build --release` first. `just web-e2e` runs it with the others.
@@ -96,7 +96,10 @@ test("served by vibe-rations serve, the page runs on the server, the run named a
     await lib.waitReady(page);
     assert.ok(await page.isVisible("#compute"));
     assert.match(await page.textContent("#stat-threads"), /on the server$/);
-    await page.click("#tab-command");
+    await page.click("#tab-plan");
+    // Planned for the server that served the page.
+    assert.equal(await page.inputValue("#plan-target"), "server");
+    await page.click(".plan-flags summary");
     await page.fill("#command-file", "named.toml");
     const mark = await lib.statusMark(page);
     await lib.applyConfig(page, tiny);

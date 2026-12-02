@@ -103,8 +103,12 @@ fail the same way; a real browser doesn't.
   `server::multipart` reads the form as it arrives, each part straight into its own buffer
   (a 549 MiB form peaked at 921 MiB: the form, then vp and vs decoded). Bodies over
   `server::PLAN_LIMIT` (1 GiB) get 413: before reading when Content-Length says so (curl,
-  waiting on `Expect: 100-continue`, sends nothing), else once the limit is passed.
-- **The page writes the commands for a run server** (`settings::commands` in
+  waiting on `Expect: 100-continue`, sends nothing), else once the limit is passed. The
+  page itself plans on its own thread (the same `memory::preview`, model files from the
+  examples or opened by the visitor) and measures the run's memory against `/api/info`'s
+  `available`; `/api/estimate` stays for its inversions.
+- **The page writes the commands for a run server** (its Plan tab, Where: A run server,
+  the default when `vibe-rations serve` served it; `settings::commands` in
   `web/src/settings.rs`): `just remote-up HOST`, `id=$(vibe-rations run --remote HOST
   --detach F)`, then `remote HOST list|attach|fetch|cancel "$id"`; `--gpu`, `--shots`,
   gradients and inversions over SSH in tmux instead (`--remote` conflicts with the first

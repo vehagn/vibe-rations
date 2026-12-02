@@ -27,6 +27,11 @@ export const editConfig = (text, edits) => wasm.editConfig(text, JSON.stringify(
 /// server over SSH, in tmux; a server's --threads goes on the line that starts it.
 export const commands = (input) => JSON.parse(wasm.commands(JSON.stringify(input)));
 
+/// The steps commands(input) gives, as a script for bash to paste where the configuration is:
+/// those that belong in one, each after what it does, the others as comments, under `set -euo
+/// pipefail` (a bundle's run.sh holds the same).
+export const script = (input) => wasm.script(JSON.stringify(input));
+
 /// The configuration's model with a faster sphere added, as TOML: a true model to start from.
 export const defaultTruth = (text) => wasm.defaultTruth(text);
 

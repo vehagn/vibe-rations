@@ -130,18 +130,28 @@ The configuration's TOML is the whole story, and four tabs work on it:
   inversions belong on a run server (below); for one over the limit, or with its model in
   files (which the browser's inversions can't read), the tab says so at its top, holds
   Invert and Gradient back, and offers to load the sphere-inversion example instead.
-- **Command**: the command lines that run the configuration without the page (`vibe-rations
-  plan`, `run`, `just in run`, and on a run server `just remote-up`, `id=$(vibe-rations run
-  --remote … --detach …)` then `remote … list|attach|fetch|cancel "$id"`, the same for the
-  run on the page's server), with Copy buttons and a download of the TOML; for the
-  inversion, its start and truth as two files with the same time step, layers and
-  coefficients, and the commands that make the observed traces from the truth and invert
-  them (`run --shots`, then `invert`), which give what the page gives. They come from
-  `settings::commands`, which also writes them for a Mac natively (`out/mac/vibe-rations`
-  under `caffeinate -i`), the dev container, and a machine reached over SSH (the files
-  copied with `rsync`, the run in `tmux`, waited for and copied back): `--gpu`, `--shots`,
-  gradients and inversions can't go through the run server, so they go that way, and a run
-  server's `--threads` goes on the line that starts it.
+- **Plan**: the configuration as it is edited, planned without setting it up, whatever its
+  size (one far beyond a browser too), as `vibe-rations plan` plans it: **Accuracy** (points
+  per shortest wavelength against the minimum for its order and coefficients, the time step
+  as a share of the stable one, the steps, the waves and the grid), **Memory** (a bar for
+  each place it could run: this browser, the page's run server, the machine chosen, a GPU's
+  8 GiB for forward runs; red where it doesn't fit), **Time** (a range on the machine chosen:
+  a workstation CPU, the dev container, an Apple-silicon laptop, a consumer GPU, or this
+  browser at the speed its own 3D runs reached, kept per thread count) and **Disk** (what a
+  forward run writes, and what comes back from another machine). Choose the way to run it
+  (a forward run, each source as a shot, a gradient by strategy, the inversion) and where
+  (this computer, a Mac natively under `caffeinate -i`, the dev container, a run server,
+  over SSH in `tmux`, over SSH on a GPU), and it lists the steps, grouped prepare, plan,
+  run, follow and fetch, each with a Copy button and its warnings (more memory than the
+  machine has, `--gpu` taking forward runs only), and copies them all as a bash script.
+  `--gpu`, `--shots`, gradients and inversions can't go through a run server, so for one
+  they go over SSH; a run server's `--threads` goes on the line that starts it (`just
+  remote-up`'s `docker run`), and the page's own run on its server can be followed or
+  fetched. For the inversion it gives its start and truth as two files with the same time
+  step, layers and coefficients, and the commands that make the observed traces from the
+  truth and invert them (`run --shots`, then `invert`), which give what the page gives.
+  The steps, times and memory come from `settings.rs` (`commands`, `script`,
+  `estimate_time`), natively tested: the page only shows them.
 
 ```bash
 just in web     # build web/dist in the dev container
@@ -577,7 +587,7 @@ and open http://localhost:8089. **Compute** chooses between the server and this 
 With the server chosen, the FWI tab's inversions run there too, each a run of its own that
 outlasts the page; attaching to one brings back its start, true model, misfits and pictures,
 and `vibe-rations remote … attach|fetch` fetch its model and `inversion.json` like `invert`'s.
-A run started from the page, named after the Command tab's file, keeps going when the page is
+A run started from the page, named after the Plan tab's file, keeps going when the page is
 closed; when the connection drops, the page says "Reconnecting…" and picks the run up again
 once the server answers. The memory line shows what the run needs there, planned on the
 page (model files included), against what the server has available. Turning **Live pictures** off leaves progress only: the page asks

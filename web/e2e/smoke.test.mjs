@@ -486,15 +486,17 @@ test("the time step switched to dt starts from the step the edited configuration
 test("lists the commands and downloads the configuration", SLOW, () =>
   withPage("command", {}, async (page) => {
     await lib.waitReady(page);
-    await page.click("#tab-command");
+    await page.click("#tab-plan");
     await page.waitForSelector("#commands li code");
-    const commands = await page.$$eval("#commands li code", (codes) => codes.map((c) => c.textContent));
+    let commands = await page.$$eval("#commands li code", (codes) => codes.map((c) => c.textContent));
     const file = await page.inputValue("#command-file");
-    // The local run, and the remote one, which also starts `vibe-rations run`.
+    // Here, by default: planned without allocating it (`check` would set the run up), then run.
+    assert.equal(await page.inputValue("#plan-target"), "here");
     assert.ok(commands.includes(`vibe-rations run ${file}`), `no \`vibe-rations run ${file}\` in ${JSON.stringify(commands)}`);
-    // Planned without allocating it: `check` would set the run up.
     assert.ok(commands.includes(`vibe-rations plan ${file}`), `no \`vibe-rations plan ${file}\` in ${JSON.stringify(commands)}`);
-    // Started on the server, its id kept for the commands that follow it.
+    // On a run server: started there, its id kept for the commands that follow it.
+    await page.selectOption("#plan-target", "server");
+    commands = await page.$$eval("#commands li code", (codes) => codes.map((c) => c.textContent));
     assert.ok(
       commands.some((c) => c.startsWith("id=$(vibe-rations run --remote ") && c.endsWith(` --detach ${file})`)),
       `no \`id=$(vibe-rations run --remote … --detach ${file})\` in ${JSON.stringify(commands)}`,
@@ -509,7 +511,7 @@ test("lists the commands and downloads the configuration", SLOW, () =>
 test("fits a phone's width", SLOW, () =>
   withPage("phone", { viewport: { width: 412, height: 839 } }, async (page) => {
     await lib.waitReady(page);
-    for (const tab of ["run", "settings", "fwi", "command"]) {
+    for (const tab of ["run", "settings", "fwi", "plan"]) {
       await page.click(`#tab-${tab}`);
       const [scroll, client] = await page.evaluate(() => [document.documentElement.scrollWidth, document.documentElement.clientWidth]);
       assert.ok(scroll <= client, `the ${tab} tab is ${scroll} px wide in a ${client} px window`);
