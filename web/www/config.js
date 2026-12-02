@@ -79,6 +79,24 @@ export function plan(text, files = []) {
   }
 }
 
+/// The machines a run can be planned for, as measured: [{id, name, kind ("browser", "cpu" or
+/// "gpu"), speed: [slowest, fastest] in Mcell/s at stencil order `order`, cores, ram and
+/// gpu_memory in bytes (or null), host_speed (a GPU's CPU, which steps gradients and
+/// inversions), source}]. Ids: browser-1, browser, devcontainer, apple-laptop, workstation, gpu.
+export const profiles = () => JSON.parse(wasm.profiles());
+
+/// How long a way of running the planned run takes on a machine: {low, high} in seconds, `text`
+/// for people ("20–25 min", "about 3 s", "50 min – 1 h 10 min": s, min and h, never "180
+/// min"), cell_updates and equivalents (the work in forward runs) as [least, most], `speed`
+/// [slowest, fastest] used in Mcell/s, `profile` (its id) and `notes`. `plan` is plan()'s
+/// result; `mode` is "run", "shots", {kind: "gradient", strategy: "checkpoints" | "reconstruct"
+/// | "surface"} or {kind: "invert", reconstruct} (as [inversion] says when left out);
+/// `profile` an id from profiles() or a profile of the page's own (the speed it measured
+/// here); `watched` for a run drawn as it steps on the run server. Throws for an inversion
+/// without [inversion].
+export const estimateTime = (plan, mode, profile, watched = false) =>
+  JSON.parse(wasm.estimateTime(JSON.stringify(plan), JSON.stringify(mode), typeof profile === "string" ? profile : JSON.stringify(profile), watched));
+
 /// How large a run of the configuration is: {points, nodes, memory}, `memory` the bytes the
 /// memory line would give, or null when its model is in files (which set its time step, and so
 /// its traces' length). Throws if it isn't a valid configuration.

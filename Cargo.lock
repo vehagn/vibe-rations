@@ -635,6 +635,7 @@ name = "vibe-rations-web"
 version = "0.1.0"
 dependencies = [
  "anyhow",
+ "serde",
  "serde_json",
  "toml",
  "toml_edit",

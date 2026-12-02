@@ -29,8 +29,9 @@ web/src/settings.rs  read/edit the TOML, the commands, the inversion's pair of c
                      the forward part (without [inversion]: an FWI edit leaves it unchanged),
                      one configuration's [inversion] put into another (Revert), a
                      configuration switched to 2D and back (to_2d, to_3d) with its true
-                     model (truth_across), and what its first comments say (describe:
-                     about, look_for)
+                     model (truth_across), what its first comments say (describe:
+                     about, look_for), and the machines a run is planned for (profiles)
+                     with how long it takes on each (estimate_time)
 web/www/             index.html, app.js (wiring), worker.js (loads the WebAssembly),
                      scheduler.js (the worker's loops and handlers), remote.js, config.js
                      (settings on the main thread), form.js, commands.js, fwi.js, plot.js,
@@ -130,6 +131,7 @@ just web-e2e       # those, then the page in headless Chromium (about 1.5 min)
   `web/dist/pkg` with `initSync` and pins what `readSettings`, `commands`, `forwardPart`,
   `withInversionOf`, `to2d`, `to3d`, `truthAcross`, `ticks`, `colourMaps`, `lut`, `describe`, `sizeOf`,
   `plan` (memory::Preview's keys, a grid past 32 bits of nodes, model files from bytes),
+  `profiles` and `estimateTime` (their keys, a time in s, min or h),
   `Simulator.estimateMemory` and a stepped `Simulator` (its sections and gathers in each
   colour map) hand JavaScript; `replay.test.mjs` checks the replay keeps its budget by
   thinning, still from the run's start to its newest picture, and closes each bitmap it drops.
@@ -348,6 +350,20 @@ util.js's `writeText` only when their text changes; the status dot's pulse stops
   names, as the solver takes them; a missing one throws, naming it. Up to a tenth of a second
   for a stencil design, and model files copied into wasm each call: cache, and don't plan on
   every keystroke. The shape: `config.js`'s doc comment.
+- **Time estimates** (`profiles()` and `estimateTime(plan, mode, profile, watched)` in
+  config.js; `settings::profiles` and `settings::estimate_time`): a range in seconds and its
+  text ("20–25 min", "1 h 4 min – 1 h 17 min"; `settings::format_duration` never writes 60
+  min or 90 s) for `run`, `shots`, a gradient by strategy or an inversion, on a machine
+  profile: generic names only (decision D8), each speed measured at a stencil order and
+  cited in a comment (the README's tables, AGENTS.md, the research log). The work is the
+  plan's cell updates times forward-run equivalents (a gradient 4.5–5, rebuilt ×1.16,
+  inside a surface ×1.25; an inversion's stages, preconditioner runs, one line-search trial
+  and a gradient per shot per iteration), at the profile's speed scaled to the run's order
+  (`order_speed`: 220/160/130/105 Mcell/s at orders 4/8/12/16), capped at 30–70 on 2D grids,
+  plus about 1 s and 0.18 µs a node to set each run up and 0.33 s for a GPU's start. A GPU
+  profile steps forward runs only; gradients and inversions use its CPU's speed. The page
+  may pass its own profile (the speed it measured here). Tests: the central Marmousi2
+  inversion's 40 minutes and the whole section's 68–69 s forward run on the dev container.
 - **The list of examples** reads `exampleTitle(file) · formatCount(nodes) nodes · memory`
   (util.js; `sizeOf` in config.js, `size` in `web/src/lib.rs`): the texts are fetched one at a
   time after the first set-up (not in the page load's burst, which a busy `vibe-rations

@@ -368,6 +368,43 @@ pub fn plan_json(config: &str, files: &[(String, Vec<u8>)]) -> Result<String> {
     Ok(serde_json::to_string(&preview)?)
 }
 
+/// The machines a run can be planned for, as JSON `[Profile]` ([`settings::profiles`]): `{id,
+/// name, kind, speed: [slowest, fastest] Mcell/s, order, cores, ram, gpu_memory, host_speed,
+/// source}`.
+#[wasm_bindgen]
+pub fn profiles() -> String {
+    serde_json::to_string(&settings::profiles()).expect("profiles serialise")
+}
+
+/// How long a run takes, as JSON ([`settings::TimeEstimate`]: `{low, high, text, cell_updates,
+/// equivalents, speed, profile, notes}`), from its `plan` (JSON, [`plan`]'s), the `mode` (JSON:
+/// `"run"`, or `{kind, strategy, reconstruct}`) and the `profile`: an id from [`profiles`], or a
+/// profile as JSON (the speed measured in this browser, say). `watched`: drawn as it steps on
+/// the run server.
+#[wasm_bindgen(js_name = estimateTime)]
+pub fn estimate_time(
+    plan: &str,
+    mode: &str,
+    profile: &str,
+    watched: bool,
+) -> Result<String, JsError> {
+    estimate_time_json(plan, mode, profile, watched).map_err(js)
+}
+
+/// [`estimate_time`]'s JSON, natively.
+pub fn estimate_time_json(plan: &str, mode: &str, profile: &str, watched: bool) -> Result<String> {
+    let plan: memory::Preview =
+        serde_json::from_str(plan).context("the plan must be plan's JSON")?;
+    let mode: serde_json::Value = serde_json::from_str(mode).context("the mode must be JSON")?;
+    let profile = if profile.trim_start().starts_with('{') {
+        serde_json::from_str(profile).context("the profile must be a profile's JSON")?
+    } else {
+        settings::profile(profile)?
+    };
+    let t = settings::estimate_time(&plan, settings::Mode::from_json(&mode)?, &profile, watched)?;
+    Ok(serde_json::to_string(&t)?)
+}
+
 /// How large a run of `config` is, as JSON ([`size`]).
 #[wasm_bindgen(js_name = sizeOf)]
 pub fn size_of(config: &str) -> Result<String, JsError> {
@@ -853,5 +890,27 @@ mod tests {
         );
         let e = format!("{:#}", setup(&text, &files[..2]).err().unwrap());
         assert!(e.contains("m/rho.npy wasn't given"), "{e}");
+    }
+
+    /// The page's time estimates: by a profile's id or its own profile, from the plan's JSON.
+    #[test]
+    fn estimates_time_from_the_plan_the_page_holds() {
+        let plan = plan_json(CONFIG, &[]).unwrap();
+        let read = |mode: &str, profile: &str| -> serde_json::Value {
+            serde_json::from_str(&estimate_time_json(&plan, mode, profile, false).unwrap()).unwrap()
+        };
+        let t = read("\"run\"", "workstation");
+        assert_eq!(t["profile"], "workstation");
+        assert!(t["low"].as_f64().unwrap() <= t["high"].as_f64().unwrap());
+        assert!(t["text"].as_str().unwrap().ends_with(" s"), "{t}");
+        let own = r#"{"id": "here", "name": "This browser", "kind": "browser", "speed": [10, 20], "order": 8}"#;
+        let mine = read(r#"{"kind": "gradient", "strategy": "reconstruct"}"#, own);
+        assert_eq!(mine["profile"], "here");
+        assert_eq!(mine["speed"], serde_json::json!([10.0, 20.0]));
+        assert!(estimate_time_json(&plan, "\"run\"", "nowhere", false).is_err());
+        assert!(estimate_time_json(&plan, "\"invert\"", "gpu", false).is_err());
+        assert!(estimate_time_json("{}", "\"run\"", "gpu", false).is_err());
+        let all: Vec<settings::Profile> = serde_json::from_str(&profiles()).unwrap();
+        assert_eq!(all, settings::profiles());
     }
 }

@@ -5,6 +5,7 @@
 //! [`synthetic`] makes the pair of configurations a synthetic inversion needs.
 
 use anyhow::{Context, Result, bail, ensure};
+use serde::{Deserialize, Serialize};
 use serde_json::{Value as Json, json};
 use std::path::Path;
 use toml_edit::{Array, ArrayOfTables, DocumentMut, InlineTable, Item, Table, TableLike, Value};
@@ -12,6 +13,7 @@ use vibe_rations::config::{
     Coefficients, Config, Format, InversionConfig, Spacing, WaveletConfig, default_courant,
 };
 use vibe_rations::inversion::shared_operator;
+use vibe_rations::memory::Preview;
 
 /// What a configuration sets, with every default filled in, as JSON for the form.
 pub fn settings(text: &str) -> Result<Json> {
@@ -943,6 +945,450 @@ pub fn synthetic(text: &str, truth: &str, observed: &str) -> Result<(String, Str
     Ok((start.to_string(), truth_doc.to_string()))
 }
 
+// The time a run takes, from the speeds measured on the machines the project runs on.
+
+/// A kind of machine to plan a run for: how fast it steps, as measured, and what it holds.
+/// [`profiles`] lists the measured ones; the page may pass its own, such as the speed it
+/// measured in this browser.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct Profile {
+    /// For programs: `browser-1`, `browser`, `devcontainer`, `apple-laptop`, `workstation`,
+    /// `gpu`, or the page's own.
+    pub id: String,
+    /// For people: the kind of machine, never a host's name.
+    pub name: String,
+    /// `browser`, `cpu` or `gpu`.
+    pub kind: String,
+    /// The slowest and fastest forward-run speeds measured, in Mcell/s (grid nodes × steps a
+    /// second, as the progress line counts them), at stencil order `order`, on 3D grids.
+    pub speed: [f64; 2],
+    /// The stencil order `speed` was measured at.
+    pub order: usize,
+    #[serde(default)]
+    pub cores: Option<usize>,
+    /// The memory a run may take, in bytes.
+    #[serde(default)]
+    pub ram: Option<u64>,
+    /// A GPU's memory, in bytes.
+    #[serde(default)]
+    pub gpu_memory: Option<u64>,
+    /// For a GPU: the speeds of the CPU beside it, which steps gradients and inversions
+    /// (`--gpu` takes forward runs only), at `order`.
+    #[serde(default)]
+    pub host_speed: Option<[f64; 2]>,
+    /// Where the figures come from.
+    #[serde(default)]
+    pub source: String,
+}
+
+const GIB: u64 = 1 << 30;
+
+/// The machines runs have been timed on, by kind (decision D8: generic names). Speeds are each
+/// run's own Mcell/s, from its last progress line.
+pub fn profiles() -> Vec<Profile> {
+    let profile =
+        |id: &str, name: &str, kind: &str, speed, order, cores, ram, source: &str| Profile {
+            id: id.into(),
+            name: name.into(),
+            kind: kind.into(),
+            speed,
+            order,
+            cores,
+            ram,
+            gpu_memory: None,
+            host_speed: None,
+            source: source.into(),
+        };
+    let gpu = Profile {
+        gpu_memory: Some(8 * GIB),
+        // The workstation's CPU, beside the card.
+        host_speed: Some([106.0, 117.0]),
+        ..profile(
+            "gpu",
+            "Consumer GPU (GTX 1080 class, 8 GiB)",
+            "gpu",
+            [446.0, 664.0],
+            8,
+            None,
+            Some(62 * GIB),
+            "README, \"On an NVIDIA GPU\": a GeForce GTX 1080 at 446 (layered.toml), 504 \
+             (Marmousi2's central part) and 664 Mcell/s (the whole section's grid); gradients \
+             and inversions on the workstation CPU beside it",
+        )
+    };
+    vec![
+        profile(
+            "browser-1",
+            "Browser, one thread",
+            "browser",
+            [51.0, 51.0],
+            4,
+            Some(1),
+            Some(crate::LIMIT),
+            "README, \"Web app\", and AGENTS.md, \"Browser speeds (order 4)\": the explosion \
+             example on one thread with SIMD128, 51 Mcell/s",
+        ),
+        profile(
+            "browser",
+            "Browser, ten threads (Apple-silicon laptop)",
+            "browser",
+            [234.0, 234.0],
+            4,
+            Some(10),
+            Some(crate::LIMIT),
+            "README, \"Web app\", and AGENTS.md, \"Browser speeds (order 4)\": the explosion \
+             example on ten threads, 234 Mcell/s",
+        ),
+        profile(
+            "devcontainer",
+            "Dev container (4 cores of an Apple-silicon laptop, 8 GiB)",
+            "cpu",
+            [156.0, 181.0],
+            8,
+            Some(4),
+            Some(8 * GIB),
+            "README, \"Marmousi2\" (`just marmousi2-bench`): the whole section at 178–181 \
+             Mcell/s; the research log's Marmousi2 entry: its central part at 160–165; \
+             AGENTS.md, \"Performance\": layered.toml at 156",
+        ),
+        profile(
+            "apple-laptop",
+            "Apple-silicon laptop (10 cores, native)",
+            "cpu",
+            [198.0, 318.0],
+            8,
+            Some(10),
+            // Not measured: the size such laptops commonly have.
+            Some(32 * GIB),
+            "README, \"Speed\", the M1 Max natively: 198 (Marmousi2's central part), 229 \
+             (layered.toml) and 318 Mcell/s (the whole section's grid)",
+        ),
+        profile(
+            "workstation",
+            "Workstation CPU (AVX2, 6 cores)",
+            "cpu",
+            [106.0, 117.0],
+            8,
+            Some(6),
+            Some(62 * GIB),
+            "README, \"Speed\", a 6-core Xeon with AVX2: 106 (layered.toml on 6 threads), 111 \
+             (on 12), 114 (the whole section's grid) and 117 Mcell/s (Marmousi2's central \
+             part)",
+        ),
+        gpu,
+    ]
+}
+
+/// The profile called `id` in [`profiles`].
+pub fn profile(id: &str) -> Result<Profile> {
+    profiles()
+        .into_iter()
+        .find(|p| p.id == id)
+        .with_context(|| format!("there is no machine profile called {id:?}"))
+}
+
+/// How a gradient run gets the forward wavefield back (`gradient`'s flags).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Rebuild {
+    /// Replayed from checkpoints, the default.
+    #[default]
+    Checkpoints,
+    /// `--reconstruct`.
+    Reconstruct,
+    /// `--surface`.
+    Surface,
+}
+
+/// What a plan is for: a way of running the configuration.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Mode {
+    /// `run`: one forward run, every source at once.
+    Run,
+    /// `run --shots`: a forward run per source.
+    Shots,
+    /// `gradient`.
+    Gradient(Rebuild),
+    /// `invert`; `reconstruct` as `[inversion] reconstruct` says when none.
+    Invert { reconstruct: Option<bool> },
+}
+
+impl Mode {
+    /// Reads `"run"`, or `{kind: "run" | "shots" | "gradient" | "invert", strategy:
+    /// "checkpoints" | "reconstruct" | "surface", reconstruct: bool}`; none is a run.
+    pub fn from_json(v: &Json) -> Result<Self> {
+        let kind = match v {
+            Json::Null => "run",
+            Json::String(k) => k.as_str(),
+            Json::Object(o) => o.get("kind").and_then(Json::as_str).unwrap_or("run"),
+            _ => bail!("a mode is a name or {{kind, …}}, not {v}"),
+        };
+        Ok(match kind {
+            "run" => Mode::Run,
+            "shots" => Mode::Shots,
+            "gradient" => Mode::Gradient(match v["strategy"].as_str() {
+                None | Some("checkpoints") => Rebuild::Checkpoints,
+                Some("reconstruct") => Rebuild::Reconstruct,
+                Some("surface") => Rebuild::Surface,
+                Some(other) => bail!(
+                    "a gradient's strategy is checkpoints, reconstruct or surface, not {other:?}"
+                ),
+            }),
+            "invert" => Mode::Invert {
+                reconstruct: v["reconstruct"].as_bool(),
+            },
+            other => bail!("a mode is run, shots, gradient or invert, not {other:?}"),
+        })
+    }
+
+    /// The memory it needs at most, from the plan; none for an inversion without
+    /// `[inversion]`.
+    pub fn peak(self, p: &Preview) -> Option<u64> {
+        let m = &p.memory;
+        Some(match self {
+            Mode::Run => m.run.peak,
+            Mode::Shots => m.shot.peak,
+            Mode::Gradient(Rebuild::Checkpoints) => m.gradient.checkpoints.peak,
+            Mode::Gradient(Rebuild::Reconstruct) => m.gradient.reconstruct.peak,
+            Mode::Gradient(Rebuild::Surface) => m.gradient.surface.peak,
+            Mode::Invert { reconstruct } => {
+                let i = m.invert.as_ref()?;
+                if reconstruct.unwrap_or(i.reconstructs) {
+                    i.reconstruct.peak
+                } else {
+                    i.checkpoints.peak
+                }
+            }
+        })
+    }
+
+    /// Whether it steps on a GPU where there is one: `--gpu` takes forward runs only.
+    pub fn on_gpu(self) -> bool {
+        matches!(self, Mode::Run | Mode::Shots)
+    }
+}
+
+/// A gradient run's time in forward runs, Marmousi2's central part at order 8: 4.5–4.6 on the
+/// dev container (README, "Marmousi2", the `just marmousi2-bench` table), 4.8 on the
+/// workstation CPU (README, "Speed": 102 s, against its forward run at 114 Mcell/s, 21 s) and
+/// 5.0 on the Apple-silicon laptop (62 s against 198 Mcell/s, 12 s).
+const GRADIENT_RUNS: [f64; 2] = [4.5, 5.0];
+/// The forward wavefield rebuilt from the band instead of replayed: about 16% slower (AGENTS.md,
+/// Notes, "Rebuilding the forward wavefield backwards": five inversion iterations on
+/// Marmousi2's central part, rebuilt against checkpointed).
+const REBUILT: f64 = 1.16;
+/// Rebuilt inside a surface: 24–28% slower than checkpoints (AGENTS.md, Notes, "Rebuilding
+/// inside a surface", layered.toml's gradient).
+const INSIDE_A_SURFACE: f64 = 1.25;
+/// Trial runs of the line search per iteration: L-BFGS took the full step at the first try every
+/// time on Marmousi2's central part (the research log's Marmousi2 entry, "Inversion").
+const TRIALS: f64 = 1.0;
+/// A GPU run's start: the context 0.13 s, NVRTC 0.13 s and loading the compiled kernels 0.07
+/// s (the research log's "The time step on a GPU").
+const GPU_START: f64 = 0.33;
+/// Outside the stepping a run spends about 1 s on small grids and 4.5 s on the whole Marmousi2
+/// section's 19.3 M nodes, setting the model up and writing outputs (the research log's "The
+/// time step on a GPU", the host's share): 1 s and 0.18 µs a node.
+const SET_UP: (f64, f64) = (1.0, 0.18e-6);
+/// 2D grids are small, and their rows too short to keep threads busy: 30–36 Mcell/s on 101 ×
+/// 101 nodes (one thread and four) and 44–70 on 201 × 201 on a cloud container's 4 cores (the
+/// research log, "Speed, and many products at once"; Marmousi2's 2D part ran at 40 there).
+const SPEED_2D: [f64; 2] = [30.0, 70.0];
+/// A run the page watches on the run server takes about 12% longer than one left headless
+/// (AGENTS.md, Notes, "Remote runs": 18.7–19.6 s against 21.3–22.1 s watched).
+const WATCHED: f64 = 1.0 / 0.88;
+
+/// The speed at stencil order `order` relative to order 8's, from the README's "Speeds on 4
+/// cores: order 4 about 220 Mcell/s, 8 about 160, 12 about 130, 16 about 105" (Accuracy):
+/// the time per update is interpolated linearly between those orders, and extrapolated to
+/// order 2 as from 4 to 8.
+pub fn order_speed(order: usize) -> f64 {
+    const MEASURED: [(f64, f64); 4] = [(4.0, 220.0), (8.0, 160.0), (12.0, 130.0), (16.0, 105.0)];
+    let o = order as f64;
+    let cost = |i: usize| 160.0 / MEASURED[i].1;
+    let i = MEASURED[..3]
+        .iter()
+        .rposition(|&(at, _)| at <= o)
+        .unwrap_or(0);
+    let (a, b) = (MEASURED[i].0, MEASURED[i + 1].0);
+    let c = cost(i) + (cost(i + 1) - cost(i)) * (o - a) / (b - a);
+    1.0 / c
+}
+
+/// How long a run takes on a machine: a range, in seconds, and what it rests on.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct TimeEstimate {
+    /// At the profile's fastest speed, and at its slowest.
+    pub low: f64,
+    pub high: f64,
+    /// For people: "20–25 min", "about 3 s", "50 min – 1 h 10 min" ([`format_range`]).
+    pub text: String,
+    /// The work, least and most: a forward run's cell updates times `equivalents`.
+    pub cell_updates: [f64; 2],
+    /// The work in forward runs, least and most: 1 for `run`, the shots for `run --shots`,
+    /// 4.5–5 for a gradient, and for an inversion its gradients and line-search trials.
+    pub equivalents: [f64; 2],
+    /// The speeds used, in Mcell/s: the profile's at this order, on this grid.
+    pub speed: [f64; 2],
+    /// The machine it is for.
+    pub profile: String,
+    /// What else it assumes, for people.
+    pub notes: Vec<String>,
+}
+
+/// How long `mode` takes for the run `plan` describes on the machine `profile`: its work in
+/// forward runs, at the profile's speeds measured at its order scaled to this run's order
+/// ([`order_speed`]), capped at what 2D grids reach, plus setting each run up, and a GPU's
+/// start. `watched` for a run the page draws as it steps on the run server.
+pub fn estimate_time(
+    plan: &Preview,
+    mode: Mode,
+    profile: &Profile,
+    watched: bool,
+) -> Result<TimeEstimate> {
+    ensure!(
+        profile.speed[0] > 0.0 && profile.speed[1] >= profile.speed[0],
+        "a profile's speeds are [slowest, fastest], above 0, not {:?}",
+        profile.speed
+    );
+    let mut notes = Vec::new();
+    let gpu = profile.kind == "gpu";
+    let mut speed = profile.speed;
+    if gpu && !mode.on_gpu() {
+        speed = profile.host_speed.unwrap_or(profile.speed);
+        notes.push("gradients and inversions step on the CPU: --gpu takes forward runs".into());
+    }
+    let order = order_speed(plan.order) / order_speed(profile.order);
+    speed = speed.map(|s| s * order);
+    if plan.is_2d {
+        speed = [speed[0].min(SPEED_2D[0]), speed[1].min(SPEED_2D[1])];
+        notes.push(format!(
+            "a 2D grid: rows too short to keep threads busy ({}–{} Mcell/s measured)",
+            SPEED_2D[0], SPEED_2D[1]
+        ));
+    }
+
+    let rebuilt = |r: Rebuild| match r {
+        Rebuild::Checkpoints => 1.0,
+        Rebuild::Reconstruct => REBUILT,
+        Rebuild::Surface => INSIDE_A_SURFACE,
+    };
+    // The work in forward runs, with a gradient's fewest and most, and how many runs are set
+    // up.
+    let work = |g: f64| -> Result<(f64, f64)> {
+        Ok(match mode {
+            Mode::Run => (1.0, 1.0),
+            Mode::Shots => (plan.sources as f64, plan.sources as f64),
+            Mode::Gradient(r) => (g * rebuilt(r), 1.0),
+            Mode::Invert { reconstruct } => {
+                let i = plan
+                    .memory
+                    .invert
+                    .as_ref()
+                    .context("an inversion needs an [inversion] section")?;
+                let g = g * if reconstruct.unwrap_or(i.reconstructs) {
+                    REBUILT
+                } else {
+                    1.0
+                };
+                let (shots, probes) = (i.shots as f64, i.hessian_probes as f64);
+                // Each stage starts with a gradient per shot, after its preconditioner's runs;
+                // each iteration takes its trials and the next gradient, per shot.
+                let stage = shots * g + i.receiver_runs as f64 + probes * shots * g;
+                let iteration = shots * (TRIALS + g);
+                let set_ups = i.stages as f64 * (shots * (1.0 + probes) + i.receiver_runs as f64)
+                    + i.iterations as f64 * shots * (TRIALS + 1.0);
+                (
+                    i.stages as f64 * stage + i.iterations as f64 * iteration,
+                    set_ups,
+                )
+            }
+        })
+    };
+    let (fewest, set_ups) = work(GRADIENT_RUNS[0])?;
+    let (most, _) = work(GRADIENT_RUNS[1])?;
+    if let (Mode::Invert { reconstruct }, Some(i)) = (mode, &plan.memory.invert) {
+        notes.push(format!(
+            "{} stage(s) starting with a gradient per shot, then {} iteration(s) of {} \
+             line-search trial and a gradient per shot{}",
+            i.stages,
+            i.iterations,
+            TRIALS,
+            if reconstruct.unwrap_or(i.reconstructs) {
+                ", the forward wavefield rebuilt"
+            } else {
+                ""
+            }
+        ));
+    }
+    let forward = plan.cell_updates as f64;
+    let mut extra = set_ups * (SET_UP.0 + SET_UP.1 * plan.nodes.interior as f64);
+    if gpu && mode.on_gpu() {
+        extra += set_ups * GPU_START;
+    }
+    let watched = if watched {
+        notes.push("drawn as it steps: about 12% slower than headless".into());
+        WATCHED
+    } else {
+        1.0
+    };
+    let time = |runs: f64, mcells: f64| (runs * forward / (mcells * 1e6) + extra) * watched;
+    let (low, high) = (time(fewest, speed[1]), time(most, speed[0]));
+    Ok(TimeEstimate {
+        low,
+        high,
+        text: format_range(low, high),
+        cell_updates: [fewest * forward, most * forward],
+        equivalents: [fewest, most],
+        speed,
+        profile: profile.id.clone(),
+        notes,
+    })
+}
+
+/// A duration for people, in s, min or h, never more than 59 of a unit before the next: "45
+/// s", "12 min", "1 h 5 min", "14 h".
+pub fn format_duration(seconds: f64) -> String {
+    let s = seconds.max(0.0);
+    if s < 0.5 {
+        return "under 1 s".into();
+    }
+    if s < 89.5 {
+        return format!("{} s", s.round());
+    }
+    let minutes = (s / 60.0).round() as u64;
+    if minutes < 60 {
+        return format!("{minutes} min");
+    }
+    let (h, m) = (minutes / 60, minutes % 60);
+    if h >= 10 {
+        return format!("{} h", (s / 3600.0).round());
+    }
+    if m == 0 {
+        format!("{h} h")
+    } else {
+        format!("{h} h {m} min")
+    }
+}
+
+/// A range of durations for people: "about 3 s", "20–25 min", "50 min – 1 h 10 min".
+pub fn format_range(low: f64, high: f64) -> String {
+    let (a, b) = (format_duration(low), format_duration(high));
+    if a == b {
+        return format!("about {a}");
+    }
+    let unit = |t: &str| {
+        let mut words = t.split(' ');
+        match (words.next(), words.next(), words.next()) {
+            (Some(n), Some(u), None) if n.parse::<u64>().is_ok() => Some(u.to_string()),
+            _ => None,
+        }
+    };
+    match (unit(&a), unit(&b)) {
+        (Some(u), Some(v)) if u == v => format!("{}–{b}", a.trim_end_matches(&format!(" {u}"))),
+        _ => format!("{a} – {b}"),
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1133,6 +1579,262 @@ dir = "out/test"
         );
         let s = settings(&text).unwrap();
         assert_eq!(s["inversion"]["parameters"], json!(["vs"]));
+    }
+
+    /// A configuration's plan, with no model files.
+    fn planned(text: &str) -> Preview {
+        let cfg = Config::from_toml(text).unwrap();
+        vibe_rations::memory::preview(&cfg, vibe_rations::model::Files::Memory(&[])).unwrap()
+    }
+
+    /// An example from examples/, with its model files' place taken by `layers` (TOML).
+    fn with_layers(example: &str, layers: &str) -> String {
+        let path = Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../examples")
+            .join(example);
+        let mut doc: DocumentMut = std::fs::read_to_string(path).unwrap().parse().unwrap();
+        doc.remove("model");
+        format!("{doc}\n{layers}")
+    }
+
+    /// The same example's plan from its own model files, where `just marmousi2` has made them.
+    fn planned_from_its_files(example: &str) -> Option<Preview> {
+        let path = Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../examples")
+            .join(example);
+        let cfg = Config::load(&path).unwrap();
+        let dir = path.parent().unwrap();
+        if cfg.model.file_paths().any(|f| !dir.join(f).exists()) {
+            eprintln!("{example}: no model files; `just marmousi2` makes them");
+            return None;
+        }
+        Some(vibe_rations::memory::preview(&cfg, vibe_rations::model::Files::Dir(dir)).unwrap())
+    }
+
+    /// The five iterations of Marmousi2's central part took 40 minutes on the dev container,
+    /// replaying checkpoints (the research log's Marmousi2 entry; README, "Marmousi2"): the
+    /// estimate for that machine and way contains it, and the workstation CPU's, rebuilding as
+    /// the configuration now does, is within a factor of 2 of it.
+    #[test]
+    fn times_the_central_marmousi2_inversion_as_it_took() {
+        // Its time step is pinned, so a stand-in model gives the same steps.
+        let text = with_layers(
+            "marmousi2/central.toml",
+            "[[model.layer]]\ntop = 0.0\nvp = 1500.0\nvs = 0.0\nrho = 1000.0\n\
+             [[model.layer]]\ntop = 450.0\nvp = 3000.0\nvs = 1500.0\nrho = 2200.0\n",
+        );
+        let p = planned(&text);
+        assert_eq!((p.points, p.steps, p.sources), ([241, 41, 141], 1750, 5));
+        if let Some(real) = planned_from_its_files("marmousi2/central.toml") {
+            assert_eq!(real.cell_updates, p.cell_updates);
+        }
+        let minutes = 40.0 * 60.0;
+        let checkpoints = Mode::Invert {
+            reconstruct: Some(false),
+        };
+        let t = estimate_time(&p, checkpoints, &profile("devcontainer").unwrap(), false).unwrap();
+        assert!(t.low <= minutes && minutes <= t.high, "{t:?}");
+        // 5 gradients, then 5 iterations of a trial and 5 gradients.
+        assert_eq!(
+            t.equivalents,
+            [5.0 * 4.5 + 5.0 * 5.0 * 5.5, 5.0 * 5.0 + 5.0 * 5.0 * 6.0]
+        );
+        let rebuilt = Mode::Invert { reconstruct: None };
+        let t = estimate_time(&p, rebuilt, &profile("workstation").unwrap(), false).unwrap();
+        assert!(t.low / 2.0 <= minutes && minutes <= 2.0 * t.high, "{t:?}");
+        assert!(
+            t.text.contains(" h") || t.text.contains("min"),
+            "{}",
+            t.text
+        );
+        assert!(
+            t.notes.iter().any(|n| n.contains("rebuilt")),
+            "{:?}",
+            t.notes
+        );
+    }
+
+    /// The whole Marmousi2 section's forward run took 68–69 s on the dev container (README,
+    /// "Marmousi2"): its estimate there contains that.
+    #[test]
+    fn times_the_whole_marmousi2_section_as_it_ran() {
+        // A stand-in with the model's fastest P and slowest S waves has its time step.
+        let text = with_layers(
+            "marmousi2/marmousi2.toml",
+            "[[model.layer]]\ntop = 0.0\nvp = 4700.0\nvs = 303.15423583984375\nrho = 2000.0\n",
+        );
+        let p = planned(&text);
+        assert_eq!((p.points, p.steps), ([681, 41, 141], 3034));
+        if let Some(real) = planned_from_its_files("marmousi2/marmousi2.toml") {
+            assert_eq!((real.cell_updates, real.dt), (p.cell_updates, p.dt));
+        }
+        let t = estimate_time(&p, Mode::Run, &profile("devcontainer").unwrap(), false).unwrap();
+        for measured in [68.0, 69.0] {
+            assert!(t.low <= measured && measured <= t.high, "{t:?}");
+        }
+        assert_eq!(t.equivalents, [1.0, 1.0]);
+        assert_eq!(t.cell_updates, [p.cell_updates as f64; 2]);
+    }
+
+    /// Each way of running it, each machine: more work takes longer, the slower machine
+    /// longer, and the GPU steps forward runs only.
+    #[test]
+    fn estimates_each_way_of_running_it() {
+        let text = format!(
+            "{CONFIG}\n[[source]]\nposition = [200.0, 155.0, 30.0]\nexplosion = 1e9\nwavelet = {{ kind = \"ricker\", frequency = 12.0 }}\n[inversion]\nobserved = \"o\"\niterations = 3\n"
+        );
+        let p = planned(&text);
+        let cpu = profile("workstation").unwrap();
+        let time = |mode, profile: &Profile| estimate_time(&p, mode, profile, false).unwrap();
+        let run = time(Mode::Run, &cpu);
+        assert!(run.low > 0.0 && run.low < run.high);
+        let shots = time(Mode::Shots, &cpu);
+        assert_eq!(shots.equivalents, [2.0, 2.0]);
+        assert!(shots.low > run.low);
+        let gradients: Vec<f64> = [Rebuild::Checkpoints, Rebuild::Reconstruct, Rebuild::Surface]
+            .map(|r| time(Mode::Gradient(r), &cpu).equivalents[0])
+            .to_vec();
+        assert_eq!(gradients, [4.5, 4.5 * 1.16, 4.5 * 1.25]);
+        assert_eq!(
+            time(Mode::Gradient(Rebuild::Checkpoints), &cpu).equivalents[1],
+            5.0
+        );
+        let invert = time(Mode::Invert { reconstruct: None }, &cpu);
+        assert!(invert.low > 10.0 * run.low);
+        // On the GPU, forward runs at its speed and with its start; gradients on its CPU.
+        let gpu = profile("gpu").unwrap();
+        let on_gpu = time(Mode::Run, &gpu);
+        assert_eq!(on_gpu.speed, gpu.speed);
+        // This grid is small: setting it up and the GPU's start take longer than stepping.
+        assert!(
+            on_gpu.low > run.low && on_gpu.low > GPU_START + SET_UP.0,
+            "{on_gpu:?}"
+        );
+        let gradient = time(Mode::Gradient(Rebuild::Checkpoints), &gpu);
+        assert_eq!(gradient.speed, cpu.speed);
+        assert!(gradient.notes.iter().any(|n| n.contains("CPU")));
+        // Watched on the server: slower.
+        assert!(estimate_time(&p, Mode::Run, &cpu, true).unwrap().low > run.low);
+        // Fourth order steps faster than eighth, sixteenth slower.
+        let at = |order: usize| {
+            let text = text.replace(
+                "[boundary]",
+                &format!("[scheme]\norder = {order}\n\n[boundary]"),
+            );
+            estimate_time(&planned(&text), Mode::Run, &cpu, false)
+                .unwrap()
+                .speed[0]
+        };
+        assert!(at(4) > at(8) && at(8) > at(16));
+        assert_eq!(at(8), cpu.speed[0]);
+        assert!((order_speed(4) - 220.0 / 160.0).abs() < 1e-12);
+        assert!((order_speed(16) - 105.0 / 160.0).abs() < 1e-12);
+        assert!(order_speed(2) > order_speed(4) && order_speed(10) < 1.0);
+        // A 2D grid's short rows.
+        let flat = planned(&to_2d(&text).unwrap());
+        assert!(flat.is_2d);
+        let t = estimate_time(&flat, Mode::Run, &profile("apple-laptop").unwrap(), false).unwrap();
+        assert_eq!(t.speed, [30.0, 70.0]);
+        // An inversion needs [inversion]; a profile's speeds must make sense.
+        assert!(
+            estimate_time(
+                &planned(CONFIG),
+                Mode::Invert { reconstruct: None },
+                &cpu,
+                false
+            )
+            .is_err()
+        );
+        let odd = Profile {
+            speed: [0.0, 1.0],
+            ..cpu.clone()
+        };
+        assert!(estimate_time(&p, Mode::Run, &odd, false).is_err());
+    }
+
+    /// Profiles name kinds of machine, never a host (D8), and read back as the page sends
+    /// them, its own included.
+    #[test]
+    fn profiles_name_kinds_of_machine() {
+        let all = profiles();
+        let ids: Vec<&str> = all.iter().map(|p| p.id.as_str()).collect();
+        assert_eq!(
+            ids,
+            [
+                "browser-1",
+                "browser",
+                "devcontainer",
+                "apple-laptop",
+                "workstation",
+                "gpu"
+            ]
+        );
+        for p in &all {
+            for host in ["gauss", "M1 Max", "Xeon", "MacBook", "vehagn"] {
+                assert!(!p.name.contains(host), "{}", p.name);
+            }
+            assert!(p.speed[0] > 0.0 && p.speed[0] <= p.speed[1] && !p.source.is_empty());
+            let back: Profile = serde_json::from_value(serde_json::to_value(p).unwrap()).unwrap();
+            assert_eq!(&back, p);
+        }
+        let measured: Profile = serde_json::from_value(json!({
+            "id": "this-browser", "name": "This browser", "kind": "browser",
+            "speed": [40.0, 45.0], "order": 8
+        }))
+        .unwrap();
+        assert_eq!((measured.ram, measured.cores), (None, None));
+        assert!(profile("nowhere").is_err());
+        assert_eq!(Mode::from_json(&json!("shots")).unwrap(), Mode::Shots);
+        assert_eq!(
+            Mode::from_json(&json!({ "kind": "gradient", "strategy": "surface" })).unwrap(),
+            Mode::Gradient(Rebuild::Surface)
+        );
+        assert_eq!(
+            Mode::from_json(&json!({ "kind": "invert", "reconstruct": false })).unwrap(),
+            Mode::Invert {
+                reconstruct: Some(false)
+            }
+        );
+        assert_eq!(Mode::from_json(&Json::Null).unwrap(), Mode::Run);
+        assert!(Mode::from_json(&json!("fly")).is_err());
+        assert!(Mode::from_json(&json!({ "kind": "gradient", "strategy": "guess" })).is_err());
+    }
+
+    /// Durations read in s, min and h, never 180 min or 90 s.
+    #[test]
+    fn formats_durations_in_hours_minutes_and_seconds() {
+        assert_eq!(format_duration(0.2), "under 1 s");
+        assert_eq!(format_duration(45.0), "45 s");
+        assert_eq!(format_duration(89.0), "89 s");
+        assert_eq!(format_duration(90.0), "2 min");
+        assert_eq!(format_duration(12.0 * 60.0), "12 min");
+        assert_eq!(format_duration(180.0 * 60.0), "3 h");
+        assert_eq!(format_duration(3600.0 + 7.0 * 60.0), "1 h 7 min");
+        assert_eq!(format_duration(3599.0), "1 h");
+        assert_eq!(format_duration(25.0 * 3600.0 + 8.0 * 60.0), "25 h");
+        let mut s = 0.3;
+        while s < 1e6 {
+            let t = format_duration(s);
+            let words: Vec<&str> = t.split(' ').collect();
+            for pair in words.windows(2) {
+                if let Ok(n) = pair[0].parse::<f64>() {
+                    match pair[1] {
+                        "s" => assert!(n < 90.0, "{s} s: {t}"),
+                        "min" => assert!(n < 60.0, "{s} s: {t}"),
+                        "h" => {}
+                        u => panic!("{s} s: {t}: unit {u}"),
+                    }
+                }
+            }
+            s *= 1.07;
+        }
+        assert_eq!(format_range(20.0 * 60.0, 25.0 * 60.0), "20–25 min");
+        assert_eq!(format_range(3.2, 3.4), "about 3 s");
+        assert_eq!(
+            format_range(50.0 * 60.0, 70.0 * 60.0),
+            "50 min – 1 h 10 min"
+        );
+        assert_eq!(format_range(3.0 * 3600.0, 4.0 * 3600.0), "3–4 h");
     }
 
     #[test]

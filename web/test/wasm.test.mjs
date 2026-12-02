@@ -324,6 +324,37 @@ test("plan gives a run's plan, allocating nothing, in memory::Preview's shape", 
   }
 });
 
+test("profiles and estimateTime give a time range in the shapes the page reads", () => {
+  const profiles = JSON.parse(wasm.profiles());
+  assert.deepEqual(
+    profiles.map((p) => p.id),
+    ["browser-1", "browser", "devcontainer", "apple-laptop", "workstation", "gpu"],
+  );
+  for (const p of profiles) {
+    assert.deepEqual(Object.keys(p).sort(), ["cores", "gpu_memory", "host_speed", "id", "kind", "name", "order", "ram", "source", "speed"]);
+    assert.ok(p.speed[0] > 0 && p.speed[0] <= p.speed[1], p.id);
+  }
+  const files = new wasm.ModelFiles();
+  try {
+    const plan = wasm.plan(example("sphere-inversion.toml"), files);
+    const t = JSON.parse(wasm.estimateTime(plan, JSON.stringify("run"), "workstation", false));
+    assert.deepEqual(Object.keys(t).sort(), ["cell_updates", "equivalents", "high", "low", "notes", "profile", "speed", "text"]);
+    assert.ok(0 < t.low && t.low <= t.high, JSON.stringify(t));
+    assert.deepEqual(t.equivalents, [1, 1]);
+    assert.equal(t.cell_updates[0], JSON.parse(plan).cell_updates);
+    // An inversion: two shots, five iterations, in seconds, minutes or hours, never 60 min or more.
+    const own = { id: "here", name: "This browser", kind: "browser", speed: [20, 25], order: 8 };
+    const inv = JSON.parse(wasm.estimateTime(plan, JSON.stringify({ kind: "invert" }), JSON.stringify(own), false));
+    assert.equal(inv.profile, "here");
+    assert.ok(inv.equivalents[0] > 20, JSON.stringify(inv));
+    assert.match(inv.text, /^(about )?[0-9]+(–[0-9]+)? (s|min|h)|[0-9] (s|min|h) – [0-9]/);
+    assert.doesNotMatch(inv.text, /\b([6-9][0-9]|[0-9]{3,}) min/);
+    assert.throws(() => wasm.estimateTime(plan, JSON.stringify("fly"), "gpu", false), /run, shots, gradient or invert/);
+  } finally {
+    files.free();
+  }
+});
+
 test("plan reads the model files the page holds, and names one it lacks", () => {
   const text = example("marmousi2-2d.toml");
   const names = wasm.Simulator.modelFiles(text);
