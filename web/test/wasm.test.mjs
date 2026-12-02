@@ -306,8 +306,10 @@ test("plan gives a run's plan, allocating nothing, in memory::Preview's shape", 
 
     // An inversion's both ways, with its size.
     const inversion = JSON.parse(wasm.plan(example("sphere-inversion.toml"), files)).memory.invert;
-    assert.deepEqual(Object.keys(inversion).sort(), ["checkpoints", "iterations", "reconstruct", "reconstructs", "shots", "unknowns"]);
-    assert.deepEqual([inversion.shots, inversion.iterations, inversion.reconstructs], [2, 5, true]);
+    assert.deepEqual(Object.keys(inversion).sort(), [
+      "checkpoints", "hessian_probes", "iterations", "receiver_runs", "reconstruct", "reconstructs", "shots", "stages", "unknowns",
+    ]);
+    assert.deepEqual([inversion.shots, inversion.iterations, inversion.stages, inversion.reconstructs], [2, 5, 1, true]);
 
     // Far beyond the browser, and beyond 32 bits of nodes: counted, not wrapped round.
     const huge = JSON.parse(wasm.plan(explosion.replace("[101, 101, 67]", "[2000, 2000, 2000]"), files));

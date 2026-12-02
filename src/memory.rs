@@ -717,6 +717,14 @@ pub struct Inversions {
     pub shots: usize,
     /// Iterations over all its stages, at most.
     pub iterations: usize,
+    /// Its stages, each starting with a gradient run per shot.
+    pub stages: usize,
+    /// Forward runs at each stage's start for the receivers' side of the illumination
+    /// (`receiver_runs`; none without `precondition`).
+    pub receiver_runs: usize,
+    /// Gradient runs per shot at each stage's start for the Gauss–Newton Hessian's diagonal
+    /// (`hessian_probes`; none without `precondition`).
+    pub hessian_probes: usize,
     /// The inverted parameters at their free nodes.
     pub unknowns: u64,
 }
@@ -803,12 +811,17 @@ pub fn preview(cfg: &Config, files: Files) -> Result<Preview> {
                 }
                 inversion_memory(&c, grid, &timing)
             };
+            let stages = settings.stages()?;
+            let preconditioned = |runs: usize| if settings.precondition { runs } else { 0 };
             Some(Inversions {
                 reconstruct: with(true)?,
                 checkpoints: with(false)?,
                 reconstructs: settings.reconstruct,
                 shots: cfg.sources.len(),
-                iterations: settings.stages()?.iter().map(|s| s.iterations).sum(),
+                iterations: stages.iter().map(|s| s.iterations).sum(),
+                stages: stages.len(),
+                receiver_runs: preconditioned(settings.receiver_runs),
+                hessian_probes: preconditioned(settings.hessian_probes),
                 unknowns: unknowns(cfg, &grid, settings),
             })
         }
@@ -1872,6 +1885,30 @@ mod tests {
             }
             assert!(inv.reconstructs);
             assert_eq!((inv.shots, inv.iterations), (2, 5));
+            // Its stages and the preconditioner's runs, which set how long it takes; the runs
+            // only where it preconditions.
+            assert_eq!(
+                (inv.stages, inv.receiver_runs, inv.hessian_probes),
+                (2, 0, 0)
+            );
+            let mut probed = cfg.clone();
+            probed.inversion.as_mut().unwrap().hessian_probes = 4;
+            let inv = preview(&probed, Files::Dir(here))
+                .unwrap()
+                .memory
+                .invert
+                .unwrap();
+            assert_eq!(
+                (inv.stages, inv.receiver_runs, inv.hessian_probes),
+                (2, 0, 4)
+            );
+            probed.inversion.as_mut().unwrap().precondition = false;
+            let inv = preview(&probed, Files::Dir(here))
+                .unwrap()
+                .memory
+                .invert
+                .unwrap();
+            assert_eq!((inv.receiver_runs, inv.hessian_probes), (0, 0));
             assert_eq!(
                 inv.unknowns * 8,
                 inv.reconstruct.parts.last().unwrap().bytes
