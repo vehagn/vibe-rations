@@ -209,6 +209,76 @@ fn plan_answers_where_check_is_refused() {
     fs::remove_dir_all(dir).unwrap();
 }
 
+/// `vibe(args)`, or a failure if it hasn't finished within `seconds`: for what must answer,
+/// not for how fast.
+fn vibe_within(args: &[&str], seconds: u64) -> Output {
+    let mut child = Command::new(env!("CARGO_BIN_EXE_vibe-rations"))
+        .args(args)
+        .current_dir(env!("CARGO_MANIFEST_DIR"))
+        .stdout(std::process::Stdio::piped())
+        .stderr(std::process::Stdio::piped())
+        .spawn()
+        .expect("the binary runs");
+    let start = std::time::Instant::now();
+    while child.try_wait().unwrap().is_none() {
+        if start.elapsed().as_secs() >= seconds {
+            child.kill().unwrap();
+            panic!("{args:?} hadn't finished after {seconds} s");
+        }
+        std::thread::sleep(std::time::Duration::from_millis(50));
+    }
+    child.wait_with_output().unwrap()
+}
+
+#[test]
+fn plans_billions_of_steps_and_refuses_what_no_run_takes() {
+    let dir = scratch("long");
+    let example = fs::read_to_string("examples/explosion-2d.toml").unwrap();
+    let with = |duration: &str| {
+        let text = example
+            .lines()
+            .map(|l| {
+                if l.starts_with("duration") {
+                    format!("duration = {duration}")
+                } else {
+                    l.to_string()
+                }
+            })
+            .collect::<Vec<_>>()
+            .join("\n");
+        assert_ne!(text, example);
+        let path = dir.join(format!("d{}.toml", duration.replace('.', "_")));
+        fs::write(&path, text).unwrap();
+        path
+    };
+    // Billions of steps, close to the most there may be: planned, the gradients' segments
+    // and all (once a search of every length, which took minutes).
+    let long = with("2.5e6");
+    let out = vibe_within(&["plan", "--json", long.to_str().unwrap()], 60);
+    assert!(out.status.success(), "{}", stderr(&out));
+    let plan: serde_json::Value = serde_json::from_slice(&out.stdout).unwrap();
+    let steps = plan["steps"].as_u64().unwrap();
+    assert!(steps > 3_000_000_000 && steps <= u32::MAX as u64, "{steps}");
+    // More steps than a run counts, or no end: refused, as `check` refuses them.
+    for (duration, says) in [
+        ("1e12", "more than the"),
+        ("inf", "positive number"),
+        ("nan", "positive number"),
+    ] {
+        let path = with(duration);
+        for command in ["plan", "check"] {
+            let out = vibe_within(&[command, path.to_str().unwrap()], 60);
+            assert!(!out.status.success(), "{command} {duration}");
+            assert!(
+                stderr(&out).contains(says),
+                "{command} {duration}: {}",
+                stderr(&out)
+            );
+        }
+    }
+    fs::remove_dir_all(dir).unwrap();
+}
+
 #[test]
 fn run_writes_traces_gathers_snapshots_and_settings() {
     let dir = scratch("run");

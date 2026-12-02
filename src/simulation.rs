@@ -142,6 +142,9 @@ pub(crate) struct Timing {
     pub wavelets: Vec<Wavelet>,
 }
 
+/// The most steps a run takes: what 32 bits count, as the browser's build does.
+pub const MAX_STEPS: u64 = u32::MAX as u64;
+
 /// The run's timing on `grid` (with its halo) for a model whose fastest P speed is `vp_max`
 /// and slowest wave `slowest`.
 pub(crate) fn timing(cfg: &Config, grid: &Grid, vp_max: f64, slowest: f64) -> Result<Timing> {
@@ -205,8 +208,19 @@ pub(crate) fn timing(cfg: &Config, grid: &Grid, vp_max: f64, slowest: f64) -> Re
             c * dt_stable
         }
     };
-    ensure!(cfg.time.duration > 0.0, "duration must be positive");
-    let steps = (cfg.time.duration / dt).ceil() as usize;
+    let duration = cfg.time.duration;
+    ensure!(
+        duration.is_finite() && duration > 0.0,
+        "duration must be a positive number of seconds, not {duration}"
+    );
+    let steps = (duration / dt).ceil();
+    // Steps are counted in 32 bits where the browser runs; billions take years anyway.
+    ensure!(
+        steps <= MAX_STEPS as f64,
+        "duration = {duration} s is {steps:.3e} steps of {dt:.3e} s, more than the {MAX_STEPS} \
+         a run can take"
+    );
+    let steps = steps as usize;
     Ok(Timing {
         stencil,
         dt,

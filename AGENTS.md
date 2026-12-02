@@ -197,7 +197,11 @@ doesn't show.
   `memory.rs`, `Band::size`, `Surface::size` and `npy::file_len` are now `u64`, so the page
   plans any run (`plan` counts 2000³ nodes exactly); `wasm.test.mjs` checks the browser's
   inversion estimate against `plan --json`'s, part by part. Indices stay `usize` (4 bytes in
-  the browser, 8 natively), and the estimates count them so.
+  the browser, 8 natively), and the estimates count them so. A plan must not walk the steps
+  either (M3 review): `reconstruction_segment` tried every segment length, so a long
+  `duration` froze the page for 27 s and `plan` for minutes; it now tries the ~2√N counts of
+  segments, and a run of more than `simulation::MAX_STEPS` (u32::MAX) steps, or an infinite
+  duration, is refused.
 
 - **Marmousi2's 2D section grew slowly in its bottom layer** (found 2026-11-29 making
   `examples/marmousi2-2d.toml`; cured there with `pml_alpha_frequency = 5.0` after the M2

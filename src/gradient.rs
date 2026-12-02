@@ -196,9 +196,13 @@ impl Default for Strategy {
 
 /// Steps per segment when the forward wavefield is rebuilt: `requested`, or by default the
 /// length k that needs least memory for ⌈N/k⌉ - 1 checkpoints of `checkpoint_bytes` each
-/// and k band records of `record_bytes`, about √(N C/B). Saving the band for the whole run
-/// (k = N) spares the replays, but needs more memory unless the band is small next to a
-/// checkpoint, as on large grids.
+/// and k band records of `record_bytes`, about √(N C/B); the shortest of equals. Saving the
+/// band for the whole run (k = N) spares the replays, but needs more memory unless the band is
+/// small next to a checkpoint, as on large grids.
+///
+/// The memory only grows with k while ⌈N/k⌉ stays the same, so the least is at the shortest
+/// k of some count of segments m, ⌈N/m⌉: the about 2√N of those are tried, not every k, so
+/// that a plan of billions of steps answers at once.
 pub fn reconstruction_segment(
     steps: usize,
     checkpoint_bytes: u64,
@@ -206,21 +210,35 @@ pub fn reconstruction_segment(
     requested: Option<usize>,
 ) -> usize {
     let steps = steps.max(1);
-    match requested {
-        Some(k) => k.clamp(1, steps),
-        None => (1..=steps)
-            .min_by_key(|&k| {
-                (steps.div_ceil(k) - 1) as u64 * checkpoint_bytes + k as u64 * record_bytes
-            })
-            .expect("at least one step"),
+    if let Some(k) = requested {
+        return k.clamp(1, steps);
     }
+    let n = steps as u64;
+    let memory = |k: u64| -> u128 {
+        (n.div_ceil(k) - 1) as u128 * checkpoint_bytes as u128 + k as u128 * record_bytes as u128
+    };
+    let (mut best, mut least) = (1, memory(1));
+    let mut k = 1;
+    loop {
+        let m = n.div_ceil(k);
+        if m == 1 {
+            break;
+        }
+        // The shortest segment that makes fewer of them.
+        k = n.div_ceil(m - 1);
+        let bytes = memory(k);
+        if bytes < least {
+            (best, least) = (k, bytes);
+        }
+    }
+    best as usize
 }
 
 /// Steps between checkpoints: `requested`, or by default ⌈√(3N)⌉, which about minimises the
 /// memory of ⌈N/k⌉ checkpoints of nine arrays and a replayed segment of k + 1 velocity triples.
 pub fn checkpoint_interval(steps: usize, requested: Option<usize>) -> usize {
     requested
-        .unwrap_or_else(|| ((3 * steps) as f64).sqrt().ceil() as usize)
+        .unwrap_or_else(|| (3.0 * steps as f64).sqrt().ceil() as usize)
         .clamp(1, steps.max(1))
 }
 
@@ -810,6 +828,46 @@ mod tests {
         assert!(l2_misfit(&synthetic, &observed[..1], &[1.0]).is_err());
         assert!(l2_misfit(&synthetic, &observed, &[1.0]).is_err());
         assert!(l2_misfit(&synthetic, &[vec![1.0], vec![0.0, 0.0]], &[1.0, 1.0]).is_err());
+    }
+
+    #[test]
+    fn segments_need_least_memory_as_a_search_of_every_length_finds() {
+        let memory = |n: usize, c: u64, b: u64, k: usize| {
+            (n.div_ceil(k) - 1) as u128 * c as u128 + k as u128 * b as u128
+        };
+        // Every length tried: the shortest of the least.
+        let every = |n: usize, c: u64, b: u64| (1..=n).min_by_key(|&k| memory(n, c, b, k)).unwrap();
+        for (c, b) in [
+            (1000, 1),
+            (100, 7),
+            (9, 9),
+            (1, 1000),
+            (0, 5),
+            (5, 0),
+            (0, 0),
+        ] {
+            for n in (1..700).chain([997, 4096, 10_007]) {
+                assert_eq!(
+                    reconstruction_segment(n, c, b, None),
+                    every(n, c, b),
+                    "{n} steps, checkpoints of {c}, records of {b}"
+                );
+            }
+        }
+        // Billions of steps, as a long duration gives: as few lengths tried, and none shorter
+        // or near it needs less.
+        let n = u32::MAX as usize;
+        let (c, b) = (36 << 20, 3 << 10);
+        let k = reconstruction_segment(n, c, b, None);
+        let least = memory(n, c, b, k);
+        for other in (k.saturating_sub(5000).max(1)..k + 5000).chain([1, n]) {
+            assert!(least <= memory(n, c, b, other), "{k} against {other}");
+        }
+        assert_eq!(reconstruction_segment(n, c, b, Some(10)), 10);
+        assert_eq!(
+            checkpoint_interval(n, None),
+            (3.0 * n as f64).sqrt().ceil() as usize
+        );
     }
 
     #[test]
