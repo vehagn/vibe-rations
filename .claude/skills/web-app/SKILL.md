@@ -277,7 +277,8 @@ just web-e2e       # those, then the page in headless Chromium (about 1.5 min)
   kept in view, a parse error on a phone (a few lines, no wider than the window), the
   misfit chart after the window narrows (an inversion of `tiny.toml`), and no pictures
   while the page is hidden or for a gather without its panel, and the status lines' roles,
-  each status written once, and a still pulse with reduced motion.
+  each status written once, and a still pulse with reduced motion, and the tabs taking the
+  arrow keys, Home and End (round from either end; Tab stops at the one shown).
 - `web/e2e/server.test.mjs` serves the page with `target/release/vibe-rations serve`
   (`VIBE_RATIONS_BIN` for another; its tests skip, saying so, when it isn't built: `cargo
   build --release`, which CI's web job does) on a temporary data directory: the page runs on

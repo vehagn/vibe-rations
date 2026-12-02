@@ -780,3 +780,32 @@ test("the status lines are announced, and the pulse keeps still for reduced moti
     await page.click("#run");
   }),
 );
+
+test("the tabs follow the arrow keys, Home and End, as a tab list does; Tab stops at the one shown", SLOW, () =>
+  withPage("tab-keys", {}, async (page) => {
+    await lib.waitReady(page);
+    const shown = () =>
+      page.evaluate(() => ({
+        focused: document.activeElement.id,
+        selected: document.querySelector('[role="tab"][aria-selected="true"]').id,
+        panel: document.querySelector(".tab-panel:not([hidden])").dataset.panel,
+        stops: [...document.querySelectorAll('[role="tab"]')].filter((t) => t.tabIndex === 0).map((t) => t.id),
+      }));
+    const at = (id) => ({ focused: id, selected: id, panel: id.slice(4), stops: [id] });
+    await page.focus("#tab-run");
+    await page.keyboard.press("ArrowRight");
+    assert.deepEqual(await shown(), at("tab-settings"));
+    await page.keyboard.press("End");
+    assert.deepEqual(await shown(), at("tab-plan"));
+    // Round from either end.
+    await page.keyboard.press("ArrowRight");
+    assert.deepEqual(await shown(), at("tab-run"));
+    await page.keyboard.press("ArrowLeft");
+    assert.deepEqual(await shown(), at("tab-plan"));
+    await page.keyboard.press("Home");
+    assert.deepEqual(await shown(), at("tab-run"));
+    // A click is the same.
+    await page.click("#tab-fwi");
+    assert.deepEqual(await shown(), at("tab-fwi"));
+  }),
+);

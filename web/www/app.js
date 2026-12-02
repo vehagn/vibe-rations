@@ -824,8 +824,13 @@ async function refreshRuns() {
 
 // ---------------------------------------------------------------------------- tabs
 
+/// Shows the tab `name`: the one tab of the list that Tab stops at (the arrow keys move
+/// between them, as in any tab list).
 function showTab(name) {
-  for (const tab of document.querySelectorAll('[role="tab"]')) tab.setAttribute("aria-selected", tab.dataset.tab === name);
+  for (const tab of document.querySelectorAll('[role="tab"]')) {
+    tab.setAttribute("aria-selected", tab.dataset.tab === name);
+    tab.tabIndex = tab.dataset.tab === name ? 0 : -1;
+  }
   for (const panel of document.querySelectorAll(".tab-panel")) panel.hidden = panel.dataset.panel !== name;
   if (name === "plan") refreshPlan();
   if (name === "fwi") fwi.estimateFwi();
@@ -837,6 +842,17 @@ function showTab(name) {
 for (const tab of document.querySelectorAll('[role="tab"]')) {
   tab.addEventListener("click", () => showTab(tab.dataset.tab));
 }
+// Left and Right (round from either end), Home and End: the tab there, focused and shown.
+$('[role="tablist"]').addEventListener("keydown", (e) => {
+  const tabs = [...document.querySelectorAll('[role="tab"]')];
+  const at = tabs.indexOf(document.activeElement);
+  const to = { ArrowRight: at + 1, ArrowLeft: at - 1, Home: 0, End: tabs.length - 1 }[e.key];
+  if (at < 0 || to === undefined) return;
+  e.preventDefault();
+  const tab = tabs[(to + tabs.length) % tabs.length];
+  tab.focus();
+  showTab(tab.dataset.tab);
+});
 
 // ---------------------------------------------------------------------------- view
 
