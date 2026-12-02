@@ -411,7 +411,11 @@ impl Plan {
     /// Values in an array on the padded grid, counted in 64 bits so that a 32-bit build (the
     /// browser's) can plan a run larger than it could hold.
     pub fn padded_nodes(&self) -> u64 {
-        self.grid.padded().iter().map(|&n| n as u64).product()
+        // Each axis too: one near 2³² nodes long wraps round in 32 bits with its halo.
+        let halos = self.grid.halos();
+        (0..3)
+            .map(|a| self.grid.n[a] as u64 + 2 * halos[a] as u64)
+            .product()
     }
 
     /// Values in an array on the grid without its halo, counted in 64 bits.

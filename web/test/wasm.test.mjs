@@ -16,7 +16,7 @@ const pkg = new URL("pkg/", dist);
 const wasmFile = new URL("vibe_rations_web_bg.wasm", pkg);
 if (!existsSync(wasmFile)) throw new Error(`no ${wasmFile.pathname}: build the page first (just web)`);
 const wasm = await import(new URL("vibe_rations_web.js", pkg));
-wasm.initSync({ module: readFileSync(wasmFile) });
+const exports = wasm.initSync({ module: readFileSync(wasmFile) });
 
 const example = (name) => readFileSync(new URL(`../../examples/${name}`, import.meta.url), "utf8");
 const explosion = example("explosion.toml");
@@ -353,6 +353,21 @@ test("plan gives a run's plan, allocating nothing, in memory::Preview's shape", 
 
     // What set-up would refuse, in its words.
     assert.throws(() => wasm.plan(explosion.replace("[600.0, 600.0, 300.0]", "[600.0, 600.0, 3000.0]"), files), /off the grid/);
+
+    // A grid deeper than the browser could hold a profile of: planned, the heap hardly grown
+    // (each depth's speeds took 24 bytes, and a hundred million of them didn't fit).
+    const twoD = example("explosion-2d.toml");
+    assert.match(twoD, /points = \[101, 1, 67\]/);
+    const heap = exports.memory.buffer.byteLength;
+    for (const nz of [20_000_000, 100_000_000]) {
+      const deep = JSON.parse(wasm.plan(twoD.replace("[101, 1, 67]", `[101, 1, ${nz}]`), files));
+      assert.equal(deep.nodes.interior, 101 * nz);
+    }
+    assert.ok(exports.memory.buffer.byteLength - heap < 32 * MiB, `${heap} -> ${exports.memory.buffer.byteLength}`);
+    // An axis near 2³² nodes long: its halo counted, not wrapped round.
+    const long = JSON.parse(wasm.plan(twoD.replace("[101, 1, 67]", "[4294967295, 1, 67]"), files));
+    const h = long.nodes.halo;
+    assert.equal(long.nodes.padded, (4294967295 + 2 * h) * (67 + 2 * h));
   } finally {
     files.free();
   }

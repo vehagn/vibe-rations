@@ -201,7 +201,10 @@ doesn't show.
   either (M3 review): `reconstruction_segment` tried every segment length, so a long
   `duration` froze the page for 27 s and `plan` for minutes; it now tries the ~2√N counts of
   segments, and a run of more than `simulation::MAX_STEPS` (u32::MAX) steps, or an infinite
-  duration, is refused.
+  duration, is refused. Nor walk the nodes: a layered model's extremes came from a profile of
+  every depth (24 bytes each, kept in the page's heap for good, a panic past 9e7 depths); they
+  now come from the few depths that differ (`model::Layers::distinct`), and padded counts
+  add each axis's halo in 64 bits.
 
 - **Marmousi2's 2D section grew slowly in its bottom layer** (found 2026-11-29 making
   `examples/marmousi2-2d.toml`; cured there with `pml_alpha_frequency = 5.0` after the M2
