@@ -1948,7 +1948,7 @@ pub fn profiles() -> Vec<Profile> {
         ),
         profile(
             "devcontainer",
-            "Dev container (8 cores of an Apple-silicon laptop, 24 GiB)",
+            "Dev container (Apple-silicon laptop, 8 cores, 24 GiB)",
             "cpu",
             [156.0, 181.0],
             8,
@@ -2152,6 +2152,41 @@ pub struct TimeEstimate {
     pub profile: String,
     /// What else it assumes, for people.
     pub notes: Vec<String>,
+}
+
+/// What a way of running a planned run writes ([`written`]), in bytes.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+pub struct Written {
+    /// All of it: what comes back from another machine.
+    pub total: u64,
+    /// The forward runs whose files it writes (the plan's `disk.total` each: traces, gathers,
+    /// snapshots, run.json): one, one per source with `--shots`, none for `invert`.
+    pub runs: usize,
+    /// Whether it writes the model's three arrays besides (the plan's `disk.model`): a
+    /// gradient's grad_vp, grad_vs and grad_rho, an inversion's vp, vs and rho (with
+    /// inversion.json, its history: a few kB).
+    pub model: bool,
+}
+
+/// What `mode` writes for the run `plan` describes: `run` the run's files, `run --shots`
+/// those of a run per source, `gradient` the run's and the gradient's three arrays, and
+/// `invert` the model it ends with (memory::Disk).
+pub fn written(plan: &Preview, mode: Mode) -> Written {
+    let (runs, model) = match mode {
+        Mode::Run => (1, false),
+        Mode::Shots => (plan.sources.max(1), false),
+        Mode::Gradient(_) => (1, true),
+        Mode::Invert { .. } => (0, true),
+    };
+    let d = &plan.disk;
+    Written {
+        total: d
+            .total
+            .saturating_mul(runs as u64)
+            .saturating_add(if model { d.model } else { 0 }),
+        runs,
+        model,
+    }
 }
 
 /// How long `mode` takes for the run `plan` describes on the machine `profile`: its work in
@@ -2599,14 +2634,14 @@ fn bundle_readme(
                 format!("{}–{}", one(a), one(b))
             }
         };
+        let work = match runs(t.equivalents).as_str() {
+            "1" => "a forward run's".to_string(),
+            n => format!("{n} forward runs'"),
+        };
         s += &format!(
-            "\n## How long\n\n**{}** on this kind of machine: {machine}. That is {} forward \
-             runs' work ({:.2e} cell updates or more) at {:.0}–{:.0} Mcell/s.\n\n",
-            t.text,
-            runs(t.equivalents),
-            t.cell_updates[0],
-            t.speed[0],
-            t.speed[1]
+            "\n## How long\n\n**{}** on this kind of machine: {machine}. That is {work} \
+             work ({:.2e} cell updates or more) at {:.0}–{:.0} Mcell/s.\n\n",
+            t.text, t.cell_updates[0], t.speed[0], t.speed[1]
         );
         for n in &t.notes {
             s += &format!("- {n}\n");
@@ -4402,6 +4437,42 @@ dir = "out/test"
         assert_eq!(unzip(&zip).len(), 6);
     }
 
+    /// The disk a way of running writes: the run's files once, per shot, with the gradient's
+    /// arrays, or the inversion's model alone.
+    #[test]
+    fn what_each_way_writes() {
+        let plan = vibe_rations::memory::preview(
+            &Config::from_toml(CONFIG).unwrap(),
+            vibe_rations::model::Files::Memory(&[]),
+        )
+        .unwrap();
+        let (run, model) = (plan.disk.total, plan.disk.model);
+        assert!(run > 0 && model > 0);
+        let w = |mode| written(&plan, mode);
+        assert_eq!(
+            w(Mode::Run),
+            Written {
+                total: run,
+                runs: 1,
+                model: false
+            }
+        );
+        let shots = w(Mode::Shots);
+        assert_eq!(
+            (shots.total, shots.runs),
+            (run * plan.sources as u64, plan.sources)
+        );
+        assert_eq!(w(Mode::Gradient(Rebuild::Reconstruct)).total, run + model);
+        assert_eq!(
+            w(Mode::Invert { reconstruct: None }),
+            Written {
+                total: model,
+                runs: 0,
+                model: true
+            }
+        );
+    }
+
     /// Eight bytes a step, as one at a time: any length, any start.
     #[test]
     fn checks_files_as_zip_does() {
@@ -4515,6 +4586,10 @@ dir = "out/test"
         assert!(readme.contains("    bash run.sh\n"));
         assert!(readme.contains("## How long\n\n"), "{readme}");
         assert!(readme.contains("Workstation CPU"), "{readme}");
+        assert!(
+            readme.contains("That is a forward run's work ("),
+            "{readme}"
+        );
         assert!(readme.contains("- `m/rho.npy`: "));
     }
 

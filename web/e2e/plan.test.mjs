@@ -438,6 +438,61 @@ async function downloadBundle(page) {
 
 const served25m = (name) => readFile(new URL(`../dist/examples/marmousi2/25m-central/${name}`, import.meta.url)).catch(() => null);
 
+test("the Disk card and what comes back follow the way chosen; the memory bars say what they measure", SLOW, () =>
+  withPage("plan-disk", { query: "?example=sphere-inversion" }, async (page) => {
+    await lib.waitReady(page);
+    await page.click("#tab-plan");
+    await page.selectOption("#plan-target", "ssh");
+    /// The Disk card for the way `mode`: its aside, total, rows' names and the fetch line.
+    const disk = async (mode) => {
+      await page.selectOption("#plan-mode", mode);
+      return page.evaluate(() => ({
+        aside: document.querySelector("#plan-disk-mode").textContent,
+        total: document.querySelector("#plan-disk-total").textContent,
+        rows: [...document.querySelectorAll("#plan-disk-rows dt")].map((dt) => dt.textContent),
+        fetch: document.querySelector("#plan-fetch").textContent,
+        browser: document.querySelector('#plan-memory-bars [data-place="browser"] .bar-what').textContent,
+      }));
+    };
+    const run = await disk("run");
+    const shots = await disk("shots");
+    const gradient = await disk("gradient");
+    const invert = await disk("invert");
+    for (const d of [run, shots, gradient, invert]) assert.equal(d.fetch, `Copied back over the network: ${d.total}`, JSON.stringify(d));
+    assert.equal(run.aside, "a forward run");
+    assert.ok(run.rows.includes("Traces") && !run.rows.includes("Model"), JSON.stringify(run));
+    assert.match(shots.aside, /^2 shots/);
+    assert.ok(shots.rows.includes("Each shot") && !shots.rows.includes("Model"), JSON.stringify(shots));
+    assert.ok(gradient.rows.includes("Traces") && gradient.rows.includes("Model"), JSON.stringify(gradient));
+    assert.deepEqual(invert.rows, ["Model"]);
+    // A forward run's files, twice them, with the gradient's arrays, the model alone.
+    assert.equal(new Set([run.total, shots.total, gradient.total, invert.total]).size, 4, JSON.stringify([run, shots, gradient, invert]));
+    // The browser's bar is a forward run's, said so under another way.
+    assert.equal(run.browser, "This browser");
+    assert.equal(invert.browser, "This browser (a forward run)");
+    // A GPU's bar where the place may have one.
+    await page.selectOption("#plan-mode", "run");
+    const gpuBar = async (target) => {
+      await page.selectOption("#plan-target", target);
+      return page.$$eval('#plan-memory-bars [data-place="gpu"]', (bars) => bars.length);
+    };
+    assert.equal(await gpuBar("ssh-gpu"), 1);
+    assert.equal(await gpuBar("here"), 1);
+    assert.equal(await gpuBar("mac"), 0);
+    assert.equal(await gpuBar("devcontainer"), 0);
+    // Each machine's name fits its select.
+    for (const id of await page.$$eval("#plan-profile option", (options) => options.map((o) => o.value))) {
+      await page.selectOption("#plan-profile", id);
+      const [text, room] = await page.$eval("#plan-profile", (select) => {
+        const ctx = document.createElement("canvas").getContext("2d");
+        ctx.font = getComputedStyle(select).font;
+        return [ctx.measureText(select.selectedOptions[0].text).width, select.clientWidth - 28];
+      });
+      assert.ok(text <= room, `${id}: ${text} px of words in ${room} px`);
+    }
+  }),
+);
+
 test("a plan that traps the page's WebAssembly says why in words, and the page plans and bundles after", SLOW, () =>
   withPage("plan-trap", { allow: /panicked at|capacity overflow/ }, async (page) => {
     await lib.waitReady(page);

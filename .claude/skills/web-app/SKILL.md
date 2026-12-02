@@ -109,9 +109,11 @@ solver…". Check:
 - **Plan:** shown for every configuration, one too large for the browser too: Accuracy
   (points per wavelength against the minimum, `#plan-ppw`, a badge enough / just enough /
   too coarse; `#plan-dt` as a share of the stable step; `#plan-steps`; the waves; the grid),
-  Memory (a bar per place, `data-place` browser, server, machine, gpu, red over its room),
-  Time (`#plan-time-text`, on the profile chosen), Disk (what a forward run writes, and
-  what comes back from another machine); the Run (mode), Where (target), Machine (host) and
+  Memory (a bar per place, `data-place` browser, server, machine, gpu, red over its room;
+  the browser's a forward run, said so under another way; no GPU for a Mac or the dev
+  container), Time (`#plan-time-text`, on the profile chosen), Disk (what the way chosen
+  writes, `written`: a forward run's files, once or per shot, a gradient's arrays besides,
+  or the model an inversion ends with; and what comes back from another machine); the Run (mode), Where (target), Machine (host) and
   Timed on (profile) choices and the file and flags, kept in localStorage; the steps by
   group with Copy buttons, "by hand" on those a script leaves out, warnings under them, and
   Copy all as script; the run (and inversion) on the page's server to follow or fetch; the
@@ -227,7 +229,10 @@ just web-e2e       # those, then the page in headless Chromium (about 1.5 min)
   where to put it said; a 3D run with live pictures off keeps this browser's speed (`vibe-rations.speed.<threads>`)
   for its profile, and what that key holds in another shape or out of range is as good as
   none (the page starts, plans and bundles, and measures); the choices outlast a reload; on a phone, light and dark, the tab fits
-  the width and its words keep 4.5:1 against what is behind them; Download bundle (.zip) of
+  the width and its words keep 4.5:1 against what is behind them; the Disk card's total,
+  rows and fetch line follow run, shots, gradient and invert, the browser's bar says "(a
+  forward run)" under an inversion, a GPU's bar is offered but on a Mac or in the dev
+  container, and each machine's name fits its select; Download bundle (.zip) of
   Marmousi2's central part over SSH holds the TOML, `marmousi2/25m-central/*.npy` (the
   served bytes), run.sh (its tmux line) and README.md, read back by its central directory;
   Marmousi2 2D opened as your own (its files under `mine/`, picked by file name) sets up
@@ -477,6 +482,10 @@ util.js's `writeText` only when their text changes; the status dot's pulse stops
   bundle (.zip) makes it (`plan.js`, `downloadBundle`) from the steps chosen and the profile
   timed on (this browser's measured one as an object), the model files from `files.js`,
   as `<stem>.zip`; why it can't be made shows under it (`#bundle-error`).
+- **What a way writes** (`written(plan, mode)` in config.js; `settings::written`): {total,
+  runs, model}: `run` the plan's `disk.total`, `run --shots` that per source, `gradient`
+  that and `disk.model` (grad_*.npy), `invert` `disk.model` alone (and inversion.json); the
+  Disk card and the fetch line show it. A bundle's README says "a forward run's work".
 - **Time estimates** (`profiles()` and `estimateTime(plan, mode, profile, watched)` in
   config.js; `settings::profiles` and `settings::estimate_time`): a range in seconds and its
   text ("20–25 min", "1 h 4 min – 1 h 17 min"; `settings::format_duration` never writes 60

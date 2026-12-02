@@ -355,10 +355,10 @@
                   <option value="ssh-gpu">Over SSH, on a GPU</option>
                 </select>
               </label>
-              <label class="field" id="plan-host-field">Machine
+              <label class="field wide" id="plan-host-field">Machine
                 <input id="command-target" spellcheck="false" autocomplete="off" placeholder="user@host, or the server's URL">
               </label>
-              <label class="field">Timed on
+              <label class="field wide">Timed on
                 <select id="plan-profile"></select>
               </label>
             </div>
@@ -397,7 +397,7 @@
                 <ul id="plan-time-notes" class="notes"></ul>
               </article>
               <article class="fact" id="plan-disk" aria-labelledby="plan-disk-title">
-                <header><h3 id="plan-disk-title">Disk</h3><span class="aside">a forward run</span></header>
+                <header><h3 id="plan-disk-title">Disk</h3><span id="plan-disk-mode" class="aside">a forward run</span></header>
                 <p class="headline"><strong id="plan-disk-total"></strong> written</p>
                 <dl id="plan-disk-rows" class="rows"></dl>
                 <p id="plan-fetch" class="detail" hidden></p>

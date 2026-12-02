@@ -1122,6 +1122,11 @@ canvas.misfit {
   min-width: 0;
 }
 
+/* The machines' names are long ("Workstation CPU (AVX2, 6 cores)"): the whole row. */
+.plan-choices .wide {
+  grid-column: 1 / -1;
+}
+
 .plan-flags {
   margin-bottom: 4px;
 }

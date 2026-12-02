@@ -451,6 +451,23 @@ pub fn estimate_time_json(plan: &str, mode: &str, profile: &str, watched: bool) 
     Ok(serde_json::to_string(&t)?)
 }
 
+/// What a way of running the planned run writes, as JSON ([`settings::Written`]: `{total,
+/// runs, model}`), from its `plan` (JSON, [`plan`]'s) and the `mode` (JSON, as
+/// [`estimate_time`] takes it).
+#[wasm_bindgen]
+pub fn written(plan: &str, mode: &str) -> Result<String, JsError> {
+    written_json(plan, mode).map_err(js)
+}
+
+/// [`written`]'s JSON, natively.
+pub fn written_json(plan: &str, mode: &str) -> Result<String> {
+    let plan: memory::Preview =
+        serde_json::from_str(plan).context("the plan must be plan's JSON")?;
+    let mode: serde_json::Value = serde_json::from_str(mode).context("the mode must be JSON")?;
+    let w = settings::written(&plan, settings::Mode::from_json(&mode)?);
+    Ok(serde_json::to_string(&w)?)
+}
+
 /// A zip to take the run of `config` away ([`settings::bundle`]), as the pieces the page joins
 /// ([`Bundle`]): under a directory named after `file`, the configuration as `file`, the model
 /// files it names from `files` at their paths, `run.sh` (the steps for `input`, JSON: what

@@ -4,7 +4,7 @@
 // the place chosen, with Copy buttons and the whole as a script. Shown for every
 // configuration, those far too large for a browser too. What it chooses is remembered here.
 
-import { browserMemory, bundle, commands, estimateTime, profiles, script, synthetic } from "./config.js";
+import { browserMemory, bundle, commands, estimateTime, profiles, script, synthetic, written } from "./config.js";
 import { files } from "./files.js";
 import { $, el, copy, download, formatBytes, formatBytesPair, formatCount } from "./util.js";
 
@@ -291,7 +291,7 @@ export function refreshPlan() {
   $("#plan-warnings").replaceChildren(...warnings.map((w) => el("li", { textContent: w })));
   if (plan) {
     showAccuracy(plan);
-    showMemoryBars(plan);
+    showMemoryBars(plan, place.target);
     showTime(plan);
     showDisk(plan, place.target.kind);
   }
@@ -357,15 +357,18 @@ function need(p, m = mode()) {
 }
 
 /// Bars of the memory needed against what each place has: this browser (a forward run, as the
-/// page sets it up), this page's server, the machine timed, and a GPU's for forward runs.
-function showMemoryBars(p) {
+/// page sets it up, said so under another way), this page's server, the machine timed, and a
+/// GPU's for forward runs where the place can have one (not a Mac or the dev container).
+function showMemoryBars(p, place) {
   const m = mode();
   const peak = need(p, m);
   const machine = profile();
   const browser = browserMemory(p);
   const forward = m === "run" || m === "shots";
   $("#plan-memory-mode").textContent = $("#plan-mode").selectedOptions[0]?.textContent.replace(/^A /, "a ") ?? "";
-  const bars = [{ what: "This browser", note: "a forward run, as the page sets it up", need: browser.peak, limit: browser.limit, id: "browser" }];
+  const bars = [
+    { what: forward ? "This browser" : "This browser (a forward run)", note: "a forward run, as the page sets it up", need: browser.peak, limit: browser.limit, id: "browser" },
+  ];
   const info = hooks.serverInfo();
   if (hooks.server() && info?.available && peak != null) bars.push({ what: "This page's server", note: "available now", need: peak, limit: info.available, id: "server" });
   if (machine.kind !== "browser" && peak != null) {
@@ -373,7 +376,7 @@ function showMemoryBars(p) {
     const what = machine.id === "apple-laptop" ? "The machine (a common size)" : "The machine";
     bars.push({ what, note: machine.name, need: peak, limit: machine.ram, id: "machine" });
   }
-  if (forward) {
+  if (forward && place.kind !== "mac" && place.kind !== "devcontainer") {
     const gpu = machine.gpu_memory ?? GPU_MEMORY;
     bars.push({ what: `A GPU (${+(gpu / GIB).toFixed(1)} GiB)`, note: "--gpu: the wavefield, material and layers on the card", need: p.memory.gpu_device, limit: gpu, id: "gpu" });
   }
@@ -417,27 +420,40 @@ function showTime(p) {
   $("#plan-time-notes").replaceChildren(...notes.map((n) => el("li", { textContent: n })));
 }
 
-/// What a forward run writes, and what comes back over the network from another machine.
+/// What the way chosen writes (config.js's written): a forward run's files, once or per shot,
+/// a gradient's arrays besides, or the model an inversion ends with; and what comes back over
+/// the network from another machine.
 function showDisk(p, place) {
   const d = p.disk;
-  $("#plan-disk-total").textContent = formatBytes(d.total);
+  const m = mode();
+  const w = written(p, m);
+  const gradient = m.kind === "gradient";
+  $("#plan-disk-mode").textContent =
+    w.runs > 1 ? `${w.runs} shots, a forward run's files each` : w.runs === 0 ? "the model it ends with" : gradient ? "the run and its gradient" : "a forward run";
+  $("#plan-disk-total").textContent = formatBytes(w.total);
+  const runs = w.runs > 0;
   const rows = [
-    ["Traces", d.traces, `${p.components.length} .npy file${p.components.length === 1 ? "" : "s"}, ${p.receivers} × ${p.samples.toLocaleString("en")}`],
-    ["Gathers", d.gathers, "PNG"],
-    ...d.snapshots.map((s) => [
-      "Snapshots",
-      s.bytes,
-      `${s.count} ${s.format.toUpperCase()} of ${s.field} ${s.plane === "volume" ? "in the volume" : `on ${s.plane}`}`,
-    ]),
-    ["Model", d.model, "vp, vs, ρ as .npy"],
-    ["run.json", d.run_json, "the settings and timings"],
+    ...(runs
+      ? [
+          ["Traces", d.traces, `${p.components.length} .npy file${p.components.length === 1 ? "" : "s"}, ${p.receivers} × ${p.samples.toLocaleString("en")}`],
+          ["Gathers", d.gathers, "PNG"],
+          ...d.snapshots.map((s) => [
+            "Snapshots",
+            s.bytes,
+            `${s.count} ${s.format.toUpperCase()} of ${s.field} ${s.plane === "volume" ? "in the volume" : `on ${s.plane}`}`,
+          ]),
+          ["run.json", d.run_json, "the settings and timings"],
+        ]
+      : []),
+    ...(w.runs > 1 ? [["Each shot", d.total, `the files above, in a directory per source, ${w.runs} of them`]] : []),
+    ...(w.model ? [["Model", d.model, gradient ? "grad_vp, grad_vs, grad_rho as .npy" : "vp, vs, ρ as .npy, and inversion.json"]] : []),
   ].filter(([, bytes]) => bytes > 0);
   $("#plan-disk-rows").replaceChildren(
     ...rows.flatMap(([what, bytes, detail]) => [el("dt", { textContent: what }), el("dd", { textContent: `${formatBytes(bytes)} · ${detail}` })]),
   );
   const remote = place === "server" || place === "ssh";
   $("#plan-fetch").hidden = !remote;
-  $("#plan-fetch").textContent = remote ? `Copied back over the network: ${formatBytes(d.total)}` : "";
+  $("#plan-fetch").textContent = remote ? `Copied back over the network: ${formatBytes(w.total)}` : "";
 }
 
 // ---------------------------------------------------------------------------- the steps

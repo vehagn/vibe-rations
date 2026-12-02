@@ -148,11 +148,14 @@ The configuration's TOML is the whole story, and four tabs work on it:
   size (one far beyond a browser too), as `vibe-rations plan` plans it: **Accuracy** (points
   per shortest wavelength against the minimum for its order and coefficients, the time step
   as a share of the stable one, the steps, the waves and the grid), **Memory** (a bar for
-  each place it could run: this browser, the page's run server, the machine chosen, a GPU's
-  8 GiB for forward runs; red where it doesn't fit), **Time** (a range on the machine chosen:
+  each place it could run: this browser (a forward run, as the page sets it up), the page's
+  run server, the machine chosen, a GPU's 8 GiB for forward runs where the place can have
+  one; red where it doesn't fit), **Time** (a range on the machine chosen:
   a workstation CPU, the dev container, an Apple-silicon laptop, a consumer GPU, or this
-  browser at the speed its own 3D runs reached, kept per thread count) and **Disk** (what a
-  forward run writes, and what comes back from another machine). Choose the way to run it
+  browser at the speed its own 3D runs reached, kept per thread count) and **Disk** (what
+  the way chosen writes: a forward run's files, once or per shot, with a gradient's three
+  arrays, or the model an inversion ends with; and what comes back from another machine).
+  Choose the way to run it
   (a forward run, each source as a shot, a gradient by strategy, the inversion) and where
   (this computer, a Mac natively under `caffeinate -i`, the dev container, a run server,
   over SSH in `tmux`, over SSH on a GPU), and it lists the steps, grouped prepare, plan,

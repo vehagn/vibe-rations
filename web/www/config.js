@@ -170,6 +170,13 @@ export const profiles = () => JSON.parse(wasm.profiles());
 export const estimateTime = (plan, mode, profile, watched = false) =>
   JSON.parse(wasm.estimateTime(JSON.stringify(plan), JSON.stringify(mode), typeof profile === "string" ? profile : JSON.stringify(profile), watched));
 
+/// What a way of running the planned run writes: {total (bytes, all of it: what comes back
+/// from another machine), runs (the forward runs whose files, the plan's disk.total each, it
+/// writes: 1, one per source for "shots", none for an inversion), model (whether it writes the
+/// model's three arrays besides, disk.model: a gradient's, or the model an inversion ends
+/// with)}. `plan` is plan()'s result, `mode` as estimateTime() takes it.
+export const written = (plan, mode) => JSON.parse(wasm.written(JSON.stringify(plan), JSON.stringify(mode)));
+
 /// A zip (a Blob) to take the run away: under a directory named after `file`, the
 /// configuration `text` as `file`, its model files from `files` ([name, Uint8Array] pairs or a
 /// Map, as plan() takes them) at the paths it names them by, run.sh (the commands() steps for
