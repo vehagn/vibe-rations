@@ -1,0 +1,20 @@
+# Error bars and cross-talk from the Hessian for the disk seen from all four sides, at the
+# homogeneous start (tests/hessian_posterior.rs, `edges_start`): the linearised posterior from
+# a low-rank Gauss–Newton Hessian, the eigenvectors' make-up, and the resolution of the
+# truth's anomaly.
+
+# Run on a Mac, natively: `just in mac && just in mac-test hessian_posterior`, then
+# `PATH=$PWD/out/mac:$PATH caffeinate -i python3 report/report.py run hessian/posterior-edges-start --no-build`.
+# On a Linux host without cargo, build in the dev container (`cargo build --release && cargo
+# test --release --test hessian_posterior --no-run`) and put target/release first on PATH.
+
+title = "Error bars and cross-talk from the Hessian: every side, at the start"
+tier = "heavy"
+needs = "about four and a half hours on ten cores"
+depends = ["tests/hessian_posterior.rs", "report/experiments/hessian/posterior.py", "report/reportlib"]
+
+[[command]]
+run = "python3 report/experiments/hessian/posterior.py run {raw} 0 edges_start"
+
+[[command]]
+run = "python3 report/experiments/hessian/posterior.py reduce {raw} {data} edges_start"

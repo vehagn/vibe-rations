@@ -106,6 +106,13 @@ hessian-poster name:
 hessian-disk name:
     cargo test --release --test hessian_disk -- --ignored --nocapture --exact {{ name }}
 
+# Error bars and cross-talk from the Hessian on the same disk, into out/hessian-posterior
+# (`just hessian-posterior edges_start`): the cases are `edges_start`, `edges_final`,
+# `top_start` and `top_final`. Hours each from all four sides.
+[group("check")]
+hessian-posterior name:
+    cargo test --release --test hessian_posterior -- --ignored --nocapture --exact {{ name }}
+
 # The reconstruction study: how far the forward wavefield rebuilt backwards drifts, in the
 # field and the gradient, by run length, order, time step and boundary, from the band around
 # the layers and inside a surface (about 20 minutes; `just drift surface` for the surface's).

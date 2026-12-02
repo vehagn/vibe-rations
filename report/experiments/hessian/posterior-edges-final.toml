@@ -1,0 +1,19 @@
+# Error bars and cross-talk from the Hessian for the disk seen from all four sides, at the
+# model L-BFGS reaches after 200 iterations at 20% (tests/hessian_posterior.rs, `edges_final`):
+# the linearised posterior from a low-rank Gauss–Newton Hessian against the inversion's actual
+# error.
+
+# The hosts have no cargo, so build in the dev container (`cargo build --release &&
+# cargo test --release --test hessian_posterior --no-run`) and run this on the host:
+# `PATH=$PWD/target/release:$PATH python3 report/report.py run hessian/posterior-edges-final --no-build`.
+
+title = "Error bars and cross-talk from the Hessian: every side, at L-BFGS's model"
+tier = "heavy"
+needs = "six to eight hours on six cores"
+depends = ["tests/hessian_posterior.rs", "report/experiments/hessian/posterior.py", "report/reportlib"]
+
+[[command]]
+run = "python3 report/experiments/hessian/posterior.py run {raw} 0 edges_final"
+
+[[command]]
+run = "python3 report/experiments/hessian/posterior.py reduce {raw} {data} edges_final"
