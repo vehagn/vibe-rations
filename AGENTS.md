@@ -189,6 +189,7 @@ tests/
   examples.rs    every example sets up without warnings
 examples/        annotated configurations; the marmousi2 ones need `just marmousi2`'s model
                  files, and loh1's reference solution comes from `examples/loh1/fetch.sh`
+                 and SW4, a second code to run it, from `examples/loh1/sw4.sh`
 ```
 
 ## Conventions
@@ -297,14 +298,20 @@ doesn't show.
   interface. (3) A record cut where the compared window ends is up to 2.2% of the peak off
   in its last samples (the time-dispersion transform's un-warp), so run a second longer
   than is compared. (4) The 12 × 14 × 5 km box gives the described 36 × 38 × 17 km box's
-  traces to 0.09%. (5) **The traces converge to 2–4% (L2) from the reference, 1–2% larger**,
-  cause unknown (the reference's processing or the solver's interface; an open question in
-  the log), so don't read an L2 misfit below about 3% there as the solver's error. The
-  reference file is SW4's (GPL): fetched and checked by SHA-256, never committed. Envelope
+  traces to 0.09%. (5) **The traces converge to 2–4% (L2) from the reference, 1–2% larger,
+  and so do a second code's** (SW4, `examples/loh1/sw4.sh`, the experiments
+  `benchmarks/loh1-sw4`, `loh1-sw4-fine` and `loh1-codes`; the log's 2026-12-02 entry).
+  The reference also holds a signal before any wave can arrive (1.6% of its radial norm), so
+  a part of the gap is the reference's: don't read an L2 misfit below about 4% there as
+  either code's error. SW4 needs 60-point super-grid layers (its default 30 moved its traces
+  by 1.0–1.7%). The reference file and SW4 are GPL: fetched (and built) into git-ignored
+  `data/loh1`, checked, never committed. The SW4 experiments are `solver = false`, so a
+  change to `src` leaves them current. Envelope
   and phase misfits are computed in `report/experiments/benchmarks/loh1.py` as ObsPy does,
   with the standard library (ObsPy's percentages to 0.01). `examples/loh1.toml`,
-  `fetch.sh` and `loh1.py` are what the experiments depend on: a change to any makes 90
-  minutes of report data stale, so settle them before a rerun.
+  `fetch.sh` and `loh1.py` are what the experiments depend on (the SW4 ones import
+  `loh1.py`): a change to any makes about four hours of report data stale, so settle them
+  before a rerun.
 - **The solver report** (`report/`, `just report`, 2026-11-28; `report/README.md` has the
   conventions). Its numbers, tables and figures come from experiments: a manifest of commands
   per experiment, the results reduced to small text files and committed with the commit,

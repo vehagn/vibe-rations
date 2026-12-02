@@ -6239,6 +6239,120 @@ and `{edges,top}_{2,20}_{gn5,newton5}` (0.6–4.5 hours each on one to three thr
 `disk_costs`; or the report's experiments
 `hessian/disk-edges` and `hessian/disk-top` (`report/experiments/hessian/disk.py` reduces them).
 
+## 2026-12-02 — LOH.1 run by SW4, a second code
+
+**Question.** The solver's LOH.1 traces converge to 2–4% (L2) from the frequency–wavenumber
+reference, and 1–2% larger (2026-11-30). Is that gap the solver's or the reference's? A
+second, independent code run on the same problem and measured the same way would tell them
+apart.
+
+**Method** (`examples/loh1/sw4.sh`, `report/experiments/benchmarks/loh1-sw4.py`,
+`report/experiments/benchmarks/loh1-codes.py`; the report's experiments
+`benchmarks/loh1-sw4`, `benchmarks/loh1-sw4-fine` and `benchmarks/loh1-codes`). SW4 v3.0
+(commit 13e6d43) solves the elastic wave equation in its second-order form with fourth-order
+finite differences on the nodes [@sjogreen2012], in double precision, with super-grid layers
+[@petersson2014] and optional finer grids near the top. `sw4.sh` clones it at the tag,
+checks the commit and builds it with MPI, BLAS and LAPACK (on Debian `libopenmpi-dev
+openmpi-bin liblapack-dev libblas-dev`; about a minute on 4 cores). It is under the GPL, so
+it is built in git-ignored `data/loh1/sw4` and never committed. Built here, it gives its own
+LOH.1 regression test's station to $2 \times 10^{-9}$. The inputs follow SW4's
+`examples/scec/LOH.1-h50.in` and `loh.1-h50-mr.in`: the layer and the half-space as blocks;
+on one grid a node on the interface with the moduli averaged harmonically and the density
+arithmetically (`block vp=4630.76 vs=2437.56 rho=2650 z1=999 z2=1001`, as SW4's input has
+it); with `refinement zmax=1000` the layer is a grid of half the spacing and the interface is
+the grids' boundary. The source is SW4's `Gaussian` moment function with `freq` $= 1/\sigma$
+and `t0` $= 6\sigma$: SW4 records displacement, so that is the velocity for a Gaussian moment
+rate, which the reference holds. The last station's three components are turned to radial
+and transverse, interpolated cubically to the reference's times and measured with
+`loh1.py`'s functions. Runs: `mpirun --oversubscribe -np 4` with `OMP_NUM_THREADS=1` (four
+OpenMP threads, or two ranks of two, were no faster).
+
+**Results: SW4's layers need 60 points.** Its default super-grid layer is 30 grid points.
+At 100 m the station's traces with 30 points differ from those with 60, in the same box, by
+1.63 / 1.11 / 1.01% (L2, radial / transverse / vertical), and by 1.00 / 0.58 / 0.59% with
+the sides 3 km further out. At 200 m, 30 points (6 km) differ from the box the test
+describes (36 × 38 × 17 km) by 1.70 / 1.54 / 0.96%, and 15 points (3 km, the width of 30 at
+100 m) by 16.6 / 9.7 / 11.2%. So it is the count of points that matters, not the width.
+With 60 points, SW4's box is the part of ours inside its layers at 50 m (10 × 12 × 4 km),
+with its layers outside: at 100 m that box's traces differ from a box 2 km wider on each
+side by 0.04 / 0.02 / 0.03%, and from the box the test describes by
+0.03 / 0.02 / 0.02%.
+
+**Results: the grids** (radial / transverse / vertical, in percent; wall times on the cloud
+container's 4 cores):
+
+| Grid | Points | Steps | Time | Memory | L2 | EM | PM |
+|---|---|---|---|---|---|---|---|
+| 100 m | 5.4 M | 596 | 281 s | 1.0 GiB | 46.4 / 43.0 / 30.4 | 12.5 / 7.1 / 7.3 | 8.4 / 9.2 / 3.8 |
+| 100 m, the box the test describes | 23.5 M | 596 | 1123 s | 4.0 GiB | 46.4 / 43.0 / 30.4 | 12.5 / 7.1 / 7.3 | 8.4 / 9.2 / 3.8 |
+| 50 m | 16.3 M | 1192 | 1572 s | 2.9 GiB | 14.1 / 23.1 / 8.9 | 4.4 / 3.9 / 2.9 | 3.0 / 4.6 / 1.3 |
+| 50 m in the layer, 100 m below | 9.3 M | 754 | 848 s | 2.0 GiB | 12.8 / 11.3 / 9.2 | 2.7 / 1.8 / 1.6 | 1.7 / 1.3 / 1.1 |
+| 25 m in the layer, 50 m below | 33.0 M | 1507 | 5096 s | 6.3 GiB | 5.4 / 4.1 / 3.4 | 2.5 / 1.3 / 1.0 | 1.1 / 0.9 / 0.8 |
+| *This solver,* 100 m | 0.87 M | | 18 s | | 29.6 / 20.2 / 18.5 | 10.4 / 4.2 / 4.7 | 4.6 / 4.0 / 3.0 |
+| *This solver,* 50 m | 6.8 M | | 260 s | | 9.9 / 7.0 / 7.0 | 4.1 / 2.0 / 2.0 | 1.5 / 1.2 / 1.1 |
+| *This solver,* 25 m | 54.2 M | 6654 | 2949 s | 4.6 GiB | 4.6 / 2.7 / 2.9 | 2.8 / 1.5 / 1.2 | 0.7 / 0.4 / 0.6 |
+
+Memory is the four ranks' summed resident set, sampled every 2 s. At 100 m, 2.1 points per
+shortest S wavelength by the solver's measure, neither code is in its range, and SW4's traces
+are 11.6 / 6.1 / 2.9% smaller than the reference.
+
+For SW4 too the interface decides the phase misfit. On one grid at 50 m, with a node on the
+interface holding averaged moduli, its PM is 3.0 / 4.6 / 1.3% against the solver's
+1.5 / 1.2 / 1.1%. With the layer on a grid of its own (50 m over 100 m) it is 1.7 / 1.3 /
+1.1%, about the solver's, and its EM 2.7 / 1.8 / 1.6% is below the solver's 4.1 / 2.0 / 2.0%. At
+its finest grid (25 m in the layer, 50 m below) mean EM 1.6 and PM 0.9%, against the
+solver's 1.8 and 0.6% at 25 m: about as accurate.
+
+**Results: the two codes against each other** (`benchmarks/loh1-codes`; L2 distances are
+normalised by the reference's norm, as the misfits are):
+
+- *Both are larger than the reference.* By the least-squares factor that scales the
+  reference onto a trace, SW4 at its finest grid is 1.66 / 1.41 / 1.14% larger, and the
+  solver at 25 m 2.16 / 1.57 / 0.77%. Extrapolated to zero spacing, the solver's limit (from
+  33.3 and 25 m, as a second-order error) is 1.84 / 1.56 / 0.97% larger. SW4's (from its two
+  refined grids) is 1.94 / 1.56 / 1.16% larger as a second-order error, and
+  1.72 / 1.44 / 1.14% as a fourth-order one.
+- *Their limits agree with each other better than with the reference.* They are
+  2.49 / 2.53 / 2.15% apart (L2; 2.48 / 1.97 / 2.21% with SW4's taken as fourth-order),
+  against 4.11 / 2.63 / 2.30% (the solver's) and 5.25 / 3.92 / 3.15% (SW4's) from the
+  reference. SW4's limit is the less certain: its two refined grids differ by
+  9.9 / 9.0 / 7.2%, against the solver's 2.0 / 1.6 / 1.5% between 33.3 and 25 m, so its
+  grids are not yet where one order of error dominates.
+- *At the finest grids they differ in their own ways*: 5.3 / 4.3 / 4.4% apart (L2) at 25 m,
+  and 11.1 / 17.9 / 8.0% between the two codes' single 50 m grids. Their differences from
+  the reference are alike only before the first arrival.
+- *The reference holds a signal before any wave can arrive.* No wave can reach the last
+  station, 10.2 km from the source, before 1.70 s (the half-space's P speed), and the
+  convolved arrival starts at about 1.9 s. Before 1.8 s both codes record at most 0.001% of
+  the reference's peak. The reference has a small pulse in all three components at the
+  source's peak (0.2–0.4 s) and then a radial part below zero
+  for more than a second, up to 1.05% of its peak (0.0157 m/s). The convolution spreads a
+  sample by $\pm 6\sigma = 0.36$ s, so this is in the file. Before 1.8 s the reference holds
+  1.56 / 0.51 / 0.31% of its norm, a floor under any code's L2 misfit.
+
+**Results: cost.** SW4 at 25 m over 50 m: 33.0 M points, 1507 steps of 6.6 ms, 5096 s,
+6.3 GiB (resident, four ranks), about 10 M point-steps a second. The solver at 25 m: 54.2 M
+nodes, 6654 steps, 2949 s, 4.6 GiB, about 120 M node-steps a second in single precision.
+SW4's scheme takes steps 4.4 times longer and its finer grid only where the layer is, so it
+needs 7.3 times fewer point-steps, and is still 1.7 times slower.
+
+**Decisions.** (1) The solver's LOH.1 limit is not its own alone: a second code tends to
+traces as much larger than the reference, and the reference holds a signal where no wave
+can be. Don't read an L2 misfit below about 4% there as either code's error. (2) SW4 runs
+with 60-point super-grid layers (`LAYER` in `loh1-sw4.py`) in the box of our interior.
+(3) The SW4 experiments and `loh1-codes` carry `solver = false` (a new manifest key in
+`report.py`), so a change to `src` leaves them current; they depend on `loh1.py`, the
+fetch and build scripts. (4) The section compares the codes; nothing in the solver changes.
+
+**The cloud container.** A detached SW4 run (`setsid nohup`) died when the cloud session's
+container was recycled at 02:05 UTC. Long runs there must stay attached to the session, under
+2 h each; fitting SW4's box to our interior is what let the finest grid fit (85 minutes).
+
+**Reproduce.** `examples/loh1/fetch.sh` and `examples/loh1/sw4.sh`, then `python3
+report/report.py run benchmarks/loh1-sw4` (64 minutes on 4 cores),
+`benchmarks/loh1-sw4-fine` (85 minutes, 6.3 GiB) and `benchmarks/loh1-codes` (seconds),
+which reads the committed traces of `benchmarks/loh1`, `loh1-fine` and both SW4 experiments.
+
 ## Open questions
 
 - **A test that discriminates the misfits.** The slow start (2026-11-21) left the deep model
@@ -6375,10 +6489,13 @@ and `{edges,top}_{2,20}_{gn5,newton5}` (0.6–4.5 hours each on one to three thr
   nodes) make a preconditioner that beats the illumination, which the diagonal alone did
   not (2026-11-27, "The Hessian").
 - **LOH.1's limit, and the plain damping's default.** The solver's traces converge to a few
-  percent from LOH.1's frequency–wavenumber reference, 1–2% larger (2026-11-30). Is it the
-  reference's (its sampling and processing), or the solver's (the interface after
-  band-limiting, the source)? A second reference would say: another code's converged
-  traces (SPECFEM3D, SW4), or the same solution recomputed. And the plain damping that
+  percent from LOH.1's frequency–wavenumber reference, 1–2% larger (2026-11-30), and SW4's
+  are as much larger (2026-12-02), so a part of it is the reference's. What in the
+  reference: the signal it holds before any wave can arrive (a pulse at the source's peak, a
+  slow radial drift), its 8 ms sampling, its processing? And where does the rest lie, since
+  the two codes' limits are still 2.4% apart? A code of another kind (SPECFEM3D's spectral
+  elements), or the solution recomputed by the frequency–wavenumber method, would say. And
+  the plain damping that
   keeps soft sediments stable changes the traces by 8% there, by reflecting the trapped
   surface waves: should
   `pml_sponge` follow the near-surface's $v_p/v_s$ instead of being on whenever there is a

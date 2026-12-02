@@ -1,0 +1,2 @@
+run,label,h,mpoints,steps,dt,gib,seconds,l2_r,em_r,pm_r,l2_t,em_t,pm_t,l2_v,em_v,pm_v,l2_mean,em_mean,pm_mean,scale_r,scale_t,scale_v
+m25,25 m in the layer, 50 m below,25,32.9702,1507,0.0066357,6.32333,5096.4,5.41924,2.4607,1.0849,4.10219,1.28683,0.868715,3.4011,1.04084,0.751043,4.30751,1.59612,0.901553,1.66355,1.41146,1.13704

@@ -6,11 +6,18 @@
 \providecommand{\loh}[1]{\valnum[round-mode=places,round-precision=1]{benchmarks/loh1/#1}}
 \providecommand{\lohfine}[1]{\valnum[round-mode=places,round-precision=1]{benchmarks/loh1-fine/#1}}
 \providecommand{\lohlimit}[1]{\valnum[round-mode=places,round-precision=1]{benchmarks/loh1-limit/#1}}
+% The same for SW4's runs and for the comparison of the two codes.
+\providecommand{\lohsw}[1]{\valnum[round-mode=places,round-precision=1]{benchmarks/loh1-sw4/#1}}
+\providecommand{\lohswfine}[1]{\valnum[round-mode=places,round-precision=1]{benchmarks/loh1-sw4-fine/#1}}
+\providecommand{\lohcodes}[1]{\valnum[round-mode=places,round-precision=1]{benchmarks/loh1-codes/#1}}
 \pgfplotstableset{misfit/.style={fixed, fixed zerofill, precision=1}}
 % The figures and tables of LOH.1 read its experiment's CSV files, and a missing one stops
 % the build. Without them the results are left out, and the text says so.
 \newif\ifbenchmarksloh
 \IfFileExists{\data/benchmarks/loh1/traces.csv}{\benchmarkslohtrue}{\benchmarkslohfalse}
+% SW4's part needs its two experiments and the comparison, which reads both.
+\newif\ifbenchmarkssw
+\IfFileExists{\data/benchmarks/loh1-codes/traces.csv}{\benchmarksswtrue}{\benchmarksswfalse}
 
 This section sets the solver beside results that other people have published. LOH.1 is a
 layer over a half-space with a published reference solution \citep{day2001}. On a
@@ -18,6 +25,11 @@ layer over a half-space with a published reference solution \citep{day2001}. On 
 \loh{h50_pm_mean}\%, averaged over the three components. On the \qty{100}{m} grid of the
 codes that first ran this geometry, its envelope misfit is \loh{narrow100_em_mean}\%. Four
 of those codes have 16--32\% on the variant of the test with attenuation.
+
+A second code, SW4, which we built and ran on LOH.1, agrees with the solver. On their
+finest grids its traces are \lohcodes{m25_excess_mean}\% larger than the reference on
+average, and the solver's are \lohcodes{h25_excess_mean}\%. The floor under the solver's
+misfit is therefore not the solver's alone.
 
 The solver's elastic inversions of Marmousi2 do not yet match the published ones. A control
 run shows that the soft seabed, which the published studies remove, is what separates them.
@@ -28,12 +40,12 @@ agreed on a reference answer, or where published studies report numbers to set o
 against.
 
 We first show the models that the comparisons use. Next, we run LOH.1 and measure the
-misfit to its reference solution, before we set that misfit beside those of published
-codes. Lastly, we compare our elastic inversions of Marmousi2 and our wavefield
-reconstruction with the published ones.
+misfit to its reference solution. We then run SW4 on the same test, and set both codes
+beside the misfits of published codes. Lastly, we compare our elastic inversions of
+Marmousi2 and our wavefield reconstruction with the published ones.
 
-Note that we have not run any other code ourselves. Every number of another code is the one
-its authors report.
+SW4 is the one other code that we have run ourselves. Every number of any other code is the
+one its authors report.
 
 \subsection{The models}
 \label{sec:benchmarks:models}
@@ -182,9 +194,10 @@ earthquake simulation codes \citep{day2001}. On the \qty{50}{m} grid of our exam
 solver matches its reference solution with envelope misfits of
 \loh{h50_em_t}--\loh{h50_em_r}\% and phase misfits of \loh{h50_pm_v}--\loh{h50_pm_r}\%.
 At \qty{25}{m} they are \lohfine{h25_em_v}--\lohfine{h25_em_r}\% and
-\lohfine{h25_pm_t}--\lohfine{h25_pm_r}\%. The test also shows that the plain damping of
-the solver's side layers must be switched off here, and that the sampling of the interface
-decides the phase misfit.
+\lohfine{h25_pm_t}--\lohfine{h25_pm_r}\%. A second code, SW4, converges to traces that
+are as much larger than the reference as the solver's. The test also shows that the plain
+damping of the solver's side layers must be switched off here, and that the sampling of the
+interface decides the phase misfit.
 
 The test has become a standard first test of such codes
 \citep[e.g.\ ][]{dumbser2006,petersson2014}. A strike-slip point source sits \qty{2}{km}
@@ -401,10 +414,11 @@ the reference by \lohlimit{order2_excess_r}\%, \lohlimit{order2_excess_t}\%, and
 \lohlimit{order2_excess_v}\% in amplitude. With an error of first order they differ more.
 \source{benchmarks/loh1-limit}
 
-The solver therefore converges to traces that lie a few per cent from the reference, and
-we have not found the cause. The box and the length of the record are checked below, and
-neither accounts for it. Note that the published misfits of
-\cref{tab:benchmarks:loh1-published} do not fall with the order of the method either.
+The solver therefore converges to traces that lie a few per cent from the reference. The
+box and the length of the record are checked below, and neither accounts for it. SW4,
+which we run further down, tends to traces that are as much larger than the reference.
+Note that the published misfits of \cref{tab:benchmarks:loh1-published} do not fall with
+the order of the method either.
 
 \pgfplotstableread{\data/benchmarks/loh1/grids.csv}\lohgrids
 \IfFileExists{\data/benchmarks/loh1-fine/grids.csv}{%
@@ -596,6 +610,166 @@ fourth-order stencils with Taylor coefficients, and no removal of the time error
 grid that the finite-difference codes of the original exercise had. Its mean envelope and
 phase misfits are \loh{order4_em_mean}\% and \loh{order4_pm_mean}\%, where the default
 scheme has \loh{narrow100_em_mean}\% and \loh{narrow100_pm_mean}\% on the same grid.
+
+\paragraph{A second code.}
+\ifbenchmarkssw
+An independent code finds the same excess over the reference. We ran SW4 on this test, and
+on its finest grid its traces are \lohcodes{m25_excess_r}\%, \lohcodes{m25_excess_t}\%, and
+\lohcodes{m25_excess_v}\% larger than the reference. The solver's traces at \qty{25}{m} are
+\lohcodes{h25_excess_r}\%, \lohcodes{h25_excess_t}\%, and \lohcodes{h25_excess_v}\% larger.
+The excess is therefore not the solver's. It lies in the reference, or in how we read it,
+which the two comparisons share.
+
+SW4 is the code of Petersson and Sjögreen, whose repository keeps the reference file. It
+solves the elastic wave equation in its second-order form with fourth-order finite
+differences on the nodes of a grid \citep{sjogreen2012}. Its absorbing layers are
+super-grid layers \citep{petersson2014}, and a finer grid may hold the top of the model.
+The script \file{examples/loh1/sw4.sh} fetches SW4 at its tag \code{v3.0}, checks the
+commit, and builds it. Built here, SW4 gives the output of its own LOH.1 regression test to
+within $2 \times 10^{-9}$.
+\begin{lstlisting}[style=shell]
+examples/loh1/sw4.sh   # SW4 v3.0 into data/loh1/sw4 (needs MPI, BLAS, LAPACK)
+python3 report/report.py run benchmarks/loh1-sw4 \
+  benchmarks/loh1-sw4-fine benchmarks/loh1-codes   # 65 and 85 min, then seconds
+\end{lstlisting}
+
+The experiments write SW4's inputs after its own LOH.1 examples, with the same source and
+station as ours. SW4 records displacement, and with a Gaussian moment function that is the
+velocity for a Gaussian moment rate, which the reference holds. We then measure SW4's traces
+with the script of this section, as we measure the solver's.
+
+Two settings differ from SW4's examples. The box is the part of ours that lies inside its
+absorbing layers at \qty{50}{m}, with SW4's layers outside it. These layers are 60 grid
+sizes thick, where SW4's default is 30. With 30, the traces at \qty{100}{m} differ from
+those with 60 by up to 1.6\%, as the research log records. With 60 they lie within
+\valnum[round-mode=places,round-precision=2]{benchmarks/loh1-sw4/s100_from_wide_r}\% of the
+traces in the box that the test describes.
+
+For SW4 too, the interface decides the phase misfit. SW4 runs on one grid at \qty{100}{m}
+and \qty{50}{m}, with a node on the interface that holds averaged moduli, as its own input
+sets it. It also runs with a grid of half the spacing in the layer, so that the interface
+is the boundary between the two grids (\cref{tab:benchmarks:loh1-sw4}). On one grid at
+\qty{50}{m} its phase misfits are \lohsw{s50_pm_r}\%, \lohsw{s50_pm_t}\%, and
+\lohsw{s50_pm_v}\%, and with the layer on its own grid \lohsw{m50_pm_r}\%,
+\lohsw{m50_pm_t}\%, and \lohsw{m50_pm_v}\%. The solver's on its \qty{50}{m} grid are
+\loh{h50_pm_r}\%, \loh{h50_pm_t}\%, and \loh{h50_pm_v}\%.
+
+\pgfplotstableread{\data/benchmarks/loh1-codes/sw4-runs.csv}\lohswruns
+\begin{table}[htb]
+  \centering\small
+  \setlength{\tabcolsep}{4.5pt}
+  \pgfplotstabletypeset[
+    columns={run,mpoints,seconds,l2_r,l2_t,l2_v,em_r,em_t,em_v,pm_r,pm_t,pm_v},
+    every head row/.style={
+      before row={\toprule
+        & & & \multicolumn{3}{c}{$E_2$ (\%)} & \multicolumn{3}{c}{EM (\%)}
+        & \multicolumn{3}{c}{PM (\%)} \\
+        \cmidrule(lr){4-6}\cmidrule(lr){7-9}\cmidrule(lr){10-12}},
+      after row=\midrule},
+    columns/run/.style={column name={Grid}, string type, column type=l,
+      string replace={s100}{\qty{100}{m}},
+      string replace={wide100}{\qty{100}{m}, large box},
+      string replace={s50}{\qty{50}{m}},
+      string replace={m50}{\qty{50}{m} over \qty{100}{m}},
+      string replace={m25}{\qty{25}{m} over \qty{50}{m}}},
+    columns/mpoints/.style={column name={Points ($10^6$)}, misfit},
+    columns/seconds/.style={column name={Time (s)}, fixed, precision=0,
+      1000 sep={\,}, min exponent for 1000 sep=4},
+    columns/l2_r/.style={column name={rad.}, misfit},
+    columns/l2_t/.style={column name={tra.}, misfit},
+    columns/l2_v/.style={column name={ver.}, misfit},
+    columns/em_r/.style={column name={rad.}, misfit},
+    columns/em_t/.style={column name={tra.}, misfit},
+    columns/em_v/.style={column name={ver.}, misfit},
+    columns/pm_r/.style={column name={rad.}, misfit},
+    columns/pm_t/.style={column name={tra.}, misfit},
+    columns/pm_v/.style={column name={ver.}, misfit},
+  ]{\lohswruns}
+  \caption{LOH.1 run by SW4, with the misfits of its velocity at the last station to the
+    reference over \valqty{benchmarks/loh1/window}{s}. Two spacings are a finer grid in the
+    layer over a coarser one below. The large box is the one the test describes. The times
+    are wall times on four cores. \source{benchmarks/loh1-sw4}
+    \source{benchmarks/loh1-sw4-fine} \source{benchmarks/loh1-codes}}
+  \label{tab:benchmarks:loh1-sw4}
+\end{table}
+
+On their finest grids the two codes are about as accurate. With \qty{25}{m} in the layer
+and \qty{50}{m} below, SW4's envelope and phase misfits average \lohswfine{m25_em_mean}\%
+and \lohswfine{m25_pm_mean}\%. The solver's at \qty{25}{m} average
+\lohfine{h25_em_mean}\% and \lohfine{h25_pm_mean}\%.
+
+SW4 is the slower code, though it updates fewer points less often. It takes
+\valqty[round-mode=places,round-precision=0]{benchmarks/loh1-sw4-fine/m25_seconds}{s} and
+\valqty[round-mode=places,round-precision=1]{benchmarks/loh1-sw4-fine/m25_gib}{GiB} for
+\lohswfine{m25_mpoints} million points and \val{benchmarks/loh1-sw4-fine/m25_steps} steps.
+The solver takes
+\valqty[round-mode=places,round-precision=0]{benchmarks/loh1-fine/h25_seconds}{s} and
+\valqty[round-mode=places,round-precision=1]{benchmarks/loh1-fine/h25_gib}{GiB} for
+\lohfine{h25_mcells} million nodes and \val{benchmarks/loh1-fine/h25_steps} steps. It
+computes in single precision, where SW4 computes in double.
+
+The two codes differ from the reference in their own ways (\cref{fig:benchmarks:loh1-codes}).
+Their traces at the finest grids are \lohcodes{h25_m25_r}\%, \lohcodes{h25_m25_t}\%, and
+\lohcodes{h25_m25_v}\% apart in the measure (\ref{eq:benchmarks:l2}). Only in the first
+seconds do they differ from the reference alike.
+
+Extrapolated to zero spacing, the two codes come closer to each other than to the
+reference. We extrapolate SW4's two refined grids as we did the solver's two finest, with
+an error of second order. SW4's limit is then \lohcodes{sw4_limit_excess_r}\%,
+\lohcodes{sw4_limit_excess_t}\%, and \lohcodes{sw4_limit_excess_v}\% larger than the
+reference, and the solver's \lohlimit{order2_excess_r}\%, \lohlimit{order2_excess_t}\%,
+and \lohlimit{order2_excess_v}\%. The two limits are \lohcodes{limits_mean}\% apart on
+average, and \lohcodes{ours_limit_l2_mean}\% and \lohcodes{sw4_limit_l2_mean}\% from the
+reference. SW4's limit is the less certain, since its two grids differ by
+\lohcodes{m25_between_mean}\%.
+
+No wave can reach the station before \valqty{benchmarks/loh1-codes/quiet}{s}, and both codes
+record nothing there. The reference holds a signal there, which is already in the file
+before we convolve it. All three parts show a small pulse at the time of the source's peak.
+The radial part then stays below zero for more than a second, by up to
+\lohcodes{quiet_peak_r}\% of its peak. That part alone is \lohcodes{quiet_l2_r}\% of the
+reference's norm, a floor under the radial misfit (\ref{eq:benchmarks:l2}) of any code.
+
+\pgfplotstableread{\data/benchmarks/loh1-codes/traces.csv}\lohcodestraces
+\begin{figure}[htb]
+  \centering
+  \begin{tikzpicture}
+    \begin{groupplot}[
+        group style={group size=1 by 3, vertical sep=0.7em, x descriptions at=edge bottom},
+        width=0.95\linewidth, height=0.24\linewidth,
+        xmin=0, xmax=9, xlabel={Time (s)},
+        scaled y ticks=base 10:2, ytick scale label code/.code={},
+      ]
+      \nextgroupplot[ylabel={Radial}, legend columns=2,
+        legend style={at={(0.5,1.04)}, anchor=south}]
+      \addplot[solver] table[x=t, y=h25_diff_r] {\lohcodestraces};
+      \addplot[vrorange, solid, line width=0.9pt] table[x=t, y=m25_diff_r] {\lohcodestraces};
+      \draw[black!50, densely dotted] (axis cs:\val{benchmarks/loh1-codes/quiet},-1)
+        -- (axis cs:\val{benchmarks/loh1-codes/quiet},1);
+      \legend{\vr{} at \qty{25}{m}, SW4 at \qty{25}{m} over \qty{50}{m}}
+      \nextgroupplot[ylabel={Transverse}]
+      \addplot[solver] table[x=t, y=h25_diff_t] {\lohcodestraces};
+      \addplot[vrorange, solid, line width=0.9pt] table[x=t, y=m25_diff_t] {\lohcodestraces};
+      \draw[black!50, densely dotted] (axis cs:\val{benchmarks/loh1-codes/quiet},-1)
+        -- (axis cs:\val{benchmarks/loh1-codes/quiet},1);
+      \nextgroupplot[ylabel={Vertical}]
+      \addplot[solver] table[x=t, y=h25_diff_v] {\lohcodestraces};
+      \addplot[vrorange, solid, line width=0.9pt] table[x=t, y=m25_diff_v] {\lohcodestraces};
+      \draw[black!50, densely dotted] (axis cs:\val{benchmarks/loh1-codes/quiet},-1)
+        -- (axis cs:\val{benchmarks/loh1-codes/quiet},1);
+    \end{groupplot}
+  \end{tikzpicture}
+  \caption{Each code's velocity at the last station less the reference, on its finest grid,
+    in units of \qty{e-2}{m/s}. The dotted line is the earliest time a wave can reach the station. Note that the two
+    differences agree before it, where the reference alone holds a signal.
+    \source{benchmarks/loh1-codes}}
+  \label{fig:benchmarks:loh1-codes}
+\end{figure}
+\else
+\pending{SW4's runs of LOH.1, which need the data of the experiments
+  \code{benchmarks/loh1-sw4}, \code{benchmarks/loh1-sw4-fine} and
+  \code{benchmarks/loh1-codes}}
+\fi
 
 \paragraph{Published codes.}
 \Cref{tab:benchmarks:loh1-published} collects the envelope and phase misfits that we have
@@ -825,15 +999,20 @@ LOH.1 is the one test here with a reference solution that is independent of the 
 The solver's misfit to it falls with the spacing, and on the grid of the original exercise
 it is below the misfits published for that exercise. Two caveats belong with this result.
 The published numbers are for the variant of the test with attenuation. The solver's
-traces also tend to a limit a few per cent from the reference, and we do not know whether
-the difference is the solver's or the reference's.
+traces also tend to a limit a few per cent from the reference.
+
+A second code settles a part of that limit. SW4 tends to traces that are as much larger
+than the reference, and the reference holds a signal before any wave can arrive. A part of
+the limit therefore lies in the reference. The two codes' limits are still
+\lohcodes{limits_mean}\% apart, and we do not know where the rest lies.
 
 Two things follow for the solver's users. The plain damping of the side layers should be
 switched off where a layer traps surface waves. A record should also run a little longer
 than the window that is compared. The inversions follow the same pattern as the published
 ones only on the hard seabed that those studies use.
 
-Three comparisons remain to be made. We have not run another code, e.g.\ SPECFEM3D or
-SOFI3D, on the same problem with the same measures. We have not run the tests of the
-exercise that need attenuation, which the solver does not model. Lastly, the inversion has
-not been run at the frequencies and on the hard seabed of the published Marmousi2 studies.
+Three comparisons remain to be made. SW4 is a finite-difference code like ours, and we
+have not run a code of another kind, e.g.\ the spectral elements of SPECFEM3D. We have not
+run the tests of the exercise that need attenuation, which the solver does not model.
+Lastly, the inversion has not been run at the frequencies and on the hard seabed of the
+published Marmousi2 studies.

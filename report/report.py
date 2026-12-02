@@ -96,7 +96,7 @@ class Experiment:
         self.manifest = manifest
         self.id = manifest.relative_to(EXPERIMENTS).with_suffix("").as_posix()
         spec = tomllib.loads(manifest.read_text())
-        unknown = set(spec) - {"title", "tier", "depends", "command", "needs"}
+        unknown = set(spec) - {"title", "tier", "depends", "command", "needs", "solver"}
         if unknown:
             raise SystemExit(f"{self.id}: unknown keys {sorted(unknown)}")
         self.title: str = spec["title"]
@@ -116,7 +116,12 @@ class Experiment:
             for p in [*manifest.parent.glob(manifest.stem + ".*"), manifest.with_suffix("")]
             if p.exists()
         )
-        self.depends: list[str] = [*ALWAYS, *beside, *spec.get("depends", [])]
+        # An experiment that runs another code and never this solver says `solver = false`,
+        # so that a change to the solver leaves its data current.
+        solver = spec.get("solver", True)
+        if not isinstance(solver, bool):
+            raise SystemExit(f"{self.id}: solver must be true or false")
+        self.depends: list[str] = [*(ALWAYS if solver else ()), *beside, *spec.get("depends", [])]
         self.data = DATA / self.id
         self.raw = RAW / self.id
 

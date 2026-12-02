@@ -944,7 +944,11 @@ reference solution (`examples/loh1/fetch.sh` fetches it). At the station 10 km f
 epicentre the envelope and phase misfits of Kristeková et al. (2006) are 2.0–4.1% and
 1.1–1.5% on the example's 50 m grid, and 1.2–2.8% and 0.4–0.7% at 25 m. The report's
 benchmarks section sets these beside published codes' (`just report-run benchmarks/loh1`;
-the research log's entry of 2026-11-30).
+the research log's entry of 2026-11-30). It also runs a second code on the same test, SW4
+(Sjögreen & Petersson 2012; `examples/loh1/sw4.sh` builds it). At their finest grids both
+codes' traces are larger than the reference by about the same, 1.1–1.7% for SW4 and
+0.8–2.2% for this solver, so a part of what remains is the reference's (the log's entry of
+2026-12-02).
 
 ## Towards elastic FWI
 

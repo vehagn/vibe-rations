@@ -1,0 +1,59 @@
+{
+  "experiment": "benchmarks/loh1-sw4-fine",
+  "title": "LOH.1 run by SW4 on a finer grid",
+  "tier": "heavy",
+  "commit": "24af601dc97e05bee1809ea20fb4c16868ec356e",
+  "commit_date": "2026-12-02T02:11:51+00:00",
+  "dirty": [],
+  "sources": {
+    "report/experiments/benchmarks/loh1-sw4-fine.toml": "9e9cde2541f517d4ac77d37e008535c9b5653b10",
+    "examples/loh1/fetch.sh": "d0611783a17e5535204a883ffbf8d2ebda3a821f",
+    "examples/loh1/sw4.sh": "e53815c3b596fa68700882c20593ff161a283f7e",
+    "report/experiments/benchmarks/loh1-sw4.py": "e079270309f95ce75fadb57c829a936c4f0d904d",
+    "report/experiments/benchmarks/loh1.py": "4b75c8878da46a03843d901bdff26f8d8dd9587c",
+    "report/reportlib": "33025e56347e91e721448b667d40a67e87b3cabf"
+  },
+  "date": "2026-12-02T03:37:09Z",
+  "machine": {
+    "label": "",
+    "cpu": "Intel(R) Xeon(R) Processor @ 2.10GHz",
+    "architecture": "x86_64",
+    "threads": 4,
+    "memory_gib": 15.7,
+    "system": "Linux 6.18.44-fc-v1098"
+  },
+  "toolchain": "rustc 1.99.1 (58cf8f9c3 2026-10-13)",
+  "commands": [
+    {
+      "run": "examples/loh1/fetch.sh",
+      "seconds": 0.0
+    },
+    {
+      "run": "examples/loh1/sw4.sh",
+      "seconds": 0.1
+    },
+    {
+      "run": "python3 report/experiments/benchmarks/loh1-sw4.py run report/build/raw/benchmarks/loh1-sw4-fine m25",
+      "seconds": 5096.4
+    },
+    {
+      "run": "python3 report/experiments/benchmarks/loh1-sw4.py reduce report/build/raw/benchmarks/loh1-sw4-fine report/data/benchmarks/loh1-sw4-fine m25",
+      "seconds": 4.7
+    }
+  ],
+  "seconds": 5101.2,
+  "files": {
+    "runs.csv": {
+      "bytes": 329,
+      "sha256": "504bc20015df31ed6ceb9ce02f311913ebf0ca97736105e307e48404b3f77feb"
+    },
+    "traces.csv": {
+      "bytes": 37963,
+      "sha256": "198dde6ba78e975b88f86f6579f98dacb7815d658edf9855642a3ccebbb152d1"
+    },
+    "values.json": {
+      "bytes": 570,
+      "sha256": "c67e590e0ec48d0f26dc8b52842cbcc882d15b8f1db555e2172a1129128d970e"
+    }
+  }
+}
