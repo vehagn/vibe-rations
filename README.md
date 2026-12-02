@@ -158,7 +158,8 @@ The configuration's TOML is the whole story, and four tabs work on it:
   run already started instead of starting another. A run server is started as `just
   remote-up` starts it, written out, so the steps need no checkout, on the port given, with
   `--threads` on the line that starts it; its run's results come back into `out/<name>`, as
-  over SSH. The page's own run on its server can be followed or
+  over SSH, and a line naming the run (`"${id:?…}"`) copied into a shell that didn't start it
+  says so (`vibe-rations remote HOST list` shows the ids). The page's own run on its server can be followed or
   fetched. For the inversion it gives its start and truth as two files with the same time
   step, layers and coefficients, and the commands that make the observed traces from the
   truth and invert them (`run --shots`, then `invert`), which give what the page gives.
@@ -583,7 +584,7 @@ done, step, speed and time left. To fire a run off and come back later:
 
 ```bash
 vibe-rations run big.toml --remote me@bigbox --detach      # prints the run's id
-vibe-rations remote me@bigbox list                          # progress and time left
+vibe-rations remote me@bigbox list                          # the ids, progress and time left
 vibe-rations remote me@bigbox fetch big-1795190000-1a2b     # its results, once done
 ```
 

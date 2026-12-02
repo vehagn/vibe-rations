@@ -462,8 +462,9 @@ pub struct Step {
 
 /// The run server's image, as `just remote-up` starts it.
 const IMAGE: &str = "ghcr.io/vehagn/vibe-rations:main";
-/// A run's id on the run server, as the run step keeps it in the shell.
-const ID: &str = "\"$id\"";
+/// A run's id on the run server, as the run step keeps it in the shell: one copied into
+/// another shell, where `id` isn't set, says so rather than sending an empty id.
+const ID: &str = "\"${id:?the id of the run, as remote list shows it}\"";
 
 /// The command lines that run a configuration saved as `file` without the page, in groups:
 /// `prepare` (build, start a server, copy files), `plan` (allocating nothing), `run`,
@@ -3363,7 +3364,7 @@ dir = "out/test"
         // into out/NAME, as over SSH.
         let server = steps(json!({ "file": "a.toml", "out": "out/a",
                                    "target": { "kind": "server", "host": "me@box" } }));
-        let id = "\"$id\"";
+        let id = "\"${id:?the id of the run, as remote list shows it}\"";
         assert_eq!(
             lines(&server)[1..],
             [
@@ -3727,9 +3728,10 @@ dir = "out/test"
 
     /// The run server's steps run without the checkout (run.sh wherever it is unzipped): the
     /// server started as `just remote-up` starts it, its container publishing the port the
-    /// run and the tunnel use.
+    /// run and the tunnel use. Copied into a shell where `id` isn't set, a line that names the
+    /// run says so and runs nothing.
     #[test]
-    fn the_run_servers_steps_need_no_checkout() {
+    fn the_run_servers_steps_need_no_checkout_and_name_their_run() {
         let there = Machine::new(
             "server",
             &[
@@ -3780,6 +3782,24 @@ dir = "out/test"
                 .read("docker.log")
                 .contains("docker start vibe-rations")
         );
+        let all = steps(json!({ "target": { "kind": "server", "host": "me@box" } }));
+        for s in all.iter().filter(|s| {
+            s.command.contains("attach")
+                || s.command.contains("fetch")
+                || s.command.contains("cancel")
+        }) {
+            let (ok, said) = there.bash(&s.command, &[]);
+            assert!(
+                !ok && said.contains("id: the id of the run"),
+                "{}: {said}",
+                s.command
+            );
+            let (ok, _) = there.bash(&s.command, &[("id", "run-1-ab")]);
+            assert!(ok, "{}", s.command);
+        }
+        let ran = there.read("vibe-rations.log");
+        assert_eq!(ran.lines().count(), 3, "{ran}");
+        assert!(ran.lines().all(|l| l.contains(" run-1-ab")), "{ran}");
     }
 
     /// More memory than the machine has, on its CPU or its GPU, is warned of on the run step.

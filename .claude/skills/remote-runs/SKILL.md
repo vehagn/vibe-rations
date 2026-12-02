@@ -113,8 +113,9 @@ fail the same way; a real browser doesn't.
   out (`ssh HOST '…; docker start vibe-rations 2>/dev/null || docker run … -p
   127.0.0.1:PORT:8088 …'`, so the steps and a bundle's run.sh need no checkout, and a
   `port` is published), `id=$(vibe-rations run --remote HOST --detach F)`, then `remote HOST
-  list|attach|fetch|cancel "$id"`, attach and fetch with `--out out/NAME` as over SSH (not
-  `out/<id>`), and the tunnel as `just tunnel` opens it (`ssh -N -L 8089:127.0.0.1:PORT`);
+  list|attach|fetch|cancel "${id:?…}"` (copied into a shell that didn't start the run,
+  bash says the id isn't set; the CLI refuses an empty id, naming `remote HOST list`),
+  attach and fetch with `--out out/NAME` as over SSH (not `out/<id>`), and the tunnel as `just tunnel` opens it (`ssh -N -L 8089:127.0.0.1:PORT`);
   `--gpu`, `--shots`, gradients and inversions over SSH in tmux instead (`--remote`
   conflicts with the first two, and takes forward runs only). With threads it writes the
   server's own line, `ssh HOST '… docker run … ghcr.io/vehagn/vibe-rations:main --threads N

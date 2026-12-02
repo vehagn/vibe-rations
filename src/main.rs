@@ -136,6 +136,16 @@ fn run() -> Result<()> {
             port,
             action,
         } => {
+            if let RemoteAction::Attach { id, .. }
+            | RemoteAction::Fetch { id, .. }
+            | RemoteAction::Cancel { id } = &action
+            {
+                ensure!(
+                    !id.trim().is_empty(),
+                    "the run's id is empty: `vibe-rations remote {target} list` shows the runs' \
+                     ids"
+                );
+            }
             let r = remote::connect(&target, port)?;
             match action {
                 RemoteAction::Info => println!("{}", serde_json::to_string_pretty(&r.info()?)?),

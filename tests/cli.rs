@@ -290,6 +290,21 @@ fn plans_billions_of_steps_and_refuses_what_no_run_takes() {
 }
 
 #[test]
+fn remote_refuses_an_empty_id_and_says_where_ids_are() {
+    // As a step copied into a shell where `id` isn't set sends it, before reaching any server.
+    for action in ["attach", "fetch", "cancel"] {
+        let out = vibe(&["remote", "http://127.0.0.1:9", action, ""]);
+        assert!(!out.status.success(), "{action}");
+        let says = stderr(&out);
+        assert!(
+            says.contains("the run's id is empty")
+                && says.contains("vibe-rations remote http://127.0.0.1:9 list"),
+            "{action}: {says}"
+        );
+    }
+}
+
+#[test]
 fn run_writes_traces_gathers_snapshots_and_settings() {
     let dir = scratch("run");
     let config = dir.join("tiny.toml");

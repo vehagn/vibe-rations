@@ -501,7 +501,7 @@ test("lists the commands and downloads the configuration", SLOW, () =>
       commands.some((c) => c.startsWith("id=$(vibe-rations run --remote ") && c.endsWith(` --detach ${file})`)),
       `no \`id=$(vibe-rations run --remote … --detach ${file})\` in ${JSON.stringify(commands)}`,
     );
-    assert.ok(commands.some((c) => /^vibe-rations remote \S+ attach "\$id" --out out\/\S+$/.test(c)), JSON.stringify(commands));
+    assert.ok(commands.some((c) => /^vibe-rations remote \S+ attach "\$\{id:\?[^"]+\}" --out out\/\S+$/.test(c)), JSON.stringify(commands));
     const [download] = await Promise.all([page.waitForEvent("download"), page.click("#download-toml")]);
     assert.equal(download.suggestedFilename(), file);
     assert.equal(await readFile(await download.path(), "utf8"), await page.inputValue("#editor"));
