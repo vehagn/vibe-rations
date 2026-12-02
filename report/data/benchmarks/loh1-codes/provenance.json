@@ -1,0 +1,44 @@
+{
+  "experiment": "benchmarks/loh1-codes",
+  "title": "LOH.1: this solver beside SW4",
+  "tier": "quick",
+  "commit": "79316fca77a98f7fa02c9bcffc4545a5fc347fab",
+  "commit_date": "2026-12-02T04:43:31+00:00",
+  "dirty": [],
+  "sources": {
+    "report/experiments/benchmarks/loh1-codes.py": "3881e12419bb7fd04c2c23e81d443f1978b65288",
+    "report/experiments/benchmarks/loh1-codes.toml": "4cc2e5419f9421864b4e2ad7c41a2576d15337e0",
+    "report/data/benchmarks/loh1/traces.csv": "8ab7a9267556ad85f6e598c47a27d1afa814b42d",
+    "report/data/benchmarks/loh1-fine/traces.csv": "d4ad393fa8eeb12558a4d03562484d7a65e5ccbd",
+    "report/data/benchmarks/loh1-sw4/traces.csv": "96721498f6abd797ce29cf40e1505111c3be87ee",
+    "report/data/benchmarks/loh1-sw4-fine/traces.csv": "1e563005c68f4378ab772fab313b186a42536c48",
+    "report/reportlib": "33025e56347e91e721448b667d40a67e87b3cabf"
+  },
+  "date": "2026-12-02T04:43:31Z",
+  "machine": {
+    "label": "",
+    "cpu": "Intel(R) Xeon(R) Processor @ 2.10GHz",
+    "architecture": "x86_64",
+    "threads": 4,
+    "memory_gib": 15.7,
+    "system": "Linux 6.18.44-fc-v1098"
+  },
+  "toolchain": "rustc 1.99.1 (58cf8f9c3 2026-10-13)",
+  "commands": [
+    {
+      "run": "python3 report/experiments/benchmarks/loh1-codes.py report/data/benchmarks report/data/benchmarks/loh1-codes",
+      "seconds": 0.1
+    }
+  ],
+  "seconds": 0.1,
+  "files": {
+    "traces.csv": {
+      "bytes": 89891,
+      "sha256": "b86df800aa4ce242ee0a08f61c35c743778724399b1cb311872c5f6e8ea45351"
+    },
+    "values.json": {
+      "bytes": 2315,
+      "sha256": "1944ba472027bb88283b01409dd8431bd9c5d9b521d17906c79159fde622df12"
+    }
+  }
+}
