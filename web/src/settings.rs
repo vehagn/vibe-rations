@@ -753,18 +753,34 @@ fn local(o: &Options, target: &Target) -> Vec<Step> {
         shell(&awake(program(o.arguments(gpu, o.threads, o.out)))),
         true,
     );
-    if place == Place::Devcontainer && o.file != quote(o.file) {
-        run.warning = Some(format!(
+    let mut warnings = Vec::new();
+    // Every word it hands `just in`: the file, where results go, the traces.
+    let odd: Vec<&str> = [
+        Some(o.file),
+        o.out,
+        matches!(o.mode, Mode::Gradient(_)).then_some(o.observed),
+        o.truth,
+    ]
+    .into_iter()
+    .flatten()
+    .filter(|w| *w != quote(w))
+    .collect();
+    if place == Place::Devcontainer && !odd.is_empty() {
+        warnings.push(format!(
             "`just in` passes words on unquoted: rename {} without spaces or quotes.",
-            o.file
+            odd.join(", ")
         ));
-    } else if target.gpu && o.mode.on_gpu() && !gpu {
-        run.warning = Some(match place {
+    }
+    if target.gpu && o.mode.on_gpu() && !gpu {
+        warnings.push(match place {
             Place::Mac => "A Mac has no NVIDIA GPU: this runs on its CPU.".into(),
             _ => "The dev container sees no GPU: this runs on its CPU.".into(),
         });
     } else if target.gpu && !o.mode.on_gpu() {
-        run.warning = Some(gpu_forward_only());
+        warnings.push(gpu_forward_only());
+    }
+    if !warnings.is_empty() {
+        run.warning = Some(warnings.join(" "));
     }
     steps.push(run);
     steps
@@ -3800,6 +3816,31 @@ dir = "out/test"
         let ran = there.read("vibe-rations.log");
         assert_eq!(ran.lines().count(), 3, "{ran}");
         assert!(ran.lines().all(|l| l.contains(" run-1-ab")), "{ran}");
+    }
+
+    /// `just in` hands the dev container every word unquoted: any with a space or a quote is
+    /// warned of, the file's, the results' and the traces' alike.
+    #[test]
+    fn the_dev_containers_odd_words_are_warned_of() {
+        let warning = |input: Json| -> Option<String> {
+            steps(input)
+                .into_iter()
+                .find(|s| s.group == "run")
+                .unwrap()
+                .warning
+        };
+        let input = json!({ "file": "a.toml", "target": "devcontainer", "out": "res dir",
+                            "mode": { "kind": "gradient", "observed": "obs all" } });
+        let w = warning(input.clone()).unwrap();
+        assert!(
+            w.contains("`just in` passes words on unquoted: rename res dir, obs all"),
+            "{w}"
+        );
+        let mut here = input.clone();
+        here["target"] = json!("here");
+        assert!(!warning(here).unwrap_or_default().contains("just in"));
+        let plain = json!({ "file": "a.toml", "target": "devcontainer", "out": "res" });
+        assert_eq!(warning(plain), None);
     }
 
     /// More memory than the machine has, on its CPU or its GPU, is warned of on the run step.
