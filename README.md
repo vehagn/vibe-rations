@@ -643,7 +643,8 @@ just in run examples/marmousi2/marmousi2.toml     # about a minute
 Three of them run in the web page too, which the image build includes them in:
 `examples/marmousi2-50m.toml`, the whole section decimated to 50 m (1 M nodes, 15 s on ten
 threads of an M1 Max), `examples/marmousi2-central.toml`, its central 6 km at 25 m (21 s),
-and `examples/marmousi2-2d.toml`, the same part in 2D (34 k nodes, a few seconds).
+and `examples/marmousi2-2d.toml`, the same part in 2D (34 k nodes, a few seconds on the
+command line, about 12 s on the web page, which draws it as it goes).
 
 `extrude` reads a 2D section as SEG-Y (IBM or IEEE floats), averages it over each node's
 cell (density arithmetically, $\rho v_p^2$ and $\rho v_s^2$ harmonically, the long-wave

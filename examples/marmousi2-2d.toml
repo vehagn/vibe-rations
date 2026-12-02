@@ -1,6 +1,7 @@
 # The central 6 km of Marmousi2 (Martin, Wiley & Marfurt 2006) at 25 m in 2D: the faults and
 # the anticline below them, under 450 m of water. An air gun in the water, a line source
-# along y here, fires into ocean-bottom nodes. Runs in a few seconds.
+# along y here, fires into ocean-bottom nodes. 159 million cell updates: a few seconds on the
+# command line, about three times as long on the web page, which draws it as it goes.
 #
 # Look for: the water wave turning into P and S waves at the seafloor, the S waves crawling
 # slowly through the soft sediments under it, and reflections off the faulted layers; in the

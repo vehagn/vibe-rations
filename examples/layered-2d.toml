@@ -1,5 +1,6 @@
 # A vertical force 100 m under 200 m of soft sediment, over two crustal layers, in 2D: the
-# model of layered.toml, 6 km wide. Runs in a few seconds.
+# model of layered.toml, 6 km wide. 120 million cell updates: a few seconds on the command
+# line, about three times as long on the web page, which draws it as it goes.
 #
 # Look for: surface waves trapped in the sediments. In the gather they come after the direct
 # P and S waves as a long train fanning out from the source, its longer periods ahead of the
