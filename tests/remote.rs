@@ -2,14 +2,18 @@
 //! the same results as local ones, outlast their clients, and outlast the server's restarts.
 
 use std::fs;
-use std::io::{BufRead, BufReader};
+use std::io::{BufRead, BufReader, Read, Write};
+use std::net::TcpStream;
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
 use std::time::{Duration, Instant};
 
+use vibe_rations::config::Config;
+use vibe_rations::memory;
+use vibe_rations::model::Files;
 use vibe_rations::npy;
 use vibe_rations::remote::{self, Remote};
-use vibe_rations::server::Phase;
+use vibe_rations::server::{self, Phase};
 
 const BIN: &str = env!("CARGO_BIN_EXE_vibe-rations");
 
@@ -176,6 +180,215 @@ fn uploads_model_files() {
         local_traces(&dir, &config)
     );
     fs::remove_dir_all(dir).unwrap();
+}
+
+/// `POST /api/plan` plans a configuration as `plan --json` does, allocating nothing: one in
+/// text, or in a form with the model files it names (as the page holds them), never read from
+/// the server's own disk; one larger than the server; and one that can't run, refused in
+/// set-up's words.
+#[test]
+fn plans_what_it_is_sent_without_setting_it_up() {
+    let dir = scratch("plan");
+    let server = Server::start(&dir.join("data"), None);
+    let post = |body: Vec<u8>, kind: &str| plan_request(&server, body, kind);
+    let here = |text: &str, base: &Path| {
+        let cfg = Config::from_toml(text).unwrap();
+        serde_json::to_value(memory::preview(&cfg, Files::Dir(base)).unwrap()).unwrap()
+    };
+    let text = "text/plain; charset=utf-8";
+    let (code, plan) = post(CONFIG.into(), text);
+    assert_eq!(code, 200, "{plan}");
+    assert_eq!(plan, here(CONFIG, &dir));
+    assert!(plan["memory"]["gradient"]["reconstruct"]["peak"].as_u64() > Some(0));
+
+    // Its model in files, sent in a form beside it, the bytes binary.
+    let (with_files, parts) = model_form(&dir, [24, 24, 20]);
+    let multipart = "multipart/form-data; boundary=b0undary";
+    let (code, plan) = post(form(&parts), multipart);
+    assert_eq!(code, 200, "{plan}");
+    assert_eq!(plan, here(&with_files, &dir));
+    assert_eq!(plan["vp_max"], 2412.0);
+    // A file left out is named; the server doesn't look for it on its own disk.
+    let (code, e) = post(
+        form(&[parts[0].clone(), parts[2].clone(), parts[3].clone()]),
+        multipart,
+    );
+    assert_eq!(code, 400);
+    assert!(error(&e).contains("model/vp.npy wasn't given"), "{e}");
+    // rho too, which sets no speed but which setting up reads.
+    let (code, e) = post(form(&parts[..3]), multipart);
+    assert_eq!(code, 400);
+    assert!(error(&e).contains("model/rho.npy wasn't given"), "{e}");
+    let (code, e) = post(with_files.clone().into(), text);
+    assert_eq!(code, 400);
+    assert!(error(&e).contains("wasn't given"), "{e}");
+
+    // Larger than the server: planned all the same.
+    let huge = CONFIG.replace("points = [24, 24, 20]", "points = [4000, 4000, 2000]");
+    let (code, plan) = post(huge.into(), text);
+    assert_eq!(code, 200, "{plan}");
+    assert!(plan["memory"]["run"]["peak"].as_u64().unwrap() > 1 << 40);
+    // What can't run is refused as setting it up would refuse it.
+    let off = CONFIG.replace(
+        "position = [120.0, 120.0, 60.0]",
+        "position = [120.0, 120.0, 600.0]",
+    );
+    let (code, e) = post(off.into(), text);
+    assert_eq!(code, 400);
+    assert!(error(&e).contains("off the grid"), "{e}");
+    // Nothing was set up.
+    assert!(server.client().runs().unwrap().is_empty());
+    drop(server);
+    fs::remove_dir_all(dir).unwrap();
+}
+
+/// What `POST /api/plan` refuses, each with a 400 that says why: a configuration that isn't
+/// TOML, or isn't UTF-8; a form without one, or two, or that doesn't parse; a model file that
+/// isn't an array, or is the wrong shape. And bodies: a large form planned as one from disk,
+/// and one over [`server::PLAN_LIMIT`] refused (413) before it is sent. The server answers
+/// on after them all.
+#[test]
+fn refuses_plans_it_cannot_read_and_takes_large_ones() {
+    let dir = scratch("plan-refused");
+    let server = Server::start(&dir.join("data"), None);
+    let post = |body: Vec<u8>, kind: &str| plan_request(&server, body, kind);
+    let multipart = "multipart/form-data; boundary=b0undary";
+    let refused = |(code, e): (u16, serde_json::Value), why: &str| {
+        assert_eq!(code, 400, "{e}");
+        assert!(error(&e).contains(why), "{why}: {e}");
+    };
+    refused(post(b"[grid\npoints = 3".to_vec(), "text/plain"), "TOML");
+    refused(post(Vec::new(), "text/plain"), "TOML");
+    refused(post(b"\xff\xfe[grid]".to_vec(), "text/plain"), "UTF-8");
+    refused(post(CONFIG.into(), "multipart/form-data"), "boundary");
+    refused(post(CONFIG.into(), multipart), "the form doesn't parse");
+    let (with_files, parts) = model_form(&dir, [24, 24, 20]);
+    refused(post(form(&parts[1..]), multipart), "no part named config");
+    let mut twice = parts.clone();
+    twice.push(parts[0].clone());
+    refused(post(form(&twice), multipart), "two parts named config");
+    let mut cut = form(&parts);
+    cut.truncate(cut.len() - 40);
+    refused(post(cut, multipart), "doesn't end");
+    let mut garbled = parts.clone();
+    garbled[1].1 = b"not an array".to_vec();
+    refused(post(form(&garbled), multipart), "reading model/vp.npy");
+    let (_, small) = model_form(&dir.join("small"), [24, 24, 19]);
+    let mut shaped = parts.clone();
+    shaped[2].1 = small[2].1.clone();
+    refused(post(form(&shaped), multipart), "model/vs.npy has shape");
+    drop(with_files);
+
+    // A large form: 3 × 22 MiB of model, planned as from its files on disk.
+    let (with_files, parts) = model_form(&dir.join("large"), [180, 180, 180]);
+    let body = form(&parts);
+    assert!(body.len() > 60 << 20);
+    let (code, plan) = post(body, multipart);
+    assert_eq!(code, 200, "{plan}");
+    let cfg = Config::from_toml(&with_files).unwrap();
+    let local = memory::preview(&cfg, Files::Dir(&dir.join("large"))).unwrap();
+    assert_eq!(plan, serde_json::to_value(local).unwrap());
+
+    // Over the limit: refused at once, without the body, which a client asking whether to
+    // send it (Expect: 100-continue, as curl does) is never told to send.
+    let len = server::PLAN_LIMIT + 1;
+    for expect in ["", "Expect: 100-continue\r\n"] {
+        let head = format!(
+            "POST /api/plan HTTP/1.1\r\nHost: x\r\nContent-Type: {multipart}\r\n\
+             Content-Length: {len}\r\n{expect}\r\n"
+        );
+        let answer = raw_request(&server.url, &head);
+        assert!(answer.starts_with("HTTP/1.1 413"), "{answer}");
+        assert!(answer.contains("vibe-rations plan"), "{answer}");
+    }
+    let (code, _) = post(CONFIG.into(), "text/plain");
+    assert_eq!(code, 200);
+    drop(server);
+    fs::remove_dir_all(dir).unwrap();
+}
+
+/// `POST /api/plan` with `body` as `kind`: the status and the JSON answer.
+fn plan_request(server: &Server, body: Vec<u8>, kind: &str) -> (u16, serde_json::Value) {
+    let agent: ureq::Agent = ureq::Agent::config_builder()
+        .http_status_as_error(false)
+        .build()
+        .into();
+    let mut r = agent
+        .post(format!("{}/api/plan", server.url))
+        .header("Content-Type", kind)
+        .send(&body[..])
+        .unwrap();
+    let code = r.status().as_u16();
+    let body = r.body_mut().read_to_string().unwrap();
+    let value = serde_json::from_str(&body).unwrap_or_else(|e| panic!("{e}: {body}"));
+    (code, value)
+}
+
+/// An error answer's message.
+fn error(answer: &serde_json::Value) -> &str {
+    answer["error"].as_str().unwrap_or("")
+}
+
+/// [`CONFIG`] on a grid of `points` with its model in files under `dir` (vp from 2400 m/s,
+/// vs from 1100, rho from 2000, each up to 12 more), and the form's parts that send them:
+/// the configuration, then vp, vs and rho.
+fn model_form(dir: &Path, points: [usize; 3]) -> (String, Vec<(String, Vec<u8>)>) {
+    let [nx, ny, nz] = points;
+    fs::create_dir_all(dir.join("model")).unwrap();
+    let text = CONFIG
+        .replace(
+            "points = [24, 24, 20]",
+            &format!("points = [{nx}, {ny}, {nz}]"),
+        )
+        .replace(
+            "[[model.layer]]\ntop = 0.0\nvp = 2000.0\nvs = 1000.0\nrho = 2000.0",
+            "[model.files]\nvp = \"model/vp.npy\"\nvs = \"model/vs.npy\"\nrho = \"model/rho.npy\"",
+        );
+    let mut parts = vec![("config".to_string(), text.clone().into_bytes())];
+    for (name, v) in [("vp", 2400.0f32), ("vs", 1100.0), ("rho", 2000.0)] {
+        let path = format!("model/{name}.npy");
+        let values: Vec<f32> = (0..nx * ny * nz).map(|i| v + (i % 13) as f32).collect();
+        npy::write(&dir.join(&path), &[nz, ny, nx], &values).unwrap();
+        parts.push((path.clone(), fs::read(dir.join(&path)).unwrap()));
+    }
+    (text, parts)
+}
+
+/// A `multipart/form-data` body of `parts`, its boundary `b0undary`, as curl sends files.
+fn form(parts: &[(String, Vec<u8>)]) -> Vec<u8> {
+    let mut body = Vec::new();
+    for (name, bytes) in parts {
+        body.extend_from_slice(
+            format!(
+                "--b0undary\r\nContent-Disposition: form-data; name=\"{name}\"; \
+                 filename=\"blob\"\r\nContent-Type: application/octet-stream\r\n\r\n"
+            )
+            .as_bytes(),
+        );
+        body.extend_from_slice(bytes);
+        body.extend_from_slice(b"\r\n");
+    }
+    body.extend_from_slice(b"--b0undary--\r\n");
+    body
+}
+
+/// What the server at `url` answers a request of `head` alone, its request line and headers,
+/// the body it announces never sent: the whole response, up to its JSON.
+fn raw_request(url: &str, head: &str) -> String {
+    let mut stream = TcpStream::connect(url.strip_prefix("http://").unwrap()).unwrap();
+    stream
+        .set_read_timeout(Some(Duration::from_secs(30)))
+        .unwrap();
+    stream.write_all(head.as_bytes()).unwrap();
+    let mut answer = Vec::new();
+    let mut byte = [0];
+    while !answer.ends_with(b"}") {
+        match stream.read(&mut byte) {
+            Ok(1) => answer.push(byte[0]),
+            _ => break,
+        }
+    }
+    String::from_utf8_lossy(&answer).into_owned()
 }
 
 /// The page's files carry ETags, and a browser revalidating one it has (the server sends

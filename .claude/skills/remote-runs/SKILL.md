@@ -93,6 +93,17 @@ fail the same way; a real browser doesn't.
   `gather`) keep coming, within `WATCH_WINDOW`. Don't add a flag clients must remember to
   clear.
 - **Results must match local runs bit for bit** (`a_remote_run_gives_what_a_local_one_does`).
+- **`POST /api/plan` plans what it is sent** (`memory::preview`, as `plan --json`):
+  the TOML as the body, or `multipart/form-data` (a browser's `FormData`, `curl -F
+  config=@run.toml -F 'm/vp.npy=@vp.npy'`) with the TOML in a part named `config` and each
+  model file in a part named as the TOML names it. It never reads the server's own disk
+  (`/api/estimate` resolves model files against `--data`, so fails for them) and allocates
+  no run, so it answers for runs larger than the server; 400 in set-up's words for one that
+  can't run, a model file missing (rho's too), or a form that doesn't parse.
+  `server::multipart` reads the form as it arrives, each part straight into its own buffer
+  (a 549 MiB form peaked at 921 MiB: the form, then vp and vs decoded). Bodies over
+  `server::PLAN_LIMIT` (1 GiB) get 413: before reading when Content-Length says so (curl,
+  waiting on `Expect: 100-continue`, sends nothing), else once the limit is passed.
 - A run's directory: `config.toml`, model files at their configured relative paths,
   `status.json`, `out/` (what `write_outputs` writes, plus `snapshots/`).
 
@@ -100,4 +111,6 @@ fail the same way; a real browser doesn't.
 
 `cargo test --release --test remote` starts real server processes on free ports: remote vs
 local traces, model-file uploads, pause/resume, reattach from a second connection, deletion,
-refusals, a restart, and a 2D run's one-node-thick planes drawn while it carries on.
+refusals, a restart, a 2D run's one-node-thick planes drawn while it carries on, and plans:
+sent as text or a form with model files, bad input refused, a 67 MiB form planned, and a 413
+before the body.

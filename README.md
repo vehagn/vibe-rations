@@ -578,6 +578,15 @@ for the run's status every 2 s instead of a section and a gather five times a se
 matters over a slow link; in the browser, the solver stops drawing. A page in a tab that
 can't be seen does the same until it is shown again.
 
+**Plans.** `POST /api/plan` answers as `vibe-rations plan --json` does, setting nothing up,
+so it plans runs larger than the server: send the TOML as the body (`curl --data-binary
+@run.toml localhost:8089/api/plan`), or a form with the TOML in a part named `config` and
+each model file in a part named as the TOML names it (`curl -F config=@run.toml -F
+'m/vp.npy=@m/vp.npy' -F 'm/vs.npy=@m/vs.npy' -F 'm/rho.npy=@m/rho.npy' …`). It never reads
+the server's own files. It holds what it is sent in memory while it plans, up to 1 GiB;
+more gets a 413, which curl gets before it has sent anything. Plan a larger model where its
+files are, with `vibe-rations plan`.
+
 **Headless runs.** The server counts a run as watched while someone asks for its pictures,
 and as headless once nobody has for 5 s: runs from the command line, and from the page with
 live pictures off or closed. A headless run draws no pictures and steps in chunks of about

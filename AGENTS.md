@@ -92,7 +92,8 @@ src/
   tdt.rs         the time-dispersion transform: pre-warped sources, un-warped traces
   receiver.rs    recording traces through PointOps
   section.rs     model files from 2D SEG-Y sections: cell averages, smoothing, extrusion along y
-  server.rs      `vibe-rations serve`: runs kept for clients that come and go, an HTTP API
+  server.rs      `vibe-rations serve`: runs kept for clients that come and go, an HTTP API;
+                 plans of what it is sent (POST /api/plan: TOML, or a form with model files)
   remote.rs      its client: submit, follow, fetch; an SSH tunnel through the system's ssh
   view.rs        sections and gathers of a live run, and an inversion of synthetic data stepped
                  a unit at a time with pictures of it (the browser and the server share it)
@@ -147,7 +148,8 @@ tests/
                  on the surface of a Poisson solid, and the survey that tests it; line.rs:
                  the 2D line explosion and line force
   cli.rs         the binary, run as a process
-  remote.rs      the server and client as processes: same results as local, reattach, restart
+  remote.rs      the server and client as processes: same results as local, reattach, restart,
+                 plans sent as text or a form, refused (400, 413) or large
   examples.rs    every example sets up without warnings
 examples/        annotated configurations; the marmousi2 ones need `just marmousi2`'s model files
 ```
