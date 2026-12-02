@@ -28,7 +28,7 @@ use crate::simulation::{
     self, Layout, RunInfo, Simulation, Timing, layout, min_points_per_wavelength, timing,
 };
 use crate::solver::{Band, BandSize};
-use crate::surface::{Surface, SurfaceSize};
+use crate::surface::Surface;
 
 /// One part of a run's memory.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -289,9 +289,14 @@ impl Plan {
     /// The memory of a gradient run that rebuilds the forward wavefield inside a surface
     /// `inset` nodes in from the layers ([`Strategy::Surface`]), with the observed traces:
     /// as [`Plan::reconstruction_memory`], but the surface's records, one more than the
-    /// segment's steps, and its operators instead of the band.
-    pub fn surface_memory(&self, segment: Option<usize>, inset: Option<usize>) -> Memory {
-        Memory::of(self.surface_parts(segment, inset, part("observed traces", self.trace_bytes())))
+    /// segment's steps, and its operators instead of the band. Refused, as the run refuses
+    /// it, where the surface doesn't fit inside the layers (every 2D grid).
+    pub fn surface_memory(&self, segment: Option<usize>, inset: Option<usize>) -> Result<Memory> {
+        Ok(Memory::of(self.surface_parts(
+            segment,
+            inset,
+            part("observed traces", self.trace_bytes()),
+        )?))
     }
 
     /// [`Plan::surface_memory`]'s parts, with `observed` traces.
@@ -300,14 +305,9 @@ impl Plan {
         segment: Option<usize>,
         inset: Option<usize>,
         observed: Part,
-    ) -> Vec<Part> {
+    ) -> Result<Vec<Part>> {
         let padded = self.padded_nodes();
-        // A surface that doesn't fit is refused by the run; counted, it holds nothing.
-        let size = Surface::size(&self.interior, self.free_surface, self.grid.halo, inset)
-            .unwrap_or(SurfaceSize {
-                values: 0,
-                operator_bytes: 0,
-            });
+        let size = Surface::size(&self.interior, self.free_surface, self.grid.halo, inset)?;
         let record = 4 * size.values;
         let k = reconstruction_segment(self.steps, self.checkpoint_bytes(), record, segment);
         let checkpoints = self.steps.div_ceil(k).saturating_sub(1);
@@ -334,16 +334,17 @@ impl Plan {
             ),
         ]);
         parts.extend(self.correlation_parts());
-        parts
+        Ok(parts)
     }
 
-    /// The memory of a gradient run that gets the forward wavefield back as `strategy` says.
-    pub fn strategy_memory(&self, strategy: Strategy) -> Memory {
-        match strategy {
+    /// The memory of a gradient run that gets the forward wavefield back as `strategy` says;
+    /// refused where the run would refuse it (a surface that doesn't fit).
+    pub fn strategy_memory(&self, strategy: Strategy) -> Result<Memory> {
+        Ok(match strategy {
             Strategy::Checkpoints { every } => self.gradient_memory(every),
             Strategy::Reconstruct { segment } => self.reconstruction_memory(segment),
-            Strategy::Surface { segment, inset } => self.surface_memory(segment, inset),
-        }
+            Strategy::Surface { segment, inset } => self.surface_memory(segment, inset)?,
+        })
     }
 
     /// Bytes a GPU run ([`crate::cuda`]) of `sources` sources holds on the device
@@ -513,7 +514,7 @@ pub fn estimate_gradient_with(cfg: &Config, base: &Path, strategy: Strategy) -> 
 /// [`estimate_gradient_with`] with the model's files from `files`, e.g. held in memory by a
 /// browser.
 pub fn estimate_gradient_in(cfg: &Config, files: Files, strategy: Strategy) -> Result<Memory> {
-    Ok(plan(cfg, files)?.strategy_memory(strategy))
+    plan(cfg, files)?.strategy_memory(strategy)
 }
 
 /// The memory an inversion of `cfg` (`invert`) would need ([`Plan::inversion_memory`]),
@@ -688,8 +689,11 @@ pub struct Memories {
     pub shot: Memory,
     /// `gradient`, by how it gets the forward wavefield back.
     pub gradient: Gradients,
-    /// `invert`, with the forward wavefield rebuilt or replayed; none without `[inversion]`.
+    /// `invert`, with the forward wavefield rebuilt or replayed; none without `[inversion]`,
+    /// or with one `invert` refuses.
     pub invert: Option<Inversions>,
+    /// Why `invert` refuses the `[inversion]` there is: the run's words.
+    pub invert_refused: Option<String>,
     /// `run --gpu`: bytes on the GPU. The wavefield, the material and the layers' memory (what
     /// it checks before it starts), the layers' profiles, the sponge, the sources' values and
     /// [`GPU_RECEIVER_BUFFER`] for the receivers' readings, the most they take; not the
@@ -704,8 +708,11 @@ pub struct Gradients {
     pub checkpoints: Memory,
     /// Rebuilt backwards from the band around the layers (`--reconstruct`).
     pub reconstruct: Memory,
-    /// Rebuilt inside a surface (`--surface`), approximately.
-    pub surface: Memory,
+    /// Rebuilt inside a surface (`--surface`), approximately; none where the surface doesn't
+    /// fit inside the layers (every 2D grid), which the run refuses.
+    pub surface: Option<Memory>,
+    /// Why `--surface` is refused, where it is: the run's words.
+    pub surface_refused: Option<String>,
 }
 
 /// An inversion's memory ([`estimate_inversion`]) and size.
@@ -797,38 +804,21 @@ pub fn preview(cfg: &Config, files: Files) -> Result<Preview> {
         }
     }
 
+    let surface = plan.surface_memory(None, None);
     let gradient = Gradients {
-        checkpoints: plan.strategy_memory(Strategy::Checkpoints { every: None }),
-        reconstruct: plan.strategy_memory(Strategy::Reconstruct { segment: None }),
-        surface: plan.strategy_memory(Strategy::Surface {
-            segment: None,
-            inset: None,
-        }),
+        checkpoints: plan.gradient_memory(None),
+        reconstruct: plan.reconstruction_memory(None),
+        surface_refused: surface.as_ref().err().map(|e| format!("{e:#}")),
+        surface: surface.ok(),
     };
-    let invert = match &cfg.inversion {
-        None => None,
-        Some(settings) => {
-            let with = |reconstruct: bool| {
-                let mut c = cfg.clone();
-                if let Some(i) = c.inversion.as_mut() {
-                    i.reconstruct = reconstruct;
-                }
-                inversion_memory(&c, grid, &timing)
-            };
-            let stages = settings.stages()?;
-            let preconditioned = |runs: usize| if settings.precondition { runs } else { 0 };
-            Some(Inversions {
-                reconstruct: with(true)?,
-                checkpoints: with(false)?,
-                reconstructs: settings.reconstruct,
-                shots: cfg.sources.len(),
-                iterations: stages.iter().map(|s| s.iterations).sum(),
-                stages: stages.len(),
-                receiver_runs: preconditioned(settings.receiver_runs),
-                hessian_probes: preconditioned(settings.hessian_probes),
-                unknowns: unknowns(cfg, &grid, settings),
-            })
-        }
+    // Planned apart: an [inversion] that `invert` would refuse leaves the run, which takes no
+    // notice of it, planned, and says why.
+    let (invert, invert_refused) = match &cfg.inversion {
+        None => (None, None),
+        Some(settings) => match inversions(cfg, grid, &timing, settings) {
+            Ok(i) => (Some(i), None),
+            Err(e) => (None, Some(format!("{e:#}"))),
+        },
     };
 
     let interior = plan.interior_nodes();
@@ -883,8 +873,39 @@ pub fn preview(cfg: &Config, files: Files) -> Result<Preview> {
             run,
             gradient,
             invert,
+            invert_refused,
         },
         disk,
+    })
+}
+
+/// An inversion's memory both ways and its size ([`Inversions`]), refused as setting it up
+/// refuses its `[inversion]` alone (`inversion::check_settings`).
+fn inversions(
+    cfg: &Config,
+    grid: Grid,
+    timing: &Timing,
+    settings: &InversionConfig,
+) -> Result<Inversions> {
+    let stages = crate::inversion::check_settings(settings, cfg.sources.len())?;
+    let with = |reconstruct: bool| {
+        let mut c = cfg.clone();
+        if let Some(i) = c.inversion.as_mut() {
+            i.reconstruct = reconstruct;
+        }
+        inversion_memory(&c, grid, timing)
+    };
+    let preconditioned = |runs: usize| if settings.precondition { runs } else { 0 };
+    Ok(Inversions {
+        reconstruct: with(true)?,
+        checkpoints: with(false)?,
+        reconstructs: settings.reconstruct,
+        shots: cfg.sources.len(),
+        iterations: stages.iter().map(|s| s.iterations).sum(),
+        stages: stages.len(),
+        receiver_runs: preconditioned(settings.receiver_runs),
+        hessian_probes: preconditioned(settings.hessian_probes),
+        unknowns: unknowns(cfg, &grid, settings),
     })
 }
 
@@ -977,8 +998,10 @@ impl Preview {
         rows.extend([
             (g.checkpoints.peak, "gradient".into()),
             (g.reconstruct.peak, "gradient --reconstruct".into()),
-            (g.surface.peak, "gradient --surface".into()),
         ]);
+        if let Some(surface) = &g.surface {
+            rows.push((surface.peak, "gradient --surface".into()));
+        }
         if let Some(i) = &m.invert {
             let (now, other) = if i.reconstructs {
                 (&i.reconstruct, &i.checkpoints)
@@ -1001,6 +1024,12 @@ impl Preview {
             };
             let label = if r == 0 { "memory" } else { "" };
             let _ = writeln!(s, "{label:<6}  {:>10}  {what}{over}", human(*bytes));
+        }
+        if let Some(why) = &g.surface_refused {
+            let _ = writeln!(s, "        {:>10}  gradient --surface: refused, {why}", "–");
+        }
+        if let Some(why) = &m.invert_refused {
+            let _ = writeln!(s, "        {:>10}  invert: refused, {why}", "–");
         }
         let _ = writeln!(
             s,
@@ -1866,18 +1895,25 @@ mod tests {
             let p = preview(&cfg, Files::Dir(here)).unwrap();
             let g = &p.memory.gradient;
             for (m, strategy) in [
-                (&g.checkpoints, Strategy::Checkpoints { every: None }),
-                (&g.reconstruct, Strategy::Reconstruct { segment: None }),
+                (Some(&g.checkpoints), Strategy::Checkpoints { every: None }),
                 (
-                    &g.surface,
+                    Some(&g.reconstruct),
+                    Strategy::Reconstruct { segment: None },
+                ),
+                (
+                    g.surface.as_ref(),
                     Strategy::Surface {
                         segment: None,
                         inset: None,
                     },
                 ),
             ] {
-                assert_eq!(*m, estimate_gradient_with(&cfg, here, strategy).unwrap());
+                assert_eq!(
+                    m,
+                    estimate_gradient_with(&cfg, here, strategy).ok().as_ref()
+                );
             }
+            assert!(g.surface.is_some() && g.surface_refused.is_none());
             let Some(inv) = &p.memory.invert else {
                 assert!(cfg.inversion.is_none());
                 continue;
@@ -1918,6 +1954,43 @@ mod tests {
                 inv.reconstruct.parts.last().unwrap().bytes
             );
         }
+    }
+
+    /// An `[inversion]` that `invert` would refuse leaves the run planned, which takes no notice
+    /// of it, as `check` and `run` take the configuration; the plan says why instead.
+    #[test]
+    fn an_inversion_invert_refuses_leaves_the_run_planned() {
+        let here = Path::new(".");
+        for (inversion, why) in [
+            (
+                "iterations = 5\n[[inversion.stage]]\niterations = 2",
+                "give the iterations of each [[inversion.stage]]",
+            ),
+            (
+                "precondition = true\nhessian_probes = 2\nreceiver_runs = 2",
+                "hessian_probes and receiver_runs exclude each other",
+            ),
+            ("parameters = []", "nothing to invert for"),
+        ] {
+            let text = format!("{BASE}\n[inversion]\nobserved = \"o\"\n{inversion}");
+            let cfg = Config::from_toml(&text).unwrap();
+            let p = preview(&cfg, Files::Dir(here)).unwrap();
+            assert_eq!(p.memory.invert, None, "{inversion}");
+            let refused = p.memory.invert_refused.clone().unwrap();
+            assert!(refused.contains(why), "{refused}");
+            // The run's figures are set-up's, as without the [inversion].
+            let sim = Simulation::new(&cfg, here).unwrap();
+            assert_eq!((p.dt, p.steps), (sim.info.dt, sim.info.steps));
+            assert_eq!(p.memory.run, sim.info.memory);
+            assert_eq!(p.memory.run, estimate(&cfg, here).unwrap());
+            assert!(
+                p.summary(None)
+                    .contains(&format!("invert: refused, {refused}"))
+            );
+        }
+        let text = format!("{BASE}\n[inversion]\nobserved = \"o\"\niterations = 2");
+        let p = preview(&Config::from_toml(&text).unwrap(), Files::Dir(here)).unwrap();
+        assert!(p.memory.invert.is_some() && p.memory.invert_refused.is_none());
     }
 
     /// A model far larger than this machine is planned at once, allocating nothing; counted in

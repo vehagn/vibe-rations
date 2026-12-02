@@ -60,18 +60,30 @@ fn plans_as_it_sets_up(path: &Path, cfg: &Config, sim: &Simulation, dir: &Path) 
     assert_eq!(p.memory.run, i.memory, "{name}");
     let g = &p.memory.gradient;
     for (m, strategy) in [
-        (&g.checkpoints, Strategy::Checkpoints { every: None }),
-        (&g.reconstruct, Strategy::Reconstruct { segment: None }),
+        (Some(&g.checkpoints), Strategy::Checkpoints { every: None }),
         (
-            &g.surface,
+            Some(&g.reconstruct),
+            Strategy::Reconstruct { segment: None },
+        ),
+        (
+            g.surface.as_ref(),
             Strategy::Surface {
                 segment: None,
                 inset: None,
             },
         ),
     ] {
-        let estimated = memory::estimate_gradient_with(cfg, dir, strategy).unwrap();
-        assert_eq!(*m, estimated, "{name}: {strategy:?}");
+        // A surface the run would refuse has no figure, and says why in the run's words.
+        let estimated = memory::estimate_gradient_with(cfg, dir, strategy);
+        if let Err(e) = &estimated {
+            assert_eq!(g.surface_refused, Some(format!("{e:#}")), "{name}");
+        }
+        assert_eq!(m, estimated.ok().as_ref(), "{name}: {strategy:?}");
+    }
+    assert_eq!(g.surface.is_none(), g.surface_refused.is_some(), "{name}");
+    // Every 2D grid has no room for one, nor Marmousi2's thin sections.
+    if p.is_2d {
+        assert!(g.surface.is_none(), "{name}");
     }
     assert_eq!(p.memory.invert.is_some(), cfg.inversion.is_some(), "{name}");
     if let Some(inv) = &p.memory.invert {

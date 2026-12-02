@@ -129,6 +129,10 @@ test("the time is said in s, min or h, never as 180 min", SLOW, () =>
     const longer = toml.replace(/^duration = 0\.6\b/m, "duration = 60.0").replace("points = [101, 1, 67]", "points = [901, 1, 601]");
     assert.notEqual(longer, toml);
     await typeAndPlan(page, longer, [901, 1, 601]);
+    // A 2D grid has no room for a surface inside its layers: that way is not offered, and says why.
+    const surface = await page.$eval('#plan-mode option[value="gradient-surface"]', (o) => ({ disabled: o.disabled, title: o.title }));
+    assert.ok(surface.disabled, "gradient --surface offered on a 2D grid");
+    assert.match(surface.title, /^Refused on this grid: the surface \d+ nodes in from the layers leaves no room/);
     const texts = [];
     for (const mode of ["run", "gradient", "gradient-reconstruct"]) {
       for (const profile of ["workstation", "devcontainer", "gpu", "this-browser"]) {

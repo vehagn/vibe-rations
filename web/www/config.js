@@ -77,8 +77,10 @@ export const modelFiles = (text) => wasm.Simulator.modelFiles(text);
 /// remove_time_dispersion, dt, dt_stable, courant, steps, duration, samples, sample_interval,
 /// points_per_wavelength, min_points_per_wavelength, max_frequency, dominant_frequency,
 /// slowest_wave, vp_max, cell_updates, sources, receivers, components, warnings, memory: {run,
-/// shot, gradient: {checkpoints, reconstruct, surface}, invert: null or {reconstruct,
-/// checkpoints, reconstructs, shots, iterations, unknowns}, gpu_device}, disk: {traces, gathers,
+/// shot, gradient: {checkpoints, reconstruct, surface (null where the run refuses it),
+/// surface_refused (why, or null)}, invert: null or {reconstruct, checkpoints, reconstructs,
+/// shots, iterations, stages, receiver_runs, hessian_probes, unknowns}, invert_refused (why
+/// `invert` refuses the [inversion] there is, or null), gpu_device}, disk: {traces, gathers,
 /// snapshots: [{field, plane, index, format, count, bytes}], run_json, model, total}}; each
 /// memory is {parts, resident, peak} in bytes. `files` holds the model files it names, as
 /// [name, bytes] pairs (a Map will do), bytes a Uint8Array. On the page's own thread, so it

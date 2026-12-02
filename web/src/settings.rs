@@ -1107,6 +1107,14 @@ fn double_quoted(command: &str) -> String {
 /// threads than cores, an inversion without `[inversion]` or rebuilding otherwise than it says.
 fn warn(steps: &mut [Step], o: &Options, target: &Target, plan: Option<&Preview>) {
     let mut found = Vec::new();
+    if let (Mode::Gradient(Rebuild::Surface), Some(why)) = (
+        o.mode,
+        plan.and_then(|p| p.memory.gradient.surface_refused.as_ref()),
+    ) {
+        found.push(format!(
+            "--surface is refused on this grid ({why}): leave it out, or take --reconstruct."
+        ));
+    }
     if let (Some(n), Some(cores)) = (o.threads, target.cores)
         && n > cores as u64
     {
@@ -1116,9 +1124,10 @@ fn warn(steps: &mut [Step], o: &Options, target: &Target, plan: Option<&Preview>
     }
     if let Some(p) = plan {
         match (o.mode, &p.memory.invert) {
-            (Mode::Invert { .. }, None) => {
-                found.push("The configuration has no [inversion] section to invert by.".into())
-            }
+            (Mode::Invert { .. }, None) => found.push(match &p.memory.invert_refused {
+                Some(why) => format!("invert refuses its [inversion]: {why}."),
+                None => "The configuration has no [inversion] section to invert by.".into(),
+            }),
             (
                 Mode::Invert {
                     reconstruct: Some(r),
@@ -1851,7 +1860,7 @@ impl Mode {
     }
 
     /// The memory it needs at most, from the plan; none for an inversion without
-    /// `[inversion]`.
+    /// `[inversion]`, or a gradient inside a surface that doesn't fit.
     pub fn peak(self, p: &Preview) -> Option<u64> {
         let m = &p.memory;
         Some(match self {
@@ -1859,7 +1868,7 @@ impl Mode {
             Mode::Shots => m.shot.peak,
             Mode::Gradient(Rebuild::Checkpoints) => m.gradient.checkpoints.peak,
             Mode::Gradient(Rebuild::Reconstruct) => m.gradient.reconstruct.peak,
-            Mode::Gradient(Rebuild::Surface) => m.gradient.surface.peak,
+            Mode::Gradient(Rebuild::Surface) => m.gradient.surface.as_ref()?.peak,
             Mode::Invert { reconstruct } => {
                 let i = m.invert.as_ref()?;
                 if reconstruct.unwrap_or(i.reconstructs) {
@@ -1960,6 +1969,11 @@ pub fn estimate_time(
         "a profile's speeds are [slowest, fastest], above 0, not {:?}",
         profile.speed
     );
+    if let (Mode::Gradient(Rebuild::Surface), Some(why)) =
+        (mode, &plan.memory.gradient.surface_refused)
+    {
+        bail!("gradient --surface is refused here: {why}");
+    }
     let mut notes = Vec::new();
     let gpu = profile.kind == "gpu";
     let mut speed = profile.speed;
@@ -1990,11 +2004,11 @@ pub fn estimate_time(
             Mode::Shots => (plan.sources as f64, plan.sources as f64),
             Mode::Gradient(r) => (g * rebuilt(r), 1.0),
             Mode::Invert { reconstruct } => {
-                let i = plan
-                    .memory
-                    .invert
-                    .as_ref()
-                    .context("an inversion needs an [inversion] section")?;
+                let i = match (&plan.memory.invert, &plan.memory.invert_refused) {
+                    (Some(i), _) => i,
+                    (None, Some(why)) => bail!("invert refuses its [inversion]: {why}"),
+                    (None, None) => bail!("an inversion needs an [inversion] section"),
+                };
                 let g = g * if reconstruct.unwrap_or(i.reconstructs) {
                     REBUILT
                 } else {
@@ -3402,6 +3416,57 @@ dir = "out/test"
             .warning
             .unwrap();
         assert!(w.contains("no [inversion]"), "{w}");
+        // One it would refuse says why, and has no time.
+        let text = format!("{CONFIG}\n[inversion]\nobserved = \"o\"\nparameters = []\n");
+        let refused = planned(&text);
+        let invert = Mode::Invert { reconstruct: None };
+        let e = estimate_time(&refused, invert, &profile("workstation").unwrap(), false);
+        assert!(e.unwrap_err().to_string().contains("nothing to invert for"));
+        let w = steps(json!({ "mode": "invert", "plan": refused }))
+            .into_iter()
+            .find(|s| s.group == "run")
+            .unwrap()
+            .warning
+            .unwrap();
+        assert!(
+            w.contains("invert refuses its [inversion]: nothing to invert for"),
+            "{w}"
+        );
+    }
+
+    /// A 2D grid has no room for a surface inside its layers: `gradient --surface` there has
+    /// no memory or time, and its step says the run refuses it.
+    #[test]
+    fn a_surface_the_run_refuses_is_neither_counted_nor_timed() {
+        let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("../examples/explosion-2d.toml");
+        let plan = planned(&std::fs::read_to_string(path).unwrap());
+        let g = &plan.memory.gradient;
+        assert_eq!(g.surface, None);
+        let why = g.surface_refused.clone().unwrap();
+        assert!(why.contains("leaves no room"), "{why}");
+        let surface = Mode::Gradient(Rebuild::Surface);
+        assert_eq!(surface.peak(&plan), None);
+        let e = estimate_time(&plan, surface, &profile("workstation").unwrap(), false)
+            .unwrap_err()
+            .to_string();
+        assert!(e.contains(&why), "{e}");
+        let w = steps(json!({
+            "mode": { "kind": "gradient", "strategy": "surface" },
+            "plan": plan,
+        }))
+        .into_iter()
+        .find(|s| s.group == "run")
+        .unwrap()
+        .warning
+        .unwrap();
+        assert!(
+            w.contains("--surface is refused") && w.contains(&why),
+            "{w}"
+        );
+        // The others are, and a 3D grid's surface too.
+        assert!(Mode::Gradient(Rebuild::Reconstruct).peak(&plan).is_some());
+        let roomy = planned(CONFIG).memory.gradient;
+        assert!(roomy.surface.is_some() && roomy.surface_refused.is_none());
     }
 
     /// The files in a zip, from its central directory, each checked against its local header

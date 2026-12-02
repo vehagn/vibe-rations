@@ -261,7 +261,10 @@ export function refreshPlan() {
   $("#plan-error").hidden = !planned?.error;
   $("#plan-error-text").textContent = planned?.error ?? "";
   $("#plan-facts").hidden = !plan;
-  $("#plan-warnings").replaceChildren(...(plan?.warnings ?? []).map((w) => el("li", { textContent: w })));
+  // With the run's warnings, why the way chosen is refused, if it is.
+  const refused = $("#plan-mode").value === "invert" ? plan?.memory.invert_refused : null;
+  const warnings = [...(plan?.warnings ?? []), ...(refused ? [`invert refuses its [inversion]: ${refused}`] : [])];
+  $("#plan-warnings").replaceChildren(...warnings.map((w) => el("li", { textContent: w })));
   if (plan) {
     showAccuracy(plan);
     showMemoryBars(plan);
@@ -273,16 +276,19 @@ export function refreshPlan() {
 }
 
 /// The ways the configuration can be run: as shots with more than one source, inverted with an
-/// [inversion]. One that can't falls back to a forward run.
+/// [inversion], a gradient inside a surface where one fits. One that can't falls back to a
+/// forward run; why, in its title. An [inversion] `invert` refuses stays offered, its steps
+/// and time saying why.
 function offerModes(plan) {
   const select = $("#plan-mode");
-  const can = {
-    shots: hooks.sources() > 1,
-    invert: Boolean(plan ? plan.memory.invert : hooks.inversion()),
+  const why = {
+    shots: hooks.sources() > 1 ? null : "One source: a run is its one shot",
+    invert: (plan ? plan.memory.invert || plan.memory.invert_refused : hooks.inversion()) ? null : "The configuration has no [inversion]",
+    "gradient-surface": plan?.memory.gradient.surface_refused ? `Refused on this grid: ${plan.memory.gradient.surface_refused}` : null,
   };
   for (const option of select.options) {
-    option.disabled = can[option.value] === false;
-    option.title = option.disabled ? (option.value === "shots" ? "One source: a run is its one shot" : "The configuration has no [inversion]") : "";
+    option.disabled = Boolean(why[option.value]);
+    option.title = why[option.value] ?? "";
   }
   if (select.selectedOptions[0]?.disabled) select.value = "run";
 }
@@ -321,7 +327,7 @@ function need(p, m = mode()) {
   const memory = p.memory;
   if (m === "run") return memory.run.peak;
   if (m === "shots") return memory.shot.peak;
-  if (m.kind === "gradient") return memory.gradient[m.strategy].peak;
+  if (m.kind === "gradient") return memory.gradient[m.strategy]?.peak ?? null;
   const i = memory.invert;
   return i ? (i.reconstructs ? i.reconstruct.peak : i.checkpoints.peak) : null;
 }
@@ -337,7 +343,7 @@ function showMemoryBars(p) {
   $("#plan-memory-mode").textContent = $("#plan-mode").selectedOptions[0]?.textContent.replace(/^A /, "a ") ?? "";
   const bars = [{ what: "This browser", note: "a forward run, as the page sets it up", need: browser.peak, limit: browser.limit, id: "browser" }];
   const info = hooks.serverInfo();
-  if (hooks.server() && info?.available) bars.push({ what: "This page's server", note: "available now", need: peak, limit: info.available, id: "server" });
+  if (hooks.server() && info?.available && peak != null) bars.push({ what: "This page's server", note: "available now", need: peak, limit: info.available, id: "server" });
   if (machine.kind !== "browser" && peak != null) {
     // Its memory, as the profile gives it (a laptop's is a common size, not measured).
     const what = machine.id === "apple-laptop" ? "The machine (a common size)" : "The machine";

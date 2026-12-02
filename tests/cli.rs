@@ -141,6 +141,13 @@ fn plan_answers_where_check_is_refused() {
     for what in ["gradient --reconstruct", "run --gpu", "run writes"] {
         assert!(text.contains(what), "no {what} in\n{text}");
     }
+    // A 2D grid has no room for a surface inside its layers: no figure, but why.
+    let out = vibe(&["plan", "examples/explosion-2d.toml"]);
+    let text = String::from_utf8_lossy(&out.stdout).into_owned();
+    assert!(out.status.success(), "{}", stderr(&out));
+    let surface: Vec<&str> = text.lines().filter(|l| l.contains("--surface")).collect();
+    assert_eq!(surface.len(), 1, "{text}");
+    assert!(surface[0].contains("–  gradient --surface: refused, the surface"), "{text}");
     // As JSON, the steps `check` sets up.
     let out = vibe(&["plan", "--json", "examples/explosion.toml"]);
     assert!(out.status.success(), "{}", stderr(&out));

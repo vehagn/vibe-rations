@@ -379,14 +379,17 @@ it writes:
 memory     170 MiB  run
           4.56 GiB  gradient
           2.44 GiB  gradient --reconstruct
-           568 MiB  gradient --surface
+                 –  gradient --surface: refused, the surface 4 nodes in from the layers leaves no room inside along y
            215 MiB  run --gpu: on the GPU, at most
             15 GiB  available now
 disk      8.61 MiB  run writes, at most: traces 3.11 MiB, gathers 2.34 MiB, snapshots 3.16 MiB, run.json 1.96 KiB
 ```
 
 That is `examples/marmousi2-central.toml`. With several sources it adds `run --shots` (one
-shot at a time), and with an `[inversion]` both ways of inverting. On the GPU the run holds
+shot at a time), and with an `[inversion]` both ways of inverting. What a run would refuse
+has no figure but says why, as above: a surface with no room inside the layers (every 2D grid,
+and Marmousi2's thin slices), or an `[inversion]` that `invert` refuses (the run itself takes
+no notice of it). On the GPU the run holds
 its wavefield, material and layers there, and up to 64 MiB of the receivers' readings before
 it fetches them. The traces' and `.npy` snapshots' sizes are exact; PNGs are counted
 uncompressed, which they seldom come near. `--json` prints it all for programs

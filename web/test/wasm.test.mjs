@@ -321,9 +321,11 @@ test("plan gives a run's plan, allocating nothing, in memory::Preview's shape", 
     assert.ok(p.points_per_wavelength >= p.min_points_per_wavelength);
     assert.deepEqual(p.warnings, []);
     assert.deepEqual(p.components, ["vx", "vz"]);
-    assert.deepEqual(Object.keys(p.memory).sort(), ["gpu_device", "gradient", "invert", "run", "shot"]);
-    assert.deepEqual(Object.keys(p.memory.gradient).sort(), ["checkpoints", "reconstruct", "surface"]);
-    for (const m of [p.memory.run, p.memory.shot, ...Object.values(p.memory.gradient)]) {
+    assert.deepEqual(Object.keys(p.memory).sort(), ["gpu_device", "gradient", "invert", "invert_refused", "run", "shot"]);
+    assert.deepEqual(Object.keys(p.memory.gradient).sort(), ["checkpoints", "reconstruct", "surface", "surface_refused"]);
+    assert.equal(p.memory.gradient.surface_refused, null);
+    assert.equal(p.memory.invert_refused, null);
+    for (const m of [p.memory.run, p.memory.shot, p.memory.gradient.checkpoints, p.memory.gradient.reconstruct, p.memory.gradient.surface]) {
       assert.deepEqual(Object.keys(m).sort(), ["parts", "peak", "resident"]);
     }
     // The memory line's estimate is the run's (it writes no volume snapshot).
