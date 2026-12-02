@@ -2,77 +2,77 @@
   "experiment": "hessian/between-nodes",
   "title": "The Hessian between the nodes of a column under a source",
   "tier": "study",
-  "commit": "2cdd375005d7f5f511576b4efd8757465c5c0ada",
-  "commit_date": "2026-12-01T21:55:30+00:00",
+  "commit": "0765d7de3591647b74a02b18639839a116a560e3",
+  "commit_date": "2026-12-02T05:56:47+00:00",
   "dirty": [],
   "sources": {
     "src": "c34adef81ffa77caa8da7daeee723bbc5979aaf0",
     "Cargo.toml": "ba6a5938932989d0bd44503b44c3337394835fd5",
     "Cargo.lock": "baae44c805479602680493328009c714cf16981e",
     "rust-toolchain.toml": "16b999867609bbdf6a9de66fae29f9460fc9ec8b",
-    "report/experiments/hessian/between-nodes.py": "7322b52eb90ad523dea5cac72d6f82573007b635",
+    "report/experiments/hessian/between-nodes.py": "cf779ffc2acc8ec0512ec17e99229863646708fb",
     "report/experiments/hessian/between-nodes.toml": "b92be38e82ce9ce7bb17ae9816b908956516a79f",
     "tests/hessian_poster.rs": "a1486fa0f1e6626a61dc6f75a2b2a18fd76c595f",
     "tests/common": "6fb0a911d5c7ed727a3ad4a295a56863a236464d",
     "report/reportlib": "33025e56347e91e721448b667d40a67e87b3cabf"
   },
-  "date": "2026-12-01T22:30:45Z",
+  "date": "2026-12-02T06:29:25Z",
   "machine": {
     "label": "",
     "cpu": "Intel(R) Xeon(R) Processor @ 2.10GHz",
     "architecture": "x86_64",
     "threads": 4,
     "memory_gib": 15.7,
-    "system": "Linux 6.18.44-fc-v1045"
+    "system": "Linux 6.18.44-fc-v1098"
   },
   "toolchain": "rustc 1.99.1 (58cf8f9c3 2026-10-13)",
   "commands": [
     {
       "run": "cargo test --release --test hessian_poster poster_2d_long -- --ignored --exact --nocapture",
-      "seconds": 58.1
+      "seconds": 43.9
     },
     {
       "run": "cargo test --release --test hessian_poster poster_2d_floor -- --ignored --exact --nocapture",
-      "seconds": 108.2
+      "seconds": 101.0
     },
     {
       "run": "cargo test --release --test hessian_poster poster_2d_towards -- --ignored --exact --nocapture",
-      "seconds": 30.1
+      "seconds": 35.7
     },
     {
       "run": "cargo test --release --test hessian_poster poster_2d_floor_towards -- --ignored --exact --nocapture",
-      "seconds": 56.5
+      "seconds": 62.7
     },
     {
       "run": "cargo test --release --test hessian_poster trials_spacing -- --ignored --exact --nocapture",
-      "seconds": 155.7
+      "seconds": 136.1
     },
     {
       "run": "cargo test --release --test hessian_poster trials_report -- --ignored --exact --nocapture",
-      "seconds": 1238.4
+      "seconds": 1103.2
     },
     {
       "run": "cargo test --release --test hessian_poster coarse -- --ignored --exact --nocapture",
-      "seconds": 462.8
+      "seconds": 460.7
     },
     {
       "run": "python3 report/experiments/hessian/between-nodes.py report/build/raw/hessian/between-nodes report/data/hessian/between-nodes",
-      "seconds": 1.0
+      "seconds": 0.8
     }
   ],
-  "seconds": 2110.8,
+  "seconds": 1944.1,
   "files": {
     "floor-diagonal.csv": {
       "bytes": 2003,
       "sha256": "80ff6b2a13a66fde369246b41a925913e8ad67e539f8cd33817e5293375fd8f3"
     },
     "floor-gauss-newton.png": {
-      "bytes": 43206,
-      "sha256": "4e618c91a4a59f2b20a48576abad5ab16c81803cdc5ec9f343b99a2026817b0e"
+      "bytes": 61480,
+      "sha256": "d688ef16947470c02c1f9535de60127e3b15d54068cc33e297842e4fce8e379a"
     },
     "floor-second.png": {
-      "bytes": 26532,
-      "sha256": "4bb12d9666d74b54e3c64f9b2ee4069b1a037c6e5f5262b35cc0c1cd2b59e098"
+      "bytes": 39249,
+      "sha256": "ba636c29c442c9d338fc119c97b427c5c618fa9b693a5608b7e3707cebb81f17"
     },
     "floor-towards.csv": {
       "bytes": 528,
@@ -83,12 +83,12 @@
       "sha256": "a2ac9ca01989102516c83dffcf7a4177fd5404ca0ab814569cc60a2494ed4186"
     },
     "plain-gauss-newton.png": {
-      "bytes": 33409,
-      "sha256": "8ed15e7b07deb09fc4018cd5d708e7f50d6487faa7785857955b2ea87cd68a63"
+      "bytes": 48848,
+      "sha256": "a0f7a5229ff0a6b70c4e665d5b15ff4a162a25eb57abe74b77ed4a6e26ba4a14"
     },
     "plain-second.png": {
-      "bytes": 33190,
-      "sha256": "b4803c83221cf8343a69f40083a4090b79613ac77612edc435c44516415f74b3"
+      "bytes": 47992,
+      "sha256": "4646ab521d656d420db9b7e6759630934234f49c7024fc7a5a30e7ae172a6cea"
     },
     "plain-towards.csv": {
       "bytes": 548,
