@@ -156,6 +156,13 @@ export function errorLine(message, max = 160) {
   return line.length > max ? `${line.slice(0, max - 1).trimEnd()}…` : line;
 }
 
+/// Names said in a line: the first `shown` of them, then how many more ("a.npy, b.npy and 145
+/// more"), so that a long list of files opened stays a line.
+export function listNames(names, shown = 5) {
+  if (names.length <= shown + 1) return names.join(", ");
+  return `${names.slice(0, shown).join(", ")} and ${names.length - shown} more`;
+}
+
 /// Copies text to the clipboard, saying so on `button` for a moment.
 export async function copy(text, button) {
   try {

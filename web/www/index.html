@@ -29,7 +29,10 @@
             <span class="hint">or drop a <code>.toml</code> and its <code>.npy</code> files here</span>
             <input id="open-files" type="file" accept=".toml,.npy" multiple hidden>
           </div>
-          <p id="opened" class="hint" hidden></p>
+          <p id="opened" class="hint opened" hidden>
+            <span id="opened-names"></span>
+            <button id="forget-files" type="button">Forget them</button>
+          </p>
           <p id="example-description" class="hint"></p>
           <p id="example-look" class="look" hidden><strong>Look for</strong> <span id="example-look-text"></span></p>
           <details id="memory" class="memory" hidden>

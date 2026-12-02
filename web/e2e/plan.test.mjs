@@ -610,7 +610,7 @@ test("a configuration opened with its model files is set up from them, and bundl
     assert.equal(await page.inputValue("#command-file"), "my section.toml");
     assert.equal(await page.inputValue("#editor"), yours.toml);
     assert.match(await page.textContent("#info"), /241 × 1 × 141 nodes/);
-    assert.equal(await page.textContent("#opened"), "Your model files: mine/vp.npy, mine/vs.npy, mine/rho.npy");
+    assert.equal(await page.textContent("#opened-names"), "Your model files: mine/vp.npy, mine/vs.npy, mine/rho.npy");
     await lib.waitUntil(page, "the memory line", () => /^Memory: [\d.]+ MiB of the browser's/.test(document.querySelector("#memory-total").textContent));
     const { name, entries } = await downloadBundle(page);
     assert.equal(name, "my section.zip");
@@ -662,5 +662,78 @@ test("a configuration dropped on the page is opened; its model files dropped lat
     await lib.waitStatus(page, "Ready to run", { since: mark, error: true });
     assert.match(await page.textContent("#info"), /241 × 1 × 141 nodes/);
     await lib.waitUntil(page, "the memory line", () => document.querySelector("#memory").dataset.error === "false");
+  }),
+);
+
+/// The time step the run set up takes (the info panel's).
+const setUpStep = (page) => page.$eval("#info", (e) => e.textContent.match(/Time step\s*([\d.]+ m?s)/)?.[1] ?? null);
+
+/// Sets an example up from the list.
+async function choose(page, example) {
+  const mark = await lib.statusMark(page);
+  await page.selectOption("#example", example);
+  await lib.waitStatus(page, "Ready to run", { since: mark });
+}
+
+test("a model file opened over an example's is the run's, until the example is chosen again or it is forgotten", SLOW, () =>
+  withPage("open-over-example", { query: "?example=marmousi2-2d", expectError: true }, async (page) => {
+    await lib.waitReady(page);
+    const served = await served25m("vp.npy");
+    if (!served) return;
+    const own = await setUpStep(page);
+    assert.ok(own, await page.textContent("#info"));
+    // Its own vp with every speed doubled: the stable step halves.
+    const faster = Buffer.from(served);
+    const view = new DataView(faster.buffer, faster.byteOffset, faster.length);
+    for (let at = 10 + view.getUint16(8, true); at < faster.length; at += 4) view.setFloat32(at, 2 * view.getFloat32(at, true), true);
+    const open = async (buffer, status = "Ready to run") => {
+      const mark = await lib.statusMark(page);
+      await page.setInputFiles("#open-files", [{ name: "vp.npy", mimeType: "application/octet-stream", buffer }]);
+      await lib.waitStatus(page, status, { since: mark, error: status !== "Ready to run" });
+    };
+    await page.click("#tab-plan");
+    await open(faster);
+    // Set up again from it: the run is the plan's.
+    const yours = await setUpStep(page);
+    assert.notEqual(yours, own);
+    await lib.waitUntil(page, "the plan of the faster model", (step) => document.querySelector("#plan-dt").textContent.startsWith(step), yours);
+    assert.equal(await page.textContent("#opened-names"), "Your model files: marmousi2/25m-central/vp.npy");
+    assert.equal(await page.isVisible("#changes"), false);
+    // Another example, and this one again: its own model.
+    await choose(page, "explosion-2d.toml");
+    assert.equal(await page.isVisible("#opened"), false);
+    await choose(page, "marmousi2-2d.toml");
+    assert.equal(await setUpStep(page), own);
+    await lib.waitUntil(page, "the plan of its own model", (step) => document.querySelector("#plan-dt").textContent.startsWith(step), own);
+    // A file that isn't one: the run doesn't go on from the model before it, and forgotten, the
+    // example's own sets it up.
+    await open(Buffer.from("this is not an npy file at all, just text"), "Configuration error");
+    assert.match(await page.textContent("#error"), /marmousi2\/25m-central\/vp\.npy: not an \.npy file/);
+    const mark = await lib.statusMark(page);
+    await page.click("#forget-files");
+    await lib.waitStatus(page, "Ready to run", { since: mark, error: true });
+    assert.equal(await setUpStep(page), own);
+    assert.equal(await page.isVisible("#opened"), false);
+  }),
+);
+
+test("model files the configuration doesn't name are left, and a long list of them said in a line", SLOW, () =>
+  withPage("open-many", { expectError: true }, async (page) => {
+    await lib.waitReady(page);
+    const files = Array.from({ length: 150 }, (_, i) => ({ name: `model-part-${String(i).padStart(3, "0")}.npy`, mimeType: "application/octet-stream", buffer: Buffer.alloc(64) }));
+    files.push({ name: "notes.txt", mimeType: "text/plain", buffer: Buffer.from("hi") }, { name: "image.png", mimeType: "image/png", buffer: Buffer.from("x") });
+    const tabs = await page.$eval("#tab-run", (t) => t.getBoundingClientRect().top);
+    await page.setInputFiles("#open-files", files);
+    await lib.waitUntil(page, "the word on them", () => !document.querySelector("#error").hidden);
+    assert.equal(
+      (await page.textContent("#error")).trim(),
+      "Opened, with a word: notes.txt, image.png: not a configuration (.toml) or a model file (.npy); " +
+        "model-part-000.npy, model-part-001.npy, model-part-002.npy, model-part-003.npy, model-part-004.npy and 145 more: left, as the configuration names no model file by that name",
+    );
+    // None kept: none listed as the visitor's.
+    assert.equal(await page.isVisible("#opened"), false);
+    // The tabs moved down by the note's few lines in the sidebar (170 px), not 2000.
+    const moved = (await page.$eval("#tab-run", (t) => t.getBoundingClientRect().top)) - tabs;
+    assert.ok(moved < 300, `the tabs moved down ${moved} px`);
   }),
 );

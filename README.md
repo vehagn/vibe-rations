@@ -106,8 +106,10 @@ the picture beside it.
 The visitor's computer does all the work, in a Web Worker; the server only hands out files,
 so it costs next to nothing to host. **Open files…** (or a drop anywhere on the page) takes
 your own configuration (`.toml`) and its model files (`.npy`, matched to the paths it names by
-their file names): it is set up as an example is, listed under "Yours", and nothing of it is
-sent anywhere. The **Plan** tab's **Download bundle (.zip)** takes a run away: the
+their file names; others are left): it is set up as an example is, listed under "Yours", and
+nothing of it is sent anywhere. Model files opened over an example take its own's place, and
+the run is set up again from them, until the example is chosen again or **Forget them**. The
+**Plan** tab's **Download bundle (.zip)** takes a run away: the
 configuration, its model files at their paths, `run.sh` with the steps chosen, and a README of
 its plan, what it writes and how long it takes.
 

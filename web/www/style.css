@@ -322,8 +322,17 @@ textarea {
   margin: 0;
 }
 
-.drop-zone button {
+.drop-zone button,
+.opened button {
   padding: 3px 10px;
+}
+
+/* The visitor's model files, said in a line (the whole list in its title). */
+.opened {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 10px;
+  align-items: center;
 }
 
 /* Files dragged over the page: anywhere takes them. */

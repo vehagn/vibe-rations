@@ -14,6 +14,7 @@ import {
   formatLength,
   formatSigned,
   formatValue,
+  listNames,
   writeText,
 } from "../www/util.js";
 
@@ -118,4 +119,14 @@ test("an error said in a line leaves out a parse error's quote of the configurat
   const long = errorLine("x".repeat(400));
   assert.equal(long.length, 160);
   assert.ok(long.endsWith("…"));
+});
+
+test("a long list of names is said as its first five and how many more", () => {
+  const names = Array.from({ length: 150 }, (_, i) => `part-${i}.npy`);
+  assert.equal(listNames(names), "part-0.npy, part-1.npy, part-2.npy, part-3.npy, part-4.npy and 145 more");
+  // Never "and 1 more": six are said whole.
+  assert.equal(listNames(names.slice(0, 6)), names.slice(0, 6).join(", "));
+  assert.equal(listNames(names.slice(0, 7)), `${names.slice(0, 5).join(", ")} and 2 more`);
+  assert.equal(listNames(["vp.npy"]), "vp.npy");
+  assert.equal(listNames([]), "");
 });

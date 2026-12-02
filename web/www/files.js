@@ -41,6 +41,11 @@ export class ModelFileCache {
     this.mine.set(name, bytes);
   }
 
+  /// Forgets the visitor's files: names they gave are fetched again (or found missing).
+  forget() {
+    this.mine.clear();
+  }
+
   /// Whether the visitor opened a file called `name`.
   opened(name) {
     return this.mine.has(name);

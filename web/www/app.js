@@ -37,6 +37,7 @@ import {
   formatDuration,
   formatGain,
   formatLength,
+  listNames,
   showMemory,
   writeText,
 } from "./util.js";
@@ -452,8 +453,11 @@ let exampleLoads = 0;
 async function loadExample(file) {
   const ticket = ++exampleLoads;
   state.autoplay = null;
-  // One the visitor opened: its text is here.
-  if (file.startsWith(OPENED)) return useConfiguration(file.slice(OPENED.length), opened.get(file));
+  // One the visitor opened: its text is here, and its model files.
+  if (file.startsWith(OPENED)) {
+    useFiles(filesOf(file), { replace: true });
+    return useConfiguration(file.slice(OPENED.length), opened.get(file).text);
+  }
   let toml;
   try {
     const response = await fetch(`examples/${file}`);
@@ -466,6 +470,8 @@ async function loadExample(file) {
   if (ticket !== exampleLoads) return;
   // Its text is the list's too, with the memory line's estimate of it once that comes.
   if (!examples.has(file)) examples.set(file, { text: toml, size: null });
+  // The page's own example has its own model files, whatever the visitor opened before.
+  useFiles([], { replace: true });
   useConfiguration(file, toml);
 }
 
@@ -484,54 +490,102 @@ function useConfiguration(file, toml) {
 // ---------------------------------------------------------------------------- the visitor's files
 
 /// The configurations the visitor opened, by their entries' values in the list of examples
-/// (OPENED and the file's name).
+/// (OPENED and the file's name): {text, files}, its model files a Map of name to bytes.
 const OPENED = "opened:";
 const opened = new Map();
 
 /// Whether an entry in the list of examples is one of the page's own (not the visitor's).
 const isExample = (option) => !option.value.startsWith(OPENED);
 
+/// The model files a configuration names, or none if it doesn't read.
+function named(text) {
+  try {
+    return modelFiles(text);
+  } catch {
+    return [];
+  }
+}
+
+/// The visitor's model files for the entry `value` in the list of examples, as [name, bytes]
+/// pairs: those opened with or for it if it is the visitor's own, none for the page's own
+/// examples, which fetch theirs.
+const filesOf = (value) => [...(opened.get(value)?.files ?? [])];
+
+/// Makes `pairs` the visitor's model files (`replace`), or adds them, here and in the browser's
+/// solver (the server's takes the page's: remote.js), and says which they are. Returns the
+/// names whose bytes changed.
+function useFiles(pairs, { replace = false } = {}) {
+  const before = new Map(files.openedFiles());
+  const after = new Map(replace ? [] : before);
+  for (const [name, bytes] of pairs) after.set(name, bytes);
+  const changed = [...new Set([...before.keys(), ...after.keys()])].filter((n) => before.get(n) !== after.get(n));
+  if (changed.length) {
+    files.forget();
+    for (const [name, bytes] of after) files.open(name, bytes);
+    if (state.compute === "browser") worker?.postMessage({ type: "open", files: replace ? [...after] : pairs, replace });
+  }
+  showOpened();
+  return changed;
+}
+
+/// The plan, the memory line and the run follow model files the visitor changed (`changed`,
+/// their names): a run set up (or being set up) from a configuration that names one is set up
+/// again with them, and a configuration that couldn't be set up without them (nothing is) is
+/// set up with them.
+function followFiles(changed) {
+  if (!changed.length) return;
+  planText(editor().value, { again: true });
+  if (state.dead) return;
+  const setUp = state.loading ?? (state.info ? state.loaded : null);
+  if (setUp === null) return load(editor().value);
+  if (named(setUp).some((name) => changed.includes(name))) load(setUp, { fresh: state.loading !== null && state.fresh });
+}
+
 /// Files the visitor opened or dropped: model files (.npy) kept by the names the configuration
 /// gives them (a file called vp.npy is the one it names …/vp.npy), for the plan and the solver
-/// here or on the server; then a configuration (.toml), the last if several, set up as an
-/// example is, under "Yours" in the list. Other files are said and left.
+/// here or on the server, with that configuration (an example's own files come back with it);
+/// then a configuration (.toml), the last if several, set up as an example is, under "Yours" in
+/// the list. Model files it doesn't name, and other files, are said and left.
 async function openFiles(list) {
   const all = [...list];
   const tomls = all.filter((f) => /\.toml$/i.test(f.name));
   const npys = all.filter((f) => /\.npy$/i.test(f.name));
   const toml = tomls.at(-1);
   const text = toml ? await toml.text() : null;
-  const names = modelFiles(text ?? editor().value);
+  const names = named(text ?? editor().value);
   const given = [];
   const unnamed = [];
   for (const f of npys) {
-    const bytes = new Uint8Array(await f.arrayBuffer());
     const as = names.filter((n) => n.split("/").pop() === f.name);
-    if (!as.length) unnamed.push(f.name);
-    for (const name of as.length ? as : [f.name]) given.push([name, bytes]);
+    if (!as.length) {
+      unnamed.push(f.name);
+      continue;
+    }
+    const bytes = new Uint8Array(await f.arrayBuffer());
+    for (const name of as) given.push([name, bytes]);
   }
-  for (const [name, bytes] of given) files.open(name, bytes);
-  // The browser's solver keeps its own; the server's (remote.js) puts the page's on the server.
-  if (given.length && state.compute === "browser") worker?.postMessage({ type: "open", files: given });
-  showOpened();
   const left = all.filter((f) => !tomls.includes(f) && !npys.includes(f)).map((f) => f.name);
   const notes = [];
-  if (left.length) notes.push(`${left.join(", ")}: not a configuration (.toml) or a model file (.npy)`);
-  if (unnamed.length) notes.push(`${unnamed.join(", ")}: kept, though the configuration names no file of that name`);
+  if (left.length) notes.push(`${listNames(left)}: not a configuration (.toml) or a model file (.npy)`);
+  if (unnamed.length) notes.push(`${listNames(unnamed)}: left, as the configuration names no model file by that name`);
   if (notes.length) showError(`Opened, with a word: ${notes.join("; ")}`);
-  if (text !== null) return openConfiguration(toml.name, text);
+  if (text !== null) return openConfiguration(toml.name, text, given);
   if (!given.length) return;
-  // The plan, and the memory line, with the files as they are now; and a configuration that
-  // couldn't be set up without them (nothing is), set up with them.
-  planText(editor().value, { again: true });
-  if (!state.info && state.loading === null && !state.dead) load(editor().value);
+  // Kept with the visitor's configuration shown, to come back with it.
+  const record = opened.get($("#example").value);
+  for (const [name, bytes] of given) record?.files.set(name, bytes);
+  followFiles(useFiles(given));
 }
 
-/// The visitor's configuration, `text` from the file `name`: chosen in the list, under "Yours",
-/// and set up.
-function openConfiguration(name, text) {
+/// The visitor's configuration, `text` from the file `name`, with the model files `given` with
+/// it: chosen in the list, under "Yours", and set up. Files it names that the visitor opened
+/// before (for it, or for the configuration shown) are its too: an edited copy opened alone
+/// keeps them.
+function openConfiguration(name, text, given) {
   const value = `${OPENED}${name}`;
-  opened.set(value, text);
+  const names = named(text);
+  const before = [...filesOf(value), ...files.openedFiles()].filter(([n]) => names.includes(n));
+  opened.set(value, { text, files: new Map([...before, ...given]) });
   const select = $("#example");
   let yours = select.querySelector("optgroup.yours");
   if (!yours) {
@@ -543,16 +597,23 @@ function openConfiguration(name, text) {
   // A new configuration: the plan of the one before goes with its files' meaning.
   state.plan = null;
   exampleLoads += 1;
+  useFiles(filesOf(value), { replace: true });
   useConfiguration(name, text);
 }
 
-/// Says which model files are the visitor's.
+/// Says which model files are the visitor's, and offers to forget them.
 function showOpened() {
   const mine = files.openedFiles().map(([name]) => name);
   $("#opened").hidden = !mine.length;
-  $("#opened").textContent = `Your model files: ${mine.join(", ")}`;
+  $("#opened-names").textContent = `Your model files: ${listNames(mine)}`;
+  $("#opened-names").title = mine.join("\n");
 }
 
+// Forgotten: the configuration's model files are the page's to fetch again (or found missing).
+$("#forget-files").addEventListener("click", () => {
+  opened.get($("#example").value)?.files.clear();
+  followFiles(useFiles([], { replace: true }));
+});
 $("#open-button").addEventListener("click", () => $("#open-files").click());
 $("#open-files").addEventListener("change", (e) => {
   openFiles(e.target.files);
@@ -698,9 +759,10 @@ function showPlanned() {
   showMemory($("#memory"), memory, null);
   refreshPlan();
   // An example's own text, whose memory the list can't give without its model files: kept
-  // for it, sized yet or not (the first example set up is planned before the list is sized).
+  // for it, sized yet or not (the first example set up is planned before the list is sized),
+  // when planned from its own files, not the visitor's.
   const example = examples.get($("#example").value);
-  if (example?.text === planned.text) {
+  if (example?.text === planned.text && !named(planned.text).some((name) => files.opened(name))) {
     example.peak = memory.peak;
     if (example.size) {
       example.size.memory ??= example.peak;
@@ -930,6 +992,8 @@ $("#revert").addEventListener("click", () => {
     text = withInversionOf(state.loaded, editor().value);
   } catch {} // the text being edited isn't TOML: there is no inversion in it to keep
   if (state.loadedAs) {
+    // Another configuration's model files come back with it.
+    if (state.loadedAs.example !== $("#example").value) useFiles(filesOf(state.loadedAs.example), { replace: true });
     $("#example").value = state.loadedAs.example;
     $("#command-file").value = state.loadedAs.file;
   }

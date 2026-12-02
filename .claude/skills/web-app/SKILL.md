@@ -128,9 +128,13 @@ solver…". Check:
 - **Your files:** Open files… (`#open-button`, `#open-files`) or a drop anywhere (`#drop`
   over the page while files are dragged) takes a `.toml`, set up as an example is and listed
   under the select's "Yours" optgroup (`opened:<name>`), and `.npy` files, kept by the names
-  the configuration gives them (by file name: `vp.npy` is the `…/vp.npy` it names; `#opened`
-  lists them); model files dropped after a configuration that failed for want of them set it
-  up; nothing of theirs is fetched; the Plan tab's Download bundle (.zip) holds them;
+  the configuration gives them (by file name: `vp.npy` is the `…/vp.npy` it names; others are
+  left, said in a line, `listNames`), with that configuration (`opened`'s `{text, files}`;
+  `useFiles` makes them the page's and the worker's, `open` with `replace`); `#opened` lists
+  them, and **Forget them** (`#forget-files`) drops them; a run set up (or being set up) that
+  names one is set up again (`followFiles`), and one that failed for want of them is set up;
+  a page's own example chosen again has its own files; nothing of theirs is fetched; the Plan
+  tab's Download bundle (.zip) holds them;
 
 Useful URLs: `?example=layered`, `?threads=1` (to compare speeds), `?autoplay=0`.
 
@@ -146,7 +150,7 @@ just web-e2e       # those, then the page in headless Chromium (about 1.5 min)
 ```
 
 - `web/test/util.test.mjs` and `plot.test.mjs` import `web/www/util.js` and `plot.js`'s pure
-  parts (formats, ticks, a gather's and a length's axes, the receivers' marks thinned) directly; `scheduler.test.mjs` drives
+  parts (formats, a list of names cut short, ticks, a gather's and a length's axes, the receivers' marks thinned) directly; `scheduler.test.mjs` drives
   `scheduler.js` with fake simulations and inversions (a freed one throws, as wasm-bindgen's
   do) and ticks it releases by hand, so a race is a deterministic test; `wasm.test.mjs` loads
   `web/dist/pkg` with `initSync` and pins what `readSettings`, `commands`, `forwardPart`,
@@ -239,7 +243,10 @@ just web-e2e       # those, then the page in headless Chromium (about 1.5 min)
   served bytes), run.sh (its tmux line) and README.md, read back by its central directory;
   Marmousi2 2D opened as your own (its files under `mine/`, picked by file name) sets up
   without fetching them and bundles them; dropped (synthetic `DragEvent`s), the TOML alone
-  says to open its files (404, allowed), and its files dropped after set it up.
+  says to open its files (404, allowed), and its files dropped after set it up; a vp.npy
+  twice as fast opened over Marmousi2 2D sets it up again at the plan's time step, the
+  example chosen again has its own, and a file that isn't an .npy fails the set-up until
+  Forget them; 150 .npy files it doesn't name are left, said as five and "145 more".
 - `web/e2e/limit.test.mjs` runs only with `WEB_E2E_HEAVY=1` (it takes 4 GiB in one
   browser, too much beside the other tests on CI's runners): the threaded page sets up and
   steps a run 7 MB under the limit, and refuses one 3 MB over it. Run it after a change to

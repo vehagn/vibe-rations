@@ -594,8 +594,8 @@ doesn't show.
   and converts them itself, so the hosted page has them.
 - **Model files in the browser** (`model::Files`). A browser has no files: the worker asks
   `Simulator.modelFiles` what a configuration names, gets those from `web/www/files.js` (the
-  visitor's own, or fetched relative to `examples/`, once each; the page's thread has its own
-  for the plan), and hands them over as `ModelFiles`; `Model`, `memory` and `Simulation` read them from
+  visitor's own, kept with the configuration they were opened for, or fetched relative to
+  `examples/`, once each; the page's thread has its own for the plan), and hands them over as `ModelFiles`; `Model`, `memory` and `Simulation` read them from
   `Files::Memory` as they would from `Files::Dir` (a plan's extremes a piece at a time,
   `npy::stream_in`, decoding no copy of them: a 32-bit WebAssembly holds the files once; the
   page keeps its plan's `ModelFiles` while the same files are planned, and a bundle is pieces

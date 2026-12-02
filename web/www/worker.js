@@ -39,9 +39,11 @@ function picture(f) {
 let scheduler = null;
 const early = [];
 // The visitor's own model files, which the page sends as they are opened (and to a worker
-// started again), are kept at once: a set-up that names them may follow.
+// started again), are kept at once: a set-up that names them may follow. `replace`: these are
+// all of them now (another configuration's, or none).
 onmessage = ({ data }) => {
   if (data.type === "open") {
+    if (data.replace) files.forget();
     for (const [name, bytes] of data.files) files.open(name, bytes);
     return;
   }
