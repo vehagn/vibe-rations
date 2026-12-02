@@ -442,7 +442,7 @@ test("bundle is a zip of the configuration, its model files, run.sh and a README
     ]);
     const all = new TextDecoder().decode(zip);
     assert.match(all, /set -euo pipefail/);
-    assert.match(all, /tmux new -d -s marmousi2-2d "vibe-rations run --gpu --out out\/marmousi2-2d marmousi2-2d.toml"/);
+    assert.match(all, /tmux new -d -s marmousi2-2d '\\''\{ vibe-rations run --gpu --out out\/marmousi2-2d marmousi2-2d.toml; /);
     const fewer = new wasm.ModelFiles();
     try {
       assert.throws(() => wasm.bundle("a.toml", text, fewer, "{}"), new RegExp(`${names[0]} wasn't given`));

@@ -421,7 +421,14 @@ util.js's `writeText` only when their text changes; the status dot's pulse stops
   ssh; host, port, gpu, gpu_memory, ram, cores, dir), with threads, out, quiet, keep_awake,
   run (a run on the server to follow), files (to copy over SSH), truth (a synthetic
   inversion) and plan (memory warnings on the run step). `--gpu` and `--shots` conflict with
-  `--remote` (clap), so they, gradients and inversions go to a server over SSH in tmux; a
+  `--remote` (clap), so they, gradients and inversions go to a server over SSH in tmux. Over
+  SSH the configuration goes to the top of the run's directory there (`rsync -aR dir/./file`,
+  its model files `dir/./m/vp.npy`, `./` dropped: `normal`), is planned there, and runs in
+  tmux as `{ JOB; echo $? > out/NAME/exit-status; } 2>&1 | tee out/NAME/output.log`, started
+  only if neither that status nor the session (`-t =NAME`: tmux takes a name as the start of
+  another's) is there, so run.sh run again waits instead of starting a second run; the wait
+  fails with the log's tail when the status isn't 0. A test runs those remote halves with bash
+  and stand-ins for tmux and vibe-rations (`Machine`), a failing run first; a
   server's `--threads` goes on its serve line, `docker run … IMAGE --threads N serve …`,
   kept to `just remote-up`'s by a test that reads the Justfile. `script: false` marks steps
   for people only (tmux attach, `just tunnel`, list, fetch-now, cancel): a script of the

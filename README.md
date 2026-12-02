@@ -150,9 +150,15 @@ The configuration's TOML is the whole story, and four tabs work on it:
   run, follow and fetch, each with a Copy button and its warnings (more memory than the
   machine has, `--gpu` taking forward runs only), and copies them all as a bash script.
   `--gpu`, `--shots`, gradients and inversions can't go through a run server, so for one
-  they go over SSH; a run server's `--threads` goes on the line that starts it (`just
-  remote-up`'s `docker run`), and the page's own run on its server can be followed or
-  fetched. For the inversion it gives its start and truth as two files with the same time
+  they go over SSH. Over SSH the configuration is copied to the top of the run's directory
+  there (`vibe-rations/<name>`), its model files at their paths beside it, and planned there
+  (that machine's memory; a `vibe-rations` missing from its `PATH` shows at once); the run's
+  output and exit status stay in `out/<name>/output.log` and `exit-status` there, the wait
+  fails with the end of that output if the run failed, and the steps run again wait for the
+  run already started instead of starting another. A run server's `--threads` goes on the
+  line that starts it (`just remote-up`'s `docker run`), and the page's own run on its
+  server can be followed or fetched. For the inversion it gives its start and truth as
+  two files with the same time
   step, layers and coefficients, and the commands that make the observed traces from the
   truth and invert them (`run --shots`, then `invert`), which give what the page gives.
   The steps, times and memory come from `settings.rs` (`commands`, `script`,

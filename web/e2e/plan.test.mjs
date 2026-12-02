@@ -101,7 +101,10 @@ test("over SSH on a GPU the steps run --gpu in tmux; nothing sends --gpu or --sh
     const file = await page.inputValue("#command-file");
     const run = lines.find((c) => c.includes("tmux new -d"));
     assert.ok(run, `no tmux new -d in ${JSON.stringify(lines)}`);
-    assert.match(run, new RegExp(`^ssh gpubox 'cd [^']+ && tmux new -d -s \\S+ "vibe-rations run --gpu --out \\S+ ${file.replace(".", "\\.")}"'$`));
+    // In tmux, its output and exit status kept there for the wait that follows.
+    assert.match(run, /^ssh gpubox 'cd \S+ && mkdir -p out\/\S+ && if .* tmux new -d -s \S+ '\\''\{ vibe-rations run --gpu --out out\/\S+ /);
+    assert.ok(run.includes(` ${file}; echo $? > out/`), run);
+    assert.ok(lines.some((c) => c.startsWith("ssh gpubox ") && c.includes("cat out/") && c.includes("exit-status")), "no wait on the run's exit status");
     assert.ok(lines.some((c) => c.startsWith("rsync -aR ") && c.includes(file)), "the configuration isn't copied there");
     // Timed on the GPU, its memory measured against the card's.
     assert.match(await page.textContent("#plan-time-on"), /GPU/);

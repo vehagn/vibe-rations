@@ -147,7 +147,10 @@ fn plan_answers_where_check_is_refused() {
     assert!(out.status.success(), "{}", stderr(&out));
     let surface: Vec<&str> = text.lines().filter(|l| l.contains("--surface")).collect();
     assert_eq!(surface.len(), 1, "{text}");
-    assert!(surface[0].contains("–  gradient --surface: refused, the surface"), "{text}");
+    assert!(
+        surface[0].contains("–  gradient --surface: refused, the surface"),
+        "{text}"
+    );
     // As JSON, the steps `check` sets up.
     let out = vibe(&["plan", "--json", "examples/explosion.toml"]);
     assert!(out.status.success(), "{}", stderr(&out));

@@ -538,6 +538,7 @@ pub fn commands(input: &Json) -> Result<Json> {
 }
 
 /// What [`commands`] read, for each place.
+#[derive(Clone)]
 struct Options<'a> {
     file: &'a str,
     /// The run's name: its tmux session and results' directory.
@@ -933,8 +934,14 @@ fn server(o: &Options, target: &Target) -> Vec<Step> {
     steps
 }
 
-/// Over SSH: the files copied there, the run started in tmux, waited for, and its results
-/// copied back. `reason`: why a server's run goes this way.
+/// Over SSH: the files copied there, planned there, the run started in tmux, waited for, and
+/// its results copied back. `reason`: why a server's run goes this way.
+///
+/// The configuration and its model files are copied relative to its own directory, so it is
+/// at the top of the run's directory there whatever it is called here (`rsync -R` starts each
+/// path at its `/./`). In tmux the run's output goes to `out/NAME/output.log` and its exit
+/// status to `out/NAME/exit-status`, so that the wait fails with them, and the steps run
+/// again start no second run while one has started there.
 fn over_ssh(o: &Options, target: &Target, reason: Option<String>) -> Vec<Step> {
     let host = target
         .host
@@ -949,40 +956,56 @@ fn over_ssh(o: &Options, target: &Target, reason: Option<String>) -> Vec<Step> {
     let name = &o.name;
     let remote_out = format!("out/{name}");
     let local_out = o.out.map_or(remote_out.clone(), String::from);
+    let (log, status) = (
+        format!("{remote_out}/output.log"),
+        format!("{remote_out}/exit-status"),
+    );
     let gpu = target.gpu && o.mode.on_gpu();
 
-    // What the run reads, at its paths from here, which rsync -R keeps there: the model files
-    // (and an inversion's observed traces) relative to the configuration, the true model's
-    // configuration and a gradient's traces as the commands name them.
-    let base = Path::new(o.file).parent().unwrap_or(Path::new(""));
-    let mut from_here: Vec<String> = o
-        .files
-        .iter()
-        .map(|f| base.join(f).to_string_lossy().into_owned())
-        .collect();
-    let mut missing = None;
-    match (o.truth, o.mode) {
-        (Some(t), _) => from_here.push(t.into()),
-        (None, Mode::Gradient(_)) => from_here.push(o.observed.into()),
-        (None, Mode::Invert { .. }) if o.observed_given => {
-            from_here.push(base.join(o.observed).to_string_lossy().into_owned())
-        }
-        (None, Mode::Invert { .. }) => {
-            missing = Some(
-                "Copy the observed traces its [inversion] names there too, at the same path relative to it.",
-            )
-        }
-        _ => {}
-    }
-    let mut copy = vec![o.file.to_string()];
-    let mut outside = Vec::new();
-    for f in from_here {
-        let p = Path::new(&f);
-        if p.is_absolute() || p.components().any(|c| c == std::path::Component::ParentDir) {
-            outside.push(f);
+    // The configuration there, at the top of the run's directory.
+    let file = Path::new(o.file);
+    let base = normal(file.parent().unwrap_or(Path::new("")));
+    let there = file
+        .file_name()
+        .map_or(o.file.to_string(), |f| f.to_string_lossy().into_owned());
+    let from_base = |rel: &Path| -> String {
+        let rel = normal(rel).to_string_lossy().into_owned();
+        if base.as_os_str().is_empty() {
+            rel
         } else {
-            copy.push(f);
+            format!("{}/./{rel}", base.display())
         }
+    };
+    // What the run reads: the model files (and an inversion's observed traces) relative to the
+    // configuration; the true model's configuration and a gradient's traces as the commands
+    // name them, relative to where they run, which is where they run there too.
+    let mut copy = vec![from_base(Path::new(&there))];
+    let mut outside = Vec::new();
+    let mut take = |path: &str, relative_to_it: bool| {
+        if inside(path) {
+            copy.push(if relative_to_it {
+                from_base(Path::new(path))
+            } else {
+                normal(Path::new(path)).to_string_lossy().into_owned()
+            });
+        } else {
+            outside.push(path.to_string());
+        }
+    };
+    for f in &o.files {
+        take(f, true);
+    }
+    let mut warnings = Vec::new();
+    match (o.truth, o.mode) {
+        (Some(t), _) => take(t, false),
+        (None, Mode::Gradient(_)) => take(o.observed, false),
+        (None, Mode::Invert { .. }) if o.observed_given => take(o.observed, true),
+        (None, Mode::Invert { .. }) => warnings.push(
+            "Copy the observed traces its [inversion] names there too, at the same path \
+             relative to it."
+                .to_string(),
+        ),
+        _ => {}
     }
     let mut steps = Vec::new();
     let mut mkdir = step(
@@ -995,15 +1018,15 @@ fn over_ssh(o: &Options, target: &Target, reason: Option<String>) -> Vec<Step> {
         ])),
         true,
     );
-    let mut warnings = Vec::new();
+    let mut first = Vec::new();
     if let Some(r) = reason {
-        warnings.push(format!("{r}."));
+        first.push(format!("{r}."));
     }
     if host == "user@host" {
-        warnings.push("Put the machine's SSH name in place of user@host.".into());
+        first.push("Put the machine's SSH name in place of user@host.".into());
     }
-    if !warnings.is_empty() {
-        mkdir.warning = Some(warnings.join(" "));
+    if !first.is_empty() {
+        mkdir.warning = Some(first.join(" "));
     }
     steps.push(mkdir);
     let mut rsync = words(&["rsync", "-aR"]);
@@ -1015,7 +1038,6 @@ fn over_ssh(o: &Options, target: &Target, reason: Option<String>) -> Vec<Step> {
         shell(&rsync),
         true,
     );
-    let mut warnings: Vec<String> = missing.into_iter().map(String::from).collect();
     if !outside.is_empty() {
         warnings.push(format!(
             "{} lie(s) outside this directory: copy them there by hand, where the run looks \
@@ -1027,57 +1049,102 @@ fn over_ssh(o: &Options, target: &Target, reason: Option<String>) -> Vec<Step> {
         sync.warning = Some(warnings.join(" "));
     }
     steps.push(sync);
+    let program = |args: Vec<String>| shell(&[vec!["vibe-rations".to_string()], args].concat());
     steps.push(step(
         "plan",
-        "Plan it here, allocating nothing: time step, accuracy, memory and disk",
-        shell(&words(&["vibe-rations", "plan", o.file])),
+        "Plan it there, allocating nothing: time step, accuracy, memory (against that \
+         machine's) and disk; a vibe-rations missing from that machine's PATH shows here",
+        shell(&words(&[
+            "ssh",
+            host,
+            &format!(
+                "cd {} && {}",
+                quote(&dir),
+                program(words(&["plan", &there]))
+            ),
+        ])),
         true,
     ));
-    let program = |args: Vec<String>| shell(&[vec!["vibe-rations".to_string()], args].concat());
     let mut job = Vec::new();
     if let Some((args, _)) = o.observed_from_truth() {
         job.push(program(args));
     }
-    job.push(program(o.arguments(gpu, o.threads, Some(&remote_out))));
-    let job = job.join(" && ");
+    let run_there = Options {
+        file: &there,
+        ..o.clone()
+    };
+    job.push(program(run_there.arguments(
+        gpu,
+        o.threads,
+        Some(&remote_out),
+    )));
+    // Its output and exit status kept, for the wait and for anyone who looks there later.
+    let job = format!(
+        "{{ {}; echo $? > {}; }} 2>&1 | tee {}",
+        job.join(" && "),
+        quote(&status),
+        quote(&log)
+    );
+    // tmux takes a session's name as the start of another's unless it begins with `=`.
+    let session = format!("={name}");
     let tmux = format!(
-        "cd {} && tmux new -d -s {} {}",
-        quote(&dir),
-        quote(name),
-        double_quoted(&job)
+        "cd {dir} && mkdir -p {out} && if [ -e {status} ] || tmux has-session -t {session} \
+         2>/dev/null; then echo {started}; else tmux new -d -s {name} {job}; fi",
+        dir = quote(&dir),
+        out = quote(&remote_out),
+        status = quote(&status),
+        session = quote(&session),
+        name = quote(name),
+        started = quote(&format!(
+            "{name} has started there already: waiting for it (to run it again, delete {status} \
+             there first)"
+        )),
+        job = quote(&job),
     );
     let mut what = format!(
-        "{} there, in tmux, which keeps it going when you disconnect",
+        "{} there, in tmux, which keeps it going when you disconnect, its output in {log}",
         o.doing()
     );
     if o.truth.is_some() {
         what += ", after the observed traces from the true model";
     }
-    what += " (vibe-rations on that machine's PATH)";
     let mut run = step("run", what, shell(&words(&["ssh", host, &tmux])), true);
+    let mut warnings = Vec::new();
     if target.gpu && !o.mode.on_gpu() {
-        run.warning = Some(gpu_forward_only());
+        warnings.push(gpu_forward_only());
+    }
+    if !warnings.is_empty() {
+        run.warning = Some(warnings.join(" "));
     }
     steps.push(run);
     steps.push(step(
         "follow",
         "Watch it (Ctrl-b d leaves it running)",
-        shell(&words(&["ssh", "-t", host, "tmux", "attach", "-t", name])),
+        shell(&words(&[
+            "ssh", "-t", host, "tmux", "attach", "-t", &session,
+        ])),
         false,
     ));
     let wait = format!(
-        "while tmux has-session -t {} 2>/dev/null; do sleep 60; done",
-        quote(name)
+        "cd {dir} && while tmux has-session -t {session} 2>/dev/null; do sleep 10; done; s=$(cat \
+         {status} 2>/dev/null || echo 1); [ \"$s\" = 0 ] || {{ tail -n 20 {log}; echo \"{name} \
+         failed there (exit $s): its output is in {dir}/{log}\" >&2; exit 1; }}",
+        dir = quote(&dir),
+        session = quote(&session),
+        name = quote(name),
+        status = quote(&status),
+        log = quote(&log),
     );
     steps.push(step(
         "follow",
-        "Wait until it finishes",
+        "Wait until it finishes, and fail with the end of its output if it failed (run again, \
+         this and what follows pick it up where they left off)",
         shell(&words(&["ssh", host, &wait])),
         true,
     ));
     steps.push(step(
         "fetch",
-        format!("Copy its results back into {local_out}"),
+        format!("Copy its results back into {local_out}, with its output"),
         format!(
             "{} && {}",
             shell(&words(&["mkdir", "-p", &local_out])),
@@ -1093,20 +1160,23 @@ fn over_ssh(o: &Options, target: &Target, reason: Option<String>) -> Vec<Step> {
     steps
 }
 
-/// A command for a shell as one word in double quotes where that is plain (nothing it would
-/// expand), else in single quotes.
-fn double_quoted(command: &str) -> String {
-    if command.chars().any(|c| "\"$`\\!".contains(c)) {
-        quote(command)
-    } else {
-        format!("\"{command}\"")
-    }
+/// `path` without its `.` components: `./m/vp.npy` is `m/vp.npy`, as the run reads it.
+fn normal(path: &Path) -> std::path::PathBuf {
+    path.components()
+        .filter(|c| *c != std::path::Component::CurDir)
+        .collect()
 }
 
 /// Warnings on the run step: more memory than the target has, on its CPU or its GPU, more
 /// threads than cores, an inversion without `[inversion]` or rebuilding otherwise than it says.
 fn warn(steps: &mut [Step], o: &Options, target: &Target, plan: Option<&Preview>) {
     let mut found = Vec::new();
+    if o.file.starts_with('~') {
+        found.push(format!(
+            "Name {} relative to where these run, or in full: a quoted ~ isn't expanded.",
+            o.file
+        ));
+    }
     if let (Mode::Gradient(Rebuild::Surface), Some(why)) = (
         o.mode,
         plan.and_then(|p| p.memory.gradient.surface_refused.as_ref()),
@@ -2142,6 +2212,7 @@ pub fn bundle(
     );
     let cfg = Config::from_toml(toml)?;
     let plan = vibe_rations::memory::preview(&cfg, vibe_rations::model::Files::Memory(files))?;
+    let file = &normal(Path::new(file)).to_string_lossy().into_owned();
     let base = Path::new(file).parent().unwrap_or(Path::new(""));
     let mut entries: Vec<(String, &[u8], bool)> =
         vec![(format!("{name}/{file}"), toml.as_bytes(), false)];
@@ -2160,7 +2231,7 @@ pub fn bundle(
             .iter()
             .find(|(n, _)| *n == wanted)
             .with_context(|| format!("{wanted} wasn't given"))?;
-        let path = base.join(&wanted).to_string_lossy().into_owned();
+        let path = normal(&base.join(&wanted)).to_string_lossy().into_owned();
         entries.push((format!("{name}/{path}"), bytes, false));
         names.push(wanted);
     }
@@ -2218,9 +2289,8 @@ pub fn bundle(
 
 /// Whether `path` stays where it is put: relative, and without `..`.
 fn inside(path: &str) -> bool {
-    let p = Path::new(path);
-    !path.is_empty()
-        && !p.is_absolute()
+    let p = normal(Path::new(path));
+    !p.as_os_str().is_empty()
         && p.components()
             .all(|c| matches!(c, std::path::Component::Normal(_)))
 }
@@ -2965,7 +3035,7 @@ dir = "out/test"
     /// tmux's), rather than a name with a space in it.
     fn nested(word: &str, quoted: bool) -> bool {
         quoted
-            && ["cd ", "mkdir ", "while ", "data=", "vibe-rations "]
+            && ["cd ", "mkdir ", "while ", "data=", "vibe-rations ", "{ "]
                 .iter()
                 .any(|start| word.starts_with(start))
     }
@@ -3047,6 +3117,10 @@ dir = "out/test"
             if w.first().is_some_and(|w| w == "caffeinate") {
                 w.drain(..2);
             }
+            // A group's first command, the redirections after it left out.
+            if w.first().is_some_and(|w| w == "{") {
+                w.remove(0);
+            }
             let Some(first) = w.first() else { continue };
             if first == "vibe-rations" || first.ends_with("/vibe-rations") {
                 found.push(w);
@@ -3062,7 +3136,10 @@ dir = "out/test"
                 argv.extend(rest.iter().cloned());
                 found.push(argv);
             } else if let Some(at) = w.iter().position(|w| w == IMAGE) {
-                found.push([vec!["vibe-rations".to_string()], w[at + 1..].to_vec()].concat());
+                // With no arguments, the image runs its own: `serve`, as `just remote-up`.
+                if at + 1 < w.len() {
+                    found.push([vec!["vibe-rations".to_string()], w[at + 1..].to_vec()].concat());
+                }
             }
         }
         found
@@ -3135,8 +3212,11 @@ dir = "out/test"
                         assert!(order.is_sorted(), "{input}: {order:?}");
                         assert!(all.iter().any(|s| s.group == "plan"), "{input}");
                         let run = all.iter().find(|s| s.group == "run").unwrap();
+                        // The file, quoted, however deep in the line (ssh's, tmux's).
                         assert!(
-                            run.command.contains("'my run.toml'"),
+                            invocations(&run.command)
+                                .iter()
+                                .any(|a| a.iter().any(|w| w == "my run.toml")),
                             "{input}: {}",
                             run.command
                         );
@@ -3317,48 +3397,53 @@ dir = "out/test"
                 "vibe-rations remote http://localhost:8089 cancel explosion-1-ab",
             ]
         );
-        // --gpu goes over SSH, in tmux.
+        // --gpu goes over SSH, in tmux, planned there.
         let ssh = steps(
             json!({ "file": "a.toml", "target": { "kind": "server", "host": "me@box",
                                 "gpu": true }, "files": ["m/vp.npy"] }),
         );
+        let l = lines(&ssh);
         assert_eq!(
-            lines(&ssh),
+            [l[0], l[1], l[2], l[4], l[6]],
             [
                 "ssh me@box 'mkdir -p vibe-rations/a'",
                 "rsync -aR a.toml m/vp.npy me@box:vibe-rations/a/",
-                "vibe-rations plan a.toml",
-                "ssh me@box 'cd vibe-rations/a && tmux new -d -s a \"vibe-rations run --gpu --out \
-                 out/a a.toml\"'",
-                "ssh -t me@box tmux attach -t a",
-                "ssh me@box 'while tmux has-session -t a 2>/dev/null; do sleep 60; done'",
+                "ssh me@box 'cd vibe-rations/a && vibe-rations plan a.toml'",
+                "ssh -t me@box tmux attach -t =a",
                 "mkdir -p out/a && rsync -a me@box:vibe-rations/a/out/a/ out/a/",
             ]
         );
+        assert_eq!(
+            invocations(l[3]),
+            [words_of(&[
+                "vibe-rations",
+                "run",
+                "--gpu",
+                "--out",
+                "out/a",
+                "a.toml"
+            ])]
+        );
         assert!(ssh[0].warning.as_ref().unwrap().contains("not --gpu"));
-        // Model files beside the configuration, from where the commands run; a synthetic
-        // inversion's observed traces made there first.
+        // Model files beside the configuration, copied relative to it so that it is at the
+        // top of the run's directory there; a synthetic inversion's observed traces made
+        // there first.
         let fwi = steps(
             json!({ "file": "runs/start.toml", "truth": "runs/truth.toml",
-                                "mode": "invert", "files": ["../m/vp.npy", "m/vs.npy"],
+                                "mode": "invert", "files": ["../m/vp.npy", "./m/vs.npy"],
                                 "target": { "kind": "ssh", "host": "me@box" } }),
         );
         assert_eq!(
             fwi[1].command,
-            "rsync -aR runs/start.toml runs/m/vs.npy runs/truth.toml me@box:vibe-rations/start/"
+            "rsync -aR runs/./start.toml runs/./m/vs.npy runs/truth.toml me@box:vibe-rations/start/"
         );
-        assert!(
-            fwi[1]
-                .warning
-                .as_ref()
-                .unwrap()
-                .contains("runs/../m/vp.npy")
-        );
-        assert!(
-            fwi[3].command.contains(
-                "\"vibe-rations run --shots runs/truth.toml && vibe-rations invert --out \
-                 out/start runs/start.toml\""
-            ),
+        assert!(fwi[1].warning.as_ref().unwrap().contains("../m/vp.npy"));
+        assert_eq!(
+            invocations(&fwi[3].command),
+            [
+                words_of(&["vibe-rations", "run", "--shots", "runs/truth.toml"]),
+                words_of(&["vibe-rations", "invert", "--out", "out/start", "start.toml"])
+            ],
             "{}",
             fwi[3].command
         );
@@ -3382,6 +3467,214 @@ dir = "out/test"
         assert!(commands(&json!({ "mode": "fly" })).is_err());
         assert!(commands(&json!({ "target": "moon" })).is_err());
         assert!(commands(&json!({ "threads": 0 })).is_err());
+    }
+
+    /// A directory standing in for another machine, its `bin` first on the PATH with the
+    /// programs given (name, sh script), and a way to run there what an `ssh HOST COMMAND`
+    /// step runs: its status and what it printed.
+    struct Machine {
+        home: std::path::PathBuf,
+    }
+
+    impl Machine {
+        fn new(name: &str, programs: &[(&str, &str)]) -> Self {
+            use std::os::unix::fs::PermissionsExt;
+            let home =
+                std::env::temp_dir().join(format!("vibe-rations-{name}-{}", std::process::id()));
+            let _ = std::fs::remove_dir_all(&home);
+            std::fs::create_dir_all(home.join("bin")).unwrap();
+            for (program, text) in programs {
+                let path = home.join("bin").join(program);
+                std::fs::write(&path, format!("#!/bin/sh\n{text}\n")).unwrap();
+                std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o755)).unwrap();
+            }
+            Machine { home }
+        }
+
+        /// Runs `line` with bash there, as a shell here would (`ssh` steps: what they run
+        /// there).
+        fn bash(&self, line: &str, env: &[(&str, &str)]) -> (bool, String) {
+            let out = std::process::Command::new("bash")
+                .args(["-c", line])
+                .current_dir(&self.home)
+                .env_clear()
+                .env("HOME", &self.home)
+                .env(
+                    "PATH",
+                    format!("{}:/usr/bin:/bin", self.home.join("bin").display()),
+                )
+                .envs(env.iter().copied())
+                .output()
+                .expect("bash runs");
+            let said = String::from_utf8_lossy(&out.stdout) + String::from_utf8_lossy(&out.stderr);
+            (out.status.success(), said.into_owned())
+        }
+
+        /// What an `ssh HOST COMMAND` step runs there, run there.
+        fn ssh(&self, step: &Step, env: &[(&str, &str)]) -> (bool, String) {
+            let w = shell_words(&step.command);
+            assert!(w.len() == 3 && w[0].0 == "ssh", "{}", step.command);
+            self.bash(&w[2].0, env)
+        }
+
+        fn read(&self, path: &str) -> String {
+            std::fs::read_to_string(self.home.join(path)).unwrap_or_default()
+        }
+    }
+
+    impl Drop for Machine {
+        fn drop(&mut self) {
+            let _ = std::fs::remove_dir_all(&self.home);
+        }
+    }
+
+    /// Over SSH, a run that fails in tmux (here as one without NVIDIA's driver does) fails the
+    /// wait with its output, which stays there; the steps run again wait for the run already
+    /// started rather than start a second; and a run that succeeds is waited for. The
+    /// configuration, named from elsewhere here, is planned and run at the top of the run's
+    /// directory there. The machine's tmux runs its job at once, as tmux does in the
+    /// background; its vibe-rations says where it was run and with what.
+    #[test]
+    fn over_ssh_a_failed_run_fails_the_wait_with_its_output_and_starts_once() {
+        let there = Machine::new(
+            "ssh",
+            &[
+                (
+                    "tmux",
+                    "[ \"$1\" = new ] || exit 1  # no session outlives its job here\n\
+                     echo \"$*\" >> \"$HOME/tmux.log\"\nshift 4\nsh -c \"$1\" || true",
+                ),
+                (
+                    "vibe-rations",
+                    "echo \"$(pwd): $*\" >> \"$HOME/vibe-rations.log\"\n\
+                     [ \"$1\" = plan ] || [ -z \"$FAIL\" ] || \
+                     { echo 'error: no NVIDIA driver here' >&2; exit 1; }",
+                ),
+            ],
+        );
+        let all = steps(json!({ "file": "cfg/a.toml", "files": ["./m/vp.npy"],
+                                "target": { "kind": "ssh", "host": "me@box", "gpu": true } }));
+        let groups: Vec<&str> = all.iter().map(|s| s.group.as_str()).collect();
+        assert_eq!(
+            groups,
+            [
+                "prepare", "prepare", "plan", "run", "follow", "follow", "fetch"
+            ]
+        );
+        let (mkdir, copy, plan, run, wait) = (&all[0], &all[1], &all[2], &all[3], &all[5]);
+        assert!(there.ssh(mkdir, &[]).0);
+        let fail = [("FAIL", "1")];
+        let (ok, said) = there.ssh(run, &fail);
+        assert!(ok, "{said}");
+        let (ok, said) = there.ssh(wait, &fail);
+        assert!(!ok, "the wait passed a failed run");
+        assert!(
+            said.contains("error: no NVIDIA driver here")
+                && said.contains("a failed there (exit 1)")
+                && said.contains("vibe-rations/a/out/a/output.log"),
+            "{said}"
+        );
+        assert!(
+            there
+                .read("vibe-rations/a/out/a/output.log")
+                .contains("no NVIDIA driver")
+        );
+        // Run again, as run.sh would be after a broken wait: no second run, the same answer.
+        let (ok, said) = there.ssh(run, &fail);
+        assert!(ok && said.contains("has started there already"), "{said}");
+        assert_eq!(there.read("tmux.log").lines().count(), 1);
+        assert!(!there.ssh(wait, &fail).0);
+        // Started afresh once its exit status is gone, and it succeeds.
+        std::fs::remove_file(there.home.join("vibe-rations/a/out/a/exit-status")).unwrap();
+        assert!(there.ssh(run, &[]).0);
+        let (ok, said) = there.ssh(wait, &[]);
+        assert!(ok, "{said}");
+        assert_eq!(there.read("tmux.log").lines().count(), 2);
+        // Copied and planned at the top of the run's directory there.
+        assert_eq!(
+            copy.command,
+            "rsync -aR cfg/./a.toml cfg/./m/vp.npy me@box:vibe-rations/a/"
+        );
+        assert!(there.ssh(plan, &[]).0);
+        let dir = there.home.join("vibe-rations/a");
+        let ran = there.read("vibe-rations.log");
+        assert_eq!(
+            ran.lines().collect::<Vec<_>>(),
+            [
+                format!("{}: run --gpu --out out/a a.toml", dir.display()),
+                format!("{}: run --gpu --out out/a a.toml", dir.display()),
+                format!("{}: plan a.toml", dir.display()),
+            ]
+        );
+        // tmux's sessions by their whole names, not the start of another's.
+        for step in [run, wait, &all[4]] {
+            let w = shell_words(&step.command);
+            let nested = shell_words(&w.last().unwrap().0);
+            assert!(
+                w.iter().chain(&nested).any(|(w, _)| w == "=a"),
+                "{}",
+                step.command
+            );
+        }
+    }
+
+    /// The configuration copied there, wherever it is named from here: under `./`, in full,
+    /// or from above; a `~` the shell won't expand is warned of. Model files named `./m/…`
+    /// go where the run reads them, and a bundle takes them.
+    #[test]
+    fn over_ssh_the_configuration_goes_to_the_top_of_the_runs_directory() {
+        for (file, copied) in [
+            ("./a.toml", "a.toml"),
+            ("/home/me/runs/a.toml", "/home/me/runs/./a.toml"),
+            ("../a.toml", ".././a.toml"),
+        ] {
+            let all = steps(json!({ "file": file, "files": ["./m/vp.npy"],
+                                    "target": { "kind": "ssh", "host": "me@box" } }));
+            let m = if copied == "a.toml" {
+                "m/vp.npy".to_string()
+            } else {
+                copied.replace("a.toml", "m/vp.npy")
+            };
+            assert_eq!(
+                all[1].command,
+                format!("rsync -aR {copied} {m} me@box:vibe-rations/a/"),
+                "{file}"
+            );
+            assert_eq!(all[1].warning, None, "{file}");
+            let runs: Vec<Vec<String>> = all.iter().flat_map(|s| invocations(&s.command)).collect();
+            assert!(
+                runs.iter().all(|a| a.last().unwrap() == "a.toml"),
+                "{runs:?}"
+            );
+        }
+        let home = steps(json!({ "file": "~/a.toml", "target": { "kind": "ssh" } }));
+        let run = home.iter().find(|s| s.group == "run").unwrap();
+        assert!(
+            run.warning
+                .as_ref()
+                .unwrap()
+                .contains("a quoted ~ isn't expanded"),
+            "{run:?}"
+        );
+        let (text, files) = with_model_files();
+        let dotted = text.replace("\"m/", "\"./m/");
+        let named: Vec<(String, Vec<u8>)> = files
+            .iter()
+            .map(|(n, b)| (format!("./{n}"), b.clone()))
+            .collect();
+        let zip = bundle("./a.toml", &dotted, &named, &Json::Null).unwrap();
+        let names: Vec<String> = unzip(&zip).into_iter().map(|e| e.0).collect();
+        assert_eq!(
+            names,
+            [
+                "a/a.toml",
+                "a/m/vp.npy",
+                "a/m/vs.npy",
+                "a/m/rho.npy",
+                "a/run.sh",
+                "a/README.md"
+            ]
+        );
     }
 
     /// More memory than the machine has, on its CPU or its GPU, is warned of on the run step.
@@ -3612,7 +3905,7 @@ dir = "out/test"
             assert_eq!(script.contains(&as_line), s.script, "{}", s.command);
         }
         assert!(script.contains("rsync -aR 'my run.toml' m/vp.npy m/vs.npy m/rho.npy me@box:"));
-        assert!(script.contains("# By hand, not here: ssh -t me@box tmux attach -t my-run\n"));
+        assert!(script.contains("# By hand, not here: ssh -t me@box tmux attach -t =my-run\n"));
         let dir = std::env::temp_dir().join(format!("vibe-rations-bundle-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
         let path = dir.join("run.sh");
