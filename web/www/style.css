@@ -821,10 +821,12 @@ button.loop[aria-pressed="true"] {
   height: 16px;
 }
 
+/* Outlined in --muted, 3:1 against the panel (WCAG 1.4.11): on a dark page the band's
+   colour is all but the panel's, and an outline in --line hid it. */
 .key .swatch {
   width: 14px;
   height: 12px;
-  border: 1px solid var(--line);
+  border: 1px solid var(--muted);
   border-radius: 2px;
 }
 

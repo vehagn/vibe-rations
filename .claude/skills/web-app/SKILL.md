@@ -191,7 +191,9 @@ just web-e2e       # those, then the page in headless Chromium (about 1.5 min)
   over the picture before the first step and off it (no opaque pixel under it) once paused,
   its disc 3:1 against the picture under it on a light page and a dark one (light there);
   the source's star 3:1 against a white picture and no light pixel around the receivers on a
-  dark one, and on a phone receivers drawn at least 8 px apart; a 2D run's plane said in the
+  dark one, the key's marks at least 0.6 of their words' line and within 0.75 px of its
+  middle (each in a view box around itself, `MARKER[kind].box`), its shades outlined at 3:1
+  against the panel (light and dark), and on a phone receivers drawn at least 8 px apart; a 2D run's plane said in the
   View (`#plane-2d`) rather than offered, and its inversion's picture without planes across
   y or a position along y, titled "in 2D", its scale ticked; an inversion too large for the
   page said at the top of its tab, on the screen the tabs scroll to (1366 × 768, a phone); on

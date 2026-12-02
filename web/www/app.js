@@ -1145,7 +1145,7 @@ function drawKey(info, markers, mapName) {
   const swatch = (rgb) => el("span", { className: "swatch", style: `background: rgb(${rgb.join(" ")})` });
   const svg = (kind) => {
     const icon = document.createElementNS("http://www.w3.org/2000/svg", "svg");
-    icon.setAttribute("viewBox", "-10 -10 20 20");
+    icon.setAttribute("viewBox", MARKER[kind].box);
     icon.setAttribute("aria-hidden", "true");
     const path = document.createElementNS("http://www.w3.org/2000/svg", "path");
     path.setAttribute("d", MARKER[kind].path);

@@ -161,10 +161,12 @@ export function lengthAxis(extent, name) {
 /// yellow is 1.8:1 on a white picture, too faint alone (WCAG 1.4.11 asks 3:1 of a mark): its
 /// dark rim is 8:1 there and sets it off from any colour. Receivers are outlined in the
 /// panel's colour, which parts neighbours without the white edges that drew a white zigzag on
-/// a dark page.
+/// a dark page. `box` is the view box the key draws each in: around the mark itself, so that
+/// the receivers' small triangle (above the point it marks) is as large as the star there and
+/// sits on its word's line.
 export const MARKER = {
-  source: { path: star(9, 4), fill: "#f5b400", stroke: "rgb(0 0 0 / 0.7)" },
-  receiver: { path: "M-4 -5H4L0 2Z", fill: "#1f8a4c", stroke: null },
+  source: { path: star(9, 4), fill: "#f5b400", stroke: "rgb(0 0 0 / 0.7)", box: "-10 -10 20 20" },
+  receiver: { path: "M-4 -5H4L0 2Z", fill: "#1f8a4c", stroke: null, box: "-5.5 -7 11 11" },
 };
 
 /// The least distance between the receivers drawn, in CSS pixels: a mark's width and a gap.

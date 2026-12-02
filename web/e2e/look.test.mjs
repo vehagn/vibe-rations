@@ -229,6 +229,44 @@ test("the source's star stands out on a white picture, and receivers have no whi
   });
 });
 
+for (const scheme of ["light", "dark"]) {
+  test(`the key's marks are its words' size and on their line, its shades outlined at 3:1 (${scheme})`, SLOW, () =>
+    withPage(`key-${scheme}`, { context: { colorScheme: scheme } }, async (page) => {
+      await lib.waitReady(page);
+      const mark = await lib.statusMark(page);
+      await page.click("#run");
+      await lib.waitStep(page, 50);
+      await page.click("#run");
+      await lib.waitStatus(page, "Paused", { since: mark });
+      await lib.waitUntil(page, "the key", () => !document.querySelector("#key").hidden);
+      const items = await page.$$eval("#key li", (items) =>
+        items.map((li) => {
+          const mark = li.querySelector("svg path, .swatch");
+          const r = mark.getBoundingClientRect();
+          const words = document.createRange();
+          words.selectNodeContents(li.lastChild);
+          const t = words.getBoundingClientRect();
+          const rgb = (c) => c.match(/[\d.]+/g).map(Number);
+          const linear = (c) => ((c /= 255) <= 0.03928 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4);
+          const lum = ([r, g, b]) => 0.2126 * linear(r) + 0.7152 * linear(g) + 0.0722 * linear(b);
+          const ratio = (a, b) => (Math.max(lum(a), lum(b)) + 0.05) / (Math.min(lum(a), lum(b)) + 0.05);
+          const panel = rgb(getComputedStyle(li.closest(".panel")).backgroundColor);
+          const outline = mark.classList.contains("swatch") ? ratio(rgb(getComputedStyle(mark).borderTopColor), panel) : null;
+          return { text: li.textContent, width: r.width, height: r.height, off: r.top + r.height / 2 - (t.top + t.height / 2), line: t.height, outline };
+        }),
+      );
+      assert.ok(items.some((i) => i.text === "receivers"), JSON.stringify(items));
+      for (const i of items) {
+        // As tall as most of its line (the receivers' triangle was 5.6 px of 15), and on it
+        // (it sat a pixel above it).
+        assert.ok(i.height >= 0.6 * i.line && i.width >= 0.6 * i.line, `${i.text}: ${i.width.toFixed(1)} × ${i.height.toFixed(1)} px beside a ${i.line} px line`);
+        assert.ok(Math.abs(i.off) <= 0.75, `${i.text}: ${i.off.toFixed(2)} px off its words' middle`);
+        if (i.outline !== null) assert.ok(i.outline >= 3, `${i.text}: outlined at ${i.outline.toFixed(2)}:1`);
+      }
+    }),
+  );
+}
+
 test("on a phone the receivers' marks stay apart, the line's ends marked", SLOW, () =>
   withPage(
     "marks-phone",
