@@ -1122,6 +1122,17 @@ canvas.misfit {
   min-width: 0;
 }
 
+/* The plan of the text before, while the new one's model files arrive. */
+.facts[data-pending="true"],
+.memory[data-pending="true"] summary {
+  opacity: 0.45;
+}
+
+.plan-pending {
+  margin: 8px 0;
+  color: var(--muted);
+}
+
 /* The machines' names are long ("Workstation CPU (AVX2, 6 cores)"): the whole row. */
 .plan-choices .wide {
   grid-column: 1 / -1;

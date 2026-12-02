@@ -245,8 +245,15 @@ function target() {
   return { ...t, host, ram: p.ram ?? null, cores: p.cores ?? null, gpu_memory: p.gpu_memory ?? null };
 }
 
+/// The plan of the configuration as it is now ({text, plan} or {text, error}), or null while
+/// it is on its way (its model files being fetched; app.js keeps the one before meanwhile).
+function current() {
+  const planned = hooks.plan();
+  return planned?.text === hooks.text() ? planned : null;
+}
+
 /// What commands() and script() take for the choices, or null.
-function stepsInput(plan = hooks.plan()?.plan ?? null) {
+function stepsInput(plan = current()?.plan ?? null) {
   const threads = Number($("#plan-threads").value);
   const out = $("#plan-out").value.trim();
   const place = target();
@@ -271,8 +278,14 @@ function stepsInput(plan = hooks.plan()?.plan ?? null) {
 /// Shows the plan and the steps for the choices; nothing while the tab is hidden.
 export function refreshPlan() {
   if ($('[data-panel="plan"]').hidden) return;
-  const planned = hooks.plan();
+  // The plan of the text before stays, dimmed, until the one of this text comes.
+  const now = current();
+  const planned = now ?? hooks.plan();
+  const pending = Boolean(planned) && !now;
   const plan = planned?.plan ?? null;
+  $("#plan-pending").hidden = !pending;
+  $("#plan-pending").textContent = `Planning the configuration as it is now${hooks.files().length ? ": fetching its model files…" : "…"}`;
+  $("#plan-facts").dataset.pending = pending;
   // This browser's name says its threads, which the solver gives once it is ready.
   fillProfiles();
   offerModes(plan);
@@ -282,7 +295,7 @@ export function refreshPlan() {
   $("#plan-awake-field").hidden = place.target.kind !== "mac";
   $("#plan-observed-field").hidden = MODES[$("#plan-mode").value]?.kind !== "gradient";
 
-  $("#plan-error").hidden = !planned?.error;
+  $("#plan-error").hidden = !planned?.error || pending;
   $("#plan-error-text").textContent = planned?.error ?? "";
   $("#plan-facts").hidden = !plan;
   // With the run's warnings, why the way chosen is refused, if it is.
@@ -295,7 +308,7 @@ export function refreshPlan() {
     showTime(plan);
     showDisk(plan, place.target.kind);
   }
-  showSteps(plan);
+  showSteps(now?.plan ?? null);
   showFwiSteps();
 }
 

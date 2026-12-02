@@ -438,6 +438,42 @@ async function downloadBundle(page) {
 
 const served25m = (name) => readFile(new URL(`../dist/examples/marmousi2/25m-central/${name}`, import.meta.url)).catch(() => null);
 
+test("while a new configuration's model files arrive, the plan of the one before is said to be on its way", SLOW, () =>
+  withPage("plan-pending", {
+    // A slow line: each model file 3 s late.
+    prepare: (page) => page.route(/\.npy$/, async (route) => {
+      await lib.sleep(3000);
+      await route.continue();
+    }),
+  }, async (page) => {
+    await lib.waitReady(page);
+    const listed = await page.$$eval("#example option", (options) => options.map((o) => o.value));
+    if (!listed.includes("marmousi2-2d.toml")) return; // a build without the Marmousi2 files
+    await page.click("#tab-plan");
+    const marmousi = await page.evaluate(() => fetch("examples/marmousi2-2d.toml").then((r) => r.text()));
+    await page.click("#tab-settings");
+    await page.fill("#editor", marmousi);
+    await page.click("#tab-plan");
+    const state = () =>
+      page.evaluate(() => ({
+        pending: !document.querySelector("#plan-pending").hidden,
+        facts: document.querySelector("#plan-facts").dataset.pending,
+        memory: document.querySelector("#memory-total").textContent,
+        warnings: [...document.querySelectorAll("#commands .step-warning")].map((w) => w.textContent),
+      }));
+    // Once the edit is planned (after a pause in typing), until its files come.
+    await lib.waitUntil(page, "the memory line waiting", () => /^Memory: planning/.test(document.querySelector("#memory-total").textContent));
+    const waiting = await state();
+    assert.ok(waiting.pending, JSON.stringify(waiting));
+    assert.equal(waiting.facts, "true");
+    await lib.waitUntil(page, "the new plan", () => document.querySelector("#plan-pending").hidden, undefined, { timeout: 30_000 });
+    const planned = await state();
+    assert.equal(planned.facts, "false");
+    assert.match(await page.textContent("#plan-accuracy-rows"), /241 × 1 × 141:/);
+    assert.match(planned.memory, /^Memory: [\d.]+ MiB of the browser's/);
+  }),
+);
+
 test("the Disk card and what comes back follow the way chosen; the memory bars say what they measure", SLOW, () =>
   withPage("plan-disk", { query: "?example=sphere-inversion" }, async (page) => {
     await lib.waitReady(page);

@@ -656,6 +656,12 @@ let plans = 0;
 async function planText(text, { again = false } = {}) {
   const ticket = ++plans;
   if (again || state.plan?.text !== text) {
+    // Said while its model files are fetched (in the same task when there is nothing to fetch,
+    // so never drawn then); the plan before stays, dimmed.
+    if (state.plan?.text !== text && state.plan?.text.trim() && !$("#memory").hidden) {
+      $("#memory").dataset.pending = true;
+      $("#memory-total").textContent = "Memory: planning, once its model files arrive…";
+    }
     let planned;
     try {
       planned = { text, plan: plan(text, await files.all(modelFiles(text))) };
@@ -679,6 +685,7 @@ async function planText(text, { again = false } = {}) {
 /// or why it can't be planned.
 function showPlanned() {
   const planned = state.plan;
+  $("#memory").dataset.pending = false;
   if (!planned || !planned.text.trim()) return void ($("#memory").hidden = true);
   if (planned.error) {
     showMemory($("#memory"), null, planned.error);

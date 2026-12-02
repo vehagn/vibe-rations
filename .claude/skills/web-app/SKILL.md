@@ -229,7 +229,9 @@ just web-e2e       # those, then the page in headless Chromium (about 1.5 min)
   where to put it said; a 3D run with live pictures off keeps this browser's speed (`vibe-rations.speed.<threads>`)
   for its profile, and what that key holds in another shape or out of range is as good as
   none (the page starts, plans and bundles, and measures); the choices outlast a reload; on a phone, light and dark, the tab fits
-  the width and its words keep 4.5:1 against what is behind them; the Disk card's total,
+  the width and its words keep 4.5:1 against what is behind them; Marmousi2 2D typed over
+  the 2D explosion, its model files 3 s late, shows the plan before dimmed and "planning"
+  until they come; the Disk card's total,
   rows and fetch line follow run, shots, gradient and invert, the browser's bar says "(a
   forward run)" under an inversion, a GPU's bar is offered but on a Mac or in the dev
   container, and each machine's name fits its select; Download bundle (.zip) of
@@ -424,7 +426,9 @@ util.js's `writeText` only when their text changes; the status dot's pulse stops
   imported again, `?instance=N`) takes the calls after (`guarded`). The shape: `config.js`'s
   doc comment.
 - **The Plan tab** (`plan.js`): reads `state.plan` (app.js plans the text as it is edited)
-  and renders it; what it computes is Rust's: `browserMemory`, `estimateTime`, `commands`,
+  and renders it; one of another text (an edit whose model files are still on their way) is
+  shown dimmed (`#plan-facts[data-pending]`) under `#plan-pending`, the memory line saying
+  "planning", and the steps take no plan but the current one (`current()`); what it computes is Rust's: `browserMemory`, `estimateTime`, `commands`,
   `script` ("Copy all as script": the steps as a bash script, `settings::script`, run.sh's
   formatting). Its choices: mode (run, shots with more than one source, a gradient by
   strategy, the inversion with `[inversion]`), target (here, mac, devcontainer, server,
