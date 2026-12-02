@@ -104,6 +104,14 @@ fail the same way; a real browser doesn't.
   (a 549 MiB form peaked at 921 MiB: the form, then vp and vs decoded). Bodies over
   `server::PLAN_LIMIT` (1 GiB) get 413: before reading when Content-Length says so (curl,
   waiting on `Expect: 100-continue`, sends nothing), else once the limit is passed.
+- **The page writes the commands for a run server** (`settings::commands` in
+  `web/src/settings.rs`): `just remote-up HOST`, `id=$(vibe-rations run --remote HOST
+  --detach F)`, then `remote HOST list|attach|fetch|cancel "$id"`; `--gpu`, `--shots`,
+  gradients and inversions over SSH in tmux instead (`--remote` conflicts with the first
+  two, and takes forward runs only). With threads it writes the server's own line, `ssh
+  HOST '… docker run … ghcr.io/vehagn/vibe-rations:main --threads N serve …'`, as
+  `remote-up` starts it: change `remote-up`'s `docker run` or the image and that line
+  (`IMAGE`) together; a test reads the Justfile to hold them alike.
 - A run's directory: `config.toml`, model files at their configured relative paths,
   `status.json`, `out/` (what `write_outputs` writes, plus `snapshots/`).
 

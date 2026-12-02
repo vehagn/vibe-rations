@@ -14,7 +14,17 @@ export const readSettings = (text) => JSON.parse(wasm.readSettings(text));
 /// The configuration with `edits` ([{path, value}] or [{path, copy}]) applied, comments kept.
 export const editConfig = (text, edits) => wasm.editConfig(text, JSON.stringify(edits));
 
-/// [{what, command}] that run the configuration without the page.
+/// The steps that run a configuration without the page, [{group, what, command, warning?,
+/// script}] in order: `group` is "prepare", "plan", "run", "follow" or "fetch"; `script` says
+/// whether it belongs in a script of them (run.sh: not watching by hand, nor a tunnel that
+/// waits for Ctrl-C); `command` is for bash or zsh. `input`: {file, mode ("run", "shots",
+/// {kind: "gradient", strategy, observed, balance} or {kind: "invert", reconstruct, observed}),
+/// target ("here", "mac", "devcontainer", "server", "ssh", or {kind, host, port, gpu,
+/// gpu_memory, ram, cores, dir}), threads, out, quiet, keep_awake, run (a run already on the
+/// server, to follow and fetch), files (modelFiles(text), to copy over SSH), truth (a synthetic
+/// inversion's true model, whose traces it observes), plan (plan()'s, to warn of more memory
+/// than the target's ram or gpu_memory)}. --gpu, --shots, gradients and inversions go to a
+/// server over SSH, in tmux; a server's --threads goes on the line that starts it.
 export const commands = (input) => JSON.parse(wasm.commands(JSON.stringify(input)));
 
 /// The configuration's model with a faster sphere added, as TOML: a true model to start from.

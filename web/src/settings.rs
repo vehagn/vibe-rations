@@ -1,8 +1,10 @@
 //! The page's settings form and its commands. The configuration's text stays the source of
 //! truth: [`settings`] reads what it sets, defaults filled in, for the form to show, and
 //! [`edit`] writes the form's changes back into the text, keeping its comments and layout.
-//! [`commands`] are the command lines that run the configuration without the page, and
-//! [`synthetic`] makes the pair of configurations a synthetic inversion needs.
+//! [`commands`] are the command lines that run the configuration without the page, on
+//! this machine or another, [`estimate_time`] how long it takes on each kind of machine
+//! ([`profiles`]), and [`synthetic`] makes the pair of configurations a synthetic inversion
+//! needs.
 
 use anyhow::{Context, Result, bail, ensure};
 use serde::{Deserialize, Serialize};
@@ -380,74 +382,782 @@ fn to_value(key: &str, v: &Json) -> Result<Value> {
     })
 }
 
-/// The command lines that run a configuration saved as `file` without the page, as a list of
-/// `{what, command}`. `input` is JSON: `file`, `target` (an SSH destination or a server's URL,
-/// for remote runs), `run` (the id of the run on the page's server, if any), `sources`, and
-/// for an inversion `start` and `truth` (the files [`synthetic`] makes), `observed` and
-/// `balance`.
+/// Where a configuration's commands run: this machine, an Apple-silicon Mac natively (the
+/// binary `just mac` builds), the repository's dev container, a machine running the run
+/// server (`vibe-rations serve`), or a machine reached over SSH that runs the command line
+/// itself.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Place {
+    #[default]
+    Here,
+    Mac,
+    Devcontainer,
+    Server,
+    Ssh,
+}
+
+/// The machine a configuration's commands are for ([`commands`]' `target`).
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+pub struct Target {
+    #[serde(default)]
+    pub kind: Place,
+    /// For `server`: an SSH destination (`user@host`, or a Host from ~/.ssh/config) or the
+    /// server's URL; for `ssh`, an SSH destination.
+    #[serde(default)]
+    pub host: Option<String>,
+    /// For `server` over SSH: the port `vibe-rations serve` listens on there (8088).
+    #[serde(default)]
+    pub port: Option<u16>,
+    /// Step forward runs on its NVIDIA GPU (`--gpu`).
+    #[serde(default)]
+    pub gpu: bool,
+    /// Its GPU's memory, in bytes (8 GiB when not given).
+    #[serde(default)]
+    pub gpu_memory: Option<u64>,
+    /// The memory a run may take there, in bytes: more is warned of.
+    #[serde(default)]
+    pub ram: Option<u64>,
+    #[serde(default)]
+    pub cores: Option<usize>,
+    /// For `ssh`: the directory there the run goes in, relative to the home directory
+    /// (`vibe-rations/<name>` by default).
+    #[serde(default)]
+    pub dir: Option<String>,
+}
+
+impl Target {
+    /// Reads `"here"` (any kind's name) or `{kind, host, port, gpu, gpu_memory, ram, cores,
+    /// dir}`; none is here.
+    pub fn from_json(v: &Json) -> Result<Self> {
+        Ok(match v {
+            Json::Null => Target::default(),
+            Json::String(_) => Target {
+                kind: serde_json::from_value(v.clone()).with_context(|| {
+                    format!("a target is here, mac, devcontainer, server or ssh, not {v}")
+                })?,
+                ..Target::default()
+            },
+            _ => serde_json::from_value(v.clone()).context("a target is {kind, host, …}")?,
+        })
+    }
+}
+
+/// One step of running a configuration without the page ([`commands`]).
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct Step {
+    /// `prepare`, `plan`, `run`, `follow` or `fetch`, in that order.
+    pub group: String,
+    /// What it does, for people.
+    pub what: String,
+    /// A command line for a POSIX shell (bash, zsh).
+    pub command: String,
+    /// What may go wrong: more memory than the machine has, a flag it can't take.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub warning: Option<String>,
+    /// Whether it belongs in a script of the steps (run.sh): not the ones to watch a run by
+    /// hand, or that block until Ctrl-C.
+    pub script: bool,
+}
+
+/// The run server's image, as `just remote-up` starts it.
+const IMAGE: &str = "ghcr.io/vehagn/vibe-rations:main";
+/// A run's id on the run server, as the run step keeps it in the shell.
+const ID: &str = "\"$id\"";
+
+/// The command lines that run a configuration saved as `file` without the page, in groups:
+/// `prepare` (build, start a server, copy files), `plan` (allocating nothing), `run`,
+/// `follow` and `fetch`, each with what it does, whether it belongs in a script, and a
+/// warning where there is one. `input` is JSON:
+///
+/// - `file`: the configuration, as the commands name it (`run.toml` by default);
+/// - `mode`: what to run ([`Mode::from_json`]), with for a gradient `observed` (its traces'
+///   directory as the commands name it, `observed` by default) and `balance`, and for an
+///   inversion `observed` as its `[inversion]` names it, to copy over SSH;
+/// - `target`: where ([`Target::from_json`]);
+/// - `threads`, `out` (where results go here), `quiet`, `keep_awake` (`caffeinate -i`, on by
+///   default on a Mac);
+/// - `run`: the id of a run already on the target's server (the page's), to follow and fetch
+///   instead of starting one;
+/// - `files`: the model files the configuration names (`modelFiles`), to copy;
+/// - `truth`: for a synthetic inversion, the true model's configuration, whose traces are the
+///   observed ones ([`synthetic`]);
+/// - `plan`: its plan (`plan`'s JSON), to warn of more memory than the target has.
+///
+/// `--gpu`, `--shots`, gradients and inversions can't go through the run server (`run
+/// --remote` takes forward runs of every source at once), so for a server they go over SSH, in
+/// tmux. For the server `--threads` goes on the line that starts it, where the work is done.
 pub fn commands(input: &Json) -> Result<Json> {
     let file = input["file"]
         .as_str()
         .filter(|f| !f.is_empty())
         .unwrap_or("run.toml");
-    let target = input["target"]
-        .as_str()
-        .filter(|t| !t.is_empty())
-        .unwrap_or("user@host");
-    let (f, t) = (quote(file), quote(target));
-    let sources = input["sources"].as_u64().unwrap_or(1);
-    let mut out = vec![
-        json!({ "what": "Run it here", "command": format!("vibe-rations run {f}") }),
-        json!({ "what": "Plan it, allocating nothing: time step, accuracy, memory and disk",
-                "command": format!("vibe-rations plan {f}") }),
-        json!({ "what": "In a checkout of the repository (the dev container)",
-                "command": format!("just run {f}") }),
-        json!({ "what": "On another machine, headless; the run carries on there",
-                "command": format!("vibe-rations run --remote {t} --detach {f}") }),
-        json!({ "what": "Its progress there", "command": format!("vibe-rations remote {t} list") }),
-    ];
-    if sources > 1 {
-        out.push(json!({
-            "what": "Each source a shot, as an inversion takes them",
-            "command": format!("vibe-rations run --shots {f}"),
-        }));
-    }
-    if let Some(id) = input["run"].as_str().filter(|r| !r.is_empty()) {
-        let id = quote(id);
-        out.push(
-            json!({ "what": "Follow this run on the server, then fetch its results",
-                         "command": format!("vibe-rations remote {t} attach {id}") }),
-        );
-        out.push(json!({ "what": "Fetch its results now",
-                         "command": format!("vibe-rations remote {t} fetch {id}") }));
-    }
-    if let (Some(start), Some(truth)) = (input["start"].as_str(), input["truth"].as_str()) {
-        let (s, tr) = (quote(start), quote(truth));
-        out.push(
-            json!({ "what": "Inversion: the observed traces, from the true model",
-                         "command": format!("vibe-rations run --shots {tr}") }),
-        );
-        out.push(json!({ "what": "Inversion: its memory",
-                         "command": format!("vibe-rations memory --invert {s}") }));
-        out.push(json!({ "what": "Inversion: L-BFGS as [inversion] says",
-                         "command": format!("vibe-rations invert {s}") }));
-        if sources == 1 {
-            let observed = input["observed"].as_str().unwrap_or("observed");
-            let balance = if input["balance"].as_bool().unwrap_or(true) {
-                " --balance"
+    let mode = Mode::from_json(&input["mode"])?;
+    let target = Target::from_json(&input["target"])?;
+    let plan: Option<Preview> = match &input["plan"] {
+        Json::Null => None,
+        p => Some(serde_json::from_value(p.clone()).context("the plan must be plan's JSON")?),
+    };
+    let threads = match &input["threads"] {
+        Json::Null => None,
+        t => Some(
+            t.as_u64()
+                .filter(|&n| n > 0)
+                .with_context(|| format!("threads is a whole number above 0, not {t}"))?,
+        ),
+    };
+    let text = |key: &str| input[key].as_str().filter(|s| !s.is_empty());
+    let files: Vec<&str> = input["files"]
+        .as_array()
+        .map(|a| a.iter().filter_map(Json::as_str).collect())
+        .unwrap_or_default();
+    let options = Options {
+        file,
+        name: run_name(file),
+        mode,
+        observed: input["mode"]["observed"].as_str().unwrap_or("observed"),
+        observed_given: input["mode"]["observed"].is_string(),
+        balance: input["mode"]["balance"].as_bool().unwrap_or(false),
+        threads,
+        out: text("out"),
+        quiet: input["quiet"].as_bool().unwrap_or(false),
+        keep_awake: input["keep_awake"]
+            .as_bool()
+            .unwrap_or(target.kind == Place::Mac),
+        run: text("run"),
+        truth: text("truth"),
+        files,
+    };
+    let mut steps = match target.kind {
+        Place::Here | Place::Mac | Place::Devcontainer => local(&options, &target),
+        Place::Server => server(&options, &target),
+        Place::Ssh => over_ssh(&options, &target, None),
+    };
+    warn(&mut steps, &options, &target, plan.as_ref());
+    Ok(serde_json::to_value(steps)?)
+}
+
+/// What [`commands`] read, for each place.
+struct Options<'a> {
+    file: &'a str,
+    /// The run's name: its tmux session and results' directory.
+    name: String,
+    mode: Mode,
+    /// A gradient's traces as the commands name them, or an inversion's as `[inversion]`
+    /// names them (relative to the configuration), and whether they were given.
+    observed: &'a str,
+    observed_given: bool,
+    balance: bool,
+    threads: Option<u64>,
+    out: Option<&'a str>,
+    quiet: bool,
+    keep_awake: bool,
+    run: Option<&'a str>,
+    truth: Option<&'a str>,
+    files: Vec<&'a str>,
+}
+
+/// A name for a run of `file`: its stem in letters, digits, `-` and `_` (tmux takes no dots).
+fn run_name(file: &str) -> String {
+    let stem = Path::new(file)
+        .file_stem()
+        .map(|s| s.to_string_lossy().into_owned())
+        .unwrap_or_default();
+    let name: String = stem
+        .chars()
+        .map(|c| {
+            if c.is_ascii_alphanumeric() || c == '-' || c == '_' {
+                c
             } else {
-                ""
-            };
-            out.push(json!({
-                "what": "Inversion: the gradient at the start only",
-                "command": format!(
-                    "vibe-rations gradient {s} --observed {}{balance}",
-                    quote(&format!("{observed}/shot-000"))
-                ),
-            }));
+                '-'
+            }
+        })
+        .collect();
+    if name.trim_matches('-').is_empty() {
+        "run".into()
+    } else {
+        name
+    }
+}
+
+fn step(group: &str, what: impl Into<String>, command: String, script: bool) -> Step {
+    Step {
+        group: group.into(),
+        what: what.into(),
+        command,
+        warning: None,
+        script,
+    }
+}
+
+/// Words for a POSIX shell, each quoted where it must be; [`ID`] as it is.
+fn shell(words: &[String]) -> String {
+    words
+        .iter()
+        .map(|w| if w == ID { w.clone() } else { quote(w) })
+        .collect::<Vec<_>>()
+        .join(" ")
+}
+
+fn words(w: &[&str]) -> Vec<String> {
+    w.iter().map(|s| s.to_string()).collect()
+}
+
+impl Options<'_> {
+    /// The command line's arguments for the run itself, after the program's name: `run`
+    /// (with `--shots`, `--gpu`), `gradient` or `invert`, the flags, the file last.
+    fn arguments(&self, gpu: bool, threads: Option<u64>, out: Option<&str>) -> Vec<String> {
+        let mut a: Vec<String> = Vec::new();
+        match self.mode {
+            Mode::Run | Mode::Shots => {
+                a.push("run".into());
+                if self.mode == Mode::Shots {
+                    a.push("--shots".into());
+                }
+                if gpu {
+                    a.push("--gpu".into());
+                }
+            }
+            Mode::Gradient(r) => {
+                a.push("gradient".into());
+                match r {
+                    Rebuild::Checkpoints => {}
+                    Rebuild::Reconstruct => a.push("--reconstruct".into()),
+                    Rebuild::Surface => a.push("--surface".into()),
+                }
+                a.extend(["--observed".into(), self.observed.into()]);
+                if self.balance {
+                    a.push("--balance".into());
+                }
+            }
+            Mode::Invert { .. } => a.push("invert".into()),
+        }
+        if let Some(n) = threads {
+            a.extend(["--threads".into(), n.to_string()]);
+        }
+        if let Some(o) = out {
+            a.extend(["--out".into(), o.into()]);
+        }
+        if self.quiet && self.mode.on_gpu() {
+            a.push("--quiet".into());
+        }
+        a.push(self.file.into());
+        a
+    }
+
+    /// What the run step does, for people.
+    fn doing(&self) -> String {
+        match self.mode {
+            Mode::Run => "Run it".into(),
+            Mode::Shots => "Run each source as a shot of its own, in shot-NNN directories".into(),
+            Mode::Gradient(_) => format!(
+                "The misfit's gradient against the observed traces in {}",
+                self.observed
+            ),
+            Mode::Invert { .. } => "Invert the observed traces, as [inversion] says".into(),
         }
     }
-    Ok(Json::Array(out))
+
+    /// The true model's traces, which a synthetic inversion's observed ones are: the
+    /// arguments, after the program's name, and what it does.
+    fn observed_from_truth(&self) -> Option<(Vec<String>, &'static str)> {
+        let truth = self.truth?;
+        Some(match self.mode {
+            Mode::Invert { .. } => (
+                words(&["run", "--shots", truth]),
+                "The observed traces, a shot per source, from the true model",
+            ),
+            Mode::Gradient(_) => (
+                words(&["run", truth]),
+                "The observed traces, every source at once, from the true model",
+            ),
+            _ => return None,
+        })
+    }
+}
+
+/// Here, on a Mac natively, or in the dev container: plan, then run.
+fn local(o: &Options, target: &Target) -> Vec<Step> {
+    let place = target.kind;
+    let gpu = target.gpu && o.mode.on_gpu() && place == Place::Here;
+    // The program, or the dev container's recipe, with the words it takes.
+    let program = |args: Vec<String>| -> Vec<String> {
+        match place {
+            Place::Devcontainer => {
+                let mut w = words(&["just", "in"]);
+                // The recipes: run, plan and invert take the file first, gradient the
+                // observed traces' directory after it.
+                let (sub, rest) = args.split_first().expect("a subcommand");
+                let mut rest = rest.to_vec();
+                let file = rest.pop().expect("a file");
+                w.push(sub.clone());
+                w.push(file);
+                if sub == "gradient" {
+                    let at = rest
+                        .iter()
+                        .position(|a| a == "--observed")
+                        .expect("observed");
+                    rest.remove(at);
+                    w.push(rest.remove(at));
+                }
+                w.extend(rest);
+                w
+            }
+            Place::Mac => [vec!["out/mac/vibe-rations".to_string()], args].concat(),
+            _ => [vec!["vibe-rations".to_string()], args].concat(),
+        }
+    };
+    let awake = |w: Vec<String>| -> Vec<String> {
+        if o.keep_awake {
+            [words(&["caffeinate", "-i"]), w].concat()
+        } else {
+            w
+        }
+    };
+    let mut steps = Vec::new();
+    if place == Place::Mac {
+        steps.push(step(
+            "prepare",
+            "Build the command line for macOS into out/mac/vibe-rations, in the dev container \
+             (from the repository's checkout; run what follows there too)",
+            "just in mac".into(),
+            true,
+        ));
+    }
+    if let Some((args, what)) = o.observed_from_truth() {
+        steps.push(step("prepare", what, shell(&awake(program(args))), true));
+    }
+    steps.push(step(
+        "plan",
+        "Plan it, allocating nothing: time step, accuracy, memory and disk",
+        shell(&program(words(&["plan", o.file]))),
+        true,
+    ));
+    let mut what = o.doing();
+    match place {
+        Place::Mac => what += " natively on the Mac",
+        Place::Devcontainer => {
+            what += " in the dev container, from the repository's checkout on the host (inside \
+                     the container, leave out `in`)"
+        }
+        _ => {}
+    }
+    if o.keep_awake {
+        what += "; caffeinate keeps the Mac awake until it finishes";
+    }
+    let mut run = step(
+        "run",
+        what,
+        shell(&awake(program(o.arguments(gpu, o.threads, o.out)))),
+        true,
+    );
+    if place == Place::Devcontainer && o.file != quote(o.file) {
+        run.warning = Some(format!(
+            "`just in` passes words on unquoted: rename {} without spaces or quotes.",
+            o.file
+        ));
+    } else if target.gpu && o.mode.on_gpu() && !gpu {
+        run.warning = Some(match place {
+            Place::Mac => "A Mac has no NVIDIA GPU: this runs on its CPU.".into(),
+            _ => "The dev container sees no GPU: this runs on its CPU.".into(),
+        });
+    } else if target.gpu && !o.mode.on_gpu() {
+        run.warning = Some(gpu_forward_only());
+    }
+    steps.push(run);
+    steps
+}
+
+fn gpu_forward_only() -> String {
+    "--gpu takes forward runs only: gradients and inversions step on the CPU.".into()
+}
+
+/// Through the run server: started there, then the run sent to it, followed and fetched.
+/// What it can't take goes over SSH instead.
+fn server(o: &Options, target: &Target) -> Vec<Step> {
+    let host = target.host.as_deref().filter(|h| !h.is_empty());
+    let url = host.filter(|h| h.starts_with("http://") || h.starts_with("https://"));
+    let why = if !o.mode.on_gpu() || o.mode == Mode::Shots {
+        Some(match o.mode {
+            Mode::Shots => "--shots",
+            Mode::Gradient(_) => "a gradient",
+            _ => "an inversion",
+        })
+    } else if target.gpu {
+        Some("--gpu")
+    } else {
+        None
+    };
+    if let Some(why) = why {
+        let reason = format!(
+            "The run server takes forward runs of every source at once (`run --remote`), not \
+             {why}: this goes over SSH and runs the command line there, in tmux"
+        );
+        let ssh = Target {
+            kind: Place::Ssh,
+            host: if url.is_some() {
+                None
+            } else {
+                host.map(String::from)
+            },
+            ..target.clone()
+        };
+        return over_ssh(o, &ssh, Some(reason));
+    }
+    let t = url.or(host).unwrap_or("user@host").to_string();
+    let ssh_host = if url.is_some() { None } else { Some(t.clone()) };
+    // The server's port there, for a tunnel this opens.
+    let port: Vec<String> = match (ssh_host.is_some(), target.port) {
+        (true, Some(p)) if p != 8088 => words(&["--port", &p.to_string()]),
+        _ => Vec::new(),
+    };
+    let id = o.run.map_or(ID.to_string(), String::from);
+    let remote = |action: &[&str]| -> Vec<String> {
+        let mut w = words(&["vibe-rations", "remote", &t]);
+        w.extend(port.iter().cloned());
+        w.extend(words(action));
+        w
+    };
+    let mut steps = Vec::new();
+    if let Some(h) = &ssh_host {
+        let mut start = match o.threads {
+            None => step(
+                "prepare",
+                "Start the run server there if it isn't running (from the repository's checkout; \
+                 Docker there)",
+                shell(&words(&["just", "remote-up", h])),
+                true,
+            ),
+            Some(n) => {
+                let serve = format!(
+                    "data=vibe-rations; [ -r /etc/vibe-rations.conf ] && . /etc/vibe-rations.conf; \
+                     docker rm -f vibe-rations; docker run -d --name vibe-rations --restart \
+                     unless-stopped -p 127.0.0.1:8088:8088 -v \"$data\":/data {IMAGE} --threads \
+                     {n} serve --listen 0.0.0.0:8088 --data /data --page /srv/page"
+                );
+                let mut s = step(
+                    "prepare",
+                    format!(
+                        "Start the run server there with {n} threads (as `just remote-up` does)"
+                    ),
+                    shell(&words(&["ssh", h, &serve])),
+                    true,
+                );
+                s.warning = Some(
+                    "This replaces the server running there: runs in progress on it stop.".into(),
+                );
+                s
+            }
+        };
+        if url.is_none() && host.is_none() {
+            start.warning = Some("Put the machine's SSH name in place of user@host.".into());
+        }
+        steps.push(start);
+    }
+    steps.push(step(
+        "plan",
+        "Plan it here, allocating nothing: time step, accuracy, memory and disk",
+        shell(&words(&["vibe-rations", "plan", o.file])),
+        true,
+    ));
+    let threads = match (url, o.threads) {
+        (Some(u), Some(_)) => Some(format!(
+            "The server at {u} steps with the threads it was started with (`vibe-rations \
+             --threads N serve` there)."
+        )),
+        _ => None,
+    };
+    // A run already there is followed and fetched; else one is started.
+    if o.run.is_none() {
+        let mut send = words(&["vibe-rations", "run", "--remote", &t]);
+        send.extend(port.iter().cloned());
+        send.extend(words(&["--detach", o.file]));
+        steps.push(step(
+            "run",
+            "Start it on the server, headless: it prints the run's id, kept here as $id, and \
+             carries on there if this machine sleeps or goes offline",
+            format!("id=$({})", shell(&send)),
+            true,
+        ));
+        steps.last_mut().expect("the run").warning = threads;
+    }
+    let (this, its) = if o.run.is_some() {
+        ("this run", "this run's")
+    } else {
+        ("it", "its")
+    };
+    steps.push(step(
+        "follow",
+        "Every run on the server, with its progress",
+        shell(&remote(&["list"])),
+        false,
+    ));
+    let mut attach = remote(&["attach", &id]);
+    if let Some(out) = o.out {
+        attach.extend(words(&["--out", out]));
+    }
+    if o.quiet {
+        attach.push("--quiet".into());
+    }
+    steps.push(step(
+        "follow",
+        format!("Follow {this} until it finishes, then fetch its results"),
+        shell(&attach),
+        true,
+    ));
+    if let Some(h) = &ssh_host {
+        steps.push(step(
+            "follow",
+            "Watch it in the web page: open http://localhost:8089 while this runs (Ctrl-C \
+             closes it)",
+            shell(&words(&["just", "tunnel", h])),
+            false,
+        ));
+    }
+    let mut fetch = remote(&["fetch", &id]);
+    if let Some(out) = o.out {
+        fetch.extend(words(&["--out", out]));
+    }
+    steps.push(step(
+        "fetch",
+        format!("Fetch {its} results now, without waiting"),
+        shell(&fetch),
+        false,
+    ));
+    steps.push(step(
+        "fetch",
+        format!("Stop {this} and delete it with its files"),
+        shell(&remote(&["cancel", &id])),
+        false,
+    ));
+    steps
+}
+
+/// Over SSH: the files copied there, the run started in tmux, waited for, and its results
+/// copied back. `reason`: why a server's run goes this way.
+fn over_ssh(o: &Options, target: &Target, reason: Option<String>) -> Vec<Step> {
+    let host = target
+        .host
+        .as_deref()
+        .filter(|h| !h.is_empty())
+        .unwrap_or("user@host");
+    let dir = target
+        .dir
+        .clone()
+        .filter(|d| !d.is_empty())
+        .unwrap_or(format!("vibe-rations/{}", o.name));
+    let name = &o.name;
+    let remote_out = format!("out/{name}");
+    let local_out = o.out.map_or(remote_out.clone(), String::from);
+    let gpu = target.gpu && o.mode.on_gpu();
+
+    // What the run reads, at its paths from here, which rsync -R keeps there: the model files
+    // (and an inversion's observed traces) relative to the configuration, the true model's
+    // configuration and a gradient's traces as the commands name them.
+    let base = Path::new(o.file).parent().unwrap_or(Path::new(""));
+    let mut from_here: Vec<String> = o
+        .files
+        .iter()
+        .map(|f| base.join(f).to_string_lossy().into_owned())
+        .collect();
+    let mut missing = None;
+    match (o.truth, o.mode) {
+        (Some(t), _) => from_here.push(t.into()),
+        (None, Mode::Gradient(_)) => from_here.push(o.observed.into()),
+        (None, Mode::Invert { .. }) if o.observed_given => {
+            from_here.push(base.join(o.observed).to_string_lossy().into_owned())
+        }
+        (None, Mode::Invert { .. }) => {
+            missing = Some(
+                "Copy the observed traces its [inversion] names there too, at the same path relative to it.",
+            )
+        }
+        _ => {}
+    }
+    let mut copy = vec![o.file.to_string()];
+    let mut outside = Vec::new();
+    for f in from_here {
+        let p = Path::new(&f);
+        if p.is_absolute() || p.components().any(|c| c == std::path::Component::ParentDir) {
+            outside.push(f);
+        } else {
+            copy.push(f);
+        }
+    }
+    let mut steps = Vec::new();
+    let mut mkdir = step(
+        "prepare",
+        format!("A directory for it on {host}"),
+        shell(&words(&[
+            "ssh",
+            host,
+            &shell(&words(&["mkdir", "-p", &dir])),
+        ])),
+        true,
+    );
+    let mut warnings = Vec::new();
+    if let Some(r) = reason {
+        warnings.push(format!("{r}."));
+    }
+    if host == "user@host" {
+        warnings.push("Put the machine's SSH name in place of user@host.".into());
+    }
+    if !warnings.is_empty() {
+        mkdir.warning = Some(warnings.join(" "));
+    }
+    steps.push(mkdir);
+    let mut rsync = words(&["rsync", "-aR"]);
+    rsync.extend(copy);
+    rsync.push(format!("{host}:{dir}/"));
+    let mut sync = step(
+        "prepare",
+        "Copy the configuration there, with its model files at their paths relative to it",
+        shell(&rsync),
+        true,
+    );
+    let mut warnings: Vec<String> = missing.into_iter().map(String::from).collect();
+    if !outside.is_empty() {
+        warnings.push(format!(
+            "{} lie(s) outside this directory: copy them there by hand, where the run looks \
+             for them.",
+            outside.join(", ")
+        ));
+    }
+    if !warnings.is_empty() {
+        sync.warning = Some(warnings.join(" "));
+    }
+    steps.push(sync);
+    steps.push(step(
+        "plan",
+        "Plan it here, allocating nothing: time step, accuracy, memory and disk",
+        shell(&words(&["vibe-rations", "plan", o.file])),
+        true,
+    ));
+    let program = |args: Vec<String>| shell(&[vec!["vibe-rations".to_string()], args].concat());
+    let mut job = Vec::new();
+    if let Some((args, _)) = o.observed_from_truth() {
+        job.push(program(args));
+    }
+    job.push(program(o.arguments(gpu, o.threads, Some(&remote_out))));
+    let job = job.join(" && ");
+    let tmux = format!(
+        "cd {} && tmux new -d -s {} {}",
+        quote(&dir),
+        quote(name),
+        double_quoted(&job)
+    );
+    let mut what = format!(
+        "{} there, in tmux, which keeps it going when you disconnect",
+        o.doing()
+    );
+    if o.truth.is_some() {
+        what += ", after the observed traces from the true model";
+    }
+    what += " (vibe-rations on that machine's PATH)";
+    let mut run = step("run", what, shell(&words(&["ssh", host, &tmux])), true);
+    if target.gpu && !o.mode.on_gpu() {
+        run.warning = Some(gpu_forward_only());
+    }
+    steps.push(run);
+    steps.push(step(
+        "follow",
+        "Watch it (Ctrl-b d leaves it running)",
+        shell(&words(&["ssh", "-t", host, "tmux", "attach", "-t", name])),
+        false,
+    ));
+    let wait = format!(
+        "while tmux has-session -t {} 2>/dev/null; do sleep 60; done",
+        quote(name)
+    );
+    steps.push(step(
+        "follow",
+        "Wait until it finishes",
+        shell(&words(&["ssh", host, &wait])),
+        true,
+    ));
+    steps.push(step(
+        "fetch",
+        format!("Copy its results back into {local_out}"),
+        format!(
+            "{} && {}",
+            shell(&words(&["mkdir", "-p", &local_out])),
+            shell(&words(&[
+                "rsync",
+                "-a",
+                &format!("{host}:{dir}/{remote_out}/"),
+                &format!("{local_out}/"),
+            ]))
+        ),
+        true,
+    ));
+    steps
+}
+
+/// A command for a shell as one word in double quotes where that is plain (nothing it would
+/// expand), else in single quotes.
+fn double_quoted(command: &str) -> String {
+    if command.chars().any(|c| "\"$`\\!".contains(c)) {
+        quote(command)
+    } else {
+        format!("\"{command}\"")
+    }
+}
+
+/// Warnings on the run step: more memory than the target has, on its CPU or its GPU, more
+/// threads than cores, an inversion without `[inversion]` or rebuilding otherwise than it says.
+fn warn(steps: &mut [Step], o: &Options, target: &Target, plan: Option<&Preview>) {
+    let mut found = Vec::new();
+    if let (Some(n), Some(cores)) = (o.threads, target.cores)
+        && n > cores as u64
+    {
+        found.push(format!(
+            "{n} threads on {cores} cores: more than one a core gains nothing."
+        ));
+    }
+    if let Some(p) = plan {
+        match (o.mode, &p.memory.invert) {
+            (Mode::Invert { .. }, None) => {
+                found.push("The configuration has no [inversion] section to invert by.".into())
+            }
+            (
+                Mode::Invert {
+                    reconstruct: Some(r),
+                },
+                Some(i),
+            ) if r != i.reconstructs => found.push(format!(
+                "The configuration says reconstruct = {}: set [inversion] reconstruct = {r} \
+                     in it for this.",
+                i.reconstructs
+            )),
+            _ => {}
+        }
+        if let (Some(need), Some(ram)) = (o.mode.peak(p), target.ram)
+            && need > ram
+        {
+            let [need, ram] = vibe_rations::memory::human_pair(need, ram);
+            found.push(format!(
+                "It needs {need} of memory, more than the {ram} there."
+            ));
+        }
+        let gpu_memory = target.gpu_memory.unwrap_or(8 * GIB);
+        if target.gpu
+            && o.mode.on_gpu()
+            && target.kind != Place::Mac
+            && target.kind != Place::Devcontainer
+            && p.memory.gpu_device > gpu_memory
+        {
+            let [need, has] = vibe_rations::memory::human_pair(p.memory.gpu_device, gpu_memory);
+            found.push(format!("It needs {need} on the GPU, more than its {has}."));
+        }
+    }
+    if found.is_empty() {
+        return;
+    }
+    if let Some(run) = steps.iter_mut().find(|s| s.group == "run") {
+        let mut all: Vec<String> = run.warning.take().into_iter().collect();
+        all.extend(found);
+        run.warning = Some(all.join(" "));
+    }
 }
 
 /// A word for a POSIX shell: as it is if it is safe, else in single quotes.
@@ -1837,45 +2547,484 @@ dir = "out/test"
         assert_eq!(format_range(3.0 * 3600.0, 4.0 * 3600.0), "3–4 h");
     }
 
+    /// The steps for `input`, as [`Step`]s.
+    fn steps(input: Json) -> Vec<Step> {
+        serde_json::from_value(commands(&input).unwrap()).unwrap()
+    }
+
+    fn lines(steps: &[Step]) -> Vec<&str> {
+        steps.iter().map(|s| s.command.as_str()).collect()
+    }
+
+    /// Whether a quoted word is a command line given to another (ssh's remote command,
+    /// tmux's), rather than a name with a space in it.
+    fn nested(word: &str, quoted: bool) -> bool {
+        quoted
+            && ["cd ", "mkdir ", "while ", "data=", "vibe-rations "]
+                .iter()
+                .any(|start| word.starts_with(start))
+    }
+
+    /// A command line's words as a POSIX shell splits them, its operators (`&&`, `;`, `|`)
+    /// words of their own, and whether each was quoted.
+    fn shell_words(line: &str) -> Vec<(String, bool)> {
+        let mut out = Vec::new();
+        let (mut word, mut quoted, mut started) = (String::new(), false, false);
+        let mut chars = line.chars().peekable();
+        let end = |word: &mut String, quoted: &mut bool, started: &mut bool, out: &mut Vec<_>| {
+            if *started {
+                out.push((std::mem::take(word), *quoted));
+            }
+            (*quoted, *started) = (false, false);
+        };
+        while let Some(c) = chars.next() {
+            match c {
+                ' ' => end(&mut word, &mut quoted, &mut started, &mut out),
+                ';' | '|' => {
+                    end(&mut word, &mut quoted, &mut started, &mut out);
+                    out.push((c.to_string(), false));
+                }
+                '&' if chars.peek() == Some(&'&') => {
+                    chars.next();
+                    end(&mut word, &mut quoted, &mut started, &mut out);
+                    out.push(("&&".into(), false));
+                }
+                '\'' => {
+                    (quoted, started) = (true, true);
+                    for c in chars.by_ref() {
+                        if c == '\'' {
+                            break;
+                        }
+                        word.push(c);
+                    }
+                }
+                '"' => {
+                    (quoted, started) = (true, true);
+                    while let Some(c) = chars.next() {
+                        match c {
+                            '"' => break,
+                            '\\' => word.push(chars.next().unwrap()),
+                            c => word.push(c),
+                        }
+                    }
+                }
+                '\\' => {
+                    started = true;
+                    word.push(chars.next().unwrap());
+                }
+                c => {
+                    started = true;
+                    word.push(c);
+                }
+            }
+        }
+        end(&mut word, &mut quoted, &mut started, &mut out);
+        out
+    }
+
+    /// The command line's own words for every vibe-rations it runs in `line`, however nested
+    /// (ssh's remote command, tmux's, `id=$(…)`): `just in` recipes as the commands they run,
+    /// and the run server's image as the program, its arguments after it.
+    fn invocations(line: &str) -> Vec<Vec<String>> {
+        let line = line
+            .strip_prefix("id=$(")
+            .and_then(|l| l.strip_suffix(')'))
+            .unwrap_or(line);
+        let words = shell_words(line);
+        let mut found = Vec::new();
+        for (w, quoted) in &words {
+            if nested(w, *quoted) {
+                found.extend(invocations(w));
+            }
+        }
+        for segment in words.split(|(w, q)| !q && ["&&", ";", "|"].contains(&w.as_str())) {
+            let mut w: Vec<String> = segment.iter().map(|(w, _)| w.clone()).collect();
+            if w.first().is_some_and(|w| w == "caffeinate") {
+                w.drain(..2);
+            }
+            let Some(first) = w.first() else { continue };
+            if first == "vibe-rations" || first.ends_with("/vibe-rations") {
+                found.push(w);
+            } else if w.len() > 2 && w[0] == "just" && w[1] == "in" && w[2] != "mac" {
+                // run, plan and invert take the file and pass the rest on; gradient takes
+                // the observed traces second.
+                let mut argv = words_of(&["vibe-rations", &w[2], &w[3]]);
+                let mut rest = &w[4..];
+                if w[2] == "gradient" {
+                    argv.extend(words_of(&["--observed", &w[4]]));
+                    rest = &w[5..];
+                }
+                argv.extend(rest.iter().cloned());
+                found.push(argv);
+            } else if let Some(at) = w.iter().position(|w| w == IMAGE) {
+                found.push([vec!["vibe-rations".to_string()], w[at + 1..].to_vec()].concat());
+            }
+        }
+        found
+    }
+
+    fn words_of(w: &[&str]) -> Vec<String> {
+        w.iter().map(|s| s.to_string()).collect()
+    }
+
+    /// Bash reads every step, and the commands nested in it.
+    fn bash_reads(line: &str) {
+        let status = std::process::Command::new("bash")
+            .args(["-n", "-c", line])
+            .status()
+            .expect("bash runs");
+        assert!(status.success(), "bash can't read {line}");
+        for (w, quoted) in shell_words(line) {
+            if nested(&w, quoted) {
+                bash_reads(&w);
+            }
+        }
+    }
+
+    #[test]
+    fn writes_the_commands_for_each_place() {
+        use clap::Parser;
+        use vibe_rations::cli::Cli;
+        let modes = [
+            json!("run"),
+            json!("shots"),
+            json!({ "kind": "gradient", "observed": "obs", "balance": true }),
+            json!({ "kind": "gradient", "strategy": "reconstruct" }),
+            json!({ "kind": "gradient", "strategy": "surface" }),
+            json!({ "kind": "invert" }),
+            json!({ "kind": "invert", "reconstruct": false, "observed": "../o" }),
+        ];
+        let targets = [
+            json!("here"),
+            json!({ "kind": "mac" }),
+            json!("devcontainer"),
+            json!({ "kind": "server", "host": "me@box", "port": 8090 }),
+            json!({ "kind": "server", "host": "http://localhost:8089" }),
+            json!({ "kind": "server" }),
+            json!({ "kind": "ssh", "host": "me@box", "dir": "runs/x" }),
+        ];
+        for target in &targets {
+            for mode in &modes {
+                for gpu in [false, true] {
+                    for threads in [Json::Null, json!(3)] {
+                        let mut target = target.clone();
+                        if gpu {
+                            if target.is_string() {
+                                target = json!({ "kind": target });
+                            }
+                            target["gpu"] = json!(true);
+                        }
+                        let input = json!({
+                            "file": "my run.toml", "mode": mode, "target": target,
+                            "threads": threads, "out": "out/mine", "quiet": true,
+                            "files": ["m/vp.npy", "m/vs.npy", "m/rho.npy"],
+                        });
+                        let all = steps(input.clone());
+                        let kind = &target.get("kind").unwrap_or(&target);
+                        let remote = *kind == "server" || *kind == "ssh";
+                        let groups = ["prepare", "plan", "run", "follow", "fetch"];
+                        let order: Vec<usize> = all
+                            .iter()
+                            .map(|s| groups.iter().position(|g| *g == s.group).unwrap())
+                            .collect();
+                        assert!(order.is_sorted(), "{input}: {order:?}");
+                        assert!(all.iter().any(|s| s.group == "plan"), "{input}");
+                        let run = all.iter().find(|s| s.group == "run").unwrap();
+                        assert!(
+                            run.command.contains("'my run.toml'"),
+                            "{input}: {}",
+                            run.command
+                        );
+                        for s in &all {
+                            let c = &s.command;
+                            bash_reads(c);
+                            // --gpu and --shots can't go through the run server.
+                            assert!(!(c.contains("--remote") && c.contains("--gpu")), "{c}");
+                            assert!(!(c.contains("--remote") && c.contains("--shots")), "{c}");
+                            for argv in invocations(c) {
+                                if let Err(e) = Cli::try_parse_from(&argv) {
+                                    panic!("{input}: {c}: {argv:?}: {e}");
+                                }
+                                if *kind == "mac" {
+                                    assert_eq!(argv[0], "out/mac/vibe-rations", "{c}");
+                                }
+                                if argv.iter().any(|a| a == "--threads") {
+                                    if *kind == "server" && c.contains("--remote") {
+                                        panic!("{input}: --threads with --remote: {c}");
+                                    }
+                                    // Only where the work is done: the run, or the server.
+                                    let serve = argv.iter().any(|a| a == "serve");
+                                    assert!(serve || s.group == "run", "{input}: {c}");
+                                    if remote {
+                                        assert!(serve || c.starts_with("ssh "), "{input}: {c}");
+                                    }
+                                }
+                            }
+                        }
+                        // Every step's program is checked, not none: the plan and the run at
+                        // least, and the server's own line where it gets the threads.
+                        let argvs: Vec<Vec<String>> =
+                            all.iter().flat_map(|s| invocations(&s.command)).collect();
+                        assert!(argvs.len() >= 2, "{input}: {argvs:?}");
+                        let serves = argvs.iter().any(|a| a.contains(&"serve".to_string()));
+                        let on_server = *kind == "server" && mode == "run" && !gpu;
+                        let at_url = target["host"]
+                            .as_str()
+                            .is_some_and(|h| h.starts_with("http"));
+                        let by_ssh = !at_url;
+                        assert_eq!(serves, on_server && by_ssh && !threads.is_null(), "{input}");
+                        if threads.is_null() {
+                            assert!(!all.iter().any(|s| s.command.contains("--threads")));
+                        } else {
+                            assert!(
+                                all.iter().any(|s| s.command.contains("--threads 3")
+                                    || s.warning.as_ref().is_some_and(|w| w.contains("threads"))),
+                                "{input}"
+                            );
+                        }
+                        let script: Vec<&Step> = all.iter().filter(|s| s.script).collect();
+                        assert!(!script.iter().any(|s| s.command.contains("tmux attach")
+                            || s.command.contains("just tunnel")));
+                    }
+                }
+            }
+        }
+    }
+
     #[test]
     fn writes_the_commands() {
-        let c = commands(&json!({ "file": "explosion.toml", "target": "me@box", "sources": 1 }))
-            .unwrap();
-        let all: Vec<&str> = c
-            .as_array()
-            .unwrap()
-            .iter()
-            .map(|c| c["command"].as_str().unwrap())
-            .collect();
-        assert!(all.contains(&"vibe-rations run explosion.toml"));
-        assert!(all.contains(&"vibe-rations run --remote me@box --detach explosion.toml"));
-        assert!(all.contains(&"just run explosion.toml"));
-        // `check` sets the run up, allocating it; `plan` doesn't.
-        assert!(all.contains(&"vibe-rations plan explosion.toml"));
-        assert!(!all.iter().any(|c| c.contains(" check ")));
-        assert!(
-            !all.iter()
-                .any(|c| c.contains("--shots") || c.contains("attach"))
+        // Here: plan, then run, the file last.
+        let all = steps(json!({ "file": "explosion.toml" }));
+        assert_eq!(
+            lines(&all),
+            [
+                "vibe-rations plan explosion.toml",
+                "vibe-rations run explosion.toml"
+            ]
         );
-        let c = commands(&json!({
-            "file": "my run.toml", "target": "http://localhost:8089", "run": "explosion-1-ab",
-            "sources": 2, "start": "my-start.toml", "truth": "my-truth.toml",
-        }))
-        .unwrap();
-        let all: Vec<&str> = c
-            .as_array()
-            .unwrap()
+        // `check` sets the run up, allocating it; `plan` doesn't.
+        assert!(!lines(&all).iter().any(|c| c.contains(" check ")));
+        let gpu = steps(
+            json!({ "file": "a.toml", "target": { "kind": "here", "gpu": true },
+                                "threads": 4, "out": "out/a", "quiet": true }),
+        );
+        assert_eq!(
+            gpu.last().unwrap().command,
+            "vibe-rations run --gpu --threads 4 --out out/a --quiet a.toml"
+        );
+        // On a Mac: its binary, built in the dev container, kept awake.
+        let mac = steps(json!({ "file": "a.toml", "target": "mac", "mode": "shots" }));
+        assert_eq!(
+            lines(&mac),
+            [
+                "just in mac",
+                "out/mac/vibe-rations plan a.toml",
+                "caffeinate -i out/mac/vibe-rations run --shots a.toml"
+            ]
+        );
+        let mac = steps(
+            json!({ "file": "a.toml", "target": { "kind": "mac", "gpu": true },
+                                "keep_awake": false }),
+        );
+        assert_eq!(
+            mac.last().unwrap().command,
+            "out/mac/vibe-rations run a.toml"
+        );
+        assert!(
+            mac.last()
+                .unwrap()
+                .warning
+                .as_ref()
+                .unwrap()
+                .contains("no NVIDIA GPU")
+        );
+        // The dev container's recipes.
+        let dev = steps(json!({ "file": "a.toml", "target": "devcontainer", "mode":
+                                { "kind": "gradient", "observed": "obs", "balance": true,
+                                  "strategy": "reconstruct" } }));
+        assert_eq!(
+            lines(&dev),
+            [
+                "just in plan a.toml",
+                "just in gradient a.toml obs --reconstruct --balance"
+            ]
+        );
+        // The run server, reached over SSH: started there, sent the run, followed, fetched.
+        let server = steps(json!({ "file": "a.toml", "out": "out/a",
+                                   "target": { "kind": "server", "host": "me@box" } }));
+        assert_eq!(
+            lines(&server),
+            [
+                "just remote-up me@box",
+                "vibe-rations plan a.toml",
+                "id=$(vibe-rations run --remote me@box --detach a.toml)",
+                "vibe-rations remote me@box list",
+                "vibe-rations remote me@box attach \"$id\" --out out/a",
+                "just tunnel me@box",
+                "vibe-rations remote me@box fetch \"$id\" --out out/a",
+                "vibe-rations remote me@box cancel \"$id\"",
+            ]
+        );
+        let script: Vec<&str> = server
             .iter()
-            .map(|c| c["command"].as_str().unwrap())
+            .filter(|s| s.script)
+            .map(|s| s.command.as_str())
             .collect();
-        assert!(all.contains(&"vibe-rations run 'my run.toml'"), "{all:?}");
-        assert!(all.contains(&"vibe-rations remote http://localhost:8089 attach explosion-1-ab"));
-        assert!(all.contains(&"vibe-rations run --shots 'my run.toml'"));
-        assert!(all.contains(&"vibe-rations invert my-start.toml"));
-        assert!(all.contains(&"vibe-rations run --shots my-truth.toml"));
-        // The gradient command takes one source's traces.
-        assert!(!all.iter().any(|c| c.contains("gradient")));
+        assert_eq!(script.len(), 4, "{script:?}");
+        // Its threads on the line that starts it.
+        let threaded = steps(json!({ "target": { "kind": "server", "host": "me@box" },
+                                     "threads": 6 }));
+        let serve = &threaded[0].command;
+        assert!(
+            serve.starts_with("ssh me@box '") && serve.contains(" --threads 6 serve "),
+            "{serve}"
+        );
+        assert!(
+            threaded[0]
+                .warning
+                .as_ref()
+                .unwrap()
+                .contains("runs in progress")
+        );
+        // ... as `just remote-up` starts it.
+        let justfile =
+            std::fs::read_to_string(Path::new(env!("CARGO_MANIFEST_DIR")).join("../Justfile"))
+                .unwrap();
+        assert!(justfile.contains(&format!("remote-up host image=\"{IMAGE}\":")));
+        assert!(justfile.contains(
+            "run -d --name vibe-rations --restart unless-stopped -p 127.0.0.1:8088:8088 -v \
+             \"$data\":/data {{ image }}"
+        ));
+        assert!(serve.contains(
+            "run -d --name vibe-rations --restart unless-stopped -p 127.0.0.1:8088:8088 -v \
+             \"$data\":/data"
+        ));
+        // The page's own server, and a run already on it.
+        let page = steps(json!({ "file": "my run.toml", "run": "explosion-1-ab",
+                                 "target": { "kind": "server", "host": "http://localhost:8089" } }));
+        assert_eq!(
+            lines(&page),
+            [
+                "vibe-rations plan 'my run.toml'",
+                "vibe-rations remote http://localhost:8089 list",
+                "vibe-rations remote http://localhost:8089 attach explosion-1-ab",
+                "vibe-rations remote http://localhost:8089 fetch explosion-1-ab",
+                "vibe-rations remote http://localhost:8089 cancel explosion-1-ab",
+            ]
+        );
+        // --gpu goes over SSH, in tmux.
+        let ssh = steps(
+            json!({ "file": "a.toml", "target": { "kind": "server", "host": "me@box",
+                                "gpu": true }, "files": ["m/vp.npy"] }),
+        );
+        assert_eq!(
+            lines(&ssh),
+            [
+                "ssh me@box 'mkdir -p vibe-rations/a'",
+                "rsync -aR a.toml m/vp.npy me@box:vibe-rations/a/",
+                "vibe-rations plan a.toml",
+                "ssh me@box 'cd vibe-rations/a && tmux new -d -s a \"vibe-rations run --gpu --out \
+                 out/a a.toml\"'",
+                "ssh -t me@box tmux attach -t a",
+                "ssh me@box 'while tmux has-session -t a 2>/dev/null; do sleep 60; done'",
+                "mkdir -p out/a && rsync -a me@box:vibe-rations/a/out/a/ out/a/",
+            ]
+        );
+        assert!(ssh[0].warning.as_ref().unwrap().contains("not --gpu"));
+        // Model files beside the configuration, from where the commands run; a synthetic
+        // inversion's observed traces made there first.
+        let fwi = steps(
+            json!({ "file": "runs/start.toml", "truth": "runs/truth.toml",
+                                "mode": "invert", "files": ["../m/vp.npy", "m/vs.npy"],
+                                "target": { "kind": "ssh", "host": "me@box" } }),
+        );
+        assert_eq!(
+            fwi[1].command,
+            "rsync -aR runs/start.toml runs/m/vs.npy runs/truth.toml me@box:vibe-rations/start/"
+        );
+        assert!(
+            fwi[1]
+                .warning
+                .as_ref()
+                .unwrap()
+                .contains("runs/../m/vp.npy")
+        );
+        assert!(
+            fwi[3].command.contains(
+                "\"vibe-rations run --shots runs/truth.toml && vibe-rations invert --out \
+                 out/start runs/start.toml\""
+            ),
+            "{}",
+            fwi[3].command
+        );
+        let here = steps(json!({ "file": "start.toml", "truth": "truth.toml",
+                                 "mode": { "kind": "invert" } }));
+        assert_eq!(
+            lines(&here),
+            [
+                "vibe-rations run --shots truth.toml",
+                "vibe-rations plan start.toml",
+                "vibe-rations invert start.toml"
+            ]
+        );
+        // Odd names quoted, at every level.
+        let odd =
+            steps(json!({ "file": "it's.toml", "target": { "kind": "ssh", "host": "me@box" } }));
+        assert!(odd[3].command.contains(r#"'\''"#), "{}", odd[3].command);
+        bash_reads(&odd[3].command);
         assert_eq!(quote("it's"), r"'it'\''s'");
+        assert!(server.iter().all(|s| !s.what.contains("it's")));
+        assert!(commands(&json!({ "mode": "fly" })).is_err());
+        assert!(commands(&json!({ "target": "moon" })).is_err());
+        assert!(commands(&json!({ "threads": 0 })).is_err());
+    }
+
+    /// More memory than the machine has, on its CPU or its GPU, is warned of on the run step.
+    #[test]
+    fn warns_of_what_the_machine_lacks() {
+        let text = format!("{CONFIG}\n[inversion]\nobserved = \"o\"\niterations = 2\n");
+        let plan = serde_json::to_value(planned(&text)).unwrap();
+        let p: Preview = serde_json::from_value(plan.clone()).unwrap();
+        let warning = |mode: Json, target: Json| -> Option<String> {
+            steps(json!({ "mode": mode, "target": target, "plan": plan, "threads": 8 }))
+                .into_iter()
+                .find(|s| s.group == "run")
+                .unwrap()
+                .warning
+        };
+        let roomy = json!({ "kind": "here", "ram": 64 * GIB });
+        assert_eq!(warning(json!("run"), roomy.clone()), None);
+        let small = json!({ "kind": "here", "ram": p.memory.run.peak - 1 });
+        assert!(
+            warning(json!("run"), small)
+                .unwrap()
+                .contains("more than the")
+        );
+        // The gradient's memory, not the run's.
+        let between = json!({ "kind": "here", "ram": p.memory.run.peak + 1 });
+        assert_eq!(warning(json!("run"), between.clone()), None);
+        let w = warning(json!({ "kind": "gradient" }), between).unwrap();
+        assert!(w.contains("more than the"), "{w}");
+        // The GPU's own memory.
+        let card = json!({ "kind": "ssh", "gpu": true, "gpu_memory": p.memory.gpu_device - 1 });
+        assert!(warning(json!("run"), card).unwrap().contains("on the GPU"));
+        let cores = json!({ "kind": "here", "cores": 4 });
+        assert!(
+            warning(json!("run"), cores)
+                .unwrap()
+                .contains("8 threads on 4 cores")
+        );
+        // An inversion's way of rebuilding is its configuration's.
+        let w = warning(json!({ "kind": "invert", "reconstruct": false }), roomy).unwrap();
+        assert!(w.contains("reconstruct = true"), "{w}");
+        let none = serde_json::to_value(planned(CONFIG)).unwrap();
+        let w = steps(json!({ "mode": "invert", "plan": none }))
+            .into_iter()
+            .find(|s| s.group == "run")
+            .unwrap()
+            .warning
+            .unwrap();
+        assert!(w.contains("no [inversion]"), "{w}");
     }
 
     /// Editing the inversion leaves the forward part as it was, wherever `[inversion]` sits and

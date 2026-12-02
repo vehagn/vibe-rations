@@ -66,23 +66,37 @@ function fwiPair() {
 
 export function refreshCommands() {
   if ($('[data-panel="command"]').hidden) return;
-  const input = { file: file(), target: target(), run: hooks.run(), sources: hooks.sources() };
-  list("#commands", commands(input));
+  const f = file();
+  const server = { kind: "server", host: target() };
+  const inRun = (steps) => steps.filter((c) => c.group === "run");
+  // Here (planned, then run), in the dev container, as shots, and on the server.
+  const items = [
+    ...commands({ file: f }),
+    ...inRun(commands({ file: f, target: "devcontainer" })),
+    ...(hooks.sources() > 1 ? inRun(commands({ file: f, mode: "shots" })) : []),
+    ...commands({ file: f, target: server }).filter((c) => c.group !== "plan"),
+  ];
+  // The run on the page's server, if there is one: follow it or fetch its results.
+  const run = hooks.run();
+  if (run) items.push(...commands({ file: f, target: server, run }).filter((c) => / (attach|fetch) /.test(c.command)));
+  list("#commands", items);
   const pair = fwiPair();
   $("#download-fwi").disabled = !pair;
-  const items = pair
-    ? commands({ ...input, run: null, start: pair.files.start, truth: pair.files.truth, observed: pair.files.observed, balance: hooks.balance() }).filter((c) =>
-        c.what.startsWith("Inversion"),
-      )
+  const fwi = pair
+    ? commands({ file: pair.files.start, truth: pair.files.truth, mode: "invert" })
     : [];
-  // The inversion on the page's server, if there is one: follow it or fetch its model.
+  if (pair && hooks.sources() === 1) {
+    const mode = { kind: "gradient", observed: `${pair.files.observed}/shot-000`, balance: hooks.balance() };
+    fwi.push(...inRun(commands({ file: pair.files.start, mode })).map((c) => ({ ...c, what: "The gradient at the start only" })));
+  }
+  // The inversion on the page's server: follow it or fetch its model.
   const id = hooks.inversionRun?.();
   if (id) {
-    for (const c of commands({ ...input, run: id })) {
-      if (/ (attach|fetch) /.test(c.command)) items.push({ ...c, what: c.what.replace("this run", "this inversion") });
+    for (const c of commands({ file: f, target: server, run: id })) {
+      if (/ (attach|fetch) /.test(c.command)) fwi.push({ ...c, what: c.what.replace("this run", "this inversion") });
     }
   }
-  list("#fwi-commands", items);
+  list("#fwi-commands", fwi);
 }
 
 function list(selector, items) {
@@ -90,7 +104,7 @@ function list(selector, items) {
     ...items.map(({ what, command }) => {
       const button = el("button", { className: "copy", textContent: "Copy", title: "Copy the command" });
       button.addEventListener("click", () => copy(command, button));
-      return el("li", {}, [el("span", { className: "what", textContent: capital(what.replace(/^Inversion: /, "")) }), el("div", { className: "line" }, [el("code", { textContent: command }), button])]);
+      return el("li", {}, [el("span", { className: "what", textContent: capital(what) }), el("div", { className: "line" }, [el("code", { textContent: command }), button])]);
     }),
   );
 }

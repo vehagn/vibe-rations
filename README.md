@@ -130,11 +130,17 @@ The configuration's TOML is the whole story, and four tabs work on it:
   files (which the browser's inversions can't read), the tab says so at its top, holds
   Invert and Gradient back, and offers to load the sphere-inversion example instead.
 - **Command**: the command lines that run the configuration without the page (`vibe-rations
-  run`, `plan`, `just run`, `run --remote … --detach`, and `remote … attach|fetch` for the
-  run on the page's server), with Copy buttons and a download of the TOML; for the inversion,
-  its start and truth as two files with the same time step, layers and coefficients, and the
-  commands that make the observed traces from the truth and invert them (`run --shots`, then
-  `invert`), which give what the page gives.
+  plan`, `run`, `just in run`, and on a run server `just remote-up`, `id=$(vibe-rations run
+  --remote … --detach …)` then `remote … list|attach|fetch|cancel "$id"`, the same for the
+  run on the page's server), with Copy buttons and a download of the TOML; for the
+  inversion, its start and truth as two files with the same time step, layers and
+  coefficients, and the commands that make the observed traces from the truth and invert
+  them (`run --shots`, then `invert`), which give what the page gives. They come from
+  `settings::commands`, which also writes them for a Mac natively (`out/mac/vibe-rations`
+  under `caffeinate -i`), the dev container, and a machine reached over SSH (the files
+  copied with `rsync`, the run in `tmux`, waited for and copied back): `--gpu`, `--shots`,
+  gradients and inversions can't go through the run server, so they go that way, and a run
+  server's `--threads` goes on the line that starts it.
 
 ```bash
 just in web     # build web/dist in the dev container

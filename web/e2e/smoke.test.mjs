@@ -438,10 +438,12 @@ test("lists the commands and downloads the configuration", SLOW, () =>
     assert.ok(commands.includes(`vibe-rations run ${file}`), `no \`vibe-rations run ${file}\` in ${JSON.stringify(commands)}`);
     // Planned without allocating it: `check` would set the run up.
     assert.ok(commands.includes(`vibe-rations plan ${file}`), `no \`vibe-rations plan ${file}\` in ${JSON.stringify(commands)}`);
+    // Started on the server, its id kept for the commands that follow it.
     assert.ok(
-      commands.some((c) => c.startsWith("vibe-rations run --remote ") && c.endsWith(` ${file}`)),
-      `no \`vibe-rations run --remote … ${file}\` in ${JSON.stringify(commands)}`,
+      commands.some((c) => c.startsWith("id=$(vibe-rations run --remote ") && c.endsWith(` --detach ${file})`)),
+      `no \`id=$(vibe-rations run --remote … --detach ${file})\` in ${JSON.stringify(commands)}`,
     );
+    assert.ok(commands.some((c) => /^vibe-rations remote \S+ attach "\$id"$/.test(c)), JSON.stringify(commands));
     const [download] = await Promise.all([page.waitForEvent("download"), page.click("#download-toml")]);
     assert.equal(download.suggestedFilename(), file);
     assert.equal(await readFile(await download.path(), "utf8"), await page.inputValue("#editor"));

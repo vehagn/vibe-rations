@@ -55,13 +55,18 @@ test("readSettings throws a JavaScript Error naming a misspelt key", () => {
   });
 });
 
-test("commands are {what, command} lines, with odd file names quoted", () => {
-  const lines = JSON.parse(wasm.commands(JSON.stringify({ file: "my run.toml", target: "me@box", sources: 1 })));
-  assert.ok(lines.length > 0);
-  for (const line of lines) assert.deepEqual(Object.keys(line).sort(), ["command", "what"]);
-  const commands = lines.map((l) => l.command);
-  assert.ok(commands.includes("vibe-rations run 'my run.toml'"), JSON.stringify(commands));
-  assert.ok(commands.includes("vibe-rations run --remote me@box --detach 'my run.toml'"), JSON.stringify(commands));
+test("commands are {group, what, command, script} steps, with odd file names quoted", () => {
+  const steps = JSON.parse(wasm.commands(JSON.stringify({ file: "my run.toml", target: { kind: "server", host: "me@box" } })));
+  for (const s of steps) {
+    assert.deepEqual(Object.keys(s).filter((k) => k !== "warning").sort(), ["command", "group", "script", "what"]);
+    assert.ok(["prepare", "plan", "run", "follow", "fetch"].includes(s.group), s.group);
+  }
+  const commands = steps.map((l) => l.command);
+  assert.ok(commands.includes("vibe-rations plan 'my run.toml'"), JSON.stringify(commands));
+  assert.ok(commands.includes("id=$(vibe-rations run --remote me@box --detach 'my run.toml')"), JSON.stringify(commands));
+  const gpu = JSON.parse(wasm.commands(JSON.stringify({ file: "a.toml", target: { kind: "server", host: "me@box", gpu: true } })));
+  assert.ok(gpu.some((s) => s.command.includes("tmux new -d") && s.command.includes("--gpu")), JSON.stringify(gpu));
+  assert.ok(!gpu.some((s) => s.command.includes("--remote")));
   assert.throws(() => wasm.commands("not JSON"), /JSON/);
 });
 

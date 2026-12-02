@@ -101,8 +101,9 @@ solver…". Check:
   along y), with a scale like the section's (the map's bar, `ticks(clip, "linear")`, what red
   means; a model's viridis from its least to its largest value); Stop waits for the unit in
   progress;
-- **Command:** the commands name the file and machine typed there; Copy copies; the downloads
-  give the configuration, and the inversion's start and truth;
+- **Command:** the commands name the file and machine typed there (`id=$(vibe-rations run
+  --remote …)` and `attach "$id"` for a server); Copy copies; the downloads give the
+  configuration, and the inversion's start and truth;
 - **Replay:** paused or done, the scrubber under the section goes back through the run (the
   stats, the progress bars, the run bar's time and a dashed line across the gather follow
   it), Loop plays it round, Run, Resume or Space (also once the scrubber has the focus) goes
@@ -350,6 +351,19 @@ util.js's `writeText` only when their text changes; the status dot's pulse stops
   names, as the solver takes them; a missing one throws, naming it. Up to a tenth of a second
   for a stencil design, and model files copied into wasm each call: cache, and don't plan on
   every keystroke. The shape: `config.js`'s doc comment.
+- **The commands** (`commands(input)` in config.js; `settings::commands`): steps `{group,
+  what, command, warning?, script}` grouped prepare, plan, run, follow, fetch, for a mode
+  (run, shots, gradient by strategy, invert) and a target (here, mac, devcontainer, server,
+  ssh; host, port, gpu, gpu_memory, ram, cores, dir), with threads, out, quiet, keep_awake,
+  run (a run on the server to follow), files (to copy over SSH), truth (a synthetic
+  inversion) and plan (memory warnings on the run step). `--gpu` and `--shots` conflict with
+  `--remote` (clap), so they, gradients and inversions go to a server over SSH in tmux; a
+  server's `--threads` goes on its serve line, `docker run … IMAGE --threads N serve …`,
+  kept to `just remote-up`'s by a test that reads the Justfile. `script: false` marks steps
+  for people only (tmux attach, `just tunnel`, list, fetch-now, cancel): a script of the
+  steps (run.sh) leaves them out. The tests parse every vibe-rations line they generate
+  with the real `vibe_rations::cli::Cli` (`just in` recipes and the image's arguments
+  mapped to it) and `bash -n` every line and the commands nested in it.
 - **Time estimates** (`profiles()` and `estimateTime(plan, mode, profile, watched)` in
   config.js; `settings::profiles` and `settings::estimate_time`): a range in seconds and its
   text ("20–25 min", "1 h 4 min – 1 h 17 min"; `settings::format_duration` never writes 60
