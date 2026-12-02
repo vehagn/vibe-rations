@@ -378,6 +378,11 @@ export function estimateFwi() {
 
 export function showEstimate({ id, memory, error }) {
   if (id !== `fwi-${state.estimate}`) return;
+  // Why it can't be estimated is said first in the tab already, when the page can't run it.
+  if (error && state.cannot) {
+    $("#fwi-memory").hidden = true;
+    return offerInstead(state.cannot);
+  }
   showMemory($("#fwi-memory"), memory, error, { what: "The inversion's memory" });
   const over = !error && memory.limit != null && memory.peak > memory.limit;
   if (!over) return offerInstead(state.cannot);

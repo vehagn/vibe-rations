@@ -324,6 +324,22 @@ textarea {
   margin-top: 4px;
 }
 
+/* No plan: the summary says why in a line, the box holds the whole message (a parse error's
+   quote lined up in monospace, scrolling sideways rather than widening the sidebar). */
+.memory[data-error="true"] summary {
+  color: var(--warn);
+}
+
+.memory .why {
+  margin: 4px 0 0;
+  padding: 6px 8px;
+  max-height: 12em;
+  overflow: auto;
+  border-radius: 6px;
+  background: var(--bg);
+  font: 12px/1.4 var(--mono);
+}
+
 .error {
   padding: 8px 10px;
   border-radius: 6px;

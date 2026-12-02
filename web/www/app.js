@@ -7,12 +7,15 @@
 import { RemoteSolver, findServer, listRuns } from "./remote.js";
 import {
   ready as configReady,
+  browserMemory,
   colourMaps,
   defaultTruth,
   describe,
   forwardPart,
   lut,
+  modelFiles,
   modelOf,
+  plan,
   readSettings,
   sizeOf,
   ticks,
@@ -20,6 +23,7 @@ import {
 } from "./config.js";
 import { initForm, newConfiguration, refreshForm, settings } from "./form.js";
 import { initCommands, nameCommands, refreshCommands } from "./commands.js";
+import { files } from "./files.js";
 import * as fwi from "./fwi.js";
 import { aspectOf, clearCanvas, colourBar, fitHeight, gatherAxes, lengthAxis, MARKER, plot } from "./plot.js";
 import { Replay, budgetFor } from "./replay.js";
@@ -120,6 +124,8 @@ function useSolver(kind) {
   state.runId = state.inversionId = null;
   state.asked = null;
   $("#server-runs-field").hidden = kind !== "server";
+  // The memory line measures against this solver's room: the browser's, or the server's.
+  if (state.plan) planText(editor().value);
 }
 
 /// The solver broke: an exception it didn't catch, or WebAssembly that trapped, after which
@@ -273,20 +279,9 @@ const on = {
     updateProgress(f);
     draw();
   },
+  /// The inversion's memory (the FWI tab's); the run's comes from its plan, on this thread.
   estimate(message) {
-    if (String(message.id).startsWith("fwi-")) return fwi.showEstimate(message);
-    if (message.id !== state.estimate) return;
-    showMemory($("#memory"), message.memory, message.error);
-    // An example's own text, whose memory the list can't give without its model files: kept
-    // for it, sized yet or not (the first example set up is estimated before the list is).
-    const example = examples.get($("#example").value);
-    if (example?.text === state.estimated && message.memory) {
-      example.peak = message.memory.peak;
-      if (example.size) {
-        example.size.memory ??= example.peak;
-        labelExample($("#example").selectedOptions[0], example.size);
-      }
-    }
+    if (String(message.id).startsWith("fwi-")) fwi.showEstimate(message);
   },
   inversion(message) {
     if (message.id) state.inversionId = message.id;
@@ -492,7 +487,7 @@ function edited({ wait = 0 } = {}) {
   if (state.dead === "page") return;
   const run = () => {
     const text = editor().value;
-    estimate(text);
+    planText(text);
     refreshForm(text);
     markEdited();
     refreshCommands();
@@ -524,12 +519,56 @@ function sameRun(a, b) {
   }
 }
 
-/// Asks the solver what a configuration would need in memory; the latest answer is shown.
-function estimate(toml) {
-  if (state.dead) return;
-  state.estimate = (state.estimate ?? 0) + 1;
-  state.estimated = toml;
-  worker.postMessage({ type: "estimate", toml, id: state.estimate });
+/// Plans were asked for so far: only the latest is shown.
+let plans = 0;
+
+/// Plans `text` on this thread (config.js's plan, allocating nothing, however large): its model
+/// files from files.js, the visitor's or fetched beside the examples. The plan, or why there is
+/// none, is `state.plan` ({text, plan} or {text, error}), the latest asked for; the memory
+/// line shows it. The same text is planned once, unless `again` (the visitor's files changed).
+async function planText(text, { again = false } = {}) {
+  const ticket = ++plans;
+  if (again || state.plan?.text !== text) {
+    let planned;
+    try {
+      planned = { text, plan: plan(text, await files.all(modelFiles(text))) };
+    } catch (e) {
+      planned = { text, error: String(e?.message ?? e) };
+    }
+    if (ticket !== plans) return;
+    state.plan = planned;
+  }
+  showPlanned();
+  // On the server, measured against what it has available now.
+  if (state.compute === "server") {
+    const info = await findServer();
+    if (info) state.serverInfo = info;
+    if (ticket === plans) showPlanned();
+  }
+}
+
+/// The memory line, from the plan: what the run would hold in this browser (as set-up counts
+/// it, against its limit), or on the server (all of it, against what the server has available);
+/// or why it can't be planned.
+function showPlanned() {
+  const planned = state.plan;
+  if (!planned || !planned.text.trim()) return void ($("#memory").hidden = true);
+  if (planned.error) return showMemory($("#memory"), null, planned.error);
+  const memory =
+    state.compute === "server"
+      ? { ...planned.plan.memory.run, limit: state.serverInfo?.available ?? null, where: "server" }
+      : browserMemory(planned.plan);
+  showMemory($("#memory"), memory, null);
+  // An example's own text, whose memory the list can't give without its model files: kept
+  // for it, sized yet or not (the first example set up is planned before the list is sized).
+  const example = examples.get($("#example").value);
+  if (example?.text === planned.text) {
+    example.peak = memory.peak;
+    if (example.size) {
+      example.size.memory ??= example.peak;
+      labelExample($("#example").selectedOptions[0], example.size);
+    }
+  }
 }
 
 /// Sets `toml` up. A `fresh` configuration (an example chosen) is looked at where its first
@@ -541,7 +580,6 @@ function load(toml, { fresh = false } = {}) {
   state.fresh = fresh;
   // What is set up now is the latest word: an example still on its way is dropped.
   exampleLoads += 1;
-  estimate(toml);
   // Nothing is set up until the solver says so: no run to resume or run again meanwhile.
   setInfo(null);
   state.step = state.totalSteps = 0;
@@ -1216,7 +1254,13 @@ function couldNotLoad(e) {
 
 /// Binds the tabs to the configuration and starts the solver.
 async function start() {
-  initForm({ text: () => editor().value, change: setText, info: () => state.info, switched: fwi.followSwitch });
+  initForm({
+    text: () => editor().value,
+    change: setText,
+    info: () => state.info,
+    plan: () => (state.plan?.text === editor().value ? state.plan.plan ?? null : null),
+    switched: fwi.followSwitch,
+  });
   initCommands({
     text: () => editor().value,
     run: () => state.runId,
@@ -1263,6 +1307,7 @@ async function start() {
   // Served by `vibe-rations serve`: offer its solver, and use it.
   const server = await findServer();
   if (server) {
+    state.serverInfo = server;
     $("#compute").hidden = false;
     $('input[name="compute"][value="server"]').checked = true;
     useSolver("server");

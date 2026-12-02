@@ -13,10 +13,11 @@ let source = 0;
 // none (a 2D example), going 3D takes as many as the smaller of x and z. to3d raises either to
 // what leaves room between the absorbing layers across y.
 let nyBefore = null;
-let hooks = { text: () => "", change: () => {}, info: () => null, switched: () => {} };
+let hooks = { text: () => "", change: () => {}, info: () => null, plan: () => null, switched: () => {} };
 
 /// Binds the controls. `text()` is the configuration being edited, `change(text)` takes the
-/// edited text, `info()` is the applied run's info (for its time step), if any, and
+/// edited text, `info()` is the applied run's info and `plan()` the plan of the text as it
+/// stands (for their time steps), if any, and
 /// `switched(before, after)` follows the 2D switch's change of the configuration (the FWI
 /// tab's true model goes with it).
 export function initForm(h) {
@@ -225,8 +226,9 @@ function editRange(input) {
 function switchTimeStep(mode) {
   const t = current.time;
   if (mode === "dt") {
-    // Start from the step the applied run takes.
-    const dt = t.dt ?? hooks.info()?.dt;
+    // Start from the step the configuration takes as it stands (its plan), or else the
+    // applied run's.
+    const dt = t.dt ?? hooks.plan()?.dt ?? hooks.info()?.dt;
     $("#dt-field").hidden = false;
     $("#courant-field").hidden = true;
     if (dt) apply([{ path: "time.dt", value: +dt.toPrecision(4) }, { path: "time.courant", value: null }]);

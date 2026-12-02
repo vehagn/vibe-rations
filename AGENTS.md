@@ -110,6 +110,7 @@ web/
                  configuration in 2D and back, machine profiles and how long a run takes on
                  each, a bundle to take a run away (a store-only zip); native tests
   www/           the page: index.html, app.js (wiring), worker.js (the solver here),
+                 files.js (model files, the visitor's or fetched once each),
                  remote.js (the server's solver, same messages), config.js (settings.rs on
                  the page's thread), form.js, commands.js, fwi.js, plot.js, replay.js (the
                  run's pictures, to go back through), util.js, style.css
@@ -585,8 +586,9 @@ doesn't show.
   configurations and `web/build.sh` leaves them out; the web image's `marmousi2` stage fetches
   and converts them itself, so the hosted page has them.
 - **Model files in the browser** (`model::Files`). A browser has no files: the worker asks
-  `Simulator.modelFiles` what a configuration names, fetches those relative to `examples/`,
-  and hands them over as `ModelFiles`; `Model`, `memory` and `Simulation` read them from
+  `Simulator.modelFiles` what a configuration names, gets those from `web/www/files.js` (the
+  visitor's own, or fetched relative to `examples/`, once each; the page's thread has its own
+  for the plan), and hands them over as `ModelFiles`; `Model`, `memory` and `Simulation` read them from
   `Files::Memory` as they would from `Files::Dir`. Sections, (nz, nx), keep the downloads
   small: Marmousi2 at 25 m is 1.2 MB as sections against 47 MB as a 41-node-wide grid.
   Inversions in the browser (`Inverter`, `InversionView`) still take layers and spheres only:

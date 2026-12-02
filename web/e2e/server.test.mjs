@@ -111,6 +111,27 @@ test("served by vibe-rations serve, the page runs on the server, the run named a
   }),
 );
 
+test("a configuration with model files gets its memory on the server, planned on the page", SLOW, () =>
+  withPage("server-files-memory", { query: "?example=marmousi2-2d" }, async (page) => {
+    await lib.waitReady(page);
+    // Where the build has Marmousi2's files.
+    if ((await page.inputValue("#example")) !== "marmousi2-2d.toml") return;
+    await lib.waitUntil(page, "the memory line", () => /^Memory: .* of the server's .* available$/.test(document.querySelector("#memory-total").textContent));
+    // All of it (the command line's estimate, a volume snapshot's copy too), as the plan says.
+    const { peak, available } = await page.evaluate(async () => {
+      const config = await import(new URL("config.js", location).href);
+      const { files } = await import(new URL("files.js", location).href);
+      const text = document.querySelector("#editor").value;
+      const planned = config.plan(text, await files.all(config.modelFiles(text)));
+      const info = await (await fetch("/api/info")).json();
+      return { peak: planned.memory.run.peak, available: info.available };
+    });
+    assert.ok(peak > 0 && available > peak, `peak ${peak}, available ${available}`);
+    assert.equal(await page.getAttribute("#memory", "data-over"), "false");
+    assert.equal(await page.getAttribute("#memory", "data-error"), "false");
+  }),
+);
+
 test("on a dark page the server draws in the dark map", SLOW, () => {
   const asked = [];
   return withPage(

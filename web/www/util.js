@@ -110,10 +110,20 @@ export function download(blob, name) {
 }
 
 /// Fills a <details> memory box from a memory estimate: the total in its summary, the parts
-/// in its list. `limit` and `where` say what it is measured against.
+/// in its list. `limit` and `where` say what it is measured against. With an `error` (the
+/// configuration can't be planned) the summary says so, and the box holds the whole message.
 export function showMemory(box, memory, error, { what = "Memory" } = {}) {
-  box.hidden = Boolean(error);
-  if (error) return;
+  box.hidden = false;
+  box.dataset.error = Boolean(error);
+  const [list, why] = [box.querySelector("dl"), box.querySelector(".why")];
+  list.hidden = Boolean(error);
+  why.hidden = !error;
+  if (error) {
+    box.dataset.over = false;
+    box.querySelector("summary").textContent = `${what}: not known, ${errorLine(error)}`;
+    why.textContent = error;
+    return;
+  }
   const server = memory.where === "server";
   const [peak, limit] = memory.limit == null ? [formatBytes(memory.peak), null] : formatBytesPair(memory.peak, memory.limit);
   const over = memory.limit != null && memory.peak > memory.limit;
@@ -125,12 +135,25 @@ export function showMemory(box, memory, error, { what = "Memory" } = {}) {
     : server
       ? `${what}: ${peak}` + (limit ? ` of the server's ${limit} available` : " on the server")
       : `${what}: ${peak} of the browser's ${limit}`;
-  box.querySelector("dl").replaceChildren(
+  list.replaceChildren(
     ...memory.parts.flatMap(({ what, bytes, transient }) => [
       el("dt", { textContent: formatBytes(bytes) }),
       el("dd", { textContent: transient ? `${what} (only then)` : what }),
     ]),
   );
+}
+
+/// An error on one line, to say in a few words: without a parse error's quote of the
+/// configuration ("10 | durration = 0.3" and the caret under it), its lines joined, and cut
+/// short past `max` characters.
+export function errorLine(message, max = 160) {
+  const line = String(message)
+    .split("\n")
+    .filter((l) => l.trim() && !/^\s*\d*\s*\|/.test(l))
+    .map((l) => l.trim())
+    .join(": ")
+    .replace(/:+\s*:/g, ":");
+  return line.length > max ? `${line.slice(0, max - 1).trimEnd()}…` : line;
 }
 
 /// Copies text to the clipboard, saying so on `button` for a moment.

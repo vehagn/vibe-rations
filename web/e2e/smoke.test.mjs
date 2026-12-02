@@ -427,6 +427,62 @@ test("shows a configuration error and won't run it", SLOW, () =>
   }),
 );
 
+test("the memory line follows the configuration as it is typed, and says why one can't be planned", SLOW, () =>
+  withPage("memory-error", {}, async (page) => {
+    await lib.waitReady(page);
+    await lib.waitUntil(page, "the memory line", () => /^Memory: [\d.]+ \S+ of the browser's /.test(document.querySelector("#memory-total").textContent));
+    const toml = await page.inputValue("#editor");
+    const typed = async (text) => {
+      await page.click("#tab-settings");
+      await page.fill("#editor", text);
+    };
+    // Typed, not applied: the line says why there is no plan, in a line, the box the whole of it.
+    await typed(toml.replace(/^duration =/m, "durration ="));
+    await lib.waitUntil(page, "the memory line's error", () => document.querySelector("#memory").dataset.error === "true");
+    assert.ok(await page.isVisible("#memory"), "the memory line is hidden");
+    const summary = await page.textContent("#memory-total");
+    assert.match(summary, /^Memory: not known, .*durration/);
+    assert.doesNotMatch(summary, /\n|\|/, "the summary quotes the configuration");
+    await page.click("#memory-total");
+    assert.match(await page.textContent("#memory-why"), /durration = 0\.6/);
+    assert.ok(await page.isHidden("#memory-parts"));
+    // One the solver would refuse to set up: in set-up's words.
+    await typed(toml.replace("position = [600.0, 0.0, 300.0]", "position = [6000.0, 0.0, 300.0]"));
+    await lib.waitUntil(page, "set-up's refusal", () => /off the grid|outside/.test(document.querySelector("#memory-total").textContent));
+    // Planned again once it reads: the parts, no error.
+    await typed(toml);
+    await lib.waitUntil(page, "the memory line back", () => document.querySelector("#memory").dataset.error === "false");
+    assert.match(await page.textContent("#memory-total"), /^Memory: [\d.]+ \S+ of the browser's /);
+    assert.ok(await page.isVisible("#memory-parts"));
+    assert.ok(await page.isHidden("#memory-why"));
+  }),
+);
+
+test("the time step switched to dt starts from the step the edited configuration takes", SLOW, () =>
+  withPage("dt-switch", {}, async (page) => {
+    await lib.waitReady(page);
+    const toml = await page.inputValue("#editor");
+    const coarser = toml.replace(/^spacing = 12\.0\b/m, "spacing = 24.0");
+    assert.notEqual(coarser, toml, "the 2D explosion's spacing isn't 12 m");
+    await page.click("#tab-settings");
+    await page.fill("#editor", coarser);
+    await page.dispatchEvent("#editor", "input");
+    // Planned on the page's thread, as the configuration stands (not applied).
+    const [planned, applied] = await page.evaluate(async (texts) => {
+      const config = await import(new URL("config.js", location).href);
+      return texts.map((text) => config.plan(text).dt);
+    }, [coarser, toml]);
+    assert.ok(planned > 1.5 * applied, `planned ${planned}, applied ${applied}`);
+    await lib.waitUntil(page, "the form to follow", () => document.querySelector('[data-path="grid.spacing"][data-index="0"]').value === "24");
+    await page.click('label:has(input[name="dt-mode"][value="dt"])');
+    await lib.waitUntil(page, "dt in the configuration", () => /^dt = /m.test(document.querySelector("#editor").value));
+    const dt = Number(await page.inputValue("#dt"));
+    // The edited configuration's step, not the applied run's (about half of it).
+    assert.equal(dt, +planned.toPrecision(4), `dt ${dt}, planned ${planned}, applied ${applied}`);
+    assert.match(await page.inputValue("#editor"), new RegExp(`^dt = ${String(dt).replace(".", "\\.")}`, "m"));
+  }),
+);
+
 test("lists the commands and downloads the configuration", SLOW, () =>
   withPage("command", {}, async (page) => {
     await lib.waitReady(page);

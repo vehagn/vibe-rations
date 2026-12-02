@@ -368,6 +368,22 @@ pub fn plan_json(config: &str, files: &[(String, Vec<u8>)]) -> Result<String> {
     Ok(serde_json::to_string(&preview)?)
 }
 
+/// What the run a plan describes would hold in the browser, as JSON like
+/// [`Simulator::estimate_memory`]'s (the page's memory line): the plan's `memory.run` less the
+/// copy a volume snapshot makes while it is written, which the page doesn't write, with the
+/// [`LIMIT`] set-up holds it to. `plan` is [`plan`]'s JSON.
+#[wasm_bindgen(js_name = browserMemory)]
+pub fn browser_memory_of(plan: &str) -> Result<String, JsError> {
+    browser_memory_json(plan).map_err(js)
+}
+
+/// [`browser_memory_of`]'s JSON, natively.
+pub fn browser_memory_json(plan: &str) -> Result<String> {
+    let plan: memory::Preview =
+        serde_json::from_str(plan).context("the plan must be plan's JSON")?;
+    Ok(with_limit(&plan.memory.run.without_transients()).to_string())
+}
+
 /// The machines a run can be planned for, as JSON `[Profile]` ([`settings::profiles`]): `{id,
 /// name, kind, speed: [slowest, fastest] Mcell/s, order, cores, ram, gpu_memory, host_speed,
 /// source}`.
@@ -652,6 +668,24 @@ mod tests {
 
     /// The plan is the command line's (`plan --json`), for a run far too large for the browser
     /// too, and takes the model files the page holds, naming one it lacks.
+    #[test]
+    fn a_plans_browser_memory_is_the_memory_lines() {
+        // With a volume snapshot, whose copy while it is written the browser never makes.
+        let volume = format!(
+            "{CONFIG}\n[[snapshot]]\nfield = \"vz\"\nplane = \"volume\"\ninterval = 0.01\n"
+        );
+        for text in [CONFIG, volume.as_str()] {
+            let shown: serde_json::Value =
+                serde_json::from_str(&browser_memory_json(&plan_json(text, &[]).unwrap()).unwrap())
+                    .unwrap();
+            assert_eq!(shown, with_limit(&estimate(text, &[]).unwrap()));
+        }
+        let planned: memory::Preview =
+            serde_json::from_str(&plan_json(&volume, &[]).unwrap()).unwrap();
+        assert!(planned.memory.run.peak > estimate(&volume, &[]).unwrap().peak);
+        assert!(browser_memory_json("{}").is_err());
+    }
+
     #[test]
     fn plans_what_it_would_not_set_up() {
         let planned: memory::Preview =

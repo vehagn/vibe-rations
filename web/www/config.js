@@ -89,6 +89,12 @@ export function plan(text, files = []) {
   }
 }
 
+/// What the run `plan` (plan()'s result) describes would hold in this browser, as the memory line
+/// shows it: memory::Memory's {parts, resident, peak} less the copy a volume snapshot makes
+/// while it is written (the page writes none), with `limit`, the most set-up allows (4 GiB less
+/// 128 MiB): what the solver's Simulator.estimateMemory gives, without a second plan.
+export const browserMemory = (plan) => JSON.parse(wasm.browserMemory(JSON.stringify(plan)));
+
 /// The machines a run can be planned for, as measured: [{id, name, kind ("browser", "cpu" or
 /// "gpu"), speed: [slowest, fastest] in Mcell/s at stencil order `order`, cores, ram and
 /// gpu_memory in bytes (or null), host_speed (a GPU's CPU, which steps gradients and

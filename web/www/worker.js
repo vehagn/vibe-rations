@@ -3,8 +3,9 @@
 // after each chunk, so the page stays responsive and pausing is immediate. An inversion goes a
 // unit at a time instead (a shot of observed traces, the start, an iteration), each sending
 // its status and a picture. When what works is scheduler.js's; this file loads the
-// WebAssembly and fetches model files.
+// WebAssembly and gets model files (files.js).
 
+import { files } from "./files.js";
 import { Scheduler } from "./scheduler.js";
 
 // Threads need SharedArrayBuffer, so a cross-origin-isolated page; otherwise one thread. The
@@ -14,36 +15,15 @@ const threads = self.crossOriginIsolated ? Math.max(1, asked || navigator.hardwa
 
 const send = (message, transfer = []) => postMessage(message, transfer);
 
-// The model files configurations name, relative to the examples as the page's are; fetched
-// once each, by URL.
-const examples = new URL("examples/", self.location);
-const fetched = new Map();
-
-/// The model files `toml` names, fetched, for setting it up; free it afterwards.
+/// The model files `toml` names (files.js: the visitor's, or fetched beside the examples), for
+/// setting it up; free it afterwards.
 async function modelFiles({ Simulator, ModelFiles }, toml) {
-  const files = new ModelFiles();
+  const held = new ModelFiles();
   try {
-    for (const name of Simulator.modelFiles(toml)) {
-      const url = new URL(name, examples).href;
-      if (!fetched.has(url)) {
-        const bytes = fetch(url)
-          .then(async (r) => {
-            if (!r.ok) throw new Error(`${r.status} ${r.statusText}`);
-            return new Uint8Array(await r.arrayBuffer());
-          })
-          // An answer that isn't the file, or none at all (fetch's TypeError, "Failed to
-          // fetch"): say which file.
-          .catch((e) => {
-            throw new Error(`fetching the model file ${name}: ${e?.message ?? e}`);
-          });
-        fetched.set(url, bytes);
-        bytes.catch(() => fetched.delete(url));
-      }
-      files.add(name, await fetched.get(url));
-    }
-    return files;
+    for (const [name, bytes] of await files.all(Simulator.modelFiles(toml))) held.add(name, bytes);
+    return held;
   } catch (e) {
-    files.free();
+    held.free();
     throw e;
   }
 }

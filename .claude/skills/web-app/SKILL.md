@@ -33,6 +33,7 @@ web/src/settings.rs  read/edit the TOML, the commands, the inversion's pair of c
                      about, look_for), and the machines a run is planned for (profiles)
                      with how long it takes on each (estimate_time)
 web/www/             index.html, app.js (wiring), worker.js (loads the WebAssembly),
+                     files.js (model files: the visitor's, or fetched once each),
                      scheduler.js (the worker's loops and handlers), remote.js, config.js
                      (settings on the main thread), form.js, commands.js, fwi.js, plot.js,
                      replay.js (the run's pictures, to scrub back through), util.js,
@@ -43,7 +44,7 @@ web/e2e/             serve.mjs (sws.toml's headers on node:http), lib.mjs, smoke
                      look.test.mjs, robust.test.mjs and server.test.mjs (Playwright),
                      fixtures/, out/ (screenshots, ignored)
 web/test/            Node unit tests: util.js, plot.js's axes, scheduler.js with fake solvers,
-                     remote.js's retries, replay.js's budget, and the wasm's wrappers through
+                     remote.js's retries, replay.js's budget, files.js's cache, and the wasm's wrappers through
                      web/dist/pkg
 ```
 
@@ -75,8 +76,10 @@ solver…". Check:
   isn't cross-origin isolated, or `?threads=1`);
 - Run produces wavefronts in the section and a gather filling in; there are no console errors;
 - a configuration error (e.g. a misspelt key) shows in the red box and disables Run;
-- the memory line under the example follows the configuration as it is edited (the worker's
-  `estimate` handler, `Simulator.estimateMemory`), and a grid over its limit, the 4 GiB
+- the memory line under the example follows the configuration as it is edited (its plan, on
+  the page's own thread: `browserMemory(plan)` is what `Simulator.estimateMemory` gives; on
+  the server the plan's `memory.run` against `/api/info`'s `available`), says why when the
+  text can't be planned (`#memory-why`, the whole error), and a grid over its limit, the 4 GiB
   WebAssembly can address less 128 MiB for the program (e.g. `points = [801, 801, 535]`),
   turns it red and is refused on Apply, before anything is allocated (`setup`; the line and
   the refusal share `LIMIT` in `web/src/lib.rs`, and leave out a volume snapshot's copy,
@@ -134,7 +137,7 @@ just web-e2e       # those, then the page in headless Chromium (about 1.5 min)
   `plan` (memory::Preview's keys, a grid past 32 bits of nodes, model files from bytes),
   `profiles` and `estimateTime` (their keys, a time in s, min or h), `commands` (steps,
   --gpu over SSH), `bundle` (a zip's names, a model file missing),
-  `Simulator.estimateMemory` and a stepped `Simulator` (its sections and gathers in each
+  `Simulator.estimateMemory` (and `browserMemory`, the same from a plan) and a stepped `Simulator` (its sections and gathers in each
   colour map) hand JavaScript; `replay.test.mjs` checks the replay keeps its budget by
   thinning, still from the run's start to its newest picture, and closes each bitmap it drops.
 - `web/e2e/smoke.test.mjs` (node:test) starts `serve.mjs` on a free port, isolated and
@@ -142,7 +145,9 @@ just web-e2e       # those, then the page in headless Chromium (about 1.5 min)
   `workerHelpers.js` workers when isolated, "1 (page not isolated)" when not, 1 with
   `?threads=1` (the thread checks skip on one core, where they prove nothing); Run to step
   60 and Pause draws a wavefield; `fixtures/tiny.toml` (162 steps) runs to Done with a
-  gather; a misspelt key shows `#error` and disables Run; the Command tab lists
+  gather; a misspelt key shows `#error` and disables Run, and typed (not applied) shows in
+  the memory line (`data-error`, the whole message in `#memory-why`); the Settings tab's dt
+  starts from the edited configuration's planned step; the Command tab lists
   `vibe-rations run <file>` and its `--remote` form and downloads the TOML; a paused run
   scrubbed back to step 0, resumed live, then done and scrubbed to its middle (a time between
   0 and the duration, the progress bars there too, another picture than the last), Loop
@@ -214,7 +219,8 @@ just web-e2e       # those, then the page in headless Chromium (about 1.5 min)
 - `web/e2e/server.test.mjs` serves the page with `target/release/vibe-rations serve`
   (`VIBE_RATIONS_BIN` for another; its tests skip, saying so, when it isn't built: `cargo
   build --release`, which CI's web job does) on a temporary data directory: the page runs on
-  the server, the run named after the Command tab's file; Run on a run another client already
+  the server, the run named after the Command tab's file; Marmousi2 2D (model files) gets
+  its memory line, planned on the page, against the server's; Run on a run another client already
   set running (the server's 409) follows it instead of reporting an error; a run whose
   requests fail for a while (`page.route` aborts them) shows "Reconnecting…" and still ends
   Done; a Pause pressed meanwhile pauses it once the server answers; and a configuration
@@ -275,7 +281,8 @@ util.js's `writeText` only when their text changes; the status dot's pulse stops
   anything new the page needs on `View` first, with a native test in `web/src/lib.rs`, then
   wrap it on `Simulator`.
 - Keep the worker protocol small: messages `load`, `run`, `pause`, `view`, `live`, `npy`,
-  `estimate` (with `kind: "inversion"` for an inversion's), `invert`, `stopInversion`,
+  `estimate` (the page sends it with `kind: "inversion"`, for an inversion's; a run's memory
+  comes from its plan), `invert`, `stopInversion`,
   `resumeInversion`, `inversionView`, `modelNpy` in (`attach` for the server); `ready`,
   `loaded`, `state`, `frame`, `estimate`, `npy`, `inversion`, `inversionFrame`, `modelNpy`,
   `error` out (`inversionAttached` and `reconnecting` from the server). worker.js and
@@ -348,7 +355,11 @@ util.js's `writeText` only when their text changes; the status dot's pulse stops
   `memory::preview`): what `vibe-rations plan --json` prints and the server's `POST
   /api/plan` answers, for any configuration, however large (counted in 64 bits, so a 32-bit
   wasm plans 2000³ nodes), on the page's own thread: it works in server mode and while the
-  worker is busy. `files` are `[name, Uint8Array]` pairs of the model files `modelFiles(text)`
+  worker is busy. app.js plans the text as it is edited (`planText`: once per text, the latest
+  kept as `state.plan`), which the memory line, the time step the Settings tab's dt starts
+  from, and the commands read; `files.js` (a `ModelFileCache` in the page and one in the
+  worker) gets the model files it names, the visitor's or fetched beside the examples once
+  each, one at a time (a burst can stall `vibe-rations serve`), and remembers a 404. `files` are `[name, Uint8Array]` pairs of the model files `modelFiles(text)`
   names, as the solver takes them; a missing one throws, naming it. Up to a tenth of a second
   for a stencil design, and model files copied into wasm each call: cache, and don't plan on
   every keystroke. The shape: `config.js`'s doc comment.

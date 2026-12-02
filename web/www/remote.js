@@ -3,6 +3,8 @@
 // carry on when the page is closed, and the page can attach to them again. So do inversions,
 // which are runs of their own (kind=inversion) that the server steps a unit at a time.
 
+import { files } from "./files.js";
+
 const POLL_MS = 200;
 // With live pictures off: progress only, and seldom. The server sees nobody asking for
 // pictures and runs the run headless, in longer chunks.
@@ -171,14 +173,12 @@ export class RemoteSolver {
       if (replaced()) return call("DELETE", run(created.id)).catch(() => {});
       this.id = created.id;
       this.unstarted = true;
-      // The model files it names, from beside the examples, as the browser's solver takes them.
+      // The model files it names, as the browser's solver takes them (files.js: the
+      // visitor's, or fetched from beside the examples).
       for (const name of created.needs) {
-        const response = await fetch(new URL(name, new URL("examples/", location)));
-        if (!response.ok) {
-          throw new Error(`fetching the model file ${name}: ${response.status} ${response.statusText}`);
-        }
+        const bytes = await files.get(name);
         const path = name.split("/").map(encodeURIComponent).join("/");
-        await call("PUT", run(created.id, `/files/${path}`), await response.blob());
+        await call("PUT", run(created.id, `/files/${path}`), bytes);
       }
       const s = await json("POST", run(created.id, "/start?paused=true"));
       if (replaced()) return;

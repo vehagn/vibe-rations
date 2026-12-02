@@ -115,7 +115,8 @@ The configuration's TOML is the whole story, and four tabs work on it:
   $y$ in their middle, and the transform on again), taking the **FWI** tab's true model along.
   Edits show **Apply**/**Revert** until applied
   (edits to the inversion alone need none, and **Revert** keeps them); the memory line follows
-  them. After a configuration that fails to set up, **Revert** sets up the last one that
+  them, planned on the page's own thread as `vibe-rations plan` plans (model files and all),
+  and says why when the configuration as typed can't run. After a configuration that fails to set up, **Revert** sets up the last one that
   worked, with its example and file name.
 - **FWI**: an inversion of synthetic data. The configuration's model is where it starts, a
   true model (TOML layers and spheres; by default the start with a faster sphere below the
@@ -578,8 +579,8 @@ outlasts the page; attaching to one brings back its start, true model, misfits a
 and `vibe-rations remote … attach|fetch` fetch its model and `inversion.json` like `invert`'s.
 A run started from the page, named after the Command tab's file, keeps going when the page is
 closed; when the connection drops, the page says "Reconnecting…" and picks the run up again
-once the server answers. The memory line shows what
-the server has available. Turning **Live pictures** off leaves progress only: the page asks
+once the server answers. The memory line shows what the run needs there, planned on the
+page (model files included), against what the server has available. Turning **Live pictures** off leaves progress only: the page asks
 for the run's status every 2 s instead of a section and a gather five times a second, which
 matters over a slow link; in the browser, the solver stops drawing. A page in a tab that
 can't be seen does the same until it is shown again.

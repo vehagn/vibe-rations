@@ -208,6 +208,24 @@ test("Simulator.estimateMemory gives the parts, the peak and the limit set-up re
   }
 });
 
+test("browserMemory gives what estimateMemory does, from the plan", () => {
+  const files = new wasm.ModelFiles();
+  try {
+    // With a volume snapshot, whose copy while written the page never makes: the plan counts it,
+    // the browser's memory doesn't.
+    const volume = `${explosion}\n[[snapshot]]\nfield = "vz"\nplane = "volume"\ninterval = 0.1\n`;
+    for (const text of [explosion, volume, explosion.replace("[101, 101, 67]", "[801, 801, 535]")]) {
+      const plan = wasm.plan(text, files);
+      assert.deepEqual(JSON.parse(wasm.browserMemory(plan)), JSON.parse(wasm.Simulator.estimateMemory(text, files)));
+    }
+    const plan = JSON.parse(wasm.plan(volume, files));
+    assert.ok(plan.memory.run.peak > JSON.parse(wasm.browserMemory(JSON.stringify(plan))).peak);
+    assert.throws(() => wasm.browserMemory("{}"), /plan's JSON/);
+  } finally {
+    files.free();
+  }
+});
+
 test("a Simulator sets up, steps and draws; one too big is refused", () => {
   const files = new wasm.ModelFiles();
   try {

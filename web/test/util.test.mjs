@@ -4,6 +4,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import {
+  errorLine,
   exampleTitle,
   formatBytes,
   formatBytesPair,
@@ -108,4 +109,13 @@ test("an example's name from its file", () => {
     ["explosion-2d.toml", "explosion.toml", "marmousi2-central.toml", "sphere-inversion.toml", "marmousi2-50m.toml", "my_run_3d.toml"].map(exampleTitle),
     ["Explosion 2D", "Explosion", "Marmousi2 central", "Sphere inversion", "Marmousi2 50 m", "My run 3D"],
   );
+});
+
+test("an error said in a line leaves out a parse error's quote of the configuration", () => {
+  const parse = "TOML parse error at line 10, column 1\n   |\n10 | durration = 0.6\n   | ^^^^^^^^^\nunknown field `durration`, expected `duration`\n";
+  assert.equal(errorLine(parse), "TOML parse error at line 10, column 1: unknown field `durration`, expected `duration`");
+  assert.equal(errorLine("source at [6000.0, 0.0, 300.0] is off the grid"), "source at [6000.0, 0.0, 300.0] is off the grid");
+  const long = errorLine("x".repeat(400));
+  assert.equal(long.length, 160);
+  assert.ok(long.endsWith("…"));
 });
