@@ -660,6 +660,49 @@ impl Options<'_> {
         }
     }
 
+    /// What the run step says of the observed traces a gradient or an inversion reads, which
+    /// no step makes but from a true model, and whether it belongs in a script: not a
+    /// gradient's whose traces weren't named.
+    fn observed_note(&self) -> Option<(String, bool)> {
+        if self.truth.is_some() {
+            return None;
+        }
+        Some(match self.mode {
+            Mode::Gradient(_) if !self.observed_given => (
+                format!(
+                    "Name the observed traces' directory (File and flags, Observed traces), a \
+                     .npy per component recorded as `run` writes them, in place of {}: until \
+                     then this is left out of a script.",
+                    self.observed
+                ),
+                false,
+            ),
+            Mode::Gradient(_) => (
+                format!(
+                    "It reads the observed traces in {}, a .npy per component recorded as `run` \
+                     writes them, which these steps don't make: put them there first.",
+                    self.observed
+                ),
+                true,
+            ),
+            Mode::Invert { .. } => (
+                format!(
+                    "It reads the observed traces its [inversion] names{}, \
+                     shot-NNN/<component>.npy as `run --shots` writes them, which these steps \
+                     don't make: put them there first, or make them from a true model (the FWI \
+                     tab's two files).",
+                    if self.observed_given {
+                        format!(" ({})", self.observed)
+                    } else {
+                        String::new()
+                    }
+                ),
+                true,
+            ),
+            _ => return None,
+        })
+    }
+
     /// The true model's traces, which a synthetic inversion's observed ones are: the
     /// arguments, after the program's name, and what it does.
     fn observed_from_truth(&self) -> Option<(Vec<String>, &'static str)> {
@@ -778,6 +821,10 @@ fn local(o: &Options, target: &Target) -> Vec<Step> {
         });
     } else if target.gpu && !o.mode.on_gpu() {
         warnings.push(gpu_forward_only());
+    }
+    if let Some((note, script)) = o.observed_note() {
+        warnings.push(note);
+        run.script = script;
     }
     if !warnings.is_empty() {
         run.warning = Some(warnings.join(" "));
@@ -1040,7 +1087,7 @@ fn over_ssh(o: &Options, target: &Target, reason: Option<String>) -> Vec<Step> {
     let mut warnings = Vec::new();
     match (o.truth, o.mode) {
         (Some(t), _) => take(t, false),
-        (None, Mode::Gradient(_)) => take(o.observed, false),
+        (None, Mode::Gradient(_)) if o.observed_given => take(o.observed, false),
         (None, Mode::Invert { .. }) if o.observed_given => take(o.observed, true),
         (None, Mode::Invert { .. }) => warnings.push(
             "Copy the observed traces its [inversion] names there too, at the same path \
@@ -1155,6 +1202,13 @@ fn over_ssh(o: &Options, target: &Target, reason: Option<String>) -> Vec<Step> {
     if target.gpu && !o.mode.on_gpu() {
         warnings.push(gpu_forward_only());
     }
+    // Nothing waited for or fetched, in a script, of a run left out of it.
+    let mut scripted = true;
+    if let Some((note, script)) = o.observed_note() {
+        warnings.push(note);
+        scripted = script;
+    }
+    run.script = scripted;
     if !warnings.is_empty() {
         run.warning = Some(warnings.join(" "));
     }
@@ -1182,7 +1236,7 @@ fn over_ssh(o: &Options, target: &Target, reason: Option<String>) -> Vec<Step> {
         "Wait until it finishes, and fail with the end of its output if it failed (run again, \
          this and what follows pick it up where they left off)",
         shell(&words(&["ssh", host, &wait])),
-        true,
+        scripted,
     ));
     steps.push(step(
         "fetch",
@@ -1197,7 +1251,7 @@ fn over_ssh(o: &Options, target: &Target, reason: Option<String>) -> Vec<Step> {
                 &format!("{local_out}/"),
             ]))
         ),
-        true,
+        scripted,
     ));
     steps
 }
@@ -2896,12 +2950,20 @@ dir = "out/test"
         assert!(need > 8 * GIB && need < dev.ram.unwrap(), "{need}");
         let run = steps(
             json!({ "target": { "kind": "devcontainer", "ram": dev.ram },
-            "mode": { "kind": "gradient" }, "plan": p }),
+            "mode": { "kind": "gradient", "observed": "obs" }, "plan": p }),
         )
         .into_iter()
         .find(|s| s.group == "run")
         .unwrap();
-        assert_eq!(run.warning, None);
+        // Only that it reads observed traces these steps don't make.
+        assert!(
+            run.warning
+                .as_ref()
+                .is_some_and(|w| w.starts_with("It reads the observed traces in obs")
+                    && !w.contains("memory")),
+            "{:?}",
+            run.warning
+        );
     }
 
     /// Each way of running it, each machine: more work takes longer, the slower machine
@@ -3817,6 +3879,63 @@ dir = "out/test"
         let ran = there.read("vibe-rations.log");
         assert_eq!(ran.lines().count(), 3, "{ran}");
         assert!(ran.lines().all(|l| l.contains(" run-1-ab")), "{ran}");
+    }
+
+    /// A gradient's or an inversion's run reads observed traces these steps don't make: said
+    /// on every target, and a gradient whose traces weren't named is left out of a script
+    /// (over SSH with its wait and fetch), as nothing would be there to read. A synthetic
+    /// inversion makes them first.
+    #[test]
+    fn the_observed_traces_no_step_makes_are_said_and_a_gradient_without_them_left_out() {
+        let targets = [
+            json!("here"),
+            json!("mac"),
+            json!("devcontainer"),
+            json!({ "kind": "server", "host": "me@box" }),
+            json!({ "kind": "ssh", "host": "me@box" }),
+        ];
+        for target in &targets {
+            let run_of = |mode: Json, truth: Option<&str>| -> (Vec<Step>, Step) {
+                let all = steps(json!({ "file": "a.toml", "mode": mode, "target": target,
+                                        "truth": truth }));
+                let run = all.iter().find(|s| s.group == "run").unwrap().clone();
+                (all, run)
+            };
+            let (all, run) = run_of(json!({ "kind": "gradient" }), None);
+            let w = run.warning.clone().unwrap_or_default();
+            assert!(
+                w.contains("Name the observed traces' directory"),
+                "{target}: {w}"
+            );
+            assert!(!run.script, "{target}");
+            // Nothing after it in a script either.
+            let at = all.iter().position(|s| s.group == "run").unwrap();
+            assert!(all[at..].iter().all(|s| !s.script), "{target}: {all:?}");
+            let (_, run) = run_of(json!({ "kind": "gradient", "observed": "obs" }), None);
+            assert!(run.script, "{target}");
+            assert!(
+                run.warning
+                    .unwrap_or_default()
+                    .contains("observed traces in obs"),
+                "{target}"
+            );
+            let (_, run) = run_of(json!({ "kind": "invert" }), None);
+            let w = run.warning.unwrap_or_default();
+            assert!(
+                w.contains("shot-NNN/<component>.npy") && run.script,
+                "{target}: {w}"
+            );
+            let (_, run) = run_of(json!({ "kind": "invert" }), Some("truth.toml"));
+            assert!(
+                !run.warning.unwrap_or_default().contains("observed traces"),
+                "{target}"
+            );
+            let (_, run) = run_of(json!("run"), None);
+            assert!(
+                !run.warning.unwrap_or_default().contains("observed"),
+                "{target}"
+            );
+        }
     }
 
     /// `just in` hands the dev container every word unquoted: any with a space or a quote is

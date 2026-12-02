@@ -217,7 +217,8 @@ just web-e2e       # those, then the page in headless Chromium (about 1.5 min)
   mode gives a line with `--remote` and `--gpu` or `--shots`; the time reads in s, min or
   h, never 60 min or more nor 90 s or more, and hours for a long run; Copy all as script
   (clipboard permissions) holds the script steps as lines and the by-hand ones as comments;
-  a 3D run with live pictures off keeps this browser's speed (`vibe-rations.speed.<threads>`)
+  a gradient's run is by hand, saying to name its traces, until Observed traces is typed,
+  then scripted with `--observed` that, kept over a reload; a 3D run with live pictures off keeps this browser's speed (`vibe-rations.speed.<threads>`)
   for its profile; the choices outlast a reload; on a phone, light and dark, the tab fits
   the width and its words keep 4.5:1 against what is behind them; Download bundle (.zip) of
   Marmousi2's central part over SSH holds the TOML, `marmousi2/25m-central/*.npy` (the
@@ -409,7 +410,8 @@ util.js's `writeText` only when their text changes; the status dot's pulse stops
   strategy, the inversion with `[inversion]`), target (here, mac, devcontainer, server,
   ssh, ssh-gpu: commands()'s with `gpu`), the host typed (`vibe-rations.command-target`),
   the profile (each target's own until another is chosen: workstation, apple-laptop,
-  devcontainer, gpu), threads, out, quiet, keep awake (a Mac's); the target's `ram`,
+  devcontainer, gpu), threads, out, observed (a gradient's traces, offered for the gradient
+  modes; untyped, `mode` has no `observed`), quiet, keep awake (a Mac's); the target's `ram`,
   `cores` and `gpu_memory` are the profile's, so the run step warns of more memory than it
   has. "This browser" is a profile of its own: the speeds a 3D run here reached unpaced,
   the latest five per thread count in localStorage (`measuredSpeed`, at the run's stop),
@@ -432,9 +434,11 @@ util.js's `writeText` only when their text changes; the status dot's pulse stops
   server is started as `just remote-up` starts it, written out (run.sh needs no checkout),
   on the target's `port`, its `--threads` on its serve line, `docker run … IMAGE --threads N
   serve …`, kept to `just remote-up`'s and `just tunnel`'s lines by a test that reads the
-  Justfile; its run's results come into `out/NAME` (`--out`). `script: false` marks steps
-  for people only (tmux attach, the tunnel, list, fetch, cancel): a script of the
-  steps (run.sh) leaves them out. The tests parse every vibe-rations line they generate
+  Justfile; its run's results come into `out/NAME` (`--out`). A gradient's or an
+  inversion's run step says it reads observed traces no step makes (`observed_note`), unless
+  a truth makes them. `script: false` marks steps for people only (tmux attach, the tunnel,
+  list, fetch, cancel, and a gradient's run whose `observed` wasn't given, over SSH with its
+  wait and fetch): a script of the steps (run.sh) leaves them out. The tests parse every vibe-rations line they generate
   with the real `vibe_rations::cli::Cli` (`just in` recipes and the image's arguments
   mapped to it) and `bash -n` every line and the commands nested in it.
 - **The bundle** (`bundle(file, text, files, input)` in config.js; `settings::bundle`): a

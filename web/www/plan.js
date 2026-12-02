@@ -71,6 +71,7 @@ export function initPlan(h) {
   $("#plan-profile").value = [...$("#plan-profile").options].some((o) => o.value === saved.profile) ? saved.profile : TARGETS[target].profile;
   $("#plan-threads").value = saved.threads ?? "";
   $("#plan-out").value = saved.out ?? "";
+  $("#plan-observed").value = saved.observed ?? "";
   $("#plan-quiet").checked = Boolean(saved.quiet);
   $("#plan-awake").checked = saved.keep_awake ?? true;
   let host = null;
@@ -85,7 +86,7 @@ export function initPlan(h) {
     changed();
   });
   for (const id of ["#plan-mode", "#plan-profile", "#plan-quiet", "#plan-awake"]) $(id).addEventListener("change", changed);
-  for (const id of ["#plan-threads", "#plan-out", "#command-file"]) $(id).addEventListener("input", changed);
+  for (const id of ["#plan-threads", "#plan-out", "#plan-observed", "#command-file"]) $(id).addEventListener("input", changed);
   $("#command-target").addEventListener("input", (e) => {
     try {
       localStorage.setItem(TARGET_KEY, e.target.value);
@@ -115,6 +116,7 @@ function changed() {
     profile: $("#plan-profile").value,
     threads: $("#plan-threads").value,
     out: $("#plan-out").value,
+    observed: $("#plan-observed").value,
     quiet: $("#plan-quiet").checked,
     keep_awake: $("#plan-awake").checked,
   });
@@ -206,13 +208,17 @@ function profile() {
   return id === "this-browser" ? browserProfile() : measured.find((p) => p.id === id) ?? measured.find((p) => p.id === "workstation");
 }
 
-/// The way to run it chosen, as commands() and estimateTime() take it, with what the
-/// configuration says the gradient's or inversion's traces are.
+/// The way to run it chosen, as commands() and estimateTime() take it, with where the
+/// gradient's traces are, once typed (until then its run step says to name them and stays out
+/// of a script), or what the configuration's [inversion] says the inversion's are.
 function mode() {
   const chosen = MODES[$("#plan-mode").value] ?? "run";
   if (typeof chosen === "string") return chosen;
+  if (chosen.kind === "gradient") {
+    const observed = $("#plan-observed").value.trim();
+    return { ...chosen, ...(observed ? { observed } : {}), balance: hooks.balance() };
+  }
   const inversion = hooks.inversion();
-  if (chosen.kind === "gradient") return { ...chosen, observed: "observed", balance: hooks.balance() };
   return inversion?.observed ? { ...chosen, observed: inversion.observed } : chosen;
 }
 
@@ -257,6 +263,7 @@ export function refreshPlan() {
   $("#plan-host-field").hidden = !place.host;
   $("#command-target").placeholder = place.target.kind === "server" ? "user@host, or the server's URL" : "user@host";
   $("#plan-awake-field").hidden = place.target.kind !== "mac";
+  $("#plan-observed-field").hidden = MODES[$("#plan-mode").value]?.kind !== "gradient";
 
   $("#plan-error").hidden = !planned?.error;
   $("#plan-error-text").textContent = planned?.error ?? "";
@@ -486,7 +493,7 @@ function list(selector, steps) {
     button.addEventListener("click", () => copy(step.command, button));
     const what = [el("span", { textContent: capital(step.what) })];
     if (step.script === false && selector === "#commands") {
-      what.push(el("span", { className: "tag", textContent: "by hand", title: "Not in the script: for watching, or it waits for Ctrl-C" }));
+      what.push(el("span", { className: "tag", textContent: "by hand", title: "Not in the script: for watching, it waits for Ctrl-C, or it needs what its warning says" }));
     }
     const children = [el("p", { className: "what" }, what)];
     if (step.command) children.push(el("div", { className: "line" }, [el("code", { textContent: step.command }), button]));

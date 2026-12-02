@@ -168,10 +168,13 @@ The configuration's TOML is the whole story, and four tabs work on it:
   remote-up` starts it, written out, so the steps need no checkout, on the port given, with
   `--threads` on the line that starts it; its run's results come back into `out/<name>`, as
   over SSH, and a line naming the run (`"${id:?…}"`) copied into a shell that didn't start it
-  says so (`vibe-rations remote HOST list` shows the ids). The page's own run on its server can be followed or
-  fetched. For the inversion it gives its start and truth as two files with the same time
-  step, layers and coefficients, and the commands that make the observed traces from the
-  truth and invert them (`run --shots`, then `invert`), which give what the page gives.
+  says so (`vibe-rations remote HOST list` shows the ids). A gradient or an inversion reads
+  observed traces no step makes: its step says so, and a gradient's run is left out of a
+  script until its traces' directory is named (File and flags, Observed traces). The page's
+  own run on its server can be followed or fetched. For the inversion it gives its start and
+  truth as two files with the same time step, layers and coefficients, and the commands that
+  make the observed traces from the truth and invert them (`run --shots`, then `invert`),
+  which give what the page gives.
   The steps, times and memory come from `settings.rs` (`commands`, `script`,
   `estimate_time`), natively tested: the page only shows them.
 

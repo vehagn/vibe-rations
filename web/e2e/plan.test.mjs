@@ -1,7 +1,8 @@
 // The Plan tab on the built page (web/dist): a run far too large for the browser still
 // planned, the steps for each place (a GPU over SSH, never --gpu through a run server), times
-// in s, min or h, the steps as a script, this browser's own speed measured, the choices kept,
-// and the tab readable on a phone and in the dark. `just web-e2e` runs it with the others.
+// in s, min or h, the steps as a script, a gradient's observed traces named, this browser's
+// own speed measured, the choices kept, and the tab readable on a phone and in the dark.
+// `just web-e2e` runs it with the others.
 
 import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
@@ -174,6 +175,37 @@ test("Copy all as script copies the steps a script holds, the rest as comments",
     const scriptLines = script.split("\n");
     for (const c of lines) assert.equal(scriptLines.includes(c), !byHand.includes(c), c);
     for (const c of byHand) assert.ok(scriptLines.includes(`# By hand, not here: ${c}`), c);
+  }),
+);
+
+test("a gradient's run is left to people until its observed traces are named, then takes them", SLOW, () =>
+  withPage("plan-observed", {}, async (page) => {
+    await lib.waitReady(page);
+    await page.click("#tab-plan");
+    await page.selectOption("#plan-target", "here");
+    await page.click(".plan-flags summary");
+    assert.equal(await page.isVisible("#plan-observed-field"), false, "a forward run asks for observed traces");
+    await page.selectOption("#plan-mode", "gradient");
+    const run = () =>
+      page.$$eval('#commands li.step[data-group="run"]', (items) =>
+        items.map((i) => ({ command: i.querySelector("code").textContent, byHand: Boolean(i.querySelector(".tag")), warning: i.querySelector(".step-warning")?.textContent ?? "" })),
+      );
+    await lib.waitUntil(page, "the gradient's steps", () => [...document.querySelectorAll("#commands code")].some((c) => c.textContent.includes("vibe-rations gradient")));
+    let [step] = await run();
+    // Nothing named: the directory it would read isn't anywhere, so no script runs it.
+    assert.ok(step.byHand, JSON.stringify(step));
+    assert.match(step.warning, /^Name the observed traces' directory \(File and flags, Observed traces\)/);
+    assert.ok(await page.isVisible("#plan-observed-field"));
+    await page.fill("#plan-observed", "shots/obs");
+    await lib.waitUntil(page, "the traces named", () => [...document.querySelectorAll("#commands code")].some((c) => c.textContent.includes("--observed shots/obs ")));
+    [step] = await run();
+    assert.ok(!step.byHand, JSON.stringify(step));
+    assert.match(step.warning, /reads the observed traces in shots\/obs/);
+    // Kept for the next visit, as the other choices are.
+    await page.reload();
+    await lib.waitStatus(page, "Ready to run", { since: 0 });
+    assert.equal(await page.inputValue("#plan-observed"), "shots/obs");
+    assert.match((await run())[0].command, / --observed shots\/obs /);
   }),
 );
 
