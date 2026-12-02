@@ -71,15 +71,42 @@ pub fn read(path: &Path) -> Result<(Vec<usize>, Vec<f32>)> {
 /// An array of float32 or float64 values held in memory, as float32: its shape and values.
 pub fn parse(bytes: &[u8]) -> Result<(Vec<usize>, Vec<f32>)> {
     let h = parse_header(bytes)?;
-    let count: usize = h.shape.iter().product();
-    let data = &bytes[h.data_start..];
+    holds_all(&h, (bytes.len() - h.data_start) as u64)?;
+    Ok((h.shape, decode(&bytes[h.data_start..], h.wide)))
+}
+
+/// The shape of the array held in memory, its values not decoded: an error where [`parse`]
+/// would give one.
+pub fn shape_in(bytes: &[u8]) -> Result<Vec<usize>> {
+    let h = parse_header(bytes)?;
+    holds_all(&h, (bytes.len() - h.data_start) as u64)?;
+    Ok(h.shape)
+}
+
+/// The shape of the array in the file at `path`, from its header and its length, its values
+/// not read: an error where [`read`] would give one.
+pub fn shape_of(path: &Path) -> Result<Vec<usize>> {
+    let s = stream(path)?;
+    let len = fs::metadata(path)?.len();
+    let h = Header {
+        shape: s.shape,
+        wide: s.wide,
+        data_start: s.data_start,
+    };
+    holds_all(&h, len - h.data_start as u64)?;
+    Ok(h.shape)
+}
+
+/// Whether `data` bytes after the header are exactly the values it announces.
+fn holds_all(h: &Header, data: u64) -> Result<()> {
+    let count: u64 = h.shape.iter().map(|&n| n as u64).product();
     let width = if h.wide { 8 } else { 4 };
     ensure!(
-        data.len() == width * count,
+        data == width * count,
         "expected {count} float{} values",
         8 * width
     );
-    Ok((h.shape, decode(data, h.wide)))
+    Ok(())
 }
 
 /// An array read a piece at a time, as float32: for scanning files too large to hold.
@@ -88,6 +115,8 @@ pub struct Stream {
     reader: BufReader<File>,
     wide: bool,
     left: usize,
+    /// Where the values start in the file.
+    data_start: usize,
 }
 
 /// Opens an array for reading in pieces.
@@ -118,6 +147,7 @@ pub fn stream(path: &Path) -> Result<Stream> {
         reader,
         wide: h.wide,
         left,
+        data_start: h.data_start,
     })
 }
 

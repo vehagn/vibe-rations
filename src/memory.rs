@@ -1783,6 +1783,57 @@ mod tests {
         }
     }
 
+    /// A plan refuses the model files setting up refuses, in the same words, from disk or from
+    /// memory: rho's too, though it sets no speed; one missing, misshapen or cut short.
+    #[test]
+    fn a_plan_refuses_the_model_files_setting_up_refuses() {
+        let dir =
+            std::env::temp_dir().join(format!("vibe-rations-plan-files-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let text = BASE.replace(
+            "[[model.layer]]\n        top = 0.0\n        vp = 2000.0\n        vs = 1000.0\n        \
+             rho = 2000.0\n        [[model.layer]]\n        top = 150.0\n        vp = 3500.0\n        \
+             vs = 2000.0\n        rho = 2400.0",
+            "[model.files]\nvp = \"vp.npy\"\nvs = \"vs.npy\"\nrho = \"rho.npy\"",
+        );
+        let cfg = Config::from_toml(&text).unwrap();
+        let [nx, ny, nz] = [40, 36, 30];
+        let good = |v: f32| npy::to_bytes(&[nz, ny, nx], &vec![v; nx * ny * nz]).unwrap();
+        let section = npy::to_bytes(&[nz, nx], &vec![2000.0; nx * nz]).unwrap();
+        let misshapen =
+            npy::to_bytes(&[nz, ny, nx - 1], &vec![2000.0; (nx - 1) * ny * nz]).unwrap();
+        let mut cut = good(2000.0);
+        cut.pop();
+        let held = |vp: Vec<u8>, rho: Option<Vec<u8>>| {
+            let mut files = vec![("vp.npy".to_string(), vp), ("vs.npy".into(), good(1000.0))];
+            files.extend(rho.map(|r| ("rho.npy".to_string(), r)));
+            files
+        };
+        // Planned, from either: rho a section of the grid, as setting up repeats it along y.
+        let files = held(good(2500.0), Some(section));
+        assert_eq!(preview(&cfg, Files::Memory(&files)).unwrap().vp_max, 2500.0);
+        for refused in [
+            held(good(2500.0), None),
+            held(good(2500.0), Some(misshapen.clone())),
+            held(good(2500.0), Some(cut)),
+            held(misshapen, Some(good(2000.0))),
+        ] {
+            let _ = std::fs::remove_file(dir.join("rho.npy"));
+            for (name, bytes) in &refused {
+                std::fs::write(dir.join(name), bytes).unwrap();
+            }
+            let planned = preview(&cfg, Files::Dir(&dir)).unwrap_err();
+            let set_up = Simulation::new(&cfg, &dir).err().unwrap();
+            assert_eq!(format!("{planned:#}"), format!("{set_up:#}"));
+            let planned = preview(&cfg, Files::Memory(&refused)).unwrap_err();
+            let set_up = Simulation::with_files(&cfg, Files::Memory(&refused))
+                .err()
+                .unwrap();
+            assert_eq!(format!("{planned:#}"), format!("{set_up:#}"));
+        }
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
     /// A plan's gradient and inversion memory is what their estimates give, each way of
     /// getting the forward wavefield back; with no [inversion] there is no inversion's.
     #[test]

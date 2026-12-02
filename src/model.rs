@@ -181,14 +181,35 @@ impl Files<'_> {
                 let path = base.join(name);
                 npy::read(&path).with_context(|| format!("reading {}", path.display()))
             }
-            Files::Memory(files) => {
-                let (_, bytes) = files
-                    .iter()
-                    .find(|(n, _)| Path::new(n) == name)
-                    .with_context(|| format!("{} wasn't given", name.display()))?;
-                npy::parse(bytes).with_context(|| format!("reading {}", name.display()))
+            Files::Memory(_) => {
+                npy::parse(self.held(name)?).with_context(|| format!("reading {}", name.display()))
             }
         }
+    }
+
+    /// The shape of the array `name` holds, its values unread: an error where reading it
+    /// would give one.
+    fn shape(&self, name: &Path) -> Result<Vec<usize>> {
+        match self {
+            Files::Dir(base) => {
+                let path = base.join(name);
+                npy::shape_of(&path).with_context(|| format!("reading {}", path.display()))
+            }
+            Files::Memory(_) => npy::shape_in(self.held(name)?)
+                .with_context(|| format!("reading {}", name.display())),
+        }
+    }
+
+    /// The bytes held under `name`.
+    fn held(&self, name: &Path) -> Result<&[u8]> {
+        let Files::Memory(files) = self else {
+            unreachable!("only memory holds files")
+        };
+        files
+            .iter()
+            .find(|(n, _)| Path::new(n) == name)
+            .map(|(_, bytes)| &bytes[..])
+            .with_context(|| format!("{} wasn't given", name.display()))
     }
 }
 
@@ -317,7 +338,7 @@ impl Model {
                         let path = base.join(p);
                         let s = npy::stream(&path)
                             .with_context(|| format!("reading {}", path.display()))?;
-                        is_section(&s.shape, grid, &path)?;
+                        is_section(&s.shape, grid, p)?;
                         Ok(s)
                     };
                     let (mut vp, mut vs) = (open(&names.vp)?, open(&names.vs)?);
@@ -353,6 +374,10 @@ impl Model {
                     }
                 }
             },
+        }
+        // rho sets no speed, but setting up reads it: one it would refuse is refused here.
+        if let Some(names) = model_files(cfg)? {
+            is_section(&files.shape(&names.rho)?, grid, &names.rho)?;
         }
         for s in &cfg.spheres {
             // The node nearest the centre: the distance is a sum over the axes, so the nearest
