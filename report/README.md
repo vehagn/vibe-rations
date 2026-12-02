@@ -115,9 +115,10 @@ text's fonts. The solver's curve is `solver` (blue), an exact or published answe
 list's colours in order. Colour maps: `colormap name=viridis` for models ($v_p$, $v_s$,
 $\rho$) and whatever is drawn as one: a model's change, an inverted model, a Hessian's
 column. A change takes limits symmetric about zero, so that no change has one colour.
-`vrdiverging` is for wavefields, gradients, kernels and other signed fields, always with
-limits symmetric about zero, and `vrsequential` for magnitudes. `reportlib.write_png` draws
-with the same ones (`"viridis"`, `"diverging"`, `"sequential"`).
+`vrdiverging` is for wavefields, gradients, kernels, a Hessian's entries between nodes and
+other signed fields, always with limits symmetric about zero, and `vrsequential` for
+magnitudes. `reportlib.write_png` draws with the same ones (`"viridis"`, `"diverging"`,
+`"sequential"`).
 
 A PNG written in the diverging map can be drawn in viridis without rerunning its experiment:
 `\inviridis{<section>/<experiment>/<file>.png}` names the copy that `report.py render`

@@ -167,13 +167,14 @@ def picture(b: Block, m, name: str) -> float:
     exponent = math.floor(-math.log10(largest))
     factor = max(f * 10.0**e for e in (exponent - 1, exponent) for f in (1, 2, 5) if f * 10.0**e * largest <= 1 + 1e-9)
     # Colours follow the square root of the size, with its sign, so that the band's smaller
-    # entries show beside the diagonal's.
+    # entries show beside the diagonal's. The entries are signed, so the map is the diverging
+    # one, white at zero.
     reportlib.write_png(
         data / f"{name}.png",
         [[math.copysign(math.sqrt(abs(factor * v)), v) for v in row] for row in grid],
         -1.0,
         1.0,
-        "viridis",
+        "diverging",
         3,
     )
     values["picture_nodes"] = len(keep)
