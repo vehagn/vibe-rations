@@ -7,12 +7,30 @@
 /// The examples, beside this file, which name their model files relative to themselves.
 const EXAMPLES = new URL("examples/", import.meta.url);
 
+/// Where the model file `name` is fetched from: beside the examples, if it is a name relative
+/// to the configuration and inside its directory (as a bundle and the run server take them:
+/// no `..`, no leading `/`, no scheme), each segment percent-encoded so that nothing in one
+/// (`:`, `?`, `#`, `%2e%2e`) makes another URL of it; `./` is dropped. Throws, naming it, for
+/// any other: a configuration handed to a visitor reaches no other host or path through it.
+export function modelUrl(name, base = EXAMPLES) {
+  const segments = String(name)
+    .split("/")
+    .filter((s, i, all) => s !== "." || all.length === 1);
+  if (/^[a-z][a-z0-9+.-]*:|\\/i.test(name) || segments.some((s) => s === "" || s === "." || s === "..")) {
+    throw new Error(
+      `the model file ${name} isn't named relative to the configuration, inside its directory (no .., leading / or scheme): rename it, or open it with the configuration (Open files…)`,
+    );
+  }
+  return new URL(segments.map(encodeURIComponent).join("/"), base).href;
+}
+
 export class ModelFileCache {
   /// `base`: where names are fetched from; `get`: fetch, or a stand-in for tests.
   constructor(base = EXAMPLES, get = (url) => fetch(url)) {
     this.base = base;
     this.fetch = get;
-    // The visitor's files, by name, and those fetched (promises), by URL.
+    // The visitor's files and those fetched (promises), by name: a failure names the name
+    // asked for, not another that came to the same URL first.
     this.mine = new Map();
     this.fetched = new Map();
   }
@@ -33,13 +51,13 @@ export class ModelFileCache {
     return [...this.mine];
   }
 
-  /// The model file `name`'s bytes: the visitor's, or fetched once. A fetch that fails throws,
-  /// naming the file; one that found nothing there (404) is remembered, others are tried again
+  /// The model file `name`'s bytes: the visitor's, or fetched once (`modelUrl`: a name outside
+  /// the configuration's directory throws, unfetched). A fetch that fails throws, naming the file; one that found nothing there (404) is remembered, others are tried again
   /// the next time it is asked for.
   async get(name) {
     if (this.mine.has(name)) return this.mine.get(name);
-    const url = new URL(name, this.base).href;
-    if (!this.fetched.has(url)) {
+    if (!this.fetched.has(name)) {
+      const url = modelUrl(name, this.base);
       const bytes = Promise.resolve()
         .then(() => this.fetch(url))
         .then(async (r) => {
@@ -53,12 +71,12 @@ export class ModelFileCache {
         .catch((e) => {
           throw Object.assign(new Error(`fetching the model file ${name}: ${e?.message ?? e}`), { status: e?.status });
         });
-      this.fetched.set(url, bytes);
+      this.fetched.set(name, bytes);
       bytes.catch((e) => {
-        if (e.status !== 404 && this.fetched.get(url) === bytes) this.fetched.delete(url);
+        if (e.status !== 404 && this.fetched.get(name) === bytes) this.fetched.delete(name);
       });
     }
-    return this.fetched.get(url);
+    return this.fetched.get(name);
   }
 
   /// Every file `names` lists, as [name, bytes] pairs in that order (the pairs config.js's

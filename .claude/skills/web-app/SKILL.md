@@ -46,7 +46,7 @@ web/e2e/             serve.mjs (sws.toml's headers on node:http), lib.mjs, smoke
                      look.test.mjs, robust.test.mjs and server.test.mjs (Playwright),
                      fixtures/, out/ (screenshots, ignored)
 web/test/            Node unit tests: util.js, plot.js's axes, scheduler.js with fake solvers,
-                     remote.js's retries, replay.js's budget, files.js's cache, and the wasm's wrappers through
+                     remote.js's retries, replay.js's budget, files.js's cache and the names it fetches, and the wasm's wrappers through
                      web/dist/pkg
 ```
 
@@ -402,7 +402,9 @@ util.js's `writeText` only when their text changes; the status dot's pulse stops
   kept as `state.plan`), which the memory line, the time step the Settings tab's dt starts
   from, and the commands read; `files.js` (a `ModelFileCache` in the page and one in the
   worker) gets the model files it names, the visitor's or fetched beside the examples once
-  each, one at a time (a burst can stall `vibe-rations serve`), and remembers a 404. `files` are `[name, Uint8Array]` pairs of the model files `modelFiles(text)`
+  each (by name; only names relative to the configuration and inside its directory, each
+  segment percent-encoded: `modelUrl`, so a configuration reaches no other path or host),
+  one at a time (a burst can stall `vibe-rations serve`), and remembers a 404. `files` are `[name, Uint8Array]` pairs of the model files `modelFiles(text)`
   names, as the solver takes them; a missing one throws, naming it. Up to a tenth of a second
   for a stencil design, and model files copied into wasm each call: cache, and don't plan on
   every keystroke. The shape: `config.js`'s doc comment.

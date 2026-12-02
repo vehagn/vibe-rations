@@ -69,3 +69,40 @@ test("a file that isn't there is named, and asked for again only after a lost co
   await assert.rejects(files.get("m/vs.npy"), /404/);
   assert.deepEqual(s.asked, ["/examples/m/rho.npy", "/examples/m/vs.npy", "/examples/m/vs.npy"]);
 });
+
+test("only names relative to the configuration, inside its directory, are fetched", async () => {
+  const s = server({ "/examples/m/vp.npy": new Uint8Array([1]) });
+  const files = new ModelFileCache(base, s.get);
+  for (const name of [
+    "../index.html",
+    "../api/runs",
+    "../../../../etc/passwd",
+    "m/../../x.npy",
+    "/etc/passwd",
+    "//evil.test/vp.npy",
+    "https://example.com/vp.npy",
+    "data:application/octet-stream;base64,AAAA",
+    "C:\\models\\vp.npy",
+    "m//vp.npy",
+    "",
+  ]) {
+    await assert.rejects(files.get(name), (e) => e.message.includes(`model file ${name} `) && /relative to the configuration/.test(e.message), name);
+  }
+  assert.deepEqual(s.asked, []);
+  // Each segment is a name, never part of the URL's syntax: "%2e%2e" isn't "..", "?" no query.
+  await assert.rejects(files.get("%2e%2e/index.html"), /404/);
+  await assert.rejects(files.get("m/vp.npy?x=1"), /404/);
+  await assert.rejects(files.get("m/vp.npy#x"), /404/);
+  assert.deepEqual(s.asked, ["/examples/%252e%252e/index.html", "/examples/m/vp.npy%3Fx%3D1", "/examples/m/vp.npy%23x"]);
+  // The visitor's own, by any name, is no fetch.
+  files.open("/data/vp.npy", new Uint8Array([3]));
+  assert.deepEqual(await files.get("/data/vp.npy"), new Uint8Array([3]));
+});
+
+test("a failure is the name's own: another name for the same file is asked for, and named", async () => {
+  const s = server({});
+  const files = new ModelFileCache(base, s.get);
+  await assert.rejects(files.get("m/rho.npy"), /^Error: fetching the model file m\/rho\.npy: 404/);
+  await assert.rejects(files.get("./m/rho.npy"), /^Error: fetching the model file \.\/m\/rho\.npy: 404/);
+  assert.deepEqual(s.asked, ["/examples/m/rho.npy", "/examples/m/rho.npy"]);
+});
