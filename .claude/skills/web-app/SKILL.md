@@ -115,7 +115,8 @@ solver…". Check:
   writes, `written`: a forward run's files, once or per shot, a gradient's arrays besides,
   or the model an inversion ends with; and what comes back from another machine); the Run (mode), Where (target), Machine (host) and
   Timed on (profile) choices and the file and flags, kept in localStorage; the steps by
-  group with Copy buttons, "by hand" on those a script leaves out, warnings under them, and
+  group with Copy buttons (each named for its step, `aria-label` "Copy: …"), "by hand" on
+  those a script leaves out, warnings under them, and
   Copy all as script (where the page may not write the clipboard, an origin that isn't
   secure, `util.copy` selects the step's command, or shows the script in `#script-text`,
   selected, and copies with `execCommand`); the run (and inversion) on the page's server to follow or fetch; the
@@ -212,7 +213,8 @@ just web-e2e       # those, then the page in headless Chromium (about 1.5 min)
   page said at the top of its tab, on the screen the tabs scroll to (1366 × 768, a phone); on
   a phone the subtitle and the gather's title on one line each, the scale's caption never
   broken inside "colour ∝ √|vz|", and sliders, Loop, check boxes' lines and summaries at least
-  30 px tall (`@media (pointer: coarse)` in style.css) (an init script logs what
+  30 px tall, the Plan tab's selects, Copy buttons and flags and Open files… at least 32
+  (`@media (pointer: coarse)` in style.css) (an init script logs what
   each canvas draws, `recordDrawing`: texts with their boxes, marks with their places); every
   axis of the examples' sections (2D, wider than 2 km, Marmousi2's, a 3D surface) and of the
   gather in one unit, given in its title (plot.js's `lengthAxis`: "depth (km)" over bare
@@ -229,8 +231,9 @@ just web-e2e       # those, then the page in headless Chromium (about 1.5 min)
   mode gives a line with `--remote` and `--gpu` or `--shots`; the time reads in s, min or
   h, never 60 min or more nor 90 s or more, and hours for a long run; Copy all as script
   (clipboard permissions) holds the script steps as lines and the by-hand ones as comments,
-  and on `http://planbox.test` (no secure context) a Copy selects its command and Copy all
-  as script shows the script selected, following the steps;
+  each Copy button named for its step; and on `http://planbox.test` (no secure context) a
+  Copy selects its command and Copy all as script shows the script selected, following the
+  steps;
   a gradient's run is by hand, saying to name its traces, until Observed traces is typed,
   then scripted with `--observed` that, kept over a reload; on a Mac or in the dev container
   the example's steps name `examples/<file>`, here the file, and edited it is the file with

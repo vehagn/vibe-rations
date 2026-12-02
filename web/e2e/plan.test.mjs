@@ -175,6 +175,10 @@ test("Copy all as script copies the steps a script holds, the rest as comments",
     const scriptLines = script.split("\n");
     for (const c of lines) assert.equal(scriptLines.includes(c), !byHand.includes(c), c);
     for (const c of byHand) assert.ok(scriptLines.includes(`# By hand, not here: ${c}`), c);
+    // Each Copy button is named for its step, to a screen reader as to the eye.
+    const whats = await page.$$eval("#commands li.step .what > span:first-child", (spans) => spans.map((s) => s.textContent));
+    assert.equal(new Set(whats).size, whats.length, JSON.stringify(whats));
+    for (const what of whats) assert.equal(await page.getByRole("button", { name: `Copy: ${what}`, exact: true }).count(), 1, what);
   }),
 );
 

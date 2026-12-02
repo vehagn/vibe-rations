@@ -543,7 +543,9 @@ function list(selector, steps) {
       group = step.group;
       items.push(el("li", { className: "group", textContent: GROUPS[group] ?? group }));
     }
+    // Named for its step: a screen reader hears which of a dozen Copy buttons it is on.
     const button = el("button", { className: "copy", textContent: "Copy", title: "Copy the command" });
+    button.setAttribute("aria-label", `Copy: ${capital(step.what)}`);
     button.addEventListener("click", () => copy(step.command, button, button.previousElementSibling));
     const what = [el("span", { textContent: capital(step.what) })];
     if (step.script === false && selector === "#commands") {

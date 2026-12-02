@@ -505,6 +505,18 @@ test("on a phone the words keep to their lines and the controls are a finger's s
       ),
     );
     for (const [s, h] of Object.entries(heights)) assert.ok(h >= 30, `${s} is ${h.toFixed(0)} px tall: ${JSON.stringify(heights)}`);
+    // The Plan tab's choices, Copy buttons and flags, and Open files…, at least 32 px (27 before).
+    await page.click("#tab-plan");
+    await page.click(".plan-flags summary");
+    const plan = await page.evaluate(() =>
+      Object.fromEntries(
+        ["#plan-mode", "#plan-profile", "#commands button.copy", "#command-file", "#plan-threads", "#plan-out", "#open-button"].map((s) => [
+          s,
+          document.querySelector(s).getBoundingClientRect().height,
+        ]),
+      ),
+    );
+    for (const [s, h] of Object.entries(plan)) assert.ok(h >= 32, `${s} is ${h.toFixed(0)} px tall: ${JSON.stringify(plan)}`);
   }),
 );
 

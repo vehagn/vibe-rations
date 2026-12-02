@@ -618,10 +618,20 @@ kbd {
 }
 
 /* Under a finger, controls a finger can take: sliders, the Loop button, check boxes' lines
-   and summaries at least 32 px tall (WCAG 2.5.8 asks 24; they were 16-20). */
+   and summaries at least 32 px tall (WCAG 2.5.8 asks 24; they were 16-20), and the selects,
+   small buttons and fields of the sidebar and the Plan tab (27-31). */
 @media (pointer: coarse) {
   input[type="range"] {
     height: 32px;
+  }
+
+  select,
+  input[type="number"],
+  input:not([type]),
+  .steps button.copy,
+  .drop-zone button,
+  .opened button {
+    min-height: 32px;
   }
 
   button.loop {
