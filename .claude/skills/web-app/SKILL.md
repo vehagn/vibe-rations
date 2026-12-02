@@ -218,7 +218,9 @@ just web-e2e       # those, then the page in headless Chromium (about 1.5 min)
   h, never 60 min or more nor 90 s or more, and hours for a long run; Copy all as script
   (clipboard permissions) holds the script steps as lines and the by-hand ones as comments;
   a gradient's run is by hand, saying to name its traces, until Observed traces is typed,
-  then scripted with `--observed` that, kept over a reload; a 3D run with live pictures off keeps this browser's speed (`vibe-rations.speed.<threads>`)
+  then scripted with `--observed` that, kept over a reload; on a Mac or in the dev container
+  the example's steps name `examples/<file>`, here the file, and edited it is the file with
+  where to put it said; a 3D run with live pictures off keeps this browser's speed (`vibe-rations.speed.<threads>`)
   for its profile; the choices outlast a reload; on a phone, light and dark, the tab fits
   the width and its words keep 4.5:1 against what is behind them; Download bundle (.zip) of
   Marmousi2's central part over SSH holds the TOML, `marmousi2/25m-central/*.npy` (the
@@ -420,7 +422,10 @@ util.js's `writeText` only when their text changes; the status dot's pulse stops
 - **The commands** (`commands(input)` in config.js; `settings::commands`): steps `{group,
   what, command, warning?, script}` grouped prepare, plan, run, follow, fetch, for a mode
   (run, shots, gradient by strategy, invert) and a target (here, mac, devcontainer, server,
-  ssh; host, port, gpu, gpu_memory, ram, cores, dir), with threads, out, quiet, keep_awake,
+  ssh; host, port, gpu, gpu_memory, ram, cores, dir), with example (the configuration is an
+  example as served, `hooks.exampleText(file) === hooks.text()`: a Mac and the dev container
+  run from the checkout's root, so it is `examples/<file>` there; without it their plan step
+  says to put the file there; a bundle drops it), threads, out, quiet, keep_awake,
   run (a run on the server to follow), files (to copy over SSH), truth (a synthetic
   inversion) and plan (memory warnings on the run step). `--gpu` and `--shots` conflict with
   `--remote` (clap), so they, gradients and inversions go to a server over SSH in tmux. Over

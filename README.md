@@ -170,8 +170,10 @@ The configuration's TOML is the whole story, and four tabs work on it:
   over SSH, and a line naming the run (`"${id:?…}"`) copied into a shell that didn't start it
   says so (`vibe-rations remote HOST list` shows the ids). A gradient or an inversion reads
   observed traces no step makes: its step says so, and a gradient's run is left out of a
-  script until its traces' directory is named (File and flags, Observed traces). The page's
-  own run on its server can be followed or fetched. For the inversion it gives its start and
+  script until its traces' directory is named (File and flags, Observed traces). A Mac or the
+  dev container runs from the checkout's root, so an example as the page serves it is named
+  `examples/<file>` there; edited, or the visitor's own, its plan step says to put it there.
+  The page's own run on its server can be followed or fetched. For the inversion it gives its start and
   truth as two files with the same time step, layers and coefficients, and the commands that
   make the observed traces from the truth and invert them (`run --shots`, then `invert`),
   which give what the page gives.

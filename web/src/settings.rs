@@ -472,6 +472,9 @@ const ID: &str = "\"${id:?the id of the run, as remote list shows it}\"";
 /// warning where there is one. `input` is JSON:
 ///
 /// - `file`: the configuration, as the commands name it (`run.toml` by default);
+/// - `example`: whether it is one of the repository's examples, as the checkout has it: on a
+///   Mac or in the dev container, which run from the checkout's root, it is `examples/<file>`
+///   there. Without it, their plan step says where the configuration and its model files go;
 /// - `mode`: what to run ([`Mode::from_json`]), with for a gradient `observed` (its traces'
 ///   directory as the commands name it, `observed` by default) and `balance`, and for an
 ///   inversion `observed` as its `[inversion]` names it, to copy over SSH;
@@ -495,6 +498,14 @@ pub fn commands(input: &Json) -> Result<Json> {
         .unwrap_or("run.toml");
     let mode = Mode::from_json(&input["mode"])?;
     let target = Target::from_json(&input["target"])?;
+    let from_checkout = matches!(target.kind, Place::Mac | Place::Devcontainer);
+    let example = input["example"].as_bool().unwrap_or(false);
+    let in_examples = format!("examples/{file}");
+    let file = if from_checkout && example {
+        in_examples.as_str()
+    } else {
+        file
+    };
     let plan: Option<Preview> = match &input["plan"] {
         Json::Null => None,
         p => Some(serde_json::from_value(p.clone()).context("the plan must be plan's JSON")?),
@@ -514,6 +525,7 @@ pub fn commands(input: &Json) -> Result<Json> {
         .unwrap_or_default();
     let options = Options {
         file,
+        example,
         name: run_name(file),
         mode,
         observed: input["mode"]["observed"].as_str().unwrap_or("observed"),
@@ -542,6 +554,8 @@ pub fn commands(input: &Json) -> Result<Json> {
 #[derive(Clone)]
 struct Options<'a> {
     file: &'a str,
+    /// One of the repository's examples, as the checkout has it.
+    example: bool,
     /// The run's name: its tmux session and results' directory.
     name: String,
     mode: Mode,
@@ -772,9 +786,17 @@ fn local(o: &Options, target: &Target) -> Vec<Step> {
     if let Some((args, what)) = o.observed_from_truth() {
         steps.push(step("prepare", what, shell(&awake(program(args))), true));
     }
+    let mut what = "Plan it, allocating nothing: time step, accuracy, memory and disk".to_string();
+    if matches!(place, Place::Mac | Place::Devcontainer) && !o.example {
+        what += &format!(
+            ", from the checkout's root: put {} there, and the model files it names where it \
+             names them from its directory",
+            o.file
+        );
+    }
     steps.push(step(
         "plan",
-        "Plan it, allocating nothing: time step, accuracy, memory and disk",
+        what,
         shell(&program(words(&["plan", o.file]))),
         true,
     ));
@@ -2360,7 +2382,8 @@ pub fn bundle(
     asked["file"] = json!(named);
     asked["files"] = json!(names);
     asked["plan"] = serde_json::to_value(&plan)?;
-    for key in ["run", "truth"] {
+    // Its own copy, unzipped at the checkout's root for a Mac or the dev container.
+    for key in ["run", "truth", "example"] {
         asked.as_object_mut().expect("an object").remove(key);
     }
     let steps: Vec<Step> = serde_json::from_value(commands(&asked)?)?;
@@ -4013,6 +4036,51 @@ dir = "out/test"
         assert_eq!(warning(plain), None);
     }
 
+    /// A Mac and the dev container run from the checkout's root, where an example is
+    /// examples/<file>: named so there, as the checkout has it. The visitor's own file is said
+    /// where to go; anywhere else the file is as given.
+    #[test]
+    fn an_example_is_named_from_the_checkout_on_a_mac_and_in_the_dev_container() {
+        let plan_and_run = |input: Json| -> (Step, Step) {
+            let all = steps(input);
+            let find = |g: &str| all.iter().find(|s| s.group == g).unwrap().clone();
+            (find("plan"), find("run"))
+        };
+        for (target, program) in [("mac", "out/mac/vibe-rations"), ("devcontainer", "just in")] {
+            let (plan, run) =
+                plan_and_run(json!({ "file": "m.toml", "example": true, "target": target }));
+            assert_eq!(plan.command, format!("{program} plan examples/m.toml"));
+            assert!(run.command.ends_with(" examples/m.toml"), "{}", run.command);
+            assert!(!plan.what.contains("checkout's root"), "{}", plan.what);
+            let (plan, run) = plan_and_run(json!({ "file": "m.toml", "target": target }));
+            assert_eq!(plan.command, format!("{program} plan m.toml"));
+            assert!(run.command.ends_with(" m.toml"), "{}", run.command);
+            assert!(
+                plan.what.contains(
+                    "from the checkout's root: put m.toml there, and the model \
+                                    files it names"
+                ),
+                "{}",
+                plan.what
+            );
+        }
+        for target in [
+            json!("here"),
+            json!({ "kind": "ssh", "host": "me@box" }),
+            json!({ "kind": "server", "host": "me@box" }),
+        ] {
+            let all = steps(json!({ "file": "m.toml", "example": true, "target": target }));
+            assert!(
+                all.iter().all(|s| !s.command.contains("examples/")),
+                "{all:?}"
+            );
+            assert!(
+                all.iter().all(|s| !s.what.contains("checkout's root")),
+                "{all:?}"
+            );
+        }
+    }
+
     /// More memory than the machine has, on its CPU or its GPU, is warned of on the run step.
     #[test]
     fn warns_of_what_the_machine_lacks() {
@@ -4283,11 +4351,12 @@ dir = "out/test"
     }
 
     /// For a Mac or the dev container the steps use the checkout: run.sh runs from its root,
-    /// naming the files inside the bundle.
+    /// naming the files inside the bundle, an example's too (not the checkout's examples/).
     #[test]
     fn bundles_for_the_checkout_and_refuses_what_it_cannot_hold() {
         let (text, files) = with_model_files();
-        let zip = bundle("a.toml", &text, &files, &json!({ "target": "mac" })).unwrap();
+        let input = json!({ "target": "mac", "example": true });
+        let zip = bundle("a.toml", &text, &files, &input).unwrap();
         let entries = unzip(&zip);
         let script = String::from_utf8(entries[4].1.clone()).unwrap();
         assert!(

@@ -1407,6 +1407,8 @@ async function start() {
     serverInfo: () => state.serverInfo,
     threads: () => state.threads ?? null,
     truth: () => $("#truth").value,
+    // An example's text as served, which the repository's checkout has in examples/.
+    exampleText: (file) => examples.get(file)?.text ?? null,
     sources: () => settings()?.sources.length ?? 1,
     inversion: () => settings()?.inversion ?? null,
     balance: () => (settings()?.inversion ?? settings()?.inversion_defaults)?.balance ?? true,

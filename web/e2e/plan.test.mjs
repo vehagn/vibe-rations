@@ -1,8 +1,8 @@
 // The Plan tab on the built page (web/dist): a run far too large for the browser still
 // planned, the steps for each place (a GPU over SSH, never --gpu through a run server), times
-// in s, min or h, the steps as a script, a gradient's observed traces named, this browser's
-// own speed measured, the choices kept, and the tab readable on a phone and in the dark.
-// `just web-e2e` runs it with the others.
+// in s, min or h, the steps as a script, a gradient's observed traces named, an example named
+// from the checkout, this browser's own speed measured, the choices kept, and the tab readable
+// on a phone and in the dark. `just web-e2e` runs it with the others.
 
 import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
@@ -206,6 +206,42 @@ test("a gradient's run is left to people until its observed traces are named, th
     await lib.waitStatus(page, "Ready to run", { since: 0 });
     assert.equal(await page.inputValue("#plan-observed"), "shots/obs");
     assert.match((await run())[0].command, / --observed shots\/obs /);
+  }),
+);
+
+test("on a Mac or in the dev container an example is the checkout's examples/<file>; edited, it is said where to go", SLOW, () =>
+  withPage("plan-checkout", {}, async (page) => {
+    await lib.waitReady(page);
+    await page.click("#tab-plan");
+    const file = await page.inputValue("#command-file");
+    const plan = async () =>
+      (
+        await page.$$eval('#commands li.step[data-group="plan"]', (items) =>
+          items.map((i) => ({ command: i.querySelector("code").textContent, what: i.querySelector(".what").textContent })),
+        )
+      )[0];
+    const planned = (program) =>
+      lib.waitUntil(page, `${program}'s plan`, (p) => [...document.querySelectorAll("#commands code")].some((c) => c.textContent.startsWith(p)), `${program} plan `);
+    for (const [target, program] of [
+      ["mac", "out/mac/vibe-rations"],
+      ["devcontainer", "just in"],
+      ["here", "vibe-rations"],
+    ]) {
+      await page.selectOption("#plan-target", target);
+      await planned(program);
+      const step = await plan();
+      // From the checkout's root, where the example is; here, as it is named.
+      assert.equal(step.command, `${program} plan ${target === "here" ? "" : "examples/"}${file}`);
+      assert.doesNotMatch(step.what, /checkout's root/);
+    }
+    // Edited, it is the visitor's own: as named, and where to put it said.
+    await page.selectOption("#plan-target", "mac");
+    const toml = await page.inputValue("#editor");
+    await typeAndPlan(page, toml.replace("points = [101, 1, 67]", "points = [121, 1, 67]"), [121, 1, 67]);
+    await planned("out/mac/vibe-rations");
+    const own = await plan();
+    assert.equal(own.command, `out/mac/vibe-rations plan ${file}`);
+    assert.ok(own.what.includes(`from the checkout's root: put ${file} there`), own.what);
   }),
 );
 

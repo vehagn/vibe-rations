@@ -53,6 +53,7 @@ let hooks = {
   serverInfo: () => null,
   threads: () => null,
   truth: () => "",
+  exampleText: () => null,
   sources: () => 1,
   inversion: () => null,
   balance: () => true,
@@ -237,8 +238,12 @@ function stepsInput(plan = hooks.plan()?.plan ?? null) {
   const threads = Number($("#plan-threads").value);
   const out = $("#plan-out").value.trim();
   const place = target();
+  const name = file();
   return {
-    file: file(),
+    file: name,
+    // One of the page's examples as it is served: on a Mac or in the dev container, which
+    // run from the checkout, commands() names it from examples/.
+    example: hooks.exampleText(name) === hooks.text(),
     mode: mode(),
     target: place,
     threads: Number.isInteger(threads) && threads > 0 ? threads : null,
