@@ -405,6 +405,24 @@ pub fn estimate_time_json(plan: &str, mode: &str, profile: &str, watched: bool) 
     Ok(serde_json::to_string(&t)?)
 }
 
+/// A zip to take the run of `config` away ([`settings::bundle`]): under a directory named
+/// after `file`, the configuration as `file`, the model files it names from `files` at their
+/// paths, `run.sh` (the steps for `input`, JSON: what [`commands`] takes, its `mode`, `target`
+/// and flags, and `profile` for the README's time) and `README.md` (how to run it, its plan,
+/// what it writes). Stored, not compressed. Throws, naming it, for a model file missing.
+#[wasm_bindgen]
+pub fn bundle(
+    file: &str,
+    config: &str,
+    files: &ModelFiles,
+    input: &str,
+) -> Result<Vec<u8>, JsError> {
+    let input: serde_json::Value = serde_json::from_str(input)
+        .context("the input must be JSON")
+        .map_err(js)?;
+    settings::bundle(file, config, &files.0, &input).map_err(js)
+}
+
 /// How large a run of `config` is, as JSON ([`size`]).
 #[wasm_bindgen(js_name = sizeOf)]
 pub fn size_of(config: &str) -> Result<String, JsError> {

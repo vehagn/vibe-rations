@@ -107,6 +107,25 @@ export const profiles = () => JSON.parse(wasm.profiles());
 export const estimateTime = (plan, mode, profile, watched = false) =>
   JSON.parse(wasm.estimateTime(JSON.stringify(plan), JSON.stringify(mode), typeof profile === "string" ? profile : JSON.stringify(profile), watched));
 
+/// A zip (a Uint8Array) to take the run away: under a directory named after `file`, the
+/// configuration `text` as `file`, its model files from `files` ([name, Uint8Array] pairs or a
+/// Map, as plan() takes them) at the paths it names them by, run.sh (the commands() steps for
+/// `input`'s mode, target and flags that belong in a script, `set -euo pipefail`, the others as
+/// comments) and README.md (how to run it, its plan, what it writes and, with `input.profile`
+/// (an id or a profile), how long it takes). For a Mac or the dev container run.sh runs from
+/// the repository's checkout, where the bundle is unzipped. Stored, not compressed: the model
+/// files are copied once more while it is made. Throws for a model file missing, naming it,
+/// or a configuration that can't run.
+export function bundle(file, text, files = [], input = {}) {
+  const held = new wasm.ModelFiles();
+  try {
+    for (const [name, bytes] of files) held.add(name, bytes);
+    return wasm.bundle(file, text, held, JSON.stringify(input));
+  } finally {
+    held.free();
+  }
+}
+
 /// How large a run of the configuration is: {points, nodes, memory}, `memory` the bytes the
 /// memory line would give, or null when its model is in files (which set its time step, and so
 /// its traces' length). Throws if it isn't a valid configuration.

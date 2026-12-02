@@ -132,7 +132,8 @@ just web-e2e       # those, then the page in headless Chromium (about 1.5 min)
   `web/dist/pkg` with `initSync` and pins what `readSettings`, `commands`, `forwardPart`,
   `withInversionOf`, `to2d`, `to3d`, `truthAcross`, `ticks`, `colourMaps`, `lut`, `describe`, `sizeOf`,
   `plan` (memory::Preview's keys, a grid past 32 bits of nodes, model files from bytes),
-  `profiles` and `estimateTime` (their keys, a time in s, min or h),
+  `profiles` and `estimateTime` (their keys, a time in s, min or h), `commands` (steps,
+  --gpu over SSH), `bundle` (a zip's names, a model file missing),
   `Simulator.estimateMemory` and a stepped `Simulator` (its sections and gathers in each
   colour map) hand JavaScript; `replay.test.mjs` checks the replay keeps its budget by
   thinning, still from the run's start to its newest picture, and closes each bitmap it drops.
@@ -364,6 +365,16 @@ util.js's `writeText` only when their text changes; the status dot's pulse stops
   steps (run.sh) leaves them out. The tests parse every vibe-rations line they generate
   with the real `vibe_rations::cli::Cli` (`just in` recipes and the image's arguments
   mapped to it) and `bash -n` every line and the commands nested in it.
+- **The bundle** (`bundle(file, text, files, input)` in config.js; `settings::bundle`): a
+  zip written in Rust, stored without compression (decision D9), under a directory named
+  after the run: the configuration, its model files at the paths it names (refused, as
+  set-up refuses them, if missing or misshapen; outside its directory refused too),
+  `run.sh` (bash, `set -euo pipefail`, the `script` steps of `commands(input)` for the
+  target, the rest as comments; from the bundle's directory, or for a Mac and the dev
+  container from the checkout's root, where it is unzipped) and `README.md` (how to run it,
+  `Preview::summary`, what it writes, and how long with `input.profile`). Fixed 1980 dates,
+  so the same files make the same bytes. Tests read the zip back by its central directory
+  and CRCs, `unzip -t` it where there is one and `bash -n` run.sh.
 - **Time estimates** (`profiles()` and `estimateTime(plan, mode, profile, watched)` in
   config.js; `settings::profiles` and `settings::estimate_time`): a range in seconds and its
   text ("20–25 min", "1 h 4 min – 1 h 17 min"; `settings::format_duration` never writes 60

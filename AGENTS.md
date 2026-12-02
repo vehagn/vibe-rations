@@ -108,7 +108,7 @@ web/
                  that run it elsewhere (here, a Mac, the dev container, a run server, SSH
                  and tmux; checked against cli::Cli), an inversion's start and truth, a
                  configuration in 2D and back, machine profiles and how long a run takes on
-                 each; native tests
+                 each, a bundle to take a run away (a store-only zip); native tests
   www/           the page: index.html, app.js (wiring), worker.js (the solver here),
                  remote.js (the server's solver, same messages), config.js (settings.rs on
                  the page's thread), form.js, commands.js, fwi.js, plot.js, replay.js (the

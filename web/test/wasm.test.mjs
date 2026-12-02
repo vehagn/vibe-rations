@@ -360,6 +360,54 @@ test("profiles and estimateTime give a time range in the shapes the page reads",
   }
 });
 
+/// The names in a zip's central directory.
+function zipNames(zip) {
+  const view = new DataView(zip.buffer, zip.byteOffset, zip.byteLength);
+  const end = zip.length - 22;
+  assert.equal(view.getUint32(end, true), 0x06054b50);
+  const names = [];
+  let at = view.getUint32(end + 16, true);
+  for (let i = 0; i < view.getUint16(end + 10, true); i++) {
+    assert.equal(view.getUint32(at, true), 0x02014b50);
+    const n = view.getUint16(at + 28, true);
+    names.push(new TextDecoder().decode(zip.subarray(at + 46, at + 46 + n)));
+    at += 46 + n + view.getUint16(at + 30, true) + view.getUint16(at + 32, true);
+  }
+  return names;
+}
+
+test("bundle is a zip of the configuration, its model files, run.sh and a README", () => {
+  const text = example("marmousi2-2d.toml");
+  const names = wasm.Simulator.modelFiles(text);
+  const s = JSON.parse(wasm.readSettings(text));
+  const [nx, , nz] = s.grid.points;
+  const files = new wasm.ModelFiles();
+  try {
+    for (const [i, name] of names.entries()) files.add(name, npy([nz, nx], new Array(nz * nx).fill([2000, 800, 2100][i])));
+    const input = { mode: "run", target: { kind: "ssh", host: "me@box", gpu: true }, profile: "gpu" };
+    const zip = wasm.bundle("marmousi2-2d.toml", text, files, JSON.stringify(input));
+    assert.ok(zip instanceof Uint8Array);
+    assert.deepEqual([...zip.subarray(0, 4)], [0x50, 0x4b, 3, 4]);
+    assert.deepEqual(zipNames(zip), [
+      "marmousi2-2d/marmousi2-2d.toml",
+      ...names.map((n) => `marmousi2-2d/${n}`),
+      "marmousi2-2d/run.sh",
+      "marmousi2-2d/README.md",
+    ]);
+    const all = new TextDecoder().decode(zip);
+    assert.match(all, /set -euo pipefail/);
+    assert.match(all, /tmux new -d -s marmousi2-2d "vibe-rations run --gpu --out out\/marmousi2-2d marmousi2-2d.toml"/);
+    const fewer = new wasm.ModelFiles();
+    try {
+      assert.throws(() => wasm.bundle("a.toml", text, fewer, "{}"), new RegExp(`${names[0]} wasn't given`));
+    } finally {
+      fewer.free();
+    }
+  } finally {
+    files.free();
+  }
+});
+
 test("plan reads the model files the page holds, and names one it lacks", () => {
   const text = example("marmousi2-2d.toml");
   const names = wasm.Simulator.modelFiles(text);
