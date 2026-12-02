@@ -43,7 +43,9 @@ export class ModelFileCache {
       const bytes = Promise.resolve()
         .then(() => this.fetch(url))
         .then(async (r) => {
-          if (!r.ok) throw Object.assign(new Error(`${r.status} ${r.statusText}`), { status: r.status });
+          // Not beside the examples: the visitor's own, not opened yet.
+          const hint = r.status === 404 ? "; open it with the configuration (Open files…)" : "";
+          if (!r.ok) throw Object.assign(new Error(`${r.status} ${r.statusText}${hint}`), { status: r.status });
           return new Uint8Array(await r.arrayBuffer());
         })
         // An answer that isn't the file, or none at all (fetch's TypeError, "Failed to

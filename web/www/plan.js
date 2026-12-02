@@ -4,7 +4,8 @@
 // the place chosen, with Copy buttons and the whole as a script. Shown for every
 // configuration, those far too large for a browser too. What it chooses is remembered here.
 
-import { browserMemory, commands, estimateTime, profiles, script, synthetic } from "./config.js";
+import { browserMemory, bundle, commands, estimateTime, profiles, script, synthetic } from "./config.js";
+import { files } from "./files.js";
 import { $, el, copy, download, formatBytes, formatBytesPair, formatCount } from "./util.js";
 
 /// The choices made (mode, target, profile, flags), the machine typed, and the speeds this
@@ -92,6 +93,7 @@ export function initPlan(h) {
     refreshPlan();
   });
   $("#download-toml").addEventListener("click", () => download(new Blob([hooks.text()], { type: "text/plain" }), file()));
+  $("#download-bundle").addEventListener("click", downloadBundle);
   $("#copy-script").addEventListener("click", (e) => {
     const input = stepsInput();
     if (input) copy(script(input), e.currentTarget);
@@ -117,6 +119,24 @@ function changed() {
     keep_awake: $("#plan-awake").checked,
   });
   refreshPlan();
+}
+
+/// The run to take away: a zip of the configuration, its model files (the examples' or the
+/// visitor's), run.sh with the steps chosen and a README of what it writes and how long it
+/// takes on the machine chosen (config.js's bundle). Why it can't be made is said under it.
+async function downloadBundle() {
+  const error = $("#bundle-error");
+  try {
+    const pairs = await files.all(hooks.files());
+    const machine = profile();
+    const input = { ...stepsInput(), profile: machine.id === "this-browser" ? machine : machine.id };
+    const zip = bundle(file(), hooks.text(), pairs, input);
+    download(new Blob([zip], { type: "application/zip" }), `${stem()}.zip`);
+    error.hidden = true;
+  } catch (e) {
+    error.textContent = `No bundle: ${e?.message ?? e}`;
+    error.hidden = false;
+  }
 }
 
 /// A new configuration's file name: the example's, until the visitor names it.

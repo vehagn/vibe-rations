@@ -306,6 +306,48 @@ textarea {
   font-size: 13px;
 }
 
+/* The visitor's own files: a button, and a place to drop them. */
+.drop-zone {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 10px;
+  align-items: center;
+  margin: -2px 0 4px;
+  padding: 6px 8px;
+  border: 1px dashed var(--line);
+  border-radius: 6px;
+}
+
+.drop-zone .hint {
+  margin: 0;
+}
+
+.drop-zone button {
+  padding: 3px 10px;
+}
+
+/* Files dragged over the page: anywhere takes them. */
+.drop {
+  position: fixed;
+  inset: 0;
+  z-index: 20;
+  display: grid;
+  place-items: center;
+  padding: 24px;
+  background: color-mix(in srgb, var(--bg) 82%, transparent);
+  pointer-events: none;
+}
+
+.drop p {
+  margin: 0;
+  padding: 28px 32px;
+  border: 2px dashed var(--accent);
+  border-radius: 12px;
+  background: var(--panel);
+  font-size: 16px;
+  text-align: center;
+}
+
 .memory {
   margin-top: 6px;
   color: var(--muted);

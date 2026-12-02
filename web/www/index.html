@@ -23,6 +23,13 @@
         <section>
           <h2>Scenario</h2>
           <label class="field">Example <select id="example"></select></label>
+          <!-- The visitor's own: a configuration and its model files, opened or dropped. -->
+          <div id="drop-zone" class="drop-zone">
+            <button id="open-button" type="button">Open files…</button>
+            <span class="hint">or drop a <code>.toml</code> and its <code>.npy</code> files here</span>
+            <input id="open-files" type="file" accept=".toml,.npy" multiple hidden>
+          </div>
+          <p id="opened" class="hint" hidden></p>
           <p id="example-description" class="hint"></p>
           <p id="example-look" class="look" hidden><strong>Look for</strong> <span id="example-look-text"></span></p>
           <details id="memory" class="memory" hidden>
@@ -403,8 +410,10 @@
             <ol id="commands" class="steps"></ol>
             <div class="row">
               <button id="copy-script" title="The steps that belong in a script, for bash, each after what it does">Copy all as script</button>
+              <button id="download-bundle" class="primary" title="The configuration, its model files, run.sh with these steps and a README of what it writes, as a zip">Download bundle (.zip)</button>
               <button id="download-toml">Download the configuration</button>
             </div>
+            <p id="bundle-error" class="hint warn" hidden></p>
             <div id="page-run" hidden>
               <h3 class="group">The run on this page's server</h3>
               <ol id="page-run-commands" class="steps"></ol>
@@ -498,6 +507,9 @@
         </figure>
       </div>
     </main>
+
+    <!-- Over the page while files are dragged over it. -->
+    <div id="drop" class="drop" hidden><p>Drop a configuration (<code>.toml</code>) and its model files (<code>.npy</code>)</p></div>
 
     <!-- On a phone, the run's controls stay at hand under the pictures. -->
     <div id="run-bar" class="run-bar" data-show="play">

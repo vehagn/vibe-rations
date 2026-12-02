@@ -123,6 +123,12 @@ solver…". Check:
 - **Examples:** the list reads "Explosion 2D · 6.8 k nodes · 1.19 MiB" (sized after the
   first set-up), the Marmousi2 ones without memory until set up, and each example's "Look
   for" box says what to watch.
+- **Your files:** Open files… (`#open-button`, `#open-files`) or a drop anywhere (`#drop`
+  over the page while files are dragged) takes a `.toml`, set up as an example is and listed
+  under the select's "Yours" optgroup (`opened:<name>`), and `.npy` files, kept by the names
+  the configuration gives them (by file name: `vp.npy` is the `…/vp.npy` it names; `#opened`
+  lists them); model files dropped after a configuration that failed for want of them set it
+  up; nothing of theirs is fetched; the Plan tab's Download bundle (.zip) holds them;
 
 Useful URLs: `?example=layered`, `?threads=1` (to compare speeds), `?autoplay=0`.
 
@@ -210,7 +216,12 @@ just web-e2e       # those, then the page in headless Chromium (about 1.5 min)
   (clipboard permissions) holds the script steps as lines and the by-hand ones as comments;
   a 3D run with live pictures off keeps this browser's speed (`vibe-rations.speed.<threads>`)
   for its profile; the choices outlast a reload; on a phone, light and dark, the tab fits
-  the width and its words keep 4.5:1 against what is behind them.
+  the width and its words keep 4.5:1 against what is behind them; Download bundle (.zip) of
+  Marmousi2's central part over SSH holds the TOML, `marmousi2/25m-central/*.npy` (the
+  served bytes), run.sh (its tmux line) and README.md, read back by its central directory;
+  Marmousi2 2D opened as your own (its files under `mine/`, picked by file name) sets up
+  without fetching them and bundles them; dropped (synthetic `DragEvent`s), the TOML alone
+  says to open its files (404, allowed), and its files dropped after set it up.
 - `web/e2e/limit.test.mjs` runs only with `WEB_E2E_HEAVY=1` (it takes 4 GiB in one
   browser, too much beside the other tests on CI's runners): the threaded page sets up and
   steps a run 7 MB under the limit, and refuses one 3 MB over it. Run it after a change to
@@ -300,7 +311,9 @@ util.js's `writeText` only when their text changes; the status dot's pulse stops
 - New solver features show up in the web app through `vibe-rations` itself. Expose
   anything new the page needs on `View` first, with a native test in `web/src/lib.rs`, then
   wrap it on `Simulator`.
-- Keep the worker protocol small: messages `load`, `run`, `pause`, `view`, `live`, `npy`,
+- Keep the worker protocol small: messages `open` (the visitor's model files, `[name,
+  bytes]` pairs, kept in worker.js's `files.js` before the solver is ready; sent again to a
+  worker started again; remote.js takes none, it puts the page's on the server), `load`, `run`, `pause`, `view`, `live`, `npy`,
   `estimate` (the page sends it with `kind: "inversion"`, for an inversion's; a run's memory
   comes from its plan), `invert`, `stopInversion`,
   `resumeInversion`, `inversionView`, `modelNpy` in (`attach` for the server); `ready`,
@@ -418,7 +431,10 @@ util.js's `writeText` only when their text changes; the status dot's pulse stops
   container from the checkout's root, where it is unzipped) and `README.md` (how to run it,
   `Preview::summary`, what it writes, and how long with `input.profile`). Fixed 1980 dates,
   so the same files make the same bytes. Tests read the zip back by its central directory
-  and CRCs, `unzip -t` it where there is one and `bash -n` run.sh.
+  and CRCs, `unzip -t` it where there is one and `bash -n` run.sh. The Plan tab's Download
+  bundle (.zip) makes it (`plan.js`, `downloadBundle`) from the steps chosen and the profile
+  timed on (this browser's measured one as an object), the model files from `files.js`,
+  as `<stem>.zip`; why it can't be made shows under it (`#bundle-error`).
 - **Time estimates** (`profiles()` and `estimateTime(plan, mode, profile, watched)` in
   config.js; `settings::profiles` and `settings::estimate_time`): a range in seconds and its
   text ("20–25 min", "1 h 4 min – 1 h 17 min"; `settings::format_duration` never writes 60

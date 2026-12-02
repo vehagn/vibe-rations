@@ -95,7 +95,12 @@ paragraph; on a phone its first words come under the picture). The section's tit
 it shows in words, "Explosion 2D · vertical velocity (vz) on the x–z plane", and the time of
 the picture beside it.
 The visitor's computer does all the work, in a Web Worker; the server only hands out files,
-so it costs next to nothing to host.
+so it costs next to nothing to host. **Open files…** (or a drop anywhere on the page) takes
+your own configuration (`.toml`) and its model files (`.npy`, matched to the paths it names by
+their file names): it is set up as an example is, listed under "Yours", and nothing of it is
+sent anywhere. The **Plan** tab's **Download bundle (.zip)** takes a run away: the
+configuration, its model files at their paths, `run.sh` with the steps chosen, and a README of
+its plan, what it writes and how long it takes.
 
 The configuration's TOML is the whole story, and four tabs work on it:
 

@@ -256,3 +256,147 @@ for (const scheme of ["light", "dark"]) {
     }),
   );
 }
+
+/// The entries of a zip, {name: bytes}, read by its central directory (stored entries: the
+/// page's bundles aren't compressed).
+function unzip(zip) {
+  const view = new DataView(zip.buffer, zip.byteOffset, zip.byteLength);
+  let end = zip.length - 22;
+  while (end >= 0 && view.getUint32(end, true) !== 0x06054b50) end -= 1;
+  assert.ok(end >= 0, "no end of central directory");
+  const count = view.getUint16(end + 10, true);
+  let at = view.getUint32(end + 16, true);
+  const entries = {};
+  for (let i = 0; i < count; i++) {
+    assert.equal(view.getUint32(at, true), 0x02014b50, "a central directory entry");
+    assert.equal(view.getUint16(at + 10, true), 0, "stored, not compressed");
+    const size = view.getUint32(at + 20, true);
+    const [nameLength, extra, comment] = [28, 30, 32].map((o) => view.getUint16(at + o, true));
+    const name = new TextDecoder().decode(zip.subarray(at + 46, at + 46 + nameLength));
+    const local = view.getUint32(at + 42, true);
+    const start = local + 30 + view.getUint16(local + 26, true) + view.getUint16(local + 28, true);
+    entries[name] = zip.subarray(start, start + size);
+    at += 46 + nameLength + extra + comment;
+  }
+  return entries;
+}
+
+/// Clicks "Download bundle (.zip)" and reads the zip it gives.
+async function downloadBundle(page) {
+  await page.click("#tab-plan");
+  const [download] = await Promise.all([page.waitForEvent("download"), page.click("#download-bundle")]);
+  return { name: download.suggestedFilename(), entries: unzip(new Uint8Array(await readFile(await download.path()))) };
+}
+
+const served25m = (name) => readFile(new URL(`../dist/examples/marmousi2/25m-central/${name}`, import.meta.url)).catch(() => null);
+
+test("the bundle is a zip of the configuration, the model files it names at their paths, and run.sh", SLOW, () =>
+  withPage("plan-bundle", { query: "?example=marmousi2-central" }, async (page) => {
+    await lib.waitReady(page);
+    if ((await page.inputValue("#example")) !== "marmousi2-central.toml") return;
+    await page.click("#tab-plan");
+    await page.selectOption("#plan-target", "ssh");
+    const { name, entries } = await downloadBundle(page);
+    assert.equal(name, "marmousi2-central.zip");
+    const dir = "marmousi2-central/";
+    assert.deepEqual(Object.keys(entries).sort(), [
+      `${dir}README.md`,
+      `${dir}marmousi2-central.toml`,
+      `${dir}marmousi2/25m-central/rho.npy`,
+      `${dir}marmousi2/25m-central/vp.npy`,
+      `${dir}marmousi2/25m-central/vs.npy`,
+      `${dir}run.sh`,
+    ]);
+    assert.equal(new TextDecoder().decode(entries[`${dir}marmousi2-central.toml`]), await page.inputValue("#editor"));
+    for (const file of ["vp.npy", "vs.npy", "rho.npy"]) {
+      assert.deepEqual(Buffer.from(entries[`${dir}marmousi2/25m-central/${file}`]), await served25m(file), file);
+    }
+    const script = new TextDecoder().decode(entries[`${dir}run.sh`]);
+    assert.match(script, /^#!\/usr\/bin\/env bash\n/);
+    // The steps chosen: over SSH, in tmux.
+    assert.ok(script.split("\n").some((l) => l.includes("tmux new -d") && l.includes("vibe-rations run")), script);
+    assert.match(new TextDecoder().decode(entries[`${dir}README.md`]), /^# marmousi2-central\n/);
+  }),
+);
+
+/// Marmousi2's 2D section as the visitor's own: a configuration naming its files in mine/, and
+/// the three files as they would pick them (by their names alone).
+async function yourSection() {
+  const toml = (await readFile(new URL("../../examples/marmousi2-2d.toml", import.meta.url), "utf8")).replaceAll("marmousi2/25m-central/", "mine/");
+  const npys = await Promise.all(["vp.npy", "vs.npy", "rho.npy"].map(async (name) => ({ name, buffer: await served25m(name) })));
+  return npys.every((f) => f.buffer) ? { toml, npys } : null;
+}
+
+test("a configuration opened with its model files is set up from them, and bundled with them", SLOW, () =>
+  withPage("open-files", {}, async (page) => {
+    await lib.waitReady(page);
+    const yours = await yourSection();
+    if (!yours) return;
+    // Nothing of the visitor's is fetched from the page's server.
+    const fetched = [];
+    page.on("request", (r) => /\/examples\/mine\//.test(r.url()) && fetched.push(r.url()));
+    const mark = await lib.statusMark(page);
+    await page.setInputFiles("#open-files", [
+      ...yours.npys.map(({ name, buffer }) => ({ name, mimeType: "application/octet-stream", buffer })),
+      { name: "my section.toml", mimeType: "text/plain", buffer: Buffer.from(yours.toml) },
+    ]);
+    await lib.waitStatus(page, "Ready to run", { since: mark });
+    assert.equal(await page.inputValue("#example"), "opened:my section.toml");
+    assert.equal(await page.$eval("#example", (s) => s.selectedOptions[0].parentElement.label), "Yours");
+    assert.equal(await page.inputValue("#command-file"), "my section.toml");
+    assert.equal(await page.inputValue("#editor"), yours.toml);
+    assert.match(await page.textContent("#info"), /241 × 1 × 141 nodes/);
+    assert.equal(await page.textContent("#opened"), "Your model files: mine/vp.npy, mine/vs.npy, mine/rho.npy");
+    await lib.waitUntil(page, "the memory line", () => /^Memory: [\d.]+ MiB of the browser's/.test(document.querySelector("#memory-total").textContent));
+    const { name, entries } = await downloadBundle(page);
+    assert.equal(name, "my section.zip");
+    assert.deepEqual(Object.keys(entries).sort(), [
+      "my-section/README.md",
+      "my-section/mine/rho.npy",
+      "my-section/mine/vp.npy",
+      "my-section/mine/vs.npy",
+      "my-section/my section.toml",
+      "my-section/run.sh",
+    ]);
+    assert.deepEqual(Buffer.from(entries["my-section/mine/vs.npy"]), yours.npys[1].buffer);
+    assert.deepEqual(fetched, []);
+    // The list's own examples are still sized, the visitor's left alone.
+    await page.focus("#example");
+    await lib.waitUntil(page, "the examples sized", () =>
+      [...document.querySelectorAll("#example option")].filter((o) => !o.value.startsWith("opened:")).every((o) => / nodes( · |$)/.test(o.textContent)),
+    );
+  }),
+);
+
+test("a configuration dropped on the page is opened; its model files dropped later set it up", SLOW, () =>
+  withPage("drop-files", { expectError: true, allow: /\/examples\/mine\/vp\.npy/ }, async (page) => {
+    await lib.waitReady(page);
+    const yours = await yourSection();
+    if (!yours) return;
+    /// Drops files ({name, text} or {name, bytes}) on the page's middle, as a file manager does.
+    const drop = (list) =>
+      page.evaluate(async (list) => {
+        const transfer = new DataTransfer();
+        for (const { name, text, bytes } of list) transfer.items.add(new File([text ?? new Uint8Array(bytes)], name));
+        const target = document.querySelector("#views");
+        target.dispatchEvent(new DragEvent("dragenter", { dataTransfer: transfer, bubbles: true, cancelable: true }));
+        const shown = !document.querySelector("#drop").hidden;
+        target.dispatchEvent(new DragEvent("dragover", { dataTransfer: transfer, bubbles: true, cancelable: true }));
+        const taken = !target.dispatchEvent(new DragEvent("drop", { dataTransfer: transfer, bubbles: true, cancelable: true }));
+        return { shown, taken, hidden: document.querySelector("#drop").hidden };
+      }, list);
+    let mark = await lib.statusMark(page);
+    // The configuration alone: its files aren't the page's to fetch.
+    assert.deepEqual(await drop([{ name: "my section.toml", text: yours.toml }]), { shown: true, taken: true, hidden: true });
+    await lib.waitStatus(page, "Configuration error", { since: mark, error: true });
+    assert.match(await page.textContent("#error"), /fetching the model file mine\/vp\.npy: 404 Not Found; open it with the configuration \(Open files…\)/);
+    await lib.waitUntil(page, "the memory line's error", () => document.querySelector("#memory").dataset.error === "true");
+    assert.match(await page.textContent("#memory-total"), /mine\/vp\.npy/);
+    // Its files dropped after it: set up.
+    mark = await lib.statusMark(page);
+    await drop(yours.npys.map(({ name, buffer }) => ({ name, bytes: [...buffer] })));
+    await lib.waitStatus(page, "Ready to run", { since: mark, error: true });
+    assert.match(await page.textContent("#info"), /241 × 1 × 141 nodes/);
+    await lib.waitUntil(page, "the memory line", () => document.querySelector("#memory").dataset.error === "false");
+  }),
+);

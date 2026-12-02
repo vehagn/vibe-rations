@@ -38,7 +38,16 @@ function picture(f) {
 // Messages that come before the WebAssembly is ready wait for it.
 let scheduler = null;
 const early = [];
-onmessage = ({ data }) => (scheduler ? scheduler.handle(data) : early.push(data));
+// The visitor's own model files, which the page sends as they are opened (and to a worker
+// started again), are kept at once: a set-up that names them may follow.
+onmessage = ({ data }) => {
+  if (data.type === "open") {
+    for (const [name, bytes] of data.files) files.open(name, bytes);
+    return;
+  }
+  if (scheduler) scheduler.handle(data);
+  else early.push(data);
+};
 
 try {
   const pkg = await import(threads > 1 ? "./pkg-threads/vibe_rations_web.js" : "./pkg/vibe_rations_web.js");

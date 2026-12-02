@@ -107,6 +107,8 @@ function useSolver(kind) {
   worker?.terminate();
   const solver = kind === "server" ? new RemoteSolver() : new Worker(workerUrl, { type: "module" });
   worker = solver;
+  // The visitor's model files, which a worker keeps (started again, it has none).
+  if (kind === "browser" && files.openedFiles().length) solver.postMessage({ type: "open", files: files.openedFiles() });
   solver.onmessage = ({ data }) => solver === worker && on[data.type]?.(data);
   // An exception the worker didn't catch, or a script that didn't load (an Event, no message).
   solver.onerror = (e) => {
@@ -393,7 +395,7 @@ let sizing = false;
 async function sizeExamples() {
   if (sizing || state.dead === "page") return;
   sizing = true;
-  for (const option of [...$("#example").options]) {
+  for (const option of [...$("#example").options].filter(isExample)) {
     if (examples.has(option.value)) continue; // set up already
     try {
       const response = await fetch(`examples/${option.value}`);
@@ -448,6 +450,8 @@ let exampleLoads = 0;
 async function loadExample(file) {
   const ticket = ++exampleLoads;
   state.autoplay = null;
+  // One the visitor opened: its text is here.
+  if (file.startsWith(OPENED)) return useConfiguration(file.slice(OPENED.length), opened.get(file));
   let toml;
   try {
     const response = await fetch(`examples/${file}`);
@@ -460,6 +464,12 @@ async function loadExample(file) {
   if (ticket !== exampleLoads) return;
   // Its text is the list's too, with the memory line's estimate of it once that comes.
   if (!examples.has(file)) examples.set(file, { text: toml, size: null });
+  useConfiguration(file, toml);
+}
+
+/// A configuration of its own, `toml` saved as `file` (an example's, or the visitor's): said
+/// what it is, edited from scratch, and set up where its first snapshot looks.
+function useConfiguration(file, toml) {
   showDescription(toml);
   newConfiguration();
   nameCommands(file);
@@ -468,6 +478,109 @@ async function loadExample(file) {
   setText(toml);
   load(toml, { fresh: true });
 }
+
+// ---------------------------------------------------------------------------- the visitor's files
+
+/// The configurations the visitor opened, by their entries' values in the list of examples
+/// (OPENED and the file's name).
+const OPENED = "opened:";
+const opened = new Map();
+
+/// Whether an entry in the list of examples is one of the page's own (not the visitor's).
+const isExample = (option) => !option.value.startsWith(OPENED);
+
+/// Files the visitor opened or dropped: model files (.npy) kept by the names the configuration
+/// gives them (a file called vp.npy is the one it names …/vp.npy), for the plan and the solver
+/// here or on the server; then a configuration (.toml), the last if several, set up as an
+/// example is, under "Yours" in the list. Other files are said and left.
+async function openFiles(list) {
+  const all = [...list];
+  const tomls = all.filter((f) => /\.toml$/i.test(f.name));
+  const npys = all.filter((f) => /\.npy$/i.test(f.name));
+  const toml = tomls.at(-1);
+  const text = toml ? await toml.text() : null;
+  const names = modelFiles(text ?? editor().value);
+  const given = [];
+  const unnamed = [];
+  for (const f of npys) {
+    const bytes = new Uint8Array(await f.arrayBuffer());
+    const as = names.filter((n) => n.split("/").pop() === f.name);
+    if (!as.length) unnamed.push(f.name);
+    for (const name of as.length ? as : [f.name]) given.push([name, bytes]);
+  }
+  for (const [name, bytes] of given) files.open(name, bytes);
+  // The browser's solver keeps its own; the server's (remote.js) puts the page's on the server.
+  if (given.length && state.compute === "browser") worker?.postMessage({ type: "open", files: given });
+  showOpened();
+  const left = all.filter((f) => !tomls.includes(f) && !npys.includes(f)).map((f) => f.name);
+  const notes = [];
+  if (left.length) notes.push(`${left.join(", ")}: not a configuration (.toml) or a model file (.npy)`);
+  if (unnamed.length) notes.push(`${unnamed.join(", ")}: kept, though the configuration names no file of that name`);
+  if (notes.length) showError(`Opened, with a word: ${notes.join("; ")}`);
+  if (text !== null) return openConfiguration(toml.name, text);
+  if (!given.length) return;
+  // The plan, and the memory line, with the files as they are now; and a configuration that
+  // couldn't be set up without them (nothing is), set up with them.
+  planText(editor().value, { again: true });
+  if (!state.info && state.loading === null && !state.dead) load(editor().value);
+}
+
+/// The visitor's configuration, `text` from the file `name`: chosen in the list, under "Yours",
+/// and set up.
+function openConfiguration(name, text) {
+  const value = `${OPENED}${name}`;
+  opened.set(value, text);
+  const select = $("#example");
+  let yours = select.querySelector("optgroup.yours");
+  if (!yours) {
+    yours = el("optgroup", { className: "yours", label: "Yours" });
+    select.append(yours);
+  }
+  if (![...yours.children].some((o) => o.value === value)) yours.append(el("option", { value, textContent: name }));
+  select.value = value;
+  // A new configuration: the plan of the one before goes with its files' meaning.
+  state.plan = null;
+  exampleLoads += 1;
+  useConfiguration(name, text);
+}
+
+/// Says which model files are the visitor's.
+function showOpened() {
+  const mine = files.openedFiles().map(([name]) => name);
+  $("#opened").hidden = !mine.length;
+  $("#opened").textContent = `Your model files: ${mine.join(", ")}`;
+}
+
+$("#open-button").addEventListener("click", () => $("#open-files").click());
+$("#open-files").addEventListener("change", (e) => {
+  openFiles(e.target.files);
+  e.target.value = "";
+});
+// Files dragged anywhere over the page: dropped, they are opened (not shown by the browser in
+// the page's place).
+let dragging = 0;
+const carriesFiles = (e) => [...(e.dataTransfer?.types ?? [])].includes("Files");
+document.addEventListener("dragenter", (e) => {
+  if (!carriesFiles(e)) return;
+  e.preventDefault();
+  dragging += 1;
+  $("#drop").hidden = false;
+});
+document.addEventListener("dragover", (e) => {
+  if (carriesFiles(e)) e.preventDefault();
+});
+document.addEventListener("dragleave", (e) => {
+  if (!carriesFiles(e)) return;
+  dragging = Math.max(0, dragging - 1);
+  if (!dragging) $("#drop").hidden = true;
+});
+document.addEventListener("drop", (e) => {
+  if (!carriesFiles(e)) return;
+  e.preventDefault();
+  dragging = 0;
+  $("#drop").hidden = true;
+  openFiles(e.dataTransfer.files);
+});
 
 /// Says what a configuration is and what to look for in its run, from the comments it starts
 /// with (`describe`).

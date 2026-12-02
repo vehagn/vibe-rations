@@ -55,7 +55,7 @@ test("the visitor's own file takes the place of the example's", async () => {
 test("a file that isn't there is named, and asked for again only after a lost connection", async () => {
   const s = server({ "/examples/m/vp.npy": new Uint8Array([1]) });
   const files = new ModelFileCache(base, s.get);
-  await assert.rejects(files.get("m/rho.npy"), /^Error: fetching the model file m\/rho\.npy: 404 Not Found$/);
+  await assert.rejects(files.get("m/rho.npy"), /^Error: fetching the model file m\/rho\.npy: 404 Not Found; open it with the configuration \(Open files…\)$/);
   // Not there: not asked for on every keystroke that plans again.
   await assert.rejects(files.get("m/rho.npy"), /404/);
   assert.deepEqual(s.asked, ["/examples/m/rho.npy"]);
