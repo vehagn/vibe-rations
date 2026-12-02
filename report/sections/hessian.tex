@@ -1043,8 +1043,13 @@ curvature is \hpp{edges-start}{start_curvature_ratio_first} of Gauss--Newton's, 
 Waves that pass through a disk of
 \qty{20}{\percent} contrast leave a large residual, and that residual is what the
 second-order part correlates. A posterior from Gauss--Newton there describes a quadratic
-that the misfit does not follow, which is one more reason to take error bars at the final
-model.
+that the misfit does not follow. At L-BFGS's model the residual is gone, and the ratio of
+the two curvatures lies between
+\valnum[round-mode=places,round-precision=4]{hessian/posterior-edges-final/final_curvature_ratio_min}
+and
+\valnum[round-mode=places,round-precision=4]{hessian/posterior-edges-final/final_curvature_ratio_max}
+along all 16 directions. That is one more
+reason to take error bars at the final model.
 
 \paragraph{The cost.} The error bars cost \hpd{edges-start}{start_rank} Gauss--Newton
 products from every side, each worth \hde{cost_gauss_newton_gradients} gradients
