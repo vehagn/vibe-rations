@@ -192,10 +192,10 @@ function browserProfile() {
 function fillProfiles() {
   const select = $("#plan-profile");
   const chosen = select.value;
-  const browser = browserProfile();
-  select.replaceChildren(
-    ...[browser, ...measured.filter((p) => p.kind !== "browser")].map((p) => el("option", { value: p.id, textContent: p.name })),
-  );
+  const offered = [browserProfile(), ...measured.filter((p) => p.kind !== "browser")];
+  // As they were: left alone, so that a list open in the visitor's hand stays open.
+  if (offered.map((p) => p.name).join("|") === [...select.options].map((o) => o.textContent).join("|")) return;
+  select.replaceChildren(...offered.map((p) => el("option", { value: p.id, textContent: p.name })));
   select.value = chosen;
   if (!chosen || select.value !== chosen) select.value = "workstation";
 }

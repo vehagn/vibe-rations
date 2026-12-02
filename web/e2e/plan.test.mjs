@@ -208,6 +208,12 @@ test("the choices made are kept for the next visit", SLOW, () =>
     assert.equal(await page.inputValue("#plan-profile"), "devcontainer");
     assert.equal(await page.inputValue("#command-target"), "gpubox");
     assert.ok(await page.isVisible("#plan-facts"), "the tab chosen isn't the one shown");
+    // A plan of an edit leaves the machines' list as it is (one open in the visitor's hand
+    // would close if its options were made again).
+    await page.$eval("#plan-profile", (select) => (select.options[0].kept = true));
+    const toml = await page.inputValue("#editor");
+    await typeAndPlan(page, toml.replace("points = [101, 1, 67]", "points = [121, 1, 67]"), [121, 1, 67]);
+    assert.ok(await page.$eval("#plan-profile", (select) => select.options[0].kept), "the list was made again");
   }),
 );
 
