@@ -270,6 +270,73 @@ test("a run in this browser measures its speed, which times the browser's plans"
   }),
 );
 
+/// What localStorage may hold under a speed's key that measuredSpeed never wrote (another
+/// version of the page's, a hand edit): each as good as nothing measured. The first three once
+/// stopped the page from starting, or a run from being measured.
+const BAD_SPEEDS = ['"fast"', "[null]", "{}", "5", "[5, 6]", '[{"speed":1e-300,"order":8}]', '[{"speed":"fast","order":8}]', '[{"speed":100}]', '[{"speed":-100,"order":8}]', '[{"speed":100,"order":3}]', "{oops"];
+
+/// Puts `value` under every thread count's speed key.
+const storeSpeeds = (page, value) =>
+  page.evaluate((v) => {
+    for (let t = 1; t <= 64; t++) localStorage.setItem(`vibe-rations.speed.${t}`, v);
+  }, value);
+
+/// This browser chosen to time on, in the Plan tab: not measured yet, timed in words, and bundled.
+async function timedAsNotMeasured(page, stored) {
+  await page.click("#tab-plan");
+  await page.selectOption("#plan-profile", "this-browser");
+  assert.match(await page.textContent("#plan-profile option[value='this-browser']"), /, not measured yet$/, stored);
+  const time = await page.textContent("#plan-time-text");
+  assert.ok(time !== "–" && time.length < 30, `${stored}: ${time}`);
+  assert.doesNotMatch(await page.textContent("#plan-time-work"), /profile| 0 Mcell/, stored);
+  assert.match(await page.textContent("#plan-time-notes"), /not measured here yet/, stored);
+  const download = page.waitForEvent("download");
+  await page.click("#download-bundle");
+  assert.match((await download).suggestedFilename(), /\.zip$/, stored);
+  assert.ok(await page.isHidden("#bundle-error"), `${stored}: ${await page.textContent("#bundle-error")}`);
+}
+
+for (const stored of BAD_SPEEDS.slice(0, 3)) {
+  test(`a speed stored as ${stored} is as good as none: the page starts, and a run measures its own`, SLOW, () =>
+    withPage("plan-stored-speed", {
+      prepare: (page) =>
+        page.addInitScript((value) => {
+          if (sessionStorage.getItem("seeded")) return;
+          for (let t = 1; t <= 64; t++) localStorage.setItem(`vibe-rations.speed.${t}`, value);
+          sessionStorage.setItem("seeded", "1");
+        }, stored),
+    }, async (page) => {
+      await lib.waitReady(page);
+      const threads = Number((await page.textContent("#stat-threads")).match(/^\d+/)[0]);
+      await timedAsNotMeasured(page, stored);
+      const mark = await lib.statusMark(page);
+      await lib.applyConfig(page, tiny);
+      await lib.waitStatus(page, "Ready to run", { since: mark });
+      await page.click("#tab-run");
+      await page.uncheck("#live");
+      await page.click("#run");
+      await lib.waitStatus(page, "Done", { since: mark });
+      const kept = await page.evaluate((n) => JSON.parse(localStorage.getItem(`vibe-rations.speed.${n}`)), threads);
+      assert.equal(kept?.length, 1, JSON.stringify(kept));
+      assert.ok(kept[0].speed > 0 && kept[0].order === 8, JSON.stringify(kept));
+      await page.click("#tab-plan");
+      assert.match(await page.textContent("#plan-time-notes"), /measured on this page: 1 run\(s\) at order 8/);
+    }),
+  );
+}
+
+test("speeds stored in any other shape, or out of range, are as good as none: planned and bundled", SLOW, () =>
+  withPage("plan-stored-speeds", {}, async (page) => {
+    await lib.waitReady(page);
+    for (const stored of BAD_SPEEDS.slice(3)) {
+      await storeSpeeds(page, stored);
+      await page.reload();
+      await lib.waitStatus(page, "Ready to run", { since: 0 });
+      await timedAsNotMeasured(page, stored);
+    }
+  }),
+);
+
 test("the choices made are kept for the next visit", SLOW, () =>
   withPage("plan-kept", {}, async (page) => {
     await lib.waitReady(page);

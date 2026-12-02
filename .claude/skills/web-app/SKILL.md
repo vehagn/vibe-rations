@@ -221,7 +221,8 @@ just web-e2e       # those, then the page in headless Chromium (about 1.5 min)
   then scripted with `--observed` that, kept over a reload; on a Mac or in the dev container
   the example's steps name `examples/<file>`, here the file, and edited it is the file with
   where to put it said; a 3D run with live pictures off keeps this browser's speed (`vibe-rations.speed.<threads>`)
-  for its profile; the choices outlast a reload; on a phone, light and dark, the tab fits
+  for its profile, and what that key holds in another shape or out of range is as good as
+  none (the page starts, plans and bundles, and measures); the choices outlast a reload; on a phone, light and dark, the tab fits
   the width and its words keep 4.5:1 against what is behind them; Download bundle (.zip) of
   Marmousi2's central part over SSH holds the TOML, `marmousi2/25m-central/*.npy` (the
   served bytes), run.sh (its tmux line) and README.md, read back by its central directory;
@@ -416,7 +417,8 @@ util.js's `writeText` only when their text changes; the status dot's pulse stops
   modes; untyped, `mode` has no `observed`), quiet, keep awake (a Mac's); the target's `ram`,
   `cores` and `gpu_memory` are the profile's, so the run step warns of more memory than it
   has. "This browser" is a profile of its own: the speeds a 3D run here reached unpaced,
-  the latest five per thread count in localStorage (`measuredSpeed`, at the run's stop),
+  the latest five per thread count in localStorage (`measuredSpeed`, at the run's stop;
+  `storedSpeeds` keeps only {speed in 0.1–10⁵ Mcell/s, order 2–16 and even}),
   or, not measured yet, the README's browser on one thread or ten. On a wide screen the
   sidebar widens to 440 px while the tab is open.
 - **The commands** (`commands(input)` in config.js; `settings::commands`): steps `{group,

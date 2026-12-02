@@ -15,6 +15,10 @@ const TARGET_KEY = "vibe-rations.command-target";
 const SPEED_KEY = "vibe-rations.speed";
 /// Speeds kept per thread count: the latest runs'.
 const SPEEDS_KEPT = 5;
+/// The speeds, in Mcell/s, a run in a browser can be believed to reach (one thread of a slow
+/// phone to many of a fast desktop, with room both ways); and the stencil orders a run has.
+const SPEED_RANGE = [0.1, 1e5];
+const ORDERS = [2, 4, 6, 8, 10, 12, 14, 16];
 const GIB = 2 ** 30;
 /// What a consumer GPU holds, where the profile doesn't say.
 const GPU_MEMORY = 8 * GIB;
@@ -153,19 +157,28 @@ const stem = () => file().replace(/\.toml$/, "");
 /// The speed a run in this browser reached, unpaced, `speed` Mcell/s at stencil order `order` on
 /// `threads` threads: kept, the latest few per thread count, for the browser's profile.
 export function measuredSpeed({ speed, order, threads }) {
-  if (!(speed > 0) || !(threads >= 1)) return;
-  const key = `${SPEED_KEY}.${threads}`;
-  const runs = (read(key) ?? []).filter((r) => r.speed > 0);
-  runs.push({ speed: Math.round(speed), order });
-  write(key, runs.slice(-SPEEDS_KEPT));
+  const run = { speed: Math.round(speed), order };
+  if (!believable(run) || !Number.isInteger(threads) || threads < 1) return;
+  write(`${SPEED_KEY}.${threads}`, [...storedSpeeds(threads), run].slice(-SPEEDS_KEPT));
 }
+
+/// The speeds kept for `threads` threads, [{speed, order}], those measuredSpeed would keep
+/// alone: whatever else the key holds (another version of the page's, a hand edit) is as good
+/// as nothing measured, rather than a page that can't start or a time of 10³⁰⁰ hours.
+function storedSpeeds(threads) {
+  const runs = read(`${SPEED_KEY}.${threads}`);
+  return Array.isArray(runs) ? runs.filter(believable) : [];
+}
+
+const believable = (run) =>
+  typeof run?.speed === "number" && run.speed >= SPEED_RANGE[0] && run.speed <= SPEED_RANGE[1] && ORDERS.includes(run.order);
 
 /// This browser as a machine: the speeds measured here on as many threads as it has, at the
 /// latest run's order; or, not measured yet, the speeds the README cites for one thread or ten.
 function browserProfile() {
   const threads = hooks.threads() ?? 1;
   const cited = measured.find((p) => p.id === (threads > 1 ? "browser" : "browser-1"));
-  const runs = read(`${SPEED_KEY}.${threads}`) ?? [];
+  const runs = storedSpeeds(threads);
   const threadsText = `${threads} thread${threads === 1 ? "" : "s"}`;
   if (!runs.length) {
     return {
