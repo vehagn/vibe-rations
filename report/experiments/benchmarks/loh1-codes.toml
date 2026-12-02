@@ -5,7 +5,7 @@
 title = "LOH.1: this solver beside SW4"
 tier = "quick"
 solver = false
-depends = ["report/data/benchmarks/loh1/traces.csv", "report/data/benchmarks/loh1-fine/traces.csv", "report/data/benchmarks/loh1-sw4/traces.csv", "report/data/benchmarks/loh1-sw4-fine/traces.csv", "report/reportlib"]
+depends = ["report/data/benchmarks/loh1/traces.csv", "report/data/benchmarks/loh1-fine/traces.csv", "report/data/benchmarks/loh1-sw4/traces.csv", "report/data/benchmarks/loh1-sw4/runs.csv", "report/data/benchmarks/loh1-sw4-fine/traces.csv", "report/data/benchmarks/loh1-sw4-fine/runs.csv", "report/reportlib"]
 
 [[command]]
 run = "python3 report/experiments/benchmarks/loh1-codes.py report/data/benchmarks {data}"

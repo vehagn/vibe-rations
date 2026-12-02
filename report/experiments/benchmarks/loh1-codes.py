@@ -1,7 +1,8 @@
 #!/usr/bin/env python3
 """This solver's LOH.1 traces beside SW4's, from the committed data of benchmarks/loh1,
 loh1-fine, loh1-sw4 and loh1-sw4-fine: how far apart the two codes are on comparable grids
-and in their limits, and how much larger than the reference each is.
+and in their limits, and how much larger than the reference each is; and SW4's runs in one
+table for the report.
 
     python3 report/experiments/benchmarks/loh1-codes.py <data directory of benchmarks> <data directory>
 
@@ -98,6 +99,30 @@ for key in PARTS:
             100 * max(abs(traces[f"{name}_{key}"][i]) for i in quiet) / peak
         )
 values["quiet"] = QUIET
+
+
+def runs(experiment: str) -> dict[str, dict[str, str]]:
+    """An SW4 experiment's runs.csv by run. Its labels may hold commas, which no CSV reader
+    here takes apart, so a row is its run, then the last fields by the header's numbers."""
+    header, *lines = (benchmarks / experiment / "runs.csv").read_text().splitlines()
+    names = header.split(",")[2:]
+    table = {}
+    for line in lines:
+        fields = line.split(",")
+        table[fields[0]] = dict(zip(names, fields[len(fields) - len(names) :]))
+    return table
+
+
+# SW4's runs for the report's table, coarsest first and without the labels.
+sw4_runs = runs("loh1-sw4") | runs("loh1-sw4-fine")
+order = ("s100", "wide100", "s50", "m50", "m25")
+columns = ["h", "mpoints", "steps", "gib", "seconds"]
+columns += [f"{m}_{k}" for m in ("l2", "em", "pm") for k in PARTS]
+reportlib.write_csv(
+    data / "sw4-runs.csv",
+    ["run", *columns],
+    ([name, *(sw4_runs[name][c] for c in columns)] for name in order),
+)
 for name in list(values):
     stem = name[:-2]
     if name.endswith("_r") and all(f"{stem}_{key}" in values for key in PARTS):
