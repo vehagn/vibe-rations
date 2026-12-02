@@ -169,7 +169,10 @@ tests/
                  `POSTERIOR_DEVICE=cuda` steps its runs on the GPU
   loh1_posterior.rs  the same posterior on a 2D section of LOH.1 with a free surface and a
                  surface survey, at the true model, by depth (ignored; `just loh1-posterior`)
-  posterior/     what those two share: the prior, the Nyström approximation, the solves
+  local_posterior.rs  the same, over a window and a halo around it only, against the whole
+                 section's: what a local estimate on Marmousi2 or Gullfaks must let vary
+                 (ignored; `just local-posterior`)
+  posterior/     what those share: the prior, the Nyström approximation, the solves
   analytic_inversion.rs  the inversion against Born's Gauss–Newton solution in a full space:
                  J from Stokes's solution, checked against the kernels; studies ignored
   common/        closed-form solutions and setup helpers the tests share (`planar`: a 3D

@@ -121,6 +121,12 @@ hessian-posterior name:
 loh1-posterior name:
     cargo test --release --test loh1_posterior -- --ignored --nocapture --exact {{ name }}
 
+# Local error bars on LOH.1's section: a posterior over a window and a halo against the whole
+# section's, into out/local-posterior (`just local-posterior local_1500`). An hour or two each.
+[group("check")]
+local-posterior name:
+    cargo test --release --test local_posterior -- --ignored --nocapture --exact {{ name }}
+
 # The reconstruction study: how far the forward wavefield rebuilt backwards drifts, in the
 # field and the gradient, by run length, order, time step and boundary, from the band around
 # the layers and inside a surface (about 20 minutes; `just drift surface` for the surface's).
