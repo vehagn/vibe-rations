@@ -63,10 +63,14 @@ fail the same way; a real browser doesn't.
   sends run and pause through a dropped connection with `reconnecting` and backoff, and
   drops statuses that are out of date (the `web-app` skill);
   `web/e2e/server.test.mjs` drives the page against `target/release/vibe-rations serve`.
-- **tiny_http's connection pool loses wake-ups** under load (AGENTS.md, Notes, "Remote
-  runs"): a page load's burst of connections on a busy server can leave files waiting for a
-  minute. Not fixed yet; the server test grows the pool first, which makes it rarer, not
-  impossible. Replacing the HTTP server or patching its pool is the fix.
+- **tiny_http's connection pool loses wake-ups** (AGENTS.md, Notes, "Remote runs"): a page
+  load's burst of connections can leave a file waiting until another connection closes, on
+  idle cores too (a woken thread that hasn't run yet still counts as idle; a fresh server's
+  first load stalled in about 1 of 4). Not fixed yet. The server test opens 16 connections
+  one at a time first, each once the one before is answered, which grows the pool by 12
+  threads every time (a burst of 16 grew nothing in 7 of 50 and stalled after those). The
+  fix is the server's: `if waiting <= queue.len()` in `TaskPool::spawn` (a patched pool), or
+  another HTTP server (M6).
 - **Inversions are runs of `kind=inversion`** (`POST /api/runs?kind=inversion`, then
   `PUT …/files/truth.toml`, then `start`): `Status::inversion` has `InversionView::status`,
   `step`/`total_steps` count units (shots, the start, iterations), `GET …/model` draws the

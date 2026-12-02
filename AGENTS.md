@@ -665,21 +665,30 @@ doesn't show.
   so the scheduler lets them in before its next chunk. A panic in a request answers 500
   (`guarded`) and the locks are taken back despite the poison (`server::lock`): unwrapped,
   one bad picture (a 2D grid's xy section) once stopped its run for good. **A burst of new
-  connections can stall** (seen 2026-11-28, not fixed): tiny_http 0.12 runs each connection,
-  for as long as it stays open, on a pool that wakes one idle thread per new connection and
-  counts a woken thread as idle until it runs, so with every core busy a page load's six
-  connections lose wake-ups and two of its files wait until some keep-alive connection
-  closes (a minute, in `web/e2e/server.test.mjs` under load, which now opens and closes 16
-  connections first to grow the pool: rarer, not gone, since one of seven `just web-e2e`
-  runs on 2026-11-29 still timed out its first page load, and two back to back later that
-  day while another test file inverted in its browser; with that test lighter, three runs
-  passed; during M2's review fixes and verification, 2026-11-29 to 12-01, it timed out
-  server.test's first page load in 4 of 15 full runs, which passed when run again). A busy
-  server (a run stepping)
-  may do this to a visitor; the fix is the server's (another HTTP server, or a patched
-  pool). The page's files carry ETags (length and modification time) and come back as an
-  empty 304 when unchanged, for metered lines; a 304 has no Content-Type, since caches take
-  its headers into the response they keep.
+  connections can stall** (seen 2026-11-28, not fixed in the server): tiny_http 0.12 runs
+  each connection, for as long as it stays open, on a pool that wakes one idle thread per
+  new connection and counts a woken thread as idle until it runs. `TaskPool::spawn` queues a
+  connection with a `notify_one` whenever that count is above 0, so a connection that
+  arrives while a woken thread hasn't run yet is queued with a wake-up that reaches nobody,
+  and waits until another connection's task ends: a keep-alive connection closing, which in
+  `web/e2e/server.test.mjs` was the stalled `page.goto`'s own 60 s timeout (the browser
+  doesn't give up within a minute). Busy cores aren't needed: a woken thread took
+  0.05–0.6 ms to run on idle cores here, and Chrome opens a page's new connections 10–40 µs
+  apart (the M3 review, 2026-12-02, with the pool's spawns logged; both natural stalls in 18
+  runs had the other processes at 2–3% CPU). A first page load on a fresh `vibe-rations
+  serve`, with nothing warming it, stalled in 12 of 40 loads (5 of 20 before M3). The test
+  warms the pool first: a burst of 16 connections at once lost its wake-ups the same way and
+  grew the pool by nothing in 7 of 50 probes (the only 2 stalls in 40 probes followed those;
+  server.test's first load had timed out in 4 of 15 full runs during M2's fixes), so since
+  2026-12-02 it opens them one at a time, each once the one before is answered, which grew
+  12 threads in 50 of 50 probes and stalled in 0 of 50. A visitor's first load may still
+  stall; the fix is the server's (M6): in tiny_http's `TaskPool::spawn`, `if waiting <=
+  queue.len() { add_thread } else { push; notify_one }` instead of `if waiting == 0` (each
+  connection queued has claimed one of the idle threads counted), which in a patched build
+  (a vendored tiny_http, the server beside a busy loop) took the burst warm-up from 4 stalls
+  in 7 to 0 in 7; or another HTTP server. The page's files carry ETags (length and
+  modification time) and come back as an empty 304 when unchanged, for metered lines; a
+  304 has no Content-Type, since caches take its headers into the response they keep.
 - **Memory is counted before it is allocated** (`memory::estimate`, `vibe-rations memory`).
   It shares `simulation::timing` with `Simulation::new`, takes the model's extremes from
   `Model::extremes` (layers, spheres, or `.npy` files streamed), and must stay exact:

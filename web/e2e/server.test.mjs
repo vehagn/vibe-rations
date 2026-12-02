@@ -58,21 +58,29 @@ after(async () => {
 
 /// Gives the server's connection pool idle threads for a browser's burst of connections.
 /// tiny_http (0.12) runs each connection, for as long as it stays open, on a pool that wakes
-/// one idle thread per new connection; a wake-up that lands before the woken thread has run
-/// counts that thread as idle still and is lost, and the connection waits for a thread to
-/// finish a whole keep-alive connection. With every core busy, a page's six connections at
-/// once lose two (their files arrive a minute later, when the browser gives up). Connections
-/// opened and closed first leave threads that wait 5 s before they go, more than six.
+/// one idle thread per new connection; a thread woken but not yet run still counts as idle,
+/// so a connection that arrives meanwhile is queued with a wake-up that reaches nobody, and
+/// waits until some other connection closes: in these tests, the stalled page.goto's own
+/// 60 s timeout. It needs no busy cores: a woken thread takes 0.05–0.6 ms to run here, longer
+/// than the 10–40 µs between the page's new connections. A burst of connections to warm the
+/// pool loses its wake-ups the same way and grew it by nothing in 7 of 50 probes (the only
+/// stalls followed those), so they are opened one at a time, each once the one before is
+/// answered: each finds every earlier thread busy and gets a new one (12 new in 50 of 50),
+/// and closed, they wait 5 s before they go, more than the page's six connections use up.
 /// The server needs the fix itself (another HTTP server, or a patched pool); see AGENTS.md.
 async function warm() {
   const { port, hostname } = new URL(url);
-  const sockets = Array.from({ length: 16 }, () => {
+  const sockets = [];
+  for (let i = 0; i < 16; i++) {
     const socket = connect(Number(port), hostname);
     socket.on("error", () => {});
-    socket.write(`GET /api/info HTTP/1.1\r\nHost: ${hostname}\r\n\r\n`);
-    return socket;
-  });
-  await lib.sleep(300);
+    await new Promise((resolve, reject) => {
+      socket.once("data", resolve);
+      socket.once("error", reject);
+      socket.write(`GET /api/info HTTP/1.1\r\nHost: ${hostname}\r\n\r\n`);
+    });
+    sockets.push(socket);
+  }
   for (const socket of sockets) socket.destroy();
   await lib.sleep(100);
 }
