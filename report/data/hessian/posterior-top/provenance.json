@@ -2,8 +2,8 @@
   "experiment": "hessian/posterior-top",
   "title": "Error bars and cross-talk from the Hessian: from the top",
   "tier": "heavy",
-  "commit": "ca7b77e09e6293c27da5a5b0e043f06682e91772",
-  "commit_date": "2026-12-02T10:16:19+00:00",
+  "commit": "d30ba1f113b911b7cb7c625cd7b3ebf434ba3e8c",
+  "commit_date": "2026-12-02T15:45:04+00:00",
   "dirty": [],
   "sources": {
     "src": "c34adef81ffa77caa8da7daeee723bbc5979aaf0",
@@ -11,11 +11,11 @@
     "Cargo.lock": "baae44c805479602680493328009c714cf16981e",
     "rust-toolchain.toml": "16b999867609bbdf6a9de66fae29f9460fc9ec8b",
     "report/experiments/hessian/posterior-top.toml": "12744f59fdeac145c0fc3de905a8296205f9af06",
-    "tests/hessian_posterior.rs": "066d17cb592bb03ef6f6a5cfa254a0aa55086d2e",
-    "report/experiments/hessian/posterior.py": "d71793ab7f4db3d0722bf77401bdf47852164325",
+    "tests/hessian_posterior.rs": "9d9b231b3f8c4e4254569286d849c2e3631b6800",
+    "report/experiments/hessian/posterior.py": "c6f15698b9fe6a5137c2d35c71e7dfe18eb72015",
     "report/reportlib": "33025e56347e91e721448b667d40a67e87b3cabf"
   },
-  "date": "2026-12-02T13:24:19Z",
+  "date": "2026-12-02T18:21:28Z",
   "machine": {
     "label": "cloud",
     "cpu": "Intel(R) Xeon(R) Processor @ 2.10GHz",
@@ -28,14 +28,14 @@
   "commands": [
     {
       "run": "python3 report/experiments/hessian/posterior.py run report/build/raw/hessian/posterior-top 2 top_start top_final",
-      "seconds": 9765.0
+      "seconds": 9369.4
     },
     {
       "run": "python3 report/experiments/hessian/posterior.py reduce report/build/raw/hessian/posterior-top report/data/hessian/posterior-top top_start top_final",
-      "seconds": 1.9
+      "seconds": 1.2
     }
   ],
-  "seconds": 9766.9,
+  "seconds": 9370.6,
   "files": {
     "corr-top_final-1-vp-rho.png": {
       "bytes": 10943,
@@ -282,12 +282,12 @@
       "sha256": "7eb58ea501dc3d65f88bc6a2a63517bf31293ef6c8082f233c6722e7e6dbcaf2"
     },
     "nystrom-top_final.csv": {
-      "bytes": 253,
-      "sha256": "e4fb6cc571a18db415a33247cedffded0081efdbdd6ebf37978e3f246e06b97d"
+      "bytes": 254,
+      "sha256": "4a34c5101ce80a913c1a79902668ac30e044cc9dbba2dc424d1aabf7b767d3c4"
     },
     "nystrom-top_start.csv": {
       "bytes": 255,
-      "sha256": "18c6a84c7d49b12b2a84f9f1aab720db0aad4412b7f2c385945296f95eca8945"
+      "sha256": "a5cb75bb249ece022363d89e3ad976a47c4926f139c7954c342cb5b3fedbe1c8"
     },
     "resolved-top-1-rho.png": {
       "bytes": 7190,
@@ -498,8 +498,8 @@
       "sha256": "4481ed255e03e86208b61203dfbecde36323b562655699a873c8e9dc54c47c8a"
     },
     "values.json": {
-      "bytes": 14051,
-      "sha256": "c05dcb14aa039efca54147b1a263f22eeae02e4cf8ddaa54df0e28b24e580264"
+      "bytes": 14053,
+      "sha256": "890e6726f3efb541a67c5047fdc33e2c4a3429760767708ae7ec9ecb064c8ef3"
     }
   }
 }
