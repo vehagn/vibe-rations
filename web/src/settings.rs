@@ -2331,9 +2331,13 @@ pub fn format_duration(seconds: f64) -> String {
     }
 }
 
-/// A range of durations for people: "about 3 s", "20–25 min", "50 min – 1 h 10 min".
+/// A range of durations for people: "about 3 s", "20–25 min", "50 min – 1 h 10 min", "under
+/// 1 s", "up to 2 s".
 pub fn format_range(low: f64, high: f64) -> String {
     let (a, b) = (format_duration(low), format_duration(high));
+    if a.starts_with("under ") {
+        return if a == b { a } else { format!("up to {b}") };
+    }
     if a == b {
         return format!("about {a}");
     }
@@ -3342,6 +3346,9 @@ dir = "out/test"
             "50 min – 1 h 10 min"
         );
         assert_eq!(format_range(3.0 * 3600.0, 4.0 * 3600.0), "3–4 h");
+        // Not "about under 1 s", nor "under 1 s – 2 s".
+        assert_eq!(format_range(0.2, 0.3), "under 1 s");
+        assert_eq!(format_range(0.4, 1.8), "up to 2 s");
     }
 
     /// The steps for `input`, as [`Step`]s.
