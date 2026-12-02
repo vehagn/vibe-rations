@@ -464,10 +464,13 @@ util.js's `writeText` only when their text changes; the status dot's pulse stops
   inside a surface ×1.25; an inversion's stages, preconditioner runs, one line-search trial
   and a gradient per shot per iteration), at the profile's speed scaled to the run's order
   (`order_speed`: 220/160/130/105 Mcell/s at orders 4/8/12/16), capped at 30–70 on 2D grids,
-  plus about 1 s and 0.18 µs a node to set each run up and 0.33 s for a GPU's start. A GPU
-  profile steps forward runs only; gradients and inversions use its CPU's speed. The page
+  plus 0.2 s and 0.18 µs a node to set each run up on a CPU (an inversion's runs inside it
+  too), and 1 s, 0.18 µs a node and 0.33 s for a GPU's start for a forward run on a GPU. A
+  GPU profile steps forward runs only; gradients and inversions use its CPU's speed. The page
   may pass its own profile (the speed it measured here). Tests: the central Marmousi2
-  inversion's 40 minutes and the whole section's 68–69 s forward run on the dev container.
+  inversion's 40 minutes and the whole section's 68–69 s forward run on the dev container,
+  and the sphere's synthetic pair on a cloud container (0.4 s for the truth's shots, 11 s to
+  invert).
 - **The list of examples** reads `exampleTitle(file) · formatCount(nodes) nodes · memory`
   (util.js; `sizeOf` in config.js, `size` in `web/src/lib.rs`): the texts are fetched one at a
   time after the first set-up (not in the page load's burst, which a busy `vibe-rations

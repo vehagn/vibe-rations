@@ -2072,10 +2072,20 @@ const TRIALS: f64 = 1.0;
 /// A GPU run's start: the context 0.13 s, NVRTC 0.13 s and loading the compiled kernels 0.07
 /// s (the research log's "The time step on a GPU").
 const GPU_START: f64 = 0.33;
-/// Outside the stepping a run spends about 1 s on small grids and 4.5 s on the whole Marmousi2
-/// section's 19.3 M nodes, setting the model up and writing outputs (the research log's "The
-/// time step on a GPU", the host's share): 1 s and 0.18 µs a node.
-const SET_UP: (f64, f64) = (1.0, 0.18e-6);
+/// Outside the stepping a GPU run spends about 1 s on small grids and 4.5 s on the whole
+/// Marmousi2 section's 19.3 M nodes, setting the model up and writing outputs (the research
+/// log's "The time step on a GPU", the host's share): 1 s and 0.18 µs a node, with
+/// [`GPU_START`].
+const GPU_SET_UP: (f64, f64) = (1.0, 0.18e-6);
+/// Outside the stepping a run on a CPU spends less, with nothing to copy to a card: 0.07–0.18 s
+/// on 2D grids of 7–34 k nodes, 0.12–0.22 s on explosion.toml's 0.68 M, 0.25–0.47 s on
+/// layered.toml's and Marmousi2's central part's 1.35–1.39 M and 2.7 s on the whole section's
+/// 19.3 M, on a cloud container's 4 cores (the research log, "A run's set-up on a CPU"); 0.3–0.4
+/// s on the central part's on the dev container (the research log's Marmousi2 entry, 15.1–15.5
+/// s against 14.7–15.2 s of stepping): 0.2 s and the GPU's 0.18 µs a node. An inversion's runs
+/// inside it, which read and write no files, are counted at this too: on a grid as small as
+/// the sphere's, it stands for their stepping slower than larger grids do.
+const SET_UP: (f64, f64) = (0.2, 0.18e-6);
 /// 2D grids are small, and their rows too short to keep threads busy: 30–36 Mcell/s on 101 ×
 /// 101 nodes (one thread and four) and 44–70 on 201 × 201 on a cloud container's 4 cores (the
 /// research log, "Speed, and many products at once"; Marmousi2's 2D part ran at 40 there).
@@ -2213,10 +2223,12 @@ pub fn estimate_time(
         ));
     }
     let forward = plan.cell_updates as f64;
-    let mut extra = set_ups * (SET_UP.0 + SET_UP.1 * plan.nodes.interior as f64);
-    if gpu && mode.on_gpu() {
-        extra += set_ups * GPU_START;
-    }
+    let (fixed, per_node) = if gpu && mode.on_gpu() {
+        (GPU_SET_UP.0 + GPU_START, GPU_SET_UP.1)
+    } else {
+        SET_UP
+    };
+    let extra = set_ups * (fixed + per_node * plan.nodes.interior as f64);
     let watched = if watched {
         notes.push("drawn as it steps: about 12% slower than headless".into());
         WATCHED
@@ -2966,6 +2978,44 @@ dir = "out/test"
         );
     }
 
+    /// The sphere inversion's synthetic pair, as the FWI tab makes it, took 0.39–0.46 s for the
+    /// truth's two shots and 10.96–11.01 s to invert on a cloud container's 4 cores, whose 3D
+    /// runs there reached 71–113 Mcell/s at order 8 (the research log, "A run's set-up on a
+    /// CPU"). Timed on that machine, the estimates hold them: not a GPU host's second a run.
+    #[test]
+    fn times_the_sphere_inversion_as_it_took() {
+        let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("../examples/sphere-inversion.toml");
+        let text = std::fs::read_to_string(path).unwrap();
+        let (start, truth) = synthetic(&text, &default_truth(&text).unwrap(), "observed").unwrap();
+        let (p, t) = (planned(&start), planned(&truth));
+        assert_eq!((p.nodes.interior, p.steps, p.sources), (29_952, 213, 2));
+        let i = p.memory.invert.as_ref().unwrap();
+        assert_eq!((i.shots, i.iterations, i.stages), (2, 5, 1));
+        let cloud = Profile {
+            id: "cloud".into(),
+            name: "A cloud container's 4 cores".into(),
+            kind: "cpu".into(),
+            speed: [71.0, 113.0],
+            order: 8,
+            cores: Some(4),
+            ram: None,
+            gpu_memory: None,
+            host_speed: None,
+            source: String::new(),
+        };
+        let inverted =
+            estimate_time(&p, Mode::Invert { reconstruct: None }, &cloud, false).unwrap();
+        for took in [10.96, 11.01] {
+            assert!(
+                inverted.low <= took && took <= inverted.high,
+                "{inverted:?}"
+            );
+        }
+        // Under a second, as they took.
+        let shots = estimate_time(&t, Mode::Shots, &cloud, false).unwrap();
+        assert!(shots.high < 1.0, "{shots:?}");
+    }
+
     /// Each way of running it, each machine: more work takes longer, the slower machine
     /// longer, and the GPU steps forward runs only.
     #[test]
@@ -2997,7 +3047,7 @@ dir = "out/test"
         assert_eq!(on_gpu.speed, gpu.speed);
         // This grid is small: setting it up and the GPU's start take longer than stepping.
         assert!(
-            on_gpu.low > run.low && on_gpu.low > GPU_START + SET_UP.0,
+            on_gpu.low > run.low && on_gpu.low > GPU_START + GPU_SET_UP.0,
             "{on_gpu:?}"
         );
         let gradient = time(Mode::Gradient(Rebuild::Checkpoints), &gpu);
