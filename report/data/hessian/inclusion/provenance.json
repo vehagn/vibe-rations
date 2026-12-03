@@ -1,0 +1,62 @@
+{
+  "experiment": "hessian/inclusion",
+  "title": "The second-order part between nodes about a small inclusion",
+  "tier": "study",
+  "commit": "2816762ca2d5c5d22fae217b18bca0fc6a501e9d",
+  "commit_date": "2026-12-03T22:24:00+00:00",
+  "dirty": [],
+  "sources": {
+    "src": "c34adef81ffa77caa8da7daeee723bbc5979aaf0",
+    "Cargo.toml": "ba6a5938932989d0bd44503b44c3337394835fd5",
+    "Cargo.lock": "baae44c805479602680493328009c714cf16981e",
+    "rust-toolchain.toml": "16b999867609bbdf6a9de66fae29f9460fc9ec8b",
+    "report/experiments/hessian/inclusion.py": "9f50950a89f2e7b6bb0bc373744bc2df3c42f5ad",
+    "report/experiments/hessian/inclusion.toml": "cdae374dee78ba71cba4fd333a24eae17ce8ca83",
+    "tests/hessian_poster.rs": "a1486fa0f1e6626a61dc6f75a2b2a18fd76c595f",
+    "tests/common": "6fb0a911d5c7ed727a3ad4a295a56863a236464d",
+    "report/reportlib": "33025e56347e91e721448b667d40a67e87b3cabf"
+  },
+  "date": "2026-12-03T22:35:11Z",
+  "machine": {
+    "label": "",
+    "cpu": "Intel(R) Xeon(R) Processor @ 2.10GHz",
+    "architecture": "x86_64",
+    "threads": 4,
+    "memory_gib": 15.7,
+    "system": "Linux 6.18.44-fc-v1157"
+  },
+  "toolchain": "rustc 1.99.1 (58cf8f9c3 2026-10-13)",
+  "commands": [
+    {
+      "run": "cargo test --release --test hessian_poster trials_inclusion -- --ignored --exact --nocapture",
+      "seconds": 670.6
+    },
+    {
+      "run": "python3 report/experiments/hessian/inclusion.py report/build/raw/hessian/inclusion report/data/hessian/inclusion",
+      "seconds": 0.4
+    }
+  ],
+  "seconds": 671.0,
+  "files": {
+    "second-32hz-h10.png": {
+      "bytes": 67840,
+      "sha256": "4b82d35b667592cd7eb297dc03bfdf60af611abec0118dad2dca1c3dbe011852"
+    },
+    "second-32hz-h5.png": {
+      "bytes": 13654,
+      "sha256": "c5ce21886e3779e1054d0130b1a5da7cec77e72ccdea3634405b3293041024f2"
+    },
+    "second-8hz-h10.png": {
+      "bytes": 26136,
+      "sha256": "12db686dda3ce7e2506a68cbbd368529e72aed3868de8411ab8a2e7a19681220"
+    },
+    "second-8hz-h5.png": {
+      "bytes": 26368,
+      "sha256": "7584c934add1e9f3f83f6c1e1eafb417e7025d66c15d7a752e38a3c41657fe5e"
+    },
+    "values.json": {
+      "bytes": 1560,
+      "sha256": "89ed9d9ed93de78f48f8c25438a3c73391ac19b3449c2d54b5b64d85164f5c5f"
+    }
+  }
+}
