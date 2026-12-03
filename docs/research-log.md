@@ -6537,6 +6537,54 @@ correlation lengths around each window, and read at 100% noise.
 each on the M1 Max), or the report's `hessian/posterior-local`, which needs
 `hessian/posterior-loh1`'s profiles committed first.
 
+## 2026-12-03 — The second-order part between nodes about a small inclusion
+
+**Question.** In the poster replication (2026-11-27) the second-order part between nodes,
+about a small inclusion in place of the disc, is a pattern of lines along the inclusion's row
+and column. What do the lines mean, and are they physical?
+
+**Method** (`tests/hessian_poster.rs`, `trials_inclusion`; the report's `hessian/inclusion`,
+`report/experiments/hessian/inclusion.py`). The poster's survey in 2D with absorbing layers
+($v_p$ 1500, $v_s$ 1000, $\rho$ 1000, an explosion and the receivers at 30 m depth, 1.65 s),
+and a Gaussian inclusion ($\sigma$ = 12 m, +100 in each parameter) at 500 m depth. The matrix
+along the column from 150 to 850 m every 10 m (71 nodes), at 8 and 32 Hz on 10 and 5 m grids.
+$S = H - G$ between nodes at least two apart, as densities $X_{ab}\,\Delta t/h^4$. Its energy
+(sum of squares) split by where the nodes lie: one within 60 m of the inclusion and the other
+above or below it; and on the lines away from the inclusion (the other node more than 60 m
+above it), by the upper node's parameter and by the inclusion's.
+
+**Results** (shares of $S$'s energy between nodes):
+
+| Case | Above | Below | Upper $v_p$ | $v_s$ | $\rho$ | At $v_p$ | $v_s$ | $\rho$ |
+|---|---|---|---|---|---|---|---|---|
+| 8 Hz, 10 m | 93.9% | 1.4% | 83.1% | 16.4% | 0.52% | 31.7% | 9.3% | 59.0% |
+| 8 Hz, 5 m | 94.0% | 1.4% | 83.2% | 16.3% | 0.51% | 30.1% | 8.7% | 61.2% |
+| 32 Hz, 5 m | 99.9% | $10^{-4}$% | 94.9% | 5.0% | 0.15% | 37.9% | 5.8% | 56.3% |
+| 32 Hz, 10 m | 59.2% | 1.5% | 96.9% | 3.1% | 0.01% | 96.3% | 3.2% | 0.5% |
+
+- The lines are double scattering weighed against the residual, which at the homogeneous
+  start is the inclusion's echo. A wave scattered forward at a node above the inclusion and
+  back at the inclusion arrives with the echo, so a change of velocity above it moves the
+  echo. A path through a node below arrives too late, hence 1.4% below against 94% above.
+- The upper node is $v_p$ (83%), some $v_s$, and almost no $\rho$: a change of $\rho$ at
+  fixed velocities scatters nothing straight ahead (its P–P pattern,
+  $\cos\theta - \frac{\lambda}{\lambda + 2\mu} - \frac{2\mu}{\lambda + 2\mu}\cos^2\theta$, is
+  zero at $\theta = 0$). The shares at the inclusion follow the units: per relative change
+  $v_p$ and $\rho$ backscatter alike, and per unit $\rho$'s 1000 kg/m³ is the smaller base.
+- The lines reach the top of the column, far outside $G$'s band, and $G$ cannot hold them,
+  since it has no residual. At 8 Hz they are bands of alternating sign (the wavelet's lobes),
+  at 32 Hz thin.
+- At 8 Hz the 10 m grid gives the 5 m grid's $S$ to a cosine of 0.9995 (5.6% in norm). At
+  32 Hz on 10 m the cosine is −0.02 and the entries reach 31 times the 5 m grid's largest
+  (45 times in norm): the grid's own, as for the disc, where 5 m held the 2.5 m grid's to a
+  cosine of 0.98.
+
+**Decision.** The report's Hessian section shows the four pictures and this reading. The
+lines are physical at 8 Hz, and what the 32 Hz picture on 10 m shows is numerical.
+
+**Reproduce:** `just hessian-poster trials_inclusion` (11 minutes on four cloud cores), or
+the report's `hessian/inclusion`.
+
 ## Open questions
 
 - **A test that discriminates the misfits.** The slow start (2026-11-21) left the deep model
