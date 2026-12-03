@@ -73,13 +73,17 @@ export const editConfig = (text, edits) => wasm.editConfig(text, JSON.stringify(
 /// script}] in order: `group` is "prepare", "plan", "run", "follow" or "fetch"; `script` says
 /// whether it belongs in a script of them (run.sh: not watching by hand, nor a tunnel that
 /// waits for Ctrl-C); `command` is for bash or zsh. `input`: {file, mode ("run", "shots",
-/// {kind: "gradient", strategy, observed, balance} or {kind: "invert", reconstruct, observed}),
-/// target ("here", "mac", "devcontainer", "server", "ssh", or {kind, host, port, gpu,
-/// gpu_memory, ram, cores, dir}), threads, out, quiet, keep_awake, run (a run already on the
-/// server, to follow and fetch), files (modelFiles(text), to copy over SSH), truth (a synthetic
-/// inversion's true model, whose traces it observes), plan (plan()'s, to warn of more memory
-/// than the target's ram or gpu_memory)}. --gpu, --shots, gradients and inversions go to a
-/// server over SSH, in tmux; a server's --threads goes on the line that starts it.
+/// {kind: "gradient", strategy, observed, balance} or {kind: "invert", reconstruct, observed,
+/// cpu (the CPU takes shots beside the GPU, --cpu)}), target ("here", "mac", "devcontainer",
+/// "server", "ssh", or {kind, host, port, gpu ("auto", "cuda", "opencl" or "none"; true is
+/// "auto"), gpu_memory, ram, cores, dir}), threads, out, quiet, keep_awake, run (a run already
+/// on the server, to follow and fetch), files (modelFiles(text), to copy over SSH), truth (a
+/// synthetic inversion's true model, whose traces it observes), plan (plan()'s, to warn of more
+/// memory than the target's ram or gpu_memory)}. A GPU steps forward runs, gradients that replay
+/// checkpoints and inversions (--gpu, --gpu=cuda, --gpu=opencl); a run step's warning says
+/// where it can't (a Mac's GPU takes forward runs only, the dev container has none). --gpu,
+/// --shots, gradients and inversions go to a server over SSH, in tmux; a server's --threads
+/// goes on the line that starts it.
 export const commands = (input) => JSON.parse(wasm.commands(JSON.stringify(input)));
 
 /// The steps commands(input) gives, as a script for bash to paste where the configuration is:

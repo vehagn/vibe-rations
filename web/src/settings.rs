@@ -397,6 +397,61 @@ pub enum Place {
     Ssh,
 }
 
+/// How a target's runs reach its GPU (`--gpu`, as `run`, `gradient` and `invert` take it),
+/// or none. Read from `"auto"`, `"cuda"`, `"opencl"` or `"none"`, or `true` (`auto`) and
+/// `false`.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Gpu {
+    /// No GPU: the CPU steps it.
+    #[default]
+    None,
+    /// `--gpu`: CUDA where it is, else OpenCL.
+    Auto,
+    /// `--gpu=cuda`: an NVIDIA GPU, its driver and CUDA's run-time compiler.
+    Cuda,
+    /// `--gpu=opencl`: any GPU whose driver brings OpenCL.
+    Opencl,
+}
+
+impl<'de> Deserialize<'de> for Gpu {
+    fn deserialize<D: serde::Deserializer<'de>>(d: D) -> std::result::Result<Self, D::Error> {
+        #[derive(Deserialize)]
+        #[serde(untagged)]
+        enum Given {
+            Yes(bool),
+            Name(String),
+        }
+        Ok(match Option::<Given>::deserialize(d)? {
+            None | Some(Given::Yes(false)) => Gpu::None,
+            Some(Given::Yes(true)) => Gpu::Auto,
+            Some(Given::Name(n)) => match n.as_str() {
+                "none" => Gpu::None,
+                "auto" => Gpu::Auto,
+                "cuda" => Gpu::Cuda,
+                "opencl" => Gpu::Opencl,
+                _ => {
+                    return Err(serde::de::Error::custom(format!(
+                        "a GPU is auto, cuda, opencl or none, not {n:?}"
+                    )));
+                }
+            },
+        })
+    }
+}
+
+impl Gpu {
+    /// The flag that asks for it, none for the CPU.
+    pub fn flag(self) -> Option<&'static str> {
+        match self {
+            Gpu::None => None,
+            Gpu::Auto => Some("--gpu"),
+            Gpu::Cuda => Some("--gpu=cuda"),
+            Gpu::Opencl => Some("--gpu=opencl"),
+        }
+    }
+}
+
 /// The machine a configuration's commands are for ([`commands`]' `target`).
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 pub struct Target {
@@ -409,9 +464,10 @@ pub struct Target {
     /// For `server` over SSH: the port `vibe-rations serve` listens on there (8088).
     #[serde(default)]
     pub port: Option<u16>,
-    /// Step forward runs on its NVIDIA GPU (`--gpu`).
+    /// Step its runs on its GPU, as `--gpu` reaches it: forward runs, gradients replaying
+    /// checkpoints, and inversions.
     #[serde(default)]
-    pub gpu: bool,
+    pub gpu: Gpu,
     /// Its GPU's memory, in bytes (8 GiB when not given).
     #[serde(default)]
     pub gpu_memory: Option<u64>,
@@ -488,9 +544,12 @@ const ID: &str = "\"${id:?the id of the run, as remote list shows it}\"";
 ///   observed ones ([`synthetic`]);
 /// - `plan`: its plan (`plan`'s JSON), to warn of more memory than the target has.
 ///
-/// `--gpu`, `--shots`, gradients and inversions can't go through the run server (`run
-/// --remote` takes forward runs of every source at once), so for a server they go over SSH, in
-/// tmux. For the server `--threads` goes on the line that starts it, where the work is done.
+/// A target with a GPU steps every run there that can ([`on_the_gpu`]): forward runs, gradients
+/// that replay checkpoints, and inversions, with `--cpu` for the CPU taking shots too where the
+/// mode asks. `--gpu`, `--shots`, gradients and inversions can't go through the run server
+/// (`run --remote` takes forward runs of every source at once), so for a server they go over
+/// SSH, in tmux. For the server `--threads` goes on the line that starts it, where the work is
+/// done.
 pub fn commands(input: &Json) -> Result<Json> {
     let file = input["file"]
         .as_str()
@@ -523,11 +582,14 @@ pub fn commands(input: &Json) -> Result<Json> {
         .as_array()
         .map(|a| a.iter().filter_map(Json::as_str).collect())
         .unwrap_or_default();
+    let (gpu, gpu_note) = on_the_gpu(mode, &target);
     let options = Options {
         file,
         example,
         name: run_name(file),
         mode,
+        gpu,
+        gpu_note,
         observed: input["mode"]["observed"].as_str().unwrap_or("observed"),
         observed_given: input["mode"]["observed"].is_string(),
         balance: input["mode"]["balance"].as_bool().unwrap_or(false),
@@ -559,6 +621,9 @@ struct Options<'a> {
     /// The run's name: its tmux session and results' directory.
     name: String,
     mode: Mode,
+    /// The GPU the run steps on, and why not the one the target has, where it doesn't.
+    gpu: Gpu,
+    gpu_note: Option<String>,
     /// A gradient's traces as the commands name them, or an inversion's as `[inversion]`
     /// names them (relative to the configuration), and whether they were given.
     observed: &'a str,
@@ -621,18 +686,18 @@ fn words(w: &[&str]) -> Vec<String> {
 
 impl Options<'_> {
     /// The command line's arguments for the run itself, after the program's name: `run`
-    /// (with `--shots`, `--gpu`), `gradient` or `invert`, the flags, the file last.
-    fn arguments(&self, gpu: bool, threads: Option<u64>, out: Option<&str>) -> Vec<String> {
+    /// (with `--shots`), `gradient` or `invert`, the flags (`--gpu` as [`Options::gpu`]
+    /// says, with an inversion's `--cpu`), the file last.
+    fn arguments(&self, threads: Option<u64>, out: Option<&str>) -> Vec<String> {
         let mut a: Vec<String> = Vec::new();
+        let gpu = self.gpu.flag().map(String::from);
         match self.mode {
             Mode::Run | Mode::Shots => {
                 a.push("run".into());
                 if self.mode == Mode::Shots {
                     a.push("--shots".into());
                 }
-                if gpu {
-                    a.push("--gpu".into());
-                }
+                a.extend(gpu);
             }
             Mode::Gradient(r) => {
                 a.push("gradient".into());
@@ -645,8 +710,16 @@ impl Options<'_> {
                 if self.balance {
                     a.push("--balance".into());
                 }
+                a.extend(gpu);
             }
-            Mode::Invert { .. } => a.push("invert".into()),
+            Mode::Invert { cpu, .. } => {
+                a.push("invert".into());
+                let beside = gpu.is_some() && cpu;
+                a.extend(gpu);
+                if beside {
+                    a.push("--cpu".into());
+                }
+            }
         }
         if let Some(n) = threads {
             a.extend(["--threads".into(), n.to_string()]);
@@ -654,7 +727,8 @@ impl Options<'_> {
         if let Some(o) = out {
             a.extend(["--out".into(), o.into()]);
         }
-        if self.quiet && self.mode.on_gpu() {
+        // Only `run` reports progress it can be told to keep quiet.
+        if self.quiet && matches!(self.mode, Mode::Run | Mode::Shots) {
             a.push("--quiet".into());
         }
         a.push(self.file.into());
@@ -738,7 +812,6 @@ impl Options<'_> {
 /// Here, on a Mac natively, or in the dev container: plan, then run.
 fn local(o: &Options, target: &Target) -> Vec<Step> {
     let place = target.kind;
-    let gpu = target.gpu && o.mode.on_gpu() && place == Place::Here;
     // The program, or the dev container's recipe, with the words it takes.
     let program = |args: Vec<String>| -> Vec<String> {
         match place {
@@ -815,7 +888,7 @@ fn local(o: &Options, target: &Target) -> Vec<Step> {
     let mut run = step(
         "run",
         what,
-        shell(&awake(program(o.arguments(gpu, o.threads, o.out)))),
+        shell(&awake(program(o.arguments(o.threads, o.out)))),
         true,
     );
     let mut warnings = Vec::new();
@@ -836,14 +909,7 @@ fn local(o: &Options, target: &Target) -> Vec<Step> {
             odd.join(", ")
         ));
     }
-    if target.gpu && o.mode.on_gpu() && !gpu {
-        warnings.push(match place {
-            Place::Mac => "A Mac has no NVIDIA GPU: this runs on its CPU.".into(),
-            _ => "The dev container sees no GPU: this runs on its CPU.".into(),
-        });
-    } else if target.gpu && !o.mode.on_gpu() {
-        warnings.push(gpu_forward_only());
-    }
+    warnings.extend(o.gpu_note.clone());
     if let Some((note, script)) = o.observed_note() {
         warnings.push(note);
         run.script = script;
@@ -855,8 +921,43 @@ fn local(o: &Options, target: &Target) -> Vec<Step> {
     steps
 }
 
-fn gpu_forward_only() -> String {
-    "--gpu takes forward runs only: gradients and inversions step on the CPU.".into()
+/// The GPU `mode` steps on at `target`, and why not the one the target has, where it doesn't:
+/// the dev container sees none; a Mac's (Apple's) is reached through OpenCL only, and has no
+/// double precision, in which a gradient's correlations are summed, so it takes forward runs
+/// only, and not bit for bit; a gradient rebuilding the forward wavefield (`--reconstruct`,
+/// `--surface`) takes the CPU, since a GPU replays checkpoints. Everything else steps there:
+/// forward runs, gradients with checkpoints and inversions (whatever `reconstruct` says).
+fn on_the_gpu(mode: Mode, target: &Target) -> (Gpu, Option<String>) {
+    let wanted = target.gpu;
+    if wanted == Gpu::None {
+        return (Gpu::None, None);
+    }
+    let cpu = |why: &str| (Gpu::None, Some(why.to_string()));
+    match (target.kind, mode) {
+        (Place::Devcontainer, _) => cpu("The dev container sees no GPU: this runs on its CPU."),
+        (Place::Mac, _) if wanted == Gpu::Cuda => cpu(
+            "A Mac has no NVIDIA GPU for CUDA: this runs on its CPU (its own GPU takes forward \
+             runs through OpenCL).",
+        ),
+        (Place::Mac, Mode::Gradient(_) | Mode::Invert { .. }) => cpu(
+            "A Mac's GPU has no double precision, in which a gradient's correlations are \
+             summed, so it takes forward runs only: this runs on its CPU.",
+        ),
+        (Place::Mac, _) => (
+            wanted,
+            Some(
+                "Through Apple's OpenCL the results are within about 2 × 10⁻⁵ of their peak of \
+                 the CPU's, not the same bit for bit."
+                    .into(),
+            ),
+        ),
+        (_, Mode::Gradient(Rebuild::Reconstruct | Rebuild::Surface)) => cpu(
+            "On a GPU a gradient replays checkpoints (gradient --gpu takes neither \
+             --reconstruct nor --surface): this rebuilds on the CPU. Choose checkpoints to \
+             step it on the GPU.",
+        ),
+        _ => (wanted, None),
+    }
 }
 
 /// Through the run server: started there, then the run sent to it, followed and fetched.
@@ -864,16 +965,12 @@ fn gpu_forward_only() -> String {
 fn server(o: &Options, target: &Target) -> Vec<Step> {
     let host = target.host.as_deref().filter(|h| !h.is_empty());
     let url = host.filter(|h| h.starts_with("http://") || h.starts_with("https://"));
-    let why = if !o.mode.on_gpu() || o.mode == Mode::Shots {
-        Some(match o.mode {
-            Mode::Shots => "--shots",
-            Mode::Gradient(_) => "a gradient",
-            _ => "an inversion",
-        })
-    } else if target.gpu {
-        Some("--gpu")
-    } else {
-        None
+    let why = match o.mode {
+        Mode::Shots => Some("--shots"),
+        Mode::Gradient(_) => Some("a gradient"),
+        Mode::Invert { .. } => Some("an inversion"),
+        Mode::Run if o.gpu != Gpu::None => Some("--gpu"),
+        Mode::Run => None,
     };
     if let Some(why) = why {
         let reason = format!(
@@ -1071,7 +1168,6 @@ fn over_ssh(o: &Options, target: &Target, reason: Option<String>) -> Vec<Step> {
         format!("{remote_out}/output.log"),
         format!("{remote_out}/exit-status"),
     );
-    let gpu = target.gpu && o.mode.on_gpu();
 
     // The configuration there, at the top of the run's directory.
     let file = Path::new(o.file);
@@ -1184,11 +1280,7 @@ fn over_ssh(o: &Options, target: &Target, reason: Option<String>) -> Vec<Step> {
         file: &there,
         ..o.clone()
     };
-    job.push(program(run_there.arguments(
-        gpu,
-        o.threads,
-        Some(&remote_out),
-    )));
+    job.push(program(run_there.arguments(o.threads, Some(&remote_out))));
     // Its output and exit status kept, for the wait and for anyone who looks there later.
     let job = format!(
         "{{ {}; echo $? > {}; }} 2>&1 | tee {}",
@@ -1220,10 +1312,7 @@ fn over_ssh(o: &Options, target: &Target, reason: Option<String>) -> Vec<Step> {
         what += ", after the observed traces from the true model";
     }
     let mut run = step("run", what, shell(&words(&["ssh", host, &tmux])), true);
-    let mut warnings = Vec::new();
-    if target.gpu && !o.mode.on_gpu() {
-        warnings.push(gpu_forward_only());
-    }
+    let mut warnings: Vec<String> = o.gpu_note.iter().cloned().collect();
     // Nothing waited for or fetched, in a script, of a run left out of it.
     let mut scripted = true;
     if let Some((note, script)) = o.observed_note() {
@@ -1285,8 +1374,10 @@ fn normal(path: &Path) -> std::path::PathBuf {
         .collect()
 }
 
-/// Warnings on the run step: more memory than the target has, on its CPU or its GPU, more
-/// threads than cores, an inversion without `[inversion]` or rebuilding otherwise than it says.
+/// Warnings on the run step: more memory than the target has, on its CPU (with `--cpu` the
+/// CPU's gradients beside the inversion's, as `invert` checks) or its GPU (the plan's for the
+/// mode), more threads than cores, an inversion without `[inversion]` or rebuilding otherwise
+/// than it says, or on a GPU, which replays checkpoints whatever it says.
 fn warn(steps: &mut [Step], o: &Options, target: &Target, plan: Option<&Preview>) {
     let mut found = Vec::new();
     if o.file.starts_with('~') {
@@ -1310,15 +1401,25 @@ fn warn(steps: &mut [Step], o: &Options, target: &Target, plan: Option<&Preview>
             "{n} threads on {cores} cores: more than one a core gains nothing."
         ));
     }
+    let on_gpu = o.gpu != Gpu::None;
     if let Some(p) = plan {
         match (o.mode, &p.memory.invert) {
             (Mode::Invert { .. }, None) => found.push(match &p.memory.invert_refused {
                 Some(why) => format!("invert refuses its [inversion]: {why}."),
                 None => "The configuration has no [inversion] section to invert by.".into(),
             }),
+            (Mode::Invert { reconstruct, .. }, Some(i))
+                if on_gpu && reconstruct.unwrap_or(i.reconstructs) =>
+            {
+                found.push(
+                    "On the GPU the gradients replay checkpoints, whatever reconstruct says."
+                        .into(),
+                )
+            }
             (
                 Mode::Invert {
                     reconstruct: Some(r),
+                    ..
                 },
                 Some(i),
             ) if r != i.reconstructs => found.push(format!(
@@ -1328,22 +1429,32 @@ fn warn(steps: &mut [Step], o: &Options, target: &Target, plan: Option<&Preview>
             )),
             _ => {}
         }
+        // With the CPU beside the GPU its gradient runs are held beside the inversion's.
+        let beside = match o.mode {
+            Mode::Invert { cpu: true, .. } if on_gpu => p.memory.gradient.checkpoints.peak,
+            _ => 0,
+        };
         if let (Some(need), Some(ram)) = (o.mode.peak(p), target.ram)
-            && need > ram
+            && need + beside > ram
         {
-            let [need, ram] = vibe_rations::memory::human_pair(need, ram);
+            let [need, ram] = vibe_rations::memory::human_pair(need + beside, ram);
+            let with = if beside > 0 {
+                ", with the CPU's gradients beside the GPU's"
+            } else {
+                ""
+            };
             found.push(format!(
-                "It needs {need} of memory, more than the {ram} there."
+                "It needs {need} of memory{with}, more than the {ram} there."
             ));
         }
         let gpu_memory = target.gpu_memory.unwrap_or(8 * GIB);
-        if target.gpu
-            && o.mode.on_gpu()
-            && target.kind != Place::Mac
-            && target.kind != Place::Devcontainer
-            && p.memory.gpu_device > gpu_memory
-        {
-            let [need, has] = vibe_rations::memory::human_pair(p.memory.gpu_device, gpu_memory);
+        let on_card = match o.mode {
+            Mode::Run | Mode::Shots => Some(p.memory.gpu_device),
+            Mode::Gradient(_) => Some(p.memory.gradient.gpu_device),
+            Mode::Invert { .. } => p.memory.invert.as_ref().map(|i| i.gpu_device),
+        };
+        if let Some(need) = on_card.filter(|&n| on_gpu && n > gpu_memory) {
+            let [need, has] = vibe_rations::memory::human_pair(need, gpu_memory);
             found.push(format!("It needs {need} on the GPU, more than its {has}."));
         }
     }
@@ -2017,13 +2128,18 @@ pub enum Mode {
     Shots,
     /// `gradient`.
     Gradient(Rebuild),
-    /// `invert`; `reconstruct` as `[inversion] reconstruct` says when none.
-    Invert { reconstruct: Option<bool> },
+    /// `invert`; `reconstruct` as `[inversion] reconstruct` says when none; `cpu` for the
+    /// CPU taking shots too beside the GPU (`--cpu`, with `--gpu` only).
+    Invert {
+        reconstruct: Option<bool>,
+        cpu: bool,
+    },
 }
 
 impl Mode {
     /// Reads `"run"`, or `{kind: "run" | "shots" | "gradient" | "invert", strategy:
-    /// "checkpoints" | "reconstruct" | "surface", reconstruct: bool}`; none is a run.
+    /// "checkpoints" | "reconstruct" | "surface", reconstruct: bool, cpu: bool}`; none is a
+    /// run.
     pub fn from_json(v: &Json) -> Result<Self> {
         let kind = match v {
             Json::Null => "run",
@@ -2044,6 +2160,7 @@ impl Mode {
             }),
             "invert" => Mode::Invert {
                 reconstruct: v["reconstruct"].as_bool(),
+                cpu: v["cpu"].as_bool().unwrap_or(false),
             },
             other => bail!("a mode is run, shots, gradient or invert, not {other:?}"),
         })
@@ -2059,7 +2176,7 @@ impl Mode {
             Mode::Gradient(Rebuild::Checkpoints) => m.gradient.checkpoints.peak,
             Mode::Gradient(Rebuild::Reconstruct) => m.gradient.reconstruct.peak,
             Mode::Gradient(Rebuild::Surface) => m.gradient.surface.as_ref()?.peak,
-            Mode::Invert { reconstruct } => {
+            Mode::Invert { reconstruct, .. } => {
                 let i = m.invert.as_ref()?;
                 if reconstruct.unwrap_or(i.reconstructs) {
                     i.reconstruct.peak
@@ -2238,7 +2355,7 @@ pub fn estimate_time(
             Mode::Run => (1.0, 1.0),
             Mode::Shots => (plan.sources as f64, plan.sources as f64),
             Mode::Gradient(r) => (g * rebuilt(r), 1.0),
-            Mode::Invert { reconstruct } => {
+            Mode::Invert { reconstruct, .. } => {
                 let i = match (&plan.memory.invert, &plan.memory.invert_refused) {
                     (Some(i), _) => i,
                     (None, Some(why)) => bail!("invert refuses its [inversion]: {why}"),
@@ -2265,7 +2382,7 @@ pub fn estimate_time(
     };
     let (fewest, set_ups) = work(GRADIENT_RUNS[0])?;
     let (most, _) = work(GRADIENT_RUNS[1])?;
-    if let (Mode::Invert { reconstruct }, Some(i)) = (mode, &plan.memory.invert) {
+    if let (Mode::Invert { reconstruct, .. }, Some(i)) = (mode, &plan.memory.invert) {
         notes.push(format!(
             "{} stage(s) starting with a gradient per shot, then {} iteration(s) of {} \
              line-search trial and a gradient per shot{}",
@@ -3084,6 +3201,7 @@ dir = "out/test"
         let minutes = 40.0 * 60.0;
         let checkpoints = Mode::Invert {
             reconstruct: Some(false),
+            cpu: false,
         };
         let t = estimate_time(&p, checkpoints, &profile("devcontainer").unwrap(), false).unwrap();
         assert!(t.low <= minutes && minutes <= t.high, "{t:?}");
@@ -3092,7 +3210,10 @@ dir = "out/test"
             t.equivalents,
             [5.0 * 4.5 + 5.0 * 5.0 * 5.5, 5.0 * 5.0 + 5.0 * 5.0 * 6.0]
         );
-        let rebuilt = Mode::Invert { reconstruct: None };
+        let rebuilt = Mode::Invert {
+            reconstruct: None,
+            cpu: false,
+        };
         let t = estimate_time(&p, rebuilt, &profile("workstation").unwrap(), false).unwrap();
         assert!(t.low / 2.0 <= minutes && minutes <= 2.0 * t.high, "{t:?}");
         assert!(
@@ -3174,8 +3295,16 @@ dir = "out/test"
             host_speed: None,
             source: String::new(),
         };
-        let inverted =
-            estimate_time(&p, Mode::Invert { reconstruct: None }, &cloud, false).unwrap();
+        let inverted = estimate_time(
+            &p,
+            Mode::Invert {
+                reconstruct: None,
+                cpu: false,
+            },
+            &cloud,
+            false,
+        )
+        .unwrap();
         for took in [10.96, 11.01] {
             assert!(
                 inverted.low <= took && took <= inverted.high,
@@ -3210,7 +3339,13 @@ dir = "out/test"
             time(Mode::Gradient(Rebuild::Checkpoints), &cpu).equivalents[1],
             5.0
         );
-        let invert = time(Mode::Invert { reconstruct: None }, &cpu);
+        let invert = time(
+            Mode::Invert {
+                reconstruct: None,
+                cpu: false,
+            },
+            &cpu,
+        );
         assert!(invert.low > 10.0 * run.low);
         // On the GPU, forward runs at its speed and with its start; gradients on its CPU.
         let gpu = profile("gpu").unwrap();
@@ -3250,7 +3385,10 @@ dir = "out/test"
         assert!(
             estimate_time(
                 &planned(CONFIG),
-                Mode::Invert { reconstruct: None },
+                Mode::Invert {
+                    reconstruct: None,
+                    cpu: false
+                },
                 &cpu,
                 false
             )
@@ -3303,7 +3441,15 @@ dir = "out/test"
         assert_eq!(
             Mode::from_json(&json!({ "kind": "invert", "reconstruct": false })).unwrap(),
             Mode::Invert {
-                reconstruct: Some(false)
+                reconstruct: Some(false),
+                cpu: false
+            }
+        );
+        assert_eq!(
+            Mode::from_json(&json!({ "kind": "invert", "cpu": true })).unwrap(),
+            Mode::Invert {
+                reconstruct: None,
+                cpu: true
             }
         );
         assert_eq!(Mode::from_json(&Json::Null).unwrap(), Mode::Run);
@@ -3504,6 +3650,7 @@ dir = "out/test"
             json!({ "kind": "gradient", "strategy": "surface" }),
             json!({ "kind": "invert" }),
             json!({ "kind": "invert", "reconstruct": false, "observed": "../o" }),
+            json!({ "kind": "invert", "cpu": true }),
         ];
         let targets = [
             json!("here"),
@@ -3516,14 +3663,14 @@ dir = "out/test"
         ];
         for target in &targets {
             for mode in &modes {
-                for gpu in [false, true] {
+                for gpu in [None, Some("auto"), Some("cuda"), Some("opencl")] {
                     for threads in [Json::Null, json!(3)] {
                         let mut target = target.clone();
-                        if gpu {
+                        if let Some(gpu) = gpu {
                             if target.is_string() {
                                 target = json!({ "kind": target });
                             }
-                            target["gpu"] = json!(true);
+                            target["gpu"] = json!(gpu);
                         }
                         let input = json!({
                             "file": "my run.toml", "mode": mode, "target": target,
@@ -3541,6 +3688,44 @@ dir = "out/test"
                         assert!(order.is_sorted(), "{input}: {order:?}");
                         assert!(all.iter().any(|s| s.group == "plan"), "{input}");
                         let run = all.iter().find(|s| s.group == "run").unwrap();
+                        // A GPU takes every run it can: forward runs, gradients replaying
+                        // checkpoints and inversions, with the CPU beside it where asked;
+                        // not in the dev container, nor a Mac's but for forward runs.
+                        let flag = gpu.map(|g| match g {
+                            "auto" => "--gpu".to_string(),
+                            g => format!("--gpu={g}"),
+                        });
+                        let rebuilds = mode["strategy"].is_string();
+                        let gradient = mode["kind"] == "gradient" || mode["kind"] == "invert";
+                        let takes = flag.is_some()
+                            && !rebuilds
+                            && *kind != "devcontainer"
+                            && !(*kind == "mac" && (gpu == Some("cuda") || gradient));
+                        let argv = invocations(&run.command).pop().unwrap();
+                        assert_eq!(
+                            argv.iter().any(|w| w.starts_with("--gpu")),
+                            takes,
+                            "{input}: {}",
+                            run.command
+                        );
+                        if takes {
+                            assert!(argv.contains(flag.as_ref().unwrap()), "{input}");
+                        }
+                        assert_eq!(
+                            argv.iter().any(|w| w == "--cpu"),
+                            takes && mode["cpu"] == true,
+                            "{input}: {}",
+                            run.command
+                        );
+                        // Only `run` keeps quiet (`remote attach` for the server's).
+                        let has = |w: &str| argv.iter().any(|a| a == w);
+                        assert_eq!(has("--quiet"), has("run") && !has("--remote"), "{input}");
+                        // Why a GPU the target has doesn't take it, where it doesn't.
+                        let warning = run.warning.clone().unwrap_or_default();
+                        if flag.is_some() && !takes {
+                            assert!(warning.contains("CPU"), "{input}: {warning}");
+                        }
+                        assert!(!warning.contains("--gpu takes forward runs"), "{warning}");
                         // The file, quoted, however deep in the line (ssh's, tmux's).
                         assert!(
                             invocations(&run.command)
@@ -3581,7 +3766,7 @@ dir = "out/test"
                             all.iter().flat_map(|s| invocations(&s.command)).collect();
                         assert!(argvs.len() >= 2, "{input}: {argvs:?}");
                         let serves = argvs.iter().any(|a| a.contains(&"serve".to_string()));
-                        let on_server = *kind == "server" && mode == "run" && !gpu;
+                        let on_server = *kind == "server" && mode == "run" && gpu.is_none();
                         let at_url = target["host"]
                             .as_str()
                             .is_some_and(|h| h.starts_with("http"));
@@ -3636,22 +3821,31 @@ dir = "out/test"
                 "caffeinate -i out/mac/vibe-rations run --shots a.toml"
             ]
         );
-        let mac = steps(
-            json!({ "file": "a.toml", "target": { "kind": "mac", "gpu": true },
-                                "keep_awake": false }),
-        );
-        assert_eq!(
-            mac.last().unwrap().command,
-            "out/mac/vibe-rations run a.toml"
-        );
-        assert!(
-            mac.last()
-                .unwrap()
-                .warning
-                .as_ref()
-                .unwrap()
-                .contains("no NVIDIA GPU")
-        );
+        // Its GPU takes forward runs through OpenCL, not CUDA, and no gradients.
+        let on_mac = |gpu: &str, mode: Json| {
+            let all = steps(
+                json!({ "file": "a.toml", "target": { "kind": "mac", "gpu": gpu },
+                                    "keep_awake": false, "mode": mode }),
+            );
+            let run = all.last().unwrap().clone();
+            (run.command, run.warning.unwrap_or_default())
+        };
+        for gpu in ["auto", "opencl"] {
+            let flag = if gpu == "auto" {
+                "--gpu"
+            } else {
+                "--gpu=opencl"
+            };
+            let (line, warning) = on_mac(gpu, json!("run"));
+            assert_eq!(line, format!("out/mac/vibe-rations run {flag} a.toml"));
+            assert!(warning.contains("not the same bit for bit"), "{warning}");
+        }
+        let (line, warning) = on_mac("cuda", json!("run"));
+        assert_eq!(line, "out/mac/vibe-rations run a.toml");
+        assert!(warning.contains("no NVIDIA GPU"), "{warning}");
+        let (line, warning) = on_mac("auto", json!({ "kind": "invert" }));
+        assert_eq!(line, "out/mac/vibe-rations invert a.toml");
+        assert!(warning.contains("no double precision"), "{warning}");
         // The dev container's recipes.
         let dev = steps(json!({ "file": "a.toml", "target": "devcontainer", "mode":
                                 { "kind": "gradient", "observed": "obs", "balance": true,
@@ -3777,6 +3971,59 @@ dir = "out/test"
             ])]
         );
         assert!(ssh[0].warning.as_ref().unwrap().contains("not --gpu"));
+        // Gradients and inversions step on the GPU too, the CPU taking shots beside it where
+        // asked; a gradient that rebuilds the forward wavefield stays on the CPU, and says so.
+        let on_card = |mode: Json| {
+            let all = steps(json!({ "file": "a.toml", "mode": mode,
+                                    "target": { "kind": "ssh", "host": "me@box", "gpu": "cuda" } }));
+            let run = all.iter().find(|s| s.group == "run").unwrap().clone();
+            (invocations(&run.command), run.warning.unwrap_or_default())
+        };
+        let (argv, warning) = on_card(json!({ "kind": "invert", "cpu": true }));
+        assert_eq!(
+            argv,
+            [words_of(&[
+                "vibe-rations",
+                "invert",
+                "--gpu=cuda",
+                "--cpu",
+                "--out",
+                "out/a",
+                "a.toml"
+            ])]
+        );
+        assert!(!warning.contains("forward runs"), "{warning}");
+        let (argv, _) = on_card(json!({ "kind": "gradient", "observed": "obs" }));
+        assert_eq!(
+            argv,
+            [words_of(&[
+                "vibe-rations",
+                "gradient",
+                "--observed",
+                "obs",
+                "--gpu=cuda",
+                "--out",
+                "out/a",
+                "a.toml"
+            ])]
+        );
+        let (argv, warning) =
+            on_card(json!({ "kind": "gradient", "observed": "obs", "strategy": "surface" }));
+        assert!(!argv[0].iter().any(|w| w.starts_with("--gpu")), "{argv:?}");
+        assert!(warning.contains("rebuilds on the CPU"), "{warning}");
+        // `true`, as the page kept it, is `--gpu` alone.
+        let auto = steps(json!({ "file": "a.toml", "mode": "invert",
+                                 "target": { "kind": "here", "gpu": true } }));
+        assert_eq!(
+            auto.last().unwrap().command,
+            "vibe-rations invert --gpu a.toml"
+        );
+        let wrong = json!({ "target": { "kind": "here", "gpu": "metal" } });
+        let e = commands(&wrong).unwrap_err();
+        assert!(
+            format!("{e:#}").contains("auto, cuda, opencl or none"),
+            "{e:#}"
+        );
         // Model files beside the configuration, copied relative to it so that it is at the
         // top of the run's directory there; a synthetic inversion's observed traces made
         // there first.
@@ -4258,18 +4505,64 @@ dir = "out/test"
         assert_eq!(warning(json!("run"), between.clone()), None);
         let w = warning(json!({ "kind": "gradient" }), between).unwrap();
         assert!(w.contains("more than the"), "{w}");
-        // The GPU's own memory.
-        let card = json!({ "kind": "ssh", "gpu": true, "gpu_memory": p.memory.gpu_device - 1 });
-        assert!(warning(json!("run"), card).unwrap().contains("on the GPU"));
+        // The GPU's own memory, as the way chosen takes it there: a gradient holds two
+        // solvers' and the strains it correlates, an inversion a shot's gradient at a time.
+        let card = |need: u64| json!({ "kind": "ssh", "gpu": "cuda", "gpu_memory": need - 1 });
+        let on_card = |mode: Json, need: u64| {
+            let short = warning(mode.clone(), card(need)).unwrap_or_default();
+            let enough = warning(mode, card(need + 1)).unwrap_or_default();
+            (short.contains("on the GPU"), enough.contains("on the GPU"))
+        };
+        let invert = p.memory.invert.as_ref().unwrap();
+        let gradient = json!({ "kind": "gradient" });
+        assert!(p.memory.gradient.gpu_device > p.memory.gpu_device);
+        assert_eq!(on_card(json!("run"), p.memory.gpu_device), (true, false));
+        assert_eq!(
+            on_card(gradient.clone(), p.memory.gradient.gpu_device),
+            (true, false)
+        );
+        assert_eq!(
+            on_card(json!({ "kind": "invert" }), invert.gpu_device),
+            (true, false)
+        );
+        // Not where the GPU doesn't take it: a Mac's, for a gradient.
+        let mac = json!({ "kind": "mac", "gpu": "opencl", "gpu_memory": 1 });
+        assert!(!warning(gradient, mac).unwrap().contains("on the GPU"));
+        // With the CPU beside the GPU, its gradients are held beside the inversion's, as
+        // `invert --cpu` checks.
+        let both = invert.reconstruct.peak + p.memory.gradient.checkpoints.peak;
+        let ram = json!({ "kind": "ssh", "gpu": "auto", "ram": both - 1 });
+        let beside = json!({ "kind": "invert", "cpu": true });
+        let w = warning(beside.clone(), ram.clone()).unwrap();
+        assert!(w.contains("with the CPU's gradients beside"), "{w}");
+        let roomier = json!({ "kind": "ssh", "gpu": "auto", "ram": both });
+        assert!(
+            !warning(beside, roomier)
+                .unwrap_or_default()
+                .contains("more than the")
+        );
+        // Without --cpu it needs the inversion's own.
+        let alone = warning(json!({ "kind": "invert" }), ram).unwrap_or_default();
+        assert!(!alone.contains("more than the"), "{alone}");
         let cores = json!({ "kind": "here", "cores": 4 });
         assert!(
             warning(json!("run"), cores)
                 .unwrap()
                 .contains("8 threads on 4 cores")
         );
-        // An inversion's way of rebuilding is its configuration's.
+        // An inversion's way of rebuilding is its configuration's; a GPU replays checkpoints
+        // whatever it says.
         let w = warning(json!({ "kind": "invert", "reconstruct": false }), roomy).unwrap();
         assert!(w.contains("reconstruct = true"), "{w}");
+        assert!(invert.reconstructs);
+        let w = warning(
+            json!({ "kind": "invert" }),
+            json!({ "kind": "ssh", "gpu": true }),
+        );
+        assert!(
+            w.unwrap()
+                .contains("replay checkpoints, whatever reconstruct says")
+        );
         let none = serde_json::to_value(planned(CONFIG)).unwrap();
         let w = steps(json!({ "mode": "invert", "plan": none }))
             .into_iter()
@@ -4281,7 +4574,10 @@ dir = "out/test"
         // One it would refuse says why, and has no time.
         let text = format!("{CONFIG}\n[inversion]\nobserved = \"o\"\nparameters = []\n");
         let refused = planned(&text);
-        let invert = Mode::Invert { reconstruct: None };
+        let invert = Mode::Invert {
+            reconstruct: None,
+            cpu: false,
+        };
         let e = estimate_time(&refused, invert, &profile("workstation").unwrap(), false);
         assert!(e.unwrap_err().to_string().contains("nothing to invert for"));
         let w = steps(json!({ "mode": "invert", "plan": refused }))
@@ -4471,7 +4767,10 @@ dir = "out/test"
         );
         assert_eq!(w(Mode::Gradient(Rebuild::Reconstruct)).total, run + model);
         assert_eq!(
-            w(Mode::Invert { reconstruct: None }),
+            w(Mode::Invert {
+                reconstruct: None,
+                cpu: false
+            }),
             Written {
                 total: model,
                 runs: 0,

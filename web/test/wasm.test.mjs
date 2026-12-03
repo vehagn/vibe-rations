@@ -67,6 +67,9 @@ test("commands are {group, what, command, script} steps, with odd file names quo
   const gpu = JSON.parse(wasm.commands(JSON.stringify({ file: "a.toml", target: { kind: "server", host: "me@box", gpu: true } })));
   assert.ok(gpu.some((s) => s.command.includes("tmux new -d") && s.command.includes("--gpu")), JSON.stringify(gpu));
   assert.ok(!gpu.some((s) => s.command.includes("--remote")));
+  // An inversion on the GPU, through OpenCL, the CPU taking shots beside it.
+  const opencl = JSON.parse(wasm.commands(JSON.stringify({ file: "a.toml", mode: { kind: "invert", cpu: true }, target: { kind: "ssh", gpu: "opencl" } })));
+  assert.ok(opencl.some((s) => s.command.includes("vibe-rations invert --gpu=opencl --cpu --out out/a a.toml")), JSON.stringify(opencl));
   assert.throws(() => wasm.commands("not JSON"), /JSON/);
 });
 
