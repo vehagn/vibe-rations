@@ -1,5 +1,6 @@
 // The Plan tab on the built page (web/dist): a run far too large for the browser still
-// planned, the steps for each place (a GPU over SSH, never --gpu through a run server), times
+// planned, the steps for each place (a GPU over SSH, never --gpu through a run server; a
+// gradient and an inversion on a GPU, the CPU beside it where asked, a Mac's GPU), times
 // in s, min or h, the steps as a script, a gradient's observed traces named, an example named
 // from the checkout, this browser's own speed measured, the choices kept, and the tab readable
 // on a phone and in the dark. `just web-e2e` runs it with the others.
@@ -95,7 +96,8 @@ test("over SSH on a GPU the steps run --gpu in tmux; nothing sends --gpu or --sh
   withPage("plan-ssh-gpu", { query: "?example=layered" }, async (page) => {
     await lib.waitReady(page);
     await page.click("#tab-plan");
-    await page.selectOption("#plan-target", "ssh-gpu");
+    await page.selectOption("#plan-target", "ssh");
+    await page.selectOption("#plan-gpu", "auto");
     await page.fill("#command-target", "gpubox");
     await lib.waitUntil(page, "the GPU's steps", () => [...document.querySelectorAll("#commands code")].some((c) => c.textContent.includes("--gpu")));
     const lines = await commandLines(page);
@@ -110,7 +112,8 @@ test("over SSH on a GPU the steps run --gpu in tmux; nothing sends --gpu or --sh
     // Timed on the GPU, its memory measured against the card's.
     assert.match(await page.textContent("#plan-time-on"), /GPU/);
     assert.ok(await page.isVisible('#plan-memory-bars [data-place="gpu"]'));
-    // Every place and every way: --remote never with --gpu or --shots (clap refuses them).
+    // Every place and every way: --remote never with --gpu or --shots (clap refuses them);
+    // nothing says that --gpu takes forward runs only.
     const targets = await page.$$eval("#plan-target option", (options) => options.map((o) => o.value));
     const modes = await page.$$eval("#plan-mode option:not([disabled])", (options) => options.map((o) => o.value));
     for (const target of targets) {
@@ -120,8 +123,79 @@ test("over SSH on a GPU the steps run --gpu in tmux; nothing sends --gpu or --sh
         for (const c of await commandLines(page)) {
           assert.ok(!(/--remote\b/.test(c) && /--(gpu|shots)\b/.test(c)), `${target}, ${mode}: ${c}`);
         }
+        const words = await page.textContent('[data-panel="plan"]');
+        assert.doesNotMatch(words, /takes forward runs only: gradients|step on the CPU: --gpu/, `${target}, ${mode}`);
       }
     }
+  }),
+);
+
+test("on a GPU a gradient and an inversion step there too, the CPU beside it where asked, each timed and measured on the card", SLOW, () =>
+  withPage("plan-gpu-invert", { query: "?example=sphere-inversion" }, async (page) => {
+    await lib.waitReady(page);
+    await page.click("#tab-plan");
+    await page.selectOption("#plan-target", "ssh");
+    await page.fill("#command-target", "gpubox");
+    await page.selectOption("#plan-mode", "invert");
+    // Chosen, a GPU times the run on one, and the CPU may take shots beside it.
+    assert.equal(await page.inputValue("#plan-profile"), "workstation");
+    assert.ok(!(await page.isVisible("#plan-cpu-field")));
+    await page.selectOption("#plan-gpu", "cuda");
+    assert.equal(await page.inputValue("#plan-profile"), "gpu");
+    assert.ok(await page.isVisible("#plan-cpu-field"));
+    const run = async () => (await commandLines(page)).find((c) => c.includes("tmux new -d")) ?? "";
+    const has = (words) => lib.waitUntil(page, words, (w) => [...document.querySelectorAll("#commands code")].some((c) => c.textContent.includes(w)), words);
+    await has("vibe-rations invert --gpu=cuda --out ");
+    const notes = () => page.textContent("#plan-time-notes");
+    assert.match(await notes(), /a gradient on the GPU takes 5\.0–6\.1 of its forward runs' time/);
+    /// The GPU's bar: its need and what it measures, or null.
+    const gpuBar = () =>
+      page.$$eval('#plan-memory-bars [data-place="gpu"]', (bars) =>
+        bars.length ? { amount: bars[0].querySelector(".bar-amount").textContent, note: bars[0].querySelector(".bar-what").title } : null,
+      );
+    const invert = await gpuBar();
+    assert.match(invert?.note ?? "", /^invert --gpu: a shot's gradient at a time/);
+    await page.check("#plan-cpu");
+    await has("vibe-rations invert --gpu=cuda --cpu --out ");
+    assert.match(await notes(), /--cpu: the GPU takes all 2 shots/);
+    // A gradient replaying checkpoints there, measured as it holds two solvers; one that
+    // rebuilds stays on the CPU, says so, and has no bar on the card.
+    await page.selectOption("#plan-mode", "gradient");
+    await has("--gpu=cuda");
+    assert.match(await run(), /vibe-rations gradient --observed \S+ (--balance )?--gpu=cuda --out /);
+    const gradient = await gpuBar();
+    assert.match(gradient?.note ?? "", /^gradient --gpu: /);
+    await page.selectOption("#plan-mode", "run");
+    const forward = await gpuBar();
+    assert.match(forward?.note ?? "", /^--gpu: the wavefield/);
+    // Two solvers and the strains: more than a forward run (a shot's gradient, the inversion's, as
+    // much or less: on this small grid the receivers' 64 MiB buffer is most of either).
+    assert.notEqual(gradient.amount, forward.amount, JSON.stringify([invert, gradient, forward]));
+    await page.selectOption("#plan-mode", "gradient-reconstruct");
+    await lib.waitUntil(page, "the CPU's gradient", () => [...document.querySelectorAll("#commands code")].some((c) => c.textContent.includes("--reconstruct")));
+    assert.doesNotMatch(await run(), /--gpu/);
+    assert.match(await page.textContent("#commands"), /rebuilds on the CPU/);
+    assert.equal(await gpuBar(), null);
+    assert.match(await notes(), /on the CPU beside the GPU/);
+    // A Mac's GPU takes forward runs through OpenCL, and no gradients; not CUDA.
+    await page.selectOption("#plan-target", "mac");
+    assert.equal(await page.inputValue("#plan-profile"), "apple-laptop");
+    await page.selectOption("#plan-gpu", "opencl");
+    assert.equal(await page.inputValue("#plan-profile"), "apple-gpu");
+    await page.selectOption("#plan-mode", "run");
+    await has("out/mac/vibe-rations run --gpu=opencl ");
+    assert.ok(await gpuBar());
+    await page.selectOption("#plan-mode", "invert");
+    await lib.waitUntil(page, "the Mac's inversion", () => [...document.querySelectorAll("#commands code")].some((c) => / invert /.test(c.textContent)));
+    assert.doesNotMatch(await commandLines(page).then((l) => l.join("\n")), /--gpu|--cpu/);
+    assert.match(await page.textContent("#commands"), /no double precision/);
+    assert.ok(!(await page.isVisible("#plan-cpu-field")));
+    assert.equal(await gpuBar(), null);
+    // The dev container has none.
+    await page.selectOption("#plan-target", "devcontainer");
+    assert.ok(!(await page.isVisible("#plan-gpu-field")));
+    assert.equal(await page.inputValue("#plan-profile"), "devcontainer");
+    assert.doesNotMatch(await commandLines(page).then((l) => l.join("\n")), /--gpu/);
   }),
 );
 
@@ -379,14 +453,24 @@ test("the choices made are kept for the next visit", SLOW, () =>
   withPage("plan-kept", {}, async (page) => {
     await lib.waitReady(page);
     await page.click("#tab-plan");
-    await page.selectOption("#plan-target", "ssh-gpu");
+    await page.selectOption("#plan-target", "ssh");
+    await page.selectOption("#plan-gpu", "opencl");
     await page.selectOption("#plan-profile", "devcontainer");
     await page.fill("#command-target", "gpubox");
     await page.reload();
     await lib.waitStatus(page, "Ready to run", { since: 0 });
-    assert.equal(await page.inputValue("#plan-target"), "ssh-gpu");
+    assert.equal(await page.inputValue("#plan-target"), "ssh");
+    assert.equal(await page.inputValue("#plan-gpu"), "opencl");
     assert.equal(await page.inputValue("#plan-profile"), "devcontainer");
     assert.equal(await page.inputValue("#command-target"), "gpubox");
+    // "Over SSH, on a GPU", as an earlier page kept it, is SSH with any GPU.
+    await page.evaluate(() => localStorage.setItem("vibe-rations.plan", JSON.stringify({ target: "ssh-gpu", profile: "gpu" })));
+    await page.reload();
+    await lib.waitStatus(page, "Ready to run", { since: 0 });
+    assert.deepEqual(
+      [await page.inputValue("#plan-target"), await page.inputValue("#plan-gpu"), await page.inputValue("#plan-profile")],
+      ["ssh", "auto", "gpu"],
+    );
     assert.ok(await page.isVisible("#plan-facts"), "the tab chosen isn't the one shown");
     // A plan of an edit leaves the machines' list as it is (one open in the visitor's hand
     // would close if its options were made again).
@@ -544,16 +628,20 @@ test("the Disk card and what comes back follow the way chosen; the memory bars s
     // The browser's bar is a forward run's, said so under another way.
     assert.equal(run.browser, "This browser");
     assert.equal(invert.browser, "This browser (a forward run)");
-    // A GPU's bar where the place may have one.
-    await page.selectOption("#plan-mode", "run");
-    const gpuBar = async (target) => {
+    // A GPU's bar where the place may have one that takes the way chosen: a Mac's forward
+    // runs only, none in the dev container.
+    const gpuBar = async (target, mode) => {
       await page.selectOption("#plan-target", target);
+      await page.selectOption("#plan-mode", mode);
       return page.$$eval('#plan-memory-bars [data-place="gpu"]', (bars) => bars.length);
     };
-    assert.equal(await gpuBar("ssh-gpu"), 1);
-    assert.equal(await gpuBar("here"), 1);
-    assert.equal(await gpuBar("mac"), 0);
-    assert.equal(await gpuBar("devcontainer"), 0);
+    for (const mode of ["run", "gradient", "invert"]) {
+      assert.equal(await gpuBar("ssh", mode), 1, mode);
+      assert.equal(await gpuBar("here", mode), 1, mode);
+      assert.equal(await gpuBar("mac", mode), mode === "run" ? 1 : 0, mode);
+      assert.equal(await gpuBar("devcontainer", mode), 0, mode);
+    }
+    await page.selectOption("#plan-mode", "run");
     // Each machine's name fits its select.
     for (const id of await page.$$eval("#plan-profile option", (options) => options.map((o) => o.value))) {
       await page.selectOption("#plan-profile", id);

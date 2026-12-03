@@ -1262,6 +1262,10 @@ canvas.misfit {
   grid-column: 1 / -1;
 }
 
+.plan-choices .check-line {
+  margin: 0 0 8px;
+}
+
 .plan-flags {
   margin-bottom: 4px;
 }
