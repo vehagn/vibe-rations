@@ -15,7 +15,7 @@ use vibe_rations::config::{
     Coefficients, Config, Format, InversionConfig, Spacing, WaveletConfig, default_courant,
 };
 use vibe_rations::inversion::shared_operator;
-use vibe_rations::memory::Preview;
+use vibe_rations::memory::{Preview, counted};
 
 /// What a configuration sets, with every default filled in, as JSON for the form.
 pub fn settings(text: &str) -> Result<Json> {
@@ -2574,11 +2574,6 @@ fn spread(shots: usize) -> (usize, usize) {
         }
     }
     (f64::max(gpu, cpu).ceil() as usize, taken)
-}
-
-/// `n` and the word for that many, for people: "1 stage", "5 stages".
-fn counted(n: usize, one: &str, many: &str) -> String {
-    format!("{n} {}", if n == 1 { one } else { many })
 }
 
 /// A duration for people, in s, min or h, never more than 59 of a unit before the next: "45

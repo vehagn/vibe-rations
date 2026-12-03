@@ -1052,7 +1052,11 @@ impl Preview {
             };
             rows.push((
                 now.peak,
-                format!("invert ({} shot(s), {} iterations)", i.shots, i.iterations),
+                format!(
+                    "invert ({}, {})",
+                    counted(i.shots, "shot", "shots"),
+                    counted(i.iterations, "iteration", "iterations")
+                ),
             ));
             rows.push((
                 other.peak,
@@ -1341,6 +1345,11 @@ fn count(n: u64) -> String {
         s.push(c);
     }
     s
+}
+
+/// `n` and the word for that many, for people: "1 shot", "5 shots".
+pub fn counted(n: usize, one: &str, many: &str) -> String {
+    format!("{n} {}", if n == 1 { one } else { many })
 }
 
 /// Bytes for people: B, KiB, MiB or GiB.
@@ -2190,7 +2199,7 @@ mod tests {
             "run --shots",
             "gradient --reconstruct",
             "gradient --surface",
-            "invert (2 shot(s), 10 iterations)",
+            "invert (2 shots, 10 iterations)",
             "invert with reconstruct = false",
             "run --gpu",
             "available now",
@@ -2208,6 +2217,16 @@ mod tests {
         assert!(!line("  run").contains("more than"), "{s}");
         assert!(line("  gradient").contains("more than is available"), "{s}");
         assert!(!p.summary(None).contains("available"));
+        // One shot, one iteration: counted in words, not "(s)".
+        let second = text.rfind("[[source]]").unwrap()..text.find("[receivers]").unwrap();
+        let mut one = text.replace("observed = \"o\"", "observed = \"o\"\niterations = 1");
+        one.replace_range(second, "");
+        let one = Config::from_toml(&one).unwrap();
+        assert_eq!(one.sources.len(), 1);
+        let s = preview(&one, Files::Dir(Path::new(".")))
+            .unwrap()
+            .summary(None);
+        assert!(s.contains("invert (1 shot, 1 iteration)"), "{s}");
     }
 
     #[test]
