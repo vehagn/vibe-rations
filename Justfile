@@ -127,6 +127,13 @@ loh1-posterior name:
 local-posterior name:
     cargo test --release --test local_posterior -- --ignored --nocapture --exact {{ name }}
 
+# Local error bars and cross-talk on 2D sections of Marmousi2 and Gullfaks at the true model,
+# a window with halos of 0, 1 and 1.5 km, into out/section-posterior (`just section-posterior
+# marmousi2_1500`; needs `just marmousi2`, and Gullfaks's files where `GULLFAKS_CONFIG` points).
+[group("check")]
+section-posterior name:
+    cargo test --release --test section_posterior -- --ignored --nocapture --exact {{ name }}
+
 # The reconstruction study: how far the forward wavefield rebuilt backwards drifts, in the
 # field and the gradient, by run length, order, time step and boundary, from the band around
 # the layers and inside a surface (about 20 minutes; `just drift surface` for the surface's).

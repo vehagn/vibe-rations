@@ -172,6 +172,9 @@ tests/
   local_posterior.rs  the same, over a window and a halo around it only, against the whole
                  section's: what a local estimate on Marmousi2 or Gullfaks must let vary
                  (ignored; `just local-posterior`)
+  section_posterior.rs  the window's posterior where the whole is out of reach: 2D sections
+                 of Marmousi2 and Gullfaks at the true model, fluids held (ignored; `just
+                 section-posterior <case>`)
   posterior/     what those share: the prior, the Nyström approximation, the solves
   analytic_inversion.rs  the inversion against Born's Gauss–Newton solution in a full space:
                  J from Stokes's solution, checked against the kernels; studies ignored
