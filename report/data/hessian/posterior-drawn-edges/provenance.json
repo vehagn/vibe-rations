@@ -2,40 +2,41 @@
   "experiment": "hessian/posterior-drawn-edges",
   "title": "Error bars and cross-talk from the Hessian: a truth from the prior, from every side",
   "tier": "heavy",
-  "commit": "c99ff64a1e35782cf8291a7d9be8d609c2a1f085",
-  "commit_date": "2026-12-02T15:51:46+01:00",
+  "commit": "9628ac6119f5e80487f71ef013d3aba416b77c99",
+  "commit_date": "2026-12-02T20:06:16Z",
   "dirty": [],
   "sources": {
     "src": "c34adef81ffa77caa8da7daeee723bbc5979aaf0",
     "Cargo.toml": "ba6a5938932989d0bd44503b44c3337394835fd5",
     "Cargo.lock": "baae44c805479602680493328009c714cf16981e",
     "rust-toolchain.toml": "16b999867609bbdf6a9de66fae29f9460fc9ec8b",
-    "report/experiments/hessian/posterior-drawn-edges.toml": "da55d88d7942fd8196f56d57fda171dcc40a8788",
-    "tests/hessian_posterior.rs": "9d9b231b3f8c4e4254569286d849c2e3631b6800",
+    "report/experiments/hessian/posterior-drawn-edges.toml": "cba780accc3444fa956604a879ab55632a5bd231",
+    "tests/hessian_posterior.rs": "98ea7078ebfa91cbcc114f5ea3fe03be770ed71d",
+    "tests/posterior": "b5c3331f0bbc88300d051aff8f07f5cda8183283",
     "report/experiments/hessian/posterior.py": "c6f15698b9fe6a5137c2d35c71e7dfe18eb72015",
     "report/reportlib": "33025e56347e91e721448b667d40a67e87b3cabf"
   },
-  "date": "2026-12-02T19:43:08Z",
+  "date": "2026-12-03T15:08:40Z",
   "machine": {
-    "label": "M1 Max",
-    "cpu": "Apple M1 Max",
-    "architecture": "arm64",
-    "threads": 10,
-    "memory_gib": 32.0,
-    "system": "Darwin 27.2.0"
+    "label": "noether",
+    "cpu": "Intel(R) Core(TM) i7-3770K CPU @ 3.50GHz",
+    "architecture": "x86_64",
+    "threads": 8,
+    "memory_gib": 15.6,
+    "system": "Linux 6.12.118+deb13-amd64"
   },
   "toolchain": "rustc 1.99.1 (58cf8f9c3 2026-10-13)",
   "commands": [
     {
       "run": "python3 report/experiments/hessian/posterior.py run report/build/raw/hessian/posterior-drawn-edges 0 edges_drawn",
-      "seconds": 17435.2
+      "seconds": 67984.5
     },
     {
       "run": "python3 report/experiments/hessian/posterior.py reduce report/build/raw/hessian/posterior-drawn-edges report/data/hessian/posterior-drawn-edges edges_drawn",
-      "seconds": 0.6
+      "seconds": 0.9
     }
   ],
-  "seconds": 17435.8,
+  "seconds": 67985.4,
   "files": {
     "corr-edges_drawn-1-vp-rho.png": {
       "bytes": 7910,
@@ -167,7 +168,7 @@
     },
     "nystrom-edges_drawn.csv": {
       "bytes": 497,
-      "sha256": "547c893ad3c7b1cd5cc2c50498252d262cf8a01d392b0de988569295c9e7f939"
+      "sha256": "418a30a01b6fc3d47a42183c1f54ae438724a2832a856fa9fac1f02073ec8980"
     },
     "spectrum-edges_drawn.csv": {
       "bytes": 15621,
@@ -246,8 +247,8 @@
       "sha256": "16e5f4cfc76834562e505f2e835001c15d3cf8b018c7a8a4933ef4f5eab78361"
     },
     "values.json": {
-      "bytes": 7487,
-      "sha256": "6e0e4253076e579d6a632f66138acb2ff7db8524ce3a63ffb29d0f20acfe2b7c"
+      "bytes": 7486,
+      "sha256": "10febd10ae163b7bbf769812e1f442de407bfcc2382eefbda355dd8f2d9c7401"
     }
   }
 }
