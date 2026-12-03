@@ -954,14 +954,17 @@ level that matches what the optimiser has resolved. Here that is about
 
 From every side the error bars hold. There L-BFGS all but reaches the drawn truth: its
 relative error is \hpn{drawn-edges}{drawn_model_target_vp_error} in $\vp$ and
-\hpn{drawn-edges}{drawn_model_target_vs_error} in $\vs$ over the target. At
-\qty{30}{\percent} noise the rms error there is \hpp{drawn-edges}{drawn_30_z_vs_target_rms}
+\hpn{drawn-edges}{drawn_model_target_vs_error} in $\vs$ over the target.
+
+At \qty{30}{\percent} noise the rms error there is \hpp{drawn-edges}{drawn_30_z_vs_target_rms}
 standard deviations for $\vs$ and \hpp{drawn-edges}{drawn_30_z_rho_target_rms} for $\rho$. At
 \qty{10}{\percent} it is \hpp{drawn-edges}{drawn_10_z_vs_target_rms} for $\vs$, with
 \hpn{drawn-edges}{drawn_10_z_vs_target_within_1} of the errors within one. Only over the whole
 free region at \qty{10}{\percent} does $\vs$ outgrow its error bars, with an rms of
 \hpp{drawn-edges}{drawn_10_z_vs_free_rms}. That is a level where the approximation leaves out
-up to \hpd{drawn-edges}{drawn_10_left_out_dof} degrees of freedom. So the error bars bound
+up to \hpd{drawn-edges}{drawn_10_left_out_dof} degrees of freedom.
+
+So the error bars bound
 the error of an inversion that has converged. For one that has not, they say only what the
 data could pin down.
 
@@ -1125,8 +1128,8 @@ At \qty{30}{\percent} it holds \hpd{loh1}{30_dof} and leaves out at most
 The threshold at \qty{30}{\percent} also lies below a millionth of the largest eigenvalue
 (\cref{fig:hessian:loh1-profiles}), where we expect the products' round-off to begin. So at
 \qty{30}{\percent} the error bars err large, and the correlations are a sketch. Below that
-the approximation, not the data, sets the numbers: the profiles at \qty{1}{\percent} and
-\qty{3}{\percent} differ by little more than a tenth, where the data alone would shrink them up to
+the approximation, not the data, sets the numbers. The profiles at \qty{1}{\percent} and
+\qty{3}{\percent} differ by little more than a tenth. The data alone would shrink them up to
 $\sqrt 3$ times.
 
 \ifhessianloh
@@ -1402,8 +1405,10 @@ surface's surface waves may make that part matter more than on the disk.
 On the disk, the Hessian answers the question of \cref{sec:theory:hessian} in part. It puts
 numbers on the cross-talk between parameters and on the error bars, which no gradient-based
 optimiser gives, and it ranks the two surveys as their inversions did.
+
 Where the prior is right, the error bars hold once the inversion has converged. From every
 side L-BFGS's error stays within them from \qty{10}{\percent} noise up. From the top, where
 it has not converged, they hold only at \qty{100}{\percent}.
+
 Under LOH.1's free surface the error bars grow with depth, and below its interface the
 cross-talk that matters is between $\vp$ and $\rho$, the P impedance's two parts.
