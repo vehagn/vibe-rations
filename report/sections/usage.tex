@@ -350,6 +350,11 @@ strongest. There it is
 its largest size below \valqty{usage/inversion/fixed_above}{m}, where the figure's colours
 stop.
 
+The survey is symmetric about the sphere, but its two sources are not alike. The left one
+pushes down and the right one sideways, so they radiate P and S waves in different directions,
+and the gradient is not symmetric either. Since both sources fire at once, the gradient also
+correlates each source's wavefield with the residuals of the other's.
+
 A step straight down this gradient would mostly change the model next to the sources. The
 inversion below therefore preconditions the gradient and holds the model above
 \valqty{usage/inversion/fixed_above}{m} fixed.
@@ -387,7 +392,8 @@ inversion below therefore preconditions the gradient and holds the model above
   \end{tikzpicture}
   \caption{The gradient of the misfit with respect to $\vs$ at the starting model, on the
     plane of nodes at $y = \valqty{usage/inversion/plane_y}{m}$. Each square is a node, the
-    circle is the true model's sphere and the triangles are the sources. The dotted line lies
+    circle is the true model's sphere and the triangles are the sources, a vertical force on
+    the left and a horizontal one on the right. The dotted line lies
     \valqty{usage/inversion/fixed_above}{m} down, and the dashed line is where the absorbing
     layers begin. The colours stop at the gradient's largest size below the dotted line. They
     saturate next to the sources, where it is up to
