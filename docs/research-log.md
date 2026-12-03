@@ -6434,6 +6434,61 @@ resolved directions); there use local estimates from the Hessian between nodes o
 each), or the report's `hessian/posterior-edges-start` (Mac), `-edges-final`, `-top`,
 `-drawn-top` and `-drawn-edges`.
 
+## 2026-12-02 — Error bars and cross-talk on LOH.1, by depth
+
+**Question.** The disk (previous entry) has no free surface, no survey on it and no layers.
+What do the error bars and cross-talk look like on an earth-like section, and where does the
+cross-talk sit?
+
+**Method** (`tests/loh1_posterior.rs`, `just loh1-posterior loh1_true`; the report's
+`hessian/posterior-loh1`). The disk's posterior on a 2D section of LOH.1 [@day2001] at the
+true model, so no inversion comes first, the residual is zero and $G$ is the whole Hessian: a
+1 km layer (4000, 2000 m/s, 2600 kg/m³) over a half-space (6000, 3464, 2700), 50 m grid, a
+free surface, 16 vertical forces 500 m apart on it, $v_x$ and $v_z$ every 100 m between the
+outermost (76 receivers), $f_0$ 3 Hz, 4 s, the data's band to 7.5 Hz. Free nodes: the whole
+section inside the layers, 8 × 3 km (161 × 61 nodes, 29,463 unknowns). The prior: $\sigma =
+0.1$, smoothed by 300 m (the shortest S wavelength in the layer is 267 m). Profiles average
+the middle 4 km by depth; a "blob" is a change of one parameter shaped as the prior's
+correlation at the section's middle, and its image $R a = L U D U^T e$ is read off the
+approximation exactly. The shared machinery moved to `tests/posterior/`, and
+`POSTERIOR_DEVICE=cuda` puts the products on a card (bit for bit the CPU's).
+
+**Results** (at 30% noise unless said; standard deviations over the prior's):
+- The approximation ran to its cap, 768 products, and kept 752. At 100% it holds 238 dof and
+  leaves out at most 139; at 30% 358 and at most 1543. The held-out trace stalls near 3 from
+  rank 600 (37.8 at 160, 6.5 at 416, 3.0 at 768). The 30% threshold, $2.0 \times 10^{-3}$,
+  is $4 \times 10^{-7}$ of the largest eigenvalue (5023), below where the products' round-off
+  should start. So 100% is firm, 30% errs large, and below it the approximation sets the
+  numbers: the 1% and 3% profiles differ by at most 14% where data alone would give up to
+  $\sqrt 3$.
+- Error bars grow with depth and change at the interface. At 300 m: $v_p$ 0.06, $v_s$ 0.02,
+  $\rho$ 0.06; $\rho$ 0.21 at 900 m. At 1.5 km 0.31, 0.14, 0.40; at 2.4 km 0.60, 0.45, 0.59.
+  At 100%, $v_s$ 0.05 at 300 m and 0.67 at 2.4 km. $v_s$ is the best resolved at every depth;
+  the first five eigenvectors are over 99% $v_s$ near the surface (surface waves), $v_p$
+  joins by rank 13, all three mix from about rank 30.
+- Correlations at a node: in the layer at most 0.32. Below the interface $v_p$–$v_s$ +0.60 at
+  1.2 km, $v_p$–$\rho$ −0.33 to −0.43 from 1.4 to 2.6 km (−0.36 at 2.4 km). They strengthen
+  at lower noise ($v_p$–$\rho$ −0.72 to −0.76 from 1.5 to 2.7 km at 3%), but there the approximation sets them.
+  The anticorrelation is the P impedance: the data see least a change of $v_p$ and $\rho$ in
+  opposite senses.
+- Blobs: at 500 m all three return 0.99–1.00 with under 1% elsewhere. At 1.5 km $v_p$ 0.90,
+  $v_s$ 0.98, $\rho$ 0.88, with 0.04 and 0.05 between $v_p$ and $\rho$. At 2.5 km $v_p$ 0.68,
+  $v_s$ 0.80, $\rho$ 0.69; $v_p$ into $\rho$ 0.13 and back 0.13, $v_p$ into $v_s$ −0.08, $v_s$
+  into $\rho$ 0.01. At 100% at 2.5 km 0.38, 0.53, 0.31. Near the section's bottom (2.8 km)
+  recovery rises again: the blob is cut by the layers.
+- Cost: 768 products in 11,757 s on gauss's GTX 1080, four at a time (15.3 s a product of 16
+  shots); the same card ties gauss's twelve CPU threads on these small 2D grids.
+
+**Decision.** Seen from the surface of a layered earth, the cross-talk that matters is
+$v_p$–$\rho$ under the interface, not $v_s$–$\rho$ as on the disk. The report's section on
+the Hessian states it (`sec:hessian:loh1`), read at 100% and, with care, 30%. A global
+posterior here already needs more than 768 products at 30%, so larger sections go to local
+estimates (`tests/local_posterior.rs`, running), validated against these profiles.
+
+**Reproduce:** `just loh1-posterior loh1_true` (3.3 h on a GTX 1080 with
+`POSTERIOR_DEVICE=cuda POSTERIOR_STREAMS=4`), or the report's
+`hessian/posterior-loh1`.
+
 ## Open questions
 
 - **A test that discriminates the misfits.** The slow start (2026-11-21) left the deep model
