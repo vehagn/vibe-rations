@@ -1502,9 +1502,12 @@ h3.group {
     grid-area: 1 / 2;
   }
 
+  /* Its size follows the width, up to 13 px, so the line fits in the widest common system
+     font too: DejaVu Sans (Linux's) needs 364 px for it at 13 px, Inter 342, and an iPhone
+     13 leaves 358. 3.2vw fits DejaVu down to a 308 px screen. */
   .brand p {
     grid-area: 2 / 1 / 3 / 3;
-    font-size: 13px;
+    font-size: clamp(10px, 3.2vw, 13px);
   }
 
   /* minmax(0, …): a wide line inside (a parse error's quote, which doesn't wrap) scrolls
