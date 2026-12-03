@@ -159,8 +159,9 @@ export const browserMemory = (plan) => JSON.parse(wasm.browserMemory(JSON.string
 
 /// The machines a run can be planned for, as measured: [{id, name, kind ("browser", "cpu" or
 /// "gpu"), speed: [slowest, fastest] in Mcell/s at stencil order `order`, cores, ram and
-/// gpu_memory in bytes (or null), host_speed (a GPU's CPU, which steps gradients and
-/// inversions), source}]. Ids: browser-1, browser, devcontainer, apple-laptop, workstation, gpu.
+/// gpu_memory in bytes (or null), host_speed (a GPU's CPU, which steps what the GPU doesn't),
+/// doubles (whether a GPU makes gradients: Apple's has no double precision), source}]. Ids:
+/// browser-1, browser, devcontainer, apple-laptop, workstation, gpu, apple-gpu.
 export const profiles = () => JSON.parse(wasm.profiles());
 
 /// How long a way of running the planned run takes on a machine: {low, high} in seconds, `text`

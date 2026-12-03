@@ -951,7 +951,7 @@ fn on_the_gpu(mode: Mode, target: &Target) -> (Gpu, Option<String>) {
                     .into(),
             ),
         ),
-        (_, Mode::Gradient(Rebuild::Reconstruct | Rebuild::Surface)) => cpu(
+        (_, mode) if !mode.on_gpu() => cpu(
             "On a GPU a gradient replays checkpoints (gradient --gpu takes neither \
              --reconstruct nor --surface): this rebuilds on the CPU. Choose checkpoints to \
              step it on the GPU.",
@@ -1973,7 +1973,7 @@ pub fn synthetic(text: &str, truth: &str, observed: &str) -> Result<(String, Str
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct Profile {
     /// For programs: `browser-1`, `browser`, `devcontainer`, `apple-laptop`, `workstation`,
-    /// `gpu`, or the page's own.
+    /// `gpu`, `apple-gpu`, or the page's own.
     pub id: String,
     /// For people: the kind of machine, never a host's name.
     pub name: String,
@@ -1992,16 +1992,25 @@ pub struct Profile {
     /// A GPU's memory, in bytes.
     #[serde(default)]
     pub gpu_memory: Option<u64>,
-    /// For a GPU: the speeds of the CPU beside it, which steps gradients and inversions
-    /// (`--gpu` takes forward runs only), at `order`.
+    /// For a GPU: the speeds of the CPU beside it, at `order`, which steps what the GPU
+    /// doesn't: a gradient that rebuilds the forward wavefield, an inversion's receivers' runs,
+    /// and every gradient where the GPU has no double precision.
     #[serde(default)]
     pub host_speed: Option<[f64; 2]>,
+    /// For a GPU: whether it computes in double precision, in which a gradient's correlations
+    /// are summed; one without (Apple's) steps forward runs only. True unless said.
+    #[serde(default = "yes")]
+    pub doubles: bool,
     /// Where the figures come from.
     #[serde(default)]
     pub source: String,
 }
 
 const GIB: u64 = 1 << 30;
+
+fn yes() -> bool {
+    true
+}
 
 /// The machines runs have been timed on, by kind (decision D8: generic names). Speeds are each
 /// run's own Mcell/s, from its last progress line.
@@ -2017,6 +2026,7 @@ pub fn profiles() -> Vec<Profile> {
             ram,
             gpu_memory: None,
             host_speed: None,
+            doubles: true,
             source: source.into(),
         };
     let gpu = Profile {
@@ -2032,8 +2042,30 @@ pub fn profiles() -> Vec<Profile> {
             None,
             Some(62 * GIB),
             "README, \"On an NVIDIA GPU\": a GeForce GTX 1080 at 446 (layered.toml), 504 \
-             (Marmousi2's central part) and 664 Mcell/s (the whole section's grid); gradients \
-             and inversions on the workstation CPU beside it",
+             (Marmousi2's central part) and 664 Mcell/s (the whole section's grid) through \
+             CUDA, 475, 497 and 651 through OpenCL; its gradients take 5.0–6.1 of its forward \
+             runs' time (the research log's \"Inversions on a GPU\" and \"Shots spread over \
+             workers and machines\"); the workstation CPU beside it",
+        )
+    };
+    // Its memory is the laptop's, shared with the CPU.
+    let apple_gpu = Profile {
+        gpu_memory: Some(32 * GIB),
+        host_speed: Some([198.0, 318.0]),
+        doubles: false,
+        ..profile(
+            "apple-gpu",
+            "Apple-silicon laptop's GPU (OpenCL)",
+            "gpu",
+            [682.0, 700.0],
+            8,
+            Some(10),
+            // Not measured: the size such laptops commonly have.
+            Some(32 * GIB),
+            "the research log's \"The GPU's kernels through OpenCL\": an M1 Max's GPU at 682 \
+             and 700 Mcell/s (layered.toml), within 2 × 10⁻⁵ of the CPU's results; it has no \
+             double precision, so gradients and inversions step on the CPU beside it (README, \
+             \"Speed\": 198–318 Mcell/s)",
         )
     };
     vec![
@@ -2098,6 +2130,7 @@ pub fn profiles() -> Vec<Profile> {
              part)",
         ),
         gpu,
+        apple_gpu,
     ]
 }
 
@@ -2189,9 +2222,15 @@ impl Mode {
         })
     }
 
-    /// Whether it steps on a GPU where there is one: `--gpu` takes forward runs only.
+    /// Whether a GPU takes it (`--gpu`): forward runs, gradients that replay checkpoints and
+    /// inversions, whose gradients replay them whatever `reconstruct` says; not a gradient that
+    /// rebuilds the forward wavefield (`--reconstruct`, `--surface`), which `gradient --gpu`
+    /// refuses.
     pub fn on_gpu(self) -> bool {
-        matches!(self, Mode::Run | Mode::Shots)
+        !matches!(
+            self,
+            Mode::Gradient(Rebuild::Reconstruct | Rebuild::Surface)
+        )
     }
 }
 
@@ -2200,6 +2239,13 @@ impl Mode {
 /// workstation CPU (README, "Speed": 102 s, against its forward run at 114 Mcell/s, 21 s) and
 /// 5.0 on the Apple-silicon laptop (62 s against 198 Mcell/s, 12 s).
 const GRADIENT_RUNS: [f64; 2] = [4.5, 5.0];
+/// A gradient run's time on a GPU in its forward runs', Marmousi2's central part on a GTX 1080
+/// (order 8): 5.0 in the research log's "Shots spread over workers and machines" (run a, its
+/// gradients about 26 s against forward runs of 5.2–5.4 s), 6.0 in "Inversions on a GPU" (31.3
+/// s against 5.2 s), and 6.1 on Gullfaks's larger grid there (77 s against 12.6 s). More than a
+/// CPU's: the checkpoints go down to the host and back, and the correlations are summed in
+/// double precision, which the card does at a 32nd of its single-precision rate.
+const GPU_GRADIENT_RUNS: [f64; 2] = [5.0, 6.1];
 /// The forward wavefield rebuilt from the band instead of replayed: about 16% slower (AGENTS.md,
 /// Notes, "Rebuilding the forward wavefield backwards": five inversion iterations on
 /// Marmousi2's central part, rebuilt against checkpointed).
@@ -2312,6 +2358,13 @@ pub fn written(plan: &Preview, mode: Mode) -> Written {
 /// forward runs, at the profile's speeds measured at its order scaled to this run's order
 /// ([`order_speed`]), capped at what 2D grids reach, plus setting each run up, and a GPU's
 /// start. `watched` for a run the page draws as it steps on the run server.
+///
+/// On a GPU profile a gradient takes [`GPU_GRADIENT_RUNS`] of the card's forward runs, and an
+/// inversion's runs are set up as a CPU's are (they read and write no files; the card is
+/// opened afresh for each, 0.2 s); the receivers' runs of its preconditioner step on the CPU
+/// beside the card, at `host_speed`. A gradient rebuilding the forward wavefield, or any
+/// gradient on a GPU without double precision (Apple's), steps on that CPU instead. With
+/// `cpu` the CPU takes shots too ([`spread`]).
 pub fn estimate_time(
     plan: &Preview,
     mode: Mode,
@@ -2330,15 +2383,35 @@ pub fn estimate_time(
     }
     let mut notes = Vec::new();
     let gpu = profile.kind == "gpu";
-    let mut speed = profile.speed;
+    let gradients = matches!(mode, Mode::Gradient(_) | Mode::Invert { .. });
+    // Whether the card steps it, and else, on a GPU profile, why the CPU beside it does.
+    let on_card = gpu && mode.on_gpu() && (profile.doubles || !gradients);
+    let host = profile.host_speed.unwrap_or(profile.speed);
     if gpu && !mode.on_gpu() {
-        speed = profile.host_speed.unwrap_or(profile.speed);
-        notes.push("gradients and inversions step on the CPU: --gpu takes forward runs".into());
+        notes.push(
+            "on the CPU beside the GPU: a GPU's gradient replays checkpoints, and this one \
+             rebuilds the forward wavefield"
+                .into(),
+        );
+    } else if gpu && !on_card {
+        notes.push(
+            "on the CPU beside the GPU: the GPU has no double precision, in which a gradient's \
+             correlations are summed"
+                .into(),
+        );
     }
     let order = order_speed(plan.order) / order_speed(profile.order);
-    speed = speed.map(|s| s * order);
+    let at = |s: [f64; 2]| -> [f64; 2] {
+        let s = s.map(|s| s * order);
+        if plan.is_2d {
+            [s[0].min(SPEED_2D[0]), s[1].min(SPEED_2D[1])]
+        } else {
+            s
+        }
+    };
+    let speed = at(if gpu && !on_card { host } else { profile.speed });
+    let host = at(host);
     if plan.is_2d {
-        speed = [speed[0].min(SPEED_2D[0]), speed[1].min(SPEED_2D[1])];
         notes.push(format!(
             "a 2D grid: rows too short to keep threads busy ({}–{} Mcell/s measured)",
             SPEED_2D[0], SPEED_2D[1]
@@ -2350,56 +2423,112 @@ pub fn estimate_time(
         Rebuild::Reconstruct => REBUILT,
         Rebuild::Surface => INSIDE_A_SURFACE,
     };
-    // The work in forward runs, with a gradient's fewest and most, and how many runs are set
-    // up.
-    let work = |g: f64| -> Result<(f64, f64)> {
-        Ok(match mode {
-            Mode::Run => (1.0, 1.0),
-            Mode::Shots => (plan.sources as f64, plan.sources as f64),
-            Mode::Gradient(r) => (g * rebuilt(r), 1.0),
-            Mode::Invert { reconstruct, .. } => {
-                let i = match (&plan.memory.invert, &plan.memory.invert_refused) {
-                    (Some(i), _) => i,
-                    (None, Some(why)) => bail!("invert refuses its [inversion]: {why}"),
-                    (None, None) => bail!("an inversion needs an [inversion] section"),
-                };
-                let g = g * if reconstruct.unwrap_or(i.reconstructs) {
-                    REBUILT
-                } else {
-                    1.0
-                };
-                let (shots, probes) = (i.shots as f64, i.hessian_probes as f64);
-                // Each stage starts with a gradient per shot, after its preconditioner's runs;
-                // each iteration takes its trials and the next gradient, per shot.
-                let stage = shots * g + i.receiver_runs as f64 + probes * shots * g;
-                let iteration = shots * (TRIALS + g);
-                let set_ups = i.stages as f64 * (shots * (1.0 + probes) + i.receiver_runs as f64)
-                    + i.iterations as f64 * shots * (TRIALS + 1.0);
-                (
-                    i.stages as f64 * stage + i.iterations as f64 * iteration,
-                    set_ups,
-                )
-            }
-        })
+    let invert = match (mode, &plan.memory.invert, &plan.memory.invert_refused) {
+        (Mode::Invert { .. }, None, Some(why)) => bail!("invert refuses its [inversion]: {why}"),
+        (Mode::Invert { .. }, None, None) => bail!("an inversion needs an [inversion] section"),
+        (Mode::Invert { reconstruct, cpu }, Some(i), _) => Some((i, reconstruct, cpu)),
+        _ => None,
     };
-    let (fewest, set_ups) = work(GRADIENT_RUNS[0])?;
-    let (most, _) = work(GRADIENT_RUNS[1])?;
-    if let (Mode::Invert { reconstruct, .. }, Some(i)) = (mode, &plan.memory.invert) {
+    // An inversion's shots take a round of `shots` shots' time, or less with the CPU beside
+    // the card.
+    let shots = invert.map_or(0, |(i, ..)| i.shots);
+    let round = match invert {
+        Some((_, _, true)) if on_card => {
+            let (round, taken) = spread(shots);
+            let slower = vibe_rations::shots::CPU_SLOWER;
+            notes.push(if taken > 0 {
+                format!(
+                    "--cpu: the CPU takes {taken} of every {}, {slower} times slower than the \
+                     GPU as measured, so a round of them takes {} on the GPU",
+                    counted(shots, "shot", "shots"),
+                    counted(round, "shot's time", "shots' time")
+                )
+            } else {
+                format!(
+                    "--cpu: the GPU takes all {}, since the CPU, {slower} times slower as \
+                     measured, would end a round later",
+                    counted(shots, "shot", "shots")
+                )
+            });
+            round
+        }
+        _ => shots,
+    };
+    // The work in forward runs, with a gradient's fewest and most and an inversion's shots
+    // `per_round` at a time: on the profile's machine, and on the CPU beside a GPU; and how
+    // many runs are set up, one after another.
+    let work = |g: f64, per_round: usize| -> (f64, f64, f64) {
+        let Some((i, reconstruct, _)) = invert else {
+            return match mode {
+                Mode::Shots => (plan.sources as f64, 0.0, plan.sources as f64),
+                Mode::Gradient(r) => (g * rebuilt(r), 0.0, 1.0),
+                _ => (1.0, 0.0, 1.0),
+            };
+        };
+        // A GPU's gradients replay checkpoints whatever `reconstruct` says.
+        let g = g * if !on_card && reconstruct.unwrap_or(i.reconstructs) {
+            REBUILT
+        } else {
+            1.0
+        };
+        let (shots, per_round) = (i.shots as f64, per_round as f64);
+        let (probes, receivers) = (i.hessian_probes as f64, i.receiver_runs as f64);
+        // Each stage starts with a gradient per shot, after its preconditioner's runs (the
+        // probes' on the inversion's own worker); each iteration takes its trials and the next
+        // gradient, per shot.
+        let stage = per_round * g + probes * shots * g;
+        let iteration = per_round * (TRIALS + g);
+        let set_ups = i.stages as f64 * (per_round + probes * shots + receivers)
+            + i.iterations as f64 * per_round * (TRIALS + 1.0);
+        let all = i.stages as f64 * stage + i.iterations as f64 * iteration;
+        let receivers = i.stages as f64 * receivers;
+        // On a card the receivers' runs stay on the CPU.
+        if on_card {
+            (all, receivers, set_ups)
+        } else {
+            (all + receivers, 0.0, set_ups)
+        }
+    };
+    let runs = if on_card {
+        GPU_GRADIENT_RUNS
+    } else {
+        GRADIENT_RUNS
+    };
+    let (fewest, fewest_beside, _) = work(runs[0], shots);
+    let (most, most_beside, _) = work(runs[1], shots);
+    let (quickest, quickest_beside, set_ups) = work(runs[0], round);
+    let (slowest, slowest_beside, _) = work(runs[1], round);
+    if on_card && gradients {
+        notes.push(format!(
+            "a gradient on the GPU takes {:.1}–{:.1} of its forward runs' time (a CPU's \
+             {:.1}–{:.1})",
+            runs[0], runs[1], GRADIENT_RUNS[0], GRADIENT_RUNS[1]
+        ));
+    }
+    if let Some((i, reconstruct, _)) = invert {
         notes.push(format!(
             "{} starting with a gradient per shot, then {} of {} line-search trial and a \
              gradient per shot{}",
             counted(i.stages, "stage", "stages"),
             counted(i.iterations, "iteration", "iterations"),
             TRIALS,
-            if reconstruct.unwrap_or(i.reconstructs) {
-                ", the forward wavefield rebuilt"
-            } else {
-                ""
+            match (reconstruct.unwrap_or(i.reconstructs), on_card) {
+                (true, false) => ", the forward wavefield rebuilt",
+                (true, true) => ", replaying checkpoints on the GPU whatever reconstruct says",
+                _ => "",
             }
         ));
+        if on_card && i.receiver_runs > 0 {
+            notes.push(format!(
+                "the receivers' {} a stage on the CPU beside the GPU",
+                counted(i.receiver_runs, "run", "runs")
+            ));
+        }
     }
     let forward = plan.cell_updates as f64;
-    let (fixed, per_node) = if gpu && mode.on_gpu() {
+    // A run on its own reads and writes files, and on a GPU starts the card; an inversion's
+    // runs inside it do neither.
+    let (fixed, per_node) = if on_card && invert.is_none() {
         (GPU_SET_UP.0 + GPU_START, GPU_SET_UP.1)
     } else {
         SET_UP
@@ -2411,8 +2540,12 @@ pub fn estimate_time(
     } else {
         1.0
     };
-    let time = |runs: f64, mcells: f64| (runs * forward / (mcells * 1e6) + extra) * watched;
-    let (low, high) = (time(fewest, speed[1]), time(most, speed[0]));
+    let time = |runs: f64, mcells: f64, beside: f64, host: f64| {
+        (runs * forward / (mcells * 1e6) + beside * forward / (host * 1e6) + extra) * watched
+    };
+    let low = time(quickest, speed[1], quickest_beside, host[1]);
+    let high = time(slowest, speed[0], slowest_beside, host[0]);
+    let (fewest, most) = (fewest + fewest_beside, most + most_beside);
     Ok(TimeEstimate {
         low,
         high,
@@ -2423,6 +2556,24 @@ pub fn estimate_time(
         profile: profile.id.clone(),
         notes,
     })
+}
+
+/// The time an inversion's `shots` take, in shots' time on the GPU, with the CPU beside it
+/// taking shots too (`invert --gpu --cpu`), and how many the CPU takes: each shot goes to the
+/// worker that would finish it first, as the shots are handed out (`shots.rs`), with the CPU
+/// [`vibe_rations::shots::CPU_SLOWER`] times slower, as measured; a tie goes to the GPU.
+fn spread(shots: usize) -> (usize, usize) {
+    let slower = vibe_rations::shots::CPU_SLOWER;
+    let (mut gpu, mut cpu, mut taken) = (0.0, 0.0, 0);
+    for _ in 0..shots {
+        if cpu + slower < gpu + 1.0 {
+            cpu += slower;
+            taken += 1;
+        } else {
+            gpu += 1.0;
+        }
+    }
+    (f64::max(gpu, cpu).ceil() as usize, taken)
 }
 
 /// `n` and the word for that many, for people: "1 stage", "5 stages".
@@ -3235,6 +3386,71 @@ dir = "out/test"
         );
     }
 
+    /// On a GTX 1080 Marmousi2's central part, 5 shots, took 1 h 33 min 51 s to invert over 30
+    /// iterations (the research log's "Inversions on a GPU") and 10 min 22.8 s over 3, or 8 min
+    /// 11.4 s with the CPU beside the card (`--cpu`; "Shots spread over workers and
+    /// machines"); a gradient alone took 30.3–31.5 s there, and 103.5 s on the workstation CPU
+    /// ("The GPU's kernels through OpenCL"). The GPU's estimates contain each, `--cpu` the
+    /// quicker by the round it saves; the reconstruct the configuration asks for doesn't
+    /// change them, since a card replays checkpoints.
+    #[test]
+    fn times_the_central_marmousi2_inversion_on_a_gpu_as_it_took() {
+        let central = |iterations: usize| {
+            planned(
+                &with_layers(
+                    "marmousi2/central.toml",
+                    "[[model.layer]]\ntop = 0.0\nvp = 1500.0\nvs = 0.0\nrho = 1000.0\n\
+                     [[model.layer]]\ntop = 450.0\nvp = 3000.0\nvs = 1500.0\nrho = 2200.0\n",
+                )
+                .replace("iterations = 5", &format!("iterations = {iterations}")),
+            )
+        };
+        let gpu = profile("gpu").unwrap();
+        let contains = |t: &TimeEstimate, took: f64| {
+            assert!(t.low <= took && took <= t.high, "{took} s: {t:?}");
+        };
+        let invert = |reconstruct, cpu| Mode::Invert { reconstruct, cpu };
+        let thirty = central(30);
+        assert_eq!(thirty.memory.invert.as_ref().unwrap().iterations, 30);
+        let t = estimate_time(&thirty, invert(Some(false), false), &gpu, false).unwrap();
+        contains(&t, 5631.0);
+        assert_eq!(t.speed, gpu.speed);
+        let rebuilt = estimate_time(&thirty, invert(Some(true), false), &gpu, false).unwrap();
+        assert_eq!((rebuilt.low, rebuilt.high), (t.low, t.high));
+        assert!(
+            rebuilt
+                .notes
+                .iter()
+                .any(|n| n.contains("whatever reconstruct says"))
+        );
+        let three = central(3);
+        let alone = estimate_time(&three, invert(None, false), &gpu, false).unwrap();
+        contains(&alone, 622.8);
+        let beside = estimate_time(&three, invert(None, true), &gpu, false).unwrap();
+        contains(&beside, 491.4);
+        // The CPU takes one shot in five, so a round takes four shots' time on the card: the
+        // stepping 4/5 of the card's alone; the work the same.
+        assert_eq!(beside.equivalents, alone.equivalents);
+        assert!(beside.high < 0.81 * alone.high && beside.high > 0.79 * alone.high);
+        let note = beside.notes.join("; ");
+        assert!(note.contains("the CPU takes 1 of every 5 shots"), "{note}");
+        assert!(note.contains("4 shots' time on the GPU"), "{note}");
+        // Without a GPU, --cpu is nothing.
+        let cpu = profile("workstation").unwrap();
+        let on_cpu = |c| estimate_time(&three, invert(None, c), &cpu, false).unwrap();
+        assert_eq!(on_cpu(true), on_cpu(false));
+        // A gradient alone.
+        let gradient = Mode::Gradient(Rebuild::Checkpoints);
+        let t = estimate_time(&three, gradient, &gpu, false).unwrap();
+        assert_eq!(t.equivalents, GPU_GRADIENT_RUNS);
+        contains(&t, 30.3);
+        contains(&t, 31.5);
+        contains(
+            &estimate_time(&three, gradient, &cpu, false).unwrap(),
+            103.5,
+        );
+    }
+
     /// The whole Marmousi2 section's forward run took 68–69 s on the dev container (README,
     /// "Marmousi2"): its estimate there contains that.
     #[test]
@@ -3300,6 +3516,7 @@ dir = "out/test"
             ram: None,
             gpu_memory: None,
             host_speed: None,
+            doubles: true,
             source: String::new(),
         };
         let inverted = estimate_time(
@@ -3377,7 +3594,8 @@ dir = "out/test"
             &cpu,
         );
         assert!(invert.low > 10.0 * run.low);
-        // On the GPU, forward runs at its speed and with its start; gradients on its CPU.
+        // On the GPU, forward runs at its speed and with its start, and gradients replaying
+        // checkpoints too; one rebuilding the forward wavefield on its CPU.
         let gpu = profile("gpu").unwrap();
         let on_gpu = time(Mode::Run, &gpu);
         assert_eq!(on_gpu.speed, gpu.speed);
@@ -3387,8 +3605,57 @@ dir = "out/test"
             "{on_gpu:?}"
         );
         let gradient = time(Mode::Gradient(Rebuild::Checkpoints), &gpu);
-        assert_eq!(gradient.speed, cpu.speed);
-        assert!(gradient.notes.iter().any(|n| n.contains("CPU")));
+        assert_eq!(gradient.speed, gpu.speed);
+        assert_eq!(gradient.equivalents, GPU_GRADIENT_RUNS);
+        assert!(
+            gradient
+                .notes
+                .iter()
+                .any(|n| n.contains("gradient on the GPU takes"))
+        );
+        let rebuilt = time(Mode::Gradient(Rebuild::Reconstruct), &gpu);
+        assert_eq!(rebuilt.speed, gpu.host_speed.unwrap());
+        assert_eq!(rebuilt.equivalents[0], 4.5 * 1.16);
+        assert!(
+            rebuilt
+                .notes
+                .iter()
+                .any(|n| n.contains("rebuilds the forward wavefield"))
+        );
+        for (way, alone) in [(true, false), (false, true)] {
+            let t = time(
+                Mode::Invert {
+                    reconstruct: Some(way),
+                    cpu: alone,
+                },
+                &gpu,
+            );
+            assert_eq!(t.speed, gpu.speed);
+            assert!(
+                !t.notes.iter().any(|n| n.contains("takes forward runs")),
+                "{:?}",
+                t.notes
+            );
+        }
+        // Apple's GPU has no double precision: forward runs there, gradients on its CPU.
+        let apple = profile("apple-gpu").unwrap();
+        assert!(!apple.doubles && gpu.doubles);
+        assert_eq!(time(Mode::Run, &apple).speed, apple.speed);
+        for mode in [
+            Mode::Gradient(Rebuild::Checkpoints),
+            Mode::Invert {
+                reconstruct: None,
+                cpu: true,
+            },
+        ] {
+            let t = time(mode, &apple);
+            assert_eq!(t.speed, apple.host_speed.unwrap());
+            assert!(
+                t.notes.iter().any(|n| n.contains("no double precision")),
+                "{mode:?}"
+            );
+            assert!(!t.notes.iter().any(|n| n.contains("--cpu")), "{mode:?}");
+        }
         // Watched on the server: slower.
         assert!(estimate_time(&p, Mode::Run, &cpu, true).unwrap().low > run.low);
         // Fourth order steps faster than eighth, sixteenth slower.
@@ -3445,7 +3712,8 @@ dir = "out/test"
                 "devcontainer",
                 "apple-laptop",
                 "workstation",
-                "gpu"
+                "gpu",
+                "apple-gpu"
             ]
         );
         for p in &all {
@@ -3462,6 +3730,7 @@ dir = "out/test"
         }))
         .unwrap();
         assert_eq!((measured.ram, measured.cores), (None, None));
+        assert!(measured.doubles);
         assert!(profile("nowhere").is_err());
         assert_eq!(Mode::from_json(&json!("shots")).unwrap(), Mode::Shots);
         assert_eq!(

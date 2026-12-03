@@ -425,10 +425,10 @@ test("profiles and estimateTime give a time range in the shapes the page reads",
   const profiles = JSON.parse(wasm.profiles());
   assert.deepEqual(
     profiles.map((p) => p.id),
-    ["browser-1", "browser", "devcontainer", "apple-laptop", "workstation", "gpu"],
+    ["browser-1", "browser", "devcontainer", "apple-laptop", "workstation", "gpu", "apple-gpu"],
   );
   for (const p of profiles) {
-    assert.deepEqual(Object.keys(p).sort(), ["cores", "gpu_memory", "host_speed", "id", "kind", "name", "order", "ram", "source", "speed"]);
+    assert.deepEqual(Object.keys(p).sort(), ["cores", "doubles", "gpu_memory", "host_speed", "id", "kind", "name", "order", "ram", "source", "speed"]);
     assert.ok(p.speed[0] > 0 && p.speed[0] <= p.speed[1], p.id);
   }
   const files = new wasm.ModelFiles();
@@ -447,6 +447,15 @@ test("profiles and estimateTime give a time range in the shapes the page reads",
     assert.match(inv.text, /^(about )?[0-9]+(–[0-9]+)? (s|min|h)|[0-9] (s|min|h) – [0-9]/);
     assert.doesNotMatch(inv.text, /\b([6-9][0-9]|[0-9]{3,}) min/);
     assert.throws(() => wasm.estimateTime(plan, JSON.stringify("fly"), "gpu", false), /run, shots, gradient or invert/);
+    // On a GPU the inversion steps there, its gradients slower against its forward runs than a
+    // CPU's; with --cpu the CPU takes shots too.
+    const gpu = (mode) => JSON.parse(wasm.estimateTime(plan, JSON.stringify(mode), "gpu", false));
+    const onCard = gpu({ kind: "invert" });
+    assert.ok(onCard.equivalents[1] > inv.equivalents[1], JSON.stringify(onCard));
+    assert.ok(onCard.notes.some((n) => n.startsWith("a gradient on the GPU takes")), JSON.stringify(onCard.notes));
+    const beside = gpu({ kind: "invert", cpu: true });
+    assert.equal(beside.high, onCard.high, "two shots: the GPU takes both");
+    assert.ok(beside.notes.includes("--cpu: the GPU takes all 2 shots, since the CPU, 4 times slower as measured, would end a round later"), JSON.stringify(beside.notes));
   } finally {
     files.free();
   }
