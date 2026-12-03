@@ -1,0 +1,66 @@
+# A vertical force 100 m under 200 m of soft sediment, over two crustal layers, in 2D: the
+# model of layered.toml, 6 km wide. 120 million cell updates: a few seconds on the command
+# line, about three times as long on the web page, which draws it as it goes.
+#
+# Look for: surface waves trapped in the sediments. In the gather they come after the direct
+# P and S waves as a long train fanning out from the source, its longer periods ahead of the
+# shorter ones (dispersion); in the section they ring in the thin top layer and leak S waves
+# into the crust below.
+#
+#   just run examples/layered-2d.toml
+
+[grid]
+points = [241, 1, 81]  # one node along y: 2D, with sources per metre of line along y
+spacing = 25.0         # 4.3 points per shortest S wavelength (800 m/s at 7.5 Hz)
+
+[time]
+duration = 4.0
+
+# A 2D trace's tail never ends, so the time-dispersion transform would need a record well
+# past what is shown (README, "2D runs"); stepping at 0.3 of the stability limit instead
+# keeps the traces and the pictures accurate as they come.
+[scheme]
+remove_time_dispersion = false
+
+[boundary]
+pml_width = 16
+
+[[model.layer]]  # sediments
+top = 0.0
+vp = 2000.0
+vs = 800.0
+rho = 2000.0
+
+[[model.layer]]  # upper crust
+top = 200.0
+vp = 4500.0
+vs = 2600.0
+rho = 2500.0
+
+[[model.layer]]  # lower crust
+top = 1200.0
+vp = 6000.0
+vs = 3460.0
+rho = 2800.0
+
+[[source]]
+position = [3000.0, 0.0, 300.0]
+force = [0.0, 0.0, 1e9]  # peak force per metre of line, N/m, down
+wavelet = { kind = "ricker", frequency = 3.0 }
+
+[receivers]
+components = ["vx", "vz"]
+
+[[receivers.line]]
+from = [400.0, 0.0, 0.0]
+to = [5600.0, 0.0, 0.0]
+count = 209  # one per node between the absorbing layers
+
+[[snapshot]]
+field = "vz"
+plane = "xz"
+at = 0.0
+interval = 0.25
+
+[output]
+dir = "out/layered-2d"

@@ -5479,6 +5479,49 @@ About 5.5 hours on the CPU and 1.6 on the card.
 Gullfaks's model is the maintainer's and stays out of the repository; its runs were the same
 commands on its extrusion (15.6 hours on the CPU, 3.9 on the card).
 
+## 2026-11-29 — Marmousi2's sections run long: the bottom layer's α, and a drift at the source in 3D
+
+**Question.** `examples/marmousi2-2d.toml` (the central 6 km at 25 m in 2D, the transform off,
+$C = 0.3$) drained after its 4 s and then grew again from about 20 s. Where, why, and what
+cures it without spoiling the 4 s traces? The web page lets a visitor run it that long.
+
+**Method.** The M2 review ran it to 60 s with snapshots and varied one thing at a time:
+rigid walls (`pml_width = 0`); the model made constant along z inside the bottom layer, still
+varying along x; the bottom layer homogeneous; `pml_alpha_frequency = 5.0` ($\alpha_{\max} =
+5\pi$ against $1.2\pi$, the source's frequency); `pml_sponge = 0`. The 4 s traces with α at
+5 Hz were compared with the example's and with a reference on a grid 380 nodes wider on each
+side and below (the model padded with its edges). Then `marmousi2-central.toml`, the same
+section in 3D with the transform on, was run to 60 s, and to 30 s with α at 1.2 and 5 Hz.
+
+**Results.** In 2D the largest $|v|$ fell to $5 \times 10^{-4}$ of its peak by 19 s and then
+doubled every 10.9 s, always at $k$ = 132–135, $x$ = 1.0–1.4 km: inside the bottom layer.
+Rigid walls stayed bounded ($6$–$8 \times 10^{-6}$); the model constant along z in the layer
+still grew; the layer homogeneous, or α at 5 Hz, drained to $1.1 \times 10^{-6}$ of the peak
+by 60 s. Without the sponge the left side layer blew up from about 7 s, so the side layers are
+held by the sponge and the bottom one, which has none, is the one with too little α where the
+model varies along it. With α at 5 Hz the 4 s traces move by $6.2 \times 10^{-3}$ of their
+peak ($v_x$; $3.3 \times 10^{-3}$ for $v_z$), and their error against the wider grid is about
+the same ($1.14 \times 10^{-2}$ and $1.01 \times 10^{-2}$ against $8.5 \times 10^{-3}$ and
+$1.08 \times 10^{-2}$). `marmousi2_in_2d_drains_long_after_its_run`: $|v|$ at 60 s
+$3.8 \times 10^{-5}$ m/s before, $5.7 \times 10^{-9}$ after (peak $4.6 \times 10^{-3}$).
+
+In 3D the late field grows too, but otherwise: linearly, from $2 \times 10^{-5}$ m/s at 4 s
+($2.5 \times 10^{-4}$ of the $7.9 \times 10^{-2}$ peak) to $2.6 \times 10^{-4}$ at 60 s, at
+the source in the water (x = 3000 m, z = 25 m, a node above it), not in a layer. α at 5 Hz
+made it faster ($1.5 \times 10^{-4}$ against $5.0 \times 10^{-5}$ at 30 s), and the same run
+recorded for 60 s or 30 s differs long before either ends ($3.5$ against
+$1.7 \times 10^{-5}$ at 9 s): the transform's pre-warped source depends on the record's
+length, so it is the likely driver, perhaps of the fluid's zero-frequency modes.
+
+**Decision.** `marmousi2-2d.toml` sets `pml_alpha_frequency = 5.0`, with a comment. The 3D
+drift is recorded (AGENTS.md), not fixed: it isn't the layers, and over the example's 4 s it
+is $2.5 \times 10^{-4}$ of the peak.
+
+**Reproduce.** `just marmousi2`, then `cargo test --release --test examples
+marmousi2_in_2d_drains_long_after_its_run -- --ignored --nocapture` (about 40 s). For 3D, a
+copy of `marmousi2-central.toml` in `examples/` with `duration = 60.0` and no snapshots: `run`
+prints the largest $|v|$ as it goes.
+
 ## 2026-11-30 — The GPU's kernels through OpenCL
 
 **Question.** `run --gpu` needs an NVIDIA card and CUDA's compiler. Can the same step run on
@@ -5819,6 +5862,79 @@ Round 1 ran these at 346f5a6 under `GLIBC_TUNABLES=glibc.cpu.hwcaps=-FMA,-AVX2`,
 c2, d2) at 30e4144 with `libm` and no tunable, d3 at 7c95fd1. Scripts (`runs.sh`, `runs2.sh`,
 `queue3.sh`), logs and results
 are in gauss's `/srv/data/vibe-rations/out/wt-spread/out/spread/`.
+
+## 2026-12-02 — A run's set-up on a CPU
+
+**Question.** The Plan tab's time estimate (`settings::estimate_time`) added 1 s and 0.18 µs a
+node to every run for its set-up: the host's share of a GPU run's time outside its stepping
+(2026-11-27, "The time step on a GPU"). It counted that for each run inside an inversion too.
+The M3 review found that it doubled small runs' estimates: the sphere's synthetic inversion
+was estimated at 28–29 s and took 15 s. What does a run on a CPU spend outside its stepping?
+
+**Method.** On a cloud container's 4 shared cores (load 0.4–3.5), the release binary of
+`7ca4104`. Each example ran twice in full, and twice with `duration = 0.01` (5–7 steps),
+timed by the wall clock. A full run's time outside the stepping is its wall time less the
+plan's cell updates over the last progress line's Mcell/s; that speed is printed as an
+integer, so the result is good to about ±0.2 s on the 20–40 s runs. A short run's time, less
+its few steps, is the set-up and the outputs. Short runs reach the whole section's 3.94 M and
+19.3 M nodes (`marmousi2/marmousi2.toml`, `whole-true.toml`), too long to run in full here.
+Then the sphere's synthetic pair as the FWI tab makes it (`settings::synthetic` with the
+default truth): `run --shots` of the truth, then `invert` of the start, twice. And the
+explosion's gradient against its own traces, twice.
+
+**Results.**
+
+| Run | Nodes | Wall, in full | Outside the stepping | Wall, 5–7 steps |
+|---|---|---|---|---|
+| `explosion-2d.toml` | 6.8 k | 0.555–0.559 s (13 Mcell/s) | 0.07 s | 0.061 s |
+| `layered-2d.toml` | 19.5 k | 3.24–3.35 s (38–39) | 0.16–0.18 s | 0.062–0.072 s |
+| `marmousi2-2d.toml` | 34 k | 3.82–3.91 s (42–43) | 0.12–0.13 s | 0.070–0.071 s |
+| `explosion.toml` | 0.68 M | 4.78–4.86 s (77–79) | 0.12–0.16 s | 0.27–0.29 s |
+| `layered.toml` | 1.35 M | 20.2–22.2 s (103–113) | 0.31–0.36 s | 0.44–0.47 s |
+| `marmousi2-central.toml` | 1.39 M | 37.8–40.1 s (71–75) | 0.25–0.47 s | 0.38–0.44 s |
+| `marmousi2/marmousi2.toml` | 3.94 M | | | 1.56–1.60 s |
+| `marmousi2/whole-true.toml` | 19.3 M | | | 3.83–4.04 s |
+
+The short runs' few steps take 0.06–0.1 s on the smaller 3D grids, 0.3 s on 3.94 M nodes
+and about 1.2 s on 19.3 M. So the set-up is about 0.2 s on 0.68 M nodes, 0.3–0.4 s on
+1.35–1.39 M, 1.3 s on 3.94 M and 2.7 s on 19.3 M: roughly 0.1–0.2 s plus 0.13–0.33 µs a
+node. The dev container's Marmousi2 bench (2026-11-20) gives 0.3–0.4 s on the central part
+and 1.8–1.9 s on the whole section's 3.94 M nodes. The review measured 0.13–0.24 s on four
+of these examples on the same kind of machine.
+
+The sphere's pair has 29,952 nodes, 213 steps, 2 shots and 5 iterations with the forward
+wavefield rebuilt. The truth's shots took 0.39–0.46 s (34–41 Mcell/s) and the inversion
+10.96–11.01 s. The review's 15.17 s and 0.59 s came with the machine busier (`layered.toml`
+at 75–76 Mcell/s). The inversion's work is 72.6–79.6 forward runs ($4.6$–$5.1 \times 10^8$
+cell updates). At the 34–41 Mcell/s its shots reached, that is 11.3–15 s of stepping alone,
+so its 22 runs inside need next to no set-up: a grid this small steps slower, as 2D grids
+do. The explosion's gradient took 16.2–16.9 s, 4.05–4.1 of its forward runs (4.0–4.1 s,
+quiet).
+
+**Decision.** A CPU run's set-up is now 0.2 s and 0.18 µs a node. The per-node figure is the
+GPU entry's, inside the range measured here. A forward run on a GPU keeps 1 s and 0.18 µs a
+node, and its 0.33 s start. An inversion's runs inside it are counted at the CPU's figure: on
+a grid as small as the sphere's, that stands for its slower stepping. With the 3D speeds
+measured here as a profile (71–113 Mcell/s at order 8), the estimates against what the runs
+took:
+
+| Run | Estimate | Was | Took |
+|---|---|---|---|
+| the sphere's inversion | 8.6–11.7 s | 26–29 s | 10.96–11.01 s |
+| the sphere's truth, `--shots` | 0.52–0.59 s | 2.1–2.2 s | 0.39–0.46 s |
+| `explosion.toml` | 3.6–5.5 s | 4.4–6.3 s | 4.0–4.9 s |
+| the explosion's gradient | 14.9–26.0 s | 15.7–26.8 s | 16.2–16.9 s |
+| `layered.toml` | 20.3–32.1 s | 21.1–32.9 s | 20.2–22.2 s |
+| `marmousi2-central.toml` | 25.4–40.1 s | 26.2–40.9 s | 37.8–40.1 s |
+
+The two that fall just outside, by 0.13 s and 0.02 s, ran at the profile's own extremes.
+`settings::tests::times_the_sphere_inversion_as_it_took` holds the sphere's two rows.
+
+**Reproduce.** In a scratch directory with `examples/marmousi2` and its `25m` linked in,
+copies of the examples with `duration = 0.01`, and `vibe-rations plan` for the cell updates.
+The pair is the FWI tab's two files (Download them), or `settings::synthetic` of
+`examples/sphere-inversion.toml` with `settings::default_truth`. Run `run --shots --out
+observed` of the truth, then `invert` of the start.
 
 ## Open questions
 

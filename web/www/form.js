@@ -4,15 +4,22 @@
 // the chosen source), data-inversion (a key of [inversion]) and data-range (an [inversion]
 // range).
 
-import { editConfig, readSettings } from "./config.js";
+import { editConfig, readSettings, to2d, to3d } from "./config.js";
 import { $, el, formatLength } from "./util.js";
 
 let current = null;
 let source = 0;
-let hooks = { text: () => "", change: () => {}, info: () => null };
+// The nodes across y a configuration had before the 2D switch made it 2D, to go back to; with
+// none (a 2D example), going 3D takes as many as the smaller of x and z. to3d raises either to
+// what leaves room between the absorbing layers across y.
+let nyBefore = null;
+let hooks = { text: () => "", change: () => {}, info: () => null, plan: () => null, switched: () => {} };
 
 /// Binds the controls. `text()` is the configuration being edited, `change(text)` takes the
-/// edited text, and `info()` is the applied run's info (for its time step), if any.
+/// edited text, `info()` is the applied run's info and `plan()` the plan of the text as it
+/// stands (for their time steps), if any, and
+/// `switched(before, after)` follows the 2D switch's change of the configuration (the FWI
+/// tab's true model goes with it).
 export function initForm(h) {
   hooks = h;
   for (const input of document.querySelectorAll("[data-path]")) {
@@ -69,18 +76,23 @@ export function initForm(h) {
       apply([...inversionSection(), { path: "inversion.parameters", value: picked }]);
     });
   }
+  $("#two-d").addEventListener("change", (e) => switchDimensions(e.target.checked));
   $("#layer-add").addEventListener("click", addLayer);
   $("#sphere-add").addEventListener("click", addSphere);
+  // Disabled until there is a configuration to show: an edit needs one to write into.
+  refreshForm(hooks.text());
 }
 
-/// Shows what `text` sets; a configuration that doesn't parse leaves the form as it was,
-/// disabled, with the reason.
+/// Shows what `text` sets; a configuration that doesn't parse (or none) leaves the form as it
+/// was, disabled, with the reason.
 export function refreshForm(text) {
   let s;
   try {
     s = readSettings(text);
   } catch (e) {
-    $("#settings-error").textContent = `The form follows the configuration once it reads: ${e.message ?? e}`;
+    $("#settings-error").textContent = text.trim()
+      ? `The form follows the configuration once it reads: ${e.message ?? e}`
+      : "The form follows the configuration once there is one: write it in the Configuration (TOML) box below, or choose an example";
     $("#settings-error").hidden = false;
     setDisabled(true);
     return null;
@@ -95,6 +107,35 @@ export function refreshForm(text) {
 
 /// The settings last read.
 export const settings = () => current;
+
+/// A configuration of its own (an example chosen): what the form remembered of the one
+/// before (the source shown, the nodes across y before a 2D switch) goes.
+export function newConfiguration() {
+  source = 0;
+  nyBefore = null;
+}
+
+/// The 2D switch: one node across y and every y at 0, or back to 3D with every y in the
+/// middle of the grid (config.js's to2d and to3d, comments kept).
+function switchDimensions(flat) {
+  const [nx, ny, nz] = current.grid.points;
+  let text;
+  try {
+    if (flat) {
+      text = to2d(hooks.text());
+      nyBefore = ny;
+    } else {
+      text = to3d(hooks.text(), nyBefore ?? Math.min(nx, nz));
+    }
+  } catch (e) {
+    $("#settings-error").textContent = String(e.message ?? e);
+    $("#settings-error").hidden = false;
+    return fill();
+  }
+  const before = hooks.text();
+  hooks.change(text);
+  hooks.switched(before, text);
+}
 
 function setDisabled(disabled) {
   for (const e of document.querySelectorAll("#settings input, #settings select, #settings button, #fwi .grid2 input, #fwi .grid2 select, #fwi .check-line input, #fwi-parameters input")) {
@@ -185,8 +226,9 @@ function editRange(input) {
 function switchTimeStep(mode) {
   const t = current.time;
   if (mode === "dt") {
-    // Start from the step the applied run takes.
-    const dt = t.dt ?? hooks.info()?.dt;
+    // Start from the step the configuration takes as it stands (its plan), or else the
+    // applied run's.
+    const dt = t.dt ?? hooks.plan()?.dt ?? hooks.info()?.dt;
     $("#dt-field").hidden = false;
     $("#courant-field").hidden = true;
     if (dt) apply([{ path: "time.dt", value: +dt.toPrecision(4) }, { path: "time.courant", value: null }]);
@@ -215,7 +257,8 @@ function addSphere() {
   const { points, spacing } = current.grid;
   const extent = points.map((n, a) => (n - 1) * spacing[a]);
   const center = extent.map((e) => round(e / 2));
-  const radius = round(Math.min(...extent) / 8);
+  // A 2D grid has no extent across y: its sphere is a disc, sized by x and z.
+  const radius = round(Math.min(...extent.filter((_, a) => points[a] > 1)) / 8);
   const layers = current.model.layers;
   const at = [...layers].reverse().find((l) => l.top <= center[2]) ?? layers[0];
   apply([
@@ -238,8 +281,12 @@ function fill() {
     setValue(input, v);
   }
   const [nx, ny, nz] = s.grid.points;
+  const flat = ny === 1;
+  $("#two-d").checked = flat;
   const ext = s.grid.points.map((n, a) => formatLength((n - 1) * s.grid.spacing[a]));
-  $("#grid-extent").textContent = `${ext.join(" × ")}, ${(nx * ny * nz / 1e6).toFixed(2)} M nodes`;
+  $("#grid-extent").textContent = flat
+    ? `${ext[0]} × ${ext[2]} (x × z), ${(nx * nz / 1e3).toFixed(1)} k nodes`
+    : `${ext.join(" × ")}, ${(nx * ny * nz / 1e6).toFixed(2)} M nodes`;
 
   // The time step: a Courant fraction (empty for the default) or dt.
   const mode = s.time.dt != null ? "dt" : "courant";
@@ -309,30 +356,46 @@ function fill() {
 }
 
 /// Table rows of number inputs, one per entry, with a remove button where `removable(i)`
-/// gives the path to remove.
+/// gives the path to remove. `cells(entry, i)` gives each input's [path, value, index]. Rows
+/// that are already there are updated in place, so the input being typed in, and the focus,
+/// stay put: an edit rewrites the text, which fills the form again.
 function fillRows(table, entries, cells, removable) {
   const body = $(`${table} tbody`);
-  body.replaceChildren(
-    ...entries.map((entry, i) => {
-      const inputs = cells(entry, i).map(([path, v, index]) => {
-        const input = el("input", { type: "number", step: "any", value: v });
-        input.addEventListener("change", () => {
-          const value = number(input);
-          if (value === null) return fill();
-          if (index === undefined) return apply([{ path, value }]);
-          // One coordinate of a sphere's centre.
-          const center = [...entry.center];
-          center[index] = value;
-          apply([{ path, value: center }]);
-        });
-        return el("td", {}, [input]);
-      });
-      const path = removable(i);
-      const remove = el("button", { textContent: "×", title: "Remove", disabled: !path });
-      remove.addEventListener("click", () => path && apply([{ path, value: null }]));
-      return el("tr", {}, [...inputs, el("td", {}, [remove])]);
-    }),
-  );
+  const rows = entries.map((entry, i) => ({ entry, cells: cells(entry, i), remove: removable(i) }));
+  const fits = (tr, row) => tr.querySelectorAll("input").length === row.cells.length;
+  if (body.rows.length !== rows.length || ![...body.rows].every((tr, i) => fits(tr, rows[i]))) {
+    body.replaceChildren(...rows.map((row) => tableRow(row.cells.length)));
+  }
+  rows.forEach((row, i) => {
+    const tr = body.rows[i];
+    tr.row = row;
+    tr.querySelectorAll("input").forEach((input, c) => setValue(input, row.cells[c][1]));
+    tr.querySelector("button").disabled = !row.remove;
+  });
+}
+
+/// A row of `n` number inputs and a remove button, acting on the entry fillRows gives it.
+function tableRow(n) {
+  const tr = el("tr");
+  const inputs = Array.from({ length: n }, (_, c) => {
+    const input = el("input", { type: "number", step: "any" });
+    input.addEventListener("change", () => {
+      const { entry, cells } = tr.row;
+      const [path, , index] = cells[c];
+      const value = number(input);
+      if (value === null) return fill();
+      if (index === undefined) return apply([{ path, value }]);
+      // One coordinate of a sphere's centre.
+      const center = [...entry.center];
+      center[index] = value;
+      apply([{ path, value: center }]);
+    });
+    return el("td", {}, [input]);
+  });
+  const remove = el("button", { textContent: "×", title: "Remove" });
+  remove.addEventListener("click", () => tr.row.remove && apply([{ path: tr.row.remove, value: null }]));
+  tr.append(...inputs, el("td", {}, [remove]));
+  return tr;
 }
 
 function setValue(input, v) {

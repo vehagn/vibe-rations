@@ -59,6 +59,18 @@ fail the same way; a real browser doesn't.
   `live`, `npy`, `estimate`, and the inversion's `invert`, `stopInversion`,
   `resumeInversion`, `inversionView`, `modelNpy`; `attach` for the server). Change worker.js
   and remote.js together. A `frame` without a section is progress only (live pictures off).
+  remote.js serialises run and pause, answers a 409 with the run's state, follows runs and
+  sends run and pause through a dropped connection with `reconnecting` and backoff, and
+  drops statuses that are out of date (the `web-app` skill);
+  `web/e2e/server.test.mjs` drives the page against `target/release/vibe-rations serve`.
+- **tiny_http's connection pool loses wake-ups** (AGENTS.md, Notes, "Remote runs"): a page
+  load's burst of connections can leave a file waiting until another connection closes, on
+  idle cores too (a woken thread that hasn't run yet still counts as idle; a fresh server's
+  first load stalled in about 1 of 4). Not fixed yet. The server test opens 16 connections
+  one at a time first, each once the one before is answered, which grows the pool by 12
+  threads every time (a burst of 16 grew nothing in 7 of 50 and stalled after those). The
+  fix is the server's: `if waiting <= queue.len()` in `TaskPool::spawn` (a patched pool), or
+  another HTTP server (M6).
 - **Inversions are runs of `kind=inversion`** (`POST /api/runs?kind=inversion`, then
   `PUT …/files/truth.toml`, then `start`): `Status::inversion` has `InversionView::status`,
   `step`/`total_steps` count units (shots, the start, iterations), `GET …/model` draws the
@@ -73,10 +85,46 @@ fail the same way; a real browser doesn't.
   (not `.state.lock()`), so requests take turns with the scheduler: std's Mutex isn't fair.
   Status must answer in milliseconds during a run; check it with curl's
   `-w "%{time_starttransfer}"` against a headless run.
+- **A panic in a request answers 500 and the server carries on** (`guarded` around `route`;
+  every lock through `lock`/`try_lock`, which take a poisoned mutex back). Requests only
+  draw, read or replace what a run holds, so a panic leaves it whole; with `.lock().unwrap()`
+  one bad picture (a 2D grid's xy section, once) stopped its run for good. Don't unwrap a
+  lock in server.rs.
+- **Pictures take a colour map** (`?map=classic|dark|grey` on `section`, `gather` and
+  `model`, classic by default, 400 for another; `image::Map`), as the browser's solver's
+  `section`, `gather` and `picture` take it: the page asks for the one its theme shows.
 - **Headless is inferred, not set:** a run is watched while picture requests (`section`,
   `gather`) keep coming, within `WATCH_WINDOW`. Don't add a flag clients must remember to
   clear.
 - **Results must match local runs bit for bit** (`a_remote_run_gives_what_a_local_one_does`).
+- **`POST /api/plan` plans what it is sent** (`memory::preview`, as `plan --json`):
+  the TOML as the body, or `multipart/form-data` (a browser's `FormData`, `curl -F
+  config=@run.toml -F 'm/vp.npy=@vp.npy'`) with the TOML in a part named `config` and each
+  model file in a part named as the TOML names it. It never reads the server's own disk
+  (`/api/estimate` resolves model files against `--data`, so fails for them) and allocates
+  no run, so it answers for runs larger than the server; 400 in set-up's words for one that
+  can't run, a model file missing (rho's too), or a form that doesn't parse.
+  `server::multipart` reads the form as it arrives, each part straight into its own buffer
+  (a 549 MiB form peaked at 921 MiB: the form, then vp and vs decoded). Bodies over
+  `server::PLAN_LIMIT` (1 GiB) get 413: before reading when Content-Length says so (curl,
+  waiting on `Expect: 100-continue`, sends nothing), else once the limit is passed. The
+  page itself plans on its own thread (the same `memory::preview`, model files from the
+  examples or opened by the visitor) and measures the run's memory against `/api/info`'s
+  `available`; `/api/estimate` stays for its inversions.
+- **The page writes the commands for a run server** (its Plan tab, Where: A run server,
+  the default when `vibe-rations serve` served it; `settings::commands` in
+  `web/src/settings.rs`): the server started as `just remote-up HOST` starts it, written
+  out (`ssh HOST '…; docker start vibe-rations 2>/dev/null || docker run … -p
+  127.0.0.1:PORT:8088 …'`, so the steps and a bundle's run.sh need no checkout, and a
+  `port` is published), `id=$(vibe-rations run --remote HOST --detach F)`, then `remote HOST
+  list|attach|fetch|cancel "${id:?…}"` (copied into a shell that didn't start the run,
+  bash says the id isn't set; the CLI refuses an empty id, naming `remote HOST list`),
+  attach and fetch with `--out out/NAME` as over SSH (not `out/<id>`), and the tunnel as `just tunnel` opens it (`ssh -N -L 8089:127.0.0.1:PORT`);
+  `--gpu`, `--shots`, gradients and inversions over SSH in tmux instead (`--remote`
+  conflicts with the first two, and takes forward runs only). With threads it writes the
+  server's own line, `ssh HOST '… docker run … ghcr.io/vehagn/vibe-rations:main --threads N
+  serve …'`. Change `remote-up`'s or `tunnel`'s line or the image and those lines (`IMAGE`)
+  together; a test reads the Justfile to hold them alike.
 - A run's directory: `config.toml`, model files at their configured relative paths,
   `status.json`, `out/` (what `write_outputs` writes, plus `snapshots/`).
 
@@ -84,4 +132,6 @@ fail the same way; a real browser doesn't.
 
 `cargo test --release --test remote` starts real server processes on free ports: remote vs
 local traces, model-file uploads, pause/resume, reattach from a second connection, deletion,
-refusals, and a restart.
+refusals, a restart, a 2D run's one-node-thick planes drawn while it carries on, and plans:
+sent as text or a form with model files, bad input refused, a 67 MiB form planned, and a 413
+before the body.

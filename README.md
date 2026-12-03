@@ -35,9 +35,10 @@ Then, in the container:
 | `just unit` | Unit tests, the CLI tests and the examples check (seconds) |
 | `just physics` | Whole simulations against analytic answers, printing misfits (~20 s) |
 | `just test` | All tests, optimised |
-| `just lint` | rustfmt and clippy with `-D warnings` |
+| `just lint` | rustfmt and clippy with `-D warnings`, and a check that versions pinned in several files agree |
 | `just ci` | Lint, then all tests: what must pass before a commit |
-| `just check <config>` | Sets a run up without running it: grid, time step, accuracy, memory |
+| `just plan <config>` | Plans a run without setting it up, however large: grid, time step, accuracy, warnings, the memory of each way to run it, what it writes (see "Memory"); `--json` for programs |
+| `just check <config>` | Sets a run up without running it (allocating it): grid, time step, accuracy, memory |
 | `just memory <config>` | The memory a run needs, part by part, without setting it up (see "Memory"); `--gradient` or `--invert` for those runs |
 | `just remote-up <host>`, `just tunnel <host>` | On the host: start the solver server on a remote machine, and reach it (see "Remote runs") |
 | `just run <config>` | Runs a simulation; `--shots` fires the sources one at a time, into `shot-NNN/`; `--gpu` steps it on a GPU (see "Speed") |
@@ -67,6 +68,15 @@ It is ad-hoc signed by the linker and needs macOS 11 or later. On macOS, `run` a
 check a run against the memory `vm_stat` reports free or reclaimable, as they check
 `MemAvailable` on Linux.
 
+**On any other machine** (a workstation, a GPU server reached over SSH: where the web page's
+Plan tab and its bundles' `run.sh` call `vibe-rations`), install the command line from the
+checkout with Rust's `cargo`, onto `~/.cargo/bin`, which must be on the `PATH` that a
+non-interactive SSH shell gets too:
+
+```bash
+cargo install --locked --path .   # --gpu included: it finds CUDA on the machine when it runs
+```
+
 Working on the code with an agent: [AGENTS.md](AGENTS.md) has the conventions and the
 notes behind the numerics, and `.claude/skills/` has task guides.
 
@@ -74,18 +84,56 @@ notes behind the numerics, and `.claude/skills/` has task guides.
 
 The same solver, compiled to WebAssembly, runs in the browser: pick an example or edit its
 TOML, run and pause, and watch a section of any field on any plane while the gather fills in.
+The page opens on the 2D explosion, which plays by itself (opened in a tab behind another,
+once it is looked at); so does any example this small (2D,
+or under $5 \times 10^8$ cell updates), unless the browser asks for reduced motion or the
+address has `?autoplay=0`. Small runs are paced to play over about 8 seconds (60 pictures a
+second at most) rather than flash past; one that takes longer by itself isn't slowed, and with
+**Live pictures** off they run flat out. A play button sits over the section before a run
+starts (in its corner, off the picture, once it is paused), Space starts and pauses, and on a
+phone a bar at the bottom of the screen keeps play, progress and time at hand. While a run is paused, or once it is done, a scrubber under the section goes
+back through its pictures (the time, step and a line across the gather follow it) and
+**Loop** plays them round; Run or Resume goes back to the run as it stands. The page keeps
+about 256 MB of pictures, every other one once that is full, so the whole run stays covered;
+they are pictures, so a change of view starts them afresh. On a dark page (the system's dark
+mode) the pictures are drawn in a dark colour map, blue and red out of the panel's own colour,
+rather than the command line's blue, white and red. The list of examples gives each one's
+size ("Explosion 2D · 6.8 k nodes · 1.19 MiB"; the memory of one whose model is in files
+once it has been set up), and an example says what to look for in its run (its `# Look for:`
+paragraph; on a phone its first words come under the picture). The section's title says what
+it shows in words, "Explosion 2D · vertical velocity (vz) on the x–z plane", and the time of
+the picture beside it.
 The visitor's computer does all the work, in a Web Worker; the server only hands out files,
-so it costs next to nothing to host.
+so it costs next to nothing to host. **Open files…** (or a drop anywhere on the page) takes
+your own configuration (`.toml`) and its model files (`.npy`, matched to the paths it names by
+their file names; others are left): it is set up as an example is, listed under "Yours", and
+nothing of it is sent anywhere. Model files opened over an example take its own's place, and
+the run is set up again from them, until the example is chosen again or **Forget them**. The
+**Plan** tab's **Download bundle (.zip)** takes a run away: the
+configuration, its model files at their paths, `run.sh` with the steps chosen, and a README of
+its plan, what it writes and how long it takes.
 
 The configuration's TOML is the whole story, and four tabs work on it:
 
-- **Run**: run, pause, the section, the gather, the run's grid and accuracy, downloads.
+- **Run**: run, pause, run again once done, the section (with its colour scale, what red
+  and blue mean for the field, and a key to the source, receivers, absorbing layers and
+  faster rock), the gather, the run's grid and accuracy, downloads. A 2D run says so, shows
+  its $x$–$z$ plane alone (in the FWI tab's pictures too), and marks $v_y$ as SH (still
+  unless a force along $y$ drives it).
 - **Settings**: the common settings as controls that write into the TOML, keeping its
   comments: grid points and spacing, duration, a Courant fraction or a fixed $\Delta t$,
   stencil order, Taylor or optimised coefficients, the time-dispersion transform, absorbing
   layers, free surface, record interval, each source's position and wavelet, the recorded
-  components, and the model's layers and spheres. Edits show **Apply**/**Revert** until applied;
-  the memory line follows them.
+  components, and the model's layers and spheres; a **2D** switch makes the run the $x$–$z$
+  plane through the sources, with the time-dispersion transform off (a 2D trace's tail never
+  ends: below, "2D runs"), and back (with the nodes across $y$ it had, or as many as the
+  smaller of $x$ and $z$, at least as many as leave room between the absorbing layers, every
+  $y$ in their middle, and the transform on again), taking the **FWI** tab's true model along.
+  Edits show **Apply**/**Revert** until applied
+  (edits to the inversion alone need none, and **Revert** keeps them); the memory line follows
+  them, planned on the page's own thread as `vibe-rations plan` plans (model files and all),
+  and says why when the configuration as typed can't run. After a configuration that fails to set up, **Revert** sets up the last one that
+  worked, with its example and file name.
 - **FWI**: an inversion of synthetic data. The configuration's model is where it starts, a
   true model (TOML layers and spheres; by default the start with a faster sphere below the
   sources) makes the observed traces, and each source is a shot. The controls are `[inversion]`'s
@@ -95,24 +143,73 @@ The configuration's TOML is the whole story, and four tabs work on it:
   and the model, its update, the true update and $-\nabla\chi$ for $v_p$, $v_s$ or $\rho$ on any
   plane. `examples/sphere-inversion.toml` takes about a minute in a browser. A gradient needs
   about 25 times a forward run's memory, and a browser gives WebAssembly 4 GiB, so larger
-  inversions belong on a run server (below).
-- **Command**: the command lines that run the configuration without the page (`vibe-rations
-  run`, `check`, `just run`, `run --remote … --detach`, and `remote … attach|fetch` for the
-  run on the page's server), with Copy buttons and a download of the TOML; for the inversion,
-  its start and truth as two files with the same time step, layers and coefficients, and the
-  commands that make the observed traces from the truth and invert them (`run --shots`, then
-  `invert`), which give what the page gives.
+  inversions belong on a run server (below); for one over the limit, or with its model in
+  files (which the browser's inversions can't read), the tab says so at its top, holds
+  Invert and Gradient back, and offers to load the sphere-inversion example instead.
+- **Plan**: the configuration as it is edited, planned without setting it up, whatever its
+  size (one far beyond a browser too), as `vibe-rations plan` plans it: **Accuracy** (points
+  per shortest wavelength against the minimum for its order and coefficients, the time step
+  as a share of the stable one, the steps, the waves and the grid), **Memory** (a bar for
+  each place it could run: this browser (a forward run, as the page sets it up), the page's
+  run server, the machine chosen, a GPU's 8 GiB for forward runs where the place can have
+  one; red where it doesn't fit), **Time** (a range on the machine chosen:
+  a workstation CPU, the dev container, an Apple-silicon laptop, a consumer GPU, or this
+  browser at the speed its own 3D runs reached, kept per thread count) and **Disk** (what
+  the way chosen writes: a forward run's files, once or per shot, with a gradient's three
+  arrays, or the model an inversion ends with; and what comes back from another machine).
+  Choose the way to run it
+  (a forward run, each source as a shot, a gradient by strategy, the inversion) and where
+  (this computer, a Mac natively under `caffeinate -i`, the dev container, a run server,
+  over SSH in `tmux`, over SSH on a GPU), and it lists the steps, grouped prepare, plan,
+  run, follow and fetch, each with a Copy button and its warnings (more memory than the
+  machine has, `--gpu` taking forward runs only), and copies them all as a bash script.
+  `--gpu`, `--shots`, gradients and inversions can't go through a run server, so for one
+  they go over SSH. Over SSH the configuration is copied to the top of the run's directory
+  there (`vibe-rations/<name>`), its model files at their paths beside it, and planned there
+  (that machine's memory; a `vibe-rations` missing from its `PATH` shows at once); the run's
+  output and exit status stay in `out/<name>/output.log` and `exit-status` there, the wait
+  fails with the end of that output if the run failed, and the steps run again wait for the
+  run already started instead of starting another. A run server is started as `just
+  remote-up` starts it, written out, so the steps need no checkout, on the port given, with
+  `--threads` on the line that starts it; its run's results come back into `out/<name>`, as
+  over SSH, and a line naming the run (`"${id:?…}"`) copied into a shell that didn't start it
+  says so (`vibe-rations remote HOST list` shows the ids). A gradient or an inversion reads
+  observed traces no step makes: its step says so, and a gradient's run is left out of a
+  script until its traces' directory is named (File and flags, Observed traces). A Mac or the
+  dev container runs from the checkout's root, so an example as the page serves it is named
+  `examples/<file>` there; edited, or the visitor's own, its plan step says to put it there.
+  The page's own run on its server can be followed or fetched. For the inversion it gives its start and
+  truth as two files with the same time step, layers and coefficients, and the commands that
+  make the observed traces from the truth and invert them (`run --shots`, then `invert`),
+  which give what the page gives.
+  The steps, times and memory come from `settings.rs` (`commands`, `script`,
+  `estimate_time`), natively tested: the page only shows them.
 
 ```bash
 just in web     # build web/dist in the dev container
 just serve      # on the host: http://localhost:8088, with the production server and headers
 ```
 
+Without Docker, `node web/e2e/serve.mjs --port 8088` serves `web/dist` with the same
+headers (`--plain` without the isolation ones). The page has tests of its own, outside the
+dev container, which has no Node: `just web-test` runs Node unit tests of its helpers and of
+what the WebAssembly hands it, and `just web-e2e` also drives the built page in headless
+Chromium through Playwright (installed globally: `npm install --global playwright@1.63.0`,
+then `playwright install chromium`), checking threads, a run, a pause, its replay, errors,
+the commands, a phone's width, the list of examples and every example, and what has gone wrong before (quick presses, a solver
+that dies, files that don't arrive), with screenshots in `web/e2e/out/`. CI runs both when
+the page or the solver changes.
+
 When the page is cross-origin isolated (the server sends `Cross-Origin-Opener-Policy:
 same-origin` and `Cross-Origin-Embedder-Policy: require-corp`), the solver runs rayon on one
-Web Worker per core; otherwise it runs on one thread. `?threads=N` picks the number, and
-`?example=layered` an example. Measured on a 10-core Apple Silicon Mac with the explosion
-example: one thread 51 Mcell/s, ten threads 234 Mcell/s.
+Web Worker per core; otherwise it runs on one thread. A solver that breaks (WebAssembly that
+traps) is replaced by a new one, which sets up the configuration again. `?threads=N` picks the number, and
+`?example=layered` an example. An example starts on the plane, field and position of its
+first snapshot (`layered`: $v_z$ at the surface), the $x$–$z$ plane through the source
+without one. Measured on a 10-core Apple Silicon Mac with the explosion
+example: one thread 51 Mcell/s, ten threads 234 Mcell/s. The 2D examples (`explosion-2d`,
+first in the list, `layered-2d` and `marmousi2-2d`) take from 6 million to 160 million cell
+updates: seconds even on one thread.
 
 An example may take its model from `.npy` files (`[model.files]`): `web/build.sh` copies them
 next to it, and the page fetches them, so the browser, which has no files, gets them as the
@@ -135,9 +232,10 @@ The threaded build needs a std built with atomics, so it uses a pinned nightly t
 
 ## Configuration
 
-A run is one TOML file; `examples/` has annotated ones. Unknown keys are errors, so typos
-don't pass silently. Positions are in metres from the first node, $z$ points down, and with
-a free surface $z = 0$ is the surface.
+A run is one TOML file; `examples/` has annotated ones, each saying what to watch for in a
+`# Look for:` paragraph. Unknown keys are errors, so typos don't pass silently. Positions
+are in metres from the first node, $z$ points down, and with a free surface $z = 0$ is the
+surface.
 
 | Section | What it sets |
 |---|---|
@@ -172,7 +270,13 @@ on it unchanged. P-SV and SH separate: $v_y$, $\sigma_{xy}$ and $\sigma_{yz}$ st
 unless a force along $y$ drives them. A 2D trace's tail never ends, so with the
 time-dispersion transform (the default) record past the time that matters: the transform
 works on the whole record, and cutting it while the tail is still loud spreads error across
-the trace (see the research log's "A 2D solver").
+the trace (see the research log's "A 2D solver"), or turn it off
+(`remove_time_dispersion = false`, stepping at 0.3 of the limit), which also keeps the
+snapshots free of time error. The 2D examples do that, and each runs in seconds:
+`examples/explosion-2d.toml` (explosion.toml's vertical section, 6.8 k nodes and 927
+steps to 0.6 s, when the last waves are in the absorbing layers; first in the web page's list), `examples/layered-2d.toml` (a force under soft sediments
+over two crustal layers: surface waves trapped in the sediments, dispersed in the gather)
+and `examples/marmousi2-2d.toml` (Marmousi2's central 6 km, below).
 
 ## Output
 
@@ -292,8 +396,34 @@ weight = 0.01   # far below the P waves' amplitude over the later waves', or tho
 
 ## Memory
 
-`just memory <config>` (`vibe-rations memory`) works out what a run needs without building
-it, so a model of any size gets an answer at once:
+`just plan <config>` (`vibe-rations plan`) plans a run without building it, so a model of
+any size gets an answer at once: what `check` would print (the grid, the time step against
+its limit, points per wavelength against the fewest its order wants, the warnings), then
+the memory of each way to run it, marked where it is more than this machine has, and what
+it writes:
+
+```
+memory     170 MiB  run
+          4.56 GiB  gradient
+          2.44 GiB  gradient --reconstruct
+                 –  gradient --surface: refused, the surface 4 nodes in from the layers leaves no room inside along y
+           215 MiB  run --gpu: on the GPU, at most
+            15 GiB  available now
+disk      8.61 MiB  run writes, at most: traces 3.11 MiB, gathers 2.34 MiB, snapshots 3.16 MiB, run.json 1.96 KiB
+```
+
+That is `examples/marmousi2-central.toml`. With several sources it adds `run --shots` (one
+shot at a time), and with an `[inversion]` both ways of inverting. What a run would refuse
+has no figure but says why, as above: a surface with no room inside the layers (every 2D grid,
+and Marmousi2's thin slices), or an `[inversion]` that `invert` refuses (the run itself takes
+no notice of it). On the GPU the run holds
+its wavefield, material and layers there, and up to 64 MiB of the receivers' readings before
+it fetches them. The traces' and `.npy` snapshots' sizes are exact; PNGs are counted
+uncompressed, which they seldom come near. `--json` prints it all for programs
+(`memory::Preview`): the web page's plan and the server's `POST /api/plan` give the same.
+`check` is unchanged: it sets the run up, and so refuses one larger than the machine.
+
+`just memory <config>` (`vibe-rations memory`) itemises one of them, part by part:
 
 ```
       14 GiB  wavefield: 9 arrays on the padded grid
@@ -340,8 +470,9 @@ a real inversion.
 
 `run`, `check`, `gradient` and `invert` refuse a run that needs more than the machine has available
 (Linux's `MemAvailable`, or a container's memory limit) before allocating anything. The web
-app shows the estimate under the configuration as it is edited, and refuses runs above the
-4 GiB a browser gives WebAssembly; the server below has no such limit.
+app shows the estimate under the configuration as it is edited, against the limit it refuses
+runs above: the 4 GiB a browser gives WebAssembly, less 128 MiB for the program. It writes no
+snapshots, so a volume snapshot costs it nothing. The server below has no such limit.
 
 ## Speed
 
@@ -547,9 +678,11 @@ done, step, speed and time left. To fire a run off and come back later:
 
 ```bash
 vibe-rations run big.toml --remote me@bigbox --detach      # prints the run's id
-vibe-rations remote me@bigbox list                          # progress and time left
+vibe-rations remote me@bigbox list                          # the ids, progress and time left
 vibe-rations remote me@bigbox fetch big-1795190000-1a2b     # its results, once done
 ```
+
+`attach` and `fetch` write into `out/<the run's id>` unless given `--out`.
 
 The destination can be anything `ssh` accepts, or a URL (`--remote http://localhost:8089`)
 for a tunnel opened another way. In the dev container, which has no SSH keys, open the tunnel on the
@@ -566,10 +699,22 @@ and open http://localhost:8089. **Compute** chooses between the server and this 
 With the server chosen, the FWI tab's inversions run there too, each a run of its own that
 outlasts the page; attaching to one brings back its start, true model, misfits and pictures,
 and `vibe-rations remote … attach|fetch` fetch its model and `inversion.json` like `invert`'s.
-A run started from the page keeps going when the page is closed. The memory line shows what
-the server has available. Turning **Live pictures** off leaves progress only: the page asks
+A run started from the page, named after the Plan tab's file, keeps going when the page is
+closed; when the connection drops, the page says "Reconnecting…" and picks the run up again
+once the server answers. The memory line shows what the run needs there, planned on the
+page (model files included), against what the server has available. Turning **Live pictures** off leaves progress only: the page asks
 for the run's status every 2 s instead of a section and a gather five times a second, which
-matters over a slow link; in the browser, the solver stops drawing.
+matters over a slow link; in the browser, the solver stops drawing. A page in a tab that
+can't be seen does the same until it is shown again.
+
+**Plans.** `POST /api/plan` answers as `vibe-rations plan --json` does, setting nothing up,
+so it plans runs larger than the server: send the TOML as the body (`curl --data-binary
+@run.toml localhost:8089/api/plan`), or a form with the TOML in a part named `config` and
+each model file in a part named as the TOML names it (`curl -F config=@run.toml -F
+'m/vp.npy=@m/vp.npy' -F 'm/vs.npy=@m/vs.npy' -F 'm/rho.npy=@m/rho.npy' …`). It never reads
+the server's own files. It holds what it is sent in memory while it plans, up to 1 GiB;
+more gets a 413, which curl gets before it has sent anything. Plan a larger model where its
+files are, with `vibe-rations plan`.
 
 **Headless runs.** The server counts a run as watched while someone asks for its pictures,
 and as headless once nobody has for 5 s: runs from the command line, and from the page with
@@ -580,7 +725,8 @@ times a second: about 12% less time, and next to nothing over the network.
 
 **The API** is plain HTTP and JSON (listed in `src/server.rs`): create a run from a
 configuration, upload its model files, start, pause, resume or delete it, read its status,
-draw sections and gathers as PNG, and fetch its traces and outputs. An inversion is a run
+draw sections and gathers as PNG (in a colour map, `?map=classic`, `dark` or `grey`), and
+fetch its traces and outputs. An inversion is a run
 with `kind=inversion` and a `truth.toml`; it steps a unit of work at a time (a shot of
 observed traces, the start, an iteration), pauses between units, and draws its model,
 update and gradient as PNG. Each run keeps its
@@ -601,9 +747,11 @@ just in marmousi2                                 # once
 just in run examples/marmousi2/marmousi2.toml     # about a minute
 ```
 
-Two of them run in the web page too, which the image build includes them in:
+Three of them run in the web page too, which the image build includes them in:
 `examples/marmousi2-50m.toml`, the whole section decimated to 50 m (1 M nodes, 15 s on ten
-threads of an M1 Max), and `examples/marmousi2-central.toml`, its central 6 km at 25 m (21 s).
+threads of an M1 Max), `examples/marmousi2-central.toml`, its central 6 km at 25 m (21 s),
+and `examples/marmousi2-2d.toml`, the same part in 2D (34 k nodes, a few seconds on the
+command line, about 12 s on the web page, which draws it as it goes).
 
 `extrude` reads a 2D section as SEG-Y (IBM or IEEE floats), averages it over each node's
 cell (density arithmetically, $\rho v_p^2$ and $\rho v_s^2$ harmonically, the long-wave

@@ -4,6 +4,10 @@
 # seafloor; the snapshots show the water wave, reflections and conversions to S waves in the
 # soft sediments below the seafloor, and Scholte waves crawling along it.
 #
+# Look for: the water wave turning into P and S waves at the seafloor, reflections and
+# conversions in the faulted layers, and the slow Scholte and S waves under the seafloor;
+# in the gather, the slow waves' steep lines near the source.
+#
 # The model files aren't in the repository: `just marmousi2` fetches Marmousi2 (467 MB)
 # into data/marmousi2 and makes them, sections in 25m/ here. Then
 #

@@ -457,6 +457,68 @@ pub struct Inversion {
     pace: Pace,
 }
 
+/// What [`Inversion::new`] refuses in an `[inversion]` section alone, for a configuration of
+/// `sources` sources (each a shot), and its stages: shared with [`crate::memory::preview`], so
+/// that a plan refuses an inversion where setting it up would.
+pub(crate) fn check_settings(
+    settings: &InversionConfig,
+    sources: usize,
+) -> Result<Vec<StageConfig>> {
+    ensure!(!settings.parameters.is_empty(), "nothing to invert for");
+    if let Some(bottom) = settings.fixed_below {
+        let top = settings.fixed_above.unwrap_or(f64::NEG_INFINITY);
+        ensure!(
+            bottom > top,
+            "fixed_below ({bottom} m) must lie below fixed_above ({top} m), or nothing is free"
+        );
+    }
+    for &p in &settings.parameters {
+        let w = settings.scale.of(p);
+        ensure!(
+            w.is_finite() && w > 0.0,
+            "[inversion.scale] {} must be positive, not {w}",
+            p.name()
+        );
+    }
+    for (i, p) in settings.parameters.iter().enumerate() {
+        ensure!(
+            !settings.parameters[..i].contains(p),
+            "{} is listed twice",
+            p.name()
+        );
+    }
+    ensure!(
+        settings.initial_step > 0.0 && settings.max_step >= settings.initial_step,
+        "the steps must be positive, with max_step at least initial_step"
+    );
+    let stages = settings.stages()?;
+    for mute in settings
+        .mutes
+        .iter()
+        .chain(stages.iter().flat_map(|s| &s.mutes))
+    {
+        ensure!(
+            mute.shot.is_none_or(|s| s < sources),
+            "a mute is for shot {}, and there are {sources} (counting from 0)",
+            mute.shot.unwrap_or_default(),
+        );
+    }
+    ensure!(
+        settings.water_level > 0.0,
+        "the water level must be positive"
+    );
+    ensure!(
+        settings.hessian_probes == 0 || settings.receiver_runs == 0,
+        "hessian_probes and receiver_runs exclude each other: the Gauss–Newton diagonal holds \
+         the receivers' side already"
+    );
+    ensure!(
+        settings.hessian_smoothing.is_finite() && settings.hessian_smoothing >= 0.0,
+        "hessian_smoothing must be a width in metres, 0 or more"
+    );
+    Ok(stages)
+}
+
 impl Inversion {
     /// Sets up an inversion from a configuration with an `[inversion]` section, its own
     /// model to start from and the observed traces under `base`, as `invert` does.
@@ -545,33 +607,7 @@ impl Inversion {
             observed.len(),
             cfg.sources.len()
         );
-        ensure!(!settings.parameters.is_empty(), "nothing to invert for");
-        if let Some(bottom) = settings.fixed_below {
-            let top = settings.fixed_above.unwrap_or(f64::NEG_INFINITY);
-            ensure!(
-                bottom > top,
-                "fixed_below ({bottom} m) must lie below fixed_above ({top} m), or nothing is free"
-            );
-        }
-        for &p in &settings.parameters {
-            let w = settings.scale.of(p);
-            ensure!(
-                w.is_finite() && w > 0.0,
-                "[inversion.scale] {} must be positive, not {w}",
-                p.name()
-            );
-        }
-        for (i, p) in settings.parameters.iter().enumerate() {
-            ensure!(
-                !settings.parameters[..i].contains(p),
-                "{} is listed twice",
-                p.name()
-            );
-        }
-        ensure!(
-            settings.initial_step > 0.0 && settings.max_step >= settings.initial_step,
-            "the steps must be positive, with max_step at least initial_step"
-        );
+        let stages = check_settings(settings, cfg.sources.len())?;
 
         // Hold the operator, the time step and the layers at the starting model's. Optimised
         // coefficients follow the model's slowest wave unless pinned; pin them where the start
@@ -591,19 +627,6 @@ impl Inversion {
                 .pml_vp_max
                 .unwrap_or_else(|| start.vp_range()[1]),
         );
-        let stages = settings.stages()?;
-        for mute in settings
-            .mutes
-            .iter()
-            .chain(stages.iter().flat_map(|s| &s.mutes))
-        {
-            ensure!(
-                mute.shot.is_none_or(|s| s < cfg.sources.len()),
-                "a mute is for shot {}, and there are {} (counting from 0)",
-                mute.shot.unwrap_or_default(),
-                cfg.sources.len()
-            );
-        }
         let source_frequency = Measure::source_frequency(cfg)?;
         let measure = Measure::of(&stages[0], settings, source_frequency);
         let mut shots = Vec::with_capacity(cfg.sources.len());
@@ -773,19 +796,6 @@ impl Inversion {
             generation: AtomicU64::new(0),
             pace: Pace::default(),
         };
-        ensure!(
-            settings.water_level > 0.0,
-            "the water level must be positive"
-        );
-        ensure!(
-            settings.hessian_probes == 0 || settings.receiver_runs == 0,
-            "hessian_probes and receiver_runs exclude each other: the Gauss–Newton diagonal \
-             holds the receivers' side already"
-        );
-        ensure!(
-            settings.hessian_smoothing.is_finite() && settings.hessian_smoothing >= 0.0,
-            "hessian_smoothing must be a width in metres, 0 or more"
-        );
         inversion.start_stage()?;
         Ok(inversion)
     }

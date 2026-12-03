@@ -12,13 +12,15 @@ use serde_json::json;
 
 use crate::config::{Config, InversionConfig, Parameter, PlaneKind, StageConfig};
 use crate::grid::Grid;
-use crate::image;
+use crate::image::{self, Map};
 use crate::inversion::{Inversion, Observed};
 use crate::model::Model;
 use crate::npy;
 use crate::receiver::Component;
 use crate::simulation::Simulation;
 use crate::snapshot::Snapshot;
+use crate::solver::Fields;
+use rayon::prelude::*;
 
 /// Pixels to draw.
 #[derive(Clone, Debug)]
@@ -51,8 +53,20 @@ pub struct View {
 const SECTION_PIXELS: usize = 600;
 
 /// A colour scale never drops below this share of the largest one the field has had, so the
-/// picture fades as the waves leave rather than blowing up what little is left.
-const CLIP_MEMORY: f32 = 0.05;
+/// picture fades as the waves leave rather than blowing up what little is left. The colour
+/// follows √(value/clip), which lifts weak values, so the share must be larger than it would
+/// be on a linear scale: at 0.05 what `explosion-2d.toml`'s waves left behind, once they had
+/// gone, drew as a wavefield of pastel blotches (its last picture at 0.8 s), and at 0.2 it
+/// draws at half that colour, while waves leaving through the layers at 0.15 of the largest
+/// scale still draw at nearly 90% (`the_first_run_ends_on_its_waves`).
+const CLIP_MEMORY: f32 = 0.2;
+
+/// Nor below this share of the field's largest value anywhere on the grid: a plane the wave
+/// hasn't reached yet (the surface over a deep source) holds only the stencil's precursors
+/// and round-off, tens of orders of magnitude down, which its own percentile would draw at
+/// full colour. A 2D grid's plane is the whole grid, whose own floor
+/// (`snapshot::robust_clip`) is already this.
+const CLIP_OF_THE_GRID: f32 = 1e-4;
 
 impl View {
     pub fn new(sim: Simulation) -> Self {
@@ -98,8 +112,16 @@ impl View {
     }
 
     /// `field` (vx, vy, vz or p) on `plane` (xy, xz or yz) through node `index` along its
-    /// normal, scaled so `gain` 1 shows the 99.5th percentile at full colour.
-    pub fn section(&mut self, field: &str, plane: &str, index: usize, gain: f32) -> Result<Frame> {
+    /// normal, scaled so `gain` 1 shows the 99.5th percentile at full colour, in `map`'s
+    /// colours over the model ([`image::section_rgba_mapped`]).
+    pub fn section(
+        &mut self,
+        field: &str,
+        plane: &str,
+        index: usize,
+        gain: f32,
+        map: Map,
+    ) -> Result<Frame> {
         let plane = PlaneKind::plane(plane)?;
         let n = self.sim.solver.grid.n[plane.normal().expect("a plane")];
         ensure!(index < n, "plane index {index} is off the grid (0..{n})");
@@ -115,17 +137,21 @@ impl View {
             clip: None,
         };
         let capture = snapshot.capture(&self.sim.solver);
+        let anywhere = CLIP_OF_THE_GRID * largest_anywhere(&self.sim.solver.fields, component);
         let largest = &mut self.largest_clip[component as usize];
-        let clip = snapshot.clip_for(&capture).max(CLIP_MEMORY * *largest);
+        let clip = snapshot
+            .clip_for(&capture)
+            .max(CLIP_MEMORY * *largest)
+            .max(anywhere);
         *largest = largest.max(clip);
         let clip = clip / gain;
         let (rows, cols) = (capture.shape[0], capture.shape[1]);
-        let factor = (SECTION_PIXELS / rows.max(cols)).clamp(1, 8);
-        let values = upsample(&capture.values, cols, rows, factor);
-        let shade = upsample(&capture.shade, cols, rows, factor);
+        let factor = screen_factor(cols, rows);
+        let (values, width, height) = upsample(&capture.values, cols, rows, factor);
+        let (shade, ..) = upsample(&capture.shade, cols, rows, factor);
         let section = image::Section {
-            width: (cols - 1) * factor + 1,
-            height: (rows - 1) * factor + 1,
+            width,
+            height,
             values: &values,
             clip,
             shade: &shade,
@@ -133,21 +159,29 @@ impl View {
         Ok(Frame {
             width: section.width,
             height: section.height,
-            rgba: image::section_rgba(&section),
+            rgba: image::section_rgba_mapped(&section, map),
             clip,
             low: -clip,
         })
     }
 
-    /// The gather of `name` so far, one column per receiver and `rows` rows of time.
-    pub fn gather(&self, name: &str, rows: usize) -> Result<Frame> {
+    /// The gather of `name` so far, one column per receiver and `rows` rows of time, in
+    /// `map`'s colours.
+    pub fn gather(&self, name: &str, rows: usize, map: Map) -> Result<Frame> {
         let r = &self.sim.receivers;
         let c = self.recorded(name)?;
         let rows = rows.clamp(1, r.samples.max(1));
         Ok(Frame {
             width: r.points.len(),
             height: rows,
-            rgba: image::gather_rgba(r.points.len(), r.samples, r.recorded(), &r.traces[c], rows),
+            rgba: image::gather_rgba_mapped(
+                r.points.len(),
+                r.samples,
+                r.recorded(),
+                &r.traces[c],
+                rows,
+                map,
+            ),
             clip: 1.0,
             low: -1.0,
         })
@@ -169,6 +203,21 @@ impl View {
             .iter()
             .position(|&x| x == c)
             .with_context(|| format!("the receivers don't record {name}"))
+    }
+}
+
+/// The largest magnitude of `component` anywhere in `fields`, layers and halo included, from
+/// the staggered values as they are (no interpolation onto the nodes: a floor needs no more).
+fn largest_anywhere(fields: &Fields, component: Component) -> f32 {
+    let largest = |v: &[f32]| v.par_iter().map(|x| x.abs()).reduce(|| 0.0, f32::max);
+    match component {
+        Component::Vx => largest(&fields.vx),
+        Component::Vy => largest(&fields.vy),
+        Component::Vz => largest(&fields.vz),
+        Component::P => (&fields.sxx, &fields.syy, &fields.szz)
+            .into_par_iter()
+            .map(|(a, b, c)| ((a + b + c) / 3.0).abs())
+            .reduce(|| 0.0, f32::max),
     }
 }
 
@@ -211,9 +260,8 @@ fn picture(
     colour: impl Fn(&[f32]) -> Vec<u8>,
 ) -> Result<(Vec<u8>, usize, usize)> {
     let (v, w, h) = cut(grid, values, plane, index)?;
-    let factor = (SECTION_PIXELS / w.max(h)).clamp(1, 8);
-    let up = upsample(&v, w, h, factor);
-    Ok((colour(&up), (w - 1) * factor + 1, (h - 1) * factor + 1))
+    let (up, width, height) = upsample(&v, w, h, screen_factor(w, h));
+    Ok((colour(&up), width, height))
 }
 
 /// What a picture of an inversion shows.
@@ -258,7 +306,8 @@ impl Pictures {
     /// `show` (model, update, true-update or descent). Models are coloured from the smallest
     /// to the largest value of the start and the truth, updates on one scale, the largest true
     /// change (or else the largest change so far) divided by `gain`, and the gradient on its
-    /// largest value divided by `gain`.
+    /// largest value divided by `gain`; the signed ones in `map`'s colours (models keep their
+    /// own sequential scale).
     pub fn section(
         &self,
         parameter_name: &str,
@@ -266,6 +315,7 @@ impl Pictures {
         plane: &str,
         index: usize,
         gain: f32,
+        map: Map,
     ) -> Result<Frame> {
         let p = Parameter::from_name(parameter_name)?;
         ensure!(gain > 0.0, "gain must be positive");
@@ -287,8 +337,9 @@ impl Pictures {
         };
         let signed = |v: &[f32], clip: f32| -> Result<Frame> {
             let clip = if clip > 0.0 { clip / gain } else { 1.0 };
-            let (rgba, width, height) =
-                picture(grid, v, plane, index, |u| image::signed_rgba(u, clip))?;
+            let (rgba, width, height) = picture(grid, v, plane, index, |u| {
+                image::signed_rgba_mapped(u, clip, map)
+            })?;
             Ok(Frame {
                 width,
                 height,
@@ -644,31 +695,42 @@ impl InversionView {
     }
 }
 
+/// How many times a section `w` × `h` nodes is scaled up for the screen: to about
+/// [`SECTION_PIXELS`] along its longer side, at most 8.
+fn screen_factor(w: usize, h: usize) -> usize {
+    (SECTION_PIXELS / w.max(h)).clamp(1, 8)
+}
+
 /// Bilinear interpolation of a row-major w × h grid to (w - 1)·f + 1 × (h - 1)·f + 1, which
-/// keeps the original values at every f-th point. Interpolating values rather than colours
-/// keeps zero crossings smooth.
-fn upsample(v: &[f32], w: usize, h: usize, f: usize) -> Vec<f32> {
-    if f == 1 {
-        return v.to_vec();
-    }
+/// keeps the original values at every f-th point, and that width and height. An axis one node
+/// long (xy and yz on a 2D grid) stays one pixel long: only the other is interpolated.
+/// Interpolating values rather than colours keeps zero crossings smooth.
+fn upsample(v: &[f32], w: usize, h: usize, f: usize) -> (Vec<f32>, usize, usize) {
     let (fw, fh) = ((w - 1) * f + 1, (h - 1) * f + 1);
-    // The cell a fine index falls in, and how far across it; the last index ends the last cell.
+    if f == 1 {
+        return (v.to_vec(), fw, fh);
+    }
+    // The nodes either side of a fine index, and how far across; the last index ends the last
+    // cell, and along an axis of one node both are that node.
     let cell = |i: usize, n: usize| {
+        if n == 1 {
+            return (0, 0, 0.0);
+        }
         let c = (i / f).min(n - 2);
-        (c, (i - c * f) as f32 / f as f32)
+        (c, c + 1, (i - c * f) as f32 / f as f32)
     };
     let mut out = Vec::with_capacity(fw * fh);
     for y in 0..fh {
-        let (r, ty) = cell(y, h);
+        let (r0, r1, ty) = cell(y, h);
         for x in 0..fw {
-            let (c, tx) = cell(x, w);
+            let (c0, c1, tx) = cell(x, w);
             let at = |r: usize, c: usize| v[r * w + c];
-            let top = at(r, c) * (1.0 - tx) + at(r, c + 1) * tx;
-            let bottom = at(r + 1, c) * (1.0 - tx) + at(r + 1, c + 1) * tx;
+            let top = at(r0, c0) * (1.0 - tx) + at(r0, c1) * tx;
+            let bottom = at(r1, c0) * (1.0 - tx) + at(r1, c1) * tx;
             out.push(top * (1.0 - ty) + bottom * ty);
         }
     }
-    out
+    (out, fw, fh)
 }
 
 #[cfg(test)]
@@ -722,19 +784,22 @@ mod tests {
         v.advance(10, None).unwrap();
         // Scaled up by 600 / 24 = 25 → capped at 8, keeping the corner nodes.
         for (plane, index, w, h) in [("xz", 10, 24, 16), ("xy", 0, 24, 20), ("yz", 12, 20, 16)] {
-            let f = v.section("vz", plane, index, 1.0).unwrap();
+            let f = v.section("vz", plane, index, 1.0, Map::Classic).unwrap();
             let (w, h) = ((w - 1) * 8 + 1, (h - 1) * 8 + 1);
             assert_eq!((f.width, f.height), (w, h), "{plane}");
             assert_eq!(f.rgba.len(), w * h * 4);
             assert!(f.clip > 0.0);
             assert!(f.png().unwrap().starts_with(b"\x89PNG"));
         }
-        assert!(v.section("vz", "xz", 20, 1.0).is_err(), "y has 20 nodes");
-        assert!(v.section("vq", "xz", 0, 1.0).is_err());
-        assert!(v.section("vz", "volume", 0, 1.0).is_err());
+        assert!(
+            v.section("vz", "xz", 20, 1.0, Map::Classic).is_err(),
+            "y has 20 nodes"
+        );
+        assert!(v.section("vq", "xz", 0, 1.0, Map::Classic).is_err());
+        assert!(v.section("vz", "volume", 0, 1.0, Map::Classic).is_err());
         // More gain, a smaller clip.
-        let one = v.section("p", "xz", 10, 1.0).unwrap().clip;
-        let four = v.section("p", "xz", 10, 4.0).unwrap().clip;
+        let one = v.section("p", "xz", 10, 1.0, Map::Classic).unwrap().clip;
+        let four = v.section("p", "xz", 10, 4.0, Map::Classic).unwrap().clip;
         assert!((one / four - 4.0).abs() < 1e-4);
     }
 
@@ -742,17 +807,322 @@ mod tests {
     fn upsampling_keeps_the_nodes_and_interpolates_between() {
         let v = [0.0, 2.0, 4.0, 6.0]; // 2 × 2
         let up = upsample(&v, 2, 2, 2);
-        assert_eq!(up, vec![0.0, 1.0, 2.0, 2.0, 3.0, 4.0, 4.0, 5.0, 6.0]);
-        assert_eq!(upsample(&v, 2, 2, 1), v.to_vec());
+        assert_eq!(
+            up,
+            (vec![0.0, 1.0, 2.0, 2.0, 3.0, 4.0, 4.0, 5.0, 6.0], 3, 3)
+        );
+        assert_eq!(upsample(&v, 2, 2, 1), (v.to_vec(), 2, 2));
+        // One node thick: a row or a column is interpolated along its length only.
+        let line = [0.0, 2.0, 4.0];
+        let up = vec![0.0, 1.0, 2.0, 3.0, 4.0];
+        assert_eq!(upsample(&line, 3, 1, 2), (up.clone(), 5, 1), "a row");
+        assert_eq!(upsample(&line, 1, 3, 2), (up, 1, 5), "a column");
+        assert_eq!(upsample(&[5.0], 1, 1, 8), (vec![5.0], 1, 1), "a node");
+    }
+
+    /// [`CONFIG`]'s survey on a 2D grid of 40 × 1 × 30 nodes, everything on the plane y = 0.
+    const CONFIG_2D: &str = r#"
+        [grid]
+        points = [40, 1, 30]
+        spacing = 10.0
+        [time]
+        duration = 0.03
+        [boundary]
+        pml_width = 4
+        [[model.layer]]
+        top = 0.0
+        vp = 2000.0
+        vs = 1000.0
+        rho = 2000.0
+        [[source]]
+        position = [200.0, 0.0, 100.0]
+        explosion = 1e12
+        wavelet = { kind = "ricker", frequency = 20.0 }
+        [receivers]
+        components = ["vx", "vz"]
+        [[receivers.line]]
+        from = [60.0, 0.0, 0.0]
+        to = [330.0, 0.0, 0.0]
+        count = 10
+    "#;
+
+    /// The planes of a 40 × 1 × 30 grid, with an index on each and their size in nodes
+    /// (across, down): xy and yz are one node thick.
+    const PLANES_2D: [(&str, usize, usize, usize); 3] =
+        [("xy", 15, 40, 1), ("xz", 0, 40, 30), ("yz", 20, 1, 30)];
+
+    /// The size of a section `w` × `h` nodes as drawn: scaled up by 600 / 40 → 8, but an axis
+    /// one node long stays one pixel.
+    fn drawn(w: usize, h: usize) -> (usize, usize) {
+        ((w - 1) * 8 + 1, (h - 1) * 8 + 1)
+    }
+
+    /// On a 2D grid every field draws on every plane, including those one node thick (xy and
+    /// yz), which used to read past the end of their single row or column.
+    #[test]
+    fn draws_every_plane_of_a_2d_grid() {
+        let cfg = Config::from_toml(CONFIG_2D).unwrap();
+        let mut v = View::new(Simulation::new(&cfg, Path::new(".")).unwrap());
+        v.advance(20, None).unwrap();
+        for field in ["vx", "vy", "vz", "p"] {
+            for (plane, index, w, h) in PLANES_2D {
+                let f = v.section(field, plane, index, 1.0, Map::Classic).unwrap();
+                let (w, h) = drawn(w, h);
+                assert_eq!((f.width, f.height), (w, h), "{field} on {plane}");
+                assert_eq!(f.rgba.len(), w * h * 4, "{field} on {plane}");
+                assert!(f.png().unwrap().starts_with(b"\x89PNG"));
+            }
+        }
+        assert!(v.section("vz", "xz", 0, 1.0, Map::Classic).unwrap().clip > 0.0);
+        assert!(
+            v.section("vz", "xz", 1, 1.0, Map::Classic).is_err(),
+            "y has one node"
+        );
+        assert!(
+            v.section("vz", "yz", 40, 1.0, Map::Classic).is_err(),
+            "x has 40 nodes"
+        );
+    }
+
+    /// A start and a true model with a faster disc on the grid of [`CONFIG_2D`], sampled alike,
+    /// asking for the gradient alone.
+    fn inversion_pair_2d() -> (Config, Config) {
+        let config = |extra: &str| {
+            Config::from_toml(&format!(
+                r#"
+                [grid]
+                points = [40, 1, 30]
+                spacing = 10.0
+                [time]
+                duration = 0.15
+                dt = 5e-4
+                [boundary]
+                pml_width = 4
+                pml_vp_max = 2700.0
+                [scheme]
+                coefficients = "taylor"
+                [[model.layer]]
+                top = 0.0
+                vp = 2400.0
+                vs = 1300.0
+                rho = 2100.0
+                [[source]]
+                position = [150.0, 0.0, 30.0]
+                force = [0.0, 0.0, 1e9]
+                wavelet = {{ kind = "ricker", frequency = 15.0 }}
+                [receivers]
+                components = ["vx", "vz"]
+                [[receivers.line]]
+                from = [60.0, 0.0, 0.0]
+                to = [330.0, 0.0, 0.0]
+                count = 10
+                {extra}
+                "#
+            ))
+            .unwrap()
+        };
+        (
+            config("[inversion]\nobserved = \"observed\"\niterations = 0\nfixed_above = 40.0"),
+            config(
+                "[[model.sphere]]\ncenter = [200.0, 0.0, 150.0]\nradius = 40.0\n\
+                 vp = 2600.0\nvs = 1450.0\nrho = 2100.0",
+            ),
+        )
+    }
+
+    /// An inversion on a 2D grid pictures every parameter, picture and plane; a plane one node
+    /// thick is a row or column of the xz section's picture, which shares its colour scale.
+    #[test]
+    fn pictures_every_plane_of_a_2d_inversion() {
+        let (start, truth) = inversion_pair_2d();
+        let mut v = InversionView::new(&start, &truth, Path::new(".")).unwrap();
+        while v.advance().unwrap() {}
+        assert!(v.pictures.gradient.iter().any(Option::is_some));
+        for parameter in ["vp", "vs"] {
+            for show in ["model", "update", "true-update", "descent"] {
+                for (plane, index, w, h) in PLANES_2D {
+                    let f = v
+                        .pictures
+                        .section(parameter, show, plane, index, 1.0, Map::Classic)
+                        .unwrap();
+                    let (w, h) = drawn(w, h);
+                    assert_eq!((f.width, f.height), (w, h), "{parameter} {show} on {plane}");
+                    assert_eq!(f.rgba.len(), w * h * 4, "{parameter} {show} on {plane}");
+                }
+            }
+        }
+        let picture = |plane: &str, index: usize| {
+            v.pictures
+                .section("vs", "true-update", plane, index, 1.0, Map::Classic)
+                .unwrap()
+        };
+        let xz = picture("xz", 0);
+        let pixel = |x: usize, y: usize| &xz.rgba[4 * (y * xz.width + x)..][..4];
+        // z node 15 is the xz picture's row 15 · 8, x node 20 its column 20 · 8.
+        let xy = picture("xy", 15);
+        let yz = picture("yz", 20);
+        assert!(
+            xy.rgba
+                .chunks(4)
+                .enumerate()
+                .all(|(x, p)| p == pixel(x, 120))
+        );
+        assert!(
+            yz.rgba
+                .chunks(4)
+                .enumerate()
+                .all(|(y, p)| p == pixel(160, y))
+        );
+        let [r, g, b] = Map::Classic.colour(0.0);
+        assert!(
+            yz.rgba.chunks(4).any(|p| p != [r, g, b, 255]),
+            "the column crosses the disc"
+        );
+    }
+
+    /// Mean relative luminance, 0 to 1, of RGBA pixels.
+    fn luminance(rgba: &[u8]) -> f64 {
+        let n = rgba.len() / 4;
+        rgba.chunks(4)
+            .map(|p| (0.2126 * p[0] as f64 + 0.7152 * p[1] as f64 + 0.0722 * p[2] as f64) / 255.0)
+            .sum::<f64>()
+            / n as f64
+    }
+
+    /// Sections, gathers and an inversion's signed pictures in each colour map: the same
+    /// frame but its pixels, the dark map's dark on the whole.
+    #[test]
+    fn draws_in_each_colour_map() {
+        let mut v = view();
+        v.advance(20, None).unwrap();
+        let classic = v.section("vz", "xz", 10, 1.0, Map::Classic).unwrap();
+        for map in [Map::Dark, Map::Grey] {
+            let f = v.section("vz", "xz", 10, 1.0, map).unwrap();
+            assert_eq!(
+                (f.width, f.height, f.clip),
+                (classic.width, classic.height, classic.clip)
+            );
+            assert_ne!(f.rgba, classic.rgba, "{map:?}");
+            let g = v.gather("vz", 7, map).unwrap();
+            assert_ne!(
+                g.rgba,
+                v.gather("vz", 7, Map::Classic).unwrap().rgba,
+                "{map:?}"
+            );
+        }
+        let dark = v.section("vz", "xz", 10, 1.0, Map::Dark).unwrap();
+        assert!(luminance(&dark.rgba) < 0.35, "{}", luminance(&dark.rgba));
+        assert!(
+            luminance(&classic.rgba) > 0.6,
+            "{}",
+            luminance(&classic.rgba)
+        );
+    }
+
+    /// A plane the wave hasn't reached draws blank, not the stencil's precursors and round-off
+    /// at full colour: layered.toml's surface, a kilometre above its source, once drew a
+    /// ring of 1e-24 m/s as if it were the wave. Its scale is at least 1e-4 of the field's
+    /// largest value anywhere.
+    #[test]
+    fn a_plane_the_wave_has_not_reached_draws_blank() {
+        let deep = CONFIG
+            .replace("points = [24, 20, 16]", "points = [24, 20, 48]")
+            .replace(
+                "position = [120.0, 100.0, 50.0]",
+                "position = [120.0, 100.0, 400.0]",
+            );
+        let cfg = Config::from_toml(&deep).unwrap();
+        let mut v = View::new(Simulation::new(&cfg, Path::new(".")).unwrap());
+        v.advance(10, None).unwrap();
+        let surface = Snapshot {
+            component: Component::Vz,
+            plane: PlaneKind::Xy,
+            index: 0,
+            every: 1,
+            png: false,
+            npy: false,
+            clip: None,
+        }
+        .capture(&v.sim.solver);
+        let reached = surface.values.iter().fold(0.0f32, |m, x| m.max(x.abs()));
+        assert!(reached > 0.0, "the precursors are there");
+        let anywhere = v
+            .sim
+            .solver
+            .fields
+            .vz
+            .iter()
+            .fold(0.0f32, |m, x| m.max(x.abs()));
+        let f = v.section("vz", "xy", 0, 1.0, Map::Classic).unwrap();
+        assert!(f.clip >= 1e-4 * anywhere, "{} against {anywhere}", f.clip);
+        // Under 3% colour (the square root of 1e-3) wherever it is.
+        assert!(reached < 1e-3 * f.clip, "{reached} against {}", f.clip);
+        // Through the source, the wave itself sets the scale.
+        let through = v.section("vz", "xz", 10, 1.0, Map::Classic).unwrap();
+        assert!(through.clip > f.clip, "{} against {}", through.clip, f.clip);
+    }
+
+    /// The page's first run, `explosion-2d.toml`, drawn as the page draws it (a picture every
+    /// few steps), ends on its waves leaving through the layers, which its last picture draws
+    /// at over half colour (they were gone by its 0.8 s before: it ended on what they left);
+    /// run on until they have gone, what they leave draws faintly, at under a tenth of full
+    /// colour (0.14 with `CLIP_MEMORY` at 0.05, which made it look like a wavefield).
+    #[test]
+    fn the_first_run_ends_on_its_waves() {
+        let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("examples/explosion-2d.toml");
+        let text = std::fs::read_to_string(path).unwrap();
+        // The strongest colour of the last picture inside the layers and in them.
+        let last_picture = |cfg: Config| {
+            let mut v = View::new(Simulation::new(&cfg, Path::new(".")).unwrap());
+            let mut clip = 0.0;
+            while v.advance(4, None).unwrap() > 0 {
+                clip = v.section("vz", "xz", 0, 1.0, Map::Classic).unwrap().clip;
+            }
+            let capture = Snapshot {
+                component: Component::Vz,
+                plane: PlaneKind::Xz,
+                index: 0,
+                every: 1,
+                png: false,
+                npy: false,
+                clip: None,
+            }
+            .capture(&v.sim.solver);
+            let [nx, _, nz] = v.sim.solver.grid.n;
+            let w = cfg.boundary.pml_width;
+            let (mut inside, mut layers) = (0.0f32, 0.0f32);
+            for k in 0..nz {
+                for i in 0..nx {
+                    let colour = (capture.values[k * nx + i].abs() / clip).sqrt().min(1.0);
+                    let strongest = if i < w || i >= nx - w || k >= nz - w {
+                        &mut layers
+                    } else {
+                        &mut inside
+                    };
+                    *strongest = strongest.max(colour);
+                }
+            }
+            (inside, layers)
+        };
+        let cfg = Config::from_toml(&text).unwrap();
+        let (_, layers) = last_picture(cfg.clone());
+        assert!(layers > 0.5, "the waves in the layers at {layers}");
+        let mut on = cfg;
+        on.time.duration = 0.8;
+        let (inside, layers) = last_picture(on);
+        assert!(
+            inside.max(layers) < 0.1,
+            "what the waves left at {inside} inside the layers, {layers} in them"
+        );
     }
 
     #[test]
     fn the_colour_scale_remembers_the_run() {
         let mut v = view();
         v.advance(12, None).unwrap();
-        let busy = v.section("vz", "xz", 10, 1.0).unwrap().clip;
+        let busy = v.section("vz", "xz", 10, 1.0, Map::Classic).unwrap().clip;
         v.sim.solver.fields.vz.iter_mut().for_each(|x| *x *= 1e-6);
-        let quiet = v.section("vz", "xz", 10, 1.0).unwrap().clip;
+        let quiet = v.section("vz", "xz", 10, 1.0, Map::Classic).unwrap().clip;
         assert!(
             (quiet - CLIP_MEMORY * busy).abs() < 1e-6 * busy,
             "{quiet} vs {busy}"
@@ -763,9 +1133,9 @@ mod tests {
     fn draws_gathers_and_exports_traces() {
         let mut v = view();
         v.advance(10, None).unwrap();
-        let f = v.gather("vz", 7).unwrap();
+        let f = v.gather("vz", 7, Map::Classic).unwrap();
         assert_eq!((f.width, f.height, f.rgba.len()), (5, 7, 5 * 7 * 4));
-        assert!(v.gather("p", 7).is_err(), "p isn't recorded");
+        assert!(v.gather("p", 7, Map::Classic).is_err(), "p isn't recorded");
         let bytes = v.traces_npy("vx").unwrap();
         assert!(bytes.starts_with(b"\x93NUMPY"));
         assert_eq!(bytes.len(), 128 + 4 * 5 * v.sim.receivers.samples);
@@ -900,7 +1270,11 @@ mod tests {
         let base = Path::new(".");
         let mut v = InversionView::new(&start, &truth, base).unwrap();
         assert_eq!((v.units(), v.done()), (5, 0));
-        assert!(v.pictures.section("vs", "descent", "xz", 9, 1.0).is_err());
+        assert!(
+            v.pictures
+                .section("vs", "descent", "xz", 9, 1.0, Map::Classic)
+                .is_err()
+        );
         let mut stages = vec![v.stage()];
         while v.advance().unwrap() {
             stages.push(v.stage());
@@ -929,27 +1303,44 @@ mod tests {
         assert!(last < 0.8 * first, "{last} vs {first}");
 
         // Pictures: the sizes of a wavefield section, models on the start and truth's range.
-        let model = v.pictures.section("vs", "model", "xz", 9, 1.0).unwrap();
+        let model = v
+            .pictures
+            .section("vs", "model", "xz", 9, 1.0, Map::Classic)
+            .unwrap();
         assert_eq!((model.width, model.height), (23 * 8 + 1, 17 * 8 + 1));
         assert_eq!((model.low, model.clip), (1300.0, 1450.0));
         let truth = v
             .pictures
-            .section("vs", "true-update", "xz", 9, 2.0)
+            .section("vs", "true-update", "xz", 9, 2.0, Map::Classic)
             .unwrap();
         assert_eq!(truth.clip, 75.0, "the largest true change over the gain");
-        let update = v.pictures.section("vs", "update", "xz", 9, 2.0).unwrap();
+        let update = v
+            .pictures
+            .section("vs", "update", "xz", 9, 2.0, Map::Classic)
+            .unwrap();
         assert_eq!(update.clip, truth.clip, "on the same scale");
-        let descent = v.pictures.section("vp", "descent", "xy", 10, 1.0).unwrap();
+        let descent = v
+            .pictures
+            .section("vp", "descent", "xy", 10, 1.0, Map::Classic)
+            .unwrap();
         assert!(descent.clip > 0.0 && descent.low == -descent.clip);
         assert!(
-            v.pictures.section("rho", "descent", "xz", 9, 1.0).is_err(),
+            v.pictures
+                .section("rho", "descent", "xz", 9, 1.0, Map::Classic)
+                .is_err(),
             "not inverted"
         );
         assert!(
-            v.pictures.section("vs", "model", "xz", 20, 1.0).is_err(),
+            v.pictures
+                .section("vs", "model", "xz", 20, 1.0, Map::Classic)
+                .is_err(),
             "y has 20 nodes"
         );
-        assert!(v.pictures.section("vq", "model", "xz", 0, 1.0).is_err());
+        assert!(
+            v.pictures
+                .section("vq", "model", "xz", 0, 1.0, Map::Classic)
+                .is_err()
+        );
         assert!(v.pictures.npy("vs").unwrap().starts_with(b"\x93NUMPY"));
 
         // The memory planned for it, exactly, with the pictures it holds by now (and L-BFGS's

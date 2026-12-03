@@ -1,5 +1,6 @@
 # Recipes run inside the dev container, except `dev`, `in`, `serve` and the remote ones
-# (`remote-up`, `remote-update`, `tunnel`), which run on the host.
+# (`remote-up`, `remote-update`, `tunnel`), which run on the host. `web-test` and `web-e2e`
+# need Node 22 (and Playwright), which the dev container hasn't got: run them where those are.
 #
 # The container engine for `just dev` and `just in`, e.g. ENGINE=podman. Any Compose
 # implementation works, e.g. COMPOSE=docker-compose.
@@ -126,13 +127,48 @@ mac-test test:
     cp "$exe" "out/mac/{{ test }}"
     echo "out/mac/{{ test }}"
 
-# rustfmt and clippy with -D warnings
+# rustfmt and clippy with -D warnings, and the pinned versions agreeing across files
 [group("check")]
-lint:
+lint: pins
     cargo fmt --check
     cargo clippy --release --workspace --all-targets -- -D warnings
     cargo clippy --release --package vibe-rations-web --target wasm32-unknown-unknown -- -D warnings
     cargo clippy --release --package vibe-rations --target aarch64-apple-darwin --all-targets -- -D warnings
+
+# The versions pinned in several files must agree: the wasm-bindgen crate and CLI, the nightly
+# for the threaded web build, static-web-server's image, and the Playwright that CI installs
+# and the docs tell you to. A mismatch builds a page that fails at run time, or a different
+# one in each place.
+[private]
+pins:
+    #!/usr/bin/env bash
+    set -euo pipefail
+    status=0
+    # <what> <regex matching a pin; the version follows its last =, @ or :> <file>...
+    agree() {
+      local what=$1 pattern=$2 file found all=""
+      shift 2
+      for file in "$@"; do
+        found=$(grep -oE "$pattern" "$file" | sed -E 's/.*[=@:]//' | sort -u || true)
+        [[ -n $found ]] || { echo "$file pins no $what version" >&2; status=1; }
+        all+="$found"$'\n'
+      done
+      if [[ $(sort -u <<< "$all" | grep -c . || true) -gt 1 ]]; then
+        echo "$what versions disagree:" >&2
+        grep -nHoE "$pattern" "$@" >&2 || true
+        status=1
+      fi
+    }
+    agree wasm-bindgen '(wasm-bindgen = "=|WASM_BINDGEN_VERSION=|wasm-bindgen@)[0-9][0-9.]*' \
+      web/Cargo.toml web/Containerfile Containerfile .devcontainer/Containerfile \
+      .github/workflows/ci.yaml
+    agree "threads nightly" 'nightly-[0-9]{4}-[0-9]{2}-[0-9]{2}' \
+      web/build.sh web/Containerfile Containerfile .devcontainer/Containerfile \
+      .github/workflows/ci.yaml
+    agree static-web-server 'static-web-server:[0-9][0-9.]*' web/Containerfile Justfile
+    agree playwright 'playwright@[0-9]+(\.[0-9]+)*' \
+      .github/workflows/ci.yaml Justfile README.md web/e2e/lib.mjs .claude/skills/web-app/SKILL.md
+    exit $status
 
 # Formats the code.
 [group("check")]
@@ -149,8 +185,36 @@ doc:
 web:
     web/build.sh
 
+# The page's unit tests in Node: util.js's helpers, and what the WebAssembly in web/dist/pkg
+# hands the page. Both test recipes exec node, so a signal to `just` reaches the tests and
+# their browser; --test-force-exit ends a run once its tests have, whatever is left open.
+[doc("The page's unit tests in Node (after `just web`)")]
+[group("web")]
+web-test: web-dist
+    #!/usr/bin/env bash
+    exec node --test --test-force-exit 'web/test/*.test.mjs'
+
+# The unit tests, and the built page in headless Chromium through Playwright (web/e2e), served
+# with the production headers, and by `vibe-rations serve` if target/release/vibe-rations is
+# built (`cargo build --release`; else those tests skip); screenshots go to web/e2e/out/.
+# Playwright is installed globally: `npm install --global playwright@1.63.0 && playwright
+# install chromium`.
+[doc("The unit tests, and the built page in headless Chromium (Playwright)")]
+[group("web")]
+web-e2e: web-dist
+    #!/usr/bin/env bash
+    # Emptied once, before the test files run side by side, so the screenshots there are all
+    # this run's: one file emptying it as it started took others' already taken.
+    rm -rf web/e2e/out
+    exec node --test --test-force-exit 'web/test/*.test.mjs' 'web/e2e/*.test.mjs'
+
+[private]
+web-dist:
+    @[ -f "${WEB_DIST:-web/dist}/pkg/vibe_rations_web_bg.wasm" ] || { echo "${WEB_DIST:-web/dist} is not built: run 'just web' (web/build.sh) first" >&2; exit 1; }
+
 # Serves web/dist on the host with the production server and headers, at
 # http://localhost:8088. Build it first with `just in web`.
+[doc("On the host: serve web/dist like production, at http://localhost:8088")]
 [group("web")]
 serve port="8088":
     {{ engine }} run --rm --name vibe-rations-web-dev -p 127.0.0.1:{{ port }}:8080 \
@@ -212,6 +276,12 @@ marmousi2-bench:
 [group("simulate")]
 check config:
     cargo run --release -- check {{ config }}
+
+# Plan a simulation without setting it up, however large: grid, time step, accuracy, the
+# memory of each way to run it, and what it writes (`--json` for programs)
+[group("simulate")]
+plan config *args:
+    cargo run --release -- plan {{ config }} {{ args }}
 
 # Starts `vibe-rations serve` on a remote machine with Docker (or Podman: ENGINE=podman), from
 # the published image, if it isn't running already. Its runs and results live in the

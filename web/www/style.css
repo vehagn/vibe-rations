@@ -7,15 +7,21 @@
   --muted: #5b6573;
   --line: #d9dee5;
   --accent: #c8323f;
+  /* A button's red, under white text. */
+  --accent-fill: #c8323f;
   --accent-ink: #ffffff;
   --blue: #2f5fd0;
   --ok: #1f8a4c;
-  --warn: #a86a00;
+  --warn: #9c6200;
   --error-bg: #fdecec;
   --error-ink: #8a1c1c;
   color-scheme: light dark;
 }
 
+/* Text colours keep WCAG AA's 4.5:1 on the panel and the page behind it: --blue 6.6 and 7.4,
+   --ok 7.4, --warn 7.4 (5.9 on the Apply bar's tint), --accent 5.3 as text; white on
+   --accent-fill 5.3. (Light: --blue 5.7, --warn 5.1, --accent 5.3.) The sections are drawn
+   in the dark colour map (app.js), whose zero is --panel. */
 @media (prefers-color-scheme: dark) {
   :root {
     --bg: #12151a;
@@ -23,10 +29,20 @@
     --ink: #e6e9ee;
     --muted: #9aa4b2;
     --line: #313843;
-    --accent: #e0525e;
+    --accent: #ec6873;
+    --accent-fill: #c23a47;
+    --blue: #7aa2ff;
+    --ok: #4cc38a;
+    --warn: #e2a23b;
     --error-bg: #3a1d1f;
     --error-ink: #ffb4b4;
   }
+}
+
+/* Fields focused or scrolled to stop below the block kept in view at the top (.pending, whose
+   height app.js keeps in --pending), not under it: WCAG's Focus Not Obscured. */
+html {
+  scroll-padding-top: calc(var(--pending, 0px) + 16px);
 }
 
 /* The hidden attribute must win over the display a class sets (.field is flex): without
@@ -67,6 +83,15 @@ header {
   color: var(--muted);
 }
 
+/* On a wide screen the name and what it is share a line: the height goes to the pictures. */
+@media (min-width: 861px) {
+  .brand {
+    display: flex;
+    align-items: baseline;
+    gap: 14px;
+  }
+}
+
 .status {
   display: inline-flex;
   align-items: center;
@@ -91,6 +116,17 @@ header {
 
 @keyframes pulse {
   50% { opacity: 0.3; }
+}
+
+/* The dot keeps its colour, still; buttons don't grow. */
+@media (prefers-reduced-motion: reduce) {
+  .status::before {
+    animation: none !important;
+  }
+
+  .play-overlay {
+    transition: none;
+  }
 }
 
 main {
@@ -200,8 +236,8 @@ button:disabled {
 
 button.primary {
   min-width: 90px;
-  background: var(--accent);
-  border-color: var(--accent);
+  background: var(--accent-fill);
+  border-color: var(--accent-fill);
   color: var(--accent-ink);
   font-weight: 600;
 }
@@ -221,14 +257,104 @@ textarea {
   resize: vertical;
 }
 
-.check {
-  display: flex;
-  gap: 6px;
-  align-items: center;
-  margin-left: auto;
-  color: var(--muted);
+/* What to watch for in an example's run. */
+.look {
+  margin: 8px 0 0;
+  padding: 6px 10px;
+  border-left: 3px solid var(--accent);
+  border-radius: 0 6px 6px 0;
+  background: var(--bg);
   font-size: 13px;
-  cursor: pointer;
+}
+
+.look strong {
+  display: block;
+  color: var(--muted);
+  font-size: 11px;
+  font-weight: 600;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+}
+
+/* A 2D run's one plane, said where the planes would be offered. */
+.hint.flat {
+  margin: 0;
+}
+
+/* Under the section on a phone, the first of what to look for. */
+.look.brief {
+  margin-top: 10px;
+}
+
+@media (min-width: 861px) {
+  .look.brief {
+    display: none;
+  }
+}
+
+/* An inversion too large for the page, said first, and a smaller one to load instead. */
+.instead {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 8px;
+  margin: 0 0 10px;
+  padding: 8px 10px;
+  border-left: 3px solid var(--warn);
+  border-radius: 0 6px 6px 0;
+  background: color-mix(in srgb, var(--warn) 10%, var(--panel));
+  font-size: 13px;
+}
+
+/* The visitor's own files: a button, and a place to drop them. */
+.drop-zone {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 10px;
+  align-items: center;
+  margin: -2px 0 4px;
+  padding: 6px 8px;
+  border: 1px dashed var(--line);
+  border-radius: 6px;
+}
+
+.drop-zone .hint {
+  margin: 0;
+}
+
+.drop-zone button,
+.opened button {
+  padding: 3px 10px;
+}
+
+/* The visitor's model files, said in a line (the whole list in its title). */
+.opened {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 10px;
+  align-items: center;
+}
+
+/* Files dragged over the page: anywhere takes them. */
+.drop {
+  position: fixed;
+  inset: 0;
+  z-index: 20;
+  display: grid;
+  place-items: center;
+  padding: 24px;
+  background: color-mix(in srgb, var(--bg) 82%, transparent);
+  pointer-events: none;
+}
+
+.drop p {
+  margin: 0;
+  padding: 28px 32px;
+  border: 2px dashed var(--accent);
+  border-radius: 12px;
+  background: var(--panel);
+  font-size: 16px;
+  text-align: center;
 }
 
 .memory {
@@ -249,8 +375,23 @@ textarea {
   margin-top: 4px;
 }
 
+/* No plan: the summary says why in a line, the box holds the whole message (a parse error's
+   quote lined up in monospace, scrolling sideways rather than widening the sidebar). */
+.memory[data-error="true"] summary {
+  color: var(--warn);
+}
+
+.memory .why {
+  margin: 4px 0 0;
+  padding: 6px 8px;
+  max-height: 12em;
+  overflow: auto;
+  border-radius: 6px;
+  background: var(--bg);
+  font: 12px/1.4 var(--mono);
+}
+
 .error {
-  margin-top: 10px;
   padding: 8px 10px;
   border-radius: 6px;
   background: var(--error-bg);
@@ -352,6 +493,18 @@ figcaption {
   color: var(--muted);
 }
 
+/* The section's title, wrapping in its column, and the time of its picture at the right. */
+.title-row {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: baseline;
+  gap: 12px;
+}
+
+.title-row #section-title {
+  color: var(--ink);
+}
+
 canvas {
   display: block;
   width: 100%;
@@ -364,6 +517,230 @@ canvas.section {
 
 canvas.gather {
   height: min(42vh, 420px);
+}
+
+/* The section, with a play button over it while there is a run to start or resume. */
+.stage {
+  position: relative;
+}
+
+.play-overlay {
+  position: absolute;
+  left: 50%;
+  top: 50%;
+  display: grid;
+  place-items: center;
+  width: 76px;
+  height: 76px;
+  padding: 0;
+  border: none;
+  border-radius: 50%;
+  background: rgb(20 24 30 / 0.62);
+  color: #ffffff;
+  box-shadow: 0 6px 24px rgb(0 0 0 / 0.25);
+  transform: translate(-50%, -50%);
+  transition: transform 0.15s ease, background-color 0.15s ease;
+}
+
+.play-overlay svg {
+  width: 38px;
+  height: 38px;
+  margin-left: 4px;
+  fill: currentColor;
+}
+
+.play-overlay:hover:not(:disabled) {
+  background: var(--accent-fill);
+  transform: translate(-50%, -50%) scale(1.06);
+}
+
+.play-overlay:focus-visible {
+  outline: 3px solid var(--blue);
+  outline-offset: 3px;
+}
+
+/* On a dark page a dark disc vanished into the dark picture (1.05:1): there it is light, its
+   arrow dark. */
+@media (prefers-color-scheme: dark) {
+  .play-overlay {
+    background: rgb(230 233 238 / 0.85);
+    color: var(--bg);
+    box-shadow: 0 6px 24px rgb(0 0 0 / 0.45);
+  }
+
+  .play-overlay:hover:not(:disabled) {
+    color: var(--accent-ink);
+  }
+}
+
+/* A paused run's: small, in the corner under the y axis's labels and left of the x axis's,
+   off the picture (centred, it covered the source and its radiation pattern, which is where
+   one pauses to look). */
+.play-overlay[data-paused] {
+  left: 6px;
+  top: auto;
+  bottom: 2px;
+  width: 38px;
+  height: 38px;
+  box-shadow: 0 2px 8px rgb(0 0 0 / 0.25);
+  transform: none;
+}
+
+.play-overlay[data-paused] svg {
+  width: 20px;
+  height: 20px;
+  margin-left: 2px;
+}
+
+.play-overlay[data-paused]:hover:not(:disabled) {
+  transform: scale(1.06);
+}
+
+/* Space starts and pauses: said beside Run where there is a keyboard. */
+.key-hint {
+  color: var(--muted);
+  font-size: 12px;
+}
+
+kbd {
+  padding: 1px 5px;
+  border: 1px solid var(--line);
+  border-bottom-width: 2px;
+  border-radius: 4px;
+  background: var(--bg);
+  font: 11px var(--mono);
+}
+
+@media (hover: none) and (pointer: coarse) {
+  .key-hint {
+    display: none;
+  }
+}
+
+/* Under a finger, controls a finger can take: sliders, the Loop button, check boxes' lines
+   and summaries at least 32 px tall (WCAG 2.5.8 asks 24; they were 16-20), and the selects,
+   small buttons and fields of the sidebar and the Plan tab (27-31). */
+@media (pointer: coarse) {
+  input[type="range"] {
+    height: 32px;
+  }
+
+  select,
+  input[type="number"],
+  input:not([type]),
+  .steps button.copy,
+  .drop-zone button,
+  .opened button {
+    min-height: 32px;
+  }
+
+  button.loop {
+    min-height: 40px;
+  }
+
+  .check-line,
+  .checks label {
+    min-height: 32px;
+  }
+
+  details summary {
+    padding: 6px 0;
+  }
+}
+
+.nowrap {
+  white-space: nowrap;
+}
+
+/* The run bar: on a phone, play and pause, progress and time stay at hand. */
+.run-bar {
+  display: none;
+  align-items: center;
+  gap: 12px;
+}
+
+.run-bar button.primary {
+  display: grid;
+  place-items: center;
+  width: 44px;
+  height: 44px;
+  min-width: 0;
+  padding: 0;
+  border-radius: 50%;
+}
+
+.run-bar svg {
+  width: 22px;
+  height: 22px;
+  fill: currentColor;
+}
+
+.run-bar svg path {
+  display: none;
+}
+
+.run-bar[data-show="play"] svg .play,
+.run-bar[data-show="pause"] svg .pause,
+.run-bar[data-show="again"] svg .again {
+  display: inline;
+}
+
+.run-bar progress {
+  flex: 1;
+  margin: 0;
+}
+
+.run-bar-time {
+  color: var(--muted);
+  font-size: 13px;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+/* The replay: back through the run's pictures, or round them in a loop. Under the picture's
+   scale and key, set off from them by a rule, and grey, not in a colour of the data's: a red
+   bar beside the colour bar read as part of it. */
+.replay {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  width: min(100%, 560px);
+  margin: 12px auto 0;
+  padding-top: 10px;
+  border-top: 1px solid var(--line);
+}
+
+.replay input[type="range"] {
+  flex: 1;
+  min-width: 0;
+  margin: 0;
+  accent-color: var(--muted);
+}
+
+.replay output {
+  min-width: 4.6em;
+  font-size: 13px;
+  text-align: right;
+}
+
+button.loop {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 4px 10px 4px 8px;
+  font-size: 13px;
+}
+
+button.loop svg {
+  width: 16px;
+  height: 16px;
+  fill: currentColor;
+}
+
+button.loop[aria-pressed="true"] {
+  background: var(--ink);
+  border-color: var(--ink);
+  color: var(--bg);
 }
 
 .legend {
@@ -381,21 +758,95 @@ canvas.gather {
   width: 220px;
   height: 10px;
   border-radius: 3px;
-  /* The section's colours along the value: the colour follows √|value|, so half colour is a
-     quarter of the clip. */
-  background: linear-gradient(
-    to right,
-    #0000ff,
-    #4040ff 21.875%,
-    #8080ff 37.5%,
-    #bfbfff 46.875%,
-    #ffffff 50%,
-    #ffbfbf 53.125%,
-    #ff8080 62.5%,
-    #ff4040 78.125%,
-    #ff0000
-  );
   border: 1px solid var(--line);
+}
+
+/* The section's colour scale: the map's own colours (lut()), with the ticks of ticks() under
+   them at their places (the colour follows √|value|, so half colour is a quarter of the clip),
+   and what the colours mean. */
+.legend.scale {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  justify-items: stretch;
+  gap: 0;
+  width: min(100% - 32px, 400px);
+  margin: 4px auto 0;
+  padding: 0 26px;
+}
+
+.legend.scale .bar {
+  display: block;
+  width: 100%;
+  height: 12px;
+  border-radius: 3px;
+}
+
+.legend .ticks {
+  position: relative;
+  height: 20px;
+}
+
+.legend .ticks span {
+  position: absolute;
+  top: 0;
+  padding-top: 5px;
+  transform: translateX(-50%);
+  white-space: nowrap;
+}
+
+/* A tick mark above each label. */
+.legend .ticks span::before {
+  content: "";
+  position: absolute;
+  top: 0;
+  left: 50%;
+  width: 1px;
+  height: 4px;
+  background: var(--muted);
+}
+
+/* Too narrow for five labels: the quarter points keep their marks alone. */
+@media (max-width: 520px) {
+  .legend .ticks span:nth-child(2n) {
+    font-size: 0;
+  }
+}
+
+.legend .caption {
+  margin: 2px 0 0;
+  text-align: center;
+}
+
+.key {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 4px 16px;
+  margin: 4px 0 0;
+  padding: 0;
+  list-style: none;
+  color: var(--muted);
+  font-size: 12px;
+}
+
+.key li {
+  display: inline-flex;
+  gap: 6px;
+  align-items: center;
+}
+
+.key svg {
+  width: 16px;
+  height: 16px;
+}
+
+/* Outlined in --muted, 3:1 against the panel (WCAG 1.4.11): on a dark page the band's
+   colour is all but the panel's, and an outline in --line hid it. */
+.key .swatch {
+  width: 14px;
+  height: 12px;
+  border: 1px solid var(--muted);
+  border-radius: 2px;
 }
 
 footer {
@@ -439,12 +890,39 @@ a {
 }
 
 /* Edited but not applied. */
+/* Apply/Revert and the error box stay in view while a long tab (Settings) scrolls under
+   them; with both hidden, so is the space for them. */
+.pending {
+  position: sticky;
+  top: 8px;
+  z-index: 1;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.pending:not(:has(> :not([hidden]))) {
+  display: none;
+}
+
+.pending > * {
+  box-shadow: 0 2px 8px rgb(0 0 0 / 0.15);
+}
+
+/* The configuration a parse error quotes, with its caret lined up. */
+.error pre {
+  margin: 4px 0;
+  font: 12px/1.4 var(--mono);
+  white-space: pre;
+  overflow-x: auto;
+}
+
 .changes {
   display: flex;
   gap: 8px;
   align-items: center;
-  margin-top: 10px;
   padding: 6px 8px;
+  border: 1px solid color-mix(in srgb, var(--warn) 40%, var(--panel));
   border-radius: 6px;
   background: color-mix(in srgb, var(--warn) 12%, var(--panel));
 }
@@ -589,6 +1067,11 @@ textarea.short {
   height: 180px;
 }
 
+/* The steps as a script, where the clipboard couldn't take them. */
+textarea.script-text {
+  height: auto;
+}
+
 /* The inversion. */
 .actions {
   margin-top: 10px;
@@ -635,60 +1118,443 @@ canvas.misfit {
   margin-top: 12px;
 }
 
-.legend .bar[data-scale="signed"] {
-  background: linear-gradient(to right, #0000ff, #ffffff, #ff0000);
-}
-
 .legend .bar[data-scale="sequential"] {
   background: linear-gradient(to right, #440154, #3a528b, #20908d, #5ec962, #fde725);
 }
 
-/* The commands. */
-.commands {
-  margin: 8px 0;
-  padding: 0;
-  list-style: none;
+/* The Plan tab: wider beside the pictures where the screen has room, since its commands are
+   long and its facts read best a line each. */
+@media (min-width: 1100px) {
+  main:has(.tab-panel[data-panel="plan"]:not([hidden])) {
+    grid-template-columns: 440px minmax(0, 1fr);
+  }
 }
 
-.commands li {
+.plan-choices {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 0 10px;
+  margin-top: 10px;
+}
+
+.plan-choices .field {
   margin-bottom: 8px;
 }
 
-.commands .what {
-  display: block;
+.plan-choices select {
+  width: 100%;
+  min-width: 0;
+}
+
+/* The plan of the text before, while the new one's model files arrive. */
+.facts[data-pending="true"],
+.memory[data-pending="true"] summary {
+  opacity: 0.45;
+}
+
+.plan-pending {
+  margin: 8px 0;
+  color: var(--muted);
+}
+
+/* The machines' names are long ("Workstation CPU (AVX2, 6 cores)"): the whole row. */
+.plan-choices .wide {
+  grid-column: 1 / -1;
+}
+
+.plan-flags {
+  margin-bottom: 4px;
+}
+
+.plan-flags summary {
+  margin-top: 0;
+}
+
+.plan-flags .grid2 {
+  margin-top: 6px;
+}
+
+/* No plan: why, kept short, the whole message scrolling within a few lines. */
+.plan-error {
+  margin-top: 10px;
+  padding: 8px 10px;
+  border-left: 3px solid var(--warn);
+  border-radius: 0 6px 6px 0;
+  background: color-mix(in srgb, var(--warn) 10%, var(--panel));
+  font-size: 13px;
+}
+
+.plan-error pre {
+  max-height: 12em;
+  margin: 4px 0 0;
+  overflow: auto;
+  font: 12px/1.4 var(--mono);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+/* The facts: a card each, its headline figure large. */
+.facts {
+  display: grid;
+  gap: 10px;
+  margin-top: 12px;
+}
+
+.fact {
+  min-width: 0;
+  padding: 10px 12px 12px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: var(--bg);
+}
+
+/* Not the page's header: a card's title line. */
+.fact header {
+  padding: 0;
+  border: 0;
+  background: none;
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 10px;
+  margin-bottom: 2px;
+}
+
+.fact h3 {
+  margin: 0;
+  font-size: 12px;
+  font-weight: 600;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  color: var(--muted);
+}
+
+.fact .aside {
+  min-width: 0;
+  color: var(--muted);
+  font-size: 12px;
+  text-align: right;
+}
+
+.fact .headline {
+  margin: 0 0 6px;
+  color: var(--muted);
+}
+
+.fact .headline strong {
+  margin-right: 2px;
+  font-size: 22px;
+  font-weight: 650;
+  letter-spacing: -0.01em;
+  color: var(--ink);
+  font-variant-numeric: tabular-nums;
+}
+
+.fact .rows {
+  gap: 3px 10px;
+  font-size: 13px;
+}
+
+.fact .rows dd {
+  min-width: 0;
+  text-align: left;
+}
+
+.fact .detail {
+  margin: 0;
+  color: var(--muted);
+  font-size: 13px;
+}
+
+.fact .detail + .detail,
+.rows + .detail {
+  margin-top: 6px;
+}
+
+.notes {
+  margin: 4px 0 0;
+  padding-left: 18px;
   color: var(--muted);
   font-size: 12px;
 }
 
-.commands .line {
+.notes:empty {
+  display: none;
+}
+
+/* How well the grid samples the waves: enough, just enough, too coarse. The word in the ink's
+   colour (the level's on its own tint was 3.7:1), a dot and an edge in the level's. */
+.badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 0 8px;
+  border: 1px solid var(--line);
+  border-radius: 999px;
+  background: var(--panel);
+  color: var(--ink);
+  font-size: 12px;
+  font-weight: 600;
+  white-space: nowrap;
+}
+
+.badge::before {
+  content: "";
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: currentColor;
+}
+
+.badge[data-level="ok"] {
+  border-color: var(--ok);
+}
+
+.badge[data-level="ok"]::before {
+  background: var(--ok);
+}
+
+.badge[data-level="close"] {
+  border-color: var(--warn);
+}
+
+.badge[data-level="close"]::before {
+  background: var(--warn);
+}
+
+.badge[data-level="short"] {
+  border-color: var(--accent);
+}
+
+.badge[data-level="short"]::before {
+  background: var(--accent);
+}
+
+.fact[data-level="short"] {
+  border-color: var(--accent);
+}
+
+/* The memory, a bar for each place against what it has; over it, red. */
+.bars {
+  display: grid;
+  gap: 9px;
+  margin: 6px 0 0;
+  padding: 0;
+  list-style: none;
+}
+
+.bar {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  gap: 3px 10px;
+  font-size: 13px;
+}
+
+.bar-what {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.bar-amount {
+  color: var(--muted);
+  font-variant-numeric: tabular-nums;
+  text-align: right;
+}
+
+.bar-track {
+  grid-column: 1 / -1;
+  height: 8px;
+  overflow: hidden;
+  border-radius: 4px;
+  background: color-mix(in srgb, var(--line) 80%, var(--panel));
+}
+
+.bar-fill {
+  display: block;
+  height: 100%;
+  min-width: 3px;
+  border-radius: 4px;
+  background: var(--blue);
+}
+
+.bar[data-over="true"] .bar-fill {
+  background: var(--accent-fill);
+}
+
+.bar[data-over="true"] .bar-amount {
+  color: var(--accent);
+  font-weight: 600;
+}
+
+/* The steps, under their groups' names. */
+.steps {
+  margin: 4px 0 10px;
+  padding: 0;
+  list-style: none;
+}
+
+.steps .group {
+  margin: 14px 0 6px;
+  font-size: 11px;
+  font-weight: 600;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  color: var(--muted);
+}
+
+.steps .group:first-child {
+  margin-top: 2px;
+}
+
+.steps .step {
+  margin-bottom: 10px;
+}
+
+.steps .what {
+  margin: 0 0 4px;
+  font-size: 13px;
+}
+
+.steps .tag {
+  display: inline-block;
+  margin-left: 6px;
+  padding: 0 6px;
+  border: 1px solid var(--line);
+  border-radius: 999px;
+  color: var(--muted);
+  font-size: 11px;
+  white-space: nowrap;
+}
+
+.steps .line {
   display: flex;
   gap: 6px;
   align-items: flex-start;
 }
 
-.commands code {
+.steps code {
   flex: 1;
   min-width: 0;
-  padding: 4px 6px;
-  border-radius: 4px;
+  padding: 5px 8px;
+  border: 1px solid var(--line);
+  border-radius: 6px;
   background: var(--bg);
-  font: 12px/1.4 var(--mono);
+  font: 12px/1.45 var(--mono);
   overflow-wrap: anywhere;
   user-select: all;
 }
 
-.commands button.copy {
-  padding: 3px 8px;
+.steps button.copy {
+  padding: 4px 9px;
   font-size: 12px;
 }
 
+.step-warning {
+  margin: 5px 0 0;
+  padding: 4px 8px;
+  border-left: 3px solid var(--warn);
+  border-radius: 0 4px 4px 0;
+  /* A light tint: --warn keeps 4.5:1 on it (on 9% it was 4.48). */
+  background: color-mix(in srgb, var(--warn) 5%, var(--panel));
+  color: var(--warn);
+  font-size: 12px;
+}
+
+h3.group {
+  margin: 14px 0 6px;
+  font-size: 11px;
+  font-weight: 600;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  color: var(--muted);
+}
+
+/* On a phone, or with its keyboard up, a long error kept in view would cover much of the
+   screen: it scrolls within a few lines instead. */
+@media (max-width: 860px), (max-height: 600px) {
+  .pending .error {
+    max-height: min(7.5em, 20vh);
+    overflow-y: auto;
+  }
+}
+
 @media (max-width: 860px) {
-  main {
-    grid-template-columns: 1fr;
+  /* The name and the status on a line, what it is under them across the width, in one line:
+     beside the status it wrapped to two. */
+  header {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) auto;
+    align-items: center;
+    gap: 2px 12px;
+    padding: 10px 16px;
   }
 
-  /* The pictures first, the controls after. */
+  .brand {
+    display: contents;
+  }
+
+  .brand h1 {
+    grid-area: 1 / 1;
+  }
+
+  header .status {
+    grid-area: 1 / 2;
+  }
+
+  /* Its size follows the width, up to 13 px, so the line fits in the widest common system
+     font too: DejaVu Sans (Linux's) needs 364 px for it at 13 px, Inter 342, and an iPhone
+     13 leaves 358. 3.2vw fits DejaVu down to a 308 px screen. */
+  .brand p {
+    grid-area: 2 / 1 / 3 / 3;
+    font-size: clamp(10px, 3.2vw, 13px);
+  }
+
+  /* minmax(0, …): a wide line inside (a parse error's quote, which doesn't wrap) scrolls
+     there rather than widening the page. */
+  main {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  /* The pictures first, the controls after, with more of the width for them. */
   .views {
     order: -1;
   }
+
+  main {
+    padding: 12px;
+    gap: 12px;
+  }
+
+  .views .panel {
+    padding: 10px 10px 12px;
+  }
+
+  /* Kept at the bottom of the screen, with room for it under the page, and fields focused
+     or scrolled to stopping above it. */
+  .run-bar {
+    position: fixed;
+    right: 0;
+    bottom: 0;
+    left: 0;
+    z-index: 10;
+    display: flex;
+    padding: 8px 16px calc(8px + env(safe-area-inset-bottom));
+    border-top: 1px solid var(--line);
+    background: color-mix(in srgb, var(--panel) 94%, transparent);
+    box-shadow: 0 -2px 12px rgb(0 0 0 / 0.08);
+    backdrop-filter: blur(8px);
+  }
+
+  body {
+    padding-bottom: calc(64px + env(safe-area-inset-bottom));
+  }
+
+  html {
+    scroll-padding-bottom: 76px;
+  }
+}
+
+.check-line.spaced {
+  margin-bottom: 10px;
 }

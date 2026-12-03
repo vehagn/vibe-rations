@@ -46,7 +46,7 @@ of seconds. A healthy run with absorbing layers decays by many orders of magnitu
 |---|---|
 | k = 0–2, inside the x/y layers, near corners | CPML meeting surface waves (high vp/vs): the sponge |
 | k = 0–2 everywhere | free-surface update or mirroring |
-| inside a layer, away from the surface | CPML profiles or memory indexing |
+| inside a layer, away from the surface | CPML profiles or memory indexing; α too small where the model varies along the layer |
 | at an interface or fluid | material averaging (harmonic μ, arithmetic ρ) |
 | everywhere at once, from the start | the time step (CFL), or the update order |
 
@@ -63,9 +63,12 @@ Run the same model in variants, one change each:
 
 ## 4. What it was before
 
-The one found so far: a soft layer (vp/vs = 3.3) with a free surface and CPML grew from
-~2 s in the surface corners of the side layers. Rigid walls were stable; α, κ and dt
-didn't help. The cure was plain damping in the side layers along the free surface
-(`pml_sponge`, AGENTS.md has the measurements). Any fix must keep
+Two found so far. A soft layer (vp/vs = 3.3) with a free surface and CPML grew from ~2 s in
+the surface corners of the side layers. Rigid walls were stable; α, κ and dt didn't help.
+The cure was plain damping in the side layers along the free surface (`pml_sponge`,
+AGENTS.md has the measurements). And Marmousi2's 2D section grew from about 20 s inside its
+bottom layer, where the model varies along the layer; rigid walls, or that part of the model
+made homogeneous, were stable, and the cure was a larger α (`pml_alpha_frequency = 5.0`
+against the source's 1.2 Hz; AGENTS.md, "Marmousi2's 2D section"). Any fix must keep
 `absorbing_layers_reflect_little*` and the reciprocity test within their baselines; run
 the `verify-solver` checks afterwards.

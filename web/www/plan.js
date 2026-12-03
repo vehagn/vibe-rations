@@ -1,0 +1,577 @@
+// The Plan tab: the configuration being edited, planned without setting it up (app.js plans
+// it, config.js's plan): how accurate its run is, the memory it needs on each machine, how long
+// it takes on one, what it writes; and the steps that run it without the page, for the way and
+// the place chosen, with Copy buttons and the whole as a script. Shown for every
+// configuration, those far too large for a browser too. What it chooses is remembered here.
+
+import { browserMemory, bundle, commands, estimateTime, profiles, script, synthetic, written } from "./config.js";
+import { files } from "./files.js";
+import { $, el, copy, download, formatBytes, formatBytesPair, formatCount } from "./util.js";
+
+/// The choices made (mode, target, profile, flags), the machine typed, and the speeds this
+/// browser measured, per thread count, in localStorage.
+const CHOICES_KEY = "vibe-rations.plan";
+const TARGET_KEY = "vibe-rations.command-target";
+const SPEED_KEY = "vibe-rations.speed";
+/// Speeds kept per thread count: the latest runs'.
+const SPEEDS_KEPT = 5;
+/// The speeds, in Mcell/s, a run in a browser can be believed to reach (one thread of a slow
+/// phone to many of a fast desktop, with room both ways); and the stencil orders a run has.
+const SPEED_RANGE = [0.1, 1e5];
+const ORDERS = [2, 4, 6, 8, 10, 12, 14, 16];
+const GIB = 2 ** 30;
+/// What a consumer GPU holds, where the profile doesn't say.
+const GPU_MEMORY = 8 * GIB;
+
+/// Where the steps run, as the select offers them: the command builder's target, and the
+/// machine profile that times it until another is chosen.
+const TARGETS = {
+  here: { target: { kind: "here" }, profile: "workstation" },
+  mac: { target: { kind: "mac" }, profile: "apple-laptop" },
+  devcontainer: { target: { kind: "devcontainer" }, profile: "devcontainer" },
+  server: { target: { kind: "server" }, profile: "workstation", host: true },
+  ssh: { target: { kind: "ssh" }, profile: "workstation", host: true },
+  "ssh-gpu": { target: { kind: "ssh", gpu: true }, profile: "gpu", host: true },
+};
+
+/// The ways to run it, as the select offers them: commands()'s and estimateTime()'s mode.
+const MODES = {
+  run: "run",
+  shots: "shots",
+  gradient: { kind: "gradient", strategy: "checkpoints" },
+  "gradient-reconstruct": { kind: "gradient", strategy: "reconstruct" },
+  "gradient-surface": { kind: "gradient", strategy: "surface" },
+  invert: { kind: "invert" },
+};
+
+/// The steps' groups, in order, as headings.
+const GROUPS = { prepare: "Prepare", plan: "Plan", run: "Run", follow: "Follow", fetch: "Fetch the results" };
+
+let hooks = {
+  text: () => "",
+  plan: () => null,
+  files: () => [],
+  run: () => null,
+  inversionRun: () => null,
+  server: () => false,
+  serverInfo: () => null,
+  threads: () => null,
+  truth: () => "",
+  exampleText: () => null,
+  sources: () => 1,
+  inversion: () => null,
+  balance: () => true,
+};
+let measured = null;
+
+export function initPlan(h) {
+  hooks = h;
+  measured = profiles();
+  fillProfiles();
+  const saved = read(CHOICES_KEY) ?? {};
+  // A page served by `vibe-rations serve` plans for that server unless told otherwise.
+  const target = saved.target in TARGETS ? saved.target : hooks.server() ? "server" : "here";
+  $("#plan-target").value = target;
+  $("#plan-mode").value = saved.mode in MODES ? saved.mode : "run";
+  $("#plan-profile").value = [...$("#plan-profile").options].some((o) => o.value === saved.profile) ? saved.profile : TARGETS[target].profile;
+  $("#plan-threads").value = saved.threads ?? "";
+  $("#plan-out").value = saved.out ?? "";
+  $("#plan-observed").value = saved.observed ?? "";
+  $("#plan-quiet").checked = Boolean(saved.quiet);
+  $("#plan-awake").checked = saved.keep_awake ?? true;
+  let host = null;
+  try {
+    host = localStorage.getItem(TARGET_KEY);
+  } catch {}
+  $("#command-target").value = host ?? "";
+
+  $("#plan-target").addEventListener("change", (e) => {
+    // A machine of the kind the place is, until another is chosen.
+    $("#plan-profile").value = TARGETS[e.target.value].profile;
+    changed();
+  });
+  for (const id of ["#plan-mode", "#plan-profile", "#plan-quiet", "#plan-awake"]) $(id).addEventListener("change", changed);
+  for (const id of ["#plan-threads", "#plan-out", "#plan-observed", "#command-file"]) $(id).addEventListener("input", changed);
+  $("#command-target").addEventListener("input", (e) => {
+    try {
+      localStorage.setItem(TARGET_KEY, e.target.value);
+    } catch {}
+    refreshPlan();
+  });
+  $("#download-toml").addEventListener("click", () => download(new Blob([hooks.text()], { type: "text/plain" }), file()));
+  $("#download-bundle").addEventListener("click", downloadBundle);
+  $("#copy-script").addEventListener("click", (e) => {
+    const input = stepsInput();
+    if (input) copy(script(input), e.currentTarget, $("#script-text"));
+  });
+  $("#download-fwi").addEventListener("click", () => {
+    const pair = fwiPair();
+    if (!pair) return;
+    download(new Blob([pair.start], { type: "text/plain" }), pair.files.start);
+    // Two downloads at once are sometimes refused as one too many; space them.
+    setTimeout(() => download(new Blob([pair.truth], { type: "text/plain" }), pair.files.truth), 400);
+  });
+}
+
+/// A choice changed: remembered, and the plan shown for it.
+function changed() {
+  write(CHOICES_KEY, {
+    mode: $("#plan-mode").value,
+    target: $("#plan-target").value,
+    profile: $("#plan-profile").value,
+    threads: $("#plan-threads").value,
+    out: $("#plan-out").value,
+    observed: $("#plan-observed").value,
+    quiet: $("#plan-quiet").checked,
+    keep_awake: $("#plan-awake").checked,
+  });
+  refreshPlan();
+}
+
+/// The run to take away: a zip of the configuration, its model files (the examples' or the
+/// visitor's), run.sh with the steps chosen and a README of what it writes and how long it
+/// takes on the machine chosen (config.js's bundle). Why it can't be made is said under it.
+async function downloadBundle() {
+  const error = $("#bundle-error");
+  try {
+    const pairs = await files.all(hooks.files());
+    const machine = profile();
+    const input = { ...stepsInput(), profile: machine.id === "this-browser" ? machine : machine.id };
+    download(bundle(file(), hooks.text(), pairs, input), `${stem()}.zip`);
+    error.hidden = true;
+  } catch (e) {
+    error.textContent = `No bundle: ${e?.message ?? e}`;
+    error.hidden = false;
+  }
+}
+
+/// A new configuration's file name: the example's, until the visitor names it.
+export function nameCommands(name) {
+  $("#command-file").value = name.endsWith(".toml") ? name : `${name}.toml`;
+}
+
+const file = () => $("#command-file").value.trim() || "run.toml";
+const stem = () => file().replace(/\.toml$/, "");
+
+/// The speed a run in this browser reached, unpaced, `speed` Mcell/s at stencil order `order` on
+/// `threads` threads: kept, the latest few per thread count, for the browser's profile.
+export function measuredSpeed({ speed, order, threads }) {
+  const run = { speed: Math.round(speed), order };
+  if (!believable(run) || !Number.isInteger(threads) || threads < 1) return;
+  write(`${SPEED_KEY}.${threads}`, [...storedSpeeds(threads), run].slice(-SPEEDS_KEPT));
+}
+
+/// The speeds kept for `threads` threads, [{speed, order}], those measuredSpeed would keep
+/// alone: whatever else the key holds (another version of the page's, a hand edit) is as good
+/// as nothing measured, rather than a page that can't start or a time of 10³⁰⁰ hours.
+function storedSpeeds(threads) {
+  const runs = read(`${SPEED_KEY}.${threads}`);
+  return Array.isArray(runs) ? runs.filter(believable) : [];
+}
+
+const believable = (run) =>
+  typeof run?.speed === "number" && run.speed >= SPEED_RANGE[0] && run.speed <= SPEED_RANGE[1] && ORDERS.includes(run.order);
+
+/// This browser as a machine: the speeds measured here on as many threads as it has, at the
+/// latest run's order; or, not measured yet, the speeds the README cites for one thread or ten.
+function browserProfile() {
+  const threads = hooks.threads() ?? 1;
+  const cited = measured.find((p) => p.id === (threads > 1 ? "browser" : "browser-1"));
+  const runs = storedSpeeds(threads);
+  const threadsText = `${threads} thread${threads === 1 ? "" : "s"}`;
+  if (!runs.length) {
+    return {
+      ...cited,
+      id: "this-browser",
+      name: `This browser, ${threadsText}, not measured yet`,
+      source: `not measured here yet: timed as the README's ${cited.name.replace(/^Browser, /, "browser on ")}, ${cited.speed[0]} Mcell/s`,
+      measured: false,
+    };
+  }
+  const order = runs.at(-1).order;
+  const speeds = runs.filter((r) => r.order === order).map((r) => r.speed);
+  return {
+    ...cited,
+    id: "this-browser",
+    name: `This browser, ${threadsText}`,
+    speed: [Math.min(...speeds), Math.max(...speeds)],
+    order,
+    cores: threads,
+    source: `measured on this page: ${speeds.length} run(s) at order ${order}`,
+    measured: true,
+  };
+}
+
+/// The machines to time it on: this browser, then the measured kinds (not the README's two
+/// browsers, which this one stands for).
+function fillProfiles() {
+  const select = $("#plan-profile");
+  const chosen = select.value;
+  const offered = [browserProfile(), ...measured.filter((p) => p.kind !== "browser")];
+  // As they were: left alone, so that a list open in the visitor's hand stays open.
+  if (offered.map((p) => p.name).join("|") === [...select.options].map((o) => o.textContent).join("|")) return;
+  select.replaceChildren(...offered.map((p) => el("option", { value: p.id, textContent: p.name })));
+  select.value = chosen;
+  if (!chosen || select.value !== chosen) select.value = "workstation";
+}
+
+/// The profile chosen.
+function profile() {
+  const id = $("#plan-profile").value;
+  return id === "this-browser" ? browserProfile() : measured.find((p) => p.id === id) ?? measured.find((p) => p.id === "workstation");
+}
+
+/// The way to run it chosen, as commands() and estimateTime() take it, with where the
+/// gradient's traces are, once typed (until then its run step says to name them and stays out
+/// of a script), or what the configuration's [inversion] says the inversion's are.
+function mode() {
+  const chosen = MODES[$("#plan-mode").value] ?? "run";
+  if (typeof chosen === "string") return chosen;
+  if (chosen.kind === "gradient") {
+    const observed = $("#plan-observed").value.trim();
+    return { ...chosen, ...(observed ? { observed } : {}), balance: hooks.balance() };
+  }
+  const inversion = hooks.inversion();
+  return inversion?.observed ? { ...chosen, observed: inversion.observed } : chosen;
+}
+
+/// The place chosen, as commands() takes it: with the machine typed, and the profile's memory
+/// and cores, so that the steps warn of more than it has.
+function target() {
+  const { target: t } = TARGETS[$("#plan-target").value] ?? TARGETS.here;
+  const p = profile();
+  const typed = $("#command-target").value.trim();
+  const host = typed || (t.kind === "server" && hooks.server() ? location.origin : null);
+  return { ...t, host, ram: p.ram ?? null, cores: p.cores ?? null, gpu_memory: p.gpu_memory ?? null };
+}
+
+/// The plan of the configuration as it is now ({text, plan} or {text, error}), or null while
+/// it is on its way (its model files being fetched; app.js keeps the one before meanwhile).
+function current() {
+  const planned = hooks.plan();
+  return planned?.text === hooks.text() ? planned : null;
+}
+
+/// What commands() and script() take for the choices, or null.
+function stepsInput(plan = current()?.plan ?? null) {
+  const threads = Number($("#plan-threads").value);
+  const out = $("#plan-out").value.trim();
+  const place = target();
+  const name = file();
+  return {
+    file: name,
+    // One of the page's examples as it is served: on a Mac or in the dev container, which
+    // run from the checkout, commands() names it from examples/.
+    example: hooks.exampleText(name) === hooks.text(),
+    mode: mode(),
+    target: place,
+    threads: Number.isInteger(threads) && threads > 0 ? threads : null,
+    out: out || null,
+    quiet: $("#plan-quiet").checked,
+    // caffeinate is a Mac's.
+    keep_awake: place.kind === "mac" && $("#plan-awake").checked,
+    files: hooks.files(),
+    plan,
+  };
+}
+
+/// Shows the plan and the steps for the choices; nothing while the tab is hidden.
+export function refreshPlan() {
+  if ($('[data-panel="plan"]').hidden) return;
+  // The plan of the text before stays, dimmed, until the one of this text comes.
+  const now = current();
+  const planned = now ?? hooks.plan();
+  const pending = Boolean(planned) && !now;
+  const plan = planned?.plan ?? null;
+  $("#plan-pending").hidden = !pending;
+  $("#plan-pending").textContent = `Planning the configuration as it is now${hooks.files().length ? ": fetching its model files…" : "…"}`;
+  $("#plan-facts").dataset.pending = pending;
+  // This browser's name says its threads, which the solver gives once it is ready.
+  fillProfiles();
+  offerModes(plan);
+  const place = TARGETS[$("#plan-target").value] ?? TARGETS.here;
+  $("#plan-host-field").hidden = !place.host;
+  $("#command-target").placeholder = place.target.kind === "server" ? "user@host, or the server's URL" : "user@host";
+  $("#plan-awake-field").hidden = place.target.kind !== "mac";
+  $("#plan-observed-field").hidden = MODES[$("#plan-mode").value]?.kind !== "gradient";
+
+  $("#plan-error").hidden = !planned?.error || pending;
+  $("#plan-error-text").textContent = planned?.error ?? "";
+  $("#plan-facts").hidden = !plan;
+  // With the run's warnings, why the way chosen is refused, if it is.
+  const refused = $("#plan-mode").value === "invert" ? plan?.memory.invert_refused : null;
+  const warnings = [...(plan?.warnings ?? []), ...(refused ? [`invert refuses its [inversion]: ${refused}`] : [])];
+  $("#plan-warnings").replaceChildren(...warnings.map((w) => el("li", { textContent: w })));
+  if (plan) {
+    showAccuracy(plan);
+    showMemoryBars(plan, place.target);
+    showTime(plan);
+    showDisk(plan, place.target.kind);
+  }
+  showSteps(now?.plan ?? null);
+  showFwiSteps();
+}
+
+/// The ways the configuration can be run: as shots with more than one source, inverted with an
+/// [inversion], a gradient inside a surface where one fits. One that can't falls back to a
+/// forward run; why, in its title. An [inversion] `invert` refuses stays offered, its steps
+/// and time saying why.
+function offerModes(plan) {
+  const select = $("#plan-mode");
+  const why = {
+    shots: hooks.sources() > 1 ? null : "One source: a run is its one shot",
+    invert: (plan ? plan.memory.invert || plan.memory.invert_refused : hooks.inversion()) ? null : "The configuration has no [inversion]",
+    "gradient-surface": plan?.memory.gradient.surface_refused ? `Refused on this grid: ${plan.memory.gradient.surface_refused}` : null,
+  };
+  for (const option of select.options) {
+    option.disabled = Boolean(why[option.value]);
+    option.title = why[option.value] ?? "";
+  }
+  if (select.selectedOptions[0]?.disabled) select.value = "run";
+}
+
+// ---------------------------------------------------------------------------- the facts
+
+/// How well the grid samples the waves, and the time step, the steps and the waves it holds.
+function showAccuracy(p) {
+  const ppw = p.points_per_wavelength;
+  const min = p.min_points_per_wavelength;
+  // Under the minimum the waves are dispersed; within a tenth of it, just enough.
+  const level = ppw < min ? "short" : ppw < 1.1 * min ? "close" : "ok";
+  const badge = $("#plan-accuracy-level");
+  badge.dataset.level = level;
+  badge.textContent = { short: "too coarse", close: "just enough", ok: "enough" }[level];
+  $("#plan-accuracy").dataset.level = level;
+  $("#plan-ppw").textContent = ppw.toFixed(1);
+  const [nx, ny, nz] = p.points;
+  const rows = [
+    ["Needed", `${min.toFixed(1)}, at order ${p.order} with ${p.coefficients === "optimised" ? "optimised" : "Taylor"} coefficients`, "plan-min"],
+    ["Time step", `${(p.dt * 1e3).toFixed(3)} ms, ${Math.round((100 * p.dt) / p.dt_stable)}% of the stable step`, "plan-dt"],
+    ["Steps", `${p.steps.toLocaleString("en")} to ${p.duration.toFixed(3)} s`, "plan-steps"],
+    ["Waves", `up to ${+p.max_frequency.toPrecision(3)} Hz (peak ${+p.dominant_frequency.toPrecision(3)} Hz), the slowest at ${Math.round(p.slowest_wave)} m/s`],
+    [
+      "Grid",
+      `${nx} × ${ny} × ${nz}: ${formatCount(p.nodes.interior)} nodes, ${formatCount(p.nodes.padded)} with the layers${p.is_2d ? " (2D)" : ""}`,
+    ],
+    ["Records", `${p.receivers} receiver${p.receivers === 1 ? "" : "s"} × ${p.samples.toLocaleString("en")} samples of ${p.components.join(", ")}`],
+  ];
+  if (p.remove_time_dispersion) rows.push(["Time error", "taken out of the traces when the run ends"]);
+  $("#plan-accuracy-rows").replaceChildren(...rows.flatMap(([k, v, id]) => [el("dt", { textContent: k }), el("dd", { textContent: v, ...(id ? { id } : {}) })]));
+}
+
+/// The memory the way chosen needs, at its peak, from the plan.
+function need(p, m = mode()) {
+  const memory = p.memory;
+  if (m === "run") return memory.run.peak;
+  if (m === "shots") return memory.shot.peak;
+  if (m.kind === "gradient") return memory.gradient[m.strategy]?.peak ?? null;
+  const i = memory.invert;
+  return i ? (i.reconstructs ? i.reconstruct.peak : i.checkpoints.peak) : null;
+}
+
+/// Bars of the memory needed against what each place has: this browser (a forward run, as the
+/// page sets it up, said so under another way), this page's server, the machine timed, and a
+/// GPU's for forward runs where the place can have one (not a Mac or the dev container).
+function showMemoryBars(p, place) {
+  const m = mode();
+  const peak = need(p, m);
+  const machine = profile();
+  const browser = browserMemory(p);
+  const forward = m === "run" || m === "shots";
+  $("#plan-memory-mode").textContent = $("#plan-mode").selectedOptions[0]?.textContent.replace(/^A /, "a ") ?? "";
+  const bars = [
+    { what: forward ? "This browser" : "This browser (a forward run)", note: "a forward run, as the page sets it up", need: browser.peak, limit: browser.limit, id: "browser" },
+  ];
+  const info = hooks.serverInfo();
+  if (hooks.server() && info?.available && peak != null) bars.push({ what: "This page's server", note: "available now", need: peak, limit: info.available, id: "server" });
+  if (machine.kind !== "browser" && peak != null) {
+    // Its memory, as the profile gives it (a laptop's is a common size, not measured).
+    const what = machine.id === "apple-laptop" ? "The machine (a common size)" : "The machine";
+    bars.push({ what, note: machine.name, need: peak, limit: machine.ram, id: "machine" });
+  }
+  if (forward && place.kind !== "mac" && place.kind !== "devcontainer") {
+    const gpu = machine.gpu_memory ?? GPU_MEMORY;
+    bars.push({ what: `A GPU (${+(gpu / GIB).toFixed(1)} GiB)`, note: "--gpu: the wavefield, material and layers on the card", need: p.memory.gpu_device, limit: gpu, id: "gpu" });
+  }
+  $("#plan-memory-bars").replaceChildren(...bars.map(bar));
+}
+
+function bar({ what, note, need, limit, id }) {
+  const over = limit != null && need > limit;
+  const [n, l] = limit == null ? [formatBytes(need), null] : formatBytesPair(need, limit);
+  const amount = l == null ? n : over ? `${n}, more than its ${l}` : `${n} of ${l}`;
+  const share = limit ? Math.min(1, need / limit) : 0;
+  return el("li", { className: "bar", data: { over: String(over), place: id } }, [
+    el("span", { className: "bar-what", textContent: what, title: note }),
+    el("span", { className: "bar-amount", textContent: amount }),
+    el("span", { className: "bar-track", ariaHidden: "true" }, [el("span", { className: "bar-fill", style: `width: ${(100 * share).toFixed(1)}%` })]),
+  ]);
+}
+
+/// How long the way chosen takes on the machine chosen: a range, and the work it rests on.
+function showTime(p) {
+  const machine = profile();
+  $("#plan-time-on").textContent = `on ${machine.name}`;
+  let t;
+  try {
+    t = estimateTime(p, mode(), machine.id === "this-browser" ? machine : machine.id, false);
+  } catch (e) {
+    $("#plan-time-text").textContent = "–";
+    $("#plan-time-work").textContent = String(e?.message ?? e);
+    $("#plan-time-notes").replaceChildren();
+    return;
+  }
+  $("#plan-time-text").textContent = t.text;
+  const [few, many] = t.equivalents;
+  const runs = few === many ? (few === 1 ? "A forward run's" : `${+few.toFixed(2)} forward runs'`) : `${+few.toFixed(1)}–${+many.toFixed(1)} forward runs'`;
+  const [slow, fast] = t.speed.map((s) => Math.round(s));
+  const speed = slow === fast ? `${slow}` : `${slow}–${fast}`;
+  $("#plan-time-work").textContent = `${runs} work: ${formatCount(t.cell_updates[1])} cell updates at ${speed} Mcell/s, and setting each run up`;
+  const notes = [...t.notes];
+  if (machine.id === "this-browser") notes.push(machine.source);
+  if (machine.id === "this-browser" && !machine.measured) notes.push("a 3D run on this page measures this browser's own speed");
+  $("#plan-time-notes").replaceChildren(...notes.map((n) => el("li", { textContent: n })));
+}
+
+/// What the way chosen writes (config.js's written): a forward run's files, once or per shot,
+/// a gradient's arrays besides, or the model an inversion ends with; and what comes back over
+/// the network from another machine.
+function showDisk(p, place) {
+  const d = p.disk;
+  const m = mode();
+  const w = written(p, m);
+  const gradient = m.kind === "gradient";
+  $("#plan-disk-mode").textContent =
+    w.runs > 1 ? `${w.runs} shots, a forward run's files each` : w.runs === 0 ? "the model it ends with" : gradient ? "the run and its gradient" : "a forward run";
+  $("#plan-disk-total").textContent = formatBytes(w.total);
+  const runs = w.runs > 0;
+  const rows = [
+    ...(runs
+      ? [
+          ["Traces", d.traces, `${p.components.length} .npy file${p.components.length === 1 ? "" : "s"}, ${p.receivers} × ${p.samples.toLocaleString("en")}`],
+          ["Gathers", d.gathers, "PNG"],
+          ...d.snapshots.map((s) => [
+            "Snapshots",
+            s.bytes,
+            `${s.count} ${s.format.toUpperCase()} of ${s.field} ${s.plane === "volume" ? "in the volume" : `on ${s.plane}`}`,
+          ]),
+          ["run.json", d.run_json, "the settings and timings"],
+        ]
+      : []),
+    ...(w.runs > 1 ? [["Each shot", d.total, `the files above, in a directory per source, ${w.runs} of them`]] : []),
+    ...(w.model ? [["Model", d.model, gradient ? "grad_vp, grad_vs, grad_rho as .npy" : "vp, vs, ρ as .npy, and inversion.json"]] : []),
+  ].filter(([, bytes]) => bytes > 0);
+  $("#plan-disk-rows").replaceChildren(
+    ...rows.flatMap(([what, bytes, detail]) => [el("dt", { textContent: what }), el("dd", { textContent: `${formatBytes(bytes)} · ${detail}` })]),
+  );
+  const remote = place === "server" || place === "ssh";
+  $("#plan-fetch").hidden = !remote;
+  $("#plan-fetch").textContent = remote ? `Copied back over the network: ${formatBytes(w.total)}` : "";
+}
+
+// ---------------------------------------------------------------------------- the steps
+
+/// The steps for the choices, by group, each with what it does, a Copy button and its warning;
+/// and the run this page has on its server, to follow or fetch.
+function showSteps(plan) {
+  let steps = [];
+  try {
+    steps = commands(stepsInput(plan));
+  } catch (e) {
+    steps = [{ group: "run", what: "No steps", command: "", warning: String(e?.message ?? e), script: false }];
+  }
+  list("#commands", steps);
+  $("#copy-script").disabled = !steps.some((s) => s.script);
+  // The script shown where the clipboard couldn't take it: the steps as they are now.
+  if (!$("#script-text").hidden) {
+    try {
+      $("#script-text").value = script(stepsInput(plan));
+    } catch {
+      $("#script-text").hidden = true;
+    }
+  }
+  const run = hooks.run();
+  $("#page-run").hidden = !run;
+  if (run) {
+    const server = { kind: "server", host: $("#command-target").value.trim() || location.origin };
+    list("#page-run-commands", commands({ file: file(), target: server, run }).filter((c) => / (attach|fetch) /.test(c.command)));
+  }
+}
+
+/// The inversion's two files and their contents, or null (and why, shown) if they can't be made.
+function fwiPair() {
+  const files = { start: `${stem()}-start.toml`, truth: `${stem()}-truth.toml`, observed: `${stem()}-observed` };
+  try {
+    const pair = synthetic(hooks.text(), hooks.truth(), files.observed);
+    $("#fwi-commands-error").hidden = true;
+    return { ...pair, files };
+  } catch (e) {
+    $("#fwi-commands-error").textContent = `No inversion files yet: ${e.message ?? e}`;
+    $("#fwi-commands-error").hidden = false;
+    return null;
+  }
+}
+
+/// The FWI tab's inversion as two files and the commands that run it here; its gradient alone
+/// for one source; and the inversion on this page's server, to follow or fetch.
+function showFwiSteps() {
+  const pair = fwiPair();
+  $("#download-fwi").disabled = !pair;
+  const inRun = (steps) => steps.filter((c) => c.group === "run");
+  const fwi = pair ? commands({ file: pair.files.start, truth: pair.files.truth, mode: "invert" }) : [];
+  if (pair && hooks.sources() === 1) {
+    const gradient = { kind: "gradient", observed: `${pair.files.observed}/shot-000`, balance: hooks.balance() };
+    fwi.push(...inRun(commands({ file: pair.files.start, mode: gradient })).map((c) => ({ ...c, what: "The gradient at the start only" })));
+  }
+  const id = hooks.inversionRun?.();
+  if (id) {
+    const server = { kind: "server", host: $("#command-target").value.trim() || location.origin };
+    for (const c of commands({ file: file(), target: server, run: id })) {
+      if (/ (attach|fetch) /.test(c.command)) fwi.push({ ...c, what: c.what.replace("this run", "this inversion") });
+    }
+  }
+  list("#fwi-commands", fwi);
+}
+
+/// Steps under their groups' headings: what each does, its command with a Copy button, a tag
+/// on those a script leaves to people, and its warning.
+function list(selector, steps) {
+  const items = [];
+  let group = null;
+  for (const step of steps) {
+    if (step.group !== group && selector === "#commands") {
+      group = step.group;
+      items.push(el("li", { className: "group", textContent: GROUPS[group] ?? group }));
+    }
+    // Named for its step: a screen reader hears which of a dozen Copy buttons it is on.
+    const button = el("button", { className: "copy", textContent: "Copy", title: "Copy the command" });
+    button.setAttribute("aria-label", `Copy: ${capital(step.what)}`);
+    button.addEventListener("click", () => copy(step.command, button, button.previousElementSibling));
+    const what = [el("span", { textContent: capital(step.what) })];
+    if (step.script === false && selector === "#commands") {
+      what.push(el("span", { className: "tag", textContent: "by hand", title: "Not in the script: for watching, it waits for Ctrl-C, or it needs what its warning says" }));
+    }
+    const children = [el("p", { className: "what" }, what)];
+    if (step.command) children.push(el("div", { className: "line" }, [el("code", { textContent: step.command }), button]));
+    if (step.warning) children.push(el("p", { className: "step-warning", textContent: step.warning }));
+    items.push(el("li", { className: "step", data: { group: step.group } }, children));
+  }
+  $(selector).replaceChildren(...items);
+}
+
+const capital = (s) => s.charAt(0).toUpperCase() + s.slice(1);
+
+/// JSON in localStorage, or null: a private window may have none, or refuse.
+function read(key) {
+  try {
+    return JSON.parse(localStorage.getItem(key) ?? "null");
+  } catch {
+    return null;
+  }
+}
+
+function write(key, value) {
+  try {
+    localStorage.setItem(key, JSON.stringify(value));
+  } catch {}
+}

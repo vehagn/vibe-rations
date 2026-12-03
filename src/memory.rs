@@ -13,21 +13,25 @@ use std::fmt::Write as _;
 use std::path::Path;
 
 use anyhow::{Context, Result};
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 
-use crate::config::{Config, InversionConfig, PlaneKind};
+use crate::config::{Coefficients, Config, Format, InversionConfig, PlaneKind};
 use crate::cpml::layer_widths;
 use crate::gradient::{Strategy, checkpoint_interval, reconstruction_segment};
 use crate::grid::Grid;
 use crate::misfit::{Measure, Misfit};
 use crate::model::{Files, Model};
+use crate::npy;
 use crate::receiver::Component;
-use crate::simulation::{Simulation, Timing, timing};
+use crate::simd::Kernels;
+use crate::simulation::{
+    self, Layout, RunInfo, Simulation, Timing, layout, min_points_per_wavelength, timing,
+};
 use crate::solver::{Band, BandSize};
-use crate::surface::{Surface, SurfaceSize};
+use crate::surface::Surface;
 
 /// One part of a run's memory.
-#[derive(Clone, Debug, PartialEq, Serialize)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct Part {
     pub what: String,
     pub bytes: u64,
@@ -36,7 +40,7 @@ pub struct Part {
 }
 
 /// A run's memory: its parts, what it holds throughout, and its peak.
-#[derive(Clone, Debug, Default, PartialEq, Serialize)]
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 pub struct Memory {
     pub parts: Vec<Part>,
     /// Held for the whole run.
@@ -50,7 +54,7 @@ pub struct Memory {
 pub struct InversionSize {
     pub shots: usize,
     /// The inverted parameters at their free nodes.
-    pub unknowns: usize,
+    pub unknowns: u64,
     /// Pairs L-BFGS keeps.
     pub memory: usize,
     pub precondition: bool,
@@ -129,7 +133,7 @@ impl Plan {
             // The nodes (three indices each), their values and their shading.
             parts.push(Part {
                 what: "a volume snapshot, while it is written".into(),
-                bytes: (24 + 4 + 4) * self.grid.interior_len() as u64,
+                bytes: (24 + 4 + 4) * self.interior_nodes(),
                 transient: true,
             });
         }
@@ -157,8 +161,8 @@ impl Plan {
     /// gradient run replays checkpoints, or with `reconstruct` rebuilds the wavefield
     /// ([`Plan::reconstruction_memory`]'s parts).
     pub fn inversion_memory(&self, inversion: &InversionSize) -> Memory {
-        let interior = self.grid.interior_len() as u64;
-        let n = inversion.unknowns as u64;
+        let interior = self.interior_nodes();
+        let n = inversion.unknowns;
         let shots = inversion.shots;
         let observed = part(
             format!("observed traces of {shots} shot(s)"),
@@ -217,7 +221,7 @@ impl Plan {
 
     /// A gradient run's parts, with `observed` traces.
     fn gradient_parts(&self, checkpoint_every: Option<usize>, observed: Part) -> Vec<Part> {
-        let padded = self.grid.padded_len() as u64;
+        let padded = self.padded_nodes();
         let every = checkpoint_interval(self.steps, checkpoint_every);
         let checkpoints = self.steps.div_ceil(every);
         // The segment holds the velocities before its first step and after each of the others.
@@ -251,15 +255,10 @@ impl Plan {
 
     /// [`Plan::reconstruction_memory`]'s parts, with `observed` traces.
     fn reconstruction_parts(&self, segment: Option<usize>, observed: Part) -> Vec<Part> {
-        let padded = self.grid.padded_len() as u64;
+        let padded = self.padded_nodes();
         let band = self.band();
-        let record = 4 * band.values as u64;
-        let k = reconstruction_segment(
-            self.steps,
-            self.checkpoint_bytes() as usize,
-            record as usize,
-            segment,
-        );
+        let record = 4 * band.values;
+        let k = reconstruction_segment(self.steps, self.checkpoint_bytes(), record, segment);
         let checkpoints = self.steps.div_ceil(k).saturating_sub(1);
         let mut parts = self.adjoint_parts(observed);
         parts.extend([
@@ -277,7 +276,7 @@ impl Plan {
                 ),
                 k as u64 * record,
             ),
-            part("the band's index runs", band.runs_bytes() as u64),
+            part("the band's index runs", band.runs_bytes()),
             part(
                 "the velocities after the step being taken back",
                 4 * 3 * padded,
@@ -290,9 +289,14 @@ impl Plan {
     /// The memory of a gradient run that rebuilds the forward wavefield inside a surface
     /// `inset` nodes in from the layers ([`Strategy::Surface`]), with the observed traces:
     /// as [`Plan::reconstruction_memory`], but the surface's records, one more than the
-    /// segment's steps, and its operators instead of the band.
-    pub fn surface_memory(&self, segment: Option<usize>, inset: Option<usize>) -> Memory {
-        Memory::of(self.surface_parts(segment, inset, part("observed traces", self.trace_bytes())))
+    /// segment's steps, and its operators instead of the band. Refused, as the run refuses
+    /// it, where the surface doesn't fit inside the layers (every 2D grid).
+    pub fn surface_memory(&self, segment: Option<usize>, inset: Option<usize>) -> Result<Memory> {
+        Ok(Memory::of(self.surface_parts(
+            segment,
+            inset,
+            part("observed traces", self.trace_bytes()),
+        )?))
     }
 
     /// [`Plan::surface_memory`]'s parts, with `observed` traces.
@@ -301,21 +305,11 @@ impl Plan {
         segment: Option<usize>,
         inset: Option<usize>,
         observed: Part,
-    ) -> Vec<Part> {
-        let padded = self.grid.padded_len() as u64;
-        // A surface that doesn't fit is refused by the run; counted, it holds nothing.
-        let size = Surface::size(&self.interior, self.free_surface, self.grid.halo, inset)
-            .unwrap_or(SurfaceSize {
-                values: 0,
-                operator_bytes: 0,
-            });
-        let record = 4 * size.values as u64;
-        let k = reconstruction_segment(
-            self.steps,
-            self.checkpoint_bytes() as usize,
-            record as usize,
-            segment,
-        );
+    ) -> Result<Vec<Part>> {
+        let padded = self.padded_nodes();
+        let size = Surface::size(&self.interior, self.free_surface, self.grid.halo, inset)?;
+        let record = 4 * size.values;
+        let k = reconstruction_segment(self.steps, self.checkpoint_bytes(), record, segment);
         let checkpoints = self.steps.div_ceil(k).saturating_sub(1);
         let mut parts = self.adjoint_parts(observed);
         parts.extend([
@@ -333,23 +327,46 @@ impl Plan {
                 ),
                 (k as u64 + 1) * record,
             ),
-            part("the surface's operators", size.operator_bytes as u64),
+            part("the surface's operators", size.operator_bytes),
             part(
                 "the velocities after the step being taken back",
                 4 * 3 * padded,
             ),
         ]);
         parts.extend(self.correlation_parts());
-        parts
+        Ok(parts)
     }
 
-    /// The memory of a gradient run that gets the forward wavefield back as `strategy` says.
-    pub fn strategy_memory(&self, strategy: Strategy) -> Memory {
-        match strategy {
+    /// The memory of a gradient run that gets the forward wavefield back as `strategy` says;
+    /// refused where the run would refuse it (a surface that doesn't fit).
+    pub fn strategy_memory(&self, strategy: Strategy) -> Result<Memory> {
+        Ok(match strategy {
             Strategy::Checkpoints { every } => self.gradient_memory(every),
             Strategy::Reconstruct { segment } => self.reconstruction_memory(segment),
-            Strategy::Surface { segment, inset } => self.surface_memory(segment, inset),
-        }
+            Strategy::Surface { segment, inset } => self.surface_memory(segment, inset)?,
+        })
+    }
+
+    /// Bytes a GPU run ([`crate::cuda`]) of `sources` sources holds on the device
+    /// ([`Memories::gpu_device`]).
+    pub fn gpu_bytes(&self, sources: usize) -> u64 {
+        let [_, ny, nz] = self.grid.n.map(|n| n as u64);
+        let layers: u64 = self.layer_nodes.iter().map(|&n| n as u64).sum();
+        let readings = if self.traces > 0 {
+            GPU_RECEIVER_BUFFER
+        } else {
+            0
+        };
+        // The wavefield and the material, the layers' memory, a, b and 1/κ at the nodes and
+        // half nodes of each layer, the sponge's factors, the sources' values at every step,
+        // and the largest velocity of each row.
+        4 * (17 * self.padded_nodes()
+            + self.psi()
+            + 6 * layers
+            + self.sponge_factors()
+            + sources as u64 * self.steps as u64
+            + (ny * nz).max(4))
+            + readings
     }
 
     /// The band a step back reads ([`Band`]), counted.
@@ -366,7 +383,7 @@ impl Plan {
             part("residuals", self.trace_bytes()),
             part(
                 "pressure residuals, as they enter the adjoint strain",
-                4 * (self.pressure_traces * self.samples) as u64,
+                4 * self.pressure_traces as u64 * self.samples as u64,
             ),
         ]);
         parts
@@ -374,8 +391,8 @@ impl Plan {
 
     /// The correlation sums, the illumination and the forward and adjoint strains.
     fn correlation_parts(&self) -> [Part; 3] {
-        let padded = self.grid.padded_len() as u64;
-        let interior = self.grid.interior_len() as u64;
+        let padded = self.padded_nodes();
+        let interior = self.interior_nodes();
         [
             part(
                 "correlation sums: 8 per padded node, in double precision",
@@ -392,20 +409,34 @@ impl Plan {
         ]
     }
 
+    /// Values in an array on the padded grid, counted in 64 bits so that a 32-bit build (the
+    /// browser's) can plan a run larger than it could hold.
+    pub fn padded_nodes(&self) -> u64 {
+        // Each axis too: one near 2³² nodes long wraps round in 32 bits with its halo.
+        let halos = self.grid.halos();
+        (0..3)
+            .map(|a| self.grid.n[a] as u64 + 2 * halos[a] as u64)
+            .product()
+    }
+
+    /// Values in an array on the grid without its halo, counted in 64 bits.
+    pub fn interior_nodes(&self) -> u64 {
+        self.grid.n.iter().map(|&n| n as u64).product()
+    }
+
     /// Bytes of a checkpoint ([`crate::solver::State`]): the wavefield and the CPML memory.
     fn checkpoint_bytes(&self) -> u64 {
-        4 * (9 * self.grid.padded_len() as u64 + self.psi())
+        4 * (9 * self.padded_nodes() + self.psi())
     }
 
     fn trace_bytes(&self) -> u64 {
-        4 * (self.traces * self.samples) as u64
+        4 * self.traces as u64 * self.samples as u64
     }
 
     /// The parts of a forward run held throughout: the solver's, the sources' and the traces.
     fn forward_parts(&self) -> Vec<Part> {
-        let g = &self.grid;
-        let padded = g.padded_len() as u64;
-        let interior = g.interior_len() as u64;
+        let padded = self.padded_nodes();
+        let interior = self.interior_nodes();
         vec![
             part("wavefield: 9 arrays on the padded grid", 4 * 9 * padded),
             part("material: 8 arrays on the padded grid", 4 * 8 * padded),
@@ -416,7 +447,7 @@ impl Plan {
             ),
             part(
                 "sources' pre-warped time series",
-                8 * (self.warped_sources * self.steps) as u64,
+                8 * self.warped_sources as u64 * self.steps as u64,
             ),
             part("traces", self.trace_bytes()),
         ]
@@ -424,8 +455,8 @@ impl Plan {
 
     /// Bytes of a solver (`Solver::memory_bytes`).
     fn solver_bytes(&self) -> u64 {
-        let padded = self.grid.padded_len() as u64;
-        let interior = self.grid.interior_len() as u64;
+        let padded = self.padded_nodes();
+        let interior = self.interior_nodes();
         4 * ((9 + 8) * padded + 3 * interior + self.psi() + self.sponge_factors())
     }
 
@@ -477,7 +508,13 @@ pub fn estimate_gradient(
 /// The memory a gradient run of `cfg` that gets the forward wavefield back as `strategy`
 /// says would need ([`Plan::strategy_memory`]), worked out like [`estimate`].
 pub fn estimate_gradient_with(cfg: &Config, base: &Path, strategy: Strategy) -> Result<Memory> {
-    Ok(plan(cfg, Files::Dir(base))?.strategy_memory(strategy))
+    estimate_gradient_in(cfg, Files::Dir(base), strategy)
+}
+
+/// [`estimate_gradient_with`] with the model's files from `files`, e.g. held in memory by a
+/// browser.
+pub fn estimate_gradient_in(cfg: &Config, files: Files, strategy: Strategy) -> Result<Memory> {
+    plan(cfg, files)?.strategy_memory(strategy)
 }
 
 /// The memory an inversion of `cfg` (`invert`) would need ([`Plan::inversion_memory`]),
@@ -486,11 +523,26 @@ pub fn estimate_gradient_with(cfg: &Config, base: &Path, strategy: Strategy) -> 
 /// `fixed_below`; vs isn't inverted where it starts at zero, so with fluids in the model this
 /// is a little more than the inversion needs.
 pub fn estimate_inversion(cfg: &Config, base: &Path) -> Result<Memory> {
-    let settings = cfg
-        .inversion
+    estimate_inversion_in(cfg, Files::Dir(base))
+}
+
+/// [`estimate_inversion`] with the model's files from `files`, e.g. held in memory by a
+/// browser.
+pub fn estimate_inversion_in(cfg: &Config, files: Files) -> Result<Memory> {
+    inversion_settings(cfg)?;
+    let (grid, timing) = timed(cfg, files)?;
+    inversion_memory(cfg, grid, &timing)
+}
+
+fn inversion_settings(cfg: &Config) -> Result<&InversionConfig> {
+    cfg.inversion
         .as_ref()
-        .context("the configuration has no [inversion] section")?;
-    let (grid, timing) = timed(cfg, Files::Dir(base))?;
+        .context("the configuration has no [inversion] section")
+}
+
+/// [`estimate_inversion`]'s memory, with the grid and timing worked out.
+fn inversion_memory(cfg: &Config, grid: Grid, timing: &Timing) -> Result<Memory> {
+    let settings = inversion_settings(cfg)?;
     let steps = timing.steps;
     // The traces' sampling and the sources' frequency, as `Inversion::new` sets them.
     let interval = cfg.output.record_every.max(1) as f64 * timing.dt;
@@ -506,8 +558,7 @@ pub fn estimate_inversion(cfg: &Config, base: &Path) -> Result<Memory> {
     }
     let size = InversionSize {
         shots: cfg.sources.len(),
-        unknowns: settings.parameters.len()
-            * free_nodes(cfg, &grid, settings.fixed_above, settings.fixed_below),
+        unknowns: unknowns(cfg, &grid, settings),
         memory: settings.memory,
         precondition: settings.precondition
             || settings
@@ -522,6 +573,12 @@ pub fn estimate_inversion(cfg: &Config, base: &Path) -> Result<Memory> {
     Ok(Plan::new(&cfg.shot(0)?, grid, steps)?.inversion_memory(&size))
 }
 
+/// The inverted parameters at their free nodes ([`free_nodes`]).
+fn unknowns(cfg: &Config, grid: &Grid, settings: &InversionConfig) -> u64 {
+    settings.parameters.len() as u64
+        * free_nodes(cfg, grid, settings.fixed_above, settings.fixed_below)
+}
+
 /// The memory of an inversion of synthetic data, as the web page and the run server do it
 /// ([`crate::view::InversionView`]): [`estimate_inversion`]'s, and the pictures of it, which
 /// hold the start and the true model, and the model as it stands with its gradient. The true
@@ -532,7 +589,7 @@ pub fn estimate_synthetic_inversion(cfg: &Config, base: &Path) -> Result<Memory>
     cfg.inversion = cfg.inversion.map(InversionConfig::gradient_only);
     let cfg = &cfg;
     let m = estimate_inversion(cfg, base)?;
-    let interior = cfg.grid.grid()?.interior_len() as u64;
+    let interior: u64 = cfg.grid.points.iter().map(|&n| n as u64).product();
     let parameters = cfg.inversion.as_ref().map_or(0, |i| i.parameters.len()) as u64;
     let mut parts = m.parts;
     parts.extend([
@@ -546,6 +603,576 @@ pub fn estimate_synthetic_inversion(cfg: &Config, base: &Path) -> Result<Memory>
         ),
     ]);
     Ok(Memory::of(parts))
+}
+
+/// The most a GPU run (`run --gpu`, [`crate::cuda`]) keeps of the receivers' readings on the
+/// device before it fetches them.
+pub const GPU_RECEIVER_BUFFER: u64 = 64 << 20;
+
+/// A run planned from its configuration alone, allocating nothing: what `vibe-rations plan`
+/// prints, `POST /api/plan` answers and the web page's plan shows. Its grid, time step, steps,
+/// accuracy and warnings are what [`Simulation::new`] would give, and it refuses what that
+/// would refuse, except a model's unphysical values, which are found node by node as the model
+/// is built; its memory is what each way of running it would need, and its disk what a run
+/// writes. So it answers at once for runs far larger than this machine.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct Preview {
+    /// Nodes along x, y and z.
+    pub points: [usize; 3],
+    /// Metres between them.
+    pub spacing: [f64; 3],
+    /// From the first node to the last along each axis, in metres.
+    pub extent: [f64; 3],
+    /// One node across y: a 2D run in the x–z plane.
+    pub is_2d: bool,
+    pub nodes: Nodes,
+    /// Order of the spatial derivatives, and how their coefficients were chosen.
+    pub order: usize,
+    pub coefficients: Coefficients,
+    /// For optimised coefficients, the largest k·h they were designed for.
+    pub band: Option<f64>,
+    pub remove_time_dispersion: bool,
+    /// The time step and the largest stable one, in seconds.
+    pub dt: f64,
+    pub dt_stable: f64,
+    /// dt as a fraction of dt_stable, as `[time] courant` gives it.
+    pub courant: f64,
+    pub steps: usize,
+    /// steps × dt, in seconds.
+    pub duration: f64,
+    /// Samples each trace records, `sample_interval` seconds apart.
+    pub samples: usize,
+    pub sample_interval: f64,
+    /// Grid points per shortest wavelength, and the fewest that keep numerical dispersion
+    /// small at this order ([`crate::simulation::min_points_per_wavelength`]).
+    pub points_per_wavelength: f64,
+    pub min_points_per_wavelength: f64,
+    /// The sources' highest and dominant frequencies, in Hz.
+    pub max_frequency: f64,
+    pub dominant_frequency: f64,
+    /// The slowest wave (vs, or vp where vs is 0) and the fastest P wave, in m/s.
+    pub slowest_wave: f64,
+    pub vp_max: f64,
+    /// Interior nodes × steps: a forward run's work, as speeds in Mcell/s count it.
+    pub cell_updates: u64,
+    pub sources: usize,
+    pub receivers: usize,
+    /// The recorded components: vx, vy, vz, p.
+    pub components: Vec<String>,
+    pub warnings: Vec<String>,
+    pub memory: Memories,
+    pub disk: Disk,
+}
+
+/// A planned run's nodes, counted in 64 bits.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct Nodes {
+    /// The grid's: nx × ny × nz.
+    pub interior: u64,
+    /// With the halo the stencil reads around them: what each array holds.
+    pub padded: u64,
+    /// The halo's width.
+    pub halo: usize,
+    /// Absorbing-layer nodes along x, y and z, both ends together.
+    pub layers: [usize; 3],
+    /// Nodes inside the absorbing layers.
+    pub in_layers: u64,
+}
+
+/// A planned run's memory, each way of running it: [`Memory`]'s parts, what it holds
+/// throughout and its peak, in bytes.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct Memories {
+    /// `run`: the forward run as configured, every source at once.
+    pub run: Memory,
+    /// `run --shots`: one shot, each source alone (the most any shot needs).
+    pub shot: Memory,
+    /// `gradient`, by how it gets the forward wavefield back.
+    pub gradient: Gradients,
+    /// `invert`, with the forward wavefield rebuilt or replayed; none without `[inversion]`,
+    /// or with one `invert` refuses.
+    pub invert: Option<Inversions>,
+    /// Why `invert` refuses the `[inversion]` there is: the run's words.
+    pub invert_refused: Option<String>,
+    /// `run --gpu`: bytes on the GPU. The wavefield, the material and the layers' memory (what
+    /// it checks before it starts), the layers' profiles, the sponge, the sources' values and
+    /// [`GPU_RECEIVER_BUFFER`] for the receivers' readings, the most they take; not the
+    /// operators' weights, 16 bytes each, a few dozen a source or receiver.
+    pub gpu_device: u64,
+}
+
+/// A gradient run's memory ([`Plan::strategy_memory`]), with the defaults `gradient` takes.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct Gradients {
+    /// Replayed from checkpoints (the default).
+    pub checkpoints: Memory,
+    /// Rebuilt backwards from the band around the layers (`--reconstruct`).
+    pub reconstruct: Memory,
+    /// Rebuilt inside a surface (`--surface`), approximately; none where the surface doesn't
+    /// fit inside the layers (every 2D grid), which the run refuses.
+    pub surface: Option<Memory>,
+    /// Why `--surface` is refused, where it is: the run's words.
+    pub surface_refused: Option<String>,
+}
+
+/// An inversion's memory ([`estimate_inversion`]) and size.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct Inversions {
+    /// Its gradient runs rebuild the forward wavefield (`reconstruct = true`, the default).
+    pub reconstruct: Memory,
+    /// They replay it from checkpoints (`reconstruct = false`).
+    pub checkpoints: Memory,
+    /// Whether `[inversion] reconstruct` is on: which of the two it needs.
+    pub reconstructs: bool,
+    /// One per source.
+    pub shots: usize,
+    /// Iterations over all its stages, at most.
+    pub iterations: usize,
+    /// Its stages, each starting with a gradient run per shot.
+    pub stages: usize,
+    /// Forward runs at each stage's start for the receivers' side of the illumination
+    /// (`receiver_runs`; none without `precondition`).
+    pub receiver_runs: usize,
+    /// Gradient runs per shot at each stage's start for the Gauss–Newton Hessian's diagonal
+    /// (`hessian_probes`; none without `precondition`).
+    pub hessian_probes: usize,
+    /// The inverted parameters at their free nodes.
+    pub unknowns: u64,
+}
+
+/// What a planned run writes, in bytes.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct Disk {
+    /// The traces: a `.npy` file per component, time.npy and receivers.csv. Exact.
+    pub traces: u64,
+    /// A gather's picture per component, with two receivers or more: PNGs, at most this
+    /// (their size uncompressed; usually far less).
+    pub gathers: u64,
+    /// Each snapshot series in each format.
+    pub snapshots: Vec<SnapshotFiles>,
+    /// run.json, about.
+    pub run_json: u64,
+    /// Three arrays on the grid (vp, vs and rho, or their gradients): what `gradient` and
+    /// `invert` write besides.
+    pub model: u64,
+    /// What `run` writes, at most: the traces, gathers, snapshots and run.json. Each shot of
+    /// `run --shots` writes as much again.
+    pub total: u64,
+}
+
+/// One snapshot series' files in one format.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct SnapshotFiles {
+    /// vx, vy, vz or p.
+    pub field: String,
+    /// xy, xz, yz or volume.
+    pub plane: String,
+    /// The node along the plane's normal; none for a volume.
+    pub index: Option<usize>,
+    /// npy or png.
+    pub format: String,
+    pub count: usize,
+    /// All of them: exact for npy, at most for png.
+    pub bytes: u64,
+}
+
+/// Plans the run `cfg` describes without building it ([`Preview`]): its model's extremes come
+/// from its layers and spheres, or from its files, read once from `files`.
+pub fn preview(cfg: &Config, files: Files) -> Result<Preview> {
+    let grid = Simulation::grid(cfg)?;
+    let [vp_max, slowest] = Model::extremes_in(grid, &cfg.model, files)?;
+    let timing = timing(cfg, &grid, vp_max, slowest)?;
+    let layout = layout(cfg, &grid, &timing, vp_max)?;
+    let plan = Plan::new(cfg, grid, timing.steps)?;
+    let run = plan.memory();
+
+    // Each shot has its own time step only with optimised coefficients designed for its own
+    // wavelet; shots with the same highest frequency are alike.
+    let mut shot: Option<Memory> = None;
+    let mut seen = Vec::new();
+    for s in 0..cfg.sources.len() {
+        let one = cfg.shot(s)?;
+        let f_max = one.sources[0].wavelet.wavelet()?.max_frequency();
+        if seen.contains(&f_max.to_bits()) {
+            continue;
+        }
+        seen.push(f_max.to_bits());
+        let steps = simulation::timing(&one, &grid, vp_max, slowest)?.steps;
+        let m = Plan::new(&one, grid, steps)?.memory();
+        if shot.as_ref().is_none_or(|w| m.peak > w.peak) {
+            shot = Some(m);
+        }
+    }
+
+    let surface = plan.surface_memory(None, None);
+    let gradient = Gradients {
+        checkpoints: plan.gradient_memory(None),
+        reconstruct: plan.reconstruction_memory(None),
+        surface_refused: surface.as_ref().err().map(|e| format!("{e:#}")),
+        surface: surface.ok(),
+    };
+    // Planned apart: an [inversion] that `invert` would refuse leaves the run, which takes no
+    // notice of it, planned, and says why.
+    let (invert, invert_refused) = match &cfg.inversion {
+        None => (None, None),
+        Some(settings) => match inversions(cfg, grid, &timing, settings) {
+            Ok(i) => (Some(i), None),
+            Err(e) => (None, Some(format!("{e:#}"))),
+        },
+    };
+
+    let interior = plan.interior_nodes();
+    let inside: u64 = plan.interior.iter().map(|r| r.len() as u64).product();
+    let disk = disk(cfg, &grid, &timing, &layout, &run);
+    let components: Vec<String> = cfg
+        .receivers
+        .components
+        .iter()
+        .map(|c| c.name().to_string())
+        .collect();
+    Ok(Preview {
+        points: grid.n,
+        spacing: grid.h,
+        extent: grid.extent(),
+        is_2d: grid.is_2d(),
+        nodes: Nodes {
+            interior,
+            padded: plan.padded_nodes(),
+            halo: grid.halo,
+            layers: plan.layer_nodes,
+            in_layers: interior - inside,
+        },
+        order: cfg.scheme.order,
+        coefficients: cfg.scheme.coefficients,
+        band: timing.stencil.band(),
+        remove_time_dispersion: cfg.scheme.remove_time_dispersion,
+        dt: timing.dt,
+        dt_stable: timing.dt_stable,
+        courant: timing.dt / timing.dt_stable,
+        steps: timing.steps,
+        duration: timing.steps as f64 * timing.dt,
+        samples: layout.samples,
+        sample_interval: cfg.output.record_every as f64 * timing.dt,
+        points_per_wavelength: timing.ppw,
+        min_points_per_wavelength: min_points_per_wavelength(
+            cfg.scheme.order,
+            cfg.scheme.coefficients,
+        ),
+        max_frequency: timing.f_max,
+        dominant_frequency: timing.f_dominant,
+        slowest_wave: slowest,
+        vp_max,
+        cell_updates: interior * timing.steps as u64,
+        sources: cfg.sources.len(),
+        receivers: layout.receivers.len(),
+        components,
+        warnings: layout.warnings,
+        memory: Memories {
+            gpu_device: plan.gpu_bytes(cfg.sources.len()),
+            shot: shot.expect("timing refuses a configuration without sources"),
+            run,
+            gradient,
+            invert,
+            invert_refused,
+        },
+        disk,
+    })
+}
+
+/// An inversion's memory both ways and its size ([`Inversions`]), refused as setting it up
+/// refuses its `[inversion]` alone (`inversion::check_settings`).
+fn inversions(
+    cfg: &Config,
+    grid: Grid,
+    timing: &Timing,
+    settings: &InversionConfig,
+) -> Result<Inversions> {
+    let stages = crate::inversion::check_settings(settings, cfg.sources.len())?;
+    let with = |reconstruct: bool| {
+        let mut c = cfg.clone();
+        if let Some(i) = c.inversion.as_mut() {
+            i.reconstruct = reconstruct;
+        }
+        inversion_memory(&c, grid, timing)
+    };
+    let preconditioned = |runs: usize| if settings.precondition { runs } else { 0 };
+    Ok(Inversions {
+        reconstruct: with(true)?,
+        checkpoints: with(false)?,
+        reconstructs: settings.reconstruct,
+        shots: cfg.sources.len(),
+        iterations: stages.iter().map(|s| s.iterations).sum(),
+        stages: stages.len(),
+        receiver_runs: preconditioned(settings.receiver_runs),
+        hessian_probes: preconditioned(settings.hessian_probes),
+        unknowns: unknowns(cfg, &grid, settings),
+    })
+}
+
+impl Preview {
+    /// The plan for people, as `vibe-rations plan` prints it: the run's grid, time step,
+    /// accuracy and outputs, then the memory each way of running it needs, marked where it is
+    /// more than `available`, and what it writes. The warnings are left to the caller.
+    pub fn summary(&self, available: Option<u64>) -> String {
+        let mut s = String::new();
+        let [nx, ny, nz] = self.points;
+        let [dx, dy, dz] = self.spacing;
+        let [ex, ey, ez] = self.extent;
+        let plane = if self.is_2d {
+            ": 2D, the x–z plane"
+        } else {
+            ""
+        };
+        let _ = writeln!(
+            s,
+            "grid      {nx} × {ny} × {nz} nodes{plane}, spacing {dx} × {dy} × {dz} m, extent \
+             {ex} × {ey} × {ez} m"
+        );
+        let n = &self.nodes;
+        let _ = writeln!(
+            s,
+            "nodes     {} on the grid, {} with the halo, {:.0}% of them in the absorbing layers",
+            count(n.interior),
+            count(n.padded),
+            100.0 * n.in_layers as f64 / n.interior.max(1) as f64
+        );
+        let _ = writeln!(
+            s,
+            "time      dt {:.4} ms ({:.0}% of the {:.4} ms limit), {} steps to {:.3} s",
+            self.dt * 1e3,
+            100.0 * self.courant,
+            self.dt_stable * 1e3,
+            count(self.steps as u64),
+            self.duration
+        );
+        let _ = writeln!(
+            s,
+            "accuracy  {:.1} points per shortest wavelength{} ({:.0} m/s at {:.1} Hz), order-{} \
+             stencils{}",
+            self.points_per_wavelength,
+            if self.points_per_wavelength < self.min_points_per_wavelength {
+                format!(
+                    ", fewer than the {} it wants",
+                    self.min_points_per_wavelength
+                )
+            } else {
+                format!(", {} or more wanted", self.min_points_per_wavelength)
+            },
+            self.slowest_wave,
+            self.max_frequency,
+            self.order,
+            match self.band {
+                Some(b) => format!(" optimised up to k·h = {b:.2}"),
+                None => String::new(),
+            }
+        );
+        let _ = writeln!(
+            s,
+            "output    {} source(s), {} receiver(s) × {} samples of {}, {} snapshot series",
+            self.sources,
+            count(self.receivers as u64),
+            count(self.samples as u64),
+            if self.components.is_empty() {
+                "nothing".to_string()
+            } else {
+                self.components.join(", ")
+            },
+            self.disk
+                .snapshots
+                .iter()
+                .map(|f| (&f.field, &f.plane, f.index))
+                .collect::<std::collections::BTreeSet<_>>()
+                .len()
+        );
+        let _ = writeln!(
+            s,
+            "work      {:.3e} cell updates a run",
+            self.cell_updates as f64
+        );
+        let m = &self.memory;
+        let mut rows: Vec<(u64, String)> = vec![(m.run.peak, "run".into())];
+        if self.sources > 1 {
+            rows.push((m.shot.peak, "run --shots, a shot at a time".into()));
+        }
+        let g = &m.gradient;
+        rows.extend([
+            (g.checkpoints.peak, "gradient".into()),
+            (g.reconstruct.peak, "gradient --reconstruct".into()),
+        ]);
+        if let Some(surface) = &g.surface {
+            rows.push((surface.peak, "gradient --surface".into()));
+        }
+        if let Some(i) = &m.invert {
+            let (now, other) = if i.reconstructs {
+                (&i.reconstruct, &i.checkpoints)
+            } else {
+                (&i.checkpoints, &i.reconstruct)
+            };
+            rows.push((
+                now.peak,
+                format!("invert ({} shot(s), {} iterations)", i.shots, i.iterations),
+            ));
+            rows.push((
+                other.peak,
+                format!("invert with reconstruct = {}", !i.reconstructs),
+            ));
+        }
+        for (r, (bytes, what)) in rows.iter().enumerate() {
+            let over = match available {
+                Some(a) if *bytes > a => ": more than is available",
+                _ => "",
+            };
+            let label = if r == 0 { "memory" } else { "" };
+            let _ = writeln!(s, "{label:<6}  {:>10}  {what}{over}", human(*bytes));
+        }
+        if let Some(why) = &g.surface_refused {
+            let _ = writeln!(s, "        {:>10}  gradient --surface: refused, {why}", "–");
+        }
+        if let Some(why) = &m.invert_refused {
+            let _ = writeln!(s, "        {:>10}  invert: refused, {why}", "–");
+        }
+        let _ = writeln!(
+            s,
+            "        {:>10}  run --gpu: on the GPU, at most",
+            human(m.gpu_device)
+        );
+        if let Some(a) = available {
+            let _ = writeln!(s, "        {:>10}  available now", human(a));
+        }
+        let d = &self.disk;
+        let snapshots: u64 = d.snapshots.iter().map(|f| f.bytes).sum();
+        let _ = write!(
+            s,
+            "disk    {:>10}  run writes, at most: traces {}, gathers {}, snapshots {}, \
+             run.json {}",
+            human(d.total),
+            human(d.traces),
+            human(d.gathers),
+            human(snapshots),
+            human(d.run_json)
+        );
+        s
+    }
+}
+
+/// What `run` writes for `cfg` ([`Disk`]).
+fn disk(cfg: &Config, grid: &Grid, timing: &Timing, layout: &Layout, run: &Memory) -> Disk {
+    let receivers = layout.receivers.len();
+    let samples = layout.samples;
+    let components = cfg.receivers.components.len() as u64;
+    let traces = if receivers == 0 {
+        0
+    } else {
+        // As `Simulation::write_outputs` writes them.
+        let mut csv = String::from("receiver,x,y,z\n");
+        for (n, p) in layout.receivers.iter().enumerate() {
+            let [x, y, z] = [p[0] * grid.h[0], p[1] * grid.h[1], p[2] * grid.h[2]];
+            let _ = writeln!(csv, "{n},{x},{y},{z}");
+        }
+        components * npy::file_len(&[receivers, samples])
+            + npy::file_len(&[samples])
+            + csv.len() as u64
+    };
+    let gathers = if receivers >= 2 {
+        // As `image::write_gather` draws them.
+        let column = (600 / receivers).clamp(1, 8);
+        components * png_bound(receivers * column, samples.min(1000))
+    } else {
+        0
+    };
+    let [nx, ny, nz] = grid.n;
+    let mut snapshots = Vec::new();
+    for (s, &(index, every)) in cfg.snapshots.iter().zip(&layout.snapshots) {
+        let count = timing.steps / every;
+        let shape = match s.plane {
+            PlaneKind::Xy => vec![ny, nx],
+            PlaneKind::Xz => vec![nz, nx],
+            PlaneKind::Yz => vec![nz, ny],
+            PlaneKind::Volume => vec![nz, ny, nx],
+        };
+        let mut files = |format: &str, each: u64| {
+            snapshots.push(SnapshotFiles {
+                field: s.field.name().to_string(),
+                plane: s.plane.name().to_string(),
+                index: s.plane.normal().map(|_| index),
+                format: format.to_string(),
+                count,
+                bytes: count as u64 * each,
+            })
+        };
+        if s.formats.contains(&Format::Npy) {
+            files("npy", npy::file_len(&shape));
+        }
+        if s.formats.contains(&Format::Png) && s.plane != PlaneKind::Volume {
+            // As `image::write_section` scales them.
+            let (h, w) = (shape[0], shape[1]);
+            let scale = (512 / w.max(h)).max(1);
+            files("png", png_bound(w * scale, h * scale));
+        }
+    }
+    let run_json = run_json(cfg, grid, timing, layout, run);
+    let model = 3 * npy::file_len(&grid.shape());
+    let total = traces + gathers + snapshots.iter().map(|f| f.bytes).sum::<u64>() + run_json;
+    Disk {
+        traces,
+        gathers,
+        snapshots,
+        run_json,
+        model,
+        total,
+    }
+}
+
+/// The most an RGB PNG of `w` × `h` pixels takes: its rows unfiltered and uncompressed, and
+/// room for its chunks and the compressor's framing.
+fn png_bound(w: usize, h: usize) -> u64 {
+    let raw = h as u64 * (1 + 3 * w as u64);
+    raw + raw / 64 + 256
+}
+
+/// About the bytes of the run's run.json: [`RunInfo`] as the run writes it, but with the
+/// model's ranges, which only building it finds, made of its extremes.
+fn run_json(cfg: &Config, grid: &Grid, timing: &Timing, layout: &Layout, run: &Memory) -> u64 {
+    let slowest = [timing.slowest; 2];
+    let info = RunInfo {
+        points: grid.n,
+        spacing: grid.h,
+        extent: grid.extent(),
+        vp_range: slowest,
+        vs_range: slowest,
+        rho_range: slowest,
+        dt: timing.dt,
+        dt_stable: timing.dt_stable,
+        steps: timing.steps,
+        duration: timing.steps as f64 * timing.dt,
+        max_frequency: timing.f_max,
+        slowest_wave: timing.slowest,
+        points_per_wavelength: timing.ppw,
+        pml_width: cfg.boundary.pml_width,
+        free_surface: cfg.boundary.free_surface,
+        order: cfg.scheme.order,
+        remove_time_dispersion: cfg.scheme.remove_time_dispersion,
+        coefficients: cfg.scheme.coefficients,
+        band: timing.stencil.band(),
+        kernels: Kernels::chosen(),
+        device: None,
+        memory_bytes: usize::try_from(run.peak).unwrap_or(usize::MAX),
+        memory: run.clone(),
+        sources: layout.sources.iter().map(|s| s.info.clone()).collect(),
+        receivers: layout.receivers.len(),
+        components: cfg
+            .receivers
+            .components
+            .iter()
+            .map(|c| c.name().to_string())
+            .collect(),
+        first_sample_time: 0.5 * timing.dt,
+        sample_interval: cfg.output.record_every as f64 * timing.dt,
+        samples: layout.samples,
+        snapshots: cfg.snapshots.len(),
+        warnings: layout.warnings.clone(),
+    };
+    serde_json::to_string_pretty(&info).map_or(0, |t| t.len() as u64 + 1)
 }
 
 fn plan(cfg: &Config, files: Files) -> Result<Plan> {
@@ -567,7 +1194,7 @@ fn free_nodes(
     grid: &Grid,
     fixed_above: Option<f64>,
     fixed_below: Option<f64>,
-) -> usize {
+) -> u64 {
     let b = &cfg.boundary;
     let [(x0, x1), (y0, y1), (top, w)] = layer_widths(grid, b.pml_width, b.free_surface);
     let [nx, ny, nz] = grid.n;
@@ -576,7 +1203,14 @@ fn free_nodes(
     let depths = (top..nz.saturating_sub(w))
         .filter(|&k| (fixed..bottom).contains(&(k as f64 * grid.h[2])))
         .count();
-    nx.saturating_sub(x0 + x1) * ny.saturating_sub(y0 + y1) * depths
+    [
+        nx.saturating_sub(x0 + x1),
+        ny.saturating_sub(y0 + y1),
+        depths,
+    ]
+    .iter()
+    .map(|&n| n as u64)
+    .product()
 }
 
 /// Memory the system can still give this process. On Linux /proc/meminfo's MemAvailable, or
@@ -642,6 +1276,19 @@ fn linux_available() -> Option<u64> {
     }
 }
 
+/// A count for people, its thousands apart: 1,611.
+fn count(n: u64) -> String {
+    let digits = n.to_string();
+    let mut s = String::new();
+    for (i, c) in digits.chars().enumerate() {
+        if i > 0 && (digits.len() - i).is_multiple_of(3) {
+            s.push(',');
+        }
+        s.push(c);
+    }
+    s
+}
+
 /// Bytes for people: B, KiB, MiB or GiB.
 pub fn human(bytes: u64) -> String {
     const UNITS: [&str; 4] = ["B", "KiB", "MiB", "GiB"];
@@ -656,6 +1303,22 @@ pub fn human(bytes: u64) -> String {
         _ if v < 10.0 => format!("{v:.2} {}", UNITS[unit]),
         _ => format!("{v:.0} {}", UNITS[unit]),
     }
+}
+
+/// Two amounts for people, a need and what there is for it say, as [`human`] writes them,
+/// unless that writes them alike though they differ: then in MiB to a tenth, or in bytes.
+/// "Needs 3.88 GiB and at most 3.88 GiB fits" helps nobody.
+pub fn human_pair(a: u64, b: u64) -> [String; 2] {
+    let pair = [human(a), human(b)];
+    if pair[0] != pair[1] || a == b {
+        return pair;
+    }
+    let mib = |v: u64| format!("{:.1} MiB", v as f64 / (1u64 << 20) as f64);
+    let pair = [mib(a), mib(b)];
+    if pair[0] != pair[1] {
+        return pair;
+    }
+    [format!("{a} B"), format!("{b} B")]
 }
 
 impl Memory {
@@ -675,6 +1338,13 @@ impl Memory {
             resident,
             peak,
         }
+    }
+
+    /// The memory without its transient parts: what a run holds that writes no snapshots (the
+    /// web page's).
+    pub fn without_transients(mut self) -> Self {
+        self.parts.retain(|p| !p.transient);
+        Self::of(self.parts)
     }
 
     /// A table for people, one part a line, then the totals.
@@ -712,6 +1382,22 @@ mod tests {
                     Pages purgeable:                           7000.\n";
         assert_eq!(super::vm_stat_available(text), Some(16384 * 220_000));
         assert_eq!(super::vm_stat_available("no page size here"), None);
+    }
+
+    /// A plan's numbers read back from its JSON as they were: serde_json's default parser
+    /// rounds some to the next double, and since the stencil's design took its maths from
+    /// `libm` a plan's dt_stable, 0.0018200007773681566 s, was one, so the server's plan no
+    /// longer matched `plan --json` (tests/remote.rs).
+    #[test]
+    fn a_plans_numbers_read_back_from_json_exactly() {
+        let x = 0.0018200007773681566_f64;
+        let text = serde_json::to_string(&x).unwrap();
+        let value: serde_json::Value = serde_json::from_str(&text).unwrap();
+        assert_eq!(
+            value.as_f64().map(f64::to_bits),
+            Some(x.to_bits()),
+            "{text}"
+        );
     }
 
     use super::*;
@@ -1055,6 +1741,419 @@ mod tests {
         }
     }
 
+    /// A plan gives what setting the run up gives, warnings and all, without building it:
+    /// in 3D and 2D, with layers too thin, a coarse grid, receivers and a source in the layers,
+    /// fourth-order Taylor coefficients, a volume snapshot and pressure.
+    #[test]
+    fn previews_what_setting_up_gives() {
+        let warned = BASE
+            .replace("pml_width = 8", "pml_width = 6")
+            .replace("frequency = 10.0", "frequency = 40.0")
+            .replace("from = [100.0, 180.0, 0.0]", "from = [20.0, 180.0, 0.0]")
+            .replace("[100.0, 100.0, 60.0]", "[30.0, 100.0, 60.0]");
+        let volume =
+            "[[snapshot]]\nfield = \"p\"\nplane = \"volume\"\ninterval = 0.1\nformats = [\"npy\"]";
+        for text in [
+            BASE.to_string(),
+            planar(),
+            warned,
+            format!("{BASE}\n[scheme]\norder = 4\ncoefficients = \"taylor\""),
+            format!("{BASE}\n{volume}"),
+        ] {
+            let cfg = Config::from_toml(&text).unwrap();
+            let p = preview(&cfg, Files::Dir(Path::new("."))).unwrap();
+            let s = sim(&text);
+            let i = &s.info;
+            assert_eq!(
+                (p.dt, p.dt_stable, p.steps, p.duration, p.samples),
+                (i.dt, i.dt_stable, i.steps, i.duration, i.samples),
+                "{text}"
+            );
+            assert_eq!(p.sample_interval, i.sample_interval);
+            assert_eq!(
+                (p.points_per_wavelength, p.max_frequency, p.slowest_wave),
+                (i.points_per_wavelength, i.max_frequency, i.slowest_wave)
+            );
+            assert_eq!(p.vp_max, i.vp_range[1]);
+            assert_eq!(
+                (p.points, p.spacing, p.extent),
+                (i.points, i.spacing, i.extent)
+            );
+            assert_eq!((p.order, p.band), (i.order, i.band));
+            assert_eq!(p.warnings, i.warnings, "{text}");
+            assert_eq!((p.receivers, &p.components), (i.receivers, &i.components));
+            assert_eq!(p.memory.run, i.memory);
+            assert_eq!(p.memory.run, estimate(&cfg, Path::new(".")).unwrap());
+            assert_eq!(p.is_2d, s.solver.grid.is_2d());
+            assert_eq!(p.nodes.padded, s.solver.grid.padded_len() as u64);
+            assert_eq!(p.nodes.interior, s.solver.grid.interior_len() as u64);
+            assert_eq!(p.cell_updates, p.nodes.interior * s.steps as u64);
+            assert!((p.courant - i.dt / i.dt_stable).abs() < 1e-15);
+            assert_eq!(
+                p.min_points_per_wavelength,
+                crate::simulation::min_points_per_wavelength(i.order, i.coefficients)
+            );
+            let inside = s
+                .solver
+                .interior()
+                .iter()
+                .map(|r| r.len() as u64)
+                .product::<u64>();
+            assert_eq!(p.nodes.in_layers, p.nodes.interior - inside);
+            // One shot, every source but one left out: the most any needs.
+            let shot = (0..cfg.sources.len())
+                .map(|n| {
+                    Simulation::new(&cfg.shot(n).unwrap(), Path::new("."))
+                        .unwrap()
+                        .info
+                        .memory
+                })
+                .max_by_key(|m| m.peak)
+                .unwrap();
+            assert_eq!(p.memory.shot, shot);
+        }
+        // The warnings are those set-up gives, every kind of them.
+        let cfg = Config::from_toml(&BASE.replace("pml_width = 8", "pml_width = 6")).unwrap();
+        assert_eq!(
+            preview(&cfg, Files::Dir(Path::new(".")))
+                .unwrap()
+                .warnings
+                .len(),
+            1
+        );
+    }
+
+    /// A plan refuses what setting up refuses, in the same words.
+    #[test]
+    fn a_plan_refuses_what_setting_up_refuses() {
+        for text in [
+            BASE.replace("[200.0, 180.0, 60.0]", "[200.0, 180.0, 600.0]"),
+            BASE.replace("from = [100.0, 180.0, 0.0]", "from = [-100.0, 180.0, 0.0]"),
+            BASE.replace("pml_width = 8", "pml_width = 20"),
+            BASE.replace("record_every = 2", "record_every = 0"),
+            BASE.replace(r#"["vx", "vz", "p"]"#, r#"["vx", "vz", "vx"]"#),
+            BASE.replace("duration = 0.2", "duration = 0.2\ncourant = 2.0"),
+            format!(
+                "{BASE}\n[[snapshot]]\nfield = \"vz\"\nplane = \"xy\"\nat = 900.0\n\
+                 interval = 0.1"
+            ),
+        ] {
+            let cfg = Config::from_toml(&text).unwrap();
+            let planned = preview(&cfg, Files::Dir(Path::new("."))).unwrap_err();
+            let set_up = Simulation::new(&cfg, Path::new(".")).err().unwrap();
+            assert_eq!(format!("{planned:#}"), format!("{set_up:#}"));
+        }
+    }
+
+    /// A plan refuses the model files setting up refuses, in the same words, from disk or from
+    /// memory: rho's too, though it sets no speed; one missing, misshapen or cut short.
+    #[test]
+    fn a_plan_refuses_the_model_files_setting_up_refuses() {
+        let dir =
+            std::env::temp_dir().join(format!("vibe-rations-plan-files-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let text = BASE.replace(
+            "[[model.layer]]\n        top = 0.0\n        vp = 2000.0\n        vs = 1000.0\n        \
+             rho = 2000.0\n        [[model.layer]]\n        top = 150.0\n        vp = 3500.0\n        \
+             vs = 2000.0\n        rho = 2400.0",
+            "[model.files]\nvp = \"vp.npy\"\nvs = \"vs.npy\"\nrho = \"rho.npy\"",
+        );
+        let cfg = Config::from_toml(&text).unwrap();
+        let [nx, ny, nz] = [40, 36, 30];
+        let good = |v: f32| npy::to_bytes(&[nz, ny, nx], &vec![v; nx * ny * nz]).unwrap();
+        let section = npy::to_bytes(&[nz, nx], &vec![2000.0; nx * nz]).unwrap();
+        let misshapen =
+            npy::to_bytes(&[nz, ny, nx - 1], &vec![2000.0; (nx - 1) * ny * nz]).unwrap();
+        let mut cut = good(2000.0);
+        cut.pop();
+        let held = |vp: Vec<u8>, rho: Option<Vec<u8>>| {
+            let mut files = vec![("vp.npy".to_string(), vp), ("vs.npy".into(), good(1000.0))];
+            files.extend(rho.map(|r| ("rho.npy".to_string(), r)));
+            files
+        };
+        // Planned, from either: rho a section of the grid, as setting up repeats it along y.
+        let files = held(good(2500.0), Some(section));
+        assert_eq!(preview(&cfg, Files::Memory(&files)).unwrap().vp_max, 2500.0);
+        for refused in [
+            held(good(2500.0), None),
+            held(good(2500.0), Some(misshapen.clone())),
+            held(good(2500.0), Some(cut)),
+            held(misshapen, Some(good(2000.0))),
+        ] {
+            let _ = std::fs::remove_file(dir.join("rho.npy"));
+            for (name, bytes) in &refused {
+                std::fs::write(dir.join(name), bytes).unwrap();
+            }
+            let planned = preview(&cfg, Files::Dir(&dir)).unwrap_err();
+            let set_up = Simulation::new(&cfg, &dir).err().unwrap();
+            assert_eq!(format!("{planned:#}"), format!("{set_up:#}"));
+            let planned = preview(&cfg, Files::Memory(&refused)).unwrap_err();
+            let set_up = Simulation::with_files(&cfg, Files::Memory(&refused))
+                .err()
+                .unwrap();
+            assert_eq!(format!("{planned:#}"), format!("{set_up:#}"));
+        }
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    /// A plan's gradient and inversion memory is what their estimates give, each way of
+    /// getting the forward wavefield back; with no [inversion] there is no inversion's.
+    #[test]
+    fn previews_the_gradient_and_the_inversion() {
+        let here = Path::new(".");
+        let text = format!(
+            "{BASE}\n[inversion]\nobserved = \"o\"\nfixed_above = 40.0\n\
+             [[inversion.stage]]\nmax_frequency = 6.0\niterations = 2\n\
+             [[inversion.stage]]\niterations = 3"
+        );
+        for text in [BASE.to_string(), text] {
+            let cfg = Config::from_toml(&text).unwrap();
+            let p = preview(&cfg, Files::Dir(here)).unwrap();
+            let g = &p.memory.gradient;
+            for (m, strategy) in [
+                (Some(&g.checkpoints), Strategy::Checkpoints { every: None }),
+                (
+                    Some(&g.reconstruct),
+                    Strategy::Reconstruct { segment: None },
+                ),
+                (
+                    g.surface.as_ref(),
+                    Strategy::Surface {
+                        segment: None,
+                        inset: None,
+                    },
+                ),
+            ] {
+                assert_eq!(
+                    m,
+                    estimate_gradient_with(&cfg, here, strategy).ok().as_ref()
+                );
+            }
+            assert!(g.surface.is_some() && g.surface_refused.is_none());
+            let Some(inv) = &p.memory.invert else {
+                assert!(cfg.inversion.is_none());
+                continue;
+            };
+            for (m, reconstruct) in [(&inv.reconstruct, true), (&inv.checkpoints, false)] {
+                let mut cfg = cfg.clone();
+                cfg.inversion.as_mut().unwrap().reconstruct = reconstruct;
+                assert_eq!(*m, estimate_inversion(&cfg, here).unwrap());
+            }
+            assert!(inv.reconstructs);
+            assert_eq!((inv.shots, inv.iterations), (2, 5));
+            // Its stages and the preconditioner's runs, which set how long it takes; the runs
+            // only where it preconditions.
+            assert_eq!(
+                (inv.stages, inv.receiver_runs, inv.hessian_probes),
+                (2, 0, 0)
+            );
+            let mut probed = cfg.clone();
+            probed.inversion.as_mut().unwrap().hessian_probes = 4;
+            let inv = preview(&probed, Files::Dir(here))
+                .unwrap()
+                .memory
+                .invert
+                .unwrap();
+            assert_eq!(
+                (inv.stages, inv.receiver_runs, inv.hessian_probes),
+                (2, 0, 4)
+            );
+            probed.inversion.as_mut().unwrap().precondition = false;
+            let inv = preview(&probed, Files::Dir(here))
+                .unwrap()
+                .memory
+                .invert
+                .unwrap();
+            assert_eq!((inv.receiver_runs, inv.hessian_probes), (0, 0));
+            assert_eq!(
+                inv.unknowns * 8,
+                inv.reconstruct.parts.last().unwrap().bytes
+            );
+        }
+    }
+
+    /// An `[inversion]` that `invert` would refuse leaves the run planned, which takes no notice
+    /// of it, as `check` and `run` take the configuration; the plan says why instead.
+    #[test]
+    fn an_inversion_invert_refuses_leaves_the_run_planned() {
+        let here = Path::new(".");
+        for (inversion, why) in [
+            (
+                "iterations = 5\n[[inversion.stage]]\niterations = 2",
+                "give the iterations of each [[inversion.stage]]",
+            ),
+            (
+                "precondition = true\nhessian_probes = 2\nreceiver_runs = 2",
+                "hessian_probes and receiver_runs exclude each other",
+            ),
+            ("parameters = []", "nothing to invert for"),
+        ] {
+            let text = format!("{BASE}\n[inversion]\nobserved = \"o\"\n{inversion}");
+            let cfg = Config::from_toml(&text).unwrap();
+            let p = preview(&cfg, Files::Dir(here)).unwrap();
+            assert_eq!(p.memory.invert, None, "{inversion}");
+            let refused = p.memory.invert_refused.clone().unwrap();
+            assert!(refused.contains(why), "{refused}");
+            // The run's figures are set-up's, as without the [inversion].
+            let sim = Simulation::new(&cfg, here).unwrap();
+            assert_eq!((p.dt, p.steps), (sim.info.dt, sim.info.steps));
+            assert_eq!(p.memory.run, sim.info.memory);
+            assert_eq!(p.memory.run, estimate(&cfg, here).unwrap());
+            assert!(
+                p.summary(None)
+                    .contains(&format!("invert: refused, {refused}"))
+            );
+        }
+        let text = format!("{BASE}\n[inversion]\nobserved = \"o\"\niterations = 2");
+        let p = preview(&Config::from_toml(&text).unwrap(), Files::Dir(here)).unwrap();
+        assert!(p.memory.invert.is_some() && p.memory.invert_refused.is_none());
+    }
+
+    /// A model far larger than this machine is planned at once, allocating nothing; counted in
+    /// 64 bits, as a 32-bit build counts it too.
+    #[test]
+    fn plans_a_run_far_larger_than_the_machine() {
+        let available = available().unwrap_or(16 << 30);
+        // About 70 bytes a node for the run alone.
+        let side = ((100 * available / 70) as f64).cbrt().ceil() as usize;
+        let text = BASE.replace(
+            "points = [40, 36, 30]",
+            &format!("points = [{side}, {side}, {side}]"),
+        );
+        let p = preview(
+            &Config::from_toml(&text).unwrap(),
+            Files::Dir(Path::new(".")),
+        )
+        .unwrap();
+        assert!(
+            p.memory.run.peak > 100 * available,
+            "{}",
+            human(p.memory.run.peak)
+        );
+        assert_eq!(p.nodes.interior, (side as u64).pow(3));
+        assert!(p.memory.gradient.checkpoints.peak > p.memory.run.peak);
+        assert!(p.memory.gpu_device > 4 * 17 * p.nodes.padded);
+    }
+
+    /// What a run writes is what the plan says: exactly, for its traces and `.npy` snapshots;
+    /// at most, for its pictures; and about, for run.json.
+    #[test]
+    fn previews_what_a_run_writes() {
+        let snapshots = "[[snapshot]]\nfield = \"vz\"\nplane = \"xz\"\nat = 180.0\n\
+                         interval = 0.05\nformats = [\"png\", \"npy\"]\n\
+                         [[snapshot]]\nfield = \"p\"\nplane = \"volume\"\ninterval = 0.1\n\
+                         formats = [\"npy\"]";
+        let text = format!("{BASE}\n{snapshots}");
+        let cfg = Config::from_toml(&text).unwrap();
+        let p = preview(&cfg, Files::Dir(Path::new("."))).unwrap();
+        let dir = std::env::temp_dir().join(format!("vibe-rations-disk-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let mut s = sim(&text);
+        s.run(Some(&dir), false).unwrap();
+        s.write_outputs(&dir).unwrap();
+        let size = |name: &str| std::fs::metadata(dir.join(name)).unwrap().len();
+        let traces: u64 = ["vx.npy", "vz.npy", "p.npy", "time.npy", "receivers.csv"]
+            .iter()
+            .map(|f| size(f))
+            .sum();
+        assert_eq!(p.disk.traces, traces);
+        let gathers: u64 = ["vx", "vz", "p"]
+            .iter()
+            .map(|c| size(&format!("{c}_gather.png")))
+            .sum();
+        assert!(gathers <= p.disk.gathers, "{gathers} {}", p.disk.gathers);
+        let written: Vec<(String, u64)> = std::fs::read_dir(dir.join("snapshots"))
+            .unwrap()
+            .map(|e| {
+                let e = e.unwrap();
+                (
+                    e.file_name().to_string_lossy().into_owned(),
+                    e.metadata().unwrap().len(),
+                )
+            })
+            .collect();
+        assert_eq!(p.disk.snapshots.len(), 3);
+        for f in &p.disk.snapshots {
+            let prefix = match f.index {
+                Some(i) => format!("{}_{}{i}_", f.field, f.plane),
+                None => format!("{}_volume_", f.field),
+            };
+            let files: Vec<u64> = written
+                .iter()
+                .filter(|(n, _)| n.starts_with(&prefix) && n.ends_with(&format!(".{}", f.format)))
+                .map(|(_, b)| *b)
+                .collect();
+            assert_eq!(files.len(), f.count, "{f:?}");
+            let bytes: u64 = files.iter().sum();
+            if f.format == "npy" {
+                assert_eq!(bytes, f.bytes, "{f:?}");
+            } else {
+                assert!(bytes <= f.bytes, "{f:?}: {bytes}");
+            }
+        }
+        let json = size("run.json") as f64;
+        assert!(
+            (p.disk.run_json as f64 - json).abs() < 0.05 * json,
+            "{} {json}",
+            p.disk.run_json
+        );
+        assert_eq!(
+            p.disk.total,
+            p.disk.traces
+                + p.disk.gathers
+                + p.disk.run_json
+                + p.disk.snapshots.iter().map(|f| f.bytes).sum::<u64>()
+        );
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    /// The plan reads for people: a line for each part, each way of running it marked where
+    /// it needs more than there is.
+    #[test]
+    fn a_plan_reads_for_people() {
+        let text = format!(
+            "{BASE}\n[inversion]\nobserved = \"o\"\n[[snapshot]]\nfield = \"vz\"\n\
+             plane = \"xz\"\nat = 180.0\ninterval = 0.05\nformats = [\"png\", \"npy\"]"
+        );
+        let p = preview(
+            &Config::from_toml(&text).unwrap(),
+            Files::Dir(Path::new(".")),
+        )
+        .unwrap();
+        let s = p.summary(Some(20 << 20));
+        for label in [
+            "grid", "nodes", "time", "accuracy", "output", "work", "memory", "disk",
+        ] {
+            assert!(
+                s.lines().any(|l| l.starts_with(label)),
+                "no {label} line in\n{s}"
+            );
+        }
+        for what in [
+            "  run\n",
+            "run --shots",
+            "gradient --reconstruct",
+            "gradient --surface",
+            "invert (2 shot(s), 10 iterations)",
+            "invert with reconstruct = false",
+            "run --gpu",
+            "available now",
+            "1 snapshot series",
+        ] {
+            assert!(s.contains(what), "no {what} in\n{s}");
+        }
+        // 20 MiB is enough for the run, not for a gradient.
+        let line = |what: &str| {
+            s.lines()
+                .find(|l| l.ends_with(what) || l.contains(&format!("{what}:")))
+                .unwrap()
+                .to_string()
+        };
+        assert!(!line("  run").contains("more than"), "{s}");
+        assert!(line("  gradient").contains("more than is available"), "{s}");
+        assert!(!p.summary(None).contains("available"));
+    }
+
     #[test]
     fn grows_with_the_grid_and_reads_for_people() {
         let small = estimate(&Config::from_toml(BASE).unwrap(), Path::new(".")).unwrap();
@@ -1063,9 +2162,30 @@ mod tests {
         // About a thousand times the nodes, though only the arrays on the grid scale so.
         assert!(big.resident > 500 * small.resident);
         assert_eq!(human(512), "512 B");
+        assert_eq!(
+            [0, 999, 1000, 1611, 683_467, 1_234_567].map(count),
+            ["0", "999", "1,000", "1,611", "683,467", "1,234,567"]
+        );
         assert_eq!(human(78 << 20), "78 MiB");
         assert_eq!(human(5 * (1 << 30) + (1 << 29)), "5.50 GiB");
         assert!(small.table().contains("wavefield"));
+    }
+
+    /// A need just over what there is reads differently from it.
+    #[test]
+    fn two_amounts_that_differ_read_differently() {
+        let gib = 1u64 << 30;
+        assert_eq!(human_pair(5 * gib, 4 * gib), ["5.00 GiB", "4.00 GiB"]);
+        assert_eq!(human_pair(4 * gib, 4 * gib), ["4.00 GiB", "4.00 GiB"]);
+        // 3.1 MiB over 3.88 GiB: both read "3.88 GiB" with two decimals.
+        let limit = 4 * gib - (128 << 20);
+        let over = limit + 3_250_000;
+        assert_eq!(human(over), human(limit));
+        assert_eq!(human_pair(over, limit), ["3971.1 MiB", "3968.0 MiB"]);
+        assert_eq!(
+            human_pair(limit + 1, limit),
+            [format!("{} B", limit + 1), format!("{limit} B")]
+        );
     }
 
     /// Files are read through for their extremes, which match the built model's.

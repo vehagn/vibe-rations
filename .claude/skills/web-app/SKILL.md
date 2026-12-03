@@ -7,8 +7,9 @@ description: Change, build, test or deploy the vibe-rations web app - the solver
 
 The visitor's browser does all the computing; the server only serves files. The solver runs
 in a module Web Worker (`web/www/worker.js`), which steps it in ~50 ms chunks and posts back
-ImageBitmaps of the section and the gather. The page (`app.js`) draws them with axes and
-handles the controls. Served by `vibe-rations serve` instead (the `remote-runs` skill), the
+ImageBitmaps of the section and the gather; when it steps is `scheduler.js`'s, which needs
+no WebAssembly, so Node tests it. The page (`app.js`) draws them with axes and handles the
+controls. Served by `vibe-rations serve` instead (the `remote-runs` skill), the
 page can also use that server's solver through `remote.js`, which answers the same messages;
 the pictures come from `src/view.rs` either way.
 
@@ -18,17 +19,35 @@ layout survive), loaded on the page's own thread from the single-threaded `pkg/`
 solver runs; edits show an Apply/Revert bar until applied. The **FWI** tab runs an inversion
 of synthetic data (`view::InversionView`): the configuration's model is the start, a true
 model in TOML makes the observed traces, and `settings::synthetic` pins one time step,
-`pml_vp_max` and `optimised_for` for both. The **Command** tab shows the command lines that
-run the configuration (and the inversion) without the page, and downloads their files.
+`pml_vp_max` and `optimised_for` for both. The **Plan** tab (`plan.js`) plans the
+configuration as it is edited, setting nothing up (any size): its accuracy, memory on each
+machine, time on one, disk; and the steps that run it (and the inversion) without the page,
+for the way and place chosen, with their files.
 
 ```
-web/src/lib.rs       Simulator → View, Inverter → InversionView (wasm-bindgen; tested natively)
-web/src/settings.rs  read/edit the TOML, the commands, the inversion's pair of configurations
-web/www/             index.html, app.js (wiring), worker.js, remote.js, config.js (settings on
-                     the main thread), form.js, commands.js, fwi.js, plot.js, util.js, style.css
-                     (no bundler, no npm)
+web/src/lib.rs       Simulator → View, Inverter → InversionView (wasm-bindgen; tested natively);
+                     plan(toml, ModelFiles) → memory::preview's JSON, allocating nothing
+web/src/settings.rs  read/edit the TOML, the commands, the inversion's pair of configurations,
+                     the forward part (without [inversion]: an FWI edit leaves it unchanged),
+                     one configuration's [inversion] put into another (Revert), a
+                     configuration switched to 2D and back (to_2d, to_3d) with its true
+                     model (truth_across), what its first comments say (describe:
+                     about, look_for), and the machines a run is planned for (profiles)
+                     with how long it takes on each (estimate_time)
+web/www/             index.html, app.js (wiring), worker.js (loads the WebAssembly),
+                     files.js (model files: the visitor's, or fetched once each),
+                     scheduler.js (the worker's loops and handlers), remote.js, config.js
+                     (settings on the main thread), form.js, plan.js (the Plan tab), fwi.js, plot.js,
+                     replay.js (the run's pictures, to scrub back through), util.js,
+                     style.css (no bundler, no npm)
 web/build.sh         → web/dist: pkg/ (1 thread), pkg-threads/ (rayon on workers), page, examples
 web/sws.toml         static-web-server: COOP/COEP headers, no-cache, /health
+web/e2e/             serve.mjs (sws.toml's headers on node:http), lib.mjs, smoke.test.mjs,
+                     look.test.mjs, robust.test.mjs and server.test.mjs (Playwright),
+                     fixtures/, out/ (screenshots, ignored)
+web/test/            Node unit tests: util.js, plot.js's axes, scheduler.js with fake solvers,
+                     remote.js's retries, replay.js's budget, files.js's cache and the names it fetches, and the wasm's wrappers through
+                     web/dist/pkg
 ```
 
 ## Build, serve, look
@@ -36,10 +55,19 @@ web/sws.toml         static-web-server: COOP/COEP headers, no-cache, /health
 ```bash
 just in web        # in the dev container: both WebAssembly builds, wasm-opt, web/dist
 just serve         # on the host: the production server on http://localhost:8088
+node web/e2e/serve.mjs --port 8088   # the same headers without Docker (--plain: without COOP/COEP)
 ```
 
+`build.sh` warns when wasm-opt is missing and builds anyway: the page works, only larger.
+Don't install an old binaryen to silence it (Ubuntu 24.04's apt has 108): its output fails
+in the browser with a `WebAssembly.Table.set` externref error.
+
 Open the page with the built-in browser (`.claude/launch.json` has a `web` entry for
-`preview_start`, and `web-running` to attach when `just serve` is already up: its container
+`preview_start`, `web-node` for serve.mjs where there's no Docker, `web-serve` for
+`vibe-rations serve` with the page where cargo builds into `./target` natively (a cloud or
+CI container, after `cargo build --release`; the dev container builds Linux binaries into a
+volume), `web-serve-mac` for the same from `out/mac/vibe-rations` on the Mac (after
+`just in mac`), and `web-running` to attach when `just serve` is already up: its container
 name is taken then). Don't `navigate` to it instead: on an origin it didn't open through
 `launch.json` the pane blocks the solver's workers, and the page hangs on "Loading the
 solver…". Check:
@@ -50,49 +78,512 @@ solver…". Check:
   isn't cross-origin isolated, or `?threads=1`);
 - Run produces wavefronts in the section and a gather filling in; there are no console errors;
 - a configuration error (e.g. a misspelt key) shows in the red box and disables Run;
-- the memory line under the example follows the configuration as it is edited (the worker's
-  `estimate` handler, `Simulator.estimateMemory`), and a grid over the 4 GiB WebAssembly can
-  address (e.g. `points = [801, 801, 535]`) turns it red and is refused on Apply, before
-  anything is allocated (`View::new`, `BROWSER_LIMIT`);
-- **Settings:** changing a control rewrites the TOML (comments kept), shows Apply/Revert and
-  moves the memory line; a TOML that doesn't parse disables the form with the reason;
+- the memory line under the example follows the configuration as it is edited (its plan, on
+  the page's own thread: `browserMemory(plan)` is what `Simulator.estimateMemory` gives; on
+  the server the plan's `memory.run` against `/api/info`'s `available`), says why when the
+  text can't be planned (`#memory-why`, the whole error), and a grid over its limit, the 4 GiB
+  WebAssembly can address less 128 MiB for the program (e.g. `points = [801, 801, 535]`),
+  turns it red and is refused on Apply, before anything is allocated (`setup`; the line and
+  the refusal share `LIMIT` in `web/src/lib.rs`, and leave out a volume snapshot's copy,
+  since the page writes no snapshots), and one just under it sets up in the threaded page
+  too (set-up may free no grid-sized block: AGENTS.md, Notes, "Memory is counted");
+- **Settings:** changing a control rewrites the TOML (comments kept), shows Apply/Revert
+  (kept in view down the tab, with fields focused under it scrolled clear of it, and an
+  error there a few lines high on a phone, a long quoted line scrolling in it rather than
+  widening the page) and moves the memory line; an edit to `[inversion]` alone (the FWI
+  tab's controls) shows none, since the run's `forwardPart` is
+  unchanged, and Revert keeps it (`withInversionOf`); a TOML that doesn't parse, or none,
+  disables the form with the reason; the 2D switch takes the FWI tab's true model along (the
+  default for the one becomes the other's, one written by hand has its spheres moved across
+  y as the sources are: `settings::truth_across`); a set-up that fails clears the picture (its title and
+  scale too), the run's numbers and the downloads, and Revert sets the last configuration
+  that worked up again, with its example and Command file name (with nothing ever set up
+  there is no Revert);
 - **FWI:** Gradient, then Invert, on the explosion example with the default true model (a
   sphere): the stage line counts shots, the start and iterations, the history table and the
   misfit chart fill in, and the inversion panel draws the update, the true update, the model
-  and −gradient for vp, vs, ρ on any plane; Stop waits for the unit in progress;
-- **Command:** the commands name the file and machine typed there; Copy copies; the downloads
-  give the configuration, and the inversion's start and truth.
+  and −gradient for vp, vs, ρ on any plane (a 2D grid's x–z plane alone, with no position
+  along y), with a scale like the section's (the map's bar, `ticks(clip, "linear")`, what red
+  means; a model's viridis from its least to its largest value); Stop waits for the unit in
+  progress;
+- **Plan:** shown for every configuration, one too large for the browser too: Accuracy
+  (points per wavelength against the minimum, `#plan-ppw`, a badge enough / just enough /
+  too coarse; `#plan-dt` as a share of the stable step; `#plan-steps`; the waves; the grid),
+  Memory (a bar per place, `data-place` browser, server, machine, gpu, red over its room;
+  the browser's a forward run, said so under another way; no GPU for a Mac or the dev
+  container), Time (`#plan-time-text`, on the profile chosen), Disk (what the way chosen
+  writes, `written`: a forward run's files, once or per shot, a gradient's arrays besides,
+  or the model an inversion ends with; and what comes back from another machine); the Run (mode), Where (target), Machine (host) and
+  Timed on (profile) choices and the file and flags, kept in localStorage; the steps by
+  group with Copy buttons (each named for its step, `aria-label` "Copy: …"), "by hand" on
+  those a script leaves out, warnings under them, and
+  Copy all as script (where the page may not write the clipboard, an origin that isn't
+  secure, `util.copy` selects the step's command, or shows the script in `#script-text`,
+  selected, and copies with `execCommand`); the run (and inversion) on the page's server to follow or fetch; the
+  downloads give the configuration, and the inversion's start and truth;
+- **Replay:** paused or done, the scrubber under the section goes back through the run (the
+  stats, the progress bars, the run bar's time and a dashed line across the gather follow
+  it), Loop plays it round, Run, Resume or Space (also once the scrubber has the focus) goes
+  back live, and a new set-up or a change of view clears it;
+- **Examples:** the list reads "Explosion 2D · 6.8 k nodes · 1.19 MiB" (sized after the
+  first set-up), the Marmousi2 ones without memory until set up, and each example's "Look
+  for" box says what to watch.
+- **Your files:** Open files… (`#open-button`, `#open-files`) or a drop anywhere (`#drop`
+  over the page while files are dragged) takes a `.toml`, set up as an example is and listed
+  under the select's "Yours" optgroup (`opened:<name>`), and `.npy` files, kept by the names
+  the configuration gives them (by file name: `vp.npy` is the `…/vp.npy` it names; others are
+  left, said in a line, `listNames`), with that configuration (`opened`'s `{text, files}`;
+  `useFiles` makes them the page's and the worker's, `open` with `replace`); `#opened` lists
+  them, and **Forget them** (`#forget-files`) drops them; a run set up (or being set up) that
+  names one is set up again (`followFiles`), and one that failed for want of them is set up;
+  a page's own example chosen again has its own files; nothing of theirs is fetched; the Plan
+  tab's Download bundle (.zip) holds them;
 
-Useful URLs: `?example=layered`, `?threads=1` (to compare speeds).
+Useful URLs: `?example=layered`, `?threads=1` (to compare speeds), `?autoplay=0`.
+
+## Testing
+
+Most of that list is automated, against the built page, where Node 22 and Playwright are
+installed: CI, a cloud container, or a host where you choose to install them; not the dev
+container, which has no Node (AGENTS.md, Notes, "The page's tests"):
+
+```bash
+just web-test      # Node unit tests: util.js, and the wasm's JSON through web/dist/pkg (seconds)
+just web-e2e       # those, then the page in headless Chromium (about 1.5 min)
+```
+
+- `web/test/util.test.mjs` and `plot.test.mjs` import `web/www/util.js` and `plot.js`'s pure
+  parts (formats, a list of names cut short, ticks, a gather's and a length's axes, the receivers' marks thinned) directly; `scheduler.test.mjs` drives
+  `scheduler.js` with fake simulations and inversions (a freed one throws, as wasm-bindgen's
+  do) and ticks it releases by hand, so a race is a deterministic test; `wasm.test.mjs` loads
+  `web/dist/pkg` with `initSync` and pins what `readSettings`, `commands`, `forwardPart`,
+  `withInversionOf`, `to2d`, `to3d`, `truthAcross`, `ticks`, `colourMaps`, `lut`, `describe`, `sizeOf`,
+  `plan` (memory::Preview's keys, a grid past 32 bits of nodes, model files from bytes),
+  `profiles` and `estimateTime` (their keys, a time in s, min or h), `commands` (steps,
+  --gpu over SSH), `bundle` (its pieces, the model files left to the page; a zip's names, a
+  model file missing),
+  `Simulator.estimateMemory` (and `browserMemory`, the same from a plan) and a stepped `Simulator` (its sections and gathers in each
+  colour map) hand JavaScript; `config.test.mjs` loads `web/dist/config.js` itself (its
+  WebAssembly through a fetch of files): the model files copied in once and not decoded, a
+  bundle growing the heap by nothing, and a trap (a billion receivers) said in words, the
+  WebAssembly started afresh, planning and bundling after; `replay.test.mjs` checks the replay keeps its budget by
+  thinning, still from the run's start to its newest picture, and closes each bitmap it drops.
+- `web/e2e/smoke.test.mjs` (node:test) starts `serve.mjs` on a free port, isolated and
+  `--plain`, and checks: "Ready to run" within 10 s; every core and the threaded build's
+  `workerHelpers.js` workers when isolated, "1 (page not isolated)" when not, 1 with
+  `?threads=1` (the thread checks skip on one core, where they prove nothing); Run to step
+  60 and Pause draws a wavefield; `fixtures/tiny.toml` (162 steps) runs to Done with a
+  gather; a misspelt key shows `#error` and disables Run, and typed (not applied) shows in
+  the memory line (`data-error`, the whole message in `#memory-why`); the Settings tab's dt
+  starts from the edited configuration's planned step; the Plan tab lists
+  `vibe-rations plan <file>` and `run <file>` here, the `--remote` form for a run server, and
+  downloads the TOML; a paused run
+  scrubbed back to step 0, resumed live, then done and scrubbed to its middle (a time between
+  0 and the duration, the progress bars there too, another picture than the last), Loop
+  moving, Reset clearing it; a change of field or colour scheme ending the replay, the play
+  button back over the run, and with Live pictures off a change of plane leaving the replay's
+  pictures as they were drawn (title and colours); Space going on after a click on the
+  scrubber, and opening a summary rather than pausing; the
+  list of examples' sizes (the memory line's figure; Marmousi2 2D's once set up, opened
+  first too) and the Look for box; the 3D explosion's inversion on a 241 × 241 × 81 grid (4.70 GiB;
+  `lib.applyTooLarge`) offering the sphere-inversion
+  example, which fits, on the screen the tab opens to and with Invert and Gradient disabled
+  until it is loaded; the paused
+  wavefield's colour scale has five ticks from ±clip through 0, its caption and key; no tab is wider
+  than a 412 px phone; a fresh load plays the 2D explosion to Done by itself (within 30 s:
+  room, not a speed), its speed "paced to watch" while it runs and "–" once done, and with
+  reduced motion doesn't, the play button over the section
+  starting it, nor opened hidden until it is seen; on a Pixel 7 the section's picture spans most of the width and the run bar's
+  play button stays in view and plays and pauses; a
+  dark page draws a dark section (mean luminance under 0.35, a light one over 0.65), its text
+  colours at AA, and draws it again light when the scheme changes;
+  every example in `examples/index.json` sets up. Any page error,
+  console error or failed request fails a test, except the 404 for `/api/info` (no run
+  server served the page).
+- `web/e2e/look.test.mjs` measures how the page looks rather than eyeing it: the replay's
+  controls under the picture's scale and key, in no colour of the data's; the play button
+  over the picture before the first step and off it (no opaque pixel under it) once paused,
+  its disc 3:1 against the picture under it on a light page and a dark one (light there);
+  the source's star 3:1 against a white picture and no light pixel around the receivers on a
+  dark one, the key's marks at least 0.6 of their words' line and within 0.75 px of its
+  middle (each in a view box around itself, `MARKER[kind].box`), its shades outlined at 3:1
+  against the panel (light and dark), and on a phone receivers drawn at least 8 px apart; a 2D run's plane said in the
+  View (`#plane-2d`) rather than offered, and its inversion's picture without planes across
+  y or a position along y, titled "in 2D", its scale ticked; an inversion too large for the
+  page said at the top of its tab, on the screen the tabs scroll to (1366 × 768, a phone); on
+  a phone the subtitle and the gather's title on one line each, the scale's caption never
+  broken inside "colour ∝ √|vz|", and sliders, Loop, check boxes' lines and summaries at least
+  30 px tall, the Plan tab's selects, Copy buttons and flags and Open files… at least 32
+  (`@media (pointer: coarse)` in style.css) (an init script logs what
+  each canvas draws, `recordDrawing`: texts with their boxes, marks with their places); every
+  axis of the examples' sections (2D, wider than 2 km, Marmousi2's, a 3D surface) and of the
+  gather in one unit, given in its title (plot.js's `lengthAxis`: "depth (km)" over bare
+  numbers, never "1000 m" beside "2 km"), the y title within 16 px of its widest label, and no
+  label touching another, on a phone too; a first look's words (a subtitle that doesn't say
+  3D over a 2D run, the title in words, the picture's time live and in the replay) and on a
+  phone the first clause of "Look for" above the run bar; at 1440 × 900 and 1366 × 768, as
+  the 2D explosion plays, at least 30% of the gather on the first screen (plot.js's
+  `fitHeight` gives the section at most 52% of the window's height beside the sidebar, 65%
+  on a phone, and the header's name and subtitle share a line there).
+- `web/e2e/plan.test.mjs` checks the Plan tab: Marmousi2's central part typed 1601 nodes
+  across y (4.7 GiB, not applied) turns the memory line red yet shows its dt, steps and
+  points per wavelength; Over SSH, on a GPU gives `--gpu` in `tmux new -d`, and no place or
+  mode gives a line with `--remote` and `--gpu` or `--shots`; the time reads in s, min or
+  h, never 60 min or more nor 90 s or more, and hours for a long run; Copy all as script
+  (clipboard permissions) holds the script steps as lines and the by-hand ones as comments,
+  each Copy button named for its step; and on `http://planbox.test` (no secure context) a
+  Copy selects its command and Copy all as script shows the script selected, following the
+  steps;
+  a gradient's run is by hand, saying to name its traces, until Observed traces is typed,
+  then scripted with `--observed` that, kept over a reload; on a Mac or in the dev container
+  the example's steps name `examples/<file>`, here the file, and edited it is the file with
+  where to put it said; a 3D run with live pictures off keeps this browser's speed (`vibe-rations.speed.<threads>`)
+  for its profile, and what that key holds in another shape or out of range is as good as
+  none (the page starts, plans and bundles, and measures); the choices outlast a reload; on a phone, light and dark, the tab fits
+  the width and its words keep 4.5:1 against what is behind them; Marmousi2 2D typed over
+  the 2D explosion, its model files 3 s late, shows the plan before dimmed and "planning"
+  until they come; the Disk card's total,
+  rows and fetch line follow run, shots, gradient and invert, the browser's bar says "(a
+  forward run)" under an inversion, a GPU's bar is offered but on a Mac or in the dev
+  container, and each machine's name fits its select; Download bundle (.zip) of
+  Marmousi2's central part over SSH holds the TOML, `marmousi2/25m-central/*.npy` (the
+  served bytes), run.sh (its tmux line) and README.md, read back by its central directory;
+  Marmousi2 2D opened as your own (its files under `mine/`, picked by file name) sets up
+  without fetching them and bundles them; dropped (synthetic `DragEvent`s), the TOML alone
+  says to open its files (404, allowed), and its files dropped after set it up; a vp.npy
+  twice as fast opened over Marmousi2 2D sets it up again at the plan's time step, the
+  example chosen again has its own, and a file that isn't an .npy fails the set-up until
+  Forget them; 150 .npy files it doesn't name are left, said as five and "145 more".
+- `web/e2e/limit.test.mjs` runs only with `WEB_E2E_HEAVY=1` (it takes 4 GiB in one
+  browser, too much beside the other tests on CI's runners): the threaded page sets up and
+  steps a run 7 MB under the limit, and refuses one 3 MB over it. Run it after a change to
+  set-up or to `LIMIT`.
+- `web/e2e/robust.test.mjs` checks the page under what has gone wrong before: six quick
+  presses of Space, configurations applied during a live run, a load dropping an inversion,
+  the page's or the solver's WebAssembly not arriving (`route.abort`: "Could not start",
+  with nothing left that would ask for a set-up), no list of examples (the form waits for a
+  configuration, and there is no Revert to empty it), a worker that dies (an uncaught
+  exception, or a `fatal` error) being started again with the configuration it had, Run
+  again after Done, a bad Apply then Revert (after a finished run, and during a live one), an
+  example that arrives after a later one was chosen, one whose model files don't arrive
+  (Revert brings back the example that worked), an `[inversion]` edit that leaves nothing to
+  apply and that Revert keeps, a 2D grid (`fixtures/explosion-2d.toml`: its x–z plane
+  alone, vy marked SH, "2D plane strain" and the kernels in the info panel, a sphere added),
+  the Settings tab's 2D switch there and back (`to2d`, `to3d`; the time-dispersion
+  transform off in 2D, on again in 3D) and the FWI tab's true model going with it
+  (`truthAcross`; a 2D gradient that isn't blank), an example starting where
+  its first snapshot looks (`readSettings(text).snapshots`; the xz plane through the source
+  without one, the plane chosen kept on Apply), a table edit keeping the focus, Settings fields focused under the block
+  kept in view, a parse error on a phone (a few lines, no wider than the window), the
+  misfit chart after the window narrows (an inversion of `tiny.toml`), and no pictures
+  while the page is hidden or for a gather without its panel, and the status lines' roles,
+  each status written once, and a still pulse with reduced motion, and the tabs taking the
+  arrow keys, Home and End (round from either end; Tab stops at the one shown).
+- `web/e2e/server.test.mjs` serves the page with `target/release/vibe-rations serve`
+  (`VIBE_RATIONS_BIN` for another; its tests skip, saying so, when it isn't built: `cargo
+  build --release`, which CI's web job does) on a temporary data directory: the page runs on
+  the server, the run named after the Plan tab's file (planned for that server by default);
+  Marmousi2 2D (model files) gets
+  its memory line, planned on the page, against the server's; Run on a run another client already
+  set running (the server's 409) follows it instead of reporting an error; a run whose
+  requests fail for a while (`page.route` aborts them) shows "Reconnecting…" and still ends
+  Done; a Pause pressed meanwhile pauses it once the server answers; and a configuration
+  applied while a status of the run before is on its way (`page.route` delays it) is set
+  up paused, its progress its own; a dark page asks for its pictures with `map=dark`. These
+  open the 3D explosion (`?example=explosion`): the 2D one is over at once on a server, which
+  keeps no pace. `remote.test.mjs` checks what is retried, the backoff and,
+  against a fake server behind `fetch`, statuses that arrive out of date.
+- `lib.mjs` has the helpers: `openPage`, `pageErrors`, `statusMark`, `waitStatus` (every
+  status the page shows is logged, so wait for one that follows an action with
+  `since: await statusMark(page)`; the page writes a status only when it changes, so wait for
+  one the action leads to, not the one already showing), `waitReady` (the first "Ready to run", within 20 s),
+  `waitStep`, `waitUntil` (any condition in the page, giving up on its errors), `steps`,
+  `shownErrors` (every message `#error` has shown), `meanLuminance` (a canvas's middle
+  half, WCAG's relative luminance), `canvasHash` (every pixel), `canvasColours`
+  (distinct colours in a canvas's middle half, away from its antialiased labels: dozens
+  for a blank section, about 55, hundreds for a wavefield), `applyConfig`, `screenshot`.
+  Every wait gives up at once when the page runs into an error or `#error` shows (unless
+  told one is expected), and says the statuses and step it reached; `withPage` fails a
+  test that leaves a message in `#error` (unless `expectError`) and adds what the page ran
+  into to any failure. Wait through these helpers, not a bare `page.waitForFunction`,
+  which only times out, without the cause.
+- Screenshots of each state land in `web/e2e/out/` (git-ignored; `just web-e2e` empties it
+  first, a test file run alone adds to it): look at them.
+  `WEB_DIST=<dir>` tests another build, e.g. a copy with a deliberately broken worker.js,
+  to see a new check fail.
+- Playwright comes from a global install, found through NODE_PATH or `npm root -g`; there
+  is no package.json. Install it with `npm install --global playwright@1.63.0 &&
+  playwright install chromium` (`just lint` checks the copies of that version agree).
+- The recipes `exec` node with `--test-force-exit`: a signal to `just` stops the tests and
+  Chromium, and nothing left open keeps a finished run going.
+- Tests live outside `web/www`, so `build.sh` doesn't ship them. Never assert speeds or
+  thread scaling: CI and cloud machines share their cores.
+- The `web` job in `.github/workflows/ci.yaml` builds the page (with binaryen 132's
+  wasm-opt from npm; the images use Debian's 120, which passes too) and runs `just web-e2e`
+  when `web/`, `src/`, `examples/`, Cargo or the toolchain changed, and keeps `web/dist`
+  and the screenshots as an artifact. It builds the threads target outside `target/`
+  (`WASM_THREADS_TARGET_DIR`): that build recompiles std every run, so caching it is waste.
 
 **Speed numbers only mean something with the browser pane visible.** Hidden, it runs as a
 background page and is throttled tenfold or more. Expect ~51 Mcell/s on one thread and
 ~230 on ten (Apple Silicon). Native timings of `View` methods are a reliable alternative:
 drawing a section costs ~2 ms.
 
-Driving it from scripts: `#run` toggles run and pause, `#reset` reloads the configuration,
+Driving it from scripts: `#run` toggles run and pause (and, once the run is done, reads "Run
+again": it sets the configuration up afresh and runs it), `#reset` reloads the configuration,
 `#editor` and `#apply` hold and apply the TOML (dispatch an `input` event on `#editor` after
 setting it, so the form and memory follow), the tabs are `#tab-run`, `#tab-settings`,
-`#tab-fwi` and `#tab-command`, `#fwi-gradient`, `#fwi-run` and `#fwi-stop` drive the
+`#tab-fwi` and `#tab-plan`, `#fwi-gradient`, `#fwi-run` and `#fwi-stop` drive the
 inversion, and `#stat-step`, `#stat-speed`, `#stat-threads`, `#status` and `#fwi-stage` show
-progress.
+progress (the last two are `role="status"` live regions, for screen readers, written through
+util.js's `writeText` only when their text changes; the status dot's pulse stops under
+`prefers-reduced-motion`).
 
 ## Changing it
 
 - New solver features show up in the web app through `vibe-rations` itself. Expose
   anything new the page needs on `View` first, with a native test in `web/src/lib.rs`, then
   wrap it on `Simulator`.
-- Keep the worker protocol small: messages `load`, `run`, `pause`, `view`, `live`, `npy`,
-  `estimate` (with `kind: "inversion"` for an inversion's), `invert`, `stopInversion`,
+- Keep the worker protocol small: messages `open` (the visitor's model files, `[name,
+  bytes]` pairs, kept in worker.js's `files.js` before the solver is ready; sent again to a
+  worker started again; remote.js takes none, it puts the page's on the server), `load`, `run`, `pause`, `view`, `live`, `npy`,
+  `estimate` (the page sends it with `kind: "inversion"`, for an inversion's; a run's memory
+  comes from its plan), `invert`, `stopInversion`,
   `resumeInversion`, `inversionView`, `modelNpy` in (`attach` for the server); `ready`,
   `loaded`, `state`, `frame`, `estimate`, `npy`, `inversion`, `inversionFrame`, `modelNpy`,
-  `error` out (`inversionAttached` from the server). worker.js and remote.js answer the same.
+  `error` out (`inversionAttached` and `reconnecting` from the server). worker.js and
+  remote.js answer the same.
+  A `frame` has `step`, `totalSteps`, `time`, `speed`, `paced`, `clip` and the `section` and
+  `gather` pictures (none with live pictures off), with the `view` they were drawn in (the
+  page's replay keeps one view's pictures, and a picture of the old view still on its way
+  after a change mustn't open the new one's). `view` carries `{field, plane, index, gain,
+  gather, gatherRows, map}` and `inversionView` `{parameter, show, plane, index, gain, map}`:
+  `map` is the colour map the pictures are drawn in (`classic` or `dark`, below), which
+  remote.js passes to the server as `?map=`.
+  `run` and `pause` carry an `id`, which the `state` answering them carries back: the page
+  toggles on its own requests and ignores states sent before its latest was handled. `error`
+  has `fatal: true` when WebAssembly broke (a `WebAssembly.RuntimeError`), and `inversion`
+  `cleared: true` when a load dropped the inversion. On a fatal error, or an exception the
+  worker didn't catch (`onerror`), the page terminates the worker, starts another and sets up
+  the configuration the dead one had, saying so until the run goes on; `error` with
+  `during: "init"` (or a worker that dies before `ready`, or the page's own WebAssembly not
+  loading) shows "Could not start" instead, and disables what would ask for a set-up.
+- **remote.js doesn't cry wolf:** it sends run and pause to the server one after the other,
+  in the page's order; a 409 (the run already running, paused or ended, by another client
+  or by itself) is answered with the run's state on the server, not an error; and following
+  a run or an inversion goes on through a lost connection (fetch's `TypeError`, or 502–504
+  from a gateway): it sends `reconnecting` (the page shows "Reconnecting…") and tries again
+  after 0.5 s, doubling to every 10 s, until the server answers; any answer of the server's
+  own ends it as before. Run and pause requests wait through a lost connection the same way,
+  so a Pause pressed then isn't lost, and a picture asked for (a view change) that the lost
+  connection takes once a poll follows the run is left to the poll to draw. A status is reported only while it is the latest
+  word: one asked for while a run or pause request was on its way, or answered after one
+  began (`changes`, `pending`, `fresh`), or of a run a load has replaced since, sends no
+  frame or state, and following goes on; every request is built from the run id it started
+  with, never `this.id` later. A poll asked for while one is ending polls once more. A run
+  is named after the Plan tab's file.
+- **Small runs are paced** (`scheduler.js`, `PACE_MS`, `FRAME_MS`): watched (live pictures
+  on), a run takes at least 8 s, a picture at least 1/60 s: each picture takes the steps that
+  are the run's share of `PACE_MS` for the time the picture before took (its chunk, its
+  drawing and the messages after it), so a 2D example plays over a few seconds instead of in
+  four chunks, however long its pictures take; a `frame` then carries `paced: true` and the
+  page shows "paced to watch" for the speed while it runs ("–" once paused or done). A frame
+  says `paced` only once `PACED_RUN` pictures in a row were (and stops once as many weren't),
+  so a run about as long as the pace by itself doesn't flash it for an odd quick picture. A
+  run that would take longer than that by itself
+  takes more steps a picture than the pace allows, and is neither slowed nor said to be; with
+  live pictures off nothing is paced. The worker passes `sleep`; tests without it aren't
+  paced.
+- **Autoplay:** an example chosen (or loaded with the page) that is small (2D, or under
+  `AUTOPLAY_CELL_STEPS` = 5·10⁸ cells × steps) runs by itself in the browser, not on the
+  server, unless `prefers-reduced-motion` or `?autoplay=0`; set up while the page is hidden
+  (a tab opened behind another), it waits to be seen (`state.autoplay`, `playWhenSeen` on
+  `visibilitychange`), unless another set-up or a run or pause came first, since hidden it
+  would run to the end without a picture. `lib.mjs`'s `openPage` adds
+  `?autoplay=0` unless given `autoplay: true`, so tests start paused. `#play-overlay` (over the
+  section's middle before the first step, small in its bottom-left corner, off the picture,
+  once paused) and the phone's `#run-bar` (under 860 px:
+  `#run-bar-play`, progress, time) follow `#run` through a MutationObserver.
+- **Replay** (`replay.js`): the page keeps the run's sections, `{step, time, clip, bitmap,
+  width, height}`, within `BUDGET` (256 MB of bitmaps; a sixteenth of `navigator.deviceMemory`
+  where that is less): when full, every other one goes and from then on every other new one
+  is kept, so the pictures held still run from the first step to the newest (always held: it
+  is on the screen). The replay owns the bitmaps and closes those it drops; app.js never
+  closes a section itself. Paused or done with two or more, `#replay` shows `#loop`
+  (`aria-pressed`), `input#scrub` and `#scrub-time`; while a picture of the replay shows
+  (`state.scrub`, or the loop), `#stat-time`, `#stat-step`, `#run-bar-time` and both
+  progress bars are its, a
+  dashed line marks its time across the gather (plot.js's `cursor`) and the play button
+  steps aside, back once the replay ends (`toLive`). Each picture keeps the `view` it was
+  drawn in, and the title, axes, marks, scale and key are drawn from it: with Live pictures
+  off a change of view draws nothing new, and the pictures there are still say what they
+  show. `ask("run")` goes back live; `load` and attaching clear it; a frame of another view
+  (`frame.view`) restarts it. Its interface (`add`, `at`, `find`, `length`, `last`,
+  `restart`, `clear`) is all the page uses, so a replay of raw values (M4) can take its place.
+- **The plan** (`plan(text, files)` in config.js; `plan` in `web/src/lib.rs`, over
+  `memory::preview`): what `vibe-rations plan --json` prints and the server's `POST
+  /api/plan` answers, for any configuration, however large (counted in 64 bits, so a 32-bit
+  wasm plans 2000³ nodes), on the page's own thread: it works in server mode and while the
+  worker is busy. app.js plans the text as it is edited (`planText`: once per text, the latest
+  kept as `state.plan`), which the memory line, the time step the Settings tab's dt starts
+  from, and the commands read; `files.js` (a `ModelFileCache` in the page and one in the
+  worker) gets the model files it names, the visitor's or fetched beside the examples once
+  each (by name; only names relative to the configuration and inside its directory, each
+  segment percent-encoded: `modelUrl`, so a configuration reaches no other path or host),
+  one at a time (a burst can stall `vibe-rations serve`), and remembers a 404. `files` are `[name, Uint8Array]` pairs of the model files `modelFiles(text)`
+  names, as the solver takes them; a missing one throws, naming it. Up to a tenth of a second
+  for a stencil design; the model files are copied into wasm once and kept there while the
+  same ones (the same arrays by the same names) are planned (`held`), and read a piece at a
+  time: plan once per text, not on every keystroke. A trap in `plan` or `bundle` (a
+  `WebAssembly.RuntimeError`: a panic, whose message `lastPanic` gives, or the 4 GiB run out)
+  is said in words ("too large for the page's WebAssembly (capacity overflow); it has been
+  started afresh"), the files it held let go unfreed, and a fresh instance (the module
+  imported again, `?instance=N`) takes the calls after (`guarded`). The shape: `config.js`'s
+  doc comment.
+- **The Plan tab** (`plan.js`): reads `state.plan` (app.js plans the text as it is edited)
+  and renders it; one of another text (an edit whose model files are still on their way) is
+  shown dimmed (`#plan-facts[data-pending]`) under `#plan-pending`, the memory line saying
+  "planning", and the steps take no plan but the current one (`current()`); what it computes is Rust's: `browserMemory`, `estimateTime`, `commands`,
+  `script` ("Copy all as script": the steps as a bash script, `settings::script`, run.sh's
+  formatting). Its choices: mode (run, shots with more than one source, a gradient by
+  strategy, the inversion with `[inversion]`), target (here, mac, devcontainer, server,
+  ssh, ssh-gpu: commands()'s with `gpu`), the host typed (`vibe-rations.command-target`),
+  the profile (each target's own until another is chosen: workstation, apple-laptop,
+  devcontainer, gpu), threads, out, observed (a gradient's traces, offered for the gradient
+  modes; untyped, `mode` has no `observed`), quiet, keep awake (a Mac's); the target's `ram`,
+  `cores` and `gpu_memory` are the profile's, so the run step warns of more memory than it
+  has. "This browser" is a profile of its own: the speeds a 3D run here reached unpaced,
+  the latest five per thread count in localStorage (`measuredSpeed`, at the run's stop;
+  `storedSpeeds` keeps only {speed in 0.1–10⁵ Mcell/s, order 2–16 and even}),
+  or, not measured yet, the README's browser on one thread or ten. On a wide screen the
+  sidebar widens to 440 px while the tab is open.
+- **The commands** (`commands(input)` in config.js; `settings::commands`): steps `{group,
+  what, command, warning?, script}` grouped prepare, plan, run, follow, fetch, for a mode
+  (run, shots, gradient by strategy, invert) and a target (here, mac, devcontainer, server,
+  ssh; host, port, gpu, gpu_memory, ram, cores, dir), with example (the configuration is an
+  example as served, `hooks.exampleText(file) === hooks.text()`: a Mac and the dev container
+  run from the checkout's root, so it is `examples/<file>` there; without it their plan step
+  says to put the file there; a bundle drops it), threads, out, quiet, keep_awake,
+  run (a run on the server to follow), files (to copy over SSH), truth (a synthetic
+  inversion) and plan (memory warnings on the run step). `--gpu` and `--shots` conflict with
+  `--remote` (clap), so they, gradients and inversions go to a server over SSH in tmux. Over
+  SSH the configuration goes to the top of the run's directory there (`rsync -aR dir/./file`,
+  its model files `dir/./m/vp.npy`, `./` dropped: `normal`), is planned there, and runs in
+  tmux as `{ JOB; echo $? > out/NAME/exit-status; } 2>&1 | tee out/NAME/output.log`, started
+  only if neither that status nor the session (`-t =NAME`: tmux takes a name as the start of
+  another's) is there, so run.sh run again waits instead of starting a second run; the wait
+  fails with the log's tail when the status isn't 0. A test runs those remote halves with bash
+  and stand-ins for tmux and vibe-rations (`Machine`), a failing run first; a
+  server is started as `just remote-up` starts it, written out (run.sh needs no checkout),
+  on the target's `port`, its `--threads` on its serve line, `docker run … IMAGE --threads N
+  serve …`, kept to `just remote-up`'s and `just tunnel`'s lines by a test that reads the
+  Justfile; its run's results come into `out/NAME` (`--out`). A gradient's or an
+  inversion's run step says it reads observed traces no step makes (`observed_note`), unless
+  a truth makes them. `script: false` marks steps for people only (tmux attach, the tunnel,
+  list, fetch, cancel, and a gradient's run whose `observed` wasn't given, over SSH with its
+  wait and fetch): a script of the steps (run.sh) leaves them out. The tests parse every vibe-rations line they generate
+  with the real `vibe_rations::cli::Cli` (`just in` recipes and the image's arguments
+  mapped to it) and `bash -n` every line and the commands nested in it.
+- **The bundle** (`bundle(file, text, files, input)` in config.js, a Blob;
+  `settings::bundle`): a zip written in Rust, stored without compression (decision D9), as
+  pieces (`settings::bundle_pieces`, wasm's `Bundle`: the bytes written there and a layout
+  naming the model files between them) that the page joins into a Blob with its own arrays,
+  so neither the files (beyond the plan's `held` copy) nor the zip go into its 32-bit
+  WebAssembly; CRC-32 eight bytes a step. Under a directory named
+  after the run: the configuration, its model files at the paths it names (refused, as
+  set-up refuses them, if missing or misshapen; outside its directory refused too),
+  `run.sh` (bash, `set -euo pipefail`, the `script` steps of `commands(input)` for the
+  target, the rest as comments; from the bundle's directory, or for a Mac and the dev
+  container from the checkout's root, where it is unzipped) and `README.md` (how to run it,
+  `Preview::summary`, what it writes, and how long with `input.profile`). Fixed 1980 dates,
+  so the same files make the same bytes. Tests read the zip back by its central directory
+  and CRCs, `unzip -t` it where there is one and `bash -n` run.sh. The Plan tab's Download
+  bundle (.zip) makes it (`plan.js`, `downloadBundle`) from the steps chosen and the profile
+  timed on (this browser's measured one as an object), the model files from `files.js`,
+  as `<stem>.zip`; why it can't be made shows under it (`#bundle-error`).
+- **What a way writes** (`written(plan, mode)` in config.js; `settings::written`): {total,
+  runs, model}: `run` the plan's `disk.total`, `run --shots` that per source, `gradient`
+  that and `disk.model` (grad_*.npy), `invert` `disk.model` alone (and inversion.json); the
+  Disk card and the fetch line show it. A bundle's README says "a forward run's work".
+- **Time estimates** (`profiles()` and `estimateTime(plan, mode, profile, watched)` in
+  config.js; `settings::profiles` and `settings::estimate_time`): a range in seconds and its
+  text ("20–25 min", "1 h 4 min – 1 h 17 min"; `settings::format_duration` never writes 60
+  min or 90 s) for `run`, `shots`, a gradient by strategy or an inversion, on a machine
+  profile: generic names only (decision D8), each speed measured at a stencil order and
+  cited in a comment (the README's tables, AGENTS.md, the research log). The work is the
+  plan's cell updates times forward-run equivalents (a gradient 4.5–5, rebuilt ×1.16,
+  inside a surface ×1.25; an inversion's stages, preconditioner runs, one line-search trial
+  and a gradient per shot per iteration), at the profile's speed scaled to the run's order
+  (`order_speed`: 220/160/130/105 Mcell/s at orders 4/8/12/16), capped at 30–70 on 2D grids,
+  plus 0.2 s and 0.18 µs a node to set each run up on a CPU (an inversion's runs inside it
+  too), and 1 s, 0.18 µs a node and 0.33 s for a GPU's start for a forward run on a GPU. A
+  GPU profile steps forward runs only; gradients and inversions use its CPU's speed. The page
+  may pass its own profile (the speed it measured here). Tests: the central Marmousi2
+  inversion's 40 minutes and the whole section's 68–69 s forward run on the dev container,
+  and the sphere's synthetic pair on a cloud container (0.4 s for the truth's shots, 11 s to
+  invert).
+- **The list of examples** reads `exampleTitle(file) · formatCount(nodes) nodes · memory`
+  (util.js; `sizeOf` in config.js, `size` in `web/src/lib.rs`): the texts are fetched one at a
+  time after the first set-up (not in the page load's burst, which a busy `vibe-rations
+  serve` can stall), sized while no run plays (sizing may design a stencil: up to a tenth of
+  a second on the page's thread), all at once when the list is opened; a model in files
+  (whose speeds set the time step) gets its memory from the memory line once set up, the first
+  one too (its text is the list's from `loadExample` on, so the estimate that comes before
+  the list is sized is kept as its `peak`). Under
+  the description (`describe`: the first paragraph), `#example-look` shows the example's
+  `# Look for:` paragraph, and on a phone `#section-look` its first clause under the section,
+  on the first screen. The section's title says what it shows in words (`sectionTitle`:
+  "Explosion 2D · vertical velocity (vz) on the x–z plane", the example's name only while its
+  text is unedited) and `#section-time` the time of the picture on the screen, the replay's
+  too. The FWI tab offers `#fwi-load-example` (the sphere-inversion
+  example) when its estimate is over the limit or the model is in files: first in the tab,
+  saying why (`#fwi-instead-why`: "This inversion needs 4.70 GiB of memory; a browser gives
+  one at most 3.88 GiB."), with Invert and Gradient disabled meanwhile, their titles saying
+  why.
+- **Draw nothing nobody sees:** the page sends `live: false` while it is hidden
+  (`visibilitychange`) as well as with Live pictures off, and a `view` without a gather
+  while the gather panel is hidden (under two receivers). A `frame`'s speed is the run's own
+  pace over the last few seconds, its pictures and the waits for messages between chunks
+  included (a pause isn't), so the time left it gives is honest (`scheduler.test.mjs`).
+- **One loop at a time** (`scheduler.js`): `load`, `run`, `pause`, `invert`,
+  `stopInversion` and `resumeInversion` bump a generation, and a loop goes on only while the
+  generation and the object it steps are its own, checked after every await; every call
+  into WebAssembly for a picture happens before its first await. Running stops an inversion
+  and inverting pauses a run. A redraw draws only the run its view was asked for: a load
+  handled while it waits for its tick sets up a run the page will send its own view for (in
+  the old one a plane could be off the new grid). Keep it so when adding a handler, with a
+  test in `scheduler.test.mjs`.
 - Logic worth testing goes in Rust: `settings.rs` (natively tested) for anything about the
-  configuration's text or the commands, `view.rs` for pictures. The JavaScript only wires.
+  configuration's text or the commands, `view.rs` and `image.rs` for pictures. The
+  JavaScript only wires.
+- **Dark pages:** the page draws in `dark` while `prefers-color-scheme: dark` holds and in
+  `classic` otherwise, and draws again when it changes (a `view` and an `inversionView` with
+  the new map, the axes, scale and key in the new colours). The dark tokens in style.css keep
+  WCAG AA's 4.5:1 on `--panel` and `--bg` (`--accent-fill` is a button's red under white
+  text); smoke.test.mjs computes the ratios, and the section's mean luminance, light and dark.
+- **Colour maps:** `Simulator.section(field, plane, index, gain, map)`, `gather(component,
+  rows, map)` and `Inverter.picture(…, gain, map)` take `"classic"` (the default when left
+  out), `"dark"` or `"grey"` (`image::Map`; `colourMaps()` and `lut(name)` in config.js
+  describe them, and the server takes `?map=`). On a screen the model shows under a section
+  as lightness, darker where faster on classic and grey, lighter on dark (`faster`), fading as
+  the wavefield grows; the command line's PNGs keep their exact colours (`image.rs`).
+  `ticks(clip, "sqrt" | "linear")` labels a colour bar: sections are `sqrt`, an inversion's
+  signed pictures `linear`. Under the section, `#section-legend` (once there is a clip) is the
+  map's `lut` as a bar, `#legend-ticks` from `ticks`, and `#legend-caption` saying what red
+  means for the field (positive: +x, +y, down for vz, compression for p); `#key` lists the
+  marks and shades the picture shows (plot.js's `MARKER` paths for the source and receivers,
+  outlined as on the picture: the yellow star in a dark rim, 3:1 on any picture where yellow
+  alone is 1.8:1 on white, receivers in the panel's colour; receivers closer than `MARK_GAP`
+  are thinned evenly, `spaced`, the line's ends kept,
+  and `colourMaps()`'s `layers` and `fastest`, `Map::over` at snapshot.rs's `LAYER_SHADE` and
+  `1 - FASTER_DARKER`, for the absorbing layers and faster rock).
 - `just in unit` runs the web crate's tests; `just in lint` also runs clippy on the
-  `wasm32-unknown-unknown` target.
-- Examples in `examples/` appear in the page's menu automatically. Keep them small enough
-  for a browser: a few million cells. An example's `[model.files]` (paths relative to it, no
+  `wasm32-unknown-unknown` target. A change to the page gets a check in
+  `web/e2e/smoke.test.mjs` (or a unit test in `web/test/` for a pure module).
+- Examples in `examples/` appear in the page's menu automatically, `explosion-2d.toml`
+  first (`build.sh` puts it at the head of `examples/index.json`), and say what to watch
+  for in a `# Look for:` paragraph of their first comment block (`tests/examples.rs` and
+  `settings.rs`'s `every_example_says_what_to_look_for` check), which the page shows. Keep them small enough for a browser: a few million cells. An example's `[model.files]` (paths relative to it, no
   `..`) are copied next to it by `build.sh` and fetched by the worker (`modelFiles` in
   `worker.js`, `ModelFiles` in `web/src/lib.rs`); one whose files are missing is left out of
   the build. Prefer sections, (nz, nx), to whole grids: they are ny times smaller to fetch.
@@ -103,8 +594,9 @@ progress.
 The threaded build fails in subtle ways; `AGENTS.md` (Notes) lists the four requirements and
 what each looks like when it's missing. In short: nightly `-Z build-std` with atomics, explicit
 shared-memory and TLS linker flags, the rewritten import in wasm-bindgen-rayon's worker
-helper (`build.sh` checks it), and the COOP/COEP headers. Pins live in `web/build.sh` and
-both Containerfiles; keep them equal.
+helper (`build.sh` checks it), and the COOP/COEP headers. Pins live in `web/build.sh`,
+`web/Cargo.toml`, the three Containerfiles, the Justfile (static-web-server) and `ci.yaml`;
+`just lint` fails when they disagree.
 
 ## Deploying
 
