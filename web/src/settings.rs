@@ -1247,9 +1247,11 @@ fn over_ssh(o: &Options, target: &Target, reason: Option<String>) -> Vec<Step> {
     );
     if !outside.is_empty() {
         warnings.push(format!(
-            "{} lie(s) outside this directory: copy them there by hand, where the run looks \
-             for them.",
-            outside.join(", ")
+            "{} {} outside this directory: copy {} there by hand, where the run looks for {}.",
+            outside.join(", "),
+            if outside.len() == 1 { "lies" } else { "lie" },
+            if outside.len() == 1 { "it" } else { "them" },
+            if outside.len() == 1 { "it" } else { "them" },
         ));
     }
     if !warnings.is_empty() {
@@ -2384,10 +2386,10 @@ pub fn estimate_time(
     let (most, _) = work(GRADIENT_RUNS[1])?;
     if let (Mode::Invert { reconstruct, .. }, Some(i)) = (mode, &plan.memory.invert) {
         notes.push(format!(
-            "{} stage(s) starting with a gradient per shot, then {} iteration(s) of {} \
-             line-search trial and a gradient per shot{}",
-            i.stages,
-            i.iterations,
+            "{} starting with a gradient per shot, then {} of {} line-search trial and a \
+             gradient per shot{}",
+            counted(i.stages, "stage", "stages"),
+            counted(i.iterations, "iteration", "iterations"),
             TRIALS,
             if reconstruct.unwrap_or(i.reconstructs) {
                 ", the forward wavefield rebuilt"
@@ -2421,6 +2423,11 @@ pub fn estimate_time(
         profile: profile.id.clone(),
         notes,
     })
+}
+
+/// `n` and the word for that many, for people: "1 stage", "5 stages".
+fn counted(n: usize, one: &str, many: &str) -> String {
+    format!("{n} {}", if n == 1 { one } else { many })
 }
 
 /// A duration for people, in s, min or h, never more than 59 of a unit before the next: "45
@@ -3311,6 +3318,29 @@ dir = "out/test"
                 "{inverted:?}"
             );
         }
+        // Counted for people: one stage, five iterations, each word as many as it counts.
+        assert!(
+            inverted.notes.contains(
+                &"1 stage starting with a gradient per shot, then 5 iterations of 1 line-search \
+                  trial and a gradient per shot, the forward wavefield rebuilt"
+                    .to_string()
+            ),
+            "{:?}",
+            inverted.notes
+        );
+        let once = start.replace("iterations = 5", "iterations = 1");
+        let p1 = planned(&once);
+        let note = |p: &Preview| {
+            let invert = Mode::Invert {
+                reconstruct: None,
+                cpu: false,
+            };
+            estimate_time(p, invert, &cloud, false)
+                .unwrap()
+                .notes
+                .join("; ")
+        };
+        assert!(note(&p1).contains("then 1 iteration of"), "{}", note(&p1));
         // Under a second, as they took.
         let shots = estimate_time(&t, Mode::Shots, &cloud, false).unwrap();
         assert!(shots.high < 1.0, "{shots:?}");
@@ -4036,7 +4066,26 @@ dir = "out/test"
             fwi[1].command,
             "rsync -aR runs/./start.toml runs/./m/vs.npy runs/truth.toml me@box:vibe-rations/start/"
         );
-        assert!(fwi[1].warning.as_ref().unwrap().contains("../m/vp.npy"));
+        assert!(
+            fwi[1]
+                .warning
+                .as_ref()
+                .unwrap()
+                .contains("../m/vp.npy lies outside this directory: copy it there by hand")
+        );
+        let two = steps(
+            json!({ "file": "a.toml", "files": ["../vp.npy", "../vs.npy"],
+                                "target": { "kind": "ssh" } }),
+        );
+        assert!(
+            two[1]
+                .warning
+                .as_ref()
+                .unwrap()
+                .contains("../vp.npy, ../vs.npy lie outside this directory: copy them there"),
+            "{:?}",
+            two[1].warning
+        );
         assert_eq!(
             invocations(&fwi[3].command),
             [

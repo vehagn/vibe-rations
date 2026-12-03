@@ -304,7 +304,7 @@ test("a run in this browser measures its speed, which times the browser's plans"
     assert.ok(kept[0].speed > 0 && kept[0].order === 8, JSON.stringify(kept));
     await page.click("#tab-plan");
     assert.match(await page.textContent("#plan-profile option[value='this-browser']"), /^This browser, \d+ threads?$/);
-    assert.match(await page.textContent("#plan-time-notes"), /measured on this page: 1 run\(s\) at order 8/);
+    assert.match(await page.textContent("#plan-time-notes"), /measured on this page: 1 run at order 8/);
   }),
 );
 
@@ -358,7 +358,7 @@ for (const stored of BAD_SPEEDS.slice(0, 3)) {
       assert.equal(kept?.length, 1, JSON.stringify(kept));
       assert.ok(kept[0].speed > 0 && kept[0].order === 8, JSON.stringify(kept));
       await page.click("#tab-plan");
-      assert.match(await page.textContent("#plan-time-notes"), /measured on this page: 1 run\(s\) at order 8/);
+      assert.match(await page.textContent("#plan-time-notes"), /measured on this page: 1 run at order 8/);
     }),
   );
 }

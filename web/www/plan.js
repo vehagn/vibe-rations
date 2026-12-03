@@ -197,7 +197,7 @@ function browserProfile() {
     speed: [Math.min(...speeds), Math.max(...speeds)],
     order,
     cores: threads,
-    source: `measured on this page: ${speeds.length} run(s) at order ${order}`,
+    source: `measured on this page: ${speeds.length} run${speeds.length === 1 ? "" : "s"} at order ${order}`,
     measured: true,
   };
 }
