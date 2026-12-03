@@ -1378,6 +1378,61 @@ and $\rho$ under the interface. On the disk it was between $\vs$ and $\rho$
 seconds on a GTX 1080, four at a time, or \hpn{loh1}{product_seconds} seconds a product of
 16 shots. These are the error bars of the true model, though. With no inversion's error to
 test them against, they say what the survey could resolve, not what an inversion did.
+
+\paragraph{Local error bars.} A window's error bars need a halo of about \qty{1}{km} around
+it, nearly two of the prior's correlation lengths. With it they lie between
+\hpp{local}{d1500_h1000_100_ratio_rho} and \hpp{local}{d500_h1000_100_ratio_vs} of the whole
+section's, at every depth we tried and \qty{100}{\percent} noise
+(\cref{tab:hessian:local}). Without it they are off by up to half, in either direction.
+
+On Marmousi2 or Gullfaks the whole posterior is out of reach, so we free only a window and a
+halo around it. The window is \qty{500}{m} square, at a depth of \qty{0.5}{km},
+\qty{1.5}{km} or \qty{2.5}{km} in the section's middle. The rest of the section is held at the
+truth. Each product still runs over the whole section, so a window saves products, not the
+cost of each.
+
+The window alone errs both ways. At \qty{0.5}{km} its error bars for $\vp$ and $\vs$ are
+\hpp{local}{d500_h0_100_ratio_vp} and \hpp{local}{d500_h0_100_ratio_vs} times the whole's, and
+for $\rho$ \hpp{local}{d500_h0_100_ratio_rho} times. They are too wide where the prior ties the
+window to neighbours the data pin down, a tie the window alone loses. They are too narrow where
+neighbours held at the truth can no longer take up part of a change.
+
+A halo of \qty{500}{m} is not enough. At \qty{1.5}{km} it overshoots to
+\hpp{local}{d1500_h500_100_ratio_vp} for $\vp$, where the window alone gave
+\hpp{local}{d1500_h0_100_ratio_vp}. Deep down the halo matters less, since the data resolve
+little there. At \qty{2.5}{km} the window alone gives \hpp{local}{d2500_h0_100_ratio_vp} for
+$\vp$, and the \qty{1}{km} halo \hpp{local}{d2500_h1000_100_ratio_vp}.
+
+Both approximations leave directions out, and both err large. With its \qty{1}{km} halo at
+\qty{0.5}{km}, the window's approximation holds \hpd{local}{d500_h1000_100_dof} degrees of
+freedom and leaves out at most \hpd{local}{d500_h1000_100_left_out_dof}. So the last tenth of
+the gap is uncertain. A window with its halo took \hpd{local}{d1500_h1000_rank} products,
+against the whole section's \hpd{loh1}{rank} and more.
+
+\newcommand{\hlrow}[3]{#1 & #2 & \hpd{local}{d#1_h#2_free_nodes} & \hpd{local}{d#1_h#2_100_dof}
+  & \hpp{local}{d#1_h#2_100_ratio_vp} & \hpp{local}{d#1_h#2_100_ratio_vs}
+  & \hpp{local}{d#1_h#2_100_ratio_rho} & \hpp{local}{d#1_h#2_30_ratio_vs}}
+\begin{table}[htb]
+  \centering\small
+  \begin{tabular}{@{}rrrrcccc@{}}
+    \toprule
+    & & & & \multicolumn{3}{c}{\qty{100}{\percent} noise} & \qty{30}{\percent} \\
+    \cmidrule(lr){5-7} \cmidrule(l){8-8}
+    Depth (m) & Halo (m) & Free nodes & Resolved & $\vp$ & $\vs$ & $\rho$ & $\vs$ \\
+    \midrule
+    \hlrow{500}{0}{} \\ \hlrow{500}{500}{} \\ \hlrow{500}{1000}{} \\
+    \midrule
+    \hlrow{1500}{0}{} \\ \hlrow{1500}{500}{} \\ \hlrow{1500}{1000}{} \\
+    \midrule
+    \hlrow{2500}{0}{} \\ \hlrow{2500}{500}{} \\ \hlrow{2500}{1000}{} \\
+    \bottomrule
+  \end{tabular}
+  \caption{Local error bars on LOH.1's section: a \qty{500}{m} window and a halo free, the
+    rest held at the truth. The window's mean standard deviation over the whole section's at
+    the same depths, and the degrees of freedom the local posterior resolves. The prior's
+    correlation falls to $1/e$ at \qty{600}{m}. \source{hessian/posterior-local}}
+  \label{tab:hessian:local}
+\end{table}
 \ifhessianloh\else
 The experiment's data are not in this build, so its figures are left out.
 \fi
@@ -1398,7 +1453,8 @@ posterior suggests.
 
 The error bars of \cref{sec:hessian:posterior} rest on a prior, a noise level, and a
 linearisation, and they cost several inversions. On larger models, such as Marmousi2 or
-Gullfaks, only local estimates are affordable, from the Hessian between chosen nodes. LOH.1
+Gullfaks, only local estimates are affordable. LOH.1 says a window needs a halo of about two
+correlation lengths (\cref{tab:hessian:local}). LOH.1
 was taken at its true model, where the second-order part vanishes. Away from it, a free
 surface's surface waves may make that part matter more than on the disk.
 
