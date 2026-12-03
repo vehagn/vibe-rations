@@ -449,3 +449,23 @@ fn marmousi2_1500() {
 fn marmousi2_2500() {
     local("marmousi2", 2500.0);
 }
+
+// Gullfaks's section is 2660 m deep inside the layers, so its deepest window sits at 2250 m.
+
+#[test]
+#[ignore]
+fn gullfaks_750() {
+    local("gullfaks", 750.0);
+}
+
+#[test]
+#[ignore]
+fn gullfaks_1500() {
+    local("gullfaks", 1500.0);
+}
+
+#[test]
+#[ignore]
+fn gullfaks_2250() {
+    local("gullfaks", 2250.0);
+}
