@@ -661,8 +661,8 @@ The residual is then the inclusion's echo. An entry is large only where a path t
 nodes arrives together with that echo.
 
 So the pattern is made of lines, the inclusion's row and column of the matrix, each from the
-shallowest node down to the inclusion. Of the second-order part between nodes at least two
-apart, \hinp{f8_h5_above_percent} lies where one node is within
+shallowest node down to the inclusion. Of the second-order part's sum of squares between
+nodes at least two apart, \hinp{f8_h5_above_percent} lies where one node is within
 \valqty{hessian/inclusion/near}{m} of the inclusion and the other above it. Only
 \hinp[1]{f8_h5_below_percent} lies where the other node is below it. A wave which scatters
 forward at the upper node and back at the inclusion arrives with the echo, and a change at
@@ -678,7 +678,7 @@ The lines couple the inclusion with nodes far outside the Gauss--Newton part's b
 say how a change of velocity on the way to a scatterer moves its echo. The Gauss--Newton part
 cannot say that, since it holds no residual. At \qty{8}{Hz} the lines are bands of
 alternating sign, the wavelet's lobes. At \qty{32}{Hz} they are thin and hold
-\hinp[1]{f32_h5_above_percent} of the second-order part between nodes.
+\hinp[1]{f32_h5_above_percent} of the sum of squares.
 
 The \qty{10}{m} grid draws the \qty{5}{m} grid's picture at \qty{8}{Hz}, with a cosine of
 \hin[3]{f8_h10_cosine}. At \qty{32}{Hz} its cosine is \hin[2]{f32_h10_cosine}, and its
