@@ -133,14 +133,15 @@ export const modelFiles = (text) => wasm.Simulator.modelFiles(text);
 /// points_per_wavelength, min_points_per_wavelength, max_frequency, dominant_frequency,
 /// slowest_wave, vp_max, cell_updates, sources, receivers, components, warnings, memory: {run,
 /// shot, gradient: {checkpoints, reconstruct, surface (null where the run refuses it),
-/// surface_refused (why, or null)}, invert: null or {reconstruct, checkpoints, reconstructs,
-/// shots, iterations, stages, receiver_runs, hessian_probes, unknowns}, invert_refused (why
-/// `invert` refuses the [inversion] there is, or null), gpu_device}, disk: {traces, gathers,
-/// snapshots: [{field, plane, index, format, count, bytes}], run_json, model, total}}; each
-/// memory is {parts, resident, peak} in bytes. `files` holds the model files it names, as
-/// [name, bytes] pairs (a Map will do), bytes a Uint8Array. On the page's own thread, so it
-/// answers while the solver is busy and in server mode; the files stay in WebAssembly for the
-/// plans after (`held`). Throws if the configuration can't run, in set-up's words, or a model
+/// surface_refused (why, or null), gpu_device (gradient --gpu's bytes on the card)}, invert:
+/// null or {reconstruct, checkpoints, reconstructs, shots, iterations, stages, receiver_runs,
+/// hessian_probes, unknowns, gpu_device (invert --gpu's, a shot at a time)}, invert_refused
+/// (why `invert` refuses the [inversion] there is, or null), gpu_device (run --gpu's)}, disk:
+/// {traces, gathers, snapshots: [{field, plane, index, format, count, bytes}], run_json, model,
+/// total}}; each memory is {parts, resident, peak} in bytes. `files` holds the model files it
+/// names, as [name, bytes] pairs (a Map will do), bytes a Uint8Array. On the page's own thread,
+/// so it answers while the solver is busy and in server mode; the files stay in WebAssembly for
+/// the plans after (`held`). Throws if the configuration can't run, in set-up's words, or a model
 /// file is missing, naming it, or it is too large for the page's WebAssembly (`guarded`).
 export function plan(text, files = []) {
   return JSON.parse(guarded(() => wasm.plan(text, held(files))));

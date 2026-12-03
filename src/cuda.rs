@@ -1043,6 +1043,93 @@ pub fn run<D: Device>(
 #[cfg(test)]
 pub(crate) const REQUIRE_OPENCL: &str = "VIBE_RATIONS_OPENCL_REQUIRED";
 
+/// What a gradient run of `sim` on a device holds there that a plan leaves out
+/// ([`crate::memory::Plan::gpu_gradient_bytes`]): the operators' weights, 16 bytes a term
+/// (the sources' and receivers' in the forward run, the residuals' in the adjoint run, and
+/// the pressure residuals' into the adjoint strain); and the bytes the receivers' readings
+/// take, which the plan counts at their most, [`GATHERED_BYTES`].
+#[cfg(test)]
+pub(crate) fn unplanned_gradient_bytes(sim: &Simulation) -> (usize, usize) {
+    let mut forward = GpuSolver::new(Host::build().unwrap(), &sim.solver).unwrap();
+    forward
+        .attach(&sim.sources, sim.steps, &sim.receivers)
+        .unwrap();
+    let r = &sim.receivers;
+    let residuals = vec![vec![0.0f32; r.points.len() * r.samples]; r.components.len()];
+    let adjoint = crate::adjoint::Adjoint::new(sim, residuals.clone()).unwrap();
+    let ([velocity, stress], _) = adjoint.injections();
+    let adjoint_terms: usize = velocity
+        .iter()
+        .chain(&stress)
+        .map(|op| op.terms.len())
+        .sum();
+    let pressure = crate::gradient::PressureResiduals::new(sim, &residuals);
+    let pressure_terms: usize = match pressure.parts() {
+        (terms, Some(_), _) => terms.iter().map(Vec::len).sum(),
+        _ => 0,
+    };
+    let weights = 16 * (forward.receivers.end + adjoint_terms + pressure_terms);
+    (weights, forward.chunk * 4 * forward.receivers.len())
+}
+
+/// A device that adds the bytes allocated on it to `bytes`, for the tests that hold the
+/// memory plan to what a run puts on the device (nothing is freed but with the device).
+#[cfg(test)]
+pub(crate) struct Counting<D> {
+    pub(crate) device: D,
+    pub(crate) bytes: std::sync::Arc<std::sync::atomic::AtomicUsize>,
+}
+
+#[cfg(test)]
+impl<D: Device> Device for Counting<D> {
+    fn name(&self) -> String {
+        self.device.name()
+    }
+
+    fn args_bytes(&self) -> usize {
+        self.device.args_bytes()
+    }
+
+    fn doubles(&self) -> bool {
+        self.device.doubles()
+    }
+
+    fn prepare(&mut self, half_length: usize) -> Result<()> {
+        self.device.prepare(half_length)
+    }
+
+    fn free_bytes(&mut self) -> Result<Option<usize>> {
+        self.device.free_bytes()
+    }
+
+    fn alloc(&mut self, bytes: usize) -> Result<u64> {
+        (self.bytes).fetch_add(bytes, std::sync::atomic::Ordering::Relaxed);
+        self.device.alloc(bytes)
+    }
+
+    fn upload(&mut self, to: u64, data: &[u8]) -> Result<()> {
+        self.device.upload(to, data)
+    }
+
+    fn download(&mut self, from: u64, out: &mut [u8]) -> Result<()> {
+        self.device.download(from, out)
+    }
+
+    fn launch(
+        &mut self,
+        kernel: Kernel,
+        grid: [u32; 3],
+        block: [u32; 3],
+        args: &Args,
+    ) -> Result<()> {
+        self.device.launch(kernel, grid, block, args)
+    }
+
+    fn wait(&mut self) -> Result<()> {
+        self.device.wait()
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1386,6 +1473,39 @@ mod tests {
             assert!(readings > 0 && readings < GATHERED_BYTES, "{name}");
             assert_eq!(
                 gpu.memory_bytes() - weights - readings + GATHERED_BYTES,
+                planned as usize,
+                "{name}"
+            );
+        }
+    }
+
+    /// A plan counts what a gradient run holds on the device
+    /// ([`crate::memory::Gradients::gpu_device`]): all of it but the operators' weights (the
+    /// sources' and receivers' in the forward run, the residuals' in the adjoint run and the
+    /// pressure residuals' into the adjoint strain), with the receivers' readings at their
+    /// most. On the kernels' CPU stand-in, every byte allocated counted; a GPU's driver adds
+    /// its own (the context, some 100 MiB), which no plan knows.
+    #[test]
+    fn a_plan_counts_what_a_gradient_holds_on_the_device() {
+        use std::sync::{Arc, atomic::AtomicUsize};
+        for (name, text) in CASES {
+            let cfg = Config::from_toml(text).unwrap();
+            let planned = crate::memory::preview(&cfg, crate::model::Files::Dir(Path::new(".")))
+                .unwrap()
+                .memory
+                .gradient
+                .gpu_device;
+            let (weights, readings) = unplanned_gradient_bytes(&simulation(text));
+            let bytes = Arc::new(AtomicUsize::new(0));
+            let device = Counting {
+                device: Host::build().unwrap(),
+                bytes: bytes.clone(),
+            };
+            let mut sim = simulation(text);
+            gradient(&mut sim, no_data, None, device).unwrap();
+            let held = bytes.load(std::sync::atomic::Ordering::Relaxed);
+            assert_eq!(
+                held - weights - readings + GATHERED_BYTES,
                 planned as usize,
                 "{name}"
             );

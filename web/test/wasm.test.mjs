@@ -359,7 +359,7 @@ test("plan gives a run's plan, allocating nothing, in memory::Preview's shape", 
     assert.deepEqual(p.warnings, []);
     assert.deepEqual(p.components, ["vx", "vz"]);
     assert.deepEqual(Object.keys(p.memory).sort(), ["gpu_device", "gradient", "invert", "invert_refused", "run", "shot"]);
-    assert.deepEqual(Object.keys(p.memory.gradient).sort(), ["checkpoints", "reconstruct", "surface", "surface_refused"]);
+    assert.deepEqual(Object.keys(p.memory.gradient).sort(), ["checkpoints", "gpu_device", "reconstruct", "surface", "surface_refused"]);
     assert.equal(p.memory.gradient.surface_refused, null);
     assert.equal(p.memory.invert_refused, null);
     for (const m of [p.memory.run, p.memory.shot, p.memory.gradient.checkpoints, p.memory.gradient.reconstruct, p.memory.gradient.surface]) {
@@ -370,6 +370,8 @@ test("plan gives a run's plan, allocating nothing, in memory::Preview's shape", 
     assert.ok(p.memory.gradient.checkpoints.peak > p.memory.gradient.reconstruct.peak);
     assert.equal(p.memory.invert, null);
     assert.ok(p.memory.gpu_device > 17 * 4 * p.nodes.padded);
+    // A gradient on the card holds two solvers' wavefields and the strains it correlates.
+    assert.ok(p.memory.gradient.gpu_device > 2 * p.memory.gpu_device);
     assert.deepEqual(Object.keys(p.disk).sort(), ["gathers", "model", "run_json", "snapshots", "total", "traces"]);
     assert.deepEqual(p.disk.snapshots.map((f) => Object.keys(f).sort()), [["bytes", "count", "field", "format", "index", "plane"]]);
     assert.deepEqual(
@@ -380,9 +382,13 @@ test("plan gives a run's plan, allocating nothing, in memory::Preview's shape", 
     // An inversion's both ways, with its size.
     const inversion = JSON.parse(wasm.plan(example("sphere-inversion.toml"), files)).memory.invert;
     assert.deepEqual(Object.keys(inversion).sort(), [
-      "checkpoints", "hessian_probes", "iterations", "receiver_runs", "reconstruct", "reconstructs", "shots", "stages", "unknowns",
+      "checkpoints", "gpu_device", "hessian_probes", "iterations", "receiver_runs", "reconstruct", "reconstructs", "shots", "stages",
+      "unknowns",
     ]);
     assert.deepEqual([inversion.shots, inversion.iterations, inversion.stages, inversion.reconstructs], [2, 5, 1, true]);
+    // On a card, a shot at a time: as much as one shot's gradient, less than two.
+    const shotGradient = JSON.parse(wasm.plan(example("sphere-inversion.toml"), files)).memory.gradient.gpu_device;
+    assert.ok(inversion.gpu_device > 0 && inversion.gpu_device < shotGradient, `${inversion.gpu_device} ${shotGradient}`);
 
     // Far beyond the browser, and beyond 32 bits of nodes: counted, not wrapped round.
     const huge = JSON.parse(wasm.plan(explosion.replace("[101, 101, 67]", "[2000, 2000, 2000]"), files));
