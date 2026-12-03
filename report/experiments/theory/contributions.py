@@ -70,6 +70,8 @@ whole = [
     for rg, rs in zip(both["gauss_newton"], both["second_order"])
 ]
 draw("whole_both", whole, peak(whole), "diverging")
+# The second-order part alone, on the second-order row's scale, so that it compares with it.
+draw("second_order_both", both["second_order"], values["second_order_peak"], "diverging")
 
 h = facts["spacing"]
 x0, z0 = facts["extent"][0] + h / 2, facts["extent"][2] + h / 2
@@ -115,11 +117,13 @@ for name, field in fields.items():
         values[f"both_{name}_{kind}_percent"] = 100 * (
             values[f"both_{name}_inside_{kind}"] / values[f"both_{name}_mirror_{kind}"] - 1
         )
-# The whole product's peak at each place over the Gauss-Newton part's, as the profile has it.
-for place in places:
-    values[f"both_whole_{place}_relative"] = (
-        values[f"both_whole_{place}_peak"] / values[f"both_gauss_newton_{place}_peak"]
-    )
+# The whole product's and the second-order part's peaks at each place over the Gauss-Newton
+# part's, as the profiles have them.
+for name in ("second_order", "whole"):
+    for place in places:
+        values[f"both_{name}_{place}_relative"] = (
+            values[f"both_{name}_{place}_peak"] / values[f"both_gauss_newton_{place}_peak"]
+        )
 # What the mirror image's change adds along the change inside, in the Gauss-Newton part, against
 # what the change inside adds itself: how far the two places couple.
 values["both_coupling_percent"] = 100 * (
