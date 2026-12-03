@@ -6483,11 +6483,59 @@ approximation exactly. The shared machinery moved to `tests/posterior/`, and
 $v_p$–$\rho$ under the interface, not $v_s$–$\rho$ as on the disk. The report's section on
 the Hessian states it (`sec:hessian:loh1`), read at 100% and, with care, 30%. A global
 posterior here already needs more than 768 products at 30%, so larger sections go to local
-estimates (`tests/local_posterior.rs`, running), validated against these profiles.
+estimates (`tests/local_posterior.rs`, the next entry), validated against these profiles.
 
 **Reproduce:** `just loh1-posterior loh1_true` (3.3 h on a GTX 1080 with
 `POSTERIOR_DEVICE=cuda POSTERIOR_STREAMS=4`), or the report's
 `hessian/posterior-loh1`.
+
+## 2026-12-03 — Local error bars: how much halo a window needs
+
+**Question.** A global posterior is out of reach on Marmousi2 or Gullfaks. If only a window
+and a halo around it are free, with the rest held at the truth, how large must the halo be
+for the window's error bars to be the whole section's?
+
+**Method** (`tests/local_posterior.rs`, `just local-posterior <case>`; the report's
+`hessian/posterior-local`). LOH.1's section and posterior (previous entry), with free nodes a
+500 m square window (11 × 11 nodes) at 0.5, 1.5 or 2.5 km depth in the section's middle and a
+square halo of 0, 500 or 1000 m (clipped by the surface and the layers: 121 to 2601 nodes);
+the prior is the whole prior read at those nodes. Nyström capped at 384 products (or three per
+unknown). Compared: the window's mean standard deviation against the whole section's profile
+at the same depths. Each product still runs over the whole section, so a window saves products,
+not their cost (5.2–5.5 s a product on the M1 Max's ten threads).
+
+**Results** (ratio of the window's standard deviation to the whole's; 100% noise, where the
+whole is firm):
+
+| Depth | Halo | Nodes | dof | $v_p$ | $v_s$ | $\rho$ |
+|---|---|---|---|---|---|---|
+| 0.5 km | 0 | 121 | 13.6 | 1.47 | 1.49 | 0.65 |
+| | 500 m | 806 | 46.9 | 0.88 | 0.93 | 0.77 |
+| | 1 km | 1836 | 80.9 | 0.93 | 0.94 | 0.87 |
+| 1.5 km | 0 | 121 | 7.0 | 0.99 | 1.15 | 0.60 |
+| | 500 m | 961 | 39.2 | 0.73 | 0.82 | 0.67 |
+| | 1 km | 2601 | 88.0 | 0.88 | 0.89 | 0.87 |
+| 2.5 km | 0 | 121 | 4.2 | 0.86 | 0.88 | 0.76 |
+| | 500 m | 806 | 19.3 | 0.81 | 0.83 | 0.83 |
+| | 1 km | 1836 | 44.6 | 0.88 | 0.88 | 0.89 |
+
+- The window alone errs both ways, by up to half: too wide where the prior ties it to
+  neighbours the data pin down (shallow $v_p$, $v_s$), too narrow where neighbours held at the
+  truth can no longer take up part of a change ($\rho$). A 500 m halo is not enough (at 1.5 km
+  $v_p$ overshoots to 0.73). A 1 km halo, 1.7 of the prior's correlation lengths ($1/e$ at
+  600 m), gives 0.87–0.94 at every depth.
+- Both approximations err large: the whole leaves out at most 139 dof at 100%, and the 1 km
+  halo at 0.5 km at most 49 against 81 held. So the last tenth is uncertain. At 30% the ratios
+  are lower (the whole's error bars err large there): $v_s$ 0.92, 0.81, 0.71 with 1 km halos.
+- A window with a 1 km halo took 384 products (2,000–2,150 s on the M1 Max), against the whole
+  section's 768 and more.
+
+**Decision.** Local estimates on Marmousi2 and Gullfaks use a halo of about two of the prior's
+correlation lengths around each window, and read at 100% noise.
+
+**Reproduce:** `just local-posterior local_1500` (and `local_500`, `local_2500`; about 1.7 h
+each on the M1 Max), or the report's `hessian/posterior-local`, which needs
+`hessian/posterior-loh1`'s profiles committed first.
 
 ## Open questions
 
