@@ -9,6 +9,7 @@ Gauss-Newton and from the full Hessian.
 """
 
 import json
+import math
 import sys
 from pathlib import Path
 
@@ -55,6 +56,77 @@ for part in ("gauss_newton", "second_order"):
         draw(f"{part}_{place}", field, top, "diverging")
     values[f"{part}_peak"] = top
 values["gauss_newton_over_second_order"] = values["gauss_newton_peak"] / values["second_order_peak"]
+
+# Both changes at once. The product is linear in the change, so each part for both is the sum
+# of the two places' parts, and nothing is computed again. The whole product is drawn on its
+# own scale, and along the row through both places as a profile, over the Gauss-Newton part's
+# peak, which is the same at both places.
+both = {}
+for part in ("gauss_newton", "second_order"):
+    inside, mirror = rows(f"{part}_inside"), rows(f"{part}_mirror")
+    both[part] = [[a + b for a, b in zip(ra, rb)] for ra, rb in zip(inside, mirror)]
+whole = [
+    [g + s for g, s in zip(rg, rs)]
+    for rg, rs in zip(both["gauss_newton"], both["second_order"])
+]
+draw("whole_both", whole, peak(whole), "diverging")
+
+h = facts["spacing"]
+x0, z0 = facts["extent"][0] + h / 2, facts["extent"][2] + h / 2
+row = round((facts["disc"][1] - z0) / h)
+scale = peak(both["gauss_newton"])
+reportlib.write_csv(
+    data / "profile_both.csv",
+    ["x", "gauss_newton", "second_order", "whole"],
+    (
+        (x0 + i * h, both["gauss_newton"][row][i] / scale,
+         both["second_order"][row][i] / scale, whole[row][i] / scale)
+        for i in range(len(whole[row]))
+    ),
+)
+
+
+def near(field: list[list[float]], x: float, z: float, radius: float) -> list[tuple[float, float]]:
+    """(value, the change at its node) within `radius` of (x, z): the change is the
+    Gaussian of tests/report_contributions.rs, which is nothing beyond a few widths."""
+    width, size = facts["change"]
+    out = []
+    for k, line in enumerate(field):
+        for i, value in enumerate(line):
+            r2 = (x0 + i * h - x) ** 2 + (z0 + k * h - z) ** 2
+            if r2 <= radius * radius:
+                out.append((value, size * math.exp(-r2 / (2 * width * width))))
+    return out
+
+
+# How strongly each place responds when both change: the peak within 100 m, and the
+# curvature along its own change, dm_place' H (dm_inside + dm_mirror).
+places = {
+    "inside": (facts["disc"][0], facts["disc"][1]),
+    "mirror": (2 * facts["mirror_x"] - facts["disc"][0], facts["disc"][1]),
+}
+fields = {"gauss_newton": both["gauss_newton"], "second_order": both["second_order"], "whole": whole}
+for name, field in fields.items():
+    for place, (x, z) in places.items():
+        pairs = near(field, x, z, 100.0)
+        values[f"both_{name}_{place}_peak"] = max(abs(v) for v, _ in pairs)
+        values[f"both_{name}_{place}_curvature"] = sum(v * c for v, c in pairs)
+    for kind in ("peak", "curvature"):
+        values[f"both_{name}_{kind}_percent"] = 100 * (
+            values[f"both_{name}_inside_{kind}"] / values[f"both_{name}_mirror_{kind}"] - 1
+        )
+# The whole product's peak at each place over the Gauss-Newton part's, as the profile has it.
+for place in places:
+    values[f"both_whole_{place}_relative"] = (
+        values[f"both_whole_{place}_peak"] / values[f"both_gauss_newton_{place}_peak"]
+    )
+# What the mirror image's change adds along the change inside, in the Gauss-Newton part, against
+# what the change inside adds itself: how far the two places couple.
+values["both_coupling_percent"] = 100 * (
+    values["both_gauss_newton_inside_curvature"]
+    / measured["parts"]["inside"]["gauss_newton_curvature"]
+    - 1
+)
 
 # The three updates on one scale.
 steps = {name: rows(f"step_{name}") for name in ("gradient", "gauss_newton", "full")}
