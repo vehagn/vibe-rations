@@ -1384,6 +1384,22 @@ mod tests {
         assert_eq!(super::vm_stat_available("no page size here"), None);
     }
 
+    /// A plan's numbers read back from its JSON as they were: serde_json's default parser
+    /// rounds some to the next double, and since the stencil's design took its maths from
+    /// `libm` a plan's dt_stable, 0.0018200007773681566 s, was one, so the server's plan no
+    /// longer matched `plan --json` (tests/remote.rs).
+    #[test]
+    fn a_plans_numbers_read_back_from_json_exactly() {
+        let x = 0.0018200007773681566_f64;
+        let text = serde_json::to_string(&x).unwrap();
+        let value: serde_json::Value = serde_json::from_str(&text).unwrap();
+        assert_eq!(
+            value.as_f64().map(f64::to_bits),
+            Some(x.to_bits()),
+            "{text}"
+        );
+    }
+
     use super::*;
     use crate::simulation::Simulation;
 
