@@ -56,8 +56,13 @@ the diagonal as $-3g_a/\vp$, a node screening its own change, and grows against 
 Gauss--Newton part as the cells shrink. Where the residual is large, the curvature along the
 true change turns negative.
 
-The disk is one data point for the research question of \cref{sec:theory:hessian}. How to
-turn the Hessian's coupling into statements on crosstalk and error estimates is still open.
+With a prior and a noise level, the Hessian also gives error bars and cross-talk
+(\cref{sec:hessian:posterior}). At \qty{30}{\percent} noise the data pin $\vs$ at the disk
+down to \hpn{edges-start}{start_30_std_vs_target} of the prior's standard deviation from
+every side, but only to \hpn{top}{start_30_std_vs_target} from the top. Where the prior is
+right, these error bars hold once the inversion has converged. Under LOH.1's free surface
+they grow with depth, and below its interface $\vp$ and $\rho$ trade
+(\cref{sec:hessian:loh1}).
 
 These results come with caveats, and the free surface is the largest. At
 \vnum{lamb/coarse_points_per_wavelength} points per Rayleigh wavelength the solver misfits
@@ -81,12 +86,14 @@ yet match the published ones either (\cref{sec:benchmarks:inversion}).
 
 The Hessian's verdict rests on one small target in a homogeneous start, in 2D, with
 boundaries which absorb. A free surface, a 3D target, or a layered model may change it
-(\cref{sec:hessian:open}).
+(\cref{sec:hessian:open}). Its error bars rest on a prior, a noise level, and a
+linearisation. On LOH.1 they are firm only at \qty{100}{\percent} noise, and on larger
+models only local estimates are affordable.
 
 Lastly, the checks leave gaps, which \cref{sec:verification:limits} lists. No closed form
 covers a heterogeneous 3D model. We have measured neither the error of an interface which
 dips nor that of a fluid over a solid. The solver also models neither anisotropy,
 attenuation, nor topography, so the report says nothing about them.
 
-Each of these caveats names work which remains: the free surface, the rest of LOH.1's limit,
-Marmousi2's inversion on a hard seabed, and more surveys for the Hessian.
+What remains follows from these caveats: the free surface, the rest of LOH.1's limit,
+Marmousi2 on a hard seabed, and the Hessian on more surveys and larger models.
