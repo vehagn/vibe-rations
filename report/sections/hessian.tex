@@ -1046,7 +1046,9 @@ data could pin down.
     200 iterations as relative changes over 0.1 (two and a half of the prior's standard
     deviations), and the posterior's standard deviation at \qty{100}{\percent} noise over the
     prior's. The error of $\vp$ is most of the truth's broad anomaly, and part of it shows in
-    $\rho$. \source{hessian/posterior-drawn-top}}
+    $\rho$. The truth is a random draw, and the error bars are taken at L-BFGS's model of it,
+    so neither is symmetric. At the homogeneous start the same survey's error bars are
+    (\cref{fig:hessian:posterior}). \source{hessian/posterior-drawn-top}}
   \label{fig:hessian:drawn}
 \end{figure}
 
