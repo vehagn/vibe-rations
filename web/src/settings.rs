@@ -2093,7 +2093,7 @@ pub fn profiles() -> Vec<Profile> {
         ),
         profile(
             "devcontainer",
-            "Dev container (Apple-silicon laptop, 8 cores, 24 GiB)",
+            "Dev container (Apple silicon, 8 cores)",
             "cpu",
             [156.0, 181.0],
             8,

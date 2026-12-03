@@ -363,7 +363,7 @@ test("a run in this browser measures its speed, which times the browser's plans"
     const threads = await page.textContent("#stat-threads");
     await page.click("#tab-plan");
     await page.selectOption("#plan-profile", "this-browser");
-    assert.match(await page.textContent("#plan-profile option[value='this-browser']"), /, not measured yet$/);
+    assert.match(await page.textContent("#plan-profile option[value='this-browser']"), / \(not measured\)$/);
     assert.match(await page.textContent("#plan-time-notes"), /not measured here yet/);
     // A small 3D run flat out (live pictures off: not paced to watch).
     const mark = await lib.statusMark(page);
@@ -397,7 +397,7 @@ const storeSpeeds = (page, value) =>
 async function timedAsNotMeasured(page, stored) {
   await page.click("#tab-plan");
   await page.selectOption("#plan-profile", "this-browser");
-  assert.match(await page.textContent("#plan-profile option[value='this-browser']"), /, not measured yet$/, stored);
+  assert.match(await page.textContent("#plan-profile option[value='this-browser']"), / \(not measured\)$/, stored);
   const time = await page.textContent("#plan-time-text");
   assert.ok(time !== "–" && time.length < 30, `${stored}: ${time}`);
   assert.doesNotMatch(await page.textContent("#plan-time-work"), /profile| 0 Mcell/, stored);
@@ -505,8 +505,10 @@ const contrast = (page, selector) =>
   });
 
 for (const scheme of ["light", "dark"]) {
+  // A large phone in the light, a small one in the dark.
+  const width = scheme === "light" ? 412 : 360;
   test(`the Plan tab reads on a phone, ${scheme}: as wide as the screen, its words at AA`, SLOW, () =>
-    withPage(`plan-phone-${scheme}`, { viewport: { width: 412, height: 915 }, context: { colorScheme: scheme } }, async (page) => {
+    withPage(`plan-phone-${scheme}`, { viewport: { width, height: 915 }, context: { colorScheme: scheme } }, async (page) => {
       await lib.waitReady(page);
       await page.click("#tab-plan");
       await page.selectOption("#plan-target", "ssh");
@@ -515,6 +517,16 @@ for (const scheme of ["light", "dark"]) {
       assert.ok(scroll <= client, `the Plan tab is ${scroll} px wide in a ${client} px window`);
       // A user@host placeholder: its warning shows.
       assert.ok(await page.isVisible(".step-warning"));
+      // Each choice's words fit its select, whichever is chosen.
+      for (const id of await page.$$eval(".plan-choices select", (selects) => selects.filter((s) => s.offsetParent).map((s) => s.id))) {
+        const clipped = await page.$eval(`#${id}`, (select) => {
+          const ctx = document.createElement("canvas").getContext("2d");
+          ctx.font = getComputedStyle(select).font;
+          const room = select.clientWidth - 28;
+          return [...select.options].map((o) => [o.text, ctx.measureText(o.text).width]).filter(([, w]) => w > room).map(([t, w]) => `${t}: ${w.toFixed(0)} px in ${room}`);
+        });
+        assert.deepEqual(clipped, [], `#${id}`);
+      }
       for (const selector of ["#plan-accuracy-level", ".fact h3", ".fact .headline", ".fact .rows dd", ".fact .rows dt", ".bar-amount", ".bar-what", ".step-warning", ".steps .what", ".steps code", ".steps .tag", "#plan-time-work"]) {
         const ratio = await contrast(page, selector);
         assert.ok(ratio >= 4.5, `${selector}: ${ratio.toFixed(2)}`);

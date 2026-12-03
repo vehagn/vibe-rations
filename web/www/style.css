@@ -1266,6 +1266,14 @@ canvas.misfit {
   margin: 0 0 8px;
 }
 
+/* On a phone half a row is too narrow for the choices' words ("A gradient, rebuilt
+   backwards", "Any (CUDA, else OpenCL)"): each takes a row of its own. */
+@media (max-width: 520px) {
+  .plan-choices {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+
 .plan-flags {
   margin-bottom: 4px;
 }
