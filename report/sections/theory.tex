@@ -918,11 +918,23 @@ curvature along the change. At the mirror image it is
 size and adds \valqty[round-mode=places,round-precision=0]{theory/contributions/mirror_curvature_percent}{\percent}.
 The second-order part is the only one of the three which knows where the residual is made.
 
+With both changes at once, the place inside the disc responds more. The product is linear in
+the change, so each part for both is the sum of the two places' parts (the bottom row of
+\cref{fig:theory:contributions}). The Gauss--Newton part peaks equally high at both places. The
+whole product peaks
+\valqty[round-mode=places,round-precision=0]{theory/contributions/both_whole_peak_percent}{\percent}
+higher inside the disc, and its curvature along the change there is
+\valqty[round-mode=places,round-precision=0]{theory/contributions/both_whole_curvature_percent}{\percent}
+larger than along the mirror image's. The two changes barely couple, as the mirror image's
+change adds
+\valqty[round-mode=places,round-precision=0]{theory/contributions/both_coupling_percent}{\percent}
+to the Gauss--Newton curvature along the change inside.
+
 \begin{figure}[htbp]
   \centering
   \begin{tikzpicture}
     \begin{groupplot}[
-        group style={group size=2 by 3, horizontal sep=0.6em, vertical sep=2.2em,
+        group style={group size=2 by 4, horizontal sep=0.6em, vertical sep=2.2em,
           x descriptions at=edge bottom, y descriptions at=edge left},
         xz section, width=0.5\linewidth,
         xmin=\val{theory/contributions/x_min}, xmax=\val{theory/contributions/x_max},
@@ -968,6 +980,27 @@ The second-order part is the only one of the three which knows where the residua
       \contributionpanel{second_order_inside}{title={Second-order part, inside the disc,
         $\times\valnum[round-mode=figures,round-precision=2]%
         {theory/contributions/gauss_newton_over_second_order}$}}{inside}
+      \contributionpanel{whole_both}{title={Whole product, both changes}}{inside}
+      \draw[black, line width=0.4pt, densely dotted]
+        (axis cs:\val{theory/contributions/mirror_x},\val{theory/contributions/mirror_z})
+        circle [radius=40];
+      % The whole product and its Gauss--Newton part along the row through both places, over
+      % the Gauss--Newton part's peak.
+      \nextgroupplot[title={Along $z = \valqty{theory/contributions/disc_z}{m}$, both changes},
+        y dir=normal, axis equal image=false, height=0.33\linewidth, ymin=-0.25, ymax=1.3,
+        ytick={0,1}, yticklabel pos=right, yticklabels={0,1}]
+      \draw[vrgrey, line width=0.4pt] (axis cs:\val{theory/contributions/x_min},0) --
+        (axis cs:\val{theory/contributions/x_max},0);
+      \addplot[vrorange, densely dashed, line width=0.7pt] table[x=x, y=gauss_newton,
+        col sep=comma] {\data/theory/contributions/profile_both.csv};
+      \addplot[vrblue, line width=0.7pt] table[x=x, y=whole, col sep=comma]
+        {\data/theory/contributions/profile_both.csv};
+      \node[font=\scriptsize, anchor=south] at (axis cs:\val{theory/contributions/mirror_x},
+        \val{theory/contributions/both_whole_mirror_relative})
+        {\valnum[round-mode=places,round-precision=2]{theory/contributions/both_whole_mirror_relative}};
+      \node[font=\scriptsize, anchor=south] at (axis cs:\val{theory/contributions/disc_x},
+        \val{theory/contributions/both_whole_inside_relative})
+        {\valnum[round-mode=places,round-precision=2]{theory/contributions/both_whole_inside_relative}};
     \end{groupplot}
   \end{tikzpicture}
   \caption{The gradient and the Hessian's two parts with \val{theory/contributions/shots} shots (stars)
@@ -980,7 +1013,9 @@ The second-order part is the only one of the three which knows where the residua
     Signed panels are blue where negative, and each row is on one scale, symmetric about
     zero. The second-order row is magnified
     $\valnum[round-mode=figures,round-precision=2]{theory/contributions/gauss_newton_over_second_order}$
-    times against the Gauss--Newton row.
+    times against the Gauss--Newton row. The bottom row changes both places at once: the
+    whole product on its own scale, and along the row through both places the whole product
+    (blue) and its Gauss--Newton part (orange, dashed) over the Gauss--Newton part's peak.
     \source{theory/contributions}}
   \label{fig:theory:contributions}
 \end{figure}
