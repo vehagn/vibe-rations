@@ -34,7 +34,8 @@ top, while $\vp$ stands nearly apart.
 
 With a prior and a noise level, the Hessian also gives error bars. At \qty{30}{\percent} noise the data pin $\vs$ at the disk down to
 \hpn{edges-start}{start_30_std_vs_target} of the prior's standard deviation from every side,
-but only to \hpn{top}{start_30_std_vs_target} from the top.
+but only to \hpn{top}{start_30_std_vs_target} from the top. Under LOH.1's free surface they grow with
+depth, and below its interface $\vp$ and $\rho$ trade (\cref{sec:hessian:loh1}).
 
 \Cref{sec:theory:hessian} leaves open whether the exact Hessian adds information which the
 gradient and L-BFGS miss, and at what cost. This section takes a first look at that question
@@ -48,7 +49,8 @@ models that the methods reach for the same work, and check that the verdict hold
 Newton steps solve their equations less exactly. Then we read the Hessian's columns at the
 disk, and the Hessian between the nodes of a column under a source. There we sort what
 belongs to the survey from what belongs to the grid and the boundaries. Lastly, we turn
-the Hessian into error bars and cross-talk, and test them against the inversions.
+the Hessian into error bars and cross-talk, test them against the inversions, and read
+them by depth under LOH.1's free surface.
 \ifhessiandisk\else
 The experiments' data are not in this build, so their figures are left out.
 \fi
@@ -1073,6 +1075,310 @@ times as many products. There the posterior has to be local instead, read
 from the Hessian between chosen nodes (\cref{sec:hessian:between-nodes}) or from a few
 columns, as in \cref{sec:hessian:columns}.
 
+\subsection{Error bars by depth on LOH.1}
+\label{sec:hessian:loh1}
+
+\newif\ifhessianloh
+\IfFileExists{\data/hessian/posterior-loh1/profile-30.csv}{\hessianlohtrue}{\hessianlohfalse}
+% A value of LOH.1's profiles to two decimals: \hlp{30}{1500}{std_vs} is the noise in per cent,
+% a depth in metres (a multiple of 50) and a column of profile-<noise>.csv.
+\newcommand{\hlp}[3]{\ifhessianloh
+  \pgfplotstableread{\data/hessian/posterior-loh1/profile-#1.csv}\hlptable
+  \edef\hlprow{\the\numexpr#2/50\relax}%
+  \pgfplotstablegetelem{\hlprow}{#3}\of\hlptable
+  \num[round-mode=places,round-precision=2]{\pgfplotsretval}%
+  \else\missing{hessian/posterior-loh1/profile-#1}\fi}
+% A value of LOH.1's posterior as it stands, for the plots: 1 where it is missing.
+\newcommand{\hlraw}[1]{\ifcsname vr@val@hessian/posterior-loh1/#1\endcsname
+  \csname vr@val@hessian/posterior-loh1/#1\endcsname\else 1\fi}
+
+Under a free surface the error bars grow with depth, and they change at the interface. In
+LOH.1's layer the data pin $\vs$ down to \hlp{30}{300}{std_vs} of the prior's standard
+deviation at \qty{300}{m}, at \qty{30}{\percent} noise. At \qty{2.4}{km} in the half-space it
+is \hlp{30}{2400}{std_vs}. Below the interface $\vp$ and $\rho$ begin to trade, which they
+never did in the layer.
+
+The disk lacks three things an earth has: a free surface, a survey on it, and layers. LOH.1
+has all three (\cref{sec:benchmarks:loh1}). We take the posterior of
+\cref{sec:hessian:posterior} on a 2D section of it, at the true model. No inversion comes
+first, the residual is zero, and the Hessian is Gauss--Newton's exactly.
+
+\paragraph{The section and its survey.} A layer \qty{1}{km} thick, with
+$\vp = \qty{4000}{m/s}$, $\vs = \qty{2000}{m/s}$ and $\rho = \qty{2600}{kg/m^3}$, lies over a
+half-space of \qty{6000}{m/s}, \qty{3464}{m/s} and \qty{2700}{kg/m^3}. Sixteen vertical forces
+on the free surface, \qty{500}{m} apart, are recorded in $v_x$ and $v_z$ every \qty{100}{m}
+between the outermost. The wavelet peaks at \qty{3}{Hz}, the record lasts \qty{4}{s}, and the
+grid's spacing is \qty{50}{m}.
+
+The free nodes are the whole section inside the absorbing layers, \qty{8}{km} across and
+\qty{3}{km} deep, with \hpd{loh1}{unknowns} unknowns. The prior is the disk's, scaled to the
+wavelength. Its Gaussian has a width of \qty{300}{m}, so its correlation falls to $1/e$ at
+\qty{600}{m}, against a shortest S wavelength of \qty{267}{m} in the layer. The data's band
+reaches \qty{7.5}{Hz}, and $\sigma = 0.1$ as before.
+
+\paragraph{Which noise levels hold.} Here only \qty{100}{\percent} noise is firm. The
+approximation stopped at its cap of \hpd{loh1}{rank} products. At \qty{100}{\percent} it holds
+\hpd{loh1}{100_dof} degrees of freedom and leaves out at most \hpd{loh1}{100_left_out_dof}.
+At \qty{30}{\percent} it holds \hpd{loh1}{30_dof} and leaves out at most
+\hpd{loh1}{30_left_out_dof}.
+
+The threshold at \qty{30}{\percent} also lies below a millionth of the largest eigenvalue
+(\cref{fig:hessian:loh1-profiles}), where we expect the products' round-off to begin. So at
+\qty{30}{\percent} the error bars err large, and the correlations are a sketch. Below that
+the approximation, not the data, sets the numbers: the profiles at \qty{1}{\percent} and
+\qty{3}{\percent} differ by little more than a tenth, where the data alone would shrink them up to
+$\sqrt 3$ times.
+
+\ifhessianloh
+\begin{figure}[htb]
+  \centering
+  \begin{tikzpicture}
+    \begin{groupplot}[
+        group style={group size=2 by 1, horizontal sep=0.4cm, y descriptions at=edge left},
+        width=0.36\linewidth, height=0.5\linewidth, y dir=reverse,
+        ymin=0, ymax=3000, ylabel={Depth (m)},
+        tick label style={font=\scriptsize}, legend style={font=\scriptsize},
+      ]
+      \nextgroupplot[xmin=0, xmax=1, xlabel={$\sigma_{\mathrm{post}} / \sigma$},
+        legend pos=south west]
+      \addplot[vrblue, solid, line width=0.9pt] table[x=std_vp, y=depth]
+        {\data/hessian/posterior-loh1/profile-30.csv};
+      \addlegendentry{$\vp$}
+      \addplot[vrorange, solid, line width=0.9pt] table[x=std_vs, y=depth]
+        {\data/hessian/posterior-loh1/profile-30.csv};
+      \addlegendentry{$\vs$}
+      \addplot[vrgreen, solid, line width=0.9pt] table[x=std_rho, y=depth]
+        {\data/hessian/posterior-loh1/profile-30.csv};
+      \addlegendentry{$\rho$}
+      \addplot[vrblue, densely dashed, line width=0.7pt, forget plot] table[x=std_vp, y=depth]
+        {\data/hessian/posterior-loh1/profile-100.csv};
+      \addplot[vrorange, densely dashed, line width=0.7pt, forget plot] table[x=std_vs, y=depth]
+        {\data/hessian/posterior-loh1/profile-100.csv};
+      \addplot[vrgreen, densely dashed, line width=0.7pt, forget plot] table[x=std_rho, y=depth]
+        {\data/hessian/posterior-loh1/profile-100.csv};
+      \addplot[gray, thin, forget plot] coordinates {(0,1000) (1,1000)};
+      \nextgroupplot[xmin=-1, xmax=1, xlabel={Correlation}, legend pos=north east]
+      \addplot[vrblue, solid, line width=0.9pt] table[x=corr_vp_vs, y=depth]
+        {\data/hessian/posterior-loh1/profile-30.csv};
+      \addlegendentry{$\vp$--$\vs$}
+      \addplot[vrorange, solid, line width=0.9pt] table[x=corr_vp_rho, y=depth]
+        {\data/hessian/posterior-loh1/profile-30.csv};
+      \addlegendentry{$\vp$--$\rho$}
+      \addplot[vrgreen, solid, line width=0.9pt] table[x=corr_vs_rho, y=depth]
+        {\data/hessian/posterior-loh1/profile-30.csv};
+      \addlegendentry{$\vs$--$\rho$}
+      \addplot[vrblue, densely dashed, line width=0.7pt, forget plot]
+        table[x=corr_vp_vs, y=depth] {\data/hessian/posterior-loh1/profile-100.csv};
+      \addplot[vrorange, densely dashed, line width=0.7pt, forget plot]
+        table[x=corr_vp_rho, y=depth] {\data/hessian/posterior-loh1/profile-100.csv};
+      \addplot[vrgreen, densely dashed, line width=0.7pt, forget plot]
+        table[x=corr_vs_rho, y=depth] {\data/hessian/posterior-loh1/profile-100.csv};
+      \addplot[gray, thin, forget plot] coordinates {(-1,1000) (1,1000)};
+      \addplot[gray, thin, forget plot] coordinates {(0,0) (0,3000)};
+    \end{groupplot}
+  \end{tikzpicture}\\[1ex]
+  \begin{tikzpicture}
+    \begin{axis}[
+        width=0.7\linewidth, height=0.32\linewidth,
+        ymode=log, xmin=0, xmax=770, ymin=1e-8, ymax=1e4,
+        xlabel={Rank}, ylabel={Eigenvalue $\mu$},
+        tick label style={font=\scriptsize},
+      ]
+      \addplot[vrblue, solid, line width=0.9pt] table[x=rank, y=mu]
+        {\data/hessian/posterior-loh1/spectrum.csv};
+      \addplot[vrblue, dotted, line width=0.7pt, domain=0:770, samples=2]
+        {\hlraw{threshold_30}};
+      \addplot[vrblue, dotted, line width=0.7pt, domain=0:770, samples=2]
+        {\hlraw{threshold_100}};
+    \end{axis}
+  \end{tikzpicture}
+  \caption{LOH.1's posterior at the true model, averaged over the middle \qty{4}{km} of the
+    section. Top left: the posterior's standard deviation over the prior's, by depth. Top right: the
+    correlations between parameters at a node. Solid lines are at \qty{30}{\percent} noise and
+    dashed ones at \qty{100}{\percent}. The grey line marks the interface. Below: the spectrum
+    of $\tens{L}\T \tens{G} \tens{L}$, with the thresholds $\sigma^2 c \mu = 1$ at
+    \qty{30}{\percent} (lower) and \qty{100}{\percent} noise (upper) dotted.
+    \source{hessian/posterior-loh1}}
+  \label{fig:hessian:loh1-profiles}
+\end{figure}
+\fi
+
+\paragraph{Error bars by depth.} \Cref{fig:hessian:loh1-profiles} shows the error bars by
+depth and \cref{fig:hessian:loh1-maps} over the section. In the layer, at \qty{300}{m} and
+\qty{30}{\percent} noise, they are \hlp{30}{300}{std_vp} of the prior's for $\vp$,
+\hlp{30}{300}{std_vs} for $\vs$ and \hlp{30}{300}{std_rho} for $\rho$. Toward the interface
+$\rho$'s grows to \hlp{30}{900}{std_rho}, while the velocities' stay small.
+
+Below the interface all three grow. At \qty{1.5}{km} they are \hlp{30}{1500}{std_vp},
+\hlp{30}{1500}{std_vs} and \hlp{30}{1500}{std_rho}, and at \qty{2.4}{km}
+\hlp{30}{2400}{std_vp}, \hlp{30}{2400}{std_vs} and \hlp{30}{2400}{std_rho}. At
+\qty{100}{\percent} noise the shape is the same, with $\vs$ at \hlp{100}{300}{std_vs} at
+\qty{300}{m} and \hlp{100}{2400}{std_vs} at \qty{2.4}{km}.
+
+$\vs$ is the best resolved at every depth. The largest eigenvectors are almost pure $\vs$
+near the surface, the share of the surface waves (\cref{fig:hessian:loh1-eigen}). $\vp$ joins
+within the first twenty, and from about the thirtieth all three mix. Toward the bottom
+corners, beyond the survey's reach, the error bars approach the prior's.
+
+\ifhessianloh
+\begin{figure}[htb]
+  \centering
+  % A row of the maps: \lohmaprow{p}{its title}{the correlation}{its title}{options}{options}.
+  \newcommand{\lohmaprow}[6]{%
+    \nextgroupplot[title={$\sigma_{#2}$}, colormap name=viridis, point meta min=0,
+      point meta max=1, #5]
+    \addplot graphics[xmin=-4025, xmax=4025, ymin=-25, ymax=3025]
+      {\data/hessian/posterior-loh1/std-#1.png};
+    \nextgroupplot[title={#4}, #6]
+    \addplot graphics[xmin=-4025, xmax=4025, ymin=-25, ymax=3025]
+      {\data/hessian/posterior-loh1/corr-#3.png};}
+  \begin{tikzpicture}
+    \begin{groupplot}[
+        group style={group size=2 by 3, horizontal sep=0.3cm, vertical sep=0.7cm,
+          x descriptions at=edge bottom, y descriptions at=edge left},
+        xz section, width=0.5\linewidth,
+        xmin=-4000, xmax=4000, ymin=0, ymax=3000,
+        xtick={-3000,0,3000}, ytick={0,1000,2000,3000},
+        xlabel={$x$ (m)}, ylabel={$z$ (m)},
+        tick label style={font=\scriptsize}, title style={font=\footnotesize},
+        colormap name=vrdiverging, point meta min=-1, point meta max=1,
+      ]
+      \lohmaprow{vp}{\vp}{vp-vs}{$\vp$--$\vs$}{}{}
+      \lohmaprow{vs}{\vs}{vp-rho}{$\vp$--$\rho$}{}{}
+      \lohmaprow{rho}{\rho}{vs-rho}{$\vs$--$\rho$}%
+        {colorbar horizontal, colorbar style={xtick={0,0.5,1}, width=4cm, height=1.5mm,
+          axis equal image=false, scale only axis, tick label style={font=\scriptsize}}}%
+        {colorbar horizontal, colorbar style={xtick={-1,0,1}, width=4cm, height=1.5mm,
+          axis equal image=false, scale only axis, tick label style={font=\scriptsize}}}
+    \end{groupplot}
+  \end{tikzpicture}
+  \caption{LOH.1's posterior at \qty{30}{\percent} noise over the section inside the
+    absorbing layers: the standard deviation of each parameter over the prior's (left, 0 to
+    1), and the correlations between parameters at a node (right, $-1$ to $1$). The sources
+    lie on the surface from $x = \qty{-3750}{m}$ to \qty{3750}{m}, and the interface is at
+    \qty{1}{km}. \source{hessian/posterior-loh1}}
+  \label{fig:hessian:loh1-maps}
+\end{figure}
+\fi
+
+\paragraph{Cross-talk by depth.} In the layer the parameters barely correlate at a node, by
+at most a third. Just below the interface $\vp$ and $\vs$ correlate at
+\hlp{30}{1200}{corr_vp_vs} at \qty{30}{\percent} noise. Deeper, $\vp$ and $\rho$
+anticorrelate, at \hlp{30}{2400}{corr_vp_rho} at \qty{2.4}{km}.
+
+An anticorrelation says the data see least a change of $\vp$ and $\rho$ in opposite senses.
+Such a change leaves the P impedance $\rho\vp$ as it was, and the impedance is what a
+reflection measures. Likewise the data see least a change of $\vp$ and $\vs$ in the same
+sense. At lower noise the correlations strengthen, but there the approximation sets them.
+
+\paragraph{A smooth change at depth.} The posterior's mean says how much of a change the data
+recover, and where else it shows. We take a change of one parameter, shaped as the prior's
+correlation at the middle of the section, and read its image $\tens{R}\vect a$ of
+\eqref{eq:hessian:resolution} off the approximation exactly. \Cref{fig:hessian:loh1-blobs}
+shows the images at \qty{2.5}{km}.
+
+At \qty{30}{\percent} noise a change at \qty{500}{m} returns whole:
+\hpp{loh1}{30_blob_500_vp_vp} of $\vp$'s, \hpp{loh1}{30_blob_500_vs_vs} of $\vs$'s and
+\hpp{loh1}{30_blob_500_rho_rho} of $\rho$'s, with less than \qty{1}{\percent} in the others.
+At \qty{1.5}{km} $\vp$ returns \hpp{loh1}{30_blob_1500_vp_vp} and $\rho$
+\hpp{loh1}{30_blob_1500_rho_rho}, and they show \hpp{loh1}{30_blob_1500_vp_rho} and
+\hpp{loh1}{30_blob_1500_rho_vp} of themselves in each other.
+
+At \qty{2.5}{km} $\vp$ returns \hpp{loh1}{30_blob_2500_vp_vp}, $\vs$
+\hpp{loh1}{30_blob_2500_vs_vs} and $\rho$ \hpp{loh1}{30_blob_2500_rho_rho}. There a change of
+$\vp$ shows \hpp{loh1}{30_blob_2500_vp_rho} of itself in $\rho$, and one of $\rho$
+\hpp{loh1}{30_blob_2500_rho_vp} in $\vp$. A change of $\vp$ also shows in $\vs$, at
+\hpp{loh1}{30_blob_2500_vp_vs}. At \qty{100}{\percent}
+noise about half or less returns: \hpp{loh1}{100_blob_2500_vp_vp},
+\hpp{loh1}{100_blob_2500_vs_vs} and \hpp{loh1}{100_blob_2500_rho_rho}.
+
+So seen from the surface of a layered earth, the cross-talk that matters is between $\vp$
+and $\rho$ under the interface. On the disk it was between $\vs$ and $\rho$
+(\cref{sec:hessian:columns}). Here a change of $\vs$ shows only
+\hpp{loh1}{30_blob_2500_vs_rho} of itself in $\rho$ at \qty{2.5}{km}.
+
+\ifhessianloh
+\begin{figure}[htb]
+  \centering
+  % One image: \lohblob{p}{q}{title}{options}.
+  \newcommand{\lohblob}[4]{%
+    \nextgroupplot[title={#3}, #4]
+    \addplot graphics[xmin=-4025, xmax=4025, ymin=-25, ymax=3025]
+      {\data/hessian/posterior-loh1/blob-2500-#1-#2.png};}
+  \begin{tikzpicture}
+    \begin{groupplot}[
+        group style={group size=3 by 3, horizontal sep=0.25cm, vertical sep=0.7cm,
+          x descriptions at=edge bottom, y descriptions at=edge left},
+        xz section, width=0.36\linewidth,
+        xmin=-2000, xmax=2000, ymin=1000, ymax=3000,
+        xtick={-1000,0,1000}, ytick={1000,2000,3000},
+        xlabel={$x$ (m)}, ylabel={$z$ (m)},
+        tick label style={font=\scriptsize}, title style={font=\footnotesize},
+        colormap name=vrdiverging, point meta min=-1, point meta max=1,
+      ]
+      \lohblob{vp}{vp}{$\vp$ into $\vp$}{}
+      \lohblob{vp}{vs}{$\vp$ into $\vs$}{}
+      \lohblob{vp}{rho}{$\vp$ into $\rho$}{}
+      \lohblob{vs}{vp}{$\vs$ into $\vp$}{}
+      \lohblob{vs}{vs}{$\vs$ into $\vs$}{}
+      \lohblob{vs}{rho}{$\vs$ into $\rho$}{}
+      \lohblob{rho}{vp}{$\rho$ into $\vp$}{}
+      \lohblob{rho}{vs}{$\rho$ into $\vs$}{}
+      \lohblob{rho}{rho}{$\rho$ into $\rho$}{colorbar, colorbar style={width=2mm,
+        axis equal image=false, y dir=normal, ytick={-1,0,1},
+        tick label style={font=\scriptsize}}}
+    \end{groupplot}
+  \end{tikzpicture}
+  \caption{What the posterior's mean recovers of a smooth change at \qty{2.5}{km} depth in
+    LOH.1, at \qty{30}{\percent} noise. Each row is a change of one parameter, shaped as the
+    prior's correlation, and each column its image in a parameter, over the change's peak.
+    \source{hessian/posterior-loh1}}
+  \label{fig:hessian:loh1-blobs}
+\end{figure}
+
+\begin{figure}[htb]
+  \centering
+  \begin{tikzpicture}
+    \begin{groupplot}[
+        group style={group size=2 by 2, horizontal sep=0.3cm, vertical sep=0.7cm,
+          x descriptions at=edge bottom, y descriptions at=edge left},
+        xz section, width=0.5\linewidth,
+        xmin=-4000, xmax=4000, ymin=0, ymax=3000,
+        xtick={-3000,0,3000}, ytick={0,1000,2000,3000},
+        xlabel={$x$ (m)}, ylabel={$z$ (m)},
+        tick label style={font=\scriptsize}, title style={font=\footnotesize},
+        colormap name=vrdiverging, point meta min=-1, point meta max=1,
+      ]
+      \nextgroupplot[title={First}]
+      \addplot graphics[xmin=-4025, xmax=4025, ymin=-25, ymax=3025]
+        {\data/hessian/posterior-loh1/eigen-1-vs.png};
+      \nextgroupplot[title={Second}]
+      \addplot graphics[xmin=-4025, xmax=4025, ymin=-25, ymax=3025]
+        {\data/hessian/posterior-loh1/eigen-2-vs.png};
+      \nextgroupplot[title={Third}]
+      \addplot graphics[xmin=-4025, xmax=4025, ymin=-25, ymax=3025]
+        {\data/hessian/posterior-loh1/eigen-3-vs.png};
+      \nextgroupplot[title={Fourth}]
+      \addplot graphics[xmin=-4025, xmax=4025, ymin=-25, ymax=3025]
+        {\data/hessian/posterior-loh1/eigen-4-vs.png};
+    \end{groupplot}
+  \end{tikzpicture}
+  \caption{The first four eigenvectors of LOH.1's $\tens{L}\T \tens{G} \tens{L}$ in $\vs$, each
+    over its largest magnitude in any parameter ($-1$ to $1$). They lie in the layer, where the
+    surface waves run, and hold almost nothing in $\vp$ or $\rho$.
+    \source{hessian/posterior-loh1}}
+  \label{fig:hessian:loh1-eigen}
+\end{figure}
+\fi
+
+\paragraph{The cost.} The \hpd{loh1}{rank} products took \hpn[3]{loh1}{products_seconds}
+seconds on a GTX 1080, four at a time, or \hpn{loh1}{product_seconds} seconds a product of
+16 shots. These are the error bars of the true model, though. With no inversion's error to
+test them against, they say what the survey could resolve, not what an inversion did.
+\ifhessianloh\else
+The experiment's data are not in this build, so its figures are left out.
+\fi
+
 \subsection{What this does not settle}
 \label{sec:hessian:open}
 
@@ -1084,13 +1390,14 @@ Three things could change that, and we leave them for the next runs. A free surf
 on the top survey brings surface waves and multiples, and with them a larger residual and
 second-order part. A sphere in 3D, seen from six faces or from the top, has more unknowns
 for the same data. And a model with layers, where reflections dominate, may make the
-coupling of $\vs$ and $\rho$ the main obstacle that Newton steps could address.
+coupling of $\vp$ and $\rho$ the main obstacle that Newton steps could address, as LOH.1's
+posterior suggests.
 
 The error bars of \cref{sec:hessian:posterior} rest on a prior, a noise level, and a
 linearisation, and they cost several inversions. On larger models, such as Marmousi2 or
-Gullfaks, only local estimates are affordable, from the Hessian between chosen nodes. A free
-surface, as in LOH.1, adds surface waves whose second-order part may matter more than on
-the disk.
+Gullfaks, only local estimates are affordable, from the Hessian between chosen nodes. LOH.1
+was taken at its true model, where the second-order part vanishes. Away from it, a free
+surface's surface waves may make that part matter more than on the disk.
 
 On the disk, the Hessian answers the question of \cref{sec:theory:hessian} in part. It puts
 numbers on the cross-talk between parameters and on the error bars, which no gradient-based
@@ -1098,3 +1405,5 @@ optimiser gives, and it ranks the two surveys as their inversions did.
 Where the prior is right, the error bars hold once the inversion has converged. From every
 side L-BFGS's error stays within them from \qty{10}{\percent} noise up. From the top, where
 it has not converged, they hold only at \qty{100}{\percent}.
+Under LOH.1's free surface the error bars grow with depth, and below its interface the
+cross-talk that matters is between $\vp$ and $\rho$, the P impedance's two parts.
