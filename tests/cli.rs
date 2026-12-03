@@ -368,8 +368,9 @@ fn files(dir: &Path) -> Vec<PathBuf> {
     found
 }
 
-/// With --gpu the run steps on an NVIDIA GPU and writes what `run` writes, byte for byte;
-/// where there is no GPU, or nothing to compile its kernels, it says what is missing.
+/// With --gpu the run steps on a GPU, through CUDA or OpenCL, and writes what `run` writes,
+/// byte for byte; where there is no GPU, or nothing to compile its kernels, it says what is
+/// missing. --gpu=opencl and --gpu=cuda ask for one of the two.
 #[test]
 fn run_on_a_gpu_writes_what_run_writes_or_says_what_is_missing() {
     let dir = scratch("gpu");
@@ -403,7 +404,8 @@ fn run_on_a_gpu_writes_what_run_writes_or_says_what_is_missing() {
                 let b: serde_json::Value = serde_json::from_slice(&b).unwrap();
                 assert!(a.get("device").is_none());
                 a["device"] = b["device"].clone();
-                assert!(b["device"].as_str().unwrap().contains("CUDA"), "{b}");
+                let device = b["device"].as_str().unwrap();
+                assert!(device.contains("CUDA") || device.contains("OpenCL"), "{b}");
                 assert_eq!(a, b);
             } else {
                 assert!(a == b, "{} differs", file.display());
@@ -411,13 +413,73 @@ fn run_on_a_gpu_writes_what_run_writes_or_says_what_is_missing() {
         }
     } else {
         let err = stderr(&on_gpu);
-        assert!(
-            err.contains("no NVIDIA driver here")
-                || err.contains("no CUDA device here")
-                || err.contains("no NVRTC here"),
-            "{err}"
-        );
+        // Both ways are named, each with what it lacks.
+        assert!(err.contains("no GPU to run on. CUDA: no "), "{err}");
+        assert!(err.contains("OpenCL: no "), "{err}");
         assert!(!gpu.join("run.json").exists());
+    }
+    // Each way by name: the same files, or its own word on what is missing.
+    for (how, device, missing) in [
+        (
+            "--gpu=cuda",
+            "CUDA",
+            &[
+                "no NVIDIA driver here",
+                "no CUDA device here",
+                "no NVRTC here",
+            ][..],
+        ),
+        (
+            "--gpu=opencl",
+            "OpenCL",
+            &[
+                "no OpenCL here",
+                "no OpenCL device here",
+                "no GPU among the OpenCL devices",
+            ][..],
+        ),
+    ] {
+        let named = dir.join(device);
+        let ran = run(&named, &[how]);
+        if ran.status.success() {
+            assert!(on_gpu.status.success(), "{how} ran, --gpu alone did not");
+            for file in files(&gpu) {
+                let (a, b) = (
+                    fs::read(gpu.join(&file)).unwrap(),
+                    fs::read(named.join(&file)).unwrap(),
+                );
+                if file.ends_with("run.json") {
+                    let info: serde_json::Value = serde_json::from_slice(&b).unwrap();
+                    assert!(info["device"].as_str().unwrap().contains(device), "{info}");
+                } else {
+                    assert!(a == b, "{how}: {} differs", file.display());
+                }
+            }
+        } else {
+            let err = stderr(&ran);
+            assert!(missing.iter().any(|m| err.contains(m)), "{how}: {err}");
+            assert!(!named.join("run.json").exists());
+        }
+    }
+    let unknown = run(&gpu, &["--gpu=metal"]);
+    assert!(!unknown.status.success());
+    assert!(
+        stderr(&unknown).contains("possible values"),
+        "{}",
+        stderr(&unknown)
+    );
+    // With fused multiply-adds: a run that says so in `run.json`, with the same files, or the
+    // same word on what is missing.
+    let fused = dir.join("fused");
+    let with_fma = run(&fused, &["--gpu", "--fma"]);
+    assert_eq!(with_fma.status.success(), on_gpu.status.success());
+    if with_fma.status.success() {
+        assert_eq!(files(&gpu), files(&fused));
+        let info: serde_json::Value =
+            serde_json::from_slice(&fs::read(fused.join("run.json")).unwrap()).unwrap();
+        assert!(info["device"].as_str().unwrap().contains("fused"), "{info}");
+    } else {
+        assert!(!fused.join("run.json").exists());
     }
     let both = run(&gpu, &["--gpu", "--remote", "nowhere"]);
     assert!(!both.status.success());
@@ -430,6 +492,53 @@ fn run_on_a_gpu_writes_what_run_writes_or_says_what_is_missing() {
 }
 
 /// With --shots each source fires on its own, into its own directory.
+/// `run --fma` steps with the fused loops where the CPU has the instruction, and `run.json`
+/// says so; the files are the same ones, their values close (the solver's tests measure how
+/// close). Where it hasn't, the run says why and writes nothing.
+#[test]
+fn run_fuses_multiply_adds_when_asked_or_says_why_not() {
+    let dir = scratch("fma");
+    let config = dir.join("tiny.toml");
+    fs::write(&config, TINY).unwrap();
+    let run = |out: &Path, more: &[&str]| {
+        let mut args = vec![
+            "run",
+            config.to_str().unwrap(),
+            "--out",
+            out.to_str().unwrap(),
+            "--quiet",
+        ];
+        args.extend(more);
+        vibe(&args)
+    };
+    let (plain, fused) = (dir.join("plain"), dir.join("fused"));
+    let kernels = |out: &Path| {
+        let info: serde_json::Value =
+            serde_json::from_slice(&fs::read(out.join("run.json")).unwrap()).unwrap();
+        info["kernels"].as_str().unwrap().to_string()
+    };
+    let default = run(&plain, &[]);
+    assert!(default.status.success(), "{}", stderr(&default));
+    assert_ne!(kernels(&plain), "fma");
+    let with_fma = run(&fused, &["--fma"]);
+    if with_fma.status.success() {
+        assert_eq!(kernels(&fused), "fma");
+        assert_eq!(files(&plain), files(&fused));
+    } else {
+        let err = stderr(&with_fma);
+        assert!(err.contains("no fused multiply-add"), "{err}");
+        assert!(!fused.join("run.json").exists());
+    }
+    let remote = run(&fused, &["--fma", "--remote", "nowhere"]);
+    assert!(!remote.status.success());
+    assert!(
+        stderr(&remote).contains("cannot be used with"),
+        "{}",
+        stderr(&remote)
+    );
+    fs::remove_dir_all(dir).unwrap();
+}
+
 #[test]
 fn run_fires_shots_one_at_a_time() {
     let dir = scratch("shots");
@@ -623,6 +732,33 @@ fn invert_writes_the_model_and_its_history() {
     );
     assert!(now < start, "{now} vs {start}");
     assert!(info["memory_bytes"].as_u64().unwrap() > 0, "{info}");
+
+    // Spread over a second worker in another process (`vibe-rations worker`), each taking a
+    // shot: the model the same bit for bit as on one, both replaying checkpoints.
+    fs::write(
+        &guess,
+        survey.replace("vp = 2000.0", "vp = 2080.0")
+            + "\n[inversion]\nobserved = \"observed\"\niterations = 1\nreconstruct = false\n",
+    )
+    .unwrap();
+    let (alone, spread) = (dir.join("alone"), dir.join("spread"));
+    let worker = format!("'{}' worker", env!("CARGO_BIN_EXE_vibe-rations"));
+    for (out, extra) in [(&alone, None), (&spread, Some(worker.as_str()))] {
+        let mut args = vec![
+            "invert",
+            guess.to_str().unwrap(),
+            "--out",
+            out.to_str().unwrap(),
+        ];
+        args.extend(extra.map(|w| ["--worker", w]).into_iter().flatten());
+        let run = vibe(&args);
+        assert!(run.status.success(), "{}", stderr(&run));
+        assert_eq!(stderr(&run).contains("shots spread over"), extra.is_some());
+    }
+    for name in ["vp.npy", "vs.npy", "rho.npy"] {
+        let read = |dir: &Path| fs::read(dir.join(name)).unwrap();
+        assert!(read(&alone) == read(&spread), "{name} differs");
+    }
 
     // Two stages: time shifts of low-passed traces, then the L2 misfit of the traces as
     // recorded, an iteration each.

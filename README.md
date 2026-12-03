@@ -41,7 +41,7 @@ Then, in the container:
 | `just check <config>` | Sets a run up without running it (allocating it): grid, time step, accuracy, memory |
 | `just memory <config>` | The memory a run needs, part by part, without setting it up (see "Memory"); `--gradient` or `--invert` for those runs |
 | `just remote-up <host>`, `just tunnel <host>` | On the host: start the solver server on a remote machine, and reach it (see "Remote runs") |
-| `just run <config>` | Runs a simulation; `--shots` fires the sources one at a time, into `shot-NNN/`; `--gpu` steps it on an NVIDIA GPU (see "Speed") |
+| `just run <config>` | Runs a simulation; `--shots` fires the sources one at a time, into `shot-NNN/`; `--gpu` steps it on a GPU (see "Speed") |
 | `just gradient <config> <observed>` | The misfit gradient for $v_p$, $v_s$ and $\rho$ against traces in `<observed>` |
 | `just invert <config>` | Inverts observed traces for the model with L-BFGS, as `[inversion]` says |
 | `just web` | Builds the web app into `web/dist` |
@@ -498,6 +498,13 @@ bit of the results:
   copy, compiled with NEON and SIMD128. A build for the host's CPU (`RUSTFLAGS="-C
   target-cpu=native"`) compiles the plain copy with its features too, so to run without AVX2
   use the default build with the variable.
+- **Fused multiply-adds, if asked for.** `run --fma` steps with a third copy of the loops, in
+  which a product and the sum it feeds are rounded once instead of twice
+  (`VIBE_RATIONS_SIMD=fma` does the same for every command). It needs AVX2 and FMA on x86-64
+  and is always there on Apple silicon. On gauss it is 2–3% faster, and the traces then
+  differ from the default's in their last bits, by up to $2 \times 10^{-5}$ of the peak after
+  `examples/layered.toml`'s 1,666 steps. It is off by default, since the default's results
+  are the same bits from every copy of the loops and from a GPU.
 - **A gradient step's correlations in one pass** over the sums they add to, and the adjoint
   strain rate added in place.
 
@@ -530,9 +537,9 @@ with desktop apps running alongside (the research log's 2026-11-26 entry):
 The bands pay on large grids there too, but the central part, whose planes stay in cache and
 whose 41 rows make only 11 bands for 10 unequal cores, lost 16%, and its gradient 20%.
 
-### On an NVIDIA GPU
+### On a GPU
 
-`vibe-rations run <config> --gpu` takes every step on the machine's NVIDIA GPU instead: the
+`vibe-rations run <config> --gpu` takes every step on the machine's GPU instead: the
 updates, the absorbing layers, the free surface, the sources and the receivers. Each thread
 there updates one node with the solver's own operations in the solver's order, compiled
 without fused multiply-adds, so the results are the CPU's bit for bit: every trace, gather
@@ -540,10 +547,33 @@ and snapshot is the same file, and `run.json` gains a `device` line. The CPU sta
 reference; tests step the same kernels against the solver and compare every value, on a GPU
 where there is one and, since their source also compiles as C, on the CPU everywhere else.
 
-Nothing more is needed to build it. The kernels are CUDA C held in the binary, compiled as a
-run starts by CUDA's run-time compiler (`libnvrtc`) and run through the driver (`libcuda`),
-both looked for on the machine at that moment; where one is missing, `--gpu` says which.
-Forward runs only so far: `gradient` and `invert` step on the CPU.
+It reaches the card one of two ways, and `--gpu` alone takes the first that is there:
+
+- **CUDA** (`--gpu=cuda`), for an NVIDIA card: CUDA's run-time compiler (`libnvrtc`) compiles
+  the kernels as a run starts, and the driver (`libcuda`) runs them.
+- **OpenCL** (`--gpu=opencl`), for any card whose driver brings OpenCL, an NVIDIA card's
+  among them (which then needs nothing of CUDA's): the driver compiles the kernels itself.
+  `VIBE_RATIONS_OPENCL_DEVICE` picks a device by a part of its name where the first GPU isn't
+  the one wanted.
+
+Both compile the one source held in the binary (`src/cuda/kernels.cu`, written in what C,
+CUDA C and OpenCL C share), told not to fuse products into sums, so both give the CPU's
+bits. Nothing more is needed to build it: the libraries are looked for on the machine when a
+run asks, and where one is missing `--gpu` says which.
+
+`gradient --gpu` and `invert --gpu` take the gradient there too, by either route
+(`--gpu=cuda`, `--gpu=opencl`): the forward run, keeping its checkpoints on the host, the
+adjoint run, the replay and the correlations, so an inversion's misfits, gradients and models
+are the CPU's bit for bit. They replay checkpoints (`--reconstruct`, `--surface` and the
+receivers' runs of `[inversion]` stay on the CPU). The Hessian goes there too, bit for bit:
+an inversion's Gauss–Newton diagonal (`hessian_probes`) and its products, and in the library
+the Born run, the Hessian's products and its entries between nodes (`cuda::born`,
+`cuda::hessian_product`, `cuda::hessian_block`; `VIBE_RATIONS_HESSIAN_GPU=cuda just
+hessian-poster <name>` runs the poster study's blocks on the card). The poster's 3D block, 303
+columns on 133 × 37 × 133 nodes, takes 227 s on a GTX 1080 against 1751 s on all twelve
+threads of the six-core Xeon beside it. The correlations are summed in
+double precision, as the CPU sums them, so through OpenCL a gradient needs a device that has
+it; one without steps forward runs only, and says so.
 
 On gauss's GeForce GTX 1080 (from 2016, 8 GiB), the runs above, beside gauss's CPU timed
 the same night on the idle machine and the M1 Max's figures above (the research log's "The
@@ -557,9 +587,54 @@ time step on a GPU"):
 
 The whole section's 19.3 M nodes take 1.6 of the card's 8 GiB. `VIBE_RATIONS_CUDA_BLOCK` sets
 the threads of a block along $x$, $y$ and $z$ (`32,4,4`, the fastest of thirteen shapes
-there); `VIBE_RATIONS_CUDA_FMAD=on` lets the compiler fuse products into sums, which was 2%
-slower there and no longer the CPU's bits; `VIBE_RATIONS_NVRTC` names the compiler's library
-where the loader doesn't find it.
+there); `--fma` with `--gpu` lets the compiler fuse products into sums
+(`VIBE_RATIONS_SIMD=fma` asks the same of `gradient --gpu` and `invert --gpu`), which is 2%
+slower there and no longer the CPU's bits. `VIBE_RATIONS_NVRTC` names CUDA's compiler's library, and
+`VIBE_RATIONS_OPENCL` OpenCL's, where the loader doesn't find them.
+
+Through OpenCL the same card steps at the same speed (475, 497 and 651 Mcell/s for the three
+runs above) and writes the same files, but NVIDIA's driver keeps one CPU core busy while it
+waits, which CUDA doesn't. A gradient of Marmousi2's central part takes 30 s by either route
+against the CPU's 104 s, the same files from all three.
+
+On an M1 Max, through Apple's OpenCL, `examples/layered.toml` steps at 682–700 Mcell/s
+against the CPU's 217–221. The results are not the CPU's bits there: the traces differ by
+$2 \times 10^{-5}$ of their peak, and we have not found why. The GPU has no double
+precision either, so it steps forward runs and makes no gradients. A device tests its
+arithmetic when it opens, and `run.json`'s `device` says whether it is the CPU's.
+`VIBE_RATIONS_OPENCL_OPTIONS` adds to the OpenCL compiler's options. No AMD or Intel card has
+run it yet (the research log's "The GPU's kernels through OpenCL").
+
+### Over several workers and machines
+
+An inversion's shots are independent until their gradients are summed, so `invert` can hand
+them to several workers at once. `--cpu` with `--gpu` adds the machine's CPU beside its card,
+and each `--worker <command>` adds a process that the command starts, most often on another
+machine:
+
+```sh
+vibe-rations invert central.toml --gpu --cpu \
+    --worker "ssh noether vibe-rations worker --gpu"
+```
+
+`vibe-rations worker [--gpu]` takes shots from its standard input and answers on its standard
+output; the other machine needs only the same build, since the configuration and the model
+travel with the jobs. Each worker takes the next shot when it is free, unless the shots left would
+finish sooner without it, and the results are added in shot order, so the models, misfits and
+history are those of one worker, bit for bit. Every machine computes the set-up's
+transcendental functions with the same pure-Rust library (`src/maths.rs`), so their bits
+agree. The output lists which worker took each shot and how long it took.
+
+On Marmousi2's central part (5 shots, 3 iterations; the research log's "Shots spread over
+workers and machines"):
+
+| Workers | Wall time | Faster |
+|---|---|---|
+| gauss's GTX 1080 | 10:23 | 1 |
+| + gauss's CPU (`--cpu`) | 8:11 | 1.27 |
+| + noether's GTX 1080 (`--worker`, over ssh) | 6:04 | 1.71 |
+
+The Hessian's products and probes stay on the inversion's own worker.
 
 ## Remote runs
 
@@ -1000,6 +1075,7 @@ removed) unless stated:
 | 9 s with a water layer, soft sediment and a free surface (orders 4 and 8) | drains to $\le 3 \times 10^{-6}$ of peak |
 | 2D: a line explosion and a line force against their closed forms (`tests/common/line.rs`), 100–250 m | 0.002–0.006% and 0.0002–0.0005% |
 | 2D: reciprocity, the dot-product test, gradients, the Born run and the Hessian's products, as in 3D | as accurate as in 3D or better (the research log's "A 2D solver") |
+| The Hessian between chosen nodes from one Born run per column (`hessian_block`) against whole products, with a free surface and water, in 3D and 2D | $\le 2.1 \times 10^{-7}$ of the matrix |
 
 ## Towards elastic FWI
 

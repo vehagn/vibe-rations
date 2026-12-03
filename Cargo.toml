@@ -23,6 +23,7 @@ cli = ["dep:clap", "dep:tiny_http", "dep:ureq"]
 [dependencies]
 anyhow = "1"
 clap = { version = "4", features = ["derive"], optional = true }
+libm = "0.2"
 png = "0.18"
 rayon = "1"
 serde = { version = "1", features = ["derive"] }

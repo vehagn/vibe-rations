@@ -3,6 +3,7 @@
 use std::f64::consts::PI;
 
 use crate::grid::AsPoint;
+use crate::maths;
 use crate::solver::{Field, Fields, PointOp, Solver};
 use crate::tdt::Warp;
 
@@ -20,11 +21,11 @@ impl Wavelet {
         match *self {
             Wavelet::Ricker { f0, t0 } => {
                 let a = (PI * f0 * (t - t0)).powi(2);
-                (1.0 - 2.0 * a) * (-a).exp()
+                (1.0 - 2.0 * a) * maths::exp(-a)
             }
             Wavelet::Gaussian { f0, t0 } => {
                 let a = (PI * f0 * (t - t0)).powi(2);
-                PI.sqrt() * f0 * (-a).exp()
+                PI.sqrt() * f0 * maths::exp(-a)
             }
         }
     }
@@ -36,12 +37,12 @@ impl Wavelet {
                 let c = (PI * f0).powi(2);
                 let tau = t - t0;
                 let a = c * tau * tau;
-                2.0 * c * tau * (-a).exp() * (2.0 * a - 3.0)
+                2.0 * c * tau * maths::exp(-a) * (2.0 * a - 3.0)
             }
             Wavelet::Gaussian { f0, t0 } => {
                 let c = (PI * f0).powi(2);
                 let tau = t - t0;
-                -2.0 * c * tau * PI.sqrt() * f0 * (-c * tau * tau).exp()
+                -2.0 * c * tau * PI.sqrt() * f0 * maths::exp(-c * tau * tau)
             }
         }
     }
@@ -64,11 +65,11 @@ impl Wavelet {
 /// y east, z down.
 pub fn double_couple(strike: f64, dip: f64, rake: f64, m0: f64) -> [f64; 6] {
     let (phi, delta, lambda) = (strike.to_radians(), dip.to_radians(), rake.to_radians());
-    let (sd, cd) = delta.sin_cos();
-    let (s2d, c2d) = (2.0 * delta).sin_cos();
-    let (sl, cl) = lambda.sin_cos();
-    let (sp, cp) = phi.sin_cos();
-    let (s2p, c2p) = (2.0 * phi).sin_cos();
+    let (sd, cd) = maths::sin_cos(delta);
+    let (s2d, c2d) = maths::sin_cos(2.0 * delta);
+    let (sl, cl) = maths::sin_cos(lambda);
+    let (sp, cp) = maths::sin_cos(phi);
+    let (s2p, c2p) = maths::sin_cos(2.0 * phi);
     [
         -m0 * (sd * cl * s2p + s2d * sl * sp * sp),
         m0 * (sd * cl * s2p - s2d * sl * cp * cp),

@@ -24,6 +24,7 @@ opens a shell there instead.
 | `just study [name]` | The inversion study: misfits, stages and preconditioning on small surveys | ~30 min |
 | `just drift` | How far the rebuilt forward wavefield drifts, from the band (`gradient --reconstruct`) and inside a surface (`--surface`) | ~20 min |
 | `just gradient-accuracy [name]` | The solver's gradients against the exact kernels of a homogeneous full space | ~40 min |
+| `just hessian-poster <name>` | One case of the Hessian matrix along a column (the SEG 2018 poster's survey and its trials), into `out/hessian-poster` | seconds to minutes (3D: 46 min) |
 | `just lint` | The pinned versions agreeing across files, the rustfmt check, and clippy with `-D warnings` | |
 | `just ci` | `lint` then `test`: what must pass before every commit | |
 | `just fmt` | Format the code | |
@@ -60,7 +61,7 @@ Task guides in `.claude/skills/*/SKILL.md`; any agent can read them:
 
 ```
 src/
-  main.rs        the CLI: run [--remote | --shots | --gpu] | plan | check | memory | gradient | invert | extrude | serve | remote
+  main.rs        the CLI: run [--remote | --shots | --gpu[=cuda|opencl]] [--fma] | plan | check | memory | gradient [--gpu] | invert [--gpu [--cpu]] [--worker CMD] | worker [--gpu] | extrude | serve | remote
   cli.rs         its arguments (clap's Cli), in the library so the page's commands are
                  checked against the real parser
   adjoint.rs     the adjoint run: residuals back through the forward solver, reversed
@@ -68,24 +69,34 @@ src/
   gradient.rs    misfit gradients for ρ, λ, μ (and vp, vs): checkpointed replay or the field
                  rebuilt backwards from the band or inside a surface (Strategy), correlations
   inversion.rs   preconditioned L-BFGS over shots: relative unknowns, bounds, line search, stages
+  shots.rs       an inversion's shots spread over workers (the CPU, a GPU, `vibe-rations worker`
+                 processes over ssh), each taking the next shot when free, summed in shot order
+  maths.rs       exp, sin, cos, ln and the rest from the pure-Rust `libm`, the same bits on every
+                 machine
   misfit.rs      misfits and their exact derivatives: L2, time shifts, phase; zero-phase low-pass,
                  mutes and windows
   config.rs      the TOML configuration (serde, deny_unknown_fields); default_courant
   grid.rs        the grid and its halo (as wide as the stencil), indexing; one node across
                  y makes it 2D
   hessian.rs     the Hessian's products H δm, second-order terms included: Born and two adjoint
-                 runs, replayed from checkpoints
+                 runs, replayed from checkpoints; and its entries between chosen nodes, part
+                 by part, from one Born run per column (`hessian_block`)
   memory.rs      a run planned from its configuration alone, without building it (preview):
                  time step, warnings, the memory of each way of running it, the disk it fills
   model.rs       vp, vs, rho on the nodes: layers, .npy files (on disk or in memory), spheres
   solver.rs      fields, staggered material, the update kernels (bands of rows marching up),
                  free surface, PointOp
   simd.rs        which compiled update loops run: AVX2 chosen at run time, or the plain ones
-                 (`VIBE_RATIONS_SIMD=off`)
-  cuda.rs        the time step on an NVIDIA GPU (`run --gpu`): a solver's state on a Device,
-                 stepped by cuda/kernels.cu (CUDA C compiled at run time); cuda/driver.rs finds
-                 the driver and NVRTC with the system's loader, cuda/host.rs and host.c run the
-                 same kernels on a CPU for the tests
+                 (`VIBE_RATIONS_SIMD=off`), or the fused ones when asked (`run --fma`,
+                 `VIBE_RATIONS_SIMD=fma`); the loops' Arithmetic (Separate, Fused)
+  cuda.rs        the time step on a GPU (`run --gpu`): a solver's state on a Device, stepped
+                 by cuda/kernels.cu (one source for CUDA C and OpenCL C, compiled at run
+                 time); cuda/replay.rs the checkpointed gradient there (`gradient --gpu`,
+                 `invert --gpu`); cuda/hessian.rs the Born run, the Hessian's products and
+                 its entries between nodes there; cuda/driver.rs finds NVIDIA's driver and NVRTC with the
+                 system's loader, cuda/opencl.rs any GPU's OpenCL driver, cuda/host.rs and
+                 host.c run
+                 the same kernels on a CPU for the tests
   fd.rs          the staggered Stencil (Taylor or optimised, order 2–16), a row at a time
   cpml.rs        CPML profiles and memory slabs, the sponge factors
   source.rs      wavelets, moment tensors, how sources enter the grid
@@ -143,6 +154,9 @@ tests/
                  gradient-accuracy`), and a baseline at the coarsest grid
   hessian_study.rs  the Hessian probed on the sphere survey: point-spread functions from
                  differences of the gradient, the Gauss–Newton diagonal from random probes (ignored)
+  hessian_poster.rs  the Hessian matrix along a column under the source, after the SEG 2018
+                 poster: exact blocks against closed forms, the misfit's own curvature, and
+                 trials of what is numerical (ignored; `just hessian-poster <name>`)
   analytic_inversion.rs  the inversion against Born's Gauss–Newton solution in a full space:
                  J from Stokes's solution, checked against the kernels; studies ignored
   common/        closed-form solutions and setup helpers the tests share (`planar`: a 3D
@@ -151,7 +165,8 @@ tests/
                  plane.rs: plane waves at normal incidence on an interface, kept exactly 1D,
                  and their exact answer; lamb.rs: Pekeris's closed form for a vertical force
                  on the surface of a Poisson solid, and the survey that tests it; line.rs:
-                 the 2D line explosion and line force
+                 the 2D line explosion and line force; explosion.rs: an explosion's pressure
+                 and a point scatterer's Born pressure, as the grid spreads a node's change
   cli.rs         the binary, run as a process
   remote.rs      the server and client as processes: same results as local, reattach, restart,
                  plans sent as text or a form, refused (400, 413) or large
@@ -205,7 +220,116 @@ doesn't show.
   every depth (24 bytes each, kept in the page's heap for good, a panic past 9e7 depths); they
   now come from the few depths that differ (`model::Layers::distinct`), and padded counts
   add each axis's halo in 64 bits.
-
+- **Shots spread over workers and machines** (`src/shots.rs`, `invert --gpu --cpu`,
+  `invert --worker "ssh noether vibe-rations worker --gpu"`, `vibe-rations worker`; the log's
+  "Shots spread over workers and machines", 2026-11-30). Each worker is a thread that takes
+  the next shot when it is free, and the results are folded in shot order, so a spread
+  inversion is a single worker's bit for bit, however the shots fall; spread gradients
+  replay checkpoints, as a card does, so every worker's gradient is the same. A worker takes a shot only if the shots left, each planned to the earliest finish
+  from the workers' last times (`Pace`, per kind: `gradient`, `forward`), give it one, so a
+  slow CPU doesn't hold a round up; a pace carries over between kinds by the ratio on a
+  worker that has run both, and an untimed CPU is taken as 4 times a device (`CPU_SLOWER`):
+  without that, beside two GPUs it took a shot of the start and of the first line search
+  before anything was timed and held both up (104 s against 26 s, 22 s against 5 s). A
+  worker process talks a binary protocol over its standard input and output (`PROTOCOL`,
+  checked in the greeting: build both ends from the same code); the misfit stays with the
+  inversion, so the worker sends traces, takes residuals and returns the gradient in double
+  precision; the model is sent only when it changes. The configuration goes as TOML
+  (`Config::to_toml`), which must read back as written (`configurations_read_back_as_written`
+  tries every example): a new configuration field needs `Serialize` and a name that
+  round-trips. A failed job leaves a worker in step; a broken pipe ends it. The Hessian's
+  products and probes stay on the inversion's own worker. With `--cpu` beside a card the
+  CPU's pool has a thread fewer for each card, which its feeding thread needs. On Marmousi2's
+  central part (5 shots, 3 iterations): gauss's GTX 1080 10:23, with gauss's CPU 8:11 (1.27
+  times; the CPU takes one shot in five), with noether's GTX 1080 over ssh 6:04 (1.71 times;
+  a shot there costs 0.5–0.8 s more, ssh carried 100 MB/s), every model the same file.
+  **Bits across machines need one maths library** (`src/maths.rs`): glibc's `exp`, `sin`,
+  `cos` differ by CPU (above), so set-up and misfits take them from the pure-Rust `libm`
+  crate, whose only code by CPU is for operations IEEE rounds exactly (`sqrt`, `fma`, `rint`).
+  `examples/layered.toml`'s files are now the same on gauss's CPU and card, noether's CPU and
+  card and the cloud, and it costs nothing measurable (22.5 and 22.1 s against 21.6 and
+  22.3 s in the cloud; 10:25 against 10:23 on gauss). Use `maths::exp` and the rest for any
+  new transcendental function; `sqrt` and `powi` stay std's (exactly rounded, or plain
+  products).
+- **The Hessian on a GPU** (`cuda::born`, `cuda::hessian_product`, `cuda::hessian_block`,
+  `src/cuda/hessian.rs`; the log's "The Hessian on a GPU", 2026-11-30). The CPU's three
+  routes on the card, bit for bit: the Born run's sources enter through hooks in the step
+  (`GpuSolver::step_with`: after the velocity update, before the mirror; after the stress
+  update, before the sponge), `scatter_velocity` and `scatter_stress` spreading the model's
+  change as `MaterialChange` does, free surface included; a product replays checkpoints with
+  the forward and Born fields and both adjoint fields on the card; a block's gradient run
+  keeps nine values a position a step there (`Keeper`) and each column's Born run reads them
+  through `scatter_at` and `correlate_at`. When `MaterialChange`, `hessian::add_factors_change`,
+  `Column` or `Block::assemble` change, the kernels and `cuda/hessian.rs` must follow
+  (`the_hessian_on_the_kernels_is_the_solvers_bit_for_bit` and
+  `the_hessian_between_nodes_on_the_kernels_is_the_solvers_bit_for_bit` catch a miss without a
+  GPU; only the 2D case's solid surface exercises `scatter_at`'s surface branch). Double
+  precision is required. The inversion's Gauss–Newton and full products and its probes follow
+  `Compute::Device`. On noether's GTX 1080 the poster's 3D block took 227 s against 1751 s on
+  gauss's twelve threads (7.7 times) and 2280 s on four cloud cores; the coarse one 42 s
+  against 432 s; 2D 9 s against 22 s. **A CPU's bits depended on its machine's libm**: glibc
+  picks FMA versions of `exp`, `sin` and `cos` where the CPU has FMA (gauss, the cloud) and
+  not on noether's Ivy Bridge, which moved $\Delta t$'s last bit and everything after it
+  ($10^{-13}$ of the Hessian, $3 \times 10^{-6}$ of the gradient). The GPU's host computes
+  $\Delta t$, so a card gives its own host's bits. Since the shots were spread over machines
+  the code takes those functions from `crate::maths` (below), so every machine gives the same
+  bits and `GLIBC_TUNABLES` is no longer needed.
+- **The GPU's kernels through OpenCL** (`run --gpu=opencl`, `gradient` and `invert`
+  likewise, `src/cuda/opencl.rs`, 2026-11-30). For cards that aren't NVIDIA's, and NVIDIA's without CUDA's toolkit: the same
+  kernels, the same `GpuSolver`, another `Device`. No second algorithm and no second source:
+  `kernels.cu` words what CUDA C and OpenCL C say differently through a dozen macros
+  (`KERNEL`, `F(q)`, `ARRAY(name)`, `FIELD(q)`, `GID(x)`, `GLOBAL`, `INLINE`), whose CUDA
+  side expands to what was there before (NVRTC's assembly is unchanged byte for byte for
+  nine of the eleven kernels; `inject` and `layout` reword their test for the one thread).
+  Two things differ underneath. An OpenCL kernel may take no addresses inside a structure,
+  so there the 55 arrays are parameters after the structure, which starts at `volume`
+  (`Args::addresses`, `Args::numbers`, `Device::args_bytes`); and an array is a buffer the driver names, so the "addresses" a
+  `Device` hands out are those names and nothing may add to one. A kernel must be given all
+  its parameters: an array a run hasn't got (no sponge, no sources yet) is an eight-byte
+  buffer kept for that. **`#pragma OPENCL FP_CONTRACT OFF`** heads the source: NVIDIA's
+  OpenCL compiler fuses by default (1.6 of 4 million values differed in a first trial), and
+  with the pragma the results are the CPU's bit for bit. Words OpenCL C keeps for itself bit
+  once (`half`): keep to plain names in the kernels. **Double precision is optional in
+  OpenCL**, and a gradient's sums are doubles: where a device has none (`Device::doubles`)
+  the source is compiled without `correlate` (`DOUBLES`), the structure's `volume` becomes
+  two ints of the same size (`Wide`), and `gradient --gpu` refuses before it runs. A 64-bit
+  integer is `long` in OpenCL C, which has no `long long`, and `long long` in CUDA C
+  (`LONG`). **A new
+  kernel** takes its arrays through the macros (`V(q)`, `E(q)`, `ARRAY(sums)`), never
+  `a.name`, and a new array goes into `Args`, its Rust mirror, `Args::addresses` and the
+  OpenCL parameter list (`ARRAYS`) in the same place; the layout test and the OpenCL tests
+  catch a miss. One buffer is at most a quarter of the
+  card's memory on NVIDIA's driver (2026 MiB of the GTX 1080's 8 GiB), which is why the
+  arrays stay seventeen buffers and are not one. OpenCL tells a device's memory but not how
+  much is free. `ocl-icd`, the OpenCL library on most Linux systems, answers "no platforms"
+  to a thread that asks while another thread's first call is still finding them (it failed
+  one of two tests run together): the listing is behind a lock. Without a GPU, test it on a
+  CPU's driver: PoCL from PyPI's `pocl-binary-distribution` wheel, unpacked, an `.icd` file
+  holding the path of its `libpocl`, and `OCL_ICD_VENDORS=<that file's directory>
+  VIBE_RATIONS_OPENCL_REQUIRED=1 cargo test --release --lib cuda`; the tests take any device
+  (`OpenCl::open_any`), `run --gpu=opencl` only a GPU unless `VIBE_RATIONS_OPENCL_DEVICE`
+  names another (`portable` for PoCL). There `examples/layered.toml`'s files are the CPU's
+  byte for byte, at a third of the CPU loops' speed. **On gauss's GTX 1080** (the log's "The
+  GPU's kernels through OpenCL"): the files of four runs the same through OpenCL, CUDA and
+  the CPU; 475–651 Mcells/s against CUDA's 446–661, so the same speed; but NVIDIA's OpenCL
+  spins a CPU core while it waits (CPU time equal to wall time), which CUDA's blocking
+  context doesn't, so `--gpu` alone prefers CUDA where the driver and NVRTC both are. A
+  gradient of Marmousi2's central part takes 30.3 s through OpenCL and 31.5 s through CUDA
+  against the CPU's 103.5 s, the same files from all three. **A driver may not keep the
+  CPU's arithmetic**, so a device tests it when it opens (`OpenCl::probe`: a product into a
+  sum, a sum of three, a denormal product, 32 quotients), `run.json`'s device line says what
+  it found, and the tests ask for the CPU's bits only where `OpenCl::exact` holds. It caught
+  NVIDIA's quotients, which OpenCL lets be 2.5 units in the last place off: the source is
+  compiled with `-cl-fp32-correctly-rounded-divide-sqrt` where a device offers it, so a new
+  division in the kernels is safe there. **On the
+  M1 Max** (Apple's OpenCL 1.2, 2026-11-30) `layered.toml` steps at 682–700 Mcells/s against
+  the CPU's 217–221, without spinning a core, but 22 of its 26 files differ, the traces by
+  $2 \times 10^{-5}$ of the peak, and it has no double precision, so no gradients. The cause
+  is not found: the compiler neither fuses nor reorders, `-cl-opt-disable`
+  (`VIBE_RATIONS_OPENCL_OPTIONS`) writes the same traces, the free surface's division is not
+  it, and the GPU's missing denormal numbers (the first differences, $10^{-45}$) don't
+  explain $10^{-5}$. Next would be stepping the card beside the solver to the first node that
+  differs. No AMD or Intel card has run it yet.
 - **Marmousi2's 2D section grew slowly in its bottom layer** (found 2026-11-29 making
   `examples/marmousi2-2d.toml`; cured there with `pml_alpha_frequency = 5.0` after the M2
   review; the log's "Marmousi2's sections run long"). Run on past its 4 s with the layers' α at the source's 1.2 Hz (the default, α_max =
@@ -227,6 +351,19 @@ doesn't show.
   against 5.0e-5 at 30 s), and the late field depends on the record's length (3.5e-5 at 9 s in
   a 60 s run, 1.7e-5 in a 30 s one), which points at the transform's pre-warped source, whose
   tail may drive the fluid's zero-frequency modes; over the example's 4 s nothing shows.
+- **Fused multiply-adds are an option, off** (`run --fma`, `VIBE_RATIONS_SIMD=fma`,
+  `Kernels::Fma`, `simd::Arithmetic`; the log's "Fused multiply-adds as an option",
+  2026-11-28). The rows are generic over the arithmetic: `Separate` (`a * b + c`) in the
+  plain and AVX2 copies, which compile to what they were, and `Fused` (`mul_add`) in a third
+  copy (x86-64 with AVX2 and FMA, 64-bit ARM always, WebAssembly never), picked only when
+  asked. On gauss 2–3% faster on the CPU (109–116 to 111–118 Mcells/s) and 2% slower on the
+  card, the traces $2 \times 10^{-5}$ of the peak from the default's after
+  `layered.toml`, a gradient $10^{-7}$–$10^{-6}$; CPU-fused and GPU-fused are not the same
+  bits either. Not worth the default: every other copy of the step gives the same bits.
+  Write new arithmetic in the rows through `A::product_plus` where a product feeds a sum, and
+  anything that must match a pass of the rows must take the solver's kernels
+  (`Solver::strain_rate_at` does). On the M1 Max the fused copy is 6–7% faster (217–221 to
+  232–235 Mcells/s).
 - **The page's tests** (`just web-test`, `just web-e2e`, `web/test/`, `web/e2e/`; the
   `web-app` skill, 2026-11-28) need Node 22 and Playwright with its Chromium, which the dev
   container hasn't got: the one exception to building everything there.
@@ -245,6 +382,42 @@ doesn't show.
   resource at a time, `--test-force-exit`, and the job's timeout); and a recipe that runs
   node under `sh` leaves the tests and Chromium running when `just` alone is signalled
   (hence `exec node`).
+- **The Hessian as a matrix between nodes** (`hessian::hessian_block`,
+  `tests/hessian_poster.rs`, `just hessian-poster <name>`; the log's "The SEG 2018 poster's
+  Hessian matrix", 2026-11-27). $H = G + B + B^T + L$ between chosen nodes from one forward,
+  one adjoint and one Born run per column: $G = J^T W J$ from the Born traces' inner products
+  (in double precision), $B$ from each Born run against the adjoint field kept at the nodes,
+  $L$ local. Each part comes at its own scale, where a product returns their sum in single
+  precision and buries a small second-order part under $G$; and it is cheaper (303 columns in
+  32 s in 2D against 12–15 minutes by products, 46 minutes in 3D). `Block` is in ρ, λ, μ
+  (`Block::velocities` converts); near the layers its entries mean as little as a product's.
+  What replicating the maintainer's poster taught: (1) **the second-order part's diagonal is a
+  cell's self-term**, the cell screening its own change: $S_{aa} = -3g_a/v_p$ for $v_p$
+  (measured slopes $-2.13 \times 10^{-3}$ at 10 m, $-2.01$ at 2.5 m, against $-2.00$). It is
+  the gradient times a constant, vanishes in the compliance $1/(\rho v_p^2)$, and grows as
+  $1/h^2$ against $G_{aa}$ ($1/h^3$ in 3D), so a matrix picture's diagonal depends on the cell
+  size. **Compare matrices on different grids as densities**: $g\,\Delta t/h^2$,
+  $X_{ab}\,\Delta t/h^4$ between cells, $S_{aa}\,\Delta t/h^2$ for a cell with itself.
+  (2) With layers that absorb, the poster's survey has a Hessian that is Gauss–Newton to 1%.
+  The second-order part rivals $G$ only when the residual is large (a floor or a closed box
+  that sends the wave back through the anomaly), and then $v^T H v$ along the true update is
+  negative: a cheap sign of cycle skipping (one product), not a better step. (3) **In a closed
+  box every entry depends on where the walls are** (the part between cells changed by 55–95%
+  when a wall moved one cell), so check that the layers absorb before reading a Hessian: the
+  2018 code's ten cells of C-PML updated two under its 16-point stencil and returned 29–43%
+  of the direct wave. (4) At 10 Hz on 10 m cells the matrix is within 4–8% of the 2.5 m
+  grid's, second order whatever the stencil (orders 4–16, the time step, the layers' width
+  and a longer record each move it by under 1%); with a 32 Hz wavelet the same grid carries
+  nothing above $v/2h$ (75 Hz for P, 50 Hz for S, inside the band), the residual is 170 times
+  the converged one and the gradient and second-order part are numerical. (5) **Second
+  differences of the misfit in one cell give the true diagonal with no adjoint code**: they
+  settled the 2018 code's sign (its adjoint Hessian's $v_p$ diagonal was $-0.13$ to $-0.36$
+  of the truth, its $H^2$ built from adjoint stress cancelling its $H^1$), and this solver's
+  exact diagonal in the box matched them within 10% (median 3%), two whole columns at
+  correlations of 0.998 and 0.999. Cut at 1 s, or given layers that absorb, the 2018 code's
+  matrix was 5000–7000 times smaller and unrelated to the poster's: what a figure shows can
+  be the boundary's. The 2018 code and the Gullfaks model are the maintainer's and stay out
+  of this repository.
 - **The step on a GPU** (`run --gpu`, `src/cuda.rs`, `src/cuda/`; the log's "The time step
   on a GPU", 2026-11-27). The whole step on an NVIDIA card, a thread a node, the CPU's results
   **bit for bit**: the kernels (`cuda/kernels.cu`) do each node's operations in the solver's
@@ -269,8 +442,28 @@ doesn't show.
   (`nvcc -arch=sm_61 --fmad=false -DSTENCIL_L=4 -Xptxas -v -c src/cuda/kernels.cu`).
   The dev container sees no GPU (gauss's Docker has no NVIDIA runtime): build there, run the
   binary and the lib's test binary from the host (`VIBE_RATIONS_CUDA_REQUIRED=1` makes a
-  missing card a failure). Forward runs only; `run.json`'s `kernels` is then still the CPU's
-  loops, which step nothing, and `device` says what did.
+  missing card a failure). `run.json`'s `kernels` is then still the CPU's loops, which step
+  nothing, and `device` says what did. **Gradients and inversions** (`gradient --gpu`,
+  `invert --gpu`, `inversion::Compute`, `cuda/replay.rs`; 2026-11-28): the checkpointed
+  replay with everything on the card but the checkpoints (on the host), bit for bit, three
+  kernels more (`strain`, `correlate` in double precision, `copy`); the adjoint's residuals
+  enter through `inject` with zeros skipped (`skip`), as `Adjoint` skips them, and the
+  pressure residuals into the adjoint strain through `inject` with `which` 1. When
+  `gradient::correlate`, `Solver::strain_rate`, `PressureResiduals::add` or `Adjoint`'s
+  injections change, the kernels and `replay.rs` must follow
+  (`a_gradient_on_the_kernels_is_the_solvers_bit_for_bit` and
+  `an_inversion_on_the_kernels_is_the_cpus_bit_for_bit` catch a miss without a GPU). There
+  is no `cuMemFree`: memory goes with the context, so each run opens the card afresh (an
+  inversion's `Compute::Device` is a function that opens it) and NVRTC's PTX is kept per
+  process. On gauss (the log's "Inversions on a GPU", 2026-11-28) 30 iterations on
+  Marmousi2's central part took 1 h 34 min on the card against 5 h 31 min on the CPU (an
+  iteration 183 s against 642 s, 3.5 times; a shot's gradient 3.4 times, below the forward
+  step's 4.4), and on Gullfaks's 3.8 M-node extrusion 3 h 52 min against 15 h 34 min (4.0
+  times; 6.0 of the card's 8 GiB), with every iteration's model the CPU's bit for bit in
+  both; fused multiply-adds were 1% slower and drifted to $3$–$7 \times 10^{-3}$ of a value
+  by iteration 30. So inversions on gauss go to the card. Each iteration's line-search trial is
+  a forward run that the gradient at the accepted model then repeats: 14% of an iteration
+  on the card, 18% on the CPU.
 - **2D runs** (`points = [nx, 1, nz]`; `Grid::is_2d`, `Grid::spans`, `cpml::layer_widths`;
   the log's "A 2D solver", 2026-11-27). Plane strain on the 3D code, not a second solver: the
   kernels skip the $y$-derivatives, so a 2D step is bit for bit the 3D step of a field
@@ -846,7 +1039,9 @@ doesn't show.
   the replay's numbers; the Born run against extrapolated differences of the traces
   $\le 1.6 \times 10^{-4}$ (walls and water's ρ; $\le 8.6 \times 10^{-5}$ at orders 4 and
   8) and the gradient its transpose to $\le 1.6 \times 10^{-7}$; the Hessian's product
-  against differences of the gradient $\le 6.3 \times 10^{-5}$; the gradient against the exact
+  against differences of the gradient $\le 6.3 \times 10^{-5}$, and the Hessian between nodes
+  (`hessian_block`) against the products $\le 2.1 \times 10^{-7}$ (order 8
+  $6.8 \times 10^{-8}$; in 2D $\le 1.2 \times 10^{-7}$); the gradient against the exact
   kernels at 3.5 points per S wavelength (`tests/gradient_accuracy.rs`), the wavefields' part
   0.26% (S) and 0.12% (P) in the Fresnel zone, +0.19% and −0.10% along a smooth change; the 9 s soft-sediment run drains to
   $\le 3 \times 10^{-6}$ of its peak. In 2D (`_in_2d`, `line_`): the line explosion
@@ -971,7 +1166,8 @@ doesn't show.
   FMA, picked at run time (`VIBE_RATIONS_SIMD=off`: the plain ones; `kernels` in `run.json`).
   Results are bit for bit the same either way and however the work is split, and must stay
   so: everything called in the loops is `#[inline(always)]` (a call left out of line runs
-  plain code inside the AVX2 copy), and no `mul_add` or FMA there (it rounds differently).
+  plain code inside the AVX2 copy), and no `mul_add` or FMA in those two copies (it rounds
+  differently; the fused copy above is a third, by request).
   On gauss the default build went from 91 to 111 Mcell/s on `layered.toml` and 85 to 114 on
   the whole Marmousi2 section's grid, a central gradient from 119 to 102 s, and a native
   build no longer pays (1–3%). AVX2 alone gave 11–27%, so the default build was limited by

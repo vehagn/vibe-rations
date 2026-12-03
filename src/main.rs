@@ -4,12 +4,14 @@ use std::process::ExitCode;
 use anyhow::{Context, Result, ensure};
 use clap::Parser;
 
-use vibe_rations::cli::{Cli, Command, RemoteAction};
+use vibe_rations::cli::{Cli, Command, Gpu, RemoteAction};
 use vibe_rations::config::{Config, shot_dir};
 use vibe_rations::gradient::{Strategy, balancing_weights, gradient_with, l2_misfit};
-use vibe_rations::inversion::Inversion;
+use vibe_rations::inversion::{Compute, Inversion};
 use vibe_rations::model::Files;
 use vibe_rations::npy;
+use vibe_rations::receiver::Receivers;
+use vibe_rations::shots::Worker;
 use vibe_rations::simulation::{self, Simulation};
 use vibe_rations::{memory, remote, section, server};
 
@@ -72,14 +74,21 @@ fn run() -> Result<()> {
             quiet,
             shots,
             gpu,
+            fma,
             ..
         } => {
-            let (cfg, sim, _) = load(&config, Kind::Run)?;
+            let (cfg, mut sim, _) = load(&config, Kind::Run)?;
             let out = out.unwrap_or_else(|| cfg.output.dir.clone());
+            // On a GPU the card fuses; the CPU's loops step nothing there.
+            let fuse = |sim: &mut Simulation| match fma && gpu.is_none() {
+                true => sim.fuse(),
+                false => Ok(()),
+            };
+            fuse(&mut sim)?;
             report(&sim);
             let run = |sim: &mut Simulation, dir: &Path| -> Result<()> {
-                if gpu {
-                    run_on_gpu(sim, dir, !quiet)?;
+                if let Some(how) = gpu {
+                    run_on_gpu(sim, dir, how, fma, !quiet)?;
                 } else {
                     sim.run(Some(dir), !quiet)?;
                 }
@@ -90,13 +99,13 @@ fn run() -> Result<()> {
                 drop(sim);
                 for s in 0..cfg.sources.len() {
                     let mut shot = Simulation::new(&cfg.shot(s)?, base(&config))?;
+                    fuse(&mut shot)?;
                     if !quiet {
                         eprintln!("shot {} of {}", s + 1, cfg.sources.len());
                     }
                     run(&mut shot, &out.join(shot_dir(s)))?;
                 }
             } else {
-                let mut sim = sim;
                 run(&mut sim, &out)?;
             }
             eprintln!("wrote {}", out.display());
@@ -325,7 +334,25 @@ fn run() -> Result<()> {
                 range(&m.rho, false),
             );
         }
-        Command::Invert { config, out } => {
+        Command::Worker { gpu } => {
+            let compute = match gpu {
+                Some(how) => gpu_compute(how)?,
+                None => Compute::Cpu,
+            };
+            let host = std::fs::read_to_string("/etc/hostname")
+                .map(|h| h.trim().to_string())
+                .unwrap_or_else(|_| "?".into());
+            let about = format!("{} on {host}", Worker::Here(compute).describe());
+            eprintln!("worker: {about}");
+            vibe_rations::shots::serve(std::io::stdin(), std::io::stdout(), compute, &about)?;
+        }
+        Command::Invert {
+            config,
+            out,
+            gpu,
+            cpu,
+            worker,
+        } => {
             let (cfg, sim, planned) = load(&config, Kind::Invert)?;
             let out = out.unwrap_or_else(|| cfg.output.dir.clone());
             report(&sim);
@@ -340,12 +367,54 @@ fn run() -> Result<()> {
                 "the starting misfit and gradient, {} shot(s)",
                 cfg.sources.len()
             );
-            let mut inversion = Inversion::from_config(&cfg, base(&config))?;
+            let compute = if let Some(how) = gpu {
+                if cfg.inversion.as_ref().is_some_and(|i| i.reconstruct) {
+                    eprintln!(
+                        "on the GPU the gradient runs replay checkpoints instead of rebuilding"
+                    );
+                }
+                gpu_compute(how)?
+            } else {
+                Compute::Cpu
+            };
+            let mut others = Vec::new();
+            if cpu {
+                // The CPU's gradient runs are held beside the GPU's.
+                let checkpoints = Kind::Gradient(Strategy::Checkpoints { every: None });
+                let both = planned.peak + plan(&cfg, &config, checkpoints)?.peak;
+                if let Some(free) = memory::available() {
+                    ensure!(
+                        both <= free,
+                        "with the CPU beside the GPU the inversion needs {} but only {} is \
+                         available",
+                        memory::human(both),
+                        memory::human(free)
+                    );
+                }
+                others.push(Worker::Here(Compute::Cpu));
+            }
+            for command in &worker {
+                let remote = vibe_rations::shots::Remote::start(command)?;
+                others.push(Worker::Process(Box::new(remote)));
+            }
+            if !others.is_empty() {
+                eprintln!("shots spread over:");
+                eprintln!("  w0 {}", Worker::Here(compute).describe());
+                for (w, worker) in others.iter().enumerate() {
+                    eprintln!("  w{} {}", w + 1, worker.describe());
+                }
+            }
+            let mut inversion =
+                Inversion::from_config_spread(&cfg, base(&config), compute, others)?;
+            if gpu.is_some() {
+                eprintln!("device    {}", inversion.device().unwrap_or_default());
+            }
             eprintln!(
                 "{} unknowns; misfit {:.6e}",
                 inversion.unknowns(),
                 inversion.misfit()
             );
+            print_shots(&inversion);
             inversion.write_outputs(&out, None)?;
             let stages = inversion.stages().to_vec();
             for (s, stage) in stages.iter().enumerate() {
@@ -383,6 +452,7 @@ fn run() -> Result<()> {
                         100.0 * it.largest_change,
                         if it.restarted { ", restarted" } else { "" }
                     );
+                    print_shots(&inversion);
                     inversion.write_outputs(&out, None)?;
                 }
             }
@@ -394,6 +464,7 @@ fn run() -> Result<()> {
             out,
             balance,
             strategy,
+            gpu,
         } => {
             let strategy = strategy.strategy()?;
             let (cfg, mut sim, planned) = load(&config, Kind::Gradient(strategy))?;
@@ -435,11 +506,12 @@ fn run() -> Result<()> {
                 vec![1.0; data.len()]
             };
             eprintln!("running forward, then the adjoint back with the forward run replayed");
-            let run = gradient_with(
-                &mut sim,
-                |r| l2_misfit(&r.traces, &data, &weights),
-                strategy,
-            )?;
+            let adjoint_source = |r: &Receivers| l2_misfit(&r.traces, &data, &weights);
+            let run = if let Some(how) = gpu {
+                gradient_on_gpu(&mut sim, adjoint_source, how)?
+            } else {
+                gradient_with(&mut sim, adjoint_source, strategy)?
+            };
             sim.write_outputs(&out)?;
             let shape = sim.solver.grid.shape();
             let [vp, vs, rho] = run.gradient.velocities(&sim.solver.model);
@@ -533,16 +605,116 @@ fn load(path: &Path, kind: Kind) -> Result<(Config, Simulation, memory::Memory)>
     Ok((cfg, sim, m))
 }
 
-/// Runs `sim` on this machine's GPU (`run --gpu`).
+/// A device's kernels: a GPU's here.
 #[cfg(unix)]
-fn run_on_gpu(sim: &mut Simulation, out: &Path, progress: bool) -> Result<()> {
-    let device = vibe_rations::cuda::Cuda::open()?;
-    vibe_rations::cuda::run(sim, device, Some(out), progress)
+type Card = Box<dyn vibe_rations::cuda::Device>;
+
+/// Whether a card is to fuse products into sums: as `run --fma` asks (`asked`), or as the
+/// variable that asks it of the CPU's loops does, which is all `gradient` and `invert` have.
+#[cfg(unix)]
+fn fuses(asked: bool) -> bool {
+    asked
+        || std::env::var(vibe_rations::simd::SIMD_VARIABLE)
+            .is_ok_and(|v| v.trim().eq_ignore_ascii_case("fma"))
+}
+
+/// Opens this machine's GPU as `how` says, to fuse products into sums if `fused`.
+#[cfg(unix)]
+fn open_gpu(how: Gpu, fused: bool) -> Result<Card> {
+    use vibe_rations::cuda::{self, Cuda, OpenCl};
+    // CUDA needs its compiler as well as the driver, which often comes without it.
+    let nvidia = || Cuda::open().and_then(|device| cuda::nvrtc_found().map(|()| device));
+    Ok(match how {
+        Gpu::Cuda => Box::new(Cuda::open()?.fuse(fused)),
+        Gpu::Opencl => Box::new(OpenCl::open()?.fuse(fused)),
+        Gpu::Auto => match nvidia() {
+            Ok(device) => Box::new(device.fuse(fused)),
+            Err(no_cuda) => match OpenCl::open() {
+                Ok(device) => Box::new(device.fuse(fused)),
+                Err(no_opencl) => {
+                    anyhow::bail!("no GPU to run on. CUDA: {no_cuda:#}. OpenCL: {no_opencl:#}")
+                }
+            },
+        },
+    })
+}
+
+/// What `--gpu` answers elsewhere.
+#[cfg(not(unix))]
+const NOT_HERE: &str = "--gpu finds a GPU's driver as Unix systems load libraries; not here";
+
+/// Runs `sim` on this machine's GPU (`run --gpu`), reached as `how` says, with fused
+/// multiply-adds if `fma`.
+#[cfg(unix)]
+fn run_on_gpu(sim: &mut Simulation, out: &Path, how: Gpu, fma: bool, progress: bool) -> Result<()> {
+    vibe_rations::cuda::run(sim, open_gpu(how, fuses(fma))?, Some(out), progress)
 }
 
 #[cfg(not(unix))]
-fn run_on_gpu(_: &mut Simulation, _: &Path, _: bool) -> Result<()> {
-    anyhow::bail!("--gpu finds the NVIDIA driver as Unix systems load libraries; not here")
+fn run_on_gpu(_: &mut Simulation, _: &Path, _: Gpu, _: bool, _: bool) -> Result<()> {
+    anyhow::bail!(NOT_HERE)
+}
+
+/// The gradient of `sim` on this machine's GPU (`gradient --gpu`), reached as `how` says.
+#[cfg(unix)]
+fn gradient_on_gpu(
+    sim: &mut Simulation,
+    adjoint_source: impl FnOnce(&Receivers) -> Result<(f64, Vec<Vec<f32>>)>,
+    how: Gpu,
+) -> Result<vibe_rations::gradient::Run> {
+    let device = open_gpu(how, fuses(false))?;
+    eprintln!("device    {}", device.name());
+    vibe_rations::cuda::gradient(sim, adjoint_source, None, device)
+}
+
+#[cfg(not(unix))]
+fn gradient_on_gpu(
+    _: &mut Simulation,
+    _: impl FnOnce(&Receivers) -> Result<(f64, Vec<Vec<f32>>)>,
+    _: Gpu,
+) -> Result<vibe_rations::gradient::Run> {
+    anyhow::bail!(NOT_HERE)
+}
+
+/// An inversion's runs on this machine's GPU, each opening it afresh (`invert --gpu`).
+#[cfg(unix)]
+fn gpu_compute(how: Gpu) -> Result<Compute> {
+    // A function for each way, since an inversion keeps a function and nothing with it.
+    fn auto() -> Result<Card> {
+        open_gpu(Gpu::Auto, fuses(false))
+    }
+    fn cuda() -> Result<Card> {
+        open_gpu(Gpu::Cuda, fuses(false))
+    }
+    fn opencl() -> Result<Card> {
+        open_gpu(Gpu::Opencl, fuses(false))
+    }
+    Ok(Compute::Device(match how {
+        Gpu::Auto => auto,
+        Gpu::Cuda => cuda,
+        Gpu::Opencl => opencl,
+    }))
+}
+
+#[cfg(not(unix))]
+fn gpu_compute(_: Gpu) -> Result<Compute> {
+    anyhow::bail!(NOT_HERE)
+}
+
+/// Which worker took each shot since the last time, and how long it took, for an inversion
+/// spread over several (by their places in the list printed at the start).
+fn print_shots(inversion: &Inversion) {
+    let taken = inversion.shots_taken();
+    for kind in ["gradient", "forward"] {
+        let line: Vec<String> = taken
+            .iter()
+            .filter(|t| t.kind == kind)
+            .map(|t| format!("{}:w{} {:.1}s", t.shot, t.worker, t.seconds))
+            .collect();
+        if !line.is_empty() {
+            eprintln!("  {kind} shots  {}", line.join("  "));
+        }
+    }
 }
 
 fn report(sim: &Simulation) {

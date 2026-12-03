@@ -3,7 +3,7 @@
 //! check them against the real parser.
 
 use anyhow::{Result, ensure};
-use clap::{Parser, Subcommand};
+use clap::{Parser, Subcommand, ValueEnum};
 use std::path::PathBuf;
 
 use crate::gradient::Strategy;
@@ -47,10 +47,26 @@ pub enum Command {
         /// directory, as an inversion takes them.
         #[arg(long, conflicts_with = "remote")]
         shots: bool,
-        /// Step it on this machine's NVIDIA GPU instead of its CPU, with the same results bit
-        /// for bit. Needs the NVIDIA driver and CUDA's run-time compiler (libnvrtc).
+        /// Step it on this machine's GPU instead of its CPU, with the same results bit for
+        /// bit: through CUDA (--gpu=cuda: an NVIDIA GPU, its driver and CUDA's run-time
+        /// compiler, libnvrtc) or OpenCL (--gpu=opencl: any GPU whose driver brings OpenCL).
+        /// --gpu alone takes CUDA where it is, else OpenCL.
+        #[arg(
+            long,
+            value_enum,
+            value_name = "HOW",
+            num_args = 0..=1,
+            require_equals = true,
+            default_missing_value = "auto",
+            conflicts_with = "remote"
+        )]
+        gpu: Option<Gpu>,
+        /// Step with fused multiply-adds, a product and the sum it feeds rounded once instead
+        /// of twice: on the CPU where it has them (x86-64 with AVX2 and FMA, 64-bit ARM), with
+        /// --gpu on the card. The results are then close to the default's, no longer the same
+        /// bit for bit.
         #[arg(long, conflicts_with = "remote")]
-        gpu: bool,
+        fma: bool,
     },
     /// Keep simulations for clients that come and go: the command line's `--remote` and the
     /// web page. Listens on localhost only by default; reach it through an SSH tunnel.
@@ -105,6 +121,44 @@ pub enum Command {
         /// Where to write results, instead of the configuration's [output] dir.
         #[arg(long)]
         out: Option<PathBuf>,
+        /// Step the forward and gradient runs on this machine's GPU, with the same results
+        /// bit for bit, through CUDA or OpenCL as `run --gpu` takes them
+        /// (`VIBE_RATIONS_SIMD=fma` lets the card fuse products into sums, and then they
+        /// differ). Gradients replay checkpoints, whatever `reconstruct` says.
+        #[arg(
+            long,
+            value_enum,
+            value_name = "HOW",
+            num_args = 0..=1,
+            require_equals = true,
+            default_missing_value = "auto"
+        )]
+        gpu: Option<Gpu>,
+        /// With --gpu: the CPU takes shots too, each worker the next shot whenever it is
+        /// free, on a pool of threads that leaves the GPU one. The results are the same bit
+        /// for bit; every gradient run then replays checkpoints.
+        #[arg(long, requires = "gpu")]
+        cpu: bool,
+        /// A shell command that starts `vibe-rations worker` on another machine, such as
+        /// `ssh noether /srv/data/bin/vibe-rations worker --gpu`, to take shots as well
+        /// (repeat it for more). It must be built from the same code; its runs are this
+        /// machine's bit for bit only if it sets them up alike (the same maths library).
+        #[arg(long, value_name = "COMMAND")]
+        worker: Vec<String>,
+    },
+    /// Take shots of an inversion run elsewhere (`invert --worker`), reading jobs on standard
+    /// input and answering on standard output, until the input ends.
+    Worker {
+        /// Step the runs on this machine's GPU, as `invert --gpu` does.
+        #[arg(
+            long,
+            value_enum,
+            value_name = "HOW",
+            num_args = 0..=1,
+            require_equals = true,
+            default_missing_value = "auto"
+        )]
+        gpu: Option<Gpu>,
     },
     /// The gradient of the L2 misfit to observed traces with respect to vp, vs and ρ.
     ///
@@ -128,6 +182,18 @@ pub enum Command {
         balance: bool,
         #[command(flatten)]
         strategy: StrategyArgs,
+        /// Step it on this machine's GPU, with the same results bit for bit, through CUDA or
+        /// OpenCL as `run --gpu` takes them; it replays checkpoints.
+        #[arg(
+            long,
+            value_enum,
+            value_name = "HOW",
+            num_args = 0..=1,
+            require_equals = true,
+            default_missing_value = "auto",
+            conflicts_with_all = ["reconstruct", "surface"]
+        )]
+        gpu: Option<Gpu>,
     },
     /// Make model files from a 2D section: SEG-Y files of vp, vs and ρ, a trace per x position
     /// and a sample per depth, the first at the surface.
@@ -198,6 +264,17 @@ pub enum Command {
         #[command(flatten)]
         strategy: StrategyArgs,
     },
+}
+
+/// How `--gpu` reaches the GPU.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, ValueEnum)]
+pub enum Gpu {
+    /// CUDA where it is, else OpenCL.
+    Auto,
+    /// An NVIDIA GPU through its driver, the kernels compiled by NVRTC.
+    Cuda,
+    /// Any GPU through its OpenCL driver.
+    Opencl,
 }
 
 /// How a gradient run gets the forward wavefield back.

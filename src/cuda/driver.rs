@@ -23,10 +23,6 @@ const RTLD_NOW: c_int = 2;
 /// The environment variable that names NVRTC's library, where the loader wouldn't find it.
 pub const NVRTC_VARIABLE: &str = "VIBE_RATIONS_NVRTC";
 
-/// The environment variable that lets the GPU fuse products into sums (`on`): faster perhaps,
-/// but no longer the CPU's results bit for bit.
-pub const FMAD_VARIABLE: &str = "VIBE_RATIONS_CUDA_FMAD";
-
 /// A shared library opened at run time. It stays open for the life of the process: closing
 /// the driver's library under it is not worth the risk.
 pub(super) struct Library {
@@ -200,29 +196,25 @@ impl Cuda {
         let name = unsafe { CStr::from_ptr(name.as_ptr()) }
             .to_string_lossy()
             .into_owned();
-        let fused = matches!(
-            std::env::var(FMAD_VARIABLE).as_deref().map(str::trim),
-            Ok("on" | "true" | "1")
-        );
         Ok(Self {
             api,
             context,
             functions: None,
             name,
             capability,
-            fused,
+            fused: false,
             compiler: String::new(),
         })
     }
 
-    /// Whether the kernels may fuse products into sums ([`FMAD_VARIABLE`]): then the results
-    /// are no longer the CPU's bit for bit.
+    /// Whether the kernels may fuse products into sums ([`Cuda::fuse`]).
     pub fn fused(&self) -> bool {
         self.fused
     }
 
-    /// Lets the kernels fuse products into sums, or not, whatever [`FMAD_VARIABLE`] says.
-    /// Before the kernels are compiled.
+    /// Lets the compiler fuse the kernels' products into sums, each rounded once instead of
+    /// twice (`run --gpu --fma`), or not, as a device is opened. Fused, the results are no
+    /// longer the CPU's bit for bit. Before the kernels are compiled.
     pub fn fuse(mut self, on: bool) -> Self {
         self.fused = on;
         self
@@ -264,7 +256,7 @@ impl Device for Cuda {
             format!("--fmad={}", self.fused),
             format!("-DSTENCIL_L={half_length}"),
         ];
-        let (ptx, version) = compile(KERNELS, &options)?;
+        let (ptx, version) = compiled(&options)?;
         self.compiler = version;
         let mut module = null_mut();
         let mut functions = [null_mut(); Kernel::ALL.len()];
@@ -403,9 +395,8 @@ impl Compiler {
     }
 }
 
-/// Compiles CUDA C `source` with NVRTC to PTX, the GPU's assembly, as text ending in a NUL,
-/// with NVRTC's version: what the driver then compiles for its GPU. It needs no GPU.
-pub fn compile(source: &str, options: &[String]) -> Result<(Vec<u8>, String)> {
+/// NVRTC's library, opened.
+fn nvrtc() -> Result<Library> {
     let names = match std::env::var(NVRTC_VARIABLE) {
         Ok(path) if !path.trim().is_empty() => vec![path],
         _ => [
@@ -417,11 +408,36 @@ pub fn compile(source: &str, options: &[String]) -> Result<(Vec<u8>, String)> {
         .map(String::from)
         .to_vec(),
     };
-    let l = Library::open(&names).with_context(|| {
+    Library::open(&names).with_context(|| {
         format!(
             "no NVRTC here to compile the kernels (CUDA's libnvrtc; {NVRTC_VARIABLE} can name it)"
         )
-    })?;
+    })
+}
+
+/// Whether NVRTC is here to compile the kernels for CUDA; the error says what is missing.
+pub fn nvrtc_found() -> Result<()> {
+    nvrtc().map(|_| ())
+}
+
+/// The kernels compiled with `options`, compiled once in a process: an inversion opens the
+/// GPU for every run, and NVRTC takes a good part of a second.
+fn compiled(options: &[String]) -> Result<(Vec<u8>, String)> {
+    type Done = (Vec<String>, (Vec<u8>, String));
+    static DONE: std::sync::Mutex<Vec<Done>> = std::sync::Mutex::new(Vec::new());
+    let mut done = DONE.lock().unwrap_or_else(|e| e.into_inner());
+    if let Some((_, ptx)) = done.iter().find(|(o, _)| o == options) {
+        return Ok(ptx.clone());
+    }
+    let ptx = compile(KERNELS, options)?;
+    done.push((options.to_vec(), ptx.clone()));
+    Ok(ptx)
+}
+
+/// Compiles CUDA C `source` with NVRTC to PTX, the GPU's assembly, as text ending in a NUL,
+/// with NVRTC's version: what the driver then compiles for its GPU. It needs no GPU.
+pub fn compile(source: &str, options: &[String]) -> Result<(Vec<u8>, String)> {
+    let l = nvrtc()?;
     // SAFETY (all): each type is the function's in nvrtc.h.
     let c = unsafe {
         Compiler {
