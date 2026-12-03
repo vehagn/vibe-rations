@@ -116,11 +116,15 @@ solver…". Check:
   (points per wavelength against the minimum, `#plan-ppw`, a badge enough / just enough /
   too coarse; `#plan-dt` as a share of the stable step; `#plan-steps`; the waves; the grid),
   Memory (a bar per place, `data-place` browser, server, machine, gpu, red over its room;
-  the browser's a forward run, said so under another way; no GPU for a Mac or the dev
-  container), Time (`#plan-time-text`, on the profile chosen), Disk (what the way chosen
+  the browser's a forward run, said so under another way; the GPU's what the way chosen
+  holds there, `gpu_device` of `memory`, `gradient` or `invert`, its note saying which
+  (`onGpu`), none where the commands take the CPU: no GPU chosen, the dev container, a
+  gradient rebuilt backwards, a gradient or inversion on a Mac), Time (`#plan-time-text`, on the profile chosen), Disk (what the way chosen
   writes, `written`: a forward run's files, once or per shot, a gradient's arrays besides,
-  or the model an inversion ends with; and what comes back from another machine); the Run (mode), Where (target), Machine (host) and
-  Timed on (profile) choices and the file and flags, kept in localStorage; the steps by
+  or the model an inversion ends with; and what comes back from another machine); the Run (mode), Where (target), GPU
+  (`#plan-gpu`: none, auto, cuda, opencl; hidden for the dev container), the CPU beside it
+  (`#plan-cpu`, `invert --gpu --cpu`, shown for an inversion on a GPU), Machine (host) and
+  Timed on (profile) choices (a row each on a phone, every option's text fitting its select) and the file and flags, kept in localStorage; the steps by
   group with Copy buttons (each named for its step, `aria-label` "Copy: …"), "by hand" on
   those a script leaves out, warnings under them, and
   Copy all as script (where the page may not write the clipboard, an origin that isn't
@@ -165,8 +169,9 @@ just web-e2e       # those, then the page in headless Chromium (about 1.5 min)
   `web/dist/pkg` with `initSync` and pins what `readSettings`, `commands`, `forwardPart`,
   `withInversionOf`, `to2d`, `to3d`, `truthAcross`, `ticks`, `colourMaps`, `lut`, `describe`, `sizeOf`,
   `plan` (memory::Preview's keys, a grid past 32 bits of nodes, model files from bytes),
-  `profiles` and `estimateTime` (their keys, a time in s, min or h), `commands` (steps,
-  --gpu over SSH), `bundle` (its pieces, the model files left to the page; a zip's names, a
+  `profiles` and `estimateTime` (their keys, `doubles`, `apple-gpu`, a time in s, min or h,
+  a GPU inversion's notes and `--cpu`'s), `commands` (steps, --gpu over SSH,
+  `invert --gpu=opencl`), `bundle` (its pieces, the model files left to the page; a zip's names, a
   model file missing),
   `Simulator.estimateMemory` (and `browserMemory`, the same from a plan) and a stepped `Simulator` (its sections and gathers in each
   colour map; its section's values and the model under them, which `colourSection` colours
@@ -252,8 +257,13 @@ just web-e2e       # those, then the page in headless Chromium (about 1.5 min)
   the peak; it has been bit for bit, 0 apart.
 - `web/e2e/plan.test.mjs` checks the Plan tab: Marmousi2's central part typed 1601 nodes
   across y (4.7 GiB, not applied) turns the memory line red yet shows its dt, steps and
-  points per wavelength; Over SSH, on a GPU gives `--gpu` in `tmux new -d`, and no place or
-  mode gives a line with `--remote` and `--gpu` or `--shots`; the time reads in s, min or
+  points per wavelength; Over SSH with any GPU gives `--gpu` in `tmux new -d` (a saved
+  `ssh-gpu` place reads so), and no place or mode gives a line with `--remote` and `--gpu`
+  or `--shots`; on a GPU a gradient and an inversion step there too (`--gpu=cuda`,
+  `invert --gpu --cpu`, the GPU bar's notes, a gradient's amount not a forward run's), a
+  gradient rebuilt backwards on the CPU, a Mac's inversion on its CPU with no GPU bar, and
+  the dev container without a GPU choice; no step says `--gpu` takes forward runs only; on a
+  phone (412 px light, 360 px dark) the choices take a row each and every option fits; the time reads in s, min or
   h, never 60 min or more nor 90 s or more, and hours for a long run; Copy all as script
   (clipboard permissions) holds the script steps as lines and the by-hand ones as comments,
   each Copy button named for its step; and on `http://planbox.test` (no secure context) a
@@ -567,9 +577,11 @@ util.js's `writeText` only when their text changes; the status dot's pulse stops
   `script` ("Copy all as script": the steps as a bash script, `settings::script`, run.sh's
   formatting). Its choices: mode (run, shots with more than one source, a gradient by
   strategy, the inversion with `[inversion]`), target (here, mac, devcontainer, server,
-  ssh, ssh-gpu: commands()'s with `gpu`), the host typed (`vibe-rations.command-target`),
-  the profile (each target's own until another is chosen: workstation, apple-laptop,
-  devcontainer, gpu), threads, out, observed (a gradient's traces, offered for the gradient
+  ssh; a saved `ssh-gpu` reads as ssh with any GPU), the GPU (`gpu`: none, auto, cuda,
+  opencl, commands()'s `gpu`), the CPU beside it (`cpu`, an inversion's), the host typed
+  (`vibe-rations.command-target`), the profile (each place's own, its GPU's when one is
+  chosen, until another is chosen: workstation, apple-laptop, devcontainer, gpu, apple-gpu
+  for a Mac's), threads, out, observed (a gradient's traces, offered for the gradient
   modes; untyped, `mode` has no `observed`), quiet, keep awake (a Mac's); the target's `ram`,
   `cores` and `gpu_memory` are the profile's, so the run step warns of more memory than it
   has. "This browser" is a profile of its own: the speeds a 3D run here reached unpaced,
@@ -579,13 +591,21 @@ util.js's `writeText` only when their text changes; the status dot's pulse stops
   sidebar widens to 440 px while the tab is open.
 - **The commands** (`commands(input)` in config.js; `settings::commands`): steps `{group,
   what, command, warning?, script}` grouped prepare, plan, run, follow, fetch, for a mode
-  (run, shots, gradient by strategy, invert) and a target (here, mac, devcontainer, server,
-  ssh; host, port, gpu, gpu_memory, ram, cores, dir), with example (the configuration is an
+  (run, shots, gradient by strategy, invert with `cpu`) and a target (here, mac,
+  devcontainer, server, ssh; host, port, gpu (`settings::Gpu`: none, auto, cuda, opencl; a
+  boolean reads as none or auto), gpu_memory, ram, cores, dir), with example (the configuration is an
   example as served, `hooks.exampleText(file) === hooks.text()`: a Mac and the dev container
   run from the checkout's root, so it is `examples/<file>` there; without it their plan step
   says to put the file there; a bundle drops it), threads, out, quiet, keep_awake,
   run (a run on the server to follow), files (to copy over SSH), truth (a synthetic
-  inversion) and plan (memory warnings on the run step). `--gpu` and `--shots` conflict with
+  inversion) and plan (memory warnings on the run step: the machine's, and the GPU's for
+  the way chosen). The GPU's flag (`--gpu`, `--gpu=cuda`, `--gpu=opencl`) goes on run, shots,
+  gradient and invert lines alike, with `--cpu` on `invert --gpu` when asked (no `--worker`:
+  the page invents no hosts); where main's code would refuse it or not take the card the
+  line runs on the CPU and a warning says why (`on_the_gpu`: the dev container, CUDA on a
+  Mac, a gradient or inversion on a Mac's GPU, which has no doubles, a gradient rebuilt
+  backwards, since a GPU's replays checkpoints); an inversion that reconstructs is told the
+  GPU replays checkpoints whatever reconstruct says. `--gpu` and `--shots` conflict with
   `--remote` (clap), so they, gradients and inversions go to a server over SSH in tmux. Over
   SSH the configuration goes to the top of the run's directory there (`rsync -aR dir/./file`,
   its model files `dir/./m/vp.npy`, `./` dropped: `normal`), is planned there, and runs in
@@ -636,12 +656,19 @@ util.js's `writeText` only when their text changes; the status dot's pulse stops
   and a gradient per shot per iteration), at the profile's speed scaled to the run's order
   (`order_speed`: 220/160/130/105 Mcell/s at orders 4/8/12/16), capped at 30–70 on 2D grids,
   plus 0.2 s and 0.18 µs a node to set each run up on a CPU (an inversion's runs inside it
-  too), and 1 s, 0.18 µs a node and 0.33 s for a GPU's start for a forward run on a GPU. A
-  GPU profile steps forward runs only; gradients and inversions use its CPU's speed. The page
-  may pass its own profile (the speed it measured here). Tests: the central Marmousi2
-  inversion's 40 minutes and the whole section's 68–69 s forward run on the dev container,
-  and the sphere's synthetic pair on a cloud container (0.4 s for the truth's shots, 11 s to
-  invert).
+  too), and 1 s, 0.18 µs a node and 0.33 s for a GPU's start for a forward run on a GPU. On a
+  GPU profile a gradient takes 5.0–6.1 of its forward runs' time (`GPU_GRADIENT_RUNS`, the
+  research log's "Shots spread over workers and machines" and "Inversions on a GPU"), and an
+  inversion's gradients and probes are there too, its receivers' runs on the CPU beside it;
+  with `cpu` the shots fall greedily as `invert --gpu --cpu` gives them (`spread`, the CPU
+  `shots::CPU_SLOWER` = 4 times slower), each round as long as its slower side. A gradient
+  rebuilt backwards, or one on a profile without `doubles` (`apple-gpu`, the M1 Max's OpenCL
+  682–700 Mcell/s), takes the host's speed (`host_speed`). The page may pass its own profile
+  (the speed it measured here). Tests: the central Marmousi2 inversion's 40 minutes and the
+  whole section's 68–69 s forward run on the dev container, the sphere's synthetic pair on a
+  cloud container (0.4 s for the truth's shots, 11 s to invert), and on a GPU the central
+  part's 30 iterations (1 h 34 min), 3 iterations (10:23, 8:11 with `--cpu`) and gradient
+  (30.3–31.5 s) as the log timed them.
 - **The list of examples** reads `exampleTitle(file) · formatCount(nodes) nodes · memory`
   (util.js; `sizeOf` in config.js, `size` in `web/src/lib.rs`): the texts are fetched one at a
   time after the first set-up (not in the page load's burst, which a busy `vibe-rations

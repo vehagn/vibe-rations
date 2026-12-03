@@ -187,18 +187,26 @@ The configuration's TOML is the whole story, and four tabs work on it:
   per shortest wavelength against the minimum for its order and coefficients, the time step
   as a share of the stable one, the steps, the waves and the grid), **Memory** (a bar for
   each place it could run: this browser (a forward run, as the page sets it up), the page's
-  run server, the machine chosen, a GPU's 8 GiB for forward runs where the place can have
-  one; red where it doesn't fit), **Time** (a range on the machine chosen:
-  a workstation CPU, the dev container, an Apple-silicon laptop, a consumer GPU, or this
-  browser at the speed its own 3D runs reached, kept per thread count) and **Disk** (what
+  run server, the machine chosen, and the GPU chosen with what the way chosen holds on it
+  (a forward run's wavefield, a gradient's forward and adjoint runs, an inversion's gradient
+  a shot at a time); red where it doesn't fit), **Time** (a range on the machine chosen:
+  a workstation CPU, the dev container, an Apple-silicon laptop, a consumer GPU through CUDA
+  or OpenCL, an Apple-silicon laptop's GPU through OpenCL, or this browser at the speed its
+  own 3D runs reached, kept per thread count; a gradient on a GPU taking 5.0–6.1 of its
+  forward runs' time, as the research log measured, and `invert --gpu --cpu` giving the CPU
+  its share of the shots at its measured 4 times slower) and **Disk** (what
   the way chosen writes: a forward run's files, once or per shot, with a gradient's three
   arrays, or the model an inversion ends with; and what comes back from another machine).
   Choose the way to run it
   (a forward run, each source as a shot, a gradient by strategy, the inversion) and where
   (this computer, a Mac natively under `caffeinate -i`, the dev container, a run server,
-  over SSH in `tmux`, over SSH on a GPU), and it lists the steps, grouped prepare, plan,
-  run, follow and fetch, each with a Copy button and its warnings (more memory than the
-  machine has, `--gpu` taking forward runs only), and copies them all as a bash script.
+  over SSH in `tmux`) and the GPU (none, any, NVIDIA's through CUDA, any through OpenCL:
+  `--gpu`, `--gpu=cuda`, `--gpu=opencl`, on forward runs, gradients and inversions alike,
+  and for an inversion the CPU taking shots beside it, `invert --gpu --cpu`), and it lists
+  the steps, grouped prepare, plan, run, follow and fetch, each with a Copy button and its
+  warnings (more memory than the machine or the GPU has, a gradient rebuilt backwards
+  stepping on the CPU since the GPU replays checkpoints, a Mac's GPU taking forward runs
+  only, having no double precision), and copies them all as a bash script.
   `--gpu`, `--shots`, gradients and inversions can't go through a run server, so for one
   they go over SSH. Over SSH the configuration is copied to the top of the run's directory
   there (`vibe-rations/<name>`), its model files at their paths beside it, and planned there
@@ -445,6 +453,7 @@ memory     170 MiB  run
           2.44 GiB  gradient --reconstruct
                  –  gradient --surface: refused, the surface 4 nodes in from the layers leaves no room inside along y
            215 MiB  run --gpu: on the GPU, at most
+          2.16 GiB  gradient --gpu: on the GPU, at most
             15 GiB  available now
 disk      8.61 MiB  run writes, at most: traces 3.11 MiB, gathers 2.34 MiB, snapshots 3.16 MiB, run.json 1.96 KiB
 ```
@@ -455,7 +464,10 @@ has no figure but says why, as above: a surface with no room inside the layers (
 and Marmousi2's thin slices), or an `[inversion]` that `invert` refuses (the run itself takes
 no notice of it). On the GPU the run holds
 its wavefield, material and layers there, and up to 64 MiB of the receivers' readings before
-it fetches them. The traces' and `.npy` snapshots' sizes are exact; PNGs are counted
+it fetches them; a gradient there adds the adjoint run, the strains it correlates and the
+checkpoints' few segments it replays, and `invert --gpu` holds one shot's gradient at a time
+(`invert --gpu: on the GPU, a shot at a time`). Those are counted byte for byte against the
+GPU's kernels run on the CPU; what a card's driver adds on top can't be tested without one. The traces' and `.npy` snapshots' sizes are exact; PNGs are counted
 uncompressed, which they seldom come near. `--json` prints it all for programs
 (`memory::Preview`): the web page's plan and the server's `POST /api/plan` give the same.
 `check` is unchanged: it sets the run up, and so refuses one larger than the machine.
