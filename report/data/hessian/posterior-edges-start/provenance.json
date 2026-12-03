@@ -2,20 +2,21 @@
   "experiment": "hessian/posterior-edges-start",
   "title": "Error bars and cross-talk from the Hessian: every side, at the start",
   "tier": "heavy",
-  "commit": "ca7b77e09e6293c27da5a5b0e043f06682e91772",
-  "commit_date": "2026-12-02T10:16:19Z",
+  "commit": "5b893bbf491cfd9df59660adfe06ae833e48dbf3",
+  "commit_date": "2026-12-03T08:06:05+01:00",
   "dirty": [],
   "sources": {
     "src": "c34adef81ffa77caa8da7daeee723bbc5979aaf0",
     "Cargo.toml": "ba6a5938932989d0bd44503b44c3337394835fd5",
     "Cargo.lock": "baae44c805479602680493328009c714cf16981e",
     "rust-toolchain.toml": "16b999867609bbdf6a9de66fae29f9460fc9ec8b",
-    "report/experiments/hessian/posterior-edges-start.toml": "46d083ba7e33487623b75cf946746015aaae6249",
-    "tests/hessian_posterior.rs": "066d17cb592bb03ef6f6a5cfa254a0aa55086d2e",
-    "report/experiments/hessian/posterior.py": "d71793ab7f4db3d0722bf77401bdf47852164325",
+    "report/experiments/hessian/posterior-edges-start.toml": "d68037392f66a11c6050ae0114903435dea2bff8",
+    "tests/hessian_posterior.rs": "98ea7078ebfa91cbcc114f5ea3fe03be770ed71d",
+    "tests/posterior": "b5c3331f0bbc88300d051aff8f07f5cda8183283",
+    "report/experiments/hessian/posterior.py": "c6f15698b9fe6a5137c2d35c71e7dfe18eb72015",
     "report/reportlib": "33025e56347e91e721448b667d40a67e87b3cabf"
   },
-  "date": "2026-12-02T13:48:58Z",
+  "date": "2026-12-03T10:22:39Z",
   "machine": {
     "label": "M1 Max",
     "cpu": "Apple M1 Max",
@@ -28,14 +29,14 @@
   "commands": [
     {
       "run": "python3 report/experiments/hessian/posterior.py run report/build/raw/hessian/posterior-edges-start 0 edges_start",
-      "seconds": 12068.2
+      "seconds": 11763.5
     },
     {
       "run": "python3 report/experiments/hessian/posterior.py reduce report/build/raw/hessian/posterior-edges-start report/data/hessian/posterior-edges-start edges_start",
       "seconds": 0.6
     }
   ],
-  "seconds": 12068.8,
+  "seconds": 11764.1,
   "files": {
     "corr-edges_start-1-vp-rho.png": {
       "bytes": 8494,
@@ -154,8 +155,8 @@
       "sha256": "828f01b6d490683335168c3e75f2fc8ccd7836cafb2a537bc22e99fac80487ab"
     },
     "nystrom-edges_start.csv": {
-      "bytes": 501,
-      "sha256": "ad13fafd7d2b3fe27d70133332a37e4992bec8e6547cbe410112b5e04a9f308a"
+      "bytes": 499,
+      "sha256": "daa3361fa36b3b5d26888c10440cfb0912d2d0219eb7826d16ad2e1db35014b6"
     },
     "resolved-edges-1-rho.png": {
       "bytes": 12243,
@@ -303,7 +304,7 @@
     },
     "values.json": {
       "bytes": 6543,
-      "sha256": "392c15ca3e2d685c9987df995172208c6ee2bd1bde4c5d188357e6b11a432acc"
+      "sha256": "a5882d624ff237622ab991603e4f7df5ba609cbf8262d4c6f1a3503eb547d40e"
     }
   }
 }
