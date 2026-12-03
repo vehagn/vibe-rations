@@ -118,7 +118,7 @@ export function pageErrors(page, allow = null) {
   page.on("response", (r) => {
     if (r.status() >= 400 && !(r.status() === 404 && expected(r.url()))) add(`HTTP ${r.status()} ${r.url()}`);
   });
-  page.on("requestfailed", (r) => add(`request failed: ${r.url()} ${r.failure()?.errorText}`));
+  page.on("requestfailed", (r) => add(`request failed: ${r.method()} ${r.url()} ${r.failure()?.errorText}`));
   return errors;
 }
 
