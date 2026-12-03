@@ -539,9 +539,11 @@ fn runs_outlast_their_clients_and_the_server() {
             .as_str()
             .unwrap()
             .to_string();
+        let (code, body) = call("DELETE", &format!("{u}/api/runs/{deleted}"), "");
+        assert_eq!(code, 200, "{body}");
         assert_eq!(
-            call("DELETE", &format!("{u}/api/runs/{deleted}"), "").0,
-            204
+            serde_json::from_str::<serde_json::Value>(&body).unwrap()["deleted"],
+            deleted.as_str()
         );
         assert!(!data.join(&deleted).exists());
         assert_eq!(call("GET", &format!("{u}/api/runs/nonesuch"), "").0, 404);

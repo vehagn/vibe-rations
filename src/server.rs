@@ -28,7 +28,8 @@
 //! GET    /api/runs/ID/files/PATH          one of them back
 //! POST   /api/runs/ID/start?paused=B      sets it up (allocating), then runs it or holds it
 //! POST   /api/runs/ID/pause, …/resume
-//! DELETE /api/runs/ID                     stops it and deletes it with its files
+//! DELETE /api/runs/ID                     stops it and deletes it with its files; answers
+//!                                         {"deleted": ID}
 //! GET    /api/runs/ID/section?field=F&plane=P&index=I&gain=G&map=K   PNG, with an X-Clip
 //!                                         header; K is a colour map, classic (the default),
 //!                                         dark or grey (`image::Map`), as for the next two
@@ -538,7 +539,6 @@ enum Reply {
     Page(File, &'static str, String),
     /// The page's file the client has, by its ETag.
     NotModified(String),
-    Empty,
 }
 
 fn handle(server: &Server, mut request: Request) {
@@ -559,7 +559,6 @@ fn handle(server: &Server, mut request: Request) {
     let reply = guarded(|| route(server, &method, &parts, &query, &mut request));
     if server.log {
         let code = match &reply {
-            Ok(Reply::Empty) => 204,
             Ok(Reply::NotModified(_)) => 304,
             Ok(_) => 200,
             Err(Error(code, _)) => *code,
@@ -593,7 +592,6 @@ fn handle(server: &Server, mut request: Request) {
             }
             request.respond(response)
         }
-        Ok(Reply::Empty) => respond(request, 204, "text/plain", vec![], vec![]),
         Err(Error(code, message)) => respond(
             request,
             code,
@@ -704,7 +702,10 @@ fn route(
             st.pictures = None;
             drop(st);
             fs::remove_dir_all(&run.dir).map_err(internal)?;
-            Ok(Reply::Empty)
+            // An answer with a body: answered 204 with none, the API's only such answer, the
+            // page's DELETE was reported aborted (net::ERR_ABORTED) by Chromium on GitHub's
+            // runners in every test that made one, and never here.
+            Ok(Reply::Json(serde_json::json!({ "deleted": id })))
         }
         (Put, ["api", "runs", id, "files", rest @ ..]) => {
             upload(&*find(server, id)?, &rest.join("/"), request).map(|s| json(&s))
@@ -1477,7 +1478,10 @@ mod tests {
             Err(Error(500, m)) => assert!(m.contains("plane 3 is wrong"), "{m}"),
             _ => panic!("a panic should answer 500"),
         }
-        assert!(matches!(guarded(|| Ok(Reply::Empty)), Ok(Reply::Empty)));
+        assert!(matches!(
+            guarded(|| Ok(Reply::NotModified("x".into()))),
+            Ok(Reply::NotModified(_))
+        ));
     }
 
     /// A panic while a request holds a run's wavefield poisons its lock: the run still steps

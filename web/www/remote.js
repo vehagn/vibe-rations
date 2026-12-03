@@ -39,6 +39,9 @@ const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 
 const json = async (method, path, body) => (await call(method, path, body)).json();
 const run = (id, rest = "") => `/api/runs/${encodeURIComponent(id)}${rest}`;
+/// Deletes a run, without waiting: nothing follows from the answer, which is read all the
+/// same, so the browser doesn't drop the request on its way.
+const remove = (id) => json("DELETE", run(id)).catch(() => {});
 
 export class RemoteSolver {
   constructor() {
@@ -156,7 +159,7 @@ export class RemoteSolver {
 
   /// Deletes the run this page set up if it never ran, so trying configurations leaves nothing.
   forget() {
-    if (this.id && this.unstarted) call("DELETE", run(this.id)).catch(() => {});
+    if (this.id && this.unstarted) remove(this.id);
     this.id = null;
     this.unstarted = false;
   }
@@ -170,7 +173,7 @@ export class RemoteSolver {
     const replaced = () => mine !== this.loads;
     try {
       const created = await json("POST", `/api/runs?name=${encodeURIComponent(name ?? "page.toml")}`, toml);
-      if (replaced()) return call("DELETE", run(created.id)).catch(() => {});
+      if (replaced()) return remove(created.id);
       this.id = created.id;
       this.unstarted = true;
       // The model files it names, as the browser's solver takes them (files.js: the
