@@ -1,0 +1,19 @@
+# Error bars and cross-talk from the Hessian on a 2D section of LOH.1 with a free surface and a
+# surface survey (tests/loh1_posterior.rs, `loh1_true`): the linearised posterior at the true
+# model, from a low-rank Gauss–Newton Hessian, by depth.
+
+# Where there is cargo: `python3 report/report.py run hessian/posterior-loh1`. On a host
+# without it, build in the dev container (`cargo build --release && cargo test --release
+# --test loh1_posterior --no-run`) and add `--no-build` with target/release first on PATH. With
+# `POSTERIOR_DEVICE=cuda` in the environment its runs step on the GPU, with the CPU's bits.
+
+title = "Error bars and cross-talk from the Hessian: LOH.1"
+tier = "heavy"
+needs = "hours on a GPU"
+depends = ["tests/loh1_posterior.rs", "tests/posterior", "report/experiments/hessian/loh1_posterior.py", "report/reportlib"]
+
+[[command]]
+run = "python3 report/experiments/hessian/loh1_posterior.py run {raw} 0"
+
+[[command]]
+run = "python3 report/experiments/hessian/loh1_posterior.py reduce {raw} {data}"

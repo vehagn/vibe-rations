@@ -1,0 +1,254 @@
+{
+  "experiment": "hessian/posterior-drawn-edges",
+  "title": "Error bars and cross-talk from the Hessian: a truth from the prior, from every side",
+  "tier": "heavy",
+  "commit": "9628ac6119f5e80487f71ef013d3aba416b77c99",
+  "commit_date": "2026-12-02T20:06:16Z",
+  "dirty": [],
+  "sources": {
+    "src": "c34adef81ffa77caa8da7daeee723bbc5979aaf0",
+    "Cargo.toml": "ba6a5938932989d0bd44503b44c3337394835fd5",
+    "Cargo.lock": "baae44c805479602680493328009c714cf16981e",
+    "rust-toolchain.toml": "16b999867609bbdf6a9de66fae29f9460fc9ec8b",
+    "report/experiments/hessian/posterior-drawn-edges.toml": "cba780accc3444fa956604a879ab55632a5bd231",
+    "tests/hessian_posterior.rs": "98ea7078ebfa91cbcc114f5ea3fe03be770ed71d",
+    "tests/posterior": "b5c3331f0bbc88300d051aff8f07f5cda8183283",
+    "report/experiments/hessian/posterior.py": "c6f15698b9fe6a5137c2d35c71e7dfe18eb72015",
+    "report/reportlib": "33025e56347e91e721448b667d40a67e87b3cabf"
+  },
+  "date": "2026-12-03T15:08:40Z",
+  "machine": {
+    "label": "noether",
+    "cpu": "Intel(R) Core(TM) i7-3770K CPU @ 3.50GHz",
+    "architecture": "x86_64",
+    "threads": 8,
+    "memory_gib": 15.6,
+    "system": "Linux 6.12.118+deb13-amd64"
+  },
+  "toolchain": "rustc 1.99.1 (58cf8f9c3 2026-10-13)",
+  "commands": [
+    {
+      "run": "python3 report/experiments/hessian/posterior.py run report/build/raw/hessian/posterior-drawn-edges 0 edges_drawn",
+      "seconds": 67984.5
+    },
+    {
+      "run": "python3 report/experiments/hessian/posterior.py reduce report/build/raw/hessian/posterior-drawn-edges report/data/hessian/posterior-drawn-edges edges_drawn",
+      "seconds": 0.9
+    }
+  ],
+  "seconds": 67985.4,
+  "files": {
+    "corr-edges_drawn-1-vp-rho.png": {
+      "bytes": 7910,
+      "sha256": "8116805acdb26af9bb1401b475f23eed269b28ee03ff99a7b370356cf885fa71"
+    },
+    "corr-edges_drawn-1-vp-vs.png": {
+      "bytes": 9261,
+      "sha256": "038340d7f1fadf7e544397f8c01119bf6bc5801232e89bcbb02454117ecfb600"
+    },
+    "corr-edges_drawn-1-vs-rho.png": {
+      "bytes": 9879,
+      "sha256": "720e5f82c01ef2aedb09cd5a5f5320bffb51d06cefc4a1d05b93e3b99749db02"
+    },
+    "corr-edges_drawn-10-vp-rho.png": {
+      "bytes": 5099,
+      "sha256": "667ab03e48bbd337654a2d230b0934df9c2defdec36797968176f899b49b9cae"
+    },
+    "corr-edges_drawn-10-vp-vs.png": {
+      "bytes": 7183,
+      "sha256": "e088179a6aed5f739c07f0a2c6ceb7e4c10ff98f0ddf6d0efef166bd8471e1d1"
+    },
+    "corr-edges_drawn-10-vs-rho.png": {
+      "bytes": 8162,
+      "sha256": "8e26da1a4709a6652ed8f01c8f3ca0b3cbba251568b669d85bbba86a5f39f560"
+    },
+    "corr-edges_drawn-100-vp-rho.png": {
+      "bytes": 3744,
+      "sha256": "1fcb926c51408def8fa78b0cf1c8239364882d6a1b2a5a649ca090807487e24e"
+    },
+    "corr-edges_drawn-100-vp-vs.png": {
+      "bytes": 4233,
+      "sha256": "c3f78e0d88c8c643286368a2507aa3dbc1cc031ef08a4c30d57ba7f32fef01fb"
+    },
+    "corr-edges_drawn-100-vs-rho.png": {
+      "bytes": 7521,
+      "sha256": "e7df50c2a0b170e7a793391ca6a88c4b48b1ddb31ed930286ca0fe65b2e37267"
+    },
+    "corr-edges_drawn-3-vp-rho.png": {
+      "bytes": 6700,
+      "sha256": "95d8c5574daacb9ba6661af47152e69268840010a7006e757bd2d3d9674d6c77"
+    },
+    "corr-edges_drawn-3-vp-vs.png": {
+      "bytes": 8792,
+      "sha256": "c1180161cbd5f8563105f4e12beb313c9313ddf95d8b3e99564d4b5f88ffe414"
+    },
+    "corr-edges_drawn-3-vs-rho.png": {
+      "bytes": 9006,
+      "sha256": "a0ca354ee5dcc3132b72f70b3b456f0a98f19154dcb290e8748ffb79dff84350"
+    },
+    "corr-edges_drawn-30-vp-rho.png": {
+      "bytes": 4182,
+      "sha256": "66a7ad21693b432d174fba4fcf09cafffcc9822c8daa7294992012642fd0f5bc"
+    },
+    "corr-edges_drawn-30-vp-vs.png": {
+      "bytes": 5438,
+      "sha256": "4c490cf2fbb0cf4b8ffe4661ea2476c3c966bf4843d9f1574cd3b98285b52b2c"
+    },
+    "corr-edges_drawn-30-vs-rho.png": {
+      "bytes": 7797,
+      "sha256": "97c8d7df4a88949b646b79d305a9211926f3eb01d89877120d0fa4f03bc00a7e"
+    },
+    "curvature-edges_drawn.csv": {
+      "bytes": 615,
+      "sha256": "33a86adabaa030316504190e4ccb86fa85d43182f1b320068ccd7809874edf32"
+    },
+    "eigen-edges_drawn-1-rho.png": {
+      "bytes": 609,
+      "sha256": "3983e484ca26ebe33d16314006f6657d9836e4a4232b4aaa6e7bc95d57aa7d0c"
+    },
+    "eigen-edges_drawn-1-vp.png": {
+      "bytes": 319,
+      "sha256": "0ee681141c682d0c368aa9eca4bd00021f30d2c05619cce3297cd06bd2c88aba"
+    },
+    "eigen-edges_drawn-1-vs.png": {
+      "bytes": 9701,
+      "sha256": "77379edde4c71861387aec1af73538394d42befc9f0c481aec8202a0affa89b9"
+    },
+    "eigen-edges_drawn-2-rho.png": {
+      "bytes": 1009,
+      "sha256": "1a6fb10953a6a9e9c1696d05770c013e3839b11a495953200df63481dd2f988d"
+    },
+    "eigen-edges_drawn-2-vp.png": {
+      "bytes": 480,
+      "sha256": "ea564da8c464ab2ac50e169bd8ca10863c3b3cc9e08b6b07991109df7cf6d001"
+    },
+    "eigen-edges_drawn-2-vs.png": {
+      "bytes": 11323,
+      "sha256": "bee00aa9d380cfddfa016ff93973584226f4ff8f6eac6e1a044616fc8c4bdefc"
+    },
+    "eigen-edges_drawn-3-rho.png": {
+      "bytes": 1204,
+      "sha256": "7d64a1212e17e1a8c3072954b6e5e7309340b2b069818a64d0e02071a9364f07"
+    },
+    "eigen-edges_drawn-3-vp.png": {
+      "bytes": 574,
+      "sha256": "98a5d09c0e1898bb62feb5835e08a7b7ccc1cf6e04ec881cf152b9a85c4ec450"
+    },
+    "eigen-edges_drawn-3-vs.png": {
+      "bytes": 12751,
+      "sha256": "e05db4cdb528cade17d753cf9aba097f70060dd02122aa5eff841804c8766049"
+    },
+    "eigen-edges_drawn-4-rho.png": {
+      "bytes": 1905,
+      "sha256": "3132d3fed39e7e693aadd30b02d7d94c7b44a2800c7cb174c548ba92f8a51ca3"
+    },
+    "eigen-edges_drawn-4-vp.png": {
+      "bytes": 972,
+      "sha256": "778d4bbcabfe3f92ee7c08c25b47dae5b17aefc371bc7714fa6b7ae0d53c8c06"
+    },
+    "eigen-edges_drawn-4-vs.png": {
+      "bytes": 12906,
+      "sha256": "609caea236314884078e5eb49eee41a988f0eeac0ed8eaf9ddd2097904114aaf"
+    },
+    "error-edges_drawn-rho.png": {
+      "bytes": 4551,
+      "sha256": "425a64a790946e3dd5a016b29ebb38ef57cb7c3a645139cfa671aa1bdb186a27"
+    },
+    "error-edges_drawn-vp.png": {
+      "bytes": 2383,
+      "sha256": "e382337910fd3dabf545d6e9dfa62008d6d57e5f1b57896d6c4938ec65294753"
+    },
+    "error-edges_drawn-vs.png": {
+      "bytes": 3970,
+      "sha256": "9fc22d366de33f5b55804720280a861030be70f85e8df242c1c822fef7292558"
+    },
+    "levels-edges_drawn.csv": {
+      "bytes": 555,
+      "sha256": "28f4990c11e4ed37b1eb09ceb29068fc8576cc0936ad732636a69c7928c48474"
+    },
+    "nystrom-edges_drawn.csv": {
+      "bytes": 497,
+      "sha256": "418a30a01b6fc3d47a42183c1f54ae438724a2832a856fa9fac1f02073ec8980"
+    },
+    "spectrum-edges_drawn.csv": {
+      "bytes": 15621,
+      "sha256": "fd9c3bf05f1ec3fd751c19ca7c875bdedbc9957ae876d6f9cde70ff81b974375"
+    },
+    "std-edges_drawn-1-rho.png": {
+      "bytes": 1523,
+      "sha256": "f9c5e1b913d8e7aacc72a5bfd6d160dd1371254d5bfa3d5d24d83c2dbbfe23d8"
+    },
+    "std-edges_drawn-1-vp.png": {
+      "bytes": 1716,
+      "sha256": "fe3f47ae727019c7c3970bf49e4ba269485982d71ba3d24f98778d0639cd1b45"
+    },
+    "std-edges_drawn-1-vs.png": {
+      "bytes": 1319,
+      "sha256": "6a7608d48ace595de70fbbb309c86a74776700e2f94eb839df354f4b0245f268"
+    },
+    "std-edges_drawn-10-rho.png": {
+      "bytes": 2777,
+      "sha256": "4050532ec9fa5c71842f0b6554fa9f43cffdf21da7ed279fb6db7e48b187118f"
+    },
+    "std-edges_drawn-10-vp.png": {
+      "bytes": 2370,
+      "sha256": "40598e85ea53c409aaf59685444c32b2f91007aab21c45a95dce08f96c2b5e87"
+    },
+    "std-edges_drawn-10-vs.png": {
+      "bytes": 1703,
+      "sha256": "f6c982765d8c579fdc4a7635a11e97b72d83bb6cffc968134043338316bb4209"
+    },
+    "std-edges_drawn-100-rho.png": {
+      "bytes": 4978,
+      "sha256": "8b2c99fc9c4ba5941d5a83f3219bbb0eedd61abbcf328b7596237bd1654bdbab"
+    },
+    "std-edges_drawn-100-vp.png": {
+      "bytes": 3469,
+      "sha256": "53673f59b92652a157fe917e67e391b85b229fcf79c7bf41e9971c7ad3a0797f"
+    },
+    "std-edges_drawn-100-vs.png": {
+      "bytes": 2751,
+      "sha256": "0aeca0eb9390ece33e9bae71b947d7d5a84ab736bb1e8c844102d2bd70ca473d"
+    },
+    "std-edges_drawn-3-rho.png": {
+      "bytes": 1848,
+      "sha256": "8c5b0315afa6b2b250ee5aa3b64ee0765126e045ba39fcfc5dcf5fb3a2b9bdb1"
+    },
+    "std-edges_drawn-3-vp.png": {
+      "bytes": 1847,
+      "sha256": "9bc8cbb6134198080c42e83fe45e511bc052b098bd08e3ae930fc54288f32283"
+    },
+    "std-edges_drawn-3-vs.png": {
+      "bytes": 1475,
+      "sha256": "cf0437da2cfd53ffc174a47cc54087b17556b208f01ebe3bf8b3486bd3efea26"
+    },
+    "std-edges_drawn-30-rho.png": {
+      "bytes": 3620,
+      "sha256": "a4b5b3bdab17f06f882cc9261f228d6ad7cc10b1cc4876f5bac4de310704c744"
+    },
+    "std-edges_drawn-30-vp.png": {
+      "bytes": 2825,
+      "sha256": "d7695e2283655c73f4245f7e2a15603c4fc840e6674d9e293fd3ab992a1bd60f"
+    },
+    "std-edges_drawn-30-vs.png": {
+      "bytes": 2279,
+      "sha256": "ec0c305224d572ccf40efa8b3c32e66df239f29a2457b2132eb18f2c8ccbfd22"
+    },
+    "truth-edges_drawn-rho.png": {
+      "bytes": 11645,
+      "sha256": "3e7733b3ac489eda8064302f306d5e1909c8f8dffd719bec036c7d2060bd3312"
+    },
+    "truth-edges_drawn-vp.png": {
+      "bytes": 12025,
+      "sha256": "0822d5b52f9ac1179cd32eb1d91ea78dd6232f1e9e2f7e50650a2ad8bf84be20"
+    },
+    "truth-edges_drawn-vs.png": {
+      "bytes": 10980,
+      "sha256": "16e5f4cfc76834562e505f2e835001c15d3cf8b018c7a8a4933ef4f5eab78361"
+    },
+    "values.json": {
+      "bytes": 7486,
+      "sha256": "10febd10ae163b7bbf769812e1f442de407bfcc2382eefbda355dd8f2d9c7401"
+    }
+  }
+}

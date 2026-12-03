@@ -106,6 +106,34 @@ hessian-poster name:
 hessian-disk name:
     cargo test --release --test hessian_disk -- --ignored --nocapture --exact {{ name }}
 
+# Error bars and cross-talk from the Hessian on the same disk, into out/hessian-posterior
+# (`just hessian-posterior edges_start`): the cases are `edges_start`, `edges_final`,
+# `top_start` and `top_final`, and `edges_drawn` and `top_drawn` for a truth drawn from the
+# prior. Hours each from all four sides on a CPU; `POSTERIOR_DEVICE=cuda` puts them on the GPU.
+[group("check")]
+hessian-posterior name:
+    cargo test --release --test hessian_posterior -- --ignored --nocapture --exact {{ name }}
+
+# Error bars and cross-talk from the Hessian on a 2D section of LOH.1, with a free surface and a
+# surface survey, at the true model, into out/loh1-posterior (`just loh1-posterior loh1_true`).
+# Hours; `POSTERIOR_DEVICE=cuda` puts it on the GPU.
+[group("check")]
+loh1-posterior name:
+    cargo test --release --test loh1_posterior -- --ignored --nocapture --exact {{ name }}
+
+# Local error bars on LOH.1's section: a posterior over a window and a halo against the whole
+# section's, into out/local-posterior (`just local-posterior local_1500`). An hour or two each.
+[group("check")]
+local-posterior name:
+    cargo test --release --test local_posterior -- --ignored --nocapture --exact {{ name }}
+
+# Local error bars and cross-talk on 2D sections of Marmousi2 and Gullfaks at the true model,
+# a window with halos of 0, 1 and 1.5 km, into out/section-posterior (`just section-posterior
+# marmousi2_1500`; needs `just marmousi2`, and Gullfaks's files where `GULLFAKS_CONFIG` points).
+[group("check")]
+section-posterior name:
+    cargo test --release --test section_posterior -- --ignored --nocapture --exact {{ name }}
+
 # The reconstruction study: how far the forward wavefield rebuilt backwards drifts, in the
 # field and the gradient, by run length, order, time step and boundary, from the band around
 # the layers and inside a surface (about 20 minutes; `just drift surface` for the surface's).

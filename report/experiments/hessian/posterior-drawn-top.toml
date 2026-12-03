@@ -1,0 +1,19 @@
+# Error bars tested where the prior is right: the disk's top survey (tests/hessian_posterior.rs,
+# `top_drawn`), but towards a truth drawn from the prior itself, at a standard deviation of
+# 0.04. The linearised posterior at the model L-BFGS reaches after 200 iterations, and the
+# inversion's error in units of its standard deviation.
+
+# Where there is cargo: `python3 report/report.py run hessian/posterior-drawn-top`. On a host
+# without it, build in the dev container (`cargo build --release && cargo test --release
+# --test hessian_posterior --no-run`) and add `--no-build` with target/release first on PATH.
+
+title = "Error bars and cross-talk from the Hessian: a truth from the prior, from the top"
+tier = "heavy"
+needs = "about two hours on four cores"
+depends = ["tests/hessian_posterior.rs", "tests/posterior", "report/experiments/hessian/posterior.py", "report/reportlib"]
+
+[[command]]
+run = "python3 report/experiments/hessian/posterior.py run {raw} 0 top_drawn"
+
+[[command]]
+run = "python3 report/experiments/hessian/posterior.py reduce {raw} {data} top_drawn"

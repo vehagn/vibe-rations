@@ -1,0 +1,254 @@
+{
+  "experiment": "hessian/posterior-drawn-top",
+  "title": "Error bars and cross-talk from the Hessian: a truth from the prior, from the top",
+  "tier": "heavy",
+  "commit": "9628ac6119f5e80487f71ef013d3aba416b77c99",
+  "commit_date": "2026-12-02T20:06:16Z",
+  "dirty": [],
+  "sources": {
+    "src": "c34adef81ffa77caa8da7daeee723bbc5979aaf0",
+    "Cargo.toml": "ba6a5938932989d0bd44503b44c3337394835fd5",
+    "Cargo.lock": "baae44c805479602680493328009c714cf16981e",
+    "rust-toolchain.toml": "16b999867609bbdf6a9de66fae29f9460fc9ec8b",
+    "report/experiments/hessian/posterior-drawn-top.toml": "524f4e2db617cc73469e2adc491d0c8365ee32d4",
+    "tests/hessian_posterior.rs": "98ea7078ebfa91cbcc114f5ea3fe03be770ed71d",
+    "tests/posterior": "b5c3331f0bbc88300d051aff8f07f5cda8183283",
+    "report/experiments/hessian/posterior.py": "c6f15698b9fe6a5137c2d35c71e7dfe18eb72015",
+    "report/reportlib": "33025e56347e91e721448b667d40a67e87b3cabf"
+  },
+  "date": "2026-12-03T05:54:54Z",
+  "machine": {
+    "label": "gauss",
+    "cpu": "Intel(R) Xeon(R) CPU E5-1650 v3 @ 3.50GHz",
+    "architecture": "x86_64",
+    "threads": 12,
+    "memory_gib": 62.7,
+    "system": "Linux 6.12.117+deb13-amd64"
+  },
+  "toolchain": "rustc 1.99.1 (58cf8f9c3 2026-10-13)",
+  "commands": [
+    {
+      "run": "python3 report/experiments/hessian/posterior.py run report/build/raw/hessian/posterior-drawn-top 0 top_drawn",
+      "seconds": 4627.7
+    },
+    {
+      "run": "python3 report/experiments/hessian/posterior.py reduce report/build/raw/hessian/posterior-drawn-top report/data/hessian/posterior-drawn-top top_drawn",
+      "seconds": 0.7
+    }
+  ],
+  "seconds": 4628.4,
+  "files": {
+    "corr-top_drawn-1-vp-rho.png": {
+      "bytes": 10841,
+      "sha256": "29011851962be3d569e7eaec99739f13de086cc0179f844de4a919397d745da0"
+    },
+    "corr-top_drawn-1-vp-vs.png": {
+      "bytes": 11389,
+      "sha256": "846530e6e5a5582b3ba77e8494c6851fb7cf73a144ba88e4eae841dff863ecff"
+    },
+    "corr-top_drawn-1-vs-rho.png": {
+      "bytes": 11226,
+      "sha256": "ba6be42b48ef8c5c99b43e42e6dfe6775efc9ad2c440fe57391d4199d077093e"
+    },
+    "corr-top_drawn-10-vp-rho.png": {
+      "bytes": 10442,
+      "sha256": "15f265ef80598b15927c816360084669b33926faf31993ad5126981f2bb2d4b5"
+    },
+    "corr-top_drawn-10-vp-vs.png": {
+      "bytes": 10906,
+      "sha256": "17407da040b2632898e86070552e5119757a367be5948bbf5decb2e1afc05761"
+    },
+    "corr-top_drawn-10-vs-rho.png": {
+      "bytes": 10412,
+      "sha256": "9032e53513e6bcc08a3d9dd56b9923a2a5b0662b1d02cfb1b3f5af78fe620b03"
+    },
+    "corr-top_drawn-100-vp-rho.png": {
+      "bytes": 8497,
+      "sha256": "3cfb12a34b8de263c69cb111ab4aa78e32ff96c7f8dae51d6d29fb897143e63e"
+    },
+    "corr-top_drawn-100-vp-vs.png": {
+      "bytes": 9663,
+      "sha256": "2360530a07cc8d3c57da6de3d2260ceaa89047f4c6ee97dc0a1291b34626c120"
+    },
+    "corr-top_drawn-100-vs-rho.png": {
+      "bytes": 8930,
+      "sha256": "4f812e870366fa1c8dfd23a717d220357d4c0035525354be4c51015200bd5144"
+    },
+    "corr-top_drawn-3-vp-rho.png": {
+      "bytes": 10720,
+      "sha256": "24290315a7d582dce7b64123b5ad5db8d2709c027870aab95d1d5bd195ec818e"
+    },
+    "corr-top_drawn-3-vp-vs.png": {
+      "bytes": 11276,
+      "sha256": "0941fa3f0bdc69ba4c54330e7eb4cda0abfa398f1f1cabb7413b8bc7425d88ee"
+    },
+    "corr-top_drawn-3-vs-rho.png": {
+      "bytes": 11013,
+      "sha256": "71b4f41fe7b2487f7252d6536e6b9d4c6b060e284edf82d214e24703a7fac526"
+    },
+    "corr-top_drawn-30-vp-rho.png": {
+      "bytes": 9903,
+      "sha256": "671e1921e81a373b169123099b5b92ae5dc1469600379902114b47cb09430e72"
+    },
+    "corr-top_drawn-30-vp-vs.png": {
+      "bytes": 10288,
+      "sha256": "00fa738f83145eb63c49b6a8b596b43a027e662226923e1d10e0a0d660287f3a"
+    },
+    "corr-top_drawn-30-vs-rho.png": {
+      "bytes": 9796,
+      "sha256": "6583919412f3a37f89c663ed9ffa8cff547f9c1f2aa5cc2639d6c4dd0499946c"
+    },
+    "curvature-top_drawn.csv": {
+      "bytes": 610,
+      "sha256": "8c2570360218c9797dcda25eda426695bc9972fe785c8e27af03f812e65b0362"
+    },
+    "eigen-top_drawn-1-rho.png": {
+      "bytes": 2745,
+      "sha256": "7365b3f59c5cb361c020ae655541d384dbc09b2e6514b8fe9da918d0cdc01fc3"
+    },
+    "eigen-top_drawn-1-vp.png": {
+      "bytes": 1290,
+      "sha256": "c6756e8bcca3238c00409079ebfae1b4ffbd3c77625fe23d1cbacec5a3a02fea"
+    },
+    "eigen-top_drawn-1-vs.png": {
+      "bytes": 3603,
+      "sha256": "ef0c5f77e8a4e2ceacd442ec35999f482c730318125026156d89c9a7939249f6"
+    },
+    "eigen-top_drawn-2-rho.png": {
+      "bytes": 3819,
+      "sha256": "f28e00323d2842cb87c5a7a261227af6421e845619976d4349d31d5194e7629f"
+    },
+    "eigen-top_drawn-2-vp.png": {
+      "bytes": 1323,
+      "sha256": "ee53b5124750469fb3a5a96b7612c848b8b6012f2647ebc4d2cd5dc12905a223"
+    },
+    "eigen-top_drawn-2-vs.png": {
+      "bytes": 4827,
+      "sha256": "5d7adc20abd538aa2df54a825f71bfa4d2ff2ddaea22ca3d069fd9be6defeb6b"
+    },
+    "eigen-top_drawn-3-rho.png": {
+      "bytes": 3481,
+      "sha256": "389d3fc09beb9257b76ef08480fd6ef2a011ed72b86b0debe7a1c20c2d30f24a"
+    },
+    "eigen-top_drawn-3-vp.png": {
+      "bytes": 3907,
+      "sha256": "a35d0cf401d54bb3de667564152f82700c36e8b6071ac0fc2c79fcbfb2ca8fea"
+    },
+    "eigen-top_drawn-3-vs.png": {
+      "bytes": 3080,
+      "sha256": "22aefaf35a12465aa21d8d9c03af25dede8dd0ef3e5123b94760ee888d1e6e3d"
+    },
+    "eigen-top_drawn-4-rho.png": {
+      "bytes": 3538,
+      "sha256": "a381f29990a07b95a72c4dff3fc6b9c41df1de83ac89474edf7ce9aeb5c832b2"
+    },
+    "eigen-top_drawn-4-vp.png": {
+      "bytes": 3724,
+      "sha256": "213dadfb4cae7209a221228cf38d697d1b108fdb28f248d5d173a09099db29cc"
+    },
+    "eigen-top_drawn-4-vs.png": {
+      "bytes": 4483,
+      "sha256": "b881214f5e82225360b36f65bab37be2005eaa1f120ad33d8e62c8a92b008c74"
+    },
+    "error-top_drawn-rho.png": {
+      "bytes": 10841,
+      "sha256": "c9422c05e3573bda6d89b87477e84ba76ec25f77e9d698fc0dcc1f273068cd26"
+    },
+    "error-top_drawn-vp.png": {
+      "bytes": 10733,
+      "sha256": "1291ff1a3156da66a86d0dd2951d08fb75dede570a45aed15370e0cc6df8f925"
+    },
+    "error-top_drawn-vs.png": {
+      "bytes": 9954,
+      "sha256": "53cfcb9bd18e8433fb036524e6171ea4ccca69120dd5a5cea510d39145f7b83c"
+    },
+    "levels-top_drawn.csv": {
+      "bytes": 548,
+      "sha256": "f6e0a7247070b6bcc0227c86a0310340a940f0fb961a1fef80c4d31c27bc6b91"
+    },
+    "nystrom-top_drawn.csv": {
+      "bytes": 252,
+      "sha256": "7c69505bf1da547dc0d09e52036b095336de252eb46ce047a65d556a5b0bab9a"
+    },
+    "spectrum-top_drawn.csv": {
+      "bytes": 14891,
+      "sha256": "2b015d0c0af572fecffd0aea9486e1ef93a403d9b8960e9267a70d0abd626b0c"
+    },
+    "std-top_drawn-1-rho.png": {
+      "bytes": 3878,
+      "sha256": "5c08be53035bea3092e767878cfaea1302773d1ad0d0db34c0bcb7f3a3d768a0"
+    },
+    "std-top_drawn-1-vp.png": {
+      "bytes": 3926,
+      "sha256": "dc429c1fb9cd7ca437bbf08471622a97347eb0d88a4842fb9bc09fad4480dbc3"
+    },
+    "std-top_drawn-1-vs.png": {
+      "bytes": 3899,
+      "sha256": "f76b76c463156d189171abf0c49a8b447136786d364d619581e49057ffc86155"
+    },
+    "std-top_drawn-10-rho.png": {
+      "bytes": 4521,
+      "sha256": "c68260ac546cf08ebc71cb4897d79efe837b151ef92b39d180c83ea839632363"
+    },
+    "std-top_drawn-10-vp.png": {
+      "bytes": 4798,
+      "sha256": "b1574696b9cf7d1c1bb375a5e101ad74d43e96eedaa7ebd3c4fd91cfe70b9438"
+    },
+    "std-top_drawn-10-vs.png": {
+      "bytes": 4797,
+      "sha256": "1ad13d3f9fa92b0038e20c70f1324c944e51cb77c40e4e4b9d1c969ae6c19bf6"
+    },
+    "std-top_drawn-100-rho.png": {
+      "bytes": 6606,
+      "sha256": "d83cdd2ecdb76e7bff15738acb22ce20c013d68e068dcfa288931333e2dc10dc"
+    },
+    "std-top_drawn-100-vp.png": {
+      "bytes": 5294,
+      "sha256": "bdfba0663ddc25f774c0bf6169dc75eedc58b773234192c290dac484fa19ab94"
+    },
+    "std-top_drawn-100-vs.png": {
+      "bytes": 5576,
+      "sha256": "08cec732503128315373fc1a014f5ae7cc8f8c144983bf4263c8ba32e8a55ff8"
+    },
+    "std-top_drawn-3-rho.png": {
+      "bytes": 4098,
+      "sha256": "3f5a827b17deed4c59d0c656ec6d9845e219ec0964acaa854ad752ee0fb379c1"
+    },
+    "std-top_drawn-3-vp.png": {
+      "bytes": 4264,
+      "sha256": "a1ac4a46f29395b35bfb34a7f798283c0ab882bae16057c9d7a3bef733321d73"
+    },
+    "std-top_drawn-3-vs.png": {
+      "bytes": 4212,
+      "sha256": "9e7e11de771ec3b7d6254fdaaaa0431e6e8a9e0abfd91a52d78799b530b0f3c7"
+    },
+    "std-top_drawn-30-rho.png": {
+      "bytes": 5047,
+      "sha256": "b49779fa51dbc50b7c56256644e16c0d0d2deeb8fac60fe791623342c608f185"
+    },
+    "std-top_drawn-30-vp.png": {
+      "bytes": 5092,
+      "sha256": "561417cbefd070459e852c231fd5cf9871ef5f08b67716454b7aef2758f65224"
+    },
+    "std-top_drawn-30-vs.png": {
+      "bytes": 5431,
+      "sha256": "19bb2a3576684edc9d27ebfeb06eae2e6475af1e59203768512e0891d56d9131"
+    },
+    "truth-top_drawn-rho.png": {
+      "bytes": 11140,
+      "sha256": "98605b76188d2cb44c4a6abd5f15d0ae0c59c30e1cae4427296d2e5cb5292f11"
+    },
+    "truth-top_drawn-vp.png": {
+      "bytes": 11774,
+      "sha256": "79dfcade448da3d601b63798a4a3e071e20419c36321247aaf77e4d2fbcf9c20"
+    },
+    "truth-top_drawn-vs.png": {
+      "bytes": 10310,
+      "sha256": "756dc5a91d20d2eaa33a3658647aace74be4e518413065851ff00ba45eed37c5"
+    },
+    "values.json": {
+      "bytes": 7555,
+      "sha256": "1008a621c759e312b4c13e3a3fc19199e906f22c8017dd9094b475e38e79e7b9"
+    }
+  }
+}

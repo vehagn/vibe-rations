@@ -1,0 +1,19 @@
+# Local error bars on LOH.1's section (tests/local_posterior.rs): a posterior over a 500 m window
+# and a halo of 0, 500 or 1000 m around it, at 500, 1500 and 2500 m depth, against the whole
+# section's (hessian/posterior-loh1), to learn how much of the surroundings a local estimate on
+# Marmousi2 or Gullfaks must let vary.
+
+# Where there is cargo: `python3 report/report.py run hessian/posterior-local`. On a host
+# without it, build (`cargo build --release && cargo test --release --test local_posterior
+# --no-run`) and add `--no-build` with target/release first on PATH.
+
+title = "Local error bars from the Hessian: LOH.1"
+tier = "heavy"
+needs = "hours on ten cores, or on a GPU"
+depends = ["tests/local_posterior.rs", "tests/posterior", "report/experiments/hessian/local_posterior.py", "report/reportlib", "report/data/hessian/posterior-loh1/profile-1.csv", "report/data/hessian/posterior-loh1/profile-3.csv", "report/data/hessian/posterior-loh1/profile-10.csv", "report/data/hessian/posterior-loh1/profile-30.csv", "report/data/hessian/posterior-loh1/profile-100.csv"]
+
+[[command]]
+run = "python3 report/experiments/hessian/local_posterior.py run {raw} 0"
+
+[[command]]
+run = "python3 report/experiments/hessian/local_posterior.py reduce {raw} {data}"

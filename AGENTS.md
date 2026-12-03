@@ -25,6 +25,7 @@ opens a shell there instead.
 | `just drift` | How far the rebuilt forward wavefield drifts, from the band (`gradient --reconstruct`) and inside a surface (`--surface`) | ~20 min |
 | `just gradient-accuracy [name]` | The solver's gradients against the exact kernels of a homogeneous full space | ~40 min |
 | `just hessian-disk <name>` | What the Hessian adds on a 2D disk: L-BFGS against truncated Gauss–Newton and Newton, Hessian columns, shots on all sides or the top, into `out/hessian-disk` | minutes to hours a case |
+| `just hessian-posterior <name>` | Error bars and cross-talk on the same disk from a low-rank Hessian: the linearised posterior at the start and at L-BFGS's model, into `out/hessian-posterior` | hours a case |
 | `just hessian-poster <name>` | One case of the Hessian matrix along a column (the SEG 2018 poster's survey and its trials), into `out/hessian-poster` | seconds to minutes (3D: 46 min) |
 | `just lint` | rustfmt check and clippy with `-D warnings` | |
 | `just ci` | `lint` then `test`: what must pass before every commit | |
@@ -162,6 +163,19 @@ tests/
   hessian_disk.rs  what the Hessian adds on a disk: L-BFGS against truncated Gauss–Newton and
                  full Newton (`Inversion::newton_iterate`), Hessian columns and parameter
                  coupling, shots on all four sides or the top alone (ignored; `just hessian-disk`)
+  hessian_posterior.rs  error bars and cross-talk on the same disk: the linearised posterior
+                 from a randomised low-rank Gauss–Newton Hessian (Nyström) under a smooth
+                 prior, at the start and at L-BFGS's model (ignored; `just hessian-posterior`);
+                 `POSTERIOR_DEVICE=cuda` steps its runs on the GPU
+  loh1_posterior.rs  the same posterior on a 2D section of LOH.1 with a free surface and a
+                 surface survey, at the true model, by depth (ignored; `just loh1-posterior`)
+  local_posterior.rs  the same, over a window and a halo around it only, against the whole
+                 section's: what a local estimate on Marmousi2 or Gullfaks must let vary
+                 (ignored; `just local-posterior`)
+  section_posterior.rs  the window's posterior where the whole is out of reach: 2D sections
+                 of Marmousi2 and Gullfaks at the true model, fluids held (ignored; `just
+                 section-posterior <case>`)
+  posterior/     what those share: the prior, the Nyström approximation, the solves
   analytic_inversion.rs  the inversion against Born's Gauss–Newton solution in a full space:
                  J from Stokes's solution, checked against the kernels; studies ignored
   common/        closed-form solutions and setup helpers the tests share (`planar`: a 3D
