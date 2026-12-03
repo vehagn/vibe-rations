@@ -920,8 +920,12 @@ The second-order part is the only one of the three which knows where the residua
 
 With both changes at once, the place inside the disc responds more. The product is linear in
 the change, so each part for both is the sum of the two places' parts (the bottom row of
-\cref{fig:theory:contributions}). The Gauss--Newton part peaks equally high at both places. The
-whole product peaks
+\cref{fig:theory:contributions}). The Gauss--Newton part peaks equally high at both places,
+while the second-order part reaches
+\valnum[round-mode=places,round-precision=2]{theory/contributions/both_second_order_inside_relative}
+of that peak inside the disc and
+\valnum[round-mode=places,round-precision=2]{theory/contributions/both_second_order_mirror_relative}
+at the mirror image. The whole product peaks
 \valqty[round-mode=places,round-precision=0]{theory/contributions/both_whole_peak_percent}{\percent}
 higher inside the disc, and its curvature along the change there is
 \valqty[round-mode=places,round-precision=0]{theory/contributions/both_whole_curvature_percent}{\percent}
@@ -993,6 +997,8 @@ to the Gauss--Newton curvature along the change inside.
         (axis cs:\val{theory/contributions/x_max},0);
       \addplot[vrorange, densely dashed, line width=0.7pt] table[x=x, y=gauss_newton,
         col sep=comma] {\data/theory/contributions/profile_both.csv};
+      \addplot[vraqua, line width=0.7pt] table[x=x, y=second_order, col sep=comma]
+        {\data/theory/contributions/profile_both.csv};
       \addplot[vrblue, line width=0.7pt] table[x=x, y=whole, col sep=comma]
         {\data/theory/contributions/profile_both.csv};
       \node[font=\scriptsize, anchor=south] at (axis cs:\val{theory/contributions/mirror_x},
@@ -1015,7 +1021,8 @@ to the Gauss--Newton curvature along the change inside.
     $\valnum[round-mode=figures,round-precision=2]{theory/contributions/gauss_newton_over_second_order}$
     times against the Gauss--Newton row. The bottom row changes both places at once: the
     whole product on its own scale, and along the row through both places the whole product
-    (blue) and its Gauss--Newton part (orange, dashed) over the Gauss--Newton part's peak.
+    (blue), its Gauss--Newton part (orange, dashed) and its second-order part (teal), all over
+    the Gauss--Newton part's peak.
     \source{theory/contributions}}
   \label{fig:theory:contributions}
 \end{figure}

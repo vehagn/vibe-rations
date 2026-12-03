@@ -20,6 +20,8 @@
   "both_whole_mirror_curvature": 0.00473463,
   "both_whole_peak_percent": 9.71234,
   "both_whole_curvature_percent": 12.7845,
+  "both_second_order_inside_relative": 0.111151,
+  "both_second_order_mirror_relative": 0.0110369,
   "both_whole_inside_relative": 1.10922,
   "both_whole_mirror_relative": 1.01104,
   "both_coupling_percent": 4.64699,

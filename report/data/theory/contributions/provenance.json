@@ -2,20 +2,20 @@
   "experiment": "theory/contributions",
   "title": "What the gradient and the Hessian's two parts contribute, with eight shots",
   "tier": "quick",
-  "commit": "694c89b71e8608f0cc895cba71126b679434b300",
-  "commit_date": "2026-12-03T21:30:40+00:00",
+  "commit": "58b6ca8c5f1d18064168357d3a8507a8168a1068",
+  "commit_date": "2026-12-03T21:56:38+00:00",
   "dirty": [],
   "sources": {
     "src": "c34adef81ffa77caa8da7daeee723bbc5979aaf0",
     "Cargo.toml": "ba6a5938932989d0bd44503b44c3337394835fd5",
     "Cargo.lock": "baae44c805479602680493328009c714cf16981e",
     "rust-toolchain.toml": "16b999867609bbdf6a9de66fae29f9460fc9ec8b",
-    "report/experiments/theory/contributions.py": "ffdbdf0d36bbc7122d450e71e2736613cc7faabd",
+    "report/experiments/theory/contributions.py": "be4146c67b295bebfb02a13c6d5e921bb812bc50",
     "report/experiments/theory/contributions.toml": "64875071f29518b2b2e4711b2382e48cd93780f4",
     "tests/report_contributions.rs": "1d88aa5121139aaa6c5d0d266669c9e659feb36e",
     "report/reportlib": "33025e56347e91e721448b667d40a67e87b3cabf"
   },
-  "date": "2026-12-03T21:42:20Z",
+  "date": "2026-12-03T22:08:12Z",
   "machine": {
     "label": "",
     "cpu": "Intel(R) Xeon(R) Processor @ 2.10GHz",
@@ -28,14 +28,14 @@
   "commands": [
     {
       "run": "cargo test --release --test report_contributions contributions -- --ignored --exact --nocapture",
-      "seconds": 684.2
+      "seconds": 693.1
     },
     {
       "run": "python3 report/experiments/theory/contributions.py report/build/raw/theory/contributions report/data/theory/contributions",
       "seconds": 0.4
     }
   ],
-  "seconds": 684.6,
+  "seconds": 693.5,
   "files": {
     "gauss_newton_inside.png": {
       "bytes": 11994,
@@ -52,6 +52,10 @@
     "profile_both.csv": {
       "bytes": 5968,
       "sha256": "2b1e1b576034f61a4f328ccf2ad4f6bc44d8d8038c4399a510a4925b1615ae1e"
+    },
+    "second_order_both.png": {
+      "bytes": 13891,
+      "sha256": "4525db59a2f65720c251bfd6877998fe74511e544b5029350a247ad77d53c5e2"
     },
     "second_order_inside.png": {
       "bytes": 13148,
@@ -78,8 +82,8 @@
       "sha256": "a68e8263d9985a6a5330516931bf3ca86357bd6b144c4e9314618f0a4ae584b4"
     },
     "values.json": {
-      "bytes": 2550,
-      "sha256": "6595f770c3dccc5a2a2fad8bd741d71bbb6093f608531b200028704e6b9beed5"
+      "bytes": 2649,
+      "sha256": "0c8a98c448fb11b917bde49452cff4f9fbfd4782abda349e769d22917d49e03a"
     },
     "whole_both.png": {
       "bytes": 14693,
