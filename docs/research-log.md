@@ -6537,6 +6537,54 @@ correlation lengths around each window, and read at 100% noise.
 each on the M1 Max), or the report's `hessian/posterior-local`, which needs
 `hessian/posterior-loh1`'s profiles committed first.
 
+## 2026-12-03 — Local error bars on Marmousi2's section
+
+**Question.** Where no whole-section posterior is in reach, what error bars does a window of
+Marmousi2 have at the true model, by depth, and does the previous entry's halo of two
+correlation lengths still settle them?
+
+**Method** (`tests/section_posterior.rs`, `just section-posterior <case>`). The central 6 km
+of Marmousi2 cut to a 2D section at the true model (`examples/marmousi2/central-true.toml`:
+five shots into 201 ocean-bottom receivers, 25 m grid, $\Delta t$ 2 ms), the water held. Free:
+a 500 m square window (441 solid nodes) in the middle at 750, 1500 or 2500 m depth, with a
+halo of 0, 1000 or 1500 m; the rest held at the truth. The prior is smoothed over 250 m, as
+the starting models are (correlation $1/e$ at 500 m), $\sigma = 0.1$; Nyström capped at 384
+products. Quoted: the window's mean standard deviation over the prior's. Each product runs
+over the whole section: 5.5 s on the M1 Max's ten threads whatever the window, 1.7–1.9 h a
+depth with its three halos.
+
+**Results** (100% noise, where the 1.5 km halo leaves out at most 6 dof of 102–128 held):
+
+| Depth | Halo | Nodes | dof | $v_p$ | $v_s$ | $\rho$ |
+|---|---|---|---|---|---|---|
+| 750 m | 0 | 441 | 17.1 | 0.157 | 0.155 | 0.189 |
+| | 1 km | 6262 | 89.9 | 0.129 | 0.118 | 0.359 |
+| | 1.5 km | 11562 | 124.6 | 0.130 | 0.119 | 0.367 |
+| 1500 m | 0 | 441 | 8.5 | 0.358 | 0.489 | 0.399 |
+| | 1 km | 9292 | 97.3 | 0.330 | 0.491 | 0.743 |
+| | 1.5 km | 14946 | 128.2 | 0.336 | 0.495 | 0.753 |
+| 2500 m | 0 | 441 | 2.7 | 0.687 | 0.863 | 0.755 |
+| | 1 km | 7575 | 47.1 | 0.711 | 0.877 | 0.844 |
+| | 1.5 km | 13395 | 102.5 | 0.721 | 0.885 | 0.859 |
+
+- The data say less with depth. The window holds 17, 8.5 and 2.7 dof, and its $v_p$ error
+  bar grows from 0.16 to 0.69 of the prior's. At 2.5 km it is little better than the prior.
+- As on LOH.1, the window alone errs both ways. At 750 m it overstates $v_p$ and $v_s$ by
+  a fifth to a third and gives half of $\rho$'s error bar. At 1500 m $\rho$'s again doubles
+  with a halo, while $v_p$ and $v_s$ move by under 8%. At 2500 m every error bar rises by
+  2–14%.
+- From a 1 km to a 1.5 km halo nothing moves by more than 2.2% at any depth. So two
+  correlation lengths settle a window on Marmousi2 too.
+- At 30% noise the pattern holds ($\rho$ 2.0–2.3 times the window alone's at 750 and
+  1500 m, 1.1–1.2 at 2500 m), but the 1.5 km halo leaves out up to 68 of 197 dof: those error
+  bars err large.
+
+**Decision.** Local error bars on Marmousi2 take a 1 km halo, read at 100% noise. A window
+alone is not an error bar for density at any depth.
+
+**Reproduce:** `just marmousi2` for the model files, then `just section-posterior
+marmousi2_1500` (and `marmousi2_750`, `marmousi2_2500`; about 1.9 h each on the M1 Max).
+
 ## Open questions
 
 - **A test that discriminates the misfits.** The slow start (2026-11-21) left the deep model
