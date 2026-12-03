@@ -647,11 +647,91 @@ Hessian therefore needs layers which are checked to absorb.
   \label{tab:hessian:trials}
 \end{table}
 
+% A value of hessian/inclusion: \hin[places]{key}, and \hinp[places]{key} in per cent.
+\providecommand{\hin}[2][0]{\valnum[round-mode=places,round-precision=#1]{hessian/inclusion/#2}}
+\providecommand{\hinp}[2][0]{\valqty[round-mode=places,round-precision=#1]{hessian/inclusion/#2}{\percent}}
+
+\paragraph{Between nodes.} Away from the diagonal the second-order part is
+$\tens B + \tens B\T$ alone, since $\tens L$ vanishes there. It is the wave scattered at one
+node and then at the other, weighed against the residual (\cref{sec:theory:hessian}). Its
+pattern shows most clearly for a small inclusion in place of the disc, a Gaussian
+\valqty{hessian/inclusion/inclusion_width}{m} wide at a depth of
+\valqty{hessian/inclusion/inclusion_depth}{m} below the source (\cref{fig:hessian:inclusion}).
+The residual is then the inclusion's echo. An entry is large only where a path through both
+nodes arrives together with that echo.
+
+So the pattern is made of lines, the inclusion's row and column of the matrix, each from the
+shallowest node down to the inclusion. Of the second-order part between nodes at least two
+apart, \hinp{f8_h5_above_percent} lies where one node is within
+\valqty{hessian/inclusion/near}{m} of the inclusion and the other above it. Only
+\hinp[1]{f8_h5_below_percent} lies where the other node is below it. A wave which scatters
+forward at the upper node and back at the inclusion arrives with the echo, and a change at
+the upper node delays or advances it. A path through a deeper node arrives too late.
+
+The parameter which changes above the inclusion matters. On the lines, away from the
+inclusion, \hinp{f8_h5_upper_vp_percent} of the second-order part belongs to $\vp$ above it,
+\hinp{f8_h5_upper_vs_percent} to $\vs$, and \hinp[1]{f8_h5_upper_rho_percent} to $\rho$. A
+change of $\rho$ at fixed velocities scatters no wave straight ahead, so it cannot delay the
+echo.
+
+The lines couple the inclusion with nodes far outside the Gauss--Newton part's band. They
+say how a change of velocity on the way to a scatterer moves its echo. The Gauss--Newton part
+cannot say that, since it holds no residual. At \qty{8}{Hz} the lines are bands of
+alternating sign, the wavelet's lobes. At \qty{32}{Hz} they are thin and hold
+\hinp[1]{f32_h5_above_percent} of the second-order part between nodes.
+
+The \qty{10}{m} grid draws the \qty{5}{m} grid's picture at \qty{8}{Hz}, with a cosine of
+\hin[3]{f8_h10_cosine}. At \qty{32}{Hz} its cosine is \hin[2]{f32_h10_cosine}, and its
+entries reach \hin{f32_h10_peak_over_h5} times the \qty{5}{m} grid's largest. Its picture
+is then the grid's own, as the trials of \cref{tab:hessian:trials} found for the disc.
+
+\begin{figure}[htb]
+  \centering
+  % A panel of the matrix: \inclusionpanel{png}{title}{options}, with lines between the blocks.
+  \newcommand{\inclusionpanel}[3]{%
+    \nextgroupplot[title={#2}, #3]
+    \addplot graphics[xmin=0, xmax=3, ymin=0, ymax=3] {\data/hessian/inclusion/#1.png};
+    \draw[black!45, line width=0.4pt] (axis cs:1,0) -- (axis cs:1,3) (axis cs:2,0) -- (axis cs:2,3)
+      (axis cs:0,1) -- (axis cs:3,1) (axis cs:0,2) -- (axis cs:3,2);}
+  \begin{tikzpicture}
+    \begin{groupplot}[
+        group style={group size=2 by 2, horizontal sep=0.35cm, vertical sep=1.1cm,
+          x descriptions at=edge bottom, y descriptions at=edge left},
+        width=0.46\linewidth, axis equal image, enlargelimits=false,
+        grid=none, axis on top, y dir=reverse, xmin=0, xmax=3, ymin=0, ymax=3,
+        xtick={0.5,1.5,2.5}, ytick={0.5,1.5,2.5},
+        xticklabels={$\vp$, $\vs$, $\rho$}, yticklabels={$\vp$, $\vs$, $\rho$},
+        tick style={draw=none}, title style={font=\small},
+        colormap name=vrdiverging, point meta min=-\val{hessian/inclusion/clip},
+        point meta max=\val{hessian/inclusion/clip},
+        colorbar style={width=2.5mm, axis equal image=false, y dir=normal,
+          tick label style={font=\footnotesize}},
+      ]
+      \inclusionpanel{second-8hz-h10}{\qty{8}{Hz}, \qty{10}{m} grid}{}
+      \inclusionpanel{second-8hz-h5}{\qty{8}{Hz}, \qty{5}{m} grid}{colorbar}
+      \inclusionpanel{second-32hz-h10}{\qty{32}{Hz}, \qty{10}{m} grid}{}
+      \inclusionpanel{second-32hz-h5}{\qty{32}{Hz}, \qty{5}{m} grid}{colorbar}
+    \end{groupplot}
+  \end{tikzpicture}
+  \caption{The second-order part of the Hessian between nodes at least two apart, about a
+    small inclusion at a depth of \valqty{hessian/inclusion/inclusion_depth}{m}. Each
+    block runs down the column from \valqty{hessian/inclusion/column_from}{m} at its top
+    left corner to \valqty{hessian/inclusion/column_to}{m}, so the inclusion lies at its
+    middle. The entries are densities, $X_{ab}\,\Delta t/h^4$, over the \qty{5}{m} grid's
+    largest at the same frequency, and the colours stop at
+    $\pm\val{hessian/inclusion/clip}$. The inclusion's row and column above it hold almost
+    all of the second-order part. On the \qty{10}{m} grid at \qty{32}{Hz} the entries
+    reach \hin{f32_h10_peak_over_h5} times the \qty{5}{m} grid's largest, and the picture is
+    the grid's own. \source{hessian/inclusion}}
+  \label{fig:hessian:inclusion}
+\end{figure}
+
 So on this survey the Hessian between nodes holds two kinds of information. The
 Gauss--Newton part holds the resolution and the coupling of the parameters. The second-order
-part is small entry by entry, but along an extended change it can dominate the curvature.
-Its sign there tells whether a quadratic model of the misfit holds at all. That sign costs
-one product along the search direction.
+part ties a scatterer to the velocity on the way to it. It is small entry by entry, but
+along an extended change it can dominate the curvature. Its sign there tells whether a
+quadratic model of the misfit holds at all, for the cost of one product along the search
+direction.
 
 \subsection{Error bars and cross-talk}
 \label{sec:hessian:posterior}
