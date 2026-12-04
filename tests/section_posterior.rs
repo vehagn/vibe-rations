@@ -23,8 +23,9 @@
 //! `corr-<η%>-<p>-<q>.npy`); and `posterior.json`: the window's mean standard deviation over the
 //! prior's and same-node correlations, and what the posterior's mean recovers of a change
 //! shaped as the prior's correlation at the window's centre, with its cross-talk, at every
-//! noise level. `SECTION_QUICK=1` takes two blocks and the window alone. `POSTERIOR_DEVICE`
-//! works as for the disk.
+//! noise level. `SECTION_QUICK=1` takes two blocks and the window alone; `SECTION_HALOS`
+//! (metres, comma-separated) picks the halos; with `POSTERIOR_RANK` set the directories end in
+//! `-r<cap>`. `POSTERIOR_DEVICE` works as for the disk.
 
 use std::fs::{self, File};
 use std::io::Write;
@@ -53,6 +54,23 @@ const PARAMETERS: [&str; 3] = ["vp", "vs", "rho"];
 
 fn quick() -> bool {
     std::env::var("SECTION_QUICK").is_ok_and(|v| v == "1")
+}
+
+/// The halos to run: `SECTION_HALOS` (metres, comma-separated) if set, else all of `HALOS`
+/// (the window alone when quick).
+fn halos() -> Vec<f64> {
+    match std::env::var("SECTION_HALOS") {
+        Ok(list) => list
+            .split(',')
+            .map(|h| {
+                h.trim()
+                    .parse()
+                    .expect("SECTION_HALOS: metres, comma-separated")
+            })
+            .collect(),
+        Err(_) if quick() => HALOS[..1].to_vec(),
+        Err(_) => HALOS.to_vec(),
+    }
 }
 
 /// The most products the approximation may take: `POSTERIOR_RANK` if set.
@@ -210,9 +228,12 @@ fn write_map(dir: &Path, name: &str, prior: &Prior, v: &[f64]) {
 fn local(section: &str, depth: f64) {
     let s = Section::load(&config_path(section));
     let (x0, h) = (s.middle(), s.h);
-    let halos: &[f64] = if quick() { &HALOS[..1] } else { &HALOS };
-    for &halo in halos {
-        let case = format!("{section}-{depth}-{halo}");
+    for halo in halos() {
+        // A cap set by hand gets its own directory, beside the default's.
+        let case = match std::env::var("POSTERIOR_RANK") {
+            Ok(_) => format!("{section}-{depth}-{halo}-r{}", max_rank()),
+            Err(_) => format!("{section}-{depth}-{halo}"),
+        };
         let dir = out_dir(&case);
         let clock = Instant::now();
         let reach = HALF + halo;
