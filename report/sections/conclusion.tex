@@ -1,0 +1,99 @@
+% Owned by the skeleton thread.
+% Caveats and consequences only. Every number here is stated first in the section it points
+% at, and nothing new is introduced.
+\section{Conclusion}
+\label{sec:conclusion}
+
+In a smooth medium the solver reproduces closed-form solutions to within
+\vpct{full-space/explosion_percent_most}, and the identities which an inversion rests on
+hold to round-off. It is least accurate at a free surface and at interfaces. This section
+gathers what follows from the results of \cref{sec:verification,sec:benchmarks,sec:hessian},
+and what limits them. It adds no result of its own.
+
+Four things follow for full waveform inversion. The first is that the gradient is that of
+the simulation. The adjoint run is the transpose of the forward run to
+\vsci{identities/dot_product}, and the gradient agrees with finite differences to within
+\vsci{identities/gradient} (\cref{sec:verification:adjoint}). An optimiser built on the
+solver therefore descends the misfit which the solver computes.
+
+That gradient is also close to the kernel of the wave equation itself. With
+\vnum{kernels/coarse_points_per_wavelength} points per shortest S wavelength, the two
+differ by \vpct{kernels/S_coarse_fields_percent} for $\vs$ once both sample the model
+alike (\cref{sec:verification:kernels}). Node by node they differ by
+\vpct{kernels/S_coarse_total_percent}, which is how the grid samples the model. Gradients
+from two codes must therefore sample the model alike before they are compared.
+
+The second is that a result does not depend on which of the solver's loops made it. A run,
+a gradient, and an inversion give the same bytes on an NVIDIA GPU as on the CPU, through
+CUDA and through OpenCL. The Born run and the Hessian have the CPU's bits there as well
+(\cref{sec:verification:gpu}). A rerun on one machine reproduces its traces bit for bit
+(\cref{sec:reproducibility:exact}).
+
+An inversion may therefore spread its shots over several workers and machines, and its
+models are still those of one worker, bit for bit (\cref{sec:numerics:backends}). There are
+two limits to this. A card whose driver does not keep the CPU's arithmetic gives other bits.
+Between Linux and macOS we have not checked since the solver took its own maths library
+(\cref{sec:reproducibility:exact}).
+
+The third is that a change to the solver can be judged by numbers. Every value in this
+report comes from an experiment which can be rerun. A change therefore shows up as a
+difference in the report's own tables (\cref{sec:reproducibility}).
+
+The fourth is that, on a disk, the exact Hessian buys no better model than L-BFGS for the
+same work. At a contrast of 20\% seen from every side, L-BFGS recovers $\vs$ to an error of
+\valnum[round-mode=places,round-precision=2]{hessian/disk-edges/20_lbfgs_vs_error_at_budget},
+and truncated Gauss--Newton to
+\valnum[round-mode=places,round-precision=2]{hessian/disk-edges/20_gn_vs_error_at_budget}
+(\cref{sec:hessian:models}). What the Hessian adds is the coupling of the parameters, which
+L-BFGS never states. Its columns tie $\vs$ to $\rho$ at a correlation of
+\valnum[round-mode=places,round-precision=2]{hessian/disk-edges/2_start_gn_vs_rho} from every
+side (\cref{sec:hessian:columns}).
+
+Between the nodes of a column under a source, the Hessian is its Gauss--Newton part to about
+\valqty[round-mode=figures,round-precision=1]{hessian/between-nodes/plain_second_over_gauss_newton_pct}{\percent}
+when the boundaries absorb (\cref{sec:hessian:between-nodes}). Its second-order part sits on
+the diagonal as $-3g_a/\vp$, a node screening its own change, and grows against the
+Gauss--Newton part as the cells shrink. Where the residual is large, the curvature along the
+true change turns negative.
+
+With a prior and a noise level, the Hessian also gives error bars and cross-talk
+(\cref{sec:hessian:posterior}). At \qty{30}{\percent} noise the data pin $\vs$ at the disk
+down to \hpn{edges-start}{start_30_std_vs_target} of the prior's standard deviation from
+every side, but only to \hpn{top}{start_30_std_vs_target} from the top. Where the prior is
+right, these error bars hold once the inversion has converged. Under LOH.1's free surface
+they grow with depth, and below its interface $\vp$ and $\rho$ trade
+(\cref{sec:hessian:loh1}).
+
+These results come with caveats, and the free surface is the largest. At
+\vnum{lamb/coarse_points_per_wavelength} points per Rayleigh wavelength the solver misfits
+Lamb's problem by up to \vpct{lamb/mirror_coarse_percent_most}. This error falls at an
+order of \vnum{lamb/mirror_order_least} to \vnum{lamb/mirror_order_most} only, whatever the
+stencil (\cref{sec:verification:lamb}). Surface waves therefore need a far finer grid than
+body waves do.
+
+Interfaces come second. There the sampling of the model sets the error, and not the
+stencil. On the coarsest grid of \cref{sec:verification:interface}, a reflected S wave
+misfits by \vpct{interface/S_band_limited_reflected_percent}, and the error falls at
+second order.
+
+The comparison with published work is narrower than we would like. LOH.1 is its one test
+with an independent reference, and the solver's traces tend to a limit a few per cent from
+that reference (\cref{sec:benchmarks:loh1}). A second code, SW4, tends to traces about as
+far from it, and the reference holds a signal before any wave can arrive. A part of that
+limit is therefore the reference's, but the two codes' limits are still
+\lohpct{loh1-codes/limits_mean} apart. The solver's elastic inversions of Marmousi2 do not
+yet match the published ones either (\cref{sec:benchmarks:inversion}).
+
+The Hessian's verdict rests on one small target in a homogeneous start, in 2D, with
+boundaries which absorb. A free surface, a 3D target, or a layered model may change it
+(\cref{sec:hessian:open}). Its error bars rest on a prior, a noise level, and a
+linearisation. On LOH.1 they are firm only at \qty{100}{\percent} noise, and on larger
+models only local estimates are affordable.
+
+Lastly, the checks leave gaps, which \cref{sec:verification:limits} lists. No closed form
+covers a heterogeneous 3D model. We have measured neither the error of an interface which
+dips nor that of a fluid over a solid. The solver also models neither anisotropy,
+attenuation, nor topography, so the report says nothing about them.
+
+What remains follows from these caveats: the free surface, the rest of LOH.1's limit,
+Marmousi2 on a hard seabed, and the Hessian on more surveys and larger models.

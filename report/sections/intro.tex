@@ -1,0 +1,166 @@
+% Owned by the skeleton thread.
+\section{Introduction}
+\label{sec:intro}
+
+\vr{} is a simulator of elastic waves in three dimensions, written as the forward engine for
+full waveform inversion (FWI). In a homogeneous full space it reproduces the closed-form
+solutions to within \vpct{full-space/explosion_percent_most}. On the layered test LOH.1
+\citep{day2001}, its envelope and phase misfits to the reference solution are
+\lohpct{loh1/h50_em_mean} and \lohpct{loh1/h50_pm_mean} on a \qty{50}{m} grid. A free
+surface costs the most, with up to \vpct{lamb/mirror_coarse_percent_most} against Lamb's
+problem on a coarse grid (\cref{tab:intro:results}). This report states what the solver
+computes, shows how well it computes it, and explains how to use it.
+
+FWI estimates the Earth's elastic properties by fitting whole recorded seismograms with
+simulated ones \citep{tarantola1984,mora1987,fichtner2011}. Each iteration simulates the
+wavefield of every source in the current model. It then sends the misfit between simulated
+and recorded traces back through the model as an adjoint wavefield. Correlating the two
+wavefields gives the gradient of the misfit with respect to the model \citep{tromp2005}.
+
+Everything an inversion concludes therefore rests on the simulator. An error in the
+simulated wavefield cannot be told apart from an error in the model. A gradient which is not
+the gradient of what the simulator computes sends the optimiser the wrong way. The solver has
+to be shown correct before an inversion built on it can be trusted, and that is the purpose
+of this report.
+
+The solver integrates the isotropic elastic wave equation in its velocity--stress form on a
+staggered grid \citep{virieux1986,levander1988,graves1996}. It has convolutional perfectly
+matched layers (CPML) on the sides \citep{komatitsch2007} and a free surface on top. It runs
+in 3D or, on a grid one node across, in 2D.
+
+Around the forward solver it has what an inversion needs. There is an adjoint run, with
+gradients with respect to $\vp$, $\vs$, and $\rho$ and several misfit functions. There are
+also Born and Hessian-vector products, and a preconditioned L-BFGS inversion. The solver is
+written in Rust and runs on CPUs, on GPUs through CUDA or OpenCL, and in a web browser as
+WebAssembly.
+
+The report has four aims. We first teach the solver's use in \cref{sec:usage}, a tutorial
+which starts from a fresh clone of the repository. Next, we state the method.
+\Cref{sec:theory} derives the equations the solver integrates, together with the adjoint
+equations and the gradients built on them. \Cref{sec:numerics} gives the discrete scheme,
+from the stencils and their stability limit to the absorbing layers, the free surface, and
+how sources, receivers, and interfaces are put on the grid.
+
+We then measure how right the solver is in \cref{sec:verification}, which compares whole
+simulations with closed-form solutions. It also checks the properties an inversion depends
+on, e.g.\ reciprocity and the gradients. Lastly, \cref{sec:benchmarks} places the solver
+beside published work.
+
+\Cref{sec:hessian} then puts the solver to use on a question of its own, namely whether the
+Hessian adds information to an inversion, and what. On a disk, steps on the exact Hessian
+give no better model than L-BFGS for the same work. Its columns show instead how $\vs$ and
+$\rho$ trade off, and with a prior and a noise level it gives error bars. Between the nodes under a source, the Hessian is its Gauss--Newton part
+unless the residual is large. \Cref{sec:conclusion} gathers what follows and what limits it.
+
+The solver is still being developed, so an account of its accuracy typed by hand would be
+out of date at the next commit. This report is generated instead. Each table, figure, and
+quoted number comes from an \emph{experiment}, i.e.\ a list of commands kept in the
+repository. The reduced results of an experiment are committed together with the commit they
+were made at, the machine, and the time they took.
+
+A caption ends with the name of its experiment and that commit. \Cref{sec:reproducibility}
+lists the commands of every experiment, and marks those made from code that has changed
+since. Rebuilding the report after a change to the solver therefore shows what the change
+did to the solver's accuracy, as a difference of numbers.
+
+Note that the solver models an isotropic elastic medium under a flat free surface. The
+report does not cover anisotropy, attenuation, or topography, since the solver has none of
+them.
+
+\Cref{tab:intro:results} gathers the main results, each beside the section which arrives
+at it.
+
+\begin{table}[htb]
+  \centering
+  \caption{The report's main results. Each value is read from the data of the experiment
+    behind the section named beside it. A misfit is relative to the reference. Those to
+    LOH.1 are of the envelope and of the phase, averaged over the three components.}
+  \label{tab:intro:results}
+  \begin{tabularx}{\linewidth}{@{}>{\raggedright\arraybackslash}Xll@{}}
+    \toprule
+    Result & Value & Section\\
+    \midrule
+    \multicolumn{3}{@{}l}{\emph{Against closed-form solutions}}\\
+    Misfit of an explosion and of a point force in a full space &
+      up to \vpct{full-space/explosion_percent_most} and
+      \vpct{full-space/force_percent_most} & \ref{sec:verification:full-space}\\
+    Observed order in space of the stencils of order 2, 4, and 8 &
+      \vnum[3]{convergence-2d/S_order_2_far}, \vnum[3]{convergence-2d/S_order_4_far}, and
+      \vnum[3]{convergence-2d/S_order_8_far} & \ref{sec:verification:convergence}\\
+    Misfit of plane P and S waves reflected by an interface &
+      \vpct{interface/P_band_limited_reflected_percent} and
+      \vpct{interface/S_band_limited_reflected_percent} & \ref{sec:verification:interface}\\
+    Misfit to Lamb's problem at \vnum{lamb/coarse_points_per_wavelength} and
+      \vnum{lamb/fine_points_per_wavelength} points per Rayleigh wavelength &
+      up to \vpct{lamb/mirror_coarse_percent_most} and
+      \vpct{lamb/mirror_fine_percent_most} & \ref{sec:verification:lamb}\\
+    Difference of the gradient for $\vs$ and for $\vp$ from the exact kernels, at
+      \vnum{kernels/coarse_points_per_wavelength} points per shortest S wavelength &
+      \vpct{kernels/S_coarse_fields_percent} and \vpct{kernels/P_coarse_fields_percent} &
+      \ref{sec:verification:kernels}\\
+    \addlinespace
+    \multicolumn{3}{@{}l}{\emph{Identities which an inversion rests on}}\\
+    The adjoint run as the transpose of the forward run &
+      to \vsci{identities/dot_product} & \ref{sec:verification:adjoint}\\
+    Reciprocity & to \vsci{identities/reciprocity} & \ref{sec:verification:reciprocity}\\
+    The gradient against finite differences &
+      to \vsci{identities/gradient} & \ref{sec:verification:adjoint}\\
+    Arrays of a run, a gradient, and an inversion on a GPU beside the CPU's, through
+      CUDA and through OpenCL &
+      \val{verification/gpu/arrays}, \val{verification/gpu/identical} &
+      \ref{sec:verification:gpu}\\
+    Trace files of one run made three ways on one machine &
+      \val{reproducibility/determinism/files}, \val{reproducibility/determinism/identical} &
+      \ref{sec:reproducibility:exact}\\
+    \addlinespace
+    \multicolumn{3}{@{}l}{\emph{Against published work}}\\
+    Misfits to LOH.1's reference solution on a \qty{50}{m} grid &
+      \lohpct{loh1/h50_em_mean} and \lohpct{loh1/h50_pm_mean} &
+      \ref{sec:benchmarks:loh1}\\
+    The same on a \qty{25}{m} grid &
+      \lohpct{loh1-fine/h25_em_mean} and \lohpct{loh1-fine/h25_pm_mean} &
+      \ref{sec:benchmarks:loh1}\\
+    The same on the \qty{100}{m} grid of the codes which first ran the test &
+      \lohpct{loh1/narrow100_em_mean} and \lohpct{loh1/narrow100_pm_mean} &
+      \ref{sec:benchmarks:loh1}\\
+    How much LOH.1's traces exceed the reference on the finest grids, the solver's and
+      those of a second code, SW4 &
+      \lohpct{loh1-codes/h25_excess_mean} and \lohpct{loh1-codes/m25_excess_mean} &
+      \ref{sec:benchmarks:loh1}\\
+    \addlinespace
+    \multicolumn{3}{@{}l}{\emph{What the Hessian adds}}\\
+    Error in $\vs$ on a disk at a contrast of 20\%, seen from every side, after the same
+      work by L-BFGS, truncated Gauss--Newton, and truncated full Newton &
+      \valnum[round-mode=places,round-precision=2]{hessian/disk-edges/20_lbfgs_vs_error_at_budget},
+      \valnum[round-mode=places,round-precision=2]{hessian/disk-edges/20_gn_vs_error_at_budget},
+      and
+      \valnum[round-mode=places,round-precision=2]{hessian/disk-edges/20_newton_vs_error_at_budget}
+      & \ref{sec:hessian:models}\\
+    Correlation of $\vs$ and $\rho$ in the Gauss--Newton Hessian at the disk, seen from
+      every side and from the top &
+      \valnum[round-mode=places,round-precision=2]{hessian/disk-edges/2_start_gn_vs_rho} and
+      \valnum[round-mode=places,round-precision=2]{hessian/disk-top/2_start_gn_vs_rho} &
+      \ref{sec:hessian:columns}\\
+    Second-order part of the Hessian between the nodes under a source, against its
+      Gauss--Newton part, with absorbing layers and over a reflecting floor &
+      \valqty[round-mode=figures,round-precision=1]{hessian/between-nodes/plain_second_over_gauss_newton_pct}{\percent}
+      and \valnum[round-mode=figures,round-precision=2]{hessian/between-nodes/floor_second_over_gauss_newton}
+      times & \ref{sec:hessian:between-nodes}\\
+    Standard deviation of $\vs$ at the disk at 30\% noise, against the prior's, seen from
+      every side and from the top &
+      \valnum[round-mode=figures,round-precision=2,exponent-mode=fixed,fixed-exponent=0]{hessian/posterior-edges-start/start_30_std_vs_target}
+      and
+      \valnum[round-mode=figures,round-precision=2,exponent-mode=fixed,fixed-exponent=0]{hessian/posterior-top/start_30_std_vs_target}
+      & \ref{sec:hessian:posterior}\\
+    \addlinespace
+    \multicolumn{3}{@{}l}{\emph{The scheme and its use}}\\
+    Fewer nodes at order \val{numerics/stencils/order} than at order 4 in 3D, for the same
+      phase accuracy & \val{numerics/stencils/nodes_4_over_8} times &
+      \ref{sec:numerics:dispersion}\\
+    Misfit left by the tutorial's inversion after \val{usage/inversion/iterations}
+      iterations &
+      \valqty[round-mode=places,round-precision=1]{usage/inversion/final_percent}{\percent} &
+      \ref{sec:usage:inversion}\\
+    \bottomrule
+  \end{tabularx}
+\end{table}

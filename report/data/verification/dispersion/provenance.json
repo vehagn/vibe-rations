@@ -1,0 +1,64 @@
+{
+  "experiment": "verification/dispersion",
+  "title": "Measured phase velocities against the scheme's dispersion relation",
+  "tier": "study",
+  "commit": "0fa8d8bef0e17ebbddcf6b7ebb81630efed3ac9f",
+  "commit_date": "2026-12-01T10:05:25+00:00",
+  "dirty": [],
+  "sources": {
+    "src": "c34adef81ffa77caa8da7daeee723bbc5979aaf0",
+    "Cargo.toml": "ba6a5938932989d0bd44503b44c3337394835fd5",
+    "Cargo.lock": "baae44c805479602680493328009c714cf16981e",
+    "rust-toolchain.toml": "16b999867609bbdf6a9de66fae29f9460fc9ec8b",
+    "report/experiments/verification/dispersion.toml": "484291effdbd258b52018e23d0c24695dd75e574",
+    "tests/verification.rs": "795cb1836f6575617c98124a5b997629498b534e",
+    "tests/common": "6fb0a911d5c7ed727a3ad4a295a56863a236464d"
+  },
+  "date": "2026-12-01T10:09:24Z",
+  "machine": {
+    "label": "",
+    "cpu": "Intel(R) Xeon(R) Processor @ 2.30GHz",
+    "architecture": "x86_64",
+    "threads": 4,
+    "memory_gib": 15.7,
+    "system": "Linux 6.18.44-fc-v1045"
+  },
+  "toolchain": "rustc 1.99.1 (58cf8f9c3 2026-10-13)",
+  "commands": [
+    {
+      "run": "cargo test --release --test verification dispersion -- --ignored --exact --nocapture --test-threads 1",
+      "seconds": 30.3
+    }
+  ],
+  "seconds": 30.3,
+  "files": {
+    "dispersion-order-2.csv": {
+      "bytes": 3729,
+      "sha256": "a8363d7278533111a23cf6fe02a939b6dc3cc77e2aee8a1eeede0bb10991f624"
+    },
+    "dispersion-order-4.csv": {
+      "bytes": 3439,
+      "sha256": "fad4a75817bebbd8fb4f0bea5a0b92faf94414d5965b82709b84c67815dd9fb4"
+    },
+    "dispersion-order-8-optimised-removed.csv": {
+      "bytes": 3415,
+      "sha256": "e45295492a4dc0774317f324278bec5f3b3f014bf78b2e3f182ac3901bccbbaa"
+    },
+    "dispersion-order-8-removed.csv": {
+      "bytes": 3490,
+      "sha256": "e59a624039c25cc7029a64d96ffc4bafbd6768a26436dc40a27532b2ca3f23a8"
+    },
+    "dispersion-order-8.csv": {
+      "bytes": 3325,
+      "sha256": "f1a4592dc4e2fbe395f46b44431c501e17ded7df00c68b8784e91c5a19e66d1a"
+    },
+    "dispersion.csv": {
+      "bytes": 322,
+      "sha256": "1e123100dfe59c07860c79ab616d50df950460b0c1fa63607693b193314615cf"
+    },
+    "values.json": {
+      "bytes": 32,
+      "sha256": "8c502f8605690ef64d491dc6e1bf2a8510c1d6fcb79a85b421c74f0fb4a131e6"
+    }
+  }
+}

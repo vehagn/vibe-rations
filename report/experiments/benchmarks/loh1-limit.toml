@@ -1,0 +1,10 @@
+# What LOH.1's traces tend to as the spacing goes to zero: the two finest grids' committed
+# traces (benchmarks/loh1-fine) extrapolated in the spacing, and the extrapolation's misfit
+# to the reference. It reads that experiment's data, so it goes stale when they change.
+
+title = "LOH.1 extrapolated to zero spacing"
+tier = "quick"
+depends = ["report/data/benchmarks/loh1-fine/traces.csv", "report/data/benchmarks/loh1-fine/grids.csv", "report/reportlib"]
+
+[[command]]
+run = "python3 report/experiments/benchmarks/loh1-limit.py report/data/benchmarks/loh1-fine {data}"

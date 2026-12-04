@@ -1,0 +1,10 @@
+# An explosion and a point force in a homogeneous full space against their closed forms (Aki &
+# Richards 2002, §4.2-4.3), at the defaults: the misfit of every recorded component, and traces
+# to draw (report/sections/verification.tex).
+
+title = "An explosion and a point force in a full space against their closed forms"
+tier = "quick"
+depends = ["tests/verification.rs", "tests/common"]
+
+[[command]]
+run = "cargo test --release --test verification full_space -- --ignored --exact --nocapture --test-threads 1"

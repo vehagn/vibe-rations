@@ -1,0 +1,180 @@
+% Owned by the skeleton thread.
+\section{Reproducing this report}
+\label{sec:reproducibility}
+
+This appendix explains how the report is generated and how to regenerate it. On one
+machine, a rerun reproduces the solver's traces bit for bit. The tutorial's run, made three
+ways, gives \val{reproducibility/determinism/files} trace files with the same SHA-256 each
+time (\cref{sec:reproducibility:exact}).
+
+The document was built from commit \commit{\buildcommit} of the
+repository\footnote{\url{https://github.com/vehagn/vibe-rations}}\ifbuilddirty,
+\textcolor{vrred}{with uncommitted changes in the working tree}\fi. Every number, table, and figure which comes
+from the solver is the product of an \emph{experiment}. An experiment is a short manifest
+under \file{report/experiments}, and it names the commands to run.
+
+We first build the report and rerun its experiments, before we follow a number from a
+command to the page. Next, we explain how the report knows whether its numbers belong to the
+code it was built from, and what reproduces exactly. Lastly, we list every experiment with
+its commands.
+
+\subsection{Building the report}
+\label{sec:reproducibility:build}
+
+Assuming the repository is checked out and its development container is available
+(\cref{sec:usage:start}), the recipes below build the report and rerun its experiments.
+\begin{lstlisting}[style=shell]
+just in report                # the PDF, built from the committed data
+just in report-status         # every experiment and whether its data are current
+just in report-run            # rerun the quick experiments
+just in report-run --stale --tier quick --tier study   # rerun what has gone stale
+just in report-run usage/explosion                     # rerun one experiment by name
+\end{lstlisting}
+The first recipe needs no simulation, and writes
+\code{report/build/vibe-rations-report.pdf}. The results of the experiments are committed
+under \file{report/data} as small text files, and LaTeX draws the figures from them each
+time the PDF is built.
+
+\subsection{From a command to the page}
+\label{sec:reproducibility:how}
+
+A number reaches the page in five steps.
+
+First, a manifest names the commands. An experiment is a file
+\code{report/experiments/<section>/<name>.toml} with a title, a tier, and a list of shell
+commands which run from the repository's root. Its scripts and inputs sit beside the
+manifest under the same name. The commands are the ones a person would type, e.g.\ the
+solver's own subcommands (\cref{sec:usage}) and the tests which compare it with closed
+forms. Short scripts then reduce what those wrote.
+
+Next, the generator runs the commands and records what it did. Running
+\code{report/report.py run <section>/<name>} builds the solver, empties the experiment's
+data directory, and runs the commands in order. It then writes \code{provenance.json} there,
+with the commit, the content hash of everything the experiment depends on, and every
+command with the time it took. The file also holds the machine, the compiler, and the
+SHA-256 of every file produced. A command which fails leaves no provenance, so half a result
+cannot pass for a whole one.
+
+Only reduced results are then committed. The data directory holds small text files. Curves
+are thinned to a few hundred points and kept as CSV, single numbers go into
+\code{values.json}, and a field is kept as a small PNG. Whatever is bulky, e.g.\ a whole
+wavefield, stays in the git-ignored \code{report/build/raw}. The committed numbers have six
+significant digits, so a rerun after a change to the solver shows up in \code{git diff} as
+the numbers which moved.
+
+LaTeX then draws from the data. Figures are drawn by pgfplots from the CSV files, tables
+are typeset from them, and a number in the text is looked up in \code{values.json}. Nothing
+between the committed data and the PDF is drawn or typed by hand.
+
+Lastly, the PDF says where each result is from. A caption ends with the name of its
+experiment and the commit its data were made at, linked to the experiment's entry in
+\cref{sec:reproducibility:experiments}.
+
+Note that the machine is recorded by its processor, threads, and memory, without a host
+name, since the repository is public.
+
+\subsection{Current, stale, dirty, and missing}
+\label{sec:reproducibility:status}
+
+The results are committed, so they can fall behind the code. The generator therefore
+compares the content hashes recorded in an experiment's provenance with those of the commit
+the report is built from. The hashes cover the solver's sources (\code{src}) and the three
+files which fix its dependencies and compiler, namely \code{Cargo.toml}, \code{Cargo.lock},
+and \code{rust-toolchain.toml}. They also cover the experiment's manifest, scripts, and
+inputs, and whatever else the manifest lists, e.g.\ a test file.
+
+If all hashes agree, the experiment is \emph{current}, which means that its numbers are
+those of this commit's code even when they were computed at an earlier commit. If any hash
+differs, the experiment is \emph{stale}. An experiment which ran with uncommitted changes
+in those files is \emph{dirty}, and one without data is \emph{missing}. Anything but current
+is marked in red wherever the experiment is used and in
+\cref{tab:reproducibility:experiments}, and \code{report/report.py check} fails on it. The
+working order is therefore to commit the code, run the experiment, and commit its data.
+
+Experiments are sorted by cost into three tiers, so keeping the report current does not
+mean rerunning everything after every change. A \code{quick} experiment takes up to a
+couple of minutes and a \code{study} up to an hour. A \code{heavy} one takes longer, or
+needs a large machine or downloaded data. Its manifest then says what it needs. Running
+\code{just report-run} without arguments reruns the quick ones.
+
+\subsection{What reproduces exactly}
+\label{sec:reproducibility:exact}
+
+On one machine, the solver reproduces its traces bit for bit. The tutorial's run of
+\cref{sec:usage:explosion}, made three ways, gives \val{reproducibility/determinism/files}
+trace files which are \textbf{\val{reproducibility/determinism/identical}} each time. We
+first say what should hold and how we check it, before we turn to reruns and to other
+machines.
+
+The solver should be deterministic, i.e.\ the same build on the same machine should give
+the same traces. Neither the number of threads nor the compiled copy of the update loops
+which runs should matter. The experiment \code{reproducibility/determinism} checks this
+every time it is run. It makes the run with every thread, with one thread, and with the
+plain loops in place of the \texttt{\val{reproducibility/determinism/kernels_default}} ones.
+\Cref{tab:reproducibility:determinism} compares the SHA-256 of the trace files, and the
+three columns agree in every row.
+
+\begin{table}[htb]
+  \centering
+  \caption{The first 16 hexadecimal digits of the SHA-256 of each trace file of the same
+    run made three ways. The three columns of hashes agree in every row.
+    \source{reproducibility/determinism}}
+  \label{tab:reproducibility:determinism}
+  \pgfplotstabletypeset[
+    string type, font=\small\ttfamily,
+    columns/file/.style={column name={\normalfont File}, column type=l},
+    columns/threads-all/.style={column name={\normalfont All threads}},
+    columns/threads-one/.style={column name={\normalfont One thread}},
+    columns/plain-loops/.style={column name={\normalfont Plain loops}},
+    columns/identical/.style={column name={\normalfont Identical}},
+  ]{\data/reproducibility/determinism/hashes.csv}
+\end{table}
+
+A rerun of an experiment on the same machine should therefore reproduce its committed files
+byte for byte. The exceptions are the dates and durations in \code{provenance.json}, and
+any output which prints a speed or the memory the machine has free.
+
+We have seen this at every rerun so far. The explosion's traces and the determinism
+experiment's hashes were first made at commit \commit{c4adf5a}. They have been made again
+after each change to the solver's sources since, most recently at
+\expcommit{reproducibility/determinism}. Git records no change in either file.
+
+Across machines the last digits used to differ. The repository's notes in \file{AGENTS.md}
+record two such cases. Between two Linux machines the C library was the cause. It picks its
+versions of the exponential, the sine, and the cosine by the processor's instruction set, and
+the time step differed in its last bit. Between Linux and macOS the time step also differed in
+its last bit, and the traces agreed to $6 \times 10^{-12}$ of their peak instead of bit for
+bit.
+
+The solver now takes those functions from a library of its own, the same code on every
+machine (\cref{sec:numerics:backends}). Since then the example \file{examples/layered.toml}
+writes the same files in the cloud container and on two Linux machines with different
+processors, on the CPU and on the card of each, as the research log records. No Mac has been
+tried since the change.
+
+A rerun on another Linux machine should therefore give identical files. On macOS we do not
+know yet. There the six significant digits of the committed files would hide most of a
+difference in the last bit.
+
+\subsection{The experiments}
+\label{sec:reproducibility:experiments}
+
+\Cref{tab:reproducibility:experiments} lists every experiment, the commit its data were
+made at, and its status. The commands of each follow the table.
+
+\begin{longtable}{@{}llllll@{}}
+  \caption{The report's experiments.\label{tab:reproducibility:experiments}}\\
+  \toprule
+  Experiment & Tier & Commit & Made & Took & Status\\
+  \midrule
+  \endfirsthead
+  \toprule
+  Experiment & Tier & Commit & Made & Took & Status\\
+  \midrule
+  \endhead
+  \bottomrule
+  \endlastfoot
+  \InputIfFileExists{\gen/table.tex}{}{\multicolumn{6}{c}{\missing{run report.py render}}\\}%
+\end{longtable}
+
+\InputIfFileExists{\gen/appendix.tex}{}{}

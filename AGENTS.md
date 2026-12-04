@@ -21,9 +21,12 @@ opens a shell there instead.
 | `just test` | Everything | ~3 min |
 | `just accuracy [name]` | The stencil order and time step study, Lamb's problem on finer grids, and the free surface's excess by frequency and depth (prints tables) | ~11 min |
 | `just interfaces` | The interface study: plane waves at a planar interface, by its position between nodes, the layers' sampling and the order | ~3 min |
+| `just verification [name]` | The report's verification studies: closed forms, convergence in space and time, dispersion, stability, energy, the layers (tables into `out/report/<study>/`; `just report-run verification` makes the report's data) | ~1 h, most under 5 min each |
 | `just study [name]` | The inversion study: misfits, stages and preconditioning on small surveys | ~30 min |
 | `just drift` | How far the rebuilt forward wavefield drifts, from the band (`gradient --reconstruct`) and inside a surface (`--surface`) | ~20 min |
 | `just gradient-accuracy [name]` | The solver's gradients against the exact kernels of a homogeneous full space | ~40 min |
+| `just hessian-disk <name>` | What the Hessian adds on a 2D disk: L-BFGS against truncated Gauss–Newton and Newton, Hessian columns, shots on all sides or the top, into `out/hessian-disk` | minutes to hours a case |
+| `just hessian-posterior <name>` | Error bars and cross-talk on the same disk from a low-rank Hessian: the linearised posterior at the start and at L-BFGS's model, into `out/hessian-posterior` | hours a case |
 | `just hessian-poster <name>` | One case of the Hessian matrix along a column (the SEG 2018 poster's survey and its trials), into `out/hessian-poster` | seconds to minutes (3D: 46 min) |
 | `just lint` | The pinned versions agreeing across files, the rustfmt check, and clippy with `-D warnings` | |
 | `just ci` | `lint` then `test`: what must pass before every commit | |
@@ -42,6 +45,8 @@ opens a shell there instead.
 | `just web-test` / `just web-e2e` | Where Node 22 (and Playwright) are, not in the dev container: the page's unit tests / those and the built page in headless Chromium (the `web-app` skill) | seconds / about 1.5 min |
 | `just mac` | Cross-compile the command line for macOS on Apple silicon into `out/mac/vibe-rations`, to run on the host | ~1 min cold |
 | `just serve` | On the host: serve `web/dist` at http://localhost:8088 like production | |
+| `just report` | Build the solver report's PDF (`report/build/vibe-rations-report.pdf`) from its experiments' committed data | ~20 s |
+| `just report-status` / `just report-run [names]` | The report's experiments and whether their data are current / rerun them (the quick ones by default) and record their provenance | |
 
 ## Skills
 
@@ -69,7 +74,8 @@ src/
   born.rs        the Born run beside the forward one: the traces' change for a model change, J δm
   gradient.rs    misfit gradients for ρ, λ, μ (and vp, vs): checkpointed replay or the field
                  rebuilt backwards from the band or inside a surface (Strategy), correlations
-  inversion.rs   preconditioned L-BFGS over shots: relative unknowns, bounds, line search, stages
+  inversion.rs   preconditioned L-BFGS over shots: relative unknowns, bounds, line search, stages;
+                 truncated Newton steps on Hessian products (`newton_iterate`)
   shots.rs       an inversion's shots spread over workers (the CPU, a GPU, `vibe-rations worker`
                  processes over ssh), each taking the next shot when free, summed in shot order
   maths.rs       exp, sin, cos, ln and the rest from the pure-Rust `libm`, the same bits on every
@@ -137,12 +143,17 @@ docs/
   references.bib every work cited anywhere in the repository
   research-log.md experiments, results and decisions, for the paper
   analysis/      von Neumann analysis (pure Python): dispersion, time-space, time dispersion
+report/          the solver report (LaTeX): main.tex, preamble.tex, sections/, and its
+                 generator report.py, which runs the experiments of experiments/<section>/
+                 (manifests of commands), keeps their reduced results with provenance.json in
+                 data/<section>/ (committed), and builds the PDF; README.md: its conventions
 deploy/kubernetes/  Deployment, Service, HTTPRoute (Kustomize)
 deploy/simulation-host/  setup.sh for a Debian machine that runs simulations, and the record of
                  gauss, the one it was written for
 .github/workflows/  ci.yaml (`just ci`; `just web-e2e` when the page or solver changes),
                  publish.yaml (build and push both images; on a tag from `just release`, the
-                 GitHub release once both are pushed)
+                 GitHub release once both are pushed), report.yaml (the report's PDF as an
+                 artifact)
 tests/
   physics.rs     whole simulations: analytic solutions, layers, reciprocity, stability
   accuracy.rs    the stencil-order study, Lamb's problem on finer grids and the free surface's
@@ -153,27 +164,65 @@ tests/
   reconstruction.rs  the rebuilt wavefield's drift, from the band and inside a surface
                  (ignored; `just drift`)
   gradient_accuracy.rs  gradients against the exact kernels (studies ignored; `just
-                 gradient-accuracy`), and a baseline at the coarsest grid
+                 gradient-accuracy`; `by_grid_spacing` is the report's experiment
+                 `verification/kernels`), and a baseline at the coarsest grid
+  verification.rs  the report's verification studies, one test per experiment of
+                 `report/experiments/verification/`: closed forms in 3D and 2D, Lamb's problem
+                 and a planar interface by grid, convergence in space and time, dispersion
+                 against the von Neumann relation, the stability limit, energy in a closed
+                 box, the layers by width (ignored; `just verification [name]`)
   hessian_study.rs  the Hessian probed on the sphere survey: point-spread functions from
                  differences of the gradient, the Gauss–Newton diagonal from random probes (ignored)
   hessian_poster.rs  the Hessian matrix along a column under the source, after the SEG 2018
                  poster: exact blocks against closed forms, the misfit's own curvature, and
-                 trials of what is numerical (ignored; `just hessian-poster <name>`)
+                 trials of what is numerical (ignored; `just hessian-poster <name>`); the
+                 report's experiment `hessian/between-nodes` runs some of them (`trials_report`),
+                 writing where `VIBE_RATIONS_REPORT_RAW` points
+  hessian_disk.rs  what the Hessian adds on a disk: L-BFGS against truncated Gauss–Newton and
+                 full Newton (`Inversion::newton_iterate`), Hessian columns and parameter
+                 coupling, shots on all four sides or the top alone (ignored; `just hessian-disk`)
+  hessian_posterior.rs  error bars and cross-talk on the same disk: the linearised posterior
+                 from a randomised low-rank Gauss–Newton Hessian (Nyström) under a smooth
+                 prior, at the start and at L-BFGS's model (ignored; `just hessian-posterior`);
+                 `POSTERIOR_DEVICE=cuda` steps its runs on the GPU
+  loh1_posterior.rs  the same posterior on a 2D section of LOH.1 with a free surface and a
+                 surface survey, at the true model, by depth (ignored; `just loh1-posterior`)
+  local_posterior.rs  the same, over a window and a halo around it only, against the whole
+                 section's: what a local estimate on Marmousi2 or Gullfaks must let vary
+                 (ignored; `just local-posterior`)
+  section_posterior.rs  the window's posterior where the whole is out of reach: 2D sections
+                 of Marmousi2 and Gullfaks at the true model, fluids held (ignored; `just
+                 section-posterior <case>`)
+  posterior/     what those share: the prior, the Nyström approximation, the solves
   analytic_inversion.rs  the inversion against Born's Gauss–Newton solution in a full space:
                  J from Stokes's solution, checked against the kernels; studies ignored
   common/        closed-form solutions and setup helpers the tests share (`planar`: a 3D
-                 configuration cut to 2D along y = 0); stokes.rs: a point
+                 configuration cut to 2D along y = 0); report.rs: tables, curves and values
+                 written for the report where `VIBE_RATIONS_REPORT_DATA` points (else
+                 `out/report/<study>/`), which `physics.rs` uses too; stokes.rs: a point
                  force's field with its gradient for any time function, and the exact kernels;
                  plane.rs: plane waves at normal incidence on an interface, kept exactly 1D,
                  and their exact answer; lamb.rs: Pekeris's closed form for a vertical force
                  on the surface of a Poisson solid, and the survey that tests it; line.rs:
                  the 2D line explosion and line force; explosion.rs: an explosion's pressure
                  and a point scatterer's Born pressure, as the grid spreads a node's change
+  report_wavefields.rs  the four wavefields of one Hessian product in 2D (forward, Born,
+                 adjoint, second adjoint split into its Gauss–Newton and second-order parts),
+                 for the report's theory section (ignored; the experiment `theory/wavefields`)
+  report_contributions.rs  the same survey with eight shots: the gradient, both parts of the
+                 Hessian's product for a change inside the disc and at its mirror image, and
+                 one step each from L-BFGS, Gauss–Newton and full Newton (ignored; the
+                 experiment `theory/contributions`)
+  report_numerics.rs  what the report's "Numerical method" section quotes about the scheme:
+                 coefficients, stability limits, dispersion curves, defaults, read from the
+                 code with no simulation (ignored; the experiment `numerics/stencils`)
   cli.rs         the binary, run as a process
   remote.rs      the server and client as processes: same results as local, reattach, restart,
                  plans sent as text or a form, refused (400, 413) or large
   examples.rs    every example sets up without warnings
-examples/        annotated configurations; the marmousi2 ones need `just marmousi2`'s model files
+examples/        annotated configurations; the marmousi2 ones need `just marmousi2`'s model
+                 files, and loh1's reference solution comes from `examples/loh1/fetch.sh`
+                 and SW4, a second code to run it, from `examples/loh1/sw4.sh`
 ```
 
 ## Conventions
@@ -263,6 +312,79 @@ doesn't show.
   22.3 s in the cloud; 10:25 against 10:23 on gauss). Use `maths::exp` and the rest for any
   new transcendental function; `sqrt` and `powi` stay std's (exactly rounded, or plain
   products).
+- **The report's verification studies** (`tests/verification.rs`, `just verification
+  [name]`, the report's `verification/*` experiments; the log's 2026-11-30 entry). One
+  ignored test per experiment, written through `tests/common/report.rs`; `tests/physics.rs`
+  and `tests/gradient_accuracy.rs`'s `by_grid_spacing` record theirs the same way. What they
+  taught: (1) **a Ricker wavelet with the default delay $1.2/f_0$ starts at
+  $1.9 \times 10^{-5}$ of its peak**, a step the grid can't carry, which floors every misfit
+  at about that whatever the order or spacing: a convergence study needs $1.6/f_0$
+  ($5 \times 10^{-10}$). (2) Grazing reflections floor a 3D survey along a line at $10^{-4}$
+  to $6 \times 10^{-4}$ unless its layers are 360 m thick; in 2D 480 m is cheap and the floor
+  is $10^{-5}$. (3) Taylor stencils of order 2, 4 and 8 converge at 2.00, 3.99 and 7.85 (2D;
+  7.55 in 3D, whose floor ends the fit a grid earlier). Orders 12 and 16 reach the floor on
+  grids of 3–6 points per shortest wavelength, before their slopes settle (10.4 and 12.0):
+  lower bounds, not a fault. (4) **Along a free surface the side layers' plain damping
+  (`pml_sponge`) is the whole of their extra reflection**: at 20 nodes $1.7 \times 10^{-4}$
+  of the direct wave's peak with it and $5.9 \times 10^{-6}$ without, against
+  $6.8 \times 10^{-6}$ with no free surface (LOH.1, below, shows it on trapped surface
+  waves). (5) Lamb's misfit with the mirror converges at order 1.1–1.5, not 2: the early
+  arrival is second order (1.2% of the travel time at 10 m, 0.09% at 2.5 m), the swing's
+  excess barely shrinks (4.9% to 3.3%); with `surface_slope` 1.8. (6) The measured phase
+  velocity is the von Neumann relation's to $2.4 \times 10^{-5}$ (order 2) and
+  $5 \times 10^{-7}$ (order 8), and the growth per step 1% above the stability limit
+  1.28–1.31 against $(s + \sqrt{s^2 - 1})^2 = 1.33$. (7) Every experiment of
+  `tests/verification.rs` lists the file under `depends`, so a change to any test makes all
+  twelve stale, 75 minutes to rerun on 4 cores: change it in one commit, then `just
+  report-run --stale`. (8) `verification/gpu` runs on the host of a machine with a card
+  (`gpu.py`: the files of five runs through CUDA and OpenCL against the CPU's, and the
+  library's seven tests which need a card, the Hessian's among them). A card's test passes
+  idly without a card, so `gpu.py tests` counts one only if it names a device with the CPU's
+  arithmetic and skips nothing. **Run as another user than the checkout's owner** (root on
+  gauss), git refuses the repository and `report.py run` stops with git's message before it
+  makes anything (it once wrote provenance with no commit and no hashes, without complaint):
+  give that process `GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=safe.directory
+  GIT_CONFIG_VALUE_0=<checkout>`.
+- **LOH.1 against its reference** (`examples/loh1.toml`, `examples/loh1/fetch.sh`, the
+  report's `benchmarks/loh1*` experiments; the log's 2026-11-30 entry). The first check
+  against an independent reference on a community's problem (Day et al. 2001): at the last
+  station, 10 km out, the example's 50 m grid has envelope misfits of 2.0–4.1% and phase
+  misfits of 1.1–1.5% (Kristeková et al. 2006), and 1.2–2.8% and 0.4–0.7% at 25 m. What it
+  taught: (1) **the plain damping (`pml_sponge`, on by default along a free surface)
+  reflects surface waves trapped in a layer**: the radial envelope misfit went from 4.1 to
+  14.0% at 50 m and the traces 8% off; set it to 0 where the near-surface's $v_p/v_s$ is
+  ordinary. (2) **Sampled at the nodes, the interface costs 11 times the phase misfit**
+  (1.3 → 14.3%): band-limited layers matter most where surface waves run far along an
+  interface. (3) A record cut where the compared window ends is up to 2.2% of the peak off
+  in its last samples (the time-dispersion transform's un-warp), so run a second longer
+  than is compared. (4) The 12 × 14 × 5 km box gives the described 36 × 38 × 17 km box's
+  traces to 0.09%. (5) **The traces converge to 2–4% (L2) from the reference, 1–2% larger,
+  and so do a second code's** (SW4, `examples/loh1/sw4.sh`, the experiments
+  `benchmarks/loh1-sw4`, `loh1-sw4-fine` and `loh1-codes`; the log's 2026-12-02 entry).
+  The reference also holds a signal before any wave can arrive (1.6% of its radial norm), so
+  a part of the gap is the reference's: don't read an L2 misfit below about 4% there as
+  either code's error. SW4 needs 60-point super-grid layers (its default 30 moved its traces
+  by 1.0–1.7%). The reference file and SW4 are GPL: fetched (and built) into git-ignored
+  `data/loh1`, checked, never committed. The SW4 experiments are `solver = false`, so a
+  change to `src` leaves them current. Envelope
+  and phase misfits are computed in `report/experiments/benchmarks/loh1.py` as ObsPy does,
+  with the standard library (ObsPy's percentages to 0.01). `examples/loh1.toml`,
+  `fetch.sh` and `loh1.py` are what the experiments depend on (the SW4 ones import
+  `loh1.py`): a change to any makes about four hours of report data stale, so settle them
+  before a rerun.
+- **The solver report** (`report/`, `just report`, 2026-11-28; `report/README.md` has the
+  conventions). Its numbers, tables and figures come from experiments: a manifest of commands
+  per experiment, the results reduced to small text files and committed with the commit,
+  commands and machine that made them, so the PDF builds in seconds without a simulation and a
+  rerun after a solver change shows as a diff of numbers. An experiment goes *stale* when
+  `src`, the Cargo files, its manifest or what its manifest lists under `depends` differ from
+  what its data were made from; the PDF marks those. So the order is: commit the code, `just
+  report-run <name>`, commit `report/data`. Tests and scripts write report data only where
+  `VIBE_RATIONS_REPORT_DATA` points, never into `report/data` by themselves. Figures are
+  pgfplots reading the CSVs and the Python is the standard library's, so the report needs TeX
+  and nothing else beyond the dev container; the bibliography is `docs/references.bib` itself.
+  No host names go into provenance (the repository is public): the machine is its processor,
+  threads, memory and system, with `VIBE_RATIONS_REPORT_MACHINE` for a label such as `gauss`.
 - **The Hessian on a GPU** (`cuda::born`, `cuda::hessian_product`, `cuda::hessian_block`,
   `src/cuda/hessian.rs`; the log's "The Hessian on a GPU", 2026-11-30). The CPU's three
   routes on the card, bit for bit: the Born run's sources enter through hooks in the step
@@ -1061,9 +1183,12 @@ doesn't show.
   over the first half of their runs; reciprocity $\le 5.3 \times 10^{-7}$; the dot-product
   test $\le 6.6 \times 10^{-8}$; gradients against finite differences $\le 3.5 \times 10^{-5}$
   ($v_s$; rebuilt the same); the rebuilt wavefield $\le 1.0 \times 10^{-6}$; Born
-  $\le 8.1 \times 10^{-5}$ and its transpose $\le 9.9 \times 10^{-8}$; the Hessian's product
-  $\le 3.5 \times 10^{-5}$; the inversion's gradient $1.7 \times 10^{-6}$ and its products'
-  asymmetry $\le 3.0 \times 10^{-8}$. With Taylor coefficients: 0.002–0.006% (near exact
+  $\le 9.8 \times 10^{-5}$ and its transpose $\le 1.7 \times 10^{-7}$; the Hessian's product
+  $\le 3.8 \times 10^{-5}$ (the three were $8.1 \times 10^{-5}$, $9.9 \times 10^{-8}$ and
+  $3.5 \times 10^{-5}$ before set-up took its maths from `libm`, which moved the
+  walls-and-water case's last bits: round-off and the extrapolation's error, not the scheme);
+  the inversion's gradient $1.7 \times 10^{-6}$ and its products' asymmetry
+  $\le 3.0 \times 10^{-8}$. With Taylor coefficients: 0.002–0.006% (near exact
   for these long waves), 0.001–0.008%, 2.53%, the same layers, $\le 7 \times 10^{-7}$. With
   the time error kept at $C = 0.3$ (the default before): 0.07–0.19%, 0.03–0.09%, 2.40%,
   $3.9 \times 10^{-4}$, $2.1 \times 10^{-3}$ and $1.9 \times 10^{-6}$; with cubic receivers

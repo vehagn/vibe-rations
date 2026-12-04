@@ -1,0 +1,35 @@
+# The Hessian as a matrix between the nodes of a column under a source (report/sections/
+# hessian.tex): a homogeneous square seen by one pressure source, the observed data from a
+# smooth disc at its centre (tests/hessian_poster.rs). The matrix by its parts, with absorbing
+# layers and over a reflecting floor; the misfit's curvature along the disc's whole change;
+# the same matrix on four grids, at 32 Hz on three, and between walls moved by a cell; and,
+# in 3D, the Born traces and the Gauss-Newton part against a point scatterer's closed form.
+
+title = "The Hessian between the nodes of a column under a source"
+tier = "study"
+needs = "about an hour on four cores, and 2 GiB"
+depends = ["tests/hessian_poster.rs", "tests/common", "report/experiments/hessian/between-nodes.py", "report/reportlib"]
+
+[[command]]
+run = "cargo test --release --test hessian_poster poster_2d_long -- --ignored --exact --nocapture"
+
+[[command]]
+run = "cargo test --release --test hessian_poster poster_2d_floor -- --ignored --exact --nocapture"
+
+[[command]]
+run = "cargo test --release --test hessian_poster poster_2d_towards -- --ignored --exact --nocapture"
+
+[[command]]
+run = "cargo test --release --test hessian_poster poster_2d_floor_towards -- --ignored --exact --nocapture"
+
+[[command]]
+run = "cargo test --release --test hessian_poster trials_spacing -- --ignored --exact --nocapture"
+
+[[command]]
+run = "cargo test --release --test hessian_poster trials_report -- --ignored --exact --nocapture"
+
+[[command]]
+run = "cargo test --release --test hessian_poster coarse -- --ignored --exact --nocapture"
+
+[[command]]
+run = "python3 report/experiments/hessian/between-nodes.py {raw} {data}"

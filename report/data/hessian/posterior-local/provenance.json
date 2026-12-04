@@ -1,0 +1,71 @@
+{
+  "experiment": "hessian/posterior-local",
+  "title": "Local error bars from the Hessian: LOH.1",
+  "tier": "heavy",
+  "commit": "6be02a60bdf4290ae575e63ad208c410ab5cc240",
+  "commit_date": "2026-12-03T00:48:14+01:00",
+  "dirty": [],
+  "sources": {
+    "src": "c34adef81ffa77caa8da7daeee723bbc5979aaf0",
+    "Cargo.toml": "ba6a5938932989d0bd44503b44c3337394835fd5",
+    "Cargo.lock": "baae44c805479602680493328009c714cf16981e",
+    "rust-toolchain.toml": "16b999867609bbdf6a9de66fae29f9460fc9ec8b",
+    "report/experiments/hessian/posterior-local.toml": "cd2e765168835c727aa80b8d17d96173491dfc1e",
+    "tests/local_posterior.rs": "bc72a2efff7db55270def64c196b6b20dce299cc",
+    "tests/posterior": "b5c3331f0bbc88300d051aff8f07f5cda8183283",
+    "report/experiments/hessian/local_posterior.py": "6693f115f12cba8bb2fc643d579e6cda739c4300",
+    "report/reportlib": "33025e56347e91e721448b667d40a67e87b3cabf",
+    "report/data/hessian/posterior-loh1/profile-1.csv": "134a0e2ac5fc1ff38368c3f61718c84b632dc037",
+    "report/data/hessian/posterior-loh1/profile-3.csv": "188c99372743bf1ceb4323246b1bacfc3772b855",
+    "report/data/hessian/posterior-loh1/profile-10.csv": "7003441b2cca1dfe8d4fc7f79ae2469d9ebe4ab8",
+    "report/data/hessian/posterior-loh1/profile-30.csv": "aafcfec1c276bfaf582d734c832f579650dd0d76",
+    "report/data/hessian/posterior-loh1/profile-100.csv": "37f5e7c1a2a4fb79fe0d0f64be996aadd71b4aa1"
+  },
+  "date": "2026-12-03T04:38:08Z",
+  "machine": {
+    "label": "M1 Max",
+    "cpu": "Apple M1 Max",
+    "architecture": "arm64",
+    "threads": 10,
+    "memory_gib": 32.0,
+    "system": "Darwin 27.2.0"
+  },
+  "toolchain": "rustc 1.99.1 (58cf8f9c3 2026-10-13)",
+  "commands": [
+    {
+      "run": "python3 report/experiments/hessian/local_posterior.py run report/build/raw/hessian/posterior-local 0",
+      "seconds": 17358.6
+    },
+    {
+      "run": "python3 report/experiments/hessian/local_posterior.py reduce report/build/raw/hessian/posterior-local report/data/hessian/posterior-local",
+      "seconds": 0.1
+    }
+  ],
+  "seconds": 17358.7,
+  "files": {
+    "compare-1.csv": {
+      "bytes": 941,
+      "sha256": "0c7480ae7f06310d5f554b9d1de1def7e14b1be61eda452be28c3cd1d55ed1f4"
+    },
+    "compare-10.csv": {
+      "bytes": 921,
+      "sha256": "d9b16f73ff819621cdd9c72017b7ba4a4b47ea40dd5d825ed47245233a4fd91e"
+    },
+    "compare-100.csv": {
+      "bytes": 897,
+      "sha256": "ad228502592be5479bb3024c755af817c34929f46c47b70c81e77307a460f5d6"
+    },
+    "compare-3.csv": {
+      "bytes": 929,
+      "sha256": "4cd33ebfa5df76591c2d6f44b676602546c472833f2fc22cc7aa3f18128c5506"
+    },
+    "compare-30.csv": {
+      "bytes": 906,
+      "sha256": "90890051ac81100c20777370e6e269bcecbeaf7f773381fab00356040aaa6ff8"
+    },
+    "values.json": {
+      "bytes": 20177,
+      "sha256": "d5ce49806f7cc9d6f1b464c9e4383021073b59c8117044585bf644a71fbe4342"
+    }
+  }
+}

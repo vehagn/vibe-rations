@@ -71,6 +71,14 @@ accuracy *name:
 gradient-accuracy *args:
     cargo test --release --test gradient_accuracy {{ args }} -- --ignored --nocapture --test-threads 1
 
+# The report's verification studies, or one by its test's name (`just verification
+# stability`): closed forms, convergence, dispersion, stability and energy, printed and
+# written as tables under out/report/<study>/. `just report-run verification` runs them as the
+# report's experiments instead, into report/data with their provenance.
+[group("check")]
+verification *name:
+    cargo test --release --test verification {{ name }} -- --ignored --nocapture --test-threads 1
+
 # The interface study: plane waves reflected and transmitted at a planar interface, by where it
 # falls between the nodes, how layers are put on them and the stencil order (about 3 minutes).
 [group("check")]
@@ -90,6 +98,42 @@ study *args:
 [group("check")]
 hessian-poster name:
     cargo test --release --test hessian_poster -- --ignored --nocapture --exact {{ name }}
+
+# What the Hessian adds, on a disk: one case by its test's name, written under
+# out/hessian-disk (`just hessian-disk edges_2_gn`; `disk_costs` times the runs). The test's header
+# lists the cases: L-BFGS against truncated Gauss–Newton and full Newton, and Hessian columns,
+# for shots on all four sides or the top alone. Minutes to a few hours each.
+[group("check")]
+hessian-disk name:
+    cargo test --release --test hessian_disk -- --ignored --nocapture --exact {{ name }}
+
+# Error bars and cross-talk from the Hessian on the same disk, into out/hessian-posterior
+# (`just hessian-posterior edges_start`): the cases are `edges_start`, `edges_final`,
+# `top_start` and `top_final`, and `edges_drawn` and `top_drawn` for a truth drawn from the
+# prior. Hours each from all four sides on a CPU; `POSTERIOR_DEVICE=cuda` puts them on the GPU.
+[group("check")]
+hessian-posterior name:
+    cargo test --release --test hessian_posterior -- --ignored --nocapture --exact {{ name }}
+
+# Error bars and cross-talk from the Hessian on a 2D section of LOH.1, with a free surface and a
+# surface survey, at the true model, into out/loh1-posterior (`just loh1-posterior loh1_true`).
+# Hours; `POSTERIOR_DEVICE=cuda` puts it on the GPU.
+[group("check")]
+loh1-posterior name:
+    cargo test --release --test loh1_posterior -- --ignored --nocapture --exact {{ name }}
+
+# Local error bars on LOH.1's section: a posterior over a window and a halo against the whole
+# section's, into out/local-posterior (`just local-posterior local_1500`). An hour or two each.
+[group("check")]
+local-posterior name:
+    cargo test --release --test local_posterior -- --ignored --nocapture --exact {{ name }}
+
+# Local error bars and cross-talk on 2D sections of Marmousi2 and Gullfaks at the true model,
+# a window with halos of 0, 1 and 1.5 km, into out/section-posterior (`just section-posterior
+# marmousi2_1500`; needs `just marmousi2`, and Gullfaks's files where `GULLFAKS_CONFIG` points).
+[group("check")]
+section-posterior name:
+    cargo test --release --test section_posterior -- --ignored --nocapture --exact {{ name }}
 
 # The reconstruction study: how far the forward wavefield rebuilt backwards drifts, in the
 # field and the gradient, by run length, order, time step and boundary, from the band around
@@ -371,3 +415,22 @@ tunnel host port="8089":
 [group("simulate")]
 memory config *args:
     cargo run --release -- memory {{ config }} {{ args }}
+
+# Builds the solver report (report/, LaTeX) into report/build/vibe-rations-report.pdf from the
+# experiments' committed data: no simulation runs. report/README.md has its conventions.
+[group("report")]
+report:
+    python3 report/report.py pdf
+
+# The report's experiments and whether their data are current, stale (what they depend on
+# has changed since), dirty (made with uncommitted changes) or missing.
+[group("report")]
+report-status:
+    python3 report/report.py list
+
+# Reruns the report's experiments and records each one's commit, commands, machine and
+# durations beside its data: the quick ones by default, or the named ones (an experiment or a
+# section), e.g. `just report-run usage`, `just report-run --stale --tier quick --tier study`.
+[group("report")]
+report-run *args:
+    python3 report/report.py run {{ args }}

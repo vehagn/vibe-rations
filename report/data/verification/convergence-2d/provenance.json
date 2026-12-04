@@ -1,0 +1,76 @@
+{
+  "experiment": "verification/convergence-2d",
+  "title": "Convergence in space: the misfit against the line force's closed form, in 2D",
+  "tier": "study",
+  "commit": "1d552d8c66adbc128b658b51f64533287fea9409",
+  "commit_date": "2026-12-01T10:11:45+00:00",
+  "dirty": [],
+  "sources": {
+    "src": "c34adef81ffa77caa8da7daeee723bbc5979aaf0",
+    "Cargo.toml": "ba6a5938932989d0bd44503b44c3337394835fd5",
+    "Cargo.lock": "baae44c805479602680493328009c714cf16981e",
+    "rust-toolchain.toml": "16b999867609bbdf6a9de66fae29f9460fc9ec8b",
+    "report/experiments/verification/convergence-2d.toml": "6b130d393dff66cc161dc99fc79d1e92ef463814",
+    "tests/verification.rs": "795cb1836f6575617c98124a5b997629498b534e",
+    "tests/common": "6fb0a911d5c7ed727a3ad4a295a56863a236464d"
+  },
+  "date": "2026-12-01T10:17:19Z",
+  "machine": {
+    "label": "",
+    "cpu": "Intel(R) Xeon(R) Processor @ 2.30GHz",
+    "architecture": "x86_64",
+    "threads": 4,
+    "memory_gib": 15.7,
+    "system": "Linux 6.18.44-fc-v1045"
+  },
+  "toolchain": "rustc 1.99.1 (58cf8f9c3 2026-10-13)",
+  "commands": [
+    {
+      "run": "cargo test --release --test verification convergence_in_2d -- --ignored --exact --nocapture --test-threads 1",
+      "seconds": 290.1
+    }
+  ],
+  "seconds": 290.1,
+  "files": {
+    "plane-S-far.csv": {
+      "bytes": 850,
+      "sha256": "2d583256f6e611d7605699785489b2c7d720e9d67b0c7dc7620b65d611d17b6f"
+    },
+    "plane-S-order-12.csv": {
+      "bytes": 267,
+      "sha256": "b57e382f74c91be34fc767c73ba615ea93df6be56e0b99a08991f512b4f7e13f"
+    },
+    "plane-S-order-16.csv": {
+      "bytes": 267,
+      "sha256": "54df8dc37956910a5651e2ca9e7814f7a8e08ad4f2b13e7fbce3ff39a098722f"
+    },
+    "plane-S-order-2.csv": {
+      "bytes": 267,
+      "sha256": "e92624188ffb67ef7418d820c12787cab5b0ce5405055bd48cf654bf01163ade"
+    },
+    "plane-S-order-4.csv": {
+      "bytes": 351,
+      "sha256": "27d18569d8d977456e76651d06a7d5ed680e92506456a54eefa670ef3c138c3e"
+    },
+    "plane-S-order-8-optimised.csv": {
+      "bytes": 351,
+      "sha256": "87a6ce6058d45f2f43be2fe40a37d992568a67284c34c0c86790887747487410"
+    },
+    "plane-S-order-8.csv": {
+      "bytes": 351,
+      "sha256": "c9da47ffc20047a3f88391a261aa472bb5570f178cacd43dde6ab6e50efa5fd0"
+    },
+    "plane-orders.csv": {
+      "bytes": 194,
+      "sha256": "f12bdfd6dfd4de5fc192498901ca71dd80258842e0de73bfdc5dfc94292ec835"
+    },
+    "plane.csv": {
+      "bytes": 2303,
+      "sha256": "4a3c208a15b71a8f915e1c6b4a3e1dfcfac712a5929bacc69b835a72d877e6d5"
+    },
+    "values.json": {
+      "bytes": 638,
+      "sha256": "8d4a13e8cb1382187e5b4f65d1882457f2f96f7ec1dfc86e922fae42767b0134"
+    }
+  }
+}

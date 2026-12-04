@@ -1,0 +1,12 @@
+{
+  "born": 0.000156863,
+  "born_transpose": 1.7273e-7,
+  "dot_product": 9.5938e-8,
+  "gradient": 0.0000744023,
+  "hessian": 0.0000628125,
+  "hessian_block": 2.08088e-7,
+  "hessian_full_against_gauss_newton": 0.118188,
+  "rebuilt_gradient": 6.1775e-7,
+  "rebuilt_wavefield": 1.77699e-6,
+  "reciprocity": 1.11117e-6
+}

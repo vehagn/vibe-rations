@@ -1,0 +1,71 @@
+{
+  "experiment": "benchmarks/loh1-sw4",
+  "title": "LOH.1 run by SW4, a second code",
+  "tier": "study",
+  "commit": "b0a58a95817816f622196fd9b27b0ae94700547d",
+  "commit_date": "2026-12-02T03:37:21+00:00",
+  "dirty": [],
+  "sources": {
+    "report/experiments/benchmarks/loh1-sw4.py": "e079270309f95ce75fadb57c829a936c4f0d904d",
+    "report/experiments/benchmarks/loh1-sw4.toml": "57e60e77d979e1709335fe74f26c689cc74b2c8b",
+    "examples/loh1/fetch.sh": "d0611783a17e5535204a883ffbf8d2ebda3a821f",
+    "examples/loh1/sw4.sh": "e53815c3b596fa68700882c20593ff161a283f7e",
+    "report/experiments/benchmarks/loh1.py": "4b75c8878da46a03843d901bdff26f8d8dd9587c",
+    "report/reportlib": "33025e56347e91e721448b667d40a67e87b3cabf"
+  },
+  "date": "2026-12-02T04:43:11Z",
+  "machine": {
+    "label": "",
+    "cpu": "Intel(R) Xeon(R) Processor @ 2.10GHz",
+    "architecture": "x86_64",
+    "threads": 4,
+    "memory_gib": 15.7,
+    "system": "Linux 6.18.44-fc-v1098"
+  },
+  "toolchain": "rustc 1.99.1 (58cf8f9c3 2026-10-13)",
+  "commands": [
+    {
+      "run": "examples/loh1/fetch.sh",
+      "seconds": 0.0
+    },
+    {
+      "run": "examples/loh1/sw4.sh",
+      "seconds": 0.0
+    },
+    {
+      "run": "python3 report/experiments/benchmarks/loh1-sw4.py run report/build/raw/benchmarks/loh1-sw4 s100",
+      "seconds": 280.9
+    },
+    {
+      "run": "python3 report/experiments/benchmarks/loh1-sw4.py run report/build/raw/benchmarks/loh1-sw4 m50",
+      "seconds": 848.4
+    },
+    {
+      "run": "python3 report/experiments/benchmarks/loh1-sw4.py run report/build/raw/benchmarks/loh1-sw4 s50",
+      "seconds": 1572.3
+    },
+    {
+      "run": "python3 report/experiments/benchmarks/loh1-sw4.py run report/build/raw/benchmarks/loh1-sw4 wide100",
+      "seconds": 1123.1
+    },
+    {
+      "run": "python3 report/experiments/benchmarks/loh1-sw4.py reduce report/build/raw/benchmarks/loh1-sw4 report/data/benchmarks/loh1-sw4 s100 m50 s50 wide100",
+      "seconds": 10.4
+    }
+  ],
+  "seconds": 3835.1,
+  "files": {
+    "runs.csv": {
+      "bytes": 871,
+      "sha256": "6e62a74c259fcd26b3517a09262c0e052c761590efc7ba169ae1efe0a97af510"
+    },
+    "traces.csv": {
+      "bytes": 88647,
+      "sha256": "687cef1e3465d797b449f9e91e75c64be76efe7f83fe303c274a30c7a9ae7fe3"
+    },
+    "values.json": {
+      "bytes": 2271,
+      "sha256": "e1e5773ae9ac559b136f88bcdfa970db6bc114b3480d19898707ff9463fa1a65"
+    }
+  }
+}

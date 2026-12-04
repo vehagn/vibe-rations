@@ -1,0 +1,39 @@
+% The four runs of a Hessian product and what drives each. Blue: forward in time; orange:
+% backwards in time, as in paths.tikz.
+\begin{tikzpicture}[x=1cm, y=1cm, >=Stealth,
+    field/.style={draw=#1, line width=0.9pt, rounded corners=2pt, fill=#1!6,
+      text width=4.3cm, align=center, inner sep=4pt, minimum height=1.25cm,
+      font=\small},
+    fwd/.style={draw=vrblue, line width=0.9pt, ->},
+    adj/.style={draw=vrorange, line width=0.9pt, ->},
+    lab/.style={font=\footnotesize, inner sep=2pt, align=center},
+    time/.style={draw=black!45, line width=0.6pt, ->}]
+  \node[field=vrblue] (w) at (0,3.3)
+    {\textbf{Forward field} $\vect w$\\[1pt]{\footnotesize incident wavefield}};
+  \node[field=vrblue] (dw) at (7.6,3.3)
+    {\textbf{Born field} $\delta\vect w$\\[1pt]{\footnotesize scattered forward field}};
+  \node[field=vrorange] (aw) at (0,0)
+    {\textbf{Adjoint field} $\tilde{\vect w}$\\[1pt]{\footnotesize adjoint state}};
+  \node[field=vrorange] (daw) at (7.6,0)
+    {\textbf{Second adjoint field} $\delta\tilde{\vect w}$\\[1pt]{\footnotesize scattered
+      adjoint field,\\second-order adjoint state}};
+  % the source
+  \node[star, star points=5, star point ratio=2.2, fill=vrblue, inner sep=1.4pt]
+    (s) at (-3.7,3.3) {};
+  \node[lab, below=1pt of s] {source $\vect f$};
+  \draw[fwd] (s) -- (w);
+  % scattering off the model change
+  \draw[fwd] (w) -- node[lab, above] {scatters off $\delta\vect m$}
+    node[lab, below] {$-\delta\tens A\,\vect w$} (dw);
+  \draw[adj] (aw) -- node[lab, above] {scatters off $\delta\vect m$\\$-\delta\tens A\T\tilde{\vect w}$}
+    node[lab, below, text=vrorange!85!black] {second-order part} (daw);
+  % through the receivers
+  \draw[adj] (w) -- node[lab, left, text width=2.6cm, align=right]
+    {residual at the\\receivers, $\tens R\vect w - \vect d$} (aw);
+  \draw[fwd] (dw) -- node[lab, right, text width=3.3cm, align=left]
+    {Born samples,\\$\tens R\T\tens R\,\delta\vect w$\\
+      \textcolor{vrblue!80!black}{Gauss--Newton part}} (daw);
+  % the direction of time in each row
+  \draw[time] (-3.9,4.4) -- node[lab, above, text=black!60] {forward in time} (9.9,4.4);
+  \draw[time] (9.9,-1.25) -- node[lab, below, text=black!60] {backwards in time} (-3.9,-1.25);
+\end{tikzpicture}

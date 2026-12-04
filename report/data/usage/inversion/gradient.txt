@@ -1,0 +1,12 @@
+grid      141 × 125 × 101 nodes, spacing 2.5 × 2.5 × 2.5 m, extent 350 × 310 × 250 m
+model     vp 2400–2400 m/s, vs 1300–1300 m/s, rho 2100–2100 kg/m³
+time      dt 0.3500 ms (75% of the 0.4669 ms limit), 858 steps to 0.300 s
+accuracy  17.3 points per shortest wavelength (1300 m/s at 30.0 Hz), order-8 stencils optimised up to k·h = 0.36, time dispersion removed from the traces
+boundary  absorbing layers 32 nodes thick, free surface on top
+output    2 source(s), 24 receiver(s) × 858 samples of vx, vy, vz, 0 snapshot series
+kernels   avx2
+memory    213 MiB at most; `vibe-rations memory` itemises it
+gradient  4.01 GiB at most, with the checkpoints and the adjoint run; `vibe-rations memory --gradient` itemises it
+running forward, then the adjoint back with the forward run replayed
+misfit 1.439327e-4; checkpoints every 51 steps; 4.01 GiB at most
+wrote report/build/raw/usage/inversion/gradient

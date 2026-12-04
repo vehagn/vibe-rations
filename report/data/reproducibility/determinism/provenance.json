@@ -1,0 +1,56 @@
+{
+  "experiment": "reproducibility/determinism",
+  "title": "The same run three ways: all threads, one thread, and without AVX2",
+  "tier": "quick",
+  "commit": "01584b3ff169937af4a72125f10258c082cdf18a",
+  "commit_date": "2026-12-04T20:30:03+00:00",
+  "dirty": [],
+  "sources": {
+    "src": "31b15eb1ef9df0ae6ad8f2a1042b7ef014d70e04",
+    "Cargo.toml": "4999ecbdc9f0eeb6dcac0f520f43b674fa1638a1",
+    "Cargo.lock": "8ec51d1243e77ce8abcd16b1e3cc085655bd8f4e",
+    "rust-toolchain.toml": "16b999867609bbdf6a9de66fae29f9460fc9ec8b",
+    "report/experiments/reproducibility/determinism.py": "4a5362b6b6dbc8b20bd90abb06a9efcd2371f64e",
+    "report/experiments/reproducibility/determinism.toml": "1fd48ba5ec0390f8ab643060a0dfcd4061f9e23e",
+    "examples/explosion.toml": "149c675b4589746109e37727b693bb555b9aab35"
+  },
+  "date": "2026-12-04T20:33:09Z",
+  "machine": {
+    "label": "",
+    "cpu": "Intel(R) Xeon(R) Processor @ 2.30GHz",
+    "architecture": "x86_64",
+    "threads": 4,
+    "memory_gib": 15.7,
+    "system": "Linux 6.18.44-fc-v1252"
+  },
+  "toolchain": "rustc 1.99.1 (58cf8f9c3 2026-10-13)",
+  "commands": [
+    {
+      "run": "vibe-rations run examples/explosion.toml --out report/build/raw/reproducibility/determinism/threads-all --quiet",
+      "seconds": 4.6
+    },
+    {
+      "run": "vibe-rations run examples/explosion.toml --out report/build/raw/reproducibility/determinism/threads-one --quiet --threads 1",
+      "seconds": 13.8
+    },
+    {
+      "run": "VIBE_RATIONS_SIMD=off vibe-rations run examples/explosion.toml --out report/build/raw/reproducibility/determinism/plain-loops --quiet",
+      "seconds": 5.8
+    },
+    {
+      "run": "python3 report/experiments/reproducibility/determinism.py report/build/raw/reproducibility/determinism report/data/reproducibility/determinism",
+      "seconds": 0.0
+    }
+  ],
+  "seconds": 24.2,
+  "files": {
+    "hashes.csv": {
+      "bytes": 239,
+      "sha256": "bb1a242fc34af17583d3a47d105d70da04bdcc6a100b763a840ddddde7e2fe9f"
+    },
+    "values.json": {
+      "bytes": 100,
+      "sha256": "efbcb06941ba7f99d67fb2e3feb3e03e9d8660b0d7b90ff8fbad55409788c302"
+    }
+  }
+}

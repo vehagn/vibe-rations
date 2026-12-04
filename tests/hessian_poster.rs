@@ -374,8 +374,13 @@ impl Case {
         )
     }
 
+    /// Where the case's results go: under `out/hessian-poster`, or where the report's
+    /// generator points for its experiment `hessian/between-nodes`.
     fn dir(&self) -> PathBuf {
-        Path::new("out/hessian-poster").join(self.name)
+        match std::env::var_os("VIBE_RATIONS_REPORT_RAW") {
+            Some(raw) => PathBuf::from(raw).join(self.name),
+            None => Path::new("out/hessian-poster").join(self.name),
+        }
     }
 }
 
@@ -1292,6 +1297,29 @@ fn trials_finest() {
             "trials/inclusion32-h2.5",
             32.0,
         ),
+    ]);
+}
+
+/// The trials the report's subsection on the Hessian between nodes compares beside
+/// `trials_spacing`'s (`report/experiments/hessian/between-nodes.toml`): the finest grid,
+/// a 32 Hz wavelet on three grids, and the walls of a closed box moved by a cell either way.
+#[test]
+#[ignore = "about half an hour on four cores"]
+fn trials_report() {
+    let h = 2.5;
+    let walls = |name, around| Case {
+        name,
+        around,
+        ..TRIAL_BOX
+    };
+    run_each(&[
+        spaced(TRIAL, "trials/h2.5", h),
+        at_frequency(TRIAL, "trials/f32-h10", 32.0),
+        at_frequency(spaced(TRIAL, "", 5.0), "trials/f32-h5", 32.0),
+        at_frequency(spaced(TRIAL, "", h), "trials/f32-h2.5", 32.0),
+        TRIAL_BOX,
+        walls("trials/box-walls1", 1),
+        walls("trials/box-walls3", 3),
     ]);
 }
 

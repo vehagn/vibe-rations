@@ -1,0 +1,3 @@
+survey,contrast,method,work,adaptive_vp_error,adaptive_vs_error,adaptive_rho_crosstalk,fixed_vp_error,fixed_vs_error,fixed_rho_crosstalk,lbfgs_vp_error,lbfgs_vs_error,lbfgs_rho_crosstalk,lbfgs_ended
+edges,20,gn,175.079,0.273817,0.175466,0.0426914,0.271783,0.174848,0.0423303,0.253896,0.162443,0.0416129,0
+edges,20,newton,254.829,0.276322,0.1765,0.0421633,0.299887,0.211095,0.103328,0.23294,0.149814,0.0504773,1

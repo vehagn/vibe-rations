@@ -1,0 +1,20 @@
+# The disk seen from the top side alone, the top still absorbing: L-BFGS against truncated
+# Gauss–Newton and full Newton at 2% and 20%, both again with smaller, adaptive inner budgets,
+# and the Hessian's columns at the disk (tests/hessian_disk.rs). Twelve cases side by side.
+
+# Run on a Mac, natively: `just in mac && just in mac-test hessian_disk`, then
+# `PATH=$PWD/out/mac:$PATH caffeinate -i python3 report/report.py run hessian/disk-top --no-build`
+# (about two hours on ten cores). On a Linux host without cargo, build in the dev container
+# (`cargo build --release && cargo test --release --test hessian_disk --no-run`) and put
+# target/release first on PATH instead.
+
+title = "What the Hessian adds: a disk with shots on the top alone"
+tier = "heavy"
+needs = "two hours on a ten-core Mac, or seven on eight threads of an older machine: the twelve cases side by side on one thread each"
+depends = ["tests/hessian_disk.rs", "report/experiments/hessian/disk.py", "report/reportlib"]
+
+[[command]]
+run = "python3 report/experiments/hessian/disk.py run {raw} top 1"
+
+[[command]]
+run = "python3 report/experiments/hessian/disk.py reduce {raw} {data} top"

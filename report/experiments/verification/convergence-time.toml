@@ -1,0 +1,10 @@
+# The misfit against Stokes's solution by time step, at a spacing and an order whose spatial
+# error is small: second order with the leapfrog's time error kept, and none left with the
+# time-dispersion transform.
+
+title = "Convergence in time: the misfit by time step, with the time error kept and removed"
+tier = "study"
+depends = ["tests/verification.rs", "tests/common"]
+
+[[command]]
+run = "cargo test --release --test verification convergence_in_time -- --ignored --exact --nocapture --test-threads 1"

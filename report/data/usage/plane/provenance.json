@@ -1,0 +1,67 @@
+{
+  "experiment": "usage/plane",
+  "title": "The tutorial's 2D run: the explosion as a line source",
+  "tier": "quick",
+  "commit": "01584b3ff169937af4a72125f10258c082cdf18a",
+  "commit_date": "2026-12-04T20:30:03+00:00",
+  "dirty": [],
+  "sources": {
+    "src": "31b15eb1ef9df0ae6ad8f2a1042b7ef014d70e04",
+    "Cargo.toml": "4999ecbdc9f0eeb6dcac0f520f43b674fa1638a1",
+    "Cargo.lock": "8ec51d1243e77ce8abcd16b1e3cc085655bd8f4e",
+    "rust-toolchain.toml": "16b999867609bbdf6a9de66fae29f9460fc9ec8b",
+    "report/experiments/usage/plane": "b5c8a6df21b7d321f4f36548b6e42ec519edf0ee",
+    "report/experiments/usage/plane.py": "78459cca49b341a559b322c0363dfe87fe221a6b",
+    "report/experiments/usage/plane.toml": "74015c931b2fe0ad47fef27a47038e43c39a5edc",
+    "examples/explosion.toml": "149c675b4589746109e37727b693bb555b9aab35",
+    "report/reportlib": "33025e56347e91e721448b667d40a67e87b3cabf"
+  },
+  "date": "2026-12-04T20:31:33Z",
+  "machine": {
+    "label": "",
+    "cpu": "Intel(R) Xeon(R) Processor @ 2.30GHz",
+    "architecture": "x86_64",
+    "threads": 4,
+    "memory_gib": 15.7,
+    "system": "Linux 6.18.44-fc-v1252"
+  },
+  "toolchain": "rustc 1.99.1 (58cf8f9c3 2026-10-13)",
+  "commands": [
+    {
+      "run": "vibe-rations check report/experiments/usage/plane/explosion.toml",
+      "seconds": 0.0,
+      "output": "check.txt"
+    },
+    {
+      "run": "vibe-rations run report/experiments/usage/plane/explosion.toml --out report/build/raw/usage/plane/line --quiet",
+      "seconds": 0.6
+    },
+    {
+      "run": "vibe-rations run examples/explosion.toml --out report/build/raw/usage/plane/point --quiet",
+      "seconds": 4.6
+    },
+    {
+      "run": "python3 report/experiments/usage/plane.py report/build/raw/usage/plane report/data/usage/plane",
+      "seconds": 0.0
+    }
+  ],
+  "seconds": 5.2,
+  "files": {
+    "check.txt": {
+      "bytes": 605,
+      "sha256": "6202fa2462b34c3628340af14b35eb171ff324f1a191445abed53a93d32200ec"
+    },
+    "line.csv": {
+      "bytes": 4561,
+      "sha256": "a357bc2452db417e9ef4a01f32d2df660867e5a160d5c0ce4890dbfd0eaa8e73"
+    },
+    "point.csv": {
+      "bytes": 5543,
+      "sha256": "68d61e9d0360f432f1c2383208b4773ecb27264de46567f47b886c94f80509bf"
+    },
+    "values.json": {
+      "bytes": 443,
+      "sha256": "abaace4e1e1ec09e178abe37ef832e96d93c781981ec44b5691d499916cc61f8"
+    }
+  }
+}

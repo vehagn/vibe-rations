@@ -5522,6 +5522,312 @@ marmousi2_in_2d_drains_long_after_its_run -- --ignored --nocapture` (about 40 s)
 copy of `marmousi2-central.toml` in `examples/` with `duration = 60.0` and no snapshots: `run`
 prints the largest $|v|$ as it goes.
 
+## 2026-11-30 — LOH.1: a layer over a half-space against its frequency–wavenumber solution
+
+**Question.** Every check so far is against a closed form in a simple medium, or against the
+solver itself. How far is the solver from an independent reference on a problem a community
+agreed on, and how does that compare with what other codes have published? LOH.1 [@day2001]
+is that problem for 3D elastic codes: a 1 km layer ($v_p$ 4000 m/s, $v_s$ 2000 m/s, $\rho$
+2600 kg/m³) over a half-space (6000, 3464, 2700) under a free surface, a strike-slip point
+source ($M_{xy} = 10^{18}$ N m) 2 km deep, and the surface's velocity at ten stations along
+the direction (0.6, 0.8), the last 10 km from the epicentre, compared over 9 s.
+
+**Method** (`examples/loh1.toml`, `examples/loh1/fetch.sh`,
+`report/experiments/benchmarks/loh1.py`; the report's experiments `benchmarks/loh1`,
+`benchmarks/loh1-fine` and `benchmarks/loh1-limit`). The reference is the
+frequency–wavenumber solution for the last station, by a method after [@apsel1983], as SW4
+distributes it [@petersson2014]: `tools/LOH.1_prose3` at SW4's tag v3.0, fetched and checked
+by SHA-256, not copied (SW4 is under the GPL). It is the response to a spike of moment rate
+sampled every 8 ms, convolved here with the source's moment rate, a unit-area Gaussian of
+spread $\sigma = 0.06$ s delayed $6\sigma$ as SW4 runs the test (the organisers' 0.05 s as a
+variant). In a configuration that is the wavelet `gaussian` with `frequency`
+$= 1/(\pi\sigma\sqrt2)$ and `delay` $= 6\sigma$. The box is 12 × 14 × 5 km, layers included,
+with its sides 3 km from the source and from the last station; the run is 10 s, of which the
+first 9 s are compared; `pml_sponge = 0`. The horizontal velocity is turned to its radial and
+transverse parts and each trace interpolated to the reference's times. Measures: the
+relative L2 misfit, and the envelope and phase misfits EM and PM of [@kristekova2006]
+(Morlet wavelet, $\omega_0 = 6$, 40 frequencies spaced evenly in their logarithm from 0.25
+to 5 Hz), computed as ObsPy does [@beyreuther2010] but with Python's standard library (the
+same percentages as ObsPy to 0.01 on trial runs).
+
+**Results: the grids** (the default scheme; radial / transverse / vertical, in percent;
+points per shortest S wavelength at 2.5 times the wavelet's `frequency`; wall times on the
+cloud container's 4 cores):
+
+| $h$ (m) | Points | Nodes | Time | L2 | EM | PM |
+|---|---|---|---|---|---|---|
+| 100 | 2.1 | 0.87 M | 18 s | 29.6 / 20.2 / 18.5 | 10.4 / 4.2 / 4.7 | 4.6 / 4.0 / 3.0 |
+| 66.7 | 3.1 | 2.9 M | 86 s | 15.5 / 11.1 / 10.5 | 5.7 / 2.6 / 2.8 | 2.4 / 2.1 / 1.6 |
+| 50 (the example) | 4.2 | 6.8 M | 260 s | 9.9 / 7.0 / 7.0 | 4.1 / 2.0 / 2.0 | 1.5 / 1.2 / 1.1 |
+| 33.3 | 6.3 | 22.9 M | 1047 s | 5.8 / 3.7 / 4.0 | 3.1 / 1.6 / 1.4 | 0.9 / 0.6 / 0.7 |
+| 25 | 8.3 | 54.2 M | 2689 s | 4.6 / 2.7 / 2.9 | 2.8 / 1.5 / 1.2 | 0.7 / 0.4 / 0.6 |
+
+Every measure falls with the spacing: faster than first order from 100 to 50 m, about first
+order below for L2 and PM, slower for EM. The peaks are 1.50, 1.44 and 1.31 m/s. The
+times are one run's. Three runs the same day, on main's sources as they moved, gave the
+same traces byte for byte. A fourth on 1 December, after set-up and misfits took `exp`, `sin`
+and `cos` from the pure-Rust `libm`, moved the traces by at most $7 \times 10^{-13}$ of their
+peaks and no misfit in its sixth figure. The four took 15–19, 69–86, 199–260, 891–1047 and
+2689–2949 s: the cloud container's speed varies by up to 30%, so read its times loosely.
+
+**Results: the limit is not the reference** (`benchmarks/loh1-limit`). The traces at 33.3
+and 25 m differ from each other by 2.0 / 1.6 / 1.5% (L2), less than either differs from the
+reference. Extrapolated to zero spacing as a second-order error, they still differ from the
+reference by 4.1 / 2.6 / 2.3% and are 1.8 / 1.6 / 1.0% larger in amplitude (the projection
+onto the reference); as a first-order error, by 5.8 / 4.6 / 3.7% and 1.4 / 1.5 / 1.2%. So the
+solver converges to traces a few percent from the reference, about 1–2% larger. The box and
+the record's end (below) are ruled out. Not tested: the reference's own accuracy and
+processing (its 8 ms sampling, the convolution, its own truncation in wavenumber), and what
+is left of the interface after band-limiting. The published discontinuous Galerkin misfits
+(below) don't fall with the order either, which fits a floor of the reference's, but doesn't
+show it.
+
+**Results: one change at a time** (L2, EM, PM as above):
+
+| Run | L2 | EM | PM |
+|---|---|---|---|
+| 100 m | 29.6 / 20.2 / 18.5 | 10.4 / 4.2 / 4.7 | 4.6 / 4.0 / 3.0 |
+| 100 m, sides 15 km away (23.5 M nodes, 373–484 s, 2.07 GiB) | 29.6 / 20.2 / 18.5 | 10.4 / 4.2 / 4.7 | 4.6 / 4.0 / 3.0 |
+| 100 m, record of 9 s | 29.6 / 20.2 / 18.5 | 10.4 / 4.2 / 4.7 | 4.6 / 4.0 / 3.0 |
+| 100 m, `pml_sponge = 0.2` | 30.6 / 21.7 / 18.8 | 14.4 / 9.5 / 5.8 | 5.8 / 5.0 / 3.1 |
+| 50 m | 9.9 / 7.0 / 7.0 | 4.1 / 2.0 / 2.0 | 1.5 / 1.2 / 1.1 |
+| 50 m, `pml_sponge = 0.2` | 13.9 / 12.7 / 8.0 | 14.0 / 9.9 / 4.7 | 4.6 / 4.0 / 1.6 |
+| 50 m, `surface_slope` | 9.9 / 7.0 / 5.7 | 4.1 / 2.0 / 1.7 | 1.5 / 1.2 / 0.8 |
+| 50 m, `interfaces = "nodes"` | 79.1 / 56.3 / 45.9 | 9.2 / 6.7 / 7.7 | 18.8 / 13.4 / 10.9 |
+| 100 m, $\sigma = 0.05$ s | 42.2 / 24.4 / 27.3 | 13.3 / 4.9 / 5.8 | 5.8 / 4.7 / 3.8 |
+| 50 m, $\sigma = 0.05$ s | 13.2 / 8.8 / 9.9 | 4.8 / 2.3 / 2.4 | 1.8 / 1.5 / 1.4 |
+| 100 m, $\sigma = 0.05$ s, order 4, Taylor, time error kept | 61.7 / 44.0 / 41.8 | 14.5 / 6.9 / 6.7 | 8.5 / 5.9 / 5.5 |
+
+1. *The box.* The test's description puts the boundaries 15 km from the source (36 × 38 ×
+   17 km). At 100 m that box's traces differ from the small box's by 0.09 / 0.02 / 0.06%
+   (L2): the layers let the test run on 27 times fewer nodes.
+2. *The record's end.* Removing the time error spreads a record's cut end over its last
+   samples. A record that ends at 9 s differs from the 10 s one's first 9 s by 0.11 / 0.003 /
+   0.34% (L2), and by up to 0.54 / 0.01 / 2.19% of the peak, at the very end. Hence 10 s.
+3. *The plain damping reflects the trapped surface waves.* With the default
+   `pml_sponge = 0.2` the traces at 100 m differ from the large box's by 7.9 / 7.9 / 3.2%
+   (0.09 / 0.02 / 0.06% without it), and at 50 m the radial EM rises from 4.1 to 14.0% and
+   the transverse from 2.0 to 9.9%, from about 5.5 s on. The layer traps Love and Rayleigh
+   waves that run along the sides for the whole record, and the damping, which is not
+   perfectly matched, sends part of them back. The model has $v_p/v_s$ of 2 and 1.73, far
+   from the 3.3 that made the CPML unstable along a free surface (2026-11-20), so nothing
+   here needs it.
+4. *The free surface's reading.* `surface_slope` changes only the vertical trace (the
+   horizontal velocities are read on their own plane): EM 2.0 → 1.7%, PM 1.1 → 0.8%, L2
+   7.0 → 5.7%. The mirrored $v_z$'s kink (2026-11-23) is part of the vertical misfit and
+   none of the horizontal.
+5. *The interface's sampling is the largest effect.* Sampled at the nodes, the interface on
+   a node acts half a node (25 m, a fortieth of the layer) away, and the surface waves carry
+   that over 10 km: PM 1.5 / 1.2 / 1.1 → 18.8 / 13.4 / 10.9%, L2 to 46–79%. Band-limited
+   layers (2026-11-22) are worth 11 times in phase here.
+6. *The scheme.* On the 100 m grid of the original exercise, with the organisers' source,
+   order 4 with Taylor coefficients and its time error has mean EM 9.4% and PM 6.6%; the
+   default scheme 8.0% and 4.8%. At 1.7 points per shortest S wavelength neither is in its
+   range.
+
+**Against published numbers** (none of the codes was run here). [@kristekova2006] introduce
+EM and PM with the solutions four codes submitted for LOH.3, which is LOH.1 with
+attenuation: three fourth-order staggered finite-difference codes on 100 m grids (UCBL
+EM 16% / PM 21%, UCSB 20 / 24, WCC1 32 / 20) and a finite-element code (CMUN 31 / 9). Ours
+at 100 m with the organisers' source: 8.0 / 4.8 (means of the three components). Not like
+for like: LOH.3 includes each code's handling of attenuation, and their band and processing
+could not be checked. [@hermann2011] (a thesis; table 2.1) gives LOH.1 for the ADER-DG
+method of [@dumbser2006] at orders 4, 5, 6: mean EM 5.0, 4.2, 5.3% and PM 1.4, 1.3, 1.4%.
+Ours at 50 m with the organisers' source: 3.2 and 1.6%. [@bielak2010] take EM below 30% and
+PM below 20% as a good match between codes; every grid here is well inside. [@dumbser2006]
+report about 31 hours on 64 processors at order 5 (249,338 tetrahedra); the 50 m grid here
+takes 200–260 s on 4 cores, twenty years of hardware later.
+
+**Decisions.** (1) `examples/loh1.toml` is the example and the report's code comparison
+(`report/sections/benchmarks.tex`), with `pml_sponge = 0`, a 10 s record and the small box,
+each justified by a run above. (2) `pml_sponge = 0.2` stays the default, since it is what
+keeps soft sediments along a free surface stable, but it is not harmless where a layer traps
+surface waves: switch it off when $v_p/v_s$ near the surface is ordinary (the README and
+the report say so). (3) Band-limited interfaces are confirmed as the default on a problem
+with an independent reference. (4) `surface_slope` stays opt-in: it helps the vertical
+trace only. (5) Compare a window that ends before the record does.
+
+**Reproduce.** `examples/loh1/fetch.sh`, then `just in report-run benchmarks/loh1` (26–32
+minutes on 4 cores), `just in report-run benchmarks/loh1-fine` (62 minutes, 4.6 GiB) and
+`just in report-run benchmarks/loh1-limit`; the reduced results are in
+`report/data/benchmarks/`. The example alone: `just in run examples/loh1.toml`.
+
+## 2026-11-30 — The report's verification studies
+
+**Question.** The report (`report/`) needs tables and figures which show that the solver is
+numerically correct, each made by a command at a commit. Which checks does that take beyond
+the physics tests' pass or fail, and what do they measure?
+
+**Method.** `tests/verification.rs` holds one ignored test per experiment of
+`report/experiments/verification/` (`just verification [name]`), each writing CSV tables,
+curves and the numbers the text quotes through `tests/common/report.rs`. `tests/physics.rs`
+records its identities the same way (`verification/identities`), `by_grid_spacing` of
+`tests/gradient_accuracy.rs` its study (`verification/kernels`), and
+`report/experiments/verification/gpu.py` compares runs on the CPU, with `--gpu=cuda` and with
+`--gpu=opencl` byte for byte, and runs the library's tests which need a card. The medium is the tests' Poisson solid (3000 m/s, 1732 m/s, 2500 kg/m³) unless said; misfits are
+$\lVert s - \hat s \rVert / \lVert \hat s \rVert$ over a trace; points per wavelength are
+counted at $2.5 f_0$. Everything ran in the cloud container (4 threads) but the GPU
+comparison, which ran on gauss (GTX 1080).
+
+**Results.**
+
+*Closed forms, the default scheme.* An explosion and a point force in a full space, 81³
+nodes at 10 m: 0.0047–0.0074% and 0.0008–0.0055% (8.0 points per shortest P wavelength, 6.9
+per S). A line explosion and line forces in 2D: 0.0018–0.0055% and 0.0002–0.0005%.
+
+*Convergence in space.* A force across a line of two receivers (600 and 1200 m, the far
+one 17.3 shortest S wavelengths away), the time error removed, Taylor stencils, the order
+fitted over the three finest grids above a floor:
+
+| Order | 2 | 4 | 8 | 12 | 16 |
+|---|---|---|---|---|---|
+| 2D, far | 2.003 | 3.988 | 7.85 | 10.41 | 11.97 |
+| 3D, far |  | 3.981 | 7.55 | 9.43 | 11.68 |
+
+(P waves from an explosion in 3D: 3.97 and 7.64.) Orders 12 and 16 reach the floor on grids
+of 3 to 6 points per shortest wavelength, where their error sits near $3 f_0$ and the
+leading term doesn't rule yet; their slopes steepen from grid to grid until the floor, so
+the fitted orders are lower bounds. At 4.6 points per shortest wavelength the default's
+optimised stencil misfits by 0.10% at 1200 m in 3D (0.074% in 2D) against Taylor order 8's
+0.80% (0.57%), and lies below it on every grid above the floor. Two things floored the
+study before it worked. **A Ricker wavelet with the default delay $1.2/f_0$ starts at
+$1.9 \times 10^{-5}$ of its peak**, a step the grid can't carry: every scheme and spacing
+stopped at about $1.6 \times 10^{-5}$ until the delay was $1.6/f_0$ ($5 \times 10^{-10}$).
+And waves grazing the side layers left $10^{-4}$ to $6 \times 10^{-4}$ at the far receiver
+with layers of 12 to 20 nodes: the 3D survey has layers 360 m thick (floor $10^{-4}$), the
+2D one 480 m ($10^{-5}$).
+
+*Convergence in time.* Order 12 at 6.9 points per shortest wavelength, the step from 0.9 to
+0.1 of the limit: order 2.003 at both receivers with the time error kept (3.9% at 1200 m at
+0.9 of the limit), and $6 \times 10^{-6}$ to $1.8 \times 10^{-5}$ at every step with it
+removed, which is that grid's error in space.
+
+*Dispersion.* The phase velocity of a plane S wave between two receivers 500 m apart
+(exactly 1D, $h$ = 10 m, 25 Hz) against the von Neumann relation solved for $k$ at each
+$\omega$: the two agree to $2.4 \times 10^{-5}$ of the speed at order 2, $1.3 \times 10^{-5}$
+at order 4 and 3 to $5 \times 10^{-7}$ at order 8 (time error kept, removed, optimised),
+down to 3.0–3.6 points per wavelength, where the error itself is 16%, 8.4% and 1–2%.
+
+*Stability.* Rigid boxes of noise (32³ and 48² nodes, orders 2 to 16 and the optimised
+stencil) stepped 2000 times: at 0.9 of the limit and at it the largest velocity stays within
+4.2 times the start; at 1.01 and 1.05 the growth per step is 1.275–1.312 and 1.837–1.859
+against $(s + \sqrt{s^2 - 1})^2$ = 1.3266 and 1.8773, a little below since a box doesn't hold
+exactly the fastest-growing wave.
+
+*Energy.* The leapfrog energy $\frac12 v^{n+\frac12} W B^{-1} v^{n-\frac12} + \frac12
+\sigma^n W C^{-1} \sigma^n$ of a rigid box with two layers and a sphere changes by at most
+$5.4 \times 10^{-9}$ of itself over 3 s after the source stops (orders 4 and 8, optimised):
+a random walk, no trend. The 9.4 s soft-sediment run under water drains to
+$3.3 \times 10^{-6}$ (order 4) and $1.3 \times 10^{-6}$ (order 8) of its peak.
+
+*The layers by thickness*, as the largest difference from a run in a box too large to
+return anything, over the direct wave's peak:
+
+| Nodes | 5 | 8 | 10 | 12 | 16 | 20 | 24 | 30 |
+|---|---|---|---|---|---|---|---|---|
+| No free surface | 4.0e-3 | 7.0e-4 | 1.7e-4 | 8.7e-5 | 1.4e-5 | 6.8e-6 | 4.2e-6 | 2.4e-6 |
+| A free surface | 1.0e-2 | 3.4e-3 | 1.9e-3 | 1.1e-3 | 3.6e-4 | 1.7e-4 | 8.7e-5 | 3.3e-5 |
+| A free surface, `pml_sponge = 0` | 3.6e-3 | 6.3e-4 | 1.5e-4 | 7.7e-5 | 1.4e-5 | 5.9e-6 | 3.6e-6 | 2.0e-6 |
+
+**Along a free surface the plain damping is the whole of the layers' extra reflection**: 28
+times at the default 20 nodes. Without it the layers reflect what they do with no free
+surface. (LOH.1, the entry above, shows the same damping on trapped surface waves.)
+
+*A planar interface* and *Lamb's problem* repeat `just interfaces` and `just accuracy` for
+the report, with the orders fitted. Reflected plane waves on three grids: midway between
+nodes 0.72% (P) and 7.5% (S) at orders 1.96 and 2.02; on a node, sampled at the nodes, 35%
+and 57% at orders 1.00 and 0.96; band-limited 1.2% and 12.6% at 1.84 and 1.90, a quarter of a
+node off the same. Lamb's problem from 10 m to 2.5 m (10.6 to 42 points per Rayleigh
+wavelength), four receivers: mirrored 15.5–28.2% down to 3.3–3.8%, at orders of only
+1.12–1.47; with `surface_slope` 14.6–27.2% down to 1.3–2.2%, at 1.77–1.81. At 330 m the
+mirrored Rayleigh wave is 1.24% of its travel time early at 10 m and 0.09% at 2.5 m (second
+order), but its largest swing is 4.9%, 5.8%, 5.4%, 4.5% and 3.3% too large: the kink's
+excess, which is what holds the mirror's order below two.
+
+*Identities* (the physics tests, recorded): reciprocity $\le 7.8 \times 10^{-7}$ mirrored
+and $1.1 \times 10^{-6}$ with the slope; the dot-product test $\le 9.6 \times 10^{-8}$ over 18
+cases; gradients against extrapolated differences $\le 7.4 \times 10^{-5}$ (plain central
+differences 0.3–4%); Born $\le 1.6 \times 10^{-4}$ and its transpose $\le 1.6 \times 10^{-7}$;
+Hessian products $\le 6.3 \times 10^{-5}$ with Gauss–Newton 1.5–4.0% apart; the rebuilt field
+$\le 1.8 \times 10^{-6}$ and its gradient $\le 6.2 \times 10^{-7}$.
+
+*The gradient against exact kernels* (the study of 2026-11-21 by grid spacing, recorded;
+20 to 8 m, 3.5 to 8.7 points per shortest S wavelength): every number of that entry's
+tables reproduced. $v_s$ against the kernel at the nodes 4.15% down to 0.76% (order 1.93,
+the grid's sampling of the model), against the kernel sampled alike 0.26% down to a floor of
+0.01–0.02% from 12 m, where the trace's misfit stops too (0.96% down to 0.014%). $v_p$ 0.12%
+at 3.5 points down to 0.008%, the same at the nodes and sampled alike since $\lambda$ sits
+on the node, against a trace's 0.10% down to 0.04–0.05%. Along the Gaussian, sampled alike,
++0.19% ($v_s$) and −0.10% ($v_p$) at 3.5 points.
+
+*A GPU against the CPU* on gauss, through CUDA and through OpenCL: three forward runs
+(`examples/explosion.toml`, `examples/layered.toml`, the tutorial's 2D run), the tutorial's
+gradient and its five-iteration inversion with `reconstruct = false`. Each set is 20 arrays,
+3.3 MB, and both of the card's sets are the CPU's in every byte (40 comparisons). So are the
+gradient's misfit and the inversion's misfit, step, trials and largest change at each
+iteration. No command makes a Born run or a product of the Hessian by itself, so the
+experiment also runs the library's seven tests which need a card, each alone: the step, a
+gradient, and the Born run with a Hessian product through CUDA and through OpenCL, and the
+Hessian between nodes through CUDA, three small models each. Seven of seven pass. A test
+counts as failed there if it finds no card, skips, or runs on a device which does not keep
+the CPU's arithmetic, since without a card such a test passes idly. The CPU's 20 arrays are
+byte for byte those of the run at 8a6cab0, before the CPU's rows became generic over the
+arithmetic (`--fma`) and before the card's step gained the Born run's hooks.
+
+*Rerun on the pure-Rust maths library* (2026-12-01, main's 5230cf5 merged: set-up and
+misfits take `exp`, `sin` and `cos` from `libm`). All fifteen experiments were rerun.
+`absorbing-layers` and `dispersion` kept every byte but their provenance. Elsewhere values
+moved in their last digits. The drain's residue at order 8 moved in its fourth (after
+10,000 steps), and the 2D and 3D orders by at most 0.005. Lamb with the slope, the
+interface, the time study and the kernels' finest grid moved in their fifth or sixth. The
+identities' 2D
+walls-and-water case moved most: Born's ρ $8.1 \times 10^{-5}$ to $9.8 \times 10^{-5}$,
+its transpose $9.9 \times 10^{-8}$ to $1.7 \times 10^{-7}$, the Hessian's product
+$3.5 \times 10^{-5}$ to $3.8 \times 10^{-5}$, and the block's Born-against-adjoint term
+$7.2 \times 10^{-8}$ to $1.7 \times 10^{-7}$ of the products' (the whole block
+$5.7 \times 10^{-8}$ to $1.1 \times 10^{-7}$). Its gradient check moved too, both ways
+($v_p$ $2.8 \times 10^{-6}$ to $4.5 \times 10^{-6}$, $v_s$ $2.4 \times 10^{-6}$ to
+$1.1 \times 10^{-7}$). These checks measure round-off in single precision (the transposes,
+the block) or the extrapolation's error (ρ's plain differences stall at about $10^{-4}$), so
+new last bits in the set-up move them by factors which mean nothing about the scheme. Every
+test passes with room (the tolerances are $5 \times 10^{-4}$, $10^{-6}$ and
+$2 \times 10^{-6}$). Since `libm` is a deliberate change which trades these baselines for
+others, AGENTS.md's 2D baselines and the tests' doc comments now record the numbers before
+and after it. On gauss's card the velocity traces'
+hashes moved, the same through the CPU, CUDA and OpenCL, and all 40 comparisons and seven
+card tests still pass.
+
+*The kernel of $v_s$ on a plane* (2026-12-01, `fig:verification:kernels-plane`): on the
+coarsest grid (20 m, 73 × 37 nodes, 2579 compared), the solver's kernel differs from the
+exact one at the nodes by 5.7% of its norm, and from the exact one sampled alike by 0.27%.
+Node by node the largest differences sit about 100 m beside the source and the receiver,
+where the kernel changes most from one node to the next. Sampled alike, what remains is a
+band along the path with the kernel's own sign: on the line between the two the solver's
+kernel is 0.30–0.36% stronger, and off the first Fresnel zone the difference is small and
+of either sign.
+
+**Decision.** The studies stay ignored tests that the report's generator runs; their
+reduced results are `report/data/verification/`, and `report/sections/verification.tex`
+reads every number from them. A convergence study here uses a wavelet delayed by $1.6/f_0$
+and thick layers. `pml_sponge` stays on by default (stability under soft sediments), with
+its cost now measured for body waves as well as for LOH.1's surface waves. The mirror stays
+the default free surface; the report states its order as measured, 1.1–1.5, not as second.
+
+**Reproduce.** `just verification <test>` writes one study's tables into
+`out/report/<study>/` (`just verification` all twelve, about 75 minutes on 4 cores, of which
+`convergence_in_time` 32 and `convergence_in_space` 23). For the report's data: `just
+report-run verification/<name>` at a clean commit, or `just report-run --stale`.
+`verification/kernels` is `by_grid_spacing` of `tests/gradient_accuracy.rs` (16 minutes),
+then `kernels.py`, which draws the plane of the S kernel from the raw CSV the test leaves.
+`verification/gpu` needs an NVIDIA card with its driver, NVRTC and OpenCL (2.4 minutes on
+gauss). Build in the container (`cargo build --release && cargo test --release --lib
+--no-run`), then on the host `PATH=$PWD/target/release:$PATH python3 report/report.py run
+verification/gpu --no-build`, with `VIBE_RATIONS_REPORT_TOOLCHAIN` set to the container's
+`rustc --version` where the host has no `rustc`. Run as another user than the checkout's
+owner, git refuses the repository and the provenance came out with no commit (`report.py run`
+now stops instead, with git's message): give that one
+process `GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=safe.directory GIT_CONFIG_VALUE_0=<checkout>`.
+
 ## 2026-11-30 — The GPU's kernels through OpenCL
 
 **Question.** `run --gpu` needs an NVIDIA card and CUDA's compiler. Can the same step run on
@@ -5863,6 +6169,369 @@ c2, d2) at 30e4144 with `libm` and no tunable, d3 at 7c95fd1. Scripts (`runs.sh`
 `queue3.sh`), logs and results
 are in gauss's `/srv/data/vibe-rations/out/wt-spread/out/spread/`.
 
+## 2026-12-01 — What the Hessian adds: a disk seen from every side or from the top
+
+**Question.** The first test of the main research question: does the Hessian add information
+beyond the gradient, and what? Three parts: (1) does a step that uses exact Hessian products
+recover a better model than the gradient-based L-BFGS for the same work; (2) is any gain in the
+Gauss–Newton part or the second-order part; (3) what do the Hessian's columns say about
+resolution and the coupling of $v_p$, $v_s$ and $\rho$? And how does each answer change when
+the shots and receivers surround the target, or lie on the top side alone?
+
+**Method** (`tests/hessian_disk.rs`, `just hessian-disk <case>`). A homogeneous Poisson solid
+($v_p$ 3000 m/s, $v_s$ 1732 m/s, $\rho$ 2500 kg/m³) in 2D, 1.2 km square outside 20 nodes of
+CPML at 10 m, no free surface. At the centre a disk 100 m in radius has $v_p$ higher and $v_s$
+lower by the same fraction (2% or 20%) and $\rho$ unchanged. The inversion starts from the
+background, inverts all three inside a circle 400 m in radius (held elsewhere, clear of the
+sources and receivers), so any $\rho$ is cross-talk. Sources: 10 Hz Ricker line forces along
+$z$ and $x$ in turn, eight a side, 50 m inside the layers; two-component receivers every 20 m on
+the same lines. *Edges*: all four sides (32 shots). *Top*: the top side alone (8 shots), the top
+still absorbing, so the surveys differ in aperture alone. L2 with the balancing weights, the
+illumination preconditioner, $\Delta t$, layers and coefficients' band shared by start and
+truth (`shared_operator`), checkpoints replayed. Methods: L-BFGS as `invert` runs it (200
+iterations); truncated Gauss–Newton and truncated full Newton (`Inversion::newton_iterate`):
+preconditioned conjugate gradients on exact products, at most 10 a step, to a relative residual
+of 0.1, stopping on non-positive curvature [@metivier2013; @nocedal2006], 12 steps. Scores over
+the disk and 100 m about it, with $r = m/m_0 - 1$ and the truth's $a$: the error ratio
+$\lVert r - a\rVert/\lVert a\rVert$ for $v_p$ and $v_s$, and $\lVert r_\rho\rVert / \lVert
+a_{v_p}\rVert$ as $\rho$'s cross-talk. Work in gradient runs per shot, from one shot of each
+kind timed on two cloud threads: a forward run 0.25, a Gauss–Newton product 1.78, a full one
+2.97. Hessian columns for Gaussian bumps ($\sigma$ = 10 m) of each parameter at the disk's
+centre, its right and top edges and 250 m right of the centre, Gauss–Newton and full at the
+start, Gauss–Newton at the truth; the 3 × 3 block between the bumps gives each point's coupling.
+The 16 cases ran side by side (2026-11-30 night, commit 3587272): edges at 2% on the Mac, edges
+at 20% on gauss, the top on noether.
+
+**Results.** *Models at equal work* (each survey and contrast at the smallest final work of its
+three methods, 204–229 gradient runs per shot; $v_p$ error, $v_s$ error, $\rho$ cross-talk):
+
+| Survey, contrast | L-BFGS | Gauss–Newton | Newton |
+|---|---|---|---|
+| edges, 2% | 0.247, 0.181, 0.035 | 0.259, 0.190, 0.036 | 0.267, 0.194, 0.038 |
+| edges, 20% | 0.243, 0.155, 0.048 | 0.268, 0.172, 0.041 | 0.307, 0.200, 0.111 |
+| top, 2% | 0.753, 0.674, 0.150 | 0.861, 0.825, 0.114 | 0.883, 0.848, 0.107 |
+| top, 20% | 0.695, 0.728, 0.476 | 0.879, 0.875, 0.385 | 0.963, 0.799, 0.360 |
+
+L-BFGS reaches the lowest misfit and the smallest $v_p$ and $v_s$ errors in all four; nowhere
+does a Hessian-based step beat it at the same work. Early on they tie: on the edges at 2%, two
+Gauss–Newton steps (28 gradient runs a shot) and 20 L-BFGS iterations (28) give 0.30 and 0.21
+both. From the edges every method ends near the same model (2%: 0.25–0.26 and 0.18–0.19 after
+200 L-BFGS iterations or 12 Newton steps): the data's resolution, not the optimiser, sets it.
+From the top, after a few steps the inner solves use all 10 products with relative residuals of
+0.6–1.0, so each step gains little, while L-BFGS keeps lowering the error at a steady rate. The
+truncated steps' quadratic model predicts the misfit's fall to 4–5 digits at 2% (Gauss–Newton
+and Newton alike); at 20% from the edges, Newton's first two steps met negative curvature and
+predicted twice the fall that came, and its $\rho$ cross-talk rose to 0.64 before falling. Full
+Newton costs 1.7 times Gauss–Newton a product and is never better.
+
+*The Hessian's columns* (Gauss–Newton at the start, at the centre; correlations from the 3 × 3
+block):
+
+| Survey | $v_p$–$v_s$ | $v_p$–$\rho$ | $v_s$–$\rho$ | diagonal $v_p : v_s : \rho$ |
+|---|---|---|---|---|
+| edges | −0.12 | 0.12 | 0.59 | 1 : 11.4 : 4.8 |
+| top | −0.09 | 0.23 | 0.83 | 1 : 9.9 : 9.7 |
+
+From the edges the blocks at the centre, edges and outside agree within 10% (the illumination is
+even); from the top the disk's top edge has 1.6 times the centre's diagonal. Seen from the top,
+$v_s$ and $\rho$ trade off strongly (0.83), as reflections of an impedance would; that is where
+the top's $\rho$ cross-talk comes from. *Gauss–Newton against full*: from the edges at 2% the
+full diagonal at the centre differs by +44% ($v_p$), −20% ($v_s$), −12% ($\rho$), mostly the
+cell's self-term that the 10 m bump carries (the poster's finding); 250 m outside it is within
+4%. At 20% from the edges the full Hessian's $v_s$ and $\rho$ diagonals at the disk are
+*negative* (−0.24 and −0.07 against +0.31 and +0.13): indefinite, which is what turned Newton's
+first steps. From the top the full and Gauss–Newton blocks differ by under 15% at 2% and 27% for
+$v_p$ at 20%: reflections carry a smaller second-order part than transmission through the disk.
+
+**Decision.** In this setting the Hessian, used as truncated Newton steps, adds no model
+quality for its cost: L-BFGS, which builds its curvature from gradients, matches or beats it,
+and the second-order part only hurts where it makes the Hessian indefinite. What the Hessian
+does add is the resolution and coupling L-BFGS never states: here that $v_s$ and $\rho$ are
+coupled at 0.59 from every side and 0.83 from the top, while $v_p$ stands nearly apart. Not yet
+settled: a free surface on the top survey, and the 3D sphere. Smaller, adaptive inner budgets
+(below) leave the verdict as it is.
+
+**Smaller inner budgets** (`_gn5`, `_newton5`, e749068, run on the Mac on 2026-12-01). The same
+steps with at most 5 products each, to Eisenstat and Walker's second forcing term
+[@eisenstat1996] (the tolerance $0.9\,(\lVert g_k\rVert/\lVert g_{k-1}\rVert)^2$ in the
+preconditioner's norm, safeguarded, capped at 0.9, starting at 0.5), for 24 steps. Each against
+the fixed budget and L-BFGS at its own final work ($v_p$ error, $v_s$ error, $\rho$ cross-talk;
+\* past L-BFGS's last iteration, at 251–253, so its final model):
+
+| Case | Work | Adaptive, 5 | Fixed, 10 | L-BFGS |
+|---|---|---|---|---|
+| edges 20%, Gauss–Newton | 178 | 0.274, 0.175, 0.043 | 0.271, 0.174, 0.042 | 0.250, 0.160, 0.043 |
+| edges 20%, Newton | 256 | 0.277, 0.177, 0.042 | 0.298, 0.190, 0.097 | 0.230, 0.149, 0.053\* |
+| top 2%, Gauss–Newton | 180 | 0.884, 0.854, 0.103 | 0.870, 0.837, 0.111 | 0.783, 0.717, 0.136 |
+| top 2%, Newton | 279 | 0.885, 0.854, 0.103 | 0.875, 0.837, 0.111 | 0.736, 0.653, 0.159\* |
+| top 20%, Gauss–Newton | 162 | 0.915, 0.869, 0.345 | 0.902, 0.896, 0.371 | 0.756, 0.775, 0.463 |
+| top 20%, Newton | 270 | 0.907, 0.853, 0.355 | 0.954, 0.788, 0.371 | 0.677, 0.714, 0.473\* |
+
+Gauss–Newton ends within 0.03 of the fixed budget; L-BFGS still leads in every case. Full Newton
+gains most from the edges at 20%: its first two steps met negative curvature after 2 and 3
+products instead of 10, so its $\rho$ cross-talk stays at 0.042 (0.097 with the fixed budget at the
+same work, after a peak of 0.64) and its model matches Gauss–Newton's, still behind L-BFGS (0.277
+against 0.230). From the top at 2% the two kinds take the same steps to three digits, the
+second-order part being negligible there, so Newton only pays 1.7 times more a product. Neither
+budget solves the inner equations from the top: after a few steps the tolerance cycles through
+0.48, 0.90 and 0.73, a step of 5 products whose preconditioned residual ends above 1 being followed
+by a step of one product, which is a scaled gradient step.
+
+**Reproduce:** `just hessian-disk <case>` for each of `{edges,top}_{2,20}_{lbfgs,gn,newton,psf}`
+and `{edges,top}_{2,20}_{gn5,newton5}` (0.6–4.5 hours each on one to three threads) and
+`disk_costs`; or the report's experiments
+`hessian/disk-edges` and `hessian/disk-top` (`report/experiments/hessian/disk.py` reduces them).
+
+## 2026-12-02 — LOH.1 run by SW4, a second code
+
+**Question.** The solver's LOH.1 traces converge to 2–4% (L2) from the frequency–wavenumber
+reference, and 1–2% larger (2026-11-30). Is that gap the solver's or the reference's? A
+second, independent code run on the same problem and measured the same way would tell them
+apart.
+
+**Method** (`examples/loh1/sw4.sh`, `report/experiments/benchmarks/loh1-sw4.py`,
+`report/experiments/benchmarks/loh1-codes.py`; the report's experiments
+`benchmarks/loh1-sw4`, `benchmarks/loh1-sw4-fine` and `benchmarks/loh1-codes`). SW4 v3.0
+(commit 13e6d43) solves the elastic wave equation in its second-order form with fourth-order
+finite differences on the nodes [@sjogreen2012], in double precision, with super-grid layers
+[@petersson2014] and optional finer grids near the top. `sw4.sh` clones it at the tag,
+checks the commit and builds it with MPI, BLAS and LAPACK (on Debian `libopenmpi-dev
+openmpi-bin liblapack-dev libblas-dev`; about a minute on 4 cores). It is under the GPL, so
+it is built in git-ignored `data/loh1/sw4` and never committed. Built here, it gives its own
+LOH.1 regression test's station to $2 \times 10^{-9}$. The inputs follow SW4's
+`examples/scec/LOH.1-h50.in` and `loh.1-h50-mr.in`: the layer and the half-space as blocks;
+on one grid a node on the interface with the moduli averaged harmonically and the density
+arithmetically (`block vp=4630.76 vs=2437.56 rho=2650 z1=999 z2=1001`, as SW4's input has
+it); with `refinement zmax=1000` the layer is a grid of half the spacing and the interface is
+the grids' boundary. The source is SW4's `Gaussian` moment function with `freq` $= 1/\sigma$
+and `t0` $= 6\sigma$: SW4 records displacement, so that is the velocity for a Gaussian moment
+rate, which the reference holds. The last station's three components are turned to radial
+and transverse, interpolated cubically to the reference's times and measured with
+`loh1.py`'s functions. Runs: `mpirun --oversubscribe -np 4` with `OMP_NUM_THREADS=1` (four
+OpenMP threads, or two ranks of two, were no faster).
+
+**Results: SW4's layers need 60 points.** Its default super-grid layer is 30 grid points.
+At 100 m the station's traces with 30 points differ from those with 60, in the same box, by
+1.63 / 1.11 / 1.01% (L2, radial / transverse / vertical), and by 1.00 / 0.58 / 0.59% with
+the sides 3 km further out. At 200 m, 30 points (6 km) differ from the box the test
+describes (36 × 38 × 17 km) by 1.70 / 1.54 / 0.96%, and 15 points (3 km, the width of 30 at
+100 m) by 16.6 / 9.7 / 11.2%. So it is the count of points that matters, not the width.
+With 60 points, SW4's box is the part of ours inside its layers at 50 m (10 × 12 × 4 km),
+with its layers outside: at 100 m that box's traces differ from a box 2 km wider on each
+side by 0.04 / 0.02 / 0.03%, and from the box the test describes by
+0.03 / 0.02 / 0.02%.
+
+**Results: the grids** (radial / transverse / vertical, in percent; wall times on the cloud
+container's 4 cores):
+
+| Grid | Points | Steps | Time | Memory | L2 | EM | PM |
+|---|---|---|---|---|---|---|---|
+| 100 m | 5.4 M | 596 | 281 s | 1.0 GiB | 46.4 / 43.0 / 30.4 | 12.5 / 7.1 / 7.3 | 8.4 / 9.2 / 3.8 |
+| 100 m, the box the test describes | 23.5 M | 596 | 1123 s | 4.0 GiB | 46.4 / 43.0 / 30.4 | 12.5 / 7.1 / 7.3 | 8.4 / 9.2 / 3.8 |
+| 50 m | 16.3 M | 1192 | 1572 s | 2.9 GiB | 14.1 / 23.1 / 8.9 | 4.4 / 3.9 / 2.9 | 3.0 / 4.6 / 1.3 |
+| 50 m in the layer, 100 m below | 9.3 M | 754 | 848 s | 2.0 GiB | 12.8 / 11.3 / 9.2 | 2.7 / 1.8 / 1.6 | 1.7 / 1.3 / 1.1 |
+| 25 m in the layer, 50 m below | 33.0 M | 1507 | 5096 s | 6.3 GiB | 5.4 / 4.1 / 3.4 | 2.5 / 1.3 / 1.0 | 1.1 / 0.9 / 0.8 |
+| *This solver,* 100 m | 0.87 M | | 18 s | | 29.6 / 20.2 / 18.5 | 10.4 / 4.2 / 4.7 | 4.6 / 4.0 / 3.0 |
+| *This solver,* 50 m | 6.8 M | | 260 s | | 9.9 / 7.0 / 7.0 | 4.1 / 2.0 / 2.0 | 1.5 / 1.2 / 1.1 |
+| *This solver,* 25 m | 54.2 M | 6654 | 2949 s | 4.6 GiB | 4.6 / 2.7 / 2.9 | 2.8 / 1.5 / 1.2 | 0.7 / 0.4 / 0.6 |
+
+Memory is the four ranks' summed resident set, sampled every 2 s. At 100 m, 2.1 points per
+shortest S wavelength by the solver's measure, neither code is in its range, and SW4's traces
+are 11.6 / 6.1 / 2.9% smaller than the reference.
+
+For SW4 too the interface decides the phase misfit. On one grid at 50 m, with a node on the
+interface holding averaged moduli, its PM is 3.0 / 4.6 / 1.3% against the solver's
+1.5 / 1.2 / 1.1%. With the layer on a grid of its own (50 m over 100 m) it is 1.7 / 1.3 /
+1.1%, about the solver's, and its EM 2.7 / 1.8 / 1.6% is below the solver's 4.1 / 2.0 / 2.0%. At
+its finest grid (25 m in the layer, 50 m below) mean EM 1.6 and PM 0.9%, against the
+solver's 1.8 and 0.6% at 25 m: about as accurate.
+
+**Results: the two codes against each other** (`benchmarks/loh1-codes`; L2 distances are
+normalised by the reference's norm, as the misfits are):
+
+- *Both are larger than the reference.* By the least-squares factor that scales the
+  reference onto a trace, SW4 at its finest grid is 1.66 / 1.41 / 1.14% larger, and the
+  solver at 25 m 2.16 / 1.57 / 0.77%. Extrapolated to zero spacing, the solver's limit (from
+  33.3 and 25 m, as a second-order error) is 1.84 / 1.56 / 0.97% larger. SW4's (from its two
+  refined grids) is 1.94 / 1.56 / 1.16% larger as a second-order error, and
+  1.72 / 1.44 / 1.14% as a fourth-order one.
+- *Their limits agree with each other better than with the reference.* They are
+  2.49 / 2.53 / 2.15% apart (L2; 2.48 / 1.97 / 2.21% with SW4's taken as fourth-order),
+  against 4.11 / 2.63 / 2.30% (the solver's) and 5.25 / 3.92 / 3.15% (SW4's) from the
+  reference. SW4's limit is the less certain: its two refined grids differ by
+  9.9 / 9.0 / 7.2%, against the solver's 2.0 / 1.6 / 1.5% between 33.3 and 25 m, so its
+  grids are not yet where one order of error dominates.
+- *At the finest grids they differ in their own ways*: 5.3 / 4.3 / 4.4% apart (L2) at 25 m,
+  and 11.1 / 17.9 / 8.0% between the two codes' single 50 m grids. Their differences from
+  the reference are alike only before the first arrival.
+- *The reference holds a signal before any wave can arrive.* No wave can reach the last
+  station, 10.2 km from the source, before 1.70 s (the half-space's P speed), and the
+  convolved arrival starts at about 1.9 s. Before 1.8 s both codes record at most 0.001% of
+  the reference's peak. The reference has a small pulse in all three components at the
+  source's peak (0.2–0.4 s) and then a radial part below zero
+  for more than a second, up to 1.05% of its peak (0.0157 m/s). The convolution spreads a
+  sample by $\pm 6\sigma = 0.36$ s, so this is in the file. Before 1.8 s the reference holds
+  1.56 / 0.51 / 0.31% of its norm, a floor under any code's L2 misfit.
+
+**Results: cost.** SW4 at 25 m over 50 m: 33.0 M points, 1507 steps of 6.6 ms, 5096 s,
+6.3 GiB (resident, four ranks), about 10 M point-steps a second. The solver at 25 m: 54.2 M
+nodes, 6654 steps, 2949 s, 4.6 GiB, about 120 M node-steps a second in single precision.
+SW4's scheme takes steps 4.4 times longer and its finer grid only where the layer is, so it
+needs 7.3 times fewer point-steps, and is still 1.7 times slower.
+
+**Decisions.** (1) The solver's LOH.1 limit is not its own alone: a second code tends to
+traces as much larger than the reference, and the reference holds a signal where no wave
+can be. Don't read an L2 misfit below about 4% there as either code's error. (2) SW4 runs
+with 60-point super-grid layers (`LAYER` in `loh1-sw4.py`) in the box of our interior.
+(3) The SW4 experiments and `loh1-codes` carry `solver = false` (a new manifest key in
+`report.py`), so a change to `src` leaves them current; they depend on `loh1.py`, the
+fetch and build scripts. (4) The section compares the codes; nothing in the solver changes.
+
+**The cloud container.** A detached SW4 run (`setsid nohup`) died when the cloud session's
+container was recycled at 02:05 UTC. Long runs there must stay attached to the session, under
+2 h each; fitting SW4's box to our interior is what let the finest grid fit (85 minutes).
+
+**Reproduce.** `examples/loh1/fetch.sh` and `examples/loh1/sw4.sh`, then `python3
+report/report.py run benchmarks/loh1-sw4` (64 minutes on 4 cores),
+`benchmarks/loh1-sw4-fine` (85 minutes, 6.3 GiB) and `benchmarks/loh1-codes` (seconds),
+which reads the committed traces of `benchmarks/loh1`, `loh1-fine` and both SW4 experiments.
+
+## 2026-12-02 — Error bars and cross-talk from the Hessian
+
+**Question.** The maintainer's postulate for the Hessian (2026-12-01): its extra information
+lets us draw better conclusions about parameter cross-talk and give error estimates for an
+inversion. Can we put numbers on both for the disk of the previous entry, and do the error
+bars hold against what the inversions actually did?
+
+**Method** (`tests/hessian_posterior.rs`, `just hessian-posterior <case>`; the report's
+`hessian/posterior-*`). The linearised Gaussian posterior [@buithanh2013; @zhu2016] on the
+relative unknowns, $C = \sigma^2 L(\sigma^2 c\, L^T G L + I)^{-1} L^T$, with $G$ the
+Gauss–Newton Hessian of the balanced L2 misfit, $L$ a white field on the whole 161 × 161 grid
+smoothed by a Gaussian of 80 m (each parameter apart, cut at $5\sigma_s$) and read at the free
+nodes, $\sigma = 0.1$, and $c = N/\eta^2$ for band-limited noise whose rms is $\eta$ times each
+component's ($N$ = receivers × 2 · 25 Hz · 1.1 s), at $\eta$ = 1, 3, 10, 30 and 100%.
+$L^T G L$ by a randomised Nyström approximation [@halko2011; @tropp2017]: blocks of 32
+orthonormalised Gaussian vectors, products side by side, the shifted single-pass algorithm
+(shift $10^{-6}$ of the largest product, since the products are single precision), each new
+block held out first to estimate the trace left out; stop when that weighs under one degree of
+freedom at 3% or at 768 products (every side) or 384 (top). Then per level: degrees of freedom
+$\sum \lambda/(1+\lambda)$, pointwise standard deviation over the prior's, same-node
+correlations, and at the start the resolution $R a = C c G a$ of the truth's anomaly, solved by
+conjugate gradients on exact products preconditioned by the approximation (tolerance
+$10^{-3}$); at L-BFGS's model (200 iterations, `_final`) the error in standard deviations. Full
+against Gauss–Newton curvature along 16 eigenvectors. Cases `{edges,top}_{start,final}`, and
+`{edges,top}_drawn`: L-BFGS towards a truth drawn from the prior itself ($\sigma$ = 0.04, so
+that $v_p/v_s$ stays above 1.45 and the draw within the disk's time step), then as `_final`.
+
+**What failed first.** A prior smoothed over 40 m left a tail no thousand products exhaust.
+Smoothing restricted to the free nodes, or cut at $3\sigma_s$, left a floor of fine-scale
+directions (the cut's side lobes). $R a$ read off the eigenpairs divides the tail's error by
+small $\mu$ and came out 2.7 times too large at 1%; hence the conjugate gradients.
+
+**Results** (target: within 200 m of the centre; at 30% unless said):
+
+| Case | dof 30% / 100% | std $v_p$, $v_s$, $\rho$ | corr $v_p v_s$, $v_p\rho$, $v_s\rho$ |
+|---|---|---|---|
+| every side, start | 252 / 202 | 0.020, 0.011, 0.060 | 0.23, 0.01, 0.16 |
+| every side, L-BFGS | 249 / 200 | 0.022, 0.010, 0.059 | 0.16, −0.02, 0.17 |
+| top, start | 188 / 144 | 0.47, 0.44, 0.45 | 0.41, −0.60, −0.42 |
+| top, L-BFGS | 228 / 180 | 0.050, 0.031, 0.100 | 0.32, −0.14, 0.02 |
+
+- The approximation's bound on what it leaves out: 78 dof at 100% from every side (870 at
+  30%, useless at 3%); top 68 and 761. So read the posterior at 30–100% and the lower levels as
+  bounds. Products are single precision, so curvature below about $10^{-6}$ of the largest is
+  round-off.
+- Eigenvectors from every side: $v_s$ first, $v_p$ from rank 2, $\rho$ a tenth of them only from
+  rank 29. From the top all three mix from rank 1.
+- Error bars depend on the model: from the top $v_s$'s falls from 0.44 to 0.031 of the prior's
+  between the start and L-BFGS's model, the disk in the model sending waves back up through the
+  target.
+- Predicted recovery $R a$ at 30% against L-BFGS at 20% contrast ($v_p$, $v_s$ error, $\rho$
+  cross-talk): every side 0.40, 0.39, 0.074 against 0.25, 0.16, 0.045; top 0.70, 0.97, 0.61
+  against 0.72, 0.74, 0.47. Right ranking, $\rho$ within a factor of two; smoother, so larger
+  errors. Below 30% it breaks down: from the top at 1% vertical stripes, $v_p$ error 8.1.
+- The disk's L-BFGS error at L-BFGS's model, top, 30%: rms 29 standard deviations for $v_s$,
+  5.9 for $\rho$ (12 and 2.2 at 100%). The disk's sharp edge is all but impossible under the
+  80 m prior, so this does not test the error bars. Every side at 30%: 10 for $v_p$, 15 for
+  $v_s$, 0.84 for $\rho$.
+- Drawn truths, rms of L-BFGS's error in posterior standard deviations over the target. From
+  every side L-BFGS all but converges (relative error 0.0064 in $v_p$, 0.0065 in $v_s$): at 30%
+  $v_s$ 0.28, $\rho$ 0.18, $v_p$ 0.12; at 10% $v_s$ 0.66 (0.87 within one); over the whole free
+  region at 10% $v_s$ 1.7, where the approximation leaves out up to 1500 dof. From the top it
+  doesn't (error 0.74 in $v_p$, 0.41 in $v_s$): at 100% $v_s$ 0.97, $\rho$ 0.61, $v_p$ 3.2
+  (the broad $v_p$ anomaly L-BFGS barely touched); below 100% the errors stay and the error
+  bars shrink. So the error bars bound the error of a converged inversion, and of an
+  unconverged one only at the noise level that matches what it has resolved.
+- Full against Gauss–Newton curvature: top within 1% along the first 8 eigenvectors at the
+  start and all 16 at L-BFGS's model; every side at the start 0.46 along the first, 0.30–1.12
+  over the 16.
+- Cost: 768 products from every side (12,068 s on the M1 Max's ten threads, 14 s a product
+  of 32 shots), about five times the 200 L-BFGS iterations; 384 from the top (15 s a product on
+  two cloud threads).
+
+**Decision.** Error bars and cross-talk are worth stating for the disk, at 30–100% noise. A
+global low-rank posterior does not scale to Marmousi2 or Gullfaks (about ten thousand
+resolved directions); there use local estimates from the Hessian between nodes or columns.
+
+**Reproduce:** `just hessian-posterior <case>` for `{edges,top}_{start,final,drawn}` (2–8 hours
+each), or the report's `hessian/posterior-edges-start` (Mac), `-edges-final`, `-top`,
+`-drawn-top` and `-drawn-edges`.
+
+## 2026-12-02 — Error bars and cross-talk on LOH.1, by depth
+
+**Question.** The disk (previous entry) has no free surface, no survey on it and no layers.
+What do the error bars and cross-talk look like on an earth-like section, and where does the
+cross-talk sit?
+
+**Method** (`tests/loh1_posterior.rs`, `just loh1-posterior loh1_true`; the report's
+`hessian/posterior-loh1`). The disk's posterior on a 2D section of LOH.1 [@day2001] at the
+true model, so no inversion comes first, the residual is zero and $G$ is the whole Hessian: a
+1 km layer (4000, 2000 m/s, 2600 kg/m³) over a half-space (6000, 3464, 2700), 50 m grid, a
+free surface, 16 vertical forces 500 m apart on it, $v_x$ and $v_z$ every 100 m between the
+outermost (76 receivers), $f_0$ 3 Hz, 4 s, the data's band to 7.5 Hz. Free nodes: the whole
+section inside the layers, 8 × 3 km (161 × 61 nodes, 29,463 unknowns). The prior: $\sigma =
+0.1$, smoothed by 300 m (the shortest S wavelength in the layer is 267 m). Profiles average
+the middle 4 km by depth; a "blob" is a change of one parameter shaped as the prior's
+correlation at the section's middle, and its image $R a = L U D U^T e$ is read off the
+approximation exactly. The shared machinery moved to `tests/posterior/`, and
+`POSTERIOR_DEVICE=cuda` puts the products on a card (bit for bit the CPU's).
+
+**Results** (at 30% noise unless said; standard deviations over the prior's):
+- The approximation ran to its cap, 768 products, and kept 752. At 100% it holds 238 dof and
+  leaves out at most 139; at 30% 358 and at most 1543. The held-out trace stalls near 3 from
+  rank 600 (37.8 at 160, 6.5 at 416, 3.0 at 768). The 30% threshold, $2.0 \times 10^{-3}$,
+  is $4 \times 10^{-7}$ of the largest eigenvalue (5023), below where the products' round-off
+  should start. So 100% is firm, 30% errs large, and below it the approximation sets the
+  numbers: the 1% and 3% profiles differ by at most 14% where data alone would give up to
+  $\sqrt 3$.
+- Error bars grow with depth and change at the interface. At 300 m: $v_p$ 0.06, $v_s$ 0.02,
+  $\rho$ 0.06; $\rho$ 0.21 at 900 m. At 1.5 km 0.31, 0.14, 0.40; at 2.4 km 0.60, 0.45, 0.59.
+  At 100%, $v_s$ 0.05 at 300 m and 0.67 at 2.4 km. $v_s$ is the best resolved at every depth;
+  the first five eigenvectors are over 99% $v_s$ near the surface (surface waves), $v_p$
+  joins by rank 13, all three mix from about rank 30.
+- Correlations at a node: in the layer at most 0.32. Below the interface $v_p$–$v_s$ +0.60 at
+  1.2 km, $v_p$–$\rho$ −0.33 to −0.43 from 1.4 to 2.6 km (−0.36 at 2.4 km). They strengthen
+  at lower noise ($v_p$–$\rho$ −0.72 to −0.76 from 1.5 to 2.7 km at 3%), but there the approximation sets them.
+  The anticorrelation is the P impedance: the data see least a change of $v_p$ and $\rho$ in
+  opposite senses.
+- Blobs: at 500 m all three return 0.99–1.00 with under 1% elsewhere. At 1.5 km $v_p$ 0.90,
+  $v_s$ 0.98, $\rho$ 0.88, with 0.04 and 0.05 between $v_p$ and $\rho$. At 2.5 km $v_p$ 0.68,
+  $v_s$ 0.80, $\rho$ 0.69; $v_p$ into $\rho$ 0.13 and back 0.13, $v_p$ into $v_s$ −0.08, $v_s$
+  into $\rho$ 0.01. At 100% at 2.5 km 0.38, 0.53, 0.31. Near the section's bottom (2.8 km)
+  recovery rises again: the blob is cut by the layers.
+- Cost: 768 products in 11,757 s on gauss's GTX 1080, four at a time (15.3 s a product of 16
+  shots); the same card ties gauss's twelve CPU threads on these small 2D grids.
+
+**Decision.** Seen from the surface of a layered earth, the cross-talk that matters is
+$v_p$–$\rho$ under the interface, not $v_s$–$\rho$ as on the disk. The report's section on
+the Hessian states it (`sec:hessian:loh1`), read at 100% and, with care, 30%. A global
+posterior here already needs more than 768 products at 30%, so larger sections go to local
+estimates (`tests/local_posterior.rs`, the next entry), validated against these profiles.
+
+**Reproduce:** `just loh1-posterior loh1_true` (3.3 h on a GTX 1080 with
+`POSTERIOR_DEVICE=cuda POSTERIOR_STREAMS=4`), or the report's
+`hessian/posterior-loh1`.
+
 ## 2026-12-02 — A run's set-up on a CPU
 
 **Question.** The Plan tab's time estimate (`settings::estimate_time`) added 1 s and 0.18 µs a
@@ -5935,6 +6604,205 @@ copies of the examples with `duration = 0.01`, and `vibe-rations plan` for the c
 The pair is the FWI tab's two files (Download them), or `settings::synthetic` of
 `examples/sphere-inversion.toml` with `settings::default_truth`. Run `run --shots --out
 observed` of the truth, then `invert` of the start.
+
+## 2026-12-03 — Local error bars: how much halo a window needs
+
+**Question.** A global posterior is out of reach on Marmousi2 or Gullfaks. If only a window
+and a halo around it are free, with the rest held at the truth, how large must the halo be
+for the window's error bars to be the whole section's?
+
+**Method** (`tests/local_posterior.rs`, `just local-posterior <case>`; the report's
+`hessian/posterior-local`). LOH.1's section and posterior (previous entry), with free nodes a
+500 m square window (11 × 11 nodes) at 0.5, 1.5 or 2.5 km depth in the section's middle and a
+square halo of 0, 500 or 1000 m (clipped by the surface and the layers: 121 to 2601 nodes);
+the prior is the whole prior read at those nodes. Nyström capped at 384 products (or three per
+unknown). Compared: the window's mean standard deviation against the whole section's profile
+at the same depths. Each product still runs over the whole section, so a window saves products,
+not their cost (5.2–5.5 s a product on the M1 Max's ten threads).
+
+**Results** (ratio of the window's standard deviation to the whole's; 100% noise, where the
+whole is firm):
+
+| Depth | Halo | Nodes | dof | $v_p$ | $v_s$ | $\rho$ |
+|---|---|---|---|---|---|---|
+| 0.5 km | 0 | 121 | 13.6 | 1.47 | 1.49 | 0.65 |
+| | 500 m | 806 | 46.9 | 0.88 | 0.93 | 0.77 |
+| | 1 km | 1836 | 80.9 | 0.93 | 0.94 | 0.87 |
+| 1.5 km | 0 | 121 | 7.0 | 0.99 | 1.15 | 0.60 |
+| | 500 m | 961 | 39.2 | 0.73 | 0.82 | 0.67 |
+| | 1 km | 2601 | 88.0 | 0.88 | 0.89 | 0.87 |
+| 2.5 km | 0 | 121 | 4.2 | 0.86 | 0.88 | 0.76 |
+| | 500 m | 806 | 19.3 | 0.81 | 0.83 | 0.83 |
+| | 1 km | 1836 | 44.6 | 0.88 | 0.88 | 0.89 |
+
+- The window alone errs both ways, by up to half: too wide where the prior ties it to
+  neighbours the data pin down (shallow $v_p$, $v_s$), too narrow where neighbours held at the
+  truth can no longer take up part of a change ($\rho$). A 500 m halo is not enough (at 1.5 km
+  $v_p$ overshoots to 0.73). A 1 km halo, 1.7 of the prior's correlation lengths ($1/e$ at
+  600 m), gives 0.87–0.94 at every depth.
+- Both approximations err large: the whole leaves out at most 139 dof at 100%, and the 1 km
+  halo at 0.5 km at most 49 against 81 held. So the last tenth is uncertain. At 30% the ratios
+  are lower (the whole's error bars err large there): $v_s$ 0.92, 0.81, 0.71 with 1 km halos.
+- A window with a 1 km halo took 384 products (2,000–2,150 s on the M1 Max), against the whole
+  section's 768 and more.
+
+**Decision.** Local estimates on Marmousi2 and Gullfaks use a halo of about two of the prior's
+correlation lengths around each window, and read at 100% noise.
+
+**Reproduce:** `just local-posterior local_1500` (and `local_500`, `local_2500`; about 1.7 h
+each on the M1 Max), or the report's `hessian/posterior-local`, which needs
+`hessian/posterior-loh1`'s profiles committed first.
+
+## 2026-12-03 — Local error bars on Marmousi2's section
+
+**Question.** Where no whole-section posterior is in reach, what error bars does a window of
+Marmousi2 have at the true model, by depth, and does the previous entry's halo of two
+correlation lengths still settle them?
+
+**Method** (`tests/section_posterior.rs`, `just section-posterior <case>`). The central 6 km
+of Marmousi2 cut to a 2D section at the true model (`examples/marmousi2/central-true.toml`:
+five shots into 201 ocean-bottom receivers, 25 m grid, $\Delta t$ 2 ms), the water held. Free:
+a 500 m square window (441 solid nodes) in the middle at 750, 1500 or 2500 m depth, with a
+halo of 0, 1000 or 1500 m; the rest held at the truth. The prior is smoothed over 250 m, as
+the starting models are (correlation $1/e$ at 500 m), $\sigma = 0.1$; Nyström capped at 384
+products. Quoted: the window's mean standard deviation over the prior's. Each product runs
+over the whole section: 5.5 s on the M1 Max's ten threads whatever the window, 1.7–1.9 h a
+depth with its three halos.
+
+**Results** (100% noise, where the 1.5 km halo leaves out at most 6 dof of 102–128 held):
+
+| Depth | Halo | Nodes | dof | $v_p$ | $v_s$ | $\rho$ |
+|---|---|---|---|---|---|---|
+| 750 m | 0 | 441 | 17.1 | 0.157 | 0.155 | 0.189 |
+| | 1 km | 6262 | 89.9 | 0.129 | 0.118 | 0.359 |
+| | 1.5 km | 11562 | 124.6 | 0.130 | 0.119 | 0.367 |
+| 1500 m | 0 | 441 | 8.5 | 0.358 | 0.489 | 0.399 |
+| | 1 km | 9292 | 97.3 | 0.330 | 0.491 | 0.743 |
+| | 1.5 km | 14946 | 128.2 | 0.336 | 0.495 | 0.753 |
+| 2500 m | 0 | 441 | 2.7 | 0.687 | 0.863 | 0.755 |
+| | 1 km | 7575 | 47.1 | 0.711 | 0.877 | 0.844 |
+| | 1.5 km | 13395 | 102.5 | 0.721 | 0.885 | 0.859 |
+
+- The data say less with depth. The window holds 17, 8.5 and 2.7 dof, and its $v_p$ error
+  bar grows from 0.16 to 0.69 of the prior's. At 2.5 km it is little better than the prior.
+- As on LOH.1, the window alone errs both ways. At 750 m it overstates $v_p$ and $v_s$ by
+  a fifth to a third and gives half of $\rho$'s error bar. At 1500 m $\rho$'s again doubles
+  with a halo, while $v_p$ and $v_s$ move by under 8%. At 2500 m every error bar rises by
+  2–14%.
+- From a 1 km to a 1.5 km halo nothing moves by more than 2.2% at any depth. So two
+  correlation lengths settle a window on Marmousi2 too.
+- At 30% noise the pattern holds ($\rho$ 2.0–2.3 times the window alone's at 750 and
+  1500 m, 1.1–1.2 at 2500 m), but the 1.5 km halo leaves out up to 68 of 197 dof: those error
+  bars err large.
+- Cross-talk with a 1 km halo, at 100%: $v_p$ and $\rho$ anticorrelate at every depth
+  (−0.45, −0.33, −0.33), as under LOH.1's interface; $v_p$–$v_s$ 0.08–0.27, $v_s$–$\rho$
+  none.
+
+**Decision.** Local error bars on Marmousi2 take a 1 km halo, read at 100% noise. A window
+alone is not an error bar for density at any depth.
+
+**Reproduce:** `just marmousi2` for the model files, then `just section-posterior
+marmousi2_1500` (and `marmousi2_750`, `marmousi2_2500`; about 1.9 h each on the M1 Max).
+
+## 2026-12-03 — The second-order part between nodes about a small inclusion
+
+**Question.** In the poster replication (2026-11-27) the second-order part between nodes,
+about a small inclusion in place of the disc, is a pattern of lines along the inclusion's row
+and column. What do the lines mean, and are they physical?
+
+**Method** (`tests/hessian_poster.rs`, `trials_inclusion`; the report's `hessian/inclusion`,
+`report/experiments/hessian/inclusion.py`). The poster's survey in 2D with absorbing layers
+($v_p$ 1500, $v_s$ 1000, $\rho$ 1000, an explosion and the receivers at 30 m depth, 1.65 s),
+and a Gaussian inclusion ($\sigma$ = 12 m, +100 in each parameter) at 500 m depth. The matrix
+along the column from 150 to 850 m every 10 m (71 nodes), at 8 and 32 Hz on 10 and 5 m grids.
+$S = H - G$ between nodes at least two apart, as densities $X_{ab}\,\Delta t/h^4$. Its energy
+(sum of squares) split by where the nodes lie: one within 60 m of the inclusion and the other
+above or below it; and on the lines away from the inclusion (the other node more than 60 m
+above it), by the upper node's parameter and by the inclusion's.
+
+**Results** (shares of $S$'s energy between nodes):
+
+| Case | Above | Below | Upper $v_p$ | $v_s$ | $\rho$ | At $v_p$ | $v_s$ | $\rho$ |
+|---|---|---|---|---|---|---|---|---|
+| 8 Hz, 10 m | 93.9% | 1.4% | 83.1% | 16.4% | 0.52% | 31.7% | 9.3% | 59.0% |
+| 8 Hz, 5 m | 94.0% | 1.4% | 83.2% | 16.3% | 0.51% | 30.1% | 8.7% | 61.2% |
+| 32 Hz, 5 m | 99.9% | $10^{-4}$% | 94.9% | 5.0% | 0.15% | 37.9% | 5.8% | 56.3% |
+| 32 Hz, 10 m | 59.2% | 1.5% | 96.9% | 3.1% | 0.01% | 96.3% | 3.2% | 0.5% |
+
+- The lines are double scattering weighed against the residual, which at the homogeneous
+  start is the inclusion's echo. A wave scattered forward at a node above the inclusion and
+  back at the inclusion arrives with the echo, so a change of velocity above it moves the
+  echo. A path through a node below arrives too late, hence 1.4% below against 94% above.
+- The upper node is $v_p$ (83%), some $v_s$, and almost no $\rho$: a change of $\rho$ at
+  fixed velocities scatters nothing straight ahead (its P–P pattern,
+  $\cos\theta - \frac{\lambda}{\lambda + 2\mu} - \frac{2\mu}{\lambda + 2\mu}\cos^2\theta$, is
+  zero at $\theta = 0$). The shares at the inclusion follow the units: per relative change
+  $v_p$ and $\rho$ backscatter alike, and per unit $\rho$'s 1000 kg/m³ is the smaller base.
+- The lines reach the top of the column, far outside $G$'s band, and $G$ cannot hold them,
+  since it has no residual. At 8 Hz they are bands of alternating sign (the wavelet's lobes),
+  at 32 Hz thin.
+- At 8 Hz the 10 m grid gives the 5 m grid's $S$ to a cosine of 0.9995 (5.6% in norm). At
+  32 Hz on 10 m the cosine is −0.02 and the entries reach 31 times the 5 m grid's largest
+  (45 times in norm): the grid's own, as for the disc, where 5 m held the 2.5 m grid's to a
+  cosine of 0.98.
+
+**Decision.** The report's Hessian section shows the four pictures and this reading. The
+lines are physical at 8 Hz, and what the 32 Hz picture on 10 m shows is numerical.
+
+**Reproduce:** `just hessian-poster trials_inclusion` (11 minutes on four cloud cores), or
+the report's `hessian/inclusion`.
+
+## 2026-12-04 — Local error bars on Gullfaks's section
+
+**Question.** The windows of "Local error bars on Marmousi2's section" on Gullfaks: the same error bars, and is 384
+products enough when the halo holds tens of thousands of unknowns?
+
+**Method.** As for Marmousi2 (`just section-posterior gullfaks_<depth>`), on the
+maintainer's Gullfaks model at the true model (not in the repository; `GULLFAKS_CONFIG`
+names its configuration): 501 × 150 nodes at 20 m, five shots, 451 receivers, $\Delta t$
+2.3 ms. 500 m windows (625–650 solid nodes) at 750, 1500 and 2250 m, halos of 0, 1 and
+1.5 km. The 1 km halo again at 768 products (`SECTION_HALOS=1000 POSTERIOR_RANK=768`).
+12 s a product on the M1 Max; 3.9 h a depth at 384, 2.7 h for one halo at 768.
+
+**Results** (100% noise; the window's mean standard deviation over the prior's; the 1 km
+halo at 768 products, the others at 384; left out: the bound on missed dof):
+
+| Depth | Halo | Nodes | dof | left out | $v_p$ | $v_s$ | $\rho$ |
+|---|---|---|---|---|---|---|---|
+| 750 m | 0 | 650 | 15.6 | 0.07 | 0.161 | 0.252 | 0.223 |
+| | 1 km | 11375 | 107.4 | 7.3 | 0.121 | 0.194 | 0.687 |
+| | 1.5 km | 20300 | 154.7 | 59.5 | 0.125 | 0.199 | 0.715 |
+| 1500 m | 0 | 625 | 10.5 | 0.07 | 0.181 | 0.665 | 0.326 |
+| | 1 km | 15125 | 122.9 | 5.3 | 0.165 | 0.580 | 0.914 |
+| | 1.5 km | 21700 | 160.7 | 53.2 | 0.171 | 0.597 | 0.934 |
+| 2250 m | 0 | 650 | 8.6 | 0.02 | 0.304 | 0.577 | 0.428 |
+| | 1 km | 10500 | 80.6 | 1.3 | 0.324 | 0.694 | 0.715 |
+| | 1.5 km | 19075 | 141.9 | 17.7 | 0.335 | 0.725 | 0.731 |
+
+- A window alone understates density's error bar three times over at 750 and 1500 m (3.1
+  and 2.8 times with a 1 km halo) and 1.7 times at 2250 m: more than on Marmousi2 (1.9).
+  It overstates $v_p$ and $v_s$ by up to a third at 750 m and understates them at 2250 m,
+  as Marmousi2's deepest window did.
+- $v_s$ is weakly resolved at 1500 m (0.58–0.67 of the prior's), though $v_p$ is at 0.17.
+- With a halo the cross-talk drops at 750 and 1500 m ($v_p$–$\rho$ −0.45 to −0.28 and
+  −0.57 to −0.18; $v_p$–$v_s$ 0.14 to 0.05 and 0.40 to 0.06). At 2250 m it stays
+  ($v_p$–$v_s$ 0.58, $v_p$–$\rho$ −0.36): the window alone shows the deep coupling, not the
+  shallow.
+- The 1.5 km halo moves the 1 km halo's error bars by 2–5%, part of it its own truncation
+  (it errs large). A 1 km halo settles Gullfaks's windows too.
+- At 384 products the 1 km halo left out 3–19 dof at 100% (37–216 at 30%). Twice the
+  products cut that bound by 60–70% but moved the dof by 1–4% and the error bars by about
+  1% at 100% (1–6% at 30%; correlations unchanged). The bound overstates what is missing,
+  and 384 products is enough at 100%.
+
+**Decision.** Local error bars on Gullfaks, as on Marmousi2, take a 1 km halo and 384
+products, read at 100% noise. Density needs its halo most: a window alone gives a third of its
+error bar.
+
+**Reproduce:** with the Gullfaks configuration and model files at hand, `GULLFAKS_CONFIG=<its
+toml> just section-posterior gullfaks_1500` (and `gullfaks_750`, `gullfaks_2250`; about 4 h
+each on the M1 Max), and the same with `SECTION_HALOS=1000 POSTERIOR_RANK=768` for the higher
+cap (2.7 h each).
 
 ## Open questions
 
@@ -6071,3 +6939,15 @@ observed` of the truth, then `invert` of the start.
   point-spread functions of $G$ at nodes a few wavelengths apart (one Born run for many
   nodes) make a preconditioner that beats the illumination, which the diagonal alone did
   not (2026-11-27, "The Hessian").
+- **LOH.1's limit, and the plain damping's default.** The solver's traces converge to a few
+  percent from LOH.1's frequency–wavenumber reference, 1–2% larger (2026-11-30), and SW4's
+  are as much larger (2026-12-02), so a part of it is the reference's. What in the
+  reference: the signal it holds before any wave can arrive (a pulse at the source's peak, a
+  slow radial drift), its 8 ms sampling, its processing? And where does the rest lie, since
+  the two codes' limits are still 2.4% apart? A code of another kind (SPECFEM3D's spectral
+  elements), or the solution recomputed by the frequency–wavenumber method, would say. And
+  the plain damping that
+  keeps soft sediments stable changes the traces by 8% there, by reflecting the trapped
+  surface waves: should
+  `pml_sponge` follow the near-surface's $v_p/v_s$ instead of being on whenever there is a
+  free surface, and how small can it be where it is needed?

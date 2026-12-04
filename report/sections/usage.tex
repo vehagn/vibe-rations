@@ -1,0 +1,690 @@
+% Owned by the skeleton thread.
+\section{Using \vr}
+\label{sec:usage}
+
+This section is a tutorial for \vr. It takes you from a fresh clone of the repository to a
+seismogram, a picture of the wavefield, a gradient, and a small inversion. That inversion
+brings the misfit to
+\valqty[round-mode=places,round-precision=1]{usage/inversion/final_percent}{\percent} of its
+start in \val{usage/inversion/iterations} iterations, though it raises $\vs$ by only
+\valqty[round-mode=places,round-precision=1]{usage/inversion/vs_largest_percent}{\percent}
+where the true model has \valqty[round-mode=places,round-precision=0]%
+{usage/inversion/vs_contrast_percent}{\percent}.
+
+We first get the program running and make a first run, before we look at what a run writes
+and how a configuration describes it. Next, we size a run, compute a gradient, and invert
+for a model. Lastly, we cover 2D runs, other machines, and what to check when a run
+misbehaves.
+
+Every command whose output or figure is shown here was run to make this document, and
+\cref{sec:reproducibility} lists them with the commit they ran at. The exception is
+\cref{sec:usage:machines}, which needs hardware we do not assume the reader has.
+
+\subsection{Getting started}
+\label{sec:usage:start}
+
+Everything is built inside the repository's development container, so the host only needs a
+container engine (Docker or Podman) and the command runner
+\code{just}\footnote{\url{https://just.systems}}. Assuming both are
+installed, we clone the repository and check it with the two commands below.
+\begin{lstlisting}[style=shell]
+git clone https://github.com/vehagn/vibe-rations && cd vibe-rations
+just in ci
+\end{lstlisting}
+The second command builds the container before it lints the code and runs every test. Its
+first call takes a few minutes, whereas later calls start at once.
+
+A recipe of the \file{Justfile} runs inside the container as \code{just in <recipe>}.
+If you prefer a shell in the container, \code{just dev} opens one, and the same recipes are
+then called without \code{in}. Inside the container the program is the binary
+\code{vibe-rations} in the build directory, or \code{cargo run --release --} before it is
+built. We write it as \code{vibe-rations} in the commands below.
+
+The program has one subcommand per task, and \cref{tab:usage:commands} lists them.
+
+\begin{table}[htb]
+  \centering
+  \caption{The subcommands of \vr. Each takes a configuration file, except \code{extrude},
+    \code{serve}, and \code{remote}.}
+  \label{tab:usage:commands}
+  \begin{tabularx}{\linewidth}{@{}lX@{}}
+    \toprule
+    Subcommand & What it does\\
+    \midrule
+    \code{check} & Sets a run up without running it, and prints its grid, time step,
+      sampling, and memory.\\
+    \code{memory} & Itemises the memory a run needs, from the configuration alone.\\
+    \code{run} & Runs a simulation and writes its traces, gathers, and snapshots.\\
+    \code{gradient} & Computes the gradient of a misfit to observed traces with respect to
+      $\vp$, $\vs$, and $\rho$.\\
+    \code{invert} & Inverts observed traces for the model with L-BFGS.\\
+    \code{extrude} & Makes model files from a 2D section stored as SEG-Y.\\
+    \code{serve}, \code{remote} & Run simulations on another machine and look after them.\\
+    \bottomrule
+  \end{tabularx}
+\end{table}
+
+\subsection{A first run}
+\label{sec:usage:explosion}
+
+The first run is the example \file{examples/explosion.toml}, an explosion
+\valqty{usage/explosion/source_z}{m} under the free surface of a homogeneous half-space. In
+\val{usage/explosion/steps} time steps, its \val{usage/explosion/receivers} receivers on the
+surface record a P wave, and a Rayleigh wave which follows it at the larger offsets. We
+first read the configuration and check the set-up, before we run it and look at the traces
+and the snapshots.
+
+A run is described by one TOML\footnote{\url{https://toml.io}} file. The listing below
+shows the example's settings.
+\lstinputlisting[style=toml,firstline=8]{\repo/examples/explosion.toml}
+Positions are in metres from the first grid node, $z$ points down, and the free surface is
+at $z = 0$. Note that nothing in the file sets the time step. It follows from the grid
+spacing and the fastest wave speed (\cref{sec:numerics:dispersion}).
+
+Before we spend time on a run, we can ask what it will be by running
+\begin{lstlisting}[style=shell]
+vibe-rations check examples/explosion.toml
+\end{lstlisting}
+which prints the summary below.
+\lstinputlisting[style=output]{\data/usage/explosion/check.txt}
+The line to read first is \code{accuracy}. It counts the grid points per shortest
+wavelength, i.e.\ for the slowest wave at the highest frequency the source emits with any
+strength. For a Ricker wavelet, the solver takes that frequency to be 2.5 times the dominant
+one. \Cref{sec:verification:convergence} shows what accuracy a given sampling buys.
+
+With the set-up checked, we start the run with
+\begin{lstlisting}[style=shell]
+vibe-rations run examples/explosion.toml
+\end{lstlisting}
+which takes \val{usage/explosion/steps} steps of
+\valqty[round-mode=places,round-precision=3]{usage/explosion/dt_ms}{ms} and writes its
+results into the directory named under \code{[output]}.
+
+An explosion sends out a P wave only, so the trace above the source should show a single
+pulse. Away from the epicentre, the P wave meets the free surface at an angle, and we expect
+a Rayleigh wave to follow it. \Cref{fig:usage:traces} shows both. The pulse arrives later
+with distance, and at the two largest offsets a second, slower arrival follows it.
+
+\begin{figure}[htb]
+  \centering
+  \begin{tikzpicture}
+    \begin{axis}[
+        xlabel={Time (s)}, ylabel={$v_z$ (\si{\micro\metre\per\second})},
+        xmin=0, xmax=0.5, legend pos=north east,
+        y filter/.expression={y*1e6},
+      ]
+      \addplot table[x=t, y=vz_0] {\data/usage/explosion/traces.csv};
+      \addplot table[x=t, y=vz_120] {\data/usage/explosion/traces.csv};
+      \addplot table[x=t, y=vz_240] {\data/usage/explosion/traces.csv};
+      \addplot table[x=t, y=vz_360] {\data/usage/explosion/traces.csv};
+      \legend{above the source, \qty{120}{m} away, \qty{240}{m}, \qty{360}{m}}
+    \end{axis}
+  \end{tikzpicture}
+  \caption{The vertical velocity recorded on the surface above the explosion and at three
+    distances along the line. The P wave arrives first, and the Rayleigh wave follows it at
+    the larger offsets. \source{usage/explosion}}
+  \label{fig:usage:traces}
+\end{figure}
+
+The run also draws the section through the source every \qty{50}{ms}, and
+\cref{fig:usage:snapshots} shows three of those snapshots. The figure takes them from the
+same example on a grid \val{usage/explosion/finer_factor} times as fine, at
+\valqty{usage/explosion/finer_spacing}{m}, so that they show more detail. We see the P wave reach the free
+surface and return as a P wave and an S wave. We also see that nothing comes back from the
+sides and the bottom, where the absorbing layers take what reaches them.
+
+\begin{figure}[htb]
+  \centering
+  \begin{tikzpicture}
+    \begin{groupplot}[
+        group style={group size=3 by 1, horizontal sep=0.9em, y descriptions at=edge left},
+        xz section, width=0.36\linewidth,
+        xmin=0, xmax=\val{usage/explosion/extent_x},
+        ymin=0, ymax=\val{usage/explosion/extent_z},
+        xtick={200,600,1000},
+      ]
+      \nextgroupplot[title={$t = \valqty[round-mode=places,round-precision=2]%
+        {usage/explosion/snapshot_a_time}{s}$}]
+      \addplot graphics[xmin=0, xmax=\val{usage/explosion/extent_x}, ymin=0,
+        ymax=\val{usage/explosion/extent_z}] {\data/usage/explosion/snapshot_a.png};
+      \nextgroupplot[title={$t = \valqty[round-mode=places,round-precision=2]%
+        {usage/explosion/snapshot_b_time}{s}$}]
+      \addplot graphics[xmin=0, xmax=\val{usage/explosion/extent_x}, ymin=0,
+        ymax=\val{usage/explosion/extent_z}] {\data/usage/explosion/snapshot_b.png};
+      \nextgroupplot[title={$t = \valqty[round-mode=places,round-precision=2]%
+        {usage/explosion/snapshot_c_time}{s}$}]
+      \addplot graphics[xmin=0, xmax=\val{usage/explosion/extent_x}, ymin=0,
+        ymax=\val{usage/explosion/extent_z}] {\data/usage/explosion/snapshot_c.png};
+    \end{groupplot}
+  \end{tikzpicture}
+  \caption{The vertical velocity on the vertical section through the source, as the solver's
+    snapshots draw it, on a grid of \valqty{usage/explosion/finer_spacing}{m} instead of the
+    example's \valqty{usage/explosion/spacing}{m}. Red is downwards, and the colour follows the square root of the
+    amplitude, so weak arrivals show. The darker band along the sides and the bottom is the
+    absorbing layers. \source{usage/explosion}}
+  \label{fig:usage:snapshots}
+\end{figure}
+
+\subsection{Reading the output}
+\label{sec:usage:output}
+
+A run writes everything into one directory, and \cref{tab:usage:output} lists what we find
+there. The traces are NumPy arrays, so two lines of Python read them.
+\begin{lstlisting}[style=python]
+import numpy as np
+vz, t = np.load("out/explosion/vz.npy"), np.load("out/explosion/time.npy")
+\end{lstlisting}
+Here \code{vz[i]} is the trace of receiver \code{i} of \code{receivers.csv}, and \code{t}
+holds the sample times.
+
+\begin{table}[htb]
+  \centering
+  \caption{The files of a run's output directory.}
+  \label{tab:usage:output}
+  \begin{tabularx}{\linewidth}{@{}lX@{}}
+    \toprule
+    File & What it holds\\
+    \midrule
+    \code{vx.npy}, \code{vy.npy}, \code{vz.npy}, \code{p.npy} & The traces of each recorded
+      component, shaped receivers by samples, in single precision.\\
+    \code{time.npy} & The sample times in seconds.\\
+    \code{receivers.csv} & The receivers' positions.\\
+    \code{*_gather.png} & A picture of each component's traces, one column per receiver,
+      each scaled to its own peak.\\
+    \code{snapshots/} & The snapshots asked for, as PNG pictures or as arrays.\\
+    \code{run.json} & What the run was, e.g.\ its grid, time step, stencil, memory, and
+      warnings.\\
+    \bottomrule
+  \end{tabularx}
+\end{table}
+
+Two details matter when the traces are compared with other data. The first is that the
+velocities are staggered in time against the stresses (\cref{sec:numerics:step}). The first
+velocity sample is therefore at half a time step and not at zero. The second is that the solver
+removes the time error of its scheme from the traces by default, though not from the
+snapshots (\cref{sec:numerics:tdt}). A snapshot therefore shows the wavefield as the scheme computes it,
+whereas a trace shows it corrected.
+
+\subsection{Describing a run}
+\label{sec:usage:configuration}
+
+The configuration file is the whole description of a run. \Cref{tab:usage:configuration}
+lists its sections, and the annotated files in \file{examples} show them in use. An unknown
+key is an error, so a misspelt setting does not pass silently.
+
+\begin{table}[htb]
+  \centering
+  \caption{The sections of a configuration file. Only \code{[grid]}, \code{[time]}, a
+    model, and a source are required.}
+  \label{tab:usage:configuration}
+  \begin{tabularx}{\linewidth}{@{}lX@{}}
+    \toprule
+    Section & What it sets\\
+    \midrule
+    \code{[grid]} & The number of nodes along $x$, $y$, and $z$, and their spacing.\\
+    \code{[time]} & The duration, and either the time step or the fraction of the stability
+      limit to step at.\\
+    \code{[scheme]} & The order of the spatial stencils (8 by default), their coefficients,
+      and whether the time error is removed from the traces.\\
+    \code{[boundary]} & The width of the absorbing layers and whether the top is a free
+      surface.\\
+    \code{[[model.layer]]} & A horizontal layer by its top, $\vp$, $\vs$, and $\rho$. A layer
+      with $\vs = 0$ is a fluid.\\
+    \code{[[model.sphere]]} & A sphere painted over the layers.\\
+    \code{[model.files]} & The model as NumPy arrays of $\vp$, $\vs$, and $\rho$ instead.\\
+    \code{[[source]]} & A source by its position, its wavelet, and its mechanism, which is an
+      explosion, a moment tensor, a double couple, or a force.\\
+    \code{[receivers]} & The recorded components, and the receivers as lines and points.\\
+    \code{[[snapshot]]} & A field to draw on a plane, or in the whole volume, at an
+      interval.\\
+    \code{[output]} & The output directory, and how often the traces are sampled.\\
+    \code{[inversion]} & What \code{invert} does, e.g.\ the observed traces, the parameters,
+      the misfit, and the number of iterations.\\
+    \bottomrule
+  \end{tabularx}
+\end{table}
+
+Sources and receivers do not have to sit on grid nodes. A position between nodes is
+interpolated with weights as long as the stencil (\cref{sec:numerics:points}), so we place
+them where the survey has them. The wavelet is the moment rate of a moment-tensor source and the
+force of a force source. A Ricker wavelet peaks at one, which makes its amplitude a peak
+rate. A Gaussian has unit area instead, so its amplitude is the final moment.
+
+There are three ways to describe the model, and they combine. Horizontal layers suit
+simple tests, and spheres add an anomaly to them. For anything else, \code{[model.files]}
+names three arrays shaped $(n_z, n_y, n_x)$, or $(n_z, n_x)$ for a section that is the same
+at every $y$. The subcommand \code{extrude} makes such files from a 2D section stored as
+SEG-Y, which is how the Marmousi2 model \citep{martin2006} of
+\cref{sec:benchmarks:models} enters.
+
+\subsection{Sizing a run}
+\label{sec:usage:sizing}
+
+Three numbers decide what a run costs, namely the grid spacing, the time step, and the
+memory. The spacing follows from the slowest wave and the highest frequency. With the
+default eighth-order stencils, \code{check} warns when the grid has fewer than 3.5 points per
+shortest wavelength, and \cref{sec:verification:convergence} measures the error at a given
+sampling. The explosion above has \valnum[round-mode=places,round-precision=1]%
+{usage/explosion/points_per_wavelength} points for its slowest wave at
+\valqty{usage/explosion/max_frequency}{Hz}.
+
+A free surface asks for more than the warning does. Surface waves are the hardest waves for
+the scheme. At \vnum{lamb/coarse_points_per_wavelength} points per Rayleigh wavelength the
+solver misfits Lamb's problem by up to \vpct{lamb/mirror_coarse_percent_most}, and at
+\vnum{lamb/fine_points_per_wavelength} points it still misfits by up to
+\vpct{lamb/mirror_fine_percent_most} (\cref{sec:verification:lamb}). A run whose surface
+waves matter therefore needs a far finer grid than one of body waves.
+
+The time step follows from the spacing and the fastest wave. By default the solver steps at
+0.85 of the stability limit (\cref{sec:numerics:dispersion}), which gives the explosion its
+\valqty[round-mode=places,round-precision=3]{usage/explosion/dt_ms}{ms} against a limit of
+\valqty[round-mode=places,round-precision=3]{usage/explosion/dt_stable_ms}{ms}. Halving the
+spacing therefore multiplies the work by 16 in 3D, since there are eight times the nodes and
+twice the steps.
+
+The memory is counted before anything is allocated. We can itemise it by running
+\begin{lstlisting}[style=shell]
+vibe-rations memory examples/explosion.toml
+\end{lstlisting}
+which prints the list below for the explosion.
+\lstinputlisting[style=output]{\data/usage/explosion/memory.txt}
+The last line is what the machine has free, and \code{run} refuses a run that needs more. With \code{--gradient} or \code{--invert}, the same subcommand counts a
+gradient run or an inversion, which hold considerably more
+(\cref{sec:usage:gradient}).
+
+The absorbing layers are part of the grid, so they take room too. Sources and receivers
+belong outside them, and \code{check} warns when one sits inside. Note that the layers are
+\val{usage/explosion/pml_width} nodes thick in the explosion, which leaves
+\val{usage/explosion/interior_x} of its \val{usage/explosion/nx} nodes along $x$ for the
+model.
+
+\subsection{A gradient}
+\label{sec:usage:gradient}
+
+The gradient of a misfit says how the fit between simulated and observed traces changes when
+the model changes at a node (\cref{sec:theory:adjoint}). In this section's example, the
+gradient with respect to $\vs$ is negative in a sphere which the starting model lacks,
+though it is largest next to the sources. We first set up a true and a starting model, before
+we make observed traces and compute the gradient.
+
+To compute a gradient we need observed traces, a model to start from, and one survey for
+both. Two configurations kept beside this section's experiment provide them. The true model
+in
+\file{report/experiments/usage/inversion/truth.toml} is a half-space with a sphere
+\valqty{usage/inversion/sphere_diameter}{m} across, in which $\vp$ and $\vs$ are
+\valqty[round-mode=places,round-precision=0]{usage/inversion/vs_contrast_percent}{\percent}
+higher. The starting model in \file{report/experiments/usage/inversion/start.toml} is the
+same half-space without the sphere.
+
+The two files share three settings that would otherwise follow each model. The listing
+below shows them in the starting model's file.
+\lstinputlisting[style=toml,linerange={14-28}]{experiments/usage/inversion/start.toml}
+Both runs then take the same time step, use the same stencil coefficients, and damp alike in
+the absorbing layers. Without these settings, part of the difference between the traces
+would come from the operators, which says nothing about the model.
+
+We copy the two files to a working directory, here \code{work}, and make the observed traces
+by running
+\begin{lstlisting}[style=shell]
+vibe-rations run work/truth.toml --out work/observed
+\end{lstlisting}
+which fires both sources at once. Next, we ask for the gradient at the starting model with
+\begin{lstlisting}[style=shell]
+vibe-rations gradient work/start.toml --observed work/observed --out work/gradient
+\end{lstlisting}
+which ends by printing the three lines below.
+\lstinputlisting[style=output,firstline=9,lastline=11]{\data/usage/inversion/gradient.txt}
+The run goes forward once, and then steps the adjoint wavefield back while it replays the
+forward one from checkpoints (\cref{sec:numerics:reverse}). It holds
+\valqty[round-mode=places,round-precision=0]{usage/inversion/gradient_memory_mib}{MiB} at
+most, against \valqty[round-mode=places,round-precision=1]%
+{usage/inversion/forward_memory_mib}{MiB} for the forward run alone. The output directory
+gains \code{grad_vp.npy}, \code{grad_vs.npy}, and \code{grad_rho.npy}, shaped like model
+files, and \code{gradient.json} with the misfit.
+
+Raising $\vs$ inside the sphere brings the starting model closer to the true one, so the
+gradient with respect to $\vs$ should be negative there. \Cref{fig:usage:gradient} shows
+that it is. Its largest values lie around the sources, though, where the wavefield is
+strongest. There it is
+\valnum[round-mode=places,round-precision=0]{usage/inversion/gradient_vs_peak_over_shown} times
+its largest size below \valqty{usage/inversion/fixed_above}{m}, where the figure's colours
+stop.
+
+The survey is symmetric about the sphere, but its two sources are not alike. The left one
+pushes down and the right one sideways, so they radiate P and S waves in different directions,
+and the gradient is not symmetric either. Since both sources fire at once, the gradient also
+correlates each source's wavefield with the residuals of the other's.
+
+A step straight down this gradient would mostly change the model next to the sources. The
+inversion below therefore preconditions the gradient and holds the model above
+\valqty{usage/inversion/fixed_above}{m} fixed.
+
+\begin{figure}[htb]
+  \centering
+  \begin{tikzpicture}
+    \begin{axis}[
+        xz section, width=0.66\linewidth,
+        xmin=\val{usage/inversion/image_xmin}, xmax=\val{usage/inversion/image_xmax},
+        ymin=\val{usage/inversion/image_zmin}, ymax=\val{usage/inversion/image_zmax},
+        colorbar, colormap name=vrdiverging, point meta min=-1, point meta max=1,
+        colorbar style={ylabel={$\partial\chi/\partial\vs$ over its largest below
+          \valqty{usage/inversion/fixed_above}{m}},
+          ytick={-1,-0.5,0,0.5,1}},
+      ]
+      \addplot graphics[
+        xmin=\val{usage/inversion/image_xmin}, xmax=\val{usage/inversion/image_xmax},
+        ymin=\val{usage/inversion/image_zmin}, ymax=\val{usage/inversion/image_zmax},
+      ] {\data/usage/inversion/gradient_vs.png};
+      \draw[black, line width=0.7pt]
+        (axis cs:\val{usage/inversion/sphere_x},\val{usage/inversion/sphere_z})
+        circle [radius=\val{usage/inversion/sphere_plane_radius}];
+      \addplot[only marks, mark=triangle*, mark size=2.5pt, black, mark options={fill=white}] coordinates {
+        (\val{usage/inversion/source_1_x},\val{usage/inversion/source_depth})
+        (\val{usage/inversion/source_2_x},\val{usage/inversion/source_depth})};
+      \draw[black, densely dashed, line width=0.5pt]
+        (axis cs:\val{usage/inversion/layers_x_low},\val{usage/inversion/image_zmin})
+        |- (axis cs:\val{usage/inversion/layers_x_high},\val{usage/inversion/layers_z})
+        -- (axis cs:\val{usage/inversion/layers_x_high},\val{usage/inversion/image_zmin});
+      \draw[black, densely dotted, line width=0.5pt]
+        (axis cs:\val{usage/inversion/layers_x_low},\val{usage/inversion/fixed_above})
+        -- (axis cs:\val{usage/inversion/layers_x_high},\val{usage/inversion/fixed_above});
+    \end{axis}
+  \end{tikzpicture}
+  \caption{The gradient of the misfit with respect to $\vs$ at the starting model, on the
+    plane of nodes at $y = \valqty{usage/inversion/plane_y}{m}$. Each square is a node, the
+    circle is the true model's sphere and the triangles are the sources, a vertical force on
+    the left and a horizontal one on the right. The dotted line lies
+    \valqty{usage/inversion/fixed_above}{m} down, and the dashed line is where the absorbing
+    layers begin. The colours stop at the gradient's largest size below the dotted line. They
+    saturate next to the sources, where it is up to
+    \valnum[round-mode=places,round-precision=0]{usage/inversion/gradient_vs_peak_over_shown}
+    times as large. The gradient is negative (blue) in the sphere. \source{usage/inversion}}
+  \label{fig:usage:gradient}
+\end{figure}
+
+\subsection{An inversion}
+\label{sec:usage:inversion}
+
+An inversion repeats the gradient for every source, and steps the model with the
+limited-memory quasi-Newton method L-BFGS \citep{nocedal1980,liu1989} until the simulated
+traces fit the observed ones (\cref{sec:theory:inverse,sec:theory:hessian}). From the starting model of
+\cref{sec:usage:gradient}, \val{usage/inversion/iterations} iterations bring the misfit to
+\valqty[round-mode=places,round-precision=1]{usage/inversion/final_percent}{\percent} of its
+start, whereas
+\valqty[round-mode=places,round-precision=0]{usage/inversion/vs_error_percent}{\percent} of
+the error in $\vs$ remains. We first record the true model shot by shot and invert, before
+we compare the inverted model with the true one.
+
+The subcommand \code{invert} treats each source as a shot of its own. We therefore first
+record the true model one source at a time by running
+\begin{lstlisting}[style=shell]
+vibe-rations run --shots work/truth.toml --out work/shots
+\end{lstlisting}
+which writes each shot's traces into a directory of its own, \code{shot-000} and
+\code{shot-001}. The starting model's file ends with what the inversion should do.
+\lstinputlisting[style=toml,linerange={61-67}]{experiments/usage/inversion/start.toml}
+Note that \code{observed} is relative to the file.
+
+With the shots in place, we can now invert by running
+\begin{lstlisting}[style=shell]
+vibe-rations invert work/start.toml --out work/inverted
+\end{lstlisting}
+which ends by printing the lines below.
+\lstinputlisting[style=output,basicstyle=\ttfamily\scriptsize,firstline=10,lastline=16]%
+{\data/usage/inversion/invert.txt}
+After every iteration, \code{invert} writes the model as \code{vp.npy}, \code{vs.npy}, and
+\code{rho.npy}, ready for \code{[model.files]}, and the log \code{inversion.json}.
+
+The misfit should fall with every iteration, and the top left panel of
+\cref{fig:usage:inversion} shows that it does. It is
+\valqty[round-mode=places,round-precision=1]{usage/inversion/first_percent}{\percent} of the
+starting misfit after the first iteration, and
+\valqty[round-mode=places,round-precision=1]{usage/inversion/final_percent}{\percent} after
+\val{usage/inversion/iterations}.
+
+A small misfit does not mean that the model is recovered, though. The lower panels of
+\cref{fig:usage:inversion} show the true change in $\vs$ above the inverted one. The
+inversion puts a faster region where the sphere is, with $\vs$ raised by up to
+\valqty[round-mode=places,round-precision=1]{usage/inversion/vs_largest_percent}{\percent}
+where the true model has \valqty[round-mode=places,round-precision=0]%
+{usage/inversion/vs_contrast_percent}{\percent}. The top right panel shows slower lobes above
+and below it, of \valqty[round-mode=places,round-precision=1]%
+{usage/inversion/vs_lobe_above_percent}{\percent} and
+\valqty[round-mode=places,round-precision=1]{usage/inversion/vs_lobe_below_percent}%
+{\percent}. Measured over every node,
+\valqty[round-mode=places,round-precision=0]{usage/inversion/vs_error_percent}{\percent} of
+the starting model's error in $\vs$ remains, and
+\valqty[round-mode=places,round-precision=0]{usage/inversion/vp_error_percent}{\percent} of
+its error in $\vp$.
+
+This can be explained by the size of the sphere against the wavelengths. At the wavelet's
+dominant frequency of \valqty{usage/inversion/frequency}{Hz}, the S wavelength is
+\valqty[round-mode=places,round-precision=0]{usage/inversion/s_wavelength}{m} and the P
+wavelength \valqty{usage/inversion/p_wavelength}{m}, against a sphere
+\valqty{usage/inversion/sphere_diameter}{m} across. The traces therefore only hold a
+smoothed picture of the sphere, and hardly any of its $\vp$. A survey with
+\val{usage/inversion/shots} sources and \val{usage/inversion/receivers} receivers adds
+little to that. The inversion studies on Marmousi2 in \cref{sec:benchmarks:inversion} show
+what a realistic survey recovers.
+
+\begin{figure}[htb]
+  \centering
+  \begin{tikzpicture}
+    \begin{groupplot}[
+        group style={group size=2 by 1, horizontal sep=5.5em},
+        width=0.44\linewidth, height=0.36\linewidth,
+      ]
+      \nextgroupplot[
+        xlabel={Iteration}, ylabel={Misfit (\% of the start's)},
+        ymode=log, ymin=3, ymax=130, xtick={0,...,5},
+        ytick={5,10,20,50,100}, yticklabels={5,10,20,50,100},
+      ]
+      \addplot[solver, mark=*, mark size=1.6pt]
+        table[x=iteration, y=percent] {\data/usage/inversion/misfit.csv};
+      \nextgroupplot[
+        xlabel={Change in $\vs$ (\%)}, ylabel={$z$ (m)}, y dir=reverse,
+        ymin=0, ymax=\val{usage/inversion/image_zmax}, legend pos=south east,
+      ]
+      \addplot[reference] table[x=vs_true, y=z] {\data/usage/inversion/profile.csv};
+      \addplot[solver] table[x=vs_inverted, y=z] {\data/usage/inversion/profile.csv};
+      \legend{true, inverted}
+    \end{groupplot}
+  \end{tikzpicture}
+
+  \medskip
+  \begin{tikzpicture}
+    \begin{axis}[
+        xz section, width=0.45\linewidth, title={True},
+        xmin=\val{usage/inversion/image_xmin}, xmax=\val{usage/inversion/image_xmax},
+        ymin=\val{usage/inversion/image_zmin}, ymax=\val{usage/inversion/image_zmax},
+        colorbar, colormap name=viridis,
+        point meta min=-\val{usage/inversion/vs_contrast_percent},
+        point meta max=\val{usage/inversion/vs_contrast_percent},
+        colorbar style={ylabel={Change in $\vs$ (\%)}},
+      ]
+      \addplot graphics[
+        xmin=\val{usage/inversion/image_xmin}, xmax=\val{usage/inversion/image_xmax},
+        ymin=\val{usage/inversion/image_zmin}, ymax=\val{usage/inversion/image_zmax},
+      ] {\data/usage/inversion/vs_true.png};
+    \end{axis}
+  \end{tikzpicture}
+
+  \smallskip
+  \begin{tikzpicture}
+    \begin{axis}[
+        xz section, width=0.45\linewidth, title={Inverted},
+        xmin=\val{usage/inversion/image_xmin}, xmax=\val{usage/inversion/image_xmax},
+        ymin=\val{usage/inversion/image_zmin}, ymax=\val{usage/inversion/image_zmax},
+        colorbar, colormap name=viridis,
+        point meta min=-\val{usage/inversion/vs_largest_percent},
+        point meta max=\val{usage/inversion/vs_largest_percent},
+        colorbar style={ylabel={Change in $\vs$ (\%)}},
+      ]
+      \addplot graphics[
+        xmin=\val{usage/inversion/image_xmin}, xmax=\val{usage/inversion/image_xmax},
+        ymin=\val{usage/inversion/image_zmin}, ymax=\val{usage/inversion/image_zmax},
+      ] {\data/usage/inversion/vs_inverted.png};
+      \draw[black, line width=0.6pt]
+        (axis cs:\val{usage/inversion/sphere_x},\val{usage/inversion/sphere_z})
+        circle [radius=\val{usage/inversion/sphere_plane_radius}];
+    \end{axis}
+  \end{tikzpicture}
+  \caption{The tutorial's inversion. Top left, the misfit by iteration. Top right, the
+    change in $\vs$ down the column of nodes at
+    $x = \valqty{usage/inversion/column_x}{m}$, through the sphere. Below them, the true
+    and the inverted change in $\vs$ on the plane of \cref{fig:usage:gradient}, each on its
+    own colour scale, with the true sphere's outline on the inverted one. The inverted
+    sphere is in the right place, though weaker and smoother than the true one.
+    \source{usage/inversion}}
+  \label{fig:usage:inversion}
+\end{figure}
+
+\subsection{Two dimensions}
+\label{sec:usage:plane}
+
+A grid with one node across $y$ is a 2D run in the $x$--$z$ plane. Cut down in this way,
+the first run's survey needs
+\valqty[round-mode=places,round-precision=1]{usage/plane/line_memory_mib}{MiB} where the 3D
+run needs \valqty[round-mode=places,round-precision=0]{usage/plane/point_memory_mib}{MiB},
+and its pulse peaks
+\valqty[round-mode=places,round-precision=0]{usage/plane/peak_delay_ms}{ms} later. We first
+set the 2D run up and compare its cost with the 3D run's, before we compare their traces.
+
+Nothing varies along $y$, so a source is a line along $y$ and its strength is per metre of
+that line. The file \file{report/experiments/usage/plane/explosion.toml} is the first run's
+survey with one node across $y$, where only the grid and the $y$ coordinates differ. We see
+the difference in the first three lines of what \code{check} prints for it.
+\lstinputlisting[style=output,lastline=3]{\data/usage/plane/check.txt}
+
+The 2D run has \valnum{usage/plane/line_nodes} nodes where the 3D run has
+\valnum{usage/plane/point_nodes}, and needs
+\valqty[round-mode=places,round-precision=1]{usage/plane/line_memory_mib}{MiB} against
+\valqty[round-mode=places,round-precision=0]{usage/plane/point_memory_mib}{MiB}. Its time
+step is \valnum[round-mode=places,round-precision=3]{usage/plane/dt_ratio} times longer,
+since the stability limit of a 2D grid is $\sqrt{3/2}$ times that of a cube with the same
+spacing (\cref{sec:numerics:2d}). Gradients and inversions work on a 2D grid unchanged, which
+makes it the place to try an idea before paying for it in 3D.
+
+A line source is not a point source, though, so the traces of the two runs should differ in
+shape. \Cref{fig:usage:plane} compares them above the source. The two pulses begin together,
+since both waves travel the same distance at the same speed. The line source's pulse is
+broader, and its largest swing comes
+\valqty[round-mode=places,round-precision=0]{usage/plane/peak_delay_ms}{ms} later. This can
+be explained by the line itself, whose parts farther along $y$ reach the receiver later.
+
+Note that a 2D trace also takes longer to die out than a 3D one, for the same reason. The
+solver removes the time error from the whole record at once, so a 2D run should
+record past the time that matters. The configuration here runs for twice the
+\qty{0.4}{s} that \cref{fig:usage:plane} shows.
+
+\begin{figure}[htb]
+  \centering
+  \begin{tikzpicture}
+    \begin{axis}[
+        xlabel={Time (s)}, ylabel={$v_z$ over its peak},
+        xmin=0, xmax=0.4, legend pos=north east, height=0.4\linewidth,
+      ]
+      \addplot table[x=t, y=vz] {\data/usage/plane/point.csv};
+      \addplot table[x=t, y=vz] {\data/usage/plane/line.csv};
+      \legend{point source (3D), line source (2D)}
+    \end{axis}
+  \end{tikzpicture}
+  \caption{The vertical velocity on the surface above the source in the 3D run of
+    \cref{sec:usage:explosion} and in its 2D counterpart, each divided by its peak.
+    \source{usage/plane}}
+  \label{fig:usage:plane}
+\end{figure}
+
+\subsection{Other machines}
+\label{sec:usage:machines}
+
+The commands above run anywhere the container does. A few other places are worth knowing.
+They need hardware a reader may not have, so the tutorial does not run them. The research
+log in \file{docs/research-log.md} holds the measurements behind them.
+
+On a Mac with Apple silicon, the container is a virtual machine with part of the host's
+cores and memory. Running \code{just in mac} builds the program for macOS, and the host then
+runs \code{out/mac/vibe-rations} with all of its cores.
+
+On a machine with an NVIDIA GPU, \code{vibe-rations run <config> --gpu} takes every time
+step on the card. With the same flag, \code{gradient} and \code{invert} compute their
+gradients there too. The results are the CPU's byte for byte
+(\cref{sec:verification:gpu}).
+
+A card which is not NVIDIA's can run the same kernels through OpenCL, with
+\code{--gpu=opencl}. Such a card need not keep the CPU's arithmetic. The run therefore
+tests it first, and says in \file{run.json} what it found (\cref{sec:numerics:backends}).
+
+An inversion can spread its shots over several workers at once. With \code{--gpu}, the flag
+\code{--cpu} adds the machine's CPU beside its card. Each \code{--worker} adds a process
+which its command starts, most often on another machine.
+\begin{lstlisting}[style=shell]
+vibe-rations invert <config> --gpu --cpu \
+    --worker "ssh <host> vibe-rations worker --gpu"
+\end{lstlisting}
+
+The other machine needs only the same build, since the configuration and the model travel
+with each job. The models and the misfits are those of one worker, bit for bit
+(\cref{sec:numerics:backends}). In the research log's trial of five shots, a second card on
+another machine made the inversion 1.71 times faster.
+
+A larger machine can also do the computing for a smaller one. It runs
+\code{vibe-rations serve}, and \code{vibe-rations run <config> --remote <host>} sends it the
+configuration over SSH, follows the run, and writes the results locally. A run carries on
+if the connection drops, and \code{vibe-rations remote <host> attach <id>} picks it up
+again. The same server hosts the solver's web page, where the solver also runs in the
+browser as WebAssembly.
+
+\subsection{Troubleshooting}
+\label{sec:usage:troubleshooting}
+
+Most problems show up in what \code{check} prints, so that is the first place to look.
+\Cref{tab:usage:troubleshooting} lists the messages we meet most often and what to do about
+them. Warnings are also kept in \code{run.json}, which makes them easy to find after a long
+run.
+
+\begin{table}[htb]
+  \centering
+  \caption{What the solver says when a run is set up badly, and the remedy.}
+  \label{tab:usage:troubleshooting}
+  \begin{tabularx}{\linewidth}{@{}>{\raggedright\arraybackslash}p{0.42\linewidth}X@{}}
+    \toprule
+    Message & Remedy\\
+    \midrule
+    Only a few grid points per shortest wavelength & Lower the spacing or the wavelet's
+      frequency, or raise the order. The traces are otherwise dispersed.\\
+    A source or a receiver is inside an absorbing layer & Move it inwards, or add nodes
+      around the survey. Waves are damped there by design.\\
+    Absorbing layers this thin will reflect noticeably & Widen them. The default is 20
+      nodes.\\
+    The run needs more memory than is available & Coarsen the grid, shorten the run, or use
+      a larger machine (\cref{sec:usage:machines}).\\
+    The wavefield blew up & Check the model for unphysical values, or lower the time step
+      with \code{courant} under \code{[time]}.\\
+    Receivers sit next to the layers (from \code{gradient}) & Move them as many nodes in as
+      the stencil reaches, four at order 8. The gradient is otherwise approximate.\\
+    The observed traces do not match the run's (from \code{invert}) & Give both
+      configurations the same \code{dt} under \code{[time]}, as in
+      \cref{sec:usage:gradient}.\\
+    \bottomrule
+  \end{tabularx}
+\end{table}
+
+Two settings cost accuracy without any message. The first is the plain damping which the
+solver adds to its side layers under a free surface, i.e.\ \code{pml_sponge} under
+\code{[boundary]} (\cref{sec:numerics:cpml}). Where a stiff layer traps surface waves along
+the sides, this damping sends part of them back. On the layered test of
+\cref{sec:benchmarks:loh1} it raises the radial envelope misfit from
+\valqty[round-mode=places,round-precision=1]{benchmarks/loh1/h50_em_r}{\percent} to
+\valqty[round-mode=places,round-precision=1]{benchmarks/loh1/sponge50_em_r}{\percent}. We
+therefore set \code{pml_sponge = 0} where $\vp/\vs$ near the surface is ordinary.
+
+The second is the length of the record. Removing the time error spreads the cut end of a
+record over its last samples (\cref{sec:numerics:tdt}). A run should therefore last longer
+than the window which is compared, and in the same test one second more is enough.
+
+When a result looks wrong and no message explains it, the snapshots are the quickest check.
+A wave that returns from the edge of the grid points to the absorbing layers, whereas a
+ragged wavefront points to the sampling. Note that the tests of \cref{sec:verification} can
+be rerun at any time with \code{just in physics}, which says whether the solver itself still
+agrees with the closed-form solutions.

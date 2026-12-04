@@ -1,0 +1,1515 @@
+% Owned by the theory and numerics thread.
+% The numerical method: the discrete counterpart of each part of sections/theory.tex, with
+% where it lives in the code. The tables and curves about the stencils come from the
+% experiment numerics/stencils (tests/report_numerics.rs), which reads them from the solver's
+% own code and runs no simulation.
+
+\section{Numerical method}
+\label{sec:numerics}
+
+This section describes the scheme that \vr{} uses to solve the equations of
+\cref{sec:theory} on a grid. At its default of order \val{numerics/stencils/order} the
+scheme needs \val{numerics/stencils/nodes_4_over_8} times fewer nodes in 3D than at order 4
+for the same phase accuracy. The adjoint of its step is the same step taken in reverse
+order, so the gradient is that of the simulation itself.
+
+\Cref{sec:theory:asks} ended with four requirements, and here we show, part by part, how
+the scheme meets them. We first lay out the grid, the stencil,
+and the time step, before we look at how accurately the scheme carries a wave. Next come the
+boundaries, the sources and receivers, and the 2D case. Lastly, we derive the adjoint run,
+the gradient, and the Hessian products from the discrete step, and describe how the step
+runs on a CPU and on a GPU.
+
+The section follows the order of \cref{sec:theory}, so the two can be read side by side.
+Every subsection ends by naming the code that implements it and the configuration keys that
+control it. \Cref{tab:numerics:glance} serves as a map.
+
+\begin{table}[htb]
+\centering\small
+\caption{The scheme at a glance. The defaults in the third column are read from the code.
+  \source{numerics/stencils}}
+\label{tab:numerics:glance}
+\begin{tabularx}{\linewidth}{@{}l>{\raggedright\arraybackslash}X>{\raggedright\arraybackslash}p{4.1cm}l@{}}
+\toprule
+Part & Choice & Default and its key & See \\
+\midrule
+Unknowns & $\vect v$ and $\tens\sigma$ on a staggered grid, in single precision &
+  \code{[grid] points}, \code{spacing} & \ref{sec:numerics:grid} \\
+Medium & $\rho$, $\vp$, and $\vs$ on the nodes, averaged to where the updates need them &
+  \code{[model]} & \ref{sec:numerics:material} \\
+Space & centred staggered differences of order 2 to \val{numerics/stencils/max_order} &
+  order \val{numerics/stencils/order}, \code{[scheme] order} & \ref{sec:numerics:stencil} \\
+Coefficients & optimised over the run's wavenumbers, or Taylor's &
+  \val{numerics/stencils/coefficients}, \code{[scheme] coefficients} & \ref{sec:numerics:optimised} \\
+Time & leapfrog, second order, at a fraction of the stability limit &
+  \val{numerics/stencils/courant}, \code{[time] courant} & \ref{sec:numerics:step}, \ref{sec:numerics:dispersion} \\
+Time error & removed from the traces by a transform of sources and traces &
+  on, \code{[scheme] remove_time_dispersion} & \ref{sec:numerics:tdt} \\
+Top & free surface by imaging, or an absorbing layer &
+  free surface, \code{[boundary] free_surface} & \ref{sec:numerics:freesurface} \\
+Sides, bottom & convolutional perfectly matched layers &
+  \val{numerics/stencils/pml_width} nodes, \code{[boundary] pml_width} & \ref{sec:numerics:cpml} \\
+Sources, receivers & anywhere in the grid, with a source the transpose of a receiver &
+  \code{[[source]]}, \code{[receivers]} & \ref{sec:numerics:points} \\
+2D & plane strain on the same code & \code{points = [nx, 1, nz]} & \ref{sec:numerics:2d} \\
+Adjoint & the forward solver, stepped in reverse order & \code{gradient}, \code{invert} &
+  \ref{sec:numerics:adjoint} \\
+Gradient & discrete correlations, with the forward field replayed or rebuilt &
+  & \ref{sec:numerics:gradient}, \ref{sec:numerics:reverse} \\
+Hessian & products by a Born run and a second adjoint run & & \ref{sec:numerics:hessian} \\
+Hardware & threads and AVX2 on a CPU, or a GPU through CUDA or OpenCL &
+  \code{--gpu} on \code{run}, \code{gradient}, \code{invert} &
+  \ref{sec:numerics:backends} \\
+\bottomrule
+\end{tabularx}
+\end{table}
+
+\subsection{Staggered grid}
+\label{sec:numerics:grid}
+
+The grid is regular, with node $(i, j, k)$ at $(i h_x, j h_y, k h_z)$ and $z$ pointing
+down. The spacings may differ between the axes. We do not keep all nine fields at the nodes,
+though. Each field lives on its own copy of the grid, shifted by half a spacing along some
+of the axes, as drawn in \cref{fig:numerics:cell} and listed in
+\cref{tab:numerics:positions}. \citet{yee1966} introduced this \emph{staggered grid} for
+Maxwell's equations, and \citet{madariaga1976} and \citet{virieux1984,virieux1986} brought
+it to elastic waves.
+
+\begin{figure}[htb]
+  \centering
+  \input{figures/numerics/cell.tikz}
+  \caption{One cell of the staggered grid, with node $(i, j, k)$ at its upper front left
+    corner. Every derivative that an update needs is a centred difference of values which
+    straddle the point where it is needed.}
+  \label{fig:numerics:cell}
+\end{figure}
+
+\begin{table}[htb]
+\centering\small
+\caption{Where each quantity of cell $(i, j, k)$ sits, in units of the spacing, and the
+  material value its update uses. The third column is explained in
+  \cref{sec:numerics:material}.}
+\label{tab:numerics:positions}
+\begin{tabular}{@{}lll@{}}
+\toprule
+Quantity & Position & Material value there \\
+\midrule
+$\sigma_{xx}$, $\sigma_{yy}$, $\sigma_{zz}$ & $(i, j, k)$ & $\lambda$ and $\lambda + 2\mu$ of the node \\
+$v_x$ & $(i + \tfrac12, j, k)$ & $1/\rho$, from nodes $i$ and $i + 1$ \\
+$v_y$ & $(i, j + \tfrac12, k)$ & $1/\rho$, from nodes $j$ and $j + 1$ \\
+$v_z$ & $(i, j, k + \tfrac12)$ & $1/\rho$, from nodes $k$ and $k + 1$ \\
+$\sigma_{xy}$ & $(i + \tfrac12, j + \tfrac12, k)$ & $\mu$, from four nodes \\
+$\sigma_{xz}$ & $(i + \tfrac12, j, k + \tfrac12)$ & $\mu$, from four nodes \\
+$\sigma_{yz}$ & $(i, j + \tfrac12, k + \tfrac12)$ & $\mu$, from four nodes \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+The reason for the layout is the structure of
+\eqref{eq:theory:v}--\eqref{eq:theory:sigma}, where derivatives of stresses drive the
+velocities and derivatives of velocities drive the stresses. On the staggered grid each such
+derivative is a centred difference over \emph{one} spacing, taken exactly where the result
+is needed. On an ordinary grid the same centred difference spans two spacings, which gives
+four times the error at second order and decouples the odd nodes from the even ones.
+
+The layout has a price, though. No two different fields share a position, which means that
+reading a velocity at a node, or applying a source there, takes an interpolation. We return
+to this in \cref{sec:numerics:points}.
+
+\paragraph{In the code.} \file{src/grid.rs} holds the grid and its indexing, and
+\file{src/solver.rs} holds the fields. Each field is one array of 32-bit floats with $x$
+running fastest. The arrays are padded on every side by a \emph{halo} as wide as the stencil
+reaches, so that the update loops never test for an edge. The halo holds zeros, or the
+mirror images of \cref{sec:numerics:freesurface} above a free surface.
+
+With the eight material arrays of \cref{sec:numerics:material}, a run keeps seventeen values
+per padded node, plus the memory of the absorbing layers. The \code{vibe-rations memory}
+command itemises this for a configuration before anything is allocated, and
+\cref{sec:numerics:reverse} shows an example.
+
+\subsection{Medium on the grid}
+\label{sec:numerics:material}
+
+The model is given at the nodes as $\rho$, $\vp$, and $\vs$, from which we get $\mu =
+\rho\vs^2$ and $\lambda = \rho\vp^2 - 2\mu$. The normal stresses sit on the nodes and use
+the node's own $\lambda$ and $\lambda + 2\mu$. The other fields sit between nodes and need a
+value made from their neighbours. For $v_x$ and $\sigma_{xy}$ we use
+\begin{equation}
+  \Bigl(\frac{1}{\rho}\Bigr)_{i+\frac12,j,k} = \frac{2}{\rho_{i,j,k} + \rho_{i+1,j,k}} ,
+  \quad
+  \frac{4}{\mu_{i+\frac12,j+\frac12,k}} = \frac{1}{\mu_{i,j,k}} + \frac{1}{\mu_{i+1,j,k}}
+    + \frac{1}{\mu_{i,j+1,k}} + \frac{1}{\mu_{i+1,j+1,k}} ,
+  \label{eq:numerics:averaging}
+\end{equation}
+which is the \emph{arithmetic} mean of the density and the \emph{harmonic} mean of the shear
+modulus, as in \citet{graves1996} and \citet{moczo2002}.
+
+The other components follow by permuting the axes. Values which the mean would take from
+beyond the last node are taken from the last node.
+
+Both means have a physical reading. The staggered cell around a velocity straddles the cells
+of two nodes, and its mass is the mean of theirs. Shear moduli combine like springs in
+series, which means that their compliances add.
+
+If any of the four nodes is fluid ($\mu = 0$), the harmonic mean is zero and the shear
+stress there stays zero. This is exactly the condition at a contact between a fluid and a
+solid. Water over rock therefore needs no special code.
+
+A grid can only place an interface to within a node. Where a discontinuity acts, and how
+accurately it reflects, depends on how the medium is sampled near it and not on the order of
+the stencil \citep{moczo2002,mittet2017}. For layered models \vr{} by default band-limits
+the density and the compliances across each interface before it samples them. Where the
+contrast is too strong for that, it averages over the cell instead. The key is \code{[model]
+interfaces}, and \cref{sec:verification:interface} measures the effect against exact reflection
+coefficients.
+
+\paragraph{In the code.} \code{Material::new} in \file{src/solver.rs} computes
+\eqref{eq:numerics:averaging} once, when a run is set up. It stores the averages already
+multiplied by the time step, as $\dt/\rho$ and $\dt$ times the moduli, since that is what
+the update loops multiply by.
+
+\subsection{Stencil}
+\label{sec:numerics:stencil}
+
+Every spatial derivative in the solver is the same one-dimensional operation, applied along
+one axis. It estimates the derivative midway between samples from the $L$ nearest samples on
+each side as
+\begin{equation}
+  (\mathcal D f)(x) = \frac{1}{h}\sum_{n=1}^{L} c_n\,
+    \Bigl[f\bigl(x + (n - \tfrac12)h\bigr) - f\bigl(x - (n - \tfrac12)h\bigr)\Bigr] ,
+  \label{eq:numerics:stencil}
+\end{equation}
+where the $c_n$ are the coefficients of the \emph{stencil}.
+
+To see how good the estimate is, we apply it to a wave $f = e^{\mathrm ikx}$. The stencil
+returns $\mathrm i\,K(kh)/h$ times $f$ with
+\begin{equation}
+  K(\xi) = 2\sum_{n=1}^{L} c_n \sin\bigl((2n - 1)\,\xi/2\bigr) ,
+  \label{eq:numerics:response}
+\end{equation}
+which we call the \emph{response} of the stencil. The exact derivative returns $\mathrm ik$
+times $f$, i.e.\ $K(\xi) = \xi$. Here $\xi = kh$ is the phase which a wave turns through per
+node. A wave sampled with $N$ points per wavelength has $\xi = 2\pi/N$, and no grid can hold
+$\xi > \pi$.
+
+Expanding the sines of \eqref{eq:numerics:response} for small $\xi$ gives
+\begin{equation}
+  K(\xi) = \xi\sum_n c_n (2n - 1) - \frac{\xi^3}{24}\sum_n c_n (2n - 1)^3
+    + \frac{\xi^5}{1920}\sum_n c_n (2n - 1)^5 - \dots ,
+  \label{eq:numerics:expansion}
+\end{equation}
+where the first sum must be one. Each further sum which vanishes removes the next term of
+the error. With $L$ coefficients we can meet $L$ such conditions, which gives
+\begin{equation}
+  \sum_{n=1}^{L} c_n (2n - 1)^{2j - 1} = \delta_{j1}, \quad j = 1, \dots, L
+  \qquad\Longrightarrow\qquad
+  c_n = \frac{1}{2n - 1}\prod_{m \ne n} \frac{(2m - 1)^2}{(2m - 1)^2 - (2n - 1)^2} .
+  \label{eq:numerics:taylor}
+\end{equation}
+These are the \emph{Taylor} coefficients. They make the stencil exact for polynomials up to
+degree $2L$ and give $K(\xi) - \xi = O(\xi^{2L + 1})$, which is a stencil of \emph{order}
+$2L$.
+
+Order 2 is $c_1 = 1$, the scheme of \citet{virieux1986}, and order 4 is $(9/8, -1/24)$, the
+scheme of \citet{levander1988}. Higher orders follow \citet{dablain1986} and
+\citet{fornberg1988}. \Cref{tab:numerics:coefficients} lists the coefficients as the solver
+computes them. A longer stencil reads more values per derivative, though it lets the same
+wave be carried on a coarser grid. In 3D the number of nodes falls with the cube of the
+spacing, so a coarser grid pays well.
+
+\begin{table}[htb]
+\centering\small
+\caption{The coefficients $c_n$ of \eqref{eq:numerics:stencil}. Columns two to five are the
+  Taylor coefficients of \eqref{eq:numerics:taylor}, and the last column is the order-8 stencil optimised for a run
+  with \val{numerics/stencils/o8_design_ppw} points per shortest wavelength, as described in
+  \cref{sec:numerics:optimised}. The signs alternate in every column.
+  \source{numerics/stencils}}
+\label{tab:numerics:coefficients}
+\pgfplotstabletypeset[
+  string type,
+  columns={n,t4,t8,t12,t16,o8},
+  columns/n/.style={column name={$n$}, column type={c}},
+  columns/t4/.style={column name={\multicolumn{1}{c}{Order 4}}, column type={S[table-format=-1.7]}},
+  columns/t8/.style={column name={\multicolumn{1}{c}{Order 8}}, column type={S[table-format=-1.9]}},
+  columns/t12/.style={column name={\multicolumn{1}{c}{Order 12}}, column type={S[table-format=-1.10]}},
+  columns/t16/.style={column name={\multicolumn{1}{c}{Order 16}}, column type={S[table-format=-1.12]}},
+  columns/o8/.style={column name={\multicolumn{1}{c}{Order 8, optimised}}, column type={S[table-format=-1.8]}},
+]{\data/numerics/stencils/coefficients.csv}
+\end{table}
+
+\paragraph{In the code.} The stencil lives in \file{src/fd.rs}, where
+\code{Stencil::taylor} evaluates \eqref{eq:numerics:taylor} and \code{Stencil::response}
+evaluates \eqref{eq:numerics:response}. \code{Stencil::forward} and \code{Stencil::backward}
+apply \eqref{eq:numerics:stencil} to a row of nodes and place the result half a node after
+or before each node. The order is \code{[scheme] order}, which can be any even number from 2
+to \val{numerics/stencils/max_order}.
+
+\subsection{Time step}
+\label{sec:numerics:step}
+
+The fields are staggered in time as they are in space. We hold the stresses at the whole
+steps $n\dt$ and the velocities at the half steps $(n + \tfrac12)\dt$. Replacing each time
+derivative in \eqref{eq:theory:v}--\eqref{eq:theory:sigma} by a centred difference over
+$\dt$, and each spatial derivative by \eqref{eq:numerics:stencil}, gives the \emph{leapfrog}
+scheme.
+
+We write out the first equation of each kind in
+\eqref{eq:numerics:vx}--\eqref{eq:numerics:sxy}.
+\begin{align}
+  v_x\big|^{n+\frac12}_{i+\frac12,j,k} &= v_x\big|^{n-\frac12}_{i+\frac12,j,k}
+    + \frac{\dt}{\rho_{i+\frac12,j,k}}\,
+    \bigl(\mathcal D_x\sigma_{xx} + \mathcal D_y\sigma_{xy} + \mathcal D_z\sigma_{xz}
+      + f_x\bigr)\big|^{n}_{i+\frac12,j,k} ,
+  \label{eq:numerics:vx} \\
+  \sigma_{xx}\big|^{n+1}_{i,j,k} &= \sigma_{xx}\big|^{n}_{i,j,k}
+    + \dt\,\bigl((\lambda + 2\mu)\,\mathcal D_x v_x + \lambda\,(\mathcal D_y v_y
+      + \mathcal D_z v_z) - \dot m_{xx}\bigr)\big|^{n+\frac12}_{i,j,k} ,
+  \label{eq:numerics:sxx} \\
+  \sigma_{xy}\big|^{n+1}_{i+\frac12,j+\frac12,k} &= \sigma_{xy}\big|^{n}_{i+\frac12,j+\frac12,k}
+    + \dt\,\mu_{i+\frac12,j+\frac12,k}\,\bigl(\mathcal D_y v_x + \mathcal D_x v_y
+      - \dot m_{xy}/\mu\bigr)\big|^{n+\frac12}_{i+\frac12,j+\frac12,k} .
+  \label{eq:numerics:sxy}
+\end{align}
+The other six equations follow by permuting the axes. Each difference in time is centred on
+the moment at which its right-hand side is known. This makes the scheme second order in
+time. The scheme is also explicit, i.e.\ every new value is computed from old ones with no
+system to solve.
+
+It is convenient to write a whole step as the two lines
+\begin{equation}
+  \vect v^{n+\frac12} = \vect v^{n-\frac12} + \tens B\,\bigl(\tens D\,\tens\sigma^{n}
+    + \vect f^{n}\bigr) ,
+  \qquad
+  \tens\sigma^{n+1} = \tens\sigma^{n} + \tens C\,\tens D'\,\vect v^{n+\frac12}
+    - \dt\,\dot{\vect m}^{n+\frac12} ,
+  \label{eq:numerics:step}
+\end{equation}
+where $\vect v$ and $\tens\sigma$ now stand for all values of all velocity or stress
+components on the grid. The diagonal matrix $\tens B$ holds the buoyancy $\dt/\rho$ and
+$\tens C$ holds $\dt$ times the moduli of Hooke's law, both averaged as in
+\cref{sec:numerics:material}. The matrix $\tens D$ is the discrete divergence of the stress,
+and $\tens D'$ is the discrete strain rate of the velocity. The vectors $\vect f$ and
+$\dot{\vect m}$ hold the forces and the moment rates of the sources.
+
+The medium starts at rest with $\vect v^{-\frac12} = 0$ and $\tens\sigma^{0} = 0$. We use
+\eqref{eq:numerics:step} for every derivation in the rest of this section.\footnote{The
+buoyancy matrix $\tens B$ of this section is not the term $\tens B$ of the Hessian
+\eqref{eq:theory:hessian}, which does not appear here by name.}
+
+\begin{figure}[htb]
+  \centering
+  \input{figures/numerics/step.tikz}
+  \caption{Step $n$ of the leapfrog scheme \eqref{eq:numerics:step}. The velocities advance
+    from $(n - \tfrac12)\dt$ to $(n + \tfrac12)\dt$ using the stresses at $n\dt$, and the
+    stresses then advance from $n\dt$ to $(n + 1)\dt$ using the new velocities. Note that
+    forces enter with the first half and moment rates with the second, each at the time its
+    update is centred on.}
+  \label{fig:numerics:step}
+\end{figure}
+
+\paragraph{In the code.} \code{Solver::step_with} in \file{src/solver.rs} takes step $n$ in
+seven parts. It first updates the velocities by \eqref{eq:numerics:vx}, with the correction
+of the absorbing layers where they are, and adds the forces at time $n\dt$. Next it writes
+the mirror images of the velocities above a free surface. It then updates the stresses by
+\eqref{eq:numerics:sxx}--\eqref{eq:numerics:sxy} and adds the moment sources at $(n +
+\tfrac12)\dt$. Lastly, it applies the extra damping of the side layers, if any, and writes
+the mirror images of the stresses.
+
+Receivers read velocities after the step, at $(n + \tfrac12)\dt$, and pressure at $(n +
+1)\dt$.
+
+The order matters twice later. The adjoint run takes the same step in reverse
+(\cref{sec:numerics:adjoint}), and a backward step undoes these operations one by one
+(\cref{sec:numerics:reverse}).
+
+\subsection{Dispersion and stability}
+\label{sec:numerics:dispersion}
+
+With the step in place, we can now ask how well \eqref{eq:numerics:step} carries a wave.
+We find that order 8 with Taylor coefficients keeps every phase speed within
+\qty{0.1}{\percent} from \val{numerics/stencils/ppw_tenth_8} points per wavelength, where
+order 4 needs \val{numerics/stencils/ppw_tenth_4}.
+
+To get there, we put a plane wave $\vect a\,e^{\mathrm i(\vect k\cdot\vect x - \omega t)}$
+into the scheme in a homogeneous medium, which is known as a von Neumann analysis. By
+\eqref{eq:numerics:response} each spatial difference multiplies the wave by $\mathrm i\tilde
+k_i$, and each difference in time multiplies it by $-\mathrm i\tilde\omega$, with
+\begin{equation}
+  \tilde k_i = \frac{K(k_i h_i)}{h_i} , \qquad
+  \tilde\omega = \frac{2}{\dt}\sin\frac{\omega\dt}{2} ,
+  \label{eq:numerics:modified}
+\end{equation}
+where the continuous equations have $k_i$ and $\omega$.
+
+Every field sits where its differences are centred, so the half-node shifts between the
+fields cancel. What is left is the Christoffel equation \eqref{eq:theory:christoffel} with
+$\tilde{\vect k}$ in place of $\vect k$ and $\tilde\omega$ in place of $\omega$. Its
+solutions are again one compressional and two shear waves, which now obey
+\begin{equation}
+  \boxed{\;
+  \sin\frac{\omega\dt}{2} = \frac{v\,\dt}{2}\,
+    \sqrt{\sum_i \frac{K(k_i h_i)^2}{h_i^2}} \;}
+  \qquad v = \vp \text{ or } \vs .
+  \label{eq:numerics:dispersion}
+\end{equation}
+This one relation holds both the stability and the accuracy of the scheme
+\citep{virieux1986,levander1988,moczo2000}.
+
+\paragraph{Stability.} A real $\omega$ exists only if the right-hand side of
+\eqref{eq:numerics:dispersion} is at most one for every wave the grid can hold. Otherwise
+$\omega$ is complex and the wave grows exponentially. The response is largest for the
+shortest wave of the grid, $\xi = \pi$, where $\lvert K\rvert \le 2\sum\lvert c_n\rvert$
+with equality for coefficients of alternating sign. This gives the
+Courant--Friedrichs--Lewy (CFL) condition \citep{courant1928} for this scheme as
+\begin{equation}
+  \dt \le \dt_{\max} = \frac{1}{\vp^{\max}\,\sum_n\lvert c_n\rvert\,
+    \sqrt{1/h_x^2 + 1/h_y^2 + 1/h_z^2}} ,
+  \label{eq:numerics:cfl}
+\end{equation}
+where $\vp^{\max}$ is the fastest speed in the model. In words, no wave may cross more than
+a fixed fraction of a cell in one step.
+
+The fourth and fifth columns of \cref{tab:numerics:orders} give the limit for each order.
+At order 2 in 2D we recover the $1/\sqrt2$ of \citet{virieux1986}, and at order 4 the
+$0.606$ of \citet{levander1988}. In 3D at order 4 we recover the $6/(7\sqrt3) = 0.495$ of
+\citet{moczo2000}. A run takes a fixed fraction of the limit, \code{[time] courant}, which
+is \val{numerics/stencils/courant} by default. At order \val{numerics/stencils/order} on a
+cubic grid the fastest wave then crosses \val{numerics/stencils/courant3d_used} of a cell
+per step.
+
+\begin{table}[htb]
+\centering\small
+\caption{Each order at a glance, for Taylor coefficients on a grid of equal spacings $h$.
+  The columns give the reach of the stencil, $\sum\lvert c_n\rvert$, and the largest stable
+  $\vp\dt/h$ in 3D and in 2D from \eqref{eq:numerics:cfl}. The sixth column is the number of
+  points per wavelength at which the phase speed of every longer wave is within
+  \qty{0.1}{\percent} in every direction, once the time error is removed. The last two
+  columns are the points per shortest wavelength below which the solver warns. The sixth
+  column falls quickly with the order while the stability limit only falls slowly.
+  \source{numerics/stencils}}
+\label{tab:numerics:orders}
+\pgfplotstabletypeset[
+  string type,
+  columns={order,reach,sum,courant3d,courant2d,ppw_tenth_percent,ppw_taylor,ppw_optimised},
+  columns/order/.style={column name={Order}, column type={c}},
+  columns/reach/.style={column name={$L$}, column type={c}},
+  columns/sum/.style={column name={$\sum\lvert c_n\rvert$}, column type={c}},
+  columns/courant3d/.style={column name={$\vp\dt/h$, 3D}, column type={c}},
+  columns/courant2d/.style={column name={2D}, column type={c}},
+  columns/ppw_tenth_percent/.style={column name={Points for \qty{0.1}{\percent}}, column type={c}},
+  columns/ppw_taylor/.style={column name={Warns below, Taylor}, column type={c}},
+  columns/ppw_optimised/.style={column name={optimised}, column type={c}},
+]{\data/numerics/stencils/orders.csv}
+\end{table}
+
+\paragraph{Dispersion.} Below the limit, \eqref{eq:numerics:dispersion} gives a real
+$\omega$ for every $\vect k$, though not $\omega = v\lvert\vect k\rvert$. The waves of the
+grid travel at a speed which depends on their wavelength and direction. This is called
+\emph{numerical dispersion}.
+
+Two errors of opposite sign are involved. The spatial error, $K(\xi) < \xi$, makes short
+waves too \emph{slow}, most of all along a grid axis. The temporal error, $\tilde\omega <
+\omega$, makes high frequencies too \emph{fast}.
+
+\Cref{sec:numerics:tdt} removes the temporal error from the recorded traces, so the error
+that matters is the spatial one. For a wave with $N$ points per wavelength it is
+$\lvert\tilde{\vect k}\rvert/\lvert\vect k\rvert - 1$, which we draw in
+\cref{fig:numerics:dispersion}. A pulse made of many wavelengths spreads into a train with
+the short waves trailing.
+
+\begin{figure}[htb]
+  \centering
+  \begin{tikzpicture}
+    \begin{loglogaxis}[
+        width=0.74\linewidth, height=0.5\linewidth,
+        xlabel={Grid points per wavelength, $N = 2\pi/(\lvert\vect k\rvert h)$},
+        ylabel={Largest error of the phase speed},
+        xmin=2.2, xmax=20, ymin=1e-8, ymax=0.5,
+        xtick={2.5,3,4,5,6,8,10,15,20}, xticklabels={2.5,3,4,5,6,8,10,15,20},
+        legend pos=outer north east, legend cell align=left,
+        legend style={font=\footnotesize, draw=none},
+        every axis plot/.append style={line width=0.8pt, mark=none},
+      ]
+      \addplot[black!60] table[x=ppw, y=t2] {\data/numerics/stencils/dispersion.csv};
+      \addlegendentry{Taylor, order 2}
+      \addplot[vrorange] table[x=ppw, y=t4] {\data/numerics/stencils/dispersion.csv};
+      \addlegendentry{Taylor, order 4}
+      \addplot[vrblue] table[x=ppw, y=t8] {\data/numerics/stencils/dispersion.csv};
+      \addlegendentry{Taylor, order 8}
+      \addplot[vraqua!85!black] table[x=ppw, y=t12] {\data/numerics/stencils/dispersion.csv};
+      \addlegendentry{Taylor, order 12}
+      \addplot[vrviolet] table[x=ppw, y=t16] {\data/numerics/stencils/dispersion.csv};
+      \addlegendentry{Taylor, order 16}
+      \addplot[vrblue, densely dashed] table[x=ppw, y=o8] {\data/numerics/stencils/dispersion.csv};
+      \addlegendentry{optimised, order 8}
+      \addplot[vraqua!85!black, densely dashed] table[x=ppw, y=o12] {\data/numerics/stencils/dispersion.csv};
+      \addlegendentry{optimised, order 12}
+      \addplot[vrviolet, densely dashed] table[x=ppw, y=o16] {\data/numerics/stencils/dispersion.csv};
+      \addlegendentry{optimised, order 16}
+      \draw[black!45, densely dotted] (axis cs:2.2,1e-3) -- (axis cs:20,1e-3)
+        node[pos=0.985, above, anchor=south east, font=\footnotesize, text=black!60] {\qty{0.1}{\percent}};
+    \end{loglogaxis}
+  \end{tikzpicture}
+  \caption{The relative error of the phase speed on a cubic grid with the time error
+    removed, $\bigl\lvert\lvert\tilde{\vect k}\rvert/\lvert\vect k\rvert - 1\bigr\rvert$ from
+    \eqref{eq:numerics:modified}, at its worst over all directions of travel. The solid
+    lines are Taylor coefficients, whose error falls as $N^{-2L}$. The dashed lines are
+    coefficients optimised for the sampling the solver recommends at that order
+    (\cref{sec:numerics:optimised}), which trade accuracy that long waves do not need for
+    accuracy that short waves do. \source{numerics/stencils}}
+  \label{fig:numerics:dispersion}
+\end{figure}
+
+\paragraph{Sampling.} The grid must be fine enough for the shortest wave that matters, which
+is the slowest wave of the model at the highest frequency of the source. The solver counts
+\begin{equation}
+  N_{\min} = \frac{v_{\min}}{f_{\max}\,h_{\max}} , \qquad f_{\max} =
+    \val{numerics/stencils/max_frequency_factor}\,f_0 ,
+  \label{eq:numerics:sampling}
+\end{equation}
+points per shortest wavelength. Here $v_{\min}$ is the slowest S speed, or the slowest P
+speed in a fluid, and $f_0$ is the dominant frequency of the source. The solver reports
+$N_{\min}$ on the \code{accuracy} line of \code{vibe-rations check}.
+
+An error of the phase speed accumulates with distance. After $D$ wavelengths a wave is out
+of step by $D$ times the error, measured in wavelengths. An error of \qty{0.1}{\percent}
+therefore costs a hundredth of a cycle over ten wavelengths, which is the measure behind the
+sixth column of \cref{tab:numerics:orders}.
+
+Order 2 needs \val{numerics/stencils/ppw_tenth_2} points per wavelength for this, order 4
+needs \val{numerics/stencils/ppw_tenth_4}, and order 8 needs
+\val{numerics/stencils/ppw_tenth_8}. In 3D this means that order 8 takes
+\val{numerics/stencils/nodes_4_over_8} times fewer nodes than order 4 for the same accuracy.
+This is the reason for the default order, and it agrees with the rule of \citet{alford1974}
+and \citet{dablain1986} that higher orders pay for themselves.
+
+\subsection{Optimised coefficients}
+\label{sec:numerics:optimised}
+
+The coefficients of the stencil need not be Taylor's. At order 8, coefficients optimised for
+the waves of the run cut the largest phase error by a factor of
+\val{numerics/stencils/o8_gain}, at the price of a time step
+\val{numerics/stencils/o8_sum_ratio_percent}\% shorter. We first say what a run asks of
+the coefficients, before we state our design and compare it with Taylor's.
+
+Taylor coefficients make the stencil as accurate as possible for the \emph{longest} waves,
+$\xi \to 0$. A run needs something else, though. It needs an error which is small for every
+wave it carries, up to $\xi_{\max} = 2\pi/N_{\min}$, and the short waves are where a Taylor
+stencil is at its worst. The alternative is to choose the coefficients which minimise the
+worst error over a band of wavenumbers. This idea goes back to \citet{holberg1987}, and
+\citet{kindelan1990}, \citet{zhang2013}, and \citet{liu2014} are among the later designs.
+
+Our design starts from the one error which \cref{sec:numerics:tdt} leaves, the phase that a
+wave gains or loses per node. For a wave with $\lvert\vect k\rvert h = \xi$ along the unit
+vector $\vect d$ it is
+\begin{equation}
+  e(\xi, \vect d) = \sqrt{\textstyle\sum_i K(\xi d_i)^2} - \xi .
+  \label{eq:numerics:phaseerror}
+\end{equation}
+We choose the coefficients which minimise
+\begin{equation}
+  \max_{\vect d,\; 0 < \xi \le \beta}\;
+    \Bigl(\frac{\xi}{\beta}\Bigr)^{-2}\,\lvert e(\xi, \vect d)\rvert
+  \qquad \text{subject to} \qquad \sum_n (2n - 1)\,c_n = 1 ,
+  \label{eq:numerics:design}
+\end{equation}
+over all directions in 3D and all wavenumbers up to the edge $\beta$ of the band. The
+constraint keeps the derivative exact for linear functions, so the stencil stays consistent.
+We linearise \eqref{eq:numerics:phaseerror} in the coefficients and solve the minimax
+problem with Lawson's algorithm, which is a sequence of weighted least-squares fits
+\citep{rice1968}.
+
+The weight $(\xi/\beta)^{-2}$ lets the error grow towards the edge of the band as $\xi^2$.
+We first tried the design without it. The minimax then spreads the allowed error evenly over
+the band. The long waves, which carry most of the energy of a wavelet, come out worse than
+with Taylor coefficients. The research log (\file{docs/research-log.md}) records that P
+waves and the explosion test came out two to four times worse in that trial, which is why we
+keep the weight.
+
+Two safeguards complete the design. The band is the run's own, $\beta = 2\pi/N_{\min}$, and
+at most $0.9\pi$. The weighted error is also capped at
+\valnum[exponent-mode=scientific,print-unity-mantissa=false]{numerics/stencils/phase_tolerance}
+per node. If the stencil cannot reach the edge of the band within the cap, we narrow the
+band until it can. Spreading the error over a band which is too wide for the stencil would
+make every wave worse.
+
+\Cref{tab:numerics:optimised} compares the result with Taylor coefficients. At order 8 the
+largest phase error falls from \valnum{numerics/stencils/o8_taylor_error} to
+\valnum{numerics/stencils/o8_optimised_error} per node, a factor of
+\val{numerics/stencils/o8_gain}, and the gain grows with the order. The price is a time step
+which is \val{numerics/stencils/o8_sum_ratio_percent}\% shorter through
+\eqref{eq:numerics:cfl}.
+
+The dashed curves of \cref{fig:numerics:dispersion} show the trade. An optimised stencil is
+less accurate than a Taylor stencil for long waves, where both are far better than needed.
+Near the edge of the band it is several times more accurate.
+
+\begin{table}[htb]
+\centering\small
+\caption{Optimised against Taylor coefficients at the sampling the solver recommends for
+  each order. The fourth and fifth columns give the largest phase error per node
+  \eqref{eq:numerics:phaseerror} over all directions and all waves down to that many points
+  per wavelength, and the sixth is their ratio. ``Band kept'' is the sampling to which the
+  band of the design reaches after the cap, and the last column is the growth of
+  $\sum\lvert c_n\rvert$, which shortens the time step through \eqref{eq:numerics:cfl}.
+  The gain grows from a factor of a few at order 8 to hundreds at order 16.
+  \source{numerics/stencils}}
+\label{tab:numerics:optimised}
+\pgfplotstabletypeset[
+  string type,
+  columns={order,ppw,ppw_kept,taylor,optimised,gain,sum_ratio},
+  columns/order/.style={column name={Order}, column type={c}},
+  columns/ppw/.style={column name={Points}, column type={c}},
+  columns/ppw_kept/.style={column name={Band kept}, column type={c}},
+  columns/taylor/.style={column name={\multicolumn{1}{c}{Taylor}}, column type={S[table-format=1.1e-1]}},
+  columns/optimised/.style={column name={\multicolumn{1}{c}{Optimised}}, column type={S[table-format=1.1e-1]}},
+  columns/gain/.style={column name={Ratio}, column type={c}},
+  columns/sum_ratio/.style={column name={$\sum\lvert c_n\rvert$, ratio}, column type={c}},
+]{\data/numerics/stencils/optimised.csv}
+\end{table}
+
+\paragraph{In the code.} \code{Stencil::optimised} in \file{src/fd.rs} holds the design. It
+is the default, \code{[scheme] coefficients = "optimised"}, and \code{"taylor"} opts out.
+Note that the band follows the slowest wave of the model, so the operator would change
+whenever the model does. An inversion therefore fixes the band at the starting model's, as
+\code{[scheme] optimised_for} does by hand, so that the misfit stays a smooth function of
+the model.
+
+\subsection{Time dispersion transform}
+\label{sec:numerics:tdt}
+
+The time dispersion transform removes the time error of the leapfrog scheme from the
+recorded traces. With it every order steps at \val{numerics/stencils/courant} of the
+stability limit, which for order 8 means \val{numerics/stencils/steps_kept_over_removed}
+times fewer steps than without it.
+
+The transform rests on one observation about \eqref{eq:numerics:dispersion}, which is that
+the time step appears in one place only. The scheme has $\tilde\omega =
+(2/\dt)\sin(\omega\dt/2)$ where exact time stepping has $\omega$, and nothing else in a step
+depends on time.
+
+The stepped wavefield at frequency $\omega$ is therefore exactly what a scheme which is
+continuous in time gives at the frequency $\tilde\omega(\omega)$. The grid, the medium, the
+stencils, and the boundaries are the same in both. The entire time error is a warp of the
+frequency axis, the same for every wave type, medium, and position, and a warp can be undone
+\citep{wang2015,koene2018,mittet2019}.
+
+The transform has two halves. Before the run, we replace each source time function $s$ by
+the one whose spectrum at $\omega$ is $\hat s$ at $\tilde\omega(\omega)$. The simulation
+then runs as usual. After the run, we replace each trace by the one whose spectrum at
+$\tilde\omega$ is the recorded spectrum at $\omega = (2/\dt)\arcsin(\tilde\omega\dt/2)$. The
+traces should then be those of the time-continuous scheme, with only the spatial error of
+\cref{fig:numerics:dispersion} left.
+
+\Cref{fig:numerics:leapfrog} shows what the transform removes. Without it, a large time step
+suits order 4, whose spatial and temporal errors partly cancel for the slowest wave. The
+same step spoils order 8, whose spatial error is too small to cancel anything. The high
+orders then need a small step to show their accuracy, and the default without the transform
+is \val{numerics/stencils/courant_kept_order_8} of the limit.
+
+With the transform every order runs at \val{numerics/stencils/courant} of the limit, which
+is where the \val{numerics/stencils/steps_kept_over_removed} times fewer steps of order 8
+come from. \Cref{sec:verification:time} measures what this does to the traces.
+
+\begin{figure}[htb]
+  \centering
+  \begin{tikzpicture}
+    \begin{groupplot}[
+        group style={group size=2 by 1, horizontal sep=1.1cm, ylabels at=edge left},
+        width=0.5\linewidth, height=0.42\linewidth,
+        xmode=log, xmin=3, xmax=20,
+        xtick={3,4,5,6,8,10,15,20}, xticklabels={3,4,5,6,8,10,15,20},
+        xlabel={Points per S wavelength},
+        ylabel={Phase speed error (\unit{\percent})},
+        ymin=-1.5, ymax=1.5,
+        y filter/.expression={100*y},
+        legend style={font=\footnotesize},
+      ]
+      \nextgroupplot[title={Order 4}]
+      \addplot[vrblue, line width=0.8pt] table[x=ppw, y=s4_space] {\data/numerics/stencils/leapfrog.csv};
+      \addplot[vrblue, line width=0.8pt, densely dashed] table[x=ppw, y=s4_stepped] {\data/numerics/stencils/leapfrog.csv};
+      \addplot[vrorange, line width=0.8pt] table[x=ppw, y=p4_space] {\data/numerics/stencils/leapfrog.csv};
+      \addplot[vrorange, line width=0.8pt, densely dashed] table[x=ppw, y=p4_stepped] {\data/numerics/stencils/leapfrog.csv};
+      \nextgroupplot[title={Order 8}, legend pos=south east, legend cell align=left]
+      \addplot[vrblue, line width=0.8pt] table[x=ppw, y=s8_space] {\data/numerics/stencils/leapfrog.csv};
+      \addlegendentry{S, time error removed}
+      \addplot[vrblue, line width=0.8pt, densely dashed] table[x=ppw, y=s8_stepped] {\data/numerics/stencils/leapfrog.csv};
+      \addlegendentry{S, as stepped}
+      \addplot[vrorange, line width=0.8pt] table[x=ppw, y=p8_space] {\data/numerics/stencils/leapfrog.csv};
+      \addlegendentry{P, time error removed}
+      \addplot[vrorange, line width=0.8pt, densely dashed] table[x=ppw, y=p8_stepped] {\data/numerics/stencils/leapfrog.csv};
+      \addlegendentry{P, as stepped}
+    \end{groupplot}
+  \end{tikzpicture}
+  \caption{The time error of the leapfrog scheme beside the spatial error, from
+    \eqref{eq:numerics:dispersion}. Both panels show the error of the phase speed along an
+    axis of a cubic grid in a Poisson solid ($\vp = \sqrt3\,\vs$), stepped at
+    \val{numerics/stencils/courant} of the stability limit with Taylor coefficients, for an
+    S wave and for the P wave of the same frequency. The dashed lines are the scheme as it
+    steps, and the solid lines have the time error removed. At order 4 the two errors
+    partly cancel for the S wave, while at order 8 the time error dominates.
+    \source{numerics/stencils}}
+  \label{fig:numerics:leapfrog}
+\end{figure}
+
+The transform is exact wherever the step does not depend on time, which is in the interior,
+at interfaces, and at the free surface. There are three caveats, though. The first is that
+only the \emph{traces} are corrected. Snapshots show the stepped wavefield with its time
+error, and traces are final only after the last step.
+
+The second caveat concerns the absorbing layers of \cref{sec:numerics:cpml}, which contain
+filters in time of their own. The warp maps these only approximately, which affects waves
+while they are being absorbed and nothing else.
+
+The third caveat is that the second half transforms the whole record. A trace which has not
+died out by the end of the run spreads its cut end over the whole trace. In 3D traces end,
+though in 2D they have tails (\cref{sec:theory:2d}), and the record should then be longer
+than the window that is used.
+
+\paragraph{In the code.} The transform lives in \file{src/tdt.rs} and follows
+\citet{koene2018}. It is on by default, and \code{[scheme] remove_time_dispersion = false}
+records what the leapfrog scheme computes. The warp is about $t = 0$, when the medium is at
+rest, and uses the time stamps of each signal. These are $n\dt$ for forces, $(n +
+\tfrac12)\dt$ for moment rates and velocities, and $(n + 1)\dt$ for stresses.
+
+Spectra are kept up to twice $f_{\max}$ and computed as if the record were padded with zeros
+to twice its length, so that nothing wraps round. For the adjoint run, residuals of
+corrected traces go back through the transpose of the transform before we inject them
+(\cref{sec:numerics:adjoint}).
+
+\subsection{Free surface}
+\label{sec:numerics:freesurface}
+
+The free surface is the plane $z = 0$ on which the traction \eqref{eq:theory:freesurface}
+vanishes, i.e.\ $\sigma_{xz} = \sigma_{yz} = \sigma_{zz} = 0$. On the staggered grid the
+plane of nodes $k = 0$ lies on the surface. It holds $\sigma_{xx}$, $\sigma_{yy}$,
+$\sigma_{zz}$, $\sigma_{xy}$, $v_x$, and $v_y$, while $v_z$, $\sigma_{xz}$, and
+$\sigma_{yz}$ sit half a spacing below it. The stencil of \cref{sec:numerics:stencil}
+reaches up to $L$ values above the surface, so we must say what those values are.
+
+We use the \emph{stress imaging} of \citet{levander1988}. The three stresses which vanish on
+the surface are continued above it as odd functions of $z$. A centred interpolation of them
+is then zero on the surface for any stencil length.
+
+The published variants differ in what they do with the velocities above the surface.
+\citet{graves1996} computes them from the boundary condition with second-order differences,
+and \citet{robertsson1996} sets them to zero. We instead mirror all three velocities evenly,
+as drawn in \cref{fig:numerics:surface}, and give the reason below.
+
+\begin{figure}[htb]
+  \centering
+  \input{figures/numerics/surface.tikz}
+  \caption{One column of the grid at the free surface, drawn twice. On the left are the
+    fields which we mirror with the same sign, and on the right those which we mirror with
+    the opposite sign. Filled circles are stored values, and open circles are their images
+    in the halo. Note that $\sigma_{zz}$ on the surface itself is zero.}
+  \label{fig:numerics:surface}
+\end{figure}
+
+On the surface plane itself two things change. We keep $\sigma_{zz} = 0$ there, and the
+updates of $\sigma_{xx}$ and $\sigma_{yy}$ can no longer use $\mathcal D_z v_z$, which the
+even mirror makes zero. The condition $\sigma_{zz} = 0$ gives the vertical strain rate
+instead. From \eqref{eq:theory:sigma} it reads $(\lambda + 2\mu)\,\partial_z v_z +
+\lambda\,(\partial_x v_x + \partial_y v_y) = 0$, and inserting this into the updates of the
+horizontal normal stresses gives
+\begin{equation}
+  \partial_t\sigma_{xx} = a\,\partial_x v_x + b\,\partial_y v_y , \qquad
+  \partial_t\sigma_{yy} = b\,\partial_x v_x + a\,\partial_y v_y , \qquad
+  a = \frac{4\mu(\lambda + \mu)}{\lambda + 2\mu} , \quad
+  b = \frac{2\lambda\mu}{\lambda + 2\mu} ,
+  \label{eq:numerics:planestress}
+\end{equation}
+where $a$ and $b$ are the moduli of plane stress. The surface plane therefore steps as
+\eqref{eq:numerics:step} with a different $\tens C$ on its nodes.
+
+\paragraph{Why the velocities are mirrored evenly.} The adjoint run of
+\cref{sec:numerics:adjoint} needs the discrete counterpart of the skew symmetry
+\eqref{eq:theory:skew}, which is that the strain-rate operator is minus the transpose of the
+divergence. Away from boundaries this holds for the stencil \eqref{eq:numerics:stencil} by
+summation by parts. To see that it also holds at the surface, we continue every field to the
+whole lattice above it by its parity. The stencil maps an odd field to an even one and an
+even field to an odd one, so all parities are consistent. On the whole lattice the
+operators are then transposes with no boundary at all.
+
+Consider the sum over the whole lattice of a product of two fields of the same parity. It
+equals twice the sum over the planes below the surface, plus the term on the surface plane
+once. Dividing by two, we find
+\begin{equation}
+  \tens W_\sigma\,\tens D' = -\tens D\T\,\tens W_v ,
+  \label{eq:numerics:skew}
+\end{equation}
+where $\tens W_v$ and $\tens W_\sigma$ are diagonal matrices of cell volumes. They hold $V =
+h_x h_y h_z$ for every value below the surface and half of it for a value on the surface
+plane.
+
+A value on the surface stands for half a cell, and its other half is its mirror image. We
+call the fraction of a cell which a value stands for its \emph{share}.
+
+The identity \eqref{eq:numerics:skew} is exact for any stencil length, which the
+second-order treatment of the velocities that we tried first was not. With that version the
+energy
+\begin{equation}
+  E = \tfrac12\,\vect v\T\,\tens W_v\,\tens B^{-1}\,\vect v
+    + \tfrac12\,\tens\sigma\T\,\tens W_\sigma\,\tens C^{-1}\,\tens\sigma ,
+  \label{eq:numerics:energy}
+\end{equation}
+the discrete counterpart of \eqref{eq:theory:energy} up to the factor $\dt$ in $\tens B$
+and $\tens C$, was not conserved. With the even mirror, reciprocity and the transpose of the
+forward run hold to round-off, which
+\cref{sec:verification:reciprocity,sec:verification:adjoint} measure.
+
+\paragraph{What it costs.} The even mirror is not what the boundary condition says. The
+true $v_z$ has the slope $\partial_z v_z = -\lambda/(\lambda + 2\mu)\,(\partial_x v_x +
+\partial_y v_y)$ at the surface, so its even image has a kink there, and a long stencil
+differentiates across the kink. We should therefore expect the surface to be second-order
+accurate whatever the order of the stencil. This is what we see. The free surface is the
+largest error of the solver for surface waves, and \cref{sec:verification:lamb} measures it
+against the closed-form solution of \citet{pekeris1955} for Lamb's problem.
+
+There are alternatives which we have not implemented. \citet{kristek2002} replace the
+images by one-sided stencils adjusted to the boundary condition, and \citet{mittet2002}
+changes the material at the surface instead. Both are more accurate than plain imaging in
+their authors' tests. Any replacement must keep \eqref{eq:numerics:skew}, though, or the
+gradient of \cref{sec:numerics:gradient} is no longer exact.
+
+\paragraph{In the code.} \code{Solver::step_with} writes the images into the halo above the
+surface twice per step, after the velocity update and after the stress update. The moduli
+of \eqref{eq:numerics:planestress} are computed in \code{Material::new}, and
+\code{Solver::cell_share} is the share of the cell. The free surface is on by default.
+With \code{[boundary] free_surface = false} the top gets an absorbing layer like the other
+sides.
+
+\subsection{Absorbing layers}
+\label{sec:numerics:cpml}
+
+The grid must end somewhere, and a wave which reaches its edge must leave without coming
+back. We surround the grid by \emph{perfectly matched layers} (PML) \citep{berenger1994}, in
+which waves decay while the interface to the interior reflects nothing in the continuous
+limit. \citet{chew1994} showed that such a layer is a stretch of the coordinate normal to
+the boundary into the complex plane. In the frequency domain the derivative along that
+coordinate becomes
+\begin{equation}
+  \partial_x \to \frac{1}{s(x, \omega)}\,\partial_x , \qquad
+  s = \kappa + \frac{d}{\alpha + \mathrm i\omega} ,
+  \label{eq:numerics:stretch}
+\end{equation}
+where $d(x)$ is the damping, $\kappa(x) \ge 1$ stretches the coordinate, and $\alpha(x)$
+shifts the pole away from $\omega = 0$. The shift is due to \citet{kuzuoglu1996}, and it
+makes the layer absorb waves at grazing incidence much better than the original PML does.
+
+In the time domain $1/s$ is a convolution with a decaying exponential. \citet{roden2000}
+showed that this convolution can be carried by one memory variable $\psi$ per derivative,
+which gives the \emph{convolutional} PML (CPML). \citet{komatitsch2007} brought it to the
+elastic velocity--stress scheme, and we follow them. Inside a layer each derivative
+$\partial$ normal to the boundary is replaced by
+\begin{equation}
+  \psi \leftarrow b\,\psi + a\,\partial , \qquad
+  \partial \leftarrow \frac{\partial}{\kappa} + \psi , \qquad
+  b = e^{-(d/\kappa + \alpha)\dt} , \quad
+  a = \frac{d\,(b - 1)}{\kappa\,(d + \kappa\alpha)} ,
+  \label{eq:numerics:cpml}
+\end{equation}
+once per step.
+
+Let $x$ be the depth into the layer, from 0 at its inner edge to 1 at its outer edge. The
+profiles are then
+\begin{equation}
+  d = d_0\,x^{p} , \qquad \kappa = 1 + (\kappa_{\max} - 1)\,x^{p} , \qquad
+  \alpha = \alpha_{\max}\,(1 - x) , \qquad
+  d_0 = -\frac{(p + 1)\,\vp^{\max}\,\ln R}{2\,\ell} ,
+  \label{eq:numerics:profiles}
+\end{equation}
+where $\ell$ is the thickness of the layer. The constant $R$ is the reflection coefficient
+which the continuous layer would have at normal incidence \citep{collino2001}.
+
+By default a layer is \val{numerics/stencils/pml_width} nodes thick with $p =
+\val{numerics/stencils/pml_power}$, $\kappa_{\max} = \val{numerics/stencils/pml_kappa_max}$,
+and $\alpha_{\max} = \pi f_0$. The reflection coefficient follows the thickness as
+\citet{collino2001} suggest, with $R =
+\valnum[print-unity-mantissa=false]{numerics/stencils/pml_reflection_5}$ for 5 nodes,
+\valnum[print-unity-mantissa=false]{numerics/stencils/pml_reflection_10} for 10, and
+\valnum[print-unity-mantissa=false]{numerics/stencils/pml_reflection_20} for 20. Note that
+the layers lie inside the grid. They are the first and last nodes along each axis, so the
+part of the model which a run simulates faithfully is the grid less its layers.
+
+\paragraph{Layers along a free surface.} PMLs are not unconditionally stable for elastic
+waves \citep{becache2003}. \citet{festa2005} report growth where surface waves run into a
+layer along a free surface, and we see the same. With a free surface, a soft layer with
+$\vp/\vs \approx 3.3$, and CPML on the sides, the field grows exponentially from the corners
+of the layers at the surface. The free surface alone is stable, and neither a larger
+$\alpha$, a larger $\kappa_{\max}$, nor a smaller time step helps. The research log records
+these trials.
+
+Our remedy is a plain damping on top of the CPML, in the spirit of the sponge of
+\citet{cerjan1985}. It is also close to the multiaxial PML of \citet{mezafajardo2008}, which
+damps along more than one direction.
+
+After the stress update we multiply every field inside the layers on the sides by
+$\exp(-q\,d\,x^{3}\,\dt)$ with $q = \val{numerics/stencils/pml_sponge}$. The damping does
+not depend on the direction of travel, and it rises later than $d$ itself, which keeps its
+own reflection small. It is only applied when there is a free surface.
+
+The damping has a price. Along a free surface, layers of
+\val{verification/absorbing-layers/default_width} nodes return
+\vsci{absorbing-layers/default_with} of the peak of the direct wave with it, and
+\vsci{absorbing-layers/default_undamped} without it (\cref{sec:verification:layers}).
+
+\paragraph{The layers and the adjoint.} Inside a layer the step is not of the form
+\eqref{eq:numerics:step}, since the memory variables add state and damping. The adjoint run
+of \cref{sec:numerics:adjoint} uses the same layers as the forward run and not their
+transpose. Outside the layers the two agree as long as the layers absorb, though inside
+them the adjoint field and the gradient mean nothing. Receivers must therefore stay clear of
+the layers by the reach of their interpolation, and \code{vibe-rations gradient} warns when
+they do not.
+
+\paragraph{In the code.} \file{src/cpml.rs} holds the profiles and the memory variables,
+which are only allocated for the nodes inside the layers. The keys are \code{[boundary]
+pml_width}, \code{pml_power}, \code{pml_kappa_max}, \code{pml_reflection},
+\code{pml_alpha_frequency}, and \code{pml_sponge}. The damping $d_0$ follows the fastest P
+speed of the model, which an inversion holds at the starting model's through
+\code{pml_vp_max}.
+
+\subsection{Sources and receivers}
+\label{sec:numerics:points}
+
+A receiver reads a field at a point, and a source adds to a field around a point. Neither
+point needs to be a node, and on a staggered grid most components do not sit on the nodes
+anyway. We describe the receiver first and then get the source as its transpose, which is
+what the adjoint method of \cref{sec:theory:adjoint} needs.
+
+\paragraph{Receivers.} A receiver is a list of weights $w_q$ on stored values, and it reads
+$\sum_q w_q u_q$. Along each axis on which the point lies off the lattice of the component,
+the weights interpolate from the $2L$ values around the point, as many as the stencil reads.
+The weights along the three axes are multiplied together.
+
+For Taylor coefficients the weights are those of Lagrange's polynomial, which at order 4 and
+midway between values is the cubic $(-1, 9, 9, -1)/16$. For optimised coefficients they
+minimise the largest error over the band of the stencil. A point which lies on the lattice
+reads the stored value itself.
+
+The length of the interpolation matters. Averaging the two nearest values costs a factor of
+about $\cos(\xi/2)$ in amplitude, which is \qty{8}{\percent} at eight points per wavelength
+and would undo the accuracy of a high-order stencil. Near a free surface the interpolation
+along $z$ reads the mirror images of \cref{sec:numerics:freesurface}, which we fold back
+onto the stored values with their parity. Pressure is the mean normal stress, $p =
+-(\sigma_{xx} + \sigma_{yy} + \sigma_{zz})/3$.
+
+\paragraph{Sources.} A point force $F(t)$ along axis $i$ at $\vect x_s$ is the body force
+$F\,\delta(\vect x - \vect x_s)$ of \eqref{eq:theory:force}. On the grid the delta function
+becomes the receiver weights at $\vect x_s$ divided by the volume which each value stands
+for, and the velocity update \eqref{eq:numerics:vx} multiplies it by $\dt/\rho$. Step $n$
+therefore adds
+\begin{equation}
+  v_i\big|_q \mathrel{+}= \frac{\dt}{\rho_q}\,\frac{w_q}{V\,\varsigma_q}\,F(n\dt) ,
+  \qquad
+  \sigma_{ij}\big|_q \mathrel{-}= \dt\,\frac{w_q}{V\,\varsigma_q}\,
+    \dot M_{ij}\bigl((n + \tfrac12)\dt\bigr) ,
+  \label{eq:numerics:sources}
+\end{equation}
+where the second expression is the moment source \eqref{eq:theory:moment} with moment rate
+$\dot M_{ij}$. The factor $\varsigma_q$ is the share of the cell, which is one half on a
+free surface and one elsewhere.
+
+In the notation of \eqref{eq:numerics:step} a force enters as
+\begin{equation}
+  \tens B\,\vect f^{n} = \tens B\,\tens W_v^{-1}\,\tens R\T\,F(n\dt) ,
+  \label{eq:numerics:transpose}
+\end{equation}
+where the row $\tens R$ holds the weights of a velocity receiver at the same point. A source
+is the transpose of a receiver, scaled by the material and the cell.
+
+With \eqref{eq:numerics:skew} and \eqref{eq:numerics:transpose} in place, the reciprocity
+of \cref{sec:theory:symmetry} carries over to the grid. The trace which a receiver at
+$\vect x_b$ along $j$ records from a force at $\vect x_a$ along $i$ should equal the trace
+with the two swapped. The test \code{swapping_source_and_receiver_gives_the_same_trace}
+checks this, also with one end on the free surface. Without the share in
+\eqref{eq:numerics:sources} that case was off by exactly a factor of two.
+
+\paragraph{Alternatives.} \citet{hicks2002} spread a source with a windowed sinc function,
+which is the common choice for points between nodes. \citet{petersson2016} choose weights
+which satisfy moment conditions instead. We use the interpolation of the stencil for both
+ends, since one set of weights then serves the receiver, the source, and the adjoint
+source.
+
+One weakness is left at the free surface. The even image of $v_z$ has a kink on the
+surface, and an interpolation across it reads $v_z$ as if from a little below the surface.
+The option \code{[boundary] surface_slope} continues the images with the slope of the field
+at the surface, estimated from the values below it. It is linear in the fields, so sources
+stay the transposes of receivers. It is off by default, and \cref{sec:verification:lamb} shows
+what it changes.
+
+\paragraph{In the code.} \code{Solver::field_weights} in \file{src/solver.rs} returns the
+weights for a component at a point, built from \code{Solver::axis_weights} along each axis.
+A \code{PointOp} holds them and both reads and adds. \file{src/source.rs} holds the wavelets
+\eqref{eq:theory:wavelets} and the moment tensors, and \file{src/receiver.rs} records the
+traces. Positions are given in metres under \code{[[source]]} and \code{[receivers]}.
+
+\subsection{2D runs}
+\label{sec:numerics:2d}
+
+A 2D run is the 3D solver on a grid which is one node wide across $y$, written
+\code{points = [nx, 1, nz]}. With nothing varying along $y$, every $y$-derivative in
+\eqref{eq:numerics:vx}--\eqref{eq:numerics:sxy} vanishes, and the update loops skip them.
+What is left is the plane-strain system of \cref{sec:theory:2d} for $v_x$, $v_z$,
+$\sigma_{xx}$, $\sigma_{zz}$, and $\sigma_{xz}$, with $\sigma_{yy}$ carried along. The SH
+fields $v_y$, $\sigma_{xy}$, and $\sigma_{yz}$ are stored too, though they stay zero unless
+a force along $y$ drives them.
+
+We chose this over a second solver for one reason. Everything else in this section, from
+the free surface to the Hessian products, is then the 3D code and needs no 2D counterpart.
+The test \code{a_2d_grid_steps_as_a_3d_slab_constant_along_y} checks that a 2D step is bit
+for bit the 3D step of a field which is constant along $y$.
+
+Three things differ from 3D, though. The grid has no halo, no layers, and no stencil across
+$y$, and its spacing there is \qty{1}{\metre}, so a source is a line source per metre along
+$y$. The sum in \eqref{eq:numerics:cfl} runs over two axes, which makes the time step
+\val{numerics/stencils/dt_2d_over_3d} times that of a cubic 3D grid. Lastly, a 2D wave has
+a tail which never ends (\cref{sec:theory:2d}), so the record should be longer than the
+window that is used when the time error is removed (\cref{sec:numerics:tdt}).
+
+\paragraph{In the code.} \code{Grid::is_2d} and \code{Grid::spans} in \file{src/grid.rs}
+tell the loops which axes exist. The adjoint run, the gradient, the Born run, and the
+Hessian products all accept a 2D grid.
+
+\subsection{Adjoint run}
+\label{sec:numerics:adjoint}
+
+The adjoint run computes the multipliers of \cref{sec:theory:adjoint} for the discrete step
+\eqref{eq:numerics:step}. We derive it from the step itself and not from the continuous
+adjoint equations \eqref{eq:theory:adjv}--\eqref{eq:theory:adjsigma}. The two routes differ
+by the discretisation error, and only the first gives the gradient of the misfit which an
+optimiser actually evaluates \citep{sirkes1997}. We first write the Lagrangian of the step,
+before we show that its multipliers obey the same step in reverse order.
+
+A run of $N$ steps records velocities at $(n + \tfrac12)\dt$ and pressures at $(n + 1)\dt$,
+and the misfit $\chi$ is a function of these samples. We write $\vect r_v^{n+\frac12} =
+\partial\chi/\partial\vect v^{n+\frac12}$ and $\vect r_\sigma^{n} =
+\partial\chi/\partial\tens\sigma^{n}$ for its derivatives with respect to the fields, which
+are zero except around the receivers. With one multiplier per equation of
+\eqref{eq:numerics:step}, the Lagrangian \eqref{eq:theory:lagrangian} reads
+\begin{equation}
+\begin{aligned}
+  \mathcal L = \chi
+  &- \sum_{n=0}^{N-1} \bigl(\vect\lambda_v^{n+\frac12}\bigr)\T
+    \Bigl[\vect v^{n+\frac12} - \vect v^{n-\frac12}
+      - \tens B\,\bigl(\tens D\,\tens\sigma^{n} + \vect f^{n}\bigr)\Bigr] \\
+  &- \sum_{n=0}^{N-1} \bigl(\vect\lambda_\sigma^{n+1}\bigr)\T
+    \Bigl[\tens\sigma^{n+1} - \tens\sigma^{n} - \tens C\,\tens D'\,\vect v^{n+\frac12}
+      + \dt\,\dot{\vect m}^{n+\frac12}\Bigr] .
+\end{aligned}
+\label{eq:numerics:lagrangian}
+\end{equation}
+Setting its derivatives with respect to $\vect v^{n+\frac12}$ and $\tens\sigma^{n}$ to zero
+gives the recursions
+\begin{equation}
+  \vect\lambda_v^{n+\frac12} = \vect\lambda_v^{n+\frac32}
+    + \tens D'^{\mathsf T}\tens C\,\vect\lambda_\sigma^{n+1} + \vect r_v^{n+\frac12} ,
+  \qquad
+  \vect\lambda_\sigma^{n} = \vect\lambda_\sigma^{n+1}
+    + \tens D\T\tens B\,\vect\lambda_v^{n+\frac12} + \vect r_\sigma^{n} ,
+  \label{eq:numerics:multipliers}
+\end{equation}
+which start from $\vect\lambda_v^{N+\frac12} = 0$ and $\vect\lambda_\sigma^{N} = \vect
+r_\sigma^{N}$ and run from the last step to the first.
+
+The recursions \eqref{eq:numerics:multipliers} contain the transposes of $\tens D$ and
+$\tens D'$, which we do not have as code. We do not need them, though. We scale the
+multipliers as
+\begin{equation}
+  \vect\lambda_v = \tens W_v\,\tens B^{-1}\,\tilde{\vect v} , \qquad
+  \vect\lambda_\sigma = -\tens W_\sigma\,\tens C^{-1}\,\tilde{\tens\sigma} ,
+  \label{eq:numerics:scaling}
+\end{equation}
+and use the identity \eqref{eq:numerics:skew} to replace each transpose by the other
+operator.
+
+The recursions then become
+\begin{equation}
+  \boxed{\;
+  \begin{aligned}
+  \tilde{\vect v}^{n+\frac12} &= \tilde{\vect v}^{n+\frac32}
+    + \tens B\,\bigl(\tens D\,\tilde{\tens\sigma}^{n+1}
+      + \tens W_v^{-1}\,\vect r_v^{n+\frac12}\bigr) , \\
+  \tilde{\tens\sigma}^{n} &= \tilde{\tens\sigma}^{n+1}
+    + \tens C\,\tens D'\,\tilde{\vect v}^{n+\frac12}
+    - \tens C\,\tens W_\sigma^{-1}\,\vect r_\sigma^{n} ,
+  \end{aligned}\;}
+  \label{eq:numerics:adjoint}
+\end{equation}
+which is the forward step \eqref{eq:numerics:step} again. The velocities advance from the
+stresses with $\tens B\,\tens D$, and the stresses then advance from the new velocities with
+$\tens C\,\tens D'$. The only difference is the direction of time.
+
+The adjoint step $m$ pairs with the forward step
+\begin{equation}
+  n = N - 1 - m ,
+  \label{eq:numerics:pairing}
+\end{equation}
+so the adjoint run is the forward solver with the residuals as sources, fed in reverse
+order. This is the discrete counterpart of \eqref{eq:theory:adjointwave}, and the sign in
+\eqref{eq:numerics:scaling} is the flip $\mathcal J$ of the stress.
+
+\paragraph{The residuals as sources.} The two source terms of \eqref{eq:numerics:adjoint}
+have the form of \eqref{eq:numerics:sources}. A velocity residual enters as $\tens B\,\tens
+W_v^{-1}\,\tens R\T$ times the sample, which by \eqref{eq:numerics:transpose} is a force of
+that many newtons at the receiver. The residual of forward step $n$ enters during the
+adjoint step $m$ which pairs with it.
+
+A pressure residual is read from $\tens\sigma^{n+1}$, so it enters one adjoint step earlier.
+Since $p = -\tfrac13\sigma_{kk}$, the term $-\tens C\,\tens W_\sigma^{-1}\,\vect r_\sigma$
+loads the three normal stresses at the receiver equally with $\dt\,K/V$ times the sample,
+where $K$ is the bulk modulus. This is the explosion of \eqref{eq:theory:adjsigma}. The last
+pressure sample of the run is not a source at all. It is the initial state
+$\tilde{\tens\sigma}^{N}$ of the adjoint run, mirrored above a free surface like any other
+stress.
+
+\paragraph{The time dispersion transform.} With the transform of \cref{sec:numerics:tdt}
+the data are not the recorded samples but the transformed traces. The chain rule then takes
+the residuals of the finished traces back through the transpose of the transform, which
+gives the residuals of the samples that the solver recorded. Those are what
+\eqref{eq:numerics:adjoint} takes as $\vect r_v$ and $\vect r_\sigma$. \citet{koene2018}
+warn against using that transpose in place of the forward transform. Here it is the exact
+transpose of the operator that made the data, which is what the adjoint method needs.
+
+\paragraph{The test.} If \eqref{eq:numerics:adjoint} is the transpose of the forward run,
+then for any source $\vect a$ and any residual $\vect b$ the two inner products
+$\langle\tens A^{-1}\vect a, \vect b\rangle$ and $\langle\vect a, \tens A^{-\mathsf
+T}\vect b\rangle$ should agree to round-off. The first is the forward run read at the
+receivers, and the second is the adjoint run read at the source. The test
+\code{the_adjoint_run_is_the_transpose_of_the_forward_run} checks this with rigid walls and
+with absorbing layers, and \cref{sec:verification:adjoint} reports the numbers.
+
+Inside the absorbing layers the step is not \eqref{eq:numerics:step}, as discussed in
+\cref{sec:numerics:cpml}, and the adjoint run uses the same layers as the forward run. The
+test therefore keeps its receivers outside the layers and outside the reach of their
+interpolation.
+
+\paragraph{In the code.} \file{src/adjoint.rs} holds the adjoint run, which owns an ordinary
+\code{Solver} and has no update loops of its own. \code{Solver::adjoint_op} builds the
+source of a residual from the weights of its receiver.
+
+\subsection{Gradient}
+\label{sec:numerics:gradient}
+
+With the multipliers in hand, the gradient is the derivative of the Lagrangian
+\eqref{eq:numerics:lagrangian} with respect to the model at fixed fields. The model enters
+the step only through the two matrices $\tens B$ and $\tens C$, so we first differentiate
+with respect to their entries. For the entry of $\tens B$ at a velocity position $q$ and for
+the block of $\tens C$ at a stress position $q$ we find
+\begin{equation}
+  \pd{\chi}{B_q} = \frac{W_q}{B_q^2}\sum_{n=0}^{N-1} \tilde v_q^{n+\frac12}\,
+    \bigl(v_q^{n+\frac12} - v_q^{n-\frac12}\bigr) ,
+  \qquad
+  \pd{\chi}{\tens C_q} = -W_q \sum_{n=0}^{N-1} \tilde{\tens\varepsilon}_q^{\,n+1}
+    \otimes \tens e_q^{\,n+\frac12} .
+  \label{eq:numerics:correlations}
+\end{equation}
+Here $\tens e = \tens D'\vect v$ is the forward strain rate and $\tilde{\tens\varepsilon} =
+\tens C^{-1}\tilde{\tens\sigma}$ is the \emph{adjoint strain}. In the first sum we have used
+the velocity update to write $\tens D\,\tens\sigma^{n} + \vect f^{n}$ as the change of the
+velocity over the step divided by $B_q$.
+
+The two sums of \eqref{eq:numerics:correlations} are the discrete counterparts of the
+kernels \eqref{eq:theory:kernels}. The density sum correlates the adjoint velocity with the
+acceleration, and the stiffness sum correlates the adjoint strain with the strain rate.
+
+\paragraph{The adjoint strain is summed.} Dividing the adjoint stress by the moduli fails in
+a fluid, where $\mu = 0$, and it cancels digits wherever $\mu \ll \lambda$. We therefore
+never form $\tens C^{-1}\tilde{\tens\sigma}$. Multiplying the second line of
+\eqref{eq:numerics:adjoint} by $\tens C^{-1}$ gives
+\begin{equation}
+  \tilde{\tens\varepsilon}^{\,n} = \tilde{\tens\varepsilon}^{\,n+1}
+    + \tens D'\,\tilde{\vect v}^{n+\frac12} - \tens W_\sigma^{-1}\,\vect r_\sigma^{n} ,
+  \label{eq:numerics:adjointstrain}
+\end{equation}
+which contains no modulus at all. We accumulate the adjoint strain from the adjoint strain
+rates with this recursion, beside the adjoint run.
+
+\paragraph{From the staggered material to the nodes.} The entries of $\tens B$ and $\tens C$
+are the averages of \cref{sec:numerics:material}, so the chain rule takes
+\eqref{eq:numerics:correlations} back to the values at the nodes. The density at a node
+enters the $\dt/\rho$ of the six velocity positions around it, with $\partial B/\partial\rho
+= -B^2/(2\dt)$ for each. The Lam\'e parameters of a node enter its own normal stresses,
+and $\mu$ also enters the harmonic means \eqref{eq:numerics:averaging} of the twelve shear
+positions around it. On a free surface the chain rule also passes through the plane-stress
+moduli \eqref{eq:numerics:planestress}. Lastly, \eqref{eq:theory:velocitykernels} converts
+the result to $\vp$, $\vs$, and $\rho$ node by node.
+
+All of this is exact differentiation of the discrete misfit. Nothing is interpolated or
+smoothed along the way, and the fourth requirement of \cref{sec:theory:asks} holds to
+round-off. The test \code{the_gradient_matches_finite_differences} compares the result with
+differences of the misfit, and \cref{sec:verification:adjoint} reports how closely they agree.
+
+\paragraph{Scale.} The discrete misfit sums samples where the continuous misfit
+\eqref{eq:theory:misfit} integrates over time. A node also stands for a cell of volume $V$.
+The gradient of the solver at a node and the kernel of \eqref{eq:theory:dchi} there are
+therefore related as
+\begin{equation}
+  g = K\,\frac{V}{\dt} ,
+  \label{eq:numerics:scale}
+\end{equation}
+up to the discretisation error. We use this relation when we compare gradients with
+closed-form kernels in \cref{sec:verification:kernels}.
+
+\paragraph{Illumination.} The pass which accumulates \eqref{eq:numerics:correlations} also
+sums the squared forward velocity at every node. An inversion divides the gradient by this
+\emph{illumination} as a preconditioner, after \citet{shin2001}.
+
+\paragraph{In the code.} \file{src/gradient.rs} holds the gradient, where
+\code{correlate} accumulates the sums in double precision and \code{to_nodes} applies the
+chain rule. The command \code{vibe-rations gradient} writes the gradient for $\vp$, $\vs$,
+and $\rho$ of a configuration against observed traces.
+
+\subsection{Forward field in reverse}
+\label{sec:numerics:reverse}
+
+The sums \eqref{eq:numerics:correlations} pair the adjoint step $m$ with the forward step $n
+= N - 1 - m$. The adjoint run therefore needs the forward velocities in reverse order of
+time, while the forward run produces them from first to last. Storing every step is out of
+the question in 3D. The solver offers two ways round this, and a third for comparison.
+
+\begin{figure}[htb]
+  \centering
+  \input{figures/numerics/reverse.tikz}
+  \caption{A gradient run with checkpoints. The forward run (blue) keeps a checkpoint of
+    the whole state every $k$ steps. The adjoint run (orange) goes back through the steps,
+    and each segment of the forward field is replayed from its checkpoint just before the
+    adjoint run needs it. Note that only one segment is held at a time.}
+  \label{fig:numerics:reverse}
+\end{figure}
+
+\paragraph{Checkpoints.} The forward run saves its whole state, nine arrays, every $k$
+steps. The adjoint run then works through the segments from last to first. Before each
+segment it restores the checkpoint, replays the $k$ forward steps, and keeps their
+velocities, which is all that \eqref{eq:numerics:correlations} reads
+(\cref{fig:numerics:reverse}). This is the simplest form of the checkpointing of
+\citet{griewank2000}, which \citet{symes2007} and \citet{anderson2012} discuss for seismic
+adjoints.
+
+With $N/k$ checkpoints of nine arrays and a segment of $k + 1$ velocity triples, the memory
+is least for
+\begin{equation}
+  k = \bigl\lceil\sqrt{3N}\,\bigr\rceil ,
+  \label{eq:numerics:interval}
+\end{equation}
+which is the default. The replay repeats the forward run's arithmetic, so the replayed field
+is the forward field bit for bit. The test
+\code{checkpoint_intervals_give_identical_gradients} checks that every interval gives the
+same gradient. The price is one extra forward run and memory which grows as $\sqrt N$.
+
+\paragraph{Rebuilding backwards.} The time reversal of \cref{sec:theory:symmetry} offers a
+cheaper way. Solving \eqref{eq:numerics:step} for the old state gives
+\begin{equation}
+  \tens\sigma^{n} = \tens\sigma^{n+1} - \tens C\,\tens D'\,\vect v^{n+\frac12}
+    + \dt\,\dot{\vect m}^{n+\frac12} ,
+  \qquad
+  \vect v^{n-\frac12} = \vect v^{n+\frac12} - \tens B\,\bigl(\tens D\,\tens\sigma^{n}
+    + \vect f^{n}\bigr) ,
+  \label{eq:numerics:stepback}
+\end{equation}
+which is the same arithmetic with the opposite sign. Starting from the final state, the
+forward field can be stepped backwards beside the adjoint field with no replay
+\citep{gauthier1986,dussaud2008}.
+
+The absorbing layers stand in the way, since damping cannot be undone stably. We therefore
+step backwards only outside the layers, and save what the stencils there read from inside
+them. This is a band $L$ nodes deep around the interior, recorded during the forward run,
+in the manner of \citet{dussaud2008} and \citet{nguyen2015}. The band is small next to a
+checkpoint on a large grid, though it is recorded for every step. We save it for one
+segment at a time and restart each segment from a checkpoint.
+
+The rebuilt field is not bit for bit the forward field. The steps
+\eqref{eq:numerics:stepback} round differently from \eqref{eq:numerics:step}, and the
+difference accumulates over a segment as a drift of single-precision round-off. We should
+therefore expect the rebuilt field to follow the forward field to a small multiple of that
+round-off, which restarting each segment from a checkpoint resets. The tests
+\code{the_rebuilt_wavefield_follows_the_run} and \code{rebuilt_gradients_match_the_replay}
+bound it, and \cref{sec:verification:adjoint} reports what we measure.
+
+Inside the layers the rebuilt field means nothing, as for the adjoint field. An inversion
+rebuilds by default, and \code{vibe-rations gradient} replays checkpoints unless given
+\code{--reconstruct}.
+
+\paragraph{Inside a surface.} The third way records the field on a closed surface one node
+wide and injects it into a time-reversed run, after \citet{aaker2020gji}, building on
+\citet{mittet1994} and \citet{vasmel2016}. It stores a fifth of what the band stores. A
+surface one node wide cannot stand in for a stencil which reaches $L$ nodes, though, so at
+orders above 2 the rebuilt field is only approximate. We keep it for comparison
+(\code{gradient --surface}), and an inversion does not offer it.
+
+\paragraph{Memory.} The \code{check} and \code{memory} commands report what a run needs
+before it allocates anything. We take the layered example of the repository,
+\code{examples/layered.toml}, for which \code{vibe-rations check} prints the following.
+\lstinputlisting[style=output]{\data/numerics/stencils/check.txt}
+Next, \code{vibe-rations memory --gradient} itemises the gradient run.
+\lstinputlisting[style=output]{\data/numerics/stencils/memory.txt}
+The checkpoints and the replayed segment dominate. The last line of the listing shows what
+rebuilding saves.
+
+\paragraph{In the code.} \code{gradient::Strategy} in \file{src/gradient.rs} selects between
+the three ways. \code{Solver::step_back_with} is \eqref{eq:numerics:stepback}, \code{Band}
+holds the saved band, and \file{src/surface.rs} holds the surface. \file{src/memory.rs}
+counts the memory from the configuration alone, and tests compare its count with what a run
+allocates.
+
+\subsection{Hessian products}
+\label{sec:numerics:hessian}
+
+The Hessian products of \cref{sec:theory:hessian} follow from differentiating the discrete
+run once more. We differentiate the forward step, the adjoint step, and the gradient in the
+direction of a model change $\delta\vect m$, which changes the two matrices by
+$\delta\tens B$ and $\delta\tens C$.
+
+\paragraph{The Born run.} The derivative of the forward step \eqref{eq:numerics:step} is
+\begin{equation}
+\begin{aligned}
+  \delta\vect v^{n+\frac12} &= \delta\vect v^{n-\frac12}
+    + \tens B\,\tens D\,\delta\tens\sigma^{n}
+    + \delta\tens B\,\tens B^{-1}\,\bigl(\vect v^{n+\frac12} - \vect v^{n-\frac12}\bigr) , \\
+  \delta\tens\sigma^{n+1} &= \delta\tens\sigma^{n}
+    + \tens C\,\tens D'\,\delta\vect v^{n+\frac12}
+    + \delta\tens C\,\tens e^{\,n+\frac12} ,
+\end{aligned}
+\label{eq:numerics:born}
+\end{equation}
+which is the step itself for the \emph{Born field} $(\delta\vect v, \delta\tens\sigma)$,
+with two sources made from the forward field. The change of the buoyancy scatters the
+acceleration, and the change of the moduli scatters the strain rate. This is the discrete
+form of \eqref{eq:theory:bornrun}. The Born run steps beside the forward run, and its
+samples at the receivers are $\tens J\,\delta\vect m$.
+
+The sources of \eqref{eq:numerics:born} use the same averaging of the material as the
+gradient, differentiated forwards instead of backwards. The gradient is therefore the exact
+transpose of the Born run, which the test
+\code{the_born_run_is_the_derivative_and_the_gradient_its_transpose} checks both ways.
+
+\paragraph{The second adjoint run.} The derivative of the adjoint step
+\eqref{eq:numerics:adjoint} is
+\begin{equation}
+\begin{aligned}
+  \delta\tilde{\vect v}^{n+\frac12} &= \delta\tilde{\vect v}^{n+\frac32}
+    + \tens B\,\bigl(\tens D\,\delta\tilde{\tens\sigma}^{n+1}
+      + \tens W_v^{-1}\,\delta\vect r_v^{n+\frac12}\bigr)
+    + \delta\tens B\,\tens B^{-1}\,\bigl(\tilde{\vect v}^{n+\frac12}
+      - \tilde{\vect v}^{n+\frac32}\bigr) , \\
+  \delta\tilde{\tens\sigma}^{n} &= \delta\tilde{\tens\sigma}^{n+1}
+    + \tens C\,\tens D'\,\delta\tilde{\vect v}^{n+\frac12}
+    - \tens C\,\tens W_\sigma^{-1}\,\delta\vect r_\sigma^{n}
+    + \delta\tens C\,\bigl(\tilde{\tens\varepsilon}^{\,n}
+      - \tilde{\tens\varepsilon}^{\,n+1}\bigr) ,
+\end{aligned}
+\label{eq:numerics:secondadjoint}
+\end{equation}
+starting from $\delta\tilde{\tens\sigma}^{N} = \delta\tens C\,\tilde{\tens\varepsilon}^{\,N}
+- \tens C\,\tens W_\sigma^{-1}\,\delta\vect r_\sigma^{N}$. It is the adjoint step again
+with two kinds of source, as in \eqref{eq:theory:secondadjoint}. The change of the
+residuals, $\delta\vect r$, comes from the samples of the Born run. For the least-squares
+misfit it is those samples themselves. The other two sources are the adjoint field scattered
+by the model change, in the same way as the Born run scatters the forward field.
+
+\paragraph{The product.} We write the gradient of \cref{sec:numerics:gradient} as $\vect g =
+\tens T\,\vect S(\vect w, \tilde{\vect w})$. Here $\vect S$ stands for the sums
+\eqref{eq:numerics:correlations}, which are bilinear in the forward and adjoint fields, and
+$\tens T$ is the chain rule to the nodes. The derivative of the gradient is
+\begin{equation}
+  \tens H\,\delta\vect m = \tens T\,\vect S(\vect w, \delta\tilde{\vect w})
+    + \tens T\,\vect S(\delta\vect w, \tilde{\vect w})
+    + \delta\tens T\,\vect S(\vect w, \tilde{\vect w}) ,
+  \label{eq:numerics:product}
+\end{equation}
+where the three terms are those of \eqref{eq:theory:hessianproduct}. The last term is local.
+It holds the change of the chain rule, which comes from the harmonic means, the plane-stress
+moduli on a free surface, and the conversion to $\vp$, $\vs$, and $\rho$.
+
+A full product takes four runs, the forward run, the Born run, and the two adjoint runs.
+Driving the second adjoint run by $\delta\vect r$ alone and keeping only the first term of
+\eqref{eq:numerics:product} gives the Gauss--Newton product $\tens J\T\tens J\,\delta\vect
+m$ in three runs. The test \code{the_hessian_product_is_the_gradients_derivative} compares
+the full product with differences of the gradient.
+
+Two limits apply. The products are implemented for the least-squares misfit only. They also
+always replay checkpoints, whatever an inversion does for its gradients. In a trial with the
+rebuilt field, the drift of \cref{sec:numerics:reverse} made the Gauss--Newton products
+measurably asymmetric, which the research log records.
+
+\paragraph{Entries between nodes.} For a few chosen nodes we can also compute the entries
+of the Hessian themselves, split into the terms of \eqref{eq:theory:hessian}. One Born run
+per column is enough. The inner products of the Born samples give the Gauss--Newton term,
+and each Born field against the adjoint field kept at the nodes gives the second-order
+terms.
+Each term then comes at its own scale. A product returns their sum in single precision,
+which buries a small second-order term under the Gauss--Newton one.
+
+\paragraph{In the code.} \file{src/born.rs} holds the Born run and \file{src/hessian.rs}
+holds the products, with \code{hessian::hessian_block} for the entries between nodes. An
+inversion reaches them through \code{Inversion::gauss_newton_product} and
+\code{Inversion::hessian_product}. \code{hessian::hessian_product_watched} hands each of the
+four wavefields to a closure after every step, which is how \cref{fig:theory:wavefields}
+was drawn.
+
+\subsection{Backends}
+\label{sec:numerics:backends}
+
+The step \eqref{eq:numerics:step} is the same arithmetic at every node, which suits both the
+vector units of a CPU and a GPU. This subsection describes how the solver runs it on each.
+
+One rule governs both, which is that every backend gives the same bits by default. A result
+then does not depend on the number of threads, the vector unit, or the card which computed
+it. A faster backend can also be tested against the plain one with no tolerance.
+
+We know of two exceptions, namely an option on the command line and the driver of a card.
+This subsection describes both. It ends with what makes two machines give the same bits,
+which lets an inversion spread its shots over several of them.
+
+\paragraph{Single precision.} All fields are 32-bit floats, which halves the memory and the
+memory traffic of double precision. The update loops are limited by memory bandwidth, so
+this matters more than the arithmetic. The price is round-off near $6 \times 10^{-8}$ per
+operation \citep{goldberg1991}. This sets the floor for every identity in this section which
+holds ``to round-off''. Sums over time steps, such as \eqref{eq:numerics:correlations} and
+the misfit, are accumulated in double precision.
+
+\paragraph{Threads and vectors on a CPU.} The grid is split into bands of four whole rows,
+and each thread marches up its band plane by plane. The planes which the $z$-derivatives
+read then stay in the cache. On x86-64 the update loops are compiled twice, once for the
+baseline instruction set and once with AVX2, and the solver picks at run time. Both copies
+do the same operations in the same order. In particular, neither fuses a multiplication and
+an addition into one rounding, since a fused multiply-add rounds differently.
+
+The traces are therefore identical whatever the number of threads, the split into bands,
+and the copy of the loops. The tests
+\code{any_split_into_blocks_steps_the_same_bit_for_bit} and
+\code{the_avx2_loops_step_as_the_plain_ones_bit_for_bit} check this, and
+\cref{tab:reproducibility:determinism} repeats the check on whole runs.
+
+A third copy of the loops does fuse a product into the sum it feeds, and it runs only when
+\code{run --fma} asks for it. Its results are close to the default's and no longer the same
+bits, so it is not the default. The test
+\code{the_fused_loops_stay_close_to_the_plain_ones} bounds the difference.
+
+\paragraph{A GPU.} With \code{run --gpu} the whole step runs on an NVIDIA GPU, with one
+thread per node. Staggered-grid schemes have run on GPUs for some time
+\citep{michea2010}, and clusters of CPUs before that \citep{bohlen2002}. Our kernels are
+CUDA C which the solver compiles when a run starts, without fused multiply-adds. They do the
+operations of each node in the order of the CPU loops. A GPU rounds additions and
+multiplications as a CPU does, so the fields should be the CPU's bit for bit.
+
+We check this in two ways. The same kernel source compiles for a CPU, where the test
+\code{the_kernels_step_as_the_solver_bit_for_bit} steps it against the solver on any
+machine. On a machine with a card, \code{a_gpu_steps_as_the_solver_bit_for_bit} does the
+same on the GPU.
+
+With \code{gradient --gpu} and \code{invert --gpu}, the checkpointed gradient of
+\cref{sec:numerics:reverse} runs on the card as well, with the checkpoints kept on the host.
+On any machine, two tests compare it with the CPU's, namely
+\code{a_gradient_on_the_kernels_is_the_solvers_bit_for_bit} and
+\code{an_inversion_on_the_kernels_is_the_cpus_bit_for_bit}. On a machine with a card,
+\code{a_gpu_makes_the_solvers_gradient_bit_for_bit} does the same on the GPU.
+
+The Born run and the Hessian of \cref{sec:numerics:hessian} run on the card as well, both
+as products and as entries between nodes. An inversion with \code{--gpu} takes its Hessian
+products there. On any machine, the tests
+\code{the_hessian_on_the_kernels_is_the_solvers_bit_for_bit} and
+\code{the_hessian_between_nodes_on_the_kernels_is_the_solvers_bit_for_bit} compare them
+with the CPU's. \Cref{sec:verification:gpu} runs their counterparts on a card.
+
+\paragraph{Other cards.} The kernel source is OpenCL C as well as CUDA C, so
+\code{--gpu=opencl} runs the same kernels on a card whose driver brings OpenCL. A driver
+need not keep the CPU's arithmetic. It may fuse a product into a sum, round a quotient
+loosely, or lack denormal numbers. The solver therefore tests the arithmetic of a card when
+it opens it, and \file{run.json} says what it found.
+
+Only a card which passes that test is expected to give the CPU's bits. We have tried two
+cards so far. On an NVIDIA card the files of a run through OpenCL are those through CUDA
+and those of the CPU, byte for byte (\cref{sec:verification:gpu}). On the GPU of an Apple
+M1 Max they are not, as the research log records, and we have not found the cause. That
+GPU also lacks double precision, so it computes no gradients.
+
+\paragraph{Several workers.} The shots of an inversion are independent until their
+gradients are summed. The solver can therefore hand them to several workers at once, i.e.\
+the CPU, a card, and processes on other machines. Each worker takes the next shot when it is
+free. The misfits and the gradients are then added in shot order, whichever worker finished
+first. The sums are therefore those of one worker, bit for bit.
+
+A slow worker must not hold the others up. The solver times every worker, and a worker
+takes a shot only if the shots left would not finish sooner without it. On any machine, the
+test \code{shots_spread_over_workers_invert_as_on_one_bit_for_bit} inverts three shots on
+the CPU alone and spread over three kinds of worker. It finds the same models bit for bit.
+
+\paragraph{The same bits on every machine.} Workers on two machines must set a run up
+alike, or their shots belong to slightly different operators. The set-up passes through the
+exponential, the sine, and the cosine, in the wavelets, the layers' profiles, the stencil's
+design, and the time-dispersion transform. A system's maths library need not round these
+alike on every processor, and \cref{sec:reproducibility:exact} records a case where it did
+not.
+
+The solver therefore takes these functions from one library of its own, which is the same
+code on every machine. What it leaves to the processor are operations which IEEE~754 rounds
+exactly, such as the square root \citep{goldberg1991}. The update loops themselves only
+add, subtract, multiply, and divide.
+
+\paragraph{In the code.} The bands live in \file{src/solver.rs} and the choice of loops in
+\file{src/simd.rs}. The environment variable \code{VIBE_RATIONS_SIMD=off} selects the plain
+loops, and \code{VIBE_RATIONS_SIMD=fma} the fused ones. \file{src/cuda.rs} and
+\file{src/cuda/kernels.cu} hold the GPU backend. \file{src/cuda/replay.rs} holds the
+gradient on it, \file{src/cuda/hessian.rs} the Hessian, and \file{src/cuda/opencl.rs}
+reaches a card through OpenCL.
+
+\file{src/shots.rs} spreads the shots over workers, and \file{src/maths.rs} holds the
+functions which every machine computes alike. The research log
+(\file{docs/research-log.md}) records the measured speeds of each.
+
+\subsection{Exact and approximate}
+\label{sec:numerics:exact}
+
+We end with a summary of how exact each part of the scheme is, since the claims above come
+in three strengths. Some results are identical bit for bit. Some identities hold to the
+round-off of single precision. The rest is approximate, with an error which falls as the
+grid is refined. \Cref{tab:numerics:exact} sorts the parts of this section into the three
+classes and names the test which checks each.
+
+\begin{table}[htb]
+\centering\footnotesize
+\caption{What is exact and what is approximate in the scheme, with the tests which check
+  each. The first two classes are properties of the code, and the third is where all of the
+  discretisation error lies. \Cref{sec:verification} gives the measured numbers.}
+\label{tab:numerics:exact}
+\begin{tabularx}{\linewidth}{@{}>{\raggedright\arraybackslash}X>{\raggedright\arraybackslash}p{9.3cm}@{}}
+\toprule
+Property & Checked by \\
+\midrule
+\multicolumn{2}{@{}l}{\emph{Identical bit for bit}} \\
+Any number of threads and any split into bands & \code{any_split_into_blocks_steps_the_same_bit_for_bit} \\
+AVX2 loops and plain loops & \code{the_avx2_loops_step_as_the_plain_ones_bit_for_bit} \\
+GPU kernels and CPU loops & \code{the_kernels_step_as_the_solver_bit_for_bit} \\
+The gradient on the GPU kernels and on the CPU & \code{a_gradient_on_the_kernels_is_the_solvers_bit_for_bit} \\
+The Hessian on the GPU kernels and on the CPU & \code{the_hessian_on_the_kernels_is_the_solvers_bit_for_bit} \\
+An inversion's shots on one worker and spread over several & \code{shots_spread_over_workers_invert_as_on_one_bit_for_bit} \\
+A 2D step and a 3D slab constant along $y$ & \code{a_2d_grid_steps_as_a_3d_slab_constant_along_y} \\
+The gradient for any checkpoint interval & \code{checkpoint_intervals_give_identical_gradients} \\
+\addlinespace
+\multicolumn{2}{@{}l}{\emph{To single-precision round-off}} \\
+Reciprocity of sources and receivers & \code{swapping_source_and_receiver_gives_the_same_trace} \\
+The adjoint run as the transpose of the forward run & \code{the_adjoint_run_is_the_transpose_of_the_forward_run} \\
+The gradient as the derivative of the misfit & \code{the_gradient_matches_finite_differences} \\
+The Born run as the derivative of the traces & \code{the_born_run_is_the_derivative_and_the_gradient_its_transpose} \\
+The Hessian product as the derivative of the gradient & \code{the_hessian_product_is_the_gradients_derivative} \\
+The rebuilt forward field, outside the layers & \code{the_rebuilt_wavefield_follows_the_run} \\
+\addlinespace
+\multicolumn{2}{@{}l}{\emph{Approximate, converging with the grid}} \\
+Wave speeds in the interior (\cref{sec:numerics:dispersion}) & \code{a_point_force_matches_stokes_solution} \\
+Interfaces (\cref{sec:numerics:material}) & \code{a_planar_interface_reflects_and_transmits_plane_waves} \\
+The free surface (\cref{sec:numerics:freesurface}) & \code{a_force_on_the_free_surface_matches_lambs_problem} \\
+The absorbing layers (\cref{sec:numerics:cpml}) & \code{absorbing_layers_reflect_little} \\
+Long runs with a free surface and layers & \code{a_long_run_stays_stable_and_drains} \\
+\bottomrule
+\end{tabularx}
+\end{table}
+
+The second class deserves one remark. A comparison with finite differences can only be as
+sharp as the differences themselves. In single precision they carry round-off of their own,
+so those tests bound the error from above and do not measure it. The dot-product test and
+the reciprocity test have no such limit, which makes them the sharpest checks we have.
+
+With the scheme in place, we can now turn to how well it does. \Cref{sec:verification}
+compares the solver with closed-form solutions, and \cref{sec:benchmarks} compares it with
+published results.

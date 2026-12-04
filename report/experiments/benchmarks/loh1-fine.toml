@@ -1,0 +1,19 @@
+# LOH.1 on the two finer grids, 33.3 and 25 m: loh1.toml's experiment carried on, kept apart
+# because these take about 70 minutes on four cores (5.3 GiB at 25 m).
+
+title = "LOH.1 on finer grids"
+tier = "heavy"
+needs = "the network once, for the reference solution; 5.3 GiB of memory and about 70 minutes on four cores"
+depends = ["examples/loh1.toml", "examples/loh1/fetch.sh", "report/experiments/benchmarks/loh1.py", "report/reportlib"]
+
+[[command]]
+run = "examples/loh1/fetch.sh"
+
+[[command]]
+run = "python3 report/experiments/benchmarks/loh1.py run {raw} h33"
+
+[[command]]
+run = "python3 report/experiments/benchmarks/loh1.py run {raw} h25"
+
+[[command]]
+run = "python3 report/experiments/benchmarks/loh1.py reduce {raw} {data} h33 h25"

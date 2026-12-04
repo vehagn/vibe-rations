@@ -1,0 +1,7 @@
+wave,scheme,expected,near,far
+S,order 4,4,3.98161e0,3.98125e0
+S,order 8,8,7.55417e0,7.54875e0
+S,order 12,12,9.75456e0,9.43362e0
+S,order 16,16,1.10600e1,1.16820e1
+P,order 4,4,3.97129e0,3.97046e0
+P,order 8,8,7.45723e0,7.63848e0

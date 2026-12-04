@@ -1,0 +1,9 @@
+# What the absorbing layers send back, by their width in nodes, without and with a free
+# surface.
+
+title = "The absorbing layers' reflection by their width"
+tier = "study"
+depends = ["tests/verification.rs", "tests/common"]
+
+[[command]]
+run = "cargo test --release --test verification absorbing_layers -- --ignored --exact --nocapture --test-threads 1"

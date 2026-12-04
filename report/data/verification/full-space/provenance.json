@@ -1,0 +1,56 @@
+{
+  "experiment": "verification/full-space",
+  "title": "An explosion and a point force in a full space against their closed forms",
+  "tier": "quick",
+  "commit": "01584b3ff169937af4a72125f10258c082cdf18a",
+  "commit_date": "2026-12-04T20:30:03+00:00",
+  "dirty": [],
+  "sources": {
+    "src": "31b15eb1ef9df0ae6ad8f2a1042b7ef014d70e04",
+    "Cargo.toml": "4999ecbdc9f0eeb6dcac0f520f43b674fa1638a1",
+    "Cargo.lock": "8ec51d1243e77ce8abcd16b1e3cc085655bd8f4e",
+    "rust-toolchain.toml": "16b999867609bbdf6a9de66fae29f9460fc9ec8b",
+    "report/experiments/verification/full-space.toml": "a530bf56a6d3953849fbc8c43a73dab72b9ccae1",
+    "tests/verification.rs": "795cb1836f6575617c98124a5b997629498b534e",
+    "tests/common": "6fb0a911d5c7ed727a3ad4a295a56863a236464d"
+  },
+  "date": "2026-12-04T20:31:26Z",
+  "machine": {
+    "label": "",
+    "cpu": "Intel(R) Xeon(R) Processor @ 2.30GHz",
+    "architecture": "x86_64",
+    "threads": 4,
+    "memory_gib": 15.7,
+    "system": "Linux 6.18.44-fc-v1252"
+  },
+  "toolchain": "rustc 1.99.1 (58cf8f9c3 2026-10-13)",
+  "commands": [
+    {
+      "run": "cargo test --release --test verification full_space -- --ignored --exact --nocapture --test-threads 1",
+      "seconds": 14.9
+    }
+  ],
+  "seconds": 14.9,
+  "files": {
+    "explosion.csv": {
+      "bytes": 11071,
+      "sha256": "e78f6bdba5acfe8057e782c0c9157c5ada36adbf3b963080f6dcaa7f468b6945"
+    },
+    "force-across.csv": {
+      "bytes": 14410,
+      "sha256": "f9a649a412ec442748510a0281d82feae5b59848807f0d17751f2bfcd1038230"
+    },
+    "force-along.csv": {
+      "bytes": 14531,
+      "sha256": "54ed2a32808179aedb1f2dd87d4195b0c658cc430842b6d731b0d58b56e21469"
+    },
+    "misfits.csv": {
+      "bytes": 555,
+      "sha256": "ddb776eae53a47a4be21335fb753fc01aeba3f8d9c3959fb7895842187a76f60"
+    },
+    "values.json": {
+      "bytes": 340,
+      "sha256": "3efb399c69352cacaac8842c45836f9078cfe31f10808fe2fdeaa48d91e4d1c7"
+    }
+  }
+}

@@ -1,0 +1,84 @@
+{
+  "experiment": "verification/convergence-space",
+  "title": "Convergence in space: the misfit against closed forms by spacing and order, in 3D",
+  "tier": "study",
+  "commit": "1b61b0b76f5577288ec25d5c957236405a04da72",
+  "commit_date": "2026-12-01T10:30:44+00:00",
+  "dirty": [],
+  "sources": {
+    "src": "c34adef81ffa77caa8da7daeee723bbc5979aaf0",
+    "Cargo.toml": "ba6a5938932989d0bd44503b44c3337394835fd5",
+    "Cargo.lock": "baae44c805479602680493328009c714cf16981e",
+    "rust-toolchain.toml": "16b999867609bbdf6a9de66fae29f9460fc9ec8b",
+    "report/experiments/verification/convergence-space.toml": "28c6f111e6020eb0d21193d048e467a3940c064c",
+    "tests/verification.rs": "795cb1836f6575617c98124a5b997629498b534e",
+    "tests/common": "6fb0a911d5c7ed727a3ad4a295a56863a236464d"
+  },
+  "date": "2026-12-01T10:58:33Z",
+  "machine": {
+    "label": "",
+    "cpu": "Intel(R) Xeon(R) Processor @ 2.30GHz",
+    "architecture": "x86_64",
+    "threads": 4,
+    "memory_gib": 15.7,
+    "system": "Linux 6.18.44-fc-v1045"
+  },
+  "toolchain": "rustc 1.99.1 (58cf8f9c3 2026-10-13)",
+  "commands": [
+    {
+      "run": "cargo test --release --test verification convergence_in_space -- --ignored --exact --nocapture --test-threads 1",
+      "seconds": 1284.2
+    }
+  ],
+  "seconds": 1284.2,
+  "files": {
+    "space-P-far.csv": {
+      "bytes": 318,
+      "sha256": "c88f96cf76494d865e5084673494f47ace20c356da84a65f3eb4dfa8611ed5b3"
+    },
+    "space-P-order-4.csv": {
+      "bytes": 267,
+      "sha256": "64b2652918b00eb2712c470ec64e97e6b50a137db3b76c9f8feed534f4115764"
+    },
+    "space-P-order-8.csv": {
+      "bytes": 267,
+      "sha256": "6d21384212b974bf7853e81efba5954760dfc2bbfe4bc6703efdea207f4a85ae"
+    },
+    "space-S-far.csv": {
+      "bytes": 528,
+      "sha256": "39b116aff6485efde4f82526997b7dea91478d1c7da8dfa3e6ebdd559bdaba89"
+    },
+    "space-S-order-12.csv": {
+      "bytes": 225,
+      "sha256": "6f0c71211b918640ee6065d9af5aad590b45c1dabefd1e57e169ba95ce54f095"
+    },
+    "space-S-order-16.csv": {
+      "bytes": 183,
+      "sha256": "55c53a00233275fb26bfcd6bfae5e426935feddc12a343067146860c9f25087c"
+    },
+    "space-S-order-4.csv": {
+      "bytes": 267,
+      "sha256": "1902d60ab5ca75d1069c6638bf9434d69385c030cd23cfac1de367abad6836fe"
+    },
+    "space-S-order-8-optimised.csv": {
+      "bytes": 267,
+      "sha256": "12484b8efb08ba9190d238099842dd3eba64a62779f53eaadfed2e6d0a98e4fa"
+    },
+    "space-S-order-8.csv": {
+      "bytes": 267,
+      "sha256": "b78c1ff768886d95912642e6bd0c787bb534bd4515a9898ea11630ff70d859c7"
+    },
+    "space-orders.csv": {
+      "bytes": 226,
+      "sha256": "808492eea01214b92b5c0f64e7e7f8f68a85434e2b97f6f26db12f1c31457510"
+    },
+    "space.csv": {
+      "bytes": 2124,
+      "sha256": "b275c554e7519e01919e8d8f50c736e167543c31bf8798ac0371085845c52982"
+    },
+    "values.json": {
+      "bytes": 690,
+      "sha256": "5d7dcc7b44b20020735460c917bea70954af78183e34b7efac41b1e6c86b8f05"
+    }
+  }
+}

@@ -1,0 +1,10 @@
+# A box of noise stepped at 0.9, 1.0, 1.01 and 1.05 of the von Neumann limit of the time step,
+# in 3D and 2D, for several stencils: bounded up to the limit, growing above it at the rate
+# the analysis gives.
+
+title = "The time step's stability limit: bounded at it, growing above it"
+tier = "quick"
+depends = ["tests/verification.rs", "tests/common"]
+
+[[command]]
+run = "cargo test --release --test verification stability -- --ignored --exact --nocapture --test-threads 1"
