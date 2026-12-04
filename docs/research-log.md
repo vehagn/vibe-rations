@@ -6578,12 +6578,67 @@ depth with its three halos.
 - At 30% noise the pattern holds ($\rho$ 2.0–2.3 times the window alone's at 750 and
   1500 m, 1.1–1.2 at 2500 m), but the 1.5 km halo leaves out up to 68 of 197 dof: those error
   bars err large.
+- Cross-talk with a 1 km halo, at 100%: $v_p$ and $\rho$ anticorrelate at every depth
+  (−0.45, −0.33, −0.33), as under LOH.1's interface; $v_p$–$v_s$ 0.08–0.27, $v_s$–$\rho$
+  none.
 
 **Decision.** Local error bars on Marmousi2 take a 1 km halo, read at 100% noise. A window
 alone is not an error bar for density at any depth.
 
 **Reproduce:** `just marmousi2` for the model files, then `just section-posterior
 marmousi2_1500` (and `marmousi2_750`, `marmousi2_2500`; about 1.9 h each on the M1 Max).
+
+## 2026-12-04 — Local error bars on Gullfaks's section
+
+**Question.** The previous entry's windows on Gullfaks: the same error bars, and is 384
+products enough when the halo holds tens of thousands of unknowns?
+
+**Method.** As for Marmousi2 (`just section-posterior gullfaks_<depth>`), on the
+maintainer's Gullfaks model at the true model (not in the repository; `GULLFAKS_CONFIG`
+names its configuration): 501 × 150 nodes at 20 m, five shots, 451 receivers, $\Delta t$
+2.3 ms. 500 m windows (625–650 solid nodes) at 750, 1500 and 2250 m, halos of 0, 1 and
+1.5 km. The 1 km halo again at 768 products (`SECTION_HALOS=1000 POSTERIOR_RANK=768`).
+12 s a product on the M1 Max; 3.9 h a depth at 384, 2.7 h for one halo at 768.
+
+**Results** (100% noise; the window's mean standard deviation over the prior's; the 1 km
+halo at 768 products, the others at 384; left out: the bound on missed dof):
+
+| Depth | Halo | Nodes | dof | left out | $v_p$ | $v_s$ | $\rho$ |
+|---|---|---|---|---|---|---|---|
+| 750 m | 0 | 650 | 15.6 | 0.07 | 0.161 | 0.252 | 0.223 |
+| | 1 km | 11375 | 107.4 | 7.3 | 0.121 | 0.194 | 0.687 |
+| | 1.5 km | 20300 | 154.7 | 59.5 | 0.125 | 0.199 | 0.715 |
+| 1500 m | 0 | 625 | 10.5 | 0.07 | 0.181 | 0.665 | 0.326 |
+| | 1 km | 15125 | 122.9 | 5.3 | 0.165 | 0.580 | 0.914 |
+| | 1.5 km | 21700 | 160.7 | 53.2 | 0.171 | 0.597 | 0.934 |
+| 2250 m | 0 | 650 | 8.6 | 0.02 | 0.304 | 0.577 | 0.428 |
+| | 1 km | 10500 | 80.6 | 1.3 | 0.324 | 0.694 | 0.715 |
+| | 1.5 km | 19075 | 141.9 | 17.7 | 0.335 | 0.725 | 0.731 |
+
+- A window alone understates density's error bar three times over at 750 and 1500 m (3.1
+  and 2.8 times with a 1 km halo) and 1.7 times at 2250 m: more than on Marmousi2 (1.9).
+  It overstates $v_p$ and $v_s$ by up to a third at 750 m and understates them at 2250 m,
+  as Marmousi2's deepest window did.
+- $v_s$ is weakly resolved at 1500 m (0.58–0.67 of the prior's), though $v_p$ is at 0.17.
+- With a halo the cross-talk drops at 750 and 1500 m ($v_p$–$\rho$ −0.45 to −0.28 and
+  −0.57 to −0.18; $v_p$–$v_s$ 0.14 to 0.05 and 0.40 to 0.06). At 2250 m it stays
+  ($v_p$–$v_s$ 0.58, $v_p$–$\rho$ −0.36): the window alone shows the deep coupling, not the
+  shallow.
+- The 1.5 km halo moves the 1 km halo's error bars by 2–5%, part of it its own truncation
+  (it errs large). A 1 km halo settles Gullfaks's windows too.
+- At 384 products the 1 km halo left out 3–19 dof at 100% (37–216 at 30%). Twice the
+  products cut that bound by 60–70% but moved the dof by 1–4% and the error bars by about
+  1% at 100% (1–6% at 30%; correlations unchanged). The bound overstates what is missing,
+  and 384 products is enough at 100%.
+
+**Decision.** Local error bars on Gullfaks, as on Marmousi2, take a 1 km halo and 384
+products, read at 100% noise. Density needs its halo most: a window alone gives a third of its
+error bar.
+
+**Reproduce:** with the Gullfaks configuration and model files at hand, `GULLFAKS_CONFIG=<its
+toml> just section-posterior gullfaks_1500` (and `gullfaks_750`, `gullfaks_2250`; about 4 h
+each on the M1 Max), and the same with `SECTION_HALOS=1000 POSTERIOR_RANK=768` for the higher
+cap (2.7 h each).
 
 ## Open questions
 
