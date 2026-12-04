@@ -41,6 +41,7 @@ Then, in the container:
 | `just check <config>` | Sets a run up without running it (allocating it): grid, time step, accuracy, memory |
 | `just memory <config>` | The memory a run needs, part by part, without setting it up (see "Memory"); `--gradient` or `--invert` for those runs |
 | `just remote-up <host>`, `just tunnel <host>` | On the host: start the solver server on a remote machine, and reach it (see "Remote runs") |
+| `just release <version>` | On the host: release a version (see "Releases" below) |
 | `just run <config>` | Runs a simulation; `--shots` fires the sources one at a time, into `shot-NNN/`; `--gpu` steps it on a GPU (see "Speed") |
 | `just gradient <config> <observed>` | The misfit gradient for $v_p$, $v_s$ and $\rho$ against traces in `<observed>` |
 | `just invert <config>` | Inverts observed traces for the model with L-BFGS, as `[inversion]` says |
@@ -76,6 +77,15 @@ non-interactive SSH shell gets too:
 ```bash
 cargo install --locked --path .   # --gpu included: it finds CUDA on the machine when it runs
 ```
+
+**Releases.** `just release 0.2.0`, on the host with `main` checked out as it is on GitHub,
+sets the version in both crates and commits that, then makes a signed tag `v0.2.0` whose
+message is the release's notes: a line for each pull request merged since the last release,
+opened in your editor to tidy. It then pushes both. The Publish workflow
+(`.github/workflows/publish.yaml`) builds the two images under the version,
+`ghcr.io/vehagn/vibe-rations-web:v0.2.0` and `ghcr.io/vehagn/vibe-rations:v0.2.0`, and makes
+the [GitHub release](https://github.com/vehagn/vibe-rations/releases) from the notes once
+both are there. A version with a suffix, such as `1.0.0-rc.1`, is a pre-release.
 
 Working on the code with an agent: [AGENTS.md](AGENTS.md) has the conventions and the
 notes behind the numerics, and `.claude/skills/` has task guides.
@@ -221,8 +231,8 @@ page uploads them to the server with the configuration.
 root filesystem, with the headers above (`web/sws.toml`). GitHub Actions publish it to
 `ghcr.io/vehagn/vibe-rations-web` for amd64 and arm64 (`.github/workflows/publish.yaml`):
 tagged `latest`, `main` and `sha-<commit>` on every push to `main`, and `v<version>` for a
-version tag. `deploy/kubernetes/` has a Kustomization with a Deployment, Service and
-Gateway API HTTPRoute; set the hostname and the image's tag, then
+release (see "Getting started"). `deploy/kubernetes/` has a Kustomization with a
+Deployment, Service and Gateway API HTTPRoute; set the hostname and the image's tag, then
 
 ```bash
 kubectl apply -k deploy/kubernetes

@@ -6,7 +6,9 @@
 #   (Containerfile). Remote machines run it (README, "Remote runs").
 #
 # Both for amd64 and arm64, tagged `sha-<commit>`, `main` and `latest` from main, and
-# `v<version>` for a version tag.
+# `v<version>` for a release. A release is a tag that `just release` makes and pushes. Once
+# both images are pushed under it, the last job makes the GitHub release from the tag's
+# message, so a release that's there has its images.
 name: Publish
 
 on:
@@ -30,7 +32,8 @@ jobs:
       contents: read
       packages: write
     strategy:
-      # Neither image needs the other, so one failing doesn't stop the other's push.
+      # Neither image needs the other, so one failing doesn't stop the other's push. The
+      # release needs both.
       fail-fast: false
       matrix:
         include:
@@ -42,6 +45,16 @@ jobs:
             image: vibe-rations
     steps:
       - uses: actions/checkout@v5
+      # A tag made by hand may name another version than the crates', and the images would
+      # be published under one version while saying they are another.
+      - name: Check the crates' version is the tag's
+        if: startsWith(github.ref, 'refs/tags/v')
+        run: |
+          for file in Cargo.toml web/Cargo.toml; do
+            version=$(sed -n 's/^version = "\(.*\)"$/\1/p' "$file" | head -n1)
+            [[ "v$version" == "$GITHUB_REF_NAME" ]] \
+              || { echo "$file has $version, the tag is $GITHUB_REF_NAME" >&2; exit 1; }
+          done
       - uses: docker/setup-buildx-action@v3
       - if: github.event_name != 'pull_request'
         uses: docker/login-action@v3
@@ -73,3 +86,50 @@ jobs:
           labels: ${{ steps.meta.outputs.labels }}
           cache-from: type=gha,scope=${{ matrix.name }}
           cache-to: type=gha,mode=max,scope=${{ matrix.name }}
+
+  # The GitHub release, once both images are published under the version: the notes
+  # `just release` wrote in the tag's message, and how to get this version.
+  release:
+    needs: image
+    if: startsWith(github.ref, 'refs/tags/v')
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v5
+      # The checkout has the tag's commit, not the tag itself, whose message is the notes.
+      - name: Fetch the tag
+        run: git fetch --force origin "refs/tags/$GITHUB_REF_NAME:refs/tags/$GITHUB_REF_NAME"
+      - name: Write the notes
+        run: |
+          registry="ghcr.io/${GITHUB_REPOSITORY_OWNER,,}"
+          {
+            # The message without its first line, the title, and without the signature.
+            git for-each-ref "refs/tags/$GITHUB_REF_NAME" --format='%(contents:body)'
+            echo
+            echo "## Getting it"
+            echo
+            echo "Both images are for amd64 and arm64."
+            echo
+            echo "- The web page: \`$registry/vibe-rations-web:$GITHUB_REF_NAME\`."
+            echo "  \`docker run --rm -p 127.0.0.1:8080:8080 $registry/vibe-rations-web:$GITHUB_REF_NAME\`,"
+            echo "  then open http://localhost:8080."
+            echo "- The solver server, \`vibe-rations serve\` with the page:"
+            echo "  \`$registry/vibe-rations:$GITHUB_REF_NAME\`, run as the README's"
+            echo "  [Remote runs]($GITHUB_SERVER_URL/$GITHUB_REPOSITORY/blob/$GITHUB_REF_NAME/README.md#remote-runs) says."
+          } > notes.md
+          cat notes.md >> "$GITHUB_STEP_SUMMARY"
+      - name: Publish the release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          version="${GITHUB_REF_NAME#v}"
+          flags=(--title "vibe-rations $version" --notes-file notes.md)
+          # A version like 1.0.0-rc.1 is a pre-release.
+          if [[ "$version" == *-* ]]; then flags+=(--prerelease); fi
+          # A run started again finds the release there, and brings it up to date.
+          if gh release view "$GITHUB_REF_NAME" >/dev/null 2>&1; then
+            gh release edit "$GITHUB_REF_NAME" "${flags[@]}"
+          else
+            gh release create "$GITHUB_REF_NAME" --verify-tag "${flags[@]}"
+          fi

@@ -1,5 +1,6 @@
 # The web app for a cluster with the Gateway API: `kubectl apply -k deploy/kubernetes`, or
-# copy into a GitOps repository. Set the image tag and the hostname in http-route.yaml.
+# copy into a GitOps repository. Set the image tag (`main`, or a release such as `v0.2.0`)
+# and the hostname in http-route.yaml.
 apiVersion: kustomize.config.k8s.io/v1beta1
 kind: Kustomization
 

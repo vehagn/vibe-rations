@@ -607,7 +607,8 @@ helper (`build.sh` checks it), and the COOP/COEP headers. Pins live in `web/buil
   `--read-only --user 65534:65534 --cap-drop ALL -p 127.0.0.1:8099:8080`.
 - `.github/workflows/publish.yaml` pushes `ghcr.io/<owner>/vibe-rations-web` outside pull
   requests, beside the solver's image: `latest`, `main` and `sha-<commit>` from `main`, and
-  `v<version>` for a version tag.
+  `v<version>` for a release, which `just release <version>` starts (on the host); the
+  GitHub release follows once both images are pushed.
 - `deploy/kubernetes/` is a Kustomization in the maintainer's homelab style (Gateway API
   `HTTPRoute` to the `external` and `internal` gateways). Set the hostname and image tag;
   it needs no secrets or storage.
