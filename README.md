@@ -219,9 +219,10 @@ page uploads them to the server with the configuration.
 
 **Hosting.** `web/Containerfile` builds a 4 MB image: static-web-server, non-root, read-only
 root filesystem, with the headers above (`web/sws.toml`). GitHub Actions publish it to
-`ghcr.io/vehagn/vibe-rations-web` for amd64 and arm64 on every push to `main`
-(`.github/workflows/web.yaml`). `deploy/kubernetes/` has a Kustomization with a Deployment,
-Service and Gateway API HTTPRoute; set the hostname, then
+`ghcr.io/vehagn/vibe-rations-web` for amd64 and arm64 (`.github/workflows/publish.yaml`):
+tagged `latest`, `main` and `sha-<commit>` on every push to `main`, and `v<version>` for a
+version tag. `deploy/kubernetes/` has a Kustomization with a Deployment, Service and
+Gateway API HTTPRoute; set the hostname and the image's tag, then
 
 ```bash
 kubectl apply -k deploy/kubernetes

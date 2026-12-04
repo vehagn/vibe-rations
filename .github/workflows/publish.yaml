@@ -1,0 +1,75 @@
+# Builds the two images and, outside pull requests, pushes them to ghcr.io:
+#
+# - ghcr.io/<owner>/vibe-rations-web: the web page, served by static-web-server
+#   (web/Containerfile). deploy/kubernetes runs it.
+# - ghcr.io/<owner>/vibe-rations: `vibe-rations serve` with the page that drives it
+#   (Containerfile). Remote machines run it (README, "Remote runs").
+#
+# Both for amd64 and arm64, tagged `sha-<commit>`, `main` and `latest` from main, and
+# `v<version>` for a version tag.
+name: Publish
+
+on:
+  push:
+    branches: [main]
+    tags: ["v*"]
+  pull_request:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  image:
+    name: image (${{ matrix.name }})
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+      packages: write
+    strategy:
+      # Neither image needs the other, so one failing doesn't stop the other's push.
+      fail-fast: false
+      matrix:
+        include:
+          - name: web
+            file: web/Containerfile
+            image: vibe-rations-web
+          - name: solver
+            file: Containerfile
+            image: vibe-rations
+    steps:
+      - uses: actions/checkout@v5
+      - uses: docker/setup-buildx-action@v3
+      - if: github.event_name != 'pull_request'
+        uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+      - id: meta
+        uses: docker/metadata-action@v5
+        with:
+          images: ghcr.io/${{ github.repository_owner }}/${{ matrix.image }}
+          # `latest` follows main, as in Innby, not the newest release: a release tag would
+          # otherwise take it automatically.
+          flavor: latest=false
+          tags: |
+            type=raw,value=latest,enable={{is_default_branch}}
+            type=ref,event=branch
+            type=ref,event=tag
+            type=sha
+      # The build stages run on the runner's platform (the WebAssembly is the same everywhere,
+      # and the solver is cross-compiled), so arm64 needs no emulation.
+      - uses: docker/build-push-action@v6
+        with:
+          context: .
+          file: ${{ matrix.file }}
+          platforms: linux/amd64,linux/arm64
+          push: ${{ github.event_name != 'pull_request' }}
+          tags: ${{ steps.meta.outputs.tags }}
+          labels: ${{ steps.meta.outputs.labels }}
+          cache-from: type=gha,scope=${{ matrix.name }}
+          cache-to: type=gha,mode=max,scope=${{ matrix.name }}

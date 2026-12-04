@@ -139,8 +139,8 @@ docs/
 deploy/kubernetes/  Deployment, Service, HTTPRoute (Kustomize)
 deploy/simulation-host/  setup.sh for a Debian machine that runs simulations, and the record of
                  gauss, the one it was written for
-.github/workflows/  ci.yaml (`just ci`; `just web-e2e` when the page or solver changes), web.yaml
-                 and solver.yaml (build and push the images)
+.github/workflows/  ci.yaml (`just ci`; `just web-e2e` when the page or solver changes),
+                 publish.yaml (build and push both images)
 tests/
   physics.rs     whole simulations: analytic solutions, layers, reciprocity, stability
   accuracy.rs    the stencil-order study, Lamb's problem on finer grids and the free surface's
