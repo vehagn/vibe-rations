@@ -9,7 +9,8 @@ things are the way they are.
 
 ## Commands
 
-Everything is built in the dev container; nothing is installed on the host. From the host,
+Everything is built in the dev container; nothing is installed on the host (the page's
+Node tests are the one exception: Notes, "The page's tests"). From the host,
 `just in <recipe>` runs a recipe in the container (starting it if need be); `just dev`
 opens a shell there instead.
 
@@ -27,9 +28,10 @@ opens a shell there instead.
 | `just hessian-disk <name>` | What the Hessian adds on a 2D disk: L-BFGS against truncated Gauss–Newton and Newton, Hessian columns, shots on all sides or the top, into `out/hessian-disk` | minutes to hours a case |
 | `just hessian-posterior <name>` | Error bars and cross-talk on the same disk from a low-rank Hessian: the linearised posterior at the start and at L-BFGS's model, into `out/hessian-posterior` | hours a case |
 | `just hessian-poster <name>` | One case of the Hessian matrix along a column (the SEG 2018 poster's survey and its trials), into `out/hessian-poster` | seconds to minutes (3D: 46 min) |
-| `just lint` | rustfmt check and clippy with `-D warnings` | |
+| `just lint` | The pinned versions agreeing across files, the rustfmt check, and clippy with `-D warnings` | |
 | `just ci` | `lint` then `test`: what must pass before every commit | |
 | `just fmt` | Format the code | |
+| `just plan <config>` | Plan a simulation without setting it up: time step, accuracy, warnings, the memory of each way to run it, its disk (`--json`: `memory::Preview`) | instant |
 | `just check <config>` / `just run <config>` | Set up / run a simulation | |
 | `just memory <config>` | The memory a run needs, part by part, without building it (`--gradient`, `--invert`: those runs') | instant |
 | `just remote-up <host>` / `just tunnel <host>` | On the host: start `vibe-rations serve` on a remote machine (Docker), and forward port 8089 to it | |
@@ -39,6 +41,7 @@ opens a shell there instead.
 | `just marmousi2-bench` | Time forward and gradient runs on it at orders 4 and 8, with their memory | ~10 min |
 | `just mac-test <test>` | Build an integration test for macOS into `out/mac/<test>`; run it on the host from the repository (`out/mac/marmousi2_study west_l2 --ignored --exact --nocapture --test-threads 1`). Not `cli`, `examples` or `remote` | ~30 s |
 | `just web` | Build the web app (both WebAssembly variants) into `web/dist` | ~1 min cold |
+| `just web-test` / `just web-e2e` | Where Node 22 (and Playwright) are, not in the dev container: the page's unit tests / those and the built page in headless Chromium (the `web-app` skill) | seconds / about 1.5 min |
 | `just mac` | Cross-compile the command line for macOS on Apple silicon into `out/mac/vibe-rations`, to run on the host | ~1 min cold |
 | `just serve` | On the host: serve `web/dist` at http://localhost:8088 like production | |
 | `just report` | Build the solver report's PDF (`report/build/vibe-rations-report.pdf`) from its experiments' committed data | ~20 s |
@@ -63,7 +66,9 @@ Task guides in `.claude/skills/*/SKILL.md`; any agent can read them:
 
 ```
 src/
-  main.rs        the CLI: run [--remote | --shots | --gpu[=cuda|opencl]] [--fma] | check | memory | gradient [--gpu] | invert [--gpu [--cpu]] [--worker CMD] | worker [--gpu] | extrude | serve | remote
+  main.rs        the CLI: run [--remote | --shots | --gpu[=cuda|opencl]] [--fma] | plan | check | memory | gradient [--gpu] | invert [--gpu [--cpu]] [--worker CMD] | worker [--gpu] | extrude | serve | remote
+  cli.rs         its arguments (clap's Cli), in the library so the page's commands are
+                 checked against the real parser
   adjoint.rs     the adjoint run: residuals back through the forward solver, reversed
   born.rs        the Born run beside the forward one: the traces' change for a model change, J δm
   gradient.rs    misfit gradients for ρ, λ, μ (and vp, vs): checkpointed replay or the field
@@ -82,7 +87,8 @@ src/
   hessian.rs     the Hessian's products H δm, second-order terms included: Born and two adjoint
                  runs, replayed from checkpoints; and its entries between chosen nodes, part
                  by part, from one Born run per column (`hessian_block`)
-  memory.rs      the memory a run needs, from its configuration alone
+  memory.rs      a run planned from its configuration alone, without building it (preview):
+                 time step, warnings, the memory of each way of running it, the disk it fills
   model.rs       vp, vs, rho on the nodes: layers, .npy files (on disk or in memory), spheres
   solver.rs      fields, staggered material, the update kernels (bands of rows marching up),
                  free surface, PointOp
@@ -105,7 +111,8 @@ src/
   tdt.rs         the time-dispersion transform: pre-warped sources, un-warped traces
   receiver.rs    recording traces through PointOps
   section.rs     model files from 2D SEG-Y sections: cell averages, smoothing, extrusion along y
-  server.rs      `vibe-rations serve`: runs kept for clients that come and go, an HTTP API
+  server.rs      `vibe-rations serve`: runs kept for clients that come and go, an HTTP API;
+                 plans of what it is sent (POST /api/plan: TOML, or a form with model files)
   remote.rs      its client: submit, follow, fetch; an SSH tunnel through the system's ssh
   view.rs        sections and gathers of a live run, and an inversion of synthetic data stepped
                  a unit at a time with pictures of it (the browser and the server share it)
@@ -114,13 +121,21 @@ src/
   image.rs, npy.rs
 web/
   src/lib.rs     wasm-bindgen wrappers (Simulator, Inverter) over View and InversionView
-  src/settings.rs the TOML read and edited for the page's form (toml_edit), the headless
-                 commands, an inversion's start and truth; native tests
+  src/settings.rs the TOML read and edited for the page's form (toml_edit), the commands
+                 that run it elsewhere (here, a Mac, the dev container, a run server, SSH
+                 and tmux; checked against cli::Cli), an inversion's start and truth, a
+                 configuration in 2D and back, machine profiles and how long a run takes on
+                 each, a bundle to take a run away (a store-only zip); native tests
   www/           the page: index.html, app.js (wiring), worker.js (the solver here),
+                 files.js (model files, the visitor's or fetched once each),
                  remote.js (the server's solver, same messages), config.js (settings.rs on
-                 the page's thread), form.js, commands.js, fwi.js, plot.js, util.js, style.css
+                 the page's thread), form.js, plan.js (the Plan tab), fwi.js, plot.js, replay.js (the
+                 run's pictures, to go back through), util.js, style.css
   build.sh       builds web/dist: single-threaded and threaded WebAssembly, page, examples
   sws.toml       static-web-server settings, with the cross-origin isolation headers
+  e2e/           the built page in headless Chromium (Playwright, node:test), and serve.mjs,
+                 a static server with sws.toml's headers
+  test/          Node unit tests of the page's helpers and of the wasm's wrappers
   Containerfile  the hosted page's image
 Containerfile    the solver's image: `vibe-rations serve` with the page, for remote machines
 docs/
@@ -134,8 +149,9 @@ report/          the solver report (LaTeX): main.tex, preamble.tex, sections/, a
 deploy/kubernetes/  Deployment, Service, HTTPRoute (Kustomize)
 deploy/simulation-host/  setup.sh for a Debian machine that runs simulations, and the record of
                  gauss, the one it was written for
-.github/workflows/  ci.yaml (`just ci`), web.yaml and solver.yaml (build and push the images),
-                 report.yaml (the report's PDF as an artifact)
+.github/workflows/  ci.yaml (`just ci`; `just web-e2e` when the page or solver changes), web.yaml
+                 and solver.yaml (build and push the images), report.yaml (the report's PDF as
+                 an artifact)
 tests/
   physics.rs     whole simulations: analytic solutions, layers, reciprocity, stability
   accuracy.rs    the stencil-order study, Lamb's problem on finer grids and the free surface's
@@ -199,7 +215,8 @@ tests/
                  coefficients, stability limits, dispersion curves, defaults, read from the
                  code with no simulation (ignored; the experiment `numerics/stencils`)
   cli.rs         the binary, run as a process
-  remote.rs      the server and client as processes: same results as local, reattach, restart
+  remote.rs      the server and client as processes: same results as local, reattach, restart,
+                 plans sent as text or a form, refused (400, 413) or large
   examples.rs    every example sets up without warnings
 examples/        annotated configurations; the marmousi2 ones need `just marmousi2`'s model
                  files, and loh1's reference solution comes from `examples/loh1/fetch.sh`
@@ -235,6 +252,23 @@ examples/        annotated configurations; the marmousi2 ones need `just marmous
 Decisions and lessons, newest first. Add to them when you learn something the code
 doesn't show.
 
+- **Count bytes in 64 bits: the browser's WebAssembly is 32-bit** (found 2026-12-01 making
+  `memory::preview`). `usize` is 4 bytes there, and release builds wrap on overflow, silently.
+  `gradient::reconstruction_segment` chose a gradient run's segment length from sums of bytes
+  in `usize`, which wrapped round for any 3D grid: in the browser the explosion's inversion
+  took 97 checkpoints of 6-step segments, 4.51 GiB, where natively it takes 4 of 118 steps,
+  0.78 GiB, so the page refused it (and `layered`'s, 4.77 against 2.01 GiB). Sizes in
+  `memory.rs`, `Band::size`, `Surface::size` and `npy::file_len` are now `u64`, so the page
+  plans any run (`plan` counts 2000³ nodes exactly); `wasm.test.mjs` checks the browser's
+  inversion estimate against `plan --json`'s, part by part. Indices stay `usize` (4 bytes in
+  the browser, 8 natively), and the estimates count them so. A plan must not walk the steps
+  either (M3 review): `reconstruction_segment` tried every segment length, so a long
+  `duration` froze the page for 27 s and `plan` for minutes; it now tries the ~2√N counts of
+  segments, and a run of more than `simulation::MAX_STEPS` (u32::MAX) steps, or an infinite
+  duration, is refused. Nor walk the nodes: a layered model's extremes came from a profile of
+  every depth (24 bytes each, kept in the page's heap for good, a panic past 9e7 depths); they
+  now come from the few depths that differ (`model::Layers::distinct`), and padded counts
+  add each axis's halo in 64 bits.
 - **Shots spread over workers and machines** (`src/shots.rs`, `invert --gpu --cpu`,
   `invert --worker "ssh noether vibe-rations worker --gpu"`, `vibe-rations worker`; the log's
   "Shots spread over workers and machines", 2026-11-30). Each worker is a thread that takes
@@ -418,6 +452,27 @@ doesn't show.
   it, and the GPU's missing denormal numbers (the first differences, $10^{-45}$) don't
   explain $10^{-5}$. Next would be stepping the card beside the solver to the first node that
   differs. No AMD or Intel card has run it yet.
+- **Marmousi2's 2D section grew slowly in its bottom layer** (found 2026-11-29 making
+  `examples/marmousi2-2d.toml`; cured there with `pml_alpha_frequency = 5.0` after the M2
+  review; the log's "Marmousi2's sections run long"). Run on past its 4 s with the layers' α at the source's 1.2 Hz (the default, α_max =
+  π f₀), the field drained to 5e-4 of its peak by 20 s and then grew, doubling every 11 s at
+  0.3 of the limit (17 s at the default 0.85, the transform on), always inside the bottom
+  absorbing layer at x ≈ 1.0–1.4 km. The cause is the bottom layer's small α where the model
+  varies *along* the layer, not across it (the review's runs to 60 s): with rigid walls it
+  stayed bounded; with the model made constant along z inside the layer, still varying along
+  x, it grew; homogeneous there, or with α at 5 Hz, it drained (to 1e-6 of its peak by 60 s).
+  The side layers hold only by the sponge (`pml_sponge = 0`: the left one blew up from about
+  7 s); the bottom one has none. α at 5 Hz moves the 4 s traces by 0.6% of their peak and
+  absorbs about as well against a grid 380 nodes wider; `marmousi2_in_2d_drains_long_after_its_run`
+  (`tests/examples.rs`, ignored, needs `just marmousi2`) pins it: 5.7e-9 m/s at 60 s, against
+  3.8e-5 with the default. A larger α is the first thing to try when a field grows inside a
+  layer the model varies along (the `debug-instability` skill). **The 3D section,
+  `marmousi2-central.toml` (the transform on), also grows after its 4 s, but otherwise** (not
+  fixed): linearly, from 2e-5 m/s at 4 s (2.5e-4 of its peak) to 2.6e-4 at 60 s, at the source
+  in the water (x = 3000 m, a node above it), not in a layer. α at 5 Hz doesn't help (1.5e-4
+  against 5.0e-5 at 30 s), and the late field depends on the record's length (3.5e-5 at 9 s in
+  a 60 s run, 1.7e-5 in a 30 s one), which points at the transform's pre-warped source, whose
+  tail may drive the fluid's zero-frequency modes; over the example's 4 s nothing shows.
 - **Fused multiply-adds are an option, off** (`run --fma`, `VIBE_RATIONS_SIMD=fma`,
   `Kernels::Fma`, `simd::Arithmetic`; the log's "Fused multiply-adds as an option",
   2026-11-28). The rows are generic over the arithmetic: `Separate` (`a * b + c`) in the
@@ -431,6 +486,24 @@ doesn't show.
   anything that must match a pass of the rows must take the solver's kernels
   (`Solver::strain_rate_at` does). On the M1 Max the fused copy is 6–7% faster (217–221 to
   232–235 Mcells/s).
+- **The page's tests** (`just web-test`, `just web-e2e`, `web/test/`, `web/e2e/`; the
+  `web-app` skill, 2026-11-28) need Node 22 and Playwright with its Chromium, which the dev
+  container hasn't got: the one exception to building everything there.
+  `web/e2e/server.test.mjs` also needs `target/release/vibe-rations` (`cargo build
+  --release`) for `serve`, and skips without it; CI's web job builds it. They were written in
+  a cloud container and run in CI (the `web` job) on every change to the page or the solver;
+  on the Mac, let CI run them or install Node and Playwright on the host (the `web-app`
+  skill has the commands). Adding them to `.devcontainer/Containerfile` (Node by version and
+  checksum, Playwright pinned, and `playwright install --with-deps chromium`, some hundreds
+  of MB) would end the exception; it waits for a machine with a Docker daemon to build and
+  check the image on. What the harness has to guard against, each seen once: a wait that
+  ignores the page's errors only times out, a minute later, without the cause (every wait
+  now gives up at the first error or message in `#error`, and a failure lists what the page
+  ran into); a check that looks for a prefix passes on the wrong line; a server left
+  listening after a failed `before()` keeps `node --test` running for ever (hence one
+  resource at a time, `--test-force-exit`, and the job's timeout); and a recipe that runs
+  node under `sh` leaves the tests and Chromium running when `just` alone is signalled
+  (hence `exec node`).
 - **The Hessian as a matrix between nodes** (`hessian::hessian_block`,
   `tests/hessian_poster.rs`, `just hessian-poster <name>`; the log's "The SEG 2018 poster's
   Hessian matrix", 2026-11-27). $H = G + B + B^T + L$ between chosen nodes from one forward,
@@ -835,9 +908,13 @@ doesn't show.
   configurations and `web/build.sh` leaves them out; the web image's `marmousi2` stage fetches
   and converts them itself, so the hosted page has them.
 - **Model files in the browser** (`model::Files`). A browser has no files: the worker asks
-  `Simulator.modelFiles` what a configuration names, fetches those relative to `examples/`,
-  and hands them over as `ModelFiles`; `Model`, `memory` and `Simulation` read them from
-  `Files::Memory` as they would from `Files::Dir`. Sections, (nz, nx), keep the downloads
+  `Simulator.modelFiles` what a configuration names, gets those from `web/www/files.js` (the
+  visitor's own, kept with the configuration they were opened for, or fetched relative to
+  `examples/`, once each; the page's thread has its own for the plan), and hands them over as `ModelFiles`; `Model`, `memory` and `Simulation` read them from
+  `Files::Memory` as they would from `Files::Dir` (a plan's extremes a piece at a time,
+  `npy::stream_in`, decoding no copy of them: a 32-bit WebAssembly holds the files once; the
+  page keeps its plan's `ModelFiles` while the same files are planned, and a bundle is pieces
+  it joins with its own arrays, `settings::bundle_pieces`). Sections, (nz, nx), keep the downloads
   small: Marmousi2 at 25 m is 1.2 MB as sections against 47 MB as a 41-node-wide grid.
   Inversions in the browser (`Inverter`, `InversionView`) still take layers and spheres only:
   they read models from a directory, which the page hasn't got.
@@ -903,17 +980,49 @@ doesn't show.
   whole headless run (and a first measurement, which found no difference, was an artifact
   of picture requests starving the same way). Status lives in `Run::shared`, never held
   while stepping; requests for the wavefield go through `Run::state`, which registers them
-  so the scheduler lets them in before its next chunk. The page's files carry ETags (length
-  and modification time) and come back as an empty 304 when unchanged, for metered lines;
-  a 304 has no Content-Type, since caches take its headers into the response they keep.
+  so the scheduler lets them in before its next chunk. A panic in a request answers 500
+  (`guarded`) and the locks are taken back despite the poison (`server::lock`): unwrapped,
+  one bad picture (a 2D grid's xy section) once stopped its run for good. **A burst of new
+  connections can stall** (seen 2026-11-28, not fixed in the server): tiny_http 0.12 runs
+  each connection, for as long as it stays open, on a pool that wakes one idle thread per
+  new connection and counts a woken thread as idle until it runs. `TaskPool::spawn` queues a
+  connection with a `notify_one` whenever that count is above 0, so a connection that
+  arrives while a woken thread hasn't run yet is queued with a wake-up that reaches nobody,
+  and waits until another connection's task ends: a keep-alive connection closing, which in
+  `web/e2e/server.test.mjs` was the stalled `page.goto`'s own 60 s timeout (the browser
+  doesn't give up within a minute). Busy cores aren't needed: a woken thread took
+  0.05–0.6 ms to run on idle cores here, and Chrome opens a page's new connections 10–40 µs
+  apart (the M3 review, 2026-12-02, with the pool's spawns logged; both natural stalls in 18
+  runs had the other processes at 2–3% CPU). A first page load on a fresh `vibe-rations
+  serve`, with nothing warming it, stalled in 12 of 40 loads (5 of 20 before M3). The test
+  warms the pool first: a burst of 16 connections at once lost its wake-ups the same way and
+  grew the pool by nothing in 7 of 50 probes (the only 2 stalls in 40 probes followed those;
+  server.test's first load had timed out in 4 of 15 full runs during M2's fixes), so since
+  2026-12-02 it opens them one at a time, each once the one before is answered, which grew
+  12 threads in 50 of 50 probes and stalled in 0 of 50. A visitor's first load may still
+  stall; the fix is the server's (M6): in tiny_http's `TaskPool::spawn`, `if waiting <=
+  queue.len() { add_thread } else { push; notify_one }` instead of `if waiting == 0` (each
+  connection queued has claimed one of the idle threads counted), which in a patched build
+  (a vendored tiny_http, the server beside a busy loop) took the burst warm-up from 4 stalls
+  in 7 to 0 in 7; or another HTTP server. The page's files carry ETags (length and
+  modification time) and come back as an empty 304 when unchanged, for metered lines; a
+  304 has no Content-Type, since caches take its headers into the response they keep.
 - **Memory is counted before it is allocated** (`memory::estimate`, `vibe-rations memory`).
   It shares `simulation::timing` with `Simulation::new`, takes the model's extremes from
   `Model::extremes` (layers, spheres, or `.npy` files streamed), and must stay exact:
   `counts_what_a_run_allocates` compares it with the arrays a real run holds. When a run
   gains a large array, add it to `memory::Plan` and to `Solver::memory_bytes`. `run` and
-  `check` refuse runs larger than `MemAvailable`; the web app refuses runs over 4 GiB. A
-  volume snapshot briefly needs 32 bytes per node (a node list, values and shading), which
-  could be cut. A gradient run (`Plan::gradient_memory`, `memory --gradient`, checked by
+  `check` refuse runs larger than `MemAvailable`; the web app refuses runs over 4 GiB less
+  128 MiB (`LIMIT` in `web/src/lib.rs`, which its memory line shows, so the two agree), and
+  counts no volume snapshot there, since it writes none. **Set-up frees no block the size of
+  the grid** (`web/tests/setup_heap.rs`): WebAssembly's heap never shrinks, and a freed
+  temporary leaves a hole later arrays may not fit. `Material::new`'s 16 bytes a node of
+  f64 temporaries did that, and the threaded page ran out of memory setting up runs 50 MB
+  under the limit (the 2026-11-29 review): its heap after set-up was 180 MiB over the run's
+  3.79 GiB against 8 MiB in the single-threaded build. Without them it is 36 MiB over, and a
+  run 7 MB under the limit sets up and steps in a heap of 3994 MiB of 4096
+  (`WEB_E2E_HEAVY=1 just web-e2e`, `web/e2e/limit.test.mjs`). A volume snapshot briefly needs 32
+  bytes per node (a node list, values and shading), which could be cut. A gradient run (`Plan::gradient_memory`, `memory --gradient`, checked by
   `gradient` before it allocates) holds the adjoint's solver, residuals, checkpoints and a
   replayed segment besides: about $42\sqrt N$ bytes per padded node at the default interval,
   25 times the forward run for `examples/layered.toml`. `counts_what_a_gradient_run_allocates`
@@ -1082,9 +1191,10 @@ doesn't show.
   5.5× less memory. Time–space-optimised coefficients looked good for one speed in a von
   Neumann analysis and failed for other speeds, so they were not adopted. Details: the log.
 - **Threads in the browser** need four things, each of which failed once: (1) a std built
-  with atomics: nightly `-Z build-std=panic_abort,std`, pinned in `web/build.sh` and both
-  Containerfiles; (2) explicit linker flags for an imported, shared memory and the TLS
-  exports (`--shared-memory --import-memory --max-memory --export=__wasm_init_tls …`).
+  with atomics: nightly `-Z build-std=panic_abort,std`, pinned in `web/build.sh`, the three
+  Containerfiles and `ci.yaml` (`just lint` checks they agree); (2) explicit linker flags
+  for an imported, shared memory and the TLS exports
+  (`--shared-memory --import-memory --max-memory --export=__wasm_init_tls …`).
   rustc doesn't add them, and without them initThreadPool fails with "Memory could not be
   cloned"; (3) wasm-bindgen-rayon's worker helper imports `'../../..'`, which only bundlers
   resolve, so `build.sh` rewrites it to the module file; (4) a cross-origin-isolated page
@@ -1095,8 +1205,45 @@ doesn't show.
   is hidden and gets throttled (down to 6–7 Mcell/s), so only measure speed with it visible.
 - **Web rendering:** sections are interpolated (bilinear, on values) up to ~600 px before
   colouring, because interpolating colours left dotted white zero crossings. The colour
-  scale never drops below 5% of the largest it has had this run, so the picture fades as
-  energy leaves instead of blowing up the residue. Drawing a section costs ~2 ms.
+  scale never drops below 20% of the largest it has had this run, so the picture fades as
+  energy leaves instead of blowing up the residue (at 5%, under the square root, the 2D
+  explosion's residue drew as pastel blotches looking like a wavefield), nor below 1e-4 of the
+  field's largest value anywhere on the grid, so a plane the wave hasn't reached (layered's
+  surface, a kilometre above its source) draws blank rather than its stencil precursors and
+  round-off, 20–40 orders of magnitude down, at full colour (`view.rs`, `CLIP_MEMORY`,
+  `CLIP_OF_THE_GRID`). Drawing a section costs ~2 ms. **Small
+  runs are paced** (`scheduler.js`, 2026-11-29): watched, a run takes at least 8 s
+  (`PACE_MS`), 60 pictures a second at most, since `explosion-2d.toml`'s steps (1,236 then) were
+  over in four 50 ms chunks. The pace is time's: each picture takes the run's share of `PACE_MS`
+  for the time the one before took, so a run that would take longer by itself isn't slowed. A
+  fixed 480 pictures at first added their drawing 480 times, and doubled layered-2d's 9.6 s
+  and Marmousi2 2D's 11.3 s (the M2 review). The speed then reads "paced to watch", and with
+  live pictures off nothing is paced. A run just over the pace by itself (layered-2d,
+  Marmousi2 2D: 11 and 12 s, paced or not) has the odd picture whose chunk comes in under
+  the pace, so "paced to watch" flashed for that one picture, 2 to 8 times a run (M2's
+  verification): a frame now says `paced` once `PACED_RUN` (3) pictures in a row were, and
+  no longer once as many weren't, while the pace itself still applies picture by picture;
+  stopped (paused or done), the speed line says nothing is paced. **Colour
+  maps** (`image::Map`, 2026-11-29): the page and the server draw in `classic`, `dark` or
+  `grey`, 256-entry tables, with the model blended under the wavefield as a change of
+  lightness fading with the colour (`section_rgba_mapped`) rather than multiplied into every
+  channel: the product made a dark map muddy (its zero went black and every colour dimmed
+  over fast rock and in the layers). The command line's PNGs keep the exact blue-white-red
+  times the shade, bit for bit (`section_rgba`, `gather_rgba`;
+  `the_command_lines_pictures_stay_as_they_were` pins them by pixel hashes): change those
+  functions only on purpose, and update the hashes in the same commit, saying why. **The
+  replay** (`replay.js`, 2026-11-29) keeps the run's sections as bitmaps, about 256 MB,
+  thinned to every other one when full so the whole run stays covered; being pictures, a
+  change of view (field, plane, position, gain, colour map) starts it afresh, which is why
+  frames carry the view they were drawn in. A replay of raw values (M4) would keep it across
+  views. **The page's look is measured, not eyed** (`web/e2e/look.test.mjs`, the M2 review,
+  2026-12-01): positions come from `getBoundingClientRect`, texts and marks from a log of what
+  each canvas drew (an init script over `fillText` and `fill`), colours from its pixels, and
+  WCAG's ratios are computed: the replay under the scale, the paused play button off the
+  picture, the marks' and the play button's contrast, one unit per axis and no label touching
+  another, the gather on a laptop's first screen (so the section takes at most 52% of the
+  window's height beside the sidebar), a phone's lines and touch targets. When the page's look
+  changes on purpose, change or add a check there.
 - **`web/dist` is emptied, not deleted**, on each build: `just serve` bind-mounts it, and a
   mount of a deleted directory serves 404s until the server restarts.
 - **Compute:** compile in the dev container; running what it builds on the host is fine (the

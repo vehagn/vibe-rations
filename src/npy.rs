@@ -35,6 +35,18 @@ fn header(shape: &[usize], len: usize) -> Result<Vec<u8>> {
         shape.iter().product::<usize>() == len,
         "shape {shape:?} doesn't fit {len} values"
     );
+    Ok(header_for(shape))
+}
+
+/// Bytes of the `.npy` file [`write`] writes for an array of `shape`: its header and four
+/// bytes a value. Counted in 64 bits, so a 32-bit build (WebAssembly) can plan files larger
+/// than it could hold.
+pub fn file_len(shape: &[usize]) -> u64 {
+    header_for(shape).len() as u64 + 4 * shape.iter().map(|&n| n as u64).product::<u64>()
+}
+
+/// [`header`] for any shape.
+fn header_for(shape: &[usize]) -> Vec<u8> {
     let dims: Vec<String> = shape.iter().map(usize::to_string).collect();
     let shape = if dims.len() == 1 {
         format!("({},)", dims[0])
@@ -48,7 +60,7 @@ fn header(shape: &[usize], len: usize) -> Result<Vec<u8>> {
     let mut bytes = b"\x93NUMPY\x01\x00".to_vec();
     bytes.extend((dict.len() as u16).to_le_bytes());
     bytes.extend(dict.as_bytes());
-    Ok(bytes)
+    bytes
 }
 
 /// Reads an array of float32 or float64 values, as float32.
@@ -59,23 +71,53 @@ pub fn read(path: &Path) -> Result<(Vec<usize>, Vec<f32>)> {
 /// An array of float32 or float64 values held in memory, as float32: its shape and values.
 pub fn parse(bytes: &[u8]) -> Result<(Vec<usize>, Vec<f32>)> {
     let h = parse_header(bytes)?;
-    let count: usize = h.shape.iter().product();
-    let data = &bytes[h.data_start..];
+    holds_all(&h, (bytes.len() - h.data_start) as u64)?;
+    Ok((h.shape, decode(&bytes[h.data_start..], h.wide)))
+}
+
+/// The shape of the array held in memory, its values not decoded: an error where [`parse`]
+/// would give one.
+pub fn shape_in(bytes: &[u8]) -> Result<Vec<usize>> {
+    let h = parse_header(bytes)?;
+    holds_all(&h, (bytes.len() - h.data_start) as u64)?;
+    Ok(h.shape)
+}
+
+/// The shape of the array in the file at `path`, from its header and its length, its values
+/// not read: an error where [`read`] would give one.
+pub fn shape_of(path: &Path) -> Result<Vec<usize>> {
+    let s = stream(path)?;
+    let len = fs::metadata(path)?.len();
+    let h = Header {
+        shape: s.shape,
+        wide: s.wide,
+        data_start: s.data_start,
+    };
+    holds_all(&h, len - h.data_start as u64)?;
+    Ok(h.shape)
+}
+
+/// Whether `data` bytes after the header are exactly the values it announces.
+fn holds_all(h: &Header, data: u64) -> Result<()> {
+    let count: u64 = h.shape.iter().map(|&n| n as u64).product();
     let width = if h.wide { 8 } else { 4 };
     ensure!(
-        data.len() == width * count,
+        data == width * count,
         "expected {count} float{} values",
         8 * width
     );
-    Ok((h.shape, decode(data, h.wide)))
+    Ok(())
 }
 
-/// An array read a piece at a time, as float32: for scanning files too large to hold.
-pub struct Stream {
+/// An array read a piece at a time, as float32: for scanning files too large to hold (or, in
+/// memory, [`stream_in`], too large to decode whole).
+pub struct Stream<R = BufReader<File>> {
     pub shape: Vec<usize>,
-    reader: BufReader<File>,
+    reader: R,
     wide: bool,
     left: usize,
+    /// Where the values start in the file.
+    data_start: usize,
 }
 
 /// Opens an array for reading in pieces.
@@ -106,10 +148,26 @@ pub fn stream(path: &Path) -> Result<Stream> {
         reader,
         wide: h.wide,
         left,
+        data_start: h.data_start,
     })
 }
 
-impl Stream {
+/// An array held in memory read a piece at a time, decoding no more than a piece: an error
+/// where [`parse`] would give one.
+pub fn stream_in(bytes: &[u8]) -> Result<Stream<&[u8]>> {
+    let h = parse_header(bytes)?;
+    holds_all(&h, (bytes.len() - h.data_start) as u64)?;
+    let left = h.shape.iter().product();
+    Ok(Stream {
+        shape: h.shape,
+        reader: &bytes[h.data_start..],
+        wide: h.wide,
+        left,
+        data_start: h.data_start,
+    })
+}
+
+impl<R: Read> Stream<R> {
     /// The next `max` values or fewer, into `out`; false once there are none left.
     pub fn next_chunk(&mut self, out: &mut Vec<f32>, max: usize) -> Result<bool> {
         out.clear();
@@ -229,6 +287,7 @@ mod tests {
             let header_len = u16::from_le_bytes([bytes[8], bytes[9]]) as usize;
             assert_eq!((10 + header_len) % 64, 0);
             assert_eq!(to_bytes(&shape, &data).unwrap(), bytes);
+            assert_eq!(file_len(&shape), bytes.len() as u64);
             assert_eq!(read(&path).unwrap(), (shape.clone(), data.clone()));
             // In pieces, the same values.
             let mut s = stream(&path).unwrap();

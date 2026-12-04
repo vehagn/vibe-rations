@@ -8,11 +8,19 @@ description: Set up and run a vibe-rations simulation - write the TOML configura
 ## 1. Start from an example
 
 Copy the closest of `examples/explosion.toml` (homogeneous half-space, explosion),
-`examples/layered.toml` (layers, double-couple earthquake) or `examples/sphere-inversion.toml`
-(two force shots and an `[inversion]` section, small enough to invert in a browser) into
-`out/` for experiments, or
+`examples/layered.toml` (layers, double-couple earthquake), `examples/sphere-inversion.toml`
+(two force shots and an `[inversion]` section, small enough to invert in a browser) or a 2D
+one, `examples/explosion-2d.toml` or `examples/layered-2d.toml` (`points = [nx, 1, nz]`,
+seconds to run) into `out/` for experiments, or
 into `examples/` for a new example (`tests/examples.rs` then requires it to set up without
-warnings). Every key is documented in `src/config.rs`; unknown keys are errors.
+warnings and to say what to watch for in a `# Look for:` paragraph of its first comment
+block, which the web page shows). Every key is documented in `src/config.rs`; unknown keys
+are errors.
+
+**In 2D** a trace's tail never ends, so the time-dispersion transform (the default) needs a
+record well past the last arrival that matters; the 2D examples set
+`remove_time_dispersion = false` instead, which steps at 0.3 of the limit (2.8 times the
+steps, cheap in 2D) and keeps the snapshots free of time error too.
 
 For a realistic model, `[model.files]` takes `.npy` arrays, (nz, ny, nx) or a section
 (nz, nx) repeated along y; `vibe-rations extrude` makes them from 2D SEG-Y sections.
@@ -24,7 +32,8 @@ Positions are metres from the first node; z points down; with `free_surface = tr
 
 ## 2. Size the grid
 
-Check these before running; `just in check <config>` prints all of them:
+Check these before running; `just in plan <config>` prints all of them without setting the
+run up, however large (`--json` for a program), and `just in check <config>` sets it up:
 
 - **Points per wavelength.** At the default (eighth order, optimised coefficients, time
   error removed), 3.5–4 for about 1% misfit after ten wavelengths (it warns below 3.5):
@@ -45,7 +54,9 @@ Check these before running; `just in check <config>` prints all of them:
   it there, accuracy collapses. Orders 12–16 with the transform and optimised coefficients
   are the most accurate per unit of compute: order 12 at 3.0 points per wavelength beats
   order 8 with Taylor coefficients at 4.6, for a quarter of the compute (README, "Accuracy").
-- **Cost:** `just in memory <config>` gives the memory part by part without building
+- **Cost:** `just in plan <config>` gives the memory of every way to run it (run, shots,
+  gradient by strategy, invert, the GPU's share) and the disk its outputs take, and
+  `just in memory <config>` one of them part by part, without building
   anything (add `--gradient` for a gradient run, which needs many times more: checkpoints
   and a replayed segment, about $42\sqrt N$ bytes per padded node for $N$ steps; `--invert`
   for an inversion, which adds L-BFGS's memory), and `run`/`check`/`gradient`/`invert`

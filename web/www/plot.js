@@ -3,13 +3,23 @@
 // Room around a plot for the tick labels: the y label sits left of them, and the last x label
 // reaches past the edge.
 export const MARGIN = { left: 74, right: 30, top: 10, bottom: 42 };
+// On a canvas as narrow as a phone's, less: the picture is what the screen is for.
+const NARROW = 520;
+export const NARROW_MARGIN = { left: 56, right: 22, top: 10, bottom: 40 };
+
+/// The room around a plot `width` pixels wide.
+export const marginFor = (width) => (width < NARROW ? NARROW_MARGIN : MARGIN);
 
 /// Makes a canvas as tall as an image of this aspect needs at its width, within limits, so
-/// there's no empty band under a wide section.
+/// there's no empty band under a wide section. Beside the sidebar (a laptop's screen, wider
+/// than 860 px) at most 52% of the window's height, so that the gather under it starts on the
+/// first screen (at 1440 × 900 its first third of a second, where the 2D explosion's hyperbola
+/// is); 65% when the pictures have the width to themselves.
 export function fitHeight(canvas, aspect) {
   const width = canvas.getBoundingClientRect().width;
-  const fit = (width - MARGIN.left - MARGIN.right) / aspect + MARGIN.top + MARGIN.bottom;
-  const max = Math.min(window.innerHeight * 0.65, 680);
+  const m = marginFor(width);
+  const fit = (width - m.left - m.right) / aspect + m.top + m.bottom;
+  const max = Math.min(window.innerHeight * (window.innerWidth > 860 ? 0.52 : 0.65), 680);
   canvas.style.height = `${Math.round(Math.max(180, Math.min(max, fit)))}px`;
 }
 
@@ -32,13 +42,16 @@ function prepare(canvas) {
   return { ctx, box, style, ink: style.getPropertyValue("--muted").trim() };
 }
 
-/// Draws `image` into `canvas` with axes. `x` and `y` are [first, last, label, format?]; with
-/// `aspect` (width / height) the image keeps its proportions.
-export function plot(canvas, image, { x, y, aspect, smooth, markers, format }) {
+/// Draws `image` into `canvas` with axes. `x` and `y` are [first, last, label, format?, from?]:
+/// ticks run from `from` (default `first`; a round number just before it, labelled at the
+/// edge) to `last`. With `aspect` (width / height) the image keeps its proportions. A
+/// `cursor`, a value along y, is marked by a dashed line across the image (a gather's time).
+export function plot(canvas, image, { x, y, aspect, smooth, markers, cursor }) {
   const p = prepare(canvas);
   if (!p) return;
   const { ctx, box, style, ink } = p;
-  const margin = MARGIN;
+  const margin = marginFor(box.width);
+  const narrow = margin !== MARGIN;
   let w = box.width - margin.left - margin.right;
   let h = box.height - margin.top - margin.bottom;
   if (aspect) {
@@ -55,49 +68,170 @@ export function plot(canvas, image, { x, y, aspect, smooth, markers, format }) {
   ctx.lineWidth = 1;
   ctx.strokeRect(left + 0.5, top + 0.5, w - 1, h - 1);
   ctx.fillStyle = ink;
-  ctx.font = `12px ${style.getPropertyValue("--font").trim()}`;
+  const size = narrow ? 11 : 12;
+  ctx.font = `${size}px ${style.getPropertyValue("--font").trim()}`;
 
-  const fx = x[3] ?? format;
-  const fy = y[3] ?? format;
-  const px = (v) => left + ((v - x[0]) / (x[1] - x[0] || 1)) * w;
-  const py = (v) => top + ((v - y[0]) / (y[1] - y[0] || 1)) * h;
+  const fx = x[3] ?? String;
+  const fy = y[3] ?? String;
+  // A tick before the first value sits at the edge.
+  const px = (v) => left + ((Math.max(v, x[0]) - x[0]) / (x[1] - x[0] || 1)) * w;
+  const py = (v) => top + ((Math.max(v, y[0]) - y[0]) / (y[1] - y[0] || 1)) * h;
   ctx.textAlign = "center";
   ctx.textBaseline = "top";
-  for (const t of ticks(x[0], x[1], Math.max(2, Math.floor(w / 85)))) {
+  // The x axis's labels, kept so the y axis's keep clear of them where the two start.
+  const taken = [];
+  // A format that gives "" leaves the tick out.
+  for (const t of ticks(x[4] ?? x[0], x[1], Math.max(2, Math.floor(w / 85)))) {
+    const label = fx(t);
+    if (label === "") continue;
     ctx.fillRect(px(t), top + h, 1, 4);
-    ctx.fillText(fx(t), px(t), top + h + 6);
+    ctx.fillText(label, px(t), top + h + 6);
+    const half = ctx.measureText(label).width / 2;
+    taken.push({ left: px(t) - half, right: px(t) + half, top: top + h + 6, bottom: top + h + 6 + size });
   }
-  ctx.fillText(x[2], left + w / 2, top + h + 24);
+  ctx.fillText(x[2], left + w / 2, top + h + (narrow ? 22 : 24));
   ctx.textAlign = "right";
   ctx.textBaseline = "middle";
-  for (const t of ticks(y[0], y[1], Math.max(2, Math.floor(h / 45)))) {
+  let widest = 0;
+  for (const t of ticks(y[4] ?? y[0], y[1], Math.max(2, Math.floor(h / 45)))) {
+    const label = fy(t);
+    if (label === "") continue;
     ctx.fillRect(left - 4, py(t), 4, 1);
-    ctx.fillText(fy(t), left - 7, py(t));
+    const width = ctx.measureText(label).width;
+    const box = { left: left - 7 - width, right: left - 7, top: py(t) - size / 2, bottom: py(t) + size / 2 };
+    if (taken.some((b) => overlap(b, box, 2))) continue; // the tick stays, unlabelled
+    ctx.fillText(label, left - 7, py(t));
+    widest = Math.max(widest, width);
   }
+  // Its title just left of its widest label, wherever the picture sits in the canvas.
   ctx.save();
-  ctx.translate(12, top + h / 2);
+  ctx.translate(Math.max(size / 2 + 2, left - 7 - widest - 8 - size / 2), top + h / 2);
   ctx.rotate(-Math.PI / 2);
   ctx.textAlign = "center";
   ctx.fillText(y[2], 0, 0);
   ctx.restore();
 
-  for (const m of markers) {
-    const [cx, cy] = [px(m.x), py(m.y)];
+  if (cursor !== undefined && cursor >= y[0] && cursor <= y[1]) {
+    const at = Math.round(py(cursor)) + 0.5;
+    ctx.save();
+    ctx.strokeStyle = style.getPropertyValue("--ink").trim();
+    ctx.lineWidth = 1.5;
+    ctx.setLineDash([6, 4]);
     ctx.beginPath();
-    if (m.kind === "source") {
-      star(ctx, cx, cy, 7, 3);
-      ctx.fillStyle = "#f5b400";
-    } else {
-      ctx.moveTo(cx - 4, cy - 5);
-      ctx.lineTo(cx + 4, cy - 5);
-      ctx.lineTo(cx, cy + 2);
-      ctx.closePath();
-      ctx.fillStyle = "#1f8a4c";
-    }
-    ctx.fill();
-    ctx.strokeStyle = "#ffffff";
+    ctx.moveTo(left, at);
+    ctx.lineTo(left + w, at);
     ctx.stroke();
+    ctx.restore();
   }
+
+  // Receivers closer than a mark's width merge into a band (71 across a phone's 186 px): every
+  // so many is drawn instead, the line's ends always. Sources go on top.
+  const placed = markers.map((m) => ({ ...m, x: px(m.x), y: py(m.y) }));
+  const receivers = spaced(
+    placed.filter((m) => m.kind === "receiver"),
+    MARK_GAP,
+  );
+  const panel = style.getPropertyValue("--panel").trim();
+  for (const m of [...receivers, ...placed.filter((m) => m.kind !== "receiver")]) {
+    ctx.save();
+    ctx.translate(m.x, m.y);
+    const path = new Path2D(MARKER[m.kind].path);
+    ctx.fillStyle = MARKER[m.kind].fill;
+    ctx.fill(path);
+    ctx.strokeStyle = MARKER[m.kind].stroke ?? panel;
+    ctx.lineWidth = 1;
+    ctx.stroke(path);
+    ctx.restore();
+  }
+}
+
+/// Whether two boxes {left, right, top, bottom} come within `gap` of each other.
+const overlap = (a, b, gap = 0) => a.left < b.right + gap && b.left < a.right + gap && a.top < b.bottom + gap && b.top < a.bottom + gap;
+
+/// An axis of lengths from 0 to `extent` metres, for plot(): its ticks bare numbers in one
+/// unit, kilometres from 2 km on, with the unit in its title ("x (km)", "depth (m)"), rather
+/// than "1000 m" beside "2 km" on one axis.
+export function lengthAxis(extent, name) {
+  const km = Math.abs(extent) >= 2000;
+  return [0, extent, `${name} (${km ? "km" : "m"})`, km ? (m) => `${+(m / 1000).toFixed(2)}` : (m) => `${+m.toFixed(1)}`];
+}
+
+/// The marks of sources and receivers, as SVG paths around the point marked, for the
+/// pictures and their key alike, with their outlines (null: the panel's colour). The source's
+/// yellow is 1.8:1 on a white picture, too faint alone (WCAG 1.4.11 asks 3:1 of a mark): its
+/// dark rim is 8:1 there and sets it off from any colour. Receivers are outlined in the
+/// panel's colour, which parts neighbours without the white edges that drew a white zigzag on
+/// a dark page. `box` is the view box the key draws each in: around the mark itself, so that
+/// the receivers' small triangle (above the point it marks) is as large as the star there and
+/// sits on its word's line.
+export const MARKER = {
+  source: { path: star(9, 4), fill: "#f5b400", stroke: "rgb(0 0 0 / 0.7)", box: "-10 -10 20 20" },
+  receiver: { path: "M-4 -5H4L0 2Z", fill: "#1f8a4c", stroke: null, box: "-5.5 -7 11 11" },
+};
+
+/// The least distance between the receivers drawn, in CSS pixels: a mark's width and a gap.
+export const MARK_GAP = 10;
+
+/// Of points {x, y} in a line's order, some at least `gap` apart, the first and last among
+/// them: along a line, evenly by index (every k-th, k from the typical spacing, spread so the
+/// last gap is like the others); otherwise (a grid, say) each that is that far from every one
+/// kept so far, in order. Points far enough apart all stay.
+export function spaced(points, gap) {
+  const n = points.length;
+  if (n < 3) return points;
+  const steps = points.slice(1).map((p, i) => Math.hypot(p.x - points[i].x, p.y - points[i].y)).sort((a, b) => a - b);
+  const k = Math.ceil(gap / Math.max(steps[Math.floor(steps.length / 2)], 1e-9));
+  if (k <= 1 && steps[0] >= gap) return points;
+  const m = Math.max(2, Math.floor((n - 1) / k) + 1);
+  const even = Array.from({ length: m }, (_, j) => points[Math.round((j * (n - 1)) / (m - 1))]);
+  const cells = new Cells(gap);
+  if (even.every((p) => cells.keep(p))) return even;
+  // Not a line: the first and last, then each in turn that has room.
+  const kept = new Cells(gap);
+  kept.keep(points[0]);
+  kept.keep(points[n - 1]);
+  return [points[0], ...points.slice(1, -1).filter((p) => kept.keep(p)), points[n - 1]];
+}
+
+/// Points kept in cells `size` wide, so that those near a point are found without looking at
+/// them all.
+class Cells {
+  constructor(size) {
+    this.size = size;
+    this.cells = new Map();
+  }
+
+  /// Keeps `p` unless one kept is nearer than `size`; whether it did.
+  keep(p) {
+    const [i, j] = [Math.floor(p.x / this.size), Math.floor(p.y / this.size)];
+    for (let di = -1; di <= 1; di++) {
+      for (let dj = -1; dj <= 1; dj++) {
+        for (const q of this.cells.get(`${i + di} ${j + dj}`) ?? []) if (Math.hypot(p.x - q.x, p.y - q.y) < this.size) return false;
+      }
+    }
+    const key = `${i} ${j}`;
+    this.cells.set(key, [...(this.cells.get(key) ?? []), p]);
+    return true;
+  }
+}
+
+/// A CSS gradient through a map's colours (lut(): RGBA, from -1 to +1), at `stops` of them.
+export function gradient(rgba, stops = 17) {
+  const n = rgba.length / 4;
+  const colours = Array.from({ length: stops }, (_, i) => {
+    const k = Math.round((i * (n - 1)) / (stops - 1)) * 4;
+    return `rgb(${rgba[k]} ${rgba[k + 1]} ${rgba[k + 2]}) ${((100 * i) / (stops - 1)).toFixed(2)}%`;
+  });
+  return `linear-gradient(to right, ${colours.join(", ")})`;
+}
+
+/// Paints a colour bar from a map's colours (lut(): RGBA, from -1 to +1) into a canvas a
+/// colour wide and a pixel high, which CSS stretches.
+export function colourBar(canvas, rgba) {
+  const n = rgba.length / 4;
+  canvas.width = n;
+  canvas.height = 1;
+  canvas.getContext("2d").putImageData(new ImageData(new Uint8ClampedArray(rgba), n, 1), 0, 0);
 }
 
 /// A line of `values` against their index from 0, on a logarithmic axis of share of the first
@@ -121,10 +255,13 @@ export function misfitChart(canvas, values) {
   ctx.font = `12px ${style.getPropertyValue("--font").trim()}`;
   ctx.textAlign = "right";
   ctx.textBaseline = "middle";
+  let widest = 0;
   for (let d = 0; d <= decades; d++) {
     const s = 10 ** -d;
+    const label = d === 0 ? "100%" : d <= 3 ? `${+(100 * s).toPrecision(1)}%` : `1e${2 - d}%`;
     ctx.fillRect(margin.left - 4, py(s), 4, 1);
-    ctx.fillText(d === 0 ? "100%" : d <= 3 ? `${+(100 * s).toPrecision(1)}%` : `1e${2 - d}%`, margin.left - 7, py(s));
+    ctx.fillText(label, margin.left - 7, py(s));
+    widest = Math.max(widest, ctx.measureText(label).width);
   }
   ctx.textAlign = "center";
   ctx.textBaseline = "top";
@@ -135,8 +272,9 @@ export function misfitChart(canvas, values) {
   }
   ctx.fillText("iteration", margin.left + w / 2, margin.top + h + 20);
   ctx.save();
-  ctx.translate(12, margin.top + h / 2);
+  ctx.translate(Math.max(8, margin.left - 7 - widest - 14), margin.top + h / 2);
   ctx.rotate(-Math.PI / 2);
+  ctx.textBaseline = "middle";
   ctx.fillText("misfit", 0, 0);
   ctx.restore();
   const accent = style.getPropertyValue("--accent").trim();
@@ -153,13 +291,31 @@ export function misfitChart(canvas, values) {
   }
 }
 
-function star(ctx, x, y, outer, inner) {
-  for (let i = 0; i < 10; i++) {
+/// A five-pointed star's SVG path around the origin.
+function star(outer, inner) {
+  const points = Array.from({ length: 10 }, (_, i) => {
     const r = i % 2 ? inner : outer;
     const a = (Math.PI / 5) * i - Math.PI / 2;
-    ctx[i ? "lineTo" : "moveTo"](x + r * Math.cos(a), y + r * Math.sin(a));
-  }
-  ctx.closePath();
+    return `${(r * Math.cos(a)).toFixed(2)} ${(r * Math.sin(a)).toFixed(2)}`;
+  });
+  return `M${points.join("L")}Z`;
+}
+
+/// The axes of a gather picture for a run's `info`: a column per receiver, numbered from 1 at
+/// its middle, and a row per sample from the first sample's time, each held until the next.
+/// The first sample comes half a step after 0, which is labelled at the top edge.
+export function gatherAxes({ receivers, first_sample_time: t0, sample_interval: dt, samples }) {
+  return {
+    x: [0.5, receivers + 0.5, "receiver", (v) => (Number.isInteger(v) ? String(v) : "")],
+    y: [t0, t0 + samples * dt, "time (s)", (v) => `${+v.toFixed(3)}`, t0 > 0 && t0 <= dt ? 0 : t0],
+  };
+}
+
+/// Width over height for a picture of extents `h` by `v`, kept between 1/20 and 20: a 2D
+/// grid's plane across y has no extent there, and shows as a strip.
+export function aspectOf(h, v) {
+  const ratio = h / v;
+  return Number.isNaN(ratio) ? 1 : Math.min(20, Math.max(1 / 20, ratio));
 }
 
 /// About `count` round numbers between `lo` and `hi`.

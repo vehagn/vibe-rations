@@ -3,11 +3,18 @@
 // carry on when the page is closed, and the page can attach to them again. So do inversions,
 // which are runs of their own (kind=inversion) that the server steps a unit at a time.
 
+import { files } from "./files.js";
+
 const POLL_MS = 200;
 // With live pictures off: progress only, and seldom. The server sees nobody asking for
 // pictures and runs the run headless, in longer chunks.
 const HEADLESS_POLL_MS = 2000;
+// Following a run through a lost connection: tries again after 0.5, 1, 2, 4, 8, then every
+// 10 s, for as long as it takes; an answer the server gives ends it.
+const RETRY_MS = 500;
+const MAX_RETRY_MS = 10_000;
 
+/// A request; an answer other than 2xx throws an Error with the server's message and `status`.
 async function call(method, path, body) {
   const response = await fetch(path, { method, body });
   if (!response.ok) {
@@ -16,13 +23,25 @@ async function call(method, path, body) {
     try {
       message = JSON.parse(text).error ?? text;
     } catch {}
-    throw new Error(message || `${response.status} ${response.statusText}`);
+    throw Object.assign(new Error(message || `${response.status} ${response.statusText}`), { status: response.status });
   }
   return response;
 }
 
+/// Whether a request failed for want of a connection (fetch's TypeError) or a gateway's (a
+/// tunnel's) answer for one, rather than with the server's answer: worth trying again.
+export const transient = (e) => e instanceof TypeError || [502, 503, 504].includes(e?.status);
+
+/// How long to wait before the `n`th try again (from 1).
+export const backoff = (n) => Math.min(MAX_RETRY_MS, RETRY_MS * 2 ** (n - 1));
+
+const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+
 const json = async (method, path, body) => (await call(method, path, body)).json();
 const run = (id, rest = "") => `/api/runs/${encodeURIComponent(id)}${rest}`;
+/// Deletes a run, without waiting: nothing follows from the answer, which is read all the
+/// same, so the browser doesn't drop the request on its way.
+const remove = (id) => json("DELETE", run(id)).catch(() => {});
 
 export class RemoteSolver {
   constructor() {
@@ -33,12 +52,22 @@ export class RemoteSolver {
     this.unstarted = false;
     this.polling = false;
     this.stopped = false;
-    this.view = { field: "vz", plane: "xz", index: 0, gain: 1, gather: null, gatherRows: 600 };
+    this.view = { field: "vz", plane: "xz", index: 0, gain: 1, gather: null, gatherRows: 600, map: "classic" };
     this.live = true;
     // The inversion this page follows, and how it looks at it.
     this.inversion = null;
     this.following = false;
-    this.inversionView = { parameter: "vs", show: "update", plane: "xz", index: 0, gain: 1 };
+    this.inversionView = { parameter: "vs", show: "update", plane: "xz", index: 0, gain: 1, map: "classic" };
+    // Run and pause requests, one after the other, so that the server sees them in the
+    // page's order: quick presses would otherwise cross on the way and be refused.
+    this.controls = Promise.resolve();
+    // Run, pause and load requests begun or ended so far, and those on their way: a status
+    // asked for while one was on its way, or answered after one began, may say what the run
+    // was before it, and is not reported (`fresh`).
+    this.changes = 0;
+    this.pending = 0;
+    // A poll asked for while one was ending: it polls once more.
+    this.pollAgain = false;
     this.ready();
   }
 
@@ -66,12 +95,57 @@ export class RemoteSolver {
       inversionView: this.setInversionView,
       modelNpy: this.modelNpy,
     }[message.type];
-    handler?.call(this, message);
+    if (message.type === "run" || message.type === "pause") {
+      // For the run there is when the page asks: a load meanwhile replaces it.
+      const request = { ...message, run: this.id };
+      this.controls = this.controls.then(() => handler.call(this, request));
+    } else {
+      handler?.call(this, message);
+    }
   }
 
   terminate() {
     this.stopped = true;
     this.forget();
+  }
+
+  /// Sends a run or pause request, counted in `changes` and `pending` while it is on its way.
+  async changing(request) {
+    this.changes += 1;
+    this.pending += 1;
+    try {
+      return await request();
+    } finally {
+      this.pending -= 1;
+      this.changes += 1;
+    }
+  }
+
+  /// A mark to take before asking for a status, for `fresh`: none while a run or pause
+  /// request is on its way, since the server may answer either side of it.
+  mark() {
+    return this.pending ? null : this.changes;
+  }
+
+  /// Whether a status of run `id`, asked for at `mark`, is still the latest word on it: this
+  /// solver still follows that run, and no run, pause or load request began or ended since.
+  fresh(id, mark) {
+    return !this.stopped && this.id === id && mark !== null && mark === this.changes;
+  }
+
+  /// Tries `request` again, saying "reconnecting" and backing off, while the connection is
+  /// lost and `going()`; the server's own answers, and other errors, throw.
+  async retrying(request, going) {
+    for (let failures = 1; ; failures++) {
+      try {
+        return await request();
+      } catch (e) {
+        if (!transient(e) || !going()) throw e;
+        this.send({ type: "reconnecting", message: String(e?.message ?? e), attempt: failures });
+        await sleep(backoff(failures));
+        if (!going()) throw e;
+      }
+    }
   }
 
   async ready() {
@@ -85,30 +159,29 @@ export class RemoteSolver {
 
   /// Deletes the run this page set up if it never ran, so trying configurations leaves nothing.
   forget() {
-    if (this.id && this.unstarted) call("DELETE", run(this.id)).catch(() => {});
+    if (this.id && this.unstarted) remove(this.id);
     this.id = null;
     this.unstarted = false;
   }
 
   async load({ toml, name }) {
     this.forget();
+    this.changes += 1;
     // A newer load replaces this one: it deletes the run this one set up, or this one does,
     // and nothing is reported for it.
     const mine = (this.loads = (this.loads ?? 0) + 1);
     const replaced = () => mine !== this.loads;
     try {
       const created = await json("POST", `/api/runs?name=${encodeURIComponent(name ?? "page.toml")}`, toml);
-      if (replaced()) return call("DELETE", run(created.id)).catch(() => {});
+      if (replaced()) return remove(created.id);
       this.id = created.id;
       this.unstarted = true;
-      // The model files it names, from beside the examples, as the browser's solver takes them.
+      // The model files it names, as the browser's solver takes them (files.js: the
+      // visitor's, or fetched from beside the examples).
       for (const name of created.needs) {
-        const response = await fetch(new URL(name, new URL("examples/", location)));
-        if (!response.ok) {
-          throw new Error(`fetching the model file ${name}: ${response.status} ${response.statusText}`);
-        }
+        const bytes = await files.get(name);
         const path = name.split("/").map(encodeURIComponent).join("/");
-        await call("PUT", run(created.id, `/files/${path}`), await response.blob());
+        await call("PUT", run(created.id, `/files/${path}`), bytes);
       }
       const s = await json("POST", run(created.id, "/start?paused=true"));
       if (replaced()) return;
@@ -128,54 +201,87 @@ export class RemoteSolver {
       if (!s.info) throw new Error("that run hasn't been set up yet");
       if (s.kind === "inversion") return await this.attachInversion(s);
       this.forget();
+      this.changes += 1;
       this.id = id;
       const toml = await (await call("GET", run(id, "/config"))).text();
+      if (this.id !== id) return;
       this.send({ type: "loaded", info: s.info, id, toml, name: s.name });
-      await this.report(s);
+      await this.report(s, { run: id });
       if (s.phase === "running") this.poll();
     } catch (e) {
       this.fail("load", e);
     }
   }
 
-  async resume() {
-    if (!this.id) return;
+  // `id` comes back on the state that answers, as from worker.js; `run` is the run there was
+  // when the page asked. Through a lost connection the request waits and tries again: the
+  // page shows "Reconnecting…" meanwhile, and the answer once the server has it.
+  async resume({ id, run: of }) {
+    const replaced = () => this.stopped || this.id !== of;
+    if (!of || replaced()) return this.send({ type: "state", running: false, id });
     try {
-      await json("POST", run(this.id, "/resume"));
+      await this.changing(() => this.retrying(() => json("POST", run(of, "/resume")), () => !replaced()));
+      if (replaced()) return this.send({ type: "state", running: false, id });
       this.unstarted = false;
-      this.send({ type: "state", running: true });
+      this.send({ type: "state", running: true, id });
       this.poll();
     } catch (e) {
+      // A run replaced meanwhile isn't running.
+      if (replaced()) return this.send({ type: "state", running: false, id });
+      // Not paused (409): someone else ran it, or it has ended. Say how it is.
+      if (e.status === 409) return this.answer(id, of);
+      this.send({ type: "state", running: false, id });
       this.fail("run", e);
     }
   }
 
-  async pause() {
-    if (!this.id) return;
+  async pause({ id, run: of }) {
+    const replaced = () => this.stopped || this.id !== of;
+    if (!of || replaced()) return this.send({ type: "state", running: false, id });
     try {
-      await json("POST", run(this.id, "/pause"));
-    } catch {}
+      await this.changing(() => this.retrying(() => json("POST", run(of, "/pause")), () => !replaced()));
+      this.send({ type: "state", running: false, id });
+    } catch (e) {
+      if (replaced()) return this.send({ type: "state", running: false, id });
+      // Not running (409): say how it is.
+      await this.answer(id, of);
+    }
+  }
+
+  /// Answers run or pause request `id` with the state of run `of` on the server.
+  async answer(id, of) {
+    try {
+      const s = await this.retrying(() => json("GET", run(of)), () => !this.stopped && this.id === of);
+      this.unstarted &&= s.phase === "paused" && s.step === 0;
+      await this.report(s, { request: id, run: of });
+      if (s.phase === "running") this.poll();
+    } catch (e) {
+      this.send({ type: "state", running: false, id });
+      if (!this.stopped && this.id === of) this.fail("run", e);
+    }
   }
 
   async setView({ view }) {
     this.view = { ...this.view, ...view };
-    if (this.id && !this.polling) {
-      try {
-        await this.frame(await json("GET", run(this.id)));
-      } catch (e) {
-        this.fail("view", e);
-      }
-    }
+    await this.redraw();
   }
 
   async setLive({ on }) {
     this.live = on;
-    if (on && this.id && !this.polling) {
-      try {
-        await this.frame(await json("GET", run(this.id)));
-      } catch (e) {
-        this.fail("view", e);
-      }
+    if (on) await this.redraw();
+  }
+
+  /// Draws the run as it is now, unless the poll does.
+  async redraw() {
+    const id = this.id;
+    if (!id || this.polling) return;
+    try {
+      await this.frame(await json("GET", run(id)), () => !this.stopped && this.id === id);
+    } catch (e) {
+      // The connection went while a poll has begun following the run (it was resumed): the
+      // poll says it is reconnecting, and its next picture draws the view.
+      if (transient(e) && this.polling) return;
+      if (!this.stopped && this.id === id) this.fail("view", e);
     }
   }
 
@@ -241,7 +347,7 @@ export class RemoteSolver {
 
   async setInversionView({ view }) {
     this.inversionView = { ...this.inversionView, ...view };
-    if (this.inversion && !this.following) await this.inversionFrame();
+    if (this.inversion && !this.following) await this.inversionFrame(this.inversion);
   }
 
   async modelNpy({ parameter }) {
@@ -259,12 +365,11 @@ export class RemoteSolver {
     this.following = true;
     const id = this.inversion;
     try {
-      while (!this.stopped && this.inversion === id) {
-        const s = await json("GET", run(id));
-        const ongoing = await this.reportInversion(s);
-        if (!ongoing) break;
-        await new Promise((resolve) => setTimeout(resolve, 1000));
-      }
+      await this.follow(
+        () => !this.stopped && this.inversion === id,
+        async () => this.reportInversion(await json("GET", run(id))),
+        () => 1000,
+      );
     } catch (e) {
       this.fail("invert", e);
     } finally {
@@ -272,79 +377,124 @@ export class RemoteSolver {
     }
   }
 
+  /// Calls `report` (which says whether to go on) every `wait()` ms while `going()`, through
+  /// a lost connection: it says "reconnecting" and tries again, backing off, until the server
+  /// answers. Any other error ends it.
+  async follow(going, report, wait) {
+    let failures = 0;
+    while (going()) {
+      try {
+        const ongoing = await report();
+        failures = 0;
+        if (!ongoing) return;
+        await sleep(wait());
+      } catch (e) {
+        if (!transient(e)) throw e;
+        failures += 1;
+        this.send({ type: "reconnecting", message: String(e?.message ?? e), attempt: failures });
+        await sleep(backoff(failures));
+      }
+    }
+  }
+
   /// Sends an inversion's status and picture; whether it is still running.
   async reportInversion(s) {
     const running = s.phase === "running";
     this.send({ type: "inversion", id: s.id, status: s.inversion, running });
-    await this.inversionFrame();
+    await this.inversionFrame(s.id);
     if (s.phase === "failed" || s.phase === "interrupted") this.fail("invert", s.error ?? s.phase);
     return running;
   }
 
-  async inversionFrame() {
+  /// A picture of inversion `id`, unless another has replaced it meanwhile.
+  async inversionFrame(id) {
     const v = this.inversionView;
-    const query = new URLSearchParams({ parameter: v.parameter, show: v.show, plane: v.plane, index: v.index, gain: v.gain });
+    const query = new URLSearchParams({ parameter: v.parameter, show: v.show, plane: v.plane, index: v.index, gain: v.gain, map: v.map });
     try {
-      const response = await call("GET", run(this.inversion, `/model?${query}`));
+      const response = await call("GET", run(id, `/model?${query}`));
       const clip = Number(response.headers.get("X-Clip"));
       const low = Number(response.headers.get("X-Low"));
-      this.send({ type: "inversionFrame", section: await bitmap(response), clip, low });
+      const section = await bitmap(response);
+      if (this.inversion !== id) return close([section]);
+      this.send({ type: "inversionFrame", section, clip, low });
     } catch (e) {
-      this.send({ type: "inversionFrame", section: null, note: String(e?.message ?? e) });
+      if (this.inversion === id) this.send({ type: "inversionFrame", section: null, note: String(e?.message ?? e) });
     }
   }
 
-  /// Follows the run while it runs, a picture at a time.
+  /// Follows the run while it runs, a picture at a time. Asked while it is ending (a run
+  /// resumed as the status it had read said paused), it follows the run once more.
   async poll() {
-    if (this.polling) return;
+    if (this.polling) {
+      this.pollAgain = true;
+      return;
+    }
     this.polling = true;
-    const id = this.id;
+    let id;
     try {
-      while (!this.stopped && this.id === id) {
-        const s = await json("GET", run(id));
-        const ongoing = await this.report(s);
-        if (!ongoing) break;
-        await new Promise((resolve) => setTimeout(resolve, this.live ? POLL_MS : HEADLESS_POLL_MS));
-      }
+      do {
+        this.pollAgain = false;
+        id = this.id;
+        await this.follow(
+          () => !this.stopped && this.id === id,
+          async () => {
+            const mark = this.mark();
+            return this.report(await json("GET", run(id)), { run: id, mark });
+          },
+          () => (this.live ? POLL_MS : HEADLESS_POLL_MS),
+        );
+      } while (this.pollAgain && !this.stopped && this.id);
     } catch (e) {
-      this.fail("run", e);
+      if (!this.stopped && this.id === id) this.fail("run", e);
     } finally {
       this.polling = false;
     }
   }
 
-  /// Sends the progress (and pictures) and the state for status `s`; whether it is still going.
-  async report(s) {
-    if (s.live || !this.live) await this.frame(s);
+  /// Sends the progress (and pictures) and the state for status `s` of run `run`, answering
+  /// request `request` if given; whether it is still going. A status that is no longer the
+  /// latest word (`mark`, as `fresh` takes it), or of a run since replaced, sends nothing:
+  /// following goes on, and the next status says how the run is.
+  async report(s, { request, run: of = this.id, mark } = {}) {
+    const current = () => (mark === undefined ? !this.stopped && this.id === of : this.fresh(of, mark));
+    if (!current()) return true;
+    if (s.live || !this.live) await this.frame(s, current, of);
+    if (!current()) return true;
     const running = s.phase === "running";
-    this.send({ type: "state", running, done: s.phase === "done" });
+    this.send({ type: "state", running, done: s.phase === "done", ...(request === undefined ? {} : { id: request }) });
     if (s.phase === "failed" || s.phase === "interrupted") this.fail("run", s.error ?? s.phase);
     return running;
   }
 
-  async frame(s) {
+  /// Sends status `s`'s progress, and the pictures if they are live, of run `of`, while
+  /// `current()`: checked after every request, so a frame of a run replaced meanwhile, or of
+  /// a status since out of date, isn't sent.
+  async frame(s, current, of = this.id) {
     const progress = { type: "frame", step: s.step, totalSteps: s.total_steps, time: s.time, speed: s.speed };
-    if (!this.live) return this.send({ ...progress, section: null, gather: null });
+    if (!this.live) return current() && this.send({ ...progress, section: null, gather: null });
     const v = this.view;
-    const query = new URLSearchParams({ field: v.field, plane: v.plane, index: v.index, gain: v.gain });
-    const section = await call("GET", run(this.id, `/section?${query}`));
-    const clip = Number(section.headers.get("X-Clip"));
-    const message = {
-      type: "frame",
-      step: s.step,
-      totalSteps: s.total_steps,
-      time: s.time,
-      speed: s.speed,
-      section: await bitmap(section),
-      clip,
-      gather: null,
-    };
-    if (v.gather) {
-      const g = await call("GET", run(this.id, `/gather?component=${v.gather}&rows=${v.gatherRows}`));
-      message.gather = await bitmap(g);
+    const query = new URLSearchParams({ field: v.field, plane: v.plane, index: v.index, gain: v.gain, map: v.map });
+    const response = await call("GET", run(of, `/section?${query}`));
+    if (!current()) return;
+    const section = await bitmap(response);
+    let gather = null;
+    try {
+      if (v.gather && current()) {
+        const query = new URLSearchParams({ component: v.gather, rows: v.gatherRows, map: v.map });
+        gather = await bitmap(await call("GET", run(of, `/gather?${query}`)));
+      }
+    } catch (e) {
+      close([section]);
+      throw e;
     }
-    this.send(message);
+    if (!current()) return close([section, gather]);
+    this.send({ ...progress, view: v, section, clip: Number(response.headers.get("X-Clip")), gather });
   }
+}
+
+/// Closes the bitmaps of pictures that won't be sent.
+function close(pictures) {
+  for (const p of pictures) p?.bitmap.close();
 }
 
 async function bitmap(response) {
