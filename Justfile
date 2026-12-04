@@ -1,5 +1,5 @@
-# Recipes run inside the dev container, except `dev`, `in`, `serve` and the remote ones
-# (`remote-up`, `remote-update`, `tunnel`), which run on the host. `web-test` and `web-e2e`
+# Recipes run inside the dev container, except `dev`, `in`, `serve`, `release` and the remote
+# ones (`remote-up`, `remote-update`, `tunnel`), which run on the host. `web-test` and `web-e2e`
 # need Node 22 (and Playwright), which the dev container hasn't got: run them where those are.
 #
 # The container engine for `just dev` and `just in`, e.g. ENGINE=podman. Any Compose
@@ -182,7 +182,7 @@ lint: pins
 # The versions pinned in several files must agree: the wasm-bindgen crate and CLI, the nightly
 # for the threaded web build, static-web-server's image, and the Playwright that CI installs
 # and the docs tell you to. A mismatch builds a page that fails at run time, or a different
-# one in each place.
+# one in each place. So must the two crates' own version, which `just release` sets.
 [private]
 pins:
     #!/usr/bin/env bash
@@ -212,6 +212,7 @@ pins:
     agree static-web-server 'static-web-server:[0-9][0-9.]*' web/Containerfile Justfile
     agree playwright 'playwright@[0-9]+(\.[0-9]+)*' \
       .github/workflows/ci.yaml Justfile README.md web/e2e/lib.mjs .claude/skills/web-app/SKILL.md
+    agree crate '^version = "[0-9][0-9A-Za-z.+-]*' Cargo.toml web/Cargo.toml
     exit $status
 
 # Formats the code.
@@ -266,6 +267,65 @@ serve port="8088":
       -v "{{ justfile_directory() }}/web/sws.toml:/etc/sws.toml:ro" \
       -e SERVER_CONFIG_FILE=/etc/sws.toml \
       ghcr.io/static-web-server/static-web-server:2.44.3
+
+# Releases main as it is on GitHub: sets the version in both crates and commits that, then
+# makes a signed tag whose message is the release's notes, the changes since the last
+# release, a line for each pull request, opened in your editor to tidy. It then pushes, and
+# the Publish workflow builds both images under the version and makes the GitHub release
+# from the notes. A version with a suffix, such as 1.0.0-rc.1, is a pre-release.
+[doc("On the host: release a version, e.g. `just release 0.2.0`")]
+[group("release")]
+release version:
+    #!/usr/bin/env bash
+    set -euo pipefail
+    version="{{ trim_start_match(version, "v") }}"
+    tag="v$version"
+    [[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?$ ]] \
+      || { echo "not a version: $version (want e.g. 0.2.0)" >&2; exit 1; }
+    [[ "$(git branch --show-current)" == main ]] || { echo "check out main first" >&2; exit 1; }
+    [[ -z "$(git status --porcelain)" ]] || { echo "commit or stash your changes first" >&2; exit 1; }
+    git fetch --quiet --tags origin main
+    # Only what is merged: a commit of your own on main would reach it without a pull request.
+    [[ "$(git rev-parse HEAD)" == "$(git rev-parse origin/main)" ]] \
+      || { echo "main isn't origin/main: pull, or merge your commits through a pull request" >&2; exit 1; }
+    ! git rev-parse --quiet --verify "refs/tags/$tag" >/dev/null || { echo "$tag already exists" >&2; exit 1; }
+    current=$(sed -n 's/^version = "\(.*\)"$/\1/p' Cargo.toml | head -n1)
+    if [[ "$current" != "$version" ]]; then
+      # Both crates carry the release's version (`just lint` checks that they agree).
+      for file in Cargo.toml web/Cargo.toml; do
+        perl -pi -e 's/^version = "[^"]*"/version = "'"$version"'"/ if /^version = / && !$done++' "$file"
+      done
+      perl -0pi -e 's/(name = "vibe-rations(?:-web)?"\nversion = )"[^"]*"/$1"'"$version"'"/g' Cargo.lock
+      git commit --quiet --message "chore: release $tag" -- Cargo.toml web/Cargo.toml Cargo.lock
+      echo "Set the version: $current → $version"
+    fi
+    # The notes: what changed since the last release, oldest first, a line for each pull
+    # request merged (and each commit made on main itself), without the commits that only
+    # set a version.
+    notes=$(mktemp) && trap 'rm -f "$notes"' EXIT
+    previous=$(git describe --tags --abbrev=0 --match 'v*' 2>/dev/null || true)
+    {
+      echo "vibe-rations $version"
+      echo
+      echo "## Changes${previous:+ since $previous}"
+      echo
+      git log --reverse --first-parent --format='- %s' ${previous:+"$previous.."}HEAD \
+        | grep -v '^- chore: release v' || echo "- Nothing but the version."
+    } > "$notes"
+    # `--edit` opens them to tidy; `--cleanup=verbatim` keeps the headings, which start with
+    # the # git would take for a comment.
+    git tag --sign --edit --cleanup=verbatim --file "$notes" "$tag"
+    git --no-pager log --oneline --decorate -1
+    read -rp "Push main and $tag to origin? [y/N] " answer
+    if [[ "$answer" == [yY] ]]; then
+      git push --atomic origin main "$tag"
+      repo=$(git remote get-url origin | sed -E 's#^(git@github\.com:|https://github\.com/)##; s#\.git$##')
+      echo "The Publish workflow now builds the images under $tag and makes the release:"
+      echo "  https://github.com/$repo/actions/workflows/publish.yaml"
+      echo "  https://github.com/$repo/releases/tag/$tag (once it is done)"
+    else
+      echo "Not pushed. Later: git push --atomic origin main $tag"
+    fi
 
 # Run a simulation, e.g. `just run examples/explosion.toml`
 [group("simulate")]
