@@ -6635,9 +6635,10 @@ lines are physical at 8 Hz, and what the 32 Hz picture on 10 m shows is numerica
 
 **Reproduce:** `just hessian-poster trials_inclusion` (11 minutes on four cloud cores), or
 the report's `hessian/inclusion`.
+
 ## 2026-12-04 — Local error bars on Gullfaks's section
 
-**Question.** The previous entry's windows on Gullfaks: the same error bars, and is 384
+**Question.** The windows of "Local error bars on Marmousi2's section" on Gullfaks: the same error bars, and is 384
 products enough when the halo holds tens of thousands of unknowns?
 
 **Method.** As for Marmousi2 (`just section-posterior gullfaks_<depth>`), on the
