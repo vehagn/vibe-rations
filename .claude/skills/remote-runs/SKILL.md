@@ -1,6 +1,6 @@
 ---
 name: remote-runs
-description: Run vibe-rations simulations on another machine - `vibe-rations serve` there, `run --remote`/`remote` on the command line, the web page served by the server. Use when starting, following, debugging or changing remote runs, the run server's HTTP API (src/server.rs), its client (src/remote.rs), web/www/remote.js, or the solver image (Containerfile, solver.yaml).
+description: Run vibe-rations simulations on another machine - `vibe-rations serve` there, `run --remote`/`remote` on the command line, the web page served by the server. Use when starting, following, debugging or changing remote runs, the run server's HTTP API (src/server.rs), its client (src/remote.rs), web/www/remote.js, or the solver image (Containerfile, publish.yaml).
 ---
 
 # Remote runs

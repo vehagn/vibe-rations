@@ -31,6 +31,7 @@ opens a shell there instead.
 | `just plan <config>` | Plan a simulation without setting it up: time step, accuracy, warnings, the memory of each way to run it, its disk (`--json`: `memory::Preview`) | instant |
 | `just check <config>` / `just run <config>` | Set up / run a simulation | |
 | `just memory <config>` | The memory a run needs, part by part, without building it (`--gradient`, `--invert`: those runs') | instant |
+| `just release <version>` | On the host, from `main` as it is on GitHub: set the version, tag it with the notes, push; the Publish workflow then publishes both images under it and makes the GitHub release | |
 | `just remote-up <host>` / `just tunnel <host>` | On the host: start `vibe-rations serve` on a remote machine (Docker), and forward port 8089 to it | |
 | `just gradient <config> <observed>` | Misfit gradient for vp, vs, ρ against observed traces (`--reconstruct`: rebuild the forward field backwards; `--surface`: inside a surface, approximately) | |
 | `just invert <config>` | L-BFGS inversion as the configuration's `[inversion]` says | |
@@ -139,8 +140,9 @@ docs/
 deploy/kubernetes/  Deployment, Service, HTTPRoute (Kustomize)
 deploy/simulation-host/  setup.sh for a Debian machine that runs simulations, and the record of
                  gauss, the one it was written for
-.github/workflows/  ci.yaml (`just ci`; `just web-e2e` when the page or solver changes), web.yaml
-                 and solver.yaml (build and push the images)
+.github/workflows/  ci.yaml (`just ci`; `just web-e2e` when the page or solver changes),
+                 publish.yaml (build and push both images; on a tag from `just release`, the
+                 GitHub release once both are pushed)
 tests/
   physics.rs     whole simulations: analytic solutions, layers, reciprocity, stability
   accuracy.rs    the stencil-order study, Lamb's problem on finer grids and the free surface's
@@ -203,6 +205,16 @@ examples/        annotated configurations; the marmousi2 ones need `just marmous
 Decisions and lessons, newest first. Add to them when you learn something the code
 doesn't show.
 
+- **Releases** (`just release <version>`, `.github/workflows/publish.yaml`, 2026-12-04),
+  after the maintainer's Innby: on the host, from `main` as it is on GitHub (a commit of
+  one's own would reach `main` without a pull request, so the recipe refuses it), the
+  version set in both crates (`just lint` checks they agree, and the images' job refuses a
+  tag that names another), and a signed tag whose message is the notes, a line per
+  first-parent commit, so each merged pull request is one line. Both images build in one
+  workflow so the release can come last: one that's there has both images. `latest`
+  follows `main`, as in Innby, not the newest release; metadata-action would hand it to a
+  release tag, hence `flavor: latest=false`. The deployment (`deploy/kubernetes`) runs the
+  page's image alone.
 - **Count bytes in 64 bits: the browser's WebAssembly is 32-bit** (found 2026-12-01 making
   `memory::preview`). `usize` is 4 bytes there, and release builds wrap on overflow, silently.
   `gradient::reconstruction_segment` chose a gradient run's segment length from sums of bytes
