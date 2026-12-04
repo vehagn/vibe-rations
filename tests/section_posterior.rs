@@ -23,9 +23,10 @@
 //! `corr-<η%>-<p>-<q>.npy`); and `posterior.json`: the window's mean standard deviation over the
 //! prior's and same-node correlations, and what the posterior's mean recovers of a change
 //! shaped as the prior's correlation at the window's centre, with its cross-talk, at every
-//! noise level. `SECTION_QUICK=1` takes two blocks and the window alone; `SECTION_HALOS`
-//! (metres, comma-separated) picks the halos; with `POSTERIOR_RANK` set the directories end in
-//! `-r<cap>`. `POSTERIOR_DEVICE` works as for the disk.
+//! noise level, with the section's grid, time step and band. `SECTION_QUICK=1` takes two
+//! blocks and the window alone; `SECTION_HALOS` (metres, comma-separated) picks the halos;
+//! with `POSTERIOR_RANK` set the directories end in `-r<cap>`. `POSTERIOR_DEVICE` works as for
+//! the disk.
 
 use std::fs::{self, File};
 use std::io::Write;
@@ -437,6 +438,11 @@ fn local(section: &str, depth: f64) {
             "seconds": clock.elapsed().as_secs_f64(),
             "shots": inversion.shots.len(),
             "receivers": s.receivers,
+            "spacing": h,
+            "points": [s.cfg.grid.points[0], s.cfg.grid.points[2]],
+            "dt": inversion.shots[0].config.time.dt,
+            "duration": s.cfg.time.duration,
+            "band": s.band,
             "threads": rayon::current_num_threads(),
             "device": match compute() {
                 Compute::Cpu => "CPU".to_string(),
