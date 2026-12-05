@@ -1,0 +1,82 @@
+{
+  "experiment": "hessian/posterior-gullfaks",
+  "title": "Local error bars from the Hessian: Gullfaks",
+  "tier": "heavy",
+  "commit": "6a46314510c898b9ccda17bba597f98fcf4a2656",
+  "commit_date": "2026-12-04T15:36:39Z",
+  "dirty": [],
+  "sources": {
+    "src": "c34adef81ffa77caa8da7daeee723bbc5979aaf0",
+    "Cargo.toml": "ba6a5938932989d0bd44503b44c3337394835fd5",
+    "Cargo.lock": "baae44c805479602680493328009c714cf16981e",
+    "rust-toolchain.toml": "16b999867609bbdf6a9de66fae29f9460fc9ec8b",
+    "report/experiments/hessian/posterior-gullfaks.toml": "a576e27f49a0f9ee373e47c5751c686bf9aae81c",
+    "tests/section_posterior.rs": "556137f7276a4ea389765654dcebddc5cbd2936e",
+    "tests/posterior": "b5c3331f0bbc88300d051aff8f07f5cda8183283",
+    "report/experiments/hessian/section_posterior.py": "f5150fa73a73f834900de2c61f1fb5942cdd7d11",
+    "report/reportlib": "33025e56347e91e721448b667d40a67e87b3cabf"
+  },
+  "date": "2026-12-05T06:47:15Z",
+  "machine": {
+    "label": "M1 Max",
+    "cpu": "Apple M1 Max",
+    "architecture": "arm64",
+    "threads": 10,
+    "memory_gib": 32.0,
+    "system": "Darwin 27.2.0"
+  },
+  "toolchain": "rustc 1.99.1 (58cf8f9c3 2026-10-13)",
+  "commands": [
+    {
+      "run": "python3 report/experiments/hessian/section_posterior.py run report/build/raw/hessian/posterior-gullfaks gullfaks 0",
+      "seconds": 54443.7
+    },
+    {
+      "run": "python3 report/experiments/hessian/section_posterior.py reduce report/build/raw/hessian/posterior-gullfaks report/data/hessian/posterior-gullfaks gullfaks",
+      "seconds": 0.1
+    }
+  ],
+  "seconds": 54443.8,
+  "files": {
+    "profile-1500-0.csv": {
+      "bytes": 1555,
+      "sha256": "599fd80017540d2eaf95faeb163ff94300c6474633affe2577c3a44c9feb4c59"
+    },
+    "profile-1500-1000.csv": {
+      "bytes": 1546,
+      "sha256": "3b182e21646669be1604a0ef9bf979ce8b57327c2507df0e13d75b1918a49959"
+    },
+    "profile-1500-1500.csv": {
+      "bytes": 1540,
+      "sha256": "372a275813eebf533e31b4a6525974f81086975b02d2487364888175d8a847dd"
+    },
+    "profile-2250-0.csv": {
+      "bytes": 1639,
+      "sha256": "b04bb40004ac747e2418f39f49d5840dc8cb7673a68a0a76818bb4e612e953d2"
+    },
+    "profile-2250-1000.csv": {
+      "bytes": 1616,
+      "sha256": "85b9d1e765cf65ada43c6dfe19915418c01f62cbc688a1644668d733624c30b5"
+    },
+    "profile-2250-1500.csv": {
+      "bytes": 1619,
+      "sha256": "978712a9cbb0538e668332bbf7b01f78226cf6e1375939580a775edb969d199a"
+    },
+    "profile-750-0.csv": {
+      "bytes": 1595,
+      "sha256": "118d8ac2f414a6c01a852fba8ef7ca9c49954ae8d3c144d40e7a9242c9b46396"
+    },
+    "profile-750-1000.csv": {
+      "bytes": 1589,
+      "sha256": "a9353528a4c29074233a4047f8866cb5238f397cbad33a41127d7a8a4ef246fd"
+    },
+    "profile-750-1500.csv": {
+      "bytes": 1587,
+      "sha256": "723bf48307f97f1d614196c108cf971478419e5ac4b6fe4e317b8d674ebb1a04"
+    },
+    "values.json": {
+      "bytes": 22440,
+      "sha256": "f499a0e248fc9df6229751758bca74ff744d5b09500d010f9f078ef10c0480d9"
+    }
+  }
+}

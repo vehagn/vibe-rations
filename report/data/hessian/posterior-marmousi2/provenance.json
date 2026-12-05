@@ -1,0 +1,84 @@
+{
+  "experiment": "hessian/posterior-marmousi2",
+  "title": "Local error bars from the Hessian: Marmousi2",
+  "tier": "heavy",
+  "commit": "6a46314510c898b9ccda17bba597f98fcf4a2656",
+  "commit_date": "2026-12-04T15:36:39Z",
+  "dirty": [],
+  "sources": {
+    "src": "c34adef81ffa77caa8da7daeee723bbc5979aaf0",
+    "Cargo.toml": "ba6a5938932989d0bd44503b44c3337394835fd5",
+    "Cargo.lock": "baae44c805479602680493328009c714cf16981e",
+    "rust-toolchain.toml": "16b999867609bbdf6a9de66fae29f9460fc9ec8b",
+    "report/experiments/hessian/posterior-marmousi2.toml": "972589acbc0a999f1d827df749adb6a555af985d",
+    "tests/section_posterior.rs": "556137f7276a4ea389765654dcebddc5cbd2936e",
+    "tests/posterior": "b5c3331f0bbc88300d051aff8f07f5cda8183283",
+    "report/experiments/hessian/section_posterior.py": "f5150fa73a73f834900de2c61f1fb5942cdd7d11",
+    "report/reportlib": "33025e56347e91e721448b667d40a67e87b3cabf",
+    "examples/marmousi2/central-true.toml": "5abebd3d355aed415a417905fcd6f874dbc2fe91",
+    "examples/marmousi2/convert.sh": "1dde320d56567b868a4324446d8036944c04d4cd"
+  },
+  "date": "2026-12-05T03:11:03Z",
+  "machine": {
+    "label": "gauss",
+    "cpu": "Intel(R) Xeon(R) CPU E5-1650 v3 @ 3.50GHz",
+    "architecture": "x86_64",
+    "threads": 12,
+    "memory_gib": 62.7,
+    "system": "Linux 6.12.117+deb13-amd64"
+  },
+  "toolchain": "rustc 1.99.1 (58cf8f9c3 2026-10-13)",
+  "commands": [
+    {
+      "run": "python3 report/experiments/hessian/section_posterior.py run report/build/raw/hessian/posterior-marmousi2 marmousi2 0",
+      "seconds": 41252.2
+    },
+    {
+      "run": "python3 report/experiments/hessian/section_posterior.py reduce report/build/raw/hessian/posterior-marmousi2 report/data/hessian/posterior-marmousi2 marmousi2",
+      "seconds": 0.1
+    }
+  ],
+  "seconds": 41252.3,
+  "files": {
+    "profile-1500-0.csv": {
+      "bytes": 1333,
+      "sha256": "8237aa909abc051f391b6a9c5957b66e6933d52d3fa290c14af2876952c5260a"
+    },
+    "profile-1500-1000.csv": {
+      "bytes": 1309,
+      "sha256": "4da0617510e763cd3c0e011cab800420d48ffcd94b540719e62d4b2213a68472"
+    },
+    "profile-1500-1500.csv": {
+      "bytes": 1306,
+      "sha256": "210dcf71889a9d929c275db885b0e97a5e299aa901f040a9cde272ce2490c3db"
+    },
+    "profile-2500-0.csv": {
+      "bytes": 1328,
+      "sha256": "c92c3a4e9c37b237aac1d9bfdf9f4c2d8154281d206a77979c3a4e320569921e"
+    },
+    "profile-2500-1000.csv": {
+      "bytes": 1320,
+      "sha256": "7b40fb1d62a2e1ad9cd1a5e3ef8195f7d29c4b25dc91c78b53c782c3eb791343"
+    },
+    "profile-2500-1500.csv": {
+      "bytes": 1321,
+      "sha256": "7fa1099a2378085d6687df23481ebe73101d7e17535fc29b96bb89deb41d0ab0"
+    },
+    "profile-750-0.csv": {
+      "bytes": 1303,
+      "sha256": "5fe49a6ad0e71e80997617074c471745ba2b71f85c613058505a5a648b6b1d0d"
+    },
+    "profile-750-1000.csv": {
+      "bytes": 1299,
+      "sha256": "c91d046236c8b5d1e3e00d6c83d32d12778ee6dde05f35b883610be93da05106"
+    },
+    "profile-750-1500.csv": {
+      "bytes": 1293,
+      "sha256": "40176ab0aeb1e378ac058723b3ac68970c9e81969e58abb16e3ba4dfb497c3af"
+    },
+    "values.json": {
+      "bytes": 21203,
+      "sha256": "da39e44bfcbb3227c971e77dd5eb261c0bac2f5969f9b91a60619347e62d0886"
+    }
+  }
+}
