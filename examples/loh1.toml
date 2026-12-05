@@ -11,6 +11,9 @@
 # included; the test's own description puts the boundaries 15 km away, for codes whose
 # boundaries reflect more. The report's experiment runs that box too: the traces agree within
 # 0.1%.
+#
+# Look for: in the gather, the P and S waves, then the surface waves trapped in the layer,
+# whose train grows longer and more dispersed from station to station.
 
 [grid]
 points = [241, 281, 101]

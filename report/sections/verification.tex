@@ -1463,9 +1463,16 @@ alike before they are compared.
       \addplot[draw=none] coordinates {(0,0)};
     \end{axis}
   \end{tikzpicture}
-  \caption{The kernel of $\vs$ on the plane through the source (star) and the receiver
-    (triangle), on the coarsest grid. All four panels share one colour scale. Inside the
-    dashed circles the kernels are singular, and nothing is drawn or compared.
+  \caption{The solver's gradient against the exact kernel of $\vs$, on the coarsest grid's
+    \valqty{verification/kernels/coarse_spacing}{m} nodes. The plane runs through the source
+    (star) and the receiver (triangle). Top, the solver's kernel and the exact one at the same
+    nodes. Bottom left, their difference, enlarged
+    \val{verification/kernels/plane_difference_factor} times. Bottom right, the solver's
+    kernel less the exact one as the grid samples the model, enlarged
+    \val{verification/kernels/plane_sampled_factor} times: the wavefields' error alone. All
+    four panels share one colour scale, and between the nodes they are interpolated by
+    cubics. Inside the dashed circles the kernels are singular, and nothing is drawn or
+    compared.
     \source{verification/kernels}}
   \label{fig:verification:kernels-plane}
 \end{figure}

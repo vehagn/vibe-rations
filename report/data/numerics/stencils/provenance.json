@@ -2,36 +2,36 @@
   "experiment": "numerics/stencils",
   "title": "The stencils' coefficients, stability and dispersion, and the scheme's defaults",
   "tier": "quick",
-  "commit": "7816c424b88d2c3570616f84896b99f5b1bcdcd5",
-  "commit_date": "2026-12-01T09:55:36+00:00",
+  "commit": "01584b3ff169937af4a72125f10258c082cdf18a",
+  "commit_date": "2026-12-04T20:30:03+00:00",
   "dirty": [],
   "sources": {
-    "src": "c34adef81ffa77caa8da7daeee723bbc5979aaf0",
-    "Cargo.toml": "ba6a5938932989d0bd44503b44c3337394835fd5",
-    "Cargo.lock": "baae44c805479602680493328009c714cf16981e",
+    "src": "31b15eb1ef9df0ae6ad8f2a1042b7ef014d70e04",
+    "Cargo.toml": "4999ecbdc9f0eeb6dcac0f520f43b674fa1638a1",
+    "Cargo.lock": "8ec51d1243e77ce8abcd16b1e3cc085655bd8f4e",
     "rust-toolchain.toml": "16b999867609bbdf6a9de66fae29f9460fc9ec8b",
     "report/experiments/numerics/stencils.toml": "afb3456ad7608694f2cfd36b8e109a4b6fb1634c",
     "tests/report_numerics.rs": "bcc85a369c959e4cb5fcb5c12efcd8c80a30d2c2",
-    "examples/layered.toml": "37a739187055b715a0b0aeaf7ccd3cfaa72383f8"
+    "examples/layered.toml": "0c98fb1ff05768bcb5ae8032876447f13fe6dfbb"
   },
-  "date": "2026-12-01T10:02:13Z",
+  "date": "2026-12-04T20:31:43Z",
   "machine": {
     "label": "",
-    "cpu": "Intel(R) Xeon(R) Processor @ 2.10GHz",
+    "cpu": "Intel(R) Xeon(R) Processor @ 2.30GHz",
     "architecture": "x86_64",
     "threads": 4,
     "memory_gib": 15.7,
-    "system": "Linux 6.18.44-fc-v1045"
+    "system": "Linux 6.18.44-fc-v1252"
   },
   "toolchain": "rustc 1.99.1 (58cf8f9c3 2026-10-13)",
   "commands": [
     {
       "run": "cargo test --release --test report_numerics stencils -- --ignored --exact",
-      "seconds": 10.6
+      "seconds": 8.9
     },
     {
       "run": "vibe-rations check examples/layered.toml",
-      "seconds": 0.2,
+      "seconds": 0.1,
       "output": "check.txt"
     },
     {
@@ -40,7 +40,7 @@
       "output": "memory.txt"
     }
   ],
-  "seconds": 10.8,
+  "seconds": 9.0,
   "files": {
     "check.txt": {
       "bytes": 615,

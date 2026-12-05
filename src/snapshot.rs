@@ -144,6 +144,11 @@ fn grid2(w: usize, h: usize) -> impl Iterator<Item = (usize, usize)> {
     (0..h).flat_map(move |r| (0..w).map(move |c| (c, r)))
 }
 
+/// How much darker the fastest rock is under a section than the slowest (shade 1).
+pub const FASTER_DARKER: f64 = 0.3;
+/// The absorbing layers' shade, times the rock's.
+pub const LAYER_SHADE: f64 = 0.85;
+
 /// Shades of grey for the model under a section: faster rock darker, absorbing layers darker
 /// still.
 fn shade(solver: &Solver, nodes: &[[usize; 3]]) -> Vec<f32> {
@@ -158,8 +163,8 @@ fn shade(solver: &Solver, nodes: &[[usize; 3]]) -> Vec<f32> {
                 .iter()
                 .zip(&solver.cpml)
                 .any(|(&n, c)| c.slab(n).is_some());
-            let s = 1.0 - 0.3 * (vp - lo) / span;
-            (if in_pml { 0.85 * s } else { s }) as f32
+            let s = 1.0 - FASTER_DARKER * (vp - lo) / span;
+            (if in_pml { LAYER_SHADE * s } else { s }) as f32
         })
         .collect()
 }

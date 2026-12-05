@@ -81,88 +81,135 @@ fn band_limits(above: &LayerConfig, below: &LayerConfig) -> bool {
     1.0 - overshoot * (r - 1.0) >= 1.0 / MAX_STIFFENING
 }
 
-/// [vp, vs, ρ] at each depth of nodes, k = 0 to nz - 1, of the layers `cfg` describes.
-///
-/// Band-limited, each layer weighs the difference of the steps at its top and its bottom
-/// ([`band_limited_step`], or the cell's share where the contrast is too large for its
-/// overshoot: [`MAX_STIFFENING`]), so the weights sum to one; density is their weighted mean
-/// and so is each compliance, the average that puts an interface where it lies (moduli or
-/// their logarithms leave it off by up to 0.13 node). A fluid stays where node sampling puts it: a node is fluid if the layer
-/// it lies in is. A solid node takes the S compliance of the solids alone, since a fluid's is
-/// infinite, and near a fluid at most half its P modulus as shear modulus, so that its bulk
-/// modulus stays positive (λ ≥ 0) where the fluid's P compliance softens it.
-fn layer_profile(grid: Grid, cfg: &ModelConfig) -> Result<Vec<[f64; 3]>> {
-    let mut layers = cfg.layers.clone();
-    layers.sort_by(|a, b| a.top.total_cmp(&b.top));
-    ensure!(
-        layers[0].top <= 0.0,
-        "the shallowest layer must start at depth 0 or above"
-    );
-    let h = grid.h[2];
-    // The deepest layer whose top is at or above depth z; a node exactly on an interface
-    // takes the layer below it.
-    let lies_in = |z: f64| {
-        layers
-            .iter()
-            .rposition(|l| l.top <= z + 1e-6 * h)
-            .expect("the first layer starts at the surface")
-    };
-    let depths = (0..grid.n[2]).map(|k| k as f64 * h);
-    if cfg.interfaces == Interfaces::Nodes {
-        return Ok(depths
-            .map(|z| {
-                let l = &layers[lies_in(z)];
-                [l.vp, l.vs, l.rho]
-            })
-            .collect());
-    }
-    let sinc: Vec<bool> = layers
-        .windows(2)
-        .map(|pair| band_limits(&pair[0], &pair[1]))
-        .collect();
-    let profile = depths
-        .map(|z| {
-            // The step at layer j's top, j ≥ 1; the first layer reaches up forever.
-            let step = |j: usize| -> f64 {
-                if j == 0 {
-                    return 1.0;
-                }
-                if j == layers.len() {
-                    return 0.0;
-                }
-                let u = (z - layers[j].top) / h;
-                if sinc[j - 1] {
-                    band_limited_step(u)
-                } else {
-                    // The cell's share below the interface: a node on it is half each.
-                    (u + 0.5).clamp(0.0, 1.0)
-                }
-            };
-            let weights: Vec<f64> = (0..layers.len()).map(|j| step(j) - step(j + 1)).collect();
-            let sum = |f: &dyn Fn(&LayerConfig) -> f64, solid_only: bool| -> f64 {
-                layers
-                    .iter()
-                    .zip(&weights)
-                    .filter(|(l, _)| !solid_only || l.vs > 0.0)
-                    .map(|(l, w)| w * f(l))
-                    .sum()
-            };
-            let rho = sum(&|l| l.rho, false);
-            let p_modulus = 1.0 / sum(&|l| 1.0 / (l.rho * l.vp * l.vp), false);
-            let vs = if layers[lies_in(z)].vs == 0.0 {
-                0.0
-            } else {
-                let solid = sum(&|_| 1.0, true);
-                let mut mu = solid / sum(&|l| 1.0 / (l.rho * l.vs * l.vs), true);
-                if solid != 1.0 && layers.iter().any(|l| l.vs == 0.0) {
-                    mu = mu.min(0.5 * p_modulus);
-                }
-                (mu / rho).sqrt()
-            };
-            [(p_modulus / rho).sqrt(), vs, rho]
+/// The layers `cfg` describes on a grid's depths of nodes ([`Layers::at`]).
+struct Layers {
+    /// From the shallowest down.
+    layers: Vec<LayerConfig>,
+    /// The spacing in depth.
+    h: f64,
+    /// Interfaces sampled at the nodes, not band-limited.
+    nodes: bool,
+    /// Whether the interface at each layer's top (from the second) takes the band-limited
+    /// step ([`band_limits`]).
+    sinc: Vec<bool>,
+}
+
+impl Layers {
+    fn new(grid: Grid, cfg: &ModelConfig) -> Result<Self> {
+        let mut layers = cfg.layers.clone();
+        layers.sort_by(|a, b| a.top.total_cmp(&b.top));
+        ensure!(
+            layers[0].top <= 0.0,
+            "the shallowest layer must start at depth 0 or above"
+        );
+        let sinc = layers
+            .windows(2)
+            .map(|pair| band_limits(&pair[0], &pair[1]))
+            .collect();
+        Ok(Self {
+            layers,
+            h: grid.h[2],
+            nodes: cfg.interfaces == Interfaces::Nodes,
+            sinc,
         })
-        .collect();
-    Ok(profile)
+    }
+
+    /// The deepest layer whose top is at or above depth z; a node exactly on an interface
+    /// takes the layer below it.
+    fn lies_in(&self, z: f64) -> usize {
+        self.layers
+            .iter()
+            .rposition(|l| l.top <= z + 1e-6 * self.h)
+            .expect("the first layer starts at the surface")
+    }
+
+    /// [vp, vs, ρ] at the depth of nodes k.
+    ///
+    /// Band-limited, each layer weighs the difference of the steps at its top and its bottom
+    /// ([`band_limited_step`], or the cell's share where the contrast is too large for its
+    /// overshoot: [`MAX_STIFFENING`]), so the weights sum to one; density is their weighted
+    /// mean and so is each compliance, the average that puts an interface where it lies (moduli
+    /// or their logarithms leave it off by up to 0.13 node). A fluid stays where node sampling
+    /// puts it: a node is fluid if the layer it lies in is. A solid node takes the S compliance
+    /// of the solids alone, since a fluid's is infinite, and near a fluid at most half its P
+    /// modulus as shear modulus, so that its bulk modulus stays positive (λ ≥ 0) where the
+    /// fluid's P compliance softens it.
+    fn at(&self, k: usize) -> [f64; 3] {
+        let (layers, h) = (&self.layers, self.h);
+        let z = k as f64 * h;
+        if self.nodes {
+            let l = &layers[self.lies_in(z)];
+            return [l.vp, l.vs, l.rho];
+        }
+        // The step at layer j's top, j ≥ 1; the first layer reaches up forever.
+        let step = |j: usize| -> f64 {
+            if j == 0 {
+                return 1.0;
+            }
+            if j == layers.len() {
+                return 0.0;
+            }
+            let u = (z - layers[j].top) / h;
+            if self.sinc[j - 1] {
+                band_limited_step(u)
+            } else {
+                // The cell's share below the interface: a node on it is half each.
+                (u + 0.5).clamp(0.0, 1.0)
+            }
+        };
+        let weights: Vec<f64> = (0..layers.len()).map(|j| step(j) - step(j + 1)).collect();
+        let sum = |f: &dyn Fn(&LayerConfig) -> f64, solid_only: bool| -> f64 {
+            layers
+                .iter()
+                .zip(&weights)
+                .filter(|(l, _)| !solid_only || l.vs > 0.0)
+                .map(|(l, w)| w * f(l))
+                .sum()
+        };
+        let rho = sum(&|l| l.rho, false);
+        let p_modulus = 1.0 / sum(&|l| 1.0 / (l.rho * l.vp * l.vp), false);
+        let vs = if layers[self.lies_in(z)].vs == 0.0 {
+            0.0
+        } else {
+            let solid = sum(&|_| 1.0, true);
+            let mut mu = solid / sum(&|l| 1.0 / (l.rho * l.vs * l.vs), true);
+            if solid != 1.0 && layers.iter().any(|l| l.vs == 0.0) {
+                mu = mu.min(0.5 * p_modulus);
+            }
+            (mu / rho).sqrt()
+        };
+        [(p_modulus / rho).sqrt(), vs, rho]
+    }
+
+    /// Depths of nodes, of the `nz`, that between them take every value the layers do: each
+    /// within reach of an interface, and one of each run of nodes beyond reach of all, whose
+    /// weights are all exactly 0 or 1 and so whose values are alike. A few per interface,
+    /// however deep the grid, so a plan needs no profile of every depth.
+    fn distinct(&self, nz: usize) -> Vec<usize> {
+        // Beyond the band-limited step's half width, and the cell's half, every step is flat.
+        let reach = BAND_HALF_WIDTH + 1.0;
+        let tops: Vec<f64> = self.layers[1..].iter().map(|l| l.top / self.h).collect();
+        let mut ks = Vec::new();
+        let mut k = 0;
+        while k < nz {
+            ks.push(k);
+            let z = k as f64;
+            // The first interface that doesn't lie wholly above this node's reach.
+            k = match tops.iter().find(|&&t| t + reach >= z) {
+                Some(&t) if t - reach <= z => k + 1,
+                Some(&t) => ((t - reach).ceil() as usize).max(k + 1),
+                None => nz,
+            };
+        }
+        ks
+    }
+}
+
+/// [vp, vs, ρ] at each depth of nodes, k = 0 to nz - 1, of the layers `cfg` describes
+/// ([`Layers::at`]).
+fn layer_profile(grid: Grid, cfg: &ModelConfig) -> Result<Vec<[f64; 3]>> {
+    let layers = Layers::new(grid, cfg)?;
+    Ok((0..grid.n[2]).map(|k| layers.at(k)).collect())
 }
 
 /// Where a configuration's `[model.files]` come from: the disk, relative to a directory, or
@@ -182,14 +229,35 @@ impl Files<'_> {
                 let path = base.join(name);
                 npy::read(&path).with_context(|| format!("reading {}", path.display()))
             }
-            Files::Memory(files) => {
-                let (_, bytes) = files
-                    .iter()
-                    .find(|(n, _)| Path::new(n) == name)
-                    .with_context(|| format!("{} wasn't given", name.display()))?;
-                npy::parse(bytes).with_context(|| format!("reading {}", name.display()))
+            Files::Memory(_) => {
+                npy::parse(self.held(name)?).with_context(|| format!("reading {}", name.display()))
             }
         }
+    }
+
+    /// The shape of the array `name` holds, its values unread: an error where reading it
+    /// would give one.
+    fn shape(&self, name: &Path) -> Result<Vec<usize>> {
+        match self {
+            Files::Dir(base) => {
+                let path = base.join(name);
+                npy::shape_of(&path).with_context(|| format!("reading {}", path.display()))
+            }
+            Files::Memory(_) => npy::shape_in(self.held(name)?)
+                .with_context(|| format!("reading {}", name.display())),
+        }
+    }
+
+    /// The bytes held under `name`.
+    fn held(&self, name: &Path) -> Result<&[u8]> {
+        let Files::Memory(files) = self else {
+            unreachable!("only memory holds files")
+        };
+        files
+            .iter()
+            .find(|(n, _)| Path::new(n) == name)
+            .map(|(_, bytes)| &bytes[..])
+            .with_context(|| format!("{} wasn't given", name.display()))
     }
 }
 
@@ -220,6 +288,30 @@ fn model_files(cfg: &ModelConfig) -> Result<Option<&ModelFiles>> {
         (None, true) => bail!("the model needs [[model.layer]]s or [model.files]"),
         (files, _) => Ok(files.as_ref()),
     }
+}
+
+/// Hands `take` each node's (vp, vs) from the files' arrays, read a piece at a time; an error
+/// if they differ in shape.
+fn scan<R: std::io::Read>(
+    mut vp: npy::Stream<R>,
+    mut vs: npy::Stream<R>,
+    names: &ModelFiles,
+    take: &mut impl FnMut(f64, f64),
+) -> Result<()> {
+    ensure!(
+        vp.shape == vs.shape,
+        "{} and {} differ in shape",
+        names.vp.display(),
+        names.vs.display()
+    );
+    let (mut a, mut b) = (Vec::new(), Vec::new());
+    while vp.next_chunk(&mut a, 1 << 16)? {
+        vs.next_chunk(&mut b, 1 << 16)?;
+        for (&p, &s) in a.iter().zip(&b) {
+            take(p as f64, s as f64);
+        }
+    }
+    Ok(())
 }
 
 /// Isotropic elastic properties at every interior node, x fastest.
@@ -306,54 +398,42 @@ impl Model {
         };
         match model_files(cfg)? {
             None => {
-                for [vp, vs, _] in layer_profile(grid, cfg)? {
+                // The depths that differ, not every one: a plan of a deep grid holds no profile.
+                let layers = Layers::new(grid, cfg)?;
+                for k in layers.distinct(grid.n[2]) {
+                    let [vp, vs, _] = layers.at(k);
                     // As the model stores them.
                     take(vp as f32 as f64, vs as f32 as f64);
                 }
             }
-            // A section's values are the grid's, so its extremes are too.
+            // A section's values are the grid's, so its extremes are too. Read through a piece
+            // at a time, on disk or in memory (a page's 32-bit WebAssembly holds the files
+            // once, not decoded again).
             Some(names) => match files {
                 Files::Dir(base) => {
                     let open = |p: &Path| -> Result<npy::Stream> {
                         let path = base.join(p);
                         let s = npy::stream(&path)
                             .with_context(|| format!("reading {}", path.display()))?;
-                        is_section(&s.shape, grid, &path)?;
+                        is_section(&s.shape, grid, p)?;
                         Ok(s)
                     };
-                    let (mut vp, mut vs) = (open(&names.vp)?, open(&names.vs)?);
-                    ensure!(
-                        vp.shape == vs.shape,
-                        "{} and {} differ in shape",
-                        names.vp.display(),
-                        names.vs.display()
-                    );
-                    let (mut a, mut b) = (Vec::new(), Vec::new());
-                    while vp.next_chunk(&mut a, 1 << 16)? {
-                        vs.next_chunk(&mut b, 1 << 16)?;
-                        for (&p, &s) in a.iter().zip(&b) {
-                            take(p as f64, s as f64);
-                        }
-                    }
+                    scan(open(&names.vp)?, open(&names.vs)?, names, &mut take)?;
                 }
                 Files::Memory(_) => {
-                    let read = |p: &Path| -> Result<Vec<f32>> {
-                        let (shape, data) = files.read(p)?;
-                        is_section(&shape, grid, p)?;
-                        Ok(data)
+                    let open = |p: &Path| -> Result<npy::Stream<&[u8]>> {
+                        let s = npy::stream_in(files.held(p)?)
+                            .with_context(|| format!("reading {}", p.display()))?;
+                        is_section(&s.shape, grid, p)?;
+                        Ok(s)
                     };
-                    let (vp, vs) = (read(&names.vp)?, read(&names.vs)?);
-                    ensure!(
-                        vp.len() == vs.len(),
-                        "{} and {} differ in shape",
-                        names.vp.display(),
-                        names.vs.display()
-                    );
-                    for (&p, &s) in vp.iter().zip(&vs) {
-                        take(p as f64, s as f64);
-                    }
+                    scan(open(&names.vp)?, open(&names.vs)?, names, &mut take)?;
                 }
             },
+        }
+        // rho sets no speed, but setting up reads it: one it would refuse is refused here.
+        if let Some(names) = model_files(cfg)? {
+            is_section(&files.shape(&names.rho)?, grid, &names.rho)?;
         }
         for s in &cfg.spheres {
             // The node nearest the centre: the distance is a sum over the axes, so the nearest
@@ -603,6 +683,70 @@ mod tests {
             assert_eq!(at(&a, k - 1), at(&b, k));
         }
         assert_ne!(at(&moved(103.0), 10), at(&a, 10));
+    }
+
+    #[test]
+    fn a_few_depths_take_every_value_the_layers_do() {
+        let fluid = LayerConfig {
+            top: 0.0,
+            vp: 1500.0,
+            vs: 0.0,
+            rho: 1000.0,
+        };
+        let cases = [
+            vec![layer(0.0, 2000.0)],
+            vec![
+                layer(-20.0, 2000.0),
+                layer(123.4, 2600.0),
+                layer(127.0, 1800.0),
+            ],
+            // A contrast cell-averaged, one band-limited, interfaces on nodes and between.
+            vec![
+                layer(0.0, 1500.0),
+                layer(300.0, 6000.0),
+                layer(455.0, 6500.0),
+            ],
+            vec![fluid.clone(), layer(41.3, 3000.0), layer(800.0, 3500.0)],
+            // Interfaces below the grid, and close together.
+            (0..30)
+                .map(|i| layer(i as f64 * 17.3, 2000.0 + 50.0 * i as f64))
+                .collect(),
+            vec![layer(0.0, 2000.0), layer(5000.0, 3000.0)],
+        ];
+        for layers in cases {
+            for interfaces in [Interfaces::Nodes, Interfaces::BandLimited] {
+                for nz in [1, 7, 60, 333] {
+                    let grid = Grid::new([2, 1, nz], [10.0; 3]);
+                    let cfg = ModelConfig {
+                        layers: layers.clone(),
+                        files: None,
+                        spheres: vec![],
+                        interfaces,
+                    };
+                    let l = Layers::new(grid, &cfg).unwrap();
+                    let bits = |v: [f64; 3]| v.map(f64::to_bits);
+                    let every: std::collections::BTreeSet<_> =
+                        (0..nz).map(|k| bits(l.at(k))).collect();
+                    let few: std::collections::BTreeSet<_> =
+                        l.distinct(nz).into_iter().map(|k| bits(l.at(k))).collect();
+                    assert_eq!(few, every, "{interfaces:?} {nz} {layers:?}");
+                }
+            }
+        }
+        // A hundred million depths: a few dozen of them, and the extremes in no time.
+        let deep = Grid::new([101, 1, 100_000_000], [10.0; 3]);
+        let cfg = ModelConfig {
+            layers: vec![layer(0.0, 2000.0), layer(1234.5, 3000.0)],
+            files: None,
+            spheres: vec![],
+            interfaces: Interfaces::BandLimited,
+        };
+        assert!(Layers::new(deep, &cfg).unwrap().distinct(deep.n[2]).len() < 20);
+        let shallow = Grid::new([101, 1, 300], [10.0; 3]);
+        assert_eq!(
+            Model::extremes(deep, &cfg, Path::new(".")).unwrap(),
+            Model::extremes(shallow, &cfg, Path::new(".")).unwrap()
+        );
     }
 
     #[test]

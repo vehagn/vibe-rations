@@ -11,6 +11,7 @@ use std::path::Path;
 
 use anyhow::{Context, Result, ensure};
 use vibe_rations::config::Config;
+use vibe_rations::image;
 use vibe_rations::memory::{self, Memory};
 use vibe_rations::model::Files;
 use vibe_rations::simulation::Simulation;
@@ -30,10 +31,30 @@ extern "C" {
 #[cfg(feature = "threads")]
 pub use wasm_bindgen_rayon::init_thread_pool;
 
-/// Sends panics to the console, which otherwise shows only "unreachable".
+/// The latest panic's message, until [`last_panic`] takes it.
+static PANIC: std::sync::Mutex<String> = std::sync::Mutex::new(String::new());
+
+/// Sends panics to the console, which otherwise shows only "unreachable", and keeps their
+/// message for [`last_panic`].
 #[wasm_bindgen(start)]
 pub fn start() {
-    std::panic::set_hook(Box::new(|info| error(&info.to_string())));
+    std::panic::set_hook(Box::new(|info| {
+        error(&info.to_string());
+        if let Ok(mut last) = PANIC.lock() {
+            *last = info.payload_as_str().unwrap_or("a panic").to_string();
+        }
+    }));
+}
+
+/// What the latest panic said ("capacity overflow"), taken, or "" since none: why a call
+/// trapped (a `WebAssembly.RuntimeError: unreachable`), for the page to say. Memory run out
+/// traps without a panic.
+#[wasm_bindgen(js_name = lastPanic)]
+pub fn last_panic() -> String {
+    PANIC
+        .lock()
+        .map(|mut last| std::mem::take(&mut *last))
+        .unwrap_or_default()
 }
 
 /// Pixels to draw.
@@ -107,13 +128,13 @@ impl Simulator {
     }
 
     /// The memory a configuration would need, as JSON (`memory::Memory`: parts, resident,
-    /// peak, plus the browser's limit), without setting it up; `files` holds its model files.
+    /// peak, plus [`LIMIT`], where set-up refuses), without setting it up; `files` holds its
+    /// model files.
     #[wasm_bindgen(js_name = estimateMemory)]
     pub fn estimate_memory(config: &str, files: &ModelFiles) -> Result<String, JsError> {
-        let m = estimate(config, &files.0).map_err(js)?;
-        let mut value = serde_json::to_value(&m).expect("Memory serialises");
-        value["limit"] = serde_json::json!(BROWSER_LIMIT);
-        Ok(value.to_string())
+        estimate(config, &files.0)
+            .map(|m| with_limit(&m).to_string())
+            .map_err(js)
     }
 
     /// Sets up a run from a TOML configuration and the model files it names.
@@ -158,23 +179,33 @@ impl Simulator {
     }
 
     /// `field` (vx, vy, vz or p) on `plane` (xy, xz or yz) through node `index` along its
-    /// normal, scaled so `gain` 1 shows the 99.5th percentile at full colour.
+    /// normal, scaled so `gain` 1 shows the 99.5th percentile at full colour, in the colour
+    /// map `map` (classic, dark or grey; classic when left out) over the model.
     pub fn section(
         &mut self,
         field: &str,
         plane: &str,
         index: usize,
         gain: f32,
+        map: Option<String>,
     ) -> Result<Frame, JsError> {
+        let map = colour_map(map)?;
         self.0
-            .section(field, plane, index, gain)
+            .section(field, plane, index, gain, map)
             .map(Frame)
             .map_err(js)
     }
 
-    /// The gather of `component` so far, one column per receiver and `rows` rows of time.
-    pub fn gather(&self, component: &str, rows: usize) -> Result<Frame, JsError> {
-        self.0.gather(component, rows).map(Frame).map_err(js)
+    /// The gather of `component` so far, one column per receiver and `rows` rows of time, in
+    /// the colour map `map` (classic when left out).
+    pub fn gather(
+        &self,
+        component: &str,
+        rows: usize,
+        map: Option<String>,
+    ) -> Result<Frame, JsError> {
+        let map = colour_map(map)?;
+        self.0.gather(component, rows, map).map(Frame).map_err(js)
     }
 
     /// The traces of `component` as an `.npy` file, (receivers, samples).
@@ -194,10 +225,9 @@ impl Inverter {
     /// JSON like [`Simulator::estimate_memory`]'s.
     #[wasm_bindgen(js_name = estimateMemory)]
     pub fn estimate_memory(config: &str) -> Result<String, JsError> {
-        let m = estimate_inversion(config).map_err(js)?;
-        let mut value = serde_json::to_value(&m).expect("Memory serialises");
-        value["limit"] = serde_json::json!(BROWSER_LIMIT);
-        Ok(value.to_string())
+        estimate_inversion(config)
+            .map(|m| with_limit(&m).to_string())
+            .map_err(js)
     }
 
     /// An inversion of `start`'s model (with its `[inversion]`) against the traces of
@@ -219,7 +249,8 @@ impl Inverter {
     }
 
     /// A picture of `parameter` (vp, vs, rho) showing `show` (model, update, true-update,
-    /// descent) on `plane` through node `index`.
+    /// descent) on `plane` through node `index`; the signed ones in the colour map `map`
+    /// (classic when left out).
     pub fn picture(
         &self,
         parameter: &str,
@@ -227,10 +258,12 @@ impl Inverter {
         plane: &str,
         index: usize,
         gain: f32,
+        map: Option<String>,
     ) -> Result<Frame, JsError> {
+        let map = colour_map(map)?;
         self.0
             .pictures
-            .section(parameter, show, plane, index, gain)
+            .section(parameter, show, plane, index, gain, map)
             .map(Frame)
             .map_err(js)
     }
@@ -269,6 +302,16 @@ pub fn commands(input: &str) -> Result<String, JsError> {
         .map_err(js)
 }
 
+/// The steps [`commands`] gives for `input`, as a script for bash ([`settings::script`]): the
+/// page's "Copy all as script".
+#[wasm_bindgen]
+pub fn script(input: &str) -> Result<String, JsError> {
+    let input: serde_json::Value = serde_json::from_str(input)
+        .context("the input must be JSON")
+        .map_err(js)?;
+    settings::script(&input).map_err(js)
+}
+
 /// A true model for a synthetic inversion of `text`: its model with a sphere added.
 #[wasm_bindgen(js_name = defaultTruth)]
 pub fn default_truth(text: &str) -> Result<String, JsError> {
@@ -281,6 +324,277 @@ pub fn model_of(text: &str) -> Result<String, JsError> {
     settings::model_of(text).map_err(js)
 }
 
+/// The configuration without its `[inversion]`, as TOML ([`settings::forward_part`]): equal
+/// for two configurations that differ in their inversion alone.
+#[wasm_bindgen(js_name = forwardPart)]
+pub fn forward_part(text: &str) -> Result<String, JsError> {
+    settings::forward_part(text).map_err(js)
+}
+
+/// The configuration with the `[inversion]` of another in place of its own, as TOML
+/// ([`settings::with_inversion_of`]): what Revert writes.
+#[wasm_bindgen(js_name = withInversionOf)]
+pub fn with_inversion_of(text: &str, from: &str) -> Result<String, JsError> {
+    settings::with_inversion_of(text, from).map_err(js)
+}
+
+/// The configuration as a 2D run in the x–z plane, as TOML, comments kept
+/// ([`settings::to_2d`]): one node along y, every y at 0, snapshots on the x–z plane.
+/// Unchanged if it is 2D already.
+#[wasm_bindgen(js_name = to2d)]
+pub fn to_2d(text: &str) -> Result<String, JsError> {
+    settings::to_2d(text).map_err(js)
+}
+
+/// The 2D configuration as a 3D run `ny` nodes across y, or as few more as leave room between
+/// its layers, as TOML, comments kept ([`settings::to_3d`]): every y in the middle of the new
+/// grid. Unchanged if it is 3D already. `ny` is a JavaScript number, checked to be a whole
+/// one before it becomes a count (wasm-bindgen would wrap -1 round to 4294967295).
+#[wasm_bindgen(js_name = to3d)]
+pub fn to_3d(text: &str, ny: f64) -> Result<String, JsError> {
+    nodes(ny)
+        .and_then(|ny| settings::to_3d(text, ny))
+        .map_err(js)
+}
+
+/// The true model (a `[model]`) moved across y as the 2D switch moved the configuration,
+/// as TOML, comments kept ([`settings::truth_across`]): its spheres' centres at y = 0 on a 2D
+/// grid, in the middle across y on a 3D one.
+#[wasm_bindgen(js_name = truthAcross)]
+pub fn truth_across(truth: &str, text: &str) -> Result<String, JsError> {
+    settings::truth_across(truth, text).map_err(js)
+}
+
+/// A count of nodes JavaScript gave: a whole number from 1 to a million.
+fn nodes(n: f64) -> Result<usize> {
+    ensure!(
+        n.fract() == 0.0 && (1.0..=1e6).contains(&n),
+        "a number of nodes is a whole number from 1 to a million, not {n}"
+    );
+    Ok(n as usize)
+}
+
+/// What a configuration says about itself in its first comments, as JSON `{about, look_for}`
+/// ([`settings::describe`]): its first paragraph, and what to look for in its run (or null).
+#[wasm_bindgen(js_name = describe)]
+pub fn describe_config(text: &str) -> String {
+    settings::describe(text).to_string()
+}
+
+/// The plan of a run of `config`, without setting it up or allocating it, as JSON
+/// (`memory::Preview`, what `vibe-rations plan --json` prints): its grid, time step, accuracy,
+/// warnings, the memory of each way to run it and what it writes, however large it is.
+/// `files` holds the model files it names, as for [`Simulator::new`]; it throws, naming the
+/// file, if one isn't there, and as setting it up would for a configuration that can't run.
+#[wasm_bindgen]
+pub fn plan(config: &str, files: &ModelFiles) -> Result<String, JsError> {
+    plan_json(config, &files.0).map_err(js)
+}
+
+/// [`plan`]'s JSON, natively.
+pub fn plan_json(config: &str, files: &[(String, Vec<u8>)]) -> Result<String> {
+    let cfg = Config::from_toml(config)?;
+    let preview = memory::preview(&cfg, Files::Memory(files))?;
+    Ok(serde_json::to_string(&preview)?)
+}
+
+/// What the run a plan describes would hold in the browser, as JSON like
+/// [`Simulator::estimate_memory`]'s (the page's memory line): the plan's `memory.run` less the
+/// copy a volume snapshot makes while it is written, which the page doesn't write, with the
+/// [`LIMIT`] set-up holds it to. `plan` is [`plan`]'s JSON.
+#[wasm_bindgen(js_name = browserMemory)]
+pub fn browser_memory_of(plan: &str) -> Result<String, JsError> {
+    browser_memory_json(plan).map_err(js)
+}
+
+/// [`browser_memory_of`]'s JSON, natively.
+pub fn browser_memory_json(plan: &str) -> Result<String> {
+    let plan: memory::Preview =
+        serde_json::from_str(plan).context("the plan must be plan's JSON")?;
+    Ok(with_limit(&plan.memory.run.without_transients()).to_string())
+}
+
+/// The machines a run can be planned for, as JSON `[Profile]` ([`settings::profiles`]): `{id,
+/// name, kind, speed: [slowest, fastest] Mcell/s, order, cores, ram, gpu_memory, host_speed,
+/// source}`.
+#[wasm_bindgen]
+pub fn profiles() -> String {
+    serde_json::to_string(&settings::profiles()).expect("profiles serialise")
+}
+
+/// How long a run takes, as JSON ([`settings::TimeEstimate`]: `{low, high, text, cell_updates,
+/// equivalents, speed, profile, notes}`), from its `plan` (JSON, [`plan`]'s), the `mode` (JSON:
+/// `"run"`, or `{kind, strategy, reconstruct}`) and the `profile`: an id from [`profiles`], or a
+/// profile as JSON (the speed measured in this browser, say). `watched`: drawn as it steps on
+/// the run server.
+#[wasm_bindgen(js_name = estimateTime)]
+pub fn estimate_time(
+    plan: &str,
+    mode: &str,
+    profile: &str,
+    watched: bool,
+) -> Result<String, JsError> {
+    estimate_time_json(plan, mode, profile, watched).map_err(js)
+}
+
+/// [`estimate_time`]'s JSON, natively.
+pub fn estimate_time_json(plan: &str, mode: &str, profile: &str, watched: bool) -> Result<String> {
+    let plan: memory::Preview =
+        serde_json::from_str(plan).context("the plan must be plan's JSON")?;
+    let mode: serde_json::Value = serde_json::from_str(mode).context("the mode must be JSON")?;
+    let profile = if profile.trim_start().starts_with('{') {
+        serde_json::from_str(profile).context("the profile must be a profile's JSON")?
+    } else {
+        settings::profile(profile)?
+    };
+    let t = settings::estimate_time(&plan, settings::Mode::from_json(&mode)?, &profile, watched)?;
+    Ok(serde_json::to_string(&t)?)
+}
+
+/// What a way of running the planned run writes, as JSON ([`settings::Written`]: `{total,
+/// runs, model}`), from its `plan` (JSON, [`plan`]'s) and the `mode` (JSON, as
+/// [`estimate_time`] takes it).
+#[wasm_bindgen]
+pub fn written(plan: &str, mode: &str) -> Result<String, JsError> {
+    written_json(plan, mode).map_err(js)
+}
+
+/// [`written`]'s JSON, natively.
+pub fn written_json(plan: &str, mode: &str) -> Result<String> {
+    let plan: memory::Preview =
+        serde_json::from_str(plan).context("the plan must be plan's JSON")?;
+    let mode: serde_json::Value = serde_json::from_str(mode).context("the mode must be JSON")?;
+    let w = settings::written(&plan, settings::Mode::from_json(&mode)?);
+    Ok(serde_json::to_string(&w)?)
+}
+
+/// A zip to take the run of `config` away ([`settings::bundle`]), as the pieces the page joins
+/// ([`Bundle`]): under a directory named after `file`, the configuration as `file`, the model
+/// files it names from `files` at their paths, `run.sh` (the steps for `input`, JSON: what
+/// [`commands`] takes, its `mode`, `target` and flags, and `profile` for the README's time)
+/// and `README.md` (how to run it, its plan, what it writes). Stored, not compressed. Throws,
+/// naming it, for a model file missing.
+#[wasm_bindgen]
+pub fn bundle(
+    file: &str,
+    config: &str,
+    files: &ModelFiles,
+    input: &str,
+) -> Result<Bundle, JsError> {
+    bundle_of(file, config, &files.0, input).map_err(js)
+}
+
+/// [`bundle`], natively.
+pub fn bundle_of(
+    file: &str,
+    config: &str,
+    files: &[(String, Vec<u8>)],
+    input: &str,
+) -> Result<Bundle> {
+    let input: serde_json::Value = serde_json::from_str(input).context("the input must be JSON")?;
+    let mut bytes = Vec::new();
+    let mut layout = Vec::new();
+    for piece in settings::bundle_pieces(file, config, files, &input)? {
+        match piece {
+            settings::Piece::Bytes(b) => {
+                layout
+                    .push(serde_json::json!({ "from": bytes.len(), "to": bytes.len() + b.len() }));
+                bytes.extend(b);
+            }
+            settings::Piece::File(name) => layout.push(serde_json::json!({ "file": name })),
+        }
+    }
+    Ok(Bundle {
+        bytes,
+        layout: serde_json::Value::from(layout).to_string(),
+    })
+}
+
+/// A bundle in pieces: the bytes written here, and `layout`, JSON `[{from, to} | {file}]`, the
+/// zip's pieces in order: a stretch of those bytes, or the model file the page gave by that
+/// name, which it puts in place itself (a Blob of its own arrays), so that the files are
+/// copied into WebAssembly no more than the plan copied them, and the zip not at all.
+#[wasm_bindgen]
+pub struct Bundle {
+    bytes: Vec<u8>,
+    layout: String,
+}
+
+#[wasm_bindgen]
+impl Bundle {
+    /// The zip's pieces, JSON `[{from, to} | {file}]`.
+    #[wasm_bindgen(getter)]
+    pub fn layout(&self) -> String {
+        self.layout.clone()
+    }
+
+    /// The bytes written here, handed over (once).
+    #[wasm_bindgen(js_name = takeBytes)]
+    pub fn take_bytes(&mut self) -> Vec<u8> {
+        std::mem::take(&mut self.bytes)
+    }
+}
+
+/// How large a run of `config` is, as JSON ([`size`]).
+#[wasm_bindgen(js_name = sizeOf)]
+pub fn size_of(config: &str) -> Result<String, JsError> {
+    size(config).map(|v| v.to_string()).map_err(js)
+}
+
+/// The colour map called `name`, or classic without one.
+fn colour_map(name: Option<String>) -> Result<image::Map, JsError> {
+    name.map_or(Ok(image::Map::Classic), |n| {
+        image::Map::parse(&n).map_err(js)
+    })
+}
+
+/// The colour maps the pictures can be drawn in, as JSON `[{name, faster, zero, unrecorded}]`:
+/// `classic` (blue, white, red: light pages), `dark` (its zero the dark page's panel colour)
+/// and `grey`; whether faster rock shows `darker` or `lighter` under a section; the colour of
+/// zero, and of a gather's samples not recorded yet, as `[r, g, b]`; and, for a key, the
+/// colour of zero over the absorbing layers in the slowest rock (`layers`) and over the
+/// fastest rock (`fastest`).
+#[wasm_bindgen(js_name = colourMaps)]
+pub fn colour_maps() -> String {
+    use vibe_rations::snapshot::{FASTER_DARKER, LAYER_SHADE};
+    let maps: Vec<serde_json::Value> = image::Map::ALL
+        .iter()
+        .map(|m| {
+            serde_json::json!({
+                "name": m.name(),
+                "faster": m.faster(),
+                "zero": m.colour(0.0),
+                "unrecorded": m.unrecorded(),
+                "layers": m.over(0.0, LAYER_SHADE as f32),
+                "fastest": m.over(0.0, (1.0 - FASTER_DARKER) as f32),
+            })
+        })
+        .collect();
+    serde_json::Value::from(maps).to_string()
+}
+
+/// The 256 colours of the map `name`, from -1 to +1, as RGBA bytes (1024): for drawing its
+/// colour bar, or as a texture.
+#[wasm_bindgen]
+pub fn lut(name: &str) -> Result<Vec<u8>, JsError> {
+    let map = image::Map::parse(name).map_err(js)?;
+    Ok(map
+        .lut()
+        .iter()
+        .flat_map(|&[r, g, b]| [r, g, b, 255])
+        .collect())
+}
+
+/// The ticks of a signed picture's colour bar from -`clip` to +`clip`, as JSON
+/// `[{value, position, label, si}]` ([`vibe_rations::image::ticks`]): the ends, the half
+/// points and zero, `position` from 0 (-clip) to 1 (+clip). `scale` is `sqrt` for wavefield
+/// sections (the half points are ±clip/4) or `linear` for an inversion's pictures (±clip/2).
+#[wasm_bindgen]
+pub fn ticks(clip: f32, scale: &str) -> Result<String, JsError> {
+    let scale = image::Scale::parse(scale).map_err(js)?;
+    Ok(serde_json::to_string(&image::ticks(clip, scale)).expect("ticks serialise"))
+}
+
 /// The start and the truth of a synthetic inversion, as JSON `{start, truth}`
 /// ([`settings::synthetic`]).
 #[wasm_bindgen]
@@ -289,10 +603,33 @@ pub fn synthetic(text: &str, truth: &str, observed: &str) -> Result<String, JsEr
     Ok(serde_json::json!({ "start": start, "truth": truth }).to_string())
 }
 
-/// What WebAssembly can address: 4 GiB. The page refuses runs that would need more, less a
-/// margin for the program and the pictures, before setting them up.
+/// What WebAssembly can address: 4 GiB.
 pub const BROWSER_LIMIT: u64 = 4 << 30;
+/// Room in it for the program and the pictures.
 const MARGIN: u64 = 128 << 20;
+/// The most a run or an inversion may need in the browser: set-up refuses more before
+/// allocating anything, and the page's memory line measures against it, so the two agree.
+pub const LIMIT: u64 = BROWSER_LIMIT - MARGIN;
+
+/// An estimate as the page takes it: `memory::Memory`'s JSON with the `limit` it is held to.
+fn with_limit(m: &Memory) -> serde_json::Value {
+    let mut value = serde_json::to_value(m).expect("Memory serialises");
+    value["limit"] = serde_json::json!(LIMIT);
+    value
+}
+
+/// Refuses what needs `m`, if that is more than [`LIMIT`]: `what` needs it, and `instead`
+/// has room for it.
+fn fits(m: &Memory, what: &str, instead: &str) -> Result<()> {
+    let [need, limit] = memory::human_pair(m.peak, LIMIT);
+    ensure!(
+        m.peak <= LIMIT,
+        "{what} needs {need} of memory, and a browser can give it at most {limit} (the {} \
+         WebAssembly can address, less room for the program); use a smaller grid, or {instead}",
+        memory::human(BROWSER_LIMIT)
+    );
+    Ok(())
+}
 
 /// The model files `config` names, in the order vp, vs, rho, each once.
 pub fn model_files(config: &str) -> Vec<String> {
@@ -312,7 +649,14 @@ pub fn model_files(config: &str) -> Vec<String> {
 /// The memory a configuration would need in the browser, part by part, without setting it
 /// up; `files` holds its model files by name.
 pub fn estimate(config: &str, files: &[(String, Vec<u8>)]) -> Result<Memory> {
-    memory::estimate_with(&Config::from_toml(config)?, Files::Memory(files))
+    browser_memory(&Config::from_toml(config)?, files)
+}
+
+/// What a run of `cfg` holds in the browser: what it holds anywhere, less the copy a volume
+/// snapshot makes while it is written, since the page writes no snapshots (it steps with
+/// `View::advance(steps, None)`).
+fn browser_memory(cfg: &Config, files: &[(String, Vec<u8>)]) -> Result<Memory> {
+    Ok(memory::estimate_with(cfg, Files::Memory(files))?.without_transients())
 }
 
 /// A configuration for an inversion in the browser. Its models come from layers and spheres:
@@ -334,37 +678,44 @@ pub fn estimate_inversion(config: &str) -> Result<Memory> {
     memory::estimate_synthetic_inversion(&cfg, Path::new("."))
 }
 
+/// How large a run of `config` is, for the page's list of examples, as JSON `{points, nodes,
+/// memory}`: `memory` is what it would need in the browser, as the memory line says ([`estimate`]),
+/// or null when that depends on model files (their speeds set the time step, and so the
+/// traces' length), which the list doesn't fetch.
+pub fn size(config: &str) -> Result<serde_json::Value> {
+    let cfg = Config::from_toml(config)?;
+    let points = cfg.grid.points;
+    let memory = if cfg.model.files.is_some() {
+        None
+    } else {
+        Some(browser_memory(&cfg, &[])?.peak)
+    };
+    Ok(serde_json::json!({
+        "points": points,
+        "nodes": points.iter().product::<usize>(),
+        "memory": memory,
+    }))
+}
+
 /// Sets up an inversion of synthetic data for the browser, if it fits.
 pub fn setup_inversion(start: &str, truth: &str) -> Result<InversionView> {
     let cfg = inversion_config(start)?;
     let truth = inversion_config(truth).context("in the true model")?;
     let m = memory::estimate_synthetic_inversion(&cfg, Path::new("."))?;
-    ensure!(
-        m.peak + MARGIN <= BROWSER_LIMIT,
-        "this inversion needs {} of memory, and a browser gives WebAssembly at most {}; use a \
-         smaller grid, or the run server",
-        memory::human(m.peak),
-        memory::human(BROWSER_LIMIT)
-    );
+    fits(&m, "this inversion", "the run server")?;
     InversionView::new(&cfg, &truth, Path::new("."))
 }
 
-/// Sets a run up for the browser, its model files from `files`: no more memory than
-/// WebAssembly has.
+/// Sets a run up for the browser, its model files from `files`, if it fits ([`LIMIT`]).
 pub fn setup(config: &str, files: &[(String, Vec<u8>)]) -> Result<View> {
     let cfg = Config::from_toml(config)?;
-    let m = memory::estimate_with(&cfg, Files::Memory(files))?;
-    ensure!(
-        m.peak + MARGIN <= BROWSER_LIMIT,
-        "this run needs {} of memory, and a browser gives WebAssembly at most {}; use a \
-         smaller grid, or the command-line program",
-        memory::human(m.peak),
-        memory::human(BROWSER_LIMIT)
-    );
-    Ok(View::new(Simulation::with_files(
-        &cfg,
-        Files::Memory(files),
-    )?))
+    let m = browser_memory(&cfg, files)?;
+    fits(&m, "this run", "the command-line program")?;
+    let mut sim = Simulation::with_files(&cfg, Files::Memory(files))?;
+    // What it holds here, as the memory line said, for the page's info.
+    sim.info.memory_bytes = m.peak as usize;
+    sim.info.memory = m;
+    Ok(View::new(sim))
 }
 
 #[cfg(test)]
@@ -407,8 +758,65 @@ mod tests {
         let m = estimate(CONFIG, &[]).unwrap();
         assert_eq!(m, setup(CONFIG, &[]).unwrap().sim.info.memory);
         let e = format!("{:#}", setup(&grown(CONFIG), &[]).err().unwrap());
-        assert!(e.contains("at most 4.00 GiB"), "{e}");
+        assert!(e.contains("at most 3.88 GiB"), "{e}");
         assert!(estimate(&grown(CONFIG), &[]).unwrap().peak > BROWSER_LIMIT);
+    }
+
+    /// The plan is the command line's (`plan --json`), for a run far too large for the browser
+    /// too, and takes the model files the page holds, naming one it lacks.
+    #[test]
+    fn a_plans_browser_memory_is_the_memory_lines() {
+        // With a volume snapshot, whose copy while it is written the browser never makes.
+        let volume = format!(
+            "{CONFIG}\n[[snapshot]]\nfield = \"vz\"\nplane = \"volume\"\ninterval = 0.01\n"
+        );
+        for text in [CONFIG, volume.as_str()] {
+            let shown: serde_json::Value =
+                serde_json::from_str(&browser_memory_json(&plan_json(text, &[]).unwrap()).unwrap())
+                    .unwrap();
+            assert_eq!(shown, with_limit(&estimate(text, &[]).unwrap()));
+        }
+        let planned: memory::Preview =
+            serde_json::from_str(&plan_json(&volume, &[]).unwrap()).unwrap();
+        assert!(planned.memory.run.peak > estimate(&volume, &[]).unwrap().peak);
+        assert!(browser_memory_json("{}").is_err());
+    }
+
+    #[test]
+    fn plans_what_it_would_not_set_up() {
+        let planned: memory::Preview =
+            serde_json::from_str(&plan_json(CONFIG, &[]).unwrap()).unwrap();
+        let cfg = Config::from_toml(CONFIG).unwrap();
+        assert_eq!(
+            planned,
+            memory::preview(&cfg, Files::Dir(Path::new("."))).unwrap()
+        );
+        assert_eq!(planned.memory.run, estimate(CONFIG, &[]).unwrap());
+        let big: memory::Preview =
+            serde_json::from_str(&plan_json(&grown(CONFIG), &[]).unwrap()).unwrap();
+        assert!(big.memory.run.peak > BROWSER_LIMIT);
+        assert!(setup(&grown(CONFIG), &[]).is_err());
+        // A section of vp and vs in files, (nz, nx), its speeds the plan's extremes.
+        let section = |v: f32| {
+            let values: Vec<f32> = (0..16 * 24).map(|i| v + (i % 7) as f32).collect();
+            vibe_rations::npy::to_bytes(&[16, 24], &values).unwrap()
+        };
+        let text = CONFIG.replace(
+            "[[model.layer]]\n        top = 0.0\n        vp = 2000.0\n        vs = 1000.0\n        \
+             rho = 2000.0",
+            "[model.files]\nvp = \"m/vp.npy\"\nvs = \"m/vs.npy\"\nrho = \"m/rho.npy\"",
+        );
+        assert_ne!(text, CONFIG);
+        let files = vec![
+            ("m/vp.npy".to_string(), section(2400.0)),
+            ("m/vs.npy".to_string(), section(1200.0)),
+            ("m/rho.npy".to_string(), section(2000.0)),
+        ];
+        let p: memory::Preview = serde_json::from_str(&plan_json(&text, &files).unwrap()).unwrap();
+        assert_eq!((p.vp_max, p.slowest_wave), (2406.0, 1200.0));
+        assert_eq!(p.steps, setup(&text, &files).unwrap().sim.steps);
+        let e = format!("{:#}", plan_json(&text, &files[1..]).unwrap_err());
+        assert!(e.contains("m/vp.npy wasn't given"), "{e}");
     }
 
     /// The test configuration on a grid far too large for a browser.
@@ -441,7 +849,10 @@ mod tests {
         let s = inv.status();
         assert_eq!(s["stage"], "done");
         assert!(s["misfit"].as_f64().unwrap() < s["starting_misfit"].as_f64().unwrap());
-        let f = inv.pictures.section("vs", "update", "xz", 10, 1.0).unwrap();
+        let f = inv
+            .pictures
+            .section("vs", "update", "xz", 10, 1.0, image::Map::Dark)
+            .unwrap();
         assert_eq!(f.rgba.len(), f.width * f.height * 4);
         let e = format!(
             "{:#}",
@@ -449,7 +860,156 @@ mod tests {
                 .err()
                 .unwrap()
         );
-        assert!(e.contains("at most 4.00 GiB"), "{e}");
+        assert!(e.contains("at most 3.88 GiB"), "{e}");
+    }
+
+    /// The memory line's limit is where set-up refuses: a run between it and the 4 GiB
+    /// WebAssembly can address used to show as fitting ("3.88 GiB of the browser's 4.00 GiB")
+    /// and then be refused.
+    #[test]
+    fn the_estimates_limit_is_where_set_up_refuses() {
+        let limit = with_limit(&estimate(CONFIG, &[]).unwrap())["limit"]
+            .as_u64()
+            .unwrap();
+        assert_eq!(limit, LIMIT);
+        let inversion = settings::edit(
+            CONFIG,
+            &serde_json::json!([{ "path": "inversion.observed", "value": "observed" }]),
+        )
+        .unwrap();
+        let m = estimate_inversion(&inversion).unwrap();
+        assert_eq!(with_limit(&m)["limit"], limit);
+        // At the limit set-up goes ahead, a byte over it refuses.
+        let at = |peak: u64| Memory {
+            peak,
+            ..Memory::default()
+        };
+        assert!(fits(&at(limit), "this run", "elsewhere").is_ok());
+        assert!(fits(&at(limit + 1), "this run", "elsewhere").is_err());
+        // A real run between the limit and WebAssembly's 4 GiB: the line shows it over (red),
+        // and set-up refuses it, before allocating anything.
+        let sized = |nz: usize| CONFIG.replace("[24, 20, 16]", &format!("[400, 400, {nz}]"));
+        let between = (40..400)
+            .map(sized)
+            .find(|text| {
+                let peak = estimate(text, &[]).unwrap().peak;
+                peak > limit && peak <= BROWSER_LIMIT
+            })
+            .expect("a grid between the limit and 4 GiB");
+        let shown = with_limit(&estimate(&between, &[]).unwrap());
+        assert!(shown["peak"].as_u64() > shown["limit"].as_u64());
+        // The first such grid is 3.1 MiB over: the need and the limit, both "3.88 GiB" to two
+        // decimals, read differently.
+        assert_eq!(between, sized(303));
+        let e = format!("{:#}", setup(&between, &[]).err().unwrap());
+        assert!(
+            e.contains("needs 3971.1 MiB of memory") && e.contains("at most 3968.0 MiB"),
+            "{e}"
+        );
+    }
+
+    /// The page writes no snapshots, so a volume snapshot's copy, made while one is written,
+    /// costs the browser nothing: not in the estimate, the refusal or the run's info.
+    #[test]
+    fn a_volume_snapshot_costs_the_browser_nothing() {
+        let volume = format!(
+            "{CONFIG}\n[[snapshot]]\nfield = \"vz\"\nplane = \"volume\"\ninterval = 0.01\n\
+             formats = [\"npy\"]"
+        );
+        let cfg = Config::from_toml(&volume).unwrap();
+        let anywhere = memory::estimate(&cfg, Path::new(".")).unwrap();
+        assert!(
+            anywhere.peak > anywhere.resident,
+            "a transient copy elsewhere"
+        );
+        let here = estimate(&volume, &[]).unwrap();
+        assert_eq!(here, estimate(CONFIG, &[]).unwrap());
+        assert_eq!(
+            (here.peak, here.resident),
+            (anywhere.resident, anywhere.resident)
+        );
+        assert!(here.parts.iter().all(|p| !p.transient));
+        let v = setup(&volume, &[]).unwrap();
+        assert_eq!(v.sim.info.memory, here);
+        assert_eq!(v.sim.info.memory_bytes as u64, here.peak);
+    }
+
+    /// A count of nodes from JavaScript is a whole number in range, not wrapped round.
+    #[test]
+    fn counts_nodes_from_javascript() {
+        assert_eq!(nodes(39.0).unwrap(), 39);
+        for bad in [-1.0, 0.0, 2.5, f64::NAN, f64::INFINITY, 4294967295.0] {
+            let e = nodes(bad).unwrap_err().to_string();
+            assert!(e.contains("whole number"), "{bad}: {e}");
+        }
+    }
+
+    /// A run's size: its grid, and its memory unless its model is in files, which the size
+    /// waits for.
+    #[test]
+    fn sizes_a_run_without_its_model_files() {
+        let s = size(CONFIG).unwrap();
+        assert_eq!(s["points"], serde_json::json!([24, 20, 16]));
+        assert_eq!(s["nodes"], 24 * 20 * 16);
+        assert_eq!(s["memory"], estimate(CONFIG, &[]).unwrap().peak);
+        // With its model in files, the memory waits for them; the grid doesn't.
+        let layer =
+            &CONFIG[CONFIG.find("[[model.layer]]").unwrap()..CONFIG.find("[[source]]").unwrap()];
+        let files = CONFIG.replace(
+            layer,
+            "[model.files]\nvp = \"vp.npy\"\nvs = \"vs.npy\"\nrho = \"rho.npy\"\n",
+        );
+        let s = size(&files).unwrap();
+        assert_eq!(s["nodes"], 24 * 20 * 16);
+        assert!(s["memory"].is_null(), "{s}");
+        assert!(size("[grid]").is_err());
+    }
+
+    /// Every example fits in the browser, the page's run and, for one with `[inversion]`, the
+    /// FWI tab's inversion of it. One whose model files aren't there (Marmousi2's, before
+    /// `just marmousi2`) is left out, as `build.sh` leaves it out of the page.
+    #[test]
+    fn every_example_fits_the_browser() {
+        let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("../examples");
+        let mut checked = Vec::new();
+        for entry in std::fs::read_dir(&dir).unwrap() {
+            let path = entry.unwrap().path();
+            if path.extension().is_none_or(|e| e != "toml") {
+                continue;
+            }
+            let name = path.file_name().unwrap().to_string_lossy().into_owned();
+            let text = std::fs::read_to_string(&path).unwrap();
+            let files: Option<Vec<(String, Vec<u8>)>> = model_files(&text)
+                .into_iter()
+                .map(|f| std::fs::read(dir.join(&f)).ok().map(|bytes| (f, bytes)))
+                .collect();
+            let Some(files) = files else {
+                eprintln!("leaving out {name}: its model files aren't there");
+                continue;
+            };
+            let m = estimate(&text, &files).unwrap();
+            assert!(m.peak <= LIMIT, "{name} needs {}", memory::human(m.peak));
+            // The list of examples says the same, where it can without the files.
+            let listed = size(&text).unwrap()["memory"].as_u64();
+            assert!(listed.is_none_or(|b| b == m.peak), "{name}: {listed:?}");
+            if Config::from_toml(&text).unwrap().inversion.is_some() {
+                let truth = settings::default_truth(&text).unwrap();
+                let (start, _) = settings::synthetic(&text, &truth, "observed").unwrap();
+                let m = estimate_inversion(&start).unwrap();
+                let human = memory::human(m.peak);
+                assert!(m.peak <= LIMIT, "{name}'s inversion needs {human}");
+            }
+            checked.push(name);
+        }
+        for always in [
+            "explosion.toml",
+            "explosion-2d.toml",
+            "layered.toml",
+            "layered-2d.toml",
+            "sphere-inversion.toml",
+        ] {
+            assert!(checked.iter().any(|c| c == always), "{always}: {checked:?}");
+        }
     }
 
     #[test]
@@ -478,5 +1038,68 @@ mod tests {
         );
         let e = format!("{:#}", setup(&text, &files[..2]).err().unwrap());
         assert!(e.contains("m/rho.npy wasn't given"), "{e}");
+    }
+
+    /// The page joins a bundle from its layout and its own files: the zip `settings::bundle`
+    /// writes, though the bytes written here hold none of the model files.
+    #[test]
+    fn a_bundle_is_joined_by_the_page_from_its_layout_and_files() {
+        let text = CONFIG.replace(
+            "[[model.layer]]\n        top = 0.0\n        vp = 2000.0\n        vs = 1000.0\n        rho = 2000.0",
+            "[model.files]\nvp = \"m/vp.npy\"\nvs = \"m/vs.npy\"\nrho = \"m/rho.npy\"",
+        );
+        let section = |v: f32| vibe_rations::npy::to_bytes(&[16, 24], &[v; 16 * 24]).unwrap();
+        let files = vec![
+            ("m/vp.npy".to_string(), section(2000.0)),
+            ("m/vs.npy".to_string(), section(1000.0)),
+            ("m/rho.npy".to_string(), section(2000.0)),
+        ];
+        let input = r#"{"mode": "run", "target": "here"}"#;
+        let mut made = bundle_of("a.toml", &text, &files, input).unwrap();
+        let bytes = made.take_bytes();
+        let layout: Vec<serde_json::Value> = serde_json::from_str(&made.layout()).unwrap();
+        let mut zip: Vec<u8> = Vec::new();
+        for piece in &layout {
+            match piece["file"].as_str() {
+                Some(name) => zip.extend(&files.iter().find(|(n, _)| n == name).unwrap().1),
+                None => {
+                    let (from, to) = (
+                        piece["from"].as_u64().unwrap(),
+                        piece["to"].as_u64().unwrap(),
+                    );
+                    zip.extend(&bytes[from as usize..to as usize]);
+                }
+            }
+        }
+        let input: serde_json::Value = serde_json::from_str(input).unwrap();
+        assert_eq!(
+            zip,
+            settings::bundle("a.toml", &text, &files, &input).unwrap()
+        );
+        assert_eq!(layout.iter().filter(|p| p["file"].is_string()).count(), 3);
+        assert!(bytes.len() < 8192, "{} bytes", bytes.len());
+        assert!(made.take_bytes().is_empty(), "handed over once");
+    }
+
+    /// The page's time estimates: by a profile's id or its own profile, from the plan's JSON.
+    #[test]
+    fn estimates_time_from_the_plan_the_page_holds() {
+        let plan = plan_json(CONFIG, &[]).unwrap();
+        let read = |mode: &str, profile: &str| -> serde_json::Value {
+            serde_json::from_str(&estimate_time_json(&plan, mode, profile, false).unwrap()).unwrap()
+        };
+        let t = read("\"run\"", "workstation");
+        assert_eq!(t["profile"], "workstation");
+        assert!(t["low"].as_f64().unwrap() <= t["high"].as_f64().unwrap());
+        assert!(t["text"].as_str().unwrap().ends_with(" s"), "{t}");
+        let own = r#"{"id": "here", "name": "This browser", "kind": "browser", "speed": [10, 20], "order": 8}"#;
+        let mine = read(r#"{"kind": "gradient", "strategy": "reconstruct"}"#, own);
+        assert_eq!(mine["profile"], "here");
+        assert_eq!(mine["speed"], serde_json::json!([10.0, 20.0]));
+        assert!(estimate_time_json(&plan, "\"run\"", "nowhere", false).is_err());
+        assert!(estimate_time_json(&plan, "\"invert\"", "gpu", false).is_err());
+        assert!(estimate_time_json("{}", "\"run\"", "gpu", false).is_err());
+        let all: Vec<settings::Profile> = serde_json::from_str(&profiles()).unwrap();
+        assert_eq!(all, settings::profiles());
     }
 }

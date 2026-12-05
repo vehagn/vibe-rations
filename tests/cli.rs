@@ -123,6 +123,187 @@ fn memory_itemises_a_model_without_building_it() {
     fs::remove_dir_all(dir).unwrap();
 }
 
+/// `plan` describes a run without setting it up, for people or as JSON, with the warnings
+/// `check` gives; it answers for a model larger than this machine, which `check` refuses.
+#[test]
+fn plan_answers_where_check_is_refused() {
+    let out = vibe(&["plan", "examples/explosion.toml"]);
+    let text = String::from_utf8_lossy(&out.stdout).into_owned();
+    assert!(out.status.success(), "{}", stderr(&out));
+    for label in [
+        "grid", "nodes", "time", "accuracy", "output", "work", "memory", "disk",
+    ] {
+        assert!(
+            text.lines().any(|l| l.starts_with(label)),
+            "no {label} line in\n{text}"
+        );
+    }
+    for what in ["gradient --reconstruct", "run --gpu", "run writes"] {
+        assert!(text.contains(what), "no {what} in\n{text}");
+    }
+    // A 2D grid has no room for a surface inside its layers: no figure, but why.
+    let out = vibe(&["plan", "examples/explosion-2d.toml"]);
+    let text = String::from_utf8_lossy(&out.stdout).into_owned();
+    assert!(out.status.success(), "{}", stderr(&out));
+    let surface: Vec<&str> = text.lines().filter(|l| l.contains("--surface")).collect();
+    assert_eq!(surface.len(), 1, "{text}");
+    assert!(
+        surface[0].contains("–  gradient --surface: refused, the surface"),
+        "{text}"
+    );
+    // As JSON, the steps `check` sets up.
+    let out = vibe(&["plan", "--json", "examples/explosion.toml"]);
+    assert!(out.status.success(), "{}", stderr(&out));
+    let plan: serde_json::Value = serde_json::from_slice(&out.stdout).unwrap();
+    let checked = stderr(&vibe(&["check", "examples/explosion.toml"]));
+    let steps = format!(", {} steps to", plan["steps"]);
+    assert!(checked.contains(&steps), "{steps} not in\n{checked}");
+    assert_eq!(plan["warnings"], serde_json::json!([]));
+    assert!(
+        plan["memory"]["gradient"]["checkpoints"]["peak"]
+            .as_u64()
+            .unwrap()
+            > 0
+    );
+
+    let dir = scratch("plan");
+    // Thin layers: the same warning as `check`'s, on stderr.
+    let thin = dir.join("thin.toml");
+    fs::write(&thin, TINY.replace("pml_width = 8", "pml_width = 6")).unwrap();
+    let warnings = |out: &Output| -> Vec<String> {
+        stderr(out)
+            .lines()
+            .filter(|l| l.starts_with("warning:"))
+            .map(str::to_string)
+            .collect()
+    };
+    let planned = vibe(&["plan", thin.to_str().unwrap()]);
+    assert!(planned.status.success(), "{}", stderr(&planned));
+    let checked = vibe(&["check", thin.to_str().unwrap()]);
+    assert_eq!(warnings(&planned).len(), 1, "{}", stderr(&planned));
+    assert_eq!(warnings(&planned), warnings(&checked));
+
+    let huge = dir.join("huge.toml");
+    fs::write(
+        &huge,
+        TINY.replace("points = [24, 24, 20]", "points = [4000, 4000, 2000]"),
+    )
+    .unwrap();
+    let out = vibe(&["plan", "--json", huge.to_str().unwrap()]);
+    assert!(out.status.success(), "{}", stderr(&out));
+    let plan: serde_json::Value = serde_json::from_slice(&out.stdout).unwrap();
+    let need = plan["memory"]["run"]["peak"].as_u64().unwrap();
+    assert!(need > 1 << 40, "{need}");
+    let out = vibe(&["plan", huge.to_str().unwrap()]);
+    assert!(out.status.success(), "{}", stderr(&out));
+    if Path::new("/proc/meminfo").exists() {
+        let text = String::from_utf8_lossy(&out.stdout).into_owned();
+        assert!(text.contains("more than is available"), "{text}");
+        let out = vibe(&["check", huge.to_str().unwrap()]);
+        assert!(!out.status.success());
+        assert!(stderr(&out).contains("only"), "{}", stderr(&out));
+    }
+    // What can't be set up can't be planned either, and says why.
+    let off = dir.join("off.toml");
+    fs::write(
+        &off,
+        TINY.replace(
+            "position = [120.0, 120.0, 60.0]",
+            "position = [120.0, 120.0, 600.0]",
+        ),
+    )
+    .unwrap();
+    let out = vibe(&["plan", off.to_str().unwrap()]);
+    assert!(!out.status.success());
+    assert!(stderr(&out).contains("off the grid"), "{}", stderr(&out));
+    fs::remove_dir_all(dir).unwrap();
+}
+
+/// `vibe(args)`, or a failure if it hasn't finished within `seconds`: for what must answer,
+/// not for how fast.
+fn vibe_within(args: &[&str], seconds: u64) -> Output {
+    let mut child = Command::new(env!("CARGO_BIN_EXE_vibe-rations"))
+        .args(args)
+        .current_dir(env!("CARGO_MANIFEST_DIR"))
+        .stdout(std::process::Stdio::piped())
+        .stderr(std::process::Stdio::piped())
+        .spawn()
+        .expect("the binary runs");
+    let start = std::time::Instant::now();
+    while child.try_wait().unwrap().is_none() {
+        if start.elapsed().as_secs() >= seconds {
+            child.kill().unwrap();
+            panic!("{args:?} hadn't finished after {seconds} s");
+        }
+        std::thread::sleep(std::time::Duration::from_millis(50));
+    }
+    child.wait_with_output().unwrap()
+}
+
+#[test]
+fn plans_billions_of_steps_and_refuses_what_no_run_takes() {
+    let dir = scratch("long");
+    let example = fs::read_to_string("examples/explosion-2d.toml").unwrap();
+    let with = |duration: &str| {
+        let text = example
+            .lines()
+            .map(|l| {
+                if l.starts_with("duration") {
+                    format!("duration = {duration}")
+                } else {
+                    l.to_string()
+                }
+            })
+            .collect::<Vec<_>>()
+            .join("\n");
+        assert_ne!(text, example);
+        let path = dir.join(format!("d{}.toml", duration.replace('.', "_")));
+        fs::write(&path, text).unwrap();
+        path
+    };
+    // Billions of steps, close to the most there may be: planned, the gradients' segments
+    // and all (once a search of every length, which took minutes).
+    let long = with("2.5e6");
+    let out = vibe_within(&["plan", "--json", long.to_str().unwrap()], 60);
+    assert!(out.status.success(), "{}", stderr(&out));
+    let plan: serde_json::Value = serde_json::from_slice(&out.stdout).unwrap();
+    let steps = plan["steps"].as_u64().unwrap();
+    assert!(steps > 3_000_000_000 && steps <= u32::MAX as u64, "{steps}");
+    // More steps than a run counts, or no end: refused, as `check` refuses them.
+    for (duration, says) in [
+        ("1e12", "more than the"),
+        ("inf", "positive number"),
+        ("nan", "positive number"),
+    ] {
+        let path = with(duration);
+        for command in ["plan", "check"] {
+            let out = vibe_within(&[command, path.to_str().unwrap()], 60);
+            assert!(!out.status.success(), "{command} {duration}");
+            assert!(
+                stderr(&out).contains(says),
+                "{command} {duration}: {}",
+                stderr(&out)
+            );
+        }
+    }
+    fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
+fn remote_refuses_an_empty_id_and_says_where_ids_are() {
+    // As a step copied into a shell where `id` isn't set sends it, before reaching any server.
+    for action in ["attach", "fetch", "cancel"] {
+        let out = vibe(&["remote", "http://127.0.0.1:9", action, ""]);
+        assert!(!out.status.success(), "{action}");
+        let says = stderr(&out);
+        assert!(
+            says.contains("the run's id is empty")
+                && says.contains("vibe-rations remote http://127.0.0.1:9 list"),
+            "{action}: {says}"
+        );
+    }
+}
+
 #[test]
 fn run_writes_traces_gathers_snapshots_and_settings() {
     let dir = scratch("run");

@@ -3,6 +3,10 @@
 # page's FWI tab makes the observed traces from a true model with a faster sphere below the
 # sources, and inverts them for vp and vs in the browser in a minute or so.
 #
+# Look for: in the FWI tab, the misfit falling with each iteration and the update growing
+# where the true model's faster sphere is, below the sources; in the run's section (both
+# shots fired at once), each force's P wave and its slower S wave.
+#
 #   just run examples/sphere-inversion.toml
 #
 # Without the page, the true model is a second configuration (the Command tab writes both,

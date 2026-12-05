@@ -2,24 +2,227 @@
 // WebAssembly build (web/src/settings.rs), whichever solver runs it: the form, the commands
 // and the inversion's pair of configurations all go through here.
 
-import init, * as wasm from "./pkg/vibe_rations_web.js";
+import init, * as first from "./pkg/vibe_rations_web.js";
+
+/// The page's WebAssembly: the first instance, or a fresh one after a trap (`guarded`).
+let wasm = first;
+let instances = 0;
 
 export const ready = init();
 
-/// What a configuration sets, defaults filled in; throws if it doesn't parse.
+/// Calls `call` into the page's WebAssembly and gives its result. A trap (a
+/// `WebAssembly.RuntimeError`: a panic, or its 4 GiB of memory run out) leaves the instance
+/// unsound, its objects borrowed for good: it is said in words, the model files it held are let
+/// go unfreed, and a fresh instance takes its place for the calls after.
+function guarded(call) {
+  try {
+    return call();
+  } catch (e) {
+    if (!(e instanceof WebAssembly.RuntimeError)) throw e;
+    let why = "";
+    try {
+      why = wasm.lastPanic();
+    } catch {}
+    kept = null;
+    renew();
+    throw new Error(
+      `too large for the page's WebAssembly (${why || "out of the 4 GiB it can address"}); it has been started afresh`,
+      { cause: e },
+    );
+  }
+}
+
+/// A fresh instance of the page's WebAssembly (its module imported again, with its own
+/// memory), for the calls after a trap; until it is ready they go to the old one.
+async function renew() {
+  try {
+    const fresh = await import(`./pkg/vibe_rations_web.js?instance=${++instances}`);
+    await fresh.default();
+    wasm = fresh;
+  } catch (e) {
+    console.error("the page's WebAssembly could not be started afresh", e);
+  }
+}
+
+/// The model files last handed to WebAssembly, kept there while plans (and bundles) are given
+/// the same ones, the same bytes by the same names: an edit plans without copying them in
+/// again, and a bundle copies none. Others take their place, freed.
+let kept = null;
+
+function held(files) {
+  const pairs = [...files];
+  const same = kept?.wasm === wasm && kept.pairs.length === pairs.length && kept.pairs.every(([n, b], i) => n === pairs[i][0] && b === pairs[i][1]);
+  if (same) return kept.files;
+  if (kept?.wasm === wasm) kept.files.free();
+  kept = null;
+  const given = new wasm.ModelFiles();
+  for (const [name, bytes] of pairs) given.add(name, bytes);
+  kept = { wasm, pairs, files: given };
+  return given;
+}
+
+/// What a configuration sets, defaults filled in; throws if it doesn't parse. Its `snapshots`
+/// are [{field, plane, at, index, interval, formats, clip}]: `index` is the node along the
+/// plane's normal a run takes for `at` (null for a volume or a plane off the grid).
 export const readSettings = (text) => JSON.parse(wasm.readSettings(text));
 
 /// The configuration with `edits` ([{path, value}] or [{path, copy}]) applied, comments kept.
 export const editConfig = (text, edits) => wasm.editConfig(text, JSON.stringify(edits));
 
-/// [{what, command}] that run the configuration without the page.
+/// The steps that run a configuration without the page, [{group, what, command, warning?,
+/// script}] in order: `group` is "prepare", "plan", "run", "follow" or "fetch"; `script` says
+/// whether it belongs in a script of them (run.sh: not watching by hand, nor a tunnel that
+/// waits for Ctrl-C); `command` is for bash or zsh. `input`: {file, mode ("run", "shots",
+/// {kind: "gradient", strategy, observed, balance} or {kind: "invert", reconstruct, observed}),
+/// target ("here", "mac", "devcontainer", "server", "ssh", or {kind, host, port, gpu,
+/// gpu_memory, ram, cores, dir}), threads, out, quiet, keep_awake, run (a run already on the
+/// server, to follow and fetch), files (modelFiles(text), to copy over SSH), truth (a synthetic
+/// inversion's true model, whose traces it observes), plan (plan()'s, to warn of more memory
+/// than the target's ram or gpu_memory)}. --gpu, --shots, gradients and inversions go to a
+/// server over SSH, in tmux; a server's --threads goes on the line that starts it.
 export const commands = (input) => JSON.parse(wasm.commands(JSON.stringify(input)));
+
+/// The steps commands(input) gives, as a script for bash to paste where the configuration is:
+/// those that belong in one, each after what it does, the others as comments, under `set -euo
+/// pipefail` (a bundle's run.sh holds the same).
+export const script = (input) => wasm.script(JSON.stringify(input));
 
 /// The configuration's model with a faster sphere added, as TOML: a true model to start from.
 export const defaultTruth = (text) => wasm.defaultTruth(text);
 
 /// The [model] of a configuration alone, as TOML.
 export const modelOf = (text) => wasm.modelOf(text);
+
+/// The configuration without its [inversion], as TOML: equal for two configurations that differ
+/// in their inversion alone. Throws if it isn't valid TOML.
+export const forwardPart = (text) => wasm.forwardPart(text);
+
+/// The configuration `text` with the [inversion] of `from` in place of its own (none if `from`
+/// has none): the run of one with the inversion of the other. Throws if either isn't valid TOML.
+export const withInversionOf = (text, from) => wasm.withInversionOf(text, from);
+
+/// The configuration as a 2D run in the x–z plane, comments kept: one node along y, every y
+/// position at 0, every snapshot of a plane on the x–z plane through it, and the
+/// time-dispersion transform off (a 2D trace's tail never ends). The same text if it is 2D
+/// already; throws if it isn't a valid configuration.
+export const to2d = (text) => wasm.to2d(text);
+
+/// The 2D configuration as a 3D run `ny` nodes across y, or as many more as leave room between
+/// the absorbing layers, comments kept: every y position, and the x–z snapshots, in the middle
+/// of the new grid, and the transform to2d turned off back on. The same text if it is 3D
+/// already; throws if it isn't a valid configuration or `ny` isn't a whole number.
+export const to3d = (text, ny) => wasm.to3d(text, ny);
+
+/// The true model `truth` (a [model]) moved across y as to2d or to3d moved the configuration
+/// `text`, comments kept: its spheres' centres at y = 0 in 2D, in the middle across y in 3D.
+/// Throws if either isn't valid, or the truth has no [model].
+export const truthAcross = (truth, text) => wasm.truthAcross(truth, text);
+
+/// What a configuration says about itself in the comments it starts with: {about, look_for},
+/// its first paragraph and its "# Look for:" paragraph (null without one), each on one line.
+export const describe = (text) => JSON.parse(wasm.describe(text));
+
+/// The model files the configuration names, as it names them (relative to it), each once: what
+/// `plan` and the solver need. None if it has none, or doesn't parse.
+export const modelFiles = (text) => wasm.Simulator.modelFiles(text);
+
+/// The run's plan, allocating nothing, however large: what `vibe-rations plan --json` prints and
+/// the server's POST /api/plan answers (memory::Preview). {points, spacing, extent, is_2d,
+/// nodes: {interior, padded, halo, layers, in_layers}, order, coefficients, band,
+/// remove_time_dispersion, dt, dt_stable, courant, steps, duration, samples, sample_interval,
+/// points_per_wavelength, min_points_per_wavelength, max_frequency, dominant_frequency,
+/// slowest_wave, vp_max, cell_updates, sources, receivers, components, warnings, memory: {run,
+/// shot, gradient: {checkpoints, reconstruct, surface (null where the run refuses it),
+/// surface_refused (why, or null)}, invert: null or {reconstruct, checkpoints, reconstructs,
+/// shots, iterations, stages, receiver_runs, hessian_probes, unknowns}, invert_refused (why
+/// `invert` refuses the [inversion] there is, or null), gpu_device}, disk: {traces, gathers,
+/// snapshots: [{field, plane, index, format, count, bytes}], run_json, model, total}}; each
+/// memory is {parts, resident, peak} in bytes. `files` holds the model files it names, as
+/// [name, bytes] pairs (a Map will do), bytes a Uint8Array. On the page's own thread, so it
+/// answers while the solver is busy and in server mode; the files stay in WebAssembly for the
+/// plans after (`held`). Throws if the configuration can't run, in set-up's words, or a model
+/// file is missing, naming it, or it is too large for the page's WebAssembly (`guarded`).
+export function plan(text, files = []) {
+  return JSON.parse(guarded(() => wasm.plan(text, held(files))));
+}
+
+/// What the run `plan` (plan()'s result) describes would hold in this browser, as the memory line
+/// shows it: memory::Memory's {parts, resident, peak} less the copy a volume snapshot makes
+/// while it is written (the page writes none), with `limit`, the most set-up allows (4 GiB less
+/// 128 MiB): what the solver's Simulator.estimateMemory gives, without a second plan.
+export const browserMemory = (plan) => JSON.parse(wasm.browserMemory(JSON.stringify(plan)));
+
+/// The machines a run can be planned for, as measured: [{id, name, kind ("browser", "cpu" or
+/// "gpu"), speed: [slowest, fastest] in Mcell/s at stencil order `order`, cores, ram and
+/// gpu_memory in bytes (or null), host_speed (a GPU's CPU, which steps gradients and
+/// inversions), source}]. Ids: browser-1, browser, devcontainer, apple-laptop, workstation, gpu.
+export const profiles = () => JSON.parse(wasm.profiles());
+
+/// How long a way of running the planned run takes on a machine: {low, high} in seconds, `text`
+/// for people ("20–25 min", "about 3 s", "50 min – 1 h 10 min": s, min and h, never "180
+/// min"), cell_updates and equivalents (the work in forward runs) as [least, most], `speed`
+/// [slowest, fastest] used in Mcell/s, `profile` (its id) and `notes`. `plan` is plan()'s
+/// result; `mode` is "run", "shots", {kind: "gradient", strategy: "checkpoints" | "reconstruct"
+/// | "surface"} or {kind: "invert", reconstruct} (as [inversion] says when left out);
+/// `profile` an id from profiles() or a profile of the page's own (the speed it measured
+/// here); `watched` for a run drawn as it steps on the run server. Throws for an inversion
+/// without [inversion].
+export const estimateTime = (plan, mode, profile, watched = false) =>
+  JSON.parse(wasm.estimateTime(JSON.stringify(plan), JSON.stringify(mode), typeof profile === "string" ? profile : JSON.stringify(profile), watched));
+
+/// What a way of running the planned run writes: {total (bytes, all of it: what comes back
+/// from another machine), runs (the forward runs whose files, the plan's disk.total each, it
+/// writes: 1, one per source for "shots", none for an inversion), model (whether it writes the
+/// model's three arrays besides, disk.model: a gradient's, or the model an inversion ends
+/// with)}. `plan` is plan()'s result, `mode` as estimateTime() takes it.
+export const written = (plan, mode) => JSON.parse(wasm.written(JSON.stringify(plan), JSON.stringify(mode)));
+
+/// A zip (a Blob) to take the run away: under a directory named after `file`, the
+/// configuration `text` as `file`, its model files from `files` ([name, Uint8Array] pairs or a
+/// Map, as plan() takes them) at the paths it names them by, run.sh (the commands() steps for
+/// `input`'s mode, target and flags that belong in a script, `set -euo pipefail`, the others as
+/// comments) and README.md (how to run it, its plan, what it writes and, with `input.profile`
+/// (an id or a profile), how long it takes). For a Mac or the dev container run.sh runs from
+/// the repository's checkout, where the bundle is unzipped. Stored, not compressed. Rust
+/// writes the headers, CRCs and files of its own; the Blob takes the model files from `files`
+/// as they are: neither they (`held`, as the plan has them) nor the zip are copied into
+/// WebAssembly for it. Throws for a model file missing, naming it, or a configuration that
+/// can't run.
+export function bundle(file, text, files = [], input = {}) {
+  const pairs = [...files];
+  const made = guarded(() => wasm.bundle(file, text, held(pairs), JSON.stringify(input)));
+  try {
+    const written = made.takeBytes();
+    const given = new Map(pairs);
+    const pieces = JSON.parse(made.layout).map((p) => (p.file === undefined ? written.subarray(p.from, p.to) : given.get(p.file)));
+    return new Blob(pieces, { type: "application/zip" });
+  } finally {
+    made.free();
+  }
+}
+
+/// How large a run of the configuration is: {points, nodes, memory}, `memory` the bytes the
+/// memory line would give, or null when its model is in files (which set its time step, and so
+/// its traces' length). Throws if it isn't a valid configuration.
+export const sizeOf = (text) => JSON.parse(wasm.sizeOf(text));
+
+/// The ticks of a signed picture's colour bar, [{value, position, label, si}]: -clip, the half
+/// points, 0 and +clip, `position` from 0 (-clip) to 1 (+clip). `scale` is "sqrt" for wavefield
+/// sections, whose half points are ±clip/4, or "linear" (an inversion's updates), ±clip/2.
+/// `label` is engineering notation ("−92.5e-9"); `si` has an SI prefix and a space for the unit
+/// to follow (`${t.si}m/s` gives "−92.5 nm/s", "0 m/s").
+export const ticks = (clip, scale) => JSON.parse(wasm.ticks(clip, scale));
+
+/// The colour maps sections, gathers and an inversion's signed pictures can be drawn in:
+/// [{name, faster, zero, unrecorded}], "classic" (blue, white, red, the default: light pages),
+/// "dark" (its zero the dark panel's colour) and "grey"; `faster` says whether faster rock shows
+/// "darker" or "lighter" under a section, `zero` and `unrecorded` (a gather's samples not
+/// recorded yet) are [r, g, b]. The solver's `section`, `gather` and `picture` take the name
+/// as their last argument, and the server's pictures as `?map=`.
+export const colourMaps = () => JSON.parse(wasm.colourMaps());
+
+/// The map's 256 colours from -1 to +1 as RGBA bytes (a Uint8Array of 1024): its colour bar.
+export const lut = (name) => wasm.lut(name);
 
 /// {start, truth}: the two configurations of an inversion of synthetic data.
 export const synthetic = (text, truth, observed) => JSON.parse(wasm.synthetic(text, truth, observed));

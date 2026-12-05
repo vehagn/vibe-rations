@@ -2,43 +2,98 @@
 // is WebAssembly in worker.js, on this machine, or, when `vibe-rations serve` served the page,
 // the server (remote.js); both answer the same messages. The configuration's text is the source
 // of truth: the settings form (form.js) and the inversion (fwi.js) edit it through config.js,
-// and the Command tab (commands.js) shows how to run it without the page.
+// and the Plan tab (plan.js) plans it and shows how to run it without the page.
 
 import { RemoteSolver, findServer, listRuns } from "./remote.js";
-import { ready as configReady, defaultTruth, modelOf } from "./config.js";
-import { initForm, refreshForm, settings } from "./form.js";
-import { initCommands, nameCommands, refreshCommands } from "./commands.js";
+import {
+  ready as configReady,
+  browserMemory,
+  colourMaps,
+  defaultTruth,
+  describe,
+  forwardPart,
+  lut,
+  modelFiles,
+  modelOf,
+  plan,
+  readSettings,
+  sizeOf,
+  ticks,
+  withInversionOf,
+} from "./config.js";
+import { initForm, newConfiguration, refreshForm, settings } from "./form.js";
+import { initPlan, measuredSpeed, nameCommands, refreshPlan } from "./plan.js";
+import { files } from "./files.js";
 import * as fwi from "./fwi.js";
-import { plot, fitHeight, clearCanvas } from "./plot.js";
+import { aspectOf, clearCanvas, colourBar, fitHeight, gatherAxes, lengthAxis, MARKER, plot } from "./plot.js";
+import { Replay, budgetFor } from "./replay.js";
 import {
   $,
   el,
   download,
+  exampleTitle,
   formatBytes,
+  formatCount,
   formatDuration,
   formatGain,
   formatLength,
-  formatValue,
+  listNames,
   showMemory,
+  writeText,
 } from "./util.js";
 
 const UNITS = { vx: "m/s", vy: "m/s", vz: "m/s", p: "Pa" };
+/// What red and blue mean for each field: positive is red (image.rs), z points down, and p is
+/// -(σxx + σyy + σzz)/3 (receiver.rs), positive in compression.
+const MEANING = {
+  vx: "red moves toward +x, blue toward −x",
+  vy: "red moves toward +y, blue toward −y",
+  vz: "red moves down (+z), blue up",
+  p: "red is compression, blue tension",
+};
+/// What each field is, in words, for the section's title.
+const FIELD_WORDS = { vx: "velocity along x", vy: "velocity along y", vz: "vertical velocity", p: "pressure" };
 const NORMAL_AXIS = { xy: 2, xz: 1, yz: 0 };
+/// An example this small (cells × steps) plays by itself when chosen, as a 2D one does.
+const AUTOPLAY_CELL_STEPS = 5e8;
+const params = new URLSearchParams(location.search);
+const reducedMotion = matchMedia("(prefers-reduced-motion: reduce)");
+/// The pictures follow the page's colour scheme: blue, white and red on a light page; on a
+/// dark one the dark map, whose zero is the panel's colour, nothing near white.
+const darkScheme = matchMedia("(prefers-color-scheme: dark)");
+const schemeMap = () => (darkScheme.matches ? "dark" : "classic");
 
 const state = {
   info: null,
   running: false,
-  view: { field: "vz", plane: "xz", index: 0, gain: 1, gather: null, gatherRows: 600 },
-  section: null,
+  view: { field: "vz", plane: "xz", index: 0, gain: 1, gather: null, gatherRows: 600, map: schemeMap() },
+  // The run's sections so far, {step, time, clip, bitmap, …} (replay.js), the newest on the
+  // screen unless `scrub` (an index) picks another, all of the view `replayView` names; and
+  // the replay playing in a loop, if it is.
+  replay: new Replay(budgetFor(navigator.deviceMemory)),
+  scrub: null,
+  replayView: null,
+  loop: null,
   gather: null,
-  clip: 0,
+  // The run's progress as the solver last sent it.
+  progress: null,
   step: 0,
   totalSteps: 0,
-  // The configuration the solver has set up, to tell edits from it.
+  // The configuration the solver has set up, to tell edits from it, and the one it is setting
+  // up, if any; and the example and file name the page showed with each, for Revert.
   loaded: null,
+  loading: null,
+  loadedAs: null,
+  loadingAs: null,
   // The run on the server, and the inversion there, for the commands.
   runId: null,
   inversionId: null,
+  // Run and pause requests so far, and the one whose answer is awaited, if any.
+  requests: 0,
+  asked: null,
+  // Set-ups so far, and the one that plays by itself once the hidden page is seen, if any.
+  setups: 0,
+  autoplay: null,
 };
 
 // ?threads=N picks the solver's thread count, e.g. 1 to compare.
@@ -48,14 +103,69 @@ if (askedThreads) workerUrl.searchParams.set("threads", askedThreads);
 let worker;
 
 /// Starts the solver: "browser" (WebAssembly here) or "server" (the one that served the page).
+/// Only the solver started last is listened to.
 function useSolver(kind) {
   worker?.terminate();
-  worker = kind === "server" ? new RemoteSolver() : new Worker(workerUrl, { type: "module" });
-  worker.onmessage = ({ data }) => on[data.type]?.(data);
-  worker.onerror = (e) => showError(`The solver failed to start: ${e.message}`);
+  const solver = kind === "server" ? new RemoteSolver() : new Worker(workerUrl, { type: "module" });
+  worker = solver;
+  // The visitor's model files, which a worker keeps (started again, it has none).
+  if (kind === "browser" && files.openedFiles().length) solver.postMessage({ type: "open", files: files.openedFiles() });
+  solver.onmessage = ({ data }) => solver === worker && on[data.type]?.(data);
+  // An exception the worker didn't catch, or a script that didn't load (an Event, no message).
+  solver.onerror = (e) => {
+    e.preventDefault?.();
+    if (solver === worker) died(e.message || "its script didn't load");
+  };
+  // Another kind of solver may start where the last one couldn't.
+  if (state.dead === "solver") {
+    state.dead = null;
+    for (const id of ASKING) $(id).disabled = false;
+  }
   state.compute = kind;
+  state.ready = false;
+  state.running = false;
   state.runId = state.inversionId = null;
+  state.asked = null;
   $("#server-runs-field").hidden = kind !== "server";
+  // The memory line measures against this solver's room: the browser's, or the server's.
+  if (state.plan) planText(editor().value);
+}
+
+/// The solver broke: an exception it didn't catch, or WebAssembly that trapped, after which
+/// nothing in it can be trusted. A new one takes its place and sets up the configuration the
+/// old one had, unless the old one never started, or broke again before setting it up.
+function died(message) {
+  // An exception thrown in the worker reaches onerror as "Uncaught Error: …" (Chrome).
+  message = message.replace(/^Uncaught (\w*Error: )?/, "");
+  if (!state.ready || state.restarting) return couldNotStart(message);
+  state.restarting = message;
+  setInfo(null);
+  $("#run").disabled = true;
+  fwi.showStatus({ status: null, running: false, cleared: true });
+  setStatus("busy", "Starting the solver again");
+  showError(`The solver stopped (${message}); starting it again`);
+  useSolver(state.compute);
+}
+
+function couldNotStart(message) {
+  giveUp("solver", `The solver could not start: ${message}`);
+}
+
+/// The controls that ask the solver to set something up or invert it.
+const ASKING = ["#reset", "#apply", "#revert", "#example", "#fwi-run", "#fwi-gradient"];
+
+/// Nothing can be set up: the solver (`dead` "solver") or the page's own WebAssembly ("page")
+/// didn't start. The controls that would ask for a set-up are disabled, so that the status
+/// keeps saying so rather than "Setting up" for ever; the configuration can still be edited
+/// and, with the page's WebAssembly, run from the commands.
+function giveUp(dead, message) {
+  state.dead = dead;
+  state.restarting = null;
+  setInfo(null);
+  $("#run").disabled = true;
+  for (const id of ASKING) $(id).disabled = true;
+  setStatus("error", "Could not start");
+  showError(`${message}; reload the page to try again`);
 }
 
 // The example list; set at the end of this module, before any message can arrive.
@@ -64,65 +174,131 @@ let examplesLoaded;
 const on = {
   async ready({ threads, isolated, server }) {
     await examplesLoaded;
+    state.ready = true;
+    // This browser's threads, which its speeds are measured on (the Plan tab's profile).
+    if (!server) state.threads = threads;
     $("#stat-threads").textContent =
       (threads > 1 ? `${threads}` : isolated ? "1" : "1 (page not isolated)") + (server ? " on the server" : "");
     setStatus("ready", "Solver ready");
-    worker.postMessage({ type: "live", on: $("#live").checked });
+    sendLive();
     if (server) refreshRuns();
-    // Switching solvers keeps the configuration being edited.
-    if (state.switched) load(editor().value);
-    else loadExample($("#example").value);
+    // A solver started again sets up what the one before had; switching solvers keeps the
+    // configuration being edited; without the list of examples there may be nothing yet.
+    const text = state.restarting ? state.loaded ?? editor().value : state.switched ? editor().value : null;
+    if (text) load(text);
+    else if (text === null && $("#example").value) loadExample($("#example").value);
+    else state.restarting = null;
     state.switched = true;
   },
   loaded({ info, toml, name, id }) {
     if (toml !== undefined) {
-      // An attached run: show its configuration, and its example if it is one.
+      // An attached run: show its configuration, and its example if it is one, where it looks.
+      state.fresh = true;
       if ([...$("#example").options].some((o) => o.value === name)) $("#example").value = name;
       setText(toml);
-      state.loaded = toml;
-      $("#example-description").textContent = describe(toml);
+      showDescription(toml);
     }
+    state.loaded = toml ?? state.loading ?? state.loaded;
+    state.loadedAs = (toml === undefined && state.loadingAs) || shownAs();
+    state.loading = state.loadingAs = null;
     state.runId = id ?? null;
     if (state.compute === "server") refreshRuns();
-    state.info = info;
-    clearError();
-    setupView(info);
+    setInfo(info);
+    if (state.restarting) {
+      showError(`The solver stopped (${state.restarting}) and was started again with the configuration it had: the run starts from its first step`);
+      state.restarting = null;
+    } else {
+      clearError();
+    }
+    const fresh = state.fresh;
+    setupView(info, { fresh });
+    state.fresh = false;
     showInfo(info);
     state.step = 0;
     state.totalSteps = info.steps;
+    state.done = false;
     updateProgress({ step: 0, totalSteps: info.steps, time: 0, speed: 0 });
+    // The other examples' sizes, now that the page has its first run.
+    sizeExamples();
+    $("#run").textContent = "Run";
     setStatus("ready", "Ready to run");
     markEdited();
-    refreshCommands();
+    refreshPlan();
     sendView();
+    state.setups += 1;
+    if (state.runAfterLoad) {
+      state.runAfterLoad = false;
+      ask("run");
+    } else if (fresh && playsItself(info)) {
+      // In a tab opened behind this one, it waits to be seen: hidden, it would run to the end
+      // without a picture, and be over when the tab is looked at.
+      if (document.hidden) state.autoplay = state.setups;
+      else ask("run");
+    }
   },
-  state({ running, done }) {
+  state({ running, done, id }) {
+    // While a run or pause is on its way, states sent before it was handled are out of date.
+    if (state.asked !== null) {
+      if (id !== state.asked) return;
+      state.asked = null;
+    }
     if (state.compute === "server" && state.running && !running) refreshRuns();
     state.running = running;
-    $("#run").textContent = running ? "Pause" : state.step > 0 && !done ? "Resume" : "Run";
-    $("#run").disabled = !state.info || (done ?? false) || state.step >= state.totalSteps;
+    // A finished run can be run again: set up afresh, then run. With nothing set up (a set-up
+    // under way, or one that failed), there is no run to run again or resume.
+    state.done = Boolean(state.info) && !running && Boolean(done || (state.totalSteps && state.step >= state.totalSteps));
+    $("#run").textContent = running ? "Pause" : state.done ? "Run again" : state.info && state.step > 0 ? "Resume" : "Run";
+    $("#run").disabled = !state.info;
     if (running) setStatus("running", "Running");
-    else if (done || (state.totalSteps && state.step >= state.totalSteps)) setStatus("done", "Done");
+    else if (state.done) setStatus("done", "Done");
     else if (state.info) setStatus("ready", state.step > 0 ? "Paused" : "Ready to run");
+    syncReplay();
+    if (!running) sizeWaiting();
+    // Stopped: the speed line no longer says it is paced.
+    if (!running) updateProgress(state.progress);
+    if (!running && state.speedSeen) {
+      measuredSpeed({ speed: state.speedSeen, order: state.info?.order, threads: state.threads });
+      state.speedSeen = null;
+      refreshPlan();
+    }
   },
   frame(f) {
-    // Without live pictures, progress only: the last pictures stay.
+    // Frames sent while a set-up is under way are the replaced run's, sent before the solver
+    // took the load: its progress and pictures went with it.
+    if (state.loading !== null) {
+      f.section?.bitmap.close();
+      f.gather?.bitmap.close();
+      return;
+    }
+    // Without live pictures, progress only: the last pictures stay. The replay holds the
+    // sections, and closes them; pictures of another view start it again.
     if (f.section) {
-      state.section?.bitmap.close();
-      state.section = f.section;
-      state.clip = f.clip;
+      // Each picture keeps the view it was drawn in, which its title, axes and scale say.
+      const drawnIn = f.view ?? { ...state.view };
+      const view = viewKey(drawnIn);
+      if (view !== state.replayView) {
+        state.replay.restart();
+        state.replayView = view;
+        toLive();
+      }
+      state.replay.add({ step: f.step, time: f.time, clip: f.clip, view: drawnIn, ...f.section });
     }
     if (f.gather) {
       state.gather?.bitmap.close();
       state.gather = f.gather;
     }
     state.step = f.step;
+    // This browser's own speed, unpaced, on a 3D grid, once the run is under way: kept when it
+    // stops, for the Plan tab (2D grids run slower, and are timed as such).
+    if (state.compute === "browser" && !f.paced && f.speed > 0 && state.info?.points[1] > 1 && f.step >= 0.1 * f.totalSteps) {
+      state.speedSeen = f.speed;
+    }
     updateProgress(f);
     draw();
   },
+  /// The inversion's memory (the FWI tab's); the run's comes from its plan, on this thread.
   estimate(message) {
-    if (String(message.id).startsWith("fwi-")) return fwi.showEstimate(message);
-    if (message.id === state.estimate) showMemory($("#memory"), message.memory, message.error);
+    if (String(message.id).startsWith("fwi-")) fwi.showEstimate(message);
   },
   inversion(message) {
     if (message.id) state.inversionId = message.id;
@@ -130,7 +306,7 @@ const on = {
     if (message.running) setStatus("running", "Inverting");
     else if (message.status?.stage === "done") setStatus("done", "Inversion done");
     else if (message.status) setStatus("ready", "Inversion stopped");
-    refreshCommands();
+    refreshPlan();
   },
   inversionFrame(f) {
     fwi.showFrame(f);
@@ -148,17 +324,39 @@ const on = {
   modelNpy(message) {
     fwi.savedModel(message);
   },
+  /// The server didn't answer (remote.js): it tries again until it does, and the state or
+  /// inversion it then sends puts the status back.
+  reconnecting({ message }) {
+    setStatus("busy", "Reconnecting…");
+    $("#status").title = message;
+  },
   npy({ component, bytes }) {
     download(new Blob([bytes], { type: "application/octet-stream" }), `${component}.npy`);
   },
-  error({ during, message }) {
+  error({ during, message, fatal }) {
+    // WebAssembly that trapped: this worker is done for.
+    if (fatal && state.compute === "browser") return died(message);
+    if (during === "init") return couldNotStart(message);
     const what = {
       load: "The configuration has a problem",
       run: "The run stopped",
       invert: "The inversion stopped",
+      view: "The picture failed",
+      download: "The download failed",
     }[during];
     showError(what ? `${what}: ${message}` : message);
-    if (during === "load") setStatus("error", "Configuration error");
+    if (during === "load") {
+      state.restarting = null;
+      state.runAfterLoad = false;
+      // Nothing is set up now: the run before went first. Its numbers go with it.
+      if (state.loading !== null) {
+        state.loading = state.loadingAs = null;
+        showInfo(null);
+        updateProgress(null);
+      }
+      markEdited();
+      setStatus("error", "Configuration error");
+    }
     if (during === "run" || during === "invert") setStatus("error", "Stopped");
   },
 };
@@ -167,36 +365,299 @@ const editor = () => $("#editor");
 
 // ---------------------------------------------------------------------------- scenarios
 
+/// Fills the list of examples; without it, the page says so and waits for a configuration.
 async function loadExamples() {
   const select = $("#example");
-  const files = await fetch("examples/index.json").then((r) => r.json());
-  for (const file of files) {
-    select.append(el("option", { value: file, textContent: file.replace(/\.toml$/, "").replace(/[-_]/g, " ") }));
+  let files;
+  try {
+    const response = await fetch("examples/index.json");
+    if (!response.ok) throw new Error(`HTTP ${response.status}`);
+    files = await response.json();
+  } catch (e) {
+    showError(`The list of examples didn't load (${e.message ?? e}): write a configuration in the Configuration (TOML) box under Settings and apply it`);
+    return;
   }
-  const wanted = new URLSearchParams(location.search).get("example");
-  select.value = files.includes(`${wanted}.toml`) ? `${wanted}.toml` : files.includes("explosion.toml") ? "explosion.toml" : files[0];
+  for (const file of files) select.append(el("option", { value: file, textContent: exampleTitle(file) }));
+  // The first is the one to start with: build.sh lists the 2D explosion first, small enough
+  // to play by itself.
+  const wanted = params.get("example");
+  select.value = files.includes(`${wanted}.toml`) ? `${wanted}.toml` : files[0];
 }
 
+/// The examples, by file: {text, size, peak} as loadExample and sizeExamples find them (size
+/// null until sized, false if it can't be; peak, the memory line's estimate of its own text,
+/// once there is one), and whether sizing has begun.
+const examples = new Map();
+let sizing = false;
+
+/// Puts each example's size in the list ("Explosion 2D · 6.8 k nodes · 1.19 MiB"), once: their
+/// texts are fetched one at a time after the first set-up, not in the burst of the page's
+/// loading, and sized (`sizeOf`, which may design a stencil, a tenth of a second on this
+/// thread) while no run plays, or all at once when the list is opened. One whose model is in
+/// files gets its memory once it has been set up (on.estimate).
+async function sizeExamples() {
+  if (sizing || state.dead === "page") return;
+  sizing = true;
+  for (const option of [...$("#example").options].filter(isExample)) {
+    if (examples.has(option.value)) continue; // set up already
+    try {
+      const response = await fetch(`examples/${option.value}`);
+      const text = response.ok ? await response.text() : null;
+      if (text !== null && !examples.has(option.value)) examples.set(option.value, { text, size: null });
+    } catch {} // the list keeps the name alone
+  }
+  sizeWaiting();
+}
+
+/// Sizes the examples fetched and not yet sized: one now and the next later while no run plays
+/// (`all`: every one, at once).
+function sizeWaiting({ all = false } = {}) {
+  for (const option of $("#example").options) {
+    const example = examples.get(option.value);
+    if (!example || example.size !== null) continue;
+    if (state.running && !all) return;
+    try {
+      example.size = sizeOf(example.text);
+    } catch {
+      example.size = false; // not a configuration this page can size: the name alone
+      continue;
+    }
+    example.size.memory ??= example.peak ?? null;
+    labelExample(option, example.size);
+    if (!all) return void setTimeout(sizeWaiting, 50);
+  }
+}
+for (const type of ["pointerdown", "focus", "keydown"]) $("#example").addEventListener(type, () => sizeWaiting({ all: true }));
+
+/// An example's entry in the list: its name, whether it is 2D or 3D (unless the name says),
+/// its nodes and, when known, the memory it needs.
+function labelExample(option, size) {
+  const title = exampleTitle(option.value);
+  const parts = [/\b[23]D\b/.test(title) ? title : `${title} ${size.points[1] === 1 ? "2D" : "3D"}`, `${formatCount(size.nodes)} nodes`];
+  if (size.memory != null) parts.push(formatBytes(size.memory));
+  option.textContent = parts.join(" · ");
+}
+
+/// Whether an example just set up plays by itself: a small one (2D, or under
+/// AUTOPLAY_CELL_STEPS), in this browser, unless the visitor prefers reduced motion or the
+/// page was opened with ?autoplay=0. The server's runs are shared: none starts unasked.
+function playsItself(info) {
+  if (params.get("autoplay") === "0" || reducedMotion.matches || state.compute !== "browser") return false;
+  const [nx, ny, nz] = info.points;
+  return ny === 1 || nx * ny * nz * info.steps < AUTOPLAY_CELL_STEPS;
+}
+
+/// Examples asked for so far: only the latest one chosen is set up, whichever arrives last.
+let exampleLoads = 0;
+
 async function loadExample(file) {
-  const toml = await fetch(`examples/${file}`).then((r) => r.text());
-  $("#example-description").textContent = describe(toml);
+  const ticket = ++exampleLoads;
+  state.autoplay = null;
+  // One the visitor opened: its text is here, and its model files.
+  if (file.startsWith(OPENED)) {
+    useFiles(filesOf(file), { replace: true });
+    return useConfiguration(file.slice(OPENED.length), opened.get(file).text);
+  }
+  let toml;
+  try {
+    const response = await fetch(`examples/${file}`);
+    if (!response.ok) throw new Error(`HTTP ${response.status}`);
+    toml = await response.text();
+  } catch (e) {
+    if (ticket === exampleLoads) showError(`The example ${file} didn't load (${e.message ?? e})`);
+    return;
+  }
+  if (ticket !== exampleLoads) return;
+  // Its text is the list's too, with the memory line's estimate of it once that comes.
+  if (!examples.has(file)) examples.set(file, { text: toml, size: null });
+  // The page's own example has its own model files, whatever the visitor opened before.
+  useFiles([], { replace: true });
+  useConfiguration(file, toml);
+}
+
+/// A configuration of its own, `toml` saved as `file` (an example's, or the visitor's): said
+/// what it is, edited from scratch, and set up where its first snapshot looks.
+function useConfiguration(file, toml) {
+  showDescription(toml);
+  newConfiguration();
   nameCommands(file);
   editor().value = toml;
   fwi.resetTruth();
   setText(toml);
-  load(toml);
+  load(toml, { fresh: true });
 }
 
-/// The first paragraph of the comment block at the top of a configuration.
-function describe(toml) {
-  const lines = [];
-  for (const line of toml.split("\n")) {
-    if (!line.startsWith("#")) break;
-    const text = line.replace(/^#\s?/, "").trim();
-    if (!text && lines.length) break;
-    if (text) lines.push(text);
+// ---------------------------------------------------------------------------- the visitor's files
+
+/// The configurations the visitor opened, by their entries' values in the list of examples
+/// (OPENED and the file's name): {text, files}, its model files a Map of name to bytes.
+const OPENED = "opened:";
+const opened = new Map();
+
+/// Whether an entry in the list of examples is one of the page's own (not the visitor's).
+const isExample = (option) => !option.value.startsWith(OPENED);
+
+/// The model files a configuration names, or none if it doesn't read.
+function named(text) {
+  try {
+    return modelFiles(text);
+  } catch {
+    return [];
   }
-  return lines.join(" ");
+}
+
+/// The visitor's model files for the entry `value` in the list of examples, as [name, bytes]
+/// pairs: those opened with or for it if it is the visitor's own, none for the page's own
+/// examples, which fetch theirs.
+const filesOf = (value) => [...(opened.get(value)?.files ?? [])];
+
+/// Makes `pairs` the visitor's model files (`replace`), or adds them, here and in the browser's
+/// solver (the server's takes the page's: remote.js), and says which they are. Returns the
+/// names whose bytes changed.
+function useFiles(pairs, { replace = false } = {}) {
+  const before = new Map(files.openedFiles());
+  const after = new Map(replace ? [] : before);
+  for (const [name, bytes] of pairs) after.set(name, bytes);
+  const changed = [...new Set([...before.keys(), ...after.keys()])].filter((n) => before.get(n) !== after.get(n));
+  if (changed.length) {
+    files.forget();
+    for (const [name, bytes] of after) files.open(name, bytes);
+    if (state.compute === "browser") worker?.postMessage({ type: "open", files: replace ? [...after] : pairs, replace });
+  }
+  showOpened();
+  return changed;
+}
+
+/// The plan, the memory line and the run follow model files the visitor changed (`changed`,
+/// their names): a run set up (or being set up) from a configuration that names one is set up
+/// again with them, and a configuration that couldn't be set up without them (nothing is) is
+/// set up with them.
+function followFiles(changed) {
+  if (!changed.length) return;
+  planText(editor().value, { again: true });
+  if (state.dead) return;
+  const setUp = state.loading ?? (state.info ? state.loaded : null);
+  if (setUp === null) return load(editor().value);
+  if (named(setUp).some((name) => changed.includes(name))) load(setUp, { fresh: state.loading !== null && state.fresh });
+}
+
+/// Files the visitor opened or dropped: model files (.npy) kept by the names the configuration
+/// gives them (a file called vp.npy is the one it names …/vp.npy), for the plan and the solver
+/// here or on the server, with that configuration (an example's own files come back with it);
+/// then a configuration (.toml), the last if several, set up as an example is, under "Yours" in
+/// the list. Model files it doesn't name, and other files, are said and left.
+async function openFiles(list) {
+  const all = [...list];
+  const tomls = all.filter((f) => /\.toml$/i.test(f.name));
+  const npys = all.filter((f) => /\.npy$/i.test(f.name));
+  const toml = tomls.at(-1);
+  const text = toml ? await toml.text() : null;
+  const names = named(text ?? editor().value);
+  const given = [];
+  const unnamed = [];
+  for (const f of npys) {
+    const as = names.filter((n) => n.split("/").pop() === f.name);
+    if (!as.length) {
+      unnamed.push(f.name);
+      continue;
+    }
+    const bytes = new Uint8Array(await f.arrayBuffer());
+    for (const name of as) given.push([name, bytes]);
+  }
+  const left = all.filter((f) => !tomls.includes(f) && !npys.includes(f)).map((f) => f.name);
+  const notes = [];
+  if (left.length) notes.push(`${listNames(left)}: not a configuration (.toml) or a model file (.npy)`);
+  if (unnamed.length) notes.push(`${listNames(unnamed)}: left, as the configuration names no model file by that name`);
+  if (notes.length) showError(`Opened, with a word: ${notes.join("; ")}`);
+  if (text !== null) return openConfiguration(toml.name, text, given);
+  if (!given.length) return;
+  // Kept with the visitor's configuration shown, to come back with it.
+  const record = opened.get($("#example").value);
+  for (const [name, bytes] of given) record?.files.set(name, bytes);
+  followFiles(useFiles(given));
+}
+
+/// The visitor's configuration, `text` from the file `name`, with the model files `given` with
+/// it: chosen in the list, under "Yours", and set up. Files it names that the visitor opened
+/// before (for it, or for the configuration shown) are its too: an edited copy opened alone
+/// keeps them.
+function openConfiguration(name, text, given) {
+  const value = `${OPENED}${name}`;
+  const names = named(text);
+  const before = [...filesOf(value), ...files.openedFiles()].filter(([n]) => names.includes(n));
+  opened.set(value, { text, files: new Map([...before, ...given]) });
+  const select = $("#example");
+  let yours = select.querySelector("optgroup.yours");
+  if (!yours) {
+    yours = el("optgroup", { className: "yours", label: "Yours" });
+    select.append(yours);
+  }
+  if (![...yours.children].some((o) => o.value === value)) yours.append(el("option", { value, textContent: name }));
+  select.value = value;
+  // A new configuration: the plan of the one before goes with its files' meaning.
+  state.plan = null;
+  exampleLoads += 1;
+  useFiles(filesOf(value), { replace: true });
+  useConfiguration(name, text);
+}
+
+/// Says which model files are the visitor's, and offers to forget them.
+function showOpened() {
+  const mine = files.openedFiles().map(([name]) => name);
+  $("#opened").hidden = !mine.length;
+  $("#opened-names").textContent = `Your model files: ${listNames(mine)}`;
+  $("#opened-names").title = mine.join("\n");
+}
+
+// Forgotten: the configuration's model files are the page's to fetch again (or found missing).
+$("#forget-files").addEventListener("click", () => {
+  opened.get($("#example").value)?.files.clear();
+  followFiles(useFiles([], { replace: true }));
+});
+$("#open-button").addEventListener("click", () => $("#open-files").click());
+$("#open-files").addEventListener("change", (e) => {
+  openFiles(e.target.files);
+  e.target.value = "";
+});
+// Files dragged anywhere over the page: dropped, they are opened (not shown by the browser in
+// the page's place).
+let dragging = 0;
+const carriesFiles = (e) => [...(e.dataTransfer?.types ?? [])].includes("Files");
+document.addEventListener("dragenter", (e) => {
+  if (!carriesFiles(e)) return;
+  e.preventDefault();
+  dragging += 1;
+  $("#drop").hidden = false;
+});
+document.addEventListener("dragover", (e) => {
+  if (carriesFiles(e)) e.preventDefault();
+});
+document.addEventListener("dragleave", (e) => {
+  if (!carriesFiles(e)) return;
+  dragging = Math.max(0, dragging - 1);
+  if (!dragging) $("#drop").hidden = true;
+});
+document.addEventListener("drop", (e) => {
+  if (!carriesFiles(e)) return;
+  e.preventDefault();
+  dragging = 0;
+  $("#drop").hidden = true;
+  openFiles(e.dataTransfer.files);
+});
+
+/// Says what a configuration is and what to look for in its run, from the comments it starts
+/// with (`describe`).
+function showDescription(text) {
+  let d = { about: "", look_for: null };
+  try {
+    d = describe(text);
+  } catch {} // without the page's WebAssembly, nothing
+  $("#example-description").textContent = d.about;
+  $("#example-look").hidden = !d.look_for;
+  $("#example-look-text").textContent = d.look_for ?? "";
+  // Under the section on a phone (style.css), its first clause.
+  $("#section-look").hidden = !d.look_for;
+  $("#section-look-text").textContent = d.look_for?.split(/[;.](?:\s|$)/)[0] ?? "";
 }
 
 /// Puts a configuration in the editor and has everything that follows it catch up.
@@ -210,40 +671,130 @@ function setText(text) {
 let following;
 function edited({ wait = 0 } = {}) {
   clearTimeout(following);
+  // Without the page's WebAssembly nothing follows the text.
+  if (state.dead === "page") return;
   const run = () => {
     const text = editor().value;
-    estimate(text);
+    planText(text);
     refreshForm(text);
     markEdited();
-    refreshCommands();
+    refreshPlan();
     fwi.estimateFwi();
   };
   if (wait) following = setTimeout(run, wait);
   else run();
 }
 
-/// Shows Apply and Revert while the configuration differs from the one set up.
+/// Shows Apply and Revert while the configuration would run differently from the one set up
+/// (or being set up; with nothing set up yet, while there is one). An edit to [inversion]
+/// alone changes nothing to apply: the FWI tab reads the text as it is. With nothing ever set
+/// up there is nothing to revert to.
 function markEdited() {
-  $("#changes").hidden = state.loaded === null || editor().value === state.loaded;
+  $("#changes").hidden = sameRun(editor().value, state.loading ?? state.loaded ?? "");
+  $("#revert").hidden = state.loaded === null;
 }
 
-/// Asks the solver what a configuration would need in memory; the latest answer is shown.
-function estimate(toml) {
-  state.estimate = (state.estimate ?? 0) + 1;
-  worker.postMessage({ type: "estimate", toml, id: state.estimate });
+/// The example and file name the page shows, which go with the configuration it sets up.
+const shownAs = () => ({ example: $("#example").value, file: $("#command-file").value });
+
+/// Whether two configurations run the same forward simulation.
+function sameRun(a, b) {
+  if (a === b) return true;
+  try {
+    return forwardPart(a) === forwardPart(b);
+  } catch {
+    return false; // not TOML
+  }
 }
 
-function load(toml) {
-  estimate(toml);
-  state.info = null;
-  state.loaded = toml;
+/// Plans were asked for so far: only the latest is shown.
+let plans = 0;
+
+/// Plans `text` on this thread (config.js's plan, allocating nothing, however large): its model
+/// files from files.js, the visitor's or fetched beside the examples. The plan, or why there is
+/// none, is `state.plan` ({text, plan} or {text, error}), the latest asked for; the memory
+/// line shows it. The same text is planned once, unless `again` (the visitor's files changed).
+async function planText(text, { again = false } = {}) {
+  const ticket = ++plans;
+  if (again || state.plan?.text !== text) {
+    // Said while its model files are fetched (in the same task when there is nothing to fetch,
+    // so never drawn then); the plan before stays, dimmed.
+    if (state.plan?.text !== text && state.plan?.text.trim() && !$("#memory").hidden) {
+      $("#memory").dataset.pending = true;
+      $("#memory-total").textContent = "Memory: planning, once its model files arrive…";
+    }
+    let planned;
+    try {
+      planned = { text, plan: plan(text, await files.all(modelFiles(text))) };
+    } catch (e) {
+      planned = { text, error: String(e?.message ?? e) };
+    }
+    if (ticket !== plans) return;
+    state.plan = planned;
+  }
+  showPlanned();
+  // On the server, measured against what it has available now.
+  if (state.compute === "server") {
+    const info = await findServer();
+    if (info) state.serverInfo = info;
+    if (ticket === plans) showPlanned();
+  }
+}
+
+/// The memory line, from the plan: what the run would hold in this browser (as set-up counts
+/// it, against its limit), or on the server (all of it, against what the server has available);
+/// or why it can't be planned.
+function showPlanned() {
+  const planned = state.plan;
+  $("#memory").dataset.pending = false;
+  if (!planned || !planned.text.trim()) return void ($("#memory").hidden = true);
+  if (planned.error) {
+    showMemory($("#memory"), null, planned.error);
+    return refreshPlan();
+  }
+  const memory =
+    state.compute === "server"
+      ? { ...planned.plan.memory.run, limit: state.serverInfo?.available ?? null, where: "server" }
+      : browserMemory(planned.plan);
+  showMemory($("#memory"), memory, null);
+  refreshPlan();
+  // An example's own text, whose memory the list can't give without its model files: kept
+  // for it, sized yet or not (the first example set up is planned before the list is sized),
+  // when planned from its own files, not the visitor's.
+  const example = examples.get($("#example").value);
+  if (example?.text === planned.text && !named(planned.text).some((name) => files.opened(name))) {
+    example.peak = memory.peak;
+    if (example.size) {
+      example.size.memory ??= example.peak;
+      labelExample($("#example").selectedOptions[0], example.size);
+    }
+  }
+}
+
+/// Sets `toml` up. A `fresh` configuration (an example chosen) is looked at where its first
+/// snapshot looks; otherwise the view stays as it was, through the first source.
+function load(toml, { fresh = false } = {}) {
+  if (state.dead) return;
+  state.runAfterLoad = false;
+  state.autoplay = null;
+  state.fresh = fresh;
+  // What is set up now is the latest word: an example still on its way is dropped.
+  exampleLoads += 1;
+  // Nothing is set up until the solver says so: no run to resume or run again meanwhile.
+  setInfo(null);
+  state.step = state.totalSteps = 0;
+  state.done = false;
+  $("#run").textContent = "Run";
+  state.loading = toml;
+  state.loadingAs = shownAs();
   markEdited();
-  state.section?.bitmap.close();
-  state.gather?.bitmap.close();
-  state.section = state.gather = null;
+  // The pictures of the run before go with it, set-up or not, their scale and their replay.
+  clearPictures();
+  draw();
   $("#run").disabled = true;
   setStatus("busy", "Setting up");
-  worker.postMessage({ type: "load", toml, name: $("#example").value || "page.toml" });
+  // The run is named after the Plan tab's file, as the command line would name it.
+  worker.postMessage({ type: "load", toml, name: `${stem()}.toml` });
 }
 
 /// Fills the list of runs on the server, to attach to.
@@ -273,10 +824,15 @@ async function refreshRuns() {
 
 // ---------------------------------------------------------------------------- tabs
 
+/// Shows the tab `name`: the one tab of the list that Tab stops at (the arrow keys move
+/// between them, as in any tab list).
 function showTab(name) {
-  for (const tab of document.querySelectorAll('[role="tab"]')) tab.setAttribute("aria-selected", tab.dataset.tab === name);
+  for (const tab of document.querySelectorAll('[role="tab"]')) {
+    tab.setAttribute("aria-selected", tab.dataset.tab === name);
+    tab.tabIndex = tab.dataset.tab === name ? 0 : -1;
+  }
   for (const panel of document.querySelectorAll(".tab-panel")) panel.hidden = panel.dataset.panel !== name;
-  if (name === "command") refreshCommands();
+  if (name === "plan") refreshPlan();
   if (name === "fwi") fwi.estimateFwi();
   try {
     localStorage.setItem("vibe-rations.tab", name);
@@ -286,20 +842,82 @@ function showTab(name) {
 for (const tab of document.querySelectorAll('[role="tab"]')) {
   tab.addEventListener("click", () => showTab(tab.dataset.tab));
 }
+// Left and Right (round from either end), Home and End: the tab there, focused and shown.
+$('[role="tablist"]').addEventListener("keydown", (e) => {
+  const tabs = [...document.querySelectorAll('[role="tab"]')];
+  const at = tabs.indexOf(document.activeElement);
+  const to = { ArrowRight: at + 1, ArrowLeft: at - 1, Home: 0, End: tabs.length - 1 }[e.key];
+  if (at < 0 || to === undefined) return;
+  e.preventDefault();
+  const tab = tabs[(to + tabs.length) % tabs.length];
+  tab.focus();
+  showTab(tab.dataset.tab);
+});
 
 // ---------------------------------------------------------------------------- view
 
-function setupView(info) {
+/// The view of a run set up: a `fresh` one (an example) where its first snapshot of a plane
+/// looks, or without one on the x–z plane; otherwise on the plane chosen before. Either way
+/// through the first source unless the snapshot says where.
+function setupView(info, { fresh = false } = {}) {
+  const look = fresh ? firstLook(state.loaded) : null;
+  if (look) {
+    setField(look.field);
+    setPlane(look.plane);
+  } else if (fresh) {
+    setPlane("xz");
+  }
+  // A 2D run is the x–z plane: the planes across y are a node thick, there is no position to
+  // choose along y, and vy is SH, which only a force along y drives.
+  const flat = info.points[1] === 1;
+  for (const plane of ["yz", "xy"]) $(`input[name="plane"][value="${plane}"]`).closest("label").hidden = flat;
+  // Not a lone "xz" bar the width of the sidebar: the plane, said.
+  $("#planes").hidden = flat;
+  $("#plane-2d").hidden = !flat;
+  if (flat) setPlane("xz");
+  $("#position-field").hidden = flat;
+  $("#field-vy .sh").hidden = !flat;
+  $("#field-vy").title = flat ? "SH: motion across the plane, zero unless a force along y drives it" : "";
   const source = info.sources[0]?.position ?? [0, 0, 0];
   // Through the source along the plane's normal.
-  state.view.index = Math.round(source[NORMAL_AXIS[state.view.plane]] / info.spacing[NORMAL_AXIS[state.view.plane]]);
+  state.view.index =
+    look && look.plane === state.view.plane
+      ? look.index
+      : Math.round(source[NORMAL_AXIS[state.view.plane]] / info.spacing[NORMAL_AXIS[state.view.plane]]);
   const gather = $("#gather-component");
-  gather.replaceChildren(...info.components.map((c) => el("option", { value: c, textContent: c })));
+  gather.replaceChildren(
+    ...info.components.map((c) => el("option", { value: c, textContent: flat && c === "vy" ? "vy (SH)" : c })),
+  );
   state.view.gather = info.components.includes(state.view.field) ? state.view.field : info.components[0] ?? null;
   gather.value = state.view.gather ?? "";
   gather.disabled = !state.view.gather;
   $("#gather-panel").hidden = info.receivers < 2;
   updatePositionSlider();
+}
+
+/// Where a configuration's first snapshot of a plane on the grid looks, {field, plane,
+/// index}, or null: how an example says what to watch.
+function firstLook(text) {
+  let snapshots;
+  try {
+    snapshots = readSettings(text ?? "").snapshots;
+  } catch {
+    return null;
+  }
+  const first = snapshots.find((s) => s.index !== null && UNITS[s.field] && NORMAL_AXIS[s.plane] !== undefined);
+  return first ? { field: first.field, plane: first.plane, index: first.index } : null;
+}
+
+/// Shows `field` as the one chosen, and views it.
+function setField(field) {
+  state.view.field = field;
+  $(`input[name="field"][value="${field}"]`).checked = true;
+}
+
+/// Shows `plane` as the one chosen, and views it.
+function setPlane(plane) {
+  state.view.plane = plane;
+  $(`input[name="plane"][value="${plane}"]`).checked = true;
 }
 
 function updatePositionSlider() {
@@ -313,8 +931,26 @@ function updatePositionSlider() {
   $("#position-label").textContent = `${["x", "y", "z"][axis]} = ${formatLength(state.view.index * info.spacing[axis])}`;
 }
 
+/// The view for the solver; without the gather while its panel is hidden (a run with fewer
+/// than two receivers), so that it isn't drawn.
 function sendView() {
-  worker.postMessage({ type: "view", view: state.view });
+  const gather = $("#gather-panel").hidden ? null : state.view.gather;
+  worker.postMessage({ type: "view", view: { ...state.view, gather } });
+}
+
+/// Live pictures as the switch says, and none while the page can't be seen: the run goes on,
+/// in longer chunks (on the server, headless), and the pictures come back with the page.
+function sendLive() {
+  worker?.postMessage({ type: "live", on: $("#live").checked && !document.hidden });
+}
+
+/// An example that would have played by itself while the page was hidden plays once it is
+/// seen, if it is still the run set up, at its first step, and nothing else was asked since.
+function playWhenSeen() {
+  const waiting = state.autoplay;
+  if (document.hidden || waiting == null) return;
+  state.autoplay = null;
+  if (waiting === state.setups && state.info && state.loading === null && state.step === 0 && !state.running) ask("run");
 }
 
 for (const input of document.querySelectorAll('input[name="field"]')) {
@@ -359,10 +995,29 @@ $("#gather-component").addEventListener("change", (e) => {
 
 $("#example").addEventListener("change", (e) => loadExample(e.target.value));
 $("#apply").addEventListener("click", () => {
-  $("#example-description").textContent = describe(editor().value);
+  showDescription(editor().value);
   load(editor().value);
 });
-$("#revert").addEventListener("click", () => setText(state.loaded));
+$("#revert").addEventListener("click", () => {
+  // Nothing was ever set up (the button is hidden then): nothing to go back to.
+  if (state.loaded === null) return;
+  // Back to the run set up, with the example and file name it came with. The FWI tab's edits
+  // to [inversion] stay: they were never shown as waiting to be applied.
+  let text = state.loaded;
+  try {
+    text = withInversionOf(state.loaded, editor().value);
+  } catch {} // the text being edited isn't TOML: there is no inversion in it to keep
+  if (state.loadedAs) {
+    // Another configuration's model files come back with it.
+    if (state.loadedAs.example !== $("#example").value) useFiles(filesOf(state.loadedAs.example), { replace: true });
+    $("#example").value = state.loadedAs.example;
+    $("#command-file").value = state.loadedAs.file;
+  }
+  showDescription(text);
+  setText(text);
+  // After a set-up that failed nothing is set up: set the last one that worked up again.
+  if (!state.info && state.loading === null) load(state.loaded);
+});
 $("#reset").addEventListener("click", () => load(editor().value));
 for (const input of document.querySelectorAll('input[name="compute"]')) {
   input.addEventListener("change", () => {
@@ -373,44 +1028,128 @@ for (const input of document.querySelectorAll('input[name="compute"]')) {
   });
 }
 $("#server-runs").addEventListener("focus", refreshRuns);
-$("#live").addEventListener("change", (e) => worker.postMessage({ type: "live", on: e.target.checked }));
+$("#live").addEventListener("change", sendLive);
+document.addEventListener("visibilitychange", () => {
+  sendLive();
+  playWhenSeen();
+});
 $("#server-runs").addEventListener("change", (e) => {
   if (!e.target.value) return;
-  state.section?.bitmap.close();
-  state.gather?.bitmap.close();
-  state.section = state.gather = null;
+  clearPictures();
   setStatus("busy", "Attaching");
   worker.postMessage({ type: "attach", id: e.target.value });
   e.target.value = "";
 });
 // The memory estimate, the form and the commands follow the configuration as it is typed.
 editor().addEventListener("input", () => edited({ wait: 300 }));
-$("#run").addEventListener("click", () => worker.postMessage({ type: state.running ? "pause" : "run" }));
+$("#run").addEventListener("click", () => {
+  // Each click asks for the opposite of the one before, at once: the solver's answers come
+  // later, and two quick clicks must not both ask it to run. Run again sets the run up afresh
+  // and runs it once it is.
+  if (state.running) return ask("pause");
+  if (!state.done) return ask("run");
+  load(state.loaded);
+  state.runAfterLoad = true;
+});
+
+// The play button over the section and the phone's run bar do what #run does, and follow
+// what it reads and whether it can be pressed.
+$("#play-overlay").addEventListener("click", () => $("#run").click());
+$("#run-bar-play").addEventListener("click", () => $("#run").click());
+new MutationObserver(syncRunControls).observe($("#run"), {
+  childList: true,
+  characterData: true,
+  subtree: true,
+  attributes: true,
+  attributeFilter: ["disabled"],
+});
+
+function syncRunControls() {
+  const run = $("#run");
+  const label = run.textContent;
+  const overlay = $("#play-overlay");
+  // Not over a picture of the replay: Run, Space or the run bar resume from where the run is.
+  overlay.hidden = run.disabled || state.running || state.done || replaying();
+  overlay.setAttribute("aria-label", label);
+  // Over the middle of the picture only before the run's first step; paused, the picture is
+  // what was paused for, so the button keeps to its corner (style.css).
+  overlay.toggleAttribute("data-paused", state.step > 0);
+  const play = $("#run-bar-play");
+  play.disabled = run.disabled;
+  play.setAttribute("aria-label", label);
+  $("#run-bar").dataset.show = state.running ? "pause" : state.done ? "again" : "play";
+}
+
+/// Asks the solver to run or pause; the answer to the latest request carries its id.
+function ask(type) {
+  // Asked for: an autoplay waiting for the page to be seen is overtaken.
+  state.autoplay = null;
+  // Running again: what went wrong before (a solver started again, say) is past, and the
+  // picture is the run's own again, not one of its replay.
+  if (type === "run") {
+    clearError();
+    if (state.scrub !== null || state.loop) {
+      toLive();
+      draw();
+      updateProgress(state.progress);
+    }
+  }
+  state.running = type === "run";
+  state.asked = (state.requests += 1);
+  worker.postMessage({ type, id: state.asked });
+  syncReplay();
+  syncRunControls();
+}
+/// Whether Space does something of its own to what has the focus: types, ticks, presses or
+/// opens it. A slider has no use for Space, so the scrubber clicked to go back through a
+/// paused run still lets Space go on with it.
+function spaceIsTaken(element) {
+  if (element?.tagName === "INPUT") return element.type !== "range";
+  return ["TEXTAREA", "SELECT", "BUTTON", "SUMMARY"].includes(element?.tagName);
+}
 document.addEventListener("keydown", (e) => {
-  if (e.key === " " && !["TEXTAREA", "INPUT", "SELECT", "BUTTON"].includes(document.activeElement?.tagName)) {
+  if (e.key === " " && !spaceIsTaken(document.activeElement)) {
     e.preventDefault();
-    if (!$("#run").disabled) $("#run").click();
+    // A held key repeats: one toggle per press.
+    if (!e.repeat && !$("#run").disabled) $("#run").click();
   }
 });
 $("#download-section").addEventListener("click", () => {
-  const { field, plane, index } = state.view;
-  $("#section").toBlob((blob) => download(blob, `${field}_${plane}${index}_${String(state.step).padStart(6, "0")}.png`));
+  const { field, plane, index } = shown()?.view ?? state.view;
+  const step = shown()?.step ?? state.step;
+  $("#section").toBlob((blob) => download(blob, `${field}_${plane}${index}_${String(step).padStart(6, "0")}.png`));
 });
 $("#download-traces").addEventListener("click", () => {
   if (state.view.gather) worker.postMessage({ type: "npy", component: state.view.gather });
 });
 new ResizeObserver(() => draw()).observe($("#views"));
+// The block kept in view at the top (Apply and Revert, the error): fields focused or
+// scrolled to stop below it (style.css, scroll-padding-top), not under it.
+new ResizeObserver(() => {
+  document.documentElement.style.setProperty("--pending", `${Math.ceil($(".pending").getBoundingClientRect().height)}px`);
+}).observe($(".pending"));
 
 // ---------------------------------------------------------------------------- drawing
 
 function draw() {
   drawSection();
   drawGather();
+  syncReplay();
 }
 
 function drawSection() {
-  const { info, section, view } = state;
+  const { info } = state;
+  const section = shown();
+  // The view the picture was drawn in: with Live pictures off, a change of view draws nothing
+  // new, and the pictures there are stay what they were.
+  const view = section?.view ?? state.view;
   const canvas = $("#section");
+  // No scale before there is a wavefield to scale, and no key without a picture.
+  $("#section-legend").hidden = !(info && section?.clip > 0);
+  $("#key").hidden = !(info && section);
+  // Nothing set up: no title for a picture there isn't, nor a time.
+  if (!info) $("#section-title").textContent = "Wavefield";
+  writeText($("#section-time"), info && section ? `t = ${section.time.toFixed(3)} s` : "");
   if (!info || !section) return clearCanvas(canvas);
   const [nx, ny, nz] = info.points;
   const [dx, dy, dz] = info.spacing;
@@ -423,20 +1162,98 @@ function drawSection() {
     ...info.receiver_positions.filter(near).map((p) => ({ x: p[coord[h]], y: p[coord[v]], kind: "receiver" })),
     ...info.sources.map((s) => s.position).filter(near).map((p) => ({ x: p[coord[h]], y: p[coord[v]], kind: "source" })),
   ];
-  fitHeight(canvas, extents[h] / extents[v]);
+  const aspect = aspectOf(extents[h], extents[v]);
+  fitHeight(canvas, aspect);
   plot(canvas, section.bitmap, {
-    x: [0, extents[h], h === "z" ? "depth" : h],
-    y: [0, extents[v], v === "z" ? "depth" : v],
-    aspect: extents[h] / extents[v],
+    x: lengthAxis(extents[h], h === "z" ? "depth" : h),
+    y: lengthAxis(extents[v], v === "z" ? "depth" : v),
+    aspect,
     smooth: true,
     markers,
-    format: formatLength,
   });
-  const unit = UNITS[view.field];
-  const clip = formatValue(state.clip);
-  $("#legend-min").textContent = state.clip > 0 ? `−${clip} ${unit}` : `0 ${unit}`;
-  $("#legend-max").textContent = state.clip > 0 ? `+${clip} ${unit}` : `0 ${unit}`;
-  $("#section-title").textContent = `${view.field} on the ${view.plane} plane at ${["x", "y", "z"][axis]} = ${formatLength(view.index * info.spacing[axis])}`;
+  if (section.clip > 0) drawLegend(view.field, section.clip, view.map);
+  drawKey(info, markers, view.map);
+  $("#section-title").textContent = sectionTitle(info, view);
+}
+
+/// The section's title, in words: the example (unless its configuration was edited), the field
+/// and the plane: "Explosion 2D · vertical velocity (vz) on the x–z plane".
+function sectionTitle(info, view) {
+  const flat = info.points[1] === 1;
+  const axis = NORMAL_AXIS[view.plane];
+  const words = flat && view.field === "vy" ? "SH velocity" : FIELD_WORDS[view.field];
+  const where = flat ? "on the x–z plane" : `on the ${view.plane} plane at ${"xyz"[axis]} = ${formatLength(view.index * info.spacing[axis])}`;
+  const what = `${words} (${view.field}) ${where}`;
+  const file = state.loadedAs?.example;
+  if (file && examples.get(file)?.text === state.loaded) {
+    return `${exampleTitle(file).replace(/\s*\b[23]D\b/, "")} ${flat ? "2D" : "3D"} · ${what}`;
+  }
+  return `${what[0].toUpperCase()}${what.slice(1)}${flat ? ", in 2D" : ""}`;
+}
+
+/// A colour map the pictures are drawn in (`name`, by default the page's), as colourMaps()
+/// describes it.
+function colourMap(name = state.view.map) {
+  state.maps ??= colourMaps();
+  return state.maps.find((m) => m.name === name);
+}
+
+// The scheme changed (the system went dark, say): the pictures are drawn again in its map, and
+// the axes, scale and key in its colours.
+darkScheme.addEventListener("change", () => {
+  state.view.map = schemeMap();
+  sendView();
+  fwi.sendView();
+  draw();
+});
+
+/// The colour scale: the map's colours, ticks at ±clip, ±clip/4 (half colour, under the
+/// square root) and 0, from Rust's `image::ticks`, and what the colours mean.
+function drawLegend(field, clip, mapName) {
+  const map = colourMap(mapName);
+  const bar = $("#legend-bar");
+  if (bar.dataset.map !== map.name) {
+    colourBar(bar, lut(map.name));
+    bar.dataset.map = map.name;
+  }
+  const unit = UNITS[field];
+  $("#legend-ticks").replaceChildren(
+    ...ticks(clip, "sqrt").map((t) => el("span", { textContent: `${t.si}${unit}`, style: `left: ${100 * t.position}%` })),
+  );
+  const caption = $("#legend-caption");
+  if (caption.textContent !== `${field}: ${MEANING[field]} · colour ∝ √|${field}|`) {
+    // "colour ∝ √|vz|" on one line: a phone's width broke it before "√|vz|".
+    caption.replaceChildren(`${field}: ${MEANING[field]} · `, el("span", { className: "nowrap", textContent: `colour ∝ √|${field}|` }));
+  }
+  $("#legend-caption").title = "The colour follows the square root of the value, so that weak waves show beside strong ones";
+}
+
+/// What the marks and shades in the section are: those it shows.
+function drawKey(info, markers, mapName) {
+  const map = colourMap(mapName);
+  const swatch = (rgb) => el("span", { className: "swatch", style: `background: rgb(${rgb.join(" ")})` });
+  const svg = (kind) => {
+    const icon = document.createElementNS("http://www.w3.org/2000/svg", "svg");
+    icon.setAttribute("viewBox", MARKER[kind].box);
+    icon.setAttribute("aria-hidden", "true");
+    const path = document.createElementNS("http://www.w3.org/2000/svg", "path");
+    path.setAttribute("d", MARKER[kind].path);
+    path.setAttribute("fill", MARKER[kind].fill);
+    // Outlined as on the picture (the panel's colour unless the mark has its own).
+    path.setAttribute("stroke", MARKER[kind].stroke ?? "var(--panel)");
+    icon.append(path);
+    return icon;
+  };
+  const items = [];
+  if (markers.some((m) => m.kind === "source")) items.push([svg("source"), "source"]);
+  if (markers.some((m) => m.kind === "receiver")) items.push([svg("receiver"), "receivers"]);
+  if (info.pml_width > 0) items.push([swatch(map.layers), `${map.faster} band: absorbing layers`]);
+  if (info.vp_range[1] > info.vp_range[0]) items.push([swatch(map.fastest), `${map.faster}: faster rock`]);
+  const text = items.map(([, label]) => label).join("|");
+  const key = $("#key");
+  if (key.dataset.text === text) return;
+  key.dataset.text = text;
+  key.replaceChildren(...items.map(([mark, label]) => el("li", {}, [mark, label])));
 }
 
 function drawGather() {
@@ -444,22 +1261,129 @@ function drawGather() {
   const canvas = $("#gather");
   if (!info || !gather || info.receivers < 2) return clearCanvas(canvas);
   plot(canvas, gather.bitmap, {
-    x: [1, info.receivers, "receiver", (v) => String(Math.round(v))],
-    y: [0, info.duration, "time", (v) => `${+v.toFixed(3)} s`],
+    ...gatherAxes(info),
     smooth: false,
     markers: [],
-    format: formatLength,
+    // A picture of the replay: the moment it shows, across the traces.
+    cursor: replaying() ? shown()?.time : undefined,
   });
+}
+
+// ---------------------------------------------------------------------------- replay
+
+/// What tells one view's pictures from another's.
+const viewKey = (v) => [v.field, v.plane, v.index, v.gain, v.map].join(" ");
+
+/// The section on the screen: the newest, or the replay's picture scrubbed to; null if none.
+const shown = () => (state.scrub === null ? state.replay.last : state.replay.at(state.scrub));
+
+/// Whether a picture of the replay is on the screen rather than the run as it stands.
+const replaying = () => state.scrub !== null || state.loop !== null;
+
+/// Drops every picture: a new run, or none.
+function clearPictures() {
+  toLive();
+  state.replay.clear();
+  state.replayView = null;
+  state.gather?.bitmap.close();
+  state.gather = null;
+}
+
+/// Back to the newest picture, the loop stopped; the play button comes back over it.
+function toLive() {
+  stopLoop();
+  state.scrub = null;
+  syncRunControls();
+}
+
+/// Shows the replay's `i`th picture (the newest: the run as it stands).
+function scrubTo(i) {
+  state.scrub = i >= state.replay.length - 1 && !state.loop ? null : i;
+  drawSection();
+  drawGather();
+  updateProgress(state.progress);
+  syncReplay();
+  syncRunControls();
+}
+
+/// The scrubber and Loop: while the run is paused or done, with pictures to go back through.
+function syncReplay() {
+  const replay = state.replay;
+  const show = Boolean(state.info) && !state.running && replay.length > 1 && (state.done || state.step > 0);
+  $("#replay").hidden = !show;
+  if (!show) return;
+  const scrub = $("#scrub");
+  scrub.max = replay.length - 1;
+  scrub.value = state.scrub ?? replay.length - 1;
+  const frame = shown();
+  const text = `${frame.time.toFixed(3)} s`;
+  writeText($("#scrub-time"), text);
+  scrub.setAttribute("aria-valuetext", `${text}, step ${frame.step}`);
+  $("#loop").setAttribute("aria-pressed", String(state.loop !== null));
+}
+
+$("#scrub").addEventListener("input", (e) => {
+  stopLoop();
+  scrubTo(Number(e.target.value));
+});
+$("#loop").addEventListener("click", () => (state.loop ? stopLoop({ settle: true }) : startLoop()));
+
+/// Plays the replay again and again from where the scrubber is: through its time evenly
+/// (the pictures kept may be sparser early on), over a few seconds, holding the last a moment.
+function startLoop() {
+  const replay = state.replay;
+  if (replay.length < 2) return;
+  const [first, last] = [replay.at(0).time, replay.last.time];
+  const seconds = Math.min(8, Math.max(3, replay.length / 30));
+  const hold = 0.6;
+  const at = state.scrub === null ? 0 : (replay.at(state.scrub).time - first) / (last - first || 1);
+  const t0 = performance.now() - at * seconds * 1000;
+  const loop = { frame: 0 };
+  state.loop = loop;
+  const tick = (now) => {
+    if (state.loop !== loop) return;
+    const t = ((now - t0) / 1000) % (seconds + hold);
+    const i = replay.find(first + Math.min(1, t / seconds) * (last - first));
+    if (i !== state.scrub) scrubTo(i);
+    loop.frame = requestAnimationFrame(tick);
+  };
+  scrubTo(replay.find(first + at * (last - first)));
+  loop.frame = requestAnimationFrame(tick);
+}
+
+/// Stops the loop; `settle`: on the picture it shows (the newest is the run as it stands).
+function stopLoop({ settle = false } = {}) {
+  if (!state.loop) return;
+  cancelAnimationFrame(state.loop.frame);
+  state.loop = null;
+  if (settle) scrubTo(state.scrub ?? state.replay.length - 1);
 }
 
 // ---------------------------------------------------------------------------- panels
 
+/// The run set up (its info), or none (null): the downloads are of a run there is.
+function setInfo(info) {
+  state.info = info;
+  $("#download-section").disabled = $("#download-traces").disabled = !info;
+}
+
+/// The run's grid, model and accuracy; none (null) when nothing is set up.
 function showInfo(info) {
+  if (!info) {
+    $("#info").replaceChildren();
+    $("#warnings").replaceChildren();
+    return;
+  }
   const [nx, ny, nz] = info.points;
+  // A 2D run has one node across y, whose spacing (1 m: sources are per metre of line) and
+  // extent mean nothing.
+  const flat = ny === 1;
+  const across = (values) => (flat ? [values[0], values[2]] : values);
+  const axes = flat ? " (x × z)" : "";
   const rows = [
-    ["Grid", `${nx} × ${ny} × ${nz} nodes`],
-    ["Spacing", info.spacing.map((h) => `${h}`).join(" × ") + " m"],
-    ["Extent", info.extent.map(formatLength).join(" × ")],
+    ["Grid", `${nx} × ${ny} × ${nz} nodes` + (flat ? ": 2D plane strain, sources per metre of line" : "")],
+    ["Spacing", across(info.spacing).map((h) => `${h}`).join(" × ") + ` m${axes}`],
+    ["Extent", across(info.extent).map(formatLength).join(" × ") + axes],
     ["vp", `${info.vp_range.map(Math.round).join("–")} m/s`],
     ["vs", `${info.vs_range.map(Math.round).join("–")} m/s`],
     ["Time step", `${(info.dt * 1e3).toFixed(3)} ms`],
@@ -473,30 +1397,60 @@ function showInfo(info) {
     ["Boundary", `${info.pml_width}-node layers${info.free_surface ? ", free surface" : ""}`],
     ["Receivers", `${info.receivers} × ${info.samples} samples`],
     ["Memory", formatBytes(info.memory_bytes)],
+    // What steps it: the compiled update loops (plain, or AVX2 on the server's CPU), or a GPU.
+    ["Kernels", info.device ?? `${info.kernels} loops`],
   ];
   $("#info").replaceChildren(...rows.flatMap(([k, v]) => [el("dt", { textContent: k }), el("dd", { textContent: v })]));
   $("#warnings").replaceChildren(...info.warnings.map((w) => el("li", { textContent: w })));
 }
 
-function updateProgress({ step, totalSteps, time, speed }) {
-  $("#progress").value = totalSteps ? step / totalSteps : 0;
-  $("#stat-time").textContent = `${time.toFixed(3)} / ${(state.info?.duration ?? 0).toFixed(3)} s`;
-  $("#stat-step").textContent = `${step} / ${totalSteps}`;
-  $("#stat-speed").textContent = speed > 0 ? `${speed.toFixed(0)} Mcells/s` : "–";
+/// The run's progress; none (null) when nothing is set up. The time and step are those of the
+/// picture on the screen, which may be one of the replay's.
+function updateProgress(progress) {
+  state.progress = progress;
+  if (!progress) {
+    $("#progress").value = $("#run-bar-progress").value = 0;
+    for (const id of ["#stat-time", "#stat-step", "#stat-speed", "#stat-left", "#run-bar-time"]) $(id).textContent = "–";
+    return;
+  }
+  const { step, totalSteps, speed, paced } = progress;
+  const duration = state.info?.duration ?? 0;
+  const at = replaying() ? shown() : progress;
+  // The bars agree with the time beside them: the replay's picture's, while one shows.
+  $("#progress").value = $("#run-bar-progress").value = totalSteps ? at.step / totalSteps : 0;
+  $("#stat-time").textContent = `${at.time.toFixed(3)} / ${duration.toFixed(3)} s`;
+  $("#run-bar-time").textContent = `${at.time.toFixed(2)} / ${duration.toFixed(2)} s`;
+  $("#stat-step").textContent = `${at.step} / ${totalSteps}`;
+  // A small run watched is slowed to be seen (scheduler.js): its speed says so while it runs,
+  // not how fast the machine is; paused or done, nothing is paced, and there is no speed.
+  const pacing = paced && state.running;
+  $("#stat-speed").textContent = pacing ? "paced to watch" : speed > 0 && !paced ? `${speed.toFixed(0)} Mcells/s` : "–";
+  $("#stat-speed").title = paced ? "A small run plays over a few seconds; with Live pictures off it runs flat out" : "";
   const cells = state.info ? state.info.points.reduce((a, b) => a * b, 1) : 0;
   const left = speed > 0 ? ((totalSteps - step) * cells) / (speed * 1e6) : NaN;
   $("#stat-left").textContent = Number.isFinite(left) && step < totalSteps ? formatDuration(left) : "–";
 }
 
+/// The status line, a live region: the same text again isn't written, or a screen reader may
+/// announce it again (server mode reports "Running" on every poll).
 function setStatus(kind, text) {
   const status = $("#status");
   status.dataset.kind = kind;
-  status.textContent = text;
+  writeText(status, text);
+  status.title = "";
 }
 
 function showError(message) {
   const box = $("#error");
-  box.textContent = message;
+  // A parse error quotes the configuration ("10 | durration = 0.3") with a caret under the
+  // place: those lines go in a monospace block, so the caret lines up.
+  const parts = [];
+  for (const line of String(message).replace(/\n+$/, "").split("\n")) {
+    const quoted = /^ *\d* \|/.test(line);
+    if (parts.at(-1)?.quoted === quoted) parts.at(-1).lines.push(line);
+    else parts.push({ quoted, lines: [line] });
+  }
+  box.replaceChildren(...parts.map(({ quoted, lines }) => el(quoted ? "pre" : "div", { textContent: lines.join("\n") })));
   box.hidden = false;
 }
 
@@ -509,46 +1463,82 @@ function clearError() {
 const stem = () => ($("#command-file").value.trim() || "run.toml").replace(/\.toml$/, "");
 
 examplesLoaded = loadExamples();
-await configReady;
-initForm({ text: () => editor().value, change: setText, info: () => state.info });
-initCommands({
-  text: () => editor().value,
-  run: () => state.runId,
-  inversionRun: () => state.inversionId,
-  server: () => state.compute === "server",
-  truth: () => $("#truth").value,
-  sources: () => settings()?.sources.length ?? 1,
-  balance: () => (settings()?.inversion ?? settings()?.inversion_defaults)?.balance ?? true,
-});
-fwi.initFwi({
-  solver: () => worker,
-  text: () => editor().value,
-  truthDefault: () => {
-    try {
-      return defaultTruth(editor().value);
-    } catch (e) {
-      return `# ${e.message ?? e}\n`;
-    }
-  },
-  name: stem,
-  gain: () => state.view.gain,
-  markers: () => [
-    ...(settings()?.sources ?? []).map((s) => ({ position: s.position, kind: "source" })),
-    ...(state.info?.receiver_positions ?? []).map((p) => ({ position: p, kind: "receiver" })),
-  ],
-});
-try {
-  const tab = localStorage.getItem("vibe-rations.tab");
-  if (tab && document.querySelector(`[data-panel="${tab}"]`)) showTab(tab);
-} catch {}
+if (await configReady.then(() => true, couldNotLoad)) await start();
 
-// Served by `vibe-rations serve`: offer its solver, and use it.
-const server = await findServer();
-if (server) {
-  $("#compute").hidden = false;
-  $('input[name="compute"][value="server"]').checked = true;
-  useSolver("server");
-} else {
-  useSolver("browser");
+/// The page's own WebAssembly (the form, the commands) didn't load; nor would the solver's.
+function couldNotLoad(e) {
+  giveUp("page", `The page could not load its WebAssembly: ${e.message ?? e}`);
+  return false;
 }
-await examplesLoaded;
+
+/// Binds the tabs to the configuration and starts the solver.
+async function start() {
+  // Served by `vibe-rations serve`: its solver is offered, and used (and planned for).
+  const server = await findServer();
+  state.serverInfo = server;
+  initForm({
+    text: () => editor().value,
+    change: setText,
+    info: () => state.info,
+    plan: () => (state.plan?.text === editor().value ? state.plan.plan ?? null : null),
+    switched: fwi.followSwitch,
+  });
+  initPlan({
+    text: () => editor().value,
+    plan: () => state.plan,
+    files: () => modelFiles(editor().value),
+    run: () => state.runId,
+    inversionRun: () => state.inversionId,
+    // Served by the run server: its solver may be the browser's now, but its plan is for it.
+    server: () => Boolean(state.serverInfo),
+    serverInfo: () => state.serverInfo,
+    threads: () => state.threads ?? null,
+    truth: () => $("#truth").value,
+    // An example's text as served, which the repository's checkout has in examples/.
+    exampleText: (file) => examples.get(file)?.text ?? null,
+    sources: () => settings()?.sources.length ?? 1,
+    inversion: () => settings()?.inversion ?? null,
+    balance: () => (settings()?.inversion ?? settings()?.inversion_defaults)?.balance ?? true,
+  });
+  fwi.initFwi({
+    solver: () => worker,
+    text: () => editor().value,
+    truthDefault: (text = editor().value) => {
+      try {
+        return defaultTruth(text);
+      } catch (e) {
+        return `# ${e.message ?? e}\n`;
+      }
+    },
+    name: stem,
+    gain: () => state.view.gain,
+    map: () => state.view.map,
+    server: () => state.compute === "server",
+    // A small inversion, to offer when the configuration's is too large, unless it is that one.
+    instead: () => {
+      const file = "sphere-inversion.toml";
+      const listed = [...$("#example").options].some((o) => o.value === file);
+      return listed && !(editor().value === examples.get(file)?.text) ? file : null;
+    },
+    load: (file) => {
+      $("#example").value = file;
+      loadExample(file);
+    },
+    markers: () => [
+      ...(settings()?.sources ?? []).map((s) => ({ position: s.position, kind: "source" })),
+      ...(state.info?.receiver_positions ?? []).map((p) => ({ position: p, kind: "receiver" })),
+    ],
+  });
+  try {
+    const tab = localStorage.getItem("vibe-rations.tab");
+    if (tab && document.querySelector(`[data-panel="${tab}"]`)) showTab(tab);
+  } catch {}
+
+  if (server) {
+    $("#compute").hidden = false;
+    $('input[name="compute"][value="server"]').checked = true;
+    useSolver("server");
+  } else {
+    useSolver("browser");
+  }
+}

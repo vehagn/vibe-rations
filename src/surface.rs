@@ -122,13 +122,14 @@ impl Bounds {
 }
 
 /// The values a [`Surface`] records per step and the bytes its operators hold, counted
-/// without building it.
+/// without building it, in 64 bits: a 32-bit build (the browser's) plans runs larger than it
+/// could hold.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct SurfaceSize {
     /// Values in one record: six per face node.
-    pub values: usize,
+    pub values: u64,
     /// Bytes of its read and injection operators.
-    pub operator_bytes: usize,
+    pub operator_bytes: u64,
 }
 
 /// One field recorded on one face, and where the record goes back in.
@@ -370,27 +371,28 @@ impl Surface {
         inset: Option<usize>,
     ) -> Result<SurfaceSize> {
         let bounds = Bounds::new(interior, free_surface, reach, inset.unwrap_or(reach))?;
-        let (mut values, mut bytes) = (0, 0);
-        let spread = 2 * reach;
+        let (mut values, mut bytes) = (0u64, 0u64);
+        let spread = 2 * reach as u64;
+        let size = |of: usize| of as u64;
         for l in layouts(&bounds) {
-            let points = l.along[0].1.len() * l.along[1].1.len();
+            let points = l.along[0].1.len() as u64 * l.along[1].1.len() as u64;
             let a = l.axis;
             let staggered = l.field.lattice().0[a] != 0.0;
             let read = if staggered { spread } else { 1 };
             // Offsets per target: spread along the normal or not.
-            let offsets: &[usize] = match l.field {
+            let offsets: &[u64] = match l.field {
                 f if f == normal_stress(a) => &[spread],
                 f if f == velocity(a) => &[1, 1, 1],
                 Field::Vx | Field::Vy | Field::Vz => &[spread],
                 _ => &[1],
             };
             values += points;
-            bytes += read * std::mem::size_of::<(isize, f32)>()
-                + points * std::mem::size_of::<usize>()
+            bytes += read * size(std::mem::size_of::<(isize, f32)>())
+                + points * size(std::mem::size_of::<usize>())
                 + offsets
                     .iter()
-                    .map(|&o| o * std::mem::size_of::<isize>() + points * o * 4)
-                    .sum::<usize>();
+                    .map(|&o| o * size(std::mem::size_of::<isize>()) + points * o * 4)
+                    .sum::<u64>();
         }
         Ok(SurfaceSize {
             values,

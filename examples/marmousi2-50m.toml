@@ -2,6 +2,10 @@
 # of water, every 50 m. An air gun in the water fires into ocean-bottom nodes; the waves
 # reflect off the faults and layers, and slow Scholte waves crawl along the seafloor.
 #
+# Look for: the water wave, reflections off the seafloor and the faulted layers, and slow
+# waves crawling along the seafloor; in the gather, the slow waves' steep lines near the
+# source, inside the fan of the faster arrivals.
+#
 #   just marmousi2                       # once: fetches Marmousi2 and makes the model files
 #   just run examples/marmousi2-50m.toml
 #
