@@ -85,6 +85,14 @@ verification *name:
 interfaces:
     cargo test --release --test interfaces -- --ignored --nocapture --test-threads 1
 
+# The staircase study: dipping interfaces, the Hessian study's disk and Marmousi2's central
+# section put on the nodes at the nodes, by MLAA, by cell shares and band-limited, against finer
+# grids (about 3 hours in all; `just staircase <name>` for one test, `STAIRCASE_CONTRAST` and
+# `STAIRCASE_DIPS` for some cases). Runs are kept in out/staircase/runs and reused.
+[group("check")]
+staircase *args:
+    cargo test --release --test staircase {{ args }} -- --ignored --nocapture --test-threads 1
+
 # The inversion study: misfits, frequency-continuation stages and preconditioners on small
 # surveys (about 30 minutes; `just study <name>` for one). The research log records the results.
 [group("check")]

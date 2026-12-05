@@ -6,6 +6,7 @@
 pub mod explosion;
 pub mod lamb;
 pub mod line;
+pub mod mlaa;
 pub mod plane;
 pub mod report;
 pub mod stokes;
