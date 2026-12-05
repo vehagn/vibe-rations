@@ -2,6 +2,10 @@
 # anticline below them, under 450 m of water. An air gun in the water fires into
 # ocean-bottom nodes; watch the waves convert to slow S waves in the soft sediments.
 #
+# Look for: the water wave turning into P and S waves at the seafloor, the S waves crawling
+# slowly through the soft sediments under it, and reflections off the faults and the
+# anticline; in the gather, the slow seafloor waves' steep lines near the source.
+#
 #   just marmousi2                            # once: fetches Marmousi2, makes the model files
 #   just run examples/marmousi2-central.toml
 #

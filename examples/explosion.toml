@@ -1,6 +1,11 @@
 # An explosion 300 m under a free surface in a homogeneous half-space, recorded by a line of
 # receivers along the surface. Runs in under a minute.
 #
+# Look for: in the vertical section through the source, the P wave's sphere; where it meets
+# the free surface it reflects as a P wave and converts into a slower S wave trailing behind
+# it, and all of them leave through the shaded absorbing layers at the sides and bottom. The
+# gather shows the direct P wave's hyperbola.
+#
 #   just run examples/explosion.toml
 #
 # Positions are in metres from the first grid node; z points down and the free surface is

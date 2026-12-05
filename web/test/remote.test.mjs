@@ -1,0 +1,246 @@
+// The server's solver on the page (web/www/remote.js) in Node: which failures it tries again
+// and how long it waits. The page against a real `vibe-rations serve` is web/e2e/server.test.mjs.
+
+import assert from "node:assert/strict";
+import { test } from "node:test";
+import { RemoteSolver, backoff, transient } from "../www/remote.js";
+
+test("a lost connection is worth trying again; the server's own answers are not", () => {
+  // fetch's failure for want of a connection, and a tunnel's or proxy's gateway errors.
+  assert.ok(transient(new TypeError("Failed to fetch")));
+  for (const status of [502, 503, 504]) assert.ok(transient(Object.assign(new Error("gateway"), { status })));
+  // The server answered: no such run, a conflict, a failure of its own.
+  for (const status of [404, 409, 500]) assert.ok(!transient(Object.assign(new Error("answered"), { status })));
+  assert.ok(!transient(new Error("no status")));
+  assert.ok(!transient(undefined));
+});
+
+test("tries again after 0.5, 1, 2, 4 and 8 s, then every 10 s", () => {
+  assert.deepEqual([1, 2, 3, 4, 5, 6, 7, 20].map(backoff), [500, 1000, 2000, 4000, 8000, 10_000, 10_000, 10_000]);
+});
+
+test("following a run says it is reconnecting, backs off, and goes on once answered", async () => {
+  // No server here: the solver's first request fails at once, which it reports as it starts.
+  const solver = new RemoteSolver();
+  const sent = [];
+  solver.onmessage = ({ data }) => sent.push(data);
+  const results = [new TypeError("Failed to fetch"), new TypeError("Failed to fetch"), true, false];
+  let calls = 0;
+  const started = Date.now();
+  await solver.follow(
+    () => true,
+    async () => {
+      const r = results[calls++];
+      if (r instanceof Error) throw r;
+      return r;
+    },
+    () => 0,
+  );
+  assert.equal(calls, 4, "it stopped when the report said the run had ended");
+  assert.deepEqual(
+    sent.filter((m) => m.type === "reconnecting").map((m) => [m.attempt, m.message]),
+    [
+      [1, "Failed to fetch"],
+      [2, "Failed to fetch"],
+    ],
+  );
+  assert.ok(Date.now() - started >= backoff(1) + backoff(2) - 50, "it didn't back off");
+  // Any other error ends it, for the caller to report.
+  await assert.rejects(
+    solver.follow(
+      () => true,
+      async () => {
+        throw Object.assign(new Error("no run"), { status: 404 });
+      },
+      () => 0,
+    ),
+    /no run/,
+  );
+  solver.terminate();
+});
+
+/// A fake `vibe-rations serve` behind fetch, with one run, "r1": its status answers at once,
+/// the pictures whenever `hold` lets them (`release()`), and `down` makes requests fail as a
+/// lost connection does. `close()` stops the solvers that follow it and restores fetch and
+/// createImageBitmap.
+function fakeServer() {
+  const run = { id: "r1", phase: "paused", step: 9, total_steps: 534, time: 0, speed: 0, live: true };
+  const fake = { run, log: [], held: [], hold: false, down: null, solvers: [] };
+  const answer = (body, status = 200) =>
+    new Response(typeof body === "string" ? body : JSON.stringify(body), { status, headers: { "X-Clip": "1" } });
+  const saved = { fetch: globalThis.fetch, createImageBitmap: globalThis.createImageBitmap };
+  globalThis.createImageBitmap = async () => ({ width: 1, height: 1, close() {} });
+  globalThis.fetch = async (path, { method = "GET" } = {}) => {
+    const url = new URL(path, "http://server/");
+    fake.log.push(`${method} ${url.pathname}`);
+    if (fake.down?.(method, url.pathname)) throw new TypeError("Failed to fetch");
+    if (url.pathname === "/api/info") return answer({ threads: 4 });
+    if (url.pathname === "/api/runs/r1") return answer({ ...run });
+    if (method === "POST" && url.pathname === "/api/runs/r1/resume") {
+      if (run.phase !== "paused") return answer({ error: "not paused" }, 409);
+      run.phase = "running";
+      return answer({ ...run });
+    }
+    if (method === "POST" && url.pathname === "/api/runs/r1/pause") {
+      if (run.phase !== "running") return answer({ error: "not running" }, 409);
+      run.phase = "paused";
+      return answer({ ...run });
+    }
+    if (url.pathname.startsWith("/api/runs/r1/section")) {
+      if (fake.hold) await new Promise((resolve) => fake.held.push(resolve));
+      // The connection may have gone while the picture was held.
+      if (fake.down?.(method, url.pathname)) throw new TypeError("Failed to fetch");
+      return answer("png");
+    }
+    return answer({ error: "no such thing" }, 404);
+  };
+  fake.release = () => fake.held.splice(0).forEach((resolve) => resolve());
+  fake.close = () => {
+    for (const solver of fake.solvers) solver.terminate();
+    fake.release();
+    Object.assign(globalThis, saved);
+  };
+  return fake;
+}
+
+/// Waits until `ready()`, or fails after `ms`.
+async function until(ready, ms = 5000) {
+  const end = Date.now() + ms;
+  while (!ready()) {
+    if (Date.now() > end) throw new Error("timed out");
+    await new Promise((resolve) => setTimeout(resolve, 10));
+  }
+}
+
+/// A server's solver following run r1, and what it sends the page.
+function following(fake) {
+  const solver = new RemoteSolver();
+  const sent = [];
+  solver.onmessage = ({ data }) => sent.push(data);
+  solver.id = fake.run.id;
+  fake.solvers.push(solver);
+  const states = () => sent.filter((m) => m.type === "state");
+  return { solver, sent, states };
+}
+
+test("a status read before a run was resumed doesn't end following it, or say it's paused", async () => {
+  const fake = fakeServer();
+  try {
+    const { solver, sent, states } = following(fake);
+    // The poll reads "paused" and is fetching its picture when the page asks to run.
+    fake.hold = true;
+    solver.poll();
+    await until(() => fake.held.length === 1);
+    solver.postMessage({ type: "run", id: 5 });
+    await until(() => states().some((m) => m.id === 5));
+    assert.deepEqual(states().at(-1), { type: "state", running: true, id: 5 });
+    fake.hold = false;
+    fake.release();
+    // The paused status is out of date: no frame or state of it, and following goes on.
+    await until(() => sent.filter((m) => m.type === "frame").length >= 1);
+    assert.deepEqual(
+      sent.filter((m) => m.type === "state" || m.type === "frame").map((m) => (m.type === "state" ? `state ${m.running}` : "frame")),
+      ["state true", "frame", "state true"],
+    );
+    assert.ok(solver.polling, "it stopped following the run");
+    // And it follows the run to its end.
+    fake.run.phase = "done";
+    await until(() => !solver.polling);
+    assert.deepEqual(states().at(-1), { type: "state", running: false, done: true });
+    assert.deepEqual(sent.filter((m) => m.type === "error"), []);
+  } finally {
+    fake.close();
+  }
+});
+
+test("a poll asked for while one is ending follows the run once more", async () => {
+  const fake = fakeServer();
+  try {
+    const { solver, states } = following(fake);
+    fake.hold = true;
+    solver.poll();
+    await until(() => fake.held.length === 1);
+    // The run is resumed elsewhere; the loop ending on its paused status is asked to poll.
+    fake.run.phase = "running";
+    solver.poll();
+    fake.hold = false;
+    fake.release();
+    await until(() => states().some((m) => m.running));
+    assert.ok(solver.polling);
+    fake.run.phase = "done";
+    await until(() => !solver.polling);
+  } finally {
+    fake.close();
+  }
+});
+
+test("a pause asked for while the connection is down waits for it, and then pauses", async () => {
+  const fake = fakeServer();
+  try {
+    fake.run.phase = "running";
+    const { solver, sent, states } = following(fake);
+    let failures = 0;
+    fake.down = (method, path) => method === "POST" && path.endsWith("/pause") && failures++ < 2;
+    solver.postMessage({ type: "pause", id: 3 });
+    await until(() => states().some((m) => m.id === 3), 10_000);
+    assert.deepEqual(states().at(-1), { type: "state", running: false, id: 3 });
+    assert.equal(fake.run.phase, "paused", "the server never heard the pause");
+    assert.deepEqual(
+      sent.filter((m) => m.type === "reconnecting").map((m) => m.attempt),
+      [1, 2],
+    );
+    assert.deepEqual(sent.filter((m) => m.type === "error"), []);
+  } finally {
+    fake.close();
+  }
+});
+
+test("a picture lost with the connection while a poll follows the run is the poll's to draw", async () => {
+  const fake = fakeServer();
+  try {
+    const { solver, sent } = following(fake);
+    // A view changed while the run is paused: its picture is on its way when the run is
+    // resumed (elsewhere) and followed, and the poll's picture too.
+    fake.hold = true;
+    solver.postMessage({ type: "view", view: { field: "vx" } });
+    await until(() => fake.held.length === 1);
+    fake.run.phase = "running";
+    solver.poll();
+    await until(() => fake.held.length === 2);
+    // The connection goes, with both on their way.
+    let lost = true;
+    fake.down = () => lost;
+    fake.hold = false;
+    fake.release();
+    await until(() => sent.some((m) => m.type === "reconnecting"));
+    lost = false;
+    await until(() => sent.some((m) => m.type === "frame"), 10_000);
+    fake.run.phase = "done";
+    await until(() => !solver.polling, 10_000);
+    // The poll said it was reconnecting, and drew once it was back: no error.
+    assert.deepEqual(sent.filter((m) => m.type === "error"), []);
+  } finally {
+    fake.close();
+  }
+});
+
+test("a run replaced while its frame was on its way sends nothing of it", async () => {
+  const fake = fakeServer();
+  try {
+    fake.run.phase = "running";
+    const { solver, sent } = following(fake);
+    fake.hold = true;
+    solver.poll();
+    await until(() => fake.held.length === 1);
+    // The page sets another configuration up: this run is no longer followed.
+    solver.id = "r2";
+    fake.hold = false;
+    fake.release();
+    await until(() => !solver.polling);
+    assert.deepEqual(sent.filter((m) => m.type === "frame" || m.type === "state"), []);
+    // Nothing asked of the new run in the old one's name.
+    assert.deepEqual(fake.log.filter((r) => r.includes("r2")), []);
+  } finally {
+    fake.close();
+  }
+});

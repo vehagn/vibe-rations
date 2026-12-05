@@ -411,7 +411,7 @@ impl Plain for [f32; 9] {}
 const LINE: u32 = 256;
 
 /// Bytes of receivers' readings kept on the device before they are fetched.
-const GATHERED_BYTES: usize = 64 << 20;
+const GATHERED_BYTES: usize = crate::memory::GPU_RECEIVER_BUFFER as usize;
 
 /// A solver's wavefield on a device, stepped there.
 pub struct GpuSolver<D: Device> {
@@ -1368,6 +1368,30 @@ mod tests {
         assert!(gpu.memory_bytes() > 17 * 4 * sim.solver.grid.padded_len());
     }
 
+    /// A plan counts what a run holds on the device ([`crate::memory::Memories::gpu_device`]):
+    /// all of it but the operators' weights, and the receivers' readings at their most.
+    #[test]
+    fn a_plan_counts_what_the_device_holds() {
+        for (name, text) in CASES {
+            let cfg = Config::from_toml(text).unwrap();
+            let planned = crate::memory::preview(&cfg, crate::model::Files::Dir(Path::new(".")))
+                .unwrap()
+                .memory
+                .gpu_device;
+            let sim = simulation(text);
+            let mut gpu = GpuSolver::new(Host::build().unwrap(), &sim.solver).unwrap();
+            gpu.attach(&sim.sources, sim.steps, &sim.receivers).unwrap();
+            let weights = 16 * gpu.receivers.end;
+            let readings = gpu.chunk * 4 * gpu.receivers.len();
+            assert!(readings > 0 && readings < GATHERED_BYTES, "{name}");
+            assert_eq!(
+                gpu.memory_bytes() - weights - readings + GATHERED_BYTES,
+                planned as usize,
+                "{name}"
+            );
+        }
+    }
+
     /// The L2 misfit of the traces against no data: residuals the traces themselves, so
     /// that every receiver drives the adjoint run.
     fn no_data(r: &Receivers) -> Result<(f64, Vec<Vec<f32>>)> {
@@ -1623,6 +1647,7 @@ mod tests {
         assert_eq!(sim.solver.step, 0);
     }
 
+    /// NVRTC, where there is one, compiles the kernels without fusing any product into a sum.
     #[test]
     fn nvrtc_compiles_the_kernels_without_fused_multiply_adds() {
         let options = |fused: bool| {

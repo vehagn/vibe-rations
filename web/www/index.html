@@ -4,7 +4,7 @@
     <meta charset="utf-8">
     <meta name="viewport" content="width=device-width, initial-scale=1">
     <title>vibe-rations</title>
-    <meta name="description" content="3D elastic seismic waves, simulated in your browser with WebAssembly.">
+    <meta name="description" content="Seismic waves in 2D and 3D, simulated in your browser with WebAssembly.">
     <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Cpath d='M2 16h5l3-9 5 18 4-14 3 8 2-3h6' fill='none' stroke='%23d1495b' stroke-width='3' stroke-linejoin='round'/%3E%3C/svg%3E">
     <link rel="stylesheet" href="style.css">
     <script type="module" src="app.js"></script>
@@ -13,9 +13,9 @@
     <header>
       <div class="brand">
         <h1>vibe-rations</h1>
-        <p>3D elastic waves, computed in your browser</p>
+        <p>Seismic waves in 2D and 3D, computed in your browser</p>
       </div>
-      <span id="status" class="status" data-kind="busy">Loading the solver…</span>
+      <span id="status" class="status" data-kind="busy" role="status" aria-live="polite">Loading the solver…</span>
     </header>
 
     <main>
@@ -23,24 +23,41 @@
         <section>
           <h2>Scenario</h2>
           <label class="field">Example <select id="example"></select></label>
+          <!-- The visitor's own: a configuration and its model files, opened or dropped. -->
+          <div id="drop-zone" class="drop-zone">
+            <button id="open-button" type="button">Open files…</button>
+            <span class="hint">or drop a <code>.toml</code> and its <code>.npy</code> files here</span>
+            <input id="open-files" type="file" accept=".toml,.npy" multiple hidden>
+          </div>
+          <p id="opened" class="hint opened" hidden>
+            <span id="opened-names"></span>
+            <button id="forget-files" type="button">Forget them</button>
+          </p>
           <p id="example-description" class="hint"></p>
+          <p id="example-look" class="look" hidden><strong>Look for</strong> <span id="example-look-text"></span></p>
           <details id="memory" class="memory" hidden>
             <summary id="memory-total"></summary>
             <dl id="memory-parts" class="info"></dl>
+            <!-- Why there is no plan: the configuration's error, whole. -->
+            <pre id="memory-why" class="why" hidden></pre>
           </details>
+        </section>
+
+        <!-- Kept in view while the tabs below scroll: what isn't applied yet, and what failed. -->
+        <div class="pending">
           <div id="changes" class="changes" hidden>
             <span>Edited, not applied yet</span>
             <button id="apply" class="primary">Apply</button>
             <button id="revert">Revert</button>
           </div>
           <div id="error" class="error" role="alert" hidden></div>
-        </section>
+        </div>
 
         <nav class="tabs" role="tablist" aria-label="Panels">
           <button role="tab" id="tab-run" data-tab="run" aria-selected="true">Run</button>
-          <button role="tab" id="tab-settings" data-tab="settings" aria-selected="false">Settings</button>
-          <button role="tab" id="tab-fwi" data-tab="fwi" aria-selected="false">FWI</button>
-          <button role="tab" id="tab-command" data-tab="command" aria-selected="false">Command</button>
+          <button role="tab" id="tab-settings" data-tab="settings" aria-selected="false" tabindex="-1">Settings</button>
+          <button role="tab" id="tab-fwi" data-tab="fwi" aria-selected="false" tabindex="-1">FWI</button>
+          <button role="tab" id="tab-plan" data-tab="plan" aria-selected="false" tabindex="-1">Plan</button>
         </nav>
 
         <div class="tab-panel" data-panel="run" role="tabpanel" aria-labelledby="tab-run">
@@ -56,10 +73,8 @@
             <label id="server-runs-field" class="field" hidden>Runs <select id="server-runs"></select></label>
             <div class="row">
               <button id="run" class="primary" disabled>Run</button>
+              <span class="key-hint" aria-hidden="true">or <kbd>Space</kbd></span>
               <button id="reset">Reset</button>
-              <label class="check" title="Off: progress only, which leaves more of the machine to the run">
-                <input id="live" type="checkbox" checked> Live pictures
-              </label>
             </div>
             <progress id="progress" max="1" value="0"></progress>
             <dl class="stats">
@@ -73,24 +88,29 @@
 
           <section>
             <h2>View</h2>
+            <label class="check-line spaced" title="Off: progress only, which leaves more of the machine to the run, and runs a small one flat out">
+              <input id="live" type="checkbox" checked> Live pictures
+            </label>
             <div class="field">
               Field
               <div class="segmented" role="radiogroup" aria-label="Field">
                 <label><input type="radio" name="field" value="vx"><span>vx</span></label>
-                <label><input type="radio" name="field" value="vy"><span>vy</span></label>
+                <label id="field-vy"><input type="radio" name="field" value="vy"><span>vy<sup class="sh" hidden>SH</sup></span></label>
                 <label><input type="radio" name="field" value="vz" checked><span>vz</span></label>
                 <label><input type="radio" name="field" value="p"><span>p</span></label>
               </div>
             </div>
             <div class="field">
               Plane
-              <div class="segmented" role="radiogroup" aria-label="Plane">
+              <div id="planes" class="segmented" role="radiogroup" aria-label="Plane">
                 <label><input type="radio" name="plane" value="xz" checked><span>xz</span></label>
                 <label><input type="radio" name="plane" value="yz"><span>yz</span></label>
                 <label><input type="radio" name="plane" value="xy"><span>xy</span></label>
               </div>
+              <!-- A 2D run has the one. -->
+              <span id="plane-2d" class="hint flat" hidden>x–z, the 2D run's only plane</span>
             </div>
-            <label class="field">
+            <label id="position-field" class="field">
               <span class="split">Position <output id="position-label"></output></span>
               <input id="position" type="range" min="0" max="0" value="0">
             </label>
@@ -110,8 +130,8 @@
           <section>
             <h2>Download</h2>
             <div class="row">
-              <button id="download-section">Section (PNG)</button>
-              <button id="download-traces">Traces (.npy)</button>
+              <button id="download-section" disabled>Section (PNG)</button>
+              <button id="download-traces" disabled>Traces (.npy)</button>
             </div>
           </section>
         </div>
@@ -126,7 +146,7 @@
               <legend>Grid</legend>
               <div class="trio">
                 <label>nx <input type="number" min="8" step="1" data-path="grid.points" data-index="0"></label>
-                <label>ny <input type="number" min="8" step="1" data-path="grid.points" data-index="1"></label>
+                <label>ny <input type="number" min="1" step="1" data-path="grid.points" data-index="1" title="1 for a 2D run (plane strain)"></label>
                 <label>nz <input type="number" min="8" step="1" data-path="grid.points" data-index="2"></label>
               </div>
               <div class="trio">
@@ -134,6 +154,7 @@
                 <label>dy (m) <input type="number" min="0" step="any" data-path="grid.spacing" data-index="1"></label>
                 <label>dz (m) <input type="number" min="0" step="any" data-path="grid.spacing" data-index="2"></label>
               </div>
+              <label class="check-line" title="One node across y: plane strain, nothing varying along y, sources per metre of line"><input id="two-d" type="checkbox"> 2D (x–z plane)</label>
               <p id="grid-extent" class="hint"></p>
             </fieldset>
 
@@ -236,6 +257,11 @@
         <div class="tab-panel" data-panel="fwi" role="tabpanel" aria-labelledby="tab-fwi" hidden>
           <section id="fwi">
             <h2>Inversion</h2>
+            <!-- An inversion this page can't run, said first, with one it can. -->
+            <div id="fwi-instead" class="instead" role="note" hidden>
+              <span id="fwi-instead-why"></span>
+              <button id="fwi-load-example" class="primary">Load the sphere-inversion example</button>
+            </div>
             <p class="hint">
               L-BFGS on synthetic data, each source a shot: the configuration's model is where it
               starts, and the true model below makes the observed traces.
@@ -284,6 +310,7 @@
             <details id="fwi-memory" class="memory" hidden>
               <summary id="fwi-memory-total"></summary>
               <dl id="fwi-memory-parts" class="info"></dl>
+              <pre id="fwi-memory-why" class="why" hidden></pre>
             </details>
             <div class="row actions">
               <button id="fwi-gradient" title="The observed traces, then the misfit and its gradient at the start">Gradient</button>
@@ -291,7 +318,7 @@
               <button id="fwi-stop" disabled>Stop</button>
             </div>
             <progress id="fwi-progress" max="1" value="0"></progress>
-            <p id="fwi-stage" class="hint"></p>
+            <p id="fwi-stage" class="hint" role="status" aria-live="polite"></p>
             <table id="fwi-history" class="history" hidden>
               <thead><tr><th>it.</th><th>misfit</th><th>step</th><th>runs</th><th>change</th></tr></thead>
               <tbody></tbody>
@@ -302,27 +329,111 @@
           </section>
         </div>
 
-        <div class="tab-panel" data-panel="command" role="tabpanel" aria-labelledby="tab-command" hidden>
-          <section>
-            <h2>Without the page</h2>
+        <div class="tab-panel" data-panel="plan" role="tabpanel" aria-labelledby="tab-plan" hidden>
+          <section id="plan" class="plan">
+            <h2>Plan a run</h2>
             <p class="hint">
-              The configuration as it is edited here, saved as the file below, runs headless with
-              <code>vibe-rations</code> (or <code>just</code> in a checkout of the repository).
+              The configuration as it is edited, worked out without setting it up: how accurate
+              its run is, the memory and time it takes, what it writes, and the commands that run
+              it with <code>vibe-rations</code>, here or on a larger machine.
             </p>
-            <label class="field">File <input id="command-file" spellcheck="false"></label>
-            <label class="field">Machine <input id="command-target" spellcheck="false" placeholder="user@host, or the server's URL"></label>
-            <ul id="commands" class="commands"></ul>
+            <div class="plan-choices">
+              <label class="field">Run
+                <select id="plan-mode">
+                  <option value="run">A forward run</option>
+                  <option value="shots">Each source as a shot</option>
+                  <option value="gradient">A gradient (checkpoints)</option>
+                  <option value="gradient-reconstruct">A gradient, rebuilt backwards</option>
+                  <option value="gradient-surface">A gradient, inside a surface</option>
+                  <option value="invert">The inversion</option>
+                </select>
+              </label>
+              <label class="field">Where
+                <select id="plan-target">
+                  <option value="here">This computer</option>
+                  <option value="mac">A Mac, natively</option>
+                  <option value="devcontainer">The dev container</option>
+                  <option value="server">A run server</option>
+                  <option value="ssh">Over SSH, in tmux</option>
+                  <option value="ssh-gpu">Over SSH, on a GPU</option>
+                </select>
+              </label>
+              <label class="field wide" id="plan-host-field">Machine
+                <input id="command-target" spellcheck="false" autocomplete="off" placeholder="user@host, or the server's URL">
+              </label>
+              <label class="field wide">Timed on
+                <select id="plan-profile"></select>
+              </label>
+            </div>
+            <details class="plan-flags">
+              <summary>File and flags</summary>
+              <div class="grid2">
+                <label>File <input id="command-file" spellcheck="false" autocomplete="off"></label>
+                <label>Threads <input id="plan-threads" type="number" min="1" step="1" placeholder="every core"></label>
+                <label>Results in <input id="plan-out" spellcheck="false" autocomplete="off" placeholder="as the file says"></label>
+                <label id="plan-observed-field">Observed traces <input id="plan-observed" spellcheck="false" autocomplete="off" placeholder="their directory"></label>
+              </div>
+              <label class="check-line"><input id="plan-quiet" type="checkbox"> Quiet: no progress lines</label>
+              <label class="check-line" id="plan-awake-field"><input id="plan-awake" type="checkbox" checked> Keep the Mac awake (caffeinate)</label>
+            </details>
+
+            <!-- Why there is no plan: the configuration's error. -->
+            <p id="plan-pending" class="plan-pending" role="status" hidden>Planning the configuration as it is now: fetching its model files…</p>
+            <div id="plan-error" class="plan-error" role="note" hidden>
+              <strong>Not planned yet</strong>
+              <pre id="plan-error-text"></pre>
+            </div>
+
+            <div id="plan-facts" class="facts" hidden>
+              <article class="fact" id="plan-accuracy" aria-labelledby="plan-accuracy-title">
+                <header><h3 id="plan-accuracy-title">Accuracy</h3><span id="plan-accuracy-level" class="badge"></span></header>
+                <p class="headline"><strong id="plan-ppw"></strong> points per shortest wavelength</p>
+                <dl id="plan-accuracy-rows" class="rows"></dl>
+              </article>
+              <article class="fact" id="plan-memory" aria-labelledby="plan-memory-title">
+                <header><h3 id="plan-memory-title">Memory</h3><span id="plan-memory-mode" class="aside"></span></header>
+                <ul id="plan-memory-bars" class="bars"></ul>
+              </article>
+              <article class="fact" id="plan-time" aria-labelledby="plan-time-title">
+                <header><h3 id="plan-time-title">Time</h3><span id="plan-time-on" class="aside"></span></header>
+                <p class="headline"><strong id="plan-time-text"></strong></p>
+                <p id="plan-time-work" class="detail"></p>
+                <ul id="plan-time-notes" class="notes"></ul>
+              </article>
+              <article class="fact" id="plan-disk" aria-labelledby="plan-disk-title">
+                <header><h3 id="plan-disk-title">Disk</h3><span id="plan-disk-mode" class="aside">a forward run</span></header>
+                <p class="headline"><strong id="plan-disk-total"></strong> written</p>
+                <dl id="plan-disk-rows" class="rows"></dl>
+                <p id="plan-fetch" class="detail" hidden></p>
+              </article>
+            </div>
+            <ul id="plan-warnings" class="warnings"></ul>
+          </section>
+
+          <section id="steps-section">
+            <h2>Steps</h2>
+            <ol id="commands" class="steps"></ol>
             <div class="row">
+              <button id="copy-script" title="The steps that belong in a script, for bash, each after what it does">Copy all as script</button>
+              <button id="download-bundle" class="primary" title="The configuration, its model files, run.sh with these steps and a README of what it writes, as a zip">Download bundle (.zip)</button>
               <button id="download-toml">Download the configuration</button>
             </div>
+            <!-- The script, shown and selected where the clipboard can't take it (an origin that isn't secure). -->
+            <textarea id="script-text" class="script-text" rows="10" readonly hidden aria-label="The steps as a script"></textarea>
+            <p id="bundle-error" class="hint warn" hidden></p>
+            <div id="page-run" hidden>
+              <h3 class="group">The run on this page's server</h3>
+              <ol id="page-run-commands" class="steps"></ol>
+            </div>
           </section>
+
           <section>
             <h2>Inversion without the page</h2>
             <p class="hint">
               The start and the true model as two files, with the time step, absorbing layers and
               coefficients set for both, then the commands that make the observed traces and invert them.
             </p>
-            <ul id="fwi-commands" class="commands"></ul>
+            <ol id="fwi-commands" class="steps"></ol>
             <div class="row">
               <button id="download-fwi">Download the start and the truth</button>
             </div>
@@ -333,12 +444,36 @@
 
       <div id="views" class="views">
         <figure class="panel">
-          <figcaption id="section-title">Wavefield</figcaption>
-          <canvas id="section" class="section"></canvas>
-          <div class="legend" aria-hidden="true">
-            <span id="legend-min"></span>
-            <span class="bar"></span>
-            <span id="legend-max"></span>
+          <!-- What the picture is, in words (the example, the field, the plane), and when. -->
+          <figcaption class="title-row"><span id="section-title">Wavefield</span> <output id="section-time" title="The time of the picture"></output></figcaption>
+          <div class="stage">
+            <canvas id="section" class="section"></canvas>
+            <!-- Over the picture while there is a run to start or resume. -->
+            <button id="play-overlay" class="play-overlay" hidden aria-label="Run">
+              <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M8 5.5v13l11-6.5z"/></svg>
+            </button>
+          </div>
+          <!-- The colour scale, once there is a wavefield, and a key to the marks. -->
+          <div id="section-legend" class="legend scale" hidden>
+            <canvas id="legend-bar" class="bar" width="256" height="1" aria-hidden="true"></canvas>
+            <div id="legend-ticks" class="ticks"></div>
+            <p id="legend-caption" class="caption"></p>
+          </div>
+          <ul id="key" class="key" hidden></ul>
+          <!-- On a phone the example's "Look for" is a long way down: what to watch first comes
+               with the picture. -->
+          <p id="section-look" class="look brief" hidden><strong>Look for</strong> <span id="section-look-text"></span></p>
+          <!-- Back through the run's pictures, or round them in a loop, while it is paused or
+               once it is done: under the picture's scale and key, which belong to the picture,
+               and in no colour of the data's, so that it doesn't read as part of the scale. -->
+          <div id="replay" class="replay" hidden>
+            <button id="loop" class="loop" aria-pressed="false" title="Play the run's pictures again and again">
+              <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 11V9a3 3 0 0 1 3-3h10V3l4 4-4 4V8H7a1 1 0 0 0-1 1v2zm16 2v2a3 3 0 0 1-3 3H7v3l-4-4 4-4v3h10a1 1 0 0 0 1-1v-2z"/></svg>
+              Loop
+            </button>
+            <input id="scrub" type="range" min="0" max="0" value="0" step="1" aria-label="Replay"
+              title="The run's pictures so far: drag back through them. Changing the view starts them afresh.">
+            <output id="scrub-time" for="scrub"></output>
           </div>
         </figure>
         <figure id="inversion-panel" class="panel" hidden>
@@ -355,7 +490,8 @@
               <option value="model">model</option>
               <option value="descent">−gradient</option>
             </select>
-            <div class="segmented" role="radiogroup" aria-label="Inversion plane">
+            <!-- Hidden for a 2D grid, whose x–z plane is the one. -->
+            <div id="fwi-planes" class="segmented" role="radiogroup" aria-label="Inversion plane">
               <label><input type="radio" name="fwi-plane" value="xz" checked><span>xz</span></label>
               <label><input type="radio" name="fwi-plane" value="yz"><span>yz</span></label>
               <label><input type="radio" name="fwi-plane" value="xy"><span>xy</span></label>
@@ -363,20 +499,33 @@
             <input id="fwi-position" type="range" min="0" max="0" value="0" aria-label="Inversion plane position">
           </div>
           <canvas id="inversion" class="section"></canvas>
-          <div class="legend" aria-hidden="true">
-            <span id="fwi-legend-min"></span>
-            <span id="fwi-legend-bar" class="bar"></span>
-            <span id="fwi-legend-max"></span>
+          <!-- Its colour scale, as the section's: the colours, ticks under them, what they mean. -->
+          <div id="fwi-legend" class="legend scale" hidden>
+            <span id="fwi-legend-bar" class="bar" aria-hidden="true"></span>
+            <div id="fwi-legend-ticks" class="ticks"></div>
+            <p id="fwi-legend-caption" class="caption"></p>
           </div>
           <p id="fwi-picture-note" class="hint" hidden></p>
           <canvas id="misfit" class="misfit"></canvas>
         </figure>
         <figure id="gather-panel" class="panel">
-          <figcaption>Gather: each receiver's trace, scaled to its own peak</figcaption>
+          <figcaption>Gather: each trace scaled to its own peak</figcaption>
           <canvas id="gather" class="gather"></canvas>
         </figure>
       </div>
     </main>
+
+    <!-- Over the page while files are dragged over it. -->
+    <div id="drop" class="drop" hidden><p>Drop a configuration (<code>.toml</code>) and its model files (<code>.npy</code>)</p></div>
+
+    <!-- On a phone, the run's controls stay at hand under the pictures. -->
+    <div id="run-bar" class="run-bar" data-show="play">
+      <button id="run-bar-play" class="primary" aria-label="Run" disabled>
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path class="play" d="M8 5.5v13l11-6.5z"/><path class="pause" d="M7 5h3.5v14H7zM13.5 5H17v14h-3.5z"/><path class="again" d="M12 5a7 7 0 1 1-6.6 4.7l1.9.6A5 5 0 1 0 12 7v3L7.5 6 12 2z"/></svg>
+      </button>
+      <progress id="run-bar-progress" max="1" value="0" aria-label="Progress"></progress>
+      <span id="run-bar-time" class="run-bar-time">–</span>
+    </div>
 
     <footer>
       Staggered-grid finite differences, with leapfrog's time error taken out of the traces when

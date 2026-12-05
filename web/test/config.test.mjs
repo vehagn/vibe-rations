@@ -1,0 +1,103 @@
+// The page's config.js (web/dist's, as built) in Node, loading its WebAssembly as the page
+// does, through a fetch of files: the model files kept in WebAssembly from one plan to the
+// next, a bundle made without copying them (or the zip) in, and a trap said in words, the
+// WebAssembly started afresh.
+
+import assert from "node:assert/strict";
+import { existsSync, readFileSync } from "node:fs";
+import { readFile } from "node:fs/promises";
+import { test } from "node:test";
+import { pathToFileURL } from "node:url";
+
+const dist = process.env.WEB_DIST ? pathToFileURL(`${process.env.WEB_DIST}/`) : new URL("../dist/", import.meta.url);
+if (!existsSync(new URL("config.js", dist))) throw new Error(`no ${dist.pathname}config.js: build the page first (just web)`);
+// The page's WebAssembly comes by fetch, which Node's doesn't do for files.
+globalThis.fetch = async (url) => new Response(await readFile(new URL(url)), { headers: { "Content-Type": "application/wasm" } });
+const config = await import(new URL("config.js", dist));
+const exports = await config.ready;
+
+const example = (name) => readFileSync(new URL(`../../examples/${name}`, import.meta.url), "utf8");
+const MiB = 2 ** 20;
+/// The page's WebAssembly's memory now (it only grows).
+const heap = () => exports.memory.buffer.byteLength;
+
+/// An .npy file of float32 `value`s of `shape`.
+function npy(shape, value) {
+  let dict = `{'descr': '<f4', 'fortran_order': False, 'shape': (${shape.join(", ")}), }`;
+  dict += " ".repeat((64 - ((10 + dict.length + 1) % 64)) % 64) + "\n";
+  const count = shape.reduce((a, b) => a * b, 1);
+  const bytes = new Uint8Array(10 + dict.length + 4 * count);
+  bytes.set([0x93, ...new TextEncoder().encode("NUMPY"), 1, 0]);
+  new DataView(bytes.buffer).setUint16(8, dict.length, true);
+  bytes.set(new TextEncoder().encode(dict), 10);
+  new Float32Array(bytes.buffer, 10 + dict.length).fill(value);
+  return bytes;
+}
+
+/// Marmousi2 2D on a grid of `nx` by `nz` nodes, and model files of that shape: [text, [name,
+/// bytes] pairs].
+function largeModel(nx, nz) {
+  const text = example("marmousi2-2d.toml").replace(/^points = \[\d+, 1, \d+\]/m, `points = [${nx}, 1, ${nz}]`);
+  const names = config.modelFiles(text);
+  assert.equal(names.length, 3, text);
+  return [text, names.map((name, i) => [name, npy([nz, nx], [2000, 800, 2100][i])])];
+}
+
+/// The names in a zip's central directory, and its bytes, from a Blob.
+async function unzip(blob) {
+  const zip = new Uint8Array(await blob.arrayBuffer());
+  const view = new DataView(zip.buffer);
+  const end = zip.length - 22;
+  assert.equal(view.getUint32(end, true), 0x06054b50);
+  const names = [];
+  let at = view.getUint32(end + 16, true);
+  for (let i = 0; i < view.getUint16(end + 10, true); i++) {
+    const n = view.getUint16(at + 28, true);
+    names.push(new TextDecoder().decode(zip.subarray(at + 46, at + 46 + n)));
+    at += 46 + n + view.getUint16(at + 30, true) + view.getUint16(at + 32, true);
+  }
+  return { names, zip };
+}
+
+test("the model files are copied into WebAssembly once, not decoded, and a bundle copies none of them", async () => {
+  // Three sections of 24 MB each.
+  const [text, files] = largeModel(4000, 1500);
+  const size = files.reduce((n, [, b]) => n + b.length, 0);
+  const before = heap();
+  const planned = config.plan(text, files);
+  assert.equal(planned.points[0], 4000);
+  const held = heap() - before;
+  // The files once, and no array of their values decoded beside them.
+  assert.ok(held < size + 16 * MiB, `the plan grew the heap by ${held / MiB} MiB for ${size / MiB} MiB of files`);
+  // Edits that change the run, not its files.
+  for (const duration of ["1.0", "2.0", "3.0"]) config.plan(text.replace(/^duration = [\d.]+/m, `duration = ${duration}`), files);
+  assert.ok(heap() - before < size + 16 * MiB, `plans again grew the heap to ${(heap() - before) / MiB} MiB`);
+  const grown = heap();
+  const blob = config.bundle("big.toml", text, files, { mode: "run", target: "here" });
+  assert.ok(blob instanceof Blob);
+  assert.ok(heap() - grown < 4 * MiB, `the bundle grew the heap by ${(heap() - grown) / MiB} MiB`);
+  const { names, zip } = await unzip(blob);
+  assert.deepEqual(names, ["big/big.toml", ...files.map(([n]) => `big/${n}`), "big/run.sh", "big/README.md"]);
+  assert.ok(zip.length > size, `${zip.length} bytes`);
+});
+
+test("a plan or bundle that traps says why in words, and the page's WebAssembly starts afresh", async () => {
+  const base = example("explosion-2d.toml");
+  // A billion receivers: listed by the plan, more than 32-bit WebAssembly can address.
+  const many = base.replace(/^count = \d+/m, "count = 1000000000");
+  assert.notEqual(many, base);
+  const words = /^too large for the page's WebAssembly \((capacity overflow|out of the 4 GiB it can address)\); it has been started afresh$/;
+  assert.throws(() => config.plan(many), (e) => words.test(e.message) && e.cause instanceof WebAssembly.RuntimeError);
+  assert.throws(() => config.bundle("a.toml", many, [], { target: "here" }), (e) => words.test(e.message));
+  // With model files held when it traps: let go, and planned again from scratch.
+  const [text, files] = largeModel(300, 100);
+  assert.equal(config.plan(text, files).points[0], 300);
+  assert.throws(() => config.plan(text.replace(/^count = \d+/m, "count = 1000000000"), files), (e) => words.test(e.message));
+  // The fresh instance in place (imported in the background): what was planned before plans
+  // as before.
+  await new Promise((r) => setTimeout(r, 500));
+  assert.equal(config.plan(base).points[0], 101);
+  assert.equal(config.plan(text, files).points[0], 300);
+  const { names } = await unzip(config.bundle("a.toml", text, files, { target: "here" }));
+  assert.equal(names.length, 6);
+});

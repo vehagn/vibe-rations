@@ -3,15 +3,30 @@
 // the server) a unit at a time, with its misfit per iteration and pictures of the model, its
 // update, the true update and the gradient.
 
-import { editConfig, readSettings, synthetic } from "./config.js";
-import { misfitChart, plot, fitHeight, clearCanvas } from "./plot.js";
-import { $, el, download, formatLength, formatSigned, showMemory } from "./util.js";
+import { editConfig, lut, readSettings, synthetic, ticks, truthAcross } from "./config.js";
+import { aspectOf, clearCanvas, fitHeight, gradient, lengthAxis, misfitChart, plot } from "./plot.js";
+import { $, el, download, formatBytesPair, formatLength, formatSigned, showMemory, writeText } from "./util.js";
 
 const NORMAL_AXIS = { xy: 2, xz: 1, yz: 0 };
 const UNITS = { vp: "m/s", vs: "m/s", rho: "kg/m³" };
 const LABEL = { vp: "vp", vs: "vs", rho: "ρ" };
+/// What red and blue mean in a signed picture of each parameter: more, and less.
+const MORE = { vp: ["faster", "slower"], vs: ["faster", "slower"], rho: ["denser", "lighter"] };
 
-let hooks = { solver: () => null, text: () => "", truthDefault: () => "", name: () => "run", gain: () => 1, markers: () => [] };
+let hooks = {
+  solver: () => null,
+  text: () => "",
+  // The true model to start from for a configuration (by default the one being edited).
+  truthDefault: () => "",
+  name: () => "run",
+  gain: () => 1,
+  map: () => "classic",
+  markers: () => [],
+  server: () => false,
+  // The example to offer when the configuration can't be inverted here (or null), and loading it.
+  instead: () => null,
+  load: () => {},
+};
 const state = {
   status: null,
   running: false,
@@ -19,10 +34,16 @@ const state = {
   frame: null,
   view: { parameter: "vs", show: "update", plane: "xz", index: 0 },
   estimate: 0,
+  // Why the configuration can't be inverted here, as far as its text says (model files), and
+  // why it can't at all (that, or its memory): Invert and Gradient wait while there is a reason.
+  cannot: null,
+  blocked: null,
 };
 
 export function initFwi(h) {
   hooks = h;
+  // Their own titles, for when they aren't saying why they can't start.
+  for (const id of ["#fwi-run", "#fwi-gradient"]) $(id).dataset.title = $(id).title;
   $("#fwi-run").addEventListener("click", () => start(null));
   $("#fwi-gradient").addEventListener("click", () => start(0));
   $("#fwi-stop").addEventListener("click", () => {
@@ -56,15 +77,36 @@ export function initFwi(h) {
     updateSlider();
     sendView();
   });
+  $("#fwi-load-example").addEventListener("click", () => {
+    const file = hooks.instead();
+    if (file) hooks.load(file);
+  });
   $("#fwi-download").addEventListener("click", () =>
     hooks.solver().postMessage({ type: "modelNpy", parameter: state.view.parameter }),
   );
-  new ResizeObserver(() => draw()).observe($("#inversion-panel"));
+  new ResizeObserver(() => {
+    draw();
+    drawMisfit();
+  }).observe($("#inversion-panel"));
 }
 
 /// The true model for a new configuration: its own model with a sphere.
 export function resetTruth() {
   $("#truth").value = hooks.truthDefault();
+}
+
+/// The 2D switch made the configuration `before` into `after`: the true model goes with it.
+/// The default for the one becomes the default for the other; one written by hand keeps its
+/// spheres, moved across y as the sources were (truthAcross). Left behind, a sphere off a 2D
+/// grid's one plane makes the true model the start, and the gradient nothing.
+export function followSwitch(before, after) {
+  const truth = $("#truth").value;
+  try {
+    $("#truth").value = truth === hooks.truthDefault(before) ? hooks.truthDefault(after) : truthAcross(truth, after);
+  } catch {
+    return; // a true model that doesn't read stays as typed, for the inversion to say why
+  }
+  estimateFwi();
 }
 
 /// The inversion's two configurations, with the gradient's iterations if `iterations` is set.
@@ -86,6 +128,7 @@ function start(iterations) {
   }
   const s = readSettings(configs.start);
   state.grid = s.grid;
+  fitPlanes();
   state.view.index = Math.min(state.view.index || middle(state.view.plane), s.grid.points[NORMAL_AXIS[state.view.plane]] - 1);
   if (!state.view.index) state.view.index = middle(state.view.plane);
   state.view.parameter = s.inversion.parameters.includes(state.view.parameter) ? state.view.parameter : s.inversion.parameters[0];
@@ -109,11 +152,25 @@ function start(iterations) {
 export function attached({ start, truth }) {
   const s = readSettings(start);
   state.grid = s.grid;
+  fitPlanes();
   state.view.index = middle(state.view.plane);
   $("#truth").value = truth;
   $("#inversion-panel").hidden = false;
   updateSlider();
   sendView();
+}
+
+/// The planes a grid offers: a 2D one has its x–z plane alone (those across y are a node thick)
+/// and no position along y to choose, as the View has it.
+function fitPlanes() {
+  const flat = state.grid.points[1] === 1;
+  $("#fwi-planes").hidden = flat;
+  $("#fwi-position").hidden = flat;
+  if (flat && state.view.plane !== "xz") {
+    state.view.plane = "xz";
+    state.view.index = 0;
+    document.querySelector('input[name="fwi-plane"][value="xz"]').checked = true;
+  }
 }
 
 function middle(plane) {
@@ -127,7 +184,7 @@ function setView(change) {
 }
 
 export function sendView() {
-  hooks.solver()?.postMessage({ type: "inversionView", view: { ...state.view, gain: hooks.gain() } });
+  hooks.solver()?.postMessage({ type: "inversionView", view: { ...state.view, gain: hooks.gain(), map: hooks.map() } });
 }
 
 function updateSlider() {
@@ -139,20 +196,27 @@ function updateSlider() {
   slider.title = `${["x", "y", "z"][axis]} = ${formatLength(state.view.index * state.grid.spacing[axis])}`;
 }
 
-/// The solver's report: { status, running } (status: InversionView::status, or null).
-export function showStatus({ status, running }) {
+/// The solver's report: { status, running, cleared } (status: InversionView::status, or null;
+/// cleared when a new configuration's set-up dropped the inversion).
+export function showStatus({ status, running, cleared }) {
   state.running = running;
   if (status) state.status = status;
+  if (cleared) {
+    state.status = null;
+    state.frame?.section?.bitmap.close();
+    state.frame = null;
+    $("#inversion-panel").hidden = true;
+  }
   const s = state.status;
-  $("#fwi-run").disabled = running;
-  $("#fwi-gradient").disabled = running;
+  syncStart();
   const done = s?.stage === "done";
   const resumable = !running && s && !done;
   $("#fwi-stop").disabled = !running && !resumable;
   $("#fwi-stop").textContent = resumable ? "Continue" : "Stop";
   $("#fwi-download").disabled = !s?.unknowns;
   $("#fwi-progress").value = s ? s.done / s.units : 0;
-  $("#fwi-stage").textContent = s ? describe(s, running) : running ? "Setting up" : "";
+  // A live region: unchanged text isn't written again, so it isn't announced again.
+  writeText($("#fwi-stage"), s ? describe(s, running) : running ? "Setting up" : "");
   const history = s?.history ?? [];
   $("#fwi-history").hidden = s?.starting_misfit == null;
   if (s?.starting_misfit != null) {
@@ -217,6 +281,7 @@ export function showFrame(f) {
 function draw() {
   const canvas = $("#inversion");
   const f = state.frame;
+  $("#fwi-legend").hidden = true;
   if (!state.grid || !f?.section) return clearCanvas(canvas);
   const { points, spacing } = state.grid;
   const extents = { x: (points[0] - 1) * spacing[0], y: (points[1] - 1) * spacing[1], z: (points[2] - 1) * spacing[2] };
@@ -228,23 +293,52 @@ function draw() {
     .markers()
     .filter((m) => near(m.position))
     .map((m) => ({ x: m.position[coord[h]], y: m.position[coord[v]], kind: m.kind }));
-  fitHeight(canvas, extents[h] / extents[v]);
+  const aspect = aspectOf(extents[h], extents[v]);
+  fitHeight(canvas, aspect);
   plot(canvas, f.section.bitmap, {
-    x: [0, extents[h], h === "z" ? "depth" : h],
-    y: [0, extents[v], v === "z" ? "depth" : v],
-    aspect: extents[h] / extents[v],
+    x: lengthAxis(extents[h], h === "z" ? "depth" : h),
+    y: lengthAxis(extents[v], v === "z" ? "depth" : v),
+    aspect,
     smooth: true,
     markers,
-    format: formatLength,
   });
   const { parameter, show } = state.view;
-  const unit = show === "descent" ? "" : ` ${UNITS[parameter]}`;
-  $("#fwi-legend-min").textContent = `${formatSigned(f.low)}${unit}`;
-  $("#fwi-legend-max").textContent = `${show === "model" ? "" : "+"}${formatSigned(f.clip)}${unit}`;
-  $("#fwi-legend-bar").dataset.scale = show === "model" ? "sequential" : "signed";
+  drawLegend(f, parameter, show);
   const what = { model: "the model", update: "the update, m − m₀", "true-update": "the true update", descent: "−gradient, the way the misfit falls fastest" }[show];
   $("#inversion-title").textContent =
-    `${LABEL[parameter]}: ${what}, on the ${state.view.plane} plane at ${["x", "y", "z"][axis]} = ${formatLength(state.view.index * spacing[axis])}`;
+    points[1] === 1
+      ? `${LABEL[parameter]}: ${what}, on the x–z plane, in 2D`
+      : `${LABEL[parameter]}: ${what}, on the ${state.view.plane} plane at ${["x", "y", "z"][axis]} = ${formatLength(state.view.index * spacing[axis])}`;
+}
+
+/// The picture's colour scale, as the section's: a bar of its colours, ticks under it and
+/// what the colours mean. A model is viridis from its least to its largest value whatever the
+/// page's colour map; the signed pictures (updates, the gradient) are in the map, from −clip
+/// to +clip (Rust's `image::ticks`, linear).
+function drawLegend(f, parameter, show) {
+  const unit = UNITS[parameter];
+  const bar = $("#fwi-legend-bar");
+  bar.dataset.scale = show === "model" ? "sequential" : "signed";
+  bar.style.background = show === "model" ? "" : gradient(lut(hooks.map()));
+  const marks =
+    show === "model"
+      ? [0, 0.5, 1].map((position) => ({ position, text: `${formatSigned(f.low + position * (f.clip - f.low))} ${unit}` }))
+      : ticks(f.clip, "linear").map((t) => ({
+          position: t.position,
+          // m/s takes a prefix (km/s, mm/s); kg/m³ and the gradient, which has no unit, don't.
+          text: show === "descent" ? t.label : unit === "m/s" ? `${t.si}${unit}` : `${t.label} ${unit}`,
+        }));
+  $("#fwi-legend-ticks").replaceChildren(...marks.map((m) => el("span", { textContent: m.text, style: `left: ${100 * m.position}%` })));
+  const [more, less] = MORE[parameter];
+  writeText(
+    $("#fwi-legend-caption"),
+    show === "model"
+      ? `${LABEL[parameter]} in ${unit}`
+      : show === "descent"
+        ? `${LABEL[parameter]}: red where ${more} would fit the data better, blue ${less}`
+        : `${LABEL[parameter]}: red ${more} than the start, blue ${less}`,
+  );
+  $("#fwi-legend").hidden = false;
 }
 
 function drawMisfit() {
@@ -263,6 +357,13 @@ export function savedModel({ parameter, bytes }) {
 /// Asks the solver what the inversion would need in memory; the latest answer is shown.
 export function estimateFwi() {
   if ($('[data-panel="fwi"]').hidden) return;
+  // The browser's inversions read no model files; the server's do.
+  state.cannot = null;
+  try {
+    if (readSettings(hooks.text()).model.files && !hooks.server())
+      state.cannot = "The browser's inversions take layers and spheres, not model files.";
+  } catch {} // not a configuration: the error below says so
+  offerInstead(state.cannot);
   let start;
   try {
     start = pair(null).start;
@@ -277,14 +378,46 @@ export function estimateFwi() {
 
 export function showEstimate({ id, memory, error }) {
   if (id !== `fwi-${state.estimate}`) return;
+  // Why it can't be estimated is said first in the tab already, when the page can't run it.
+  if (error && state.cannot) {
+    $("#fwi-memory").hidden = true;
+    return offerInstead(state.cannot);
+  }
   showMemory($("#fwi-memory"), memory, error, { what: "The inversion's memory" });
+  const over = !error && memory.limit != null && memory.peak > memory.limit;
+  if (!over) return offerInstead(state.cannot);
+  const [need, limit] = formatBytesPair(memory.peak, memory.limit);
+  const where = memory.where === "server" ? "the server has" : "a browser gives one at most";
+  offerInstead(`This inversion needs ${need} of memory; ${where} ${limit}.`);
+}
+
+/// Says why the configuration can't be inverted here (`reason`), first in the tab, with an
+/// example that can be to load instead, and holds Invert and Gradient back; or, with no
+/// reason (null), offers nothing and lets them go.
+function offerInstead(reason) {
+  state.blocked = reason;
+  syncStart();
+  $("#fwi-instead").hidden = reason === null;
+  if (reason === null) return;
+  writeText($("#fwi-instead-why"), reason);
+  $("#fwi-load-example").hidden = !hooks.instead();
+}
+
+/// Invert and Gradient: not while an inversion runs, nor while it couldn't (the reason, at the
+/// top of the tab, says why on hover too).
+function syncStart() {
+  for (const id of ["#fwi-run", "#fwi-gradient"]) {
+    const button = $(id);
+    button.disabled = state.running || state.blocked !== null;
+    button.title = state.blocked !== null ? `${state.blocked} (See the top of the tab.)` : button.dataset.title;
+  }
 }
 
 /// Shows why the inversion can't be set up, or clears the last such message.
 function showError(message) {
   const box = $("#fwi-stage");
   if (message) {
-    box.textContent = message;
+    writeText(box, message);
     box.classList.add("warn");
   } else if (box.classList.contains("warn")) {
     box.textContent = "";
