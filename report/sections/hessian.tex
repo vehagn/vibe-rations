@@ -1576,8 +1576,8 @@ window looks better resolved than it is.
 under LOH.1's interface. At a node the correlation is
 \hpp{marmousi2}{d750_h1000_100_corr_vp_rho}, \hpp{marmousi2}{d1500_h1000_100_corr_vp_rho}
 and \hpp{marmousi2}{d2500_h1000_100_corr_vp_rho} on Marmousi2. Gullfaks's deepest window also
-couples $\vp$ and $\vs$, at \hpp{gullfaks}{d2250_h1000_100_corr_vp_vs}. Without the halo the
-shallower windows overstate the cross-talk. At \qty{1500}{m} on Gullfaks $\vp$ and $\rho$
+couples $\vp$ and $\vs$, at \hpp{gullfaks}{d2250_h1000_100_corr_vp_vs}. Without the halo
+every window overstates the cross-talk of $\vp$ and $\rho$. At \qty{1500}{m} on Gullfaks they
 correlate at \hpp{gullfaks}{d1500_h0_100_corr_vp_rho} alone and
 \hpp{gullfaks}{d1500_h1000_100_corr_vp_rho} with the halo.
 
@@ -1638,26 +1638,26 @@ with its three halos is about a thousand products.
   \centering
   \begin{tikzpicture}
     \begin{groupplot}[
-        group style={group size=3 by 2, horizontal sep=0.3cm, vertical sep=1.2cm,
-          y descriptions at=edge left},
+        group style={group size=3 by 2, horizontal sep=0.3cm, vertical sep=0.9cm,
+          x descriptions at=edge bottom, y descriptions at=edge left},
         width=0.36\linewidth, height=0.42\linewidth, y dir=reverse,
         ymin=450, ymax=2800, xmin=0, xmax=1, ylabel={Depth (m)},
         xlabel={$\sigma_{\mathrm{post}} / \sigma$}, title style={font=\small},
         tick label style={font=\scriptsize}, legend style={font=\scriptsize},
       ]
-      \nextgroupplot[title={Marmousi2, $\vp$}, legend pos=south west]
+      \nextgroupplot[title={Marmousi2, $\vp$}]
+      \hsprofiles{marmousi2}{std_vp}{750,1500,2500}
+      \nextgroupplot[title={Marmousi2, $\vs$}]
+      \hsprofiles{marmousi2}{std_vs}{750,1500,2500}
+      \nextgroupplot[title={Marmousi2, $\rho$}]
+      \hsprofiles{marmousi2}{std_rho}{750,1500,2500}
+      \nextgroupplot[title={Gullfaks, $\vp$}, legend style={at={(0.97,0.5)}, anchor=east}]
       \addlegendimage{vrorange, densely dashed, line width=0.7pt}
       \addlegendentry{Window alone}
       \addlegendimage{vrblue, solid, line width=0.9pt}
       \addlegendentry{\qty{1}{km} halo}
       \addlegendimage{vraqua, dotted, line width=0.9pt}
       \addlegendentry{\qty{1.5}{km} halo}
-      \hsprofiles{marmousi2}{std_vp}{750,1500,2500}
-      \nextgroupplot[title={Marmousi2, $\vs$}]
-      \hsprofiles{marmousi2}{std_vs}{750,1500,2500}
-      \nextgroupplot[title={Marmousi2, $\rho$}]
-      \hsprofiles{marmousi2}{std_rho}{750,1500,2500}
-      \nextgroupplot[title={Gullfaks, $\vp$}]
       \hsprofiles{gullfaks}{std_vp}{750,1500,2250}
       \nextgroupplot[title={Gullfaks, $\vs$}]
       \hsprofiles{gullfaks}{std_vs}{750,1500,2250}
