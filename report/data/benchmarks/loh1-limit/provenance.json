@@ -2,37 +2,37 @@
   "experiment": "benchmarks/loh1-limit",
   "title": "LOH.1 extrapolated to zero spacing",
   "tier": "quick",
-  "commit": "b023c86521b4f0a792681f06e9cbc91f6ac9b595",
-  "commit_date": "2026-12-01T11:48:50+00:00",
+  "commit": "5cee4d89178a2e90b8c12a408f0b017cff22edf3",
+  "commit_date": "2026-12-05T20:36:38+00:00",
   "dirty": [],
   "sources": {
-    "src": "c34adef81ffa77caa8da7daeee723bbc5979aaf0",
-    "Cargo.toml": "ba6a5938932989d0bd44503b44c3337394835fd5",
-    "Cargo.lock": "baae44c805479602680493328009c714cf16981e",
+    "src": "31b15eb1ef9df0ae6ad8f2a1042b7ef014d70e04",
+    "Cargo.toml": "4999ecbdc9f0eeb6dcac0f520f43b674fa1638a1",
+    "Cargo.lock": "8ec51d1243e77ce8abcd16b1e3cc085655bd8f4e",
     "rust-toolchain.toml": "16b999867609bbdf6a9de66fae29f9460fc9ec8b",
     "report/experiments/benchmarks/loh1-limit.py": "52dd0684213abbc51ef499d7673935a2b95a0e6a",
     "report/experiments/benchmarks/loh1-limit.toml": "640419271bfdf46c99316ea3d9d723bc9aedef03",
     "report/data/benchmarks/loh1-fine/traces.csv": "d4ad393fa8eeb12558a4d03562484d7a65e5ccbd",
-    "report/data/benchmarks/loh1-fine/grids.csv": "443be13d09a1151b0cd4919cccfb1358d371f076",
+    "report/data/benchmarks/loh1-fine/grids.csv": "74b986934c763a4b95205ff2b15f0b417483d3b4",
     "report/reportlib": "33025e56347e91e721448b667d40a67e87b3cabf"
   },
-  "date": "2026-12-01T11:48:56Z",
+  "date": "2026-12-05T20:36:38Z",
   "machine": {
     "label": "",
     "cpu": "Intel(R) Xeon(R) Processor @ 2.10GHz",
     "architecture": "x86_64",
     "threads": 4,
     "memory_gib": 15.7,
-    "system": "Linux 6.18.44-fc-v1045"
+    "system": "Linux 6.18.44-fc-v1252"
   },
   "toolchain": "rustc 1.99.1 (58cf8f9c3 2026-10-13)",
   "commands": [
     {
       "run": "python3 report/experiments/benchmarks/loh1-limit.py report/data/benchmarks/loh1-fine report/data/benchmarks/loh1-limit",
-      "seconds": 0.0
+      "seconds": 0.1
     }
   ],
-  "seconds": 0.0,
+  "seconds": 0.1,
   "files": {
     "values.json": {
       "bytes": 627,
