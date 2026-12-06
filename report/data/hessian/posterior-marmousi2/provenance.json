@@ -2,23 +2,23 @@
   "experiment": "hessian/posterior-marmousi2",
   "title": "Local error bars from the Hessian: Marmousi2",
   "tier": "heavy",
-  "commit": "6a46314510c898b9ccda17bba597f98fcf4a2656",
-  "commit_date": "2026-12-04T15:36:39Z",
+  "commit": "be8efb0a2dca6e027c1d2e8f1bec03a022127892",
+  "commit_date": "2026-12-05T10:33:37Z",
   "dirty": [],
   "sources": {
-    "src": "c34adef81ffa77caa8da7daeee723bbc5979aaf0",
-    "Cargo.toml": "ba6a5938932989d0bd44503b44c3337394835fd5",
-    "Cargo.lock": "baae44c805479602680493328009c714cf16981e",
+    "src": "31b15eb1ef9df0ae6ad8f2a1042b7ef014d70e04",
+    "Cargo.toml": "4999ecbdc9f0eeb6dcac0f520f43b674fa1638a1",
+    "Cargo.lock": "8ec51d1243e77ce8abcd16b1e3cc085655bd8f4e",
     "rust-toolchain.toml": "16b999867609bbdf6a9de66fae29f9460fc9ec8b",
     "report/experiments/hessian/posterior-marmousi2.toml": "972589acbc0a999f1d827df749adb6a555af985d",
     "tests/section_posterior.rs": "556137f7276a4ea389765654dcebddc5cbd2936e",
     "tests/posterior": "b5c3331f0bbc88300d051aff8f07f5cda8183283",
-    "report/experiments/hessian/section_posterior.py": "f5150fa73a73f834900de2c61f1fb5942cdd7d11",
+    "report/experiments/hessian/section_posterior.py": "579ba43765d43516c5377c940f02892def49108e",
     "report/reportlib": "33025e56347e91e721448b667d40a67e87b3cabf",
     "examples/marmousi2/central-true.toml": "5abebd3d355aed415a417905fcd6f874dbc2fe91",
     "examples/marmousi2/convert.sh": "1dde320d56567b868a4324446d8036944c04d4cd"
   },
-  "date": "2026-12-05T03:11:03Z",
+  "date": "2026-12-06T06:29:23Z",
   "machine": {
     "label": "gauss",
     "cpu": "Intel(R) Xeon(R) CPU E5-1650 v3 @ 3.50GHz",
@@ -31,15 +31,51 @@
   "commands": [
     {
       "run": "python3 report/experiments/hessian/section_posterior.py run report/build/raw/hessian/posterior-marmousi2 marmousi2 0",
-      "seconds": 41252.2
+      "seconds": 45234.2
     },
     {
       "run": "python3 report/experiments/hessian/section_posterior.py reduce report/build/raw/hessian/posterior-marmousi2 report/data/hessian/posterior-marmousi2 marmousi2",
-      "seconds": 0.1
+      "seconds": 0.6
     }
   ],
-  "seconds": 41252.3,
+  "seconds": 45234.8,
   "files": {
+    "corr-1500-0-vp-rho.png": {
+      "bytes": 1145,
+      "sha256": "00f53f98af5acf840e2cc4e1a38c8e02700e418e2d063f5f679532e40aed6622"
+    },
+    "corr-1500-1000-vp-rho.png": {
+      "bytes": 10980,
+      "sha256": "0819be0a6255b323a17b44e5ccacf7608da648e1ed73305d9c3994966b817608"
+    },
+    "corr-1500-1500-vp-rho.png": {
+      "bytes": 14863,
+      "sha256": "4228f88bf3db4f1d99a9a9d53de45b67a3ef94151ccd540125a705df900fd953"
+    },
+    "corr-2500-0-vp-rho.png": {
+      "bytes": 1266,
+      "sha256": "215156c47ae74a28a3321354fe678b2ad73d8f2e10a07d67aa5ebc04f9675019"
+    },
+    "corr-2500-1000-vp-rho.png": {
+      "bytes": 9379,
+      "sha256": "bc374081e059e73358bac0e741907c5d6ab25be65d405d82b571132c67e34f10"
+    },
+    "corr-2500-1500-vp-rho.png": {
+      "bytes": 14218,
+      "sha256": "973e7a861b7a6c186a8ecea5c21fefbdb6e595e047f1127690b3d171ae5e3c66"
+    },
+    "corr-750-0-vp-rho.png": {
+      "bytes": 1122,
+      "sha256": "5e3d34a45c9f7387a77219628ab85c4d4c8fa18ce976875bdaf13f634d9e88ce"
+    },
+    "corr-750-1000-vp-rho.png": {
+      "bytes": 8312,
+      "sha256": "112117e62c73c6ca11933fd07d08b2122b94e6f23f0f1991bd1eb4f563251b98"
+    },
+    "corr-750-1500-vp-rho.png": {
+      "bytes": 12927,
+      "sha256": "07fc4830ee83aed8fe14b94c993786aa3bdcce1784c6dcf29ddd4fa5e1174f3a"
+    },
     "profile-1500-0.csv": {
       "bytes": 1333,
       "sha256": "8237aa909abc051f391b6a9c5957b66e6933d52d3fa290c14af2876952c5260a"
@@ -76,9 +112,117 @@
       "bytes": 1293,
       "sha256": "40176ab0aeb1e378ac058723b3ac68970c9e81969e58abb16e3ba4dfb497c3af"
     },
+    "std-1500-0-rho.png": {
+      "bytes": 971,
+      "sha256": "8099dad1b4f72677868a74af9ed408c7b9932c9e7224f6e6ea00fcd06ea338be"
+    },
+    "std-1500-0-vp.png": {
+      "bytes": 984,
+      "sha256": "f3efaa388c8aea4a3c57ba63a4e31ec962b1a0636739599eea80f51c4286ca04"
+    },
+    "std-1500-0-vs.png": {
+      "bytes": 1061,
+      "sha256": "262dc80cd3513374cf2640fccabb25e678f07cca47c680cebd70c2f96e89b90f"
+    },
+    "std-1500-1000-rho.png": {
+      "bytes": 9785,
+      "sha256": "cc5ca566d98805161753b50ade49dfae469139c816ccd347b2156f630c6745a5"
+    },
+    "std-1500-1000-vp.png": {
+      "bytes": 9871,
+      "sha256": "663894230ce6e24d8e797dfb50ac14a842cf314c684f4fcfc90b875db222e753"
+    },
+    "std-1500-1000-vs.png": {
+      "bytes": 11145,
+      "sha256": "fcca048a0f24a3127d07d29d33cb7a24b75049e228ee02ed9bfeaeb8deb010f8"
+    },
+    "std-1500-1500-rho.png": {
+      "bytes": 12880,
+      "sha256": "13a6c375243e46a4938029549afd13cfcc53cfde04dec3c926480c2924567511"
+    },
+    "std-1500-1500-vp.png": {
+      "bytes": 14247,
+      "sha256": "4ea5c817b57cce8b868b043cbdf61b235f8c0dcde526e91f2f7b7545e6a97502"
+    },
+    "std-1500-1500-vs.png": {
+      "bytes": 15665,
+      "sha256": "f78f7e39b67f4202c0f4f5dddc719dea72cba33b0e3bfc0ab2a190fb1e6f230f"
+    },
+    "std-2500-0-rho.png": {
+      "bytes": 1062,
+      "sha256": "cfe01f4a20d7654207b3704ad6130c768299cc3f13b97e915aa7e6d23804d5d7"
+    },
+    "std-2500-0-vp.png": {
+      "bytes": 1109,
+      "sha256": "324f4c4dab333a1b23235f6264fc97f476e14d2e536d9e72f2c140577ff7d67f"
+    },
+    "std-2500-0-vs.png": {
+      "bytes": 1030,
+      "sha256": "3ee42ace7f9e784caaf96984b039f071d531ead6a6004e982949dd6f1280d457"
+    },
+    "std-2500-1000-rho.png": {
+      "bytes": 7647,
+      "sha256": "225803b14acee16ca8d257f7a5b9a08b41ce882c7c1b533283a8d7e37a6257b0"
+    },
+    "std-2500-1000-vp.png": {
+      "bytes": 8626,
+      "sha256": "7417e93baf2d3bde0738c8f422465dcba34a817968de74ac53697250f7d74452"
+    },
+    "std-2500-1000-vs.png": {
+      "bytes": 8823,
+      "sha256": "b46e5cb4b9108c374afd06e30309171689ea800d41098dd0911c2114dd571448"
+    },
+    "std-2500-1500-rho.png": {
+      "bytes": 11423,
+      "sha256": "ba06a7673980a5a7f856f276ca8f7795f730f95965564c86b0be2e132553555b"
+    },
+    "std-2500-1500-vp.png": {
+      "bytes": 13216,
+      "sha256": "c6b029baca40af6da9ed6310b9e840c28312455d1ad6943e6db3479bb7cec135"
+    },
+    "std-2500-1500-vs.png": {
+      "bytes": 14535,
+      "sha256": "eaa483b898753fc0e9a59a55aeb9fa52f653778245bf9c47e50b6168991d1fb2"
+    },
+    "std-750-0-rho.png": {
+      "bytes": 648,
+      "sha256": "d6c8b591459c65d674f0f9d9802989756d849cebfbcce89b2cf9a937f39193b1"
+    },
+    "std-750-0-vp.png": {
+      "bytes": 858,
+      "sha256": "965dd16c148898e3392d432f9984373ecd403ed7e63f01f0c55c30c004811337"
+    },
+    "std-750-0-vs.png": {
+      "bytes": 921,
+      "sha256": "16392a6dbd6e330d4cc9071e211fdcef58c4601b9ac873a27e6d0b9a87f75185"
+    },
+    "std-750-1000-rho.png": {
+      "bytes": 5727,
+      "sha256": "24cd4a414b93e664b0dbc8d90eec26bdc6910110febd8ffee244a3f64f436238"
+    },
+    "std-750-1000-vp.png": {
+      "bytes": 6115,
+      "sha256": "d5eaaa797b29cc68a670cc039be940375029d4e88eb83afd5e7098aa43c6791a"
+    },
+    "std-750-1000-vs.png": {
+      "bytes": 7403,
+      "sha256": "049ec91d6a78ca29c33191ae93efc5516ca32d47628544bc0bbb24d20510652e"
+    },
+    "std-750-1500-rho.png": {
+      "bytes": 10857,
+      "sha256": "bf980872246d85e6baffea75b42e71d727f169200f77bd3cf8ab17a576fbb163"
+    },
+    "std-750-1500-vp.png": {
+      "bytes": 10477,
+      "sha256": "04d3b5858c6fb9e102d66e68fbc1fdbf2ce86606b9263035a04bd27693d5c0e4"
+    },
+    "std-750-1500-vs.png": {
+      "bytes": 13565,
+      "sha256": "aeffe840f1d050e25492e5fa9c5af0ac55ade0efd512e989569d3c9ca57b03b3"
+    },
     "values.json": {
-      "bytes": 21203,
-      "sha256": "da39e44bfcbb3227c971e77dd5eb261c0bac2f5969f9b91a60619347e62d0886"
+      "bytes": 22248,
+      "sha256": "5790d1c4298c270dc23529d8bc9c041105bbe05c80f19cc148a0669cdba51186"
     }
   }
 }
