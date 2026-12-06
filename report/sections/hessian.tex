@@ -1619,67 +1619,83 @@ and the absorbing layers, which cut the halo short at the seabed and the bottom.
 \newif\ifhessianhalomaps
 \IfFileExists{\data/hessian/posterior-marmousi2/std-750-1500-rho.png}{\hessianhalomapstrue}%
   {\hessianhalomapsfalse}
-\ifhessianhalomaps
-% One map of the window at 750 m: \hsmap{halo}{picture}{options}. Held nodes are grey.
-\newcommand{\hsmap}[3]{%
-  \nextgroupplot[#3]
-  \addplot graphics[xmin=\val{hessian/posterior-marmousi2/d750_h#1_left},
-    xmax=\val{hessian/posterior-marmousi2/d750_h#1_right},
-    ymin=\val{hessian/posterior-marmousi2/d750_h#1_top},
-    ymax=\val{hessian/posterior-marmousi2/d750_h#1_bottom}]
-    {\data/hessian/posterior-marmousi2/#2.png};
+\newif\ifhessiangullfaksmaps
+\IfFileExists{\data/hessian/posterior-gullfaks/std-750-1500-rho.png}{\hessiangullfaksmapstrue}%
+  {\hessiangullfaksmapsfalse}
+% One map of a section's window at 750 m: \hsmap{case}{halo}{picture}{options}. Held nodes
+% are grey; the dashed square is the window.
+\newcommand{\hsmap}[4]{%
+  \nextgroupplot[#4]
+  \addplot graphics[xmin=\val{hessian/posterior-#1/d750_h#2_left},
+    xmax=\val{hessian/posterior-#1/d750_h#2_right},
+    ymin=\val{hessian/posterior-#1/d750_h#2_top},
+    ymax=\val{hessian/posterior-#1/d750_h#2_bottom}]
+    {\data/hessian/posterior-#1/#3.png};
   \draw[white, densely dashed, line width=0.7pt] (axis cs:\hswl,\hswt) rectangle
     (axis cs:\hswr,\hswb);}
-\pgfmathsetmacro{\hswl}{\hsmid - \hshalf}
-\pgfmathsetmacro{\hswr}{\hsmid + \hshalf}
-\pgfmathsetmacro{\hswt}{750 - \hshalf}
-\pgfmathsetmacro{\hswb}{750 + \hshalf}
-\begin{figure}[htb]
-  \centering
+% The maps of a section's window at 750 m with each halo: \hsmaps{case}{x ticks}.
+\newcommand{\hsmaps}[2]{%
+  \pgfmathsetmacro{\hswl}{\val{hessian/posterior-#1/middle} - \val{hessian/posterior-#1/half}}%
+  \pgfmathsetmacro{\hswr}{\val{hessian/posterior-#1/middle} + \val{hessian/posterior-#1/half}}%
+  \pgfmathsetmacro{\hswt}{750 - \val{hessian/posterior-#1/half}}%
+  \pgfmathsetmacro{\hswb}{750 + \val{hessian/posterior-#1/half}}%
   \begin{tikzpicture}
     \begin{groupplot}[
         group style={group size=4 by 3, horizontal sep=0.2cm, vertical sep=0.25cm,
           x descriptions at=edge bottom, y descriptions at=edge left},
         xz section, width=0.3\linewidth,
-        xmin=\val{hessian/posterior-marmousi2/d750_h1500_left},
-        xmax=\val{hessian/posterior-marmousi2/d750_h1500_right},
-        ymin=\val{hessian/posterior-marmousi2/d750_h1500_top},
-        ymax=\val{hessian/posterior-marmousi2/d750_h1500_bottom},
+        xmin=\val{hessian/posterior-#1/d750_h1500_left},
+        xmax=\val{hessian/posterior-#1/d750_h1500_right},
+        ymin=\val{hessian/posterior-#1/d750_h1500_top},
+        ymax=\val{hessian/posterior-#1/d750_h1500_bottom},
         axis background/.style={fill=black!15},
-        xlabel={$x$ (km)}, scaled ticks=false, xtick={2000,3000,4000}, ytick={1000,2000},
+        xlabel={$x$ (km)}, scaled ticks=false, xtick={#2}, ytick={1000,2000},
         xticklabel={\pgfmathparse{\tick/1000}\pgfmathprintnumber{\pgfmathresult}},
         yticklabel={\pgfmathparse{\tick/1000}\pgfmathprintnumber{\pgfmathresult}},
         ylabel style={align=center}, tick label style={font=\scriptsize},
         label style={font=\footnotesize}, title style={font=\footnotesize},
         colormap name=viridis, point meta min=0, point meta max=1,
       ]
-      \hsmap{0}{std-750-0-vp}{title={$\sigma_{\vp}$}, ylabel={Window alone\\$z$ (km)}}
-      \hsmap{0}{std-750-0-vs}{title={$\sigma_{\vs}$}}
-      \hsmap{0}{std-750-0-rho}{title={$\sigma_{\rho}$}}
-      \hsmap{0}{corr-750-0-vp-rho}{title={$\vp$--$\rho$}, colormap name=vrdiverging,
+      \hsmap{#1}{0}{std-750-0-vp}{title={$\sigma_{\vp}$}, ylabel={Window alone\\$z$ (km)}}
+      \hsmap{#1}{0}{std-750-0-vs}{title={$\sigma_{\vs}$}}
+      \hsmap{#1}{0}{std-750-0-rho}{title={$\sigma_{\rho}$}}
+      \hsmap{#1}{0}{corr-750-0-vp-rho}{title={$\vp$--$\rho$}, colormap name=vrdiverging,
         point meta min=-1}
-      \hsmap{1000}{std-750-1000-vp}{ylabel={\qty{1}{km} halo\\$z$ (km)}}
-      \hsmap{1000}{std-750-1000-vs}{}
-      \hsmap{1000}{std-750-1000-rho}{}
-      \hsmap{1000}{corr-750-1000-vp-rho}{colormap name=vrdiverging, point meta min=-1}
-      \hsmap{1500}{std-750-1500-vp}{ylabel={\qty{1.5}{km} halo\\$z$ (km)}}
-      \hsmap{1500}{std-750-1500-vs}{colorbar horizontal, colorbar style={xtick={0,0.5,1},
+      \hsmap{#1}{1000}{std-750-1000-vp}{ylabel={\qty{1}{km} halo\\$z$ (km)}}
+      \hsmap{#1}{1000}{std-750-1000-vs}{}
+      \hsmap{#1}{1000}{std-750-1000-rho}{}
+      \hsmap{#1}{1000}{corr-750-1000-vp-rho}{colormap name=vrdiverging, point meta min=-1}
+      \hsmap{#1}{1500}{std-750-1500-vp}{ylabel={\qty{1.5}{km} halo\\$z$ (km)}}
+      \hsmap{#1}{1500}{std-750-1500-vs}{colorbar horizontal, colorbar style={xtick={0,0.5,1},
         width=4cm, height=1.5mm, axis equal image=false, scale only axis,
         xlabel={$\sigma_{\mathrm{post}} / \sigma$}, tick label style={font=\scriptsize},
         label style={font=\footnotesize}}}
-      \hsmap{1500}{std-750-1500-rho}{}
-      \hsmap{1500}{corr-750-1500-vp-rho}{colormap name=vrdiverging, point meta min=-1,
+      \hsmap{#1}{1500}{std-750-1500-rho}{}
+      \hsmap{#1}{1500}{corr-750-1500-vp-rho}{colormap name=vrdiverging, point meta min=-1,
         colorbar horizontal, colorbar style={xtick={-1,0,1}, width=2.5cm, height=1.5mm,
         axis equal image=false, scale only axis, xlabel={Correlation},
         tick label style={font=\scriptsize}, label style={font=\footnotesize}}}
     \end{groupplot}
-  \end{tikzpicture}
+  \end{tikzpicture}}
+\ifhessianhalomaps
+\begin{figure}[htb]
+  \centering
+  \hsmaps{marmousi2}{2000,3000,4000}
   \caption{Local error bars on Marmousi2's section around the window at \qty{750}{m}, at
     \qty{100}{\percent} noise: each parameter's standard deviation over the prior's, and the
     correlation of $\vp$ and $\rho$ at a node. The window alone (top), and with a halo of
     \qty{1}{km} (middle) or \qty{1.5}{km} (bottom). The dashed square is the window, and
     the grey nodes are held at the truth. \source{hessian/posterior-marmousi2}}
   \label{fig:hessian:halo-maps}
+\end{figure}
+\fi
+\ifhessiangullfaksmaps
+\begin{figure}[htb]
+  \centering
+  \hsmaps{gullfaks}{4000,5000,6000}
+  \caption{Local error bars on Gullfaks's section around the window at \qty{750}{m}, as in
+    \cref{fig:hessian:halo-maps}. \source{hessian/posterior-gullfaks}}
+  \label{fig:hessian:halo-maps-gullfaks}
 \end{figure}
 \fi
 
