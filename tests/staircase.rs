@@ -8,31 +8,33 @@
 //! interface, so every dip is the same problem and only the grid's direction changes.
 //!
 //! The ways of sampling the interface ([`Sampling`]): at the nodes (stairs); MLAA of those
-//! stairs, as the 2018 code did it and with its limits lifted (`common::mlaa`); each cell's
-//! exact share of each medium, which is what MLAA guesses at; and the band-limited step the
-//! solver gives flat layers, turned along the normal or taken down each column.
+//! stairs, as the 2018 code did it and with its limits lifted (`staircase/mlaa.rs`); each
+//! cell's exact share of each medium, which is what MLAA guesses at; and the band-limited step
+//! the solver gives flat layers, turned along the normal or taken down each column.
 //!
 //! Each is compared with the band-limited step down each column on a grid 8 times finer than
 //! 10 m (1.25 m). Its own error shows in the same at 2.5 m and in the cells' exact shares at
-//! 1.25 m: the band-limited step was chosen as the reference because flat layers showed it
-//! independent of where an interface falls between nodes, where cell averages are not
-//! (`just interfaces`), so it converges more evenly. Every run of a case steps at the fine grid's time step
-//! with the time error kept, so the time error is common to all and the differences are the
-//! grid's in space; the layers' damping and each grid's optimised coefficients are pinned
-//! too. What is compared is the scattered field: each run less a run of the upper medium
-//! alone on the same grid, which leaves the reflected and transmitted waves and takes the
-//! direct wave's own error out.
+//! 1.25 m. The band-limited step is the reference because flat layers showed it independent
+//! of where an interface falls between nodes, where cell averages are not (`just
+//! interfaces`), so it converges more evenly. Every run of a case steps at the fine grid's
+//! time step with the time error kept, so the time error is common to all and the
+//! differences are the grid's in space; the layers' damping and each grid's optimised
+//! coefficients are pinned too. What is compared is the scattered field: each run less a run
+//! of the upper medium alone on the same grid, which leaves the reflected and transmitted
+//! waves and takes the direct wave's own error out.
 //!
 //! Runs are kept in `out/staircase/runs/` and reused: `STAIRCASE_CONTRAST` (mild, strong) and
 //! `STAIRCASE_DIPS` (e.g. `0,30`) choose cases, so a long study can go a case at a time.
 
 mod common;
+#[path = "staircase/mlaa.rs"]
+mod mlaa;
 
 use std::path::{Path, PathBuf};
 
-use common::mlaa::{self, Options};
 use common::plane::{LOWER, UPPER};
 use common::report::Report;
+use mlaa::Options;
 use vibe_rations::config::Config;
 use vibe_rations::grid::Grid;
 use vibe_rations::model::{Model, band_limited_step};
@@ -61,6 +63,9 @@ const REFERENCE: f64 = 1.25;
 const CHECK: f64 = 2.5;
 const SPACINGS: [f64; 2] = [10.0, 5.0];
 const DIPS: [f64; 5] = [0.0, 10.0, 20.0, 30.0, 45.0];
+/// The strong contrast at three dips: its reference steps a third shorter at a dip, where
+/// the band-limited step's overshoot stiffens it.
+const STRONG_DIPS: [f64; 3] = [0.0, 10.0, 30.0];
 const RECORD_EVERY: usize = 4;
 /// Rock under the strong contrast: compliances 6.6 times the upper medium's, past
 /// `MAX_STIFFENING`'s 3.7, where the solver's layers are cell-averaged rather than band-limited.
@@ -163,7 +168,12 @@ fn cases() -> Vec<Case> {
         if chosen.as_deref().is_some_and(|c| c != contrast) {
             continue;
         }
-        for dip in DIPS {
+        let all: &[f64] = if contrast == "strong" {
+            &STRONG_DIPS
+        } else {
+            &DIPS
+        };
+        for &dip in all {
             if dips.as_ref().is_some_and(|d| !d.contains(&dip)) {
                 continue;
             }
@@ -196,7 +206,8 @@ fn config(case: &Case, h: f64, pins: Option<Pins>, optimised_for: Option<f64>) -
     let line = |across: f64| {
         let ([x0, z0], [x1, z1]) = (case.at(-SPAN, across), case.at(SPAN, across));
         format!(
-            "[[receivers.line]]\nfrom = [{x0}, 0.0, {z0}]\nto = [{x1}, 0.0, {z1}]\ncount = {COUNT}\n"
+            "[[receivers.line]]\nfrom = [{x0}, 0.0, {z0}]\nto = [{x1}, 0.0, {z1}]\n\
+             count = {COUNT}\n"
         )
     };
     let time = match pins {
@@ -380,16 +391,36 @@ fn minus(a: &Traces, b: &Traces) -> Traces {
 }
 
 /// The time step every run of a case takes: 0.8 of the finest grid's stability limit with
-/// the lower medium everywhere, which is the fastest any model of the case gets on it but
-/// for the band-limited steps' overshoot, and those run on coarser grids.
+/// the lower medium everywhere, unless the band-limited step's overshoot makes the reference
+/// faster than that allows (the strong contrast at a dip, where every offset between the
+/// nodes occurs), and then 0.8 of the reference's own limit. Coarser grids have room to spare.
 fn pins(case: &Case) -> Pins {
     let cfg = config(case, REFERENCE, None, None);
     let grid = Simulation::grid(&cfg).expect("a grid");
     let [vp, vs, rho] = case.lower;
-    let sim = Simulation::with_model(&cfg, Model::homogeneous(grid, vp, vs, rho)).expect("a setup");
-    Pins {
-        dt: sim.solver.dt,
+    let dt = Simulation::with_model(&cfg, Model::homogeneous(grid, vp, vs, rho))
+        .expect("a setup")
+        .solver
+        .dt;
+    let pins = Pins {
+        dt,
         vp_max: case.lower[0],
+    };
+    let reference = model(case, grid, Sampling::Band);
+    if Simulation::with_model(
+        &config(case, REFERENCE, Some(pins), None),
+        reference.clone(),
+    )
+    .is_ok()
+    {
+        return pins;
+    }
+    Pins {
+        dt: Simulation::with_model(&cfg, reference)
+            .expect("a setup")
+            .solver
+            .dt,
+        ..pins
     }
 }
 
