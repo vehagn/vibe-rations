@@ -6804,6 +6804,131 @@ toml> just section-posterior gullfaks_1500` (and `gullfaks_750`, `gullfaks_2250`
 each on the M1 Max), and the same with `SECTION_HALOS=1000 POSTERIOR_RANK=768` for the higher
 cap (2.7 h each).
 
+## 2026-12-05 — Dipping interfaces and MLAA
+
+**Question.** The maintainer's 2018 proof of concept [@hagen2018mlaa] smooths a model given
+cell by cell with morphological anti-aliasing (MLAA) [@reshetov2009]. It finds the stairs a
+sloping edge leaves, guesses a straight edge through them, and blends each cell by the area
+the guess cuts off. What does the staircase of a dipping interface cost the solver, and does
+MLAA buy it back? And how does MLAA compare with what the solver can do when it knows the
+geometry: each cell's exact share, or the band-limited step that flat layers get
+[@mittet2017]? The report lists dipping interfaces as unmeasured.
+
+**Method** (`tests/staircase.rs`, `tests/staircase/mlaa.rs`, `just staircase`). Three surveys in
+2D, each against a far finer grid.
+
+- *A planar interface* dipping 0–45°: `common::plane`'s media (mild), or its upper medium on
+  rock ($v_p$ 4500, $v_s$ 2600, $\rho$ 2600 kg/m³, compliances 6.6 times smaller: strong). A
+  line force along the normal, 500 m above it, 10 Hz Ricker delayed $1.6/f_0$; 41
+  two-component receivers on each of two lines parallel to the interface, 300 m above and
+  below. The survey turns with the interface, so every dip is the same problem. Grids of 10
+  and 5 m (4.6 and 9.2 points per S wavelength) against the band-limited step at 1.25 m.
+- *The Hessian study's disk* (100 m radius, $v_p$ up and $v_s$ down by 2% or 20%), one
+  vertical force at the middle of the top line, the four receiver lines; 10 and 5 m against
+  1.25 m.
+- *Marmousi2's central 6 km* from its 1.25 m sections, `marmousi2-2d.toml`'s survey at
+  1.2 Hz: cell averages as `extrude` makes them, the 1.25 m sample at each node (a model given
+  at the grid's own spacing), and MLAA of that; 25 and 12.5 m against cell averages at 2.5 m.
+
+The samplings: at the nodes; MLAA as the 2018 code did it (Z shapes alone, runs of at most
+five cells) and with every shape and length; each cell's exact share (the plane clipped, the
+disk by 32 × 32 subsamples); and the band-limited step of the distance along the normal
+(`band-normal`) or down the column (`band`, the step band-limited to the grid's square
+passband). Cells mix density arithmetically and moduli harmonically. Every run of a case
+steps at 0.8 of the finest grid's stability limit with the time error kept, so the time error
+is common to all; the layers' speed and each spacing's optimised band are pinned too. For the
+plane and the disk the misfit $\lVert a - b \rVert / \lVert b \rVert$ is of the scattered
+field, the run less the background's alone on the same grid, which takes the direct wave's
+own error out; for Marmousi2 it is of the whole traces.
+
+**Results.** The references hold: cell shares at 1.25 m agree with the band-limited step
+there to 0.15–0.28% (plane) and 0.06–0.13% (disk), and the step at 2.5 m is within
+0.37–1.18% and 0.13–0.35%. Marmousi2's cell averages at 5 m are within 2.3% of 2.5 m.
+
+The plane, mild contrast, the reflected field (upper line):
+
+| Dip | 10 m: node | MLAA 2018 | MLAA | cell | band | 5 m: node | MLAA | cell | band |
+|---|---|---|---|---|---|---|---|---|---|
+| 0° | 18.2% | 18.2% | 18.2% | 7.5% | 5.3% | 4.4% | 4.4% | 2.0% | 2.4% |
+| 10° | 23.5% | 20.2% | 9.8% | 8.6% | 6.0% | 3.3% | 3.8% | 3.2% | 2.2% |
+| 20° | 11.9% | 11.6% | 11.6% | 8.9% | 6.5% | 4.7% | 4.9% | 3.6% | 2.6% |
+| 30° | 14.6% | 14.3% | 14.3% | 10.1% | 7.8% | 4.4% | 5.0% | 4.0% | 3.1% |
+| 45° | 15.8% | 18.1% | 18.1% | 10.9% | 8.9% | 3.6% | 4.2% | 4.3% | 3.5% |
+
+The same, strong contrast (three dips):
+
+| Dip | 10 m: node | MLAA 2018 | MLAA | cell | band | 5 m: node | MLAA | cell | band |
+|---|---|---|---|---|---|---|---|---|---|
+| 0° | 19.9% | 19.9% | 19.9% | 8.3% | 4.4% | 4.8% | 4.8% | 4.6% | 4.0% |
+| 10° | 15.3% | 17.5% | 13.8% | 12.3% | 7.1% | 3.7% | 6.3% | 5.7% | 2.2% |
+| 30° | 15.1% | 16.9% | 16.9% | 14.2% | 10.9% | 5.8% | 7.4% | 6.9% | 5.1% |
+
+Against the cell shares at 1.25 m as the reference instead, every misfit moves by at most
+1.1 points (0.4 at the mild contrast) and no order changes.
+
+The transmitted field's misfits are a tenth of these, in the same order.
+
+- The stairs cost most where their steps are about a wavelength long. At 10° on 10 m each
+  step is 57 m, about the S wavelength at the band's top, and each diffracts (23.5%). From
+  20° the steps are shorter than a wavelength and act together as a smooth layer (12–16%).
+  Flat, or at 45°, the stairs are regular and put the interface in the wrong place: its
+  reflection comes 2.0 and 1.2 ms late on 10 m (flat, it acts midway between the nodes, 2 m
+  below where it lies, as "A planar interface" found).
+- MLAA helps only at the shallow dip: 23.5% to 9.8% at 10° on 10 m, close to the exact
+  shares' 8.6%. Elsewhere it changes nothing (it keeps flat edges; 20–30°) or makes things
+  worse: 15.8% to 18.1% at 45°, and on 5 m by up to 0.6 points. With the 2018 limits the 10°
+  steps stay stairs (20.2%), and on 5 m the partial blend is worse than none (6.0% against
+  3.3%). Its shares are close to the exact ones (an rms error of 0.02–0.09 of a cell at
+  5–30°, against the stairs' 0.23–0.28: `staircase_shares_by_dip`), but that is not what the
+  waves see: what is left repeats with the stairs and diffracts as they do.
+- At the strong contrast MLAA gains little even at 10° (15.3% to 13.8%), the 2018 version
+  loses (17.5%), and on 5 m both are worse than the stairs (6.3% against 3.7% at 10°). So are
+  the exact cell shares on 5 m at a dip (5.7% and 6.9% against 3.7% and 5.8%).
+- The band-limited step is the best at every dip on 10 m, 28–78% below the stairs at either
+  contrast, and on 5 m but for the mild flat interface (cell shares 2.0%) and 45°, where the
+  stairs tie it. Along the normal or down the column makes no difference that matters (0.2
+  points at most). At the strong contrast, which the solver's flat layers cell-average
+  (`MAX_STIFFENING`), it still beats the cell shares at every dip, though its overshoot
+  stiffens the rock beside the interface: the dipping cases' reference had to step 22%
+  shorter. Whether `MAX_STIFFENING` is too cautious is open.
+
+The disk, the backscattered field (top line; the other three lines' misfits are 3–8 times
+smaller):
+
+| Contrast | 10 m: node | MLAA | cell | band | 5 m: node | MLAA | cell | band |
+|---|---|---|---|---|---|---|---|---|
+| 2% | 9.2% | 7.4% | 3.2% | 2.6% | 3.3% | 2.6% | 0.48% | 0.26% |
+| 20% | 12.2% | 11.7% | 5.8% | 4.8% | 4.2% | 3.7% | 1.6% | 1.1% |
+
+- The node-sampled disk scatters 9–12% unlike a disk at 10 m. The band-limited step cuts
+  that 2.5–3.5 times on 10 m and 4–13 times on 5 m; MLAA by 4–21%. The 2018 limits make no
+  difference on 10 m, where a circle ten cells across has no long runs; on 5 m they leave
+  3.0% and 4.4%.
+
+Marmousi2, the whole traces:
+
+| Spacing | node | MLAA 2018 | MLAA | cell |
+|---|---|---|---|---|
+| 25 m | 22.4% | 21.8% | 21.7% | 17.4% |
+| 12.5 m | 12.8% | 12.6% | 12.6% | 9.0% |
+
+- Cell averages beat the samples at the nodes by 5.0 and 3.9 points, and MLAA wins back 0.6
+  and 0.2 of them. What a model at the grid's own spacing gets wrong is mostly thin layers it
+  misses and flat interfaces it misplaces, and MLAA sees neither.
+
+**Decision.** MLAA is not taken into the solver or `extrude`. Where the geometry is known, the
+band-limited step beats it at every dip and spacing tried; where a model is finer than the
+grid, cell averages beat it. It helps a model given at the grid's own spacing with shallow
+dips on a coarse grid (as the Gullfaks model is given), and nothing else. Spheres
+(`[[model.sphere]]`) are still sampled at the nodes. Band-limiting their edge as layers are
+would cut a sphere's scattered-field error 2.5–13 times (the disk), a change to `src` left for
+after the report's rerun. The same step along the normal would serve dipping layers.
+
+**Reproduce:** `just staircase` (about 3 hours on four cloud cores; one case of the plane
+takes about 10 minutes, `STAIRCASE_CONTRAST=mild STAIRCASE_DIPS=10 just staircase
+staircase_by_dip`). Marmousi2's test reads traces 4800–9600 of `just marmousi2`'s 1.25 m
+SEG-Y files from `data/marmousi2-central/{vp,vs,density}_central.segy`.
+
 ## Open questions
 
 - **A test that discriminates the misfits.** The slow start (2026-11-21) left the deep model
@@ -6879,11 +7004,13 @@ cap (2.7 h each).
   band-limiting density and compliances [@mittet2017] makes it second order wherever it
   lies, and the stencil's order doesn't matter. Band-limited layers are the default
   (2026-11-21, "Band-limited layers, opt in"; 2026-11-22, "Band-limited layers by default").
-  Still open: spheres, and how accurate the water rule is
-  against a fluid–solid reference (Scholte waves); oblique incidence
-  with converted waves, which needs point sources and an exact reference, or plane waves
-  at an angle in a grid whose sides wrap around; and the S reflection's second-order error
-  at the point densities FWI runs at.
+  Dipping interfaces and a disk were measured in 2D against finer grids (2026-12-05,
+  "Dipping interfaces and MLAA"): the band-limited step along the normal is the best
+  sampling at every dip, and spheres, still sampled at the nodes, should take it. Still
+  open: how accurate the water rule is against a fluid–solid reference (Scholte waves);
+  oblique incidence against an exact reference, which needs plane waves at an angle in a
+  grid whose sides wrap around; dipping interfaces in 3D; and the S reflection's
+  second-order error at the point densities FWI runs at.
 - **Source and receiver positions.** Between nodes they now interpolate with the stencil's
   own weights (2026-11-22, "Sources and receivers between nodes"). Still open: sources and
   receivers at a fluid–solid interface or near a sharp contrast, where interpolating across
