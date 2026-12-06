@@ -2,13 +2,13 @@
   "experiment": "hessian/posterior-loh1",
   "title": "Error bars and cross-talk from the Hessian: LOH.1",
   "tier": "heavy",
-  "commit": "9628ac6119f5e80487f71ef013d3aba416b77c99",
-  "commit_date": "2026-12-02T20:06:16Z",
+  "commit": "9b1a897f3e90b6b743364f7e4927da0dd64a5e1c",
+  "commit_date": "2026-12-05T18:01:46Z",
   "dirty": [],
   "sources": {
-    "src": "c34adef81ffa77caa8da7daeee723bbc5979aaf0",
-    "Cargo.toml": "ba6a5938932989d0bd44503b44c3337394835fd5",
-    "Cargo.lock": "baae44c805479602680493328009c714cf16981e",
+    "src": "31b15eb1ef9df0ae6ad8f2a1042b7ef014d70e04",
+    "Cargo.toml": "4999ecbdc9f0eeb6dcac0f520f43b674fa1638a1",
+    "Cargo.lock": "8ec51d1243e77ce8abcd16b1e3cc085655bd8f4e",
     "rust-toolchain.toml": "16b999867609bbdf6a9de66fae29f9460fc9ec8b",
     "report/experiments/hessian/posterior-loh1.toml": "e63fd68c257f380bf7a7cf4a473e4510883e6e7a",
     "tests/loh1_posterior.rs": "f830ff69f0de87646b146d4fab94bc2b7b8fb5b2",
@@ -16,7 +16,7 @@
     "report/experiments/hessian/loh1_posterior.py": "ea988995c12d30a1c0dbc3feb04b0ec488e8d8ae",
     "report/reportlib": "33025e56347e91e721448b667d40a67e87b3cabf"
   },
-  "date": "2026-12-02T23:29:43Z",
+  "date": "2026-12-06T11:01:42Z",
   "machine": {
     "label": "gauss",
     "cpu": "Intel(R) Xeon(R) CPU E5-1650 v3 @ 3.50GHz",
@@ -29,14 +29,14 @@
   "commands": [
     {
       "run": "python3 report/experiments/hessian/loh1_posterior.py run report/build/raw/hessian/posterior-loh1 0",
-      "seconds": 11790.6
+      "seconds": 11918.1
     },
     {
       "run": "python3 report/experiments/hessian/loh1_posterior.py reduce report/build/raw/hessian/posterior-loh1 report/data/hessian/posterior-loh1",
       "seconds": 1.9
     }
   ],
-  "seconds": 11792.5,
+  "seconds": 11920.0,
   "files": {
     "blob-1500-rho-rho.png": {
       "bytes": 4577,
@@ -267,8 +267,8 @@
       "sha256": "551fea51a3525519d07db508f1e4172fa9e84ec0e9c1e965915e857973be1af9"
     },
     "nystrom.csv": {
-      "bytes": 492,
-      "sha256": "3485284b086bf1a03abae108bb29130872faf3ae4b048a5c0c7beeee5f12a11e"
+      "bytes": 491,
+      "sha256": "2a7a8822c8daf727d1370b98f49f692e830c5bad0ec49cf2633ed7f501a19fa0"
     },
     "profile-1.csv": {
       "bytes": 3720,
@@ -308,7 +308,7 @@
     },
     "values.json": {
       "bytes": 5755,
-      "sha256": "528f15dea312a47af784a1a32e52bd447c47c339f0ea3d535aed704793d1cda2"
+      "sha256": "d6f4214fe490c6708f749cfc5cc9384bae62a2d14730090c360968f98caa3ab0"
     }
   }
 }
