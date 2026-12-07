@@ -34,7 +34,9 @@ after(async () => {
 
 const withPage = (name, options, check) => lib.withPage(browser, server.url, name, { query: "?debug", ...options }, check);
 
-/// Sets up tiny.toml and runs it to step `step` and pauses, or to its end.
+/// Sets up tiny.toml and runs it to step `step` and pauses, or to its end. On a busy machine
+/// a picture can take long enough that the paced run is over by the time step `step` is seen:
+/// it pauses only if it still runs, in one go in the page, so a click never runs it again.
 async function runTiny(page, { step = null } = {}) {
   await lib.waitReady(page);
   let mark = await lib.statusMark(page);
@@ -45,8 +47,11 @@ async function runTiny(page, { step = null } = {}) {
   await page.click("#run");
   if (step === null) return lib.waitStatus(page, "Done", { since: mark });
   await lib.waitStep(page, step);
-  await page.click("#run");
-  await lib.waitStatus(page, "Paused", { since: mark });
+  await page.evaluate(() => {
+    const run = document.querySelector("#run");
+    if (run.textContent === "Pause") run.click();
+  });
+  await lib.waitUntil(page, "Paused or Done", () => ["Paused", "Done"].includes(document.querySelector("#status").textContent));
 }
 
 /// What the page has posted to its solver, by type (the ?debug hook).

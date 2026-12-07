@@ -44,6 +44,7 @@ import {
   formatSigned,
   listNames,
   nearestAt,
+  remember,
   showMemory,
   writeText,
 } from "./util.js";
@@ -60,6 +61,9 @@ const MEANING = {
 /// What each field is, in words, for the section's title.
 const FIELD_WORDS = { vx: "velocity along x", vy: "velocity along y", vz: "vertical velocity", p: "pressure" };
 const NORMAL_AXIS = { xy: 2, xz: 1, yz: 0 };
+/// The models under planes the page keeps: the one shown, and a few recent ones that the
+/// sections of a view kept with Live pictures off may still show.
+const UNDERLAYS = 4;
 /// An example this small (cells × steps) plays by itself when chosen, as a 2D one does.
 const AUTOPLAY_CELL_STEPS = 5e8;
 const params = new URLSearchParams(location.search);
@@ -82,8 +86,9 @@ const state = {
   scrub: null,
   replayView: null,
   loop: null,
-  // The model under each plane the run has shown, by "plane index" (protocol.js's Underlay),
-  // the gather's traces as last sent, and the largest velocity anywhere, as last sent.
+  // The model under the last few planes the run has shown, by "plane index" (protocol.js's
+  // Underlay; UNDERLAYS of them: a position dragged through a large grid would otherwise keep
+  // megabytes a plane), the gather's traces as last sent, and the largest velocity anywhere.
   underlays: new Map(),
   gather: null,
   peak: 0,
@@ -300,8 +305,10 @@ const on = {
     if (state.loading !== null) return;
     // Without live pictures, progress only: the last pictures stay. The replay holds the
     // sections' values; another field, plane or position starts it again.
-    if (f.underlay) state.underlays.set(f.underlay.key, f.underlay);
+    if (f.underlay) remember(state.underlays, f.underlay.key, f.underlay, UNDERLAYS);
     if (f.section) {
+      // The one under this section stays, however long ago it came.
+      remember(state.underlays, `${f.view?.plane} ${f.view?.index}`, undefined, UNDERLAYS);
       // Each section keeps the view it is of, which its title, axes and scale say.
       const of = f.view ?? { ...state.view };
       const view = viewKey(of);

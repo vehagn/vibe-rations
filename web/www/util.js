@@ -74,6 +74,19 @@ export function formatLength(m) {
   return Math.abs(m) >= 2000 ? `${+(m / 1000).toFixed(2)} km` : `${+m.toFixed(1)} m`;
 }
 
+/// Puts `value` in `map` under `key` as its newest entry, or makes the entry there the newest
+/// (`value` undefined), and drops the oldest past `limit`: a cache of the last few used.
+export function remember(map, key, value, limit) {
+  const kept = value === undefined ? map.get(key) : value;
+  if (kept === undefined) return;
+  map.delete(key);
+  map.set(key, kept);
+  for (const old of map.keys()) {
+    if (map.size <= limit) break;
+    map.delete(old);
+  }
+}
+
 /// The value of a row-major `width` × `height` grid at (x, y) in nodes, fractional, bilinear
 /// between the four nodes around it as the section is drawn (field-view.js), clamped to the
 /// grid; an axis one node long is not interpolated.

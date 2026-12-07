@@ -4,6 +4,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import {
+  remember,
   bilinearAt,
   nearestAt,
   errorLine,
@@ -144,4 +145,16 @@ test("a section's value under the pointer is read as it is drawn", () => {
   assert.equal(bilinearAt(Float32Array.from([0, 4]), 2, 1, 0.25, 0), 1);
   assert.equal(nearestAt(v, 3, 2, 1.4, 0.6), 11);
   assert.equal(nearestAt(v, 3, 2, 7, -1), 2);
+});
+
+test("a cache of the last few keeps the newest and those used since", () => {
+  const map = new Map();
+  for (const k of ["a", "b", "c"]) remember(map, k, k.toUpperCase(), 3);
+  // Used again, "a" is the newest; a fourth drops the oldest, "b".
+  remember(map, "a", undefined, 3);
+  remember(map, "d", "D", 3);
+  assert.deepEqual([...map.keys()], ["c", "a", "d"]);
+  // Using one it hasn't got adds nothing.
+  remember(map, "x", undefined, 3);
+  assert.deepEqual([...map.keys()], ["c", "a", "d"]);
 });
