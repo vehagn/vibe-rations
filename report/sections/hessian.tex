@@ -1735,26 +1735,38 @@ correlate at \hpp{gullfaks}{d1500_h0_100_corr_vp_rho} alone and
 \hpp{gullfaks}{d1500_h1000_100_corr_vp_rho} with the halo.
 
 \ifhessianhalomaps
-% A value of the window's profile at 750 m on Marmousi2 to two decimals: \hsprof{halo}{depth}
-% {column}, a depth in metres (500 to 1000, a multiple of 25) and a column of the profile.
-\newcommand{\hsprof}[3]{%
-  \pgfplotstableread{\data/hessian/posterior-marmousi2/profile-750-#1.csv}\hsproftable
-  \edef\hsprofrow{\the\numexpr(#2-500)/25\relax}%
-  \pgfplotstablegetelem{\hsprofrow}{#3}\of\hsproftable
+% A value of a window's profile at 750 m to two decimals: \hsprof{section}{halo}{depth}
+% {column}, a depth in metres on the section's grid (500 to 1000) and a column of the profile.
+\newcommand{\hsprof}[4]{%
+  \pgfplotstableread{\data/hessian/posterior-#1/profile-750-#2.csv}\hsproftable
+  \pgfmathtruncatemacro{\hsprofrow}{round((#3 - 500)
+    / \csname vr@val@hessian/posterior-#1/spacing\endcsname)}%
+  \pgfplotstablegetelem{\hsprofrow}{#4}\of\hsproftable
   \num[round-mode=places,round-precision=2]{\pgfplotsretval}}
 \paragraph{The maps.} A free region errs most at its edges, and a halo moves those edges away
 from the window (\cref{fig:hessian:halo-maps}). Alone, the window at \qty{750}{m} has $\vp$'s
-error bar at \hsprof{0}{500}{std_vp} and \hsprof{0}{1000}{std_vp} of the prior's along its top
-and bottom rows, against \hsprof{0}{650}{std_vp} inside. With the \qty{1}{km} halo the bottom
-row is at \hsprof{1000}{1000}{std_vp}, and the wide error bars sit at the halo's sides instead.
+error bar at \hsprof{marmousi2}{0}{500}{std_vp} and \hsprof{marmousi2}{0}{1000}{std_vp} of the prior's along its top
+and bottom rows, against \hsprof{marmousi2}{0}{650}{std_vp} inside. With the \qty{1}{km} halo the bottom
+row is at \hsprof{marmousi2}{1000}{1000}{std_vp}, and the wide error bars sit at the halo's sides instead.
 Density's error bar stays narrow all through the window alone, between
-\hsprof{0}{650}{std_rho} and \hsprof{0}{1000}{std_rho}. With a halo it grows with depth, from
-\hsprof{1000}{500}{std_rho} at the window's top to \hsprof{1000}{1000}{std_rho} at its bottom.
+\hsprof{marmousi2}{0}{650}{std_rho} and \hsprof{marmousi2}{0}{1000}{std_rho}. With a halo it grows with depth, from
+\hsprof{marmousi2}{1000}{500}{std_rho} at the window's top to \hsprof{marmousi2}{1000}{1000}{std_rho} at its bottom.
 
 The \qty{1}{km} halo repeats the window's faults further out. Near its bottom $\rho$ is
 narrower than with the \qty{1.5}{km} halo, and $\vp$ and $\rho$ anticorrelate more strongly.
 Inside the window the two halos give nearly the same maps. So the halo is a buffer: its edges
 take the errors, and the window in its middle keeps its own.
+
+\ifhessiangullfaksmaps
+Gullfaks's maps show the same, more strongly (\cref{fig:hessian:halo-maps-gullfaks}). Alone,
+its window at \qty{750}{m} has $\rho$'s error bar between \hsprof{gullfaks}{0}{500}{std_rho}
+and \hsprof{gullfaks}{0}{1000}{std_rho} of the prior's. With the \qty{1}{km} halo it grows
+from \hsprof{gullfaks}{1000}{500}{std_rho} to \hsprof{gullfaks}{1000}{1000}{std_rho}, and with
+\qty{1.5}{km} from \hsprof{gullfaks}{1500}{500}{std_rho} to
+\hsprof{gullfaks}{1500}{1000}{std_rho}. With the \qty{1.5}{km} halo $\rho$ stays close to the
+prior's down to about \qty{2}{km}, but near the \qty{1}{km} halo's bottom and sides it is about
+half that. Again $\vp$ and $\rho$ anticorrelate most at those edges.
+\fi
 \fi
 
 \paragraph{The approximation.} Twice the products change little. With
