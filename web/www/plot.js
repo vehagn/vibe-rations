@@ -29,7 +29,7 @@ export function clearCanvas(canvas) {
 }
 
 /// A canvas sized to its box at the screen's resolution, with its context and style.
-function prepare(canvas) {
+export function prepare(canvas) {
   const dpr = window.devicePixelRatio || 1;
   const box = canvas.getBoundingClientRect();
   if (box.width === 0) return null;
@@ -135,9 +135,19 @@ export function plot(canvas, image, { x, y, aspect, smooth, markers = [], cursor
     ctx.restore();
   }
 
-  // Receivers closer than a mark's width merge into a band (71 across a phone's 186 px): every
-  // so many is drawn instead, the line's ends always. Sources go on top.
-  const placed = markers.map((m) => ({ ...m, x: px(m.x), y: py(m.y) }));
+  drawMarks(
+    ctx,
+    markers.map((m) => ({ ...m, x: px(m.x), y: py(m.y) })),
+    style,
+  );
+  return { left, top, width: w, height: h };
+}
+
+/// Draws the marks of sources and receivers, {kind, x, y, faint?} in the canvas's CSS pixels
+/// (`faint`: behind something, in a 3D view). Receivers closer than a mark's width merge into a
+/// band (71 across a phone's 186 px): every so many is drawn instead, the line's ends always.
+/// Sources go on top.
+export function drawMarks(ctx, placed, style) {
   const receivers = spaced(
     placed.filter((m) => m.kind === "receiver"),
     MARK_GAP,
@@ -146,6 +156,7 @@ export function plot(canvas, image, { x, y, aspect, smooth, markers = [], cursor
   for (const m of [...receivers, ...placed.filter((m) => m.kind !== "receiver")]) {
     ctx.save();
     ctx.translate(m.x, m.y);
+    if (m.faint) ctx.globalAlpha = 0.35;
     const path = new Path2D(MARKER[m.kind].path);
     ctx.fillStyle = MARKER[m.kind].fill;
     ctx.fill(path);
@@ -154,7 +165,6 @@ export function plot(canvas, image, { x, y, aspect, smooth, markers = [], cursor
     ctx.stroke(path);
     ctx.restore();
   }
-  return { left, top, width: w, height: h };
 }
 
 /// Whether two boxes {left, right, top, bottom} come within `gap` of each other.
