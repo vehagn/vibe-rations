@@ -11,14 +11,15 @@
 
 use anyhow::{Result, bail, ensure};
 
-use super::replay::{Replayed, add_pressure, pressure_terms, replay};
+use super::replay::{Replayed, add_pressure, adjoint_run, pressure_terms, replay};
 use super::{Args, Device, GpuSolver, Kernel, LINE, Shared, bytes, bytes_mut};
 use crate::born::{Born, Change, MaterialChange, unwarped};
-use crate::gradient::{Sums, checkpoint_interval};
+use crate::gradient::{PressureResiduals, Sums, checkpoint_interval};
 use crate::hessian::{Adjoints, Block, Column, Product, column_change, positions_of};
 use crate::receiver::Receivers;
+use crate::replay::{self, Adjoint, ProductCorrelate, Term};
 use crate::simulation::Simulation;
-use crate::solver::{PointOp, State};
+use crate::solver::State;
 
 /// [`crate::born::born`] on `device`: the change of the traces of `sim` (fresh, at step 0)
 /// for the model change `change`, to first order. `sim` ends as [`super::run`] leaves it,
@@ -29,16 +30,10 @@ pub fn born<D: Device>(sim: &mut Simulation, change: &Change, device: D) -> Resu
     let (mut runs, mut receivers) = Scattering::new(&device, sim, &material)?;
     drop(material);
     for n in 0..sim.steps {
-        runs.advance()?;
-        if n.is_multiple_of(sim.record_every) {
-            runs.forward.record(&mut sim.receivers)?;
-            runs.born.record(&mut receivers)?;
-        }
+        runs.step()?;
+        runs.record(sim, &mut receivers, n)?;
     }
-    runs.forward.fetch(&mut sim.receivers)?;
-    runs.born.fetch(&mut receivers)?;
-    runs.forward.download(&mut sim.solver)?;
-    sim.finish();
+    runs.finish(sim, &mut receivers)?;
     ensure!(
         runs.born.peak_velocity()?.is_finite(),
         "the Born wavefield blew up"
@@ -107,31 +102,12 @@ pub fn hessian_product<D: Device>(
         .map(|_| Ok([keep.three()?, keep.three()?]))
         .collect::<Result<_>>()?;
 
-    // Forward, keeping both runs' states at the start of every segment.
-    let mut checkpoints: Vec<[State; 2]> = Vec::with_capacity(steps.div_ceil(every));
-    for n in 0..steps {
-        if n.is_multiple_of(every) {
-            let mut states = [sim.solver.blank_state(), sim.solver.blank_state()];
-            runs.forward.download_state(&mut states[0])?;
-            runs.born.download_state(&mut states[1])?;
-            checkpoints.push(states);
-        }
-        runs.advance()?;
-        if n.is_multiple_of(sim.record_every) {
-            runs.forward.record(&mut sim.receivers)?;
-            runs.born.record(&mut born_receivers)?;
-        }
-        if (n.is_multiple_of(100) || n + 1 == steps)
-            && !(runs.forward.peak_velocity()?.is_finite()
-                && runs.born.peak_velocity()?.is_finite())
-        {
-            bail!("the forward or Born wavefield blew up by step {}", n + 1);
-        }
-    }
-    runs.forward.fetch(&mut sim.receivers)?;
-    runs.born.fetch(&mut born_receivers)?;
-    runs.forward.download(&mut sim.solver)?;
-    sim.finish();
+    let mut recording = Recording {
+        runs: &mut runs,
+        receivers: &mut born_receivers,
+    };
+    let checkpoints = replay::run_forward(sim, &mut recording, every)?;
+    runs.finish(sim, &mut born_receivers)?;
     let (misfit, residuals) = adjoint_source(&sim.receivers)?;
     let changes = curvature(&unwarped(sim, &born_receivers))?;
     let Adjoints {
@@ -146,8 +122,8 @@ pub fn hessian_product<D: Device>(
 
     // The adjoint runs, from the states Adjoint::new and add_to_start start them in, and
     // the strains ε̃ᴺ and δε̃ᴺ.
-    let mut back = adjoint_run(&device, &adjoint, steps)?;
-    let mut back_changed = adjoint_run(&device, &changed, steps)?;
+    let back = adjoint_run(&device, &adjoint, steps)?;
+    let changed_back = adjoint_run(&device, &changed, steps)?;
     drop((adjoint, changed));
     let base = Args {
         volume: g.cell_volume(),
@@ -169,89 +145,36 @@ pub fn hessian_product<D: Device>(
     let adjoint_step = keep.six()?;
     let sums = [(); 3].map(|_| keep.zeros(64 * len));
     let [sums, born_sums, changed_sums] = sums;
-    let (sums, born_sums, changed_sums) = (sums?, born_sums?, changed_sums?);
+    let sums = [sums?, born_sums?, changed_sums?];
     let lit = keep.zeros(8 * g.interior_len())?;
-    // The forward run's strain rate, and the adjoint velocities before the step under way.
-    let (strain, ahead, dm) = (runs.strain, runs.before, runs.change);
-
-    for (s, [forward_state, born_state]) in checkpoints.iter().enumerate().rev() {
-        let start = s * every;
-        let end = (start + every).min(steps);
-        // Both runs' velocities before the segment's first step, then after each of its steps.
-        runs.forward.upload_state(forward_state)?;
-        runs.born.upload_state(born_state)?;
-        runs.keep(segment[0])?;
-        for i in 0..end - start {
-            runs.advance()?;
-            runs.keep(segment[i + 1])?;
-        }
-        for n in (start..end).rev() {
-            let ([before, born_before], [after, born_after]) =
-                (segment[n - start], segment[n - start + 1]);
-            back.strain(after, strain, 0)?;
-            back.strain(born_after, born_strain, 0)?;
-            back.copy_velocities(ahead)?;
-            back.step()?;
-            ensure!(
-                steps.checked_sub(back.step) == Some(n),
-                "adjoint and forward out of step"
-            );
-            // e(ṽ⁽ⁿ⁺½⁾) - W⁻¹ r_σ⁽ⁿ⁾, what M multiplied in the step's stresses.
-            let v = back.velocities();
-            back.strain(v, adjoint_step, 0)?;
-            add_pressure(&mut d, &pressure_args, &pressure, n, Some(adjoint_step))?;
-            back_changed.step_with(
-                |c| c.scatter_velocity(dm, ahead, v),
-                |c| c.scatter_stress(dm, adjoint_step),
-            )?;
-            // S(u, ũ), S(u, δũ) and S(δu, ũ).
-            let correlate = |on: &GpuSolver<Shared<D>>, ea, e, before, after, sums| Args {
-                f: on.args.f,
-                e,
-                ea,
-                before,
-                after,
-                sums,
-                lit,
-                ..base
-            };
-            let args = correlate(&back, adjoint_strain, strain, before, after, sums);
-            back.sweep_with(Kernel::Correlate, &args)?;
-            let args = correlate(
-                &back_changed,
-                changed_adjoint_strain,
-                strain,
-                before,
-                after,
-                changed_sums,
-            );
-            back.sweep_with(Kernel::Correlate, &args)?;
-            let args = correlate(
-                &back,
-                adjoint_strain,
-                born_strain,
-                born_before,
-                born_after,
-                born_sums,
-            );
-            back.sweep_with(Kernel::Correlate, &args)?;
-            // ε̃⁽ⁿ⁾ and δε̃⁽ⁿ⁾, as the gradient sums ε̃.
-            back.strain(v, adjoint_strain, 1)?;
-            add_pressure(&mut d, &pressure_args, &pressure, n, Some(adjoint_strain))?;
-            let v = back_changed.velocities();
-            back.strain(v, changed_adjoint_strain, 1)?;
-            let into = Some(changed_adjoint_strain);
-            add_pressure(&mut d, &changed_pressure_args, &changed_pressure, n, into)?;
-        }
-        ensure!(
-            back.peak_velocity()?.is_finite() && back_changed.peak_velocity()?.is_finite(),
-            "an adjoint wavefield blew up"
-        );
-    }
+    let c = ProductCorrelations {
+        device: d,
+        back,
+        changed: changed_back,
+        base,
+        segment,
+        // The forward run's strain rate, and the adjoint velocities before the step under
+        // way.
+        strain: runs.strain,
+        ahead: runs.before,
+        change: runs.change,
+        born_strain,
+        adjoint_step,
+        adjoint_strain,
+        changed_adjoint_strain,
+        pressure: [pressure, changed_pressure],
+        pressure_args: [pressure_args, changed_pressure_args],
+        sums,
+        lit,
+        steps,
+    };
+    let mut segments = ProductSegments { runs, c };
+    replay::run_back(sim, &mut segments, &checkpoints, every)?;
+    let ProductSegments { mut c, .. } = segments;
 
     let mut fetched: [Sums; 3] = std::array::from_fn(|_| vec![[0.0; 8]; len]);
-    for (out, at) in fetched.iter_mut().zip([sums, born_sums, changed_sums]) {
-        d.download(at, bytes_mut(out))?;
+    for (out, at) in fetched.iter_mut().zip(c.sums) {
+        c.device.download(at, bytes_mut(out))?;
     }
     // On the host: the run, both runs' checkpoints, the adjoint strains it started from and
     // the sums.
@@ -265,6 +188,161 @@ pub fn hessian_product<D: Device>(
         misfit,
         memory_bytes,
     ))
+}
+
+/// A Hessian product's way back on a device: the forward and Born runs, replayed into the
+/// segment's slots, and what correlates them.
+struct ProductSegments<D: Device> {
+    runs: Scattering<D>,
+    c: ProductCorrelations<D>,
+}
+
+impl<D: Device> replay::Back for ProductSegments<D> {
+    type Checkpoint = [State; 2];
+    const WAVEFIELDS: &'static str = "an adjoint wavefield";
+
+    fn restore(&mut self, _: &mut Simulation, [forward, born]: &[State; 2]) -> Result<()> {
+        self.runs.forward.upload_state(forward)?;
+        self.runs.born.upload_state(born)?;
+        self.runs.keep(self.c.segment[0])
+    }
+
+    fn replay(&mut self, _: &mut Simulation, slot: usize) -> Result<()> {
+        self.runs.step()?;
+        self.runs.keep(self.c.segment[slot])
+    }
+
+    fn step_back(&mut self, _: &Simulation, n: usize, before: usize) -> Result<()> {
+        replay::product_step(&mut self.c, &(), n, before, before + 1)
+    }
+
+    fn finite(&mut self) -> Result<bool> {
+        Ok(self.c.back.peak_velocity()?.is_finite() && self.c.changed.peak_velocity()?.is_finite())
+    }
+}
+
+/// A Hessian product's adjoint runs on a device and what they are correlated into.
+struct ProductCorrelations<D: Device> {
+    device: Shared<D>,
+    /// The adjoint run and its change.
+    back: GpuSolver<Shared<D>>,
+    changed: GpuSolver<Shared<D>>,
+    /// The adjoint run's arguments, with the cell's volume.
+    base: Args,
+    /// Both forward runs' velocities before the segment's first step, then after each of
+    /// its steps.
+    segment: Vec<[[u64; 3]; 2]>,
+    /// The forward and Born strain rates, and ε̃⁽ⁿ⁾ - ε̃⁽ⁿ⁺¹⁾.
+    strain: [u64; 6],
+    born_strain: [u64; 6],
+    adjoint_step: [u64; 6],
+    /// The adjoint velocities before the step under way.
+    ahead: [u64; 3],
+    /// The material's change, in the material's order.
+    change: [u64; 8],
+    /// ε̃ and δε̃.
+    adjoint_strain: [u64; 6],
+    changed_adjoint_strain: [u64; 6],
+    /// The pressure residuals and their change, and their terms on the device.
+    pressure: [PressureResiduals; 2],
+    pressure_args: [Option<Args>; 2],
+    /// S(u, ũ), S(δu, ũ) and S(u, δũ), and the illumination, which a product doesn't use.
+    sums: [u64; 3],
+    lit: u64,
+    steps: usize,
+}
+
+impl<D: Device> ProductCorrelate for ProductCorrelations<D> {
+    /// The slots hold all a step back needs of the forward runs.
+    type Forward = ();
+    type Velocities<'a> = usize;
+
+    fn strain_rates(&mut self, _: &(), after: usize) -> Result<()> {
+        let [after, born_after] = self.segment[after];
+        self.back.strain(after, self.strain, 0)?;
+        self.back.strain(born_after, self.born_strain, 0)
+    }
+
+    fn adjoint_step(&mut self) -> Result<Option<usize>> {
+        self.back.copy_velocities(self.ahead)?;
+        self.back.step()?;
+        Ok(self.steps.checked_sub(self.back.step))
+    }
+
+    fn adjoint_step_strain(&mut self, _: &(), n: usize) -> Result<()> {
+        let v = self.back.velocities();
+        self.back.strain(v, self.adjoint_step, 0)?;
+        let into = Some(self.adjoint_step);
+        add_pressure(
+            &mut self.device,
+            &self.pressure_args[0],
+            &self.pressure[0],
+            n,
+            into,
+        )
+    }
+
+    fn changed_step(&mut self, _: &()) -> Result<()> {
+        let (change, ahead, step) = (self.change, self.ahead, self.adjoint_step);
+        let v = self.back.velocities();
+        self.changed.step_with(
+            |c| c.scatter_velocity(change, ahead, v),
+            |c| c.scatter_stress(change, step),
+        )
+    }
+
+    fn correlate(&mut self, _: &(), term: Term, before: usize, after: usize) -> Result<()> {
+        let [sums, born_sums, changed_sums] = self.sums;
+        let ([before, born_before], [after, born_after]) =
+            (self.segment[before], self.segment[after]);
+        let (on, ea, e, before, after, sums) = match term {
+            Term::Gradient => (
+                &self.back,
+                self.adjoint_strain,
+                self.strain,
+                before,
+                after,
+                sums,
+            ),
+            Term::Changed => (
+                &self.changed,
+                self.changed_adjoint_strain,
+                self.strain,
+                before,
+                after,
+                changed_sums,
+            ),
+            Term::Born => (
+                &self.back,
+                self.adjoint_strain,
+                self.born_strain,
+                born_before,
+                born_after,
+                born_sums,
+            ),
+        };
+        let args = Args {
+            f: on.args.f,
+            e,
+            ea,
+            before,
+            after,
+            sums,
+            lit: self.lit,
+            ..self.base
+        };
+        self.back.sweep_with(Kernel::Correlate, &args)
+    }
+
+    fn add_adjoint_strain(&mut self, run: Adjoint, n: usize) -> Result<()> {
+        let (v, e, r) = match run {
+            Adjoint::Adjoint => (self.back.velocities(), self.adjoint_strain, 0),
+            Adjoint::Changed => (self.changed.velocities(), self.changed_adjoint_strain, 1),
+        };
+        self.back.strain(v, e, 1)?;
+        let (terms, residuals) = (&self.pressure_args[r], &self.pressure[r]);
+        add_pressure(&mut self.device, terms, residuals, n, Some(e))
+    }
 }
 
 /// [`crate::hessian::hessian_block`] on `device`: the same block bit for bit, unless the
@@ -381,23 +459,6 @@ fn material_change(sim: &Simulation, change: &Change) -> Result<MaterialChange> 
     Ok(MaterialChange::new(&sim.solver, change))
 }
 
-/// An adjoint run on the device, from the state `adjoint` starts in, its residuals attached
-/// as replay.rs attaches them.
-fn adjoint_run<D: Device>(
-    device: &Shared<D>,
-    adjoint: &crate::adjoint::Adjoint,
-    steps: usize,
-) -> Result<GpuSolver<Shared<D>>> {
-    let mut back = GpuSolver::new(device.clone(), &adjoint.solver)?;
-    let ([velocity, stress], values) = adjoint.injections();
-    let columns = velocity.len() + stress.len();
-    let velocity: Vec<(&PointOp, usize)> = velocity.into_iter().zip(0..).collect();
-    let stress: Vec<(&PointOp, usize)> = stress.into_iter().zip(velocity.len()..).collect();
-    back.attach_ops([&velocity, &stress], columns, &values, steps, &[], 0)?;
-    back.args.skip = 1;
-    Ok(back)
-}
-
 /// A forward run and its Born run on a device, stepped together (`born::Scattering`).
 struct Scattering<D: Device> {
     forward: GpuSolver<Shared<D>>,
@@ -444,7 +505,7 @@ impl<D: Device> Scattering<D> {
     }
 
     /// Advances both runs a step (`Scattering::advance`), without recording.
-    fn advance(&mut self) -> Result<()> {
+    fn step(&mut self) -> Result<()> {
         let (change, before, strain) = (self.change, self.before, self.strain);
         self.forward.copy_velocities(before)?;
         self.forward.step()?;
@@ -456,10 +517,59 @@ impl<D: Device> Scattering<D> {
         )
     }
 
+    /// Records both runs' receivers if step `n` is one to record: `sim`'s and the Born run's
+    /// `receivers`.
+    fn record(&mut self, sim: &mut Simulation, receivers: &mut Receivers, n: usize) -> Result<()> {
+        if n.is_multiple_of(sim.record_every) {
+            self.forward.record(&mut sim.receivers)?;
+            self.born.record(receivers)?;
+        }
+        Ok(())
+    }
+
+    /// Fetches both runs' traces once the runs are over, `sim`'s and the Born run's
+    /// `receivers`, and the forward run's state into `sim`, which it finishes.
+    fn finish(&mut self, sim: &mut Simulation, receivers: &mut Receivers) -> Result<()> {
+        self.forward.fetch(&mut sim.receivers)?;
+        self.born.fetch(receivers)?;
+        self.forward.download(&mut sim.solver)?;
+        sim.finish();
+        Ok(())
+    }
+
     /// Copies both runs' velocities into `slot`.
     fn keep(&mut self, [forward, born]: [[u64; 3]; 2]) -> Result<()> {
         self.forward.copy_velocities(forward)?;
         self.born.copy_velocities(born)
+    }
+}
+
+/// A forward run and its Born run on a device on their way forward, the Born run recording
+/// into `receivers`.
+struct Recording<'a, D: Device> {
+    runs: &'a mut Scattering<D>,
+    receivers: &'a mut Receivers,
+}
+
+impl<D: Device> replay::Forward for Recording<'_, D> {
+    type Checkpoint = [State; 2];
+    const WAVEFIELDS: &'static str = "forward or Born";
+
+    fn checkpoint(&mut self, sim: &Simulation) -> Result<[State; 2]> {
+        let mut states = [sim.solver.blank_state(), sim.solver.blank_state()];
+        self.runs.forward.download_state(&mut states[0])?;
+        self.runs.born.download_state(&mut states[1])?;
+        Ok(states)
+    }
+
+    fn advance(&mut self, sim: &mut Simulation, n: usize) -> Result<()> {
+        self.runs.step()?;
+        self.runs.record(sim, self.receivers, n)
+    }
+
+    fn finite(&mut self, _: &Simulation) -> Result<bool> {
+        let runs = &mut self.runs;
+        Ok(runs.forward.peak_velocity()?.is_finite() && runs.born.peak_velocity()?.is_finite())
     }
 }
 
