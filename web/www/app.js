@@ -16,6 +16,7 @@ import {
   modelFiles,
   modelOf,
   plan,
+  withPrefix,
   readSettings,
   sizeOf,
   ticks,
@@ -25,10 +26,13 @@ import { initForm, newConfiguration, refreshForm, settings } from "./form.js";
 import { initPlan, measuredSpeed, nameCommands, refreshPlan } from "./plan.js";
 import { files } from "./files.js";
 import * as fwi from "./fwi.js";
+import { renderer } from "./field-view.js";
+import { AGC_FULL, colours, layout, SCALES, scale, traceLine, wiggles } from "./gather.js";
 import { aspectOf, clearCanvas, colourBar, fitHeight, gatherAxes, lengthAxis, MARKER, plot } from "./plot.js";
 import { Replay, budgetFor } from "./replay.js";
 import {
   $,
+  bilinearAt,
   el,
   download,
   exampleTitle,
@@ -37,7 +41,9 @@ import {
   formatDuration,
   formatGain,
   formatLength,
+  formatSigned,
   listNames,
+  nearestAt,
   showMemory,
   writeText,
 } from "./util.js";
@@ -66,15 +72,27 @@ const schemeMap = () => (darkScheme.matches ? "dark" : "classic");
 const state = {
   info: null,
   running: false,
-  view: { field: "vz", plane: "xz", index: 0, gain: 1, gather: null, gatherRows: 600, map: schemeMap() },
-  // The run's sections so far, {step, time, clip, bitmap, …} (replay.js), the newest on the
-  // screen unless `scrub` (an index) picks another, all of the view `replayView` names; and
-  // the replay playing in a loop, if it is.
+  // What the solver sends values of (field, plane, index, gather: protocol.js's View), and how
+  // the page colours them (gain, map), which the solver never hears of.
+  view: { field: "vz", plane: "xz", index: 0, gain: 1, gather: null, map: schemeMap() },
+  // The run's sections so far, {step, time, clip, view, width, height, values} (replay.js),
+  // the newest on the screen unless `scrub` (an index) picks another, all of the view
+  // `replayView` names; and the replay playing in a loop, if it is.
   replay: new Replay(budgetFor(navigator.deviceMemory)),
   scrub: null,
   replayView: null,
   loop: null,
+  // The model under each plane the run has shown, by "plane index" (protocol.js's Underlay),
+  // the gather's traces as last sent, and the largest velocity anywhere, as last sent.
+  underlays: new Map(),
   gather: null,
+  peak: 0,
+  // How the gather is scaled and drawn (gather.js), the receiver whose trace is plotted under
+  // it, if any, and where its picture is on its canvas.
+  gatherLook: { scale: "trace", mode: "image", trace: null },
+  gatherBox: null,
+  // Where the section's picture is on its canvas, {left, top, width, height}, for the readout.
+  sectionBox: null,
   // The run's progress as the solver last sent it.
   progress: null,
   step: 0,
@@ -96,6 +114,13 @@ const state = {
   autoplay: null,
 };
 
+/// ?debug: the messages the page has posted to its solver, by type, and what colours the
+/// sections ("webgl2" or "cpu"), in window.__vr, for the page's tests (web/e2e).
+const debug = params.has("debug") ? { posted: {}, renderer: () => sections.kind } : null;
+if (debug) window.__vr = debug;
+/// What colours the sections: WebGL2 unless ?gl=0 or the browser hasn't got it (field-view.js).
+const sections = renderer({ gl: params.get("gl") !== "0" });
+
 // ?threads=N picks the solver's thread count, e.g. 1 to compare.
 const workerUrl = new URL("./worker.js", import.meta.url);
 const askedThreads = new URLSearchParams(location.search).get("threads");
@@ -108,6 +133,13 @@ function useSolver(kind) {
   worker?.terminate();
   const solver = kind === "server" ? new RemoteSolver() : new Worker(workerUrl, { type: "module" });
   worker = solver;
+  if (debug) {
+    const post = solver.postMessage.bind(solver);
+    solver.postMessage = (message, transfer) => {
+      debug.posted[message.type] = (debug.posted[message.type] ?? 0) + 1;
+      return transfer ? post(message, transfer) : post(message);
+    };
+  }
   // The visitor's model files, which a worker keeps (started again, it has none).
   if (kind === "browser" && files.openedFiles().length) solver.postMessage({ type: "open", files: files.openedFiles() });
   solver.onmessage = ({ data }) => solver === worker && on[data.type]?.(data);
@@ -265,28 +297,23 @@ const on = {
   frame(f) {
     // Frames sent while a set-up is under way are the replaced run's, sent before the solver
     // took the load: its progress and pictures went with it.
-    if (state.loading !== null) {
-      f.section?.bitmap.close();
-      f.gather?.bitmap.close();
-      return;
-    }
+    if (state.loading !== null) return;
     // Without live pictures, progress only: the last pictures stay. The replay holds the
-    // sections, and closes them; pictures of another view start it again.
+    // sections' values; another field, plane or position starts it again.
+    if (f.underlay) state.underlays.set(f.underlay.key, f.underlay);
     if (f.section) {
-      // Each picture keeps the view it was drawn in, which its title, axes and scale say.
-      const drawnIn = f.view ?? { ...state.view };
-      const view = viewKey(drawnIn);
+      // Each section keeps the view it is of, which its title, axes and scale say.
+      const of = f.view ?? { ...state.view };
+      const view = viewKey(of);
       if (view !== state.replayView) {
         state.replay.restart();
         state.replayView = view;
         toLive();
       }
-      state.replay.add({ step: f.step, time: f.time, clip: f.clip, view: drawnIn, ...f.section });
+      state.replay.add({ step: f.step, time: f.time, clip: f.clip, view: of, ...f.section });
     }
-    if (f.gather) {
-      state.gather?.bitmap.close();
-      state.gather = f.gather;
-    }
+    if (f.gather) state.gather = f.gather;
+    if (f.peak !== undefined) state.peak = f.peak;
     state.step = f.step;
     // This browser's own speed, unpaced, on a 3D grid, once the run is under way: kept when it
     // stops, for the Plan tab (2D grids run slower, and are timed as such).
@@ -931,11 +958,13 @@ function updatePositionSlider() {
   $("#position-label").textContent = `${["x", "y", "z"][axis]} = ${formatLength(state.view.index * info.spacing[axis])}`;
 }
 
-/// The view for the solver; without the gather while its panel is hidden (a run with fewer
-/// than two receivers), so that it isn't drawn.
+/// What the solver sends values of: the section's field, plane and position, and the gather's
+/// component, none while its panel is hidden (a run with fewer than two receivers). How they
+/// are coloured is the page's.
 function sendView() {
+  const { field, plane, index } = state.view;
   const gather = $("#gather-panel").hidden ? null : state.view.gather;
-  worker.postMessage({ type: "view", view: { ...state.view, gather } });
+  worker.postMessage({ type: "view", view: { field, plane, index, gather } });
 }
 
 /// Live pictures as the switch says, and none while the page can't be seen: the run goes on,
@@ -982,8 +1011,9 @@ $("#position").addEventListener("input", (e) => {
 $("#gain").addEventListener("input", (e) => {
   state.view.gain = 2 ** Number(e.target.value);
   $("#gain-label").textContent = `×${formatGain(state.view.gain)}`;
-  sendView();
-  fwi.sendView();
+  // The section and the gather are recoloured here; the inversion's pictures are the solver's.
+  fwi.lookChanged();
+  draw();
 });
 
 $("#gather-component").addEventListener("change", (e) => {
@@ -1140,17 +1170,21 @@ function draw() {
 function drawSection() {
   const { info } = state;
   const section = shown();
-  // The view the picture was drawn in: with Live pictures off, a change of view draws nothing
-  // new, and the pictures there are stay what they were.
-  const view = section?.view ?? state.view;
+  // The view the values are of: with Live pictures off, a change of view draws nothing new,
+  // and the section there is stays what it was. Its gain and colours are the page's own.
+  const view = { ...state.view, ...section?.view };
   const canvas = $("#section");
+  state.sectionBox = null;
   // No scale before there is a wavefield to scale, and no key without a picture.
   $("#section-legend").hidden = !(info && section?.clip > 0);
   $("#key").hidden = !(info && section);
   // Nothing set up: no title for a picture there isn't, nor a time.
   if (!info) $("#section-title").textContent = "Wavefield";
   writeText($("#section-time"), info && section ? `t = ${section.time.toFixed(3)} s` : "");
-  if (!info || !section) return clearCanvas(canvas);
+  if (!info || !section) {
+    showReadout();
+    return clearCanvas(canvas);
+  }
   const [nx, ny, nz] = info.points;
   const [dx, dy, dz] = info.spacing;
   const extents = { x: (nx - 1) * dx, y: (ny - 1) * dy, z: (nz - 1) * dz };
@@ -1164,16 +1198,66 @@ function drawSection() {
   ];
   const aspect = aspectOf(extents[h], extents[v]);
   fitHeight(canvas, aspect);
-  plot(canvas, section.bitmap, {
+  const clip = section.clip / view.gain;
+  const model = underlayOf(section, view);
+  const picture = { values: section.values, width: section.width, height: section.height, shade: model?.shade, clip, map: view.map, scale: "sqrt" };
+  const box = plot(canvas, (pixels) => sections.draw(picture, pixels), {
     x: lengthAxis(extents[h], h === "z" ? "depth" : h),
     y: lengthAxis(extents[v], v === "z" ? "depth" : v),
     aspect,
-    smooth: true,
     markers,
   });
-  if (section.clip > 0) drawLegend(view.field, section.clip, view.map);
+  state.sectionBox = box && { ...box, along: [h, v], extents: [extents[h], extents[v]] };
+  if (section.clip > 0) drawLegend(view.field, clip, view.map);
   drawKey(info, markers, view.map);
+  showReadout();
   $("#section-title").textContent = sectionTitle(info, view);
+}
+
+/// Where the pointer is over the section, in its canvas's CSS pixels, or null.
+const pointer = { at: null };
+$("#section").addEventListener("pointermove", (e) => {
+  const box = e.currentTarget.getBoundingClientRect();
+  pointer.at = [e.clientX - box.left, e.clientY - box.top];
+  showReadout();
+});
+$("#section").addEventListener("pointerleave", () => {
+  pointer.at = null;
+  showReadout();
+});
+
+/// What is under the pointer, beside it: where (along the picture's axes), the field's value
+/// there, read between the nodes as the picture draws it, and vp at the nearest node.
+function showReadout() {
+  const out = $("#readout");
+  const box = state.sectionBox;
+  const section = shown();
+  const [px, py] = pointer.at ?? [NaN, NaN];
+  const u = box ? (px - box.left) / box.width : NaN;
+  const v = box ? (py - box.top) / box.height : NaN;
+  if (!section || !(u >= 0 && u <= 1 && v >= 0 && v <= 1)) {
+    out.hidden = true;
+    return;
+  }
+  const view = { ...state.view, ...section.view };
+  const [x, y] = [u * (section.width - 1), v * (section.height - 1)];
+  const [h, w] = box.along;
+  const where = (axis, at, n, extent) => `${axis === "z" ? "depth" : axis} = ${formatLength(n > 1 ? (at / (n - 1)) * extent : 0)}`;
+  const value = bilinearAt(section.values, section.width, section.height, x, y);
+  const model = underlayOf(section, view);
+  const lines = [
+    `${where(h, x, section.width, box.extents[0])}, ${where(w, y, section.height, box.extents[1])}`,
+    `${view.field} = ${withPrefix(value)}${UNITS[view.field]}`,
+  ];
+  if (model) lines.push(`vp = ${Math.round(nearestAt(model.vp, model.width, model.height, x, y))} m/s`);
+  out.replaceChildren(...lines.flatMap((line, i) => (i ? [el("br"), line] : [line])));
+  out.hidden = false;
+  // Below and right of the pointer, or on its other side near the picture's edges.
+  const gap = 14;
+  const canvas = $("#section").getBoundingClientRect();
+  const [ow, oh] = [out.offsetWidth, out.offsetHeight];
+  out.style.left = `${px + gap + ow > canvas.width ? px - gap - ow : px + gap}px`;
+  out.style.top = `${py + gap + oh > canvas.height ? py - gap - oh : py + gap}px`;
 }
 
 /// The section's title, in words: the example (unless its configuration was edited), the field
@@ -1202,8 +1286,7 @@ function colourMap(name = state.view.map) {
 // the axes, scale and key in its colours.
 darkScheme.addEventListener("change", () => {
   state.view.map = schemeMap();
-  sendView();
-  fwi.sendView();
+  fwi.lookChanged();
   draw();
 });
 
@@ -1256,23 +1339,195 @@ function drawKey(info, markers, mapName) {
   key.replaceChildren(...items.map(([mark, label]) => el("li", {}, [mark, label])));
 }
 
+/// Where the run's receivers are along their line from its first source (gather.js's layout),
+/// kept for the run.
+function receiverLayout(info) {
+  if (state.layoutOf !== info) {
+    state.layout = layout(info.receiver_positions ?? [], info.sources[0]?.position);
+    state.layoutOf = info;
+  }
+  return state.layout;
+}
+
+/// The gather's x axis, for plot(): offset from the source where the receivers lie evenly
+/// along a line, each column's middle at its receiver's offset; otherwise receivers numbered
+/// from 1. Its ticks bare numbers with a minus sign, the unit in its title.
+function gatherX(where, n) {
+  if (!where.offsets) return gatherAxes({ receivers: n, first_sample_time: 0, sample_interval: 1, samples: 1 }).x;
+  const [lo, hi] = [where.first - where.step / 2, where.first + (n - 0.5) * where.step];
+  const km = Math.max(Math.abs(lo), Math.abs(hi)) >= 2000;
+  const number = (v) => {
+    const text = `${+(km ? v / 1000 : v).toFixed(km ? 2 : 1)}`;
+    return text === "-0" ? "0" : text.replace("-", "−");
+  };
+  return [lo, hi, `offset (${km ? "km" : "m"})`, number];
+}
+
+/// A colour map's 256 colours as RGBA bytes, kept.
+function lutOf(name) {
+  state.luts ??= new Map();
+  if (!state.luts.has(name)) state.luts.set(name, lut(name));
+  return state.luts.get(name);
+}
+
+/// What a canvas draws with, from the page's style: its ink, lines and panel.
+function inks() {
+  const style = getComputedStyle(document.documentElement);
+  const get = (name) => style.getPropertyValue(name).trim();
+  return { ink: get("--ink"), line: get("--muted"), background: get("--panel") };
+}
+
+/// Canvases off the page, one per use, for pictures to copy onto the page's.
+const scratch = {};
+const scratchCanvas = (name, width, height) => {
+  const canvas = (scratch[name] ??= document.createElement("canvas"));
+  if (canvas.width !== width || canvas.height !== height) [canvas.width, canvas.height] = [width, height];
+  return canvas;
+};
+
+/// The gather: its traces, scaled and drawn as the toolbar says, with the gain; offset across
+/// where the receivers lie along a line, time down; the replay's moment marked across it.
 function drawGather() {
   const { info, gather } = state;
+  const look = state.gatherLook;
   const canvas = $("#gather");
-  if (!info || !gather || info.receivers < 2) return clearCanvas(canvas);
-  plot(canvas, gather.bitmap, {
-    ...gatherAxes(info),
-    smooth: false,
-    markers: [],
+  writeText($("#gather-title"), `Gather: ${SCALES[look.scale]}`);
+  state.gatherBox = null;
+  if (!info || !gather || info.receivers < 2 || gather.receivers !== info.receivers) {
+    $("#gather-legend").hidden = true;
+    drawTrace();
+    return clearCanvas(canvas);
+  }
+  const where = receiverLayout(info);
+  const { values: scaled, clip } = scale(gather, look.scale, state.view.gain);
+  const map = colourMap();
+  const n = gather.receivers;
+  const picture =
+    look.mode === "image"
+      ? ([, height]) => {
+          const rows = Math.max(1, Math.min(gather.samples, height));
+          const image = scratchCanvas("gather", n, rows);
+          const rgba = colours(gather, scaled, where.order, rows, lutOf(map.name), map.unrecorded);
+          image.getContext("2d").putImageData(new ImageData(rgba, n, rows), 0, 0);
+          return { image, smooth: false };
+        }
+      : (pixels) => {
+          const image = scratchCanvas("gather", ...pixels);
+          wiggles(image.getContext("2d"), pixels, gather, scaled, where.order, { ...inks(), fill: look.mode === "area" });
+          return { image, smooth: false };
+        };
+  state.gatherBox = plot(canvas, picture, {
+    x: gatherX(where, n),
+    y: gatherAxes(info).y,
     // A picture of the replay: the moment it shows, across the traces.
     cursor: replaying() ? shown()?.time : undefined,
+    // Offsets are short numbers: a tick every 60 pixels or so, so that a narrow gather beside
+    // the section has more than its zero.
+    count: where.offsets ? { x: Math.max(3, Math.floor(canvas.clientWidth / 60)) } : {},
+  });
+  drawGatherLegend(gather.component, look, clip, map);
+  drawTrace();
+}
+
+/// The gather's colour scale, for its colours (not its wiggles): in the field's unit under true
+/// amplitude, else as a share of what each trace is scaled by.
+function drawGatherLegend(field, look, clip, map) {
+  const legend = $("#gather-legend");
+  legend.hidden = look.mode !== "image" || clip === 0;
+  if (legend.hidden) return;
+  const bar = $("#gather-legend-bar");
+  if (bar.dataset.map !== map.name) {
+    colourBar(bar, lutOf(map.name));
+    bar.dataset.map = map.name;
+  }
+  const unit = UNITS[field];
+  const full = look.scale === "true" ? clip : (look.scale === "agc" ? AGC_FULL : 1) / state.view.gain;
+  // Its ends and zero: the half points' labels crowd a scale as narrow as the gather's.
+  const labels = ticks(full, "linear")
+    .filter((t) => t.position !== 0.25 && t.position !== 0.75)
+    .map((t) => ({ position: t.position, text: look.scale === "true" ? `${t.si}${unit}` : formatSigned(t.value) }));
+  $("#gather-legend-ticks").replaceChildren(...labels.map((t) => el("span", { textContent: t.text, style: `left: ${100 * t.position}%` })));
+  const against = { true: field, trace: `${field} / its trace's peak`, agc: `${field} / the RMS around it` }[look.scale];
+  writeText($("#gather-legend-caption"), `${field}: ${MEANING[field]} · colour ∝ ${against}`);
+}
+
+/// The trace clicked in the gather, against time, under it: its values as recorded.
+function drawTrace() {
+  const { info, gather } = state;
+  const r = state.gatherLook.trace;
+  const panel = $("#trace-panel");
+  const show = Boolean(info && gather && r !== null && r < gather.receivers && info.receivers >= 2);
+  panel.hidden = !show;
+  if (!show) return;
+  const where = receiverLayout(info);
+  const { samples, recorded, component } = gather;
+  const values = gather.values.subarray(r * samples, (r + 1) * samples);
+  let peak = 0;
+  for (let m = 0; m < Math.min(recorded, samples); m++) peak = Math.max(peak, Math.abs(values[m]));
+  // From the next round number above the peak to its negative, ticked there and at 0.
+  const range = peak > 0 ? roundUp(peak * 1.02) : 1;
+  const unit = UNITS[component];
+  writeText(
+    $("#trace-title"),
+    `Receiver ${r + 1}${where.offsets ? ` at offset ${formatLength(where.offsets[r]).replace("-", "−")}` : ""}: ${component}`,
+  );
+  const [t0, dt] = [info.first_sample_time, info.sample_interval];
+  const time = replaying() ? shown()?.time : null;
+  const cursor = time === null || time === undefined ? null : (time - t0) / dt;
+  const axes = gatherAxes(info).y;
+  plot(
+    $("#trace"),
+    (pixels) => {
+      const image = scratchCanvas("trace", ...pixels);
+      traceLine(image.getContext("2d"), pixels, { samples, recorded, values }, range, cursor, inks());
+      return { image, smooth: false };
+    },
+    { x: axes, y: [-range, range, component, (v) => `${withPrefix(v)}${unit}`], up: true, count: { x: Math.max(3, Math.floor($("#trace").clientWidth / 70)), y: 3 } },
+  );
+}
+
+/// The least of 1, 2 and 5 times a power of ten at or above `v` (> 0).
+function roundUp(v) {
+  const mag = 10 ** Math.floor(Math.log10(v));
+  return [1, 2, 5, 10].map((m) => m * mag).find((r) => r >= v * (1 - 1e-12));
+}
+
+$("#gather").addEventListener("click", (e) => {
+  const box = state.gatherBox;
+  if (!box || !state.gather || !state.info) return;
+  const at = e.clientX - e.currentTarget.getBoundingClientRect().left;
+  const u = (at - box.left) / box.width;
+  if (!(u >= 0 && u <= 1)) return;
+  const { order } = receiverLayout(state.info);
+  state.gatherLook.trace = order[Math.min(order.length - 1, Math.floor(u * order.length))];
+  drawTrace();
+});
+$("#trace-close").addEventListener("click", () => {
+  state.gatherLook.trace = null;
+  drawTrace();
+});
+$("#gather-scale").addEventListener("change", (e) => {
+  state.gatherLook.scale = e.target.value;
+  drawGather();
+});
+for (const input of document.querySelectorAll('input[name="gather-mode"]')) {
+  input.addEventListener("change", () => {
+    state.gatherLook.mode = input.value;
+    drawGather();
   });
 }
 
 // ---------------------------------------------------------------------------- replay
 
-/// What tells one view's pictures from another's.
-const viewKey = (v) => [v.field, v.plane, v.index, v.gain, v.map].join(" ");
+/// What tells one view's sections from another's: a change of gain or colours recolours them.
+const viewKey = (v) => [v.field, v.plane, v.index].join(" ");
+
+/// The model under `section` (its shade and vp at the nodes), if the solver has sent it and it
+/// fits: the page keeps the run's, one per plane and position.
+function underlayOf(section, view) {
+  const model = state.underlays.get(`${view.plane} ${view.index}`);
+  return model && model.width === section.width && model.height === section.height ? model : null;
+}
 
 /// The section on the screen: the newest, or the replay's picture scrubbed to; null if none.
 const shown = () => (state.scrub === null ? state.replay.last : state.replay.at(state.scrub));
@@ -1285,8 +1540,10 @@ function clearPictures() {
   toLive();
   state.replay.clear();
   state.replayView = null;
-  state.gather?.bitmap.close();
+  state.underlays.clear();
   state.gather = null;
+  state.gatherLook.trace = null;
+  state.peak = 0;
 }
 
 /// Back to the newest picture, the loop stopped; the play button comes back over it.

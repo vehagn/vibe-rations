@@ -34,6 +34,47 @@ class FakeFrame extends Freeable {
   }
 }
 
+/// A section's values, the model under it, a gather's traces: what a run's frame carries.
+class FakeValues extends Freeable {
+  constructor(log) {
+    super(log);
+    this.width = 4;
+    this.height = 3;
+    this.clip = 1;
+  }
+  take_values() {
+    this.check("take_values");
+    return new Float32Array(12);
+  }
+}
+
+class FakeUnderlay extends Freeable {
+  constructor(log) {
+    super(log);
+    this.width = 4;
+    this.height = 3;
+  }
+  shade() {
+    return new Float32Array(12).fill(1);
+  }
+  vp() {
+    return new Float32Array(12).fill(2000);
+  }
+}
+
+class FakeTraces extends Freeable {
+  constructor(log) {
+    super(log);
+    this.receivers = 2;
+    this.samples = 5;
+    this.recorded = 3;
+  }
+  take_values() {
+    this.check("take_values");
+    return new Float32Array(10);
+  }
+}
+
 /// Fake WebAssembly classes sharing one log of what was called, in order.
 function fakes({ steps = 1e9 } = {}) {
   const log = [];
@@ -73,13 +114,22 @@ function fakes({ steps = 1e9 } = {}) {
       this.at += taken;
       return taken;
     }
-    section() {
-      this.check("section");
-      return new FakeFrame(log);
+    get peak() {
+      this.check("peak");
+      return 1;
     }
-    gather() {
+    // Logged as "section": what the page shows of the run.
+    sectionValues() {
+      this.check("section");
+      return new FakeValues(log);
+    }
+    underlay() {
+      this.check("underlay");
+      return new FakeUnderlay(log);
+    }
+    traces() {
       this.check("gather");
-      return new FakeFrame(log);
+      return new FakeTraces(log);
     }
   }
   Simulator.made = [];
@@ -383,7 +433,7 @@ test("a trap while setting up or estimating is fatal, though the model files the
 test("a picture that fails pauses the run and says why", async () => {
   const h = harness();
   await h.handle("load", { toml: "a" });
-  h.Simulator.made[0].section = () => {
+  h.Simulator.made[0].sectionValues = () => {
     throw new Error("no such plane");
   };
   h.handle("run");
@@ -412,14 +462,14 @@ test("the speed counts the time pictures take and not pauses, so the time left i
   const h = harness({ now: () => clock });
   await h.handle("load", { toml: "a" });
   const sim = h.Simulator.made[0];
-  const [advance, section] = [sim.advance.bind(sim), sim.section.bind(sim)];
+  const [advance, section] = [sim.advance.bind(sim), sim.sectionValues.bind(sim)];
   const starts = [];
   sim.advance = (n) => {
     starts.push(clock);
     clock += 10 * n;
     return advance(n);
   };
-  sim.section = (...view) => {
+  sim.sectionValues = (...view) => {
     clock += 40;
     return section(...view);
   };
@@ -485,14 +535,14 @@ async function timedRun({ steps, ms, picture }) {
   });
   await h.handle("load", { toml: "a" });
   const [sim] = h.Simulator.made;
-  const { advance, section } = sim;
+  const { advance, sectionValues: section } = sim;
   sim.advance = (n) => {
     const taken = advance.call(sim, n);
     clock += ms * taken;
     return taken;
   };
   let pictures = 0;
-  sim.section = (...view) => {
+  sim.sectionValues = (...view) => {
     clock += typeof picture === "function" ? picture(pictures++) : picture;
     return section.apply(sim, view);
   };
@@ -570,4 +620,35 @@ test("a picture asked for before a set-up isn't drawn of the run set up after it
   const frames = h.sent.filter((m) => m.type === "frame");
   assert.deepEqual(frames.at(-1).view.index, 16);
   assert.equal(frames.filter((f) => f.view.index === 50).length, 0);
+});
+
+test("the model under a section goes once per plane and position, and again for a new run", async () => {
+  const h = harness();
+  await h.handle("load", { toml: "a" });
+  const frames = () => h.sent.filter((m) => m.type === "frame");
+  const draw = async (view) => {
+    await h.handle("view", { view });
+    await h.release();
+    return frames().at(-1);
+  };
+  let f = await draw({ plane: "xz", index: 3, gather: "vz" });
+  assert.equal(f.underlay.key, "xz 3");
+  assert.deepEqual([f.underlay.width, f.underlay.height, f.underlay.shade.length], [4, 3, 12]);
+  // The values themselves, and the gather's traces, with what they are of.
+  assert.deepEqual([f.section.width, f.section.height, f.section.values.length, f.clip], [4, 3, 12, 1]);
+  assert.deepEqual(f.view, { field: "vz", plane: "xz", index: 3, gather: "vz" });
+  assert.deepEqual([f.gather.component, f.gather.receivers, f.gather.samples, f.gather.recorded], ["vz", 2, 5, 3]);
+  f = await draw({ field: "p" });
+  assert.equal(f.underlay, null, "the same plane's model sent again");
+  f = await draw({ index: 4 });
+  assert.equal(f.underlay.key, "xz 4");
+  // Gain and colours are the page's: a view carries only what the values are of.
+  f = await draw({ gain: 8, map: "dark", gatherRows: 100 });
+  assert.deepEqual(Object.keys(f.view).sort(), ["field", "gather", "index", "plane"]);
+  await h.handle("load", { toml: "b" });
+  f = await draw({ index: 4 });
+  assert.equal(f.underlay.key, "xz 4", "a new run's model not sent");
+  // Nothing of a freed object was used: each was freed once its contents were taken.
+  assert.equal(h.log.filter((c) => c === "free").length, h.log.filter((c) => /^(section|underlay|gather)$/.test(c)).length + 1);
+  assert.deepEqual(errors(h.sent), []);
 });

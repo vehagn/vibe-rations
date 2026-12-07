@@ -761,6 +761,14 @@ pub fn ticks(clip: f32, scale: &str) -> Result<String, JsError> {
     Ok(serde_json::to_string(&image::ticks(clip, scale)).expect("ticks serialise"))
 }
 
+/// `v` with three significant digits and an SI prefix, then a space for the unit to follow
+/// ("−3.21 µ", "0 "), as the colour bar's ticks have it ([`vibe_rations::image::engineering`]):
+/// the section's readout.
+#[wasm_bindgen(js_name = withPrefix)]
+pub fn with_prefix(v: f64) -> String {
+    image::engineering(v).1
+}
+
 /// The start and the truth of a synthetic inversion, as JSON `{start, truth}`
 /// ([`settings::synthetic`]).
 #[wasm_bindgen]

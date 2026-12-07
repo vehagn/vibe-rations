@@ -517,11 +517,85 @@ canvas.section {
 
 canvas.gather {
   height: min(42vh, 420px);
+  cursor: crosshair;
+}
+
+canvas.trace {
+  height: 170px;
+}
+
+/* Under the gather and its scale: how it is drawn, the picture first. */
+.gather-tools {
+  margin: 8px 0 0;
+}
+
+.gather-tools .segmented span {
+  padding: 4px 10px;
+}
+
+.trace-panel {
+  margin-top: 10px;
+}
+
+.trace-panel .title-row {
+  color: var(--ink);
+}
+
+button.quiet {
+  padding: 2px 8px;
+  border: 1px solid var(--line);
+  background: transparent;
+  color: var(--muted);
+}
+
+/* With room for both, the gather beside the section rather than under it: on a laptop's
+   screen both are then on the first screen. The inversion, when there is one, under them. */
+@media (min-width: 1200px) {
+  .views {
+    display: grid;
+    grid-template-columns: minmax(0, 3fr) minmax(0, 2fr);
+    align-items: start;
+  }
+
+  .views > :first-child {
+    grid-column: 1;
+    grid-row: 1;
+  }
+
+  #gather-panel {
+    grid-column: 2;
+    grid-row: 1;
+  }
+
+  #inversion-panel {
+    grid-column: 1 / -1;
+    grid-row: 2;
+  }
+
+  canvas.gather {
+    height: min(52vh, 480px);
+  }
 }
 
 /* The section, with a play button over it while there is a run to start or resume. */
 .stage {
   position: relative;
+}
+
+/* Beside the pointer over the section, never in its way: it takes no pointer events. */
+.readout {
+  position: absolute;
+  z-index: 1;
+  padding: 3px 7px;
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  background: color-mix(in srgb, var(--panel) 90%, transparent);
+  color: var(--ink);
+  font-size: 12px;
+  line-height: 1.35;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+  pointer-events: none;
 }
 
 .play-overlay {

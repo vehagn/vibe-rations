@@ -301,7 +301,7 @@ fn tick(value: f32, position: f32) -> Tick {
 /// `v` in engineering notation, and with an SI prefix and a space instead of the exponent
 /// (e-notation where there is no prefix); three significant digits, a minus sign for
 /// negatives.
-fn engineering(v: f64) -> (String, String) {
+pub fn engineering(v: f64) -> (String, String) {
     if v == 0.0 || !v.is_finite() {
         return ("0".into(), "0 ".into());
     }

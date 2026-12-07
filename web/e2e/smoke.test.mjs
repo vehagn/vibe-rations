@@ -262,39 +262,52 @@ test("a change of view ends the replay, and the play button comes back over the 
     await lib.waitUntil(page, "the play button to come back", () => !document.querySelector("#play-overlay").hidden);
     assert.equal(await page.textContent("#run"), "Resume");
     assert.match(await page.textContent("#section-title"), /^Pressure \(p\) on the xz plane/);
-    // So it does when the colour scheme changes while the replay loops.
-    const mark = await lib.statusMark(page);
-    await page.click("#run");
-    await lib.waitStep(page, 80);
-    await page.click("#run");
-    await lib.waitStatus(page, "Paused", { since: mark });
-    await page.click("#loop");
-    assert.ok(await page.isHidden("#play-overlay"));
-    await page.emulateMedia({ colorScheme: "dark" });
-    await lib.waitUntil(page, "the replay to end", () => document.querySelector("#replay").hidden);
-    await lib.waitUntil(page, "the play button to come back", () => !document.querySelector("#play-overlay").hidden);
   }),
 );
 
-test("with Live pictures off, the replay's pictures keep the view they were drawn in", SLOW, () =>
+test("a change of gain or colours recolours the replay, which goes on", SLOW, () =>
+  withPage("replay-recoloured", {}, async (page) => {
+    await pausedTiny(page);
+    await scrub(page, 0.5);
+    const scrubbed = await page.inputValue("#scrub");
+    const before = await lib.canvasHash(page, "#section");
+    // The gain: the same moment, brighter, and the scale's ticks a quarter of what they were.
+    const tick = () => page.$eval("#legend-ticks span:last-child", (s) => s.textContent);
+    const ticked = await tick();
+    await page.$eval("#gain", (g) => {
+      g.value = "2";
+      g.dispatchEvent(new Event("input", { bubbles: true }));
+    });
+    assert.notEqual(await lib.canvasHash(page, "#section"), before, "the gain changed nothing");
+    assert.notEqual(await tick(), ticked);
+    assert.equal(await page.inputValue("#scrub"), scrubbed);
+    // The colour scheme, while the replay loops: it goes on, in the dark map.
+    await page.click("#loop");
+    assert.ok(await page.isHidden("#play-overlay"));
+    await page.emulateMedia({ colorScheme: "dark" });
+    await lib.waitUntil(page, "the dark map", () => document.querySelector("#legend-bar").dataset.map === "dark");
+    assert.ok(await page.isVisible("#replay"));
+    assert.equal(await page.getAttribute("#loop", "aria-pressed"), "true");
+    assert.ok((await lib.meanLuminance(page, "#section")) < 0.35, "the replay isn't dark");
+  }),
+);
+
+test("with Live pictures off, the replay's pictures keep the view they are of", SLOW, () =>
   withPage("replay-own-view", {}, async (page) => {
     await pausedTiny(page);
     assert.match(await page.textContent("#section-title"), /^Vertical velocity \(vz\) on the xz plane/);
-    // A change of view draws nothing new: the pictures there are say what they are, the plane
-    // and the colours they were drawn in, not the new view's.
+    // A change of view sends nothing new: the pictures there are say what they are, the
+    // plane they are of, not the new view's; colours are the page's, so they follow it.
     await page.uncheck("#live");
     await page.click('label:has(> input[name="plane"][value="xy"])');
     await lib.sleep(500);
     await scrub(page, 0);
     assert.match(await page.textContent("#section-title"), /^Vertical velocity \(vz\) on the xz plane/);
     await page.emulateMedia({ colorScheme: "dark" });
-    await lib.sleep(500);
-    assert.equal(await page.getAttribute("#legend-bar", "data-map"), "classic");
-    assert.match(await page.textContent("#key"), /darker band: absorbing layers/);
-    // Live again, the new view is drawn, in the new colours.
+    await lib.waitUntil(page, "the dark map's key", () => /lighter band: absorbing layers/.test(document.querySelector("#key").textContent));
+    // Live again, the new view is drawn.
     await page.check("#live");
     await lib.waitUntil(page, "the xy plane", () => /^Vertical velocity \(vz\) on the xy plane/.test(document.querySelector("#section-title").textContent));
-    assert.equal(await page.getAttribute("#legend-bar", "data-map"), "dark");
   }),
 );
 
