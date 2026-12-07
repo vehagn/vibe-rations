@@ -39,6 +39,10 @@
 //!                                         X-Height and X-Clip (the scale at gain 1)
 //! GET    /api/runs/ID/underlay?plane=P&index=I   the model under that section: its shade,
 //!                                         then vp, f32 as above, X-Width and X-Height
+//! GET    /api/runs/ID/volume?blocks=B     |v| over the grid in at most B blocks
+//!                                         (View::volume): a byte a block, x fastest,
+//!                                         with X-Width, X-Height and X-Depth (blocks
+//!                                         along x, y and z), X-Stride, X-Max and X-Clip
 //! GET    /api/runs/ID/gather?component=C&rows=R&map=K          PNG; …&format=f32&from=F:
 //!                                         each trace's samples from F to those recorded,
 //!                                         f32, with X-Receivers, X-Samples, X-Recorded
@@ -72,7 +76,7 @@ use crate::image::Map;
 use crate::memory;
 use crate::model::Files;
 use crate::simulation::Simulation;
-use crate::view::{InversionView, Pictures, View};
+use crate::view::{InversionView, Pictures, VOLUME_BLOCKS, View};
 
 /// Where a run is.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -797,6 +801,26 @@ fn route(
                 vec![
                     ("X-Width", u.width.to_string()),
                     ("X-Height", u.height.to_string()),
+                ],
+            ))
+        }
+        (Get, ["api", "runs", id, "volume"]) => {
+            let run = find(server, id)?;
+            run.pictured();
+            let mut st = run.state();
+            let view = live(&mut st)?;
+            let blocks = number(query, "blocks", VOLUME_BLOCKS as f64)?;
+            let v = view.volume(blocks as usize)?;
+            Ok(Reply::Bytes(
+                "application/octet-stream",
+                v.values,
+                vec![
+                    ("X-Width", v.shape[0].to_string()),
+                    ("X-Height", v.shape[1].to_string()),
+                    ("X-Depth", v.shape[2].to_string()),
+                    ("X-Stride", v.stride.to_string()),
+                    ("X-Max", v.max.to_string()),
+                    ("X-Clip", v.clip.to_string()),
                 ],
             ))
         }

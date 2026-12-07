@@ -70,11 +70,38 @@ pub struct Underlay {
     pub vp: Vec<f32>,
 }
 
+/// The particle speed |v| over the whole grid in blocks of nodes, for a page that draws it as
+/// a volume ([`View::volume`]): a strided, 8-bit volume, as a 3D texture takes it.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Volume {
+    /// Blocks along x, y and z.
+    pub shape: [usize; 3],
+    /// The nodes a block spans along each axis, the same along all three; the last block
+    /// along an axis may span fewer.
+    pub stride: usize,
+    /// Each block's largest |v|, as round(255 √(|v| / `max`)): x fastest, then y, then z.
+    pub values: Vec<u8>,
+    /// The largest |v| anywhere, m/s: 255.
+    pub max: f32,
+    /// The value its colour scale reaches at gain 1, as a section's `clip`.
+    pub clip: f32,
+}
+
+/// A volume's blocks at most: 128³, 2 MiB as bytes. Making one holds 5 bytes a block at
+/// once (the blocks' largest values, then the bytes), 10 MiB whatever the grid, inside the
+/// room the browser's limit leaves for pictures.
+pub const VOLUME_BLOCKS: usize = 1 << 21;
+
+/// Nor more than this along any axis: the largest 3D texture every WebGL2 must take.
+pub const VOLUME_SIDE: usize = 256;
+
 /// A simulation and the views of it.
 pub struct View {
     pub sim: Simulation,
     /// The largest colour scale each field has had this run.
     largest_clip: [f32; 4],
+    /// And |v|'s in a volume.
+    largest_volume_clip: f32,
     /// The largest particle velocity after the last chunk of steps.
     peak: f32,
     /// The model's vp range, and the underlays of the planes drawn lately: the model doesn't
@@ -111,6 +138,7 @@ impl View {
         Self {
             sim,
             largest_clip: [0.0; 4],
+            largest_volume_clip: 0.0,
             peak: 0.0,
             vp_range,
             underlays: Vec::new(),
@@ -201,6 +229,77 @@ impl View {
             .max(anywhere);
         *largest = largest.max(clip);
         Ok(SectionValues { slice, clip })
+    }
+
+    /// The particle speed |v| over the grid, layers included, in cubes of `stride` nodes along
+    /// each axis, the fewest that make at most `blocks` of them (at most [`VOLUME_BLOCKS`]) and
+    /// at most [`VOLUME_SIDE`] along an axis: each block's largest |v|, so a wave narrower
+    /// than a block still shows, where a value a block would alias it. A node's |v| is from
+    /// the three components at its own index, each half a node off it along its own axis:
+    /// a picture needs no more. The colour scale at gain 1 is the 99.5th percentile of the
+    /// blocks, but no less than [`CLIP_MEMORY`] of the largest the volume has had this run,
+    /// nor [`CLIP_OF_THE_GRID`] of the largest |v|.
+    pub fn volume(&mut self, blocks: usize) -> Result<Volume> {
+        let g = self.sim.solver.grid;
+        let (stride, shape) = volume_blocks(g.n, blocks);
+        let [nx, ny, nz] = g.n;
+        let f = &self.sim.solver.fields;
+        // The largest |v|² in each block, a plane of blocks at a time.
+        let plane = shape[0] * shape[1];
+        let mut largest = vec![0.0f32; plane * shape[2]];
+        largest
+            .par_chunks_mut(plane)
+            .enumerate()
+            .for_each(|(bz, out)| {
+                for k in bz * stride..((bz + 1) * stride).min(nz) {
+                    for j in 0..ny {
+                        let row = &mut out[(j / stride) * shape[0]..][..shape[0]];
+                        let at = g.idx(0, j, k);
+                        let (x, y, z) =
+                            (&f.vx[at..at + nx], &f.vy[at..at + nx], &f.vz[at..at + nx]);
+                        for i in 0..nx {
+                            let speed = x[i] * x[i] + y[i] * y[i] + z[i] * z[i];
+                            let b = &mut row[i / stride];
+                            *b = b.max(speed);
+                        }
+                    }
+                }
+            });
+        let max = largest.iter().fold(0.0f32, |m, &v| m.max(v)).sqrt();
+        let values: Vec<u8> = if max > 0.0 {
+            largest
+                .par_iter()
+                .map(|&v| (255.0 * (v.sqrt() / max).sqrt()).round() as u8)
+                .collect()
+        } else {
+            vec![0; largest.len()]
+        };
+        drop(largest);
+        // The 99.5th percentile, from the bytes' histogram.
+        let mut histogram = [0usize; 256];
+        for &v in &values {
+            histogram[v as usize] += 1;
+        }
+        let rank = ((values.len() as f64 * 0.995) as usize).min(values.len() - 1);
+        let mut seen = 0;
+        let code = (0..256)
+            .find(|&c| {
+                seen += histogram[c];
+                seen > rank
+            })
+            .unwrap_or(255);
+        let percentile = max * (code as f32 / 255.0).powi(2);
+        let clip = percentile
+            .max(CLIP_MEMORY * self.largest_volume_clip)
+            .max(CLIP_OF_THE_GRID * max);
+        self.largest_volume_clip = self.largest_volume_clip.max(clip);
+        Ok(Volume {
+            shape,
+            stride,
+            values,
+            max,
+            clip,
+        })
     }
 
     /// The model under `plane` (xy, xz or yz) through node `index`: its shade and vp on the
@@ -303,6 +402,22 @@ impl View {
             .position(|&x| x == c)
             .with_context(|| format!("the receivers don't record {name}"))
     }
+}
+
+/// The stride of a volume of a grid of `n` nodes in at most `blocks` blocks (at most
+/// [`VOLUME_BLOCKS`]) and [`VOLUME_SIDE`] along an axis, the smallest that makes so few, and
+/// the blocks along each axis.
+fn volume_blocks(n: [usize; 3], blocks: usize) -> (usize, [usize; 3]) {
+    let blocks = blocks.clamp(1, VOLUME_BLOCKS);
+    let count = |s: usize| n.map(|n| n.div_ceil(s));
+    let fits = |s: usize| {
+        let c = count(s);
+        c.iter().all(|&n| n <= VOLUME_SIDE) && c.iter().product::<usize>() <= blocks
+    };
+    let stride = (1..)
+        .find(|&s| fits(s))
+        .expect("a stride as long as the grid fits");
+    (stride, count(stride))
 }
 
 /// The largest magnitude of `component` anywhere in `fields`, layers and halo included, from
@@ -1304,6 +1419,86 @@ mod tests {
         assert_eq!(*first, *v.underlay("xz", 10).unwrap());
     }
 
+    /// A volume's blocks: the smallest stride that makes at most so many, and no more than a
+    /// 3D texture takes along an axis.
+    #[test]
+    fn a_volume_takes_the_smallest_stride_that_fits() {
+        assert_eq!(volume_blocks([24, 20, 16], usize::MAX), (1, [24, 20, 16]));
+        assert_eq!(volume_blocks([24, 20, 16], 7680), (1, [24, 20, 16]));
+        assert_eq!(volume_blocks([24, 20, 16], 7679), (2, [12, 10, 8]));
+        assert_eq!(volume_blocks([24, 20, 16], 960), (2, [12, 10, 8]));
+        assert_eq!(volume_blocks([24, 20, 16], 959), (3, [8, 7, 6]));
+        assert_eq!(volume_blocks([24, 20, 16], 0), (24, [1, 1, 1]));
+        // Along an axis no more than VOLUME_SIDE, however many blocks are allowed.
+        assert_eq!(volume_blocks([600, 10, 10], usize::MAX), (3, [200, 4, 4]));
+        // Never more than VOLUME_BLOCKS: 400³ nodes in strides of 4 are 100³ blocks.
+        assert_eq!(
+            volume_blocks([400, 400, 400], usize::MAX),
+            (4, [100, 100, 100])
+        );
+        assert_eq!(
+            volume_blocks([400, 400, 401], usize::MAX),
+            (4, [100, 100, 101])
+        );
+    }
+
+    /// Each block holds the largest |v| of its nodes on a square-root scale from the largest
+    /// anywhere, worked out here node by node; the scale is the blocks' 99.5th percentile and
+    /// remembers the largest it has had, as a section's does.
+    #[test]
+    fn a_volume_holds_each_blocks_largest_speed() {
+        let mut v = view();
+        let quiet = v.volume(usize::MAX).unwrap();
+        assert_eq!((quiet.max, quiet.clip), (0.0, 0.0));
+        assert!(quiet.values.iter().all(|&b| b == 0));
+        v.advance(40, None).unwrap();
+        let g = v.sim.solver.grid;
+        for blocks in [usize::MAX, 960, 1] {
+            let vol = v.volume(blocks).unwrap();
+            let f = &v.sim.solver.fields;
+            let speed = |i, j, k| {
+                let at = g.idx(i, j, k);
+                (f.vx[at] * f.vx[at] + f.vy[at] * f.vy[at] + f.vz[at] * f.vz[at]).sqrt()
+            };
+            let (s, [bx, by, bz]) = (vol.stride, vol.shape);
+            assert_eq!(vol.values.len(), bx * by * bz);
+            let mut largest = vec![0.0f32; vol.values.len()];
+            for k in 0..g.n[2] {
+                for j in 0..g.n[1] {
+                    for i in 0..g.n[0] {
+                        let b = &mut largest[i / s + bx * (j / s + by * (k / s))];
+                        *b = b.max(speed(i, j, k));
+                    }
+                }
+            }
+            let max = largest.iter().fold(0.0f32, |m, &x| m.max(x));
+            assert!(max > 0.0);
+            assert!(
+                (vol.max - max).abs() <= 1e-6 * max,
+                "{} against {max}",
+                vol.max
+            );
+            for (got, want) in vol.values.iter().zip(&largest) {
+                let want = 255.0 * (want / max).sqrt();
+                assert!(
+                    (*got as f32 - want).abs() <= 0.5 + 1e-3,
+                    "{got} against {want}"
+                );
+            }
+            assert_eq!(*vol.values.iter().max().unwrap(), 255);
+            assert!(vol.clip > 0.0 && vol.clip <= vol.max);
+        }
+        // The scale doesn't fall below a fifth of the largest it has had, as the waves leave.
+        let loud = v.volume(usize::MAX).unwrap().clip;
+        v.advance(10_000, None).unwrap();
+        let later = v.volume(usize::MAX).unwrap();
+        assert!(
+            later.clip >= CLIP_MEMORY * loud,
+            "{} against {loud}",
+            later.clip
+        );
+    }
+
     /// The peak after a chunk is the solver's.
     #[test]
     fn reports_the_peak_velocity() {
@@ -1315,7 +1510,8 @@ mod tests {
     }
 
     /// How long a section of a 200 × 200 × 150 grid takes a node at a time and from the
-    /// weights of its rows and columns, and the model under it once and kept: `cargo test
+    /// weights of its rows and columns, the model under it once and kept, and the grid's
+    /// volume of |v|: `cargo test
     /// --release --lib -- --ignored --nocapture slices_cheaply`.
     #[test]
     #[ignore]
@@ -1370,6 +1566,11 @@ mod tests {
         println!(
             "its model: {first:.2} ms worked out, {kept:.4} ms kept; the picture {section:.2} ms"
         );
+        let volume = time(&mut || {
+            std::hint::black_box(v.volume(VOLUME_BLOCKS).unwrap());
+        });
+        let (stride, shape) = volume_blocks(v.sim.solver.grid.n, VOLUME_BLOCKS);
+        println!("|v| in {shape:?} blocks of {stride}³ nodes: {volume:.2} ms");
     }
 
     #[test]
