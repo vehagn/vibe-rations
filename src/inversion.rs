@@ -38,6 +38,7 @@ use crate::model::Model;
 use crate::npy;
 use crate::shots::{Pace, ShotGradient, Worker, spread};
 use crate::simulation::{Simulation, stable_dt, timing};
+use crate::solver::Solver;
 
 /// The limited-memory BFGS approximation of the inverse Hessian: the last few changes of the
 /// unknowns (s) and of the gradient (y).
@@ -738,153 +739,24 @@ impl Inversion {
         );
         let stages = check_settings(settings, cfg.sources.len())?;
 
-        // Hold the operator, the time step and the layers at the starting model's. Optimised
-        // coefficients follow the model's slowest wave unless pinned; pin them where the start
-        // puts them (the band is capped at 0.9π, which 2/0.9 points per wavelength gives).
-        let mut fixed = cfg.clone();
-        if cfg.scheme.coefficients == Coefficients::Optimised && cfg.scheme.optimised_for.is_none()
-        {
-            let unpinned = Simulation::with_model(cfg, start.clone())?;
-            fixed.scheme.optimised_for = Some(unpinned.info.points_per_wavelength.max(2.0 / 0.9));
-        }
-        let first = Simulation::with_model(&fixed, start.clone())?;
+        let (fixed, first) = fixed_operator(cfg, &start)?;
         let dt = first.solver.dt();
-        fixed.time.dt = Some(dt);
-        fixed.time.courant = None;
-        fixed.boundary.pml_vp_max = Some(
-            cfg.boundary
-                .pml_vp_max
-                .unwrap_or_else(|| start.vp_range()[1]),
-        );
         let source_frequency = Measure::source_frequency(cfg)?;
         let measure = Measure::of(&stages[0], settings, source_frequency);
-        let mut shots = Vec::with_capacity(cfg.sources.len());
-        for (s, observed) in observed.into_iter().enumerate() {
-            let config = fixed.shot(s)?;
-            let sim = Simulation::with_model(&config, start.clone())?;
-            let r = &sim.receivers;
-            observed.check(&sim).with_context(|| format!("shot {s}"))?;
-            let observed = Arc::new(observed.traces);
-            let (components, samples) = (r.components.clone(), r.samples);
-            let interval = sim.info.sample_interval;
-            let misfit = shot_misfit(
-                measure.clone(),
-                s,
-                &config,
-                &observed,
-                &components,
-                samples,
-                interval,
-            )
-            .with_context(|| format!("shot {s}"))?;
-            shots.push(Shot {
-                index: s,
-                config,
-                observed,
-                misfit,
-                components,
-                samples,
-                interval,
-            });
-        }
+        let shots = set_up_shots(&fixed, &start, observed, &measure)?;
         // Every stage's filter must suit the traces before the first one starts.
         for stage in &stages[1..] {
             shots[0].measured(Measure::of(stage, settings, source_frequency))?;
         }
 
-        // The nodes each parameter may change at.
-        let g = start.grid;
-        let [nx, ny, nz] = g.n;
-        let fixed_depth = settings.fixed_above.unwrap_or(f64::NEG_INFINITY);
-        let fixed_bottom = settings.fixed_below.unwrap_or(f64::INFINITY);
-        let mut free = Vec::new();
-        for &p in &settings.parameters {
-            let mut nodes = Vec::new();
-            for k in 0..nz {
-                let z = (k as f64) * g.h[2];
-                if z < fixed_depth || z >= fixed_bottom {
-                    continue;
-                }
-                for j in 0..ny {
-                    for i in 0..nx {
-                        let n = g.interior_idx(i, j, k);
-                        if !first.solver.in_layers([i, j, k])
-                            && !(p == Parameter::Vs && start.vs[n] == 0.0)
-                        {
-                            nodes.push(n);
-                        }
-                    }
-                }
-            }
-            ensure!(!nodes.is_empty(), "no node is free to change {}", p.name());
-            free.push((p, nodes));
-        }
+        let free = free_nodes(settings, &start, &first.solver)?;
 
         // Bounds; vp also below what the time step allows with this operator (with a margin
         // for rounding).
-        let vp_limit = 0.999 * stable_dt(&g, 1.0, first.solver.stencil()) / dt;
+        let vp_limit = 0.999 * stable_dt(&start.grid, 1.0, first.solver.stencil()) / dt;
         // Its memory would only add to the first gradient run's.
         drop(first);
-        let around = |range: [f64; 2]| [0.5 * range[0], 2.0 * range[1]];
-        let smallest_vs = start
-            .vs
-            .iter()
-            .filter(|&&v| v > 0.0)
-            .fold(f64::INFINITY, |m, &v| m.min(v as f64));
-        let mut bounds = Vec::with_capacity(free.len());
-        for (p, nodes) in &free {
-            let [lo, hi] = match p {
-                Parameter::Vp => settings
-                    .vp_range
-                    .unwrap_or_else(|| around(start.vp_range())),
-                Parameter::Vs => settings
-                    .vs_range
-                    .unwrap_or_else(|| [0.5 * smallest_vs, 2.0 * start.vs_range()[1]]),
-                Parameter::Rho => settings
-                    .rho_range
-                    .unwrap_or_else(|| around(start.rho_range())),
-            };
-            ensure!(
-                lo >= 0.0 && lo < hi,
-                "the {} range [{lo}, {hi}] is empty",
-                p.name()
-            );
-            let hi = if *p == Parameter::Vp {
-                ensure!(
-                    lo < vp_limit,
-                    "vp_range starts at {lo} m/s, above the {vp_limit:.0} m/s the time step allows"
-                );
-                hi.min(vp_limit)
-            } else {
-                hi
-            };
-            let values = start.values(*p);
-            // A little slack: the default vp limit sits 0.1% below the stability limit.
-            if let Some(&n) = nodes.iter().find(|&&n| {
-                let v = values[n] as f64;
-                v < lo * (1.0 - 1e-6) || v > hi * (1.0 + 2e-3)
-            }) {
-                bail!(
-                    "the starting model's {} at node {n} ({}) is outside [{lo}, {hi}]",
-                    p.name(),
-                    values[n]
-                );
-            }
-            bounds.push([lo, hi]);
-        }
-        // λ ≥ 0 (vs ≤ vp/√2) is a bound too: the start must keep it where either is free.
-        for (p, nodes) in &free {
-            if matches!(p, Parameter::Vp | Parameter::Vs)
-                && let Some(&n) = nodes.iter().find(|&&n| {
-                    2.0 * (start.vs[n] as f64).powi(2) > (start.vp[n] as f64).powi(2) * (1.0 + 1e-6)
-                })
-            {
-                bail!(
-                    "the starting model has vs > vp/√2 (λ < 0) at node {n}, which the \
-                     inversion's bounds exclude"
-                );
-            }
-        }
+        let bounds = bounds(settings, &start, &free, vp_limit)?;
 
         let n: usize = free.iter().map(|(_, nodes)| nodes.len()).sum();
         let mut inversion = Self {
@@ -1826,6 +1698,174 @@ impl Inversion {
         )?;
         Ok(())
     }
+}
+
+/// The run `cfg` describes with its operator, time step and layers held at the starting
+/// model `start`'s, and that run set up on `start`.
+fn fixed_operator(cfg: &Config, start: &Model) -> Result<(Config, Simulation)> {
+    // Optimised coefficients follow the model's slowest wave unless pinned; pin them where
+    // the start puts them (the band is capped at 0.9π, which 2/0.9 points per wavelength gives).
+    let mut fixed = cfg.clone();
+    if cfg.scheme.coefficients == Coefficients::Optimised && cfg.scheme.optimised_for.is_none() {
+        let unpinned = Simulation::with_model(cfg, start.clone())?;
+        fixed.scheme.optimised_for = Some(unpinned.info.points_per_wavelength.max(2.0 / 0.9));
+    }
+    let first = Simulation::with_model(&fixed, start.clone())?;
+    let dt = first.solver.dt();
+    fixed.time.dt = Some(dt);
+    fixed.time.courant = None;
+    fixed.boundary.pml_vp_max = Some(
+        cfg.boundary
+            .pml_vp_max
+            .unwrap_or_else(|| start.vp_range()[1]),
+    );
+    Ok((fixed, first))
+}
+
+/// Each shot of the run `fixed` on the starting model `start`, against its `observed` traces
+/// as `measure` measures the misfit.
+fn set_up_shots(
+    fixed: &Config,
+    start: &Model,
+    observed: Vec<Observed>,
+    measure: &Measure,
+) -> Result<Vec<Shot>> {
+    let mut shots = Vec::with_capacity(observed.len());
+    for (s, observed) in observed.into_iter().enumerate() {
+        let config = fixed.shot(s)?;
+        let sim = Simulation::with_model(&config, start.clone())?;
+        let r = &sim.receivers;
+        observed.check(&sim).with_context(|| format!("shot {s}"))?;
+        let observed = Arc::new(observed.traces);
+        let (components, samples) = (r.components.clone(), r.samples);
+        let interval = sim.info.sample_interval;
+        let misfit = shot_misfit(
+            measure.clone(),
+            s,
+            &config,
+            &observed,
+            &components,
+            samples,
+            interval,
+        )
+        .with_context(|| format!("shot {s}"))?;
+        shots.push(Shot {
+            index: s,
+            config,
+            observed,
+            misfit,
+            components,
+            samples,
+            interval,
+        });
+    }
+    Ok(shots)
+}
+
+/// The nodes each of `settings`'s parameters may change at, outside the layers of `solver`
+/// (set up on `start`) and between the fixed depths; vs not where `start` is fluid.
+fn free_nodes(
+    settings: &InversionConfig,
+    start: &Model,
+    solver: &Solver,
+) -> Result<Vec<(Parameter, Vec<usize>)>> {
+    // The nodes each parameter may change at.
+    let g = start.grid;
+    let [nx, ny, nz] = g.n;
+    let fixed_depth = settings.fixed_above.unwrap_or(f64::NEG_INFINITY);
+    let fixed_bottom = settings.fixed_below.unwrap_or(f64::INFINITY);
+    let mut free = Vec::new();
+    for &p in &settings.parameters {
+        let mut nodes = Vec::new();
+        for k in 0..nz {
+            let z = (k as f64) * g.h[2];
+            if z < fixed_depth || z >= fixed_bottom {
+                continue;
+            }
+            for j in 0..ny {
+                for i in 0..nx {
+                    let n = g.interior_idx(i, j, k);
+                    if !solver.in_layers([i, j, k]) && !(p == Parameter::Vs && start.vs[n] == 0.0) {
+                        nodes.push(n);
+                    }
+                }
+            }
+        }
+        ensure!(!nodes.is_empty(), "no node is free to change {}", p.name());
+        free.push((p, nodes));
+    }
+    Ok(free)
+}
+
+/// Each free parameter's bounds, from `settings` or around `start`'s values, with vp's below
+/// `vp_limit`; the start must lie within them and keep λ ≥ 0 where vp or vs is free.
+fn bounds(
+    settings: &InversionConfig,
+    start: &Model,
+    free: &[(Parameter, Vec<usize>)],
+    vp_limit: f64,
+) -> Result<Vec<[f64; 2]>> {
+    let around = |range: [f64; 2]| [0.5 * range[0], 2.0 * range[1]];
+    let smallest_vs = start
+        .vs
+        .iter()
+        .filter(|&&v| v > 0.0)
+        .fold(f64::INFINITY, |m, &v| m.min(v as f64));
+    let mut bounds = Vec::with_capacity(free.len());
+    for (p, nodes) in free {
+        let [lo, hi] = match p {
+            Parameter::Vp => settings
+                .vp_range
+                .unwrap_or_else(|| around(start.vp_range())),
+            Parameter::Vs => settings
+                .vs_range
+                .unwrap_or_else(|| [0.5 * smallest_vs, 2.0 * start.vs_range()[1]]),
+            Parameter::Rho => settings
+                .rho_range
+                .unwrap_or_else(|| around(start.rho_range())),
+        };
+        ensure!(
+            lo >= 0.0 && lo < hi,
+            "the {} range [{lo}, {hi}] is empty",
+            p.name()
+        );
+        let hi = if *p == Parameter::Vp {
+            ensure!(
+                lo < vp_limit,
+                "vp_range starts at {lo} m/s, above the {vp_limit:.0} m/s the time step allows"
+            );
+            hi.min(vp_limit)
+        } else {
+            hi
+        };
+        let values = start.values(*p);
+        // A little slack: the default vp limit sits 0.1% below the stability limit.
+        if let Some(&n) = nodes.iter().find(|&&n| {
+            let v = values[n] as f64;
+            v < lo * (1.0 - 1e-6) || v > hi * (1.0 + 2e-3)
+        }) {
+            bail!(
+                "the starting model's {} at node {n} ({}) is outside [{lo}, {hi}]",
+                p.name(),
+                values[n]
+            );
+        }
+        bounds.push([lo, hi]);
+    }
+    // λ ≥ 0 (vs ≤ vp/√2) is a bound too: the start must keep it where either is free.
+    for (p, nodes) in free {
+        if matches!(p, Parameter::Vp | Parameter::Vs)
+            && let Some(&n) = nodes.iter().find(|&&n| {
+                2.0 * (start.vs[n] as f64).powi(2) > (start.vp[n] as f64).powi(2) * (1.0 + 1e-6)
+            })
+        {
+            bail!(
+                "the starting model has vs > vp/√2 (λ < 0) at node {n}, which the \
+                 inversion's bounds exclude"
+            );
+        }
+    }
+    Ok(bounds)
 }
 
 /// The misfit `measure` sets up for shot `shot`, run as `config` says, with the receivers'
