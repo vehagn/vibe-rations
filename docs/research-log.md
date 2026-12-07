@@ -6817,7 +6817,7 @@ geometry: each cell's exact share, or the band-limited step that flat layers get
 **Method** (`tests/staircase.rs`, `tests/staircase/mlaa.rs`, `just staircase`). Three surveys in
 2D, each against a far finer grid.
 
-- *A planar interface* dipping 0–45°: `common::plane`'s media (mild), or its upper medium on
+- *A planar interface* dipping 0–45° (2.5° steps to 10°): `common::plane`'s media (mild), or its upper medium on
   rock ($v_p$ 4500, $v_s$ 2600, $\rho$ 2600 kg/m³, compliances 6.6 times smaller: strong). A
   line force along the normal, 500 m above it, 10 Hz Ricker delayed $1.6/f_0$; 41
   two-component receivers on each of two lines parallel to the interface, 300 m above and
@@ -6842,50 +6842,64 @@ field, the run less the background's alone on the same grid, which takes the dir
 own error out; for Marmousi2 it is of the whole traces.
 
 **Results.** The references hold: cell shares at 1.25 m agree with the band-limited step
-there to 0.15–0.28% (plane) and 0.06–0.13% (disk), and the step at 2.5 m is within
-0.37–1.18% and 0.13–0.35%. Marmousi2's cell averages at 5 m are within 2.3% of 2.5 m.
+there to 0.15–0.28% (plane, mild), 0.4–1.3% (plane, strong) and 0.06–0.13% (disk), and the
+step at 2.5 m is within 0.37–1.18% and 0.13–0.35%. Marmousi2's cell averages at 5 m are within 2.3% of 2.5 m.
 
 The plane, mild contrast, the reflected field (upper line):
 
 | Dip | 10 m: node | MLAA 2018 | MLAA | cell | band | 5 m: node | MLAA | cell | band |
 |---|---|---|---|---|---|---|---|---|---|
 | 0° | 18.2% | 18.2% | 18.2% | 7.5% | 5.3% | 4.4% | 4.4% | 2.0% | 2.4% |
+| 2.5° | 24.1% | 23.4% | 8.6% | 8.6% | 5.9% | 11.8% | 3.5% | 3.3% | 2.0% |
+| 5° | 24.1% | 22.7% | 8.9% | 8.6% | 6.0% | 11.3% | 3.3% | 3.3% | 2.1% |
+| 7.5° | 24.7% | 22.8% | 9.0% | 8.7% | 6.0% | 5.1% | 3.4% | 3.1% | 2.1% |
 | 10° | 23.5% | 20.2% | 9.8% | 8.6% | 6.0% | 3.3% | 3.8% | 3.2% | 2.2% |
 | 20° | 11.9% | 11.6% | 11.6% | 8.9% | 6.5% | 4.7% | 4.9% | 3.6% | 2.6% |
 | 30° | 14.6% | 14.3% | 14.3% | 10.1% | 7.8% | 4.4% | 5.0% | 4.0% | 3.1% |
 | 45° | 15.8% | 18.1% | 18.1% | 10.9% | 8.9% | 3.6% | 4.2% | 4.3% | 3.5% |
 
-The same, strong contrast (three dips):
+The same, strong contrast (six dips):
 
 | Dip | 10 m: node | MLAA 2018 | MLAA | cell | band | 5 m: node | MLAA | cell | band |
 |---|---|---|---|---|---|---|---|---|---|
 | 0° | 19.9% | 19.9% | 19.9% | 8.3% | 4.4% | 4.8% | 4.8% | 4.6% | 4.0% |
+| 2.5° | 24.2% | 23.7% | 11.5% | 11.7% | 6.2% | 11.7% | 5.8% | 5.7% | 2.9% |
+| 5° | 23.7% | 22.8% | 12.4% | 12.2% | 7.4% | 6.7% | 5.8% | 5.6% | 2.1% |
+| 7.5° | 20.1% | 18.9% | 12.8% | 12.4% | 7.3% | 3.3% | 5.7% | 5.6% | 1.9% |
 | 10° | 15.3% | 17.5% | 13.8% | 12.3% | 7.1% | 3.7% | 6.3% | 5.7% | 2.2% |
 | 30° | 15.1% | 16.9% | 16.9% | 14.2% | 10.9% | 5.8% | 7.4% | 6.9% | 5.1% |
 
 Against the cell shares at 1.25 m as the reference instead, every misfit moves by at most
-1.1 points (0.4 at the mild contrast) and no order changes.
+1.2 points (0.4 at the mild contrast), and only near-ties (within 0.1 points) change order.
 
 The transmitted field's misfits are a tenth of these, in the same order.
 
-- The stairs cost most where their steps are about a wavelength long. At 10° on 10 m each
-  step is 57 m, about the S wavelength at the band's top, and each diffracts (23.5%). From
-  20° the steps are shorter than a wavelength and act together as a smooth layer (12–16%).
+- The stairs cost most where their steps are a wavelength long or longer. On 10 m every dip
+  from 2.5° to 10° (steps of 57–229 m, the S wavelength at the band's top 46 m) gives
+  23.5–24.7% at the mild contrast (15–24% at the strong). On 5 m the steps are half as long and the cost falls between 5° and 7.5° (57 and
+  38 m): 11–12% at 2.5–5°, 3–7% from 7.5°. Shorter steps act together as a smooth layer
+  (12–16% on 10 m from 20°).
   Flat, or at 45°, the stairs are regular and put the interface in the wrong place: its
   reflection comes 2.0 and 1.2 ms late on 10 m (flat, it acts midway between the nodes, 2 m
   below where it lies, as "A planar interface" found).
-- MLAA helps only at the shallow dip: 23.5% to 9.8% at 10° on 10 m, close to the exact
-  shares' 8.6%. Elsewhere it changes nothing (it keeps flat edges; 20–30°) or makes things
-  worse: 15.8% to 18.1% at 45°, and on 5 m by up to 0.6 points. With the 2018 limits the 10°
-  steps stay stairs (20.2%), and on 5 m the partial blend is worse than none (6.0% against
-  3.3%). Its shares are close to the exact ones (an rms error of 0.02–0.09 of a cell at
+- MLAA helps only at shallow dips, and only without the 2018 code's limit on a step's
+  length. A step is $1/\tan\theta$ cells long whatever the spacing: 5–6 cells at 10°, 11 at
+  5°, 23 at 2.5°. Below 10° the limit of five cells leaves the stairs as they are (within
+  1–2 points of them), and without it MLAA gives what the exact shares give, to 0.5 points:
+  24% to 9% on 10 m, 5–12% to 3.3–3.5% on 5 m (mild). Elsewhere it changes nothing (it keeps
+  flat edges; 20–30°) or makes things worse: 15.8% to 18.1% at 45°, and on 5 m from 10° by up to
+  0.6 points. With the limit cutting through the 10° steps (runs of 5 and 6 cells), on 5 m the
+  partial blend is worse than none (6.0% against 3.3%). Its shares are close to the exact ones (an rms error of 0.02–0.09 of a cell at
   5–30°, against the stairs' 0.23–0.28: `staircase_shares_by_dip`), but that is not what the
   waves see: what is left repeats with the stairs and diffracts as they do.
-- At the strong contrast MLAA gains little even at 10° (15.3% to 13.8%), the 2018 version
-  loses (17.5%), and on 5 m both are worse than the stairs (6.3% against 3.7% at 10°). So are
-  the exact cell shares on 5 m at a dip (5.7% and 6.9% against 3.7% and 5.8%).
+- At the strong contrast MLAA halves the stairs' error on 10 m below 10° (24% to
+  11.5–12.8%) but gains little at 10° (15.3% to 13.8%), and the 2018 version loses there
+  (17.5%). On 5 m it helps at 2.5° (11.7% to 5.8%) and is worse than the stairs from 7.5°
+  (5.7% against 3.3%, and 6.3% against 3.7% at 10°). So are the exact cell shares on 5 m
+  (5.6–6.9% against 3.3–5.8%): averaging cells across that contrast costs more than the
+  stairs once the steps are short.
 - The band-limited step is the best at every dip on 10 m, 28–78% below the stairs at either
-  contrast, and on 5 m but for the mild flat interface (cell shares 2.0%) and 45°, where the
+  contrast and 31–46% below MLAA without the limit at the shallow dips, and on 5 m but for the mild flat interface (cell shares 2.0%) and 45°, where the
   stairs tie it. Along the normal or down the column makes no difference that matters (0.2
   points at most). At the strong contrast, which the solver's flat layers cell-average
   (`MAX_STIFFENING`), it still beats the cell shares at every dip, though its overshoot
@@ -6918,15 +6932,18 @@ Marmousi2, the whole traces:
 
 **Decision.** MLAA is not taken into the solver or `extrude`. Where the geometry is known, the
 band-limited step beats it at every dip and spacing tried; where a model is finer than the
-grid, cell averages beat it. It helps a model given at the grid's own spacing with shallow
-dips on a coarse grid (as the Gullfaks model is given), and nothing else. Spheres
+grid, cell averages beat it. It helps only a model given at the grid's own spacing (as the
+Gullfaks model is given) where it dips less than about 10°, where the stairs cost most, and
+only if a step may be as long as the stairs are: there it brings the stairs' error to the
+exact shares'. Spheres
 (`[[model.sphere]]`) are still sampled at the nodes. Band-limiting their edge as layers are
 would cut a sphere's scattered-field error 2.5–13 times (the disk), a change to `src` left for
 after the report's rerun. The same step along the normal would serve dipping layers.
 
-**Reproduce:** `just staircase` (about 3 hours on four cloud cores; one case of the plane
-takes about 10 minutes, `STAIRCASE_CONTRAST=mild STAIRCASE_DIPS=10 just staircase
-staircase_by_dip`). Marmousi2's test reads traces 4800–9600 of `just marmousi2`'s 1.25 m
+**Reproduce:** `just staircase` (about 3.5 hours on four cloud cores; one case of the plane
+takes 12–21 minutes, `STAIRCASE_CONTRAST=mild STAIRCASE_DIPS=10 just staircase
+staircase_by_dip`; `STAIRCASE_DIPS` takes any dips, and the default leaves out 2.5° and 7.5°,
+run on 7 December, two hours for both contrasts). Marmousi2's test reads traces 4800–9600 of `just marmousi2`'s 1.25 m
 SEG-Y files from `data/marmousi2-central/{vp,vs,density}_central.segy`.
 
 ## Open questions
