@@ -121,7 +121,7 @@ impl Map {
     /// How much lighter (positive) or darker (negative) the model makes a section where the
     /// wavefield is zero, per unit of 1 - shade: faster rock and the absorbing layers are
     /// darker on light maps and lighter on the dark one, so they stand out from its zero.
-    fn underlay(self) -> f32 {
+    pub fn underlay(self) -> f32 {
         match self {
             Map::Classic => -1.0,
             Map::Dark => 0.4,
