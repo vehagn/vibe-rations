@@ -68,7 +68,7 @@ use vibe_rations::born::Change;
 use vibe_rations::config::{Config, Parameter};
 use vibe_rations::gradient::gradient;
 use vibe_rations::hessian::{Block, hessian_block, hessian_product};
-use vibe_rations::inversion::{Inversion, Observed};
+use vibe_rations::inversion::{Compute, Inversion, Observed};
 use vibe_rations::model::Model;
 use vibe_rations::npy;
 use vibe_rations::simulation::Simulation;
@@ -457,11 +457,11 @@ fn setup(case: Case, residual: bool) -> Survey {
     // Twice: the first inversion only pins the shot's configuration, which then records the
     // observed traces.
     let first = vec![record(&cfg.shot(0).unwrap(), &start)];
-    let pinned = Inversion::new(&cfg, start.clone(), first, &settings).unwrap();
-    let observed = vec![record(&pinned.shots[0].config, &observed_in)];
-    let inv = Inversion::new(&cfg, start, observed, &settings).unwrap();
+    let pinned = Inversion::new(&cfg, start.clone(), first, &settings, Compute::Cpu).unwrap();
+    let observed = vec![record(&pinned.shots()[0].config, &observed_in)];
+    let inv = Inversion::new(&cfg, start, observed, &settings, Compute::Cpu).unwrap();
 
-    let g = inv.model.grid;
+    let g = inv.model().grid;
     let nearest = |p: [f64; 3]| {
         let c = g.coordinates(p).expect("on the grid");
         g.interior_idx(
@@ -475,7 +475,7 @@ fn setup(case: Case, residual: bool) -> Survey {
         .iter()
         .map(|&z| nearest(case.at(BOX / 2.0, z)))
         .collect();
-    let sim = Simulation::with_model(&inv.shots[0].config, inv.model.clone()).unwrap();
+    let sim = Simulation::with_model(&inv.shots()[0].config, inv.model().clone()).unwrap();
     // A stress sample follows its step: half a step after the velocities'.
     let times = sim
         .sample_times()
@@ -527,8 +527,8 @@ struct Column {
 
 /// H applied to a unit change of `p` at the node `node`: 1 m/s or 1 kg/m³.
 fn product(s: &Survey, p: Parameter, node: usize) -> Column {
-    let shot = &s.inv.shots[0];
-    let model = &s.inv.model;
+    let shot = &s.inv.shots()[0];
+    let model = s.inv.model();
     let n = model.grid.interior_len();
     let mut speeds = [vec![0.0; n], vec![0.0; n], vec![0.0; n]];
     speeds[p as usize][node] = 1.0;
@@ -615,9 +615,9 @@ fn gram<T: Copy + Into<f64> + Sync>(traces: &[Vec<T>]) -> Vec<f64> {
 /// A column of the Hessian from central differences of the gradient for steps of ±`step`
 /// and ±`step`/2 of `p` at the node, extrapolated (Richardson), on the column's nodes.
 fn difference_column(s: &Survey, p: Parameter, node: usize, step: f64) -> Vec<f64> {
-    let shot = &s.inv.shots[0];
+    let shot = &s.inv.shots()[0];
     let at = |e: f64| -> Vec<f64> {
-        let mut model = s.inv.model.clone();
+        let mut model = s.inv.model().clone();
         model.values_mut(p)[node] += e as f32;
         let mut sim = Simulation::with_model(&shot.config, model.clone()).unwrap();
         let run = gradient(&mut sim, |r| shot.misfit.evaluate(&r.traces), None).unwrap();
@@ -649,7 +649,7 @@ fn relative(a: &[f64], b: &[f64]) -> f64 {
 
 /// The traces of the survey's shot in `model`.
 fn record(s: &Survey, model: &Model) -> Vec<f32> {
-    let mut sim = Simulation::with_model(&s.inv.shots[0].config, model.clone()).unwrap();
+    let mut sim = Simulation::with_model(&s.inv.shots()[0].config, model.clone()).unwrap();
     sim.run(None, false).unwrap();
     sim.receivers.traces.swap_remove(0)
 }
@@ -658,7 +658,7 @@ fn record(s: &Survey, model: &Model) -> Vec<f32> {
 /// traces.
 fn forward_misfits(s: &Survey) -> (Vec<f64>, Vec<f32>) {
     let case = &s.case;
-    let traces = record(s, &s.inv.model);
+    let traces = record(s, s.inv.model());
     let medium = medium(case);
     let explosion = case.explosion();
     let samples = s.times.len();
@@ -730,7 +730,7 @@ fn exact_traces(s: &Survey) -> Vec<Vec<f64>> {
         .par_iter()
         .zip(&depths)
         .map(|(&node, &depth)| {
-            let y = node_position(&s.inv.model, node);
+            let y = node_position(s.inv.model(), node);
             let mut out = [(); 3].map(|_| vec![0.0; receivers.len() * samples]);
             if depth < case.exact_from {
                 return out;
@@ -789,8 +789,8 @@ fn gpu() -> Option<()> {
 /// run per column ([`hessian_block`]), `at_once` Born runs side by side on the CPU, one after
 /// another on a GPU.
 fn block(s: &Survey, at_once: usize) -> Block {
-    let shot = &s.inv.shots[0];
-    let mut sim = Simulation::with_model(&shot.config, s.inv.model.clone()).unwrap();
+    let shot = &s.inv.shots()[0];
+    let mut sim = Simulation::with_model(&shot.config, s.inv.model().clone()).unwrap();
     let adjoint_source = |r: &vibe_rations::receiver::Receivers| shot.misfit.evaluate(&r.traces);
     let curvature = |d: &[Vec<f32>]| shot.misfit.gauss_newton_source(d);
     #[cfg(unix)]
@@ -829,7 +829,7 @@ struct BlockMatrices {
 
 impl BlockMatrices {
     fn of(s: &Survey, b: &Block) -> Self {
-        let model = &s.inv.model;
+        let model = s.inv.model();
         let side = b.side();
         let hessian = b.velocities(model);
         let gauss_newton = b.in_velocities(model, &b.gauss_newton);
@@ -882,7 +882,7 @@ impl BlockMatrices {
 
 /// The Born traces of the block's columns in vp, vs and ρ, in double precision.
 fn born_traces(s: &Survey, b: &Block) -> Vec<Vec<f64>> {
-    b.jacobian_in_velocities(&s.inv.model)
+    b.jacobian_in_velocities(s.inv.model())
         .iter()
         .map(|components| components[0].iter().map(|&v| v as f64).collect())
         .collect()
@@ -924,7 +924,7 @@ fn run(case: Case, at_once: usize) {
     );
     let m = BlockMatrices::of(&s, &b);
     m.write(&dir);
-    let model = &s.inv.model;
+    let model = s.inv.model();
     let g = b.gradient.velocities(model);
     let on_column: Vec<f64> = g
         .iter()
@@ -1329,8 +1329,8 @@ fn trials_report() {
 fn differenced(case: Case) {
     let s = setup(case, true);
     let n = s.column.len();
-    let shot = &s.inv.shots[0];
-    let base = record(&s, &s.inv.model);
+    let shot = &s.inv.shots()[0];
+    let base = record(&s, s.inv.model());
     let gradient_of = |model: &Model| -> Vec<f64> {
         let mut sim = Simulation::with_model(&shot.config, model.clone()).unwrap();
         let run = gradient(&mut sim, |r| shot.misfit.evaluate(&r.traces), None).unwrap();
@@ -1340,7 +1340,7 @@ fn differenced(case: Case) {
             .flat_map(|k| s.column.iter().map(|&m| k[m]))
             .collect()
     };
-    let gradient_base = gradient_of(&s.inv.model);
+    let gradient_base = gradient_of(s.inv.model());
     println!(
         "{}: one-sided differences of whole runs against the exact Born traces and columns",
         case.name
@@ -1352,7 +1352,7 @@ fn differenced(case: Case) {
         let column = &exact.kernels[..3 * n];
         let born: Vec<f64> = exact.born.iter().map(|&v| v as f64).collect();
         for step in [100.0, 50.0, 5.0, 0.5, 0.05] {
-            let mut model = s.inv.model.clone();
+            let mut model = s.inv.model().clone();
             model.values_mut(p)[node] += step as f32;
             let traces: Vec<f64> = record(&s, &model)
                 .iter()
@@ -1459,8 +1459,8 @@ fn products(case: Case) {
     let m = BlockMatrices::read(&dir);
     let n = s.column.len();
     let side = 3 * n;
-    let model = &s.inv.model;
-    let shot = &s.inv.shots[0];
+    let model = s.inv.model();
+    let shot = &s.inv.shots()[0];
     let j = case.row();
     println!("the block against whole products, ‖difference‖ / ‖the product's column‖:");
     for (p, c) in sampled(n) {
@@ -1612,7 +1612,7 @@ fn coarse_without_residual() {
 /// vᵀHv without the Hessian, and positive multiples a line search.
 fn along(case: Case) {
     let s = setup(case, true);
-    let shot = &s.inv.shots[0];
+    let shot = &s.inv.shots()[0];
     let n = s.column.len();
     let dir = case.dir().join("directions");
     let mut files: Vec<PathBuf> = fs::read_dir(&dir)
@@ -1627,7 +1627,7 @@ fn along(case: Case) {
         let misfits: Vec<f64> = ALONG
             .iter()
             .map(|&t| {
-                let mut model = s.inv.model.clone();
+                let mut model = s.inv.model().clone();
                 for p in Parameter::ALL {
                     let values = model.values_mut(p);
                     for (c, &node) in s.column.iter().enumerate() {
@@ -1688,8 +1688,8 @@ fn towards(case: Case) {
     let s = setup(case, true);
     let dir = case.dir().join("towards");
     fs::create_dir_all(&dir).unwrap();
-    let shot = &s.inv.shots[0];
-    let model = &s.inv.model;
+    let shot = &s.inv.shots()[0];
+    let model = s.inv.model();
     let target = truth(&case, model);
     let mut sim = Simulation::with_model(&shot.config, model.clone()).unwrap();
     let g = gradient(&mut sim, |r| shot.misfit.evaluate(&r.traces), None)

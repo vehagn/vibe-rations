@@ -51,7 +51,7 @@ use std::time::Instant;
 
 use vibe_rations::config::{Config, MuteConfig};
 use vibe_rations::gradient::{Strategy, balancing_weights, gradient_with, l2_misfit};
-use vibe_rations::inversion::{Inversion, Observed};
+use vibe_rations::inversion::{Compute, Inversion, Observed};
 use vibe_rations::misfit::{mute_weight, offsets};
 use vibe_rations::model::Model;
 use vibe_rations::receiver::Receivers;
@@ -942,10 +942,17 @@ fn invert(name: &str, case: &Case) {
     let start = case.model(&case.start);
     let truth = case.model(&case.truth);
     let settings = case.start.inversion.clone().unwrap();
-    let mut inv = Inversion::new(&case.start, start.clone(), observed.clone(), &settings).unwrap();
+    let mut inv = Inversion::new(
+        &case.start,
+        start.clone(),
+        observed.clone(),
+        &settings,
+        Compute::Cpu,
+    )
+    .unwrap();
     // The balanced L2 misfit of a model over every shot: one scale for every variant. The
     // shots as the inversion runs them (its time step, layers and operator).
-    let shots: Vec<Config> = inv.shots.iter().map(|s| s.config.clone()).collect();
+    let shots: Vec<Config> = inv.shots().iter().map(|s| s.config.clone()).collect();
     let l2 = |m: &Model| -> f64 {
         observed
             .iter()
@@ -989,9 +996,9 @@ fn invert(name: &str, case: &Case) {
                     if i % 5 == 0 && i < stage.iterations {
                         println!(
                             "{name}: after iteration {iterations}: L2 {:.1}% of the start's",
-                            100.0 * l2(&inv.model) / first
+                            100.0 * l2(inv.model()) / first
                         );
-                        print_bands(name, case, &inv.model, &start, &truth);
+                        print_bands(name, case, inv.model(), &start, &truth);
                     }
                 }
                 None => {
@@ -1012,10 +1019,10 @@ fn invert(name: &str, case: &Case) {
             } else {
                 String::new()
             },
-            100.0 * l2(&inv.model) / first
+            100.0 * l2(inv.model()) / first
         );
-        print_bands(name, case, &inv.model, &start, &truth);
-        write_model(&out.join(format!("stage-{s}")), &inv.model);
+        print_bands(name, case, inv.model(), &start, &truth);
+        write_model(&out.join(format!("stage-{s}")), inv.model());
     }
     println!("{name}: {:.0} s in all", t.elapsed().as_secs_f64());
 }

@@ -555,9 +555,9 @@ pub enum Compute {
 }
 
 pub struct Inversion {
-    pub shots: Vec<Shot>,
+    shots: Vec<Shot>,
     /// The model as it now stands.
-    pub model: Model,
+    model: Model,
     start: Model,
     /// The inverted parameters and, for each, the nodes (interior indices) it may change at.
     free: Vec<(Parameter, Vec<usize>)>,
@@ -569,7 +569,7 @@ pub struct Inversion {
     /// The sources' dominant frequency, Hz: the phase misfit's scale on unfiltered traces.
     source_frequency: f64,
     /// The misfit at the start of each stage begun, as that stage measures it.
-    pub stage_misfits: Vec<f64>,
+    stage_misfits: Vec<f64>,
     settings: InversionConfig,
     /// The water level of the illumination, if the inversion divides by it.
     water_level: Option<f64>,
@@ -588,11 +588,11 @@ pub struct Inversion {
     misfit: f64,
     g: Vec<f64>,
     /// Iterations done.
-    pub iteration: usize,
-    pub history: Vec<Iteration>,
+    iteration: usize,
+    history: Vec<Iteration>,
     /// The most memory held at once so far, counted from the arrays
     /// ([`crate::memory::Plan::inversion_memory`] works it out beforehand).
-    pub memory_bytes: usize,
+    memory_bytes: usize,
     /// Where the runs step, and the device's name if not on the CPU.
     compute: Compute,
     device: Option<String>,
@@ -666,26 +666,32 @@ pub(crate) fn check_settings(
     Ok(stages)
 }
 
+/// Where an inversion's forward and gradient runs step: on `compute`, with `others` taking
+/// shots beside it, each the next shot whenever it is free ([`crate::shots`]). Every gradient
+/// run then replays checkpoints, and the results are those on `compute` alone, bit for bit,
+/// as far as the workers set runs up alike. The Hessian's products and probes and the
+/// receivers' runs stay on `compute`. The default is this machine's CPU alone.
+#[derive(Default)]
+pub struct Placement {
+    pub compute: Compute,
+    pub others: Vec<Worker>,
+}
+
+impl From<Compute> for Placement {
+    /// On `compute` alone.
+    fn from(compute: Compute) -> Self {
+        Self {
+            compute,
+            others: Vec::new(),
+        }
+    }
+}
+
 impl Inversion {
     /// Sets up an inversion from a configuration with an `[inversion]` section, its own
-    /// model to start from and the observed traces under `base`, as `invert` does.
-    pub fn from_config(cfg: &Config, base: &Path) -> Result<Self> {
-        Self::from_config_on(cfg, base, Compute::Cpu)
-    }
-
-    /// [`Inversion::from_config`], its runs stepping where `compute` says.
-    pub fn from_config_on(cfg: &Config, base: &Path, compute: Compute) -> Result<Self> {
-        Self::from_config_spread(cfg, base, compute, Vec::new())
-    }
-
-    /// [`Inversion::from_config_on`], with `others` taking shots of the forward and
-    /// gradient runs alongside `compute` ([`Inversion::new_spread`]).
-    pub fn from_config_spread(
-        cfg: &Config,
-        base: &Path,
-        compute: Compute,
-        others: Vec<Worker>,
-    ) -> Result<Self> {
+    /// model to start from and the observed traces under `base`, as `invert` does, its runs
+    /// stepping where `placement` says (a [`Compute`] alone, or a [`Placement`] with workers).
+    pub fn from_config(cfg: &Config, base: &Path, placement: impl Into<Placement>) -> Result<Self> {
         let settings = cfg
             .inversion
             .clone()
@@ -704,44 +710,20 @@ impl Inversion {
                 Observed::load(cfg, &shot)
             })
             .collect::<Result<Vec<_>>>()?;
-        Self::new_spread(cfg, model, observed, &settings, compute, others)
+        Self::new(cfg, model, observed, &settings, placement)
     }
 
     /// Sets up an inversion of `start` against `observed` traces, one set per source of `cfg`
-    /// (each source a shot).
+    /// (each source a shot), its runs stepping where `placement` says (a [`Compute`] alone,
+    /// or a [`Placement`] with workers).
     pub fn new(
         cfg: &Config,
         start: Model,
         observed: Vec<Observed>,
         settings: &InversionConfig,
+        placement: impl Into<Placement>,
     ) -> Result<Self> {
-        Self::new_on(cfg, start, observed, settings, Compute::Cpu)
-    }
-
-    /// [`Inversion::new`], its runs stepping where `compute` says.
-    pub fn new_on(
-        cfg: &Config,
-        start: Model,
-        observed: Vec<Observed>,
-        settings: &InversionConfig,
-        compute: Compute,
-    ) -> Result<Self> {
-        Self::new_spread(cfg, start, observed, settings, compute, Vec::new())
-    }
-
-    /// [`Inversion::new_on`], with `others` taking shots of the forward and gradient runs
-    /// alongside `compute`, each the next shot whenever it is free, every gradient run then
-    /// replaying checkpoints. The results are those on `compute` alone, bit for bit, as far
-    /// as the workers set runs up alike. The Hessian's products and probes and the
-    /// receivers' runs stay on `compute`.
-    pub fn new_spread(
-        cfg: &Config,
-        start: Model,
-        observed: Vec<Observed>,
-        settings: &InversionConfig,
-        compute: Compute,
-        others: Vec<Worker>,
-    ) -> Result<Self> {
+        let Placement { compute, others } = placement.into();
         // Open the device once first, so that a machine without one fails before the work.
         let device = match compute {
             Compute::Cpu => None,
@@ -945,6 +927,37 @@ impl Inversion {
         };
         inversion.start_stage()?;
         Ok(inversion)
+    }
+
+    /// The shots, one per source.
+    pub fn shots(&self) -> &[Shot] {
+        &self.shots
+    }
+
+    /// The model as it now stands.
+    pub fn model(&self) -> &Model {
+        &self.model
+    }
+
+    /// The misfit at the start of each stage begun, as that stage measures it.
+    pub fn stage_misfits(&self) -> &[f64] {
+        &self.stage_misfits
+    }
+
+    /// Iterations done.
+    pub fn iteration(&self) -> usize {
+        self.iteration
+    }
+
+    /// Each iteration's record.
+    pub fn history(&self) -> &[Iteration] {
+        &self.history
+    }
+
+    /// The most memory held at once so far, counted from the arrays
+    /// ([`crate::memory::Plan::inversion_memory`] works it out beforehand).
+    pub fn memory_bytes(&self) -> usize {
+        self.memory_bytes
     }
 
     /// The device the runs step on, if not the CPU: its name.
@@ -2450,7 +2463,13 @@ mod tests {
 
     fn setup(cfg: &Config) -> Result<Inversion> {
         let settings = cfg.inversion.clone().unwrap();
-        Inversion::new(cfg, start(cfg), vec![recorded(cfg)], &settings)
+        Inversion::new(
+            cfg,
+            start(cfg),
+            vec![recorded(cfg)],
+            &settings,
+            Compute::Cpu,
+        )
     }
 
     /// vs stays zero in a water layer; the time step and the layers are fixed at the start's;
@@ -2506,7 +2525,14 @@ mod tests {
         let cfg = survey(SOLID, r#"parameters = ["vs"]"#);
         let truth = survey(&SOLID.replace("1300.0", "1350.0"), "");
         let settings = cfg.inversion.clone().unwrap();
-        let inv = Inversion::new(&cfg, start(&cfg), vec![recorded(&truth)], &settings).unwrap();
+        let inv = Inversion::new(
+            &cfg,
+            start(&cfg),
+            vec![recorded(&truth)],
+            &settings,
+            Compute::Cpu,
+        )
+        .unwrap();
         let g = inv.gradient_of(Parameter::Vs).unwrap();
         assert_eq!(g.len(), inv.model.grid.interior_len());
         let (_, nodes) = &inv.free[0];
@@ -2541,7 +2567,7 @@ mod tests {
         }
         let settings = cfg.inversion.clone().unwrap();
         let on = |compute| {
-            Inversion::new_on(
+            Inversion::new(
                 &cfg,
                 model.clone(),
                 vec![recorded(&cfg)],
@@ -2592,7 +2618,7 @@ mod tests {
                 &format!("parameters = [\"vp\", \"vs\"]\n{extra}"),
             );
             let settings = cfg.inversion.clone().unwrap();
-            let mut inv = Inversion::new_on(
+            let mut inv = Inversion::new(
                 &cfg,
                 start(&cfg),
                 vec![recorded(&truth)],
@@ -2684,9 +2710,14 @@ mod tests {
                 &format!("parameters = [\"vp\", \"vs\"]\n{extra}"),
             );
             let settings = cfg.inversion.clone().unwrap();
-            let mut inv =
-                Inversion::new_spread(&cfg, start(&cfg), observed(), &settings, compute, others)
-                    .unwrap();
+            let mut inv = Inversion::new(
+                &cfg,
+                start(&cfg),
+                observed(),
+                &settings,
+                Placement { compute, others },
+            )
+            .unwrap();
             let mut misfits = vec![inv.misfit()];
             for _ in 0..2 {
                 misfits.push(inv.iterate().unwrap().expect("a step").misfit);
@@ -2746,8 +2777,14 @@ mod tests {
         let run = |extra: &str| {
             let cfg = survey(SOLID, extra);
             let settings = cfg.inversion.clone().unwrap();
-            let mut inv =
-                Inversion::new(&cfg, start(&cfg), vec![recorded(&truth)], &settings).unwrap();
+            let mut inv = Inversion::new(
+                &cfg,
+                start(&cfg),
+                vec![recorded(&truth)],
+                &settings,
+                Compute::Cpu,
+            )
+            .unwrap();
             let (misfit, g) = (inv.misfit(), inv.g.clone());
             let it = inv.iterate().unwrap().expect("a step");
             (inv.strategy(), misfit, g, it.misfit, inv.model.vs.clone())
@@ -2833,7 +2870,14 @@ mod tests {
              [[inversion.stage]]\niterations = 1",
         );
         let settings = cfg.inversion.clone().unwrap();
-        let mut inv = Inversion::new(&cfg, start(&cfg), vec![recorded(&truth)], &settings).unwrap();
+        let mut inv = Inversion::new(
+            &cfg,
+            start(&cfg),
+            vec![recorded(&truth)],
+            &settings,
+            Compute::Cpu,
+        )
+        .unwrap();
         assert_eq!(inv.stages().len(), 2);
         assert_eq!(inv.stages()[1].misfit, Some(MisfitKind::L2));
         // The first stage measures time shifts of filtered traces.
@@ -3069,8 +3113,14 @@ mod tests {
         assert!(asymmetry < 1e-6, "{a} against {b}: {asymmetry}");
         let mut settings = cfg.inversion.clone().unwrap();
         settings.reconstruct = true;
-        let rebuilding =
-            Inversion::new(&cfg, start(&cfg), vec![recorded(&cfg)], &settings).unwrap();
+        let rebuilding = Inversion::new(
+            &cfg,
+            start(&cfg),
+            vec![recorded(&cfg)],
+            &settings,
+            Compute::Cpu,
+        )
+        .unwrap();
         assert_eq!(
             rebuilding.strategy(),
             Strategy::Reconstruct { segment: None }
@@ -3114,7 +3164,8 @@ mod tests {
         model.vs.iter_mut().for_each(|v| *v *= 0.95);
         model.rho.iter_mut().for_each(|v| *v *= 0.97);
         let settings = cfg.inversion.clone().unwrap();
-        let inv = Inversion::new(&cfg, model, vec![recorded(&cfg)], &settings).unwrap();
+        let inv =
+            Inversion::new(&cfg, model, vec![recorded(&cfg)], &settings, Compute::Cpu).unwrap();
         let (hu, hv) = (
             inv.hessian_product(&inv.model, &u).unwrap(),
             inv.hessian_product(&inv.model, &v).unwrap(),
@@ -3298,7 +3349,7 @@ mod tests {
         let good = recorded(&cfg);
         let settings = cfg.inversion.clone().unwrap();
         let try_with = |o: Observed| {
-            Inversion::new(&cfg, start(&cfg), vec![o], &settings)
+            Inversion::new(&cfg, start(&cfg), vec![o], &settings, Compute::Cpu)
                 .err()
                 .map(|e| format!("{e:#}"))
         };
@@ -3342,10 +3393,10 @@ mod tests {
             c
         };
         write(&dir.join("observed"));
-        Inversion::from_config(&toml_dir(&cfg), &dir).unwrap();
+        Inversion::from_config(&toml_dir(&cfg), &dir, Compute::Cpu).unwrap();
         std::fs::remove_dir_all(dir.join("observed")).unwrap();
         write(&dir.join("observed").join(shot_dir(0)));
-        Inversion::from_config(&toml_dir(&cfg), &dir).unwrap();
+        Inversion::from_config(&toml_dir(&cfg), &dir, Compute::Cpu).unwrap();
         std::fs::remove_dir_all(&dir).unwrap();
     }
 }

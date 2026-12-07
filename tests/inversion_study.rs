@@ -23,7 +23,7 @@ use std::sync::Arc;
 use std::time::Instant;
 
 use vibe_rations::config::Config;
-use vibe_rations::inversion::{Inversion, Observed};
+use vibe_rations::inversion::{Compute, Inversion, Observed};
 use vibe_rations::misfit::{Measure, Misfit};
 use vibe_rations::model::Model;
 use vibe_rations::simulation::Simulation;
@@ -57,10 +57,17 @@ fn study(
             (sum(m) / sum(&start)).sqrt()
         };
         let t0 = Instant::now();
-        let mut inv = Inversion::new(&cfg, start.clone(), observed.to_vec(), &inversion).unwrap();
+        let mut inv = Inversion::new(
+            &cfg,
+            start.clone(),
+            observed.to_vec(),
+            &inversion,
+            Compute::Cpu,
+        )
+        .unwrap();
         // The balanced L2 misfit of a model, the same for every variant.
         let l2 = |m: &Model, inv: &Inversion| -> f64 {
-            inv.shots
+            inv.shots()
                 .iter()
                 .map(|shot| {
                     let mut sim = Simulation::with_model(&shot.config, m.clone()).unwrap();
@@ -93,11 +100,11 @@ fn study(
             // ρ's error where the truth has a ρ anomaly; otherwise its rms relative change over
             // the target, which is all cross-talk.
             let rho = if nodes.iter().any(|&n| truth.rho[n] != start.rho[n]) {
-                format!("rho error {:.1}%", 100.0 * error(&inv.model, |m| &m.rho))
+                format!("rho error {:.1}%", 100.0 * error(inv.model(), |m| &m.rho))
             } else {
                 let change: f64 = nodes
                     .iter()
-                    .map(|&n| (inv.model.rho[n] as f64 / start.rho[n] as f64 - 1.0).powi(2))
+                    .map(|&n| (inv.model().rho[n] as f64 / start.rho[n] as f64 - 1.0).powi(2))
                     .sum();
                 format!(
                     "rho change {:.2}%",
@@ -107,9 +114,9 @@ fn study(
             println!(
                 "{survey}, {name}: after stage {s} ({done} iterations): L2 {:.1}%, vs error \
                  {:.1}%, vp error {:.1}%, {rho}",
-                100.0 * l2(&inv.model, &inv) / first,
-                100.0 * error(&inv.model, |m| &m.vs),
-                100.0 * error(&inv.model, |m| &m.vp),
+                100.0 * l2(inv.model(), &inv) / first,
+                100.0 * error(inv.model(), |m| &m.vs),
+                100.0 * error(inv.model(), |m| &m.vp),
             );
         }
         println!("{survey}, {name}: {:.0} s", t0.elapsed().as_secs_f64());

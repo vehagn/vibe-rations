@@ -36,7 +36,7 @@ use rayon::prelude::*;
 use common::stokes::{Medium, Problem, Ricker, Table, stokes, velocity_kernels};
 use common::*;
 use vibe_rations::config::{Config, Parameter};
-use vibe_rations::inversion::{Inversion, Lbfgs, StepLimits, line_search};
+use vibe_rations::inversion::{Compute, Inversion, Lbfgs, StepLimits, line_search};
 use vibe_rations::model::Model;
 use vibe_rations::simulation::Simulation;
 
@@ -958,6 +958,7 @@ fn lbfgs_against_gauss_newton() {
         s.start.clone(),
         observed_traces.into_iter().map(Into::into).collect(),
         &settings,
+        Compute::Cpu,
     )
     .unwrap();
     println!(
@@ -1106,20 +1107,25 @@ fn lbfgs_against_gauss_newton() {
         };
         let change: Vec<f64> = boxed
             .iter()
-            .map(|&n| inv.model.vs[n] as f64 / VS - 1.0)
+            .map(|&n| inv.model().vs[n] as f64 / VS - 1.0)
             .collect();
         let (err, cos) = score(&change, &truth_nodal);
         println!(
             "  {it}: {} | {} {cos:+.5} | {} | {} (step {:.3}, {} trials)",
             pc(inv.misfit() / chi0),
             pc(err),
-            pc(whole(&inv.model)),
+            pc(whole(inv.model())),
             pc(relative(&change, &gn)),
             step.step,
             step.trials
         );
         if it == 1 {
-            let all: Vec<f64> = inv.model.vs.iter().map(|&v| v as f64 / VS - 1.0).collect();
+            let all: Vec<f64> = inv
+                .model()
+                .vs
+                .iter()
+                .map(|&v| v as f64 / VS - 1.0)
+                .collect();
             let largest = (0..all.len())
                 .max_by(|&a, &b| all[a].abs().total_cmp(&all[b].abs()))
                 .unwrap();
@@ -1175,6 +1181,7 @@ fn gauss_newton_products_against_born() {
         s.start.clone(),
         observed.into_iter().map(Into::into).collect(),
         &settings,
+        Compute::Cpu,
     )
     .unwrap();
     // Free nodes: every node outside the layers, z slowest, as `Inversion::new` lists them.

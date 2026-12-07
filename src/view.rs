@@ -13,7 +13,7 @@ use serde_json::json;
 use crate::config::{Config, InversionConfig, Parameter, PlaneKind, StageConfig};
 use crate::grid::Grid;
 use crate::image::{self, Map};
-use crate::inversion::{Inversion, Observed};
+use crate::inversion::{Compute, Inversion, Observed};
 use crate::model::Model;
 use crate::npy;
 use crate::receiver::Component;
@@ -687,6 +687,7 @@ impl InversionView {
                     (*self.pictures.start).clone(),
                     observed,
                     &self.settings,
+                    Compute::Cpu,
                 )?;
                 self.first_misfit = Some(inversion.misfit());
                 self.inversion = Some(inversion);
@@ -736,8 +737,8 @@ impl InversionView {
         for p in Parameter::ALL {
             self.pictures.gradient[p as usize] = inversion.gradient_of(p).map(Arc::new);
         }
-        if inversion.iteration > 0 {
-            self.pictures.model = Arc::new(inversion.model.clone());
+        if inversion.iteration() > 0 {
+            self.pictures.model = Arc::new(inversion.model().clone());
         }
     }
 
@@ -765,14 +766,14 @@ impl InversionView {
                 Stage::Staging(s) => s,
                 _ => self.inversion_stage(),
             },
-            "stage_misfits": inv.map_or(json!([]), |i| json!(i.stage_misfits)),
+            "stage_misfits": inv.map_or(json!([]), |i| json!(i.stage_misfits())),
             "parameters": self.settings.parameters,
             "units": self.units(),
             "done": self.done(),
             "unknowns": inv.map(Inversion::unknowns),
             "starting_misfit": self.first_misfit,
             "misfit": inv.map(Inversion::misfit),
-            "history": inv.map_or(json!([]), |i| json!(i.history)),
+            "history": inv.map_or(json!([]), |i| json!(i.history())),
             "stopped": self.stopped,
             "memory_bytes": self.memory_bytes(),
         })
@@ -781,7 +782,7 @@ impl InversionView {
     /// The most memory held at once so far: the inversion's ([`Inversion::memory_bytes`])
     /// with the pictures.
     pub fn memory_bytes(&self) -> usize {
-        self.inversion.as_ref().map_or(0, |i| i.memory_bytes) + self.pictures.memory_bytes()
+        self.inversion.as_ref().map_or(0, |i| i.memory_bytes()) + self.pictures.memory_bytes()
     }
 
     /// What `invert` writes after each iteration ([`Inversion::write_outputs`]), once the

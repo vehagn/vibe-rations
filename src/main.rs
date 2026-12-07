@@ -7,7 +7,7 @@ use clap::Parser;
 use vibe_rations::cli::{Cli, Command, Gpu, RemoteAction};
 use vibe_rations::config::{Config, shot_dir};
 use vibe_rations::gradient::{Strategy, balancing_weights, gradient_with, l2_misfit};
-use vibe_rations::inversion::{Compute, Inversion};
+use vibe_rations::inversion::{Compute, Inversion, Placement};
 use vibe_rations::model::Files;
 use vibe_rations::npy;
 use vibe_rations::receiver::Receivers;
@@ -405,7 +405,7 @@ fn run() -> Result<()> {
                 }
             }
             let mut inversion =
-                Inversion::from_config_spread(&cfg, base(&config), compute, others)?;
+                Inversion::from_config(&cfg, base(&config), Placement { compute, others })?;
             if gpu.is_some() {
                 eprintln!("device    {}", inversion.device().unwrap_or_default());
             }

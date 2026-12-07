@@ -2058,7 +2058,7 @@ fn hessian_block_check(label: &str, at: &[[usize; 3]], config: &dyn Fn([f64; 3])
 #[test]
 fn an_inversion_finds_a_sphere() {
     use vibe_rations::config::Config;
-    use vibe_rations::inversion::{Inversion, Observed};
+    use vibe_rations::inversion::{Compute, Inversion, Observed};
     use vibe_rations::model::Model;
     use vibe_rations::simulation::Simulation;
 
@@ -2126,7 +2126,8 @@ fn an_inversion_finds_a_sphere() {
     let cfg = Config::from_toml(&model("")).unwrap();
     let settings = cfg.inversion.clone().unwrap();
     let start = Model::from_config(Simulation::grid(&cfg).unwrap(), &cfg.model, base).unwrap();
-    let mut inversion = Inversion::new(&cfg, start.clone(), observed, &settings).unwrap();
+    let mut inversion =
+        Inversion::new(&cfg, start.clone(), observed, &settings, Compute::Cpu).unwrap();
     // The model error inside the sphere, relative to the anomaly.
     let inside: Vec<usize> = (0..true_model.vp.len())
         .filter(|&n| true_model.vp[n] != start.vp[n])
@@ -2160,15 +2161,15 @@ fn an_inversion_finds_a_sphere() {
             it.step,
             it.trials,
             100.0 * it.largest_change,
-            100.0 * error(&inversion.model, |m| &m.vp),
-            100.0 * error(&inversion.model, |m| &m.vs),
+            100.0 * error(inversion.model(), |m| &m.vp),
+            100.0 * error(inversion.model(), |m| &m.vs),
         );
     }
     // Measured with the defaults: 17.9% of the misfit left, vs error 91.9%. Before the merge
     // (cubic receivers, Taylor coefficients, the time error kept): 17.9% and 91.8%
     // (5 iterations: 6.6%, 82.7%).
     let last = inversion.misfit() / first;
-    let vs = error(&inversion.model, |m| &m.vs);
+    let vs = error(inversion.model(), |m| &m.vs);
     assert!(last < 0.2 && vs < 0.93, "misfit {last}, vs error {vs}");
 }
 
@@ -2324,7 +2325,7 @@ fn inversion_survey(
     vibe_rations::model::Model,
 ) {
     use vibe_rations::config::Config;
-    use vibe_rations::inversion::{Inversion, Observed};
+    use vibe_rations::inversion::{Compute, Inversion, Observed};
     use vibe_rations::model::Model;
     use vibe_rations::simulation::Simulation;
 
@@ -2408,7 +2409,7 @@ fn inversion_survey(
     }
     let settings = cfg.inversion.clone().unwrap();
     let start = Model::from_config(Simulation::grid(&cfg).unwrap(), &cfg.model, base).unwrap();
-    let inversion = Inversion::new(&cfg, start.clone(), observed, &settings).unwrap();
+    let inversion = Inversion::new(&cfg, start.clone(), observed, &settings, Compute::Cpu).unwrap();
     (inversion, start)
 }
 
@@ -2831,7 +2832,7 @@ fn the_inversions_hessian_products_are_symmetric_in_2d() {
 fn hessian_products_side_by_side_in_2d() {
     use std::time::Instant;
     use vibe_rations::config::Config;
-    use vibe_rations::inversion::{Inversion, Observed};
+    use vibe_rations::inversion::{Compute, Inversion, Observed};
     use vibe_rations::model::Model;
     use vibe_rations::simulation::Simulation;
 
@@ -2913,7 +2914,8 @@ fn hessian_products_side_by_side_in_2d() {
         }];
         let settings = cfg.inversion.clone().unwrap();
         let start = Model::from_config(Simulation::grid(&cfg).unwrap(), &cfg.model, base).unwrap();
-        let inversion = Inversion::new(&cfg, start.clone(), observed, &settings).unwrap();
+        let inversion =
+            Inversion::new(&cfg, start.clone(), observed, &settings, Compute::Cpu).unwrap();
         let m = inversion.unknowns();
         // A unit change at one node, as a Hessian's column takes.
         let column = |k: usize| -> Vec<f64> {
