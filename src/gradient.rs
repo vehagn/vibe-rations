@@ -284,6 +284,158 @@ pub fn gradient_with(
     adjoint_source: impl FnOnce(&Receivers) -> Result<(f64, Vec<Vec<f32>>)>,
     strategy: Strategy,
 ) -> Result<Run> {
+    match strategy {
+        Strategy::Checkpoints { every } => {
+            let every = checkpoint_interval(sim.steps, every);
+            Ok(replay(sim, adjoint_source, every, &[])?.run)
+        }
+        Strategy::Reconstruct { .. } | Strategy::Surface { .. } => {
+            rebuild(sim, adjoint_source, strategy)
+        }
+    }
+}
+
+/// The misfit of `sim`'s traces once it has finished, from `adjoint_source`, and its
+/// derivative taken back to the samples the solver recorded, which the adjoint run injects.
+pub(crate) fn residuals_of(
+    sim: &mut Simulation,
+    adjoint_source: impl FnOnce(&Receivers) -> Result<(f64, Vec<Vec<f32>>)>,
+) -> Result<(f64, Vec<Vec<f32>>)> {
+    // The traces as `run` writes them, and as observed data from it are: un-warped when the
+    // run removes time dispersion (crate::tdt). The misfit is of those, so its derivative goes
+    // back through the un-warping's transpose to the samples the solver recorded, which is
+    // what the adjoint run injects. The gradient is then that of the whole discrete run,
+    // the transforms included.
+    sim.finish();
+    let (misfit, residuals) = adjoint_source(&sim.receivers)?;
+    ensure!(
+        misfit.is_finite() && residuals.iter().flatten().all(|r| r.is_finite()),
+        "the misfit or its derivative isn't finite; check the observed data"
+    );
+    Ok((misfit, sim.recorded_residuals(residuals)))
+}
+
+/// What [`replay`] leaves besides the gradient run.
+pub(crate) struct Replayed {
+    pub(crate) run: Run,
+    /// The correlations' sums the gradient came from.
+    pub(crate) sums: Sums,
+    /// Per step and position asked for: the forward velocities' change over the step and
+    /// its strain rates, and the adjoint velocities and strain that the step's correlations
+    /// read (`Correlate::keep`).
+    pub(crate) kept: [Vec<[f32; 9]>; 2],
+}
+
+/// [`gradient`] on the CPU with a checkpoint every `every` steps, keeping the values at the
+/// padded positions `points` for every step.
+pub(crate) fn replay(
+    sim: &mut Simulation,
+    adjoint_source: impl FnOnce(&Receivers) -> Result<(f64, Vec<Vec<f32>>)>,
+    every: usize,
+    points: &[usize],
+) -> Result<Replayed> {
+    ensure!(sim.solver.step == 0, "the forward run must start at rest");
+    let checkpoints = crate::replay::run_forward(sim, &mut Here, every)?;
+    let (misfit, residuals) = residuals_of(sim, adjoint_source)?;
+    let mut c = Correlator::new(sim, residuals, sim.steps)?;
+    c.keep_at(points, sim.steps);
+    // Besides a segment: what holds the forward field, both runs, the sums, the illumination,
+    // the two strains, the values kept and the checkpoints.
+    let held = checkpoints.iter().map(State::memory_bytes).sum::<usize>();
+    let fixed = sim.memory_bytes() + c.memory_bytes() + held;
+    let mut segments = Segments {
+        c,
+        segment: Vec::with_capacity(every + 1),
+        fixed,
+        peak: 0,
+    };
+    crate::replay::run_back(sim, &mut segments, &checkpoints, every)?;
+    let Segments { c, peak, .. } = segments;
+    // The gradient's own arrays mustn't come on top of the rest.
+    drop(checkpoints);
+    let (sums, illumination, kept) = c.finish();
+    let run = Run {
+        gradient: to_nodes(&sim.solver, &sums),
+        misfit,
+        checkpoint_every: every,
+        memory_bytes: peak,
+        illumination,
+        strategy: Strategy::Checkpoints { every: Some(every) },
+    };
+    Ok(Replayed { run, sums, kept })
+}
+
+/// The forward run of a gradient on the CPU: the simulation's own.
+struct Here;
+
+impl crate::replay::Forward for Here {
+    type Checkpoint = State;
+    const WAVEFIELDS: &'static str = "forward";
+
+    fn checkpoint(&mut self, sim: &Simulation) -> Result<State> {
+        Ok(sim.solver.state())
+    }
+
+    fn advance(&mut self, sim: &mut Simulation, _: usize) -> Result<()> {
+        sim.advance();
+        Ok(())
+    }
+
+    fn finite(&mut self, sim: &Simulation) -> Result<bool> {
+        Ok(sim.solver.peak_velocity().is_finite())
+    }
+}
+
+/// A gradient's way back on the CPU: a segment's velocities and what correlates them.
+struct Segments {
+    c: Correlator,
+    /// The velocities before the segment's first step, then after each of its steps.
+    segment: Vec<[Vec<f32>; 3]>,
+    /// Bytes held besides the segment.
+    fixed: usize,
+    /// The most bytes held at once.
+    peak: usize,
+}
+
+impl crate::replay::Back for Segments {
+    type Checkpoint = State;
+    const WAVEFIELDS: &'static str = "the adjoint wavefield";
+
+    fn restore(&mut self, sim: &mut Simulation, checkpoint: &State) -> Result<()> {
+        sim.solver.restore(checkpoint);
+        self.segment.clear();
+        self.segment.push(velocities(&sim.solver));
+        Ok(())
+    }
+
+    fn replay(&mut self, sim: &mut Simulation, slot: usize) -> Result<()> {
+        debug_assert_eq!(slot, self.segment.len());
+        sim.step();
+        self.segment.push(velocities(&sim.solver));
+        let len = sim.solver.grid().padded_len();
+        self.peak = self.peak.max(self.fixed + 4 * 3 * len * self.segment.len());
+        Ok(())
+    }
+
+    fn step_back(&mut self, sim: &Simulation, n: usize, before: usize) -> Result<()> {
+        let [before, after] =
+            [before, before + 1].map(|i| self.segment[i].each_ref().map(Vec::as_slice));
+        crate::replay::gradient_step(&mut self.c, &sim.solver, n, before, after)
+    }
+
+    fn finite(&mut self) -> Result<bool> {
+        Ok(self.c.adjoint.solver.peak_velocity().is_finite())
+    }
+}
+
+/// [`gradient_with`] getting the forward wavefield back by rebuilding it backwards, from the
+/// band around the layers ([`Strategy::Reconstruct`]) or inside a surface
+/// ([`Strategy::Surface`]), a segment at a time.
+fn rebuild(
+    sim: &mut Simulation,
+    adjoint_source: impl FnOnce(&Receivers) -> Result<(f64, Vec<Vec<f32>>)>,
+    strategy: Strategy,
+) -> Result<Run> {
     ensure!(sim.solver.step == 0, "the forward run must start at rest");
     let steps = sim.steps;
     let band = matches!(strategy, Strategy::Reconstruct { .. }).then(|| sim.band());
@@ -292,10 +444,6 @@ pub fn gradient_with(
         _ => None,
     };
     let (every, strategy) = match strategy {
-        Strategy::Checkpoints { every } => {
-            let every = checkpoint_interval(steps, every);
-            (every, Strategy::Checkpoints { every: Some(every) })
-        }
         Strategy::Reconstruct { segment } => {
             let record = 4 * band.as_ref().map_or(0, Band::len) as u64;
             let k = reconstruction_segment(steps, sim.solver.state_bytes() as u64, record, segment);
@@ -313,15 +461,11 @@ pub fn gradient_with(
                 },
             )
         }
+        Strategy::Checkpoints { .. } => bail!("checkpoints replay; they don't rebuild"),
     };
-    let rebuild = !matches!(strategy, Strategy::Checkpoints { .. });
     let segments = steps.div_ceil(every);
-    // The last segment rebuilt needs no checkpoint: its band is saved on the way forward.
-    let last = if rebuild {
-        segments.saturating_sub(1) * every
-    } else {
-        steps
-    };
+    // The last segment needs no checkpoint: its band is saved on the way forward.
+    let last = segments.saturating_sub(1) * every;
     let mut records = match (&band, &surface) {
         (Some(b), _) => vec![0.0f32; every * b.len()],
         // A segment's records run from the state before its first step to the state after
@@ -357,35 +501,24 @@ pub fn gradient_with(
         let r = (steps - last) * s.len();
         s.save(&sim.solver.fields, &mut records[r..r + s.len()]);
     }
-    // The traces as `run` writes them, and as observed data from it are: un-warped when the
-    // run removes time dispersion (crate::tdt). The misfit is of those, so its derivative goes
-    // back through the un-warping's transpose to the samples the solver recorded, which is
-    // what the adjoint run injects. The gradient is then that of the whole discrete run,
-    // the transforms included.
-    sim.finish();
-    let (misfit, residuals) = adjoint_source(&sim.receivers)?;
-    ensure!(
-        misfit.is_finite() && residuals.iter().flatten().all(|r| r.is_finite()),
-        "the misfit or its derivative isn't finite; check the observed data"
-    );
-    let residuals = sim.recorded_residuals(residuals);
+    let (misfit, residuals) = residuals_of(sim, adjoint_source)?;
     let mut c = Correlator::new(sim, residuals, steps)?;
     let len = sim.solver.grid().padded_len();
     // Besides the checkpoints and what holds the forward field: both runs, the sums, the
     // illumination and the two strains.
     let fixed = sim.memory_bytes() + c.memory_bytes();
     let held_checkpoints = checkpoints.iter().map(State::memory_bytes).sum::<usize>();
-    let mut peak_bytes = 0;
+    // The velocities after the step being taken back, for the density term.
+    let mut after: [Vec<f32>; 3] = std::array::from_fn(|_| vec![0.0f32; len]);
+    let peak_bytes = fixed
+        + held_checkpoints
+        + 4 * records.len()
+        + band.as_ref().map_or(0, Band::memory_bytes)
+        + surface.as_ref().map_or(0, Surface::memory_bytes)
+        + 4 * after.iter().map(Vec::len).sum::<usize>();
 
     if let Some(band) = &band {
         let blen = band.len();
-        // The velocities after the step being taken back, for the density term.
-        let mut after: [Vec<f32>; 3] = std::array::from_fn(|_| vec![0.0f32; len]);
-        peak_bytes = fixed
-            + held_checkpoints
-            + 4 * records.len()
-            + band.memory_bytes()
-            + 4 * after.iter().map(Vec::len).sum::<usize>();
         for s in (0..segments).rev() {
             let start = s * every;
             let end = (start + every).min(steps);
@@ -405,19 +538,14 @@ pub fn gradient_with(
                 let r = (n - start) * blen;
                 sim.step_back(band, &records[r..r + blen]);
                 let before = sim.solver.fields.velocities();
-                c.step(&sim.solver, n, before, after.each_ref().map(Vec::as_slice));
+                let after = after.each_ref().map(Vec::as_slice);
+                crate::replay::gradient_step(&mut c, &sim.solver, n, before, after)?;
             }
             c.check()?;
         }
     } else if let Some(surface) = &surface {
         let slen = surface.len();
         let ops = sim.truncated_sources(surface);
-        let mut after: [Vec<f32>; 3] = std::array::from_fn(|_| vec![0.0f32; len]);
-        peak_bytes = fixed
-            + held_checkpoints
-            + 4 * records.len()
-            + surface.memory_bytes()
-            + 4 * after.iter().map(Vec::len).sum::<usize>();
         for s in (0..segments).rev() {
             let start = s * every;
             let end = (start + every).min(steps);
@@ -438,39 +566,17 @@ pub fn gradient_with(
                 }
                 sim.rebuild_step(surface, &ops, n, &records[record(n)]);
                 let before = sim.solver.fields.velocities();
-                c.step(&sim.solver, n, before, after.each_ref().map(Vec::as_slice));
+                let after = after.each_ref().map(Vec::as_slice);
+                crate::replay::gradient_step(&mut c, &sim.solver, n, before, after)?;
             }
             sim.solver.step = start;
-            c.check()?;
-        }
-    } else {
-        let mut segment: Vec<[Vec<f32>; 3]> = Vec::with_capacity(every + 1);
-        for (s, checkpoint) in checkpoints.iter().enumerate().rev() {
-            let start = s * every;
-            let end = (start + every).min(steps);
-            // The velocities before the segment's first step, then after each of its steps.
-            sim.solver.restore(checkpoint);
-            segment.clear();
-            segment.push(velocities(&sim.solver));
-            for _ in start..end {
-                sim.step();
-                segment.push(velocities(&sim.solver));
-            }
-            let held = fixed + held_checkpoints + 4 * 3 * len * segment.len();
-            peak_bytes = peak_bytes.max(held);
-
-            for n in (start..end).rev() {
-                let [before, after] =
-                    [n - start, n - start + 1].map(|i| segment[i].each_ref().map(Vec::as_slice));
-                c.step(&sim.solver, n, before, after);
-            }
             c.check()?;
         }
     }
 
     // The gradient's own arrays mustn't come on top of the rest.
-    drop((checkpoints, records));
-    let (sums, illumination) = c.finish();
+    drop((checkpoints, records, after));
+    let (sums, illumination, _) = c.finish();
     Ok(Run {
         gradient: to_nodes(&sim.solver, &sums),
         misfit,
@@ -489,6 +595,15 @@ struct Correlator {
     illumination: Vec<f64>,
     strain: [Vec<f32>; 6],
     adjoint_strain: [Vec<f32>; 6],
+    /// The values kept at a few positions, if any are asked for.
+    kept: Option<Kept>,
+}
+
+/// The values [`Correlator::keep`] keeps at a few padded positions, a row a step.
+struct Kept {
+    points: Vec<usize>,
+    forward: Vec<[f32; 9]>,
+    adjoint: Vec<[f32; 9]>,
 }
 
 impl Correlator {
@@ -506,10 +621,26 @@ impl Correlator {
             illumination: vec![0.0f64; g.interior_len()],
             strain: std::array::from_fn::<_, 6, _>(|_| vec![0.0f32; len]),
             adjoint_strain,
+            kept: None,
         })
     }
 
+    /// Keeps the values at the padded positions `points` for each of `steps` steps.
+    fn keep_at(&mut self, points: &[usize], steps: usize) {
+        if !points.is_empty() {
+            self.kept = Some(Kept {
+                points: points.to_vec(),
+                forward: vec![[0.0f32; 9]; steps * points.len()],
+                adjoint: vec![[0.0f32; 9]; steps * points.len()],
+            });
+        }
+    }
+
     fn memory_bytes(&self) -> usize {
+        let kept = self.kept.as_ref().map_or(0, |k| {
+            std::mem::size_of_val(k.forward.as_slice())
+                + std::mem::size_of_val(k.adjoint.as_slice())
+        });
         self.adjoint.memory_bytes()
             + self.pressure.memory_bytes()
             + std::mem::size_of_val(self.sums.as_slice())
@@ -520,35 +651,7 @@ impl Correlator {
                 .chain(&self.adjoint_strain)
                 .map(Vec::len)
                 .sum::<usize>()
-    }
-
-    /// Correlates forward step `n`, whose velocities were `before` and `after` it, with the
-    /// adjoint step that pairs with it, which it takes.
-    fn step(&mut self, forward: &Solver, n: usize, before: [&[f32]; 3], after: [&[f32]; 3]) {
-        // λ̂σ⁽ⁿ⁺¹⁾ = -W ε̃⁽ⁿ⁺¹⁾ with the forward strain rate at n + ½.
-        forward.strain_rate(after, &mut self.strain);
-        // ṽ⁽ⁿ⁺½⁾ with the forward velocity change over step n.
-        self.adjoint.step();
-        assert_eq!(
-            self.adjoint.forward_step(),
-            Some(n),
-            "adjoint and forward out of step"
-        );
-        // Both, and the illumination, in one pass over the sums: the adjoint step leaves
-        // ε̃⁽ⁿ⁺¹⁾ as it was.
-        correlate(
-            forward,
-            &self.adjoint.solver,
-            &mut self.sums,
-            &mut self.illumination,
-            [&self.adjoint_strain, &self.strain],
-            before,
-            after,
-        );
-        // ε̃⁽ⁿ⁾ = ε̃⁽ⁿ⁺¹⁾ + e(ṽ⁽ⁿ⁺½⁾) - W⁻¹ r_σ⁽ⁿ⁾.
-        let adjoint = &self.adjoint.solver;
-        adjoint.add_strain_rate(adjoint.fields.velocities(), &mut self.adjoint_strain);
-        self.pressure.add(&mut self.adjoint_strain, n);
+            + kept
     }
 
     fn check(&self) -> Result<()> {
@@ -559,9 +662,78 @@ impl Correlator {
         Ok(())
     }
 
-    /// The sums and the illumination, freeing the rest.
-    fn finish(self) -> (Sums, Vec<f64>) {
-        (self.sums, self.illumination)
+    /// The sums, the illumination and the values kept, freeing the rest.
+    fn finish(self) -> (Sums, Vec<f64>, [Vec<[f32; 9]>; 2]) {
+        let kept = self
+            .kept
+            .map_or([Vec::new(), Vec::new()], |k| [k.forward, k.adjoint]);
+        (self.sums, self.illumination, kept)
+    }
+}
+
+impl crate::replay::Correlate for Correlator {
+    type Forward = Solver;
+    type Velocities<'a> = [&'a [f32]; 3];
+
+    fn strain_rate(&mut self, forward: &Solver, after: [&[f32]; 3]) -> Result<()> {
+        forward.strain_rate(after, &mut self.strain);
+        Ok(())
+    }
+
+    fn adjoint_step(&mut self) -> Result<Option<usize>> {
+        self.adjoint.step();
+        Ok(self.adjoint.forward_step())
+    }
+
+    fn correlate(
+        &mut self,
+        forward: &Solver,
+        before: [&[f32]; 3],
+        after: [&[f32]; 3],
+    ) -> Result<()> {
+        correlate(
+            forward,
+            &self.adjoint.solver,
+            &mut self.sums,
+            &mut self.illumination,
+            [&self.adjoint_strain, &self.strain],
+            before,
+            after,
+        );
+        Ok(())
+    }
+
+    fn keep(&mut self, n: usize, before: [&[f32]; 3], after: [&[f32]; 3]) -> Result<()> {
+        let Some(k) = &mut self.kept else {
+            return Ok(());
+        };
+        let np = k.points.len();
+        let back = self.adjoint.solver.fields.velocities();
+        let rows = k.forward[n * np..(n + 1) * np]
+            .iter_mut()
+            .zip(&mut k.adjoint[n * np..(n + 1) * np]);
+        for (&p, (f, a)) in k.points.iter().zip(rows) {
+            for c in 0..3 {
+                f[c] = after[c][p] - before[c][p];
+                a[c] = back[c][p];
+            }
+            for c in 0..6 {
+                f[3 + c] = self.strain[c][p];
+                a[3 + c] = self.adjoint_strain[c][p];
+            }
+        }
+        Ok(())
+    }
+
+    fn add_adjoint_strain_rate(&mut self) -> Result<()> {
+        let adjoint = &self.adjoint.solver;
+        adjoint.add_strain_rate(adjoint.fields.velocities(), &mut self.adjoint_strain);
+        Ok(())
+    }
+
+    fn add_pressure(&mut self, n: usize) -> Result<()> {
+        self.pressure.add(&mut self.adjoint_strain, n);
+        Ok(())
     }
 }
 
