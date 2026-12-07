@@ -111,6 +111,9 @@ src/
                  it inside (Aaker et al. 2020; `gradient --surface`, for comparison)
   tdt.rs         the time-dispersion transform: pre-warped sources, un-warped traces
   receiver.rs    recording traces through PointOps
+  replay.rs      what a gradient run and a Hessian product do forward and back, on the CPU
+                 or a GPU: checkpoints, segments replayed, and the order of a step back
+                 (`gradient_step`, `product_step`), whose operations each backend supplies
   section.rs     model files from 2D SEG-Y sections: cell averages, smoothing, extrusion along y
   server.rs      `vibe-rations serve`: runs kept for clients that come and go, an HTTP API;
                  plans of what it is sent (POST /api/plan: TOML, or a form with model files)
@@ -256,6 +259,22 @@ examples/        annotated configurations; the marmousi2 ones need `just marmous
 
 Decisions and lessons, newest first. Add to them when you learn something the code
 doesn't show.
+
+- **One replay for the CPU and the GPU** (`src/replay.rs`, 2026-12-07, after a review of the
+  code's quality). A gradient run and a Hessian product were written twice, once over the
+  solver and once over the kernels, and the two had to be kept in the same order by hand for
+  the bits to agree. Now `run_forward` and `run_back` hold the checkpoints and the segments'
+  replays, and `gradient_step` and `product_step` the order of a step back; the CPU's
+  `Correlator` and `ProductCorrelator` and the GPU's `Correlations` and
+  `ProductCorrelations` only do each operation on their own arrays (slices on the CPU, a
+  segment's slot on a card). A change to what a step back does goes into `replay.rs` once,
+  then into each backend's operation. `hessian_block`'s gradient run on the CPU is the
+  gradient's own replay, keeping the values at the positions (`gradient::replay`), as the
+  GPU's already was. Rebuilding from the band or a surface (CPU only) keeps its own loops
+  but takes the same step. Set-up state is read through methods: `Solver::grid()`, `dt()`,
+  `model()` and the rest, and `Inversion::shots()`, `model()`, `history()`; an inversion is
+  set up by `Inversion::from_config` or `Inversion::new`, given a `Compute` or a
+  `Placement` with workers.
 
 - **The page draws the solver's values** (M4 of the web GUI's roadmap, 2026-12-07; the
   `web-app` skill). The solver, in the worker or on a server, sends a section's values on its
@@ -610,7 +629,8 @@ doesn't show.
   enter through `inject` with zeros skipped (`skip`), as `Adjoint` skips them, and the
   pressure residuals into the adjoint strain through `inject` with `which` 1. When
   `gradient::correlate`, `Solver::strain_rate`, `PressureResiduals::add` or `Adjoint`'s
-  injections change, the kernels and `replay.rs` must follow
+  injections change, the kernels and `cuda/replay.rs` must follow; the order of a step back
+  is `src/replay.rs`'s, shared with the CPU
   (`a_gradient_on_the_kernels_is_the_solvers_bit_for_bit` and
   `an_inversion_on_the_kernels_is_the_cpus_bit_for_bit` catch a miss without a GPU). There
   is no `cuMemFree`: memory goes with the context, so each run opens the card afresh (an
