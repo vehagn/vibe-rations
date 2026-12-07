@@ -385,15 +385,19 @@ util.js's `writeText` only when their text changes; the status dot's pulse stops
   A `frame` has `step`, `totalSteps`, `time`, `speed`, `paced`, `peak` (the largest velocity
   anywhere; not from a server), `clip`, and, with live pictures, the `section`'s values
   `{width, height, clip, values}` (a plane's) or the `slices` `{yz, xz, xy, clip}` (a 3D
-  view's, three such sections and the largest of their clips, which they share), the models
+  view's, three such sections and the largest of their clips, which they share) and, when the
+  view shows it, the `volume` of |v| `{width, height, depth, stride, max, clip, values}`
+  (bytes, `View::volume`; with `show` "volume" no slices, and the frame's `clip` is the
+  volume's), the models
   under them that the frame before didn't show, `underlays: [{key, width, height, shade,
   vp}]` (the page keeps the last few by `key`, "xz 3", and touches those shown each frame) and
   the `gather`'s traces `{component, receivers, samples, recorded, values}`, its arrays
   transferred, with the `view` they are of (the page's replay keeps one view's sections, and
   values of the old view still on their way after a change mustn't open the new one's).
-  `view` carries `{field, plane, index, at, gather}` only (`plane` "3d" with `at`, the node
-  (i, j, k) the slices go through: yz at x node i, xz at y node j, xy at z node k; scheduler.js's
-  `cuts` and `gathered`, which remote.js shares): **the gain, the colour map and the box's
+  `view` carries `{field, plane, index, at, show, gather}` only (`plane` "3d" with `at`, the
+  node (i, j, k) the slices go through: yz at x node i, xz at y node j, xy at z node k, and
+  `show`, "slices", "both" or "volume"; scheduler.js's `cuts`, `showsVolume` and `gathered`,
+  which remote.js shares): **the gain, the colour map and the box's
   camera are the page's**, so changing them posts nothing to the solver
   (`?debug` counts what is posted, `window.__vr.posted`, and says what colours sections,
   `window.__vr.renderer()`). `inversionView` carries `{parameter, show, plane, index, gain,
@@ -484,6 +488,26 @@ util.js's `writeText` only when their text changes; the status dot's pulse stops
   leaves the canvas, on a laptop and a phone). Sources and receivers are drawn over the
   picture, faint where a slice is in front of them. No CPU fallback: without WebGL2 the
   option is hidden, and a draw that fails goes back to the x–z plane and says why.
+- **|v| in the volume** (`#box-show`: Slices, Slices + |v|, |v|; `view.show`). The solver
+  sends the particle speed over the whole grid, layers included, as a byte a block
+  (`View::volume`): each block of stride³ nodes' largest |v| (a value per block would alias
+  a wavefront narrower than it), round(255 √(|v| / max)), the stride the smallest that makes
+  at most `VOLUME_BLOCKS` (2²¹, 128³) blocks and 256 along an axis (every WebGL2 takes a 3D
+  texture that size); from a server remote.js asks for 2¹⁹ (`volume?blocks=`), half a MiB a
+  frame. A node's |v| is from the three components at its own index, half a node apart: a
+  picture needs no more. Its scale is a section's: the blocks' 99.5th percentile, no less
+  than a fifth of the largest it has had, nor 1e-4 of the largest |v|. `GlBox.drawVolume`
+  marches each pixel's ray (a rectangle over the canvas; with a parallel projection every ray
+  goes along −toward) front to back through an R8 3D texture, filtered: about a block a step,
+  the colour map's upper half for the colour, opacity per length ∝ (|v| / clip)² (so a
+  wavefront shows and what trails it stays nearly clear; `OPAQUE_ACROSS`), stopping at the
+  first slice it meets, premultiplied, blended over the slices; then the box's edges. With
+  |v| alone the sliders, the slices' legend, the readout and clicks on slices go; its own
+  legend (`#volume-legend`, 0 to the clip) shows instead. Making it takes 8 ms for 6 M nodes
+  on 4 cores (16 on one; `slices_cheaply`), and drawing 128³ blocks about 200 ms a frame in
+  headless Chromium's SwiftShader, a few ms on a GPU. Its working memory (5 bytes a block, 10
+  MiB at most) is inside the browser's `MARGIN` for pictures, whatever the grid, so the plan
+  doesn't count it (`a_volume_is_a_byte_a_block_and_fits_in_the_margin`).
 - **The gather is the page's** (`gather.js`, display only: the download is the solver's
   traces). `layout` puts the columns by offset from the first source along the receivers'
   line (positive towards +x, or +y), when they lie evenly along one horizontal line

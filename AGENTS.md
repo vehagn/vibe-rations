@@ -115,8 +115,9 @@ src/
   server.rs      `vibe-rations serve`: runs kept for clients that come and go, an HTTP API;
                  plans of what it is sent (POST /api/plan: TOML, or a form with model files)
   remote.rs      its client: submit, follow, fetch; an SSH tunnel through the system's ssh
-  view.rs        sections and gathers of a live run, and an inversion of synthetic data stepped
-                 a unit at a time with pictures of it (the browser and the server share it)
+  view.rs        sections, gathers and |v|'s volume of a live run, and an inversion of
+                 synthetic data stepped a unit at a time with pictures of it (the browser and
+                 the server share it)
   snapshot.rs    sections and volumes during a run
   simulation.rs  a run set up from a configuration; outputs
   image.rs, npy.rs
@@ -257,6 +258,22 @@ examples/        annotated configurations; the marmousi2 ones need `just marmous
 
 Decisions and lessons, newest first. Add to them when you learn something the code
 doesn't show.
+
+- **|v| in the volume** (the 3D view's Show, 2026-12-07; the `web-app` skill). The solver
+  sends the particle speed over the whole grid as a byte a block (`View::volume`, the
+  server's `volume?blocks=`), and the box marches each pixel's ray through it as a 3D texture,
+  in front of the slices or alone. Things that mattered: (1) **each block's largest |v|, not
+  a value per block**: a stride of 2–4 nodes would alias a wavefront a few nodes thick, and
+  the largest keeps it whole. (2) Bytes on a square-root scale from the largest |v| keep
+  $1.5 \times 10^{-5}$ of it, and the page lifts them by √(max / clip), so the gain applies
+  without asking. (3) **Opacity per length ∝ (|v| / clip)²**: with |v| / clip the waves'
+  trailing motion filled the sphere and hid the fronts; squared, the fronts show as nested
+  shells and the slices through them. (4) A ray stops at the first slice it meets, worked out
+  from the slices' planes in the shader, so the volume needs no second depth pass. (5) Its
+  working memory (10 MiB at most) is bounded whatever the grid, so it sits in the browser's
+  margin for pictures rather than in the plan. Making it takes 8 ms for 6 M nodes on 4
+  cores; drawing 128³ blocks takes about 200 ms in SwiftShader, so the browser tests draw it
+  only a few times.
 
 - **The page shows a 3D run in 3D** (the first of M5's views, 2026-12-07; the `web-app`
   skill). Plane "3D": the three sections through one node (`View.at`) as slices in a box the
