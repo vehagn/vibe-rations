@@ -33,7 +33,16 @@
 //! GET    /api/runs/ID/section?field=F&plane=P&index=I&gain=G&map=K   PNG, with an X-Clip
 //!                                         header; K is a colour map, classic (the default),
 //!                                         dark or grey (`image::Map`), as for the next two
-//! GET    /api/runs/ID/gather?component=C&rows=R&map=K          PNG
+//!                                         …&format=f32: the values on the plane's nodes
+//!                                         instead (View::section_values), little-endian
+//!                                         f32 row by row from the top, with X-Width,
+//!                                         X-Height and X-Clip (the scale at gain 1)
+//! GET    /api/runs/ID/underlay?plane=P&index=I   the model under that section: its shade,
+//!                                         then vp, f32 as above, X-Width and X-Height
+//! GET    /api/runs/ID/gather?component=C&rows=R&map=K          PNG; …&format=f32&from=F:
+//!                                         each trace's samples from F to those recorded,
+//!                                         f32, with X-Receivers, X-Samples, X-Recorded
+//!                                         and X-From
 //! GET    /api/runs/ID/model?parameter=M&show=S&plane=P&index=I&gain=G&map=K
 //!                                         an inversion's picture: PNG, X-Clip and X-Low
 //! GET    /api/runs/ID/traces/C.npy        the traces of component C so far
@@ -751,14 +760,44 @@ fn route(
             let mut st = run.state();
             let view = live(&mut st)?;
             let index: usize = number(query, "index", 0.0)? as usize;
-            let gain = number(query, "gain", 1.0)? as f32;
             let field = query.get("field").map_or("vz", String::as_str);
             let plane = query.get("plane").map_or("xz", String::as_str);
+            if raw(query)? {
+                let v = view.section_values(field, plane, index)?;
+                return Ok(Reply::Bytes(
+                    F32,
+                    f32_bytes(&v.slice.values),
+                    vec![
+                        ("X-Width", v.slice.width.to_string()),
+                        ("X-Height", v.slice.height.to_string()),
+                        ("X-Clip", v.clip.to_string()),
+                    ],
+                ));
+            }
+            let gain = number(query, "gain", 1.0)? as f32;
             let frame = view.section(field, plane, index, gain, map(query)?)?;
             Ok(Reply::Bytes(
                 "image/png",
                 frame.png()?,
                 vec![("X-Clip", frame.clip.to_string())],
+            ))
+        }
+        (Get, ["api", "runs", id, "underlay"]) => {
+            let run = find(server, id)?;
+            let mut st = run.state();
+            let view = live(&mut st)?;
+            let index: usize = number(query, "index", 0.0)? as usize;
+            let plane = query.get("plane").map_or("xz", String::as_str);
+            let u = view.underlay(plane, index)?;
+            let mut body = f32_bytes(&u.shade);
+            body.extend(f32_bytes(&u.vp));
+            Ok(Reply::Bytes(
+                F32,
+                body,
+                vec![
+                    ("X-Width", u.width.to_string()),
+                    ("X-Height", u.height.to_string()),
+                ],
             ))
         }
         (Get, ["api", "runs", id, "model"]) => {
@@ -789,8 +828,28 @@ fn route(
             run.pictured();
             let mut st = run.state();
             let view = live(&mut st)?;
-            let rows = number(query, "rows", 600.0)? as usize;
             let component = query.get("component").map_or("vz", String::as_str);
+            if raw(query)? {
+                let (receivers, samples, recorded, traces) = view.traces(component)?;
+                // From sample `from` on, of each trace: what a client following the run lacks.
+                let from = (number(query, "from", 0.0)? as usize).min(recorded);
+                let values: Vec<f32> = traces
+                    .chunks(samples.max(1))
+                    .flat_map(|t| &t[from..recorded])
+                    .copied()
+                    .collect();
+                return Ok(Reply::Bytes(
+                    F32,
+                    f32_bytes(&values),
+                    vec![
+                        ("X-Receivers", receivers.to_string()),
+                        ("X-Samples", samples.to_string()),
+                        ("X-Recorded", recorded.to_string()),
+                        ("X-From", from.to_string()),
+                    ],
+                ));
+            }
+            let rows = number(query, "rows", 600.0)? as usize;
             Ok(Reply::Bytes(
                 "image/png",
                 view.gather(component, rows, map(query)?)?.png()?,
@@ -1091,6 +1150,27 @@ fn number(query: &BTreeMap<String, String>, key: &str, default: f64) -> Result<f
             .parse()
             .map_err(|_| Error(400, format!("{key} must be a number"))),
     }
+}
+
+/// Raw values' content type: little-endian 32-bit floats, nothing else.
+const F32: &str = "application/octet-stream";
+
+/// Whether a picture is asked for as values (`format=f32`) rather than a PNG (`png`, the
+/// default).
+fn raw(query: &BTreeMap<String, String>) -> Result<bool, Error> {
+    match query.get("format").map(String::as_str) {
+        None | Some("png") => Ok(false),
+        Some("f32") => Ok(true),
+        Some(other) => Err(Error(
+            400,
+            format!("unknown format {other}; use png or f32"),
+        )),
+    }
+}
+
+/// Values as little-endian 32-bit floats, as a Float32Array reads them.
+fn f32_bytes(values: &[f32]) -> Vec<u8> {
+    values.iter().flat_map(|v| v.to_le_bytes()).collect()
 }
 
 /// The colour map a picture asks for (`map`): classic unless it names another.
