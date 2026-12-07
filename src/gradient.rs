@@ -304,7 +304,7 @@ pub fn gradient_with(
         Strategy::Surface { segment, inset } => {
             let record = 4 * surface.as_ref().map_or(0, Surface::len) as u64;
             let k = reconstruction_segment(steps, sim.solver.state_bytes() as u64, record, segment);
-            let inset = inset.unwrap_or(sim.solver.stencil.half_length());
+            let inset = inset.unwrap_or(sim.solver.stencil().half_length());
             (
                 k,
                 Strategy::Surface {
@@ -370,7 +370,7 @@ pub fn gradient_with(
     );
     let residuals = sim.recorded_residuals(residuals);
     let mut c = Correlator::new(sim, residuals, steps)?;
-    let len = sim.solver.grid.padded_len();
+    let len = sim.solver.grid().padded_len();
     // Besides the checkpoints and what holds the forward field: both runs, the sums, the
     // illumination and the two strains.
     let fixed = sim.memory_bytes() + c.memory_bytes();
@@ -495,7 +495,7 @@ impl Correlator {
     fn new(sim: &Simulation, residuals: Vec<Vec<f32>>, steps: usize) -> Result<Self> {
         let pressure = PressureResiduals::new(sim, &residuals);
         let adjoint = Adjoint::new(sim, residuals)?;
-        let g = sim.solver.grid;
+        let g = sim.solver.grid();
         let len = g.padded_len();
         let mut adjoint_strain = std::array::from_fn::<_, 6, _>(|_| vec![0.0f32; len]);
         pressure.add(&mut adjoint_strain, steps);
@@ -589,7 +589,7 @@ impl PressureResiduals {
     pub(crate) fn new(sim: &Simulation, residuals: &[Vec<f32>]) -> Self {
         let r = &sim.receivers;
         let s = &sim.solver;
-        let g = s.grid;
+        let g = s.grid();
         let volume = g.cell_volume() as f32;
         let plane = g.plane_len();
         let terms = r
@@ -673,7 +673,7 @@ impl PressureResiduals {
 
 /// The cell weight W of `field` on interior plane `k`.
 fn weight(s: &Solver, field: Field, k: usize) -> f64 {
-    s.grid.cell_volume() * s.cell_share(field, k) as f64
+    s.grid().cell_volume() * s.cell_share(field, k) as f64
 }
 
 /// Adds -W ε̃ ⊗ e for the stiffness at every stress position, `strains` holding ε̃ and e;
@@ -692,11 +692,11 @@ pub(crate) fn correlate(
     before: [&[f32]; 3],
     after: [&[f32]; 3],
 ) {
-    let g = s.grid;
+    let g = s.grid();
     let [nx, ny, nz] = g.n;
     let len = g.plane_len();
     let halo = g.halo;
-    let surface = s.free_surface;
+    let surface = s.free_surface();
     let [adjoint_strain, strain] = strains;
     let back = adjoint.fields.velocities();
     sums[halo * len..(halo + nz) * len]
@@ -757,7 +757,7 @@ pub(crate) fn correlate_at(
     let e = |c: usize| strain[c] as f64;
     let (xx, yy, zz) = (-w_normal * a(0), -w_normal * a(1), -w_normal * a(2));
     let (exx, eyy, ezz) = (e(0), e(1), e(2));
-    if s.free_surface && k == 0 {
+    if s.free_surface() && k == 0 {
         sum[3] += xx * exx + yy * eyy;
         sum[4] += xx * eyy + yy * exx;
     } else {
@@ -796,10 +796,10 @@ pub(crate) fn illuminate(g: &Grid, illumination: &mut [f64], v: [&[f32]; 3]) {
 
 /// Takes the sums from the staggered positions to ρ, λ and μ at the nodes.
 pub(crate) fn to_nodes(s: &Solver, sums: &Sums) -> Gradient {
-    let g = s.grid;
+    let g = s.grid();
     let [nx, ny, nz] = g.n;
-    let dt = s.dt;
-    let model = &s.model;
+    let dt = s.dt();
+    let model = s.model();
     let n = g.interior_len();
     let mut out = Gradient {
         rho: vec![0.0; n],
@@ -809,7 +809,7 @@ pub(crate) fn to_nodes(s: &Solver, sums: &Sums) -> Gradient {
     let node =
         |i: usize, j: usize, k: usize| g.interior_idx(i.min(nx - 1), j.min(ny - 1), k.min(nz - 1));
     let mu_at = |q: usize| model.rho[q] as f64 * (model.vs[q] as f64).powi(2);
-    let m = &s.material;
+    let m = s.material();
     let fields = [Field::Vx, Field::Vy, Field::Vz];
     for k in 0..nz {
         for j in 0..ny {
@@ -827,7 +827,7 @@ pub(crate) fn to_nodes(s: &Solver, sums: &Sums) -> Gradient {
                     out.rho[node(next[0], next[1], next[2])] += d;
                 }
                 // l2m = dt(λ + 2μ), lam = dt λ; on the free surface through a and b.
-                let (g_l2m, g_lam) = if s.free_surface && k == 0 {
+                let (g_l2m, g_lam) = if s.free_surface() && k == 0 {
                     let (l2, l) = (m.l2m[p] as f64, m.lam[p] as f64);
                     let r = if l2 > 0.0 { l / l2 } else { 0.0 };
                     let (ga, gb) = (sum[3], sum[4]);
@@ -963,7 +963,7 @@ mod tests {
         let (steps, reference) = small_gradient(Strategy::Checkpoints { every: None });
         let sim = Simulation::new(&small_config(), std::path::Path::new(".")).unwrap();
         let [x, y, z] = sim.solver.interior();
-        let g = sim.solver.grid;
+        let g = sim.solver.grid();
         let nodes: Vec<usize> = z
             .flat_map(|k| {
                 let x = x.clone();
@@ -1093,8 +1093,8 @@ mod tests {
             };
             let (sim, reference) = run(Strategy::Checkpoints { every: None });
             let surface = Surface::new(&sim.solver, None).unwrap();
-            let [x, y, z] = surface.bounds.region(sim.solver.stencil.half_length());
-            let g = sim.solver.grid;
+            let [x, y, z] = surface.bounds.region(sim.solver.stencil().half_length());
+            let g = sim.solver.grid();
             let nodes: Vec<usize> = z
                 .flat_map(|k| {
                     let x = x.clone();
@@ -1203,7 +1203,7 @@ mod tests {
             cfg.boundary.free_surface = surface;
             let sim = Simulation::new(&cfg, std::path::Path::new(".")).unwrap();
             let s = &sim.solver;
-            let g = s.grid;
+            let g = s.grid();
             let len = g.padded_len();
             let mut x = 0x2545_F491u32;
             let mut array = || -> Vec<f32> {

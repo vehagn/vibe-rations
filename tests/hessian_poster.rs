@@ -480,7 +480,7 @@ fn setup(case: Case, residual: bool) -> Survey {
     let times = sim
         .sample_times()
         .iter()
-        .map(|t| t + 0.5 * sim.solver.dt)
+        .map(|t| t + 0.5 * sim.solver.dt())
         .collect();
     Survey {
         case,

@@ -1487,7 +1487,7 @@ mod tests {
             if extra.contains("volume") {
                 assert_eq!(
                     m.peak,
-                    m.resident + 32 * s.solver.grid.interior_len() as u64
+                    m.resident + 32 * s.solver.grid().interior_len() as u64
                 );
             } else {
                 assert_eq!(m.peak, m.resident);
@@ -1784,9 +1784,9 @@ mod tests {
             assert_eq!((p.receivers, &p.components), (i.receivers, &i.components));
             assert_eq!(p.memory.run, i.memory);
             assert_eq!(p.memory.run, estimate(&cfg, Path::new(".")).unwrap());
-            assert_eq!(p.is_2d, s.solver.grid.is_2d());
-            assert_eq!(p.nodes.padded, s.solver.grid.padded_len() as u64);
-            assert_eq!(p.nodes.interior, s.solver.grid.interior_len() as u64);
+            assert_eq!(p.is_2d, s.solver.grid().is_2d());
+            assert_eq!(p.nodes.padded, s.solver.grid().padded_len() as u64);
+            assert_eq!(p.nodes.interior, s.solver.grid().interior_len() as u64);
             assert_eq!(p.cell_updates, p.nodes.interior * s.steps as u64);
             assert!((p.courant - i.dt / i.dt_stable).abs() < 1e-15);
             assert_eq!(

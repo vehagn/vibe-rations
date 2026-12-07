@@ -172,7 +172,7 @@ struct Survey {
 fn survey(iterations: usize) -> Survey {
     let first = setup(&text(None, iterations));
     let pinned = (
-        first.solver.dt,
+        first.solver.dt(),
         first.info.points_per_wavelength.max(2.0 / 0.9),
     );
     let times = first.sample_times();

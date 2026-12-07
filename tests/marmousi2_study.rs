@@ -465,7 +465,7 @@ fn split(
 
 /// The receivers' x in metres.
 fn receiver_x(sim: &Simulation) -> Vec<f64> {
-    let h = sim.solver.grid.h[0];
+    let h = sim.solver.grid().h[0];
     sim.receivers.points.iter().map(|p| p[0] * h).collect()
 }
 

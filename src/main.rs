@@ -513,8 +513,8 @@ fn run() -> Result<()> {
                 gradient_with(&mut sim, adjoint_source, strategy)?
             };
             sim.write_outputs(&out)?;
-            let shape = sim.solver.grid.shape();
-            let [vp, vs, rho] = run.gradient.velocities(&sim.solver.model);
+            let shape = sim.solver.grid().shape();
+            let [vp, vs, rho] = run.gradient.velocities(sim.solver.model());
             for (name, values) in [("vp", vp), ("vs", vs), ("rho", rho)] {
                 let single: Vec<f32> = values.iter().map(|&v| v as f32).collect();
                 npy::write(&out.join(format!("grad_{name}.npy")), &shape, &single)?;

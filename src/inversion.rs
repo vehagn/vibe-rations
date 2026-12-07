@@ -766,7 +766,7 @@ impl Inversion {
             fixed.scheme.optimised_for = Some(unpinned.info.points_per_wavelength.max(2.0 / 0.9));
         }
         let first = Simulation::with_model(&fixed, start.clone())?;
-        let dt = first.solver.dt;
+        let dt = first.solver.dt();
         fixed.time.dt = Some(dt);
         fixed.time.courant = None;
         fixed.boundary.pml_vp_max = Some(
@@ -840,7 +840,7 @@ impl Inversion {
 
         // Bounds; vp also below what the time step allows with this operator (with a margin
         // for rounding).
-        let vp_limit = 0.999 * stable_dt(&g, 1.0, &first.solver.stencil) / dt;
+        let vp_limit = 0.999 * stable_dt(&g, 1.0, first.solver.stencil()) / dt;
         // Its memory would only add to the first gradient run's.
         drop(first);
         let around = |range: [f64; 2]| [0.5 * range[0], 2.0 * range[1]];
@@ -1566,7 +1566,7 @@ impl Inversion {
                 sim.solver
                     .step_with(|f, t| send(&forces, f, t), |f, t| send(&stresses, f, t));
                 illuminate(
-                    &sim.solver.grid,
+                    &sim.solver.grid(),
                     &mut energy,
                     sim.solver.fields.velocities(),
                 );
@@ -2787,14 +2787,14 @@ mod tests {
         let base = Path::new(".");
         let own = |c: &Config| {
             let sim = Simulation::new(c, base).unwrap();
-            (sim.solver.dt, sim.info.points_per_wavelength)
+            (sim.solver.dt(), sim.info.points_per_wavelength)
         };
         // The faster model sets the time step and the layers, the softer one the band.
         let op = shared_operator(&slow, &fast, base).unwrap();
         assert_eq!(op.pml_vp_max, 2600.0);
         let mut pinned = fast.clone();
         pinned.scheme.optimised_for = op.optimised_for;
-        assert!((op.dt - Simulation::new(&pinned, base).unwrap().solver.dt).abs() < 1e-15);
+        assert!((op.dt - Simulation::new(&pinned, base).unwrap().solver.dt()).abs() < 1e-15);
         assert!(op.dt < own(&slow).0);
         let op = shared_operator(&slow, &soft, base).unwrap();
         assert_eq!(op.optimised_for, Some(own(&soft).1.max(2.0 / 0.9)));

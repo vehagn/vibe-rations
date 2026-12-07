@@ -68,7 +68,7 @@ pub(super) fn replay<D: Device>(
     let steps = sim.steps;
     let every = checkpoint_interval(steps, checkpoint_every);
     let device = Shared::new(device);
-    let g = sim.solver.grid;
+    let g = sim.solver.grid();
     let len = g.padded_len();
 
     // Forward, keeping the state at the start of every segment.

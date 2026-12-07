@@ -73,7 +73,7 @@ pub fn hessian_product<D: Device>(
         device.name()
     );
     let steps = sim.steps;
-    let g = sim.solver.grid;
+    let g = sim.solver.grid();
     let len = g.padded_len();
     let device = Shared::new(device);
     let material = material_change(sim, change)?;
@@ -280,7 +280,7 @@ pub fn hessian_block<D: Device>(
     checkpoint_every: Option<usize>,
     device: D,
 ) -> Result<Block> {
-    let g = sim.solver.grid;
+    let g = sim.solver.grid();
     let len = g.padded_len();
     let points = positions_of(&g, nodes)?;
     let np = points.len();
@@ -372,7 +372,7 @@ pub fn hessian_block<D: Device>(
 /// The change of `sim`'s material for `change`, checked against its grid.
 fn material_change(sim: &Simulation, change: &Change) -> Result<MaterialChange> {
     ensure!(sim.solver.step == 0, "the forward run must start at rest");
-    let n = sim.solver.grid.interior_len();
+    let n = sim.solver.grid().interior_len();
     ensure!(
         change.rho.len() == n && change.lambda.len() == n && change.mu.len() == n,
         "the change has {} values, the grid {n} nodes",
@@ -425,7 +425,7 @@ impl<D: Device> Scattering<D> {
         let mut born = GpuSolver::new(device.clone(), &rest)?;
         drop(rest);
         born.attach(&[], sim.steps, &receivers)?;
-        let mut arrays = Arrays::new(device.clone(), sim.solver.grid.padded_len());
+        let mut arrays = Arrays::new(device.clone(), sim.solver.grid().padded_len());
         let mut change = [0; 8];
         for (at, values) in change.iter_mut().zip(material.arrays()) {
             *at = arrays.put(bytes(values))?;

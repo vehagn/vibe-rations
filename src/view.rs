@@ -107,7 +107,7 @@ const CLIP_OF_THE_GRID: f32 = 1e-4;
 
 impl View {
     pub fn new(sim: Simulation) -> Self {
-        let vp_range = sim.solver.model.vp_range();
+        let vp_range = sim.solver.model().vp_range();
         Self {
             sim,
             largest_clip: [0.0; 4],
@@ -126,7 +126,7 @@ impl View {
     /// The run's settings: `run.json`'s fields, plus the receivers' positions.
     pub fn info(&self) -> serde_json::Value {
         let mut info = serde_json::to_value(&self.sim.info).expect("RunInfo serialises");
-        let g = self.sim.solver.grid;
+        let g = self.sim.solver.grid();
         let receivers: Vec<[f64; 3]> = self
             .sim
             .receivers
@@ -168,7 +168,7 @@ impl View {
 
     fn place(&self, field: &str, plane: &str, index: usize) -> Result<(Component, PlaneKind)> {
         let plane = PlaneKind::plane(plane)?;
-        let n = self.sim.solver.grid.n[plane.normal().expect("a plane")];
+        let n = self.sim.solver.grid().n[plane.normal().expect("a plane")];
         ensure!(index < n, "plane index {index} is off the grid (0..{n})");
         Ok((Component::from_name(field)?, plane))
     }
@@ -1211,7 +1211,7 @@ mod tests {
                 clip: None,
             }
             .capture(&v.sim.solver);
-            let [nx, _, nz] = v.sim.solver.grid.n;
+            let [nx, _, nz] = v.sim.solver.grid().n;
             let w = cfg.boundary.pml_width;
             let (mut inside, mut layers) = (0.0f32, 0.0f32);
             for k in 0..nz {

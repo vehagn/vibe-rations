@@ -263,13 +263,13 @@ impl Simulator {
     /// Simulated time, in seconds.
     #[wasm_bindgen(getter)]
     pub fn time(&self) -> f64 {
-        self.0.sim.solver.step as f64 * self.0.sim.solver.dt
+        self.0.sim.solver.step as f64 * self.0.sim.solver.dt()
     }
 
     /// Interior grid nodes, for working out speeds.
     #[wasm_bindgen(getter)]
     pub fn cells(&self) -> usize {
-        self.0.sim.solver.grid.interior_len()
+        self.0.sim.solver.grid().interior_len()
     }
 
     /// `field` (vx, vy, vz or p) on `plane` (xy, xz or yz) through node `index` along its

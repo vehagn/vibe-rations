@@ -190,7 +190,7 @@ pub fn hessian_product_watched(
         mut changed_adjoint_strain,
     } = Adjoints::new(sim, &scattering.material, misfit, residuals, changes)?;
 
-    let g = sim.solver.grid;
+    let g = sim.solver.grid();
     let len = g.padded_len();
     let six = || std::array::from_fn::<_, 6, _>(|_| vec![0.0f32; len]);
     // The forward and Born strain rates, and ε̃⁽ⁿ⁾ - ε̃⁽ⁿ⁺¹⁾.
@@ -348,7 +348,7 @@ impl Adjoints {
         let changed_pressure = PressureResiduals::new(sim, &changes);
         let adjoint = Adjoint::new(sim, residuals)?;
         let mut changed = Adjoint::new(sim, changes)?;
-        let len = sim.solver.grid.padded_len();
+        let len = sim.solver.grid().padded_len();
         let six = || std::array::from_fn::<_, 6, _>(|_| vec![0.0f32; len]);
         let (mut adjoint_strain, mut changed_adjoint_strain) = (six(), six());
         pressure.add(&mut adjoint_strain, sim.steps);
@@ -401,11 +401,11 @@ impl Product {
 /// plane-stress moduli's, a = l2m - lam²/l2m and b = lam - lam²/l2m, through r = lam/l2m; and
 /// the shear moduli's harmonic means', H²/(4μ_q²) with H = 4/Σ 1/μ_q.
 fn add_factors_change(s: &Solver, sums: &Sums, change: &Change, out: &mut Gradient) {
-    let g = s.grid;
+    let g = s.grid();
     let [nx, ny, nz] = g.n;
-    let dt = s.dt;
-    let model = &s.model;
-    let m = &s.material;
+    let dt = s.dt();
+    let model = s.model();
+    let m = s.material();
     let node =
         |i: usize, j: usize, k: usize| g.interior_idx(i.min(nx - 1), j.min(ny - 1), k.min(nz - 1));
     let mu_at = |q: usize| model.rho[q] as f64 * (model.vs[q] as f64).powi(2);
@@ -416,7 +416,7 @@ fn add_factors_change(s: &Solver, sums: &Sums, change: &Change, out: &mut Gradie
                 let here = node(i, j, k);
                 let sum = &sums[p];
                 let (l2, l) = (m.l2m[p] as f64, m.lam[p] as f64);
-                if s.free_surface && k == 0 && l2 > 0.0 {
+                if s.free_surface() && k == 0 && l2 > 0.0 {
                     // ∂χ/∂l2m = ga (1 + r²) + gb r² and ∂χ/∂lam = -2r ga + gb (1 - 2r).
                     let dl2 = dt * (change.lambda[here] + 2.0 * change.mu[here]);
                     let dl = dt * change.lambda[here];
@@ -673,7 +673,7 @@ pub fn hessian_block(
 ) -> Result<Block> {
     let steps = sim.steps;
     let every = checkpoint_interval(steps, checkpoint_every);
-    let g = sim.solver.grid;
+    let g = sim.solver.grid();
     let len = g.padded_len();
     let interior = g.interior_len();
     let points = positions_of(&g, nodes)?;
@@ -872,9 +872,9 @@ pub fn hessian_block(
 /// wavefield about the forward one's size in single precision; and that size.
 pub(crate) fn column_change(forward: &Solver, nodes: &[usize], column: usize) -> (f64, Change) {
     let n = nodes.len();
-    let interior = forward.grid.interior_len();
+    let interior = forward.grid().interior_len();
     let (parameter, node) = (column / n, nodes[column % n]);
-    let model = &forward.model;
+    let model = forward.model();
     let (rho, vp) = (model.rho[node] as f64, model.vp[node] as f64);
     let scale = if parameter == 0 { rho } else { rho * vp * vp };
     let mut change = Change {
@@ -898,7 +898,7 @@ impl Column {
         born_sums: &Sums,
         traces: Vec<Vec<f32>>,
     ) -> Self {
-        let interior = forward.grid.interior_len();
+        let interior = forward.grid().interior_len();
         let scattered = to_nodes(forward, born_sums);
         let mut factors = Gradient {
             rho: vec![0.0; interior],
@@ -1035,10 +1035,10 @@ mod tests {
         observed.run(None, false).unwrap();
         let observed = observed.receivers.traces;
         let start = small(1100.0);
-        let (steps, model) = (start.steps, start.solver.model.clone());
+        let (steps, model) = (start.steps, start.solver.model().clone());
         let len = model.vs.len();
         let mut dvs = vec![0.0; len];
-        dvs[start.solver.grid.interior_idx(25, 0, 12)] = 50.0;
+        dvs[start.solver.grid().interior_idx(25, 0, 12)] = 50.0;
         let zero = vec![0.0; len];
         let change = Change::from_velocities(&model, [&zero, &dvs, &zero]);
         let residuals = |r: &Receivers| {
