@@ -277,6 +277,43 @@ test("a Simulator sets up, steps and draws; one too big is refused", () => {
         }
       };
       assert.notDeepEqual(gather("dark"), gather());
+      // The page's own colouring of the raw values (field-view.js's fallback) is the solver's
+      // picture, at any gain and in any map.
+      const values = sim.sectionValues("vz", "xz", 20);
+      const underlay = sim.underlay("xz", 20);
+      try {
+        assert.deepEqual([values.width, values.height], [underlay.width, underlay.height]);
+        assert.equal(sim.peak > 0, true);
+        const [w, h, clip, v, shade] = [values.width, values.height, values.clip, values.take_values(), underlay.shade()];
+        assert.ok(v instanceof Float32Array && v.length === w * h && shade.length === w * h);
+        assert.equal(underlay.vp().length, w * h);
+        for (const map of ["classic", "dark", "grey"]) {
+          const ours = wasm.colourSection(v, w, h, shade, clip / 4, map);
+          const theirs = sim.section("vz", "xz", 20, 4, map);
+          try {
+            assert.deepEqual([ours.width, ours.height, ours.take_rgba()], [theirs.width, theirs.height, theirs.take_rgba()], map);
+          } finally {
+            ours.free();
+            theirs.free();
+          }
+        }
+        assert.throws(() => wasm.colourSection(v, w + 1, h, shade, clip, "classic"), /aren't/);
+      } finally {
+        values.free();
+        underlay.free();
+      }
+      // The traces as recorded, receiver by receiver: the .npy download's values.
+      const traces = sim.traces("vz");
+      try {
+        assert.deepEqual([traces.receivers, traces.recorded], [info.receivers, sim.step]);
+        const npy = sim.tracesNpy("vz");
+        const header = 10 + new DataView(npy.buffer, npy.byteOffset).getUint16(8, true);
+        assert.deepEqual(traces.take_values(), new Float32Array(npy.slice(header).buffer));
+      } finally {
+        traces.free();
+      }
+      assert.equal(wasm.withPrefix(-3.214e-6), "−3.21 µ");
+      assert.equal(wasm.withPrefix(0), "0 ");
     } finally {
       sim.free();
     }

@@ -1,7 +1,8 @@
 // The solver on the server that served this page (`vibe-rations serve`), behind the same
 // messages as worker.js, so the page drives either the same way. Runs live on the server: they
 // carry on when the page is closed, and the page can attach to them again. So do inversions,
-// which are runs of their own (kind=inversion) that the server steps a unit at a time.
+// which are runs of their own (kind=inversion) that the server steps a unit at a time. The
+// messages: protocol.js.
 
 import { files } from "./files.js";
 
@@ -43,6 +44,7 @@ const run = (id, rest = "") => `/api/runs/${encodeURIComponent(id)}${rest}`;
 /// same, so the browser doesn't drop the request on its way.
 const remove = (id) => json("DELETE", run(id)).catch(() => {});
 
+/// @implements {import("./protocol.js").Solver}
 export class RemoteSolver {
   constructor() {
     this.onmessage = null;
@@ -52,7 +54,11 @@ export class RemoteSolver {
     this.unstarted = false;
     this.polling = false;
     this.stopped = false;
-    this.view = { field: "vz", plane: "xz", index: 0, gain: 1, gather: null, gatherRows: 600, map: "classic" };
+    // What the section and gather show (protocol.js's View): the page colours them.
+    this.view = { field: "vz", plane: "xz", index: 0, gather: null };
+    // The run and plane whose model the page last had, and the traces kept of a run followed.
+    this.underlaySent = null;
+    this.kept = null;
     this.live = true;
     // The inversion this page follows, and how it looks at it.
     this.inversion = null;
@@ -167,6 +173,8 @@ export class RemoteSolver {
   async load({ toml, name }) {
     this.forget();
     this.changes += 1;
+    // The page keeps the model under each plane for a run, from its set-up on.
+    this.underlaySent = null;
     // A newer load replaces this one: it deletes the run this one set up, or this one does,
     // and nothing is reported for it.
     const mine = (this.loads = (this.loads ?? 0) + 1);
@@ -202,6 +210,7 @@ export class RemoteSolver {
       if (s.kind === "inversion") return await this.attachInversion(s);
       this.forget();
       this.changes += 1;
+      this.underlaySent = null;
       this.id = id;
       const toml = await (await call("GET", run(id, "/config"))).text();
       if (this.id !== id) return;
@@ -466,30 +475,70 @@ export class RemoteSolver {
     return running;
   }
 
-  /// Sends status `s`'s progress, and the pictures if they are live, of run `of`, while
-  /// `current()`: checked after every request, so a frame of a run replaced meanwhile, or of
-  /// a status since out of date, isn't sent.
+  /// Sends status `s`'s progress, and, if pictures are live, the section's values, the model
+  /// under it and the gather's traces (protocol.js's Frame), of run `of`, while `current()`:
+  /// checked after every request, so a frame of a run replaced meanwhile, or of a status since
+  /// out of date, isn't sent.
   async frame(s, current, of = this.id) {
     const progress = { type: "frame", step: s.step, totalSteps: s.total_steps, time: s.time, speed: s.speed };
-    if (!this.live) return current() && this.send({ ...progress, section: null, gather: null });
-    const v = this.view;
-    const query = new URLSearchParams({ field: v.field, plane: v.plane, index: v.index, gain: v.gain, map: v.map });
+    if (!this.live) return current() && this.send({ ...progress, section: null, underlay: null, gather: null });
+    const v = { field: this.view.field, plane: this.view.plane, index: this.view.index, gather: this.view.gather };
+    const query = new URLSearchParams({ field: v.field, plane: v.plane, index: v.index, format: "f32" });
     const response = await call("GET", run(of, `/section?${query}`));
     if (!current()) return;
-    const section = await bitmap(response);
-    let gather = null;
-    try {
-      if (v.gather && current()) {
-        const query = new URLSearchParams({ component: v.gather, rows: v.gatherRows, map: v.map });
-        gather = await bitmap(await call("GET", run(of, `/gather?${query}`)));
-      }
-    } catch (e) {
-      close([section]);
-      throw e;
+    const section = {
+      width: Number(response.headers.get("X-Width")),
+      height: Number(response.headers.get("X-Height")),
+      clip: Number(response.headers.get("X-Clip")),
+      values: await floats(response),
+    };
+    // The model under it, once per plane and position for this run: the page keeps it.
+    const key = `${v.plane} ${v.index}`;
+    let underlay = null;
+    if (this.underlaySent !== `${of} ${key}`) {
+      const response = await call("GET", run(of, `/underlay?${new URLSearchParams({ plane: v.plane, index: v.index })}`));
+      if (!current()) return;
+      const both = await floats(response);
+      const n = both.length / 2;
+      underlay = {
+        key,
+        width: Number(response.headers.get("X-Width")),
+        height: Number(response.headers.get("X-Height")),
+        shade: both.slice(0, n),
+        vp: both.slice(n),
+      };
     }
-    if (!current()) return close([section, gather]);
-    this.send({ ...progress, view: v, section, clip: Number(response.headers.get("X-Clip")), gather });
+    const gather = v.gather && current() ? await this.traces(of, v.gather, s) : null;
+    if (!current()) return;
+    if (underlay) this.underlaySent = `${of} ${underlay.key}`;
+    this.send({ ...progress, view: v, section, clip: section.clip, underlay, gather });
   }
+
+  /// The traces of `component` of run `of` as status `s` has them, fetching only the samples
+  /// recorded since the last time, unless the run has ended (its traces are un-warped then,
+  /// every sample changed) or the run or component is another: a copy of what is kept, for the
+  /// page.
+  async traces(of, component, s) {
+    const kept = this.kept?.run === of && this.kept.component === component ? this.kept : null;
+    const ended = s.phase === "done" || s.step >= s.total_steps;
+    const from = kept && !ended ? kept.recorded : 0;
+    const response = await call("GET", run(of, `/gather?${new URLSearchParams({ component, format: "f32", from })}`));
+    const [receivers, samples, recorded, start] = ["X-Receivers", "X-Samples", "X-Recorded", "X-From"].map((h) =>
+      Number(response.headers.get(h)),
+    );
+    const fresh = await floats(response);
+    const sameShape = kept && kept.receivers === receivers && kept.samples === samples;
+    const values = sameShape && start > 0 ? kept.values : new Float32Array(receivers * samples);
+    const span = recorded - start;
+    for (let r = 0; r < receivers && span > 0; r++) values.set(fresh.subarray(r * span, (r + 1) * span), r * samples + start);
+    this.kept = { run: of, component, receivers, samples, recorded, values };
+    return { component, receivers, samples, recorded, values: values.slice() };
+  }
+}
+
+/// A response's body as little-endian 32-bit floats.
+async function floats(response) {
+  return new Float32Array(await response.arrayBuffer());
 }
 
 /// Closes the bitmaps of pictures that won't be sent.

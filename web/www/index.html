@@ -448,6 +448,8 @@
           <figcaption class="title-row"><span id="section-title">Wavefield</span> <output id="section-time" title="The time of the picture"></output></figcaption>
           <div class="stage">
             <canvas id="section" class="section"></canvas>
+            <!-- What is under the pointer: where, the field's value and vp there. -->
+            <output id="readout" class="readout" hidden></output>
             <!-- Over the picture while there is a run to start or resume. -->
             <button id="play-overlay" class="play-overlay" hidden aria-label="Run">
               <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M8 5.5v13l11-6.5z"/></svg>
@@ -509,8 +511,31 @@
           <canvas id="misfit" class="misfit"></canvas>
         </figure>
         <figure id="gather-panel" class="panel">
-          <figcaption>Gather: each trace scaled to its own peak</figcaption>
-          <canvas id="gather" class="gather"></canvas>
+          <figcaption id="gather-title">Gather: each trace scaled to its own peak</figcaption>
+          <canvas id="gather" class="gather" title="Click a trace to plot it"></canvas>
+          <div id="gather-legend" class="legend scale" hidden>
+            <canvas id="gather-legend-bar" class="bar" width="256" height="1" aria-hidden="true"></canvas>
+            <div id="gather-legend-ticks" class="ticks"></div>
+            <p id="gather-legend-caption" class="caption"></p>
+          </div>
+          <!-- How the traces are scaled and drawn: the page's own, from the traces as they are. -->
+          <div class="toolbar gather-tools">
+            <select id="gather-scale" aria-label="Scale the traces">
+              <option value="trace" selected>each to its peak</option>
+              <option value="true">true amplitude</option>
+              <option value="agc">AGC</option>
+            </select>
+            <div class="segmented" role="radiogroup" aria-label="Draw the traces as">
+              <label><input type="radio" name="gather-mode" value="image" checked><span>image</span></label>
+              <label><input type="radio" name="gather-mode" value="wiggle"><span>wiggle</span></label>
+              <label><input type="radio" name="gather-mode" value="area"><span>area</span></label>
+            </div>
+          </div>
+          <!-- One trace, the one clicked, against time. -->
+          <div id="trace-panel" class="trace-panel" hidden>
+            <div class="title-row"><span id="trace-title"></span> <button id="trace-close" class="quiet" aria-label="Close the trace">Close</button></div>
+            <canvas id="trace" class="trace"></canvas>
+          </div>
         </figure>
       </div>
     </main>

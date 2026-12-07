@@ -1,98 +1,104 @@
-// The replay's pictures (web/www/replay.js): within the budget, covering the whole run, the
-// newest always held, and every bitmap it drops closed once.
+// The replay's sections (web/www/replay.js): within the budget, covering the whole run, the
+// newest always held, its count of bytes those of the frames it holds.
 
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { BUDGET, Replay, budgetFor } from "../www/replay.js";
 
-/// A frame of `n` (its step), 10 × 10 pixels (400 bytes), whose bitmap counts its closes.
-const frame = (n) => ({ step: n, time: n / 100, clip: 1, width: 10, height: 10, bitmap: { n, closed: 0, close() { this.closed += 1; } } });
+/// A frame of `n` (its step): a section of 10 × 10 values (400 bytes).
+const frame = (n) => ({ step: n, time: n / 100, clip: 1, width: 10, height: 10, values: new Float32Array(100).fill(n) });
 
-test("a replay within its budget keeps every picture", () => {
+const steps = (replay) => Array.from({ length: replay.length }, (_, i) => replay.at(i).step);
+
+/// The bytes of the frames a replay holds, which it must count as its own.
+const held = (replay) => Array.from({ length: replay.length }, (_, i) => replay.at(i).values.byteLength).reduce((a, b) => a + b, 0);
+
+test("a replay within its budget keeps every section", () => {
   const replay = new Replay(400 * 10);
-  const frames = Array.from({ length: 10 }, (_, i) => frame(i));
-  for (const f of frames) replay.add(f);
+  for (let i = 0; i < 10; i++) replay.add(frame(i));
   assert.equal(replay.length, 10);
-  assert.deepEqual(Array.from({ length: 10 }, (_, i) => replay.at(i).step), [0, 1, 2, 3, 4, 5, 6, 7, 8, 9]);
-  assert.ok(frames.every((f) => f.bitmap.closed === 0));
+  assert.deepEqual(steps(replay), [0, 1, 2, 3, 4, 5, 6, 7, 8, 9]);
+  assert.equal(replay.bytes, 4000);
   assert.equal(replay.last.step, 9);
+  // The values themselves, not copies.
+  assert.equal(replay.at(3).values[0], 3);
 });
 
-test("a full replay thins to every other picture, still from the start to the newest", () => {
+test("a full replay thins to every other section, still from the start to the newest", () => {
   const budget = 400 * 16;
   const replay = new Replay(budget);
-  const frames = Array.from({ length: 1000 }, (_, i) => frame(i));
-  for (const f of frames) {
-    replay.add(f);
-    assert.ok(replay.bytes <= budget, `${replay.bytes} bytes after ${f.step}`);
+  for (let i = 0; i < 1000; i++) {
+    replay.add(frame(i));
+    assert.ok(replay.bytes <= budget, `${replay.bytes} bytes after ${i}`);
+    assert.equal(replay.bytes, held(replay));
     // The newest is always there: it is on the screen.
-    assert.equal(replay.last.step, f.step);
+    assert.equal(replay.last.step, i);
   }
-  const steps = Array.from({ length: replay.length }, (_, i) => replay.at(i).step);
-  assert.equal(steps[0], 0);
-  assert.equal(steps.at(-1), 999);
+  const kept = steps(replay);
+  assert.equal(kept[0], 0);
+  assert.equal(kept.at(-1), 999);
   // Evenly spaced before the newest, and at least half the budget's worth.
-  const gaps = new Set(steps.slice(1, -1).map((s, i) => s - steps[i]));
+  const gaps = new Set(kept.slice(1, -1).map((s, i) => s - kept[i]));
   assert.equal(gaps.size, 1, `gaps ${[...gaps]}`);
-  assert.ok(replay.length >= 8, `${replay.length} pictures`);
-  // What went was closed, once; what stays wasn't.
-  const held = new Set(steps);
-  for (const f of frames) assert.equal(f.bitmap.closed, held.has(f.step) ? 0 : 1, `frame ${f.step}`);
+  assert.ok(replay.length >= 8, `${replay.length} sections`);
 });
 
-test("a picture held only for being the newest goes when the next comes", () => {
+test("a section held only for being the newest goes when the next comes", () => {
   const replay = new Replay(400 * 4);
-  const frames = Array.from({ length: 9 }, (_, i) => frame(i));
-  for (const f of frames) replay.add(f);
+  for (let i = 0; i < 9; i++) replay.add(frame(i));
   // Every fourth by now: 0 and 4 kept, 8 the newest; 5, 6 and 7 came and went.
-  assert.deepEqual(Array.from({ length: replay.length }, (_, i) => replay.at(i).step), [0, 4, 8]);
-  for (const n of [5, 6, 7]) assert.equal(frames[n].bitmap.closed, 1);
+  assert.deepEqual(steps(replay), [0, 4, 8]);
+  assert.equal(replay.bytes, held(replay));
 });
 
-test("restart keeps the newest picture until the next; clear drops them all", () => {
+test("restart keeps the newest section until the next; clear drops them all", () => {
   const replay = new Replay();
-  const frames = Array.from({ length: 5 }, (_, i) => frame(i));
-  for (const f of frames) replay.add(f);
+  for (let i = 0; i < 5; i++) replay.add(frame(i));
   replay.restart();
-  assert.equal(replay.length, 1);
-  assert.equal(replay.last.step, 4);
-  assert.deepEqual(frames.map((f) => f.bitmap.closed), [1, 1, 1, 1, 0]);
-  // The next picture (of the new view) takes its place, and is the first of the new run.
-  const next = frame(5);
-  replay.add(next);
-  assert.equal(replay.length, 1);
-  assert.equal(frames[4].bitmap.closed, 1);
+  assert.deepEqual(steps(replay), [4]);
+  assert.equal(replay.bytes, 400);
+  // The next (of the new view) takes its place, and is the first of the new run.
+  replay.add(frame(5));
+  assert.deepEqual(steps(replay), [5]);
   replay.add(frame(6));
-  assert.equal(replay.length, 2);
+  assert.deepEqual(steps(replay), [5, 6]);
+  assert.equal(replay.bytes, 800);
   replay.clear();
   assert.equal(replay.length, 0);
   assert.equal(replay.last, null);
   assert.equal(replay.bytes, 0);
-  assert.equal(next.bitmap.closed, 1);
 });
 
-test("a budget smaller than two pictures keeps the first and the newest", () => {
+test("a budget smaller than two sections keeps the first and the newest", () => {
   const replay = new Replay(100);
   for (let i = 0; i < 20; i++) replay.add(frame(i));
   assert.deepEqual([replay.at(0).step, replay.last.step], [0, 19]);
   assert.equal(replay.length, 2);
 });
 
-test("the same moment drawn again takes the place of its picture", () => {
+test("the same moment sent again takes the place of its section", () => {
   const replay = new Replay();
-  const first = frame(3);
   replay.add(frame(1));
-  replay.add(first);
+  replay.add(frame(3));
   const again = frame(3);
+  again.values.fill(-3);
   replay.add(again);
   assert.equal(replay.length, 2);
-  assert.equal(replay.last, replay.at(1));
-  assert.equal(replay.last.bitmap, again.bitmap);
-  assert.equal(first.bitmap.closed, 1);
+  assert.equal(replay.last.values, again.values);
   assert.equal(replay.bytes, 800);
 });
 
-test("find gives the last picture at or before a time", () => {
+test("sections of different sizes are counted by their own bytes", () => {
+  const replay = new Replay(1000);
+  replay.add({ ...frame(0), width: 5, height: 5, values: new Float32Array(25) });
+  replay.add(frame(1));
+  assert.equal(replay.bytes, 500);
+  replay.add(frame(2));
+  assert.ok(replay.bytes <= 1000);
+  assert.equal(replay.bytes, held(replay));
+});
+
+test("find gives the last section at or before a time", () => {
   const replay = new Replay();
   for (const n of [0, 2, 4, 6]) replay.add(frame(n));
   // Times are n / 100.

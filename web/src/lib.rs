@@ -91,6 +91,100 @@ impl Frame {
     }
 }
 
+/// A section's values, for the page to colour itself (`Simulator.sectionValues`).
+#[wasm_bindgen]
+pub struct SectionValues(view::SectionValues);
+
+#[wasm_bindgen]
+impl SectionValues {
+    /// Nodes across.
+    #[wasm_bindgen(getter)]
+    pub fn width(&self) -> usize {
+        self.0.slice.width
+    }
+
+    /// Nodes down.
+    #[wasm_bindgen(getter)]
+    pub fn height(&self) -> usize {
+        self.0.slice.height
+    }
+
+    /// The value the colour scale reaches at gain 1.
+    #[wasm_bindgen(getter)]
+    pub fn clip(&self) -> f32 {
+        self.0.clip
+    }
+
+    /// The values, row by row from the top, as a Float32Array of their own; taken, so a
+    /// second call gives none.
+    pub fn take_values(&mut self) -> Vec<f32> {
+        std::mem::take(&mut self.0.slice.values)
+    }
+}
+
+/// The model under a section (`Simulator.underlay`): the shade its picture is drawn over,
+/// and vp, on the same nodes.
+#[wasm_bindgen]
+pub struct Underlay(std::sync::Arc<view::Underlay>);
+
+#[wasm_bindgen]
+impl Underlay {
+    #[wasm_bindgen(getter)]
+    pub fn width(&self) -> usize {
+        self.0.width
+    }
+
+    #[wasm_bindgen(getter)]
+    pub fn height(&self) -> usize {
+        self.0.height
+    }
+
+    /// Brightness under each value, 1 over the slowest rock: a copy, as a Float32Array.
+    pub fn shade(&self) -> Vec<f32> {
+        self.0.shade.clone()
+    }
+
+    /// vp at each node, m/s: a copy, as a Float32Array.
+    pub fn vp(&self) -> Vec<f32> {
+        self.0.vp.clone()
+    }
+}
+
+/// The traces of one component so far (`Simulator.traces`).
+#[wasm_bindgen]
+pub struct Traces {
+    receivers: usize,
+    samples: usize,
+    recorded: usize,
+    values: Vec<f32>,
+}
+
+#[wasm_bindgen]
+impl Traces {
+    #[wasm_bindgen(getter)]
+    pub fn receivers(&self) -> usize {
+        self.receivers
+    }
+
+    /// Samples in each trace, recorded or not.
+    #[wasm_bindgen(getter)]
+    pub fn samples(&self) -> usize {
+        self.samples
+    }
+
+    /// Samples recorded so far.
+    #[wasm_bindgen(getter)]
+    pub fn recorded(&self) -> usize {
+        self.recorded
+    }
+
+    /// Each receiver's samples in turn, those not recorded yet zero, as a Float32Array of
+    /// their own; taken, so a second call gives none.
+    pub fn take_values(&mut self) -> Vec<f32> {
+        std::mem::take(&mut self.values)
+    }
+}
+
 /// The model files a configuration names (`Simulator.modelFiles`), by those names, as the
 /// page fetched them.
 #[wasm_bindgen]
@@ -194,6 +288,44 @@ impl Simulator {
             .section(field, plane, index, gain, map)
             .map(Frame)
             .map_err(js)
+    }
+
+    /// `field` (vx, vy, vz or p) on the nodes of `plane` (xy, xz or yz) through node `index`
+    /// along its normal, with the value its colour scale reaches at gain 1: what `section`
+    /// colours, for the page to colour itself.
+    #[wasm_bindgen(js_name = sectionValues)]
+    pub fn section_values(
+        &mut self,
+        field: &str,
+        plane: &str,
+        index: usize,
+    ) -> Result<SectionValues, JsError> {
+        self.0
+            .section_values(field, plane, index)
+            .map(SectionValues)
+            .map_err(js)
+    }
+
+    /// The model under `plane` through node `index`: shade and vp on its nodes.
+    pub fn underlay(&mut self, plane: &str, index: usize) -> Result<Underlay, JsError> {
+        self.0.underlay(plane, index).map(Underlay).map_err(js)
+    }
+
+    /// The traces of `component` so far.
+    pub fn traces(&self, component: &str) -> Result<Traces, JsError> {
+        let (receivers, samples, recorded, values) = self.0.traces(component).map_err(js)?;
+        Ok(Traces {
+            receivers,
+            samples,
+            recorded,
+            values: values.to_vec(),
+        })
+    }
+
+    /// The largest particle velocity anywhere after the last chunk of steps, m/s.
+    #[wasm_bindgen(getter)]
+    pub fn peak(&self) -> f32 {
+        self.0.peak()
     }
 
     /// The gather of `component` so far, one column per receiver and `rows` rows of time, in
@@ -548,12 +680,45 @@ fn colour_map(name: Option<String>) -> Result<image::Map, JsError> {
     })
 }
 
+/// A section's values (`width` × `height`, row by row from the top) coloured for the screen
+/// over `shade` as `Simulator.section` colours them, full colour at `clip`, in the colour map
+/// `map`: for a page that can't colour them on its GPU.
+#[wasm_bindgen(js_name = colourSection)]
+pub fn colour_section(
+    values: Vec<f32>,
+    width: usize,
+    height: usize,
+    shade: &[f32],
+    clip: f32,
+    map: &str,
+) -> Result<Frame, JsError> {
+    let map = image::Map::parse(map).map_err(js)?;
+    ensure_shape(values.len(), shade.len(), width, height).map_err(js)?;
+    let slice = view::Slice {
+        width,
+        height,
+        values,
+    };
+    Ok(Frame(view::colour_section(&slice, shade, clip, map)))
+}
+
+fn ensure_shape(values: usize, shade: usize, width: usize, height: usize) -> Result<()> {
+    ensure!(
+        width > 0 && height > 0 && values == width * height,
+        "{values} values aren't {width} × {height}"
+    );
+    ensure!(shade == values, "{shade} shades for {values} values");
+    Ok(())
+}
+
 /// The colour maps the pictures can be drawn in, as JSON `[{name, faster, zero, unrecorded}]`:
 /// `classic` (blue, white, red: light pages), `dark` (its zero the dark page's panel colour)
 /// and `grey`; whether faster rock shows `darker` or `lighter` under a section; the colour of
 /// zero, and of a gather's samples not recorded yet, as `[r, g, b]`; and, for a key, the
 /// colour of zero over the absorbing layers in the slowest rock (`layers`) and over the
-/// fastest rock (`fastest`).
+/// fastest rock (`fastest`); and `underlay`, how much lighter (or, negative, darker) the
+/// model makes a section's zero per unit of 1 - shade (`image::Map::over`), for a page that
+/// colours sections itself.
 #[wasm_bindgen(js_name = colourMaps)]
 pub fn colour_maps() -> String {
     use vibe_rations::snapshot::{FASTER_DARKER, LAYER_SHADE};
@@ -567,6 +732,7 @@ pub fn colour_maps() -> String {
                 "unrecorded": m.unrecorded(),
                 "layers": m.over(0.0, LAYER_SHADE as f32),
                 "fastest": m.over(0.0, (1.0 - FASTER_DARKER) as f32),
+                "underlay": m.underlay(),
             })
         })
         .collect();
@@ -593,6 +759,14 @@ pub fn lut(name: &str) -> Result<Vec<u8>, JsError> {
 pub fn ticks(clip: f32, scale: &str) -> Result<String, JsError> {
     let scale = image::Scale::parse(scale).map_err(js)?;
     Ok(serde_json::to_string(&image::ticks(clip, scale)).expect("ticks serialise"))
+}
+
+/// `v` with three significant digits and an SI prefix, then a space for the unit to follow
+/// ("−3.21 µ", "0 "), as the colour bar's ticks have it ([`vibe_rations::image::engineering`]):
+/// the section's readout.
+#[wasm_bindgen(js_name = withPrefix)]
+pub fn with_prefix(v: f64) -> String {
+    image::engineering(v).1
 }
 
 /// The start and the truth of a synthetic inversion, as JSON `{start, truth}`
@@ -746,6 +920,49 @@ mod tests {
         to = [180.0, 100.0, 0.0]
         count = 5
     "#;
+
+    /// What the page colours itself (a section's values over its model's shade) is what the
+    /// solver would have drawn, and the traces are the run's.
+    #[test]
+    fn the_page_colours_what_the_solver_would() {
+        let mut sim = Simulator(setup(CONFIG, &[]).unwrap());
+        sim.advance(12).ok().unwrap();
+        for (field, plane, index, map) in [("vz", "xz", 10, "dark"), ("p", "xy", 3, "classic")] {
+            let mut picture = sim
+                .section(field, plane, index, 2.0, Some(map.into()))
+                .ok()
+                .unwrap();
+            let mut values = sim.section_values(field, plane, index).ok().unwrap();
+            let underlay = sim.underlay(plane, index).ok().unwrap();
+            let (w, h, clip) = (values.width(), values.height(), values.clip());
+            assert_eq!((underlay.width(), underlay.height()), (w, h));
+            assert_eq!(underlay.vp(), vec![2000.0; w * h]);
+            let shade = underlay.shade();
+            let mut coloured = colour_section(values.take_values(), w, h, &shade, clip / 2.0, map)
+                .ok()
+                .unwrap();
+            assert!(values.take_values().is_empty(), "taken");
+            assert_eq!(coloured.take_rgba(), picture.take_rgba(), "{field} {plane}");
+        }
+        let mut traces = sim.traces("vz").ok().unwrap();
+        let (receivers, samples, recorded) =
+            (traces.receivers(), traces.samples(), traces.recorded());
+        assert_eq!(receivers, 5);
+        assert!(
+            recorded > 0 && recorded < samples,
+            "{recorded} of {samples}"
+        );
+        let values = traces.take_values();
+        assert_eq!(
+            values, sim.0.sim.receivers.traces[1],
+            "vz is the second recorded"
+        );
+        assert!(sim.peak() > 0.0);
+        assert!(ensure_shape(6, 6, 2, 3).is_ok());
+        assert!(ensure_shape(6, 6, 3, 3).is_err());
+        assert!(ensure_shape(6, 5, 2, 3).is_err());
+        assert!(ensure_shape(0, 0, 0, 3).is_err());
+    }
 
     #[test]
     fn sets_up_and_steps() {

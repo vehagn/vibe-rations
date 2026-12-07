@@ -187,6 +187,13 @@ export function sendView() {
   hooks.solver()?.postMessage({ type: "inversionView", view: { ...state.view, gain: hooks.gain(), map: hooks.map() } });
 }
 
+/// The page's gain or colour map changed: the inversion's pictures, which the solver draws,
+/// follow them while there is an inversion to show; one started or attached later is sent the
+/// view then (`invert`, `attached`). A run's sections the page recolours itself.
+export function lookChanged() {
+  if (!$("#inversion-panel").hidden) sendView();
+}
+
 function updateSlider() {
   if (!state.grid) return;
   const axis = NORMAL_AXIS[state.view.plane];

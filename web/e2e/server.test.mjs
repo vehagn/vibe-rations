@@ -143,7 +143,7 @@ test("a configuration with model files gets its memory on the server, planned on
   }),
 );
 
-test("on a dark page the server draws in the dark map", SLOW, () => {
+test("on a dark page the server's values are drawn in the dark map, the model under them asked once", SLOW, () => {
   const asked = [];
   return withPage(
     "server-dark",
@@ -161,9 +161,17 @@ test("on a dark page the server draws in the dark map", SLOW, () => {
       await lib.waitStep(page, 50);
       await page.click("#run");
       await lib.waitStatus(page, "Paused", { since: mark });
-      const pictures = asked.filter((u) => /\/(section|gather)$/.test(u.pathname));
-      assert.ok(pictures.length > 0, "no pictures asked for");
-      assert.deepEqual([...new Set(pictures.map((u) => u.searchParams.get("map")))], ["dark"]);
+      // Values, not pictures: the page colours them, in its scheme's map.
+      const values = asked.filter((u) => /\/(section|gather)$/.test(u.pathname));
+      assert.ok(values.length > 0, "no values asked for");
+      assert.deepEqual([...new Set(values.map((u) => u.searchParams.get("format")))], ["f32"]);
+      assert.deepEqual([...new Set(values.map((u) => u.searchParams.get("map")))], [null]);
+      // The model under the one plane shown, once for the run.
+      assert.equal(asked.filter((u) => /\/underlay$/.test(u.pathname)).length, 1);
+      // The traces, after the first time, only from where they were.
+      const gathers = values.filter((u) => /\/gather$/.test(u.pathname)).map((u) => Number(u.searchParams.get("from")));
+      assert.ok(gathers.some((from) => from > 0), `the traces were fetched whole each time: ${gathers}`);
+      assert.equal(await page.getAttribute("#legend-bar", "data-map"), "dark");
       const luminance = await lib.meanLuminance(page, "#section");
       assert.ok(luminance < 0.35, `the section's mean luminance is ${luminance.toFixed(2)}`);
     },

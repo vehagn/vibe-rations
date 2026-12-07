@@ -4,6 +4,9 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import {
+  remember,
+  bilinearAt,
+  nearestAt,
   errorLine,
   exampleTitle,
   formatBytes,
@@ -129,4 +132,29 @@ test("a long list of names is said as its first five and how many more", () => {
   assert.equal(listNames(names.slice(0, 7)), `${names.slice(0, 5).join(", ")} and 2 more`);
   assert.equal(listNames(["vp.npy"]), "vp.npy");
   assert.equal(listNames([]), "");
+});
+
+test("a section's value under the pointer is read as it is drawn", () => {
+  // 3 × 2 nodes: 0 1 2 / 10 11 12.
+  const v = Float32Array.from([0, 1, 2, 10, 11, 12]);
+  assert.equal(bilinearAt(v, 3, 2, 0, 0), 0);
+  assert.equal(bilinearAt(v, 3, 2, 2, 1), 12, "the last node is reached");
+  assert.equal(bilinearAt(v, 3, 2, 1.5, 0.5), (1 + 2 + 11 + 12) / 4);
+  assert.equal(bilinearAt(v, 3, 2, -4, 9), 10, "clamped to the grid");
+  // A grid one node high (a 2D run's plane across y) is read along its one axis.
+  assert.equal(bilinearAt(Float32Array.from([0, 4]), 2, 1, 0.25, 0), 1);
+  assert.equal(nearestAt(v, 3, 2, 1.4, 0.6), 11);
+  assert.equal(nearestAt(v, 3, 2, 7, -1), 2);
+});
+
+test("a cache of the last few keeps the newest and those used since", () => {
+  const map = new Map();
+  for (const k of ["a", "b", "c"]) remember(map, k, k.toUpperCase(), 3);
+  // Used again, "a" is the newest; a fourth drops the oldest, "b".
+  remember(map, "a", undefined, 3);
+  remember(map, "d", "D", 3);
+  assert.deepEqual([...map.keys()], ["c", "a", "d"]);
+  // Using one it hasn't got adds nothing.
+  remember(map, "x", undefined, 3);
+  assert.deepEqual([...map.keys()], ["c", "a", "d"]);
 });

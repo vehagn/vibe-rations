@@ -1,31 +1,33 @@
-// The run so far as pictures, to scrub back through and play in a loop while it is paused or
-// once it is done, without running it again. A frame is {step, time, clip, bitmap, width,
-// height}; its bitmap is the replay's once added, closed when the replay drops it.
+// The run so far as sections, to scrub back through and play in a loop while it is paused or
+// once it is done, without running it again. A frame is {step, time, clip, view, width,
+// height, values}: the section's values (a Float32Array, width × height) as the solver sent
+// them, which the page colours with the gain and colour map it has when it shows them, so a
+// change of either recolours the replay rather than ending it.
 //
-// The pictures are kept within a budget of bytes (width × height × 4 each) by thinning: when
-// they would go over it, every other one goes, and from then on only every other new one is
-// kept, so what is held always covers the whole run from its start, more sparsely the longer
-// it is. The newest picture is always held, kept or not, since it is the one on the screen.
+// The frames are kept within a budget of bytes (their values') by thinning: when they would
+// go over it, every other one goes, and from then on only every other new one is kept, so what
+// is held always covers the whole run from its start, more sparsely the longer it is. The
+// newest frame is always held, kept or not, since it is the one on the screen. The values live
+// in the page's JavaScript heap, apart from the solver's 4 GiB of WebAssembly.
 //
-// This is the whole interface the page uses (add, at, find, length, last, restart, clear), so a
-// replay of raw values (to change the view of a run already run) can take its place.
+// This is the whole interface the page uses: add, at, find, length, last, restart, clear.
 
-/// About 256 MB of pictures.
+/// About 256 MB of sections: 2,000 of 200 × 150 nodes.
 export const BUDGET = 256 * 2 ** 20;
 
 /// The budget for a device with `gigabytes` of memory (`navigator.deviceMemory`, which only
 /// some browsers give, rounded down to 0.25–8): a sixteenth of it, at most BUDGET, so a phone
-/// with little memory keeps fewer pictures; BUDGET when the browser doesn't say.
+/// with little memory keeps fewer sections; BUDGET when the browser doesn't say.
 export const budgetFor = (gigabytes) =>
   gigabytes > 0 ? Math.min(BUDGET, Math.round((gigabytes * 2 ** 30) / 16)) : BUDGET;
 
-const bytes = (frame) => frame.width * frame.height * 4;
+const bytes = (frame) => frame.values.byteLength;
 
 export class Replay {
   constructor(budget = BUDGET) {
     this.budget = budget;
     this.frames = [];
-    // Every `stride`th picture is kept; `count` numbers them from the run's start.
+    // Every `stride`th frame is kept; `count` numbers them from the run's start.
     this.stride = 1;
     this.count = 0;
     this.bytes = 0;
@@ -37,12 +39,12 @@ export class Replay {
     return this.frames.length;
   }
 
-  /// The `i`th picture held, from the oldest.
+  /// The `i`th frame held, from the oldest.
   at(i) {
     return this.frames[i];
   }
 
-  /// The index of the last picture held at or before `time` (the first if none is).
+  /// The index of the last frame held at or before `time` (the first if none is).
   find(time) {
     let [lo, hi] = [0, this.frames.length - 1];
     while (lo < hi) {
@@ -53,12 +55,12 @@ export class Replay {
     return lo;
   }
 
-  /// The newest picture, or null.
+  /// The newest frame, or null.
   get last() {
     return this.frames.at(-1) ?? null;
   }
 
-  /// Holds `frame`, the newest picture.
+  /// Holds `frame`, the newest.
   add(frame) {
     const newest = this.last;
     if (newest?.step === frame.step) {
@@ -75,7 +77,7 @@ export class Replay {
     while (this.bytes > this.budget && this.thin());
   }
 
-  /// Keeps every other picture of those kept (and the newest); whether any went.
+  /// Keeps every other frame of those kept (and the newest); whether any went.
   thin() {
     if (this.frames.length <= 2) return false;
     this.stride *= 2;
@@ -91,8 +93,8 @@ export class Replay {
     return removed || this.frames.length > 2;
   }
 
-  /// Starts again from the newest picture, which stays (it is on the screen) until the next
-  /// is added: the pictures before were of a view that has changed.
+  /// Starts again from the newest frame, which stays (it is on the screen) until the next
+  /// is added: the frames before were of a view that has changed.
   restart() {
     const newest = this.frames.pop();
     for (const f of this.frames) this.release(f);
@@ -102,7 +104,7 @@ export class Replay {
     this.provisional = Boolean(newest);
   }
 
-  /// Drops every picture: a new run.
+  /// Drops every frame: a new run.
   clear() {
     for (const f of this.frames) this.release(f);
     this.frames = [];
@@ -118,6 +120,5 @@ export class Replay {
 
   release(frame) {
     this.bytes -= bytes(frame);
-    frame.bitmap?.close?.();
   }
 }

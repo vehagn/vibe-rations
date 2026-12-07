@@ -1,6 +1,6 @@
 // When the worker's solver works, apart from WebAssembly and the browser, so that Node can test
 // it (web/test/scheduler.test.mjs): the handlers of the page's messages, the run loop that
-// steps a simulation in chunks of about CHUNK_MS with a picture after each, and the inversion
+// steps a simulation in chunks of about CHUNK_MS with its section's values after each, and the inversion
 // loop that steps an inversion a unit at a time.
 //
 // One loop at a time. Every message that starts or stops one (load, run, pause, invert,
@@ -36,8 +36,9 @@ const message = (e) => String(e?.message ?? e);
 
 export class Scheduler {
   /// `Simulator` and `Inverter` are the WebAssembly classes (or fakes); `files(toml)` resolves
-  /// to the model files a configuration names, freed after use; `picture(frame)` takes a
-  /// Frame's pixels at once and resolves to { width, height, bitmap }; `send(message,
+  /// to the model files a configuration names, freed after use; `picture(frame)` takes an
+  /// inversion's Frame's pixels at once and resolves to { width, height, bitmap } (a run's
+  /// sections go as values, which the page colours); `send(message,
   /// transfer)` posts to the page; `tick()` resolves after the messages waiting have been
   /// handled; `now()` reads a clock in milliseconds; `sleep(ms)` resolves after `ms` (without
   /// it, the pace of small runs isn't kept).
@@ -46,8 +47,10 @@ export class Scheduler {
     this.generation = 0;
     this.sim = null;
     this.running = false;
-    // `map` is the colour map pictures are drawn in (image::Map: classic, dark or grey).
-    this.view = { field: "vz", plane: "xz", index: 0, gain: 1, gather: null, gatherRows: 600, map: "classic" };
+    // What the section and gather show (protocol.js's View); the page colours them.
+    this.view = { field: "vz", plane: "xz", index: 0, gather: null };
+    // The plane and position whose model the page has had since the set-up, if any.
+    this.underlaySent = null;
     this.live = true;
     // An inversion of synthetic data, stepped a unit at a time (a shot, the start, an
     // iteration) while `inverting`; the run waits meanwhile, and the other way round.
@@ -108,9 +111,10 @@ export class Scheduler {
     return this.work.ms > 0 ? (sim.cells * this.work.steps) / (this.work.ms * 1e3) : 0;
   }
 
-  /// The run's progress, and its pictures if they are live. Every call into WebAssembly
-  /// happens before the first await, so a load meanwhile can't pull the simulation from under
-  /// it; a picture of a simulation that has since been replaced is dropped.
+  /// The run's progress, and, if pictures are live, the section's values, the model under it
+  /// (once per plane and position after a set-up) and the gather's traces, for the page to
+  /// colour (protocol.js's Frame). Every call into WebAssembly happens at once, before anything
+  /// is awaited, so a load can't pull the simulation from under it.
   async frame(sim) {
     const progress = {
       type: "frame",
@@ -119,25 +123,23 @@ export class Scheduler {
       time: sim.time,
       speed: this.speed(sim),
       paced: this.saysPaced,
+      peak: sim.peak,
       section: null,
+      underlay: null,
       gather: null,
     };
     if (!this.live) return this.send(progress);
     const v = this.view;
-    const pictures = [];
-    try {
-      const section = sim.section(v.field, v.plane, v.index, v.gain, v.map);
-      progress.clip = section.clip;
-      pictures.push(this.take(section));
-      if (v.gather) pictures.push(this.take(sim.gather(v.gather, v.gatherRows, v.map)));
-    } catch (e) {
-      close(pictures);
-      throw e;
-    }
-    const [section, gather = null] = await Promise.all(pictures);
-    if (sim !== this.sim) return close([section, gather]);
-    // With the view they were drawn in: the page's replay keeps the pictures of one view.
-    this.send({ ...progress, view: v, section, gather }, [section.bitmap, ...(gather ? [gather.bitmap] : [])]);
+    const section = values(sim.sectionValues(v.field, v.plane, v.index));
+    const key = `${v.plane} ${v.index}`;
+    const underlay = this.underlaySent === key ? null : model(sim.underlay(v.plane, v.index), key);
+    const gather = v.gather ? traces(sim.traces(v.gather), v.gather) : null;
+    this.underlaySent = key;
+    const transfer = [section.values.buffer];
+    if (underlay) transfer.push(underlay.shade.buffer, underlay.vp.buffer);
+    if (gather) transfer.push(gather.values.buffer);
+    // With the view they are of: the page's replay keeps one view's sections.
+    this.send({ ...progress, view: { ...v }, clip: section.clip, section, underlay, gather }, transfer);
   }
 
   /// What `use(files)` returns for the model files `toml` names, which are freed afterwards,
@@ -284,13 +286,14 @@ export class Scheduler {
     r.drawing = true;
     try {
       while (r.stale) {
-        r.stale = false;
         // The run the view was asked for: a load that comes in with the requests below sets
         // up another, which the page sends its own view for once it is set up (drawn in this
         // one, a plane could be off its grid).
         const sim = this.sim;
-        // Later requests waiting in the queue update the view first.
+        // Later requests waiting in the queue update the view first: the picture drawn after
+        // the tick is theirs too. Only those that come in while it is drawn ask for another.
         await this.tick();
+        r.stale = false;
         if (which === "run") {
           // A running loop draws the latest view after its chunk.
           if (this.sim && this.sim === sim && !this.running) await this.frame(this.sim);
@@ -329,6 +332,8 @@ export class Scheduler {
       }
       if (ticket !== this.loads) return made?.free();
       this.sim = made;
+      // The page keeps the model under each plane for a run: a new one hasn't had any.
+      this.underlaySent = null;
       this.chunk = 1;
       this.paced = this.saysPaced = false;
       this.pacedRun = 0;
@@ -363,7 +368,8 @@ export class Scheduler {
     },
 
     async view({ view }) {
-      this.view = { ...this.view, ...view };
+      const { field, plane, index, gather } = { ...this.view, ...view };
+      this.view = { field, plane, index, gather };
       this.redraw("run");
     },
 
@@ -456,6 +462,33 @@ export class Scheduler {
       }
     },
   };
+}
+
+/// A SectionValues' contents, the WebAssembly object freed.
+function values(v) {
+  try {
+    return { width: v.width, height: v.height, clip: v.clip, values: v.take_values() };
+  } finally {
+    v.free();
+  }
+}
+
+/// An Underlay's contents, as protocol.js has them, the WebAssembly object freed.
+function model(u, key) {
+  try {
+    return { key, width: u.width, height: u.height, shade: u.shade(), vp: u.vp() };
+  } finally {
+    u.free();
+  }
+}
+
+/// A Traces' contents, the WebAssembly object freed.
+function traces(t, component) {
+  try {
+    return { component, receivers: t.receivers, samples: t.samples, recorded: t.recorded, values: t.take_values() };
+  } finally {
+    t.free();
+  }
 }
 
 /// Closes the bitmaps of pictures that won't be sent, once they exist.

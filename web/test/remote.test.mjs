@@ -68,6 +68,8 @@ function fakeServer() {
   const fake = { run, log: [], held: [], hold: false, down: null, solvers: [] };
   const answer = (body, status = 200) =>
     new Response(typeof body === "string" ? body : JSON.stringify(body), { status, headers: { "X-Clip": "1" } });
+  // A section's values, or the model under it, as the server sends them: raw 32-bit floats.
+  const floats = (n, headers) => new Response(new Float32Array(n).buffer, { headers });
   const saved = { fetch: globalThis.fetch, createImageBitmap: globalThis.createImageBitmap };
   globalThis.createImageBitmap = async () => ({ width: 1, height: 1, close() {} });
   globalThis.fetch = async (path, { method = "GET" } = {}) => {
@@ -90,8 +92,9 @@ function fakeServer() {
       if (fake.hold) await new Promise((resolve) => fake.held.push(resolve));
       // The connection may have gone while the picture was held.
       if (fake.down?.(method, url.pathname)) throw new TypeError("Failed to fetch");
-      return answer("png");
+      return floats(4, { "X-Width": "2", "X-Height": "2", "X-Clip": "1" });
     }
+    if (url.pathname.startsWith("/api/runs/r1/underlay")) return floats(8, { "X-Width": "2", "X-Height": "2" });
     return answer({ error: "no such thing" }, 404);
   };
   fake.release = () => fake.held.splice(0).forEach((resolve) => resolve());

@@ -46,9 +46,15 @@ function prepare(canvas) {
 /// ticks run from `from` (default `first`; a round number just before it, labelled at the
 /// edge) to `last`. With `aspect` (width / height) the image keeps its proportions. A
 /// `cursor`, a value along y, is marked by a dashed line across the image (a gather's time).
-export function plot(canvas, image, { x, y, aspect, smooth, markers, cursor }) {
+/// `image` may be a function of the picture's size in device pixels, [width, height], giving
+/// {image, smooth}: drawn for the screen at its own resolution (field-view.js). Returns where
+/// the picture went, {left, top, width, height} in CSS pixels, or null if the canvas has no
+/// size. With `up`, y grows upwards (a trace's values) rather than down (depth, time).
+/// `count` {x, y} asks for about so many ticks along an axis rather than one per 85 pixels
+/// along x and 45 along y (a narrow gather's offsets, a short trace's values).
+export function plot(canvas, image, { x, y, aspect, smooth, markers = [], cursor, up = false, count = {} }) {
   const p = prepare(canvas);
-  if (!p) return;
+  if (!p) return null;
   const { ctx, box, style, ink } = p;
   const margin = marginFor(box.width);
   const narrow = margin !== MARGIN;
@@ -60,6 +66,10 @@ export function plot(canvas, image, { x, y, aspect, smooth, markers, cursor }) {
   }
   const left = margin.left + (box.width - margin.left - margin.right - w) / 2;
   const top = margin.top;
+  if (typeof image === "function") {
+    const dpr = window.devicePixelRatio || 1;
+    ({ image, smooth } = image([Math.max(1, Math.round(w * dpr)), Math.max(1, Math.round(h * dpr))]));
+  }
   ctx.imageSmoothingEnabled = smooth;
   ctx.imageSmoothingQuality = "high";
   ctx.drawImage(image, left, top, w, h);
@@ -75,13 +85,14 @@ export function plot(canvas, image, { x, y, aspect, smooth, markers, cursor }) {
   const fy = y[3] ?? String;
   // A tick before the first value sits at the edge.
   const px = (v) => left + ((Math.max(v, x[0]) - x[0]) / (x[1] - x[0] || 1)) * w;
-  const py = (v) => top + ((Math.max(v, y[0]) - y[0]) / (y[1] - y[0] || 1)) * h;
+  const down = (v) => ((Math.max(v, y[0]) - y[0]) / (y[1] - y[0] || 1)) * h;
+  const py = (v) => (up ? top + h - down(v) : top + down(v));
   ctx.textAlign = "center";
   ctx.textBaseline = "top";
   // The x axis's labels, kept so the y axis's keep clear of them where the two start.
   const taken = [];
   // A format that gives "" leaves the tick out.
-  for (const t of ticks(x[4] ?? x[0], x[1], Math.max(2, Math.floor(w / 85)))) {
+  for (const t of ticks(x[4] ?? x[0], x[1], count.x ?? Math.max(2, Math.floor(w / 85)))) {
     const label = fx(t);
     if (label === "") continue;
     ctx.fillRect(px(t), top + h, 1, 4);
@@ -93,7 +104,7 @@ export function plot(canvas, image, { x, y, aspect, smooth, markers, cursor }) {
   ctx.textAlign = "right";
   ctx.textBaseline = "middle";
   let widest = 0;
-  for (const t of ticks(y[4] ?? y[0], y[1], Math.max(2, Math.floor(h / 45)))) {
+  for (const t of ticks(y[4] ?? y[0], y[1], count.y ?? Math.max(2, Math.floor(h / 45)))) {
     const label = fy(t);
     if (label === "") continue;
     ctx.fillRect(left - 4, py(t), 4, 1);
@@ -143,6 +154,7 @@ export function plot(canvas, image, { x, y, aspect, smooth, markers, cursor }) {
     ctx.stroke(path);
     ctx.restore();
   }
+  return { left, top, width: w, height: h };
 }
 
 /// Whether two boxes {left, right, top, bottom} come within `gap` of each other.
