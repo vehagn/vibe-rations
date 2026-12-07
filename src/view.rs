@@ -18,7 +18,7 @@ use crate::model::Model;
 use crate::npy;
 use crate::receiver::Component;
 use crate::simulation::Simulation;
-use crate::snapshot::Snapshot;
+use crate::snapshot::{self, Snapshot};
 use crate::solver::Fields;
 use rayon::prelude::*;
 
@@ -42,12 +42,49 @@ impl Frame {
     }
 }
 
+/// Values on the nodes of a plane, row by row from the top: what a section shows before it is
+/// coloured, for a page that colours it itself (a WebGL canvas, the gain and colour map its
+/// own) and keeps it to replay.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Slice {
+    pub width: usize,
+    pub height: usize,
+    pub values: Vec<f32>,
+}
+
+/// A wavefield section's values and the value its colour scale reaches at gain 1: divided by a
+/// gain, the clip [`View::section`] draws with.
+#[derive(Clone, Debug, PartialEq)]
+pub struct SectionValues {
+    pub slice: Slice,
+    pub clip: f32,
+}
+
+/// The model under a section, on the same nodes: the shade a picture is drawn over (faster
+/// rock and the absorbing layers darker; `snapshot::Capture::shade`) and vp itself.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Underlay {
+    pub width: usize,
+    pub height: usize,
+    pub shade: Vec<f32>,
+    pub vp: Vec<f32>,
+}
+
 /// A simulation and the views of it.
 pub struct View {
     pub sim: Simulation,
     /// The largest colour scale each field has had this run.
     largest_clip: [f32; 4],
+    /// The largest particle velocity after the last chunk of steps.
+    peak: f32,
+    /// The model's vp range, and the underlays of the planes drawn lately: the model doesn't
+    /// change during a run, and a section is drawn after every chunk.
+    vp_range: [f64; 2],
+    underlays: Vec<((PlaneKind, usize), Arc<Underlay>)>,
 }
+
+/// Underlays kept: the planes a visitor moves between.
+const UNDERLAYS: usize = 4;
 
 /// Sections are drawn at about this many pixels along their longer side.
 const SECTION_PIXELS: usize = 600;
@@ -70,10 +107,20 @@ const CLIP_OF_THE_GRID: f32 = 1e-4;
 
 impl View {
     pub fn new(sim: Simulation) -> Self {
+        let vp_range = sim.solver.model.vp_range();
         Self {
             sim,
             largest_clip: [0.0; 4],
+            peak: 0.0,
+            vp_range,
+            underlays: Vec::new(),
         }
+    }
+
+    /// The largest particle velocity anywhere after the last chunk of steps ([`View::advance`]),
+    /// in m/s: how the run's energy goes, which a blow-up shows in first.
+    pub fn peak(&self) -> f32 {
+        self.peak
     }
 
     /// The run's settings: `run.json`'s fields, plus the receivers' positions.
@@ -103,12 +150,92 @@ impl View {
             }
         }
         self.sim.finish();
+        self.peak = self.sim.solver.peak_velocity();
         ensure!(
-            self.sim.solver.peak_velocity().is_finite(),
+            self.peak.is_finite(),
             "the wavefield blew up by step {}; check the model, or lower dt or courant",
             self.sim.solver.step
         );
         Ok(n)
+    }
+
+    /// `field` (vx, vy, vz or p) on the nodes of `plane` (xy, xz or yz) through node `index`
+    /// along its normal, as receivers there would read it.
+    pub fn slice(&self, field: &str, plane: &str, index: usize) -> Result<Slice> {
+        let (component, plane) = self.place(field, plane, index)?;
+        Ok(self.cut(component, plane, index))
+    }
+
+    fn place(&self, field: &str, plane: &str, index: usize) -> Result<(Component, PlaneKind)> {
+        let plane = PlaneKind::plane(plane)?;
+        let n = self.sim.solver.grid.n[plane.normal().expect("a plane")];
+        ensure!(index < n, "plane index {index} is off the grid (0..{n})");
+        Ok((Component::from_name(field)?, plane))
+    }
+
+    fn cut(&self, component: Component, plane: PlaneKind, index: usize) -> Slice {
+        let (shape, values) = snapshot::node_values(&self.sim.solver, component, plane, index);
+        Slice {
+            width: shape[1],
+            height: shape[0],
+            values,
+        }
+    }
+
+    /// [`View::slice`] with the value its colour scale reaches at gain 1: the 99.5th
+    /// percentile of the section's magnitudes, but no less than [`CLIP_MEMORY`] of the largest
+    /// scale this field has had this run, nor [`CLIP_OF_THE_GRID`] of its largest value
+    /// anywhere. Each call is remembered as a scale the field has had.
+    pub fn section_values(
+        &mut self,
+        field: &str,
+        plane: &str,
+        index: usize,
+    ) -> Result<SectionValues> {
+        let (component, plane) = self.place(field, plane, index)?;
+        let slice = self.cut(component, plane, index);
+        let anywhere = CLIP_OF_THE_GRID * largest_anywhere(&self.sim.solver.fields, component);
+        let largest = &mut self.largest_clip[component as usize];
+        let clip = snapshot::robust_clip(&slice.values)
+            .max(CLIP_MEMORY * *largest)
+            .max(anywhere);
+        *largest = largest.max(clip);
+        Ok(SectionValues { slice, clip })
+    }
+
+    /// The model under `plane` (xy, xz or yz) through node `index`: its shade and vp on the
+    /// nodes, kept for the next picture of the same plane.
+    pub fn underlay(&mut self, plane: &str, index: usize) -> Result<Arc<Underlay>> {
+        let (_, plane) = self.place("vz", plane, index)?;
+        if let Some((_, u)) = self
+            .underlays
+            .iter()
+            .find(|(key, _)| *key == (plane, index))
+        {
+            return Ok(Arc::clone(u));
+        }
+        let solver = &self.sim.solver;
+        let shape = Snapshot {
+            component: Component::Vz,
+            plane,
+            index,
+            every: 1,
+            png: false,
+            npy: false,
+            clip: None,
+        }
+        .shape(solver);
+        let underlay = Arc::new(Underlay {
+            width: shape[1],
+            height: shape[0],
+            shade: snapshot::node_shade(solver, plane, index, self.vp_range),
+            vp: snapshot::node_vp(solver, plane, index),
+        });
+        if self.underlays.len() == UNDERLAYS {
+            self.underlays.remove(0);
+        }
+        self.underlays.push(((plane, index), Arc::clone(&underlay)));
+        Ok(underlay)
     }
 
     /// `field` (vx, vy, vz or p) on `plane` (xy, xz or yz) through node `index` along its
@@ -122,47 +249,10 @@ impl View {
         gain: f32,
         map: Map,
     ) -> Result<Frame> {
-        let plane = PlaneKind::plane(plane)?;
-        let n = self.sim.solver.grid.n[plane.normal().expect("a plane")];
-        ensure!(index < n, "plane index {index} is off the grid (0..{n})");
         ensure!(gain > 0.0, "gain must be positive");
-        let component = Component::from_name(field)?;
-        let snapshot = Snapshot {
-            component,
-            plane,
-            index,
-            every: 1,
-            png: false,
-            npy: false,
-            clip: None,
-        };
-        let capture = snapshot.capture(&self.sim.solver);
-        let anywhere = CLIP_OF_THE_GRID * largest_anywhere(&self.sim.solver.fields, component);
-        let largest = &mut self.largest_clip[component as usize];
-        let clip = snapshot
-            .clip_for(&capture)
-            .max(CLIP_MEMORY * *largest)
-            .max(anywhere);
-        *largest = largest.max(clip);
-        let clip = clip / gain;
-        let (rows, cols) = (capture.shape[0], capture.shape[1]);
-        let factor = screen_factor(cols, rows);
-        let (values, width, height) = upsample(&capture.values, cols, rows, factor);
-        let (shade, ..) = upsample(&capture.shade, cols, rows, factor);
-        let section = image::Section {
-            width,
-            height,
-            values: &values,
-            clip,
-            shade: &shade,
-        };
-        Ok(Frame {
-            width: section.width,
-            height: section.height,
-            rgba: image::section_rgba_mapped(&section, map),
-            clip,
-            low: -clip,
-        })
+        let SectionValues { slice, clip } = self.section_values(field, plane, index)?;
+        let underlay = self.underlay(plane, index)?;
+        Ok(colour_section(&slice, &underlay.shade, clip / gain, map))
     }
 
     /// The gather of `name` so far, one column per receiver and `rows` rows of time, in
@@ -185,6 +275,15 @@ impl View {
             clip: 1.0,
             low: -1.0,
         })
+    }
+
+    /// The traces of `name` so far: (receivers, samples, recorded) and the values, each
+    /// receiver's samples in turn, those not recorded yet zero. After the last step they are
+    /// final: the time-dispersion transform has un-warped them all.
+    pub fn traces(&self, name: &str) -> Result<(usize, usize, usize, &[f32])> {
+        let r = &self.sim.receivers;
+        let i = self.recorded(name)?;
+        Ok((r.points.len(), r.samples, r.recorded(), &r.traces[i]))
     }
 
     /// The traces of `name` as an `.npy` file, (receivers, samples).
@@ -695,6 +794,30 @@ impl InversionView {
     }
 }
 
+/// A section's values coloured as [`View::section`] colours them: scaled up for the screen,
+/// in `map`'s colours over `shade` (on the same nodes), full colour at `clip`. A page that
+/// can't colour values itself draws them through this.
+pub fn colour_section(slice: &Slice, shade: &[f32], clip: f32, map: Map) -> Frame {
+    let (cols, rows) = (slice.width, slice.height);
+    let factor = screen_factor(cols, rows);
+    let (values, width, height) = upsample(&slice.values, cols, rows, factor);
+    let (shade, ..) = upsample(shade, cols, rows, factor);
+    let section = image::Section {
+        width,
+        height,
+        values: &values,
+        clip,
+        shade: &shade,
+    };
+    Frame {
+        width,
+        height,
+        rgba: image::section_rgba_mapped(&section, map),
+        clip,
+        low: -clip,
+    }
+}
+
 /// How many times a section `w` × `h` nodes is scaled up for the screen: to about
 /// [`SECTION_PIXELS`] along its longer side, at most 8.
 fn screen_factor(w: usize, h: usize) -> usize {
@@ -1126,6 +1249,126 @@ mod tests {
         assert!(
             (quiet - CLIP_MEMORY * busy).abs() < 1e-6 * busy,
             "{quiet} vs {busy}"
+        );
+    }
+
+    /// The values a page colours itself are the capture's, bit for bit, with the clip the
+    /// picture is drawn at times the gain; coloured here (`colour_section`), they are the
+    /// picture.
+    #[test]
+    fn section_values_are_the_pictures() {
+        let mut v = view();
+        v.advance(12, None).unwrap();
+        for (field, plane, index) in [("vz", "xz", 10), ("p", "xy", 3), ("vx", "yz", 12)] {
+            let picture = v.section(field, plane, index, 2.0, Map::Dark).unwrap();
+            let values = v.section_values(field, plane, index).unwrap();
+            assert_eq!(values.clip / 2.0, picture.clip, "{field} {plane}");
+            let capture = Snapshot {
+                component: Component::from_name(field).unwrap(),
+                plane: PlaneKind::plane(plane).unwrap(),
+                index,
+                every: 1,
+                png: false,
+                npy: false,
+                clip: None,
+            }
+            .capture(&v.sim.solver);
+            assert_eq!(values.slice.values, capture.values);
+            assert_eq!(
+                [values.slice.height, values.slice.width],
+                [capture.shape[0], capture.shape[1]]
+            );
+            let underlay = v.underlay(plane, index).unwrap();
+            assert_eq!(underlay.shade, capture.shade);
+            assert_eq!(underlay.vp.len(), capture.values.len());
+            let coloured = colour_section(&values.slice, &underlay.shade, picture.clip, Map::Dark);
+            assert_eq!(coloured.rgba, picture.rgba, "{field} {plane}");
+        }
+        assert!(v.slice("vz", "xz", 20).is_err(), "y has 20 nodes");
+        assert!(v.underlay("xy", 16).is_err(), "z has 16 nodes");
+    }
+
+    /// The model under a plane is worked out once and kept, for a few planes.
+    #[test]
+    fn keeps_the_underlays_of_recent_planes() {
+        let mut v = view();
+        let first = v.underlay("xz", 10).unwrap();
+        assert!(Arc::ptr_eq(&first, &v.underlay("xz", 10).unwrap()));
+        for index in 0..UNDERLAYS {
+            v.underlay("xy", index).unwrap();
+        }
+        assert!(
+            !Arc::ptr_eq(&first, &v.underlay("xz", 10).unwrap()),
+            "pushed out"
+        );
+        assert_eq!(*first, *v.underlay("xz", 10).unwrap());
+    }
+
+    /// The peak after a chunk is the solver's.
+    #[test]
+    fn reports_the_peak_velocity() {
+        let mut v = view();
+        assert_eq!(v.peak(), 0.0);
+        v.advance(12, None).unwrap();
+        assert!(v.peak() > 0.0);
+        assert_eq!(v.peak(), v.sim.solver.peak_velocity());
+    }
+
+    /// How long a section of a 200 × 200 × 150 grid takes a node at a time and from the
+    /// weights of its rows and columns, and the model under it once and kept: `cargo test
+    /// --release --lib -- --ignored --nocapture slices_cheaply`.
+    #[test]
+    #[ignore]
+    fn slices_cheaply() {
+        let cfg = Config::from_toml(
+            &CONFIG
+                .replace("points = [24, 20, 16]", "points = [200, 200, 150]")
+                .replace("duration = 0.03", "duration = 0.002"),
+        )
+        .unwrap();
+        let mut v = View::new(Simulation::new(&cfg, Path::new(".")).unwrap());
+        v.advance(2, None).unwrap();
+        let solver = &v.sim.solver;
+        let time = |f: &mut dyn FnMut()| {
+            let t = std::time::Instant::now();
+            for _ in 0..5 {
+                f();
+            }
+            t.elapsed().as_secs_f64() * 1e3 / 5.0
+        };
+        let snap = Snapshot {
+            component: Component::Vz,
+            plane: PlaneKind::Xz,
+            index: 100,
+            every: 1,
+            png: false,
+            npy: false,
+            clip: None,
+        };
+        let (_, nodes) = snap.nodes(solver);
+        let per_node = time(&mut || {
+            let values: Vec<f32> = nodes
+                .iter()
+                .map(|&n| solver.sample(Component::Vz, n))
+                .collect();
+            std::hint::black_box(values);
+        });
+        let rows = time(&mut || {
+            std::hint::black_box(v.slice("vz", "xz", 100).unwrap());
+        });
+        println!("vz on 200 × 150 nodes: {per_node:.2} ms a node at a time, {rows:.2} ms by rows");
+        let first = time(&mut || {
+            v.underlays.clear();
+            std::hint::black_box(v.underlay("xz", 100).unwrap());
+        });
+        let kept = time(&mut || {
+            std::hint::black_box(v.underlay("xz", 100).unwrap());
+        });
+        let section = time(&mut || {
+            std::hint::black_box(v.section("vz", "xz", 100, 1.0, Map::Classic).unwrap());
+        });
+        println!(
+            "its model: {first:.2} ms worked out, {kept:.4} ms kept; the picture {section:.2} ms"
         );
     }
 

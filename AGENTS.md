@@ -129,9 +129,12 @@ web/
                  each, a bundle to take a run away (a store-only zip); native tests
   www/           the page: index.html, app.js (wiring), worker.js (the solver here),
                  files.js (model files, the visitor's or fetched once each),
-                 remote.js (the server's solver, same messages), config.js (settings.rs on
-                 the page's thread), form.js, plan.js (the Plan tab), fwi.js, plot.js, replay.js (the
-                 run's pictures, to go back through), util.js, style.css
+                 remote.js (the server's solver, same messages), protocol.js (those
+                 messages' types, JSDoc), config.js (settings.rs on the page's thread),
+                 form.js, plan.js (the Plan tab), fwi.js, plot.js, field-view.js (sections
+                 coloured from the solver's values, WebGL2 or the CPU), gather.js (the
+                 gather drawn from the traces), replay.js (the run's sections, to go back
+                 through), util.js, style.css
   build.sh       builds web/dist: single-threaded and threaded WebAssembly, page, examples
   sws.toml       static-web-server settings, with the cross-origin isolation headers
   e2e/           the built page in headless Chromium (Playwright, node:test), and serve.mjs,
@@ -253,6 +256,29 @@ examples/        annotated configurations; the marmousi2 ones need `just marmous
 
 Decisions and lessons, newest first. Add to them when you learn something the code
 doesn't show.
+
+- **The page draws the solver's values** (M4 of the web GUI's roadmap, 2026-12-07; the
+  `web-app` skill). The solver, in the worker or on a server, sends a section's values on its
+  nodes (`View::section_values`), the model under it once per plane and position
+  (`View::underlay`) and the traces (`View::traces`; the server's `?format=f32`, a gather's
+  `from` the first sample a client lacks), and the page colours them: WebGL2 at the screen's
+  resolution, or the solver's own colouring (`view::colour_section`) on the page's thread
+  where WebGL2 isn't (`?gl=0`). Gain, colour map and the gather's scaling are the page's, so
+  they change nothing in the solver and recolour the replay rather than end it. Things that
+  mattered: (1) **reading a section by rows** (`snapshot::node_values`): a receiver's operator
+  per node took 4.8 ms for 200 × 150 nodes, weights once per row and column 0.23 ms, the same
+  bits. (2) The GPU draws on a canvas off the page, copied under plot.js's axes into the one
+  2D `#section`, so the page's tests still read its pixels and drawn text (not the roadmap's
+  custom element). The shader rounds as Rust rounds, and headless Chromium runs it through
+  SwiftShader: the CPU's picture at the run's end is within 2/255 of the GPU's on average.
+  (3) A redraw's flag is cleared after the tick it waits on, not before: with frames now
+  synchronous, views that came in during the wait drew a second, identical frame.
+  (4) **The page's traces are the command line's bit for bit** (`views.test.mjs`'s golden
+  test, `tiny.toml`, one thread: SIMD128 against AVX2, 0 apart); the test allows 1e-6 of the
+  peak (decision D6). (5) The gather's offsets run towards +x (or +y), as the section's axes
+  do, whichever end the receivers are listed from; receivers not evenly along one line keep
+  their numbers. (6) Under AGC the precursors before the first arrival filled the gather at
+  full colour: the RMS is floored at 1e-2 of the largest trace's.
 
 - **Releases** (`just release <version>`, `.github/workflows/publish.yaml`, 2026-12-04),
   after the maintainer's Innby: on the host, from `main` as it is on GitHub (a commit of
@@ -1215,8 +1241,9 @@ doesn't show.
 - **Browser speeds** (order 4): 51 Mcell/s on one thread with SIMD128 (about native per core),
   234 Mcell/s on 10 threads. The built-in browser pane runs as a background page while it
   is hidden and gets throttled (down to 6–7 Mcell/s), so only measure speed with it visible.
-- **Web rendering:** sections are interpolated (bilinear, on values) up to ~600 px before
-  colouring, because interpolating colours left dotted white zero crossings. The colour
+- **Web rendering:** sections are interpolated (bilinear, on values) before colouring, up to
+  ~600 px by the solver and at every screen pixel by the page's shader since M4, because
+  interpolating colours left dotted white zero crossings. The colour
   scale never drops below 20% of the largest it has had this run, so the picture fades as
   energy leaves instead of blowing up the residue (at 5%, under the square root, the 2D
   explosion's residue drew as pastel blotches looking like a wavefield), nor below 1e-4 of the
@@ -1244,17 +1271,17 @@ doesn't show.
   times the shade, bit for bit (`section_rgba`, `gather_rgba`;
   `the_command_lines_pictures_stay_as_they_were` pins them by pixel hashes): change those
   functions only on purpose, and update the hashes in the same commit, saying why. **The
-  replay** (`replay.js`, 2026-11-29) keeps the run's sections as bitmaps, about 256 MB,
-  thinned to every other one when full so the whole run stays covered; being pictures, a
-  change of view (field, plane, position, gain, colour map) starts it afresh, which is why
-  frames carry the view they were drawn in. A replay of raw values (M4) would keep it across
-  views. **The page's look is measured, not eyed** (`web/e2e/look.test.mjs`, the M2 review,
+  replay** (`replay.js`, 2026-11-29) keeps the run's sections, about 256 MB, thinned to every
+  other one when full so the whole run stays covered; since M4 they are values, coloured when
+  shown, so a change of gain or colour map recolours them and only a change of field, plane
+  or position starts it afresh, which is why frames carry the view they are of. **The page's look is measured, not eyed** (`web/e2e/look.test.mjs`, the M2 review,
   2026-12-01): positions come from `getBoundingClientRect`, texts and marks from a log of what
   each canvas drew (an init script over `fillText` and `fill`), colours from its pixels, and
   WCAG's ratios are computed: the replay under the scale, the paused play button off the
   picture, the marks' and the play button's contrast, one unit per axis and no label touching
-  another, the gather on a laptop's first screen (so the section takes at most 52% of the
-  window's height beside the sidebar), a phone's lines and touch targets. When the page's look
+  another, the gather on a laptop's first screen (beside the section from 1200 px across;
+  narrower, the section takes at most 52% of the window's height beside the sidebar), a
+  phone's lines and touch targets. When the page's look
   changes on purpose, change or add a check there.
 - **`web/dist` is emptied, not deleted**, on each build: `just serve` bind-mounts it, and a
   mount of a deleted directory serves 404s until the server restarts.

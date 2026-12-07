@@ -302,7 +302,7 @@ function axesProblems(texts, titles) {
   // The x axis's title is under its labels.
   const xTitle = centred.reduce((a, b) => (b.box.top > a.box.top ? b : a));
   const xTicks = centred.filter((t) => t !== xTitle);
-  for (const t of [...xTicks, ...yTicks]) if (!/^\d+(\.\d+)?$/.test(t.text)) problems.push(`the tick "${t.text}" isn't a number`);
+  for (const t of [...xTicks, ...yTicks]) if (!/^−?\d+(\.\d+)?$/.test(t.text)) problems.push(`the tick "${t.text}" isn't a number`);
   for (const t of [xTitle, yTitle]) if (!titles.test(t.text)) problems.push(`the axis title "${t.text}"`);
   const gap = Math.min(...yTicks.map((t) => t.box.left)) - yTitle.box.right;
   if (!(gap > 0 && gap <= 16)) problems.push(`the y axis's title is ${gap.toFixed(0)} px from its widest label`);
@@ -332,10 +332,10 @@ test("each axis has one unit, in its title beside its labels, and no label touch
       const texts = (await drawn(page, "section")).filter((d) => d.kind === "text");
       assert.deepEqual(axesProblems(texts, /^(x|y|depth) \((m|km)\)$/), [], `${file}'s section`);
     }
-    // The gather's time axis, in seconds.
+    // The gather's time axis, in seconds, and the receivers' offset from the source.
     await lib.waitUntil(page, "the gather's axes", () => (window.__drawn.gather ?? []).some((d) => d.rotated));
     const texts = (await drawn(page, "gather")).filter((d) => d.kind === "text");
-    assert.deepEqual(axesProblems(texts, /^(receiver|time \(s\))$/), [], "the gather");
+    assert.deepEqual(axesProblems(texts, /^(offset \((m|km)\)|time \(s\))$/), [], "the gather");
   }),
 );
 
@@ -393,22 +393,33 @@ test("on a phone the first screen says what to look for, under the picture", SLO
   }),
 );
 
-test("on a laptop's screen the gather starts on the first screen, under the section", SLOW, async () => {
-  // The 2D explosion's gather, as it plays by itself (its scale and key under the section):
-  // its hyperbola from 0.1 s at the middle, over 0.6 s; 30% of the canvas shows its top.
+test("on a laptop's screen the gather is on the first screen, beside the section", SLOW, async () => {
+  // The 2D explosion's gather, as it plays by itself: wholly on the first screen, its axis
+  // the receivers' offset from the source. Narrower, it goes under the section, and starts
+  // on the first screen (30% of it there).
   for (const viewport of [
     { width: 1440, height: 900 },
     { width: 1366, height: 768 },
+    { width: 1100, height: 800 },
   ]) {
-    await withPage(`gather-fold-${viewport.width}`, { viewport, autoplay: true }, async (page) => {
+    await withPage(`gather-fold-${viewport.width}`, { viewport, autoplay: true, prepare: (page) => page.addInitScript(recordDrawing) }, async (page) => {
       await lib.waitReady(page);
       await lib.waitUntil(page, "the scale and key", () => !document.querySelector("#section-legend").hidden && !document.querySelector("#key").hidden);
-      const gather = await box(page, "#gather");
-      const shown = (viewport.height - gather.top) / gather.height;
-      assert.ok(shown >= 0.3, `${(100 * shown).toFixed(0)}% of the gather is on the first screen at ${viewport.width} × ${viewport.height}`);
-      // The section still the larger: most of the first screen's height.
-      const section = await box(page, "#section");
-      assert.ok(section.height >= 0.5 * viewport.height, `the section is ${section.height} px tall`);
+      await lib.waitUntil(page, "the gather's axes", () => (window.__drawn.gather ?? []).some((d) => d.rotated));
+      const [gather, section] = [await box(page, "#gather"), await box(page, "#section")];
+      const at = `at ${viewport.width} × ${viewport.height}`;
+      if (viewport.width >= 1200) {
+        assert.ok(gather.bottom <= viewport.height, `the gather ends at ${gather.bottom} ${at}`);
+        assert.ok(gather.left >= section.right, `the gather isn't beside the section ${at}`);
+        // The section still the larger.
+        assert.ok(section.width > gather.width, `the section is ${section.width} px wide, the gather ${gather.width}`);
+      } else {
+        const shown = (viewport.height - gather.top) / gather.height;
+        assert.ok(shown >= 0.3, `${(100 * shown).toFixed(0)}% of the gather is on the first screen ${at}`);
+        assert.ok(gather.top >= section.bottom, `the gather isn't under the section ${at}`);
+      }
+      const texts = (await drawn(page, "gather")).filter((d) => d.kind === "text").map((d) => d.text);
+      assert.ok(texts.includes("offset (m)"), `the gather's axes read ${JSON.stringify(texts)}`);
     });
   }
 });

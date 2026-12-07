@@ -110,10 +110,22 @@ starts (in its corner, off the picture, once it is paused), Space starts and pau
 phone a bar at the bottom of the screen keeps play, progress and time at hand. While a run is paused, or once it is done, a scrubber under the section goes
 back through its pictures (the time, step and a line across the gather follow it) and
 **Loop** plays them round; Run or Resume goes back to the run as it stands. The page keeps
-about 256 MB of pictures, every other one once that is full, so the whole run stays covered;
-they are pictures, so a change of view starts them afresh. On a dark page (the system's dark
-mode) the pictures are drawn in a dark colour map, blue and red out of the panel's own colour,
-rather than the command line's blue, white and red. The list of examples gives each one's
+about 256 MB of sections, every other one once that is full, so the whole run stays covered;
+they are the section's values, so a change of gain or colours recolours them, and another
+field, plane or position starts them afresh. On a dark page (the system's dark mode) the
+pictures are drawn in a dark colour map, blue and red out of the panel's own colour, rather
+than the command line's blue, white and red.
+
+The solver sends the page values, not pictures, and the page colours them: on the GPU through
+WebGL2, at the screen's full resolution, or, without WebGL2 (or with `?gl=0`), through its own
+WebAssembly in the same colours. So the gain and the colour map change the picture at once
+without asking the solver, and the pointer over the section reads out where it is, the
+field's value there and $v_p$. The gather is drawn on the page from the traces too: by offset
+from the source where the receivers lie evenly along a line, each trace scaled to its own
+peak, to one scale for all (true amplitude) or by automatic gain control, as colours, wiggles
+or wiggles with their positive lobes filled. A click on a trace plots it against time under
+the gather. On a screen wide enough (1200 pixels and more) the gather sits beside the
+section, so both are on a laptop's first screen. The list of examples gives each one's
 size ("Explosion 2D · 6.8 k nodes · 1.19 MiB"; the memory of one whose model is in files
 once it has been set up), and an example says what to look for in its run (its `# Look for:`
 paragraph; on a phone its first words come under the picture). The section's title says what
@@ -742,8 +754,11 @@ times a second: about 12% less time, and next to nothing over the network.
 
 **The API** is plain HTTP and JSON (listed in `src/server.rs`): create a run from a
 configuration, upload its model files, start, pause, resume or delete it, read its status,
-draw sections and gathers as PNG (in a colour map, `?map=classic`, `dark` or `grey`), and
-fetch its traces and outputs. An inversion is a run
+draw sections and gathers as PNG (in a colour map, `?map=classic`, `dark` or `grey`) or send
+their values as raw little-endian 32-bit floats for a client to colour (`?format=f32`, the
+shape in `X-Width` and `X-Height` or `X-Receivers`, `X-Samples` and `X-Recorded`; a gather's
+from sample `from` on, so a client following the run fetches only what is new; the model
+under a section from `/underlay`), and fetch its traces and outputs. An inversion is a run
 with `kind=inversion` and a `truth.toml`; it steps a unit of work at a time (a shot of
 observed traces, the start, an iteration), pauses between units, and draws its model,
 update and gradient as PNG. Each run keeps its

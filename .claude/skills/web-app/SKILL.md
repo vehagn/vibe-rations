@@ -11,7 +11,7 @@ ImageBitmaps of the section and the gather; when it steps is `scheduler.js`'s, w
 no WebAssembly, so Node tests it. The page (`app.js`) draws them with axes and handles the
 controls. Served by `vibe-rations serve` instead (the `remote-runs` skill), the
 page can also use that server's solver through `remote.js`, which answers the same messages;
-the pictures come from `src/view.rs` either way.
+the values come from `src/view.rs` either way, and the page colours them (`field-view.js`).
 
 The configuration's text (`#editor`) is the source of truth. The **Settings** tab's form
 reads it and writes into it through `web/src/settings.rs` (`toml_edit`, so comments and
@@ -38,15 +38,18 @@ web/www/             index.html, app.js (wiring), worker.js (loads the WebAssemb
                      files.js (model files: the visitor's, or fetched once each),
                      scheduler.js (the worker's loops and handlers), remote.js, config.js
                      (settings on the main thread), form.js, plan.js (the Plan tab), fwi.js, plot.js,
-                     replay.js (the run's pictures, to scrub back through), util.js,
+                     protocol.js (the messages, as JSDoc types), field-view.js (sections
+                     coloured on the GPU, or the CPU), gather.js (the gather drawn on the
+                     page), replay.js (the run's sections, to scrub back through), util.js,
                      style.css (no bundler, no npm)
 web/build.sh         → web/dist: pkg/ (1 thread), pkg-threads/ (rayon on workers), page, examples
 web/sws.toml         static-web-server: COOP/COEP headers, no-cache, /health
 web/e2e/             serve.mjs (sws.toml's headers on node:http), lib.mjs, smoke.test.mjs,
-                     look.test.mjs, robust.test.mjs and server.test.mjs (Playwright),
+                     look.test.mjs, robust.test.mjs, server.test.mjs and views.test.mjs (Playwright),
                      fixtures/, out/ (screenshots, ignored)
 web/test/            Node unit tests: util.js, plot.js's axes, scheduler.js with fake solvers,
-                     remote.js's retries, replay.js's budget, files.js's cache and the names it fetches, and the wasm's wrappers through
+                     remote.js's retries, replay.js's budget, gather.js's layout and scaling,
+                     files.js's cache and the names it fetches, and the wasm's wrappers through
                      web/dist/pkg
 ```
 
@@ -163,11 +166,16 @@ just web-e2e       # those, then the page in headless Chromium (about 1.5 min)
   --gpu over SSH), `bundle` (its pieces, the model files left to the page; a zip's names, a
   model file missing),
   `Simulator.estimateMemory` (and `browserMemory`, the same from a plan) and a stepped `Simulator` (its sections and gathers in each
-  colour map) hand JavaScript; `config.test.mjs` loads `web/dist/config.js` itself (its
+  colour map; its section's values and the model under them, which `colourSection` colours
+  into the solver's own picture at any gain and in every map; its traces, the `.npy`
+  download's values) hand JavaScript; `config.test.mjs` loads `web/dist/config.js` itself (its
   WebAssembly through a fetch of files): the model files copied in once and not decoded, a
   bundle growing the heap by nothing, and a trap (a billion receivers) said in words, the
   WebAssembly started afresh, planning and bundling after; `replay.test.mjs` checks the replay keeps its budget by
-  thinning, still from the run's start to its newest picture, and closes each bitmap it drops.
+  thinning, still from the run's start to its newest section, and frees what it drops;
+  `gather.test.mjs` checks the receivers' offsets along a line (either way along it, the
+  source off it), their own order where they don't lie evenly along one, each scaling, AGC
+  making a late weak arrival as large as an early strong one, and the colours by row.
 - `web/e2e/smoke.test.mjs` (node:test) starts `serve.mjs` on a free port, isolated and
   `--plain`, and checks: "Ready to run" within 10 s; every core and the threaded build's
   `workerHelpers.js` workers when isolated, "1 (page not isolated)" when not, 1 with
@@ -180,9 +188,10 @@ just web-e2e       # those, then the page in headless Chromium (about 1.5 min)
   downloads the TOML; a paused run
   scrubbed back to step 0, resumed live, then done and scrubbed to its middle (a time between
   0 and the duration, the progress bars there too, another picture than the last), Loop
-  moving, Reset clearing it; a change of field or colour scheme ending the replay, the play
-  button back over the run, and with Live pictures off a change of plane leaving the replay's
-  pictures as they were drawn (title and colours); Space going on after a click on the
+  moving, Reset clearing it; a change of field ending the replay, the play button back over
+  the run; a change of gain or colour scheme recolouring the replay, which goes on (looping
+  too); with Live pictures off a change of plane leaving the replay's sections as they were
+  (title and plane), recoloured with the scheme; Space going on after a click on the
   scrubber, and opening a summary rather than pausing; the
   list of examples' sizes (the memory line's figure; Marmousi2 2D's once set up, opened
   first too) and the Look for box; the 3D explosion's inversion on a 241 × 241 × 81 grid (4.70 GiB;
@@ -222,9 +231,22 @@ just web-e2e       # those, then the page in headless Chromium (about 1.5 min)
   label touching another, on a phone too; a first look's words (a subtitle that doesn't say
   3D over a 2D run, the title in words, the picture's time live and in the replay) and on a
   phone the first clause of "Look for" above the run bar; at 1440 × 900 and 1366 × 768, as
-  the 2D explosion plays, at least 30% of the gather on the first screen (plot.js's
-  `fitHeight` gives the section at most 52% of the window's height beside the sidebar, 65%
-  on a phone, and the header's name and subtitle share a line there).
+  the 2D explosion plays, the gather wholly on the first screen, beside the section and
+  narrower than it, its axis "offset (m)"; at 1100 × 800, under it, at least 30% of it on
+  the first screen (plot.js's `fitHeight` gives the section at most 52% of the window's
+  height beside the sidebar, 65% on a phone, and the header's name and subtitle share a line
+  there).
+- `web/e2e/views.test.mjs` checks what the page draws from the solver's values (opened with
+  `?debug`): at a device pixel ratio of 2 `#section` is `round(clientWidth × 2)` pixels wide,
+  drawn by WebGL2, with at least 5 ticks on its scale; the gain and the colour scheme change
+  its pixels and scale with nothing posted to the solver (`window.__vr.posted`); the pointer
+  over it reads out where, the value and vp, and the readout leaves with it; with `?gl=0` the
+  CPU's picture at the run's end is within 2/255 of the GPU's on average; the gather's
+  wiggles, true amplitude's scale in m/s, a click on the middle column plotting "Receiver 13
+  at offset 0 m: vz", all without asking the solver; and the golden test (decision D6):
+  `tiny.toml` with `?threads=1` to Done, the `#download-traces` file against `vibe-rations
+  run`'s `vz.npy` natively (skipped without `target/release/vibe-rations`), within 1e-6 of
+  the peak; it has been bit for bit, 0 apart.
 - `web/e2e/plan.test.mjs` checks the Plan tab: Marmousi2's central part typed 1601 nodes
   across y (4.7 GiB, not applied) turns the memory line red yet shows its dt, steps and
   points per wavelength; Over SSH, on a GPU gives `--gpu` in `tmux new -d`, and no place or
@@ -289,7 +311,9 @@ just web-e2e       # those, then the page in headless Chromium (about 1.5 min)
   requests fail for a while (`page.route` aborts them) shows "Reconnecting…" and still ends
   Done; a Pause pressed meanwhile pauses it once the server answers; and a configuration
   applied while a status of the run before is on its way (`page.route` delays it) is set
-  up paused, its progress its own; a dark page asks for its pictures with `map=dark`. These
+  up paused, its progress its own; a dark page asks for values (`format=f32`, no `map`),
+  the model under the section once, the traces after the first time only from where they
+  were, and draws them dark. These
   open the 3D explosion (`?example=explosion`): the 2D one is over at once on a server, which
   keeps no pace. `remote.test.mjs` checks what is retried, the backoff and,
   against a fake server behind `fetch`, statuses that arrive out of date.
@@ -353,13 +377,22 @@ util.js's `writeText` only when their text changes; the status dot's pulse stops
   `loaded`, `state`, `frame`, `estimate`, `npy`, `inversion`, `inversionFrame`, `modelNpy`,
   `error` out (`inversionAttached` and `reconnecting` from the server). worker.js and
   remote.js answer the same.
-  A `frame` has `step`, `totalSteps`, `time`, `speed`, `paced`, `clip` and the `section` and
-  `gather` pictures (none with live pictures off), with the `view` they were drawn in (the
-  page's replay keeps one view's pictures, and a picture of the old view still on its way
-  after a change mustn't open the new one's). `view` carries `{field, plane, index, gain,
-  gather, gatherRows, map}` and `inversionView` `{parameter, show, plane, index, gain, map}`:
-  `map` is the colour map the pictures are drawn in (`classic` or `dark`, below), which
-  remote.js passes to the server as `?map=`.
+  `web/www/protocol.js` types them all (JSDoc, decision D10: no TypeScript compiler); a new
+  message goes there, here and in the README in the same change.
+  A `frame` has `step`, `totalSteps`, `time`, `speed`, `paced`, `peak` (the largest velocity
+  anywhere; not from a server), `clip`, and, with live pictures, the `section`'s values
+  `{width, height, clip, values}`, the model `underlay` under it `{key, width, height, shade,
+  vp}` (only with the first frame of a plane and position since the set-up: the page keeps
+  them for the run, by `key`) and the `gather`'s traces `{component, receivers, samples,
+  recorded, values}`, its arrays transferred, with the `view` they are of (the page's replay
+  keeps one view's sections, and values of the old view still on their way after a change
+  mustn't open the new one's). `view` carries `{field, plane, index, gather}` only: **the
+  gain and the colour map are the page's**, so changing them posts nothing to the solver
+  (`?debug` counts what is posted, `window.__vr.posted`, and says what colours sections,
+  `window.__vr.renderer()`). `inversionView` carries `{parameter, show, plane, index, gain,
+  map}`: an inversion's pictures are still the solver's, in `map` (`classic` or `dark`,
+  below), which remote.js passes to the server as `?map=`; the page sends it on a change of
+  gain or scheme only while an inversion is shown (`fwi.lookChanged`).
   `run` and `pause` carry an `id`, which the `state` answering them carries back: the page
   toggles on its own requests and ignores states sent before its latest was handled. `error`
   has `fatal: true` when WebAssembly broke (a `WebAssembly.RuntimeError`), and `inversion`
@@ -404,22 +437,56 @@ util.js's `writeText` only when their text changes; the status dot's pulse stops
   section's middle before the first step, small in its bottom-left corner, off the picture,
   once paused) and the phone's `#run-bar` (under 860 px:
   `#run-bar-play`, progress, time) follow `#run` through a MutationObserver.
-- **Replay** (`replay.js`): the page keeps the run's sections, `{step, time, clip, bitmap,
-  width, height}`, within `BUDGET` (256 MB of bitmaps; a sixteenth of `navigator.deviceMemory`
-  where that is less): when full, every other one goes and from then on every other new one
-  is kept, so the pictures held still run from the first step to the newest (always held: it
-  is on the screen). The replay owns the bitmaps and closes those it drops; app.js never
-  closes a section itself. Paused or done with two or more, `#replay` shows `#loop`
+- **The page colours the solver's values** (`field-view.js`, M4). `renderer()` draws a
+  section `{values, width, height, shade, clip, map, scale}` at the plot's size in device
+  pixels: on the GPU (`GlRenderer`: one WebGL2 context on a canvas off the page; the values
+  and shade as R32F textures read with `texelFetch` and interpolated bilinearly in the
+  shader, since float textures needn't be filterable; the map's 256 colours as a texture;
+  image.rs's `Map::over` in the shader, rounded as Rust rounds) or, without WebGL2, with
+  `?gl=0`, or once a draw fails (a lost context, a section larger than `MAX_TEXTURE_SIZE`), on
+  the page's thread (`CpuRenderer`, config.js's `colourSection`, which is
+  `view::colour_section`: the solver's own picture, about 600 pixels across, smoothed up).
+  plot.js copies either onto `#section` under its axes, so `#section` stays one 2D canvas
+  (sized at the device pixel ratio) whose pixels and drawn text the tests read; this, not the
+  roadmap's `<vr-field-view>` custom element. The clip is the solver's over the page's gain.
+  The model under a plane comes once per plane and position (`state.underlays`, the last
+  `UNDERLAYS` = 4, the one shown always among them, cleared with the run); without it the
+  shade is 1 (nothing lifted). The pointer over the section shows
+  `#readout`: where (`formatLength`), the value read between the nodes as drawn
+  (`util.js`'s `bilinearAt`), with `withPrefix`'s SI prefix (Rust's `image::engineering`),
+  and vp at the nearest node.
+- **The gather is the page's** (`gather.js`, display only: the download is the solver's
+  traces). `layout` puts the columns by offset from the first source along the receivers'
+  line (positive towards +x, or +y), when they lie evenly along one horizontal line
+  (within 1% of a spacing); else the receivers' own order, numbered as before. `scale`:
+  `trace` (each to its peak, floored at 1e-3 of the largest as image.rs did), `true` (one
+  scale, the clip in the field's unit for the colour bar) or `agc` (each sample over
+  `AGC_FULL` times the RMS within 5% of the record each side, floored at 1e-2 of the largest
+  trace's RMS, so the precursors before the first arrival stay faint); the gain applies to
+  all three. Drawn as colours (`colours`, a row per device pixel, each the sample it starts
+  in), wiggles or variable area (`wiggles`, the least and largest of a pixel's samples past
+  one a pixel). A click on a column plots that receiver's trace under the gather
+  (`#trace-panel`, `traceLine`, y up through plot.js's `up`), the replay's moment dashed
+  across it. At 1200 px and wider the gather sits beside the section (style.css's grid), and
+  its toolbar (`#gather-scale`, `gather-mode`) is under it, so the canvas starts high.
+- **Replay** (`replay.js`): the page keeps the run's sections' values, `{step, time, clip,
+  view, width, height, values}`, within `BUDGET` (256 MB of values, in the page's
+  JavaScript heap, apart from the solver's WebAssembly; a sixteenth of
+  `navigator.deviceMemory` where that is less): when full, every other one goes and from then
+  on every other new one is kept, so the sections held still run from the first step to the
+  newest (always held: it is on the screen). They are coloured when shown, with the gain and
+  map the page has then, so a change of either recolours the replay and leaves it where it
+  is. Paused or done with two or more, `#replay` shows `#loop`
   (`aria-pressed`), `input#scrub` and `#scrub-time`; while a picture of the replay shows
   (`state.scrub`, or the loop), `#stat-time`, `#stat-step`, `#run-bar-time` and both
   progress bars are its, a
   dashed line marks its time across the gather (plot.js's `cursor`) and the play button
-  steps aside, back once the replay ends (`toLive`). Each picture keeps the `view` it was
-  drawn in, and the title, axes, marks, scale and key are drawn from it: with Live pictures
-  off a change of view draws nothing new, and the pictures there are still say what they
-  show. `ask("run")` goes back live; `load` and attaching clear it; a frame of another view
-  (`frame.view`) restarts it. Its interface (`add`, `at`, `find`, `length`, `last`,
-  `restart`, `clear`) is all the page uses, so a replay of raw values (M4) can take its place.
+  steps aside, back once the replay ends (`toLive`). Each section keeps the `view` it is of
+  (field, plane, position), and the title, axes and marks are drawn from it: with Live
+  pictures off a change of view draws nothing new, and the sections there are still say what
+  they show. `ask("run")` goes back live; `load` and attaching clear it; a frame of another
+  field, plane or position (`viewKey`) restarts it. Its interface (`add`, `at`, `find`,
+  `length`, `last`, `restart`, `clear`) is all the page uses.
 - **The plan** (`plan(text, files)` in config.js; `plan` in `web/src/lib.rs`, over
   `memory::preview`): what `vibe-rations plan --json` prints and the server's `POST
   /api/plan` answers, for any configuration, however large (counted in 64 bits, so a 32-bit
