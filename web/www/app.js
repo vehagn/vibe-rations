@@ -82,6 +82,11 @@ const SLICES = ["yz", "xz", "xy"];
 /// The 3D view's canvas, width over height: taller than most sections, since the box must
 /// fit whichever way it is turned.
 const BOX_ASPECT = 1.2;
+/// What the hint under a 3D view says, with slices and with |v| alone.
+const BOX_HINT = {
+  slices: "Drag to turn the box (arrow keys too), double-click to set it back; click a slice to move the other two through that point.",
+  volume: "Drag to turn the box (arrow keys too), double-click to set it back.",
+};
 /// Degrees the box turns for a pixel dragged, and for an arrow key.
 const TURN_PER_PIXEL = 0.4;
 const TURN_PER_KEY = 5;
@@ -100,7 +105,7 @@ const state = {
   // What the solver sends values of (field, plane, index, gather: protocol.js's View), and how
   // the page colours them (gain, map), which the solver never hears of.
   // `at` is the node a 3D view's three slices go through (plane "3d").
-  view: { field: "vz", plane: "xz", index: 0, at: [0, 0, 0], gain: 1, gather: null, map: schemeMap() },
+  view: { field: "vz", plane: "xz", index: 0, at: [0, 0, 0], show: "slices", gain: 1, gather: null, map: schemeMap() },
   // How a 3D view's box is turned (box.js), the page's alone.
   camera: { ...CAMERA },
   // The run's sections so far, {step, time, clip, view, width, height, values} (replay.js),
@@ -330,7 +335,7 @@ const on = {
     // Without live pictures, progress only: the last pictures stay. The replay holds the
     // sections' values; another field, plane or position starts it again.
     for (const u of f.underlays ?? []) remember(state.underlays, u.key, u, UNDERLAYS);
-    if (f.section || f.slices) {
+    if (f.section || f.slices || f.volume) {
       // Each section keeps the view it is of, which its title, axes and scale say.
       const of = f.view ?? { ...state.view };
       // The ones under these sections stay, however long ago they came.
@@ -342,7 +347,7 @@ const on = {
         toLive();
       }
       const moment = { step: f.step, time: f.time, clip: f.clip, view: of };
-      state.replay.add(f.slices ? { ...moment, slices: f.slices } : { ...moment, ...f.section });
+      state.replay.add(of.plane === "3d" ? { ...moment, slices: f.slices ?? null, volume: f.volume ?? null } : { ...moment, ...f.section });
     }
     if (f.gather) state.gather = f.gather;
     if (f.peak !== undefined) state.peak = f.peak;
@@ -987,7 +992,10 @@ function updatePositionSlider() {
   const box = state.view.plane === "3d";
   $("#position-field").hidden = !info || info.points[1] === 1 || box;
   $("#slices-field").hidden = !info || !box;
+  // |v| alone has no slices to move.
+  $("#slice-sliders").hidden = state.view.show === "volume";
   $("#box-hint").hidden = !info || !box;
+  $("#box-hint").textContent = state.view.show === "volume" ? BOX_HINT.volume : BOX_HINT.slices;
   $("#section").tabIndex = box ? 0 : -1;
   if (!info) return;
   const name = (a) => (a === 2 ? "depth" : "xyz"[a]);
@@ -1014,9 +1022,9 @@ function updatePositionSlider() {
 /// run with fewer than two receivers). How they are coloured, and how the box is turned, is
 /// the page's.
 function sendView() {
-  const { field, plane, index, at } = state.view;
+  const { field, plane, index, at, show } = state.view;
   const gather = $("#gather-panel").hidden ? null : state.view.gather;
-  worker.postMessage({ type: "view", view: { field, plane, index, at: [...at], gather } });
+  worker.postMessage({ type: "view", view: { field, plane, index, at: [...at], show, gather } });
 }
 
 /// Live pictures as the switch says, and none while the page can't be seen: the run goes on,
@@ -1054,7 +1062,15 @@ for (const input of document.querySelectorAll('input[name="plane"]')) {
   });
 }
 
-for (const slider of document.querySelectorAll("#slices-field input")) {
+for (const input of document.querySelectorAll('input[name="show"]')) {
+  input.addEventListener("change", () => {
+    state.view.show = input.value;
+    updatePositionSlider();
+    sendView();
+  });
+}
+
+for (const slider of document.querySelectorAll("#slice-sliders input")) {
   slider.addEventListener("input", () => {
     state.view.at[Number(slider.dataset.axis)] = Number(slider.value);
     updatePositionSlider();
@@ -1205,10 +1221,11 @@ document.addEventListener("keydown", (e) => {
   }
 });
 $("#download-section").addEventListener("click", () => {
-  const { field, plane, index, at } = shown()?.view ?? state.view;
+  const { field, plane, index, at, show } = shown()?.view ?? state.view;
   const step = shown()?.step ?? state.step;
-  const where = plane === "3d" ? `3d_${at.join("_")}` : `${plane}${index}`;
-  $("#section").toBlob((blob) => download(blob, `${field}_${where}_${String(step).padStart(6, "0")}.png`));
+  const where = plane === "3d" ? `3d_${at.join("_")}${show === "both" ? "_speed" : ""}` : `${plane}${index}`;
+  const name = plane === "3d" && show === "volume" ? "speed_3d" : `${field}_${where}`;
+  $("#section").toBlob((blob) => download(blob, `${name}_${String(step).padStart(6, "0")}.png`));
 });
 $("#download-traces").addEventListener("click", () => {
   if (state.view.gather) worker.postMessage({ type: "npy", component: state.view.gather });
@@ -1238,6 +1255,7 @@ function drawSection() {
   state.sectionBox = null;
   // No scale before there is a wavefield to scale, and no key without a picture.
   $("#section-legend").hidden = !(info && section?.clip > 0);
+  $("#volume-legend").hidden = true;
   $("#key").hidden = !(info && section);
   // Nothing set up: no title for a picture there isn't, nor a time.
   if (!info) $("#section-title").textContent = "Wavefield";
@@ -1246,7 +1264,7 @@ function drawSection() {
     showReadout();
     return clearCanvas(canvas);
   }
-  if (section.slices) return drawBoxView(canvas, info, view, section);
+  if (view.plane === "3d" && (section.slices || section.volume)) return drawBoxView(canvas, info, view, section);
   const [nx, ny, nz] = info.points;
   const [dx, dy, dz] = info.spacing;
   const extents = { x: (nx - 1) * dx, y: (ny - 1) * dy, z: (nz - 1) * dz };
@@ -1280,7 +1298,8 @@ function drawSection() {
 const extentsOf = (info) => info.points.map((n, a) => (n - 1) * info.spacing[a]);
 
 /// A 3D view's picture: the three slices of `frame` in a box turned as `state.camera` says,
-/// the axes' ticks along the box's outline, and the sources and receivers where they are.
+/// |v| in its volume in front of them or alone, as the view shows, the axes' ticks along the
+/// box's outline, and the sources and receivers where they are.
 function drawBoxView(canvas, info, view, frame) {
   fitHeight(canvas, BOX_ASPECT);
   const p = prepare(canvas);
@@ -1294,20 +1313,24 @@ function drawBoxView(canvas, info, view, frame) {
   const viewport = { left: room, top: 8, width: Math.max(1, box.width - 2 * room), height: Math.max(1, box.height - 8 - room) };
   const project = projection(extents, state.camera, viewport);
   const at = view.at.map((n, a) => n * info.spacing[a]);
-  const slices = Object.fromEntries(
-    SLICES.map((plane, a) => {
-      const slice = frame.slices[plane];
-      const model = underlayFor(plane, view.at[a], slice);
-      return [plane, { values: slice.values, width: slice.width, height: slice.height, shade: model?.shade }];
-    }),
-  );
+  const slices =
+    frame.slices &&
+    Object.fromEntries(
+      SLICES.map((plane, a) => {
+        const slice = frame.slices[plane];
+        const model = underlayFor(plane, view.at[a], slice);
+        return [plane, { values: slice.values, width: slice.width, height: slice.height, shade: model?.shade }];
+      }),
+    );
+  const volume = frame.volume && { ...frame.volume, spacing: info.spacing, clip: frame.volume.clip / view.gain };
   const dpr = window.devicePixelRatio || 1;
   const scene = {
     project,
     dpr,
     at,
     slices,
-    clip: frame.slices.clip / view.gain,
+    volume,
+    clip: (frame.slices?.clip ?? 0) / view.gain,
     map: view.map,
     scale: "sqrt",
     ink: colourOf(style.getPropertyValue("--muted").trim(), 0.8),
@@ -1332,14 +1355,17 @@ function drawBoxView(canvas, info, view, frame) {
   ].map(({ kind, q }) => {
     const [x, y, near] = project.place(q);
     // Behind a slice, a mark is drawn faint: where it is, but not as if it were in front.
-    const hit = pick(project, [x, y], at);
+    const hit = slices && pick(project, [x, y], at);
     const faint = Boolean(hit) && project.place(hit.place)[2] > near + 1e-6 * project.reach;
     return { kind, x, y, faint };
   });
   boxAxes(ctx, project, style, ink, narrow);
   drawMarks(ctx, marks, style);
-  state.sectionBox = { kind: "3d", project, at, nodes: [...view.at] };
-  if (frame.clip > 0) drawLegend(view.field, frame.slices.clip / view.gain, view.map);
+  state.sectionBox = { kind: "3d", project, at, nodes: [...view.at], slices: Boolean(slices) };
+  $("#section-legend").hidden = !(frame.slices?.clip > 0);
+  if (frame.slices?.clip > 0) drawLegend(view.field, frame.slices.clip / view.gain, view.map);
+  $("#volume-legend").hidden = !(frame.volume?.clip > 0);
+  if (frame.volume?.clip > 0) drawVolumeLegend(volume.clip, view.map);
   drawKey(info, marks, view.map);
   showReadout();
   $("#section-title").textContent = sectionTitle(info, view);
@@ -1503,7 +1529,7 @@ function redrawSoon() {
 function moveSlicesTo(at) {
   const box = state.sectionBox;
   const info = state.info;
-  if (box?.kind !== "3d" || !info || !at) return;
+  if (box?.kind !== "3d" || !box.slices || !info || !at) return;
   const hit = pick(box.project, at, box.at);
   if (!hit) return;
   const across = SLICES.indexOf(hit.plane);
@@ -1590,7 +1616,9 @@ function sectionTitle(info, view) {
     : view.plane === "3d"
       ? `on slices through x = ${length(0, view.at[0])}, y = ${length(1, view.at[1])}, depth ${length(2, view.at[2])}`
       : `on the ${view.plane} plane at ${"xyz"[axis]} = ${length(axis, view.index)}`;
-  const what = `${words} (${view.field}) ${where}`;
+  const speed = "particle speed (|v|) in the volume";
+  const show = view.plane === "3d" && !flat ? (view.show ?? "slices") : "slices";
+  const what = show === "volume" ? speed : `${words} (${view.field}) ${where}${show === "both" ? `, and ${speed}` : ""}`;
   const file = state.loadedAs?.example;
   if (file && examples.get(file)?.text === state.loaded) {
     return `${exampleTitle(file).replace(/\s*\b[23]D\b/, "")} ${flat ? "2D" : "3D"} · ${what}`;
@@ -1632,6 +1660,27 @@ function drawLegend(field, clip, mapName) {
     caption.replaceChildren(`${field}: ${MEANING[field]} · `, el("span", { className: "nowrap", textContent: `colour ∝ √|${field}|` }));
   }
   $("#legend-caption").title = "The colour follows the square root of the value, so that weak waves show beside strong ones";
+}
+
+/// |v|'s colour scale in a 3D view's volume, `clip` at full colour: the colour map's upper
+/// half, from no speed to `clip`, on the same square-root scale as the slices'.
+function drawVolumeLegend(clip, mapName) {
+  const map = colourMap(mapName);
+  const bar = $("#volume-legend-bar");
+  if (bar.dataset.map !== map.name) {
+    colourBar(bar, lut(map.name).slice(128 * 4));
+    bar.dataset.map = map.name;
+  }
+  // The colour bar's ticks from 0 up, spread over the whole bar.
+  $("#volume-legend-ticks").replaceChildren(
+    ...ticks(clip, "sqrt")
+      .filter((t) => t.position >= 0.5 - 1e-9)
+      .map((t) => el("span", { textContent: `${t.si}m/s`, style: `left: ${100 * (2 * t.position - 1)}%` })),
+  );
+  const caption = $("#volume-legend-caption");
+  const text = "|v|: particle speed, the largest in each block · colour ∝ √|v|, fainter where slower";
+  if (caption.textContent !== text) caption.textContent = text;
+  caption.title = "The volume holds each block of nodes' largest speed; weak speeds are nearly clear, so the waves show through it";
 }
 
 /// What the marks and shades in the section are: those it shows.
@@ -1844,7 +1893,12 @@ for (const input of document.querySelectorAll('input[name="gather-mode"]')) {
 
 /// What tells one view's sections from another's: a change of gain or colours recolours them,
 /// and turning the box changes nothing in them.
-const viewKey = (v) => (v.plane === "3d" ? [v.field, v.plane, ...v.at] : [v.field, v.plane, v.index]).join(" ");
+const viewKey = (v) => {
+  if (v.plane !== "3d") return [v.field, v.plane, v.index].join(" ");
+  // |v| alone is the same picture whatever the field and wherever the slices would be.
+  const show = v.show ?? "slices";
+  return show === "volume" ? "3d volume" : [v.field, v.plane, show, ...v.at].join(" ");
+};
 
 /// The planes and positions ("xz 3") a view's sections are on: its plane's, or its slices'.
 const planesOf = (v) => (v.plane === "3d" ? SLICES.map((plane, a) => `${plane} ${v.at[a]}`) : [`${v.plane} ${v.index}`]);

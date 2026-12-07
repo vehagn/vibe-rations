@@ -34,6 +34,9 @@ export const isFatal = (e) => typeof WebAssembly !== "undefined" && e instanceof
 
 const message = (e) => String(e?.message ?? e);
 
+/// A volume of |v| at most this many blocks (the solver's own most, 128³: 2 MiB a frame).
+export const VOLUME_BLOCKS = 1 << 21;
+
 export class Scheduler {
   /// `Simulator` and `Inverter` are the WebAssembly classes (or fakes); `files(toml)` resolves
   /// to the model files a configuration names, freed after use; `picture(frame)` takes an
@@ -48,7 +51,7 @@ export class Scheduler {
     this.sim = null;
     this.running = false;
     // What the section and gather show (protocol.js's View); the page colours them.
-    this.view = { field: "vz", plane: "xz", index: 0, at: [0, 0, 0], gather: null };
+    this.view = { field: "vz", plane: "xz", index: 0, at: [0, 0, 0], show: "slices", gather: null };
     // The planes and positions ("xz 3") whose model the last frame sent or the page had: the
     // page keeps the last few, and a frame sends the rest.
     this.underlaysSent = new Set();
@@ -113,8 +116,8 @@ export class Scheduler {
   }
 
   /// The run's progress, and, if pictures are live, the section's values (or a 3D view's
-  /// three slices'), the model under each the last frame didn't show, and the gather's
-  /// traces, for the page to colour (protocol.js's Frame). Every call into WebAssembly happens
+  /// three slices', and |v| in its volume), the model under each the last frame didn't show,
+  /// and the gather's traces, for the page to colour (protocol.js's Frame). Every call into WebAssembly happens
   /// at once, before anything is awaited, so a load can't pull the simulation from under it.
   async frame(sim) {
     const progress = {
@@ -127,6 +130,7 @@ export class Scheduler {
       peak: sim.peak,
       section: null,
       slices: null,
+      volume: null,
       underlays: [],
       gather: null,
     };
@@ -138,14 +142,16 @@ export class Scheduler {
     const underlays = planes
       .map(([plane, index], i) => (this.underlaysSent.has(keys[i]) ? null : model(sim.underlay(plane, index), keys[i])))
       .filter(Boolean);
+    const volume = showsVolume(v) ? blocks(sim.volume(VOLUME_BLOCKS)) : null;
     const gather = v.gather ? traces(sim.traces(v.gather), v.gather) : null;
     this.underlaysSent = new Set(keys);
     const transfer = sections.map((s) => s.values.buffer);
     for (const u of underlays) transfer.push(u.shade.buffer, u.vp.buffer);
+    if (volume) transfer.push(volume.values.buffer);
     if (gather) transfer.push(gather.values.buffer);
-    const { section, slices, clip } = gathered(v, sections);
+    const { section, slices, clip } = gathered(v, sections, volume);
     // With the view they are of: the page's replay keeps one view's sections.
-    this.send({ ...progress, view: { ...v }, clip, section, slices, underlays, gather }, transfer);
+    this.send({ ...progress, view: { ...v }, clip, section, slices, volume, underlays, gather }, transfer);
   }
 
   /// What `use(files)` returns for the model files `toml` names, which are freed afterwards,
@@ -374,8 +380,8 @@ export class Scheduler {
     },
 
     async view({ view }) {
-      const { field, plane, index, at, gather } = { ...this.view, ...view };
-      this.view = { field, plane, index, at, gather };
+      const { field, plane, index, at, show, gather } = { ...this.view, ...view };
+      this.view = { field, plane, index, at, show, gather };
       this.redraw("run");
     },
 
@@ -480,9 +486,10 @@ function values(v) {
 }
 
 /// The sections a view shows, [plane, index] each: its plane's, or a 3D view's three slices'
-/// (yz, xz and xy through its node `at`). Shared with remote.js.
+/// (yz, xz and xy through its node `at`), unless it shows |v| alone. Shared with remote.js.
 export function cuts(view) {
   if (view.plane !== "3d") return [[view.plane, view.index]];
+  if (view.show === "volume") return [];
   const [i, j, k] = view.at;
   return [
     ["yz", i],
@@ -491,14 +498,29 @@ export function cuts(view) {
   ];
 }
 
+/// Whether a view shows |v| in its volume: a 3D view's, with its slices or alone. Shared with
+/// remote.js.
+export const showsVolume = (view) => view.plane === "3d" && (view.show === "both" || view.show === "volume");
+
 /// A frame's pictures from the sections `cuts(view)` named, in that order: a plane's section,
 /// or a 3D view's slices with the scale they share (the largest of their clips: one colour, one
-/// value, across the box); and the clip the frame carries. Shared with remote.js.
-export function gathered(view, sections) {
+/// value, across the box); and the clip the frame carries: the section's or the slices', or
+/// the volume's where it is shown alone. Shared with remote.js.
+export function gathered(view, sections, volume = null) {
   if (view.plane !== "3d") return { section: sections[0], slices: null, clip: sections[0].clip };
+  if (sections.length === 0) return { section: null, slices: null, clip: volume?.clip ?? 0 };
   const [yz, xz, xy] = sections;
   const clip = Math.max(yz.clip, xz.clip, xy.clip);
   return { section: null, slices: { yz, xz, xy, clip }, clip };
+}
+
+/// A Volume's contents, as protocol.js has them, the WebAssembly object freed.
+function blocks(v) {
+  try {
+    return { width: v.width, height: v.height, depth: v.depth, stride: v.stride, max: v.max, clip: v.clip, values: v.take_values() };
+  } finally {
+    v.free();
+  }
 }
 
 /// An Underlay's contents, as protocol.js has them, the WebAssembly object freed.
