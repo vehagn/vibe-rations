@@ -206,13 +206,18 @@ test("a picture lost with the connection while a poll follows the run is the pol
   try {
     const { solver, sent } = following(fake);
     // A view changed while the run is paused: its picture is on its way when the run is
-    // resumed (elsewhere) and followed, and the poll's picture too.
+    // resumed (elsewhere) and followed, and the poll's picture waits for it (frames go one
+    // after the other).
     fake.hold = true;
     solver.postMessage({ type: "view", view: { field: "vx" } });
     await until(() => fake.held.length === 1);
     fake.run.phase = "running";
+    const statuses = () => fake.log.filter((r) => r === "GET /api/runs/r1").length;
+    const read = statuses();
     solver.poll();
-    await until(() => fake.held.length === 2);
+    await until(() => statuses() > read);
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    assert.equal(fake.held.length, 1, "the poll's picture didn't wait");
     // The connection goes, with both on their way.
     let lost = true;
     fake.down = () => lost;
@@ -281,6 +286,36 @@ test("a 3D view's frame has its three slices on one scale, asked for one at a ti
     // The view's `at` is the frame's own: the solver's view changing later changes nothing sent.
     solver.view.at[0] = 9;
     assert.deepEqual(f.view.at, [1, 2, 3]);
+  } finally {
+    fake.hold = false;
+    fake.close();
+  }
+});
+
+test("two frames asked for at once draw one after the other, the model under them asked for once", async () => {
+  const fake = fakeServer();
+  try {
+    const { solver, sent } = following(fake);
+    solver.view = { field: "vz", plane: "xz", index: 2, at: [0, 0, 0], gather: null };
+    // A run or pause request's status and the poll's, at once, for a run whose model the page
+    // hasn't had.
+    fake.hold = true;
+    const first = solver.frame(fake.run, () => true, "r1");
+    const second = solver.frame(fake.run, () => true, "r1");
+    for (let i = 0; i < 2; i++) {
+      await until(() => fake.held.length === 1);
+      await new Promise((resolve) => setTimeout(resolve, 20));
+      assert.equal(fake.held.length, 1, "two frames' sections asked for at once");
+      fake.release();
+    }
+    await Promise.all([first, second]);
+    assert.equal(fake.log.filter((r) => r.endsWith("/underlay")).length, 1);
+    const frames = sent.filter((m) => m.type === "frame");
+    assert.equal(frames.length, 2);
+    assert.deepEqual(
+      frames.map((f) => f.underlays.length),
+      [1, 0],
+    );
   } finally {
     fake.hold = false;
     fake.close();

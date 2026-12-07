@@ -69,6 +69,10 @@ export class RemoteSolver {
     // Run and pause requests, one after the other, so that the server sees them in the
     // page's order: quick presses would otherwise cross on the way and be refused.
     this.controls = Promise.resolve();
+    // Frames, one after the other: each knows then which models the one before sent. A
+    // status a run or pause request answers and the poll's next one could otherwise both
+    // find the model missing and ask for it twice.
+    this.frames = Promise.resolve();
     // Run, pause and load requests begun or ended so far, and those on their way: a status
     // asked for while one was on its way, or answered after one began, may say what the run
     // was before it, and is not reported (`fresh`).
@@ -481,8 +485,15 @@ export class RemoteSolver {
   /// view's three slices'), the model under each the last frame didn't show and the gather's
   /// traces (protocol.js's Frame), of run `of`, while `current()`: checked after every request,
   /// so a frame of a run replaced meanwhile, or of a status since out of date, isn't sent. The
-  /// requests go one at a time: a burst of new connections can stall tiny_http (AGENTS.md).
-  async frame(s, current, of = this.id) {
+  /// requests go one at a time: a burst of new connections can stall tiny_http (AGENTS.md),
+  /// and so do frames, each after the one before.
+  frame(s, current, of = this.id) {
+    const turn = this.frames.then(() => this.drawFrame(s, current, of));
+    this.frames = turn.catch(() => {});
+    return turn;
+  }
+
+  async drawFrame(s, current, of) {
     const progress = { type: "frame", step: s.step, totalSteps: s.total_steps, time: s.time, speed: s.speed };
     if (!this.live) return current() && this.send({ ...progress, section: null, slices: null, underlays: [], gather: null });
     const { field, plane, index, at, gather: component } = this.view;
