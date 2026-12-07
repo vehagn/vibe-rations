@@ -1,10 +1,13 @@
 // The page's own pictures of the solver's values (M4): the section coloured on the GPU at the
 // screen's resolution, its gain and colours changed without asking the solver, the value under
 // the pointer, the same picture without WebGL2; the gather scaled and drawn on the page, and a
-// trace plotted from it.
+// trace plotted from it; and the traces the page downloads against the command line's.
 
 import assert from "node:assert/strict";
-import { readFileSync } from "node:fs";
+import { execFileSync } from "node:child_process";
+import { existsSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { after, before, test } from "node:test";
 import { fileURLToPath } from "node:url";
 import * as lib from "./lib.mjs";
@@ -12,6 +15,7 @@ import * as lib from "./lib.mjs";
 const { chromium } = lib.playwright();
 const tinyFile = fileURLToPath(new URL("fixtures/tiny.toml", import.meta.url));
 const tiny = readFileSync(tinyFile, "utf8");
+const binary = fileURLToPath(new URL("../../target/release/vibe-rations", import.meta.url));
 const SLOW = { timeout: 300_000 };
 
 let server;
@@ -162,3 +166,40 @@ test("the gather is drawn on the page: by offset, as wiggles, and a click plots 
     assert.deepEqual(await posted(page), asked, "the page asked the solver for something");
   }),
 );
+
+test("the traces the page downloads are the command line's", SLOW, async (t) => {
+  if (!existsSync(binary)) return t.skip("no target/release/vibe-rations: cargo build --release");
+  const out = mkdtempSync(join(tmpdir(), "vr-golden-"));
+  try {
+    execFileSync(binary, ["run", tinyFile, "--out", out, "-q"], { stdio: "ignore" });
+    const native = npy(readFileSync(join(out, "vz.npy")));
+    await withPage("golden-traces", { query: "?debug&threads=1" }, async (page) => {
+      await runTiny(page);
+      const [download] = await Promise.all([page.waitForEvent("download"), page.click("#download-traces")]);
+      assert.equal(download.suggestedFilename(), "vz.npy");
+      const ours = npy(readFileSync(await download.path()));
+      assert.deepEqual(ours.shape, native.shape);
+      let [peak, worst] = [0, 0];
+      for (let i = 0; i < native.values.length; i++) {
+        peak = Math.max(peak, Math.abs(native.values[i]));
+        worst = Math.max(worst, Math.abs(ours.values[i] - native.values[i]));
+      }
+      // Within a tolerance (decision D6), not bit for bit: WebAssembly's SIMD against the
+      // machine's own loops, and its maths. Measured 0 here (the same bits).
+      assert.ok(worst <= 1e-6 * peak, `the traces differ by ${worst / peak} of their peak`);
+      t.diagnostic(`largest difference ${worst / peak} of the peak`);
+    });
+  } finally {
+    rmSync(out, { recursive: true, force: true });
+  }
+});
+
+/// A float32 .npy file's shape and values (version 1, little-endian, C order).
+function npy(bytes) {
+  const length = bytes.readUInt16LE(8);
+  const header = bytes.subarray(10, 10 + length).toString("latin1");
+  assert.match(header, /'descr': '<f4'/);
+  const shape = /'shape': \(([^)]*)\)/.exec(header)[1].split(",").filter((s) => s.trim()).map(Number);
+  const body = bytes.subarray(10 + length);
+  return { shape, values: new Float32Array(body.buffer.slice(body.byteOffset, body.byteOffset + body.byteLength)) };
+}
