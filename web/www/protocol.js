@@ -15,6 +15,8 @@
  * @property {number} index The node along the plane's normal (a plane's).
  * @property {[number, number, number]} [at] The node, (i, j, k), the three slices of "3d" go
  *   through: the yz slice at x node i, xz at y node j, xy at z node k.
+ * @property {"slices" | "both" | "volume"} [show] What a "3d" view shows: its slices, the
+ *   slices and |v| in the volume in front of them, or |v| alone.
  * @property {string | null} gather The component whose traces come with each frame, or none
  *   (the gather's panel hidden).
  */
@@ -37,6 +39,20 @@
  * @property {SectionValues} xz Through its y node.
  * @property {SectionValues} xy Through its z node.
  * @property {number} clip
+ */
+
+/**
+ * The particle speed |v| over the whole grid in blocks of `stride`³ nodes, each block's
+ * largest, as bytes on a square-root scale from the largest anywhere (view::Volume): a 3D
+ * texture's worth, of at most scheduler.js's VOLUME_BLOCKS (remote.js's, from a server).
+ * @typedef {object} Volume
+ * @property {number} width Blocks along x.
+ * @property {number} height Blocks along y.
+ * @property {number} depth Blocks along z.
+ * @property {number} stride Nodes a block spans along each axis.
+ * @property {number} max The largest |v| anywhere, m/s: a byte of 255.
+ * @property {number} clip The value its colour scale reaches at gain 1.
+ * @property {Uint8Array} values round(255 √(|v| / max)), x fastest, then y, then z.
  */
 
 /**
@@ -86,9 +102,11 @@
  * @property {boolean} [paced] Slowed to be watched (scheduler.js's PACE_MS).
  * @property {number} [peak] The largest particle velocity anywhere, m/s (none on a server).
  * @property {View} [view] The view the values are of.
- * @property {number} [clip] The section's clip, as `section` has it, or the slices' shared one.
+ * @property {number} [clip] The section's clip, as `section` has it, or the slices' shared one,
+ *   or the volume's when it is shown alone.
  * @property {SectionValues | null} section A plane's; none with live pictures off, or in 3D.
- * @property {Slices | null} [slices] A "3d" view's; none otherwise.
+ * @property {Slices | null} [slices] A "3d" view's, unless it shows |v| alone; none otherwise.
+ * @property {Volume | null} [volume] |v| in a "3d" view's volume, when it shows it.
  * @property {Underlay[]} [underlays] The model under each section or slice the frame before
  *   didn't show (none at all after a set-up).
  * @property {Traces | null} gather

@@ -6,7 +6,7 @@
 
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { FRAME_MS, PACE_MS, Scheduler } from "../www/scheduler.js";
+import { FRAME_MS, PACE_MS, Scheduler, VOLUME_BLOCKS } from "../www/scheduler.js";
 
 /// Like a wasm-bindgen object: any use after free() throws.
 class Freeable {
@@ -59,6 +59,18 @@ class FakeUnderlay extends Freeable {
   }
   vp() {
     return new Float32Array(12).fill(2000);
+  }
+}
+
+/// |v| in blocks: 5 × 4 × 3 of them.
+class FakeVolume extends Freeable {
+  constructor(log, blocks) {
+    super(log);
+    Object.assign(this, { width: 5, height: 4, depth: 3, stride: 2, max: 4, clip: 3, blocks });
+  }
+  take_values() {
+    this.check("take_values");
+    return new Uint8Array(60).fill(7);
   }
 }
 
@@ -127,6 +139,11 @@ function fakes({ steps = 1e9 } = {}) {
     underlay() {
       this.check("underlay");
       return new FakeUnderlay(log);
+    }
+    volume(blocks) {
+      this.check("volume");
+      this.volumeBlocks = blocks;
+      return new FakeVolume(log, blocks);
     }
     traces() {
       this.check("gather");
@@ -640,7 +657,7 @@ test("the model under a section goes once per plane and position, and again for 
   // The values themselves, and the gather's traces, with what they are of.
   assert.deepEqual([f.section.width, f.section.height, f.section.values.length, f.clip], [4, 3, 12, 1]);
   assert.equal(f.slices, null);
-  assert.deepEqual(f.view, { field: "vz", plane: "xz", index: 3, at: [0, 0, 0], gather: "vz" });
+  assert.deepEqual(f.view, { field: "vz", plane: "xz", index: 3, at: [0, 0, 0], show: "slices", gather: "vz" });
   assert.deepEqual([f.gather.component, f.gather.receivers, f.gather.samples, f.gather.recorded], ["vz", 2, 5, 3]);
   f = await draw({ field: "p" });
   assert.deepEqual(keys(f), [], "the same plane's model sent again");
@@ -649,7 +666,7 @@ test("the model under a section goes once per plane and position, and again for 
   // Gain and colours, and the 3D view's camera, are the page's: a view carries only what the
   // values are of.
   f = await draw({ gain: 8, map: "dark", gatherRows: 100, camera: { azimuth: 10 } });
-  assert.deepEqual(Object.keys(f.view).sort(), ["at", "field", "gather", "index", "plane"]);
+  assert.deepEqual(Object.keys(f.view).sort(), ["at", "field", "gather", "index", "plane", "show"]);
   await h.handle("load", { toml: "b" });
   f = await draw({ index: 4 });
   assert.deepEqual(keys(f), ["xz 4"], "a new run's model not sent");
@@ -687,5 +704,41 @@ test("a 3D view's frames carry its three slices on one scale, and each model onc
   assert.deepEqual(keys(f), []);
   f = await draw({ plane: "xy", index: 0 });
   assert.deepEqual(keys(f), ["xy 0"]);
+  assert.deepEqual(errors(h.sent), []);
+});
+
+test("a 3D view's frames carry |v| in the volume when it shows it, with its slices or alone", async () => {
+  const h = harness();
+  await h.handle("load", { toml: "a" });
+  const frames = () => h.sent.filter((m) => m.type === "frame");
+  const draw = async (view) => {
+    await h.handle("view", { view });
+    await h.release();
+    return frames().at(-1);
+  };
+  let f = await draw({ plane: "3d", at: [1, 2, 3] });
+  assert.equal(f.volume, null, "slices alone");
+  assert.deepEqual(f.view.show, "slices");
+  f = await draw({ show: "both" });
+  assert.deepEqual([f.volume.width, f.volume.height, f.volume.depth, f.volume.stride, f.volume.max, f.volume.clip], [5, 4, 3, 2, 4, 3]);
+  assert.equal(f.volume.values.length, 60);
+  assert.deepEqual(Object.keys(f.slices).sort(), ["clip", "xy", "xz", "yz"]);
+  assert.equal(f.clip, 2, "the slices' scale");
+  // |v| alone: no slices asked for, and the frame's scale is the volume's.
+  const before = h.log.filter((c) => c === "section").length;
+  f = await draw({ show: "volume" });
+  assert.equal(h.log.filter((c) => c === "section").length, before);
+  assert.equal(f.slices, null);
+  assert.equal(f.section, null);
+  assert.deepEqual(f.underlays, []);
+  assert.equal(f.clip, 3);
+  assert.equal(f.volume.values.length, 60);
+  // A plane's view has none, whatever `show` says.
+  f = await draw({ plane: "xz", index: 1 });
+  assert.equal(f.volume, null);
+  assert.ok(f.section);
+  // Asked for at the most the worker sends, twice.
+  assert.equal(h.log.filter((c) => c === "volume").length, 2);
+  assert.equal(h.Simulator.made[0].volumeBlocks, VOLUME_BLOCKS);
   assert.deepEqual(errors(h.sent), []);
 });

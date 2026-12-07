@@ -128,3 +128,16 @@ test("a 3D view's frames are counted by their three slices' bytes", () => {
   replay.clear();
   assert.equal(replay.bytes, 0);
 });
+
+test("a 3D view's frames count |v|'s volume too, with its slices or without", () => {
+  const slice = (n, w, h) => ({ width: w, height: h, clip: 1, values: new Float32Array(w * h).fill(n) });
+  const volume = (n) => ({ width: 10, height: 10, depth: 10, stride: 1, max: 1, clip: 1, values: new Uint8Array(1000).fill(n) });
+  const both = (n) => ({ step: n, time: n / 100, clip: 1, slices: { yz: slice(n, 10, 5), xz: slice(n, 20, 5), xy: slice(n, 20, 10), clip: 1 }, volume: volume(n) });
+  const alone = (n) => ({ step: n, time: n / 100, clip: 1, slices: null, volume: volume(n) });
+  const replay = new Replay(1e6);
+  replay.add(both(0));
+  assert.equal(replay.bytes, 1400 + 1000);
+  replay.add(alone(1));
+  assert.equal(replay.bytes, 1400 + 2000);
+  assert.equal(replay.last.volume.values[0], 1);
+});

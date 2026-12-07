@@ -116,20 +116,31 @@
               <span class="split">Position <output id="position-label"></output></span>
               <input id="position" type="range" min="0" max="0" value="0">
             </label>
-            <!-- In 3D, where each slice is: the point all three go through. -->
+            <!-- In 3D: what the box shows, and where each slice is, the point all three go
+                 through. -->
             <div id="slices-field" class="slices" hidden>
-              <label class="field">
-                <span class="split">yz slice <output id="at-x-label"></output></span>
-                <input id="at-x" type="range" min="0" max="0" value="0" data-axis="0">
-              </label>
-              <label class="field">
-                <span class="split">xz slice <output id="at-y-label"></output></span>
-                <input id="at-y" type="range" min="0" max="0" value="0" data-axis="1">
-              </label>
-              <label class="field">
-                <span class="split">xy slice <output id="at-z-label"></output></span>
-                <input id="at-z" type="range" min="0" max="0" value="0" data-axis="2">
-              </label>
+              <div class="field">
+                Show
+                <div id="box-show" class="segmented" role="radiogroup" aria-label="What the box shows">
+                  <label title="The three slices, the field chosen above on each"><input type="radio" name="show" value="slices" checked><span>Slices</span></label>
+                  <label title="The slices, and the particle speed |v| in the volume in front of them"><input type="radio" name="show" value="both"><span>Slices + |v|</span></label>
+                  <label title="The particle speed |v| through the whole volume"><input type="radio" name="show" value="volume"><span>|v|</span></label>
+                </div>
+              </div>
+              <div id="slice-sliders" class="slices">
+                <label class="field">
+                  <span class="split">yz slice <output id="at-x-label"></output></span>
+                  <input id="at-x" type="range" min="0" max="0" value="0" data-axis="0">
+                </label>
+                <label class="field">
+                  <span class="split">xz slice <output id="at-y-label"></output></span>
+                  <input id="at-y" type="range" min="0" max="0" value="0" data-axis="1">
+                </label>
+                <label class="field">
+                  <span class="split">xy slice <output id="at-z-label"></output></span>
+                  <input id="at-z" type="range" min="0" max="0" value="0" data-axis="2">
+                </label>
+              </div>
             </div>
             <label class="field">
               <span class="split">Gain <output id="gain-label">×1</output></span>
@@ -477,6 +488,12 @@
             <canvas id="legend-bar" class="bar" width="256" height="1" aria-hidden="true"></canvas>
             <div id="legend-ticks" class="ticks"></div>
             <p id="legend-caption" class="caption"></p>
+          </div>
+          <!-- In 3D, |v|'s scale in the volume: the colour map's upper half. -->
+          <div id="volume-legend" class="legend scale" hidden>
+            <canvas id="volume-legend-bar" class="bar" width="128" height="1" aria-hidden="true"></canvas>
+            <div id="volume-legend-ticks" class="ticks"></div>
+            <p id="volume-legend-caption" class="caption"></p>
           </div>
           <ul id="key" class="key" hidden></ul>
           <p id="box-hint" class="hint box-hint" hidden>Drag to turn the box (arrow keys too), double-click to set it back; click a slice to move the other two through that point.</p>
