@@ -457,20 +457,25 @@ one built from the closed form.
 \valqty{hessian/between-nodes/deep_from}{m} to \valqty{hessian/between-nodes/picture_to}{m}
 down. The Gauss--Newton part is a band along each block's diagonal, about \qty{150}{m} wide,
 which oscillates with depth. Its blocks between parameters are as strong as those within
-them. At the disc's centre the Born gathers of $\vp$ and $\rho$ correlate at
+them.
+
+At the disc's centre the Born gathers of $\vp$ and $\rho$ correlate at
 \hbn{plain_coupling_vp_rho}, those of $\vp$ and $\vs$ at \hbn{plain_coupling_vp_vs}, and those
 of $\vs$ and $\rho$ at \hbn{plain_coupling_vs_rho}. One source and pressure receivers on one
-side can barely tell $\vp$ and $\rho$ apart there, the same coupling which \cref{sec:hessian:columns} finds at
-the disk.
+side can barely tell $\vp$ and $\rho$ apart there. It is the trade-off of impedance that couples
+$\vs$ and $\rho$ at the disk (\cref{sec:hessian:columns}), here for the P wave.
 
 With absorbing layers the second-order part is \hbnpct[1]{plain_second_over_gauss_newton} of
-the Gauss--Newton part in size, and \hbnpct{plain_second_on_node_share} of it lies on the
-nodes' own entries. Over the floor the Gauss--Newton part's $\vp$ block gains a broad positive
+the Gauss--Newton part in size, and
+\qty[round-mode=figures,round-precision=2]{\fpeval{100 *
+  (\csname vr@val@hessian/between-nodes/plain_second_on_node_share\endcsname)^2}}{\percent}
+of its sum of squares lies on the nodes' own entries. Over the floor the Gauss--Newton part's $\vp$ block gains a broad positive
 part. The floor's reflection crosses every node of the column, and a change of $\vp$ at any of
 them delays it alike. The residual's energy there is
 \hbn{floor_over_plain_misfit} times larger, and the second-order part is
 \hbn{floor_second_over_gauss_newton} times the Gauss--Newton part. It then fills the
-diagonals of every block with one sign.
+diagonal of every block, and every block but the one of $\vp$ and $\rho$ keeps one sign along
+it.
 
 \begin{figure}[htb]
   \centering
