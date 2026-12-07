@@ -24,7 +24,8 @@
 //! waves and takes the direct wave's own error out.
 //!
 //! Runs are kept in `out/staircase/runs/` and reused: `STAIRCASE_CONTRAST` (mild, strong) and
-//! `STAIRCASE_DIPS` (e.g. `0,30`) choose cases, so a long study can go a case at a time.
+//! `STAIRCASE_DIPS` (e.g. `0,30`, any dips, for either contrast) choose cases, so a long study
+//! can go a case at a time.
 
 mod common;
 #[path = "staircase/mlaa.rs"]
@@ -62,10 +63,11 @@ const COUNT: usize = 41;
 const REFERENCE: f64 = 1.25;
 const CHECK: f64 = 2.5;
 const SPACINGS: [f64; 2] = [10.0, 5.0];
-const DIPS: [f64; 5] = [0.0, 10.0, 20.0, 30.0, 45.0];
-/// The strong contrast at three dips: its reference steps a third shorter at a dip, where
+/// 5°: steps 11 cells long, which only MLAA without the 2018 code's limit blends.
+const DIPS: [f64; 6] = [0.0, 5.0, 10.0, 20.0, 30.0, 45.0];
+/// The strong contrast at four dips: its reference steps a fifth shorter at a dip, where
 /// the band-limited step's overshoot stiffens it.
-const STRONG_DIPS: [f64; 3] = [0.0, 10.0, 30.0];
+const STRONG_DIPS: [f64; 4] = [0.0, 5.0, 10.0, 30.0];
 const RECORD_EVERY: usize = 4;
 /// Rock under the strong contrast: compliances 6.6 times the upper medium's, past
 /// `MAX_STIFFENING`'s 3.7, where the solver's layers are cell-averaged rather than band-limited.
@@ -168,15 +170,12 @@ fn cases() -> Vec<Case> {
         if chosen.as_deref().is_some_and(|c| c != contrast) {
             continue;
         }
-        let all: &[f64] = if contrast == "strong" {
-            &STRONG_DIPS
-        } else {
-            &DIPS
+        let all: &[f64] = match (&dips, contrast) {
+            (Some(d), _) => d,
+            (None, "strong") => &STRONG_DIPS,
+            (None, _) => &DIPS,
         };
         for &dip in all {
-            if dips.as_ref().is_some_and(|d| !d.contains(&dip)) {
-                continue;
-            }
             out.push(Case {
                 contrast,
                 upper,
