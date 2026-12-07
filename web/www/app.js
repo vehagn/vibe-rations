@@ -1571,8 +1571,11 @@ function placeReadout(out, lines, [px, py]) {
   const gap = 14;
   const canvas = $("#section").getBoundingClientRect();
   const [ow, oh] = [out.offsetWidth, out.offsetHeight];
-  out.style.left = `${px + gap + ow > canvas.width ? px - gap - ow : px + gap}px`;
-  out.style.top = `${py + gap + oh > canvas.height ? py - gap - oh : py + gap}px`;
+  // Beside the pointer, on the side with room, and never off the picture: on a phone a 3D
+  // view's readout is wider than either side.
+  const beside = (p, size, room) => Math.max(0, Math.min(p + gap + size > room ? p - gap - size : p + gap, room - size));
+  out.style.left = `${beside(px, ow, canvas.width)}px`;
+  out.style.top = `${beside(py, oh, canvas.height)}px`;
 }
 
 /// The section's title, in words: the example (unless its configuration was edited), the field

@@ -396,6 +396,25 @@ test("in 3D each axis is named along its edge, its labels apart and on the canva
         const texts = (await drawn(page, "section")).filter((d) => d.kind === "text");
         assert.deepEqual(boxAxesProblems(texts, size), [], `${name}, turn ${i}`);
       }
+      // The readout, wider in 3D than either side of the pointer on a phone, stays on the
+      // picture wherever the pointer is over the box.
+      await page.keyboard.press("Home");
+      await page.locator("#section").scrollIntoViewIfNeeded();
+      const canvas = await page.$eval("#section", (c) => c.getBoundingClientRect().toJSON());
+      let shown = 0;
+      const steps = (n) => Array.from({ length: n }, (_, i) => (i + 0.5) / n);
+      for (const fx of steps(9)) {
+        for (const fy of steps(7)) {
+          await page.mouse.move(canvas.x + canvas.width * fx, canvas.y + canvas.height * fy);
+          await lib.sleep(40);
+          const out = await page.$eval("#readout", (o) => (o.hidden ? null : o.getBoundingClientRect().toJSON()));
+          if (!out) continue;
+          shown += 1;
+          const inside = out.left >= canvas.left - 0.5 && out.right <= canvas.right + 0.5 && out.top >= canvas.top - 0.5 && out.bottom <= canvas.bottom + 0.5;
+          assert.ok(inside, `${name}: the readout at ${fx}, ${fy} is off the picture: ${JSON.stringify(out)} in ${JSON.stringify(canvas)}`);
+        }
+      }
+      assert.ok(shown >= 10, `${name}: the readout showed over ${shown} points of 63`);
     });
   }
 });
