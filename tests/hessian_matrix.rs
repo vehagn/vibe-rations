@@ -2,7 +2,7 @@
 //! the object of Hagen, Arntsen & Raknes's poster (SEG 2018), built from this solver's exact
 //! Hessian instead of differenced wavefields, and measured against closed forms.
 //!
-//! `cargo test --release --test hessian_poster -- --ignored --nocapture --exact <name>`
+//! `cargo test --release --test hessian_matrix -- --ignored --nocapture --exact <name>`
 //!
 //! The poster's simple model, as its figure files and the code behind them give it: a
 //! homogeneous full space (ρ 1000 kg/m³, vp 1500 m/s, vs 1000 m/s; absorbing layers all
@@ -14,7 +14,7 @@
 //! source and per parameter: the change of the gradient on that line when that cell's ρ, vp
 //! or vs changes.
 //!
-//! Two versions. In 2D (`poster_2d…`, a grid one node across) it is the poster's own
+//! Two versions. In 2D (`column_2d…`, a grid one node across) it is the poster's own
 //! survey, a line source, like for like with the code behind it. In 3D the disc is a cylinder
 //! across the plane, as a 2D model means it, the source a point and the receivers a line in
 //! its plane, which is what the point scatterer's closed forms are for. The matrix is
@@ -23,32 +23,32 @@
 //! adjoint run) and the local term, so H = JᵀJ + B + Bᵀ + local has its second-order part at
 //! its own scale, not as a difference of numbers thousands of times larger.
 //!
-//! - `coarse`, `poster`, `poster_long`, `poster_2d`, `poster_2d_long`: the matrices into
-//!   `out/hessian-poster/<case>/block`, with the closed forms: the start's traces against an
+//! - `coarse`, `column`, `column_long`, `column_2d`, `column_2d_long`: the matrices into
+//!   `out/hessian-matrix/<case>/block`, with the closed forms: the start's traces against an
 //!   explosion's pressure (in 2D a line of them), and in 3D every Born trace against a point
 //!   scatterer's (`common::explosion`) and JᵀJ against the same from those.
-//! - `poster_2d_floor`: the 2D survey over a reflecting half-space 20 m under the box,
+//! - `column_2d_floor`: the 2D survey over a reflecting half-space 20 m under the box,
 //!   recorded until its reflection is back. The disc's edge is smooth (30 m against a P
 //!   wavelength of 150 m), so its own reflection is weak and the plain survey's residual
 //!   small; a wave returned from below crosses the disc twice and its residual, a third of
 //!   a period's advance, is 10⁴ times larger in energy. The gradient on the column then has
 //!   one sign at every depth, and so has the second-order part's diagonal: the look of the
 //!   poster's own figure, which the plain survey's exact matrix hasn't.
-//! - `coarse_products`, `poster_products`, `poster_2d_products`: six of those columns
+//! - `coarse_products`, `column_products`, `column_2d_products`: six of those columns
 //!   against whole products ([`hessian_product`]: a Born and two adjoint runs each), and the
 //!   kernels in the plane.
-//! - `coarse_differences`, `poster_2d_differences`: the same six against differences of the
+//! - `coarse_differences`, `column_2d_differences`: the same six against differences of the
 //!   gradient.
-//! - `coarse_along`, `poster_along`, `poster_2d_along`: the misfit along directions on the
+//! - `coarse_along`, `column_along`, `column_2d_along`: the misfit along directions on the
 //!   column read from files: the Hessian's curvature and a step's worth, measured without
 //!   the Hessian.
 //! - `coarse_without_residual`: with the start's own data the second-order part is zero and
 //!   a product is JᵀJ's column.
-//! - `coarse_forward`, `poster_forward`: the start's traces alone, for choosing the margins.
+//! - `coarse_forward`, `column_forward`: the start's traces alone, for choosing the margins.
 //! - `trials_…`: the 2D matrix on a column of fixed depths with one thing changed at a time
 //!   (the spacing, the stencil and time step, the layers and the record, the wavelet's
 //!   frequency, the walls' place, a small inclusion in place of the disc), into
-//!   `out/hessian-poster/trials/<name>`: which of its features are the survey's and which
+//!   `out/hessian-matrix/trials/<name>`: which of its features are the survey's and which
 //!   the grid's or the boundary's.
 //! - `trials_differenced`: Born traces and columns from differences of whole runs with the
 //!   steps the code behind the poster took, against the exact ones.
@@ -179,7 +179,7 @@ const COARSE: Case = Case {
 
 /// The poster's spacing, wavelet, depths and record length (1000 steps of 1 ms).
 const POSTER: Case = Case {
-    name: "poster",
+    name: "column",
     spacing: 10.0,
     frequency: 10.0,
     delay: 0.15,
@@ -206,20 +206,20 @@ const POSTER: Case = Case {
 /// The poster's survey recorded for long enough to hold the reflections of the whole
 /// column: the poster's own second ends before those from below about 600 m arrive.
 const POSTER_LONG: Case = Case {
-    name: "poster-long",
+    name: "column-long",
     duration: 1.65,
     ..POSTER
 };
 
 /// The poster's survey in 2D, as its own code ran it: a line source, and the disc a disc.
 const POSTER_2D: Case = Case {
-    name: "poster-2d",
+    name: "column-2d",
     planar: true,
     ..POSTER
 };
 
 const POSTER_2D_LONG: Case = Case {
-    name: "poster-2d-long",
+    name: "column-2d-long",
     planar: true,
     ..POSTER_LONG
 };
@@ -227,7 +227,7 @@ const POSTER_2D_LONG: Case = Case {
 /// The same over a reflecting floor, recorded until its reflection has come back: the wave
 /// then crosses the disc twice, and the residual holds what the disc did to it on the way.
 const POSTER_2D_FLOOR: Case = Case {
-    name: "poster-2d-floor",
+    name: "column-2d-floor",
     floor: Some([3000.0, 2000.0, 2000.0]),
     ..POSTER_2D_LONG
 };
@@ -238,7 +238,7 @@ const POSTER_2D_FLOOR: Case = Case {
 /// enough for the wave to cross it three times. The source was one cell to the side of the
 /// column.
 const POSTER_2D_BOX: Case = Case {
-    name: "poster-2d-box",
+    name: "column-2d-box",
     pml: 0,
     around: 2,
     duration: 2.0,
@@ -374,12 +374,12 @@ impl Case {
         )
     }
 
-    /// Where the case's results go: under `out/hessian-poster`, or where the report's
+    /// Where the case's results go: under `out/hessian-matrix`, or where the report's
     /// generator points for its experiment `hessian/between-nodes`.
     fn dir(&self) -> PathBuf {
         match std::env::var_os("VIBE_RATIONS_REPORT_RAW") {
             Some(raw) => PathBuf::from(raw).join(self.name),
-            None => Path::new("out/hessian-poster").join(self.name),
+            None => Path::new("out/hessian-matrix").join(self.name),
         }
     }
 }
@@ -1383,56 +1383,56 @@ fn trials_differenced() {
 }
 
 #[test]
-#[ignore = "about 8 minutes: `cargo test --release --test hessian_poster -- --ignored --nocapture --exact coarse`"]
+#[ignore = "about 8 minutes: `cargo test --release --test hessian_matrix -- --ignored --nocapture --exact coarse`"]
 fn coarse() {
     run(COARSE, 1);
 }
 
 #[test]
 #[ignore = "about an hour"]
-fn poster() {
+fn column() {
     run(POSTER, 1);
 }
 
 #[test]
 #[ignore = "hours"]
-fn poster_long() {
+fn column_long() {
     run(POSTER_LONG, 1);
 }
 
 #[test]
 #[ignore = "a minute"]
-fn poster_2d() {
+fn column_2d() {
     run(POSTER_2D, SIDE_BY_SIDE);
 }
 
 #[test]
 #[ignore = "minutes"]
-fn poster_2d_long() {
+fn column_2d_long() {
     run(POSTER_2D_LONG, SIDE_BY_SIDE);
 }
 
 #[test]
 #[ignore = "minutes"]
-fn poster_2d_floor() {
+fn column_2d_floor() {
     run(POSTER_2D_FLOOR, SIDE_BY_SIDE);
 }
 
 #[test]
 #[ignore = "a minute"]
-fn poster_2d_box() {
+fn column_2d_box() {
     run(POSTER_2D_BOX, SIDE_BY_SIDE);
 }
 
 #[test]
-#[ignore = "a minute, after `poster_2d_box`, whose block it reads"]
-fn poster_2d_box_products() {
+#[ignore = "a minute, after `column_2d_box`, whose block it reads"]
+fn column_2d_box_products() {
     products(POSTER_2D_BOX);
 }
 
 #[test]
 #[ignore = "a minute"]
-fn poster_2d_box_towards() {
+fn column_2d_box_towards() {
     towards(POSTER_2D_BOX);
 }
 
@@ -1513,20 +1513,20 @@ fn coarse_products() {
 }
 
 #[test]
-#[ignore = "about half an hour, after `poster`, whose block it reads"]
-fn poster_products() {
+#[ignore = "about half an hour, after `column`, whose block it reads"]
+fn column_products() {
     products(POSTER);
 }
 
 #[test]
-#[ignore = "a minute, after `poster_2d`, whose block it reads"]
-fn poster_2d_products() {
+#[ignore = "a minute, after `column_2d`, whose block it reads"]
+fn column_2d_products() {
     products(POSTER_2D);
 }
 
 #[test]
-#[ignore = "two minutes, after `poster_2d_floor`, whose block it reads"]
-fn poster_2d_floor_products() {
+#[ignore = "two minutes, after `column_2d_floor`, whose block it reads"]
+fn column_2d_floor_products() {
     products(POSTER_2D_FLOOR);
 }
 
@@ -1568,14 +1568,14 @@ fn coarse_differences() {
 }
 
 #[test]
-#[ignore = "a minute, after `poster_2d`, whose block it reads"]
-fn poster_2d_differences() {
+#[ignore = "a minute, after `column_2d`, whose block it reads"]
+fn column_2d_differences() {
     differences(POSTER_2D);
 }
 
 #[test]
-#[ignore = "two minutes, after `poster_2d_floor`, whose block it reads"]
-fn poster_2d_floor_differences() {
+#[ignore = "two minutes, after `column_2d_floor`, whose block it reads"]
+fn column_2d_floor_differences() {
     differences(POSTER_2D_FLOOR);
 }
 
@@ -1661,14 +1661,14 @@ fn coarse_along() {
 }
 
 #[test]
-#[ignore = "seconds per direction, after `poster`"]
-fn poster_along() {
+#[ignore = "seconds per direction, after `column`"]
+fn column_along() {
     along(POSTER);
 }
 
 #[test]
-#[ignore = "seconds, after `poster_2d`"]
-fn poster_2d_along() {
+#[ignore = "seconds, after `column_2d`"]
+fn column_2d_along() {
     along(POSTER_2D);
 }
 
@@ -1768,25 +1768,25 @@ fn towards(case: Case) {
 
 #[test]
 #[ignore = "a minute"]
-fn poster_2d_towards() {
+fn column_2d_towards() {
     towards(POSTER_2D_LONG);
 }
 
 #[test]
 #[ignore = "two minutes"]
-fn poster_2d_floor_towards() {
+fn column_2d_floor_towards() {
     towards(POSTER_2D_FLOOR);
 }
 
 #[test]
-#[ignore = "seconds per direction, after `poster_2d_long`"]
-fn poster_2d_long_along() {
+#[ignore = "seconds per direction, after `column_2d_long`"]
+fn column_2d_long_along() {
     along(POSTER_2D_LONG);
 }
 
 #[test]
-#[ignore = "seconds per direction, after `poster_2d_floor`"]
-fn poster_2d_floor_along() {
+#[ignore = "seconds per direction, after `column_2d_floor`"]
+fn column_2d_floor_along() {
     along(POSTER_2D_FLOOR);
 }
 
@@ -1808,6 +1808,6 @@ fn coarse_forward() {
 
 #[test]
 #[ignore = "minutes"]
-fn poster_forward() {
+fn column_forward() {
     print_forward(&forward_misfits(&setup(POSTER, false)).0, POSTER.spacing);
 }

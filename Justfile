@@ -92,12 +92,12 @@ study *args:
     cargo test --release --test inversion_study {{ args }} -- --ignored --nocapture --test-threads 1
 
 # The Hessian matrix along a column under the source, after the maintainer's SEG 2018 poster:
-# one case by its test's name, written under out/hessian-poster (`just hessian-poster
-# poster_2d_long`; seconds to minutes in 2D, `poster` 46 minutes in 3D). The test's header and
+# one case by its test's name, written under out/hessian-matrix (`just hessian-matrix
+# column_2d_long`; seconds to minutes in 2D, `column` 46 minutes in 3D). The test's header and
 # the research log list the cases and the trials.
 [group("check")]
-hessian-poster name:
-    cargo test --release --test hessian_poster -- --ignored --nocapture --exact {{ name }}
+hessian-matrix name:
+    cargo test --release --test hessian_matrix -- --ignored --nocapture --exact {{ name }}
 
 # What the Hessian adds, on a disk: one case by its test's name, written under
 # out/hessian-disk (`just hessian-disk edges_2_gn`; `disk_costs` times the runs). The test's header

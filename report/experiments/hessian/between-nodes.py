@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Reduces the Hessian between the nodes of a column (tests/hessian_poster.rs) to what the
+"""Reduces the Hessian between the nodes of a column (tests/hessian_matrix.rs) to what the
 report shows: the matrix's two parts as pictures, its diagonal against the gradient, the
 curvature along the disc's whole change, how far the matrix moves with the grid, the
 wavelet and the walls, and the 3D survey's Born traces against a point scatterer's.
@@ -25,7 +25,7 @@ import reportlib  # noqa: E402
 raw, data = Path(sys.argv[1]), Path(sys.argv[2])
 data.mkdir(parents=True, exist_ok=True)
 
-# The survey (tests/hessian_poster.rs): its start, box, disc and wavelet.
+# The survey (tests/hessian_matrix.rs): its start, box, disc and wavelet.
 VP, VS, RHO = 1500.0, 1000.0, 1000.0
 PARAMETERS = ("vp", "vs", "rho")
 
@@ -97,8 +97,8 @@ values = {
 }
 
 # --- The matrix with absorbing layers and over a floor --------------------------------------
-plain = Block("poster-2d-long")
-floor = Block("poster-2d-floor")
+plain = Block("column-2d-long")
+floor = Block("column-2d-floor")
 spacing = plain.depths[1] - plain.depths[0]
 deep_from = 100.0
 deep = lambda a, b: plain.depths[a] >= deep_from and plain.depths[b] >= deep_from  # noqa: E731
@@ -213,7 +213,7 @@ for name, b in (("plain", plain), ("floor", floor)):
 # --- Along the disc's whole change -----------------------------------------------------------
 # For the change from the start to the model the data came from: the slope, the two
 # curvatures, the minimum of each quadratic model, and where the measured misfit is least.
-for name, case in (("plain", "poster-2d-long"), ("floor", "poster-2d-floor")):
+for name, case in (("plain", "column-2d-long"), ("floor", "column-2d-floor")):
     for part in ("all",):
         v = f64(raw / case / "towards" / f"{part}.f64")
         slope, curvature, gauss_newton = v[:3]

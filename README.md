@@ -586,7 +586,7 @@ receivers' runs of `[inversion]` stay on the CPU). The Hessian goes there too, b
 an inversion's Gauss–Newton diagonal (`hessian_probes`) and its products, and in the library
 the Born run, the Hessian's products and its entries between nodes (`cuda::born`,
 `cuda::hessian_product`, `cuda::hessian_block`; `VIBE_RATIONS_HESSIAN_GPU=cuda just
-hessian-poster <name>` runs the poster study's blocks on the card). The poster's 3D block, 303
+hessian-matrix <name>` runs the poster study's blocks on the card). The poster's 3D block, 303
 columns on 133 × 37 × 133 nodes, takes 227 s on a GTX 1080 against 1751 s on all twelve
 threads of the six-core Xeon beside it. The correlations are summed in
 double precision, as the CPU sums them, so through OpenCL a gradient needs a device that has

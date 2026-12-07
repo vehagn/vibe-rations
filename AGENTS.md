@@ -27,7 +27,7 @@ opens a shell there instead.
 | `just gradient-accuracy [name]` | The solver's gradients against the exact kernels of a homogeneous full space | ~40 min |
 | `just hessian-disk <name>` | What the Hessian adds on a 2D disk: L-BFGS against truncated Gauss–Newton and Newton, Hessian columns, shots on all sides or the top, into `out/hessian-disk` | minutes to hours a case |
 | `just hessian-posterior <name>` | Error bars and cross-talk on the same disk from a low-rank Hessian: the linearised posterior at the start and at L-BFGS's model, into `out/hessian-posterior` | hours a case |
-| `just hessian-poster <name>` | One case of the Hessian matrix along a column (the SEG 2018 poster's survey and its trials), into `out/hessian-poster` | seconds to minutes (3D: 46 min) |
+| `just hessian-matrix <name>` | One case of the Hessian matrix along a column (the SEG 2018 poster's survey and its trials), into `out/hessian-matrix` | seconds to minutes (3D: 46 min) |
 | `just lint` | The pinned versions agreeing across files, the rustfmt check, and clippy with `-D warnings` | |
 | `just ci` | `lint` then `test`: what must pass before every commit | |
 | `just fmt` | Format the code | |
@@ -173,9 +173,9 @@ tests/
                  box, the layers by width (ignored; `just verification [name]`)
   hessian_study.rs  the Hessian probed on the sphere survey: point-spread functions from
                  differences of the gradient, the Gauss–Newton diagonal from random probes (ignored)
-  hessian_poster.rs  the Hessian matrix along a column under the source, after the SEG 2018
+  hessian_matrix.rs  the Hessian matrix along a column under the source, after the SEG 2018
                  poster: exact blocks against closed forms, the misfit's own curvature, and
-                 trials of what is numerical (ignored; `just hessian-poster <name>`); the
+                 trials of what is numerical (ignored; `just hessian-matrix <name>`); the
                  report's experiment `hessian/between-nodes` runs some of them (`trials_report`),
                  writing where `VIBE_RATIONS_REPORT_RAW` points
   hessian_disk.rs  what the Hessian adds on a disk: L-BFGS against truncated Gauss–Newton and
@@ -517,7 +517,7 @@ doesn't show.
   node under `sh` leaves the tests and Chromium running when `just` alone is signalled
   (hence `exec node`).
 - **The Hessian as a matrix between nodes** (`hessian::hessian_block`,
-  `tests/hessian_poster.rs`, `just hessian-poster <name>`; the log's "The SEG 2018 poster's
+  `tests/hessian_matrix.rs`, `just hessian-matrix <name>`; the log's "The SEG 2018 poster's
   Hessian matrix", 2026-11-27). $H = G + B + B^T + L$ between chosen nodes from one forward,
   one adjoint and one Born run per column: $G = J^T W J$ from the Born traces' inner products
   (in double precision), $B$ from each Born run against the adjoint field kept at the nodes,

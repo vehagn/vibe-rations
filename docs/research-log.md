@@ -4794,14 +4794,14 @@ cores) against 12–15 minutes by products, and 46 minutes and 1.2 GiB in 3D (13
 $6.8 \times 10^{-8}$ at order 8, $2.1 \times 10^{-7}$ with walls and water, $1.2 \times 10^{-7}$
 and $5.7 \times 10^{-8}$ in 2D.
 
-**The survey** (`tests/hessian_poster.rs`). The poster's simple model: a homogeneous square
+**The survey** (`tests/hessian_matrix.rs`). The poster's simple model: a homogeneous square
 1 km on a side ($v_p$ 1500, $v_s$ 1000 m/s, $\rho$ 1000 kg/m³), a pressure source with a 10 Hz
 Ricker wavelet 30 m under its top, pressure receivers along that depth, 10 m cells, observed
 data from a smooth disc at the centre (radius 200 m, +100 in each parameter), the matrix on
 the 101 cells under the source. Three versions in 2D: absorbing layers that work
-(`poster_2d_long`), a reflecting half-space 20 m under the box (`poster_2d_floor`), and rigid
-walls two cells outside the model with a 2 s record (`poster_2d_box`), which is what the 2018
-code's boundaries amounted to (below). And the absorbing one in 3D (`poster`), for the point
+(`column_2d_long`), a reflecting half-space 20 m under the box (`column_2d_floor`), and rigid
+walls two cells outside the model with a 2 s record (`column_2d_box`), which is what the 2018
+code's boundaries amounted to (below). And the absorbing one in 3D (`column`), for the point
 scatterer's closed forms.
 
 **Against closed forms** (`tests/common/explosion.rs`). The start's traces against an
@@ -4957,14 +4957,14 @@ on where the walls are; a Hessian study needs layers that are checked to absorb.
 10 Hz and 10 m this survey's matrix is within 4–8% of converged and the error is the
 model's sampling, second order whatever the stencil; a 32 Hz wavelet needs about 3 m.
 
-**Reproduce.** `cargo test --release --test hessian_poster -- --ignored --nocapture --exact
-<name>`, with `<name>` one of `poster` (3D, 46 min), `poster_2d_long`, `poster_2d_floor`,
-`poster_2d_box`, their `_products`, `_differences`, `_along` and `_towards`,
+**Reproduce.** `cargo test --release --test hessian_matrix -- --ignored --nocapture --exact
+<name>`, with `<name>` one of `column` (3D, 46 min), `column_2d_long`, `column_2d_floor`,
+`column_2d_box`, their `_products`, `_differences`, `_along` and `_towards`,
 `coarse_without_residual`, and the trials `trials_spacing`, `trials_scheme`,
 `trials_layers`, `trials_frequency`, `trials_floor`, `trials_box`, `trials_inclusion`,
 `trials_talk`, `trials_finest`, `trials_talk_finest`, `trials_differenced` (seconds to
 minutes each on four cores; the 2.5 m cases 7–12 minutes). They write raw matrices under
-`out/hessian-poster/`. The write-up with its figures, the scripts that make them and the
+`out/hessian-matrix/`. The write-up with its figures, the scripts that make them and the
 2018 code's numbers are kept with the maintainer's notes, outside the repository, as is the
 2018 code.
 
@@ -6028,13 +6028,13 @@ OpenCL 3.0), and `just ci` passed on gauss on the same tree (295 tests).
 
 | Case | Grid | Columns | GTX 1080, CUDA | CPU |
 |---|---|---|---|---|
-| `poster_2d` | 133 × 133, 352 steps | 303 | 9 s (OpenCL 18 s) | 22 s (four cloud cores; noether's eight threads the same) |
+| `column_2d` | 133 × 133, 352 steps | 303 | 9 s (OpenCL 18 s) | 22 s (four cloud cores; noether's eight threads the same) |
 | `coarse` | 83 × 37 × 83, 431 steps | 141 | 42 s | 432 s (four cloud cores), 489 s (noether) |
-| `poster` | 133 × 37 × 133, 431 steps | 303 | 227 s | 1751 s (gauss, 12 threads), 2280 s (four cloud cores) |
+| `column` | 133 × 37 × 133, 431 steps | 303 | 227 s | 1751 s (gauss, 12 threads), 2280 s (four cloud cores) |
 
 The 3D block is 7.7 times faster on the card than on gauss's whole CPU, and the process's
 peak memory is about the CPU's (1.27 against 1.31 GiB). In 2D the grid is too small to fill
-the card. Every output file of `poster_2d` and `coarse` is the same through CUDA, OpenCL and
+the card. Every output file of `column_2d` and `coarse` is the same through CUDA, OpenCL and
 noether's CPU, byte for byte.
 
 **A finding about bits across machines.** gauss's CPU first gave other bits than noether's
@@ -6054,11 +6054,11 @@ study there. Bits are compared on one machine, or with glibc's FMA turned off ev
 Work split across machines must carry $\Delta t$ and the operator from one place, or turn FMA
 off in glibc on every host, or its parts won't share bits.
 
-**Reproduce.** Build on gauss (`cargo test --release --lib --test hessian_poster --no-run`
+**Reproduce.** Build on gauss (`cargo test --release --lib --test hessian_matrix --no-run`
 in the dev container), then on a host with the card:
 `VIBE_RATIONS_CUDA_REQUIRED=1 VIBE_RATIONS_OPENCL_REQUIRED=1 <lib tests> cuda --test-threads 1`,
-and `VIBE_RATIONS_HESSIAN_GPU=cuda <hessian_poster> --ignored --nocapture --exact poster`
-(or `coarse`, `poster_2d`; `opencl` likewise); without the variable for the CPU. Results on
+and `VIBE_RATIONS_HESSIAN_GPU=cuda <hessian_matrix> --ignored --nocapture --exact poster`
+(or `coarse`, `column_2d`; `opencl` likewise); without the variable for the CPU. Results on
 noether in `/srv/data/hessian-gpu`, on gauss in `/srv/data/hessian-gpu`.
 
 ## 2026-11-30 — Shots spread over workers and machines
@@ -6710,7 +6710,7 @@ marmousi2_1500` (and `marmousi2_750`, `marmousi2_2500`; about 1.9 h each on the 
 about a small inclusion in place of the disc, is a pattern of lines along the inclusion's row
 and column. What do the lines mean, and are they physical?
 
-**Method** (`tests/hessian_poster.rs`, `trials_inclusion`; the report's `hessian/inclusion`,
+**Method** (`tests/hessian_matrix.rs`, `trials_inclusion`; the report's `hessian/inclusion`,
 `report/experiments/hessian/inclusion.py`). The poster's survey in 2D with absorbing layers
 ($v_p$ 1500, $v_s$ 1000, $\rho$ 1000, an explosion and the receivers at 30 m depth, 1.65 s),
 and a Gaussian inclusion ($\sigma$ = 12 m, +100 in each parameter) at 500 m depth. The matrix
@@ -6749,7 +6749,7 @@ above it), by the upper node's parameter and by the inclusion's.
 **Decision.** The report's Hessian section shows the four pictures and this reading. The
 lines are physical at 8 Hz, and what the 32 Hz picture on 10 m shows is numerical.
 
-**Reproduce:** `just hessian-poster trials_inclusion` (11 minutes on four cloud cores), or
+**Reproduce:** `just hessian-matrix trials_inclusion` (11 minutes on four cloud cores), or
 the report's `hessian/inclusion`.
 
 ## 2026-12-04 — Local error bars on Gullfaks's section
