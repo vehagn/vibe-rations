@@ -150,6 +150,55 @@ impl Underlay {
     }
 }
 
+/// |v| over the grid in blocks (`Simulator.volume`): a byte a block, for a 3D texture.
+#[wasm_bindgen]
+pub struct Volume(view::Volume);
+
+#[wasm_bindgen]
+impl Volume {
+    /// Blocks along x.
+    #[wasm_bindgen(getter)]
+    pub fn width(&self) -> usize {
+        self.0.shape[0]
+    }
+
+    /// Blocks along y.
+    #[wasm_bindgen(getter)]
+    pub fn height(&self) -> usize {
+        self.0.shape[1]
+    }
+
+    /// Blocks along z.
+    #[wasm_bindgen(getter)]
+    pub fn depth(&self) -> usize {
+        self.0.shape[2]
+    }
+
+    /// Nodes a block spans along each axis.
+    #[wasm_bindgen(getter)]
+    pub fn stride(&self) -> usize {
+        self.0.stride
+    }
+
+    /// The largest |v| anywhere, m/s: a byte of 255.
+    #[wasm_bindgen(getter)]
+    pub fn max(&self) -> f32 {
+        self.0.max
+    }
+
+    /// The value the colour scale reaches at gain 1.
+    #[wasm_bindgen(getter)]
+    pub fn clip(&self) -> f32 {
+        self.0.clip
+    }
+
+    /// The bytes, x fastest, then y, then z, as a Uint8Array of their own; taken, so a
+    /// second call gives none.
+    pub fn take_values(&mut self) -> Vec<u8> {
+        std::mem::take(&mut self.0.values)
+    }
+}
+
 /// The traces of one component so far (`Simulator.traces`).
 #[wasm_bindgen]
 pub struct Traces {
@@ -309,6 +358,11 @@ impl Simulator {
     /// The model under `plane` through node `index`: shade and vp on its nodes.
     pub fn underlay(&mut self, plane: &str, index: usize) -> Result<Underlay, JsError> {
         self.0.underlay(plane, index).map(Underlay).map_err(js)
+    }
+
+    /// |v| over the grid in at most `blocks` blocks (`view::View::volume`).
+    pub fn volume(&mut self, blocks: usize) -> Result<Volume, JsError> {
+        self.0.volume(blocks).map(Volume).map_err(js)
     }
 
     /// The traces of `component` so far.
@@ -779,7 +833,8 @@ pub fn synthetic(text: &str, truth: &str, observed: &str) -> Result<String, JsEr
 
 /// What WebAssembly can address: 4 GiB.
 pub const BROWSER_LIMIT: u64 = 4 << 30;
-/// Room in it for the program and the pictures.
+/// Room in it for the program and the pictures: a volume of |v| among them, which holds
+/// 5 bytes a block at most while it is made (`view::VOLUME_BLOCKS`), whatever the grid.
 const MARGIN: u64 = 128 << 20;
 /// The most a run or an inversion may need in the browser: set-up refuses more before
 /// allocating anything, and the page's memory line measures against it, so the two agree.
@@ -1078,6 +1133,26 @@ mod tests {
                 .unwrap()
         );
         assert!(e.contains("at most 3.88 GiB"), "{e}");
+    }
+
+    /// A volume of |v| is a byte a block, as many as the grid allows up to the most a
+    /// volume may have, taken once; making one holds at most 5 bytes a block, a small share
+    /// of the room set-up leaves for pictures.
+    #[test]
+    fn a_volume_is_a_byte_a_block_and_fits_in_the_margin() {
+        assert!(5 * view::VOLUME_BLOCKS as u64 <= MARGIN / 10);
+        let mut sim = Simulator(setup(CONFIG, &[]).unwrap());
+        sim.advance(12).ok().unwrap();
+        let mut v = sim.volume(view::VOLUME_BLOCKS).ok().unwrap();
+        assert_eq!(
+            (v.width(), v.height(), v.depth(), v.stride()),
+            (24, 20, 16, 1)
+        );
+        assert!(v.max() > 0.0 && v.clip() > 0.0 && v.clip() <= v.max());
+        assert_eq!(v.take_values().len(), 24 * 20 * 16);
+        assert!(v.take_values().is_empty(), "taken");
+        let v = sim.volume(100).ok().unwrap();
+        assert_eq!((v.width(), v.height(), v.depth(), v.stride()), (5, 4, 4, 5));
     }
 
     /// The memory line's limit is where set-up refuses: a run between it and the 4 GiB
