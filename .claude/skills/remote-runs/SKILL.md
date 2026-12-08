@@ -90,9 +90,20 @@ fail the same way; a real browser doesn't.
   draw, read or replace what a run holds, so a panic leaves it whole; with `.lock().unwrap()`
   one bad picture (a 2D grid's xy section, once) stopped its run for good. Don't unwrap a
   lock in server.rs.
-- **Pictures take a colour map** (`?map=classic|dark|grey` on `section`, `gather` and
-  `model`, classic by default, 400 for another; `image::Map`), as the browser's solver's
-  `section`, `gather` and `picture` take it: the page asks for the one its theme shows.
+- **The page asks for values, not pictures** (since M4): `section?…&format=f32` (the
+  section's values on the nodes, `X-Width`, `X-Height`, `X-Clip`), `underlay?plane&index`
+  (the model under it, shade then vp, once per plane and position for a run) and
+  `gather?component&format=f32&from=F` (each trace's samples from `F` to `X-Recorded`, so
+  remote.js fetches only what is new, and everything again once the run ends, when the
+  time-dispersion transform has changed every sample). Little-endian floats, as every
+  browser's typed arrays are. `section` and `gather` mark the run watched; `underlay` doesn't.
+  In the page's 3D view remote.js asks for three sections a frame (yz, xz and xy through the
+  view's node), and the models under those the last frame didn't show, one request at a time
+  (a burst of new connections can stall tiny_http, above); the server needs nothing new.
+  The PNGs stay for the command line and curl: **they take a colour map**
+  (`?map=classic|dark|grey` on `section`, `gather` and `model`, classic by default, 400 for
+  another; `image::Map`); the inversion's pictures (`model`) are still the server's, in the
+  map the page's theme shows.
 - **Headless is inferred, not set:** a run is watched while picture requests (`section`,
   `gather`) keep coming, within `WATCH_WINDOW`. Don't add a flag clients must remember to
   clear.

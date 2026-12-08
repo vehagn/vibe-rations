@@ -85,12 +85,12 @@ impl MaterialChange {
     /// Forward differentiation of `Material::new` (the free surface's moduli as the stress
     /// update forms them), node by node as `gradient::to_nodes` transposes it.
     pub(crate) fn new(s: &Solver, change: &Change) -> Self {
-        let g = s.grid;
+        let g = s.grid();
         let [nx, ny, nz] = g.n;
         let len = g.padded_len();
-        let dt = s.dt;
-        let model = &s.model;
-        let m = &s.material;
+        let dt = s.dt();
+        let model = s.model();
+        let m = s.material();
         let mut out = Self {
             b: std::array::from_fn(|_| vec![0.0; len]),
             l2m: vec![0.0; len],
@@ -118,7 +118,7 @@ impl MaterialChange {
                         dt * (change.lambda[here] + 2.0 * change.mu[here]),
                         dt * change.lambda[here],
                     );
-                    if s.free_surface && k == 0 {
+                    if s.free_surface() && k == 0 {
                         // a = l2m - lam²/l2m and b = lam - lam²/l2m.
                         let (l2, l) = (m.l2m[p] as f64, m.lam[p] as f64);
                         let r = if l2 > 0.0 { l / l2 } else { 0.0 };
@@ -171,10 +171,12 @@ impl MaterialChange {
     /// stays zero.
     pub(crate) fn add_stress(&self, s: &Solver, f: &mut Fields, e: &[Vec<f32>; 6]) {
         let [exx, eyy, ezz, exy, exz, eyz] = e;
-        let g = s.grid;
+        let g = s.grid();
         // The surface plane's padded indices, if there is a free surface.
         let plane = g.plane_len();
-        let surface = s.free_surface.then(|| g.halo * plane..(g.halo + 1) * plane);
+        let surface = s
+            .free_surface()
+            .then(|| g.halo * plane..(g.halo + 1) * plane);
         f.sxx
             .par_iter_mut()
             .zip(f.syy.par_iter_mut())
@@ -202,8 +204,8 @@ impl MaterialChange {
                 .zip(e)
                 .for_each(|((v, &m), &e)| *v += m * e);
         }
-        if s.free_surface {
-            let g = s.grid;
+        if s.free_surface() {
+            let g = s.grid();
             for j in 0..g.n[1] {
                 let row = g.idx(0, j, 0);
                 f.szz[row..row + g.n[0]].fill(0.0);
@@ -283,9 +285,11 @@ pub(crate) fn add_stress_at(
     change: &[[f32; 8]],
     forward: &[[f32; 9]],
 ) {
-    let g = s.grid;
+    let g = s.grid();
     let plane = g.plane_len();
-    let surface = s.free_surface.then(|| g.halo * plane..(g.halo + 1) * plane);
+    let surface = s
+        .free_surface()
+        .then(|| g.halo * plane..(g.halo + 1) * plane);
     for ((&p, m), u) in points.iter().zip(change).zip(forward) {
         let (l2, l) = (m[3], m[4]);
         let [exx, eyy, ezz, exy, exz, eyz] = [u[3], u[4], u[5], u[6], u[7], u[8]];
@@ -301,7 +305,7 @@ pub(crate) fn add_stress_at(
         f.sxz[p] += m[6] * exz;
         f.syz[p] += m[7] * eyz;
     }
-    if s.free_surface {
+    if s.free_surface() {
         for j in 0..g.n[1] {
             let row = g.idx(0, j, 0);
             f.szz[row..row + g.n[0]].fill(0.0);
@@ -342,7 +346,7 @@ impl Scattering {
     /// At rest beside `sim`, which must be too, for the model change `change`.
     pub(crate) fn new(sim: &Simulation, change: &Change) -> Result<Self> {
         ensure!(sim.solver.step == 0, "the forward run must start at rest");
-        let n = sim.solver.grid.interior_len();
+        let n = sim.solver.grid().interior_len();
         ensure!(
             change.rho.len() == n && change.lambda.len() == n && change.mu.len() == n,
             "the change has {} values, the grid {n} nodes",
@@ -351,7 +355,7 @@ impl Scattering {
         let solver = sim.solver.at_rest();
         let r = &sim.receivers;
         let receivers = Receivers::new(&solver, r.points.clone(), r.components.clone(), r.samples);
-        let len = sim.solver.grid.padded_len();
+        let len = sim.solver.grid().padded_len();
         Ok(Self {
             material: MaterialChange::new(&sim.solver, change),
             solver,

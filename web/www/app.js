@@ -16,6 +16,7 @@ import {
   modelFiles,
   modelOf,
   plan,
+  withPrefix,
   readSettings,
   sizeOf,
   ticks,
@@ -25,10 +26,26 @@ import { initForm, newConfiguration, refreshForm, settings } from "./form.js";
 import { initPlan, measuredSpeed, nameCommands, refreshPlan } from "./plan.js";
 import { files } from "./files.js";
 import * as fwi from "./fwi.js";
-import { aspectOf, clearCanvas, colourBar, fitHeight, gatherAxes, lengthAxis, MARKER, plot } from "./plot.js";
+import { renderer } from "./field-view.js";
+import { CAMERA, axisEdges, pick, projection, turned } from "./box.js";
+import { AGC_FULL, colours, layout, SCALES, scale, traceLine, wiggles } from "./gather.js";
+import {
+  aspectOf,
+  clearCanvas,
+  colourBar,
+  drawMarks,
+  fitHeight,
+  gatherAxes,
+  lengthAxis,
+  MARKER,
+  plot,
+  prepare,
+  ticks as roundTicks,
+} from "./plot.js";
 import { Replay, budgetFor } from "./replay.js";
 import {
   $,
+  bilinearAt,
   el,
   download,
   exampleTitle,
@@ -37,7 +54,10 @@ import {
   formatDuration,
   formatGain,
   formatLength,
+  formatSigned,
   listNames,
+  nearestAt,
+  remember,
   showMemory,
   writeText,
 } from "./util.js";
@@ -54,6 +74,17 @@ const MEANING = {
 /// What each field is, in words, for the section's title.
 const FIELD_WORDS = { vx: "velocity along x", vy: "velocity along y", vz: "vertical velocity", p: "pressure" };
 const NORMAL_AXIS = { xy: 2, xz: 1, yz: 0 };
+/// The models under planes the page keeps: those shown (three in 3D), and a few recent ones
+/// that the sections of a view kept with Live pictures off may still show.
+const UNDERLAYS = 8;
+/// The slices of a 3D view, by the axis each is across.
+const SLICES = ["yz", "xz", "xy"];
+/// The 3D view's canvas, width over height: taller than most sections, since the box must
+/// fit whichever way it is turned.
+const BOX_ASPECT = 1.2;
+/// Degrees the box turns for a pixel dragged, and for an arrow key.
+const TURN_PER_PIXEL = 0.4;
+const TURN_PER_KEY = 5;
 /// An example this small (cells × steps) plays by itself when chosen, as a 2D one does.
 const AUTOPLAY_CELL_STEPS = 5e8;
 const params = new URLSearchParams(location.search);
@@ -66,15 +97,31 @@ const schemeMap = () => (darkScheme.matches ? "dark" : "classic");
 const state = {
   info: null,
   running: false,
-  view: { field: "vz", plane: "xz", index: 0, gain: 1, gather: null, gatherRows: 600, map: schemeMap() },
-  // The run's sections so far, {step, time, clip, bitmap, …} (replay.js), the newest on the
-  // screen unless `scrub` (an index) picks another, all of the view `replayView` names; and
-  // the replay playing in a loop, if it is.
+  // What the solver sends values of (field, plane, index, gather: protocol.js's View), and how
+  // the page colours them (gain, map), which the solver never hears of.
+  // `at` is the node a 3D view's three slices go through (plane "3d").
+  view: { field: "vz", plane: "xz", index: 0, at: [0, 0, 0], gain: 1, gather: null, map: schemeMap() },
+  // How a 3D view's box is turned (box.js), the page's alone.
+  camera: { ...CAMERA },
+  // The run's sections so far, {step, time, clip, view, width, height, values} (replay.js),
+  // the newest on the screen unless `scrub` (an index) picks another, all of the view
+  // `replayView` names; and the replay playing in a loop, if it is.
   replay: new Replay(budgetFor(navigator.deviceMemory)),
   scrub: null,
   replayView: null,
   loop: null,
+  // The model under the last few planes the run has shown, by "plane index" (protocol.js's
+  // Underlay; UNDERLAYS of them: a position dragged through a large grid would otherwise keep
+  // megabytes a plane), the gather's traces as last sent, and the largest velocity anywhere.
+  underlays: new Map(),
   gather: null,
+  peak: 0,
+  // How the gather is scaled and drawn (gather.js), the receiver whose trace is plotted under
+  // it, if any, and where its picture is on its canvas.
+  gatherLook: { scale: "trace", mode: "image", trace: null },
+  gatherBox: null,
+  // Where the section's picture is on its canvas, {left, top, width, height}, for the readout.
+  sectionBox: null,
   // The run's progress as the solver last sent it.
   progress: null,
   step: 0,
@@ -96,6 +143,13 @@ const state = {
   autoplay: null,
 };
 
+/// ?debug: the messages the page has posted to its solver, by type, and what colours the
+/// sections ("webgl2" or "cpu"), in window.__vr, for the page's tests (web/e2e).
+const debug = params.has("debug") ? { posted: {}, renderer: () => sections.kind } : null;
+if (debug) window.__vr = debug;
+/// What colours the sections: WebGL2 unless ?gl=0 or the browser hasn't got it (field-view.js).
+const sections = renderer({ gl: params.get("gl") !== "0" });
+
 // ?threads=N picks the solver's thread count, e.g. 1 to compare.
 const workerUrl = new URL("./worker.js", import.meta.url);
 const askedThreads = new URLSearchParams(location.search).get("threads");
@@ -108,6 +162,13 @@ function useSolver(kind) {
   worker?.terminate();
   const solver = kind === "server" ? new RemoteSolver() : new Worker(workerUrl, { type: "module" });
   worker = solver;
+  if (debug) {
+    const post = solver.postMessage.bind(solver);
+    solver.postMessage = (message, transfer) => {
+      debug.posted[message.type] = (debug.posted[message.type] ?? 0) + 1;
+      return transfer ? post(message, transfer) : post(message);
+    };
+  }
   // The visitor's model files, which a worker keeps (started again, it has none).
   if (kind === "browser" && files.openedFiles().length) solver.postMessage({ type: "open", files: files.openedFiles() });
   solver.onmessage = ({ data }) => solver === worker && on[data.type]?.(data);
@@ -265,28 +326,26 @@ const on = {
   frame(f) {
     // Frames sent while a set-up is under way are the replaced run's, sent before the solver
     // took the load: its progress and pictures went with it.
-    if (state.loading !== null) {
-      f.section?.bitmap.close();
-      f.gather?.bitmap.close();
-      return;
-    }
+    if (state.loading !== null) return;
     // Without live pictures, progress only: the last pictures stay. The replay holds the
-    // sections, and closes them; pictures of another view start it again.
-    if (f.section) {
-      // Each picture keeps the view it was drawn in, which its title, axes and scale say.
-      const drawnIn = f.view ?? { ...state.view };
-      const view = viewKey(drawnIn);
+    // sections' values; another field, plane or position starts it again.
+    for (const u of f.underlays ?? []) remember(state.underlays, u.key, u, UNDERLAYS);
+    if (f.section || f.slices) {
+      // Each section keeps the view it is of, which its title, axes and scale say.
+      const of = f.view ?? { ...state.view };
+      // The ones under these sections stay, however long ago they came.
+      for (const key of planesOf(of)) remember(state.underlays, key, undefined, UNDERLAYS);
+      const view = viewKey(of);
       if (view !== state.replayView) {
         state.replay.restart();
         state.replayView = view;
         toLive();
       }
-      state.replay.add({ step: f.step, time: f.time, clip: f.clip, view: drawnIn, ...f.section });
+      const moment = { step: f.step, time: f.time, clip: f.clip, view: of };
+      state.replay.add(f.slices ? { ...moment, slices: f.slices } : { ...moment, ...f.section });
     }
-    if (f.gather) {
-      state.gather?.bitmap.close();
-      state.gather = f.gather;
-    }
+    if (f.gather) state.gather = f.gather;
+    if (f.peak !== undefined) state.peak = f.peak;
     state.step = f.step;
     // This browser's own speed, unpaced, on a 3D grid, once the run is under way: kept when it
     // stops, for the Plan tab (2D grids run slower, and are timed as such).
@@ -871,19 +930,20 @@ function setupView(info, { fresh = false } = {}) {
   // choose along y, and vy is SH, which only a force along y drives.
   const flat = info.points[1] === 1;
   for (const plane of ["yz", "xy"]) $(`input[name="plane"][value="${plane}"]`).closest("label").hidden = flat;
+  // The box needs a third dimension, and WebGL2.
+  $("#plane-3d").hidden = flat || !sections.boxes;
   // Not a lone "xz" bar the width of the sidebar: the plane, said.
   $("#planes").hidden = flat;
   $("#plane-2d").hidden = !flat;
-  if (flat) setPlane("xz");
-  $("#position-field").hidden = flat;
+  if (flat || (state.view.plane === "3d" && !sections.boxes)) setPlane("xz");
   $("#field-vy .sh").hidden = !flat;
   $("#field-vy").title = flat ? "SH: motion across the plane, zero unless a force along y drives it" : "";
   const source = info.sources[0]?.position ?? [0, 0, 0];
-  // Through the source along the plane's normal.
+  // Through the source along the plane's normal; in 3D, the slices through the source.
+  const nodeOf = (a) => Math.min(info.points[a] - 1, Math.max(0, Math.round(source[a] / info.spacing[a])));
+  state.view.at = [0, 1, 2].map(nodeOf);
   state.view.index =
-    look && look.plane === state.view.plane
-      ? look.index
-      : Math.round(source[NORMAL_AXIS[state.view.plane]] / info.spacing[NORMAL_AXIS[state.view.plane]]);
+    look && look.plane === state.view.plane ? look.index : state.view.plane === "3d" ? 0 : nodeOf(NORMAL_AXIS[state.view.plane]);
   const gather = $("#gather-component");
   gather.replaceChildren(
     ...info.components.map((c) => el("option", { value: c, textContent: flat && c === "vy" ? "vy (SH)" : c })),
@@ -920,9 +980,27 @@ function setPlane(plane) {
   $(`input[name="plane"][value="${plane}"]`).checked = true;
 }
 
+/// The position slider for a plane, or the three slices' for the 3D view, as the view has
+/// them, with what each is in metres.
 function updatePositionSlider() {
   const info = state.info;
+  const box = state.view.plane === "3d";
+  $("#position-field").hidden = !info || info.points[1] === 1 || box;
+  $("#slices-field").hidden = !info || !box;
+  $("#box-hint").hidden = !info || !box;
+  $("#section").tabIndex = box ? 0 : -1;
   if (!info) return;
+  const name = (a) => (a === 2 ? "depth" : "xyz"[a]);
+  if (box) {
+    for (const a of [0, 1, 2]) {
+      const slider = $(`#at-${"xyz"[a]}`);
+      slider.max = info.points[a] - 1;
+      state.view.at[a] = Math.min(state.view.at[a], info.points[a] - 1);
+      slider.value = state.view.at[a];
+      $(`#at-${"xyz"[a]}-label`).textContent = `${name(a)} ${formatLength(state.view.at[a] * info.spacing[a])}`;
+    }
+    return;
+  }
   const axis = NORMAL_AXIS[state.view.plane];
   const slider = $("#position");
   slider.max = info.points[axis] - 1;
@@ -931,11 +1009,14 @@ function updatePositionSlider() {
   $("#position-label").textContent = `${["x", "y", "z"][axis]} = ${formatLength(state.view.index * info.spacing[axis])}`;
 }
 
-/// The view for the solver; without the gather while its panel is hidden (a run with fewer
-/// than two receivers), so that it isn't drawn.
+/// What the solver sends values of: the section's field, plane and position (or, in 3D, the
+/// node the slices go through), and the gather's component, none while its panel is hidden (a
+/// run with fewer than two receivers). How they are coloured, and how the box is turned, is
+/// the page's.
 function sendView() {
+  const { field, plane, index, at } = state.view;
   const gather = $("#gather-panel").hidden ? null : state.view.gather;
-  worker.postMessage({ type: "view", view: { ...state.view, gather } });
+  worker.postMessage({ type: "view", view: { field, plane, index, at: [...at], gather } });
 }
 
 /// Live pictures as the switch says, and none while the page can't be seen: the run goes on,
@@ -963,11 +1044,19 @@ for (const input of document.querySelectorAll('input[name="field"]')) {
 for (const input of document.querySelectorAll('input[name="plane"]')) {
   input.addEventListener("change", () => {
     state.view.plane = input.value;
-    if (state.info) {
+    if (state.info && input.value !== "3d") {
       const axis = NORMAL_AXIS[input.value];
       const source = state.info.sources[0]?.position ?? [0, 0, 0];
       state.view.index = Math.round(source[axis] / state.info.spacing[axis]);
     }
+    updatePositionSlider();
+    sendView();
+  });
+}
+
+for (const slider of document.querySelectorAll("#slices-field input")) {
+  slider.addEventListener("input", () => {
+    state.view.at[Number(slider.dataset.axis)] = Number(slider.value);
     updatePositionSlider();
     sendView();
   });
@@ -982,8 +1071,9 @@ $("#position").addEventListener("input", (e) => {
 $("#gain").addEventListener("input", (e) => {
   state.view.gain = 2 ** Number(e.target.value);
   $("#gain-label").textContent = `×${formatGain(state.view.gain)}`;
-  sendView();
-  fwi.sendView();
+  // The section and the gather are recoloured here; the inversion's pictures are the solver's.
+  fwi.lookChanged();
+  draw();
 });
 
 $("#gather-component").addEventListener("change", (e) => {
@@ -1115,9 +1205,10 @@ document.addEventListener("keydown", (e) => {
   }
 });
 $("#download-section").addEventListener("click", () => {
-  const { field, plane, index } = shown()?.view ?? state.view;
+  const { field, plane, index, at } = shown()?.view ?? state.view;
   const step = shown()?.step ?? state.step;
-  $("#section").toBlob((blob) => download(blob, `${field}_${plane}${index}_${String(step).padStart(6, "0")}.png`));
+  const where = plane === "3d" ? `3d_${at.join("_")}` : `${plane}${index}`;
+  $("#section").toBlob((blob) => download(blob, `${field}_${where}_${String(step).padStart(6, "0")}.png`));
 });
 $("#download-traces").addEventListener("click", () => {
   if (state.view.gather) worker.postMessage({ type: "npy", component: state.view.gather });
@@ -1140,17 +1231,22 @@ function draw() {
 function drawSection() {
   const { info } = state;
   const section = shown();
-  // The view the picture was drawn in: with Live pictures off, a change of view draws nothing
-  // new, and the pictures there are stay what they were.
-  const view = section?.view ?? state.view;
+  // The view the values are of: with Live pictures off, a change of view draws nothing new,
+  // and the section there is stays what it was. Its gain and colours are the page's own.
+  const view = { ...state.view, ...section?.view };
   const canvas = $("#section");
+  state.sectionBox = null;
   // No scale before there is a wavefield to scale, and no key without a picture.
   $("#section-legend").hidden = !(info && section?.clip > 0);
   $("#key").hidden = !(info && section);
   // Nothing set up: no title for a picture there isn't, nor a time.
   if (!info) $("#section-title").textContent = "Wavefield";
   writeText($("#section-time"), info && section ? `t = ${section.time.toFixed(3)} s` : "");
-  if (!info || !section) return clearCanvas(canvas);
+  if (!info || !section) {
+    showReadout();
+    return clearCanvas(canvas);
+  }
+  if (section.slices) return drawBoxView(canvas, info, view, section);
   const [nx, ny, nz] = info.points;
   const [dx, dy, dz] = info.spacing;
   const extents = { x: (nx - 1) * dx, y: (ny - 1) * dy, z: (nz - 1) * dz };
@@ -1164,16 +1260,322 @@ function drawSection() {
   ];
   const aspect = aspectOf(extents[h], extents[v]);
   fitHeight(canvas, aspect);
-  plot(canvas, section.bitmap, {
+  const clip = section.clip / view.gain;
+  const model = underlayOf(section, view);
+  const picture = { values: section.values, width: section.width, height: section.height, shade: model?.shade, clip, map: view.map, scale: "sqrt" };
+  const box = plot(canvas, (pixels) => sections.draw(picture, pixels), {
     x: lengthAxis(extents[h], h === "z" ? "depth" : h),
     y: lengthAxis(extents[v], v === "z" ? "depth" : v),
     aspect,
-    smooth: true,
     markers,
   });
-  if (section.clip > 0) drawLegend(view.field, section.clip, view.map);
+  state.sectionBox = box && { ...box, along: [h, v], extents: [extents[h], extents[v]] };
+  if (section.clip > 0) drawLegend(view.field, clip, view.map);
   drawKey(info, markers, view.map);
+  showReadout();
   $("#section-title").textContent = sectionTitle(info, view);
+}
+
+/// The grid's size in metres, [x, y, z], from its first node to its last.
+const extentsOf = (info) => info.points.map((n, a) => (n - 1) * info.spacing[a]);
+
+/// A 3D view's picture: the three slices of `frame` in a box turned as `state.camera` says,
+/// the axes' ticks along the box's outline, and the sources and receivers where they are.
+function drawBoxView(canvas, info, view, frame) {
+  fitHeight(canvas, BOX_ASPECT);
+  const p = prepare(canvas);
+  if (!p) return;
+  const { ctx, box, style, ink } = p;
+  const extents = extentsOf(info);
+  const narrow = box.width < 520;
+  // Room around the box for the ticks' labels and the axes' names: the box fits inside
+  // whichever way it is turned (box.js), so most of the time it leaves more.
+  const room = narrow ? 38 : 58;
+  const viewport = { left: room, top: 8, width: Math.max(1, box.width - 2 * room), height: Math.max(1, box.height - 8 - room) };
+  const project = projection(extents, state.camera, viewport);
+  const at = view.at.map((n, a) => n * info.spacing[a]);
+  const slices = Object.fromEntries(
+    SLICES.map((plane, a) => {
+      const slice = frame.slices[plane];
+      const model = underlayFor(plane, view.at[a], slice);
+      return [plane, { values: slice.values, width: slice.width, height: slice.height, shade: model?.shade }];
+    }),
+  );
+  const dpr = window.devicePixelRatio || 1;
+  const scene = {
+    project,
+    dpr,
+    at,
+    slices,
+    clip: frame.slices.clip / view.gain,
+    map: view.map,
+    scale: "sqrt",
+    ink: colourOf(style.getPropertyValue("--muted").trim(), 0.8),
+    outline: colourOf(style.getPropertyValue("--ink").trim(), 0.9),
+  };
+  let image;
+  try {
+    image = sections.box(scene, [canvas.width, canvas.height]);
+  } catch (e) {
+    // No 3D here after all (a lost context, a slice too large): back to a plane, saying why.
+    $("#plane-3d").hidden = true;
+    showError(`The 3D view can't be drawn here (${e.message}): showing the x–z plane`);
+    setPlane("xz");
+    updatePositionSlider();
+    sendView();
+    return;
+  }
+  ctx.drawImage(image, 0, 0, box.width, box.height);
+  const marks = [
+    ...(info.receiver_positions ?? []).map((q) => ({ kind: "receiver", q })),
+    ...info.sources.map((s) => ({ kind: "source", q: s.position })),
+  ].map(({ kind, q }) => {
+    const [x, y, near] = project.place(q);
+    // Behind a slice, a mark is drawn faint: where it is, but not as if it were in front.
+    const hit = pick(project, [x, y], at);
+    const faint = Boolean(hit) && project.place(hit.place)[2] > near + 1e-6 * project.reach;
+    return { kind, x, y, faint };
+  });
+  boxAxes(ctx, project, style, ink, narrow);
+  drawMarks(ctx, marks, style);
+  state.sectionBox = { kind: "3d", project, at, nodes: [...view.at] };
+  if (frame.clip > 0) drawLegend(view.field, frame.slices.clip / view.gain, view.map);
+  drawKey(info, marks, view.map);
+  showReadout();
+  $("#section-title").textContent = sectionTitle(info, view);
+}
+
+/// The axes of a 3D view: each along the edge of the box's outline that box.js picks, its
+/// ticks pointing away from the box and labelled in one unit, as a section's are, its name
+/// beyond them; a label that would touch one already drawn (at the corners where the axes
+/// meet) is left out.
+function boxAxes(ctx, project, style, ink, narrow) {
+  const size = narrow ? 11 : 12;
+  ctx.font = `${size}px ${style.getPropertyValue("--font").trim()}`;
+  ctx.fillStyle = ink;
+  ctx.strokeStyle = ink;
+  ctx.lineWidth = 1;
+  const taken = [];
+  const touches = (b) => taken.some((t) => b.left < t.right + 3 && t.left < b.right + 3 && b.top < t.bottom + 3 && t.top < b.bottom + 3);
+  const align = ([ox, oy]) => {
+    ctx.textAlign = ox > 0.35 ? "left" : ox < -0.35 ? "right" : "center";
+    ctx.textBaseline = oy > 0.35 ? "top" : oy < -0.35 ? "bottom" : "middle";
+  };
+  const boxOf = (label, x, y) => {
+    const w = ctx.measureText(label).width;
+    const left = ctx.textAlign === "left" ? x : ctx.textAlign === "right" ? x - w : x - w / 2;
+    const top = ctx.textBaseline === "top" ? y : ctx.textBaseline === "bottom" ? y - size : y - size / 2;
+    return { left, right: left + w, top, bottom: top + size };
+  };
+  for (const edge of axisEdges(project)) {
+    if (!edge) continue;
+    const a = edge.axis;
+    const extent = project.extents[a];
+    const [, , name, format] = lengthAxis(extent, a === 2 ? "depth" : "xyz"[a]);
+    const [p, q] = edge.screen;
+    const length = Math.hypot(q[0] - p[0], q[1] - p[1]);
+    const [ox, oy] = edge.outward;
+    align(edge.outward);
+    let reach = 0;
+    for (const t of roundTicks(0, extent, Math.max(2, Math.floor(length / 60)))) {
+      const place = [...edge.ends[0]];
+      place[a] = t;
+      const [x, y] = project.place(place);
+      ctx.beginPath();
+      ctx.moveTo(x + ox, y + oy);
+      ctx.lineTo(x + ox * 5, y + oy * 5);
+      ctx.stroke();
+      const [lx, ly] = [x + ox * 8, y + oy * 8];
+      const label = format(t);
+      const b = boxOf(label, lx, ly);
+      if (touches(b)) continue;
+      ctx.fillText(label, lx, ly);
+      taken.push(b);
+      reach = Math.max(reach, Math.abs(ox) * (b.right - b.left) + Math.abs(oy) * size);
+    }
+    // The axis's name beyond its labels and along its edge, turned no further than upright:
+    // at the edge's middle, or where along it it touches no label (by another axis's corner).
+    let angle = Math.atan2(q[1] - p[1], q[0] - p[0]);
+    if (angle > Math.PI / 2) angle -= Math.PI;
+    if (angle <= -Math.PI / 2) angle += Math.PI;
+    const width = ctx.measureText(name).width;
+    const [cos, sin] = [Math.abs(Math.cos(angle)), Math.abs(Math.sin(angle))];
+    const [half, high] = [(width * cos + size * sin) / 2, (width * sin + size * cos) / 2];
+    const away = reach + 10 + size / 2;
+    const placeAt = (f) => {
+      const [x, y] = [p[0] + (q[0] - p[0]) * f + ox * away, p[1] + (q[1] - p[1]) * f + oy * away];
+      return { x, y, box: { left: x - half, right: x + half, top: y - high, bottom: y + high } };
+    };
+    const spot = [0.5, 0.35, 0.65, 0.2, 0.8].map(placeAt).find((s) => !touches(s.box)) ?? placeAt(0.5);
+    ctx.save();
+    ctx.translate(spot.x, spot.y);
+    ctx.rotate(angle);
+    ctx.textAlign = "center";
+    ctx.textBaseline = "middle";
+    ctx.fillText(name, 0, 0);
+    ctx.restore();
+    taken.push(spot.box);
+  }
+}
+
+/// A CSS colour as [r, g, b, a] from 0 to 1, its alpha times `alpha`, read back through a
+/// canvas so that any form CSS takes works; kept by colour.
+const cssColours = new Map();
+function colourOf(css, alpha = 1) {
+  if (!cssColours.has(css)) {
+    const c = document.createElement("canvas").getContext("2d", { willReadFrequently: true });
+    c.fillStyle = css;
+    c.fillRect(0, 0, 1, 1);
+    cssColours.set(css, [...c.getImageData(0, 0, 1, 1).data].map((v) => v / 255));
+  }
+  const [r, g, b, a] = cssColours.get(css);
+  return [r, g, b, a * alpha];
+}
+
+/// Where the pointer is over the section, in its canvas's CSS pixels, or null; and, in 3D,
+/// the drag that turns the box, if one is under way.
+const pointer = { at: null, drag: null };
+$("#section").addEventListener("pointermove", (e) => {
+  const box = e.currentTarget.getBoundingClientRect();
+  pointer.at = [e.clientX - box.left, e.clientY - box.top];
+  const drag = pointer.drag;
+  if (drag && drag.id === e.pointerId) {
+    const [dx, dy] = [e.clientX - drag.x, e.clientY - drag.y];
+    drag.moved = Math.max(drag.moved, Math.hypot(dx, dy));
+    if (drag.moved >= CLICK_SLOP) {
+      state.camera = turned(drag.camera, [-dx * TURN_PER_PIXEL, dy * TURN_PER_PIXEL]);
+      redrawSoon();
+      return;
+    }
+  }
+  showReadout();
+});
+$("#section").addEventListener("pointerleave", () => {
+  pointer.at = null;
+  showReadout();
+});
+
+/// A drag shorter than this, in CSS pixels, is a click.
+const CLICK_SLOP = 4;
+$("#section").addEventListener("pointerdown", (e) => {
+  if (state.sectionBox?.kind !== "3d" || e.button !== 0) return;
+  pointer.drag = { id: e.pointerId, x: e.clientX, y: e.clientY, camera: { ...state.camera }, moved: 0 };
+  e.currentTarget.setPointerCapture(e.pointerId);
+  e.preventDefault();
+});
+const endDrag = (e) => {
+  const drag = pointer.drag;
+  if (!drag || drag.id !== e.pointerId) return;
+  pointer.drag = null;
+  if (e.type === "pointerup" && drag.moved < CLICK_SLOP) moveSlicesTo(pointer.at);
+  showReadout();
+};
+$("#section").addEventListener("pointerup", endDrag);
+$("#section").addEventListener("pointercancel", endDrag);
+$("#section").addEventListener("dblclick", () => {
+  if (state.sectionBox?.kind !== "3d") return;
+  state.camera = { ...CAMERA };
+  redrawSoon();
+});
+$("#section").addEventListener("keydown", (e) => {
+  if (state.sectionBox?.kind !== "3d") return;
+  const turn = { ArrowLeft: [TURN_PER_KEY, 0], ArrowRight: [-TURN_PER_KEY, 0], ArrowUp: [0, -TURN_PER_KEY], ArrowDown: [0, TURN_PER_KEY] }[e.key];
+  if (turn) state.camera = turned(state.camera, turn);
+  else if (e.key === "Home") state.camera = { ...CAMERA };
+  else return;
+  e.preventDefault();
+  redrawSoon();
+});
+
+/// Draws the section again at the next frame, once however many ask before it.
+let redrawing = false;
+function redrawSoon() {
+  if (redrawing) return;
+  redrawing = true;
+  requestAnimationFrame(() => {
+    redrawing = false;
+    drawSection();
+  });
+}
+
+/// In 3D, moves the two slices that the one under screen point `at` crosses so that they go
+/// through the point clicked, to the nearest node.
+function moveSlicesTo(at) {
+  const box = state.sectionBox;
+  const info = state.info;
+  if (box?.kind !== "3d" || !info || !at) return;
+  const hit = pick(box.project, at, box.at);
+  if (!hit) return;
+  const across = SLICES.indexOf(hit.plane);
+  const nodes = hit.place.map((m, a) => Math.min(info.points[a] - 1, Math.max(0, Math.round(m / info.spacing[a]))));
+  const next = state.view.at.map((n, a) => (a === across ? n : nodes[a]));
+  if (next.every((n, a) => n === state.view.at[a])) return;
+  state.view.at = next;
+  updatePositionSlider();
+  sendView();
+}
+
+/// What is under the pointer, beside it: where (along the picture's axes), the field's value
+/// there, read between the nodes as the picture draws it, and vp at the nearest node.
+function showReadout() {
+  const out = $("#readout");
+  const box = state.sectionBox;
+  if (box?.kind === "3d") return showBoxReadout(out, box);
+  const section = shown();
+  const [px, py] = pointer.at ?? [NaN, NaN];
+  const u = box ? (px - box.left) / box.width : NaN;
+  const v = box ? (py - box.top) / box.height : NaN;
+  if (!section || !(u >= 0 && u <= 1 && v >= 0 && v <= 1)) {
+    out.hidden = true;
+    return;
+  }
+  const view = { ...state.view, ...section.view };
+  const [x, y] = [u * (section.width - 1), v * (section.height - 1)];
+  const [h, w] = box.along;
+  const where = (axis, at, n, extent) => `${axis === "z" ? "depth" : axis} = ${formatLength(n > 1 ? (at / (n - 1)) * extent : 0)}`;
+  const value = bilinearAt(section.values, section.width, section.height, x, y);
+  const model = underlayOf(section, view);
+  const lines = [
+    `${where(h, x, section.width, box.extents[0])}, ${where(w, y, section.height, box.extents[1])}`,
+    `${view.field} = ${withPrefix(value)}${UNITS[view.field]}`,
+  ];
+  if (model) lines.push(`vp = ${Math.round(nearestAt(model.vp, model.width, model.height, x, y))} m/s`);
+  placeReadout(out, lines, [px, py]);
+}
+
+/// showReadout in 3D: where on the slice under the pointer (all three coordinates), the
+/// field's value there and vp at the nearest node; nothing while the box is being turned.
+function showBoxReadout(out, box) {
+  const frame = shown();
+  const hit = pointer.at && !pointer.drag && frame?.slices ? pick(box.project, pointer.at, box.at) : null;
+  if (!hit) {
+    out.hidden = true;
+    return;
+  }
+  const view = { ...state.view, ...frame.view };
+  const slice = frame.slices[hit.plane];
+  const [x, y] = [hit.across * (slice.width - 1), hit.down * (slice.height - 1)];
+  const value = bilinearAt(slice.values, slice.width, slice.height, x, y);
+  const model = underlayFor(hit.plane, box.nodes[SLICES.indexOf(hit.plane)], slice);
+  const [px, py, pz] = hit.place.map((m) => formatLength(Math.max(0, m)));
+  const lines = [`x = ${px}, y = ${py}, depth = ${pz}`, `${view.field} = ${withPrefix(value)}${UNITS[view.field]}`];
+  if (model) lines.push(`vp = ${Math.round(nearestAt(model.vp, model.width, model.height, x, y))} m/s`);
+  placeReadout(out, lines, pointer.at);
+}
+
+/// Shows `lines` in the readout beside point `at` of the section's canvas: below and right of
+/// it, or on its other side near the canvas's edges.
+function placeReadout(out, lines, [px, py]) {
+  out.replaceChildren(...lines.flatMap((line, i) => (i ? [el("br"), line] : [line])));
+  out.hidden = false;
+  const gap = 14;
+  const canvas = $("#section").getBoundingClientRect();
+  const [ow, oh] = [out.offsetWidth, out.offsetHeight];
+  // Beside the pointer, on the side with room, and never off the picture: on a phone a 3D
+  // view's readout is wider than either side.
+  const beside = (p, size, room) => Math.max(0, Math.min(p + gap + size > room ? p - gap - size : p + gap, room - size));
+  out.style.left = `${beside(px, ow, canvas.width)}px`;
+  out.style.top = `${beside(py, oh, canvas.height)}px`;
 }
 
 /// The section's title, in words: the example (unless its configuration was edited), the field
@@ -1182,7 +1584,12 @@ function sectionTitle(info, view) {
   const flat = info.points[1] === 1;
   const axis = NORMAL_AXIS[view.plane];
   const words = flat && view.field === "vy" ? "SH velocity" : FIELD_WORDS[view.field];
-  const where = flat ? "on the x–z plane" : `on the ${view.plane} plane at ${"xyz"[axis]} = ${formatLength(view.index * info.spacing[axis])}`;
+  const length = (a, n) => formatLength(n * info.spacing[a]);
+  const where = flat
+    ? "on the x–z plane"
+    : view.plane === "3d"
+      ? `on slices through x = ${length(0, view.at[0])}, y = ${length(1, view.at[1])}, depth ${length(2, view.at[2])}`
+      : `on the ${view.plane} plane at ${"xyz"[axis]} = ${length(axis, view.index)}`;
   const what = `${words} (${view.field}) ${where}`;
   const file = state.loadedAs?.example;
   if (file && examples.get(file)?.text === state.loaded) {
@@ -1202,8 +1609,7 @@ function colourMap(name = state.view.map) {
 // the axes, scale and key in its colours.
 darkScheme.addEventListener("change", () => {
   state.view.map = schemeMap();
-  sendView();
-  fwi.sendView();
+  fwi.lookChanged();
   draw();
 });
 
@@ -1256,23 +1662,204 @@ function drawKey(info, markers, mapName) {
   key.replaceChildren(...items.map(([mark, label]) => el("li", {}, [mark, label])));
 }
 
+/// Where the run's receivers are along their line from its first source (gather.js's layout),
+/// kept for the run.
+function receiverLayout(info) {
+  if (state.layoutOf !== info) {
+    state.layout = layout(info.receiver_positions ?? [], info.sources[0]?.position);
+    state.layoutOf = info;
+  }
+  return state.layout;
+}
+
+/// The gather's x axis, for plot(): offset from the source where the receivers lie evenly
+/// along a line, each column's middle at its receiver's offset; otherwise receivers numbered
+/// from 1. Its ticks bare numbers with a minus sign, the unit in its title.
+function gatherX(where, n) {
+  if (!where.offsets) return gatherAxes({ receivers: n, first_sample_time: 0, sample_interval: 1, samples: 1 }).x;
+  const [lo, hi] = [where.first - where.step / 2, where.first + (n - 0.5) * where.step];
+  const km = Math.max(Math.abs(lo), Math.abs(hi)) >= 2000;
+  const number = (v) => {
+    const text = `${+(km ? v / 1000 : v).toFixed(km ? 2 : 1)}`;
+    return text === "-0" ? "0" : text.replace("-", "−");
+  };
+  return [lo, hi, `offset (${km ? "km" : "m"})`, number];
+}
+
+/// A colour map's 256 colours as RGBA bytes, kept.
+function lutOf(name) {
+  state.luts ??= new Map();
+  if (!state.luts.has(name)) state.luts.set(name, lut(name));
+  return state.luts.get(name);
+}
+
+/// What a canvas draws with, from the page's style: its ink, lines and panel.
+function inks() {
+  const style = getComputedStyle(document.documentElement);
+  const get = (name) => style.getPropertyValue(name).trim();
+  return { ink: get("--ink"), line: get("--muted"), background: get("--panel") };
+}
+
+/// Canvases off the page, one per use, for pictures to copy onto the page's.
+const scratch = {};
+const scratchCanvas = (name, width, height) => {
+  const canvas = (scratch[name] ??= document.createElement("canvas"));
+  if (canvas.width !== width || canvas.height !== height) [canvas.width, canvas.height] = [width, height];
+  return canvas;
+};
+
+/// The gather: its traces, scaled and drawn as the toolbar says, with the gain; offset across
+/// where the receivers lie along a line, time down; the replay's moment marked across it.
 function drawGather() {
   const { info, gather } = state;
+  const look = state.gatherLook;
   const canvas = $("#gather");
-  if (!info || !gather || info.receivers < 2) return clearCanvas(canvas);
-  plot(canvas, gather.bitmap, {
-    ...gatherAxes(info),
-    smooth: false,
-    markers: [],
+  writeText($("#gather-title"), `Gather: ${SCALES[look.scale]}`);
+  state.gatherBox = null;
+  if (!info || !gather || info.receivers < 2 || gather.receivers !== info.receivers) {
+    $("#gather-legend").hidden = true;
+    drawTrace();
+    return clearCanvas(canvas);
+  }
+  const where = receiverLayout(info);
+  const { values: scaled, clip } = scale(gather, look.scale, state.view.gain);
+  const map = colourMap();
+  const n = gather.receivers;
+  const picture =
+    look.mode === "image"
+      ? ([, height]) => {
+          const rows = Math.max(1, Math.min(gather.samples, height));
+          const image = scratchCanvas("gather", n, rows);
+          const rgba = colours(gather, scaled, where.order, rows, lutOf(map.name), map.unrecorded);
+          image.getContext("2d").putImageData(new ImageData(rgba, n, rows), 0, 0);
+          return { image, smooth: false };
+        }
+      : (pixels) => {
+          const image = scratchCanvas("gather", ...pixels);
+          wiggles(image.getContext("2d"), pixels, gather, scaled, where.order, { ...inks(), fill: look.mode === "area" });
+          return { image, smooth: false };
+        };
+  state.gatherBox = plot(canvas, picture, {
+    x: gatherX(where, n),
+    y: gatherAxes(info).y,
     // A picture of the replay: the moment it shows, across the traces.
     cursor: replaying() ? shown()?.time : undefined,
+    // Offsets are short numbers: a tick every 60 pixels or so, so that a narrow gather beside
+    // the section has more than its zero.
+    count: where.offsets ? { x: Math.max(3, Math.floor(canvas.clientWidth / 60)) } : {},
+  });
+  drawGatherLegend(gather.component, look, clip, map);
+  drawTrace();
+}
+
+/// The gather's colour scale, for its colours (not its wiggles): in the field's unit under true
+/// amplitude, else as a share of what each trace is scaled by.
+function drawGatherLegend(field, look, clip, map) {
+  const legend = $("#gather-legend");
+  legend.hidden = look.mode !== "image" || clip === 0;
+  if (legend.hidden) return;
+  const bar = $("#gather-legend-bar");
+  if (bar.dataset.map !== map.name) {
+    colourBar(bar, lutOf(map.name));
+    bar.dataset.map = map.name;
+  }
+  const unit = UNITS[field];
+  const full = look.scale === "true" ? clip : (look.scale === "agc" ? AGC_FULL : 1) / state.view.gain;
+  // Its ends and zero: the half points' labels crowd a scale as narrow as the gather's.
+  const labels = ticks(full, "linear")
+    .filter((t) => t.position !== 0.25 && t.position !== 0.75)
+    .map((t) => ({ position: t.position, text: look.scale === "true" ? `${t.si}${unit}` : formatSigned(t.value) }));
+  $("#gather-legend-ticks").replaceChildren(...labels.map((t) => el("span", { textContent: t.text, style: `left: ${100 * t.position}%` })));
+  const against = { true: field, trace: `${field} / its trace's peak`, agc: `${field} / the RMS around it` }[look.scale];
+  writeText($("#gather-legend-caption"), `${field}: ${MEANING[field]} · colour ∝ ${against}`);
+}
+
+/// The trace clicked in the gather, against time, under it: its values as recorded.
+function drawTrace() {
+  const { info, gather } = state;
+  const r = state.gatherLook.trace;
+  const panel = $("#trace-panel");
+  const show = Boolean(info && gather && r !== null && r < gather.receivers && info.receivers >= 2);
+  panel.hidden = !show;
+  if (!show) return;
+  const where = receiverLayout(info);
+  const { samples, recorded, component } = gather;
+  const values = gather.values.subarray(r * samples, (r + 1) * samples);
+  let peak = 0;
+  for (let m = 0; m < Math.min(recorded, samples); m++) peak = Math.max(peak, Math.abs(values[m]));
+  // From the next round number above the peak to its negative, ticked there and at 0.
+  const range = peak > 0 ? roundUp(peak * 1.02) : 1;
+  const unit = UNITS[component];
+  writeText(
+    $("#trace-title"),
+    `Receiver ${r + 1}${where.offsets ? ` at offset ${formatLength(where.offsets[r]).replace("-", "−")}` : ""}: ${component}`,
+  );
+  const [t0, dt] = [info.first_sample_time, info.sample_interval];
+  const time = replaying() ? shown()?.time : null;
+  const cursor = time === null || time === undefined ? null : (time - t0) / dt;
+  const axes = gatherAxes(info).y;
+  plot(
+    $("#trace"),
+    (pixels) => {
+      const image = scratchCanvas("trace", ...pixels);
+      traceLine(image.getContext("2d"), pixels, { samples, recorded, values }, range, cursor, inks());
+      return { image, smooth: false };
+    },
+    { x: axes, y: [-range, range, component, (v) => `${withPrefix(v)}${unit}`], up: true, count: { x: Math.max(3, Math.floor($("#trace").clientWidth / 70)), y: 3 } },
+  );
+}
+
+/// The least of 1, 2 and 5 times a power of ten at or above `v` (> 0).
+function roundUp(v) {
+  const mag = 10 ** Math.floor(Math.log10(v));
+  return [1, 2, 5, 10].map((m) => m * mag).find((r) => r >= v * (1 - 1e-12));
+}
+
+$("#gather").addEventListener("click", (e) => {
+  const box = state.gatherBox;
+  if (!box || !state.gather || !state.info) return;
+  const at = e.clientX - e.currentTarget.getBoundingClientRect().left;
+  const u = (at - box.left) / box.width;
+  if (!(u >= 0 && u <= 1)) return;
+  const { order } = receiverLayout(state.info);
+  state.gatherLook.trace = order[Math.min(order.length - 1, Math.floor(u * order.length))];
+  drawTrace();
+});
+$("#trace-close").addEventListener("click", () => {
+  state.gatherLook.trace = null;
+  drawTrace();
+});
+$("#gather-scale").addEventListener("change", (e) => {
+  state.gatherLook.scale = e.target.value;
+  drawGather();
+});
+for (const input of document.querySelectorAll('input[name="gather-mode"]')) {
+  input.addEventListener("change", () => {
+    state.gatherLook.mode = input.value;
+    drawGather();
   });
 }
 
 // ---------------------------------------------------------------------------- replay
 
-/// What tells one view's pictures from another's.
-const viewKey = (v) => [v.field, v.plane, v.index, v.gain, v.map].join(" ");
+/// What tells one view's sections from another's: a change of gain or colours recolours them,
+/// and turning the box changes nothing in them.
+const viewKey = (v) => (v.plane === "3d" ? [v.field, v.plane, ...v.at] : [v.field, v.plane, v.index]).join(" ");
+
+/// The planes and positions ("xz 3") a view's sections are on: its plane's, or its slices'.
+const planesOf = (v) => (v.plane === "3d" ? SLICES.map((plane, a) => `${plane} ${v.at[a]}`) : [`${v.plane} ${v.index}`]);
+
+/// The model under `section` (its shade and vp at the nodes), if the solver has sent it and it
+/// fits: the page keeps the last few planes and positions'.
+function underlayOf(section, view) {
+  return underlayFor(view.plane, view.index, section);
+}
+
+/// The model under a section on `plane` through node `index`, if the page has it and it fits.
+function underlayFor(plane, index, section) {
+  const model = state.underlays.get(`${plane} ${index}`);
+  return model && model.width === section.width && model.height === section.height ? model : null;
+}
 
 /// The section on the screen: the newest, or the replay's picture scrubbed to; null if none.
 const shown = () => (state.scrub === null ? state.replay.last : state.replay.at(state.scrub));
@@ -1285,8 +1872,10 @@ function clearPictures() {
   toLive();
   state.replay.clear();
   state.replayView = null;
-  state.gather?.bitmap.close();
+  state.underlays.clear();
   state.gather = null;
+  state.gatherLook.trace = null;
+  state.peak = 0;
 }
 
 /// Back to the newest picture, the loop stopped; the play button comes back over it.

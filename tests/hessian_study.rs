@@ -23,7 +23,7 @@ use std::time::Instant;
 use vibe_rations::config::{Config, Parameter};
 use vibe_rations::gradient::gradient_with;
 use vibe_rations::grid::Grid;
-use vibe_rations::inversion::{Inversion, Observed};
+use vibe_rations::inversion::{Compute, Inversion, Observed};
 use vibe_rations::model::Model;
 use vibe_rations::simulation::Simulation;
 
@@ -94,9 +94,9 @@ fn setup() -> Inversion {
     let first: Vec<Observed> = (0..cfg.sources.len())
         .map(|s| record(&cfg.shot(s).unwrap()))
         .collect();
-    let inv = Inversion::new(&cfg, start.clone(), first, &settings).unwrap();
-    let observed = inv.shots.iter().map(|s| record(&s.config)).collect();
-    Inversion::new(&cfg, start, observed, &settings).unwrap()
+    let inv = Inversion::new(&cfg, start.clone(), first, &settings, Compute::Cpu).unwrap();
+    let observed = inv.shots().iter().map(|s| record(&s.config)).collect();
+    Inversion::new(&cfg, start, observed, &settings, Compute::Cpu).unwrap()
 }
 
 /// Interior node `n`'s position.
@@ -124,7 +124,7 @@ fn offset(inv: &Inversion, p: Parameter) -> usize {
 /// A relative change of `p` shaped as a Gaussian of standard deviation `sigma` metres about
 /// `CENTRE` (cut at 3σ), or, with `sigma` 0, a unit change at the node nearest to it.
 fn bump(inv: &Inversion, p: Parameter, sigma: f64) -> Vec<f64> {
-    let g = inv.model.grid;
+    let g = inv.model().grid;
     let mut x = vec![0.0; inv.unknowns()];
     let o = offset(inv, p);
     let nodes = &inv.free().iter().find(|(q, _)| *q == p).unwrap().1;
@@ -188,7 +188,7 @@ fn part<'a>(inv: &Inversion, x: &'a [f64], p: Parameter) -> &'a [f64] {
 
 /// `x`'s part for `p` as a volume (nz, ny, nx), zero at the fixed nodes.
 fn volume(inv: &Inversion, x: &[f64], p: Parameter) -> Vec<f32> {
-    let g = inv.model.grid;
+    let g = inv.model().grid;
     let mut out = vec![0.0f32; g.interior_len()];
     let nodes = &inv.free().iter().find(|(q, _)| *q == p).unwrap().1;
     for (&n, &value) in nodes.iter().zip(part(inv, x, p)) {
@@ -199,7 +199,7 @@ fn volume(inv: &Inversion, x: &[f64], p: Parameter) -> Vec<f32> {
 
 /// The centroid and rms half-widths along x, y and z of |part|², in metres.
 fn spread(inv: &Inversion, x: &[f64], p: Parameter) -> ([f64; 3], [f64; 3]) {
-    let g = inv.model.grid;
+    let g = inv.model().grid;
     let nodes = &inv.free().iter().find(|(q, _)| *q == p).unwrap().1;
     let values = part(inv, x, p);
     let total: f64 = values.iter().map(|v| v * v).sum();
@@ -229,7 +229,7 @@ fn point_spread_functions() {
     );
     let out = Path::new("out/hessian");
     std::fs::create_dir_all(out).unwrap();
-    let g = inv.model.grid;
+    let g = inv.model().grid;
     let shape = g.shape();
     let params = [Parameter::Vp, Parameter::Vs, Parameter::Rho];
     let sigma = 10.0;
@@ -307,13 +307,13 @@ fn splitmix64(state: &mut u64) -> u64 {
 /// trace's weight in the misfit), summed over the shots and taken to the unknowns' relative
 /// units: the squares of these average to diag(JᵀWJ) for vp, vs and ρ at every node.
 fn probes(inv: &Inversion, count: usize, seed: u64) -> Vec<[Vec<f64>; 3]> {
-    let model = &inv.model;
+    let model = inv.model();
     let n = model.grid.interior_len();
     let mut rng = seed;
     (0..count)
         .map(|_| {
             let mut sum = [vec![0.0; n], vec![0.0; n], vec![0.0; n]];
-            for shot in &inv.shots {
+            for shot in inv.shots() {
                 let mut sim = Simulation::with_model(&shot.config, model.clone()).unwrap();
                 let weights = shot.misfit.receiver_weights();
                 let rng = &mut rng;
@@ -366,12 +366,12 @@ fn probes(inv: &Inversion, count: usize, seed: u64) -> Vec<[Vec<f64>; 3]> {
 fn gauss_newton_diagonal() {
     let t0 = Instant::now();
     let inv = setup();
-    let g = inv.model.grid;
+    let g = inv.model().grid;
     let count = 16;
     let samples = probes(&inv, count, 20_261_127);
     println!(
         "{count} probes of {} shots ({:.0} s)",
-        inv.shots.len(),
+        inv.shots().len(),
         t0.elapsed().as_secs_f64()
     );
     let n = g.interior_len();
@@ -410,7 +410,7 @@ fn gauss_newton_diagonal() {
     }
     // Depth by depth over the free nodes: each parameter's mean diagonal, and the source-side
     // illumination the inversion divides by, each relative to its value at the centre's depth.
-    let illumination = inv.evaluate(&inv.model).unwrap().illumination;
+    let illumination = inv.evaluate(inv.model()).unwrap().illumination;
     let free = &inv.free()[0].1;
     let [nx, ny, nz] = g.n;
     let depth_of = |n: usize| n / (nx * ny);

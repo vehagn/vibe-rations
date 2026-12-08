@@ -716,6 +716,106 @@ fn pictures_come_in_the_colour_map_asked_for() {
     fs::remove_dir_all(dir).unwrap();
 }
 
+/// Asked for as values (`format=f32`), a section, the model under it and the traces are what
+/// a run of the same configuration here holds, to the bit; the traces from a sample on are
+/// those samples of each trace, and a format the server doesn't know is refused.
+#[test]
+fn values_come_as_the_runs_own_floats() {
+    let dir = scratch("values");
+    let server = Server::start(&dir.join("data"), None);
+    let u = &server.url;
+    let agent: ureq::Agent = ureq::Agent::config_builder()
+        .http_status_as_error(false)
+        .build()
+        .into();
+    let mut created = agent
+        .post(&format!("{u}/api/runs?name=values.toml"))
+        .send(CONFIG)
+        .unwrap();
+    let body = created.body_mut().read_to_string().unwrap();
+    let id = serde_json::from_str::<serde_json::Value>(&body).unwrap()["id"]
+        .as_str()
+        .unwrap()
+        .to_string();
+    agent
+        .post(&format!("{u}/api/runs/{id}/start"))
+        .send("")
+        .unwrap();
+    let end = server.client().follow(&id, false).unwrap();
+    assert_eq!(end.phase, Phase::Done, "{:?}", end.error);
+    // The same run here, to its end.
+    let cfg = Config::from_toml(CONFIG).unwrap();
+    let mut here = vibe_rations::view::View::new(
+        vibe_rations::simulation::Simulation::new(&cfg, &dir).unwrap(),
+    );
+    while here.advance(1000, None).unwrap() > 0 {}
+    let get = |what: &str| {
+        let mut r = agent
+            .get(&format!("{u}/api/runs/{id}/{what}"))
+            .call()
+            .unwrap();
+        let code = r.status().as_u16();
+        let header = |name: &str| -> usize {
+            r.headers()
+                .get(name)
+                .and_then(|v| v.to_str().ok())
+                .and_then(|v| v.parse::<f64>().ok())
+                .map_or(usize::MAX, |v| v as usize)
+        };
+        let shape = [header("X-Width"), header("X-Height")];
+        let counts = [
+            header("X-Receivers"),
+            header("X-Samples"),
+            header("X-Recorded"),
+            header("X-From"),
+        ];
+        let clip = r
+            .headers()
+            .get("X-Clip")
+            .and_then(|v| v.to_str().ok())
+            .and_then(|v| v.parse::<f32>().ok());
+        let bytes = r.body_mut().read_to_vec().unwrap();
+        let floats: Vec<f32> = bytes
+            .as_chunks::<4>()
+            .0
+            .iter()
+            .map(|&b| f32::from_le_bytes(b))
+            .collect();
+        (code, shape, counts, clip, floats)
+    };
+    let (code, shape, _, clip, values) = get("section?field=p&plane=xz&index=12&format=f32");
+    assert_eq!(code, 200);
+    let want = here.section_values("p", "xz", 12).unwrap();
+    assert_eq!(shape, [want.slice.width, want.slice.height]);
+    assert_eq!(clip, Some(want.clip));
+    assert_eq!(values, want.slice.values);
+    let (code, shape, _, _, model) = get("underlay?plane=xz&index=12");
+    assert_eq!(code, 200);
+    let underlay = here.underlay("xz", 12).unwrap();
+    assert_eq!(shape, [underlay.width, underlay.height]);
+    assert_eq!(
+        model,
+        [underlay.shade.clone(), underlay.vp.clone()].concat()
+    );
+    let (receivers, samples, recorded, traces) = here.traces("vz").unwrap();
+    let (code, _, counts, _, all) = get("gather?component=vz&format=f32");
+    assert_eq!(code, 200);
+    assert_eq!(counts, [receivers, samples, recorded, 0]);
+    assert_eq!(all, traces);
+    let (_, _, counts, _, tail) = get("gather?component=vz&format=f32&from=7");
+    assert_eq!(counts[3], 7);
+    let want: Vec<f32> = traces
+        .chunks(samples)
+        .flat_map(|t| &t[7..recorded])
+        .copied()
+        .collect();
+    assert_eq!(tail, want);
+    let (code, ..) = get("section?field=p&plane=xz&index=12&format=rgb");
+    assert_eq!(code, 400);
+    drop(server);
+    fs::remove_dir_all(dir).unwrap();
+}
+
 /// A headless run steps in long chunks, but its status answers at once throughout: std's
 /// Mutex isn't fair, and with the status under the wavefield's lock a request once waited out
 /// a whole run.

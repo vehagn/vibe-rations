@@ -58,8 +58,8 @@ fn trace_curves(data: Report, name: &str, times: &[f64], got: &[f64], exact: &[f
 fn scheme_name(sim: &Simulation) -> String {
     format!(
         "order {}{}",
-        sim.solver.stencil.order(),
-        if sim.solver.stencil.band().is_some() {
+        sim.solver.stencil().order(),
+        if sim.solver.stencil().band().is_some() {
             ", optimised"
         } else {
             ""
@@ -109,7 +109,7 @@ fn full_space() {
     };
     let times = sim.sample_times();
     data.value("scheme", scheme_name(&sim));
-    data.value("courant", sim.solver.dt / sim.info.dt_stable);
+    data.value("courant", sim.solver.dt() / sim.info.dt_stable);
     // The medium of this file's homogeneous runs.
     data.value("vp", VP);
     data.value("vs", VS);
@@ -761,7 +761,7 @@ fn convergence_in_time() {
             println!(
                 "time error {}, courant {courant} (dt = {:.3e} s): misfit {:.3e}, {:.3e} ({:.0} s)",
                 if transform { "removed" } else { "kept" },
-                sim.solver.dt,
+                sim.solver.dt(),
                 m[0],
                 m[1],
                 start.elapsed().as_secs_f64()
@@ -771,17 +771,17 @@ fn convergence_in_time() {
                 &[
                     ("transform", transform.into()),
                     ("courant", courant.into()),
-                    ("dt", sim.solver.dt.into()),
+                    ("dt", sim.solver.dt().into()),
                     // Steps per period of the highest frequency, 2.5 f₀.
                     (
                         "per-period",
-                        (1.0 / (2.5 * wave.f0() * sim.solver.dt)).into(),
+                        (1.0 / (2.5 * wave.f0() * sim.solver.dt())).into(),
                     ),
                     ("near", m[0].into()),
                     ("far", m[1].into()),
                 ],
             );
-            curve[0].push(1.0 / (2.5 * wave.f0() * sim.solver.dt));
+            curve[0].push(1.0 / (2.5 * wave.f0() * sim.solver.dt()));
             curve[1].push(m[0]);
             curve[2].push(m[1]);
             if transform {
@@ -793,7 +793,7 @@ fn convergence_in_time() {
                     data.value("kept_near_percent", 100.0 * m[0]);
                     data.value("kept_far_percent", 100.0 * m[1]);
                 }
-                kept.push((sim.solver.dt, m));
+                kept.push((sim.solver.dt(), m));
             }
         }
         data.curves(
@@ -1137,9 +1137,9 @@ fn stability() {
 /// ½ Σ ρ v⁽ⁿ⁺½⁾ v⁽ⁿ⁻½⁾ V + ½ Σ σ⁽ⁿ⁾ : C⁻¹ σ⁽ⁿ⁾ V, each value with the material where it
 /// lives: (kinetic, strain). `before` holds v⁽ⁿ⁻½⁾ and σ⁽ⁿ⁾, the solver v⁽ⁿ⁺½⁾. Solids only.
 fn energy(solver: &Solver, before: &vibe_rations::solver::Fields) -> (f64, f64) {
-    let g = solver.grid;
-    let m = &solver.material;
-    let dt = solver.dt;
+    let g = solver.grid();
+    let m = &solver.material();
+    let dt = solver.dt();
     let now = &solver.fields;
     let (mut kinetic, mut strain) = (0.0f64, 0.0f64);
     for k in 0..g.n[2] {
@@ -1230,7 +1230,7 @@ fn energy_in_a_closed_box() {
             "#
         ));
         // The wavelet is over by 0.3 s: (π f₀ (t - t₀))² is 57 there.
-        let (dt, quiet) = (sim.solver.dt, 0.3);
+        let (dt, quiet) = (sim.solver.dt(), 0.3);
         let every = 5;
         let (mut times, mut energies) = (Vec::new(), Vec::new());
         let mut parts = (0.0, 0.0);
@@ -1333,7 +1333,7 @@ fn a_long_run_drains() {
             "#
         ));
         // The largest velocity in each 0.05 s, sampled every fifth step.
-        let dt = sim.solver.dt;
+        let dt = sim.solver.dt();
         let bins = (9.4f64 / 0.05).round() as usize;
         let mut loudest = vec![0.0f64; bins];
         while sim.solver.step < sim.steps {
@@ -1522,7 +1522,7 @@ fn lambs_problem() {
                         ("misfit", (*e).into()),
                         ("amplitude", (*amplitude).into()),
                         // How late the largest swing comes, as a fraction of the travel time.
-                        ("late", (shift * sim.solver.dt * survey::vs() / r).into()),
+                        ("late", (shift * sim.solver.dt() * survey::vs() / r).into()),
                         ("swing", (swing - 1.0).into()),
                     ],
                 );
@@ -1538,7 +1538,7 @@ fn lambs_problem() {
             if s == 0 {
                 far.push((h, [[0.0; 3]; 2]));
             }
-            let early = -rows[2][3] * sim.solver.dt * survey::vs() / rows[2][0];
+            let early = -rows[2][3] * sim.solver.dt() * survey::vs() / rows[2][0];
             far.last_mut().unwrap().1[s] = [rows[2][1], rows[2][4] - 1.0, early];
             if s == 0 && [10.0, 5.0, 2.5].contains(&h) {
                 let lamb = survey::lamb();
@@ -1666,7 +1666,7 @@ fn line_sources() {
         .into_iter()
         .filter(|&t| t <= 0.3)
         .collect();
-    let dt = sim.solver.dt;
+    let dt = sim.solver.dt();
     for (r, d) in offsets.iter().enumerate() {
         let dist = d[0].hypot(d[1]);
         let [vx, vz, pressure] = [Component::Vx, Component::Vz, Component::P]

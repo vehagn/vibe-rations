@@ -302,7 +302,7 @@ function axesProblems(texts, titles) {
   // The x axis's title is under its labels.
   const xTitle = centred.reduce((a, b) => (b.box.top > a.box.top ? b : a));
   const xTicks = centred.filter((t) => t !== xTitle);
-  for (const t of [...xTicks, ...yTicks]) if (!/^\d+(\.\d+)?$/.test(t.text)) problems.push(`the tick "${t.text}" isn't a number`);
+  for (const t of [...xTicks, ...yTicks]) if (!/^−?\d+(\.\d+)?$/.test(t.text)) problems.push(`the tick "${t.text}" isn't a number`);
   for (const t of [xTitle, yTitle]) if (!titles.test(t.text)) problems.push(`the axis title "${t.text}"`);
   const gap = Math.min(...yTicks.map((t) => t.box.left)) - yTitle.box.right;
   if (!(gap > 0 && gap <= 16)) problems.push(`the y axis's title is ${gap.toFixed(0)} px from its widest label`);
@@ -332,10 +332,10 @@ test("each axis has one unit, in its title beside its labels, and no label touch
       const texts = (await drawn(page, "section")).filter((d) => d.kind === "text");
       assert.deepEqual(axesProblems(texts, /^(x|y|depth) \((m|km)\)$/), [], `${file}'s section`);
     }
-    // The gather's time axis, in seconds.
+    // The gather's time axis, in seconds, and the receivers' offset from the source.
     await lib.waitUntil(page, "the gather's axes", () => (window.__drawn.gather ?? []).some((d) => d.rotated));
     const texts = (await drawn(page, "gather")).filter((d) => d.kind === "text");
-    assert.deepEqual(axesProblems(texts, /^(receiver|time \(s\))$/), [], "the gather");
+    assert.deepEqual(axesProblems(texts, /^(offset \((m|km)\)|time \(s\))$/), [], "the gather");
   }),
 );
 
@@ -351,6 +351,73 @@ test("on a phone the section's axes keep their labels apart too", SLOW, () =>
     },
   ),
 );
+
+/// What is wrong with a 3D view's axes, drawn as `texts` on a canvas `size` [width, height] CSS
+/// pixels: each axis named at most once (an axis seen end on has none), two at least, every
+/// other label a number, none touching another, none off the canvas.
+function boxAxesProblems(texts, [width, height]) {
+  const problems = [];
+  const title = /^(x|y|depth) \((m|km)\)$/;
+  const names = texts.filter((t) => title.test(t.text)).map((t) => t.text.split(" ")[0]);
+  if (new Set(names).size !== names.length) problems.push(`an axis named twice: ${names}`);
+  if (names.length < 2) problems.push(`axes named: ${names}`);
+  for (const t of texts) {
+    if (!title.test(t.text) && !/^−?\d+(\.\d+)?$/.test(t.text)) problems.push(`the label "${t.text}" isn't a number`);
+    const b = t.box;
+    if (b.left < 0 || b.top < 0 || b.right > width || b.bottom > height) problems.push(`"${t.text}" is off the canvas`);
+  }
+  const near = (a, b) => a.left < b.right + 1 && b.left < a.right + 1 && a.top < b.bottom + 1 && b.top < a.bottom + 1;
+  for (const [i, a] of texts.entries()) {
+    for (const b of texts.slice(i + 1)) if (near(a.box, b.box)) problems.push(`"${a.text}" touches "${b.text}"`);
+  }
+  return problems;
+}
+
+test("in 3D each axis is named along its edge, its labels apart and on the canvas, however the box is turned", SLOW, async () => {
+  for (const [name, context] of [
+    ["laptop", {}],
+    ["phone", { ...lib.playwright().devices["iPhone 13"], deviceScaleFactor: 1 }],
+  ]) {
+    await withPage(`box-axes-${name}`, { context, prepare: (page) => page.addInitScript(recordDrawing) }, async (page) => {
+      await lib.waitReady(page);
+      const mark = await lib.statusMark(page);
+      await lib.applyConfig(page, tiny);
+      await lib.waitStatus(page, "Ready to run", { since: mark });
+      await page.click("#tab-run");
+      await page.click('label:has(> input[name="plane"][value="3d"])');
+      await lib.waitUntil(page, "the 3D view", () => / on slices through /.test(document.querySelector("#section-title").textContent));
+      await page.focus("#section");
+      const size = await page.$eval("#section", (c) => [c.getBoundingClientRect().width, c.getBoundingClientRect().height]);
+      // From the start, then turned round in steps of 45°, then from high above and from below.
+      const turns = [[], ...Array(7).fill(Array(9).fill("ArrowLeft")), Array(8).fill("ArrowDown"), Array(18).fill("ArrowUp")];
+      for (const [i, keys] of turns.entries()) {
+        for (const key of keys) await page.keyboard.press(key);
+        await lib.sleep(120);
+        const texts = (await drawn(page, "section")).filter((d) => d.kind === "text");
+        assert.deepEqual(boxAxesProblems(texts, size), [], `${name}, turn ${i}`);
+      }
+      // The readout, wider in 3D than either side of the pointer on a phone, stays on the
+      // picture wherever the pointer is over the box.
+      await page.keyboard.press("Home");
+      await page.locator("#section").scrollIntoViewIfNeeded();
+      const canvas = await page.$eval("#section", (c) => c.getBoundingClientRect().toJSON());
+      let shown = 0;
+      const steps = (n) => Array.from({ length: n }, (_, i) => (i + 0.5) / n);
+      for (const fx of steps(9)) {
+        for (const fy of steps(7)) {
+          await page.mouse.move(canvas.x + canvas.width * fx, canvas.y + canvas.height * fy);
+          await lib.sleep(40);
+          const out = await page.$eval("#readout", (o) => (o.hidden ? null : o.getBoundingClientRect().toJSON()));
+          if (!out) continue;
+          shown += 1;
+          const inside = out.left >= canvas.left - 0.5 && out.right <= canvas.right + 0.5 && out.top >= canvas.top - 0.5 && out.bottom <= canvas.bottom + 0.5;
+          assert.ok(inside, `${name}: the readout at ${fx}, ${fy} is off the picture: ${JSON.stringify(out)} in ${JSON.stringify(canvas)}`);
+        }
+      }
+      assert.ok(shown >= 10, `${name}: the readout showed over ${shown} points of 63`);
+    });
+  }
+});
 
 test("a first look says what the picture is: the example and its field in words, and its time", SLOW, () =>
   withPage("first-words", {}, async (page) => {
@@ -393,22 +460,33 @@ test("on a phone the first screen says what to look for, under the picture", SLO
   }),
 );
 
-test("on a laptop's screen the gather starts on the first screen, under the section", SLOW, async () => {
-  // The 2D explosion's gather, as it plays by itself (its scale and key under the section):
-  // its hyperbola from 0.1 s at the middle, over 0.6 s; 30% of the canvas shows its top.
+test("on a laptop's screen the gather is on the first screen, beside the section", SLOW, async () => {
+  // The 2D explosion's gather, as it plays by itself: wholly on the first screen, its axis
+  // the receivers' offset from the source. Narrower, it goes under the section, and starts
+  // on the first screen (30% of it there).
   for (const viewport of [
     { width: 1440, height: 900 },
     { width: 1366, height: 768 },
+    { width: 1100, height: 800 },
   ]) {
-    await withPage(`gather-fold-${viewport.width}`, { viewport, autoplay: true }, async (page) => {
+    await withPage(`gather-fold-${viewport.width}`, { viewport, autoplay: true, prepare: (page) => page.addInitScript(recordDrawing) }, async (page) => {
       await lib.waitReady(page);
       await lib.waitUntil(page, "the scale and key", () => !document.querySelector("#section-legend").hidden && !document.querySelector("#key").hidden);
-      const gather = await box(page, "#gather");
-      const shown = (viewport.height - gather.top) / gather.height;
-      assert.ok(shown >= 0.3, `${(100 * shown).toFixed(0)}% of the gather is on the first screen at ${viewport.width} × ${viewport.height}`);
-      // The section still the larger: most of the first screen's height.
-      const section = await box(page, "#section");
-      assert.ok(section.height >= 0.5 * viewport.height, `the section is ${section.height} px tall`);
+      await lib.waitUntil(page, "the gather's axes", () => (window.__drawn.gather ?? []).some((d) => d.rotated));
+      const [gather, section] = [await box(page, "#gather"), await box(page, "#section")];
+      const at = `at ${viewport.width} × ${viewport.height}`;
+      if (viewport.width >= 1200) {
+        assert.ok(gather.bottom <= viewport.height, `the gather ends at ${gather.bottom} ${at}`);
+        assert.ok(gather.left >= section.right, `the gather isn't beside the section ${at}`);
+        // The section still the larger.
+        assert.ok(section.width > gather.width, `the section is ${section.width} px wide, the gather ${gather.width}`);
+      } else {
+        const shown = (viewport.height - gather.top) / gather.height;
+        assert.ok(shown >= 0.3, `${(100 * shown).toFixed(0)}% of the gather is on the first screen ${at}`);
+        assert.ok(gather.top >= section.bottom, `the gather isn't under the section ${at}`);
+      }
+      const texts = (await drawn(page, "gather")).filter((d) => d.kind === "text").map((d) => d.text);
+      assert.ok(texts.includes("offset (m)"), `the gather's axes read ${JSON.stringify(texts)}`);
     });
   }
 });

@@ -74,6 +74,42 @@ export function formatLength(m) {
   return Math.abs(m) >= 2000 ? `${+(m / 1000).toFixed(2)} km` : `${+m.toFixed(1)} m`;
 }
 
+/// Puts `value` in `map` under `key` as its newest entry, or makes the entry there the newest
+/// (`value` undefined), and drops the oldest past `limit`: a cache of the last few used.
+export function remember(map, key, value, limit) {
+  const kept = value === undefined ? map.get(key) : value;
+  if (kept === undefined) return;
+  map.delete(key);
+  map.set(key, kept);
+  for (const old of map.keys()) {
+    if (map.size <= limit) break;
+    map.delete(old);
+  }
+}
+
+/// The value of a row-major `width` × `height` grid at (x, y) in nodes, fractional, bilinear
+/// between the four nodes around it as the section is drawn (field-view.js), clamped to the
+/// grid; an axis one node long is not interpolated.
+export function bilinearAt(values, width, height, x, y) {
+  const corner = (p, n) => Math.min(Math.max(Math.floor(p), 0), Math.max(n - 2, 0));
+  x = Math.min(Math.max(x, 0), width - 1);
+  y = Math.min(Math.max(y, 0), height - 1);
+  const [i, j] = [corner(x, width), corner(y, height)];
+  const [i1, j1] = [Math.min(i + 1, width - 1), Math.min(j + 1, height - 1)];
+  const [fx, fy] = [x - i, y - j];
+  const at = (a, b) => values[b * width + a];
+  const top = at(i, j) * (1 - fx) + at(i1, j) * fx;
+  const bottom = at(i, j1) * (1 - fx) + at(i1, j1) * fx;
+  return top * (1 - fy) + bottom * fy;
+}
+
+/// The value of the node nearest (x, y) in a row-major `width` × `height` grid.
+export function nearestAt(values, width, height, x, y) {
+  const i = Math.min(Math.max(Math.round(x), 0), width - 1);
+  const j = Math.min(Math.max(Math.round(y), 0), height - 1);
+  return values[j * width + i];
+}
+
 export function formatValue(v) {
   if (!(v > 0)) return "0";
   return v >= 0.01 && v < 1e4 ? v.toPrecision(2) : v.toExponential(1);

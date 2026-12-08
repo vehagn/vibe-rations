@@ -18,7 +18,7 @@ use std::path::{Path, PathBuf};
 
 use serde_json::json;
 use vibe_rations::config::{Config, Parameter};
-use vibe_rations::inversion::{Curvature, Inversion, Observed, shared_operator};
+use vibe_rations::inversion::{Compute, Curvature, Inversion, Observed, shared_operator};
 use vibe_rations::maths;
 use vibe_rations::model::Model;
 use vibe_rations::npy;
@@ -148,7 +148,14 @@ fn setup() -> Setup {
 
 fn inversion(s: &Setup) -> Inversion {
     let settings = s.config.inversion.clone().unwrap();
-    Inversion::new(&s.config, s.start.clone(), s.observed.clone(), &settings).unwrap()
+    Inversion::new(
+        &s.config,
+        s.start.clone(),
+        s.observed.clone(),
+        &settings,
+        Compute::Cpu,
+    )
+    .unwrap()
 }
 
 /// A Gaussian change of v_s at (x, z), as relative unknowns.
@@ -266,7 +273,7 @@ fn contributions() {
     let mut steps = serde_json::Map::new();
     let mut lbfgs = first;
     let it = lbfgs.iterate().unwrap().expect("a step down the gradient");
-    write("step_gradient", &vs_change(&s.start, &lbfgs.model));
+    write("step_gradient", &vs_change(&s.start, lbfgs.model()));
     steps.insert(
         "gradient".into(),
         json!({"misfit": it.misfit / misfit, "trials": it.trials, "products": 0}),
@@ -281,7 +288,10 @@ fn contributions() {
             .newton_iterate(curvature, PRODUCTS, TOLERANCE)
             .unwrap();
         let it = it.expect("a Newton step that lowers the misfit");
-        write(&format!("step_{name}"), &vs_change(&s.start, &newton.model));
+        write(
+            &format!("step_{name}"),
+            &vs_change(&s.start, newton.model()),
+        );
         println!(
             "{name}: misfit {:.4} of the start's, {} products, residual {:.3}, negative \
              curvature {}",

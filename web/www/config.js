@@ -213,16 +213,36 @@ export const sizeOf = (text) => JSON.parse(wasm.sizeOf(text));
 /// to follow (`${t.si}m/s` gives "−92.5 nm/s", "0 m/s").
 export const ticks = (clip, scale) => JSON.parse(wasm.ticks(clip, scale));
 
+/// `v` with three significant digits and an SI prefix, then a space for the unit to follow:
+/// "−3.21 µ" (then "m/s"), as the colour bar's ticks have it.
+export const withPrefix = (v) => wasm.withPrefix(v);
+
 /// The colour maps sections, gathers and an inversion's signed pictures can be drawn in:
 /// [{name, faster, zero, unrecorded}], "classic" (blue, white, red, the default: light pages),
 /// "dark" (its zero the dark panel's colour) and "grey"; `faster` says whether faster rock shows
 /// "darker" or "lighter" under a section, `zero` and `unrecorded` (a gather's samples not
-/// recorded yet) are [r, g, b]. The solver's `section`, `gather` and `picture` take the name
+/// recorded yet) are [r, g, b], and `underlay` how the model under a section changes its
+/// lightness (`image::Map::underlay`: negative darkens faster rock). The solver's `section`, `gather` and `picture` take the name
 /// as their last argument, and the server's pictures as `?map=`.
 export const colourMaps = () => JSON.parse(wasm.colourMaps());
 
 /// The map's 256 colours from -1 to +1 as RGBA bytes (a Uint8Array of 1024): its colour bar.
 export const lut = (name) => wasm.lut(name);
+
+/// A section's raw values coloured as the solver colours them (`view::colour_section`), the
+/// model's shade under them (null for none: a shade of 1 lifts nothing), as a frame
+/// {width, height, rgba} scaled up for the screen as the solver's pictures were: the page's
+/// picture where WebGL2 isn't there, the same colours as the WebGL2 one at its nodes.
+export function colourSection(values, width, height, shade, clip, map) {
+  const frame = guarded(() =>
+    wasm.colourSection(values, width, height, shade ?? new Float32Array(width * height).fill(1), clip, map),
+  );
+  try {
+    return { width: frame.width, height: frame.height, rgba: frame.take_rgba() };
+  } finally {
+    frame.free();
+  }
+}
 
 /// {start, truth}: the two configurations of an inversion of synthetic data.
 export const synthetic = (text, truth, observed) => JSON.parse(wasm.synthetic(text, truth, observed));

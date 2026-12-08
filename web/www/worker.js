@@ -1,9 +1,12 @@
-// Runs the solver off the main thread. The page sends it a configuration and view settings;
-// it steps the simulation in chunks and sends back a picture of the section and of the gather
-// after each chunk, so the page stays responsive and pausing is immediate. An inversion goes a
-// unit at a time instead (a shot of observed traces, the start, an iteration), each sending
-// its status and a picture. When what works is scheduler.js's; this file loads the
-// WebAssembly and gets model files (files.js).
+// Runs the solver off the main thread. The page sends it a configuration and what to show;
+// it steps the simulation in chunks and sends back the section's values and the gather's
+// traces after each chunk, which the page colours, so the page stays responsive and pausing
+// is immediate. An inversion goes a unit at a time instead (a shot of observed traces, the
+// start, an iteration), each sending its status and a picture. When what works is
+// scheduler.js's; this file loads the WebAssembly and gets model files (files.js). The
+// messages: protocol.js.
+//
+// @implements {import("./protocol.js").Solver} (to the page, as a Worker)
 
 import { files } from "./files.js";
 import { Scheduler } from "./scheduler.js";
@@ -28,7 +31,7 @@ async function modelFiles({ Simulator, ModelFiles }, toml) {
   }
 }
 
-/// A Frame's pixels, taken at once, as an ImageBitmap the page can draw.
+/// An inversion's Frame's pixels, taken at once, as an ImageBitmap the page can draw.
 function picture(f) {
   const { width, height } = f;
   const pixels = new Uint8ClampedArray(f.take_rgba().buffer);

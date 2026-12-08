@@ -9,6 +9,7 @@ use crate::image::{Section, write_section};
 use crate::npy;
 use crate::receiver::Component;
 use crate::solver::Solver;
+use rayon::prelude::*;
 
 #[derive(Clone, Debug)]
 pub struct Snapshot {
@@ -37,10 +38,22 @@ impl Snapshot {
         }
     }
 
+    /// The shape [`Snapshot::capture`] gives: (rows, columns) for a section, (nz, ny, nx) for
+    /// a volume.
+    pub fn shape(&self, solver: &Solver) -> Vec<usize> {
+        let [nx, ny, nz] = solver.grid().n;
+        match self.plane {
+            PlaneKind::Xy => vec![ny, nx],
+            PlaneKind::Xz => vec![nz, nx],
+            PlaneKind::Yz => vec![nz, ny],
+            PlaneKind::Volume => vec![nz, ny, nx],
+        }
+    }
+
     /// The nodes of the section, row by row from the top, as (width, height) and a function
     /// from (column, row) to node; for a volume, the whole grid with x fastest.
-    fn nodes(&self, solver: &Solver) -> (Vec<usize>, Vec<[usize; 3]>) {
-        let [nx, ny, nz] = solver.grid.n;
+    pub(crate) fn nodes(&self, solver: &Solver) -> (Vec<usize>, Vec<[usize; 3]>) {
+        let [nx, ny, nz] = solver.grid().n;
         let c = self.index;
         let (shape, nodes): (Vec<usize>, Vec<[usize; 3]>) = match self.plane {
             PlaneKind::Xy => (
@@ -68,14 +81,11 @@ impl Snapshot {
     /// The snapshot of the wavefield now.
     pub fn capture(&self, solver: &Solver) -> Capture {
         let (shape, nodes) = self.nodes(solver);
-        let values = nodes
-            .iter()
-            .map(|&n| solver.sample(self.component, n))
-            .collect();
+        let (_, values) = node_values(solver, self.component, self.plane, self.index);
         Capture {
             shape,
             values,
-            shade: shade(solver, &nodes),
+            shade: shade(solver, &nodes, solver.model().vp_range()),
         }
     }
 
@@ -128,7 +138,7 @@ impl Capture {
 /// source with a non-zero final moment leaves at its node): the 99.5th percentile of the
 /// magnitudes, but at least 1e-4 of the largest, for when the wavefield covers almost none of
 /// the section yet.
-fn robust_clip(values: &[f32]) -> f32 {
+pub fn robust_clip(values: &[f32]) -> f32 {
     if values.is_empty() {
         return 1.0;
     }
@@ -149,19 +159,148 @@ pub const FASTER_DARKER: f64 = 0.3;
 /// The absorbing layers' shade, times the rock's.
 pub const LAYER_SHADE: f64 = 0.85;
 
+/// The values of `component` on the nodes of `plane` through node `index` along its normal,
+/// row by row from the top (smallest y or z) as [`Snapshot::capture`] shapes them, or on every
+/// node for a volume: each value what [`Solver::sample`] reads at its node, bit for bit, but
+/// from weights worked out once per row and column rather than an operator built per node
+/// (27–29 ms for a section of 200 × 150 nodes that way; the weights depend on a node's place
+/// along each axis alone).
+pub fn node_values(
+    solver: &Solver,
+    component: Component,
+    plane: PlaneKind,
+    index: usize,
+) -> (Vec<usize>, Vec<f32>) {
+    let g = solver.grid();
+    let [nx, ny, nz] = g.n;
+    // The nodes along each axis: all of them, or the plane's one along its normal; and, for a
+    // section, which axes run across it and down it.
+    let along = |a: usize| -> Vec<usize> {
+        if plane.normal() == Some(a) {
+            vec![index]
+        } else {
+            (0..g.n[a]).collect()
+        }
+    };
+    let coords: [Vec<usize>; 3] = std::array::from_fn(along);
+    let (shape, across, down) = match plane {
+        PlaneKind::Xy => (vec![ny, nx], 0, 1),
+        PlaneKind::Xz => (vec![nz, nx], 0, 2),
+        PlaneKind::Yz => (vec![nz, ny], 1, 2),
+        PlaneKind::Volume => (vec![nz, ny, nx], 0, 1),
+    };
+    // Pressure is -(σxx + σyy + σzz)/3, as `Solver::receiver_op` reads it.
+    let scale: f32 = if component == Component::P {
+        -1.0 / 3.0
+    } else {
+        1.0
+    };
+    // Each field's weights at each node along each axis (`Solver::field_weights`' factors).
+    type Weights = Vec<Vec<(usize, f32)>>;
+    let fields: Vec<(&[f32], [Weights; 3])> = component
+        .fields()
+        .iter()
+        .map(|&f| {
+            let (shift, parity) = f.lattice();
+            let weights = std::array::from_fn(|a| {
+                coords[a]
+                    .iter()
+                    .map(|&m| {
+                        let p = if a == 2 { parity } else { 1.0 };
+                        solver.axis_weights(a, m as f64, shift[a], p)
+                    })
+                    .collect()
+            });
+            (solver.fields.get(f), weights)
+        })
+        .collect();
+    // The value at the node whose place in `coords` is `at`: the terms in `PointOp`'s order
+    // (field, then x, y and z) and summed as it sums them, so the value is the same to the bit.
+    let sample = |at: [usize; 3]| -> f32 {
+        fields
+            .iter()
+            .flat_map(|(field, w)| {
+                let (ax, ay, az) = (&w[0][at[0]], &w[1][at[1]], &w[2][at[2]]);
+                ax.iter().flat_map(move |&(i, wx)| {
+                    ay.iter().flat_map(move |&(j, wy)| {
+                        az.iter()
+                            .map(move |&(k, wz)| wx * wy * wz * scale * field[g.idx(i, j, k)])
+                    })
+                })
+            })
+            .sum()
+    };
+    let width = coords[across].len();
+    let rows = coords[down].len();
+    let mut values = vec![0.0f32; shape.iter().product()];
+    // A row at a time, each row along `across`; a volume's rows go down y within each plane of z.
+    values
+        .par_chunks_mut(width.max(1))
+        .enumerate()
+        .for_each(|(r, row)| {
+            for (c, v) in row.iter_mut().enumerate() {
+                let mut at = [0; 3];
+                at[across] = c;
+                if plane == PlaneKind::Volume {
+                    at[1] = r % rows;
+                    at[2] = r / rows;
+                } else {
+                    at[down] = r;
+                }
+                *v = sample(at);
+            }
+        });
+    (shape, values)
+}
+
+/// The model's vp on the nodes of `plane` through node `index`, as [`node_values`] lays them
+/// out: what a section's picture is drawn over.
+pub fn node_vp(solver: &Solver, plane: PlaneKind, index: usize) -> Vec<f32> {
+    let g = solver.grid();
+    let (_, nodes) = Snapshot {
+        component: Component::Vz,
+        plane,
+        index,
+        every: 1,
+        png: false,
+        npy: false,
+        clip: None,
+    }
+    .nodes(solver);
+    nodes
+        .iter()
+        .map(|&[i, j, k]| solver.model().vp[g.interior_idx(i, j, k)])
+        .collect()
+}
+
+/// The shades of grey under a section (as [`Capture::shade`]) on the nodes of `plane` through
+/// node `index`, the model's vp spanning `range`.
+pub fn node_shade(solver: &Solver, plane: PlaneKind, index: usize, range: [f64; 2]) -> Vec<f32> {
+    let snapshot = Snapshot {
+        component: Component::Vz,
+        plane,
+        index,
+        every: 1,
+        png: false,
+        npy: false,
+        clip: None,
+    };
+    shade(solver, &snapshot.nodes(solver).1, range)
+}
+
 /// Shades of grey for the model under a section: faster rock darker, absorbing layers darker
-/// still.
-fn shade(solver: &Solver, nodes: &[[usize; 3]]) -> Vec<f32> {
-    let g = solver.grid;
-    let [lo, hi] = solver.model.vp_range();
+/// still, between the slowest and fastest vp, `range`.
+fn shade(solver: &Solver, nodes: &[[usize; 3]], range: [f64; 2]) -> Vec<f32> {
+    let g = solver.grid();
+    let [lo, hi] = range;
     let span = (hi - lo).max(1e-9);
     nodes
         .iter()
         .map(|&[i, j, k]| {
-            let vp = solver.model.vp[g.interior_idx(i, j, k)] as f64;
+            let vp = solver.model().vp[g.interior_idx(i, j, k)] as f64;
             let in_pml = [i, j, k]
                 .iter()
-                .zip(&solver.cpml)
+                .zip(solver.cpml())
                 .any(|(&n, c)| c.slab(n).is_some());
             let s = 1.0 - FASTER_DARKER * (vp - lo) / span;
             (if in_pml { LAYER_SHADE * s } else { s }) as f32
@@ -199,6 +338,90 @@ mod tests {
             npy: true,
             clip: None,
         }
+    }
+
+    /// A solver whose every array holds made-up values, different everywhere (halo included),
+    /// so that a value read with any wrong weight or from any wrong place shows.
+    fn scrambled(grid: Grid, free_surface: bool, slope: bool) -> Solver {
+        let mut s = testing::solver(grid, 3, free_surface).with_surface_slope(slope);
+        let mut seed = 0x2545_f491_4f6c_dd1du64;
+        for array in s.fields.arrays_mut() {
+            for v in array.iter_mut() {
+                seed ^= seed << 13;
+                seed ^= seed >> 7;
+                seed ^= seed << 17;
+                *v = (seed >> 40) as f32 / (1u64 << 24) as f32 - 0.5;
+            }
+        }
+        s
+    }
+
+    /// The values a node at a time, as a receiver reads each.
+    fn sampled(solver: &Solver, component: Component, plane: PlaneKind, index: usize) -> Vec<f32> {
+        let snap = Snapshot {
+            component,
+            ..snapshot(plane, index)
+        };
+        let (_, nodes) = snap.nodes(solver);
+        nodes.iter().map(|&n| solver.sample(component, n)).collect()
+    }
+
+    /// Every component on every plane (and the volume) of 3D and 2D grids, with and without a
+    /// free surface and its slope, is what a receiver at each node reads, bit for bit, and
+    /// shaped as before.
+    #[test]
+    fn node_values_are_what_receivers_read() {
+        for (n, free, slope) in [
+            ([9, 8, 10], false, false),
+            ([9, 8, 10], true, false),
+            ([9, 8, 10], true, true),
+            ([11, 1, 9], true, false),
+            ([11, 1, 9], false, false),
+        ] {
+            let s = scrambled(Grid::new(n, [10.0; 3]), free, slope);
+            for component in [Component::Vx, Component::Vy, Component::Vz, Component::P] {
+                for (plane, index) in [
+                    (PlaneKind::Xy, 0),
+                    (PlaneKind::Xy, n[2] - 1),
+                    (PlaneKind::Xz, n[1] / 2),
+                    (PlaneKind::Yz, 0),
+                    (PlaneKind::Yz, 4),
+                    (PlaneKind::Volume, 0),
+                ] {
+                    let (shape, got) = node_values(&s, component, plane, index);
+                    let want = sampled(&s, component, plane, index);
+                    let (expected_shape, _) = snapshot(plane, index).nodes(&s);
+                    assert_eq!(shape, expected_shape, "{n:?} {plane:?}");
+                    assert_eq!(got.len(), want.len());
+                    for (m, (a, b)) in got.iter().zip(&want).enumerate() {
+                        assert_eq!(
+                            a.to_bits(),
+                            b.to_bits(),
+                            "{component:?} on {plane:?} {index} of {n:?} (free surface {free}, slope {slope}) at {m}: {a} against {b}"
+                        );
+                    }
+                }
+            }
+        }
+    }
+
+    /// The model under a section: vp at each node, and the shade a capture has.
+    #[test]
+    fn node_vp_and_shade_follow_the_capture() {
+        let g = Grid::new([9, 8, 10], [10.0; 3]);
+        let mut s = testing::solver(g, 3, true);
+        for (m, v) in s.model_mut().vp.iter_mut().enumerate() {
+            *v = 2000.0 + m as f32;
+        }
+        let snap = snapshot(PlaneKind::Xz, 3);
+        let capture = snap.capture(&s);
+        assert_eq!(
+            node_shade(&s, PlaneKind::Xz, 3, s.model().vp_range()),
+            capture.shade
+        );
+        let vp = node_vp(&s, PlaneKind::Xz, 3);
+        // Row 2 (z = 2), column 5 (x = 5) of the section through y = 3.
+        assert_eq!(vp[2 * 9 + 5], 2000.0 + g.interior_idx(5, 3, 2) as f32);
     }
 
     #[test]

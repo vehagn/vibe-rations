@@ -217,7 +217,7 @@ fn run(wave: Wave, h: f64, scheme: Scheme, exact_residual: bool) -> Outcome {
     let exact_residual: Vec<f64> = residual.iter().map(|&r| r as f64).collect();
     let residual_error = misfit(&recorded_residual, &exact_residual);
 
-    let grid = sim.solver.grid;
+    let grid = sim.solver.grid();
     let interior = sim.solver.interior();
     let g = &result.gradient;
     let m = medium();
