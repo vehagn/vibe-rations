@@ -21,6 +21,7 @@ opens a shell there instead.
 | `just test` | Everything | ~3 min |
 | `just accuracy [name]` | The stencil order and time step study, Lamb's problem on finer grids, and the free surface's excess by frequency and depth (prints tables) | ~11 min |
 | `just interfaces` | The interface study: plane waves at a planar interface, by its position between nodes, the layers' sampling and the order | ~3 min |
+| `just staircase [name]` | The staircase study: dipping interfaces, the Hessian study's disk and Marmousi2 at the nodes, by MLAA, by cell shares and band-limited, against finer grids (`STAIRCASE_CONTRAST`, `STAIRCASE_DIPS` for some cases; runs kept in `out/staircase/runs`) | ~3.5 h |
 | `just verification [name]` | The report's verification studies: closed forms, convergence in space and time, dispersion, stability, energy, the layers (tables into `out/report/<study>/`; `just report-run verification` makes the report's data) | ~1 h, most under 5 min each |
 | `just study [name]` | The inversion study: misfits, stages and preconditioning on small surveys | ~30 min |
 | `just drift` | How far the rebuilt forward wavefield drifts, from the band (`gradient --reconstruct`) and inside a surface (`--surface`) | ~20 min |
@@ -167,6 +168,9 @@ tests/
                  excess by frequency and depth (ignored; `just accuracy`)
   interfaces.rs  plane waves at a planar interface, by position, sampling and order (ignored;
                  `just interfaces`)
+  staircase.rs   dipping interfaces, a disk and Marmousi2's section put on the nodes at the
+                 nodes, by MLAA (`staircase/mlaa.rs`, after the maintainer's 2018 code), by cell
+                 shares and band-limited, against finer grids (ignored; `just staircase`)
   inversion_study.rs  misfits, stages and preconditioning on small surveys (ignored; `just study`)
   reconstruction.rs  the rebuilt wavefield's drift, from the band and inside a surface
                  (ignored; `just drift`)
@@ -317,6 +321,26 @@ doesn't show.
   do, whichever end the receivers are listed from; receivers not evenly along one line keep
   their numbers. (6) Under AGC the precursors before the first arrival filled the gather at
   full colour: the RMS is floored at 1e-2 of the largest trace's.
+- **Dipping interfaces and MLAA** (`tests/staircase.rs`, `just staircase`; the log's
+  "Dipping interfaces and MLAA", 2026-12-05). The maintainer's 2018 MLAA
+  (<https://github.com/vehagn/mlaa>, `tests/staircase/mlaa.rs`) smooths a model given cell by
+  cell where its edges slope. Measured in 2D against grids 8 times finer, it helps only
+  dips below about 10°, whose steps ($1/\tan\theta$ cells) are a wavelength long or more and
+  each diffract, and only without the 2018 code's limit of five cells a step: there it
+  brings the stairs' error to the exact cell shares' (24% to 9% on 10 m, 5–12% to 3.3–3.5%
+  on 5 m), where the limit leaves the stairs as they are. It changes nothing elsewhere, and
+  on 5 m from 10° or at 45° makes things a little worse; on Marmousi2 sampled at the nodes it
+  wins back a tenth of what cell averages give. So it is not in the solver: where the
+  geometry is known the band-limited step is the best at every dip (28–78% below the stairs
+  on 10 m, 31–46% below MLAA at shallow dips), and where a model is finer than the grid
+  `extrude`'s averages are. **Spheres are still sampled at the nodes**: band-limiting
+  their edge would cut a sphere's scattered-field error 2.5–13 times (the disk), which waits
+  for the report's rerun. How to measure such things, learnt here: step every grid of a case
+  at the finest one's time step with the time error kept, so time error is common; compare
+  scattered fields (each run less the background on the same grid), so the direct wave's
+  error drops out; and take the band-limited step as the fine reference, not cell shares,
+  whose error depends on where the interface falls between the nodes and so converges
+  unevenly (flat, against themselves at 1.25 m: 7.6, 2.2 and 1.4% at 10, 5 and 2.5 m).
 
 - **Releases** (`just release <version>`, `.github/workflows/publish.yaml`, 2026-12-04),
   after the maintainer's Innby: on the host, from `main` as it is on GitHub (a commit of
