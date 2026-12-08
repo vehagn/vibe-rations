@@ -471,7 +471,7 @@ impl Run {
         let result = v.advance(*chunk, snapshots);
         let seconds = start.elapsed().as_secs_f64();
         if let Ok(taken) = result {
-            work.0 += taken as f64 * v.sim.solver.grid.interior_len() as f64;
+            work.0 += taken as f64 * v.sim.solver.grid().interior_len() as f64;
             work.1 += seconds;
         }
         let target = if headless && !watched {
@@ -491,7 +491,7 @@ impl Run {
         let mut sh = self.shared();
         let status = &mut sh.status;
         status.step = v.sim.solver.step;
-        status.time = v.sim.solver.step as f64 * v.sim.solver.dt;
+        status.time = v.sim.solver.step as f64 * v.sim.solver.dt();
         status.speed = if work.1 > 0.0 {
             work.0 / work.1 / 1e6
         } else {

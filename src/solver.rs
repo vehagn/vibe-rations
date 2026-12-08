@@ -326,27 +326,29 @@ impl State {
     }
 }
 
-/// The wavefield and everything needed to advance it.
+/// The wavefield and everything needed to advance it. What it was set up with (the grid, time
+/// step, model, material, layers and stencil) is read through its methods and changes only
+/// through them, since the update loops' blocks and the layers' memory are made from it.
 pub struct Solver {
-    pub grid: Grid,
-    pub dt: f64,
-    pub free_surface: bool,
-    pub model: Model,
-    pub material: Material,
+    grid: Grid,
+    dt: f64,
+    free_surface: bool,
+    model: Model,
+    material: Material,
     pub fields: Fields,
     /// The layers along x, y and z.
-    pub cpml: [CpmlAxis; 3],
+    cpml: [CpmlAxis; 3],
     /// CPML memory per axis, for the derivatives of stress (velocity update) and of
     /// velocity (stress update). See [`Outputs::row`] for the layout.
     psi_v: [Vec<f32>; 3],
     psi_s: [Vec<f32>; 3],
     /// The spatial derivative operator.
-    pub stencil: Stencil,
+    stencil: Stencil,
     /// Factors along x, y and z for the plain damping inside the side layers, if any.
     sponge: Option<[Vec<f32>; 3]>,
     /// Whether point operators continue evenly mirrored fields above a free surface with their
     /// slope ([`Solver::continue_with_slope`]); off, they read them as mirrored.
-    pub surface_slope: bool,
+    surface_slope: bool,
     /// Steps taken.
     pub step: usize,
     /// The compiled update loops it runs, which this CPU can ([`Solver::set_kernels`]).
@@ -356,6 +358,54 @@ pub struct Solver {
 }
 
 impl Solver {
+    /// The grid it steps.
+    pub fn grid(&self) -> Grid {
+        self.grid
+    }
+
+    /// The time step, s.
+    pub fn dt(&self) -> f64 {
+        self.dt
+    }
+
+    /// Whether the top is a free surface.
+    pub fn free_surface(&self) -> bool {
+        self.free_surface
+    }
+
+    /// The model it was set up with.
+    pub fn model(&self) -> &Model {
+        &self.model
+    }
+
+    /// The model, to change in a test that reads it alone: the material, time step and layers
+    /// stay as they were set up.
+    #[cfg(test)]
+    pub(crate) fn model_mut(&mut self) -> &mut Model {
+        &mut self.model
+    }
+
+    /// The material the updates apply: the model at the staggered positions, times dt.
+    pub fn material(&self) -> &Material {
+        &self.material
+    }
+
+    /// The layers along x, y and z.
+    pub fn cpml(&self) -> &[CpmlAxis; 3] {
+        &self.cpml
+    }
+
+    /// The spatial derivative operator.
+    pub fn stencil(&self) -> &Stencil {
+        &self.stencil
+    }
+
+    /// Whether point operators continue evenly mirrored fields above a free surface with their
+    /// slope ([`Solver::with_surface_slope`]).
+    pub fn surface_slope(&self) -> bool {
+        self.surface_slope
+    }
+
     /// A solver at rest. Layers `pml_width` nodes thick line every side but the top when
     /// there is a free surface ([`layer_widths`]).
     pub fn new(

@@ -38,6 +38,7 @@ use crate::model::Model;
 use crate::npy;
 use crate::shots::{Pace, ShotGradient, Worker, spread};
 use crate::simulation::{Simulation, stable_dt, timing};
+use crate::solver::Solver;
 
 /// The limited-memory BFGS approximation of the inverse Hessian: the last few changes of the
 /// unknowns (s) and of the gradient (y).
@@ -555,9 +556,9 @@ pub enum Compute {
 }
 
 pub struct Inversion {
-    pub shots: Vec<Shot>,
+    shots: Vec<Shot>,
     /// The model as it now stands.
-    pub model: Model,
+    model: Model,
     start: Model,
     /// The inverted parameters and, for each, the nodes (interior indices) it may change at.
     free: Vec<(Parameter, Vec<usize>)>,
@@ -569,7 +570,7 @@ pub struct Inversion {
     /// The sources' dominant frequency, Hz: the phase misfit's scale on unfiltered traces.
     source_frequency: f64,
     /// The misfit at the start of each stage begun, as that stage measures it.
-    pub stage_misfits: Vec<f64>,
+    stage_misfits: Vec<f64>,
     settings: InversionConfig,
     /// The water level of the illumination, if the inversion divides by it.
     water_level: Option<f64>,
@@ -588,11 +589,11 @@ pub struct Inversion {
     misfit: f64,
     g: Vec<f64>,
     /// Iterations done.
-    pub iteration: usize,
-    pub history: Vec<Iteration>,
+    iteration: usize,
+    history: Vec<Iteration>,
     /// The most memory held at once so far, counted from the arrays
     /// ([`crate::memory::Plan::inversion_memory`] works it out beforehand).
-    pub memory_bytes: usize,
+    memory_bytes: usize,
     /// Where the runs step, and the device's name if not on the CPU.
     compute: Compute,
     device: Option<String>,
@@ -666,26 +667,32 @@ pub(crate) fn check_settings(
     Ok(stages)
 }
 
+/// Where an inversion's forward and gradient runs step: on `compute`, with `others` taking
+/// shots beside it, each the next shot whenever it is free ([`crate::shots`]). Every gradient
+/// run then replays checkpoints, and the results are those on `compute` alone, bit for bit,
+/// as far as the workers set runs up alike. The Hessian's products and probes and the
+/// receivers' runs stay on `compute`. The default is this machine's CPU alone.
+#[derive(Default)]
+pub struct Placement {
+    pub compute: Compute,
+    pub others: Vec<Worker>,
+}
+
+impl From<Compute> for Placement {
+    /// On `compute` alone.
+    fn from(compute: Compute) -> Self {
+        Self {
+            compute,
+            others: Vec::new(),
+        }
+    }
+}
+
 impl Inversion {
     /// Sets up an inversion from a configuration with an `[inversion]` section, its own
-    /// model to start from and the observed traces under `base`, as `invert` does.
-    pub fn from_config(cfg: &Config, base: &Path) -> Result<Self> {
-        Self::from_config_on(cfg, base, Compute::Cpu)
-    }
-
-    /// [`Inversion::from_config`], its runs stepping where `compute` says.
-    pub fn from_config_on(cfg: &Config, base: &Path, compute: Compute) -> Result<Self> {
-        Self::from_config_spread(cfg, base, compute, Vec::new())
-    }
-
-    /// [`Inversion::from_config_on`], with `others` taking shots of the forward and
-    /// gradient runs alongside `compute` ([`Inversion::new_spread`]).
-    pub fn from_config_spread(
-        cfg: &Config,
-        base: &Path,
-        compute: Compute,
-        others: Vec<Worker>,
-    ) -> Result<Self> {
+    /// model to start from and the observed traces under `base`, as `invert` does, its runs
+    /// stepping where `placement` says (a [`Compute`] alone, or a [`Placement`] with workers).
+    pub fn from_config(cfg: &Config, base: &Path, placement: impl Into<Placement>) -> Result<Self> {
         let settings = cfg
             .inversion
             .clone()
@@ -704,44 +711,20 @@ impl Inversion {
                 Observed::load(cfg, &shot)
             })
             .collect::<Result<Vec<_>>>()?;
-        Self::new_spread(cfg, model, observed, &settings, compute, others)
+        Self::new(cfg, model, observed, &settings, placement)
     }
 
     /// Sets up an inversion of `start` against `observed` traces, one set per source of `cfg`
-    /// (each source a shot).
+    /// (each source a shot), its runs stepping where `placement` says (a [`Compute`] alone,
+    /// or a [`Placement`] with workers).
     pub fn new(
         cfg: &Config,
         start: Model,
         observed: Vec<Observed>,
         settings: &InversionConfig,
+        placement: impl Into<Placement>,
     ) -> Result<Self> {
-        Self::new_on(cfg, start, observed, settings, Compute::Cpu)
-    }
-
-    /// [`Inversion::new`], its runs stepping where `compute` says.
-    pub fn new_on(
-        cfg: &Config,
-        start: Model,
-        observed: Vec<Observed>,
-        settings: &InversionConfig,
-        compute: Compute,
-    ) -> Result<Self> {
-        Self::new_spread(cfg, start, observed, settings, compute, Vec::new())
-    }
-
-    /// [`Inversion::new_on`], with `others` taking shots of the forward and gradient runs
-    /// alongside `compute`, each the next shot whenever it is free, every gradient run then
-    /// replaying checkpoints. The results are those on `compute` alone, bit for bit, as far
-    /// as the workers set runs up alike. The Hessian's products and probes and the
-    /// receivers' runs stay on `compute`.
-    pub fn new_spread(
-        cfg: &Config,
-        start: Model,
-        observed: Vec<Observed>,
-        settings: &InversionConfig,
-        compute: Compute,
-        others: Vec<Worker>,
-    ) -> Result<Self> {
+        let Placement { compute, others } = placement.into();
         // Open the device once first, so that a machine without one fails before the work.
         let device = match compute {
             Compute::Cpu => None,
@@ -756,153 +739,24 @@ impl Inversion {
         );
         let stages = check_settings(settings, cfg.sources.len())?;
 
-        // Hold the operator, the time step and the layers at the starting model's. Optimised
-        // coefficients follow the model's slowest wave unless pinned; pin them where the start
-        // puts them (the band is capped at 0.9π, which 2/0.9 points per wavelength gives).
-        let mut fixed = cfg.clone();
-        if cfg.scheme.coefficients == Coefficients::Optimised && cfg.scheme.optimised_for.is_none()
-        {
-            let unpinned = Simulation::with_model(cfg, start.clone())?;
-            fixed.scheme.optimised_for = Some(unpinned.info.points_per_wavelength.max(2.0 / 0.9));
-        }
-        let first = Simulation::with_model(&fixed, start.clone())?;
-        let dt = first.solver.dt;
-        fixed.time.dt = Some(dt);
-        fixed.time.courant = None;
-        fixed.boundary.pml_vp_max = Some(
-            cfg.boundary
-                .pml_vp_max
-                .unwrap_or_else(|| start.vp_range()[1]),
-        );
+        let (fixed, first) = fixed_operator(cfg, &start)?;
+        let dt = first.solver.dt();
         let source_frequency = Measure::source_frequency(cfg)?;
         let measure = Measure::of(&stages[0], settings, source_frequency);
-        let mut shots = Vec::with_capacity(cfg.sources.len());
-        for (s, observed) in observed.into_iter().enumerate() {
-            let config = fixed.shot(s)?;
-            let sim = Simulation::with_model(&config, start.clone())?;
-            let r = &sim.receivers;
-            observed.check(&sim).with_context(|| format!("shot {s}"))?;
-            let observed = Arc::new(observed.traces);
-            let (components, samples) = (r.components.clone(), r.samples);
-            let interval = sim.info.sample_interval;
-            let misfit = shot_misfit(
-                measure.clone(),
-                s,
-                &config,
-                &observed,
-                &components,
-                samples,
-                interval,
-            )
-            .with_context(|| format!("shot {s}"))?;
-            shots.push(Shot {
-                index: s,
-                config,
-                observed,
-                misfit,
-                components,
-                samples,
-                interval,
-            });
-        }
+        let shots = set_up_shots(&fixed, &start, observed, &measure)?;
         // Every stage's filter must suit the traces before the first one starts.
         for stage in &stages[1..] {
             shots[0].measured(Measure::of(stage, settings, source_frequency))?;
         }
 
-        // The nodes each parameter may change at.
-        let g = start.grid;
-        let [nx, ny, nz] = g.n;
-        let fixed_depth = settings.fixed_above.unwrap_or(f64::NEG_INFINITY);
-        let fixed_bottom = settings.fixed_below.unwrap_or(f64::INFINITY);
-        let mut free = Vec::new();
-        for &p in &settings.parameters {
-            let mut nodes = Vec::new();
-            for k in 0..nz {
-                let z = (k as f64) * g.h[2];
-                if z < fixed_depth || z >= fixed_bottom {
-                    continue;
-                }
-                for j in 0..ny {
-                    for i in 0..nx {
-                        let n = g.interior_idx(i, j, k);
-                        if !first.solver.in_layers([i, j, k])
-                            && !(p == Parameter::Vs && start.vs[n] == 0.0)
-                        {
-                            nodes.push(n);
-                        }
-                    }
-                }
-            }
-            ensure!(!nodes.is_empty(), "no node is free to change {}", p.name());
-            free.push((p, nodes));
-        }
+        let free = free_nodes(settings, &start, &first.solver)?;
 
         // Bounds; vp also below what the time step allows with this operator (with a margin
         // for rounding).
-        let vp_limit = 0.999 * stable_dt(&g, 1.0, &first.solver.stencil) / dt;
+        let vp_limit = 0.999 * stable_dt(&start.grid, 1.0, first.solver.stencil()) / dt;
         // Its memory would only add to the first gradient run's.
         drop(first);
-        let around = |range: [f64; 2]| [0.5 * range[0], 2.0 * range[1]];
-        let smallest_vs = start
-            .vs
-            .iter()
-            .filter(|&&v| v > 0.0)
-            .fold(f64::INFINITY, |m, &v| m.min(v as f64));
-        let mut bounds = Vec::with_capacity(free.len());
-        for (p, nodes) in &free {
-            let [lo, hi] = match p {
-                Parameter::Vp => settings
-                    .vp_range
-                    .unwrap_or_else(|| around(start.vp_range())),
-                Parameter::Vs => settings
-                    .vs_range
-                    .unwrap_or_else(|| [0.5 * smallest_vs, 2.0 * start.vs_range()[1]]),
-                Parameter::Rho => settings
-                    .rho_range
-                    .unwrap_or_else(|| around(start.rho_range())),
-            };
-            ensure!(
-                lo >= 0.0 && lo < hi,
-                "the {} range [{lo}, {hi}] is empty",
-                p.name()
-            );
-            let hi = if *p == Parameter::Vp {
-                ensure!(
-                    lo < vp_limit,
-                    "vp_range starts at {lo} m/s, above the {vp_limit:.0} m/s the time step allows"
-                );
-                hi.min(vp_limit)
-            } else {
-                hi
-            };
-            let values = start.values(*p);
-            // A little slack: the default vp limit sits 0.1% below the stability limit.
-            if let Some(&n) = nodes.iter().find(|&&n| {
-                let v = values[n] as f64;
-                v < lo * (1.0 - 1e-6) || v > hi * (1.0 + 2e-3)
-            }) {
-                bail!(
-                    "the starting model's {} at node {n} ({}) is outside [{lo}, {hi}]",
-                    p.name(),
-                    values[n]
-                );
-            }
-            bounds.push([lo, hi]);
-        }
-        // λ ≥ 0 (vs ≤ vp/√2) is a bound too: the start must keep it where either is free.
-        for (p, nodes) in &free {
-            if matches!(p, Parameter::Vp | Parameter::Vs)
-                && let Some(&n) = nodes.iter().find(|&&n| {
-                    2.0 * (start.vs[n] as f64).powi(2) > (start.vp[n] as f64).powi(2) * (1.0 + 1e-6)
-                })
-            {
-                bail!(
-                    "the starting model has vs > vp/√2 (λ < 0) at node {n}, which the \
-                     inversion's bounds exclude"
-                );
-            }
-        }
+        let bounds = bounds(settings, &start, &free, vp_limit)?;
 
         let n: usize = free.iter().map(|(_, nodes)| nodes.len()).sum();
         let mut inversion = Self {
@@ -945,6 +799,37 @@ impl Inversion {
         };
         inversion.start_stage()?;
         Ok(inversion)
+    }
+
+    /// The shots, one per source.
+    pub fn shots(&self) -> &[Shot] {
+        &self.shots
+    }
+
+    /// The model as it now stands.
+    pub fn model(&self) -> &Model {
+        &self.model
+    }
+
+    /// The misfit at the start of each stage begun, as that stage measures it.
+    pub fn stage_misfits(&self) -> &[f64] {
+        &self.stage_misfits
+    }
+
+    /// Iterations done.
+    pub fn iteration(&self) -> usize {
+        self.iteration
+    }
+
+    /// Each iteration's record.
+    pub fn history(&self) -> &[Iteration] {
+        &self.history
+    }
+
+    /// The most memory held at once so far, counted from the arrays
+    /// ([`crate::memory::Plan::inversion_memory`] works it out beforehand).
+    pub fn memory_bytes(&self) -> usize {
+        self.memory_bytes
     }
 
     /// The device the runs step on, if not the CPU: its name.
@@ -1566,7 +1451,7 @@ impl Inversion {
                 sim.solver
                     .step_with(|f, t| send(&forces, f, t), |f, t| send(&stresses, f, t));
                 illuminate(
-                    &sim.solver.grid,
+                    &sim.solver.grid(),
                     &mut energy,
                     sim.solver.fields.velocities(),
                 );
@@ -1813,6 +1698,174 @@ impl Inversion {
         )?;
         Ok(())
     }
+}
+
+/// The run `cfg` describes with its operator, time step and layers held at the starting
+/// model `start`'s, and that run set up on `start`.
+fn fixed_operator(cfg: &Config, start: &Model) -> Result<(Config, Simulation)> {
+    // Optimised coefficients follow the model's slowest wave unless pinned; pin them where
+    // the start puts them (the band is capped at 0.9π, which 2/0.9 points per wavelength gives).
+    let mut fixed = cfg.clone();
+    if cfg.scheme.coefficients == Coefficients::Optimised && cfg.scheme.optimised_for.is_none() {
+        let unpinned = Simulation::with_model(cfg, start.clone())?;
+        fixed.scheme.optimised_for = Some(unpinned.info.points_per_wavelength.max(2.0 / 0.9));
+    }
+    let first = Simulation::with_model(&fixed, start.clone())?;
+    let dt = first.solver.dt();
+    fixed.time.dt = Some(dt);
+    fixed.time.courant = None;
+    fixed.boundary.pml_vp_max = Some(
+        cfg.boundary
+            .pml_vp_max
+            .unwrap_or_else(|| start.vp_range()[1]),
+    );
+    Ok((fixed, first))
+}
+
+/// Each shot of the run `fixed` on the starting model `start`, against its `observed` traces
+/// as `measure` measures the misfit.
+fn set_up_shots(
+    fixed: &Config,
+    start: &Model,
+    observed: Vec<Observed>,
+    measure: &Measure,
+) -> Result<Vec<Shot>> {
+    let mut shots = Vec::with_capacity(observed.len());
+    for (s, observed) in observed.into_iter().enumerate() {
+        let config = fixed.shot(s)?;
+        let sim = Simulation::with_model(&config, start.clone())?;
+        let r = &sim.receivers;
+        observed.check(&sim).with_context(|| format!("shot {s}"))?;
+        let observed = Arc::new(observed.traces);
+        let (components, samples) = (r.components.clone(), r.samples);
+        let interval = sim.info.sample_interval;
+        let misfit = shot_misfit(
+            measure.clone(),
+            s,
+            &config,
+            &observed,
+            &components,
+            samples,
+            interval,
+        )
+        .with_context(|| format!("shot {s}"))?;
+        shots.push(Shot {
+            index: s,
+            config,
+            observed,
+            misfit,
+            components,
+            samples,
+            interval,
+        });
+    }
+    Ok(shots)
+}
+
+/// The nodes each of `settings`'s parameters may change at, outside the layers of `solver`
+/// (set up on `start`) and between the fixed depths; vs not where `start` is fluid.
+fn free_nodes(
+    settings: &InversionConfig,
+    start: &Model,
+    solver: &Solver,
+) -> Result<Vec<(Parameter, Vec<usize>)>> {
+    // The nodes each parameter may change at.
+    let g = start.grid;
+    let [nx, ny, nz] = g.n;
+    let fixed_depth = settings.fixed_above.unwrap_or(f64::NEG_INFINITY);
+    let fixed_bottom = settings.fixed_below.unwrap_or(f64::INFINITY);
+    let mut free = Vec::new();
+    for &p in &settings.parameters {
+        let mut nodes = Vec::new();
+        for k in 0..nz {
+            let z = (k as f64) * g.h[2];
+            if z < fixed_depth || z >= fixed_bottom {
+                continue;
+            }
+            for j in 0..ny {
+                for i in 0..nx {
+                    let n = g.interior_idx(i, j, k);
+                    if !solver.in_layers([i, j, k]) && !(p == Parameter::Vs && start.vs[n] == 0.0) {
+                        nodes.push(n);
+                    }
+                }
+            }
+        }
+        ensure!(!nodes.is_empty(), "no node is free to change {}", p.name());
+        free.push((p, nodes));
+    }
+    Ok(free)
+}
+
+/// Each free parameter's bounds, from `settings` or around `start`'s values, with vp's below
+/// `vp_limit`; the start must lie within them and keep λ ≥ 0 where vp or vs is free.
+fn bounds(
+    settings: &InversionConfig,
+    start: &Model,
+    free: &[(Parameter, Vec<usize>)],
+    vp_limit: f64,
+) -> Result<Vec<[f64; 2]>> {
+    let around = |range: [f64; 2]| [0.5 * range[0], 2.0 * range[1]];
+    let smallest_vs = start
+        .vs
+        .iter()
+        .filter(|&&v| v > 0.0)
+        .fold(f64::INFINITY, |m, &v| m.min(v as f64));
+    let mut bounds = Vec::with_capacity(free.len());
+    for (p, nodes) in free {
+        let [lo, hi] = match p {
+            Parameter::Vp => settings
+                .vp_range
+                .unwrap_or_else(|| around(start.vp_range())),
+            Parameter::Vs => settings
+                .vs_range
+                .unwrap_or_else(|| [0.5 * smallest_vs, 2.0 * start.vs_range()[1]]),
+            Parameter::Rho => settings
+                .rho_range
+                .unwrap_or_else(|| around(start.rho_range())),
+        };
+        ensure!(
+            lo >= 0.0 && lo < hi,
+            "the {} range [{lo}, {hi}] is empty",
+            p.name()
+        );
+        let hi = if *p == Parameter::Vp {
+            ensure!(
+                lo < vp_limit,
+                "vp_range starts at {lo} m/s, above the {vp_limit:.0} m/s the time step allows"
+            );
+            hi.min(vp_limit)
+        } else {
+            hi
+        };
+        let values = start.values(*p);
+        // A little slack: the default vp limit sits 0.1% below the stability limit.
+        if let Some(&n) = nodes.iter().find(|&&n| {
+            let v = values[n] as f64;
+            v < lo * (1.0 - 1e-6) || v > hi * (1.0 + 2e-3)
+        }) {
+            bail!(
+                "the starting model's {} at node {n} ({}) is outside [{lo}, {hi}]",
+                p.name(),
+                values[n]
+            );
+        }
+        bounds.push([lo, hi]);
+    }
+    // λ ≥ 0 (vs ≤ vp/√2) is a bound too: the start must keep it where either is free.
+    for (p, nodes) in free {
+        if matches!(p, Parameter::Vp | Parameter::Vs)
+            && let Some(&n) = nodes.iter().find(|&&n| {
+                2.0 * (start.vs[n] as f64).powi(2) > (start.vp[n] as f64).powi(2) * (1.0 + 1e-6)
+            })
+        {
+            bail!(
+                "the starting model has vs > vp/√2 (λ < 0) at node {n}, which the \
+                 inversion's bounds exclude"
+            );
+        }
+    }
+    Ok(bounds)
 }
 
 /// The misfit `measure` sets up for shot `shot`, run as `config` says, with the receivers'
@@ -2450,7 +2503,13 @@ mod tests {
 
     fn setup(cfg: &Config) -> Result<Inversion> {
         let settings = cfg.inversion.clone().unwrap();
-        Inversion::new(cfg, start(cfg), vec![recorded(cfg)], &settings)
+        Inversion::new(
+            cfg,
+            start(cfg),
+            vec![recorded(cfg)],
+            &settings,
+            Compute::Cpu,
+        )
     }
 
     /// vs stays zero in a water layer; the time step and the layers are fixed at the start's;
@@ -2506,7 +2565,14 @@ mod tests {
         let cfg = survey(SOLID, r#"parameters = ["vs"]"#);
         let truth = survey(&SOLID.replace("1300.0", "1350.0"), "");
         let settings = cfg.inversion.clone().unwrap();
-        let inv = Inversion::new(&cfg, start(&cfg), vec![recorded(&truth)], &settings).unwrap();
+        let inv = Inversion::new(
+            &cfg,
+            start(&cfg),
+            vec![recorded(&truth)],
+            &settings,
+            Compute::Cpu,
+        )
+        .unwrap();
         let g = inv.gradient_of(Parameter::Vs).unwrap();
         assert_eq!(g.len(), inv.model.grid.interior_len());
         let (_, nodes) = &inv.free[0];
@@ -2541,7 +2607,7 @@ mod tests {
         }
         let settings = cfg.inversion.clone().unwrap();
         let on = |compute| {
-            Inversion::new_on(
+            Inversion::new(
                 &cfg,
                 model.clone(),
                 vec![recorded(&cfg)],
@@ -2592,7 +2658,7 @@ mod tests {
                 &format!("parameters = [\"vp\", \"vs\"]\n{extra}"),
             );
             let settings = cfg.inversion.clone().unwrap();
-            let mut inv = Inversion::new_on(
+            let mut inv = Inversion::new(
                 &cfg,
                 start(&cfg),
                 vec![recorded(&truth)],
@@ -2684,9 +2750,14 @@ mod tests {
                 &format!("parameters = [\"vp\", \"vs\"]\n{extra}"),
             );
             let settings = cfg.inversion.clone().unwrap();
-            let mut inv =
-                Inversion::new_spread(&cfg, start(&cfg), observed(), &settings, compute, others)
-                    .unwrap();
+            let mut inv = Inversion::new(
+                &cfg,
+                start(&cfg),
+                observed(),
+                &settings,
+                Placement { compute, others },
+            )
+            .unwrap();
             let mut misfits = vec![inv.misfit()];
             for _ in 0..2 {
                 misfits.push(inv.iterate().unwrap().expect("a step").misfit);
@@ -2746,8 +2817,14 @@ mod tests {
         let run = |extra: &str| {
             let cfg = survey(SOLID, extra);
             let settings = cfg.inversion.clone().unwrap();
-            let mut inv =
-                Inversion::new(&cfg, start(&cfg), vec![recorded(&truth)], &settings).unwrap();
+            let mut inv = Inversion::new(
+                &cfg,
+                start(&cfg),
+                vec![recorded(&truth)],
+                &settings,
+                Compute::Cpu,
+            )
+            .unwrap();
             let (misfit, g) = (inv.misfit(), inv.g.clone());
             let it = inv.iterate().unwrap().expect("a step");
             (inv.strategy(), misfit, g, it.misfit, inv.model.vs.clone())
@@ -2787,14 +2864,14 @@ mod tests {
         let base = Path::new(".");
         let own = |c: &Config| {
             let sim = Simulation::new(c, base).unwrap();
-            (sim.solver.dt, sim.info.points_per_wavelength)
+            (sim.solver.dt(), sim.info.points_per_wavelength)
         };
         // The faster model sets the time step and the layers, the softer one the band.
         let op = shared_operator(&slow, &fast, base).unwrap();
         assert_eq!(op.pml_vp_max, 2600.0);
         let mut pinned = fast.clone();
         pinned.scheme.optimised_for = op.optimised_for;
-        assert!((op.dt - Simulation::new(&pinned, base).unwrap().solver.dt).abs() < 1e-15);
+        assert!((op.dt - Simulation::new(&pinned, base).unwrap().solver.dt()).abs() < 1e-15);
         assert!(op.dt < own(&slow).0);
         let op = shared_operator(&slow, &soft, base).unwrap();
         assert_eq!(op.optimised_for, Some(own(&soft).1.max(2.0 / 0.9)));
@@ -2833,7 +2910,14 @@ mod tests {
              [[inversion.stage]]\niterations = 1",
         );
         let settings = cfg.inversion.clone().unwrap();
-        let mut inv = Inversion::new(&cfg, start(&cfg), vec![recorded(&truth)], &settings).unwrap();
+        let mut inv = Inversion::new(
+            &cfg,
+            start(&cfg),
+            vec![recorded(&truth)],
+            &settings,
+            Compute::Cpu,
+        )
+        .unwrap();
         assert_eq!(inv.stages().len(), 2);
         assert_eq!(inv.stages()[1].misfit, Some(MisfitKind::L2));
         // The first stage measures time shifts of filtered traces.
@@ -3069,8 +3153,14 @@ mod tests {
         assert!(asymmetry < 1e-6, "{a} against {b}: {asymmetry}");
         let mut settings = cfg.inversion.clone().unwrap();
         settings.reconstruct = true;
-        let rebuilding =
-            Inversion::new(&cfg, start(&cfg), vec![recorded(&cfg)], &settings).unwrap();
+        let rebuilding = Inversion::new(
+            &cfg,
+            start(&cfg),
+            vec![recorded(&cfg)],
+            &settings,
+            Compute::Cpu,
+        )
+        .unwrap();
         assert_eq!(
             rebuilding.strategy(),
             Strategy::Reconstruct { segment: None }
@@ -3114,7 +3204,8 @@ mod tests {
         model.vs.iter_mut().for_each(|v| *v *= 0.95);
         model.rho.iter_mut().for_each(|v| *v *= 0.97);
         let settings = cfg.inversion.clone().unwrap();
-        let inv = Inversion::new(&cfg, model, vec![recorded(&cfg)], &settings).unwrap();
+        let inv =
+            Inversion::new(&cfg, model, vec![recorded(&cfg)], &settings, Compute::Cpu).unwrap();
         let (hu, hv) = (
             inv.hessian_product(&inv.model, &u).unwrap(),
             inv.hessian_product(&inv.model, &v).unwrap(),
@@ -3298,7 +3389,7 @@ mod tests {
         let good = recorded(&cfg);
         let settings = cfg.inversion.clone().unwrap();
         let try_with = |o: Observed| {
-            Inversion::new(&cfg, start(&cfg), vec![o], &settings)
+            Inversion::new(&cfg, start(&cfg), vec![o], &settings, Compute::Cpu)
                 .err()
                 .map(|e| format!("{e:#}"))
         };
@@ -3342,10 +3433,10 @@ mod tests {
             c
         };
         write(&dir.join("observed"));
-        Inversion::from_config(&toml_dir(&cfg), &dir).unwrap();
+        Inversion::from_config(&toml_dir(&cfg), &dir, Compute::Cpu).unwrap();
         std::fs::remove_dir_all(dir.join("observed")).unwrap();
         write(&dir.join("observed").join(shot_dir(0)));
-        Inversion::from_config(&toml_dir(&cfg), &dir).unwrap();
+        Inversion::from_config(&toml_dir(&cfg), &dir, Compute::Cpu).unwrap();
         std::fs::remove_dir_all(&dir).unwrap();
     }
 }

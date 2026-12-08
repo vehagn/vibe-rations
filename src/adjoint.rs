@@ -109,7 +109,7 @@ impl Adjoint {
         if let Some(last) = adjoint.steps.checked_sub(1) {
             let (solver, at) = adjoint.parts();
             at.inject(&mut solver.fields, last, true);
-            if solver.free_surface {
+            if solver.free_surface() {
                 solver.mirror_stress();
             }
         }
@@ -207,7 +207,7 @@ impl Adjoint {
     pub(crate) fn add_to_start(&mut self, add: impl FnOnce(&mut Fields)) {
         assert_eq!(self.solver.step, 0, "the adjoint run has started");
         add(&mut self.solver.fields);
-        if self.solver.free_surface {
+        if self.solver.free_surface() {
             self.solver.mirror_stress();
         }
     }
@@ -366,7 +366,7 @@ mod tests {
     fn a_pressure_residual_is_an_isotropic_stress_source() {
         let sim = setup(BASE);
         let s = &sim.solver;
-        let (dt, volume) = (s.dt, 1000.0);
+        let (dt, volume) = (s.dt(), 1000.0);
         let (l2m, lam) = (8e9, 4e9);
         let close = |a: f32, b: f64| ((a as f64 - b) / b).abs() < 1e-6;
         let op = s.adjoint_op(Component::P, [12, 11, 9]);

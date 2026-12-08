@@ -201,7 +201,7 @@ fn drift_in_the_gradient() {
             .unwrap();
             (
                 sim.solver.interior(),
-                sim.solver.grid,
+                sim.solver.grid(),
                 r,
                 start.elapsed().as_secs_f64(),
             )
@@ -499,8 +499,8 @@ fn surface_in_the_gradient() {
         let (reference, t0) = run(Strategy::default());
         let sim = setup(&text);
         let steps = sim.steps;
-        let g = sim.solver.grid;
-        let reach = sim.solver.stencil.half_length();
+        let g = sim.solver.grid();
+        let reach = sim.solver.stencil().half_length();
         let region = Surface::new(&sim.solver, None)
             .unwrap()
             .bounds
@@ -514,7 +514,7 @@ fn surface_in_the_gradient() {
                     .flat_map(move |j| x.clone().map(move |i| g.interior_idx(i, j, k)))
             })
             .collect();
-        let [vp0, vs0, rho0] = reference.gradient.velocities(&sim.solver.model);
+        let [vp0, vs0, rho0] = reference.gradient.velocities(sim.solver.model());
         println!(
             "\ngradient: order 8, C 0.85, {label}, {steps} steps, compared at {} nodes",
             nodes.len()
@@ -558,7 +558,7 @@ fn surface_in_the_gradient() {
             ),
         ] {
             let (r, t) = run(strategy);
-            let [vp, vs, rho] = r.gradient.velocities(&sim.solver.model);
+            let [vp, vs, rho] = r.gradient.velocities(sim.solver.model());
             let off = |a: &[f64], b: &[f64]| {
                 let scale = nodes.iter().fold(0.0f64, |m, &n| m.max(b[n].abs()));
                 nodes

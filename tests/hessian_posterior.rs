@@ -290,12 +290,12 @@ fn setup(survey: Survey, contrast: f64, truth: Truth) -> Setup {
         .collect();
     let settings = start_cfg.inversion.clone().unwrap();
     let mut inversion =
-        Inversion::new_on(&start_cfg, start.clone(), observed, &settings, compute()).unwrap();
+        Inversion::new(&start_cfg, start.clone(), observed, &settings, compute()).unwrap();
     let s = start.clone();
     inversion.hold(|n| distance(&s, n) <= FREE_RADIUS).unwrap();
     println!(
         "{} shots, Δt {:.4e} s, {} unknowns, misfit {:.6e}",
-        inversion.shots.len(),
+        inversion.shots().len(),
         op.dt,
         inversion.unknowns(),
         inversion.misfit()
@@ -450,7 +450,7 @@ fn posterior(case: &str, survey: Survey, at_final: bool, truth: Truth) {
         );
         out.insert("lbfgs_seconds".into(), json!(clock.elapsed().as_secs_f64()));
     }
-    let model = s.inversion.model.clone();
+    let model = s.inversion.model().clone();
     let x = unknowns_of(&s, &model);
     out.insert("misfit".into(), json!(s.inversion.misfit()));
     out.insert(
@@ -508,7 +508,7 @@ fn posterior(case: &str, survey: Survey, at_final: bool, truth: Truth) {
     out.insert("prior_std".into(), json!(sigma));
     out.insert("smoothing".into(), json!(smoothing()));
     out.insert("receivers".into(), json!(receivers(survey)));
-    out.insert("shots".into(), json!(s.inversion.shots.len()));
+    out.insert("shots".into(), json!(s.inversion.shots().len()));
     out.insert("threads".into(), json!(rayon::current_num_threads()));
     out.insert(
         "device".into(),
