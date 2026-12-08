@@ -515,6 +515,32 @@ canvas.section {
   height: min(62vh, 640px);
 }
 
+/* In 3D the picture turns under the pointer: a grab, and no page scrolling on a touch screen
+   while it does. */
+canvas.section[tabindex="0"] {
+  cursor: grab;
+  touch-action: none;
+}
+
+canvas.section[tabindex="0"]:active {
+  cursor: grabbing;
+}
+
+canvas.section:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+
+/* The three slices' positions, one field each. */
+.slices {
+  display: grid;
+  gap: 0;
+}
+
+.box-hint {
+  text-align: center;
+}
+
 canvas.gather {
   height: min(42vh, 420px);
   cursor: crosshair;

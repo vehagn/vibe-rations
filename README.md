@@ -124,7 +124,12 @@ field's value there and $v_p$. The gather is drawn on the page from the traces t
 from the source where the receivers lie evenly along a line, each trace scaled to its own
 peak, to one scale for all (true amplitude) or by automatic gain control, as colours, wiggles
 or wiggles with their positive lobes filled. A click on a trace plots it against time under
-the gather. On a screen wide enough (1200 pixels and more) the gather sits beside the
+the gather. A 3D run can also be seen in 3D (**Plane**, **3D**, where the browser has
+WebGL2): the three sections through one point, as slices in a box that a drag turns (or the
+arrow keys; a double-click sets it back), coloured on one scale, with the sources and
+receivers where they are. A click on a slice moves the other two through the point clicked,
+three sliders move each, and the pointer reads out $x$, $y$, depth and the value there.
+Turning the box asks the solver for nothing. On a screen wide enough (1200 pixels and more) the gather sits beside the
 section, so both are on a laptop's first screen. The list of examples gives each one's
 size ("Explosion 2D · 6.8 k nodes · 1.19 MiB"; the memory of one whose model is in files
 once it has been set up), and an example says what to look for in its run (its `# Look for:`

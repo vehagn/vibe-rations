@@ -115,12 +115,12 @@ impl Source {
         mechanism: Mechanism,
         wavelet: Wavelet,
     ) -> Self {
-        let volume = solver.grid.cell_volume();
+        let volume = solver.grid().cell_volume();
         let point = point.point();
         let mut terms = Vec::new();
         match mechanism {
             Mechanism::Moment(m) => {
-                let scale = |v: f64| (-solver.dt * v / volume) as f32;
+                let scale = |v: f64| (-solver.dt() * v / volume) as f32;
                 for (field, v) in [
                     (Field::Sxx, m[0]),
                     (Field::Syy, m[1]),
@@ -144,7 +144,7 @@ impl Source {
                 for (axis, field) in [(0, Field::Vx), (1, Field::Vy), (2, Field::Vz)] {
                     if f[axis] != 0.0 {
                         let s = (f[axis] / volume) as f32;
-                        let b = solver.material.buoyancy(axis);
+                        let b = solver.material().buoyancy(axis);
                         terms.extend(
                             solver
                                 .field_weights(field, point)
@@ -157,7 +157,7 @@ impl Source {
         }
         // On the free surface a value stands for half a cell, so the same source moves it twice
         // as much.
-        let g = solver.grid;
+        let g = solver.grid();
         let plane = g.plane_len();
         for (field, index, w) in &mut terms {
             *w /= solver.cell_share(*field, *index / plane - g.halo);
@@ -292,7 +292,7 @@ mod tests {
             ricker(),
         );
         let w = (-1e-3 * 1e9 / 1000.0) as f32;
-        let p = s.grid.idx(6, 6, 6);
+        let p = s.grid().idx(6, 6, 6);
         assert_eq!(
             src.op.terms,
             vec![(Field::Sxx, p, w), (Field::Syy, p, w), (Field::Szz, p, w)]

@@ -41,7 +41,7 @@ use std::time::Instant;
 
 use serde_json::json;
 use vibe_rations::config::{Config, Parameter};
-use vibe_rations::inversion::{Curvature, Inversion, Observed, shared_operator};
+use vibe_rations::inversion::{Compute, Curvature, Inversion, Observed, shared_operator};
 use vibe_rations::maths;
 use vibe_rations::model::Model;
 use vibe_rations::npy;
@@ -201,12 +201,13 @@ fn setup(survey: Survey, contrast: f64) -> Setup {
         })
         .collect();
     let settings = start_cfg.inversion.clone().unwrap();
-    let mut inversion = Inversion::new(&start_cfg, start.clone(), observed, &settings).unwrap();
+    let mut inversion =
+        Inversion::new(&start_cfg, start.clone(), observed, &settings, Compute::Cpu).unwrap();
     let s = start.clone();
     inversion.hold(|n| distance(&s, n) <= FREE_RADIUS).unwrap();
     println!(
         "{} shots, Δt {:.4e} s, {} unknowns, misfit {:.6e}",
-        inversion.shots.len(),
+        inversion.shots().len(),
         op.dt,
         inversion.unknowns(),
         inversion.misfit()
@@ -285,7 +286,7 @@ fn record(
     work: Work,
     extra: serde_json::Value,
 ) {
-    let model = &s.inversion.model;
+    let model = s.inversion.model();
     let line = json!({
         "iteration": iteration,
         "misfit": s.inversion.misfit(),
@@ -335,7 +336,7 @@ fn invert(case: &str, survey: Survey, contrast: f64, method: Option<(Curvature, 
     let dir = out_dir(case);
     let clock = Instant::now();
     let mut s = setup(survey, contrast);
-    let shots = s.inversion.shots.len();
+    let shots = s.inversion.shots().len();
     let mut log = File::create(dir.join("history.jsonl")).unwrap();
     // The observed traces and the start's gradient, twice (hold evaluates again).
     let mut work = Work {
@@ -352,7 +353,7 @@ fn invert(case: &str, survey: Survey, contrast: f64, method: Option<(Curvature, 
         json!({}),
     );
     s.inversion
-        .model
+        .model()
         .write(&mkdir(&dir.join("model-0")))
         .unwrap();
     let iterations = match (quick(), method) {
@@ -406,7 +407,7 @@ fn invert(case: &str, survey: Survey, contrast: f64, method: Option<(Curvature, 
         record(&mut log, &s, i, clock.elapsed().as_secs_f64(), work, extra);
         if keep(i) || i == iterations {
             s.inversion
-                .model
+                .model()
                 .write(&mkdir(&dir.join(format!("model-{i}"))))
                 .unwrap();
         }
@@ -528,7 +529,7 @@ fn costs() {
     let full = time(&|| {
         s.inversion.hessian_product(&model, &v).unwrap();
     });
-    let shots = s.inversion.shots.len() as f64;
+    let shots = s.inversion.shots().len() as f64;
     let out = json!({"forward": forward / shots, "gradient": gradient / shots,
                      "gauss_newton": gauss_newton / shots, "full": full / shots,
                      "threads": rayon::current_num_threads()});

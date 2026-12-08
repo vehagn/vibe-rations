@@ -5,6 +5,7 @@
 // messages: protocol.js.
 
 import { files } from "./files.js";
+import { cuts, gathered } from "./scheduler.js";
 
 const POLL_MS = 200;
 // With live pictures off: progress only, and seldom. The server sees nobody asking for
@@ -55,9 +56,10 @@ export class RemoteSolver {
     this.polling = false;
     this.stopped = false;
     // What the section and gather show (protocol.js's View): the page colours them.
-    this.view = { field: "vz", plane: "xz", index: 0, gather: null };
-    // The run and plane whose model the page last had, and the traces kept of a run followed.
-    this.underlaySent = null;
+    this.view = { field: "vz", plane: "xz", index: 0, at: [0, 0, 0], gather: null };
+    // The run, and the planes and positions whose model the page last had ("xz 3"); and the
+    // traces kept of a run followed.
+    this.underlaysSent = { run: null, keys: new Set() };
     this.kept = null;
     this.live = true;
     // The inversion this page follows, and how it looks at it.
@@ -67,6 +69,10 @@ export class RemoteSolver {
     // Run and pause requests, one after the other, so that the server sees them in the
     // page's order: quick presses would otherwise cross on the way and be refused.
     this.controls = Promise.resolve();
+    // Frames, one after the other: each knows then which models the one before sent. A
+    // status a run or pause request answers and the poll's next one could otherwise both
+    // find the model missing and ask for it twice.
+    this.frames = Promise.resolve();
     // Run, pause and load requests begun or ended so far, and those on their way: a status
     // asked for while one was on its way, or answered after one began, may say what the run
     // was before it, and is not reported (`fresh`).
@@ -174,7 +180,7 @@ export class RemoteSolver {
     this.forget();
     this.changes += 1;
     // The page keeps the model under each plane for a run, from its set-up on.
-    this.underlaySent = null;
+    this.underlaysSent = { run: null, keys: new Set() };
     // A newer load replaces this one: it deletes the run this one set up, or this one does,
     // and nothing is reported for it.
     const mine = (this.loads = (this.loads ?? 0) + 1);
@@ -210,7 +216,7 @@ export class RemoteSolver {
       if (s.kind === "inversion") return await this.attachInversion(s);
       this.forget();
       this.changes += 1;
-      this.underlaySent = null;
+      this.underlaysSent = { run: null, keys: new Set() };
       this.id = id;
       const toml = await (await call("GET", run(id, "/config"))).text();
       if (this.id !== id) return;
@@ -475,43 +481,58 @@ export class RemoteSolver {
     return running;
   }
 
-  /// Sends status `s`'s progress, and, if pictures are live, the section's values, the model
-  /// under it and the gather's traces (protocol.js's Frame), of run `of`, while `current()`:
-  /// checked after every request, so a frame of a run replaced meanwhile, or of a status since
-  /// out of date, isn't sent.
-  async frame(s, current, of = this.id) {
+  /// Sends status `s`'s progress, and, if pictures are live, the section's values (or a 3D
+  /// view's three slices'), the model under each the last frame didn't show and the gather's
+  /// traces (protocol.js's Frame), of run `of`, while `current()`: checked after every request,
+  /// so a frame of a run replaced meanwhile, or of a status since out of date, isn't sent. The
+  /// requests go one at a time: a burst of new connections can stall tiny_http (AGENTS.md),
+  /// and so do frames, each after the one before.
+  frame(s, current, of = this.id) {
+    const turn = this.frames.then(() => this.drawFrame(s, current, of));
+    this.frames = turn.catch(() => {});
+    return turn;
+  }
+
+  async drawFrame(s, current, of) {
     const progress = { type: "frame", step: s.step, totalSteps: s.total_steps, time: s.time, speed: s.speed };
-    if (!this.live) return current() && this.send({ ...progress, section: null, underlay: null, gather: null });
-    const v = { field: this.view.field, plane: this.view.plane, index: this.view.index, gather: this.view.gather };
-    const query = new URLSearchParams({ field: v.field, plane: v.plane, index: v.index, format: "f32" });
-    const response = await call("GET", run(of, `/section?${query}`));
-    if (!current()) return;
-    const section = {
-      width: Number(response.headers.get("X-Width")),
-      height: Number(response.headers.get("X-Height")),
-      clip: Number(response.headers.get("X-Clip")),
-      values: await floats(response),
-    };
-    // The model under it, once per plane and position for this run: the page keeps it.
-    const key = `${v.plane} ${v.index}`;
-    let underlay = null;
-    if (this.underlaySent !== `${of} ${key}`) {
-      const response = await call("GET", run(of, `/underlay?${new URLSearchParams({ plane: v.plane, index: v.index })}`));
+    if (!this.live) return current() && this.send({ ...progress, section: null, slices: null, underlays: [], gather: null });
+    const { field, plane, index, at, gather: component } = this.view;
+    const v = { field, plane, index, at: [...at], gather: component };
+    const sections = [];
+    const underlays = [];
+    const sent = this.underlaysSent.run === of ? this.underlaysSent.keys : new Set();
+    const keys = [];
+    for (const [plane, index] of cuts(v)) {
+      const query = new URLSearchParams({ field: v.field, plane, index, format: "f32" });
+      const response = await call("GET", run(of, `/section?${query}`));
       if (!current()) return;
-      const both = await floats(response);
-      const n = both.length / 2;
-      underlay = {
-        key,
+      sections.push({
         width: Number(response.headers.get("X-Width")),
         height: Number(response.headers.get("X-Height")),
+        clip: Number(response.headers.get("X-Clip")),
+        values: await floats(response),
+      });
+      // The model under it, unless the last frame had it: the page keeps the last few.
+      const key = `${plane} ${index}`;
+      keys.push(key);
+      if (sent.has(key)) continue;
+      const model = await call("GET", run(of, `/underlay?${new URLSearchParams({ plane, index })}`));
+      if (!current()) return;
+      const both = await floats(model);
+      const n = both.length / 2;
+      underlays.push({
+        key,
+        width: Number(model.headers.get("X-Width")),
+        height: Number(model.headers.get("X-Height")),
         shade: both.slice(0, n),
         vp: both.slice(n),
-      };
+      });
     }
     const gather = v.gather && current() ? await this.traces(of, v.gather, s) : null;
     if (!current()) return;
-    if (underlay) this.underlaySent = `${of} ${underlay.key}`;
-    this.send({ ...progress, view: v, section, clip: section.clip, underlay, gather });
+    this.underlaysSent = { run: of, keys: new Set(keys) };
+    const { section, slices, clip } = gathered(v, sections);
+    this.send({ ...progress, view: v, section, slices, clip, underlays, gather });
   }
 
   /// The traces of `component` of run `of` as status `s` has them, fetching only the samples

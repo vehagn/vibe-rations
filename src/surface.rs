@@ -242,16 +242,16 @@ impl Surface {
     /// The surface `inset` nodes inside the absorbing layers of `solver` (by default, and at
     /// least, its stencil's half-length L), with operators for its model and stencil.
     pub fn new(solver: &Solver, inset: Option<usize>) -> Result<Self> {
-        let reach = solver.stencil.half_length();
+        let reach = solver.stencil().half_length();
         let bounds = Bounds::new(
             &solver.interior(),
-            solver.free_surface,
+            solver.free_surface(),
             reach,
             inset.unwrap_or(reach),
         )?;
-        let g = solver.grid;
+        let g = solver.grid();
         let strides = g.strides();
-        let m = &solver.material;
+        let m = solver.material();
         let mut parts = Vec::new();
         for l in layouts(&bounds) {
             let a = l.axis;
@@ -289,7 +289,7 @@ impl Surface {
             }
             let scale = l.sign / g.h[a] as f32;
             let on_surface =
-                |p: usize| solver.free_surface && p / g.plane_len() == g.halo && a != 2;
+                |p: usize| solver.free_surface() && p / g.plane_len() == g.halo && a != 2;
             // A target spread along the normal from each point, or at the point itself.
             let target = |field: Field, spread: bool, coef: &dyn Fn(usize, f32) -> f32| {
                 let offsets: Vec<(isize, f32)> = if spread {
@@ -482,7 +482,7 @@ impl Surface {
     /// field times its share inside ([`Bounds::field_share`]), the stresses negated, and the
     /// absorbing layers' memory cleared.
     pub fn truncate(&self, solver: &mut Solver) {
-        let g = solver.grid;
+        let g = solver.grid();
         let [px, py, pz] = g.padded();
         let h = g.halo as isize;
         for field in Field::ALL {

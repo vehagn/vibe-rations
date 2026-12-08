@@ -112,3 +112,19 @@ test("a device with little memory gets a smaller budget", () => {
   assert.equal(budgetFor(2), BUDGET / 2);
   assert.equal(budgetFor(0.5), BUDGET / 8);
 });
+
+test("a 3D view's frames are counted by their three slices' bytes", () => {
+  const slice = (n, w, h) => ({ width: w, height: h, clip: 1, values: new Float32Array(w * h).fill(n) });
+  const box = (n) => ({ step: n, time: n / 100, clip: 1, slices: { yz: slice(n, 10, 5), xz: slice(n, 20, 5), xy: slice(n, 20, 10), clip: 1 } });
+  // 50 + 100 + 200 values: 1400 bytes a frame.
+  const replay = new Replay(1400 * 4);
+  for (let i = 0; i < 4; i++) replay.add(box(i));
+  assert.equal(replay.bytes, 1400 * 4);
+  assert.equal(replay.length, 4);
+  replay.add(box(4));
+  assert.ok(replay.bytes <= 1400 * 4, `${replay.bytes} bytes held`);
+  assert.equal(replay.last.step, 4);
+  assert.equal(replay.last.slices.xy.values[0], 4);
+  replay.clear();
+  assert.equal(replay.bytes, 0);
+});

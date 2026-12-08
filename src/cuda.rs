@@ -442,8 +442,8 @@ pub struct GpuSolver<D: Device> {
 impl<D: Device> GpuSolver<D> {
     /// The state of `solver` on `device`, ready to step from there.
     pub fn new(mut device: D, solver: &Solver) -> Result<Self> {
-        let g = solver.grid;
-        let l = solver.stencil.half_length();
+        let g = solver.grid();
+        let l = solver.stencil().half_length();
         let sponge = solver.sponge();
         let memory = solver.layers().map(|p| p.each_ref().map(Vec::len));
         let layers: usize = memory.iter().flatten().sum();
@@ -468,8 +468,8 @@ impl<D: Device> GpuSolver<D> {
             device,
             args: Args::default(),
             grid: g,
-            dt: solver.dt,
-            free_surface: solver.free_surface,
+            dt: solver.dt(),
+            free_surface: solver.free_surface(),
             sponge: sponge.is_some(),
             block: block_shape(&g)?,
             step: solver.step,
@@ -487,16 +487,16 @@ impl<D: Device> GpuSolver<D> {
         a.halo = g.halos().map(int);
         a.padded = g.padded().map(int);
         a.l = int(l);
-        a.free_surface = solver.free_surface as i32;
+        a.free_surface = solver.free_surface() as i32;
         a.layers = 1;
         a.sign = 1.0;
         for axis in 0..3 {
-            let inside = solver.cpml[axis].interior();
+            let inside = solver.cpml()[axis].interior();
             a.lo[axis] = int(inside.start);
             a.hi[axis] = int(g.n[axis] - inside.end);
             // As Stencil::forward and backward scale them, in single precision.
             let ih = (1.0 / g.h[axis]) as f32;
-            for (c, &s) in a.c[axis].iter_mut().zip(solver.stencil.single()) {
+            for (c, &s) in a.c[axis].iter_mut().zip(solver.stencil().single()) {
                 *c = s * ih;
             }
         }
@@ -507,7 +507,7 @@ impl<D: Device> GpuSolver<D> {
         for axis in 0..3 {
             gpu.args.profile_at[axis] = int(profile.len());
             for at in [Stagger::Node, Stagger::Half] {
-                let p = solver.cpml[axis].profile(at);
+                let p = solver.cpml()[axis].profile(at);
                 for part in [&p.a, &p.b, &p.inv_kappa] {
                     profile.extend_from_slice(part);
                 }
@@ -517,7 +517,7 @@ impl<D: Device> GpuSolver<D> {
         if let Some(factors) = sponge {
             gpu.args.sponge = gpu.put(&factors.concat())?;
         }
-        let m = &solver.material;
+        let m = solver.material();
         for (to, values) in [&m.bx, &m.by, &m.bz, &m.lam, &m.l2m, &m.mxy, &m.mxz, &m.myz]
             .into_iter()
             .enumerate()
@@ -578,7 +578,7 @@ impl<D: Device> GpuSolver<D> {
 
     /// Takes `solver`'s fields, layers' memory and step count.
     pub fn upload(&mut self, solver: &Solver) -> Result<()> {
-        ensure!(solver.grid == self.grid, "another grid's solver");
+        ensure!(solver.grid() == self.grid, "another grid's solver");
         self.upload_parts(solver.fields.arrays(), solver.layers(), solver.step)
     }
 
@@ -611,7 +611,7 @@ impl<D: Device> GpuSolver<D> {
 
     /// Gives `solver` the fields, the layers' memory and the step count held here.
     pub fn download(&mut self, solver: &mut Solver) -> Result<()> {
-        ensure!(solver.grid == self.grid, "another grid's solver");
+        ensure!(solver.grid() == self.grid, "another grid's solver");
         // Apart from the solver for a moment, to borrow both.
         let mut fields = std::mem::replace(&mut solver.fields, crate::solver::Fields::zeros(0));
         let done = Self::download_parts(
@@ -989,7 +989,7 @@ pub fn run<D: Device>(
     sim.info.device = Some(name);
     let start = Instant::now();
     let mut last_report = start;
-    let cells = sim.solver.grid.interior_len() as f64;
+    let cells = sim.solver.grid().interior_len() as f64;
     let first = gpu.step;
     while gpu.step < sim.steps {
         let n = gpu.step;
@@ -1025,7 +1025,7 @@ pub fn run<D: Device>(
                 eprintln!(
                     "step {done:>6}/{}  t {:.4} s  peak |v| {peak:.3e} m/s  {:.0} Mcells/s  {} left",
                     sim.steps,
-                    done as f64 * sim.solver.dt,
+                    done as f64 * sim.solver.dt(),
                     cells * (done - first) as f64 / elapsed / 1e6,
                     human_time(eta),
                 );
@@ -1365,7 +1365,7 @@ mod tests {
         gpu.download(&mut sim.solver).unwrap();
         assert_eq!(sim.receivers.recorded(), cpu.receivers.recorded());
         assert_eq!(bits(&sim), bits(&cpu));
-        assert!(gpu.memory_bytes() > 17 * 4 * sim.solver.grid.padded_len());
+        assert!(gpu.memory_bytes() > 17 * 4 * sim.solver.grid().padded_len());
     }
 
     /// A plan counts what a run holds on the device ([`crate::memory::Memories::gpu_device`]):
@@ -1466,7 +1466,7 @@ mod tests {
 
     /// A change of every node's ρ, λ and μ by a few percent, smooth and different for each.
     fn some_change(sim: &Simulation) -> crate::born::Change {
-        let m = &sim.solver.model;
+        let m = sim.solver.model();
         let wave = |i: usize, k: f64| 0.02 * (k * i as f64).sin();
         let mut change = crate::born::Change {
             rho: vec![],
@@ -1542,7 +1542,7 @@ mod tests {
     fn blocks_alike<D: Device>(name: &str, text: &str, device: impl Fn() -> D) {
         let curvature = |d: &[Vec<f32>]| Ok(d.to_vec());
         let mut cpu = simulation(text);
-        let g = cpu.solver.grid;
+        let g = cpu.solver.grid();
         let [nx, ny, nz] = g.n;
         let node = |i: usize, j: usize, k: usize| g.interior_idx(i, j, k);
         let (i, j, k) = (nx / 2, ny / 2, nz / 2);

@@ -5,13 +5,16 @@
 // web-app skill's list and in the README's, in the same change.
 
 /**
- * What a section shows: a field on a plane through a node along its normal. The colour map
- * and gain are the page's own: it colours the values itself, so a change of either needs
- * nothing from the solver.
+ * What the picture shows: a field on a plane through a node along its normal, or, in 3D, on
+ * the three planes through one node (slices in a box the page turns). The colour map, gain
+ * and the box's camera are the page's own: it colours and turns the values itself, so a
+ * change of any needs nothing from the solver.
  * @typedef {object} View
  * @property {"vx" | "vy" | "vz" | "p"} field
- * @property {"xy" | "xz" | "yz"} plane
- * @property {number} index The node along the plane's normal.
+ * @property {"xy" | "xz" | "yz" | "3d"} plane
+ * @property {number} index The node along the plane's normal (a plane's).
+ * @property {[number, number, number]} [at] The node, (i, j, k), the three slices of "3d" go
+ *   through: the yz slice at x node i, xz at y node j, xy at z node k.
  * @property {string | null} gather The component whose traces come with each frame, or none
  *   (the gather's panel hidden).
  */
@@ -27,8 +30,18 @@
  */
 
 /**
- * The model under a section (view::Underlay), sent with the first frame of a plane and
- * position after a set-up: the page keeps it for the run, by `key`.
+ * The three slices of a "3d" view, each a section's values, and the scale they share: the
+ * largest of their clips, so that one colour means one value across the box.
+ * @typedef {object} Slices
+ * @property {SectionValues} yz Through `at`'s x node.
+ * @property {SectionValues} xz Through its y node.
+ * @property {SectionValues} xy Through its z node.
+ * @property {number} clip
+ */
+
+/**
+ * The model under a section (view::Underlay), sent with the first frame that shows its plane
+ * and position after one that didn't: the page keeps the last few, by `key`.
  * @typedef {object} Underlay
  * @property {string} key `${plane} ${index}`.
  * @property {number} width
@@ -73,10 +86,11 @@
  * @property {boolean} [paced] Slowed to be watched (scheduler.js's PACE_MS).
  * @property {number} [peak] The largest particle velocity anywhere, m/s (none on a server).
  * @property {View} [view] The view the values are of.
- * @property {number} [clip] The section's clip, as `section` has it.
- * @property {SectionValues | null} section None with live pictures off.
- * @property {Underlay | null} [underlay] The model under the section, when the page hasn't
- *   had it for this plane and position since the set-up.
+ * @property {number} [clip] The section's clip, as `section` has it, or the slices' shared one.
+ * @property {SectionValues | null} section A plane's; none with live pictures off, or in 3D.
+ * @property {Slices | null} [slices] A "3d" view's; none otherwise.
+ * @property {Underlay[]} [underlays] The model under each section or slice the frame before
+ *   didn't show (none at all after a set-up).
  * @property {Traces | null} gather
  */
 

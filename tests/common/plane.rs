@@ -266,7 +266,7 @@ impl PlaneWave {
                 Simulation::with_model(&cfg, model).expect("a valid setup")
             }
         };
-        let grid = sim.solver.grid;
+        let grid = sim.solver.grid();
         // The point source's weight on each plane of the one field kept, spread evenly over
         // that plane: σzz for P (σxx and σyy would only act at the sides), vx for S.
         let keep = match self.wave {
@@ -328,8 +328,8 @@ impl PlaneWave {
             above: trace(&sim, c, 0),
             below: trace(&sim, c, 1),
             times: sim.sample_times(),
-            dt: sim.solver.dt,
-            stencil: sim.solver.stencil.clone(),
+            dt: sim.solver.dt(),
+            stencil: sim.solver.stencil().clone(),
         }
     }
 

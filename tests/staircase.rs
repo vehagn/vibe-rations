@@ -400,7 +400,7 @@ fn pins(case: &Case) -> Pins {
     let dt = Simulation::with_model(&cfg, Model::homogeneous(grid, vp, vs, rho))
         .expect("a setup")
         .solver
-        .dt;
+        .dt();
     let pins = Pins {
         dt,
         vp_max: case.lower[0],
@@ -418,7 +418,7 @@ fn pins(case: &Case) -> Pins {
         dt: Simulation::with_model(&cfg, reference)
             .expect("a setup")
             .solver
-            .dt,
+            .dt(),
         ..pins
     }
 }
@@ -882,7 +882,7 @@ fn staircase_disk_by_sampling() {
             dt: Simulation::with_model(&cfg, Model::homogeneous(grid, vp, vs, rho))
                 .expect("a setup")
                 .solver
-                .dt,
+                .dt(),
             vp_max: vp,
         };
         let (reference, _) = disk_scattered(contrast, pins, REFERENCE, Sampling::BandNormal);
@@ -1106,7 +1106,7 @@ fn staircase_marmousi2_by_sampling() {
         dt: Simulation::with_model(&cfg, reference_model.clone())
             .expect("a setup")
             .solver
-            .dt,
+            .dt(),
         vp_max: fastest,
     };
     let traces = |h: f64, pixel: Pixel| -> (Traces, f64) {
