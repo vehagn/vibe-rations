@@ -714,7 +714,8 @@ is then the grid's own, as the trials of \cref{tab:hessian:trials} found for the
       ]
       \inclusionpanel{second-8hz-h10}{\qty{8}{Hz}, \qty{10}{m} grid}{}
       \inclusionpanel{second-8hz-h5}{\qty{8}{Hz}, \qty{5}{m} grid}{colorbar}
-      \inclusionpanel{second-32hz-h10}{\qty{32}{Hz}, \qty{10}{m} grid}{}
+      \inclusionpanel{second-32hz-h10}{\qty{32}{Hz}, \qty{10}{m} grid, colours
+        $\times\,$\hin{f32_h10_peak_over_h5}}{}
       \inclusionpanel{second-32hz-h5}{\qty{32}{Hz}, \qty{5}{m} grid}{colorbar}
     \end{groupplot}
   \end{tikzpicture}
@@ -726,8 +727,9 @@ is then the grid's own, as the trials of \cref{tab:hessian:trials} found for the
     largest at the same frequency, and the colours stop at
     $\pm\val{hessian/inclusion/clip}$. The inclusion's row and column above it hold almost
     all of the second-order part. On the \qty{10}{m} grid at \qty{32}{Hz} the entries
-    reach \hin{f32_h10_peak_over_h5} times the \qty{5}{m} grid's largest, and the picture is
-    the grid's own. \source{hessian/inclusion}}
+    reach \hin{f32_h10_peak_over_h5} times the \qty{5}{m} grid's largest, so that panel is
+    drawn over its own largest, and its colours stand for \hin{f32_h10_peak_over_h5} times
+    the bar's values. Its picture is the grid's own. \source{hessian/inclusion}}
   \label{fig:hessian:inclusion}
 \end{figure}
 
