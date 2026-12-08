@@ -324,7 +324,7 @@ This grid has \loh{h50_ppw} points per shortest S wavelength by the solver's own
 2.5 times the wavelet's \code{frequency} as the highest frequency. At the \qty{5}{Hz}
 that the test names as its highest, the S wave of the layer has 8 points per wavelength.
 The run takes
-\valqty[round-mode=places,round-precision=0]{benchmarks/loh1/h50_seconds}{s} on four cores
+\valqty[round-mode=places,round-precision=0]{benchmarks/loh1/h50_seconds}{s}
 and \valqty[round-mode=places,round-precision=1]{benchmarks/loh1/h50_gib}{GiB}.
 
 \pgfplotstableread{\data/benchmarks/loh1/traces.csv}\lohtraces
@@ -453,8 +453,8 @@ the order of the method either.
   \caption{LOH.1 on five grids, with the misfits of the radial, transverse, and vertical
     velocity at the last station to the reference solution over
     \valqty{benchmarks/loh1/window}{s}. \emph{Points} is the number of nodes per
-    shortest S wavelength. The times are wall times on four cores.
-    \source{benchmarks/loh1} \source{benchmarks/loh1-fine}}
+    shortest S wavelength. The times are wall times on the machine that
+    \cref{sec:reproducibility:experiments} names. \source{benchmarks/loh1} \source{benchmarks/loh1-fine}}
   \label{tab:benchmarks:loh1-grids}
 \end{table}
 
@@ -698,15 +698,13 @@ and \qty{50}{m} below, SW4's envelope and phase misfits average \lohswfine{m25_e
 and \lohswfine{m25_pm_mean}\%. The solver's at \qty{25}{m} average
 \lohfine{h25_em_mean}\% and \lohfine{h25_pm_mean}\%.
 
-SW4 is the slower code, though it updates fewer points less often. It takes
-\valqty[round-mode=places,round-precision=0]{benchmarks/loh1-sw4-fine/m25_seconds}{s} and
-\valqty[round-mode=places,round-precision=1]{benchmarks/loh1-sw4-fine/m25_gib}{GiB} for
-\lohswfine{m25_mpoints} million points and \val{benchmarks/loh1-sw4-fine/m25_steps} steps.
-The solver takes
-\valqty[round-mode=places,round-precision=0]{benchmarks/loh1-fine/h25_seconds}{s} and
-\valqty[round-mode=places,round-precision=1]{benchmarks/loh1-fine/h25_gib}{GiB} for
-\lohfine{h25_mcells} million nodes and \val{benchmarks/loh1-fine/h25_steps} steps. It
-computes in single precision, where SW4 computes in double.
+SW4 updates fewer points less often. It steps \lohswfine{m25_mpoints} million points
+\val{benchmarks/loh1-sw4-fine/m25_steps} times in
+\valqty[round-mode=places,round-precision=1]{benchmarks/loh1-sw4-fine/m25_gib}{GiB}. The
+solver steps \lohfine{h25_mcells} million nodes \val{benchmarks/loh1-fine/h25_steps} times
+in \valqty[round-mode=places,round-precision=1]{benchmarks/loh1-fine/h25_gib}{GiB}. It
+computes in single precision, where SW4 computes in double. The two codes ran on different
+machines, so we do not compare their times.
 
 The two codes differ from the reference in their own ways (\cref{fig:benchmarks:loh1-codes}).
 Their traces at the finest grids are \lohcodes{h25_m25_r}\%, \lohcodes{h25_m25_t}\%, and
@@ -841,8 +839,8 @@ phase misfit below \qty{20}{\percent} as a good comparison between codes. Every 
 The costs differ more than the misfits do. \citet{dumbser2006} report about 31 hours on 64
 processors for LOH.1 at order five, on a mesh of \num{249338} tetrahedra. The run on the
 \qty{50}{m} grid takes
-\valqty[round-mode=places,round-precision=0]{benchmarks/loh1/h50_seconds}{s} on four
-cores. Twenty years of hardware lie between the two, though, and an unstructured mesh buys
+\valqty[round-mode=places,round-precision=0]{benchmarks/loh1/h50_seconds}{s} on one
+machine. Twenty years of hardware lie between the two, though, and an unstructured mesh buys
 freedom that this test does not need.
 \else
 \pending{the results of LOH.1, which need the data of the experiment
