@@ -99,7 +99,10 @@ fail the same way; a real browser doesn't.
   browser's typed arrays are. `section` and `gather` mark the run watched; `underlay` doesn't.
   In the page's 3D view remote.js asks for three sections a frame (yz, xz and xy through the
   view's node), and the models under those the last frame didn't show, one request at a time
-  (a burst of new connections can stall tiny_http, above); the server needs nothing new.
+  (a burst of new connections can stall tiny_http, above). With |v| shown it also asks for
+  `volume?blocks=B` (`View::volume`: a byte a block, x fastest, with `X-Width`, `X-Height`,
+  `X-Depth` in blocks, `X-Stride`, `X-Max` and `X-Clip`; remote.js asks for 2¹⁹ blocks, half a
+  MiB); with |v| alone, that and no sections. `volume` marks the run watched.
   The PNGs stay for the command line and curl: **they take a colour map**
   (`?map=classic|dark|grey` on `section`, `gather` and `model`, classic by default, 400 for
   another; `image::Map`); the inversion's pictures (`model`) are still the server's, in the

@@ -129,7 +129,10 @@ WebGL2): the three sections through one point, as slices in a box that a drag tu
 arrow keys; a double-click sets it back), coloured on one scale, with the sources and
 receivers where they are. A click on a slice moves the other two through the point clicked,
 three sliders move each, and the pointer reads out $x$, $y$, depth and the value there.
-Turning the box asks the solver for nothing. On a screen wide enough (1200 pixels and more) the gather sits beside the
+**Show** adds the particle speed $|v|$ through the whole volume, in front of the slices
+(**Slices + |v|**) or alone (**|v|**): each block of nodes' largest speed, nearly clear where
+it is slow, so the wavefronts show as shells; the gain makes it stronger. Turning the box
+asks the solver for nothing. On a screen wide enough (1200 pixels and more) the gather sits beside the
 section, so both are on a laptop's first screen. The list of examples gives each one's
 size ("Explosion 2D · 6.8 k nodes · 1.19 MiB"; the memory of one whose model is in files
 once it has been set up), and an example says what to look for in its run (its `# Look for:`

@@ -3,7 +3,8 @@
 // height, values}: the section's values (a Float32Array, width × height) as the solver sent
 // them, which the page colours with the gain and colour map it has when it shows them, so a
 // change of either recolours the replay rather than ending it; or, for a 3D view, {step, time,
-// clip, view, slices} with the three slices' values (protocol.js's Slices).
+// clip, view, slices, volume} with the three slices' values (protocol.js's Slices) and |v| in
+// the volume (its Volume), either of them null when the view doesn't show it.
 //
 // The frames are kept within a budget of bytes (their values') by thinning: when they would
 // go over it, every other one goes, and from then on only every other new one is kept, so what
@@ -22,8 +23,11 @@ export const BUDGET = 256 * 2 ** 20;
 export const budgetFor = (gigabytes) =>
   gigabytes > 0 ? Math.min(BUDGET, Math.round((gigabytes * 2 ** 30) / 16)) : BUDGET;
 
-const bytes = (frame) =>
-  frame.slices ? frame.slices.yz.values.byteLength + frame.slices.xz.values.byteLength + frame.slices.xy.values.byteLength : frame.values.byteLength;
+const bytes = (frame) => {
+  const { slices, volume } = frame;
+  if (!slices && !volume) return frame.values.byteLength;
+  return (slices ? slices.yz.values.byteLength + slices.xz.values.byteLength + slices.xy.values.byteLength : 0) + (volume?.values.byteLength ?? 0);
+};
 
 export class Replay {
   constructor(budget = BUDGET) {

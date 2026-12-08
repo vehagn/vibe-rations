@@ -812,6 +812,20 @@ fn values_come_as_the_runs_own_floats() {
     assert_eq!(tail, want);
     let (code, ..) = get("section?field=p&plane=xz&index=12&format=rgb");
     assert_eq!(code, 400);
+    // |v| in a volume, a byte a block, with its shape and scale.
+    let mut r = agent
+        .get(&format!("{u}/api/runs/{id}/volume?blocks=1000"))
+        .call()
+        .unwrap();
+    assert_eq!(r.status().as_u16(), 200);
+    let header = |name: &str| r.headers().get(name).unwrap().to_str().unwrap().to_string();
+    let want = here.volume(1000).unwrap();
+    let shape = ["X-Width", "X-Height", "X-Depth"].map(|n| header(n).parse::<usize>().unwrap());
+    assert_eq!(shape, want.shape);
+    assert_eq!(header("X-Stride").parse::<usize>().unwrap(), want.stride);
+    assert_eq!(header("X-Max").parse::<f32>().unwrap(), want.max);
+    assert_eq!(header("X-Clip").parse::<f32>().unwrap(), want.clip);
+    assert_eq!(r.body_mut().read_to_vec().unwrap(), want.values);
     drop(server);
     fs::remove_dir_all(dir).unwrap();
 }

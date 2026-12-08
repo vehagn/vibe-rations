@@ -98,6 +98,10 @@ function fakeServer() {
       return floats(4, { "X-Width": "2", "X-Height": "2", "X-Clip": clip });
     }
     if (url.pathname.startsWith("/api/runs/r1/underlay")) return floats(8, { "X-Width": "2", "X-Height": "2" });
+    if (url.pathname.startsWith("/api/runs/r1/volume")) {
+      const headers = { "X-Width": "3", "X-Height": "2", "X-Depth": "2", "X-Stride": "4", "X-Max": "5", "X-Clip": "3" };
+      return new Response(new Uint8Array(12).fill(9).buffer, { headers });
+    }
     return answer({ error: "no such thing" }, 404);
   };
   fake.release = () => fake.held.splice(0).forEach((resolve) => resolve());
@@ -260,7 +264,7 @@ test("a 3D view's frame has its three slices on one scale, asked for one at a ti
   const fake = fakeServer();
   try {
     const { solver, sent } = following(fake);
-    solver.view = { field: "vz", plane: "xz", index: 2, at: [0, 0, 0], gather: null };
+    solver.view = { field: "vz", plane: "xz", index: 2, at: [0, 0, 0], show: "slices", gather: null };
     await solver.frame(fake.run, () => true, "r1");
     solver.view = { ...solver.view, plane: "3d", at: [1, 2, 3] };
     fake.urls.length = 0;
@@ -282,7 +286,7 @@ test("a 3D view's frame has its three slices on one scale, asked for one at a ti
     assert.deepEqual(f.underlays.map((u) => u.key), ["yz 1", "xy 3"]);
     assert.equal(f.section, null);
     assert.deepEqual([f.slices.yz.clip, f.slices.xz.clip, f.slices.xy.clip, f.slices.clip, f.clip], [2, 1, 0.5, 2, 2]);
-    assert.deepEqual(f.view, { field: "vz", plane: "3d", index: 2, at: [1, 2, 3], gather: null });
+    assert.deepEqual(f.view, { field: "vz", plane: "3d", index: 2, at: [1, 2, 3], show: "slices", gather: null });
     // The view's `at` is the frame's own: the solver's view changing later changes nothing sent.
     solver.view.at[0] = 9;
     assert.deepEqual(f.view.at, [1, 2, 3]);
@@ -318,6 +322,39 @@ test("two frames asked for at once draw one after the other, the model under the
     );
   } finally {
     fake.hold = false;
+    fake.close();
+  }
+});
+
+test("a 3D view's frame from a server has |v| in the volume when it shows it, and no slices when it shows it alone", async () => {
+  const fake = fakeServer();
+  try {
+    const { solver, sent } = following(fake);
+    solver.view = { field: "vz", plane: "3d", index: 0, at: [1, 2, 3], show: "both", gather: null };
+    await solver.frame(fake.run, () => true, "r1");
+    let f = sent.filter((m) => m.type === "frame").at(-1);
+    assert.deepEqual([f.volume.width, f.volume.height, f.volume.depth, f.volume.stride, f.volume.max, f.volume.clip], [3, 2, 2, 4, 5, 3]);
+    assert.deepEqual([...f.volume.values], Array(12).fill(9));
+    assert.ok(f.slices);
+    assert.equal(f.clip, 2, "the slices' scale");
+    // At most half a MiB a frame, through whatever tunnel.
+    const asked = fake.urls.filter((u) => u.pathname.endsWith("/volume"));
+    assert.deepEqual(
+      asked.map((u) => u.searchParams.get("blocks")),
+      [String(1 << 19)],
+    );
+    fake.urls.length = 0;
+    solver.view = { ...solver.view, show: "volume" };
+    await solver.frame(fake.run, () => true, "r1");
+    f = sent.filter((m) => m.type === "frame").at(-1);
+    assert.deepEqual(
+      fake.urls.map((u) => u.pathname.split("/").at(-1)),
+      ["volume"],
+    );
+    assert.equal(f.slices, null);
+    assert.equal(f.clip, 3);
+    assert.equal(f.view.show, "volume");
+  } finally {
     fake.close();
   }
 });

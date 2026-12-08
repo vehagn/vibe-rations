@@ -217,6 +217,43 @@ test("in 3D the server sends the three slices through the source, the model unde
   );
 });
 
+test("in 3D the server sends |v| in the volume when the box shows it, and no slices when it shows it alone", SLOW, () => {
+  const asked = [];
+  return withPage(
+    "server-volume",
+    {
+      prepare: async (page) => {
+        await warm();
+        page.on("request", (r) => asked.push(new URL(r.url())));
+      },
+    },
+    async (page) => {
+      await lib.waitReady(page);
+      let mark = await lib.statusMark(page);
+      await lib.applyConfig(page, tiny);
+      await lib.waitStatus(page, "Ready to run", { since: mark });
+      await page.click("#tab-run");
+      await page.click('label:has(> input[name="plane"][value="3d"])');
+      await page.click('label:has(> input[name="show"][value="both"])');
+      mark = await lib.statusMark(page);
+      await page.click("#run");
+      await lib.waitStatus(page, "Done", { since: mark });
+      await lib.waitUntil(page, "|v|'s scale", () => !document.querySelector("#volume-legend").hidden);
+      const volumes = asked.filter((u) => /\/volume$/.test(u.pathname));
+      assert.ok(volumes.length >= 1, "no volume asked for");
+      assert.deepEqual([...new Set(volumes.map((u) => u.searchParams.get("blocks")))], [String(1 << 19)]);
+      assert.ok(await page.isVisible("#section-legend"));
+      // |v| alone: the volume, and no section.
+      const from = asked.length;
+      await page.click('label:has(> input[name="show"][value="volume"])');
+      await lib.waitUntil(page, "the slices' scale gone", () => document.querySelector("#section-legend").hidden);
+      const since = asked.slice(from).map((u) => u.pathname.split("/").at(-1));
+      assert.ok(since.includes("volume"), `asked for ${since}`);
+      assert.ok(!since.includes("section") && !since.includes("underlay"), `asked for ${since}`);
+    },
+  );
+});
+
 test("a run the server is running already isn't an error when the page asks to run it", SLOW, () =>
   // The browser reports the 409 the page is answered with; the page itself shows nothing.
   withPage("server-409", { allow: /409/ }, async (page) => {

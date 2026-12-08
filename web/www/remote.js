@@ -5,7 +5,7 @@
 // messages: protocol.js.
 
 import { files } from "./files.js";
-import { cuts, gathered } from "./scheduler.js";
+import { cuts, gathered, showsVolume } from "./scheduler.js";
 
 const POLL_MS = 200;
 // With live pictures off: progress only, and seldom. The server sees nobody asking for
@@ -56,7 +56,7 @@ export class RemoteSolver {
     this.polling = false;
     this.stopped = false;
     // What the section and gather show (protocol.js's View): the page colours them.
-    this.view = { field: "vz", plane: "xz", index: 0, at: [0, 0, 0], gather: null };
+    this.view = { field: "vz", plane: "xz", index: 0, at: [0, 0, 0], show: "slices", gather: null };
     // The run, and the planes and positions whose model the page last had ("xz 3"); and the
     // traces kept of a run followed.
     this.underlaysSent = { run: null, keys: new Set() };
@@ -482,8 +482,9 @@ export class RemoteSolver {
   }
 
   /// Sends status `s`'s progress, and, if pictures are live, the section's values (or a 3D
-  /// view's three slices'), the model under each the last frame didn't show and the gather's
-  /// traces (protocol.js's Frame), of run `of`, while `current()`: checked after every request,
+  /// view's three slices', and |v| in its volume when it shows it), the model under each the
+  /// last frame didn't show and the gather's traces (protocol.js's Frame), of run `of`, while
+  /// `current()`: checked after every request,
   /// so a frame of a run replaced meanwhile, or of a status since out of date, isn't sent. The
   /// requests go one at a time: a burst of new connections can stall tiny_http (AGENTS.md),
   /// and so do frames, each after the one before.
@@ -495,9 +496,9 @@ export class RemoteSolver {
 
   async drawFrame(s, current, of) {
     const progress = { type: "frame", step: s.step, totalSteps: s.total_steps, time: s.time, speed: s.speed };
-    if (!this.live) return current() && this.send({ ...progress, section: null, slices: null, underlays: [], gather: null });
-    const { field, plane, index, at, gather: component } = this.view;
-    const v = { field, plane, index, at: [...at], gather: component };
+    if (!this.live) return current() && this.send({ ...progress, section: null, slices: null, volume: null, underlays: [], gather: null });
+    const { field, plane, index, at, show, gather: component } = this.view;
+    const v = { field, plane, index, at: [...at], show, gather: component };
     const sections = [];
     const underlays = [];
     const sent = this.underlaysSent.run === of ? this.underlaysSent.keys : new Set();
@@ -528,11 +529,20 @@ export class RemoteSolver {
         vp: both.slice(n),
       });
     }
+    let volume = null;
+    if (showsVolume(v)) {
+      const response = await call("GET", run(of, `/volume?${new URLSearchParams({ blocks: VOLUME_BLOCKS })}`));
+      if (!current()) return;
+      const [width, height, depth, stride, max, clip] = ["X-Width", "X-Height", "X-Depth", "X-Stride", "X-Max", "X-Clip"].map((h) =>
+        Number(response.headers.get(h)),
+      );
+      volume = { width, height, depth, stride, max, clip, values: new Uint8Array(await response.arrayBuffer()) };
+    }
     const gather = v.gather && current() ? await this.traces(of, v.gather, s) : null;
     if (!current()) return;
     this.underlaysSent = { run: of, keys: new Set(keys) };
-    const { section, slices, clip } = gathered(v, sections);
-    this.send({ ...progress, view: v, section, slices, clip, underlays, gather });
+    const { section, slices, clip } = gathered(v, sections, volume);
+    this.send({ ...progress, view: v, section, slices, volume, clip, underlays, gather });
   }
 
   /// The traces of `component` of run `of` as status `s` has them, fetching only the samples
@@ -558,6 +568,10 @@ export class RemoteSolver {
 }
 
 /// A response's body as little-endian 32-bit floats.
+/// A volume of |v| from a server at most this many blocks, 80³: half a MiB a frame, which
+/// may come through a tunnel.
+const VOLUME_BLOCKS = 1 << 19;
+
 async function floats(response) {
   return new Float32Array(await response.arrayBuffer());
 }
