@@ -2,7 +2,7 @@
 //! layer over a half-space of `examples/loh1.toml`): `just loh1-posterior <case>` (the
 //! research log's "Error bars and cross-talk from the Hessian").
 //!
-//! The disk's posterior (`tests/hessian_posterior.rs`) on an earth-like survey: a free surface,
+//! The disk's posterior (`studies/hessian_posterior.rs`) on an earth-like survey: a free surface,
 //! a 1 km layer (vp 4000, vs 2000 m/s, ρ 2600 kg/m³) over a half-space (6000, 3464, 2700), 16
 //! vertical forces on the surface 500 m apart and receivers of vx and vz every 100 m between the
 //! outermost, over 8 km of section and 3 km of depth inside the absorbing layers. Linearised at

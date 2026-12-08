@@ -7,6 +7,8 @@
 //! `just verification <name>`. The checks that gate every commit are in `physics.rs`, which
 //! records its numbers for the report too.
 
+// The closed forms and helpers the physics tests share, kept beside them.
+#[path = "../tests/common/mod.rs"]
 mod common;
 
 use std::f64::consts::PI;

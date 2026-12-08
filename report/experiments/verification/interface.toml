@@ -4,7 +4,7 @@
 
 title = "Plane waves reflected and transmitted at a planar interface"
 tier = "study"
-depends = ["tests/verification.rs", "tests/common"]
+depends = ["studies/verification.rs", "tests/common"]
 
 [[command]]
 run = "cargo test --release --test verification a_planar_interface -- --ignored --exact --nocapture --test-threads 1"

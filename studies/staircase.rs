@@ -27,6 +27,8 @@
 //! `STAIRCASE_DIPS` (e.g. `0,30`, any dips, for either contrast) choose cases, so a long study
 //! can go a case at a time.
 
+// The closed forms and helpers the physics tests share, kept beside them.
+#[path = "../tests/common/mod.rs"]
 mod common;
 #[path = "staircase/mlaa.rs"]
 mod mlaa;
@@ -696,7 +698,7 @@ fn staircase_shares_by_dip() {
     }
 }
 
-/// The disk of the Hessian study (`tests/hessian_disk.rs`): a Poisson solid with a disk 100 m
+/// The disk of the Hessian study (`studies/hessian_disk.rs`): a Poisson solid with a disk 100 m
 /// in radius where vp is higher and vs lower by `contrast`, in a square 1.2 km across inside
 /// its layers. Here one shot, a vertical force at the top line's middle, recorded by the four
 /// lines 50 m inside the layers.

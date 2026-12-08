@@ -35,6 +35,104 @@ toml = "1"
 # Plain HTTP only: the client reaches servers through SSH tunnels, which encrypt.
 ureq = { version = "3", default-features = false, optional = true }
 
+# The studies (`studies/`): ignored tests that run experiments, each when asked, by name
+# (`cargo test --release --test <study> <case> -- --ignored`, or its `just` recipe), from the
+# repository's root as before. `cargo test` builds only those whose files hold checks that
+# aren't ignored (`test = true`), and runs those checks; `just lint` checks every study.
+[[test]]
+name = "accuracy"
+path = "studies/accuracy.rs"
+test = false
+
+[[test]]
+name = "analytic_inversion"
+path = "studies/analytic_inversion.rs"
+test = true
+
+[[test]]
+name = "gradient_accuracy"
+path = "studies/gradient_accuracy.rs"
+test = true
+
+[[test]]
+name = "hessian_disk"
+path = "studies/hessian_disk.rs"
+test = false
+
+[[test]]
+name = "hessian_matrix"
+path = "studies/hessian_matrix.rs"
+test = false
+
+[[test]]
+name = "hessian_posterior"
+path = "studies/hessian_posterior.rs"
+test = true
+
+[[test]]
+name = "hessian_study"
+path = "studies/hessian_study.rs"
+test = false
+
+[[test]]
+name = "interfaces"
+path = "studies/interfaces.rs"
+test = false
+
+[[test]]
+name = "inversion_study"
+path = "studies/inversion_study.rs"
+test = false
+
+[[test]]
+name = "local_posterior"
+path = "studies/local_posterior.rs"
+test = false
+
+[[test]]
+name = "loh1_posterior"
+path = "studies/loh1_posterior.rs"
+test = false
+
+[[test]]
+name = "marmousi2_study"
+path = "studies/marmousi2_study.rs"
+test = true
+
+[[test]]
+name = "reconstruction"
+path = "studies/reconstruction.rs"
+test = false
+
+[[test]]
+name = "report_contributions"
+path = "studies/report_contributions.rs"
+test = false
+
+[[test]]
+name = "report_numerics"
+path = "studies/report_numerics.rs"
+test = false
+
+[[test]]
+name = "report_wavefields"
+path = "studies/report_wavefields.rs"
+test = false
+
+[[test]]
+name = "section_posterior"
+path = "studies/section_posterior.rs"
+test = false
+
+[[test]]
+name = "staircase"
+path = "studies/staircase.rs"
+test = true
+
+[[test]]
+name = "verification"
+path = "studies/verification.rs"
+test = false
 [profile.release]
 lto = "thin"
 codegen-units = 1

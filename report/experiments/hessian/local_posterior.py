@@ -1,4 +1,4 @@
-"""Local error bars on LOH.1's section (tests/local_posterior.rs) against the whole section's
+"""Local error bars on LOH.1's section (studies/local_posterior.rs) against the whole section's
 (hessian/posterior-loh1's profiles).
 
     python3 report/experiments/hessian/local_posterior.py run {raw} <threads>

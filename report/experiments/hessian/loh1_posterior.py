@@ -1,4 +1,4 @@
-"""Error bars and cross-talk from the Hessian on a 2D section of LOH.1 (tests/loh1_posterior.rs):
+"""Error bars and cross-talk from the Hessian on a 2D section of LOH.1 (studies/loh1_posterior.rs):
 the posterior at the true model, reduced to what the report's Hessian section reads.
 
     python3 report/experiments/hessian/loh1_posterior.py run {raw} <threads>

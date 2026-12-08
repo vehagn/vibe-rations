@@ -57,6 +57,8 @@
 //! machine's GPU ([`vibe_rations::cuda::hessian_block`], [`vibe_rations::cuda::hessian_product`]),
 //! bit for bit as on the CPU.
 
+// The closed forms and helpers the physics tests share, kept beside them.
+#[path = "../tests/common/mod.rs"]
 mod common;
 
 use std::fs;

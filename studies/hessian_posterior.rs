@@ -1,4 +1,4 @@
-//! Error bars and cross-talk from the Hessian, on the disk of `tests/hessian_disk.rs`:
+//! Error bars and cross-talk from the Hessian, on the disk of `studies/hessian_disk.rs`:
 //! `just hessian-posterior <case>` (the research log's "Error bars and cross-talk from the
 //! Hessian").
 //!
@@ -33,7 +33,7 @@
 //!   with the resolution R a = C c G a of the truth's anomaly a, the linear prediction of what
 //!   an inversion recovers, ρ's cross-talk included (a product more, and for each level a
 //!   solve by conjugate gradients on exact products, at most 40);
-//! - `_final`: at the model L-BFGS reaches after 200 iterations (`tests/hessian_disk.rs`'s
+//! - `_final`: at the model L-BFGS reaches after 200 iterations (`studies/hessian_disk.rs`'s
 //!   `_20_lbfgs`, bit for bit), with its actual error against the error bars;
 //! - `_drawn`: the same at the model L-BFGS reaches after 200 iterations towards a truth
 //!   drawn from the prior itself (`DRAWN_STD`), which tests the error bars where the prior is
@@ -56,7 +56,7 @@
 //! products a solve, to try it. `POSTERIOR_DEVICE=cuda` (or `opencl`) steps every run on the
 //! GPU, with the CPU's bits, `POSTERIOR_STREAMS` products at a time (default 1); `host` runs
 //! the GPU's kernels on the CPU, to check that. The machinery the LOH.1 section shares is in
-//! `tests/posterior/`.
+//! `studies/posterior/`.
 
 use std::fs::{self, File};
 use std::io::Write;
@@ -169,7 +169,7 @@ fn sides(survey: Survey) -> Vec<(usize, f64)> {
 }
 
 /// The configuration: the homogeneous start, or with `contrast` the truth with its disk. As
-/// `tests/hessian_disk.rs` writes it.
+/// `studies/hessian_disk.rs` writes it.
 fn config(survey: Survey, contrast: Option<f64>) -> String {
     let points = INSIDE + 2 * LAYERS;
     let (near, far) = (
@@ -261,7 +261,7 @@ struct Setup {
     truth: Model,
 }
 
-/// As `tests/hessian_disk.rs` sets an inversion up: the operator shared between the start and
+/// As `studies/hessian_disk.rs` sets an inversion up: the operator shared between the start and
 /// the truth, the observed traces from the truth, the free nodes inside `FREE_RADIUS`.
 fn setup(survey: Survey, contrast: f64, truth: Truth) -> Setup {
     let base = Path::new(".");
@@ -372,7 +372,7 @@ fn unknowns_of(s: &Setup, model: &Model) -> Vec<f64> {
     x
 }
 
-/// The scores of `tests/hessian_disk.rs` for unknowns `r` against the truth's `a`, over the
+/// The scores of `studies/hessian_disk.rs` for unknowns `r` against the truth's `a`, over the
 /// free nodes within `within` of the centre.
 fn scores(s: &Setup, r: &[f64], a: &[f64], within: f64) -> serde_json::Value {
     let nn = nodes(s).len();

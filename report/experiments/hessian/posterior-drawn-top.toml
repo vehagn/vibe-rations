@@ -1,4 +1,4 @@
-# Error bars tested where the prior is right: the disk's top survey (tests/hessian_posterior.rs,
+# Error bars tested where the prior is right: the disk's top survey (studies/hessian_posterior.rs,
 # `top_drawn`), but towards a truth drawn from the prior itself, at a standard deviation of
 # 0.04. The linearised posterior at the model L-BFGS reaches after 200 iterations, and the
 # inversion's error in units of its standard deviation.
@@ -10,7 +10,7 @@
 title = "Error bars and cross-talk from the Hessian: a truth from the prior, from the top"
 tier = "heavy"
 needs = "about two hours on four cores"
-depends = ["tests/hessian_posterior.rs", "tests/posterior", "report/experiments/hessian/posterior.py", "report/reportlib"]
+depends = ["studies/hessian_posterior.rs", "studies/posterior", "report/experiments/hessian/posterior.py", "report/reportlib"]
 
 [[command]]
 run = "python3 report/experiments/hessian/posterior.py run {raw} 0 top_drawn"

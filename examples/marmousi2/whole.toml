@@ -4,7 +4,7 @@
 # Starts from the section smoothed over 250 m (25m-smooth, made with `vibe-rations extrude
 # ... --smooth 250`), with the true density; inverts vp and vs from nine shots' vx and vz
 # on the seafloor, by L2 with the slow seafloor waves muted (the central part's study,
-# tests/marmousi2_study.rs).
+# studies/marmousi2_study.rs).
 [grid]
 points = [681, 201, 141]
 spacing = 25.0

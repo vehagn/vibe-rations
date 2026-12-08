@@ -40,7 +40,8 @@ in +recipe:
 [group("check")]
 ci: lint test
 
-# All tests, optimised: the physics tests run whole simulations (about 20 s).
+# All tests, optimised: the physics tests run whole simulations (about 20 s). The studies
+# (`studies/`) build only where their files hold checks of their own, which run here too.
 [group("check")]
 test *args:
     cargo test --release --workspace {{ args }}
@@ -179,11 +180,13 @@ mac-test test:
     cp "$exe" "out/mac/{{ test }}"
     echo "out/mac/{{ test }}"
 
-# rustfmt and clippy with -D warnings, and the pinned versions agreeing across files
+# rustfmt and clippy with -D warnings, and the pinned versions agreeing across files.
+# `--all-targets` leaves out the studies `cargo test` doesn't build: `--test '*'` takes all.
 [group("check")]
 lint: pins
     cargo fmt --check
     cargo clippy --release --workspace --all-targets -- -D warnings
+    cargo clippy --release --package vibe-rations --test '*' -- -D warnings
     cargo clippy --release --package vibe-rations-web --target wasm32-unknown-unknown -- -D warnings
     cargo clippy --release --package vibe-rations --target aarch64-apple-darwin --all-targets -- -D warnings
 
@@ -360,7 +363,7 @@ marmousi2:
     examples/marmousi2/fetch.sh
     examples/marmousi2/convert.sh
 
-# A Marmousi2 inversion study (after `just marmousi2`; tests/marmousi2_study.rs): `misfit_by_arrival`,
+# A Marmousi2 inversion study (after `just marmousi2`; studies/marmousi2_study.rs): `misfit_by_arrival`,
 # `misfit_by_mute`, `l2`, `l2_checkpointed`, `frequency_stages`, `time_shifts_then_l2`,
 # `phase_then_l2`, `stages_with_receivers_side`, `muted_l2`, `muted_stages`,
 # `down_weighted_l2`, `down_weighted_stages`, `stages_muted_after_the_first`,

@@ -27,6 +27,8 @@
 //!   the `Inversion` as it runs (every node free, preconditioned by the illumination), each
 //!   iteration against the truth and the Gauss–Newton solution.
 
+// The closed forms and helpers the physics tests share, kept beside them.
+#[path = "../tests/common/mod.rs"]
 mod common;
 
 use std::time::Instant;

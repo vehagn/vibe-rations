@@ -19,6 +19,8 @@
 //! derivative along a smooth change (a Gaussian, σ = 60 m, midway), the number a line search
 //! uses, against its exact value integrated on a finer grid.
 
+// The closed forms and helpers the physics tests share, kept beside them.
+#[path = "../tests/common/mod.rs"]
 mod common;
 
 use std::path::PathBuf;
