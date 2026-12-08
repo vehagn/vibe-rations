@@ -51,8 +51,8 @@ one its authors report.
 \label{sec:benchmarks:models}
 
 \Cref{tab:benchmarks:models} lists the models of this report. Two of them come from the
-literature. LOH.1 is a single layer over a half-space, and its only difficulty is that the
-layer traps surface waves for the whole record. Marmousi2 \citep{martin2006} is the elastic
+literature. LOH.1 is a single layer over a half-space (\cref{fig:benchmarks:loh1}), and its only
+difficulty is that the layer traps surface waves for the whole record. Marmousi2 \citep{martin2006} is the elastic
 successor of the Marmousi model \citep{versteeg1994}, a \qty{17}{km} section of faulted and
 folded sediments under \qty{450}{m} of water. The other two are the small examples that the
 repository's tests and \cref{sec:usage} use, and we only list them here.
@@ -207,43 +207,68 @@ the geometry. The last station is \qty{10}{km} from the epicentre. For this stat
 organisers distributed a reference solution, computed in the frequency--wavenumber domain
 with a method based on that of \citet{apsel1983}.
 
+% LOH.1 to scale, from examples/loh1.toml (benchmarks/loh1-model): r is the distance from the
+% epicentre along the stations' line.
+\newcommand{\lohm}[1]{\val{benchmarks/loh1-model/#1}}
+\IfFileExists{\data/benchmarks/loh1-model/loh1_vs.png}{%
 \begin{figure}[htb]
   \centering
-  % Each layer in viridis by its vs, on the colour bar's scale from 0 to 4 km/s.
-  \begin{tikzpicture}[x=0.66cm, y=-0.72cm, font=\small]
-    \fill[/pgfplots/color of colormap={500 of viridis}] (-3,0) rectangle (13,1);
-    \fill[/pgfplots/color of colormap={866 of viridis}] (-3,1) rectangle (13,5);
-    \fill[pattern=north east lines, pattern color=black!35] (-3,0) rectangle (-2,5)
-      (12,0) rectangle (13,5) (-3,4) rectangle (13,5);
-    \draw[black!60] (-3,0) rectangle (13,5);
-    \draw[black!60] (-3,1) -- (13,1);
-    \draw[line width=1pt] (-3,0) -- (13,0);
-    \node[star, star points=5, star point ratio=2.2, fill=vrorange, draw=black!70,
-      inner sep=1.6pt] (source) at (0,2) {};
-    \node[anchor=west] at (0.25,2) {$M_{xy} = \qty{e18}{N.m}$};
-    \foreach \k in {1,...,10}
-      \node[regular polygon, regular polygon sides=3, shape border rotate=180,
-        fill=vrblue, inner sep=1.3pt, anchor=south] at (\k,0) {};
-    \node[anchor=south] at (10,-0.35) {\qty{10}{km}};
-    \node[anchor=south] at (1,-0.35) {\qty{1}{km}};
-    \node[anchor=south west] at (-3,-0.05) {free surface};
-    \draw[black!60, densely dotted] (0,0) -- (source);
-    \node[anchor=east] at (-0.2,1.5) {\qty{2}{km}};
-    \node[anchor=east] at (-3.1,0.5) {\qty{1}{km}};
-    \node[anchor=west] at (6,0.5) {$\vp = 4000$, $\vs = \qty{2000}{m/s}$};
-    \node[anchor=west] at (6,2.6) {$\vp = 6000$, $\vs = \qty{3464}{m/s}$};
-    \node[anchor=east] at (-3.1,5) {\qty{5}{km}};
-    \node[anchor=north] at (5,5.1) {absorbing layers (hatched)};
-  \end{tikzpicture}\hspace{0.6em}%
-  \raisebox{0.62cm}{\pgfplotscolorbardrawstandalone[colormap name=viridis,
-    point meta min=0, point meta max=4, colorbar style={width=2.5mm, height=3.6cm,
-      ytick distance=1, ylabel={$\vs$ (km/s)}, tick label style={font=\small},
-      label style={font=\small}}]}
-  \caption{LOH.1 in the vertical plane through the source (star) and the ten stations
-    (triangles), not to scale along the line. Each layer is coloured by its $\vs$. The stations lie along the direction
-    $(0.6, 0.8)$ in the horizontal plane.}
+  \begin{tikzpicture}
+    \begin{axis}[
+        xz section, width=0.92\linewidth, clip=false,
+        xmin=\lohm{r_min}, xmax=\lohm{r_max}, ymin=0, ymax=\lohm{depth},
+        xlabel={Distance from the epicentre along the stations' line (km)},
+        ylabel={Depth (km)},
+        scaled ticks=false, xtick={-2000,0,...,12000}, ytick={0,1000,...,5000},
+        xticklabel={\pgfmathparse{\tick/1000}\pgfmathprintnumber{\pgfmathresult}},
+        yticklabel={\pgfmathparse{\tick/1000}\pgfmathprintnumber{\pgfmathresult}},
+        tick label style={font=\footnotesize}, label style={font=\footnotesize},
+        colormap name=viridis, colorbar, point meta min=\lohm{vs_min},
+        point meta max=\lohm{vs_max},
+        colorbar style={width=2.5mm, axis equal image=false, y dir=normal,
+          ytick={2000,2500,3000,3500}, ylabel={$\vs$ (m/s)},
+          tick label style={font=\footnotesize}, label style={font=\footnotesize}},
+      ]
+      \addplot graphics[xmin=\lohm{r_min}, xmax=\lohm{r_max}, ymin=0, ymax=\lohm{depth}]
+        {\data/benchmarks/loh1-model/loh1_vs.png};
+      % The absorbing layers: the sides where the line crosses them, and the bottom.
+      \fill[pattern=north east lines, pattern color=black!45]
+        (axis cs:\lohm{r_min},0) rectangle (axis cs:\lohm{inner_min},\lohm{depth})
+        (axis cs:\lohm{inner_max},0) rectangle (axis cs:\lohm{r_max},\lohm{depth})
+        (axis cs:\lohm{inner_min},\lohm{inner_bottom})
+          rectangle (axis cs:\lohm{inner_max},\lohm{depth});
+      \draw[white, densely dashed] (axis cs:\lohm{inner_min},0)
+        -- (axis cs:\lohm{inner_min},\lohm{inner_bottom})
+        -- (axis cs:\lohm{inner_max},\lohm{inner_bottom}) -- (axis cs:\lohm{inner_max},0);
+      \draw[line width=1pt] (axis cs:\lohm{r_min},0) -- (axis cs:\lohm{r_max},0);
+      \node[font=\footnotesize, text=white] at (axis cs:5000,500)
+        {$\vp = \lohm{layer0_vp}$, $\vs = \lohm{layer0_vs}$\,m/s,
+          $\rho = \lohm{layer0_rho}$\,kg/m$^3$};
+      \node[font=\footnotesize] at (axis cs:7000,3000)
+        {$\vp = \lohm{layer1_vp}$, $\vs = \lohm{layer1_vs}$\,m/s,
+          $\rho = \lohm{layer1_rho}$\,kg/m$^3$};
+      \node[font=\footnotesize, anchor=north] at (axis cs:5000,\lohm{inner_bottom})
+        {absorbing layers (hatched)};
+      \addplot[only marks, mark=triangle*, mark size=2.2pt,
+        mark options={rotate=180, fill=vrblue, draw=black!70}]
+        table[x=r, y expr=\thisrow{z}-90, col sep=comma]
+        {\data/benchmarks/loh1-model/stations.csv};
+      \node[star, star points=5, star point ratio=2.2, fill=vrorange, draw=black!70,
+        inner sep=1.6pt] (source) at (axis cs:0,\lohm{source_depth}) {};
+      \node[anchor=west, font=\footnotesize, text=black] at (source.east) {$M_{xy}$};
+    \end{axis}
+  \end{tikzpicture}
+  \caption{LOH.1 to scale, as \file{examples/loh1.toml} sets it up: the vertical section
+    through the source (star) along the line of the \lohm{stations} stations (triangles),
+    which runs in the direction $(\lohm{azimuth_x}, \lohm{azimuth_y})$ of the horizontal
+    plane, from one side of the box to the other. The colours are $\vs$. The top is a free
+    surface, and the absorbing layers are \valqty{benchmarks/loh1-model/pml}{m} thick on the
+    other faces. The source is a moment $M_{xy}$ \valqty{benchmarks/loh1-model/source_depth}{m}
+    deep, and the last station is \valqty{benchmarks/loh1-model/station_last}{m} from the
+    epicentre. \source{benchmarks/loh1-model}}
   \label{fig:benchmarks:loh1}
-\end{figure}
+\end{figure}}{\pending{the picture of LOH.1, which needs the data of the experiment
+  \code{benchmarks/loh1-model}: \code{python3 report/report.py run benchmarks/loh1-model}}}
 
 LOH.1 suits the solver well as a first comparison. The geometry is on the grid, so the test
 does not involve the model's sampling more than \cref{sec:verification} already does. It
