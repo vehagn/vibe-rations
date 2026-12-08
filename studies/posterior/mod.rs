@@ -1,4 +1,4 @@
-//! What the Hessian posterior's tests share (`tests/hessian_posterior.rs` and the LOH.1
+//! What the Hessian posterior's tests share (`studies/hessian_posterior.rs` and the LOH.1
 //! section's): a seeded normal draw, the smooth prior, the randomised Nyström approximation of
 //! the prior-whitened Gauss–Newton Hessian, and the solves for the recovered model, with the
 //! device the products run on. Kept out of `tests/common`, which the verification

@@ -1,5 +1,5 @@
 # Error bars tested where the prior is right: the disk's survey from every side
-# (tests/hessian_posterior.rs, `edges_drawn`), but towards a truth drawn from the prior itself,
+# (studies/hessian_posterior.rs, `edges_drawn`), but towards a truth drawn from the prior itself,
 # at a standard deviation of 0.04. The linearised posterior at the model L-BFGS reaches after 200 iterations, and the
 # inversion's error in units of its standard deviation.
 
@@ -10,7 +10,7 @@
 title = "Error bars and cross-talk from the Hessian: a truth from the prior, from every side"
 tier = "heavy"
 needs = "about five hours on ten cores (the Mac)"
-depends = ["tests/hessian_posterior.rs", "tests/posterior", "report/experiments/hessian/posterior.py", "report/reportlib"]
+depends = ["studies/hessian_posterior.rs", "studies/posterior", "report/experiments/hessian/posterior.py", "report/reportlib"]
 
 [[command]]
 run = "python3 report/experiments/hessian/posterior.py run {raw} 0 edges_drawn"

@@ -4,7 +4,7 @@
 
 title = "Convergence in space: the misfit against closed forms by spacing and order, in 3D"
 tier = "study"
-depends = ["tests/verification.rs", "tests/common"]
+depends = ["studies/verification.rs", "tests/common"]
 
 [[command]]
 run = "cargo test --release --test verification convergence_in_space -- --ignored --exact --nocapture --test-threads 1"

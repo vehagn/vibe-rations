@@ -1,7 +1,7 @@
 //! Local error bars and cross-talk on 2D sections of Marmousi2 and Gullfaks at the true model
 //! (`just section-posterior <case>`; the research log's "Local error bars").
 //!
-//! LOH.1 (`tests/local_posterior.rs`) showed that a window's error bars need a halo of about
+//! LOH.1 (`studies/local_posterior.rs`) showed that a window's error bars need a halo of about
 //! two of the prior's correlation lengths around it to match the whole section's. Here the
 //! same local posterior runs where the whole one is out of reach: a 500 m window in the middle
 //! of a section, at a few depths, with halos of 0, 1000 and 1500 m (the last to check the

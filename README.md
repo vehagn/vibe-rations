@@ -822,7 +822,7 @@ bring the misfit to 58% of the start's, but not the model nearer the truth. The 
 along the seafloor (about 300 m/s, mispredicted by a cycle or more) are why: four fifths of the
 misfit is within 1 km of the sources and more than half arrives after a 400 m/s line, and below
 750 m that part of the gradient turns $v_s$ away from the truth. `just marmousi2-study <name>`
-(`tests/marmousi2_study.rs`) measures that split and compares the tools on main from the same
+(`studies/marmousi2_study.rs`) measures that split and compares the tools on main from the same
 start, five iterations each:
 
 | | L2 left | $v_p$, 500–750 / 750–1000 / 1000–1500 m | $v_s$, the same |

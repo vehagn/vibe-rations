@@ -7,6 +7,8 @@
 //! part of the regular suite (a few minutes); `tests/physics.rs` checks the interface midway
 //! between nodes. The research log's "A planar interface" entry records the results.
 
+// The closed forms and helpers the physics tests share, kept beside them.
+#[path = "../tests/common/mod.rs"]
 mod common;
 
 use std::f64::consts::PI;

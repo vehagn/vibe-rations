@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Reduces the Hessian between the nodes of a column (tests/hessian_matrix.rs) to what the
+"""Reduces the Hessian between the nodes of a column (studies/hessian_matrix.rs) to what the
 report shows: the matrix's two parts as pictures, its diagonal against the gradient, the
 curvature along the disc's whole change, how far the matrix moves with the grid, the
 wavelet and the walls, and the 3D survey's Born traces against a point scatterer's.
@@ -25,7 +25,7 @@ import reportlib  # noqa: E402
 raw, data = Path(sys.argv[1]), Path(sys.argv[2])
 data.mkdir(parents=True, exist_ok=True)
 
-# The survey (tests/hessian_matrix.rs): its start, box, disc and wavelet.
+# The survey (studies/hessian_matrix.rs): its start, box, disc and wavelet.
 VP, VS, RHO = 1500.0, 1000.0, 1000.0
 PARAMETERS = ("vp", "vs", "rho")
 

@@ -27,7 +27,7 @@ fixed = cfg["inversion"].get("fixed_above", 0.0)
 lines = cfg["receivers"].get("line", [])
 y = lines[0]["from"][1] if lines else cfg["receivers"]["point"][0]["position"][1]
 jr = int(round(y / hy))
-ACROSS = 4  # nodes either side of the receivers' plane, as tests/marmousi2_study.rs judges
+ACROSS = 4  # nodes either side of the receivers' plane, as studies/marmousi2_study.rs judges
 
 k0 = int(np.ceil(fixed / hz - 1e-9))
 region = (slice(k0, nz - pml), slice(max(jr - ACROSS, 0), min(jr + ACROSS + 1, ny)), slice(pml, nx - pml))

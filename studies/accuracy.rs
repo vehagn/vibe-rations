@@ -12,6 +12,8 @@
 //! Receivers sit 300 to 1800 m from the source: 1.5–9 dominant P wavelengths, 1.7–10 S
 //! wavelengths. The README's "Accuracy" section summarises the results.
 
+// The closed forms and helpers the physics tests share, kept beside them.
+#[path = "../tests/common/mod.rs"]
 mod common;
 
 use std::time::Instant;

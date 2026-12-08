@@ -4,7 +4,7 @@
 
 title = "The time step's stability limit: bounded at it, growing above it"
 tier = "quick"
-depends = ["tests/verification.rs", "tests/common"]
+depends = ["studies/verification.rs", "tests/common"]
 
 [[command]]
 run = "cargo test --release --test verification stability -- --ignored --exact --nocapture --test-threads 1"

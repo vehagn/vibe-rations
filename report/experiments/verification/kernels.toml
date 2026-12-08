@@ -1,11 +1,11 @@
 # The solver's gradient against the exact sensitivity kernels of a homogeneous full space, by
-# grid spacing: `tests/gradient_accuracy.rs`'s study `by_grid_spacing`, whose closed forms are
+# grid spacing: `studies/gradient_accuracy.rs`'s study `by_grid_spacing`, whose closed forms are
 # `tests/common/stokes.rs`. The study leaves the S wave's kernel on the whole plane through
 # source and receiver, on the coarsest grid, in the raw directory, and `kernels.py` draws it.
 
 title = "The gradient against the exact kernels of a full space, by grid spacing"
 tier = "study"
-depends = ["tests/gradient_accuracy.rs", "tests/common", "report/reportlib"]
+depends = ["studies/gradient_accuracy.rs", "tests/common", "report/reportlib"]
 
 [[command]]
 run = "cargo test --release --test gradient_accuracy by_grid_spacing -- --ignored --exact --nocapture --test-threads 1"

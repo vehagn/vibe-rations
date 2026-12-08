@@ -108,7 +108,7 @@ the time–space dispersion relation [@liu2011] reached 4.5 ppw at eighth order 
 were fitted to, but needed 9.9 ppw at half that speed and failed for P waves on the same grid,
 so they don't suit heterogeneous models.
 
-**Measurement** (`tests/accuracy.rs`, `just accuracy`). L2 misfit against the closed-form
+**Measurement** (`studies/accuracy.rs`, `just accuracy`). L2 misfit against the closed-form
 solutions at 300–1800 m, i.e. up to about ten dominant wavelengths:
 
 | Waves, ppw | Order 4, $C = 0.85$ | Order 8, $C = 0.4$ | Order 8, $C = 0.3$ | Order 16, $C = 0.3$ |
@@ -950,7 +950,7 @@ $1.2 \times 10^{-5}$, $\rho$ $1.6 \times 10^{-4}$
 (`the_gradient_matches_finite_differences_when_rebuilt`). The other baselines are unchanged:
 the forward step is bit for bit what it was.
 
-**Step 5: drift** (`just drift`, `tests/reconstruction.rs`). A $48 \times 40 \times 36$ model
+**Step 5: drift** (`just drift`, `studies/reconstruction.rs`). A $48 \times 40 \times 36$ model
 (10 m; two layers, a sphere, a force and an explosion at 14 Hz; 8-node layers;
 `optimised_for = 4`), the drift relative to each array's peak over the run after stepping
 back the given number of steps from the end. By run length (order 8, $C = 0.85$, free
@@ -1261,7 +1261,7 @@ the basin of attraction when the starting model is more than half a period off
 [@bunks1995; @luo1991; @fichtner2008]; with a start inside the basin, L2 should do at least as
 well.
 
-**Method** (`tests/inversion_study.rs`, `just study`). Two surveys, each inverted from the
+**Method** (`studies/inversion_study.rs`, `just study`). Two surveys, each inverted from the
 same start by every variant; after each stage, the balanced L2 misfit of the model (one scale
 for every variant, relative to the start's) and the model error over a target, relative to
 the start's error.
@@ -1763,7 +1763,7 @@ the slow waves along the seafloor (Scholte and S waves in the sediments, about 3
 truth, 400 m/s in the start), which the start predicts a cycle or more off. How much of the
 misfit, and of its gradient, do they carry?
 
-**Method** (`tests/marmousi2_study.rs`, `misfit_by_arrival`). For the start against the true
+**Method** (`studies/marmousi2_study.rs`, `misfit_by_arrival`). For the start against the true
 model's five shots, the balanced L2 misfit, as the inversion measures it
 ($\tfrac12 \sum_c w_c \sum (d - d_\text{obs})^2$, $w_c$ the inverse of shot and component $c$'s
 observed energy), is summed sample by sample into bins: before and after lines
@@ -1838,7 +1838,7 @@ gradient that points away from the truth between 750 m and 1.5 km (previous entr
 inverting the low frequencies first, whose longer periods come nearer those waves' delay
 [@bunks1995; @fichtner2013], keep the inversion from following them?
 
-**Method** (`tests/marmousi2_study.rs`; `l2`, `frequency_stages`). From the start smoothed over
+**Method** (`studies/marmousi2_study.rs`; `l2`, `frequency_stages`). From the start smoothed over
 250 m, five iterations each, $v_p$ and $v_s$, the water and the first solid row fixed,
 illumination preconditioning and balanced components (`central.toml`'s settings):
 
@@ -1899,7 +1899,7 @@ and 58 minutes on four cores); each stage's model in `out/marmousi2/study/<varia
 difference, so they don't cycle-skip as long as the shift is within the correlation's main
 lobe [@luo1991]. Do three iterations of them, then two of L2, get further than L2 alone?
 
-**Method** (`tests/marmousi2_study.rs`, `time_shifts_then_l2`). As in the previous entry, with
+**Method** (`studies/marmousi2_study.rs`, `time_shifts_then_l2`). As in the previous entry, with
 `misfit = "traveltime"` and `max_shift = 0.8` s (about a period of the 1.2 Hz Ricker) for three
 iterations, then L2 for two.
 
@@ -1942,7 +1942,7 @@ they would do least of the three holds so far; the phase misfit is next.
 weighted towards where the observed data have energy, and doesn't cycle-skip while each
 phase difference is under $\pi$ [@fichtner2008]. Three iterations of it, then two of L2?
 
-**Method** (`tests/marmousi2_study.rs`, `phase_then_l2`). As the previous entries, with
+**Method** (`studies/marmousi2_study.rs`, `phase_then_l2`). As the previous entries, with
 `misfit = "phase"` for three iterations (its scale $f_0$ is the sources' dominant frequency,
 1.2 Hz, the stage being unfiltered), then L2 for two.
 
@@ -1995,7 +1995,7 @@ illumination") divides the gradient by the energy that waves sent from the recei
 each node too, which should even out how the 201 ocean-bottom nodes and the five sources weigh
 the model. Does it help here?
 
-**Method** (`tests/marmousi2_study.rs`, `stages_with_receivers_side`). The stages of the
+**Method** (`studies/marmousi2_study.rs`, `stages_with_receivers_side`). The stages of the
 "frequency stages" entry with `receiver_runs = 8`: at each stage's start, eight runs with every
 receiver firing at once with random signs estimate the receivers' side, which multiplies the
 source side in the preconditioner.
@@ -2039,7 +2039,7 @@ them, as Warner et al. did with the Scholte waves of their ocean-bottom data [@w
 and as Prieux et al. left them out of theirs [@prieux2013b], should leave a misfit whose
 gradient points the right way. Does it, with L2 alone?
 
-**Method** (`tests/marmousi2_study.rs`, `muted_l2`; `[[inversion.mute]]`, 2026-11-21, "Mutes
+**Method** (`studies/marmousi2_study.rs`, `muted_l2`; `[[inversion.mute]]`, 2026-11-21, "Mutes
 and windows"). As the earlier variants, five L2 iterations, with one mute in every stage: keep
 what arrives before $t = |\Delta x| / 600\ \text{m/s} + 0.87$ s, over a half-cosine taper of
 0.42 s (half the dominant period, the least the mutes' entry recommends) to zero. $t_0$ is the
@@ -2085,7 +2085,7 @@ down-weighting instead of removing.
 and the frequency stages were the variant that improved $v_s$ at 750–1000 m (2026-11-21,
 "Marmousi2: frequency stages against L2"). Together?
 
-**Method** (`tests/marmousi2_study.rs`, `muted_stages`). The stages (L2 below 0.6 Hz for two
+**Method** (`studies/marmousi2_study.rs`, `muted_stages`). The stages (L2 below 0.6 Hz for two
 iterations, below 1 Hz for two, then all for one) with the previous entry's mute in every
 stage. The mute comes before each stage's filter (2026-11-21, "Mutes and windows").
 
@@ -2125,7 +2125,7 @@ $v_s$ unharmed; the unmuted stages are the best for $v_s$ above 1 km.
 $v_s$ information with them (previous two entries). Does keeping a little of them, a floor of
 0.1 instead of 0, keep some of that information without the damage?
 
-**Method** (`tests/marmousi2_study.rs`, `down_weighted_l2`, `down_weighted_stages`). The
+**Method** (`studies/marmousi2_study.rs`, `down_weighted_l2`, `down_weighted_stages`). The
 previous entries' mute with `weight = 0.1`: past the line and its taper the traces are
 multiplied by 0.1 rather than zeroed, which the L2 misfit counts as $0.1^2 = 1\%$
 (2026-11-21, "Mutes and windows"). L2 for five iterations, and the stages.
@@ -2164,7 +2164,7 @@ the model? This is the roadmap's step 4 for dispersion, and two open questions: 
 study repeated for gradients, and whether the time-dispersion transform, which takes the time
 error out of the traces, takes it out of the gradient too.
 
-**Method** (`tests/gradient_accuracy.rs`, `tests/common/stokes.rs`). In a homogeneous full
+**Method** (`studies/gradient_accuracy.rs`, `tests/common/stokes.rs`). In a homogeneous full
 space ($v_p$ = 3000 m/s, $v_s$ = 1732 m/s, $\rho$ = 2500 kg/m³) a point force's displacement is
 Stokes's solution [@aki2002, eq. 4.23]; `stokes` evaluates it for any time function and
 differentiates it in space in closed form. For $\chi = \tfrac12 \int_0^T r(t)^2\, dt$, $r$ the
@@ -2478,7 +2478,7 @@ does the mute take away, and does what it leaves between 1 and 1.5 km point towa
 truth? Is the wrong-way part the horizontal component's, which carries three quarters of the
 misfit?
 
-**Method** (`tests/marmousi2_study.rs`, `misfit_by_mute`). As "Where Marmousi2's misfit lies",
+**Method** (`studies/marmousi2_study.rs`, `misfit_by_mute`). As "Where Marmousi2's misfit lies",
 but split by the mute's weights $M$ instead of a hard line: for the start against the true
 model's five shots, the part of the balanced L2 misfit a mute keeps,
 $\tfrac12 \sum_c w_c \sum (M r)^2$ with $r = d - d_\text{obs}$, and its gradient (adjoint
@@ -2645,7 +2645,7 @@ counts_what_an_inversion_allocates`, `just memory examples/marmousi2/central.tom
 within half a cycle that carried it (2026-11-21, "Marmousi2: the stages with the slow waves
 muted"). Keep them in the 0.6 Hz stage and mute them in the later ones?
 
-**Method** (`tests/marmousi2_study.rs`, `stages_muted_after_the_first`). The stages (below
+**Method** (`studies/marmousi2_study.rs`, `stages_muted_after_the_first`). The stages (below
 0.6 Hz for two iterations, below 1 Hz for two, then all for one) with the slow waves' mute
 (600 m/s from 0.87 s, taper 0.42 s) as a stage's own (`[[inversion.stage.mute]]`) in the
 second and third stages only. Chosen, like every variant here, on this part against its own
@@ -2920,7 +2920,7 @@ nothing next to a step.
 own truth (2026-11-21, "Marmousi2: the mute line without the truth, and a held-out part").
 Do the rankings hold on the western 6 km, which none of the choices saw?
 
-**Method** (`tests/marmousi2_study.rs`: `west_l2`, `west_muted_l2`,
+**Method** (`studies/marmousi2_study.rs`: `west_l2`, `west_muted_l2`,
 `west_stages_muted_after_the_first`, `seafloor_speeds`, `west_misfit_by_mute`). The same
 survey, start (smoothed over 250 m) and numerics on $x$ = 0–6 km (`Case::part("west", …)`),
 three of the central part's variants:
@@ -3144,7 +3144,7 @@ end's own excess comes from pairs of runs that differ in that end alone, receive
 the receiver's (a) − (b), the source's (b) − (c), so whatever else the free surface gets wrong
 cancels. Measured: the largest swing's size and the amplitude $\langle v, e\rangle/\langle e, e
 \rangle$ against the exact answer $e$ (`the_free_surface_excess_by_frequency_and_depth` in
-`tests/accuracy.rs`).
+`studies/accuracy.rs`).
 
 **Results.** The largest swing's excess (the four receivers' range):
 
@@ -3430,7 +3430,7 @@ the analytic Born / Gauss–Newton solution of the same problem [@tarantola1984;
 @fichtner2011], and which of the nonlinearity, the solver's error and the parametrisation
 separates them?
 
-**Method** (`tests/analytic_inversion.rs`). A homogeneous full space ($v_p$ = 3000 m/s,
+**Method** (`studies/analytic_inversion.rs`). A homogeneous full space ($v_p$ = 3000 m/s,
 $v_s$ = 1732 m/s, $\rho$ = 2500 kg/m³) at $h$ = 15 m (4.6 points per shortest S wavelength),
 77³ nodes with 12 of CPML, the default scheme, $\Delta t$ and the coefficients' band pinned at
 the start's, 0.75 s recorded (402 samples of 1.87 ms). Three forces of $10^9$ N (Ricker,
@@ -3560,7 +3560,7 @@ $10^{-7}$–$10^{-6}$, but checkpoints stayed the default until an inversion of 
 had been compared both ways, since water drifts five times more than rock. Over five
 iterations on Marmousi2's central part, does the rebuilt run reach the same model?
 
-**Method** (`tests/marmousi2_study.rs`: `l2`, then `l2_rebuilt`, which compares its model
+**Method** (`studies/marmousi2_study.rs`: `l2`, then `l2_rebuilt`, which compares its model
 with `l2`'s in `compare_variants`). Five L2 iterations on the central 6 km from the start
 smoothed over 250 m, as the 2026-11-21 `l2`, once with checkpoints and once with the
 wavefields rebuilt, everything else equal. Built from main at `ecadcb4` (`just mac-test
@@ -3654,7 +3654,7 @@ phase difference at a low frequency after the slow waves' line, continuous along
 
 **Method.**
 
-- *The check* (`tests/marmousi2_study.rs`: `phase_check`, `phase_limits`,
+- *The check* (`studies/marmousi2_study.rs`: `phase_check`, `phase_limits`,
   `continuous_limit`). For each part, the observed traces (the truth's runs, as the
   inversions make them) and the start's synthetics, five shots each. The window is the
   complement of the slow waves' mute: what it would remove after the line `slow_waves_mute`
@@ -4312,7 +4312,7 @@ pairing, the sources' truncation and the free surface. Order 4 (optimised):
 $3.4 \times 10^{-4}$–$1.6 \times 10^{-3}$; order 8: $1.1$–$4.0 \times 10^{-3}$ along a free
 surface, $4.5 \times 10^{-4}$–$1.5 \times 10^{-3}$ all round.
 
-**Results: the rebuilt field** (`just drift surface`, `tests/reconstruction.rs`; a
+**Results: the rebuilt field** (`just drift surface`, `studies/reconstruction.rs`; a
 $64 \times 56 \times 48$ grid, 10 m, 8-node layers, two layers, a sphere, a force and an
 explosion at 14 Hz, `optimised_for = 4`). The largest difference from the run it retraces,
 at nodes one or more inside the faces, relative to each array's peak over the run, after
@@ -4465,7 +4465,7 @@ and the receivers' sides in it, as a preconditioner in place of the source-side 
 [@metivier2013] and for resolution analysis. Does (1) help on the sphere survey, and can (2)
 be made exact for the discrete run, as the gradient is?
 
-**The Hessian probed** (`tests/hessian_study.rs`, no solver change). On the sphere survey's
+**The Hessian probed** (`studies/hessian_study.rs`, no solver change). On the sphere survey's
 own data (zero residual, so $H = J^T W J$), Hessian rows from central differences of the exact
 gradient extrapolated in the step, for Gaussian bumps ($\sigma = 10$ m) of $v_p$, $v_s$ and
 $\rho$ at the sphere's centre: the 3 × 3 block they span is symmetric to $1.3 \times 10^{-4}$;
@@ -4584,7 +4584,7 @@ are the same bit for bit; from a start 5% slow in $v_s$ and 3% light, $u^T H v$ 
 $v^T H u$ agree to $1.3 \times 10^{-8}$ and $Hu$ is $1.9 \times 10^{-2}$ from $J^T W J u$.
 
 **Against Stokes's full space** (`gauss_newton_products_against_born` in
-`tests/analytic_inversion.rs`, 6 minutes). The Jacobian of the 2026-11-24 entry, built from
+`studies/analytic_inversion.rs`, 6 minutes). The Jacobian of the 2026-11-24 entry, built from
 Stokes's solution for 125 trilinear hats of $v_s$ around the target, gives $J^T J c$; the
 inversion's Gauss–Newton product of the hats' nodal values, taken back to the hats
 ($P^T H P c$), against it, for the truth's Gaussian, the centre's hat and two random sets:
@@ -4594,7 +4594,7 @@ the continuous Born integral's ($J$ by the nodes' quadrature), about twice what 
 moves the Born data (0.83%). So in a full space the product is the analytic one to the
 wavefields' error, and what is left is how the grid samples the model.
 
-**Against Lamb's problem** (`hessian_against_lambs_problem` in `tests/accuracy.rs`, `just
+**Against Lamb's problem** (`hessian_against_lambs_problem` in `studies/accuracy.rs`, `just
 accuracy hessian_against_lambs_problem`, 20 minutes). The survey of "The free surface against
 Lamb's problem" (a vertical force on a Poisson solid, $v_z$ on the surface 150–330 m away),
 with the half-space's speeds ($v_p$ and $v_s$ together, so it stays a Poisson solid) and its
@@ -4794,7 +4794,7 @@ cores) against 12–15 minutes by products, and 46 minutes and 1.2 GiB in 3D (13
 $6.8 \times 10^{-8}$ at order 8, $2.1 \times 10^{-7}$ with walls and water, $1.2 \times 10^{-7}$
 and $5.7 \times 10^{-8}$ in 2D.
 
-**The survey** (`tests/hessian_matrix.rs`). The poster's simple model: a homogeneous square
+**The survey** (`studies/hessian_matrix.rs`). The poster's simple model: a homogeneous square
 1 km on a side ($v_p$ 1500, $v_s$ 1000 m/s, $\rho$ 1000 kg/m³), a pressure source with a 10 Hz
 Ricker wavelet 30 m under its top, pressure receivers along that depth, 10 m cells, observed
 data from a smooth disc at the centre (radius 200 m, +100 in each parameter), the matrix on
@@ -5140,7 +5140,7 @@ out of the inversion [@aaker2020gji]. How much of the centre's wrong-way update 
 the start's error there (G1: central $v_s$ at most 1.00 at 750–1500 m, the west within 0.01
 of plain L2)? It uses the truth, so it is a diagnosis, not a recipe.
 
-**Method** (`tests/marmousi2_study.rs`: `with_true_top`, `true_top`). The smooth start's
+**Method** (`studies/marmousi2_study.rs`: `with_true_top`, `true_top`). The smooth start's
 $v_p$ and $v_s$ with the truth's put back column by column, from the seafloor's first solid
 node: the truth down a thickness, then a raised cosine from the truth to the start, so that
 no step is left where they meet, and the start below. The water and the density are the
@@ -5658,11 +5658,11 @@ minutes on 4 cores), `just in report-run benchmarks/loh1-fine` (62 minutes, 4.6 
 numerically correct, each made by a command at a commit. Which checks does that take beyond
 the physics tests' pass or fail, and what do they measure?
 
-**Method.** `tests/verification.rs` holds one ignored test per experiment of
+**Method.** `studies/verification.rs` holds one ignored test per experiment of
 `report/experiments/verification/` (`just verification [name]`), each writing CSV tables,
 curves and the numbers the text quotes through `tests/common/report.rs`. `tests/physics.rs`
 records its identities the same way (`verification/identities`), `by_grid_spacing` of
-`tests/gradient_accuracy.rs` its study (`verification/kernels`), and
+`studies/gradient_accuracy.rs` its study (`verification/kernels`), and
 `report/experiments/verification/gpu.py` compares runs on the CPU, with `--gpu=cuda` and with
 `--gpu=opencl` byte for byte, and runs the library's tests which need a card. The medium is the tests' Poisson solid (3000 m/s, 1732 m/s, 2500 kg/m³) unless said; misfits are
 $\lVert s - \hat s \rVert / \lVert \hat s \rVert$ over a trace; points per wavelength are
@@ -5817,7 +5817,7 @@ the default free surface; the report states its order as measured, 1.1–1.5, no
 `out/report/<study>/` (`just verification` all twelve, about 75 minutes on 4 cores, of which
 `convergence_in_time` 32 and `convergence_in_space` 23). For the report's data: `just
 report-run verification/<name>` at a clean commit, or `just report-run --stale`.
-`verification/kernels` is `by_grid_spacing` of `tests/gradient_accuracy.rs` (16 minutes),
+`verification/kernels` is `by_grid_spacing` of `studies/gradient_accuracy.rs` (16 minutes),
 then `kernels.py`, which draws the plane of the S kernel from the raw CSV the test leaves.
 `verification/gpu` needs an NVIDIA card with its driver, NVRTC and OpenCL (2.4 minutes on
 gauss). Build in the container (`cargo build --release && cargo test --release --lib
@@ -6178,7 +6178,7 @@ Gauss–Newton part or the second-order part; (3) what do the Hessian's columns 
 resolution and the coupling of $v_p$, $v_s$ and $\rho$? And how does each answer change when
 the shots and receivers surround the target, or lie on the top side alone?
 
-**Method** (`tests/hessian_disk.rs`, `just hessian-disk <case>`). A homogeneous Poisson solid
+**Method** (`studies/hessian_disk.rs`, `just hessian-disk <case>`). A homogeneous Poisson solid
 ($v_p$ 3000 m/s, $v_s$ 1732 m/s, $\rho$ 2500 kg/m³) in 2D, 1.2 km square outside 20 nodes of
 CPML at 10 m, no free surface. At the centre a disk 100 m in radius has $v_p$ higher and $v_s$
 lower by the same fraction (2% or 20%) and $\rho$ unchanged. The inversion starts from the
@@ -6403,7 +6403,7 @@ lets us draw better conclusions about parameter cross-talk and give error estima
 inversion. Can we put numbers on both for the disk of the previous entry, and do the error
 bars hold against what the inversions actually did?
 
-**Method** (`tests/hessian_posterior.rs`, `just hessian-posterior <case>`; the report's
+**Method** (`studies/hessian_posterior.rs`, `just hessian-posterior <case>`; the report's
 `hessian/posterior-*`). The linearised Gaussian posterior [@buithanh2013; @zhu2016] on the
 relative unknowns, $C = \sigma^2 L(\sigma^2 c\, L^T G L + I)^{-1} L^T$, with $G$ the
 Gauss–Newton Hessian of the balanced L2 misfit, $L$ a white field on the whole 161 × 161 grid
@@ -6483,7 +6483,7 @@ each), or the report's `hessian/posterior-edges-start` (Mac), `-edges-final`, `-
 What do the error bars and cross-talk look like on an earth-like section, and where does the
 cross-talk sit?
 
-**Method** (`tests/loh1_posterior.rs`, `just loh1-posterior loh1_true`; the report's
+**Method** (`studies/loh1_posterior.rs`, `just loh1-posterior loh1_true`; the report's
 `hessian/posterior-loh1`). The disk's posterior on a 2D section of LOH.1 [@day2001] at the
 true model, so no inversion comes first, the residual is zero and $G$ is the whole Hessian: a
 1 km layer (4000, 2000 m/s, 2600 kg/m³) over a half-space (6000, 3464, 2700), 50 m grid, a
@@ -6493,7 +6493,7 @@ section inside the layers, 8 × 3 km (161 × 61 nodes, 29,463 unknowns). The pri
 0.1$, smoothed by 300 m (the shortest S wavelength in the layer is 267 m). Profiles average
 the middle 4 km by depth; a "blob" is a change of one parameter shaped as the prior's
 correlation at the section's middle, and its image $R a = L U D U^T e$ is read off the
-approximation exactly. The shared machinery moved to `tests/posterior/`, and
+approximation exactly. The shared machinery moved to `studies/posterior/`, and
 `POSTERIOR_DEVICE=cuda` puts the products on a card (bit for bit the CPU's).
 
 **Results** (at 30% noise unless said; standard deviations over the prior's):
@@ -6526,7 +6526,7 @@ approximation exactly. The shared machinery moved to `tests/posterior/`, and
 $v_p$–$\rho$ under the interface, not $v_s$–$\rho$ as on the disk. The report's section on
 the Hessian states it (`sec:hessian:loh1`), read at 100% and, with care, 30%. A global
 posterior here already needs more than 768 products at 30%, so larger sections go to local
-estimates (`tests/local_posterior.rs`, the next entry), validated against these profiles.
+estimates (`studies/local_posterior.rs`, the next entry), validated against these profiles.
 
 **Reproduce:** `just loh1-posterior loh1_true` (3.3 h on a GTX 1080 with
 `POSTERIOR_DEVICE=cuda POSTERIOR_STREAMS=4`), or the report's
@@ -6611,7 +6611,7 @@ observed` of the truth, then `invert` of the start.
 and a halo around it are free, with the rest held at the truth, how large must the halo be
 for the window's error bars to be the whole section's?
 
-**Method** (`tests/local_posterior.rs`, `just local-posterior <case>`; the report's
+**Method** (`studies/local_posterior.rs`, `just local-posterior <case>`; the report's
 `hessian/posterior-local`). LOH.1's section and posterior (previous entry), with free nodes a
 500 m square window (11 × 11 nodes) at 0.5, 1.5 or 2.5 km depth in the section's middle and a
 square halo of 0, 500 or 1000 m (clipped by the surface and the layers: 121 to 2601 nodes);
@@ -6659,7 +6659,7 @@ each on the M1 Max), or the report's `hessian/posterior-local`, which needs
 Marmousi2 have at the true model, by depth, and does the previous entry's halo of two
 correlation lengths still settle them?
 
-**Method** (`tests/section_posterior.rs`, `just section-posterior <case>`). The central 6 km
+**Method** (`studies/section_posterior.rs`, `just section-posterior <case>`). The central 6 km
 of Marmousi2 cut to a 2D section at the true model (`examples/marmousi2/central-true.toml`:
 five shots into 201 ocean-bottom receivers, 25 m grid, $\Delta t$ 2 ms), the water held. Free:
 a 500 m square window (441 solid nodes) in the middle at 750, 1500 or 2500 m depth, with a
@@ -6710,7 +6710,7 @@ marmousi2_1500` (and `marmousi2_750`, `marmousi2_2500`; about 1.9 h each on the 
 about a small inclusion in place of the disc, is a pattern of lines along the inclusion's row
 and column. What do the lines mean, and are they physical?
 
-**Method** (`tests/hessian_matrix.rs`, `trials_inclusion`; the report's `hessian/inclusion`,
+**Method** (`studies/hessian_matrix.rs`, `trials_inclusion`; the report's `hessian/inclusion`,
 `report/experiments/hessian/inclusion.py`). The poster's survey in 2D with absorbing layers
 ($v_p$ 1500, $v_s$ 1000, $\rho$ 1000, an explosion and the receivers at 30 m depth, 1.65 s),
 and a Gaussian inclusion ($\sigma$ = 12 m, +100 in each parameter) at 500 m depth. The matrix
@@ -6814,7 +6814,7 @@ MLAA buy it back? And how does MLAA compare with what the solver can do when it 
 geometry: each cell's exact share, or the band-limited step that flat layers get
 [@mittet2017]? The report lists dipping interfaces as unmeasured.
 
-**Method** (`tests/staircase.rs`, `tests/staircase/mlaa.rs`, `just staircase`). Three surveys in
+**Method** (`studies/staircase.rs`, `studies/staircase/mlaa.rs`, `just staircase`). Three surveys in
 2D, each against a far finer grid.
 
 - *A planar interface* dipping 0–45° (2.5° steps to 10°): `common::plane`'s media (mild), or its upper medium on
@@ -6980,7 +6980,7 @@ SEG-Y files from `data/marmousi2-central/{vp,vs,density}_central.segy`.
   nothing yet tests from the data. The whole section shows both within one survey: with the
   central part's mute, $v_s$ improves where the start is within half a cycle and drifts
   away at 10.5–14.5 km, where it isn't (2026-11-23, "Marmousi2: the whole section, muted
-  L2"). Written but not run (`tests/marmousi2_study.rs`): muted
+  L2"). Written but not run (`studies/marmousi2_study.rs`): muted
   L2 with the receivers' side
   (`muted_l2_with_receivers_side`), time shifts in a window around the early arrivals, then L2
   (`windowed_time_shifts_then_l2`) and muted L2 for twenty iterations (`muted_l2_longer`);

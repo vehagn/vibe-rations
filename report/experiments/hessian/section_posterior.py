@@ -1,5 +1,5 @@
 """Local error bars on 2D sections of Marmousi2 and Gullfaks at the true model
-(tests/section_posterior.rs): a 500 m window in the section's middle at three depths, with halos
+(studies/section_posterior.rs): a 500 m window in the section's middle at three depths, with halos
 of 0, 1000 and 1500 m around it, the rest held at the truth.
 
     python3 report/experiments/hessian/section_posterior.py run {raw} <section> <threads>

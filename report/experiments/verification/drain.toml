@@ -3,7 +3,7 @@
 
 title = "A long run with a free surface and absorbing layers drains"
 tier = "study"
-depends = ["tests/verification.rs", "tests/common"]
+depends = ["studies/verification.rs", "tests/common"]
 
 [[command]]
 run = "cargo test --release --test verification a_long_run_drains -- --ignored --exact --nocapture --test-threads 1"

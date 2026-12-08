@@ -1,4 +1,4 @@
-"""The disk study (tests/hessian_disk.rs): its cases run side by side, then reduced to what the
+"""The disk study (studies/hessian_disk.rs): its cases run side by side, then reduced to what the
 report's Hessian section reads.
 
     python3 report/experiments/hessian/disk.py run {raw} <survey> <threads>

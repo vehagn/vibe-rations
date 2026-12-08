@@ -1,4 +1,4 @@
-"""Error bars and cross-talk from the Hessian, on the disk (tests/hessian_posterior.rs): a
+"""Error bars and cross-talk from the Hessian, on the disk (studies/hessian_posterior.rs): a
 survey's two cases run side by side, then reduced to what the report's Hessian section reads.
 
     python3 report/experiments/hessian/posterior.py run {raw} <threads> <case>...

@@ -8,7 +8,7 @@
 #   25m-central/         its central 6 km, x = 6–12 km     central-true.toml, ../marmousi2-central.toml
 #   25m-central-smooth/  the same smoothed over 250 m      central.toml (a starting model)
 #   25m-west/            its western 6 km, x = 0–6 km      held out from the central part's
-#   25m-west-smooth/     the same smoothed over 250 m      inversion study (tests/marmousi2_study.rs)
+#   25m-west-smooth/     the same smoothed over 250 m      inversion study (studies/marmousi2_study.rs)
 #   50m/                 the whole section at 50 m        ../marmousi2-50m.toml
 #
 # and for the inversion study's other starts and models:

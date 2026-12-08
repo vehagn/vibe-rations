@@ -4,7 +4,7 @@
 
 title = "An explosion and a point force in a full space against their closed forms"
 tier = "quick"
-depends = ["tests/verification.rs", "tests/common"]
+depends = ["studies/verification.rs", "tests/common"]
 
 [[command]]
 run = "cargo test --release --test verification full_space -- --ignored --exact --nocapture --test-threads 1"

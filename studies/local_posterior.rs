@@ -1,4 +1,4 @@
-//! Local error bars on LOH.1's section (`tests/loh1_posterior.rs`): what a posterior over a
+//! Local error bars on LOH.1's section (`studies/loh1_posterior.rs`): what a posterior over a
 //! window and a halo around it says about the window, against the whole section's
 //! (`just local-posterior <case>`; the research log's "Error bars and cross-talk from the
 //! Hessian").
@@ -17,7 +17,7 @@
 //! posterior's standard deviation over the prior's averaged across it, and the same-node
 //! correlations), and `posterior.json`.
 //!
-//! Its survey, model and prior are `tests/loh1_posterior.rs`'s, copied so that either can
+//! Its survey, model and prior are `studies/loh1_posterior.rs`'s, copied so that either can
 //! change without making the other's report data stale. `LOH1_QUICK=1` and
 //! `POSTERIOR_DEVICE` work as there.
 

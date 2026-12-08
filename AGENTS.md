@@ -18,7 +18,7 @@ opens a shell there instead.
 |---|---|---|
 | `just unit` | Module unit tests, the CLI tests and the examples check | seconds |
 | `just physics` | Whole simulations against analytic answers, misfits printed | ~3 min |
-| `just test` | Everything | ~3 min |
+| `just test` | Every test, and the checks of the studies that have some (the studies themselves run only by name) | ~3 min |
 | `just accuracy [name]` | The stencil order and time step study, Lamb's problem on finer grids, and the free surface's excess by frequency and depth (prints tables) | ~11 min |
 | `just interfaces` | The interface study: plane waves at a planar interface, by its position between nodes, the layers' sampling and the order | ~3 min |
 | `just staircase [name]` | The staircase study: dipping interfaces, the Hessian study's disk and Marmousi2 at the nodes, by MLAA, by cell shares and band-limited, against finer grids (`STAIRCASE_CONTRAST`, `STAIRCASE_DIPS` for some cases; runs kept in `out/staircase/runs`) | ~3.5 h |
@@ -41,7 +41,7 @@ opens a shell there instead.
 | `just invert <config>` | L-BFGS inversion as the configuration's `[inversion]` says | |
 | `just marmousi2` | Fetch Marmousi2 (467 MB, once) and make its model files, for `examples/marmousi2*` | ~2 min |
 | `just marmousi2-bench` | Time forward and gradient runs on it at orders 4 and 8, with their memory | ~10 min |
-| `just mac-test <test>` | Build an integration test for macOS into `out/mac/<test>`; run it on the host from the repository (`out/mac/marmousi2_study west_l2 --ignored --exact --nocapture --test-threads 1`). Not `cli`, `examples` or `remote` | ~30 s |
+| `just mac-test <test>` | Build an integration test or a study for macOS into `out/mac/<test>`; run it on the host from the repository (`out/mac/marmousi2_study west_l2 --ignored --exact --nocapture --test-threads 1`). Not `cli`, `examples` or `remote` | ~30 s |
 | `just web` | Build the web app (both WebAssembly variants) into `web/dist` | ~1 min cold |
 | `just web-test` / `just web-e2e` | Where Node 22 (and Playwright) are, not in the dev container: the page's unit tests / those and the built page in headless Chromium (the `web-app` skill) | seconds / about 1.5 min |
 | `just mac` | Cross-compile the command line for macOS on Apple silicon into `out/mac/vibe-rations`, to run on the host | ~1 min cold |
@@ -162,8 +162,27 @@ deploy/simulation-host/  setup.sh for a Debian machine that runs simulations, an
                  publish.yaml (build and push both images; on a tag from `just release`, the
                  GitHub release once both are pushed), report.yaml (the report's PDF as an
                  artifact)
-tests/
+tests/           what `cargo test` runs (`just test`): the solver's tests, a binary each
   physics.rs     whole simulations: analytic solutions, layers, reciprocity, stability
+  cli.rs         the binary, run as a process
+  remote.rs      the server and client as processes: same results as local, reattach, restart,
+                 plans sent as text or a form, refused (400, 413) or large
+  examples.rs    every example sets up without warnings
+  common/        closed-form solutions and setup helpers the tests and studies share (`planar`:
+                 a 3D configuration cut to 2D along y = 0); report.rs: tables, curves and values
+                 written for the report where `VIBE_RATIONS_REPORT_DATA` points (else
+                 `out/report/<study>/`), which `physics.rs` uses too; stokes.rs: a point force's
+                 field with its gradient for any time function, and the exact kernels; plane.rs:
+                 plane waves at normal incidence on an interface, kept exactly 1D, and their
+                 exact answer; lamb.rs: Pekeris's closed form for a vertical force on the
+                 surface of a Poisson solid, and the survey that tests it; line.rs: the 2D line
+                 explosion and line force; explosion.rs: an explosion's pressure and a point
+                 scatterer's Born pressure, as the grid spreads a node's change
+studies/         the studies: ignored tests that run experiments when asked by name, from the
+                 root (`cargo test --release --test <study> <case> -- --ignored`, or a `just`
+                 recipe), each a test target in Cargo.toml; `cargo test` builds only those
+                 with checks of their own (`test = true`: analytic_inversion,
+                 gradient_accuracy, hessian_posterior, marmousi2_study, staircase)
   accuracy.rs    the stencil-order study, Lamb's problem on finer grids and the free surface's
                  excess by frequency and depth (ignored; `just accuracy`)
   interfaces.rs  plane waves at a planar interface, by position, sampling and order (ignored;
@@ -172,6 +191,9 @@ tests/
                  nodes, by MLAA (`staircase/mlaa.rs`, after the maintainer's 2018 code), by cell
                  shares and band-limited, against finer grids (ignored; `just staircase`)
   inversion_study.rs  misfits, stages and preconditioning on small surveys (ignored; `just study`)
+  marmousi2_study.rs  inverting Marmousi2's central and western parts: misfits, mutes, the
+                 slow-wave phase check, layer stripping, the true top (ignored; `just
+                 marmousi2-study <name>`; needs `just marmousi2`)
   reconstruction.rs  the rebuilt wavefield's drift, from the band and inside a surface
                  (ignored; `just drift`)
   gradient_accuracy.rs  gradients against the exact kernels (studies ignored; `just
@@ -207,16 +229,6 @@ tests/
   posterior/     what those share: the prior, the Nyström approximation, the solves
   analytic_inversion.rs  the inversion against Born's Gauss–Newton solution in a full space:
                  J from Stokes's solution, checked against the kernels; studies ignored
-  common/        closed-form solutions and setup helpers the tests share (`planar`: a 3D
-                 configuration cut to 2D along y = 0); report.rs: tables, curves and values
-                 written for the report where `VIBE_RATIONS_REPORT_DATA` points (else
-                 `out/report/<study>/`), which `physics.rs` uses too; stokes.rs: a point
-                 force's field with its gradient for any time function, and the exact kernels;
-                 plane.rs: plane waves at normal incidence on an interface, kept exactly 1D,
-                 and their exact answer; lamb.rs: Pekeris's closed form for a vertical force
-                 on the surface of a Poisson solid, and the survey that tests it; line.rs:
-                 the 2D line explosion and line force; explosion.rs: an explosion's pressure
-                 and a point scatterer's Born pressure, as the grid spreads a node's change
   report_wavefields.rs  the four wavefields of one Hessian product in 2D (forward, Born,
                  adjoint, second adjoint split into its Gauss–Newton and second-order parts),
                  for the report's theory section (ignored; the experiment `theory/wavefields`)
@@ -227,10 +239,6 @@ tests/
   report_numerics.rs  what the report's "Numerical method" section quotes about the scheme:
                  coefficients, stability limits, dispersion curves, defaults, read from the
                  code with no simulation (ignored; the experiment `numerics/stencils`)
-  cli.rs         the binary, run as a process
-  remote.rs      the server and client as processes: same results as local, reattach, restart,
-                 plans sent as text or a form, refused (400, 413) or large
-  examples.rs    every example sets up without warnings
 examples/        annotated configurations; the marmousi2 ones need `just marmousi2`'s model
                  files, and loh1's reference solution comes from `examples/loh1/fetch.sh`
                  and SW4, a second code to run it, from `examples/loh1/sw4.sh`
@@ -251,10 +259,12 @@ examples/        annotated configurations; the marmousi2 ones need `just marmous
   reproduce it. That is the raw material for the paper.
 - **Math** in Markdown is LaTeX: `$…$` inline, `$$…$$` displayed. Code comments may use
   Unicode, since rustdoc doesn't render LaTeX.
-- **Tests:** unit tests sit next to the code in `#[cfg(test)] mod tests`; anything that
-  runs a whole simulation goes in `tests/physics.rs`. New behaviour gets a test. Don't
-  loosen a physics tolerance to make a change pass. When a deliberate change trades one
-  baseline for another, record both numbers in the test's doc comment, here and in the log.
+- **Tests:** unit tests sit next to the code in `#[cfg(test)] mod tests`; anything that runs a
+  whole simulation goes in `tests/physics.rs`. A study, an experiment run when asked, goes in
+  `studies/` as ignored tests, with a `[[test]]` entry in `Cargo.toml` (`test = false` unless
+  its file has checks for `cargo test`). New behaviour gets a test. Don't loosen a physics
+  tolerance to make a change pass. When a deliberate change trades one baseline for another,
+  record both numbers in the test's doc comment, here and in the log.
 - **Sources are the transpose of receivers** (`Solver::field_weights`, `PointOp`).
   Adjoint FWI depends on it; the reciprocity and dot-product tests check it.
 - SI units; $z$ points down; arrays are $x$-fastest, padded by `grid.halo` nodes.
@@ -265,6 +275,23 @@ examples/        annotated configurations; the marmousi2 ones need `just marmous
 Decisions and lessons, newest first. Add to them when you learn something the code
 doesn't show.
 
+- **The studies are out of `tests/`** (`studies/`, 2026-12-08, after the review of the
+  code's quality). Nineteen of the 23 files in `tests/` were studies, ignored tests that run
+  experiments when asked, and `cargo test` built every one of them: 309 s of a test build on
+  four cores against 125 s for the tests alone. They are now test targets of the same
+  package with their files in `studies/`, each named in `Cargo.toml`; `test = false` keeps
+  `cargo test` from building them, except the five whose files hold checks that must still
+  run with the gate (analytic_inversion, gradient_accuracy, hessian_posterior,
+  marmousi2_study, staircase), so a test build takes 179 s. Not a crate of their own, as the
+  review proposed: a crate's tests run from its own directory and are named with `-p`, so
+  every study's paths into `examples/` and `out/` would have moved, and so would every
+  command in the justfile, the report's manifests and appendix, and the research log.
+  Here `cargo test --release --test <study> <case> -- --ignored` is what it was, run from
+  the root. They still share `tests/common` with the physics tests (`#[path]`), and
+  `studies/posterior` and `studies/staircase` among themselves. **clippy's `--all-targets`
+  leaves out a target with `test = false`**, and so does any run that adds `--tests`: `just
+  lint` checks them in a run of its own, `cargo clippy --release --package vibe-rations
+  --test '*'`.
 - **One replay for the CPU and the GPU** (`src/replay.rs`, 2026-12-07, after a review of the
   code's quality). A gradient run and a Hessian product were written twice, once over the
   solver and once over the kernels, and the two had to be kept in the same order by hand for
@@ -321,9 +348,9 @@ doesn't show.
   do, whichever end the receivers are listed from; receivers not evenly along one line keep
   their numbers. (6) Under AGC the precursors before the first arrival filled the gather at
   full colour: the RMS is floored at 1e-2 of the largest trace's.
-- **Dipping interfaces and MLAA** (`tests/staircase.rs`, `just staircase`; the log's
+- **Dipping interfaces and MLAA** (`studies/staircase.rs`, `just staircase`; the log's
   "Dipping interfaces and MLAA", 2026-12-05). The maintainer's 2018 MLAA
-  (<https://github.com/vehagn/mlaa>, `tests/staircase/mlaa.rs`) smooths a model given cell by
+  (<https://github.com/vehagn/mlaa>, `studies/staircase/mlaa.rs`) smooths a model given cell by
   cell where its edges slope. Measured in 2D against grids 8 times finer, it helps only
   dips below about 10°, whose steps ($1/\tan\theta$ cells) are a wavelength long or more and
   each diffract, and only without the 2018 code's limit of five cells a step: there it
@@ -400,10 +427,10 @@ doesn't show.
   22.3 s in the cloud; 10:25 against 10:23 on gauss). Use `maths::exp` and the rest for any
   new transcendental function; `sqrt` and `powi` stay std's (exactly rounded, or plain
   products).
-- **The report's verification studies** (`tests/verification.rs`, `just verification
+- **The report's verification studies** (`studies/verification.rs`, `just verification
   [name]`, the report's `verification/*` experiments; the log's 2026-11-30 entry). One
   ignored test per experiment, written through `tests/common/report.rs`; `tests/physics.rs`
-  and `tests/gradient_accuracy.rs`'s `by_grid_spacing` record theirs the same way. What they
+  and `studies/gradient_accuracy.rs`'s `by_grid_spacing` record theirs the same way. What they
   taught: (1) **a Ricker wavelet with the default delay $1.2/f_0$ starts at
   $1.9 \times 10^{-5}$ of its peak**, a step the grid can't carry, which floors every misfit
   at about that whatever the order or spacing: a convergence study needs $1.6/f_0$
@@ -422,7 +449,7 @@ doesn't show.
   velocity is the von Neumann relation's to $2.4 \times 10^{-5}$ (order 2) and
   $5 \times 10^{-7}$ (order 8), and the growth per step 1% above the stability limit
   1.28–1.31 against $(s + \sqrt{s^2 - 1})^2 = 1.33$. (7) Every experiment of
-  `tests/verification.rs` lists the file under `depends`, so a change to any test makes all
+  `studies/verification.rs` lists the file under `depends`, so a change to any test makes all
   twelve stale, 75 minutes to rerun on 4 cores: change it in one commit, then `just
   report-run --stale`. (8) `verification/gpu` runs on the host of a machine with a card
   (`gpu.py`: the files of five runs through CUDA and OpenCL against the CPU's, and the
@@ -605,7 +632,7 @@ doesn't show.
   node under `sh` leaves the tests and Chromium running when `just` alone is signalled
   (hence `exec node`).
 - **The Hessian as a matrix between nodes** (`hessian::hessian_block`,
-  `tests/hessian_matrix.rs`, `just hessian-matrix <name>`; the log's "The SEG 2018 poster's
+  `studies/hessian_matrix.rs`, `just hessian-matrix <name>`; the log's "The SEG 2018 poster's
   Hessian matrix", 2026-11-27). $H = G + B + B^T + L$ between chosen nodes from one forward,
   one adjoint and one Born run per column: $G = J^T W J$ from the Born traces' inner products
   (in double precision), $B$ from each Born run against the adjoint field kept at the nodes,
@@ -797,7 +824,7 @@ doesn't show.
   running): the Mac idle-sleeps and pauses them, as it did for 3.5 hours of an `l2` study on
   2026-11-26. Rust's `Instant` on macOS leaves the sleep out; `/usr/bin/time` doesn't.
 
-- **The gradient against the exact kernels** (`tests/gradient_accuracy.rs`,
+- **The gradient against the exact kernels** (`studies/gradient_accuracy.rs`,
   `tests/common/stokes.rs`; the log's 2026-11-21 entry). In a homogeneous full space the
   kernels of an L2 trace misfit are closed-form correlations of Stokes's solution. Compare the
   solver's gradient times the sample interval over the cell volume, not the bare gradient: the
@@ -959,7 +986,7 @@ doesn't show.
   moduli, a node fluid by majority, so the seafloor stays within half a node). The soft
   sediments under the seafloor ($v_s$ from 303 m/s at 25 m) set the grid and hold most of the
   late energy and the gradient. The whole section's gradient needs 15 GiB, so gradients use
-  the central 6 km (4.3 GiB). **Inverting it** (`tests/marmousi2_study.rs`, `just
+  the central 6 km (4.3 GiB). **Inverting it** (`studies/marmousi2_study.rs`, `just
   marmousi2-study <name>`; the log's Marmousi2 entries of 2026-11-21 and 23). From the start
   smoothed over 250 m, the slow seafloor waves carry most of the central 6 km's misfit and
   turn $v_s$'s gradient the wrong way below 750 m. Muting them (`[[inversion.mute]]`, keeping
@@ -1265,7 +1292,7 @@ doesn't show.
   against differences of the gradient $\le 6.3 \times 10^{-5}$, and the Hessian between nodes
   (`hessian_block`) against the products $\le 2.1 \times 10^{-7}$ (order 8
   $6.8 \times 10^{-8}$; in 2D $\le 1.2 \times 10^{-7}$); the gradient against the exact
-  kernels at 3.5 points per S wavelength (`tests/gradient_accuracy.rs`), the wavefields' part
+  kernels at 3.5 points per S wavelength (`studies/gradient_accuracy.rs`), the wavefields' part
   0.26% (S) and 0.12% (P) in the Fresnel zone, +0.19% and −0.10% along a smooth change; the 9 s soft-sediment run drains to
   $\le 3 \times 10^{-6}$ of its peak. In 2D (`_in_2d`, `line_`): the line explosion
   0.003–0.006% (velocity) and 0.002–0.005% (pressure), the line force 0.0002–0.0005%, both

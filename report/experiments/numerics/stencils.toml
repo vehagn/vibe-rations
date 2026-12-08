@@ -5,7 +5,7 @@
 
 title = "The stencils' coefficients, stability and dispersion, and the scheme's defaults"
 tier = "quick"
-depends = ["tests/report_numerics.rs", "examples/layered.toml"]
+depends = ["studies/report_numerics.rs", "examples/layered.toml"]
 
 [[command]]
 run = "cargo test --release --test report_numerics stencils -- --ignored --exact"

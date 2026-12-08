@@ -6,6 +6,8 @@
 //! layers, in any of the nine arrays, relative to that array's largest value there over the
 //! run, after stepping back the given number of steps from the end.
 
+// The closed forms and helpers the physics tests share, kept beside them.
+#[path = "../tests/common/mod.rs"]
 mod common;
 
 use std::time::Instant;

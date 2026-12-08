@@ -3,7 +3,7 @@
 
 title = "The discrete energy of a closed box over time"
 tier = "quick"
-depends = ["tests/verification.rs", "tests/common"]
+depends = ["studies/verification.rs", "tests/common"]
 
 [[command]]
 run = "cargo test --release --test verification energy_in_a_closed_box -- --ignored --exact --nocapture --test-threads 1"

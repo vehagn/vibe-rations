@@ -1,5 +1,5 @@
 # Error bars and cross-talk from the Hessian on a 2D section of LOH.1 with a free surface and a
-# surface survey (tests/loh1_posterior.rs, `loh1_true`): the linearised posterior at the true
+# surface survey (studies/loh1_posterior.rs, `loh1_true`): the linearised posterior at the true
 # model, from a low-rank Gauss–Newton Hessian, by depth.
 
 # Where there is cargo: `python3 report/report.py run hessian/posterior-loh1`. On a host
@@ -10,7 +10,7 @@
 title = "Error bars and cross-talk from the Hessian: LOH.1"
 tier = "heavy"
 needs = "hours on a GPU"
-depends = ["tests/loh1_posterior.rs", "tests/posterior", "report/experiments/hessian/loh1_posterior.py", "report/reportlib"]
+depends = ["studies/loh1_posterior.rs", "studies/posterior", "report/experiments/hessian/loh1_posterior.py", "report/reportlib"]
 
 [[command]]
 run = "python3 report/experiments/hessian/loh1_posterior.py run {raw} 0"

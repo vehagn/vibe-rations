@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """Draws what the gradient and the Hessian's two parts contribute for the report's theory
-section, from what tests/report_contributions.rs leaves in the raw directory: the true
+section, from what studies/report_contributions.rs leaves in the raw directory: the true
 model's change, the gradient, the Gauss-Newton and second-order parts for a change inside
 the disc and for its mirror image, and one model update each from the gradient alone, from
 Gauss-Newton and from the full Hessian.
@@ -90,7 +90,7 @@ reportlib.write_csv(
 
 def near(field: list[list[float]], x: float, z: float, radius: float) -> list[tuple[float, float]]:
     """(value, the change at its node) within `radius` of (x, z): the change is the
-    Gaussian of tests/report_contributions.rs, which is nothing beyond a few widths."""
+    Gaussian of studies/report_contributions.rs, which is nothing beyond a few widths."""
     width, size = facts["change"]
     out = []
     for k, line in enumerate(field):
