@@ -2,35 +2,35 @@
   "experiment": "verification/full-space",
   "title": "An explosion and a point force in a full space against their closed forms",
   "tier": "quick",
-  "commit": "01584b3ff169937af4a72125f10258c082cdf18a",
-  "commit_date": "2026-12-04T20:30:03+00:00",
+  "commit": "851e82ba70c11f6cb01ad3b70ab65d3c79b98faa",
+  "commit_date": "2026-12-08T22:13:57Z",
   "dirty": [],
   "sources": {
-    "src": "31b15eb1ef9df0ae6ad8f2a1042b7ef014d70e04",
-    "Cargo.toml": "4999ecbdc9f0eeb6dcac0f520f43b674fa1638a1",
+    "src": "65dfce8050e2c3e2a2ee1c7d4735f98debd7d6e1",
+    "Cargo.toml": "307e23b4093af45778f8ba69e33869396e5109b1",
     "Cargo.lock": "8ec51d1243e77ce8abcd16b1e3cc085655bd8f4e",
     "rust-toolchain.toml": "16b999867609bbdf6a9de66fae29f9460fc9ec8b",
-    "report/experiments/verification/full-space.toml": "a530bf56a6d3953849fbc8c43a73dab72b9ccae1",
-    "tests/verification.rs": "795cb1836f6575617c98124a5b997629498b534e",
-    "tests/common": "6fb0a911d5c7ed727a3ad4a295a56863a236464d"
+    "report/experiments/verification/full-space.toml": "fc4004ea266017294f1bafcb62572e9a38027355",
+    "studies/verification.rs": "f33382d3eafc8695e2ce4c89f4105b53348b0d6c",
+    "tests/common": "33a09c644d669345a5c6242af9fa30ed38b4586e"
   },
-  "date": "2026-12-04T20:31:26Z",
+  "date": "2026-12-08T23:41:20Z",
   "machine": {
-    "label": "",
-    "cpu": "Intel(R) Xeon(R) Processor @ 2.30GHz",
+    "label": "gauss",
+    "cpu": "Intel(R) Xeon(R) CPU E5-1650 v3 @ 3.50GHz",
     "architecture": "x86_64",
-    "threads": 4,
-    "memory_gib": 15.7,
-    "system": "Linux 6.18.44-fc-v1252"
+    "threads": 12,
+    "memory_gib": 62.7,
+    "system": "Linux 6.12.117+deb13-amd64"
   },
   "toolchain": "rustc 1.99.1 (58cf8f9c3 2026-10-13)",
   "commands": [
     {
       "run": "cargo test --release --test verification full_space -- --ignored --exact --nocapture --test-threads 1",
-      "seconds": 14.9
+      "seconds": 4.7
     }
   ],
-  "seconds": 14.9,
+  "seconds": 4.7,
   "files": {
     "explosion.csv": {
       "bytes": 11071,
