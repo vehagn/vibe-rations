@@ -7019,9 +7019,9 @@ phase error does; the vertical one is the surface's reading. At 50 m the radial 
 traces, with a signal before the arrival: misfits to it below about 3–5% (L2) measure the
 file, not a code. The report keeps those misfits, beside the misfits to Axitra.
 (2) Extrapolate the solver's LOH.1 traces with a first-order term: a second-order limit
-leaves 2% that is the solver's free surface. (3) Nothing in the solver changes here; the
-free surface's first-order error is the known kink of the even mirror
-(`surface_slope`, 2026-11-23).
+leaves 2% of first order, most likely the free surface's. (3) Nothing in the solver changes
+here. The likely source is the known kink of the even mirror (`surface_slope`,
+2026-11-23), not yet isolated: the same three grids with `surface_slope` would test it.
 
 **Reproduce.** `examples/loh1/axitra.sh` (needs gfortran; seconds), then `python3
 report/report.py run benchmarks/loh1-axitra` (seconds), which reads the committed traces of
@@ -7167,7 +7167,7 @@ report/report.py run benchmarks/loh1-axitra` (seconds), which reads the committe
 - **LOH.1's limit, and the plain damping's default.** Settled by a second reference
   (2026-12-08): the organisers' file is about 2 ms late and 1.2–1.9% small with a signal
   before the arrival, SW4 converges to Axitra's traces, and the solver does once a
-  first-order term (the free surface) is allowed for. Still open: why the file is late and
+  first-order term (most likely the free surface's) is allowed for. Still open: why the file is late and
   small (its spike's definition, or its processing), and whether the solver's first-order
   part is all the surface's reading or also the mirror's effect on surface waves. And
   the plain damping that

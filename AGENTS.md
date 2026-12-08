@@ -501,9 +501,9 @@ doesn't show.
   code, `examples/loh1/axitra.sh`, the experiment `benchmarks/loh1-axitra`; the log's
   2026-12-08 entry): the organisers' file is about 2 ms late (a quarter of its sampling)
   and 1.2–1.9% small, with its early signal; SW4 at 25 m lies within 0.7% of Axitra; and
-  the solver's error has a part of first order (the free surface), so its limit needs a
-  first-order term (from 50, 33.3 and 25 m it comes within 1% at all ten stations, where the
-  second-order limit stalls at 2%). Its horizontal error grows with offset, its vertical
+  the solver's error has a part of first order (most likely the free surface's, not yet
+  isolated), so its limit needs a first-order term (from 50, 33.3 and 25 m it comes within
+  1% at all ten stations, where the second-order limit stalls at 2%). Its horizontal error grows with offset, its vertical
   one doesn't. Axitra's $z$ is up and its first elementary source is Mxy + Myx with
   coefficient $+M_0$ (checked against the full-space closed form to 0.07%); build it with
   `-O2`, not its Makefile's `-Ofast`. `benchmarks/loh1` and `loh1-fine` keep every station

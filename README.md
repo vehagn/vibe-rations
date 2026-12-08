@@ -1132,7 +1132,8 @@ codes' traces are larger than the reference by about the same, 1.1–1.7% for SW
 0.8–2.2% for this solver (the log's entry of 2026-12-02). A second reference, computed with
 Axitra (Cotton & Coutant 1997; `examples/loh1/axitra.sh` builds it), shows why: the
 organisers' file is about 2 ms late and 1.2–1.9% small. SW4 converges to Axitra's traces,
-and so does this solver once a first-order error at the free surface is extrapolated away,
+and so does this solver once an error of first order, most likely the free surface's, is
+extrapolated away,
 to within 1% at all ten stations (`benchmarks/loh1-axitra`; the log's entry of 2026-12-08).
 
 ## Towards elastic FWI
