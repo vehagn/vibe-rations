@@ -2,40 +2,40 @@
   "experiment": "theory/wavefields",
   "title": "The forward, Born, adjoint and second-order adjoint fields of a Hessian product",
   "tier": "quick",
-  "commit": "01584b3ff169937af4a72125f10258c082cdf18a",
-  "commit_date": "2026-12-04T20:30:03+00:00",
+  "commit": "2160e4b0be4d9c1a26a18558053b2ccc26a675a9",
+  "commit_date": "2026-12-08T22:03:52Z",
   "dirty": [],
   "sources": {
-    "src": "31b15eb1ef9df0ae6ad8f2a1042b7ef014d70e04",
-    "Cargo.toml": "4999ecbdc9f0eeb6dcac0f520f43b674fa1638a1",
+    "src": "65dfce8050e2c3e2a2ee1c7d4735f98debd7d6e1",
+    "Cargo.toml": "307e23b4093af45778f8ba69e33869396e5109b1",
     "Cargo.lock": "8ec51d1243e77ce8abcd16b1e3cc085655bd8f4e",
     "rust-toolchain.toml": "16b999867609bbdf6a9de66fae29f9460fc9ec8b",
-    "report/experiments/theory/wavefields.py": "d0c5cd0df8a3ded00035a3281a85c692e0b8052a",
-    "report/experiments/theory/wavefields.toml": "d522ddcb7826de916474846353a5f41ad9f213b7",
-    "tests/report_wavefields.rs": "08189b73f54cbe750a3c672cd3ad73c6827c5d42",
+    "report/experiments/theory/wavefields.py": "41367dfbc44c82a3c12ac26fd2e0a225f4953be2",
+    "report/experiments/theory/wavefields.toml": "29bae4c104264606b67230d244e0a176f724ac8f",
+    "studies/report_wavefields.rs": "69cb3bb33e1ac667ace9f4b761dd4d128dc23a12",
     "report/reportlib": "33025e56347e91e721448b667d40a67e87b3cabf"
   },
-  "date": "2026-12-04T20:32:45Z",
+  "date": "2026-12-08T22:08:32Z",
   "machine": {
-    "label": "",
-    "cpu": "Intel(R) Xeon(R) Processor @ 2.30GHz",
+    "label": "gauss",
+    "cpu": "Intel(R) Xeon(R) CPU E5-1650 v3 @ 3.50GHz",
     "architecture": "x86_64",
-    "threads": 4,
-    "memory_gib": 15.7,
-    "system": "Linux 6.18.44-fc-v1252"
+    "threads": 12,
+    "memory_gib": 62.7,
+    "system": "Linux 6.12.117+deb13-amd64"
   },
   "toolchain": "rustc 1.99.1 (58cf8f9c3 2026-10-13)",
   "commands": [
     {
       "run": "cargo test --release --test report_wavefields wavefields -- --ignored --exact --nocapture",
-      "seconds": 33.8
+      "seconds": 22.5
     },
     {
       "run": "python3 report/experiments/theory/wavefields.py report/build/raw/theory/wavefields report/data/theory/wavefields",
-      "seconds": 0.7
+      "seconds": 0.8
     }
   ],
-  "seconds": 34.5,
+  "seconds": 23.3,
   "files": {
     "adjoint_1.png": {
       "bytes": 21149,
