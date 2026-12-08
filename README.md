@@ -1129,8 +1129,11 @@ benchmarks section sets these beside published codes' (`just report-run benchmar
 the research log's entry of 2026-11-30). It also runs a second code on the same test, SW4
 (Sjögreen & Petersson 2012; `examples/loh1/sw4.sh` builds it). At their finest grids both
 codes' traces are larger than the reference by about the same, 1.1–1.7% for SW4 and
-0.8–2.2% for this solver, so a part of what remains is the reference's (the log's entry of
-2026-12-02).
+0.8–2.2% for this solver (the log's entry of 2026-12-02). A second reference, computed with
+Axitra (Cotton & Coutant 1997; `examples/loh1/axitra.sh` builds it), shows why: the
+organisers' file is about 2 ms late and 1.2–1.9% small. SW4 converges to Axitra's traces,
+and so does this solver once a first-order error at the free surface is extrapolated away,
+to within 1% at all ten stations (`benchmarks/loh1-axitra`; the log's entry of 2026-12-08).
 
 ## Towards elastic FWI
 

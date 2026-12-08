@@ -10,6 +10,10 @@
 \providecommand{\lohsw}[1]{\valnum[round-mode=places,round-precision=1]{benchmarks/loh1-sw4/#1}}
 \providecommand{\lohswfine}[1]{\valnum[round-mode=places,round-precision=1]{benchmarks/loh1-sw4-fine/#1}}
 \providecommand{\lohcodes}[1]{\valnum[round-mode=places,round-precision=1]{benchmarks/loh1-codes/#1}}
+% The second reference (Axitra): to one and two decimals, and to one significant figure.
+\providecommand{\lohax}[1]{\valnum[round-mode=places,round-precision=1]{benchmarks/loh1-axitra/#1}}
+\providecommand{\lohaxx}[1]{\valnum[round-mode=places,round-precision=2]{benchmarks/loh1-axitra/#1}}
+\providecommand{\lohaxf}[1]{\valnum[round-mode=figures,round-precision=1]{benchmarks/loh1-axitra/#1}}
 \pgfplotstableset{misfit/.style={fixed, fixed zerofill, precision=1}}
 % The figures and tables of LOH.1 read its experiment's CSV files, and a missing one stops
 % the build. Without them the results are left out, and the text says so.
@@ -18,6 +22,9 @@
 % SW4's part needs its two experiments and the comparison, which reads both.
 \newif\ifbenchmarkssw
 \IfFileExists{\data/benchmarks/loh1-codes/traces.csv}{\benchmarksswtrue}{\benchmarksswfalse}
+% The second reference needs its experiment, which reads all four.
+\newif\ifbenchmarksaxitra
+\IfFileExists{\data/benchmarks/loh1-axitra/offsets.csv}{\benchmarksaxitratrue}{\benchmarksaxitrafalse}
 
 This section sets the solver beside results that other people have published. LOH.1 is a
 layer over a half-space with a published reference solution \citep{day2001}. On a
@@ -28,8 +35,11 @@ of those codes have 16--32\% on the variant of the test with attenuation.
 
 A second code, SW4, which we built and ran on LOH.1, agrees with the solver. On their
 finest grids its traces are \lohcodes{m25_excess_mean}\% larger than the reference on
-average, and the solver's are \lohcodes{h25_excess_mean}\%. The floor under the solver's
-misfit is therefore not the solver's alone.
+average, and the solver's are \lohcodes{h25_excess_mean}\%. A second reference, computed
+with another method, explains why. The organisers' reference is
+\lohax{peer_deficit_mean}\% too small on average, and SW4 converges to the second
+reference. So does the solver, once its error of first order at the free surface is
+allowed for.
 
 The solver's elastic inversions of Marmousi2 do not yet match the published ones. A control
 run shows that the soft seabed, which the published studies remove, is what separates them.
@@ -40,12 +50,12 @@ agreed on a reference answer, or where published studies report numbers to set o
 against.
 
 We first show the models that the comparisons use. Next, we run LOH.1 and measure the
-misfit to its reference solution. We then run SW4 on the same test, and set both codes
-beside the misfits of published codes. Lastly, we compare our elastic inversions of
+misfit to its reference solution. We then run SW4 on the same test, compute a second
+reference, and set both codes beside the misfits of published codes. Lastly, we compare our elastic inversions of
 Marmousi2 and our wavefield reconstruction with the published ones.
 
-SW4 is the one other code that we have run ourselves. Every number of any other code is the
-one its authors report.
+SW4 and Axitra, which computes the second reference, are the only other codes that we have
+run ourselves. Every number of any other code is the one its authors report.
 
 \subsection{The models}
 \label{sec:benchmarks:models}
@@ -195,7 +205,8 @@ solver matches its reference solution with envelope misfits of
 \loh{h50_em_t}--\loh{h50_em_r}\% and phase misfits of \loh{h50_pm_v}--\loh{h50_pm_r}\%.
 At \qty{25}{m} they are \lohfine{h25_em_v}--\lohfine{h25_em_r}\% and
 \lohfine{h25_pm_t}--\lohfine{h25_pm_r}\%. A second code, SW4, converges to traces that
-are as much larger than the reference as the solver's. The test also shows that the plain
+are as much larger than the reference as the solver's. A second reference, computed with
+Axitra, shows that the excess lies in the organisers' reference. The test also shows that the plain
 damping of the solver's side layers must be switched off here, and that the sampling of the
 interface decides the phase misfit.
 
@@ -441,7 +452,9 @@ the reference by \lohlimit{order2_excess_r}\%, \lohlimit{order2_excess_t}\%, and
 
 The solver therefore converges to traces that lie a few per cent from the reference. The
 box and the length of the record are checked below, and neither accounts for it. SW4,
-which we run further down, tends to traces that are as much larger than the reference.
+which we run further down, tends to traces that are as much larger than the reference. The
+second reference further down accounts for both. The organisers' reference is too small,
+and a part of the solver's error is of first order, which this extrapolation leaves in.
 Note that the published misfits of \cref{tab:benchmarks:loh1-published} do not fall with
 the order of the method either.
 
@@ -643,7 +656,8 @@ on its finest grid its traces are \lohcodes{m25_excess_r}\%, \lohcodes{m25_exces
 \lohcodes{m25_excess_v}\% larger than the reference. The solver's traces at \qty{25}{m} are
 \lohcodes{h25_excess_r}\%, \lohcodes{h25_excess_t}\%, and \lohcodes{h25_excess_v}\% larger.
 The excess is therefore not the solver's. It lies in the reference, or in how we read it,
-which the two comparisons share.
+which the two comparisons share. The second reference below shows that it is the
+reference's.
 
 SW4 is the code of Petersson and Sjögreen, whose repository keeps the reference file. It
 solves the elastic wave equation in its second-order form with fourth-order finite
@@ -794,6 +808,200 @@ reference's norm, a floor under the radial misfit (\ref{eq:benchmarks:l2}) of an
   \code{benchmarks/loh1-codes}}
 \fi
 
+\paragraph{A second reference.}
+\ifbenchmarksaxitra
+A second reference, computed by another method, shows that the organisers' reference is
+too small. Against it, the organisers' traces are \lohax{peer_deficit_r}\%,
+\lohax{peer_deficit_t}\%, and \lohax{peer_deficit_v}\% smaller in amplitude. SW4's finest
+traces lie within \lohax{m25_l2_r}\%, \lohax{m25_l2_t}\%, and \lohax{m25_l2_v}\% of it in
+the measure (\ref{eq:benchmarks:l2}). The solver converges to it as well, once its error
+of first order at the free surface is allowed for.
+
+We computed the second reference with Axitra \citep{cotton1997}, a code by other authors
+than the organisers'. Axitra sums plane waves over a discrete set of horizontal
+wavenumbers, with the exact reflections and transmissions of flat layers. It works at
+complex frequencies, whose damping keeps late arrivals from wrapping around in time. It
+has no grid.
+
+The script \file{examples/loh1/axitra.sh} fetches Axitra at a fixed commit and
+builds it, since Axitra is GPL. The experiment turns Axitra's spectra into velocity for the
+test's source, in double precision and at the reference's samples.
+\begin{lstlisting}[style=shell]
+examples/loh1/axitra.sh   # Axitra into data/loh1/axitra (needs gfortran)
+python3 report/report.py run benchmarks/loh1-axitra   # seconds
+\end{lstlisting}
+
+Two checks come first. In a homogeneous full space Axitra matches the closed form of
+\citet[eq.~4.32]{aki2002} to \lohaxx{fullspace_worst}\% of each station's largest
+component, at a near and a far station. With a longer record, a wider period across, and
+another damping, its traces of LOH.1 move by at most \lohaxx{settings_worst}\%. Both are
+well below the differences that follow.
+
+\pgfplotstableread{\data/benchmarks/loh1-axitra/last.csv}\lohaxlast
+\begin{table}[htb]
+  \centering\small
+  \setlength{\tabcolsep}{4.5pt}
+  \pgfplotstabletypeset[
+    columns={run,l2_r,l2_t,l2_v,excess_r,excess_t,excess_v},
+    every head row/.style={
+      before row={\toprule
+        & \multicolumn{3}{c}{$E_2$ (\%)} & \multicolumn{3}{c}{Excess (\%)} \\
+        \cmidrule(lr){2-4}\cmidrule(lr){5-7}},
+      after row=\midrule},
+    every row no 0/.style={after row=\addlinespace},
+    every row no 4/.style={after row=\addlinespace},
+    columns/run/.style={column name={Traces}, string type, column type=l,
+      string replace={peer}{Organisers' reference},
+      string replace={h50}{\vr, \qty{50}{m}},
+      string replace={h25}{\vr, \qty{25}{m}},
+      string replace={limit2}{\vr, limit of second order},
+      string replace={limit12}{\vr, limit of first and second order},
+      string replace={s50}{SW4, \qty{50}{m}},
+      string replace={m50}{SW4, \qty{50}{m} over \qty{100}{m}},
+      string replace={m25}{SW4, \qty{25}{m} over \qty{50}{m}},
+      string replace={sw4limit}{SW4, limit of fourth order}},
+    columns/l2_r/.style={column name={rad.}, misfit},
+    columns/l2_t/.style={column name={tra.}, misfit},
+    columns/l2_v/.style={column name={ver.}, misfit},
+    columns/excess_r/.style={column name={rad.}, fixed, fixed zerofill, precision=2, showpos},
+    columns/excess_t/.style={column name={tra.}, fixed, fixed zerofill, precision=2, showpos},
+    columns/excess_v/.style={column name={ver.}, fixed, fixed zerofill, precision=2, showpos},
+  ]{\lohaxlast}
+  \caption{Every trace at the last station against Axitra's, over
+    \valqty{benchmarks/loh1/window}{s}: the measure (\ref{eq:benchmarks:l2}) with Axitra's
+    trace as the reference, and how much larger in amplitude, the least-squares factor
+    less one. The solver's limits extrapolate its three finest grids, and SW4's its two
+    refined ones. \source{benchmarks/loh1-axitra}}
+  \label{tab:benchmarks:loh1-axitra}
+\end{table}
+
+\Cref{tab:benchmarks:loh1-axitra} sets every trace at the last station against Axitra's.
+The organisers' reference differs from it by \lohax{peer_l2_r}\%, \lohax{peer_l2_t}\%, and
+\lohax{peer_l2_v}\%. That is more than SW4's finest grid differs, or the solver's best
+limit.
+
+Most of it is a delay and a scale. Delayed by \lohax{peer_delay_ms_r},
+\lohax{peer_delay_ms_t}, and \lohax{peer_delay_ms_v}\,ms and scaled by
+\lohaxx{peer_factor_r}, \lohaxx{peer_factor_t}, and \lohaxx{peer_factor_v}, Axitra's
+traces come within \lohax{peer_left_r}\%, \lohax{peer_left_t}\%, and
+\lohax{peer_left_v}\% of the reference. The delay is about a quarter of the reference's
+sample interval.
+
+The rest of the radial part is mostly a signal where there should be none. Before any wave
+can arrive, the organisers' reference holds \lohax{peer_quiet_r}\% of its radial norm,
+and Axitra's \lohaxf{axitra_quiet_r}\% (\cref{fig:benchmarks:loh1-axitra}).
+
+SW4 lands on Axitra. With \qty{25}{m} in the layer and \qty{50}{m} below, its amplitudes
+agree with Axitra's to within \lohaxx{m25_excess_r}\%, \lohaxx{m25_excess_t}\%, and
+\lohaxx{m25_excess_v}\%. Extrapolated for its scheme's fourth order, its two refined grids
+come within \lohax{sw4limit_l2_r}\%, \lohax{sw4limit_l2_t}\%, and
+\lohax{sw4limit_l2_v}\%. The excess over the organisers' reference, which both codes share,
+is therefore the reference's.
+
+The solver needs one more term to reach Axitra. At \qty{25}{m} its traces differ by
+\lohax{h25_l2_r}\%, \lohax{h25_l2_t}\%, and \lohax{h25_l2_v}\%. Its limit for an error of
+second order, from \qty{33.3}{m} and \qty{25}{m}, still differs by \lohax{limit2_l2_r}\%,
+\lohax{limit2_l2_t}\%, and \lohax{limit2_l2_v}\%. With errors of first and second order
+together, from the three finest grids, the limit comes within \lohax{limit12_l2_r}\%,
+\lohax{limit12_l2_t}\%, and \lohax{limit12_l2_v}\%.
+
+A part of the solver's error is thus of first order in the spacing. The free surface
+accounts for it. On Lamb's problem the mirror's error falls at an order of only
+\valnum[round-mode=places,round-precision=1]{verification/lamb/mirror_order_least} to
+\valnum[round-mode=places,round-precision=1]{verification/lamb/mirror_order_most}
+(\cref{sec:verification:lamb}). The receivers on the surface also read $v_z$ as if from a
+little below it (\cref{sec:numerics:points}).
+
+The error grows with the offset in the horizontal parts and not in the vertical one
+(\cref{fig:benchmarks:loh1-offsets}). At \qty{25}{m} the radial misfit grows from
+\lohax{km1_h25_r}\% at \qty{1}{km} to \lohax{km10_h25_r}\% at \qty{10}{km}, as an error
+in the speed of the waves would. The vertical misfit is \lohax{h25_v_min}--\lohax{h25_v_max}\%
+at every station, as an error in the surface's reading would. The limit of first and second
+order is within \lohax{limit12_worst}\% at every station.
+
+\pgfplotstableread{\data/benchmarks/loh1-axitra/offsets.csv}\lohaxoffsets
+\begin{figure}[htb]
+  \centering
+  \begin{tikzpicture}
+    \begin{groupplot}[
+        group style={group size=3 by 1, horizontal sep=2.6em},
+        width=0.355\linewidth, height=0.36\linewidth,
+        ymode=log, log ticks with fixed point, xmin=0.5, xmax=10.5, xtick={1,4,7,10},
+        ymin=0.08, ymax=20, ytick={0.1,0.3,1,3,10},
+        xlabel={Offset (km)},
+      ]
+      \nextgroupplot[title={Radial}, ylabel={$E_2$ (\%)},
+        legend style={at={(0.5,-0.34)}, anchor=north west, legend columns=3}]
+      \addplot+[mark=*] table[x=km, y=h50_r] {\lohaxoffsets};
+      \addplot+[mark=square*] table[x=km, y=h33_r] {\lohaxoffsets};
+      \addplot+[mark=triangle*] table[x=km, y=h25_r] {\lohaxoffsets};
+      \addplot+[mark=diamond*] table[x=km, y=limit2_r] {\lohaxoffsets};
+      \addplot[black, solid, mark=o] table[x=km, y=limit12_r] {\lohaxoffsets};
+      \legend{\qty{50}{m}, \qty{33.3}{m}, \qty{25}{m}, limit of second order,
+        limit of first and second order}
+      \nextgroupplot[title={Transverse}]
+      \addplot+[mark=*] table[x=km, y=h50_t] {\lohaxoffsets};
+      \addplot+[mark=square*] table[x=km, y=h33_t] {\lohaxoffsets};
+      \addplot+[mark=triangle*] table[x=km, y=h25_t] {\lohaxoffsets};
+      \addplot+[mark=diamond*] table[x=km, y=limit2_t] {\lohaxoffsets};
+      \addplot[black, solid, mark=o] table[x=km, y=limit12_t] {\lohaxoffsets};
+      \nextgroupplot[title={Vertical}]
+      \addplot+[mark=*] table[x=km, y=h50_v] {\lohaxoffsets};
+      \addplot+[mark=square*] table[x=km, y=h33_v] {\lohaxoffsets};
+      \addplot+[mark=triangle*] table[x=km, y=h25_v] {\lohaxoffsets};
+      \addplot+[mark=diamond*] table[x=km, y=limit2_v] {\lohaxoffsets};
+      \addplot[black, solid, mark=o] table[x=km, y=limit12_v] {\lohaxoffsets};
+    \end{groupplot}
+  \end{tikzpicture}
+  \caption{The solver's misfit to Axitra at each of the ten stations, on its three finest
+    grids and extrapolated from them. Note that the horizontal misfits grow with the
+    offset, the vertical ones do not, and only the limit with a term of first order comes
+    within 1\% everywhere. \source{benchmarks/loh1-axitra} \source{benchmarks/loh1}
+    \source{benchmarks/loh1-fine}}
+  \label{fig:benchmarks:loh1-offsets}
+\end{figure}
+
+\pgfplotstableread{\data/benchmarks/loh1-axitra/traces.csv}\lohaxtraces
+\begin{figure}[htb]
+  \centering
+  \begin{tikzpicture}
+    \begin{groupplot}[
+        group style={group size=1 by 3, vertical sep=0.7em, x descriptions at=edge bottom},
+        width=0.95\linewidth, height=0.24\linewidth,
+        xmin=0, xmax=9, xlabel={Time (s)},
+        scaled y ticks=base 10:2, ytick scale label code/.code={},
+      ]
+      \newcommand{\axitrapanel}[3]{%
+        \nextgroupplot[ylabel={#3}, #1]
+        \addplot[reference] table[x=t, y=peer_diff_#2] {\lohaxtraces};
+        \addplot[vrorange, solid, line width=0.9pt] table[x=t, y=m25_diff_#2] {\lohaxtraces};
+        \addplot[solver] table[x=t, y=limit12_diff_#2] {\lohaxtraces};
+        \draw[black!50, densely dotted] (axis cs:\val{benchmarks/loh1-axitra/quiet},-1)
+          -- (axis cs:\val{benchmarks/loh1-axitra/quiet},1);
+      }
+      \axitrapanel{legend columns=3, legend style={at={(0.5,1.04)}, anchor=south}}{r}{Radial}
+      \legend{organisers' reference, SW4 at \qty{25}{m} over \qty{50}{m},
+        {\vr{}, limit of first and second order}}
+      \axitrapanel{}{t}{Transverse}
+      \axitrapanel{}{v}{Vertical}
+    \end{groupplot}
+  \end{tikzpicture}
+  \caption{The velocity at the last station less Axitra's, in units of \qty{e-2}{m/s}. The dotted line is the earliest time a wave
+    can reach the station. Note that only the organisers' reference holds a signal before
+    it. \source{benchmarks/loh1-axitra}}
+  \label{fig:benchmarks:loh1-axitra}
+\end{figure}
+
+A code that matched Axitra exactly would therefore still show misfits of a few per cent to
+the organisers' reference. Below that, the misfits of \cref{tab:benchmarks:loh1-grids}
+measure the reference rather than the solver.
+\else
+\pending{the second reference, which needs the data of the experiment
+  \code{benchmarks/loh1-axitra} (Axitra, from \file{examples/loh1/axitra.sh}), and that
+  experiment the data of \code{benchmarks/loh1}, \code{loh1-fine}, \code{loh1-sw4} and
+  \code{loh1-sw4-fine}}
+\fi
+
 \paragraph{Published codes.}
 \Cref{tab:benchmarks:loh1-published} collects the envelope and phase misfits that we have
 found in print for this geometry. \citet{kristekova2006} introduce the two misfits with the
@@ -804,6 +1012,11 @@ on \qty{100}{m} grids, and the fourth is a finite-element code.
 \citet{hermann2011} gives the misfits of LOH.1 for a discontinuous Galerkin method of orders four to six on a
 tetrahedral mesh, the method of \citet{dumbser2006}. Note that this is a thesis, and that
 we have not found the same table in a journal.
+
+\citet{duru2020} run LOH.1 with an ADER-DG method and a perfectly matched layer that stays
+stable beside the free surface. They use the form of the test of the later SPICE code
+validation, with another moment rate and nine receivers on three azimuths. They show their
+traces against that test's reference only as figures, so the table has no row for them.
 
 \begin{table}[htb]
   \centering\small
@@ -1024,10 +1237,12 @@ it is below the misfits published for that exercise. Two caveats belong with thi
 The published numbers are for the variant of the test with attenuation. The solver's
 traces also tend to a limit a few per cent from the reference.
 
-A second code settles a part of that limit. SW4 tends to traces that are as much larger
-than the reference, and the reference holds a signal before any wave can arrive. A part of
-the limit therefore lies in the reference. The two codes' limits are still
-\lohcodes{limits_mean}\% apart, and we do not know where the rest lies.
+A second reference settles that limit. The organisers' reference is late by about a quarter
+of its sample interval, is \lohax{peer_deficit_mean}\% too small on average, and holds a
+signal before any wave can arrive. SW4 converges to the second reference. The solver does
+too, to within \lohax{limit12_worst}\% at every station, once its error of first order at
+the free surface is allowed for. At \qty{25}{m} its radial misfit still grows with the
+offset, to \lohax{km10_h25_r}\% at \qty{10}{km}.
 
 Two things follow for the solver's users. The plain damping of the side layers should be
 switched off where a layer traps surface waves. A record should also run a little longer
