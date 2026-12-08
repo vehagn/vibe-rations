@@ -2,41 +2,41 @@
   "experiment": "hessian/inclusion",
   "title": "The second-order part between nodes about a small inclusion",
   "tier": "study",
-  "commit": "2816762ca2d5c5d22fae217b18bca0fc6a501e9d",
-  "commit_date": "2026-12-03T22:24:00+00:00",
+  "commit": "7760d2d62a4e6193eacdda5b5997c8cebc661bee",
+  "commit_date": "2026-12-07T06:35:36+00:00",
   "dirty": [],
   "sources": {
-    "src": "c34adef81ffa77caa8da7daeee723bbc5979aaf0",
-    "Cargo.toml": "ba6a5938932989d0bd44503b44c3337394835fd5",
-    "Cargo.lock": "baae44c805479602680493328009c714cf16981e",
+    "src": "31b15eb1ef9df0ae6ad8f2a1042b7ef014d70e04",
+    "Cargo.toml": "4999ecbdc9f0eeb6dcac0f520f43b674fa1638a1",
+    "Cargo.lock": "8ec51d1243e77ce8abcd16b1e3cc085655bd8f4e",
     "rust-toolchain.toml": "16b999867609bbdf6a9de66fae29f9460fc9ec8b",
-    "report/experiments/hessian/inclusion.py": "9f50950a89f2e7b6bb0bc373744bc2df3c42f5ad",
-    "report/experiments/hessian/inclusion.toml": "cdae374dee78ba71cba4fd333a24eae17ce8ca83",
-    "tests/hessian_poster.rs": "a1486fa0f1e6626a61dc6f75a2b2a18fd76c595f",
+    "report/experiments/hessian/inclusion.py": "a9c3fb37c1bdcefa587ee3feeb99d011a232f51a",
+    "report/experiments/hessian/inclusion.toml": "d6fcac77cc15e66716d62710797bd5dcf58094b6",
+    "tests/hessian_matrix.rs": "59e9f230efb6eab76b06b77a9c5a6ce46177bbb6",
     "tests/common": "6fb0a911d5c7ed727a3ad4a295a56863a236464d",
     "report/reportlib": "33025e56347e91e721448b667d40a67e87b3cabf"
   },
-  "date": "2026-12-03T22:35:11Z",
+  "date": "2026-12-07T06:47:17Z",
   "machine": {
     "label": "",
     "cpu": "Intel(R) Xeon(R) Processor @ 2.10GHz",
     "architecture": "x86_64",
     "threads": 4,
     "memory_gib": 15.7,
-    "system": "Linux 6.18.44-fc-v1157"
+    "system": "Linux 6.18.44-fc-v1252"
   },
   "toolchain": "rustc 1.99.1 (58cf8f9c3 2026-10-13)",
   "commands": [
     {
-      "run": "cargo test --release --test hessian_poster trials_inclusion -- --ignored --exact --nocapture",
-      "seconds": 670.6
+      "run": "cargo test --release --test hessian_matrix trials_inclusion -- --ignored --exact --nocapture",
+      "seconds": 696.6
     },
     {
       "run": "python3 report/experiments/hessian/inclusion.py report/build/raw/hessian/inclusion report/data/hessian/inclusion",
-      "seconds": 0.4
+      "seconds": 0.5
     }
   ],
-  "seconds": 671.0,
+  "seconds": 697.1,
   "files": {
     "second-32hz-h10.png": {
       "bytes": 67840,

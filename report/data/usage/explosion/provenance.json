@@ -2,58 +2,58 @@
   "experiment": "usage/explosion",
   "title": "The tutorial's first run: an explosion under a free surface",
   "tier": "quick",
-  "commit": "d6f2d86dacfee71a43451ff205d306b1f61acebc",
-  "commit_date": "2026-12-01T19:58:08+00:00",
+  "commit": "9b1a897f3e90b6b743364f7e4927da0dd64a5e1c",
+  "commit_date": "2026-12-05T18:01:46+00:00",
   "dirty": [],
   "sources": {
-    "src": "c34adef81ffa77caa8da7daeee723bbc5979aaf0",
-    "Cargo.toml": "ba6a5938932989d0bd44503b44c3337394835fd5",
-    "Cargo.lock": "baae44c805479602680493328009c714cf16981e",
+    "src": "31b15eb1ef9df0ae6ad8f2a1042b7ef014d70e04",
+    "Cargo.toml": "4999ecbdc9f0eeb6dcac0f520f43b674fa1638a1",
+    "Cargo.lock": "8ec51d1243e77ce8abcd16b1e3cc085655bd8f4e",
     "rust-toolchain.toml": "16b999867609bbdf6a9de66fae29f9460fc9ec8b",
     "report/experiments/usage/explosion.py": "e4f29f1ee1e250ff36abfaee8919ce399db38acb",
     "report/experiments/usage/explosion.toml": "aaae2b89ba55f08a6e4cc22a4d86606c2ddb2807",
-    "examples/explosion.toml": "914dbcb2bb97fc05989c590208823c8cf9c41e0b",
+    "examples/explosion.toml": "149c675b4589746109e37727b693bb555b9aab35",
     "report/reportlib": "33025e56347e91e721448b667d40a67e87b3cabf"
   },
-  "date": "2026-12-01T20:16:41Z",
+  "date": "2026-12-05T18:35:08Z",
   "machine": {
     "label": "",
     "cpu": "Intel(R) Xeon(R) Processor @ 2.10GHz",
     "architecture": "x86_64",
     "threads": 4,
     "memory_gib": 15.7,
-    "system": "Linux 6.18.44-fc-v1045"
+    "system": "Linux 6.18.44-fc-v1252"
   },
   "toolchain": "rustc 1.99.1 (58cf8f9c3 2026-10-13)",
   "commands": [
     {
       "run": "vibe-rations check examples/explosion.toml",
-      "seconds": 0.1,
+      "seconds": 0.8,
       "output": "check.txt"
     },
     {
       "run": "vibe-rations memory examples/explosion.toml",
-      "seconds": 0.1,
+      "seconds": 0.0,
       "output": "memory.txt"
     },
     {
       "run": "vibe-rations run examples/explosion.toml --out report/build/raw/usage/explosion/run --quiet",
-      "seconds": 10.0
+      "seconds": 5.4
     },
     {
       "run": "python3 report/experiments/usage/explosion.py finer examples/explosion.toml 3 report/build/raw/usage/explosion/finer.toml",
-      "seconds": 0.0
+      "seconds": 0.3
     },
     {
       "run": "vibe-rations run report/build/raw/usage/explosion/finer.toml --out report/build/raw/usage/explosion/finer --quiet",
-      "seconds": 1081.5
+      "seconds": 362.1
     },
     {
       "run": "python3 report/experiments/usage/explosion.py reduce report/build/raw/usage/explosion/run report/build/raw/usage/explosion/finer report/data/usage/explosion",
       "seconds": 0.0
     }
   ],
-  "seconds": 1091.7,
+  "seconds": 368.6,
   "files": {
     "check.txt": {
       "bytes": 610,
@@ -61,7 +61,7 @@
     },
     "memory.txt": {
       "bytes": 313,
-      "sha256": "94a1b27502fae2d2691cc180dfc0bbda95978f0da54aaf8f2b4bc128dd3c251e"
+      "sha256": "2619fcb9b219e9db24cb8abed3f273f9352125dc6094fbbb8cbfee44b76674bb"
     },
     "snapshot_a.png": {
       "bytes": 18120,

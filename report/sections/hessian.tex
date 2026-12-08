@@ -457,20 +457,25 @@ one built from the closed form.
 \valqty{hessian/between-nodes/deep_from}{m} to \valqty{hessian/between-nodes/picture_to}{m}
 down. The Gauss--Newton part is a band along each block's diagonal, about \qty{150}{m} wide,
 which oscillates with depth. Its blocks between parameters are as strong as those within
-them. At the disc's centre the Born gathers of $\vp$ and $\rho$ correlate at
+them.
+
+At the disc's centre the Born gathers of $\vp$ and $\rho$ correlate at
 \hbn{plain_coupling_vp_rho}, those of $\vp$ and $\vs$ at \hbn{plain_coupling_vp_vs}, and those
 of $\vs$ and $\rho$ at \hbn{plain_coupling_vs_rho}. One source and pressure receivers on one
-side can barely tell $\vp$ and $\rho$ apart there, the same coupling which \cref{sec:hessian:columns} finds at
-the disk.
+side can barely tell $\vp$ and $\rho$ apart there. It is the trade-off of impedance that couples
+$\vs$ and $\rho$ at the disk (\cref{sec:hessian:columns}), here for the P wave.
 
 With absorbing layers the second-order part is \hbnpct[1]{plain_second_over_gauss_newton} of
-the Gauss--Newton part in size, and \hbnpct{plain_second_on_node_share} of it lies on the
-nodes' own entries. Over the floor the Gauss--Newton part's $\vp$ block gains a broad positive
+the Gauss--Newton part in size, and
+\qty[round-mode=figures,round-precision=2]{\fpeval{100 *
+  (\csname vr@val@hessian/between-nodes/plain_second_on_node_share\endcsname)^2}}{\percent}
+of its sum of squares lies on the nodes' own entries. Over the floor the Gauss--Newton part's $\vp$ block gains a broad positive
 part. The floor's reflection crosses every node of the column, and a change of $\vp$ at any of
 them delays it alike. The residual's energy there is
 \hbn{floor_over_plain_misfit} times larger, and the second-order part is
 \hbn{floor_second_over_gauss_newton} times the Gauss--Newton part. It then fills the
-diagonals of every block with one sign.
+diagonal of every block, and every block but the one of $\vp$ and $\rho$ keeps one sign along
+it.
 
 \begin{figure}[htb]
   \centering
@@ -1519,6 +1524,352 @@ against the whole section's \hpd{loh1}{rank} and more.
 The experiment's data are not in this build, so its figures are left out.
 \fi
 
+\subsection{Local error bars on Marmousi2 and Gullfaks}
+\label{sec:hessian:sections}
+
+\newif\ifhessiansections
+\IfFileExists{\data/hessian/posterior-marmousi2/profile-750-1000.csv}{%
+  \IfFileExists{\data/hessian/posterior-gullfaks/profile-750-1000.csv}{\hessiansectionstrue}%
+  {\hessiansectionsfalse}}{\hessiansectionsfalse}
+% A value of the sections' experiments to one decimal, \hspo{marmousi2}{d750_h0_100_dof}, and
+% a percentage to two significant figures, \hspct{gullfaks}{100_wider_change_percent}.
+\providecommand{\hspo}[2]{\valnum[round-mode=places,round-precision=1]{hessian/posterior-#1/#2}}
+\providecommand{\hspct}[2]{\valqty[round-mode=figures,round-precision=2]{hessian/posterior-#1/#2}{\percent}}
+
+On Marmousi2 and Gullfaks the data resolve less with depth, and density's error bar needs the
+halo most. At \qty{750}{m} a \qty{500}{m} window alone gives $\rho$
+\hpp{marmousi2}{d750_100_alone_over_halo_rho} of the error bar it has with a \qty{1}{km} halo
+on Marmousi2, and \hpp{gullfaks}{d750_100_alone_over_halo_rho} on Gullfaks. A halo of
+\qty{1.5}{km} then moves the error bars by at most \hspct{marmousi2}{100_wider_change_percent}
+and \hspct{gullfaks}{100_wider_change_percent}. So LOH.1's halo of \qty{1}{km} holds on both.
+
+On these sections the whole posterior is out of reach. Marmousi2's is its central
+\qty{6}{km} on a \valqty{hessian/posterior-marmousi2/spacing}{m} grid, with
+\hpd{marmousi2}{shots} shots into \hpd{marmousi2}{receivers} receivers on the seabed.
+Gullfaks's is on a \valqty{hessian/posterior-gullfaks/spacing}{m} grid, with
+\hpd{gullfaks}{shots} shots into \hpd{gullfaks}{receivers} receivers. Both are taken at the
+true model, as LOH.1 was.
+
+A \qty{500}{m} window in the section's middle is free at three depths. Around it a halo of
+0, 1 or \qty{1.5}{km} is free too, so the window's neighbours can vary with it
+(\cref{fig:hessian:halo}). The rest of the section is held at the truth. So are fluid nodes
+and the absorbing layers, which cut the halo short at the seabed and the bottom.
+
+% A window and its halos on Marmousi2's central part, cut where nodes are held. The central
+% part is x = 6 to 12 km of the whole section (examples/marmousi2/convert.sh), and its
+% absorbing layers are 16 nodes of 25 m (examples/marmousi2/central-true.toml).
+\newcommand{\hsbox}[3]{% depth, halo, style
+  \pgfmathsetmacro{\hsl}{\hsmid - \hshalf - #2}%
+  \pgfmathsetmacro{\hsr}{\hsmid + \hshalf + #2}%
+  \pgfmathsetmacro{\hst}{max(#1 - \hshalf - #2, \hsseabed)}%
+  \pgfmathsetmacro{\hsb}{min(#1 + \hshalf + #2, \hsfloor)}%
+  \edef\hsdraw{\noexpand\draw[#3] (axis cs:\hsl,\hst) rectangle (axis cs:\hsr,\hsb);}\hsdraw}
+\newcommand{\hspanel}[1]{%
+  \addplot graphics[xmin=-6000, xmax=\hsright, ymin=0,
+    ymax=\val{benchmarks/models/extent_z}] {\data/benchmarks/models/marmousi2_vp.png};
+  \fill[white, opacity=0.4] (axis cs:0,\hsfloor) rectangle (axis cs:\hswidth,\hsdepth)
+    (axis cs:0,0) rectangle (axis cs:\hslayer,\hsfloor)
+    (axis cs:\hsinner,0) rectangle (axis cs:\hswidth,\hsfloor);
+  \hsbox{#1}{1500}{white, dotted, line width=1pt}
+  \hsbox{#1}{1000}{white, solid, line width=0.8pt}
+  \hsbox{#1}{0}{white, densely dashed, line width=0.8pt}}
+\pgfmathsetmacro{\hsmid}{\val{hessian/posterior-marmousi2/middle}}
+\pgfmathsetmacro{\hshalf}{\val{hessian/posterior-marmousi2/half}}
+\pgfmathsetmacro{\hsseabed}{\val{benchmarks/models/seafloor_depth}}
+\pgfmathsetmacro{\hslayer}{16 * \val{hessian/posterior-marmousi2/spacing}}
+\pgfmathsetmacro{\hswidth}{(\val{hessian/posterior-marmousi2/points_x} - 1)
+  * \val{hessian/posterior-marmousi2/spacing}}
+\pgfmathsetmacro{\hsdepth}{(\val{hessian/posterior-marmousi2/points_z} - 1)
+  * \val{hessian/posterior-marmousi2/spacing}}
+\pgfmathsetmacro{\hsfloor}{\hsdepth - \hslayer}
+\pgfmathsetmacro{\hsinner}{\hswidth - \hslayer}
+\edef\hsright{\fpeval{\val{benchmarks/models/extent_x} - 6000}}% past pgfmath's 16383
+\begin{figure}[htb]
+  \centering
+  \begin{tikzpicture}
+    \begin{groupplot}[
+        group style={group size=3 by 1, horizontal sep=0.25cm, y descriptions at=edge left},
+        xz section, width=0.38\linewidth, xmin=0, xmax=\hswidth, ymin=0, ymax=\hsdepth,
+        xlabel={$x$ (km)}, ylabel={$z$ (km)}, scaled ticks=false,
+        xtick={1000,3000,5000}, ytick={0,1000,2000,3000},
+        xticklabel={\pgfmathparse{\tick/1000}\pgfmathprintnumber{\pgfmathresult}},
+        yticklabel={\pgfmathparse{\tick/1000}\pgfmathprintnumber{\pgfmathresult}},
+        tick label style={font=\scriptsize}, label style={font=\footnotesize},
+        title style={font=\footnotesize},
+        colormap name=viridis, point meta min=\val{benchmarks/models/vp_min},
+        point meta max=\val{benchmarks/models/vp_max},
+      ]
+      \nextgroupplot[title={Window at \qty{750}{m}}]
+      \hspanel{750}
+      \nextgroupplot[title={Window at \qty{1500}{m}}]
+      \hspanel{1500}
+      \nextgroupplot[title={Window at \qty{2500}{m}}, colorbar,
+        colorbar style={width=2mm, axis equal image=false, y dir=normal, ytick distance=1000,
+          scaled ticks=false, ylabel={$\vp$ (km/s)},
+          yticklabel={\pgfmathparse{\tick/1000}\pgfmathprintnumber{\pgfmathresult}},
+          tick label style={font=\scriptsize}, label style={font=\footnotesize}}]
+      \hspanel{2500}
+    \end{groupplot}
+  \end{tikzpicture}
+  \caption{The windows and their halos on Marmousi2's central section, drawn on its $\vp$:
+    the \qty{500}{m} window (dashed) at each depth, and the halos of \qty{1}{km} (solid) and
+    \qty{1.5}{km} (dotted) around it. Only solid nodes inside the absorbing layers (pale) are
+    free, so a halo stops at the seabed and at the bottom layer. Shots fire from near the
+    surface into receivers on the seabed. Gullfaks's windows sit the same way in the
+    middle of its \valqty{hessian/posterior-gullfaks/width_km}{km}.
+    \source{hessian/posterior-marmousi2} \source{benchmarks/models}}
+  \label{fig:hessian:halo}
+\end{figure}
+
+\newif\ifhessianhalomaps
+\IfFileExists{\data/hessian/posterior-marmousi2/std-750-1500-rho.png}{\hessianhalomapstrue}%
+  {\hessianhalomapsfalse}
+\newif\ifhessiangullfaksmaps
+\IfFileExists{\data/hessian/posterior-gullfaks/std-750-1500-rho.png}{\hessiangullfaksmapstrue}%
+  {\hessiangullfaksmapsfalse}
+% One map of a section's window at 750 m: \hsmap{case}{halo}{picture}{options}. Held nodes
+% are grey; the dashed square is the window.
+\newcommand{\hsmap}[4]{%
+  \nextgroupplot[#4]
+  \addplot graphics[xmin=\val{hessian/posterior-#1/d750_h#2_left},
+    xmax=\val{hessian/posterior-#1/d750_h#2_right},
+    ymin=\val{hessian/posterior-#1/d750_h#2_top},
+    ymax=\val{hessian/posterior-#1/d750_h#2_bottom}]
+    {\data/hessian/posterior-#1/#3.png};
+  \draw[white, densely dashed, line width=0.7pt] (axis cs:\hswl,\hswt) rectangle
+    (axis cs:\hswr,\hswb);}
+% The maps of a section's window at 750 m with each halo: \hsmaps{case}{x ticks}.
+\newcommand{\hsmaps}[2]{%
+  \pgfmathsetmacro{\hswl}{\val{hessian/posterior-#1/middle} - \val{hessian/posterior-#1/half}}%
+  \pgfmathsetmacro{\hswr}{\val{hessian/posterior-#1/middle} + \val{hessian/posterior-#1/half}}%
+  \pgfmathsetmacro{\hswt}{750 - \val{hessian/posterior-#1/half}}%
+  \pgfmathsetmacro{\hswb}{750 + \val{hessian/posterior-#1/half}}%
+  \begin{tikzpicture}
+    \begin{groupplot}[
+        group style={group size=4 by 3, horizontal sep=0.2cm, vertical sep=0.25cm,
+          x descriptions at=edge bottom, y descriptions at=edge left},
+        xz section, width=0.3\linewidth,
+        xmin=\val{hessian/posterior-#1/d750_h1500_left},
+        xmax=\val{hessian/posterior-#1/d750_h1500_right},
+        ymin=\val{hessian/posterior-#1/d750_h1500_top},
+        ymax=\val{hessian/posterior-#1/d750_h1500_bottom},
+        axis background/.style={fill=black!15},
+        xlabel={$x$ (km)}, scaled ticks=false, xtick={#2}, ytick={1000,2000},
+        xticklabel={\pgfmathparse{\tick/1000}\pgfmathprintnumber{\pgfmathresult}},
+        yticklabel={\pgfmathparse{\tick/1000}\pgfmathprintnumber{\pgfmathresult}},
+        ylabel style={align=center}, tick label style={font=\scriptsize},
+        label style={font=\footnotesize}, title style={font=\footnotesize},
+        colormap name=viridis, point meta min=0, point meta max=1,
+      ]
+      \hsmap{#1}{0}{std-750-0-vp}{title={$\sigma_{\vp}$}, ylabel={Window alone\\$z$ (km)}}
+      \hsmap{#1}{0}{std-750-0-vs}{title={$\sigma_{\vs}$}}
+      \hsmap{#1}{0}{std-750-0-rho}{title={$\sigma_{\rho}$}}
+      \hsmap{#1}{0}{corr-750-0-vp-rho}{title={$\vp$--$\rho$}, colormap name=vrdiverging,
+        point meta min=-1}
+      \hsmap{#1}{1000}{std-750-1000-vp}{ylabel={\qty{1}{km} halo\\$z$ (km)}}
+      \hsmap{#1}{1000}{std-750-1000-vs}{}
+      \hsmap{#1}{1000}{std-750-1000-rho}{}
+      \hsmap{#1}{1000}{corr-750-1000-vp-rho}{colormap name=vrdiverging, point meta min=-1}
+      \hsmap{#1}{1500}{std-750-1500-vp}{ylabel={\qty{1.5}{km} halo\\$z$ (km)}}
+      \hsmap{#1}{1500}{std-750-1500-vs}{colorbar horizontal, colorbar style={xtick={0,0.5,1},
+        width=4cm, height=1.5mm, axis equal image=false, scale only axis,
+        xlabel={$\sigma_{\mathrm{post}} / \sigma$}, tick label style={font=\scriptsize},
+        label style={font=\footnotesize}}}
+      \hsmap{#1}{1500}{std-750-1500-rho}{}
+      \hsmap{#1}{1500}{corr-750-1500-vp-rho}{colormap name=vrdiverging, point meta min=-1,
+        colorbar horizontal, colorbar style={xtick={-1,0,1}, width=2.5cm, height=1.5mm,
+        axis equal image=false, scale only axis, xlabel={Correlation},
+        tick label style={font=\scriptsize}, label style={font=\footnotesize}}}
+    \end{groupplot}
+  \end{tikzpicture}}
+\ifhessianhalomaps
+\begin{figure}[htb]
+  \centering
+  \hsmaps{marmousi2}{2000,3000,4000}
+  \caption{Local error bars on Marmousi2's section around the window at \qty{750}{m}, at
+    \qty{100}{\percent} noise: each parameter's standard deviation over the prior's, and the
+    correlation of $\vp$ and $\rho$ at a node. The window alone (top), and with a halo of
+    \qty{1}{km} (middle) or \qty{1.5}{km} (bottom). The dashed square is the window, and
+    the grey nodes are held at the truth. \source{hessian/posterior-marmousi2}}
+  \label{fig:hessian:halo-maps}
+\end{figure}
+\fi
+\ifhessiangullfaksmaps
+\begin{figure}[htb]
+  \centering
+  \hsmaps{gullfaks}{4000,5000,6000}
+  \caption{Local error bars on Gullfaks's section around the window at \qty{750}{m}, as in
+    \cref{fig:hessian:halo-maps}. \source{hessian/posterior-gullfaks}}
+  \label{fig:hessian:halo-maps-gullfaks}
+\end{figure}
+\fi
+
+The prior is smoothed over
+\valqty{hessian/posterior-marmousi2/smoothing}{m}, as Marmousi2's starting models are, with
+a standard deviation of \hpp{marmousi2}{prior_std}. The approximation takes at most
+\hpd{marmousi2}{d1500_h1000_rank} products. We read the error bars at
+\qty{100}{\percent} noise, where the halos leave out least (\cref{sec:hessian:loh1}).
+
+\paragraph{Error bars by depth.} The data resolve less with depth
+(\cref{tab:hessian:sections}). On Marmousi2 the window alone resolves
+\hspo{marmousi2}{d750_h0_100_dof}, \hspo{marmousi2}{d1500_h0_100_dof} and
+\hspo{marmousi2}{d2500_h0_100_dof} degrees of freedom at the three depths. With its
+\qty{1}{km} halo, $\vp$'s error bar grows from \hpp{marmousi2}{d750_h1000_100_std_vp} to
+\hpp{marmousi2}{d2500_h1000_100_std_vp} of the prior's, so at \qty{2.5}{km} the data add
+little. On Gullfaks $\vp$ is still at \hpp{gullfaks}{d2250_h1000_100_std_vp} at
+\qty{2250}{m}, but $\vs$ is at \hpp{gullfaks}{d1500_h1000_100_std_vs} from \qty{1500}{m}.
+
+\paragraph{The window alone.} As on LOH.1, the window alone errs both ways
+(\cref{fig:hessian:sections}). At \qty{750}{m} on Marmousi2 its error bars for $\vp$ and $\vs$
+are \hpp{marmousi2}{d750_100_alone_over_halo_vp} and
+\hpp{marmousi2}{d750_100_alone_over_halo_vs} times those with the halo, so too wide. Its error
+bar for $\rho$ is too narrow at every depth, between
+\hpp{marmousi2}{100_alone_over_halo_rho_min} and \hpp{marmousi2}{100_alone_over_halo_rho_max}
+of the halo's on Marmousi2. On Gullfaks it is between
+\hpp{gullfaks}{100_alone_over_halo_rho_min} and \hpp{gullfaks}{100_alone_over_halo_rho_max}.
+Held at the truth, the neighbours can no longer take up part of a change of $\rho$, so the
+window looks better resolved than it is.
+
+\paragraph{Cross-talk.} With the halo, $\vp$ and $\rho$ anticorrelate at every depth, as
+under LOH.1's interface. At a node the correlation is
+\hpp{marmousi2}{d750_h1000_100_corr_vp_rho}, \hpp{marmousi2}{d1500_h1000_100_corr_vp_rho}
+and \hpp{marmousi2}{d2500_h1000_100_corr_vp_rho} on Marmousi2. Gullfaks's deepest window also
+couples $\vp$ and $\vs$, at \hpp{gullfaks}{d2250_h1000_100_corr_vp_vs}. Without the halo
+every window overstates the cross-talk of $\vp$ and $\rho$. At \qty{1500}{m} on Gullfaks they
+correlate at \hpp{gullfaks}{d1500_h0_100_corr_vp_rho} alone and
+\hpp{gullfaks}{d1500_h1000_100_corr_vp_rho} with the halo.
+
+\ifhessianhalomaps
+% A value of a window's profile at 750 m to two decimals: \hsprof{section}{halo}{depth}
+% {column}, a depth in metres on the section's grid (500 to 1000) and a column of the profile.
+\newcommand{\hsprof}[4]{%
+  \pgfplotstableread{\data/hessian/posterior-#1/profile-750-#2.csv}\hsproftable
+  \pgfmathtruncatemacro{\hsprofrow}{round((#3 - 500)
+    / \csname vr@val@hessian/posterior-#1/spacing\endcsname)}%
+  \pgfplotstablegetelem{\hsprofrow}{#4}\of\hsproftable
+  \num[round-mode=places,round-precision=2]{\pgfplotsretval}}
+\paragraph{The maps.} A free region errs most at its edges, and a halo moves those edges away
+from the window (\cref{fig:hessian:halo-maps}). Alone, the window at \qty{750}{m} has $\vp$'s
+error bar at \hsprof{marmousi2}{0}{500}{std_vp} and \hsprof{marmousi2}{0}{1000}{std_vp} of the prior's along its top
+and bottom rows, against \hsprof{marmousi2}{0}{650}{std_vp} inside. With the \qty{1}{km} halo the bottom
+row is at \hsprof{marmousi2}{1000}{1000}{std_vp}, and the wide error bars sit at the halo's sides instead.
+Density's error bar stays narrow all through the window alone, between
+\hsprof{marmousi2}{0}{650}{std_rho} and \hsprof{marmousi2}{0}{1000}{std_rho}. With a halo it grows with depth, from
+\hsprof{marmousi2}{1000}{500}{std_rho} at the window's top to \hsprof{marmousi2}{1000}{1000}{std_rho} at its bottom.
+
+The \qty{1}{km} halo repeats the window's faults further out. Near its bottom $\rho$ is
+narrower than with the \qty{1.5}{km} halo, and $\vp$ and $\rho$ anticorrelate more strongly.
+Inside the window the two halos give nearly the same maps. So the halo is a buffer: its edges
+take the errors, and the window in its middle keeps its own.
+
+\ifhessiangullfaksmaps
+Gullfaks's maps show the same, more strongly (\cref{fig:hessian:halo-maps-gullfaks}). Alone,
+its window at \qty{750}{m} has $\rho$'s error bar between \hsprof{gullfaks}{0}{500}{std_rho}
+and \hsprof{gullfaks}{0}{1000}{std_rho} of the prior's. With the \qty{1}{km} halo it grows
+from \hsprof{gullfaks}{1000}{500}{std_rho} to \hsprof{gullfaks}{1000}{1000}{std_rho}, and with
+\qty{1.5}{km} from \hsprof{gullfaks}{1500}{500}{std_rho} to
+\hsprof{gullfaks}{1500}{1000}{std_rho}. With the \qty{1.5}{km} halo $\rho$ stays close to the
+prior's down to about \qty{2}{km}, but near the \qty{1}{km} halo's bottom and sides it is about
+half that. Again $\vp$ and $\rho$ anticorrelate most at those edges.
+\fi
+\fi
+
+\paragraph{The approximation.} Twice the products change little. With
+\hpd{gullfaks}{check_rank} products instead of \hpd{gullfaks}{check_base_rank}, Gullfaks's
+window at \qty{1500}{m} with its \qty{1}{km} halo moved its error bars by at most
+\hspct{gullfaks}{check_100_std_change_percent}. The bound on the degrees of freedom left out
+fell from \hpd{gullfaks}{check_100_base_left_out_dof} to \hpd{gullfaks}{check_100_left_out_dof},
+but those resolved grew by \hspct{gullfaks}{check_100_dof_change_percent} only. So the bound
+overstates what is missing.
+
+\paragraph{The cost.} Each product still runs over the whole section. It took
+\hpn{marmousi2}{product_seconds} seconds on Marmousi2 and \hpn{gullfaks}{product_seconds}
+seconds on Gullfaks, on \hpd{marmousi2}{threads} and \hpd{gullfaks}{threads} threads. A depth
+with its three halos is about a thousand products.
+
+\newcommand{\hsrow}[3]{#2 & #3 & \hpd{#1}{d#2_h#3_free_nodes} & \hspo{#1}{d#2_h#3_100_dof}
+  & \hpp{#1}{d#2_h#3_100_std_vp} & \hpp{#1}{d#2_h#3_100_std_vs}
+  & \hpp{#1}{d#2_h#3_100_std_rho} & \hpp{#1}{d#2_h#3_100_corr_vp_rho}}
+\begin{table}[htb]
+  \centering\small
+  \begin{tabular}{@{}rrrrcccc@{}}
+    \toprule
+    Depth (m) & Halo (m) & Free nodes & Resolved & $\vp$ & $\vs$ & $\rho$ & $\vp$--$\rho$ \\
+    \midrule
+    \multicolumn{8}{@{}l}{\emph{Marmousi2}} \\
+    \hsrow{marmousi2}{750}{0} \\ \hsrow{marmousi2}{750}{1000} \\ \hsrow{marmousi2}{750}{1500} \\
+    \hsrow{marmousi2}{1500}{0} \\ \hsrow{marmousi2}{1500}{1000} \\
+    \hsrow{marmousi2}{1500}{1500} \\
+    \hsrow{marmousi2}{2500}{0} \\ \hsrow{marmousi2}{2500}{1000} \\
+    \hsrow{marmousi2}{2500}{1500} \\
+    \midrule
+    \multicolumn{8}{@{}l}{\emph{Gullfaks}} \\
+    \hsrow{gullfaks}{750}{0} \\ \hsrow{gullfaks}{750}{1000} \\ \hsrow{gullfaks}{750}{1500} \\
+    \hsrow{gullfaks}{1500}{0} \\ \hsrow{gullfaks}{1500}{1000} \\ \hsrow{gullfaks}{1500}{1500} \\
+    \hsrow{gullfaks}{2250}{0} \\ \hsrow{gullfaks}{2250}{1000} \\ \hsrow{gullfaks}{2250}{1500} \\
+    \bottomrule
+  \end{tabular}
+  \caption{Local error bars on Marmousi2's and Gullfaks's sections at \qty{100}{\percent}
+    noise: a \qty{500}{m} window and a halo free, the rest held at the truth. The window's
+    mean standard deviation over the prior's, the degrees of freedom resolved, and the
+    correlation of $\vp$ and $\rho$ at a node. \source{hessian/posterior-marmousi2}
+    \source{hessian/posterior-gullfaks}}
+  \label{tab:hessian:sections}
+\end{table}
+
+\ifhessiansections
+% The window's profiles in one panel: \hsprofiles{section}{column}{depths}.
+\newcommand{\hsprofiles}[3]{%
+  \pgfplotsinvokeforeach{#3}{%
+    \addplot[vrorange, densely dashed, line width=0.7pt, forget plot] table[x=#2, y=depth]
+      {\data/hessian/posterior-#1/profile-##1-0.csv};
+    \addplot[vrblue, solid, line width=0.9pt, forget plot] table[x=#2, y=depth]
+      {\data/hessian/posterior-#1/profile-##1-1000.csv};
+    \addplot[vraqua, dotted, line width=0.9pt, forget plot] table[x=#2, y=depth]
+      {\data/hessian/posterior-#1/profile-##1-1500.csv};}}
+\begin{figure}[htb]
+  \centering
+  \begin{tikzpicture}
+    \begin{groupplot}[
+        group style={group size=3 by 2, horizontal sep=0.3cm, vertical sep=0.9cm,
+          x descriptions at=edge bottom, y descriptions at=edge left},
+        width=0.36\linewidth, height=0.42\linewidth, y dir=reverse,
+        ymin=450, ymax=2800, xmin=0, xmax=1, ylabel={Depth (m)},
+        xlabel={$\sigma_{\mathrm{post}} / \sigma$}, title style={font=\small},
+        tick label style={font=\scriptsize}, legend style={font=\scriptsize},
+      ]
+      \nextgroupplot[title={Marmousi2, $\vp$}]
+      \hsprofiles{marmousi2}{std_vp}{750,1500,2500}
+      \nextgroupplot[title={Marmousi2, $\vs$}]
+      \hsprofiles{marmousi2}{std_vs}{750,1500,2500}
+      \nextgroupplot[title={Marmousi2, $\rho$}]
+      \hsprofiles{marmousi2}{std_rho}{750,1500,2500}
+      \nextgroupplot[title={Gullfaks, $\vp$}, legend style={at={(0.97,0.5)}, anchor=east}]
+      \addlegendimage{vrorange, densely dashed, line width=0.7pt}
+      \addlegendentry{Window alone}
+      \addlegendimage{vrblue, solid, line width=0.9pt}
+      \addlegendentry{\qty{1}{km} halo}
+      \addlegendimage{vraqua, dotted, line width=0.9pt}
+      \addlegendentry{\qty{1.5}{km} halo}
+      \hsprofiles{gullfaks}{std_vp}{750,1500,2250}
+      \nextgroupplot[title={Gullfaks, $\vs$}]
+      \hsprofiles{gullfaks}{std_vs}{750,1500,2250}
+      \nextgroupplot[title={Gullfaks, $\rho$}]
+      \hsprofiles{gullfaks}{std_rho}{750,1500,2250}
+    \end{groupplot}
+  \end{tikzpicture}
+  \caption{Local error bars by depth on Marmousi2 (top) and Gullfaks (bottom), at
+    \qty{100}{\percent} noise: the posterior's standard deviation over the prior's, averaged
+    across each \qty{500}{m} window, for the window alone (dashed) and with a halo of
+    \qty{1}{km} (solid) or \qty{1.5}{km} (dotted). The halo widens $\rho$'s error bar at every
+    depth, and the two halos agree. \source{hessian/posterior-marmousi2}
+    \source{hessian/posterior-gullfaks}}
+  \label{fig:hessian:sections}
+\end{figure}
+\else
+The experiments' data are not in this build yet, so their figure is left out.
+\fi
+
 \subsection{What this does not settle}
 \label{sec:hessian:open}
 
@@ -1536,8 +1887,9 @@ posterior suggests.
 The error bars of \cref{sec:hessian:posterior} rest on a prior, a noise level, and a
 linearisation, and they cost several inversions. On larger models, such as Marmousi2 or
 Gullfaks, only local estimates are affordable. LOH.1 says a window needs a halo of about two
-correlation lengths (\cref{tab:hessian:local}). LOH.1
-was taken at its true model, where the second-order part vanishes. Away from it, a free
+correlation lengths, and Marmousi2 and Gullfaks agree
+(\cref{tab:hessian:local,tab:hessian:sections}). All three were taken at the true model,
+where the second-order part vanishes. Away from it, a free
 surface's surface waves may make that part matter more than on the disk.
 
 On the disk, the Hessian puts numbers on the cross-talk between parameters and on the error

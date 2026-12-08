@@ -2,13 +2,13 @@
   "experiment": "hessian/posterior-drawn-edges",
   "title": "Error bars and cross-talk from the Hessian: a truth from the prior, from every side",
   "tier": "heavy",
-  "commit": "9628ac6119f5e80487f71ef013d3aba416b77c99",
-  "commit_date": "2026-12-02T20:06:16Z",
+  "commit": "9ddd73e97dafdff2e4d4181f266e78cc9a9bcd83",
+  "commit_date": "2026-12-05T05:34:39+01:00",
   "dirty": [],
   "sources": {
-    "src": "c34adef81ffa77caa8da7daeee723bbc5979aaf0",
-    "Cargo.toml": "ba6a5938932989d0bd44503b44c3337394835fd5",
-    "Cargo.lock": "baae44c805479602680493328009c714cf16981e",
+    "src": "31b15eb1ef9df0ae6ad8f2a1042b7ef014d70e04",
+    "Cargo.toml": "4999ecbdc9f0eeb6dcac0f520f43b674fa1638a1",
+    "Cargo.lock": "8ec51d1243e77ce8abcd16b1e3cc085655bd8f4e",
     "rust-toolchain.toml": "16b999867609bbdf6a9de66fae29f9460fc9ec8b",
     "report/experiments/hessian/posterior-drawn-edges.toml": "cba780accc3444fa956604a879ab55632a5bd231",
     "tests/hessian_posterior.rs": "98ea7078ebfa91cbcc114f5ea3fe03be770ed71d",
@@ -16,7 +16,7 @@
     "report/experiments/hessian/posterior.py": "c6f15698b9fe6a5137c2d35c71e7dfe18eb72015",
     "report/reportlib": "33025e56347e91e721448b667d40a67e87b3cabf"
   },
-  "date": "2026-12-03T15:08:40Z",
+  "date": "2026-12-06T12:02:35Z",
   "machine": {
     "label": "noether",
     "cpu": "Intel(R) Core(TM) i7-3770K CPU @ 3.50GHz",
@@ -29,14 +29,14 @@
   "commands": [
     {
       "run": "python3 report/experiments/hessian/posterior.py run report/build/raw/hessian/posterior-drawn-edges 0 edges_drawn",
-      "seconds": 67984.5
+      "seconds": 112737.2
     },
     {
       "run": "python3 report/experiments/hessian/posterior.py reduce report/build/raw/hessian/posterior-drawn-edges report/data/hessian/posterior-drawn-edges edges_drawn",
       "seconds": 0.9
     }
   ],
-  "seconds": 67985.4,
+  "seconds": 112738.1,
   "files": {
     "corr-edges_drawn-1-vp-rho.png": {
       "bytes": 7910,
@@ -167,8 +167,8 @@
       "sha256": "28f4990c11e4ed37b1eb09ceb29068fc8576cc0936ad732636a69c7928c48474"
     },
     "nystrom-edges_drawn.csv": {
-      "bytes": 497,
-      "sha256": "418a30a01b6fc3d47a42183c1f54ae438724a2832a856fa9fac1f02073ec8980"
+      "bytes": 496,
+      "sha256": "9291e6d933459827f07e49e935268d5a50e63c78e34277e641cb7456601fd9bb"
     },
     "spectrum-edges_drawn.csv": {
       "bytes": 15621,
@@ -247,8 +247,8 @@
       "sha256": "16e5f4cfc76834562e505f2e835001c15d3cf8b018c7a8a4933ef4f5eab78361"
     },
     "values.json": {
-      "bytes": 7486,
-      "sha256": "10febd10ae163b7bbf769812e1f442de407bfcc2382eefbda355dd8f2d9c7401"
+      "bytes": 7487,
+      "sha256": "4c7f24a3ccda38b4eb42ef741217d757cf4cd4b02341dcf9604d3966edb4188d"
     }
   }
 }

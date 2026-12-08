@@ -17,16 +17,21 @@ test built beforehand beside the solver (`cargo test --release --test section_po
 Written by `reduce`:
 - `profile-<depth>-<halo>.csv`: the window's standard deviation over the prior's by depth at
   100% noise, and the correlations of the parameters at a node;
+- `std-<depth>-<halo>-<p>.png`: the standard deviation over the prior's at 100% noise over the
+  free nodes, 0 to 1 in viridis, and `corr-<depth>-<halo>-vp-rho.png`, the correlation of vp
+  and rho at a node, -1 to 1 in the diverging map; each cut to the free nodes' rectangle;
 - `values.json`: per depth and halo, the window's mean standard deviations and correlations,
   the degrees of freedom resolved and the bound on those left out at every noise level, with
-  the free nodes, products and times; the window alone's and the 1.5 km halo's error bars over
-  the 1 km halo's; the check of the cap, for Gullfaks; and the survey.
+  the free nodes, products and times, and where the maps lie (`_left`, `_right`, `_top`,
+  `_bottom`: the outer nodes' cells' edges, m); the window alone's and the 1.5 km halo's error
+  bars over the 1 km halo's; the check of the cap, for Gullfaks; and the survey.
 """
 
 from __future__ import annotations
 
 import csv
 import json
+import math
 import os
 import shutil
 import subprocess
@@ -86,6 +91,28 @@ def read(path: Path) -> list[dict[str, float]]:
         return [{k: float(v) for k, v in r.items()} for r in csv.DictReader(f)]
 
 
+def maps(d: Path, data: Path, name: str, h: float) -> dict[str, float]:
+    """The case's maps at 100% noise as pictures cut to the free nodes' rectangle, and where
+    the rectangle lies. The free nodes are solid nodes in a rectangle, so none are missing
+    inside it on these sections; one that were would be drawn as the prior (no correlation)."""
+    shape, v = reportlib.load_npy(d / "std-100-vp.npy")
+    nz, nx = shape
+    free = [(k, i) for k in range(nz) for i in range(nx) if not math.isnan(v[k * nx + i])]
+    k0, k1 = min(k for k, _ in free), max(k for k, _ in free)
+    i0, i1 = min(i for _, i in free), max(i for _, i in free)
+    pictures = [(f"std-100-{p}.npy", f"std-{name}-{p}.png", 0.0, 1.0, "viridis", 1.0)
+                for p in PARAMETERS]
+    pictures.append(("corr-100-vp-rho.npy", f"corr-{name}-vp-rho.png", -1.0, 1.0, "diverging",
+                     0.0))
+    for src, dst, lo, hi, colormap, blank in pictures:
+        _, w = reportlib.load_npy(d / src)
+        rows = [[blank if math.isnan(x) else x for x in w[k * nx + i0:k * nx + i1 + 1]]
+                for k in range(k0, k1 + 1)]
+        reportlib.write_png(data / dst, rows, lo, hi, colormap, scale=2)
+    return {"left": (i0 - 0.5) * h, "right": (i1 + 0.5) * h, "top": (k0 - 0.5) * h,
+            "bottom": (k1 + 0.5) * h}
+
+
 def reduce(raw: Path, data: Path, section: str) -> None:
     data.mkdir(parents=True, exist_ok=True)
     values: dict[str, object] = {}
@@ -108,6 +135,8 @@ def reduce(raw: Path, data: Path, section: str) -> None:
             header = list(rows[0])
             reportlib.write_csv(data / f"profile-{depth}-{halo}.csv", header,
                                 [[r[h] for h in header] for r in rows])
+            for k, v in maps(d, data, f"{depth}-{halo}", out["spacing"]).items():
+                values[f"{key}_{k}"] = v
 
     # The window alone's and the wider halo's error bars over the 1 km halo's.
     etas = sorted(runs[DEPTHS[section][0], 0]["levels"], key=int)
