@@ -135,7 +135,8 @@ web/
                  remote.js (the server's solver, same messages), protocol.js (those
                  messages' types, JSDoc), config.js (settings.rs on the page's thread),
                  form.js, plan.js (the Plan tab), fwi.js, plot.js, field-view.js (sections
-                 coloured from the solver's values, WebGL2 or the CPU), gather.js (the
+                 coloured from the solver's values, WebGL2 or the CPU; the 3D view's box),
+                 box.js (the box's camera, projection, axes and picking), gather.js (the
                  gather drawn from the traces), replay.js (the run's sections, to go back
                  through), util.js, style.css
   build.sh       builds web/dist: single-threaded and threaded WebAssembly, page, examples
@@ -275,6 +276,24 @@ doesn't show.
   `model()` and the rest, and `Inversion::shots()`, `model()`, `history()`; an inversion is
   set up by `Inversion::from_config` or `Inversion::new`, given a `Compute` or a
   `Placement` with workers.
+
+- **The page shows a 3D run in 3D** (the first of M5's views, 2026-12-07; the `web-app`
+  skill). Plane "3D": the three sections through one node (`View.at`) as slices in a box the
+  page turns, drawn with WebGL2 and a depth buffer (`GlBox`, `box.js`). The solver sends three
+  sections a frame and the largest of their clips, which they share, so a colour is one value
+  across the box; nothing new in Rust or in the server's API: the worker calls `sectionValues`
+  three times, remote.js asks for three sections one request at a time. Things that mattered:
+  (1) **parallel projection**, so ticks are even along an edge and a click's ray is one line
+  (`pick`); the scale fits the box at the camera's elevation whatever its azimuth, so turning
+  round never zooms, where fitting the sphere round it left the explosion example's box about
+  a quarter smaller. (2) The axes go along the box's outline, the edge lowest on the screen
+  for x and y and leftmost for depth, names along their edges, a label that would touch
+  another left out; `look.test.mjs` turns the box through ten views on a laptop and a phone
+  and finds none touching or off the canvas. (3) A frame sends only the models the last frame
+  didn't show (`underlays`), and the page keeps eight, since a 3D view shows three and moving
+  one slice changes one. (4) The camera is the page's, like the gain: turning posts nothing,
+  and a slice's values go to the GPU only when they change. (5) Marks behind a slice are drawn
+  faint, not hidden. No CPU fallback for the box: without WebGL2 the option isn't offered.
 
 - **The page draws the solver's values** (M4 of the web GUI's roadmap, 2026-12-07; the
   `web-app` skill). The solver, in the worker or on a server, sends a section's values on its

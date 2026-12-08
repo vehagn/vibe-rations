@@ -48,9 +48,10 @@ export class Scheduler {
     this.sim = null;
     this.running = false;
     // What the section and gather show (protocol.js's View); the page colours them.
-    this.view = { field: "vz", plane: "xz", index: 0, gather: null };
-    // The plane and position whose model the page has had since the set-up, if any.
-    this.underlaySent = null;
+    this.view = { field: "vz", plane: "xz", index: 0, at: [0, 0, 0], gather: null };
+    // The planes and positions ("xz 3") whose model the last frame sent or the page had: the
+    // page keeps the last few, and a frame sends the rest.
+    this.underlaysSent = new Set();
     this.live = true;
     // An inversion of synthetic data, stepped a unit at a time (a shot, the start, an
     // iteration) while `inverting`; the run waits meanwhile, and the other way round.
@@ -111,10 +112,10 @@ export class Scheduler {
     return this.work.ms > 0 ? (sim.cells * this.work.steps) / (this.work.ms * 1e3) : 0;
   }
 
-  /// The run's progress, and, if pictures are live, the section's values, the model under it
-  /// (once per plane and position after a set-up) and the gather's traces, for the page to
-  /// colour (protocol.js's Frame). Every call into WebAssembly happens at once, before anything
-  /// is awaited, so a load can't pull the simulation from under it.
+  /// The run's progress, and, if pictures are live, the section's values (or a 3D view's
+  /// three slices'), the model under each the last frame didn't show, and the gather's
+  /// traces, for the page to colour (protocol.js's Frame). Every call into WebAssembly happens
+  /// at once, before anything is awaited, so a load can't pull the simulation from under it.
   async frame(sim) {
     const progress = {
       type: "frame",
@@ -125,21 +126,26 @@ export class Scheduler {
       paced: this.saysPaced,
       peak: sim.peak,
       section: null,
-      underlay: null,
+      slices: null,
+      underlays: [],
       gather: null,
     };
     if (!this.live) return this.send(progress);
     const v = this.view;
-    const section = values(sim.sectionValues(v.field, v.plane, v.index));
-    const key = `${v.plane} ${v.index}`;
-    const underlay = this.underlaySent === key ? null : model(sim.underlay(v.plane, v.index), key);
+    const planes = cuts(v);
+    const sections = planes.map(([plane, index]) => values(sim.sectionValues(v.field, plane, index)));
+    const keys = planes.map(([plane, index]) => `${plane} ${index}`);
+    const underlays = planes
+      .map(([plane, index], i) => (this.underlaysSent.has(keys[i]) ? null : model(sim.underlay(plane, index), keys[i])))
+      .filter(Boolean);
     const gather = v.gather ? traces(sim.traces(v.gather), v.gather) : null;
-    this.underlaySent = key;
-    const transfer = [section.values.buffer];
-    if (underlay) transfer.push(underlay.shade.buffer, underlay.vp.buffer);
+    this.underlaysSent = new Set(keys);
+    const transfer = sections.map((s) => s.values.buffer);
+    for (const u of underlays) transfer.push(u.shade.buffer, u.vp.buffer);
     if (gather) transfer.push(gather.values.buffer);
+    const { section, slices, clip } = gathered(v, sections);
     // With the view they are of: the page's replay keeps one view's sections.
-    this.send({ ...progress, view: { ...v }, clip: section.clip, section, underlay, gather }, transfer);
+    this.send({ ...progress, view: { ...v }, clip, section, slices, underlays, gather }, transfer);
   }
 
   /// What `use(files)` returns for the model files `toml` names, which are freed afterwards,
@@ -333,7 +339,7 @@ export class Scheduler {
       if (ticket !== this.loads) return made?.free();
       this.sim = made;
       // The page keeps the model under each plane for a run: a new one hasn't had any.
-      this.underlaySent = null;
+      this.underlaysSent = new Set();
       this.chunk = 1;
       this.paced = this.saysPaced = false;
       this.pacedRun = 0;
@@ -368,8 +374,8 @@ export class Scheduler {
     },
 
     async view({ view }) {
-      const { field, plane, index, gather } = { ...this.view, ...view };
-      this.view = { field, plane, index, gather };
+      const { field, plane, index, at, gather } = { ...this.view, ...view };
+      this.view = { field, plane, index, at, gather };
       this.redraw("run");
     },
 
@@ -471,6 +477,28 @@ function values(v) {
   } finally {
     v.free();
   }
+}
+
+/// The sections a view shows, [plane, index] each: its plane's, or a 3D view's three slices'
+/// (yz, xz and xy through its node `at`). Shared with remote.js.
+export function cuts(view) {
+  if (view.plane !== "3d") return [[view.plane, view.index]];
+  const [i, j, k] = view.at;
+  return [
+    ["yz", i],
+    ["xz", j],
+    ["xy", k],
+  ];
+}
+
+/// A frame's pictures from the sections `cuts(view)` named, in that order: a plane's section,
+/// or a 3D view's slices with the scale they share (the largest of their clips: one colour, one
+/// value, across the box); and the clip the frame carries. Shared with remote.js.
+export function gathered(view, sections) {
+  if (view.plane !== "3d") return { section: sections[0], slices: null, clip: sections[0].clip };
+  const [yz, xz, xy] = sections;
+  const clip = Math.max(yz.clip, xz.clip, xy.clip);
+  return { section: null, slices: { yz, xz, xy, clip }, clip };
 }
 
 /// An Underlay's contents, as protocol.js has them, the WebAssembly object freed.

@@ -106,6 +106,8 @@
                 <label><input type="radio" name="plane" value="xz" checked><span>xz</span></label>
                 <label><input type="radio" name="plane" value="yz"><span>yz</span></label>
                 <label><input type="radio" name="plane" value="xy"><span>xy</span></label>
+                <!-- Three slices in a box to turn: a 3D run's, where WebGL2 is. -->
+                <label id="plane-3d" title="Three slices through one point, in a box you can turn"><input type="radio" name="plane" value="3d"><span>3D</span></label>
               </div>
               <!-- A 2D run has the one. -->
               <span id="plane-2d" class="hint flat" hidden>x–z, the 2D run's only plane</span>
@@ -114,6 +116,21 @@
               <span class="split">Position <output id="position-label"></output></span>
               <input id="position" type="range" min="0" max="0" value="0">
             </label>
+            <!-- In 3D, where each slice is: the point all three go through. -->
+            <div id="slices-field" class="slices" hidden>
+              <label class="field">
+                <span class="split">yz slice <output id="at-x-label"></output></span>
+                <input id="at-x" type="range" min="0" max="0" value="0" data-axis="0">
+              </label>
+              <label class="field">
+                <span class="split">xz slice <output id="at-y-label"></output></span>
+                <input id="at-y" type="range" min="0" max="0" value="0" data-axis="1">
+              </label>
+              <label class="field">
+                <span class="split">xy slice <output id="at-z-label"></output></span>
+                <input id="at-z" type="range" min="0" max="0" value="0" data-axis="2">
+              </label>
+            </div>
             <label class="field">
               <span class="split">Gain <output id="gain-label">×1</output></span>
               <input id="gain" type="range" min="-3" max="5" step="0.25" value="0">
@@ -447,7 +464,7 @@
           <!-- What the picture is, in words (the example, the field, the plane), and when. -->
           <figcaption class="title-row"><span id="section-title">Wavefield</span> <output id="section-time" title="The time of the picture"></output></figcaption>
           <div class="stage">
-            <canvas id="section" class="section"></canvas>
+            <canvas id="section" class="section" aria-label="The wavefield"></canvas>
             <!-- What is under the pointer: where, the field's value and vp there. -->
             <output id="readout" class="readout" hidden></output>
             <!-- Over the picture while there is a run to start or resume. -->
@@ -462,6 +479,7 @@
             <p id="legend-caption" class="caption"></p>
           </div>
           <ul id="key" class="key" hidden></ul>
+          <p id="box-hint" class="hint box-hint" hidden>Drag to turn the box (arrow keys too), double-click to set it back; click a slice to move the other two through that point.</p>
           <!-- On a phone the example's "Look for" is a long way down: what to watch first comes
                with the picture. -->
           <p id="section-look" class="look brief" hidden><strong>Look for</strong> <span id="section-look-text"></span></p>

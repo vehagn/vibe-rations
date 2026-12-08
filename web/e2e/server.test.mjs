@@ -178,6 +178,45 @@ test("on a dark page the server's values are drawn in the dark map, the model un
   );
 });
 
+test("in 3D the server sends the three slices through the source, the model under each once", SLOW, () => {
+  const asked = [];
+  return withPage(
+    "server-box",
+    {
+      prepare: async (page) => {
+        await warm();
+        page.on("request", (r) => asked.push(new URL(r.url())));
+      },
+    },
+    async (page) => {
+      await lib.waitReady(page);
+      let mark = await lib.statusMark(page);
+      await lib.applyConfig(page, tiny);
+      await lib.waitStatus(page, "Ready to run", { since: mark });
+      await page.click("#tab-run");
+      await page.click('label:has(> input[name="plane"][value="3d"])');
+      await lib.waitUntil(page, "the 3D view", () => / on slices through /.test(document.querySelector("#section-title").textContent));
+      mark = await lib.statusMark(page);
+      await page.click("#run");
+      await lib.waitStatus(page, "Done", { since: mark });
+      // tiny.toml's source is at node (20, 20, 10): the slices through it, as values.
+      const since3d = asked.slice(asked.findIndex((u) => /\/section$/.test(u.pathname) && u.searchParams.get("plane") === "yz"));
+      const sections = since3d.filter((u) => /\/section$/.test(u.pathname));
+      const planes = new Set(sections.map((u) => `${u.searchParams.get("plane")} ${u.searchParams.get("index")} ${u.searchParams.get("format")}`));
+      assert.deepEqual([...planes].sort(), ["xy 10 f32", "xz 20 f32", "yz 20 f32"]);
+      // The models under them once each, at most: xz 20 was the plane on the screen before,
+      // if a frame of it came before the switch.
+      const models = since3d.filter((u) => /\/underlay$/.test(u.pathname)).map((u) => `${u.searchParams.get("plane")} ${u.searchParams.get("index")}`);
+      assert.deepEqual(
+        models.filter((m) => m !== "xz 20").sort(),
+        ["xy 10", "yz 20"],
+      );
+      assert.ok(models.filter((m) => m === "xz 20").length <= 1, `models asked for: ${models}`);
+      assert.match(await page.textContent("#section-title"), /through x = 200 m, y = 200 m, depth 100 m$/);
+    },
+  );
+});
+
 test("a run the server is running already isn't an error when the page asks to run it", SLOW, () =>
   // The browser reports the 409 the page is answered with; the page itself shows nothing.
   withPage("server-409", { allow: /409/ }, async (page) => {
