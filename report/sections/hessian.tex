@@ -1021,7 +1021,8 @@ The fair test inverts for a truth drawn from the prior itself. We draw it with a
 deviation of 0.04 and use the same in the prior, since at 0.1 the draw would put $\vp/\vs$
 below $\sqrt 2$ at some nodes. L-BFGS then runs 200 iterations from the homogeneous start,
 and we take the posterior at its model. \Cref{fig:hessian:drawn} shows the truth, the error,
-and the error bars from the top, and \cref{tab:hessian:z} the error in standard deviations.
+and the error over the error bars from the top, and \cref{tab:hessian:z} the error in
+standard deviations.
 
 Where the prior is right, the error bars at \qty{100}{\percent} noise fit the errors of $\vs$
 and $\rho$. From the top their rms over the target is
@@ -1082,11 +1083,19 @@ data could pin down.
   \label{tab:hessian:z}
 \end{table}
 
+% The error over the error bars, once the experiment has made it; before, the error bars.
+\newif\ifdrawnz
+\IfFileExists{\data/hessian/posterior-drawn-top/z-top_drawn-100-vp.png}{\drawnztrue}{\drawnzfalse}
 \begin{figure}[htb]
   \centering
+  % A panel of the drawn truth's maps: \drawnpanel{png}{title}{options}.
+  \newcommand{\drawnpanel}[3]{%
+    \nextgroupplot[title={#2}, #3]
+    \addplot graphics[xmin=-405, xmax=405, ymin=-405, ymax=405]
+      {\data/hessian/posterior-drawn-top/#1.png};}
   \begin{tikzpicture}
     \begin{groupplot}[
-        group style={group size=3 by 3, horizontal sep=0.3cm, vertical sep=0.8cm,
+        group style={group size=3 by 3, horizontal sep=0.3cm, vertical sep=1.1cm,
           x descriptions at=edge bottom, y descriptions at=edge left},
         xz section, width=0.36\linewidth,
         xmin=-405, xmax=405, ymin=-405, ymax=405,
@@ -1096,46 +1105,38 @@ data could pin down.
         colorbar style={width=2mm, axis equal image=false, y dir=normal,
           tick label style={font=\scriptsize}},
       ]
-      \nextgroupplot[title={Truth, $\vp$}, colormap name=vrdiverging, point meta min=-1,
-        point meta max=1]
-      \addplot graphics[xmin=-405, xmax=405, ymin=-405, ymax=405]
-        {\data/hessian/posterior-drawn-top/truth-top_drawn-vp.png};
-      \nextgroupplot[title={Truth, $\vs$}]
-      \addplot graphics[xmin=-405, xmax=405, ymin=-405, ymax=405]
-        {\data/hessian/posterior-drawn-top/truth-top_drawn-vs.png};
-      \nextgroupplot[title={Truth, $\rho$}, colorbar, colormap name=vrdiverging,
-        point meta min=-1, point meta max=1, colorbar style={ytick={-1,0,1}}]
-      \addplot graphics[xmin=-405, xmax=405, ymin=-405, ymax=405]
-        {\data/hessian/posterior-drawn-top/truth-top_drawn-rho.png};
-      \nextgroupplot[title={Error, $\vp$}]
-      \addplot graphics[xmin=-405, xmax=405, ymin=-405, ymax=405]
-        {\data/hessian/posterior-drawn-top/error-top_drawn-vp.png};
-      \nextgroupplot[title={Error, $\vs$}]
-      \addplot graphics[xmin=-405, xmax=405, ymin=-405, ymax=405]
-        {\data/hessian/posterior-drawn-top/error-top_drawn-vs.png};
-      \nextgroupplot[title={Error, $\rho$}, colorbar, colormap name=vrdiverging,
-        point meta min=-1, point meta max=1, colorbar style={ytick={-1,0,1}}]
-      \addplot graphics[xmin=-405, xmax=405, ymin=-405, ymax=405]
-        {\data/hessian/posterior-drawn-top/error-top_drawn-rho.png};
-      \nextgroupplot[title={$\sigma_{\vp}$ at \qty{100}{\percent}}]
-      \addplot graphics[xmin=-405, xmax=405, ymin=-405, ymax=405]
-        {\data/hessian/posterior-drawn-top/std-top_drawn-100-vp.png};
-      \nextgroupplot[title={$\sigma_{\vs}$}]
-      \addplot graphics[xmin=-405, xmax=405, ymin=-405, ymax=405]
-        {\data/hessian/posterior-drawn-top/std-top_drawn-100-vs.png};
-      \nextgroupplot[title={$\sigma_{\rho}$}, colorbar, colormap name=viridis,
-        point meta min=0, point meta max=1, colorbar style={ytick={0,0.5,1}}]
-      \addplot graphics[xmin=-405, xmax=405, ymin=-405, ymax=405]
-        {\data/hessian/posterior-drawn-top/std-top_drawn-100-rho.png};
+      \drawnpanel{truth-top_drawn-vp}{Truth, $\vp$}{}
+      \drawnpanel{truth-top_drawn-vs}{Truth, $\vs$}{}
+      \drawnpanel{truth-top_drawn-rho}{Truth, $\rho$}{colorbar, colormap name=vrdiverging,
+        point meta min=-2.5, point meta max=2.5, colorbar style={ytick={-2,0,2}}}
+      \drawnpanel{error-top_drawn-vp}{Error, $\vp$}{}
+      \drawnpanel{error-top_drawn-vs}{Error, $\vs$}{}
+      \drawnpanel{error-top_drawn-rho}{Error, $\rho$}{colorbar, colormap name=vrdiverging,
+        point meta min=-2.5, point meta max=2.5, colorbar style={ytick={-2,0,2}}}
+      \ifdrawnz
+        \drawnpanel{z-top_drawn-100-vp}{Error over error bar, $\vp$}{}
+        \drawnpanel{z-top_drawn-100-vs}{Error over error bar, $\vs$}{}
+        \drawnpanel{z-top_drawn-100-rho}{Error over error bar, $\rho$}{colorbar,
+          colormap name=vrdiverging, point meta min=-3, point meta max=3,
+          colorbar style={ytick={-3,-1,1,3}}}
+      \else
+        \drawnpanel{std-top_drawn-100-vp}{Error bar, $\vp$}{}
+        \drawnpanel{std-top_drawn-100-vs}{Error bar, $\vs$}{}
+        \drawnpanel{std-top_drawn-100-rho}{Error bar, $\rho$}{colorbar, colormap name=viridis,
+          point meta min=0, point meta max=1, colorbar style={ytick={0,0.5,1}}}
+      \fi
     \end{groupplot}
   \end{tikzpicture}
-  \caption{A truth drawn from the prior, seen from the top: the truth and L-BFGS's error after
-    200 iterations as relative changes over 0.1 (two and a half of the prior's standard
-    deviations), and the posterior's standard deviation at \qty{100}{\percent} noise over the
-    prior's. The error of $\vp$ is most of the truth's broad anomaly, and part of it shows in
-    $\rho$. The truth is a random draw, and the error bars are taken at L-BFGS's model of it,
-    so neither is symmetric. At the homogeneous start the same survey's error bars are
-    nearly symmetric (\cref{fig:hessian:posterior}). \source{hessian/posterior-drawn-top}}
+  \caption{How far L-BFGS's error lies outside its error bars, for a truth drawn from the
+    prior and the survey on top. First row: the truth. Second row: L-BFGS's error after 200
+    iterations, its model less the truth. Both are relative changes in units of the prior's
+    standard deviation, 0.04. Third row: \ifdrawnz that error over the posterior's standard
+    deviation at \qty{100}{\percent} noise, so the error bars hold where it lies within
+    $\pm 1$. For $\vs$ and $\rho$ it mostly does, with an rms over the target of
+    \hpp{drawn-top}{drawn_100_z_vs_target_rms} and \hpp{drawn-top}{drawn_100_z_rho_target_rms}
+    (\cref{tab:hessian:z}). The error of $\vp$ is most of the truth's broad anomaly, which
+    L-BFGS barely touched, and its rms is \hpn{drawn-top}{drawn_100_z_vp_target_rms}.\else the posterior's standard deviation at
+    \qty{100}{\percent} noise over the prior's.\fi\ \source{hessian/posterior-drawn-top}}
   \label{fig:hessian:drawn}
 \end{figure}
 
@@ -1167,6 +1168,7 @@ times as many products. There the posterior has to be local instead, read
 from the Hessian between chosen nodes (\cref{sec:hessian:between-nodes}) or from a few
 columns, as in \cref{sec:hessian:columns}.
 
+\FloatBarrier
 \subsection{Error bars by depth on LOH.1}
 \label{sec:hessian:loh1}
 
