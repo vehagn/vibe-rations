@@ -716,7 +716,7 @@ fn long_run(order: usize) {
     }
     assert!(peak > 0.0 && peak.is_finite());
     // Nine seconds, whatever the time step.
-    let steps = (9.0 / sim.solver.dt) as usize;
+    let steps = (9.0 / sim.solver.dt()) as usize;
     for n in 0..steps {
         sim.step();
         if n % 500 == 0 {
@@ -730,7 +730,7 @@ fn long_run(order: usize) {
     let end = sim.solver.peak_velocity();
     println!(
         "long run, order {order}: peak {peak:.3e}, after {} s {end:.3e}",
-        sim.solver.step as f64 * sim.solver.dt
+        sim.solver.step as f64 * sim.solver.dt()
     );
     assert!(end < 1e-4 * peak, "{end} left of a peak of {peak}");
 }
@@ -918,7 +918,7 @@ fn dot_product_in(
         0,
         "receivers next to the layers"
     );
-    let (steps, dt) = (sim.steps, sim.solver.dt);
+    let (steps, dt) = (sim.steps, sim.solver.dt());
     let w: Vec<f64> = match signal {
         "white" => noise(steps, 1).iter().map(|v| 2.0 * v - 1.0).collect(),
         _ => band_limited(steps, 1, 12.0, dt),
@@ -1217,7 +1217,7 @@ fn rebuilt_gradients_match_the_replay() {
                 strategy,
             )
             .unwrap();
-            (sim.solver.interior(), sim.solver.grid, r)
+            (sim.solver.interior(), sim.solver.grid(), r)
         };
         let (interior, g, reference) = run(Strategy::default());
         let nodes: Vec<usize> = interior[2]
@@ -1427,7 +1427,7 @@ fn gradient_check(
     let dt = Simulation::with_model(&cfg, model.clone())
         .unwrap()
         .solver
-        .dt;
+        .dt();
     cfg.time.dt = Some(dt);
     cfg.time.courant = None;
     cfg.boundary.pml_vp_max.get_or_insert(model.vp_range()[1]);
@@ -1584,7 +1584,7 @@ fn born_check(label: &str, pml: usize, config: &dyn Fn([f64; 3]) -> String) {
     let dt = Simulation::with_model(&cfg, model.clone())
         .unwrap()
         .solver
-        .dt;
+        .dt();
     cfg.time.dt = Some(dt);
     cfg.time.courant = None;
     cfg.boundary.pml_vp_max.get_or_insert(model.vp_range()[1]);
@@ -1764,7 +1764,7 @@ fn hessian_check(label: &str, pml: usize, config: &dyn Fn([f64; 3]) -> String) {
     let dt = Simulation::with_model(&cfg, model.clone())
         .unwrap()
         .solver
-        .dt;
+        .dt();
     cfg.time.dt = Some(dt);
     cfg.time.courant = None;
     cfg.boundary.pml_vp_max.get_or_insert(model.vp_range()[1]);
@@ -1955,7 +1955,7 @@ fn hessian_block_check(label: &str, at: &[[usize; 3]], config: &dyn Fn([f64; 3])
     let dt = Simulation::with_model(&cfg, model.clone())
         .unwrap()
         .solver
-        .dt;
+        .dt();
     cfg.time.dt = Some(dt);
     cfg.time.courant = None;
     cfg.boundary.pml_vp_max.get_or_insert(model.vp_range()[1]);
@@ -2058,7 +2058,7 @@ fn hessian_block_check(label: &str, at: &[[usize; 3]], config: &dyn Fn([f64; 3])
 #[test]
 fn an_inversion_finds_a_sphere() {
     use vibe_rations::config::Config;
-    use vibe_rations::inversion::{Inversion, Observed};
+    use vibe_rations::inversion::{Compute, Inversion, Observed};
     use vibe_rations::model::Model;
     use vibe_rations::simulation::Simulation;
 
@@ -2126,7 +2126,8 @@ fn an_inversion_finds_a_sphere() {
     let cfg = Config::from_toml(&model("")).unwrap();
     let settings = cfg.inversion.clone().unwrap();
     let start = Model::from_config(Simulation::grid(&cfg).unwrap(), &cfg.model, base).unwrap();
-    let mut inversion = Inversion::new(&cfg, start.clone(), observed, &settings).unwrap();
+    let mut inversion =
+        Inversion::new(&cfg, start.clone(), observed, &settings, Compute::Cpu).unwrap();
     // The model error inside the sphere, relative to the anomaly.
     let inside: Vec<usize> = (0..true_model.vp.len())
         .filter(|&n| true_model.vp[n] != start.vp[n])
@@ -2160,15 +2161,15 @@ fn an_inversion_finds_a_sphere() {
             it.step,
             it.trials,
             100.0 * it.largest_change,
-            100.0 * error(&inversion.model, |m| &m.vp),
-            100.0 * error(&inversion.model, |m| &m.vs),
+            100.0 * error(inversion.model(), |m| &m.vp),
+            100.0 * error(inversion.model(), |m| &m.vs),
         );
     }
     // Measured with the defaults: 17.9% of the misfit left, vs error 91.9%. Before the merge
     // (cubic receivers, Taylor coefficients, the time error kept): 17.9% and 91.8%
     // (5 iterations: 6.6%, 82.7%).
     let last = inversion.misfit() / first;
-    let vs = error(&inversion.model, |m| &m.vs);
+    let vs = error(inversion.model(), |m| &m.vs);
     assert!(last < 0.2 && vs < 0.93, "misfit {last}, vs error {vs}");
 }
 
@@ -2324,7 +2325,7 @@ fn inversion_survey(
     vibe_rations::model::Model,
 ) {
     use vibe_rations::config::Config;
-    use vibe_rations::inversion::{Inversion, Observed};
+    use vibe_rations::inversion::{Compute, Inversion, Observed};
     use vibe_rations::model::Model;
     use vibe_rations::simulation::Simulation;
 
@@ -2408,7 +2409,7 @@ fn inversion_survey(
     }
     let settings = cfg.inversion.clone().unwrap();
     let start = Model::from_config(Simulation::grid(&cfg).unwrap(), &cfg.model, base).unwrap();
-    let inversion = Inversion::new(&cfg, start.clone(), observed, &settings).unwrap();
+    let inversion = Inversion::new(&cfg, start.clone(), observed, &settings, Compute::Cpu).unwrap();
     (inversion, start)
 }
 
@@ -2532,7 +2533,7 @@ fn a_line_explosion_matches_the_closed_form() {
         .into_iter()
         .filter(|&t| t <= 0.3)
         .collect();
-    let dt = sim.solver.dt;
+    let dt = sim.solver.dt();
     for (r, &p) in receivers.iter().enumerate() {
         let d = sub(p, source);
         let dist = norm(d);
@@ -2831,7 +2832,7 @@ fn the_inversions_hessian_products_are_symmetric_in_2d() {
 fn hessian_products_side_by_side_in_2d() {
     use std::time::Instant;
     use vibe_rations::config::Config;
-    use vibe_rations::inversion::{Inversion, Observed};
+    use vibe_rations::inversion::{Compute, Inversion, Observed};
     use vibe_rations::model::Model;
     use vibe_rations::simulation::Simulation;
 
@@ -2913,7 +2914,8 @@ fn hessian_products_side_by_side_in_2d() {
         }];
         let settings = cfg.inversion.clone().unwrap();
         let start = Model::from_config(Simulation::grid(&cfg).unwrap(), &cfg.model, base).unwrap();
-        let inversion = Inversion::new(&cfg, start.clone(), observed, &settings).unwrap();
+        let inversion =
+            Inversion::new(&cfg, start.clone(), observed, &settings, Compute::Cpu).unwrap();
         let m = inversion.unknowns();
         // A unit change at one node, as a Hessian's column takes.
         let column = |k: usize| -> Vec<f64> {

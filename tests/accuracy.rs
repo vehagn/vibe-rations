@@ -105,7 +105,7 @@ fn simulate_timed(toml: &str) -> (Simulation, f64) {
     let start = Instant::now();
     sim.run(None, false).expect("a stable run");
     let seconds = start.elapsed().as_secs_f64();
-    let speed = sim.solver.grid.interior_len() as f64 * sim.steps as f64 / seconds / 1e6;
+    let speed = sim.solver.grid().interior_len() as f64 * sim.steps as f64 / seconds / 1e6;
     (sim, speed)
 }
 
@@ -113,7 +113,7 @@ fn simulate_timed(toml: &str) -> (Simulation, f64) {
 /// time-dispersion transform keeps, to compare like with like.
 fn misfits(wave: &Wave, sim: &Simulation, band_limit: bool) -> Vec<f64> {
     let times = sim.sample_times();
-    let dt = sim.solver.dt;
+    let dt = sim.solver.dt();
     let limit = Warp::band_limit(0.5 * dt, dt, times.len(), 2.0 * sim.info.max_frequency);
     DISTANCES
         .iter()
@@ -535,7 +535,7 @@ fn the_free_surface_excess_by_frequency_and_depth() {
             if receiver_z == 0.0 && !slope {
                 // The mean depth, over h, of the vz values a surface receiver reads (vz lives
                 // at (k + ½) h; values above the surface fold onto those below).
-                let g = sim.solver.grid;
+                let g = sim.solver.grid();
                 c = sim.receivers.ops[0][0]
                     .terms
                     .iter()
@@ -659,7 +659,7 @@ fn hessian_against_lambs_problem() {
         let base = std::path::Path::new(".");
         let model = Model::from_config(Simulation::grid(&cfg).unwrap(), &cfg.model, base).unwrap();
         let sim = Simulation::with_model(&cfg, model.clone()).unwrap();
-        cfg.time.dt = Some(sim.solver.dt);
+        cfg.time.dt = Some(sim.solver.dt());
         cfg.time.courant = None;
         cfg.boundary.pml_vp_max = Some(model.vp_range()[1]);
         cfg.scheme.optimised_for = Some(sim.info.points_per_wavelength.max(2.0 / 0.9));

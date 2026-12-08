@@ -116,7 +116,7 @@ fn dir(variable: &str, kind: &str) -> PathBuf {
 
 /// The vertical velocity on the plane y = 0 inside the layers, (z, x), z down.
 fn plane(s: &Solver) -> Vec<f32> {
-    let g = s.grid;
+    let g = s.grid();
     let vz = s.fields.velocities()[2];
     let mut out = Vec::with_capacity((NX - 2 * PML) * (NZ - 2 * PML));
     for k in PML..NZ - PML {
@@ -154,7 +154,7 @@ fn wavefields() {
     }
     let mut observed = Simulation::new(&truth, base).unwrap();
     observed.run(None, false).unwrap();
-    let true_vs = observed.solver.model.vs.clone();
+    let true_vs = observed.solver.model().vs.clone();
     let observed = observed.receivers;
     let weights = balancing_weights(&observed.traces, &observed.components);
     let observed = observed.traces;
@@ -188,7 +188,7 @@ fn wavefields() {
         Ok(d.iter().map(|t| vec![0.0; t.len()]).collect())
     };
 
-    let dt = Simulation::new(&start, base).unwrap().solver.dt;
+    let dt = Simulation::new(&start, base).unwrap().solver.dt();
     let steps: Vec<usize> = TIMES
         .iter()
         .map(|t| ((t / dt) - 0.5).round() as usize)

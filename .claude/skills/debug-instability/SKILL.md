@@ -16,7 +16,7 @@ every few hundred steps:
 
 ```rust
 let mut sim = Simulation::new(&Config::from_toml(TEXT).unwrap(), Path::new(".")).unwrap();
-let g = sim.solver.grid;
+let g = sim.solver.grid();
 for n in 0..sim.steps {
     sim.step();
     if n % 500 == 499 {
