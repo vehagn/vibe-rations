@@ -352,6 +352,73 @@ test("on a phone the section's axes keep their labels apart too", SLOW, () =>
   ),
 );
 
+/// What is wrong with a 3D view's axes, drawn as `texts` on a canvas `size` [width, height] CSS
+/// pixels: each axis named at most once (an axis seen end on has none), two at least, every
+/// other label a number, none touching another, none off the canvas.
+function boxAxesProblems(texts, [width, height]) {
+  const problems = [];
+  const title = /^(x|y|depth) \((m|km)\)$/;
+  const names = texts.filter((t) => title.test(t.text)).map((t) => t.text.split(" ")[0]);
+  if (new Set(names).size !== names.length) problems.push(`an axis named twice: ${names}`);
+  if (names.length < 2) problems.push(`axes named: ${names}`);
+  for (const t of texts) {
+    if (!title.test(t.text) && !/^−?\d+(\.\d+)?$/.test(t.text)) problems.push(`the label "${t.text}" isn't a number`);
+    const b = t.box;
+    if (b.left < 0 || b.top < 0 || b.right > width || b.bottom > height) problems.push(`"${t.text}" is off the canvas`);
+  }
+  const near = (a, b) => a.left < b.right + 1 && b.left < a.right + 1 && a.top < b.bottom + 1 && b.top < a.bottom + 1;
+  for (const [i, a] of texts.entries()) {
+    for (const b of texts.slice(i + 1)) if (near(a.box, b.box)) problems.push(`"${a.text}" touches "${b.text}"`);
+  }
+  return problems;
+}
+
+test("in 3D each axis is named along its edge, its labels apart and on the canvas, however the box is turned", SLOW, async () => {
+  for (const [name, context] of [
+    ["laptop", {}],
+    ["phone", { ...lib.playwright().devices["iPhone 13"], deviceScaleFactor: 1 }],
+  ]) {
+    await withPage(`box-axes-${name}`, { context, prepare: (page) => page.addInitScript(recordDrawing) }, async (page) => {
+      await lib.waitReady(page);
+      const mark = await lib.statusMark(page);
+      await lib.applyConfig(page, tiny);
+      await lib.waitStatus(page, "Ready to run", { since: mark });
+      await page.click("#tab-run");
+      await page.click('label:has(> input[name="plane"][value="3d"])');
+      await lib.waitUntil(page, "the 3D view", () => / on slices through /.test(document.querySelector("#section-title").textContent));
+      await page.focus("#section");
+      const size = await page.$eval("#section", (c) => [c.getBoundingClientRect().width, c.getBoundingClientRect().height]);
+      // From the start, then turned round in steps of 45°, then from high above and from below.
+      const turns = [[], ...Array(7).fill(Array(9).fill("ArrowLeft")), Array(8).fill("ArrowDown"), Array(18).fill("ArrowUp")];
+      for (const [i, keys] of turns.entries()) {
+        for (const key of keys) await page.keyboard.press(key);
+        await lib.sleep(120);
+        const texts = (await drawn(page, "section")).filter((d) => d.kind === "text");
+        assert.deepEqual(boxAxesProblems(texts, size), [], `${name}, turn ${i}`);
+      }
+      // The readout, wider in 3D than either side of the pointer on a phone, stays on the
+      // picture wherever the pointer is over the box.
+      await page.keyboard.press("Home");
+      await page.locator("#section").scrollIntoViewIfNeeded();
+      const canvas = await page.$eval("#section", (c) => c.getBoundingClientRect().toJSON());
+      let shown = 0;
+      const steps = (n) => Array.from({ length: n }, (_, i) => (i + 0.5) / n);
+      for (const fx of steps(9)) {
+        for (const fy of steps(7)) {
+          await page.mouse.move(canvas.x + canvas.width * fx, canvas.y + canvas.height * fy);
+          await lib.sleep(40);
+          const out = await page.$eval("#readout", (o) => (o.hidden ? null : o.getBoundingClientRect().toJSON()));
+          if (!out) continue;
+          shown += 1;
+          const inside = out.left >= canvas.left - 0.5 && out.right <= canvas.right + 0.5 && out.top >= canvas.top - 0.5 && out.bottom <= canvas.bottom + 0.5;
+          assert.ok(inside, `${name}: the readout at ${fx}, ${fy} is off the picture: ${JSON.stringify(out)} in ${JSON.stringify(canvas)}`);
+        }
+      }
+      assert.ok(shown >= 10, `${name}: the readout showed over ${shown} points of 63`);
+    });
+  }
+});
+
 test("a first look says what the picture is: the example and its field in words, and its time", SLOW, () =>
   withPage("first-words", {}, async (page) => {
     await lib.waitReady(page);

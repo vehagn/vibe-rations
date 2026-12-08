@@ -39,13 +39,16 @@ web/www/             index.html, app.js (wiring), worker.js (loads the WebAssemb
                      scheduler.js (the worker's loops and handlers), remote.js, config.js
                      (settings on the main thread), form.js, plan.js (the Plan tab), fwi.js, plot.js,
                      protocol.js (the messages, as JSDoc types), field-view.js (sections
-                     coloured on the GPU, or the CPU), gather.js (the gather drawn on the
-                     page), replay.js (the run's sections, to scrub back through), util.js,
-                     style.css (no bundler, no npm)
+                     coloured on the GPU, or the CPU, and the 3D view's box on the GPU),
+                     box.js (the box's geometry: camera, projection, axes, picking),
+                     gather.js (the gather drawn on the page), replay.js (the run's
+                     sections, to scrub back through), util.js, style.css (no bundler, no
+                     npm)
 web/build.sh         → web/dist: pkg/ (1 thread), pkg-threads/ (rayon on workers), page, examples
 web/sws.toml         static-web-server: COOP/COEP headers, no-cache, /health
 web/e2e/             serve.mjs (sws.toml's headers on node:http), lib.mjs, smoke.test.mjs,
-                     look.test.mjs, robust.test.mjs, server.test.mjs and views.test.mjs (Playwright),
+                     look.test.mjs, robust.test.mjs, server.test.mjs, views.test.mjs and
+                     box.test.mjs (Playwright),
                      fixtures/, out/ (screenshots, ignored)
 web/test/            Node unit tests: util.js, plot.js's axes, scheduler.js with fake solvers,
                      remote.js's retries, replay.js's budget, gather.js's layout and scaling,
@@ -381,13 +384,17 @@ util.js's `writeText` only when their text changes; the status dot's pulse stops
   message goes there, here and in the README in the same change.
   A `frame` has `step`, `totalSteps`, `time`, `speed`, `paced`, `peak` (the largest velocity
   anywhere; not from a server), `clip`, and, with live pictures, the `section`'s values
-  `{width, height, clip, values}`, the model `underlay` under it `{key, width, height, shade,
-  vp}` (only with the first frame of a plane and position since the set-up: the page keeps
-  them for the run, by `key`) and the `gather`'s traces `{component, receivers, samples,
-  recorded, values}`, its arrays transferred, with the `view` they are of (the page's replay
-  keeps one view's sections, and values of the old view still on their way after a change
-  mustn't open the new one's). `view` carries `{field, plane, index, gather}` only: **the
-  gain and the colour map are the page's**, so changing them posts nothing to the solver
+  `{width, height, clip, values}` (a plane's) or the `slices` `{yz, xz, xy, clip}` (a 3D
+  view's, three such sections and the largest of their clips, which they share), the models
+  under them that the frame before didn't show, `underlays: [{key, width, height, shade,
+  vp}]` (the page keeps the last few by `key`, "xz 3", and touches those shown each frame) and
+  the `gather`'s traces `{component, receivers, samples, recorded, values}`, its arrays
+  transferred, with the `view` they are of (the page's replay keeps one view's sections, and
+  values of the old view still on their way after a change mustn't open the new one's).
+  `view` carries `{field, plane, index, at, gather}` only (`plane` "3d" with `at`, the node
+  (i, j, k) the slices go through: yz at x node i, xz at y node j, xy at z node k; scheduler.js's
+  `cuts` and `gathered`, which remote.js shares): **the gain, the colour map and the box's
+  camera are the page's**, so changing them posts nothing to the solver
   (`?debug` counts what is posted, `window.__vr.posted`, and says what colours sections,
   `window.__vr.renderer()`). `inversionView` carries `{parameter, show, plane, index, gain,
   map}`: an inversion's pictures are still the solver's, in `map` (`classic` or `dark`,
@@ -450,11 +457,33 @@ util.js's `writeText` only when their text changes; the status dot's pulse stops
   (sized at the device pixel ratio) whose pixels and drawn text the tests read; this, not the
   roadmap's `<vr-field-view>` custom element. The clip is the solver's over the page's gain.
   The model under a plane comes once per plane and position (`state.underlays`, the last
-  `UNDERLAYS` = 4, the one shown always among them, cleared with the run); without it the
+  `UNDERLAYS` = 8, those shown always among them, cleared with the run); without it the
   shade is 1 (nothing lifted). The pointer over the section shows
   `#readout`: where (`formatLength`), the value read between the nodes as drawn
   (`util.js`'s `bilinearAt`), with `withPrefix`'s SI prefix (Rust's `image::engineering`),
   and vp at the nearest node.
+- **The 3D view** (plane "3D", a 3D run's where WebGL2 is: `#plane-3d`, `renderer().boxes`).
+  The three slices through one node in a box (`drawBoxView` in app.js, `GlBox` in
+  field-view.js, the geometry in `box.js`), coloured by the section's fragment shader under
+  another vertex shader, with a depth buffer, each slice's outline and the box's edges as GL
+  lines over them; on its own WebGL2 context and canvas (alpha, depth), copied onto `#section`
+  as a section's picture is, so the tests read its pixels and drawn text the same way.
+  Parallel projection (lengths read the same along an axis anywhere on the box), world X =
+  x, Y = −z, Z = −y; `CAMERA` (azimuth −35°, elevation 25°) looks from in front, left and
+  above. The scale fits the box at the camera's elevation whatever its azimuth, so turning
+  round never zooms (tilting does, a little); a slice's values go to the GPU only when they
+  change, so turning sends nothing. A drag turns the box (`TURN_PER_PIXEL`; within 4 px it is
+  a click), the arrow keys too when `#section` has focus (it is focusable only in 3D),
+  Home or a double-click sets `CAMERA` back. A click picks the nearest slice under the
+  pointer (`pick`: the ray of the parallel projection against each slice's plane) and moves
+  the other two through the point, to the nearest nodes; the readout says x, y and depth
+  there. The axes (`axisEdges`): for each, the edge of the box's outline (one face beside
+  it towards the viewer, the other away) lowest on the screen for x and y and leftmost for z,
+  ticks pointing away from the box, the name along the edge; a label that would touch one
+  drawn already is left out (`look.test.mjs` turns the box round and checks none touches or
+  leaves the canvas, on a laptop and a phone). Sources and receivers are drawn over the
+  picture, faint where a slice is in front of them. No CPU fallback: without WebGL2 the
+  option is hidden, and a draw that fails goes back to the x–z plane and says why.
 - **The gather is the page's** (`gather.js`, display only: the download is the solver's
   traces). `layout` puts the columns by offset from the first source along the receivers'
   line (positive towards +x, or +y), when they lie evenly along one horizontal line

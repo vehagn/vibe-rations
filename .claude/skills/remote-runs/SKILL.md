@@ -97,6 +97,9 @@ fail the same way; a real browser doesn't.
   remote.js fetches only what is new, and everything again once the run ends, when the
   time-dispersion transform has changed every sample). Little-endian floats, as every
   browser's typed arrays are. `section` and `gather` mark the run watched; `underlay` doesn't.
+  In the page's 3D view remote.js asks for three sections a frame (yz, xz and xy through the
+  view's node), and the models under those the last frame didn't show, one request at a time
+  (a burst of new connections can stall tiny_http, above); the server needs nothing new.
   The PNGs stay for the command line and curl: **they take a colour map**
   (`?map=classic|dark|grey` on `section`, `gather` and `model`, classic by default, 400 for
   another; `image::Map`); the inversion's pictures (`model`) are still the server's, in the
