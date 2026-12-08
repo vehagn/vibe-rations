@@ -172,14 +172,14 @@ fn setup(keep: impl Fn(&Model, usize) -> bool) -> (Inversion, Model) {
         .collect();
     let settings = cfg.inversion.clone().unwrap();
     let mut inversion =
-        Inversion::new_on(&cfg, model.clone(), observed, &settings, compute()).unwrap();
+        Inversion::new(&cfg, model.clone(), observed, &settings, compute()).unwrap();
     let m = model.clone();
     inversion.hold(|n| keep(&m, n)).unwrap();
     println!(
         "{} shots, {} receivers, Δt {:.4e} s, {} unknowns, misfit {:.3e}",
-        inversion.shots.len(),
+        inversion.shots().len(),
         receivers(),
-        inversion.shots[0].config.time.dt.unwrap_or(f64::NAN),
+        inversion.shots()[0].config.time.dt.unwrap_or(f64::NAN),
         inversion.unknowns(),
         inversion.misfit()
     );
@@ -343,7 +343,7 @@ fn local(depth: f64) {
             "shift": low.shift,
             "products_seconds": products_seconds,
             "seconds": clock.elapsed().as_secs_f64(),
-            "shots": inversion.shots.len(),
+            "shots": inversion.shots().len(),
             "receivers": receivers(),
             "threads": rayon::current_num_threads(),
             "device": match compute() {

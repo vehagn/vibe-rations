@@ -519,7 +519,7 @@ impl Simulation {
             .collect();
 
         let memory = Plan::new(cfg, grid, steps)?.memory();
-        let m = &solver.model;
+        let m = solver.model();
         let info = RunInfo {
             points: grid.n,
             spacing: grid.h,
@@ -539,7 +539,7 @@ impl Simulation {
             order: cfg.scheme.order,
             remove_time_dispersion: cfg.scheme.remove_time_dispersion,
             coefficients: cfg.scheme.coefficients,
-            band: solver.stencil.band(),
+            band: solver.stencil().band(),
             kernels: solver.kernels(),
             device: None,
             memory_bytes: memory.peak as usize,
@@ -590,7 +590,7 @@ impl Simulation {
     pub fn receivers_next_to_layers(&self) -> usize {
         let s = &self.solver;
         let damped = |axis: usize, m: usize, shift: f64| {
-            let c = &s.cpml[axis];
+            let c = &s.cpml()[axis];
             let stagger = if shift == 0.0 {
                 Stagger::Node
             } else {
@@ -623,10 +623,10 @@ impl Simulation {
     pub fn band(&self) -> Band {
         let s = &self.solver;
         Band::new(
-            &s.grid,
+            &s.grid(),
             &s.interior(),
-            s.free_surface,
-            s.stencil.half_length(),
+            s.free_surface(),
+            s.stencil().half_length(),
         )
     }
 
@@ -641,7 +641,7 @@ impl Simulation {
     /// The sources' operators as the field truncated to `surface` feels them, for
     /// [`Simulation::begin_rebuild`] and [`Simulation::rebuild_step`].
     pub fn truncated_sources(&self, surface: &Surface) -> Vec<PointOp> {
-        let g = self.solver.grid;
+        let g = self.solver.grid();
         self.sources
             .iter()
             .map(|s| surface.truncated_op(&g, &s.op))
@@ -661,7 +661,7 @@ impl Simulation {
         record: &[f32],
     ) {
         surface.truncate(&mut self.solver);
-        let (sources, dt) = (&self.sources, self.solver.dt);
+        let (sources, dt) = (&self.sources, self.solver.dt());
         self.solver.advance_stress_with(|f| {
             surface.inject_stresses(f, record);
             if let Some(n) = end.checked_sub(1) {
@@ -675,7 +675,7 @@ impl Simulation {
     /// state before step `n` (σ⁽ⁿ⁾ and v⁽ⁿ⁻½⁾ on it). Afterwards the solver holds v⁽ⁿ⁻½⁾ and
     /// -σ⁽ⁿ⁻¹⁾ inside the surface, approximately; its step count means nothing.
     pub fn rebuild_step(&mut self, surface: &Surface, ops: &[PointOp], n: usize, record: &[f32]) {
-        let (sources, dt) = (&self.sources, self.solver.dt);
+        let (sources, dt) = (&self.sources, self.solver.dt());
         self.solver.step_with(
             |f, _| {
                 surface.inject_forces(f, record);
@@ -732,7 +732,7 @@ impl Simulation {
         if !self.info.remove_time_dispersion {
             return None;
         }
-        let dt = self.solver.dt;
+        let dt = self.solver.dt();
         // A sample follows its step: velocities from half a step before its end, stresses
         // from its end.
         let first = match component {
@@ -819,7 +819,7 @@ impl Simulation {
         // server's inversions run quietly.
         let start = progress.then(Instant::now);
         let mut last_report = start;
-        let cells = self.solver.grid.interior_len() as f64;
+        let cells = self.solver.grid().interior_len() as f64;
         for n in 0..self.steps {
             match &snap_dir {
                 Some(dir) => self.advance_writing(dir)?,
@@ -847,7 +847,7 @@ impl Simulation {
                     eprintln!(
                         "step {done:>6}/{}  t {:.4} s  peak |v| {peak:.3e} m/s  {:.0} Mcells/s  {} left",
                         self.steps,
-                        done as f64 * self.solver.dt,
+                        done as f64 * self.solver.dt(),
                         cells * done as f64 / elapsed / 1e6,
                         human_time(eta),
                     );
@@ -861,7 +861,7 @@ impl Simulation {
     /// Times of the receiver samples.
     pub fn sample_times(&self) -> Vec<f64> {
         (0..self.receivers.samples)
-            .map(|m| (m * self.record_every) as f64 * self.solver.dt + 0.5 * self.solver.dt)
+            .map(|m| (m * self.record_every) as f64 * self.solver.dt() + 0.5 * self.solver.dt())
             .collect()
     }
 
@@ -890,7 +890,7 @@ impl Simulation {
             let times: Vec<f32> = self.sample_times().iter().map(|&t| t as f32).collect();
             npy::write(&dir.join("time.npy"), &[times.len()], &times)?;
             let mut csv = String::from("receiver,x,y,z\n");
-            let h = self.solver.grid.h;
+            let h = self.solver.grid().h;
             for (n, p) in r.points.iter().enumerate() {
                 let [x, y, z] = [p[0] * h[0], p[1] * h[1], p[2] * h[2]];
                 writeln!(csv, "{n},{x},{y},{z}")?;
@@ -1133,8 +1133,8 @@ mod tests {
             let mut sim = setup(&text).unwrap();
             let band = sim.band();
             let interior = sim.solver.interior();
-            let free = sim.solver.free_surface;
-            let reach = sim.solver.grid.reach(sim.solver.stencil.half_length());
+            let free = sim.solver.free_surface();
+            let reach = sim.solver.grid().reach(sim.solver.stencil().half_length());
             let size = Band::size(&interior, free, reach);
             assert_eq!(
                 (band.len() as u64, band.memory_bytes() as u64),
@@ -1160,7 +1160,7 @@ mod tests {
                 sim.step_back(&band, &records[n * len..(n + 1) * len]);
                 assert_eq!(sim.solver.step, n);
                 let e = interior_error(
-                    &sim.solver.grid,
+                    &sim.solver.grid(),
                     &interior,
                     &sim.solver.fields,
                     &states[n],
@@ -1217,7 +1217,7 @@ mod tests {
         assert!(band <= 2.0 * PI / sim.info.points_per_wavelength + 1e-12);
         assert_eq!(sim.info.coefficients, Coefficients::Optimised);
         assert!(sim.info.dt_stable < taylor.info.dt_stable);
-        assert_ne!(sim.solver.stencil, taylor.solver.stencil);
+        assert_ne!(sim.solver.stencil(), taylor.solver.stencil());
         assert!(sim.info.summary().contains("optimised up to"));
         let fixed = setup(&format!("{BASE}\n[scheme]\noptimised_for = 6.0")).unwrap();
         assert!((fixed.info.band.unwrap() - 2.0 * PI / 6.0).abs() < 1e-12);
@@ -1328,7 +1328,7 @@ mod tests {
     fn pml_vp_max_sets_the_damping() {
         let damping = |text: &str| {
             let sim = setup(text).unwrap();
-            sim.solver.cpml[0].profile(crate::cpml::Stagger::Node).d[0]
+            sim.solver.cpml()[0].profile(crate::cpml::Stagger::Node).d[0]
         };
         let model = damping(BASE);
         let twice = damping(&BASE.replace("pml_width = 8", "pml_width = 8\npml_vp_max = 4000.0"));

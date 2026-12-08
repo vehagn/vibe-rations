@@ -41,7 +41,7 @@ impl Snapshot {
     /// The shape [`Snapshot::capture`] gives: (rows, columns) for a section, (nz, ny, nx) for
     /// a volume.
     pub fn shape(&self, solver: &Solver) -> Vec<usize> {
-        let [nx, ny, nz] = solver.grid.n;
+        let [nx, ny, nz] = solver.grid().n;
         match self.plane {
             PlaneKind::Xy => vec![ny, nx],
             PlaneKind::Xz => vec![nz, nx],
@@ -53,7 +53,7 @@ impl Snapshot {
     /// The nodes of the section, row by row from the top, as (width, height) and a function
     /// from (column, row) to node; for a volume, the whole grid with x fastest.
     pub(crate) fn nodes(&self, solver: &Solver) -> (Vec<usize>, Vec<[usize; 3]>) {
-        let [nx, ny, nz] = solver.grid.n;
+        let [nx, ny, nz] = solver.grid().n;
         let c = self.index;
         let (shape, nodes): (Vec<usize>, Vec<[usize; 3]>) = match self.plane {
             PlaneKind::Xy => (
@@ -85,7 +85,7 @@ impl Snapshot {
         Capture {
             shape,
             values,
-            shade: shade(solver, &nodes, solver.model.vp_range()),
+            shade: shade(solver, &nodes, solver.model().vp_range()),
         }
     }
 
@@ -171,7 +171,7 @@ pub fn node_values(
     plane: PlaneKind,
     index: usize,
 ) -> (Vec<usize>, Vec<f32>) {
-    let g = solver.grid;
+    let g = solver.grid();
     let [nx, ny, nz] = g.n;
     // The nodes along each axis: all of them, or the plane's one along its normal; and, for a
     // section, which axes run across it and down it.
@@ -256,7 +256,7 @@ pub fn node_values(
 /// The model's vp on the nodes of `plane` through node `index`, as [`node_values`] lays them
 /// out: what a section's picture is drawn over.
 pub fn node_vp(solver: &Solver, plane: PlaneKind, index: usize) -> Vec<f32> {
-    let g = solver.grid;
+    let g = solver.grid();
     let (_, nodes) = Snapshot {
         component: Component::Vz,
         plane,
@@ -269,7 +269,7 @@ pub fn node_vp(solver: &Solver, plane: PlaneKind, index: usize) -> Vec<f32> {
     .nodes(solver);
     nodes
         .iter()
-        .map(|&[i, j, k]| solver.model.vp[g.interior_idx(i, j, k)])
+        .map(|&[i, j, k]| solver.model().vp[g.interior_idx(i, j, k)])
         .collect()
 }
 
@@ -291,16 +291,16 @@ pub fn node_shade(solver: &Solver, plane: PlaneKind, index: usize, range: [f64; 
 /// Shades of grey for the model under a section: faster rock darker, absorbing layers darker
 /// still, between the slowest and fastest vp, `range`.
 fn shade(solver: &Solver, nodes: &[[usize; 3]], range: [f64; 2]) -> Vec<f32> {
-    let g = solver.grid;
+    let g = solver.grid();
     let [lo, hi] = range;
     let span = (hi - lo).max(1e-9);
     nodes
         .iter()
         .map(|&[i, j, k]| {
-            let vp = solver.model.vp[g.interior_idx(i, j, k)] as f64;
+            let vp = solver.model().vp[g.interior_idx(i, j, k)] as f64;
             let in_pml = [i, j, k]
                 .iter()
-                .zip(&solver.cpml)
+                .zip(solver.cpml())
                 .any(|(&n, c)| c.slab(n).is_some());
             let s = 1.0 - FASTER_DARKER * (vp - lo) / span;
             (if in_pml { LAYER_SHADE * s } else { s }) as f32
@@ -410,13 +410,13 @@ mod tests {
     fn node_vp_and_shade_follow_the_capture() {
         let g = Grid::new([9, 8, 10], [10.0; 3]);
         let mut s = testing::solver(g, 3, true);
-        for (m, v) in s.model.vp.iter_mut().enumerate() {
+        for (m, v) in s.model_mut().vp.iter_mut().enumerate() {
             *v = 2000.0 + m as f32;
         }
         let snap = snapshot(PlaneKind::Xz, 3);
         let capture = snap.capture(&s);
         assert_eq!(
-            node_shade(&s, PlaneKind::Xz, 3, s.model.vp_range()),
+            node_shade(&s, PlaneKind::Xz, 3, s.model().vp_range()),
             capture.shade
         );
         let vp = node_vp(&s, PlaneKind::Xz, 3);

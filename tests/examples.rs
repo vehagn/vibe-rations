@@ -121,7 +121,7 @@ fn the_2d_examples_are_2d_and_small() {
             continue;
         }
         let sim = Simulation::new(&cfg, &dir).unwrap();
-        let updates = sim.solver.grid.interior_len() * sim.steps;
+        let updates = sim.solver.grid().interior_len() * sim.steps;
         assert!(updates < 500_000_000, "{name}: {updates} cell updates");
     }
 }
@@ -177,7 +177,7 @@ fn marmousi2_in_2d_drains_long_after_its_run() {
         if n % 100 == 0 {
             let now = sim.solver.peak_velocity();
             peak = peak.max(now);
-            if (n as f64 * sim.solver.dt) < 20.0 {
+            if (n as f64 * sim.solver.dt()) < 20.0 {
                 at_20 = now;
             }
         }

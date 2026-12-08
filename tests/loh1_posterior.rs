@@ -183,14 +183,14 @@ fn setup() -> (Inversion, Model) {
         .collect();
     let settings = cfg.inversion.clone().unwrap();
     let mut inversion =
-        Inversion::new_on(&cfg, model.clone(), observed, &settings, compute()).unwrap();
+        Inversion::new(&cfg, model.clone(), observed, &settings, compute()).unwrap();
     let m = model.clone();
     inversion.hold(|n| inside(&m, n)).unwrap();
     println!(
         "{} shots, {} receivers, Δt {:.4e} s, {} unknowns, misfit {:.3e}",
-        inversion.shots.len(),
+        inversion.shots().len(),
         receivers(),
-        inversion.shots[0].config.time.dt.unwrap_or(f64::NAN),
+        inversion.shots()[0].config.time.dt.unwrap_or(f64::NAN),
         inversion.unknowns(),
         inversion.misfit()
     );
@@ -267,7 +267,7 @@ fn true_model(case: &str) {
     out.insert("prior_std".into(), json!(sigma));
     out.insert("smoothing".into(), json!(SMOOTHING));
     out.insert("receivers".into(), json!(receivers()));
-    out.insert("shots".into(), json!(inversion.shots.len()));
+    out.insert("shots".into(), json!(inversion.shots().len()));
     out.insert("threads".into(), json!(rayon::current_num_threads()));
     out.insert(
         "device".into(),

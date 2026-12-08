@@ -161,7 +161,7 @@ pub fn rebuild_drift_where(
     let len = band.len();
     let steps = sim.steps;
     let [x, y, z] = sim.solver.interior();
-    let g = sim.solver.grid;
+    let g = sim.solver.grid();
     let nodes: Vec<usize> = z
         .flat_map(|k| {
             let x = x.clone();
@@ -239,7 +239,7 @@ pub fn surface_drift_where(
         let start = b.lo[a].map_or(0, |lo| lo + margin.max(1));
         start..b.hi[a].saturating_sub(margin.max(1) - 1).max(start)
     });
-    let g = sim.solver.grid;
+    let g = sim.solver.grid();
     let nodes: Vec<usize> = z
         .flat_map(|k| {
             let x = x.clone();
