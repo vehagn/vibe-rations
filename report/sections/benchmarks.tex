@@ -38,8 +38,8 @@ finest grids its traces are \lohcodes{m25_excess_mean}\% larger than the referen
 average, and the solver's are \lohcodes{h25_excess_mean}\%. A second reference, computed
 with another method, explains why. The organisers' reference is
 \lohax{peer_deficit_mean}\% too small on average, and SW4 converges to the second
-reference. So does the solver, once its error of first order at the free surface is
-allowed for.
+reference. So does the solver, once an error of first order, most likely the free
+surface's, is allowed for.
 
 The solver's elastic inversions of Marmousi2 do not yet match the published ones. A control
 run shows that the soft seabed, which the published studies remove, is what separates them.
@@ -814,8 +814,8 @@ A second reference, computed by another method, shows that the organisers' refer
 too small. Against it, the organisers' traces are \lohax{peer_deficit_r}\%,
 \lohax{peer_deficit_t}\%, and \lohax{peer_deficit_v}\% smaller in amplitude. SW4's finest
 traces lie within \lohax{m25_l2_r}\%, \lohax{m25_l2_t}\%, and \lohax{m25_l2_v}\% of it in
-the measure (\ref{eq:benchmarks:l2}). The solver converges to it as well, once its error
-of first order at the free surface is allowed for.
+the measure (\ref{eq:benchmarks:l2}). The solver converges to it as well, once an error
+of first order, most likely the free surface's, is allowed for.
 
 We computed the second reference with Axitra \citep{cotton1997}, a code by other authors
 than the organisers'. Axitra sums plane waves over a discrete set of horizontal
@@ -905,8 +905,8 @@ second order, from \qty{33.3}{m} and \qty{25}{m}, still differs by \lohax{limit2
 together, from the three finest grids, the limit comes within \lohax{limit12_l2_r}\%,
 \lohax{limit12_l2_t}\%, and \lohax{limit12_l2_v}\%.
 
-A part of the solver's error is thus of first order in the spacing. The free surface
-accounts for it. On Lamb's problem the mirror's error falls at an order of only
+A part of the solver's error is thus of first order in the spacing. The free surface is
+the likely source, though we have not isolated it. On Lamb's problem the mirror's error falls at an order of only
 \valnum[round-mode=places,round-precision=1]{verification/lamb/mirror_order_least} to
 \valnum[round-mode=places,round-precision=1]{verification/lamb/mirror_order_most}
 (\cref{sec:verification:lamb}). The receivers on the surface also read $v_z$ as if from a
@@ -1240,8 +1240,8 @@ traces also tend to a limit a few per cent from the reference.
 A second reference settles that limit. The organisers' reference is late by about a quarter
 of its sample interval, is \lohax{peer_deficit_mean}\% too small on average, and holds a
 signal before any wave can arrive. SW4 converges to the second reference. The solver does
-too, to within \lohax{limit12_worst}\% at every station, once its error of first order at
-the free surface is allowed for. At \qty{25}{m} its radial misfit still grows with the
+too, to within \lohax{limit12_worst}\% at every station, once an error of first order,
+most likely the free surface's, is allowed for. At \qty{25}{m} its radial misfit still grows with the
 offset, to \lohax{km10_h25_r}\% at \qty{10}{km}.
 
 Two things follow for the solver's users. The plain damping of the side layers should be
