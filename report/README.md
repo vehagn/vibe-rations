@@ -53,7 +53,7 @@ names the commands; its data directory holds what they made.
 title = "A point force in a homogeneous full space against Stokes's solution"
 tier = "quick"     # quick: up to two minutes; study: up to an hour; heavy: longer, or needs
                    # a large machine or downloaded data (say which under `needs`)
-depends = ["tests/report_verification.rs", "tests/common"]   # besides the solver itself
+depends = ["studies/report_verification.rs", "tests/common"]   # besides the solver itself
 # solver = false   # only for an experiment that runs another code and never this solver
 
 [[command]]
@@ -64,6 +64,8 @@ run = "vibe-rations check examples/explosion.toml"
 output = "check.txt"   # keep what it prints in {data}/check.txt, to show in the report
 ```
 
+- A study the experiment runs is an ignored test in `studies/`, with its own `[[test]]` entry
+  in `Cargo.toml` (`test = false`, unless its file holds checks that `cargo test` should run).
 - Commands run in order from the repository's root, with the freshly built `vibe-rations` first
   on `PATH`. `{data}` and `{raw}` in a command stand for `report/data/<section>/<name>` and
   `report/build/raw/<section>/<name>`; the same paths are in the environment as
