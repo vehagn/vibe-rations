@@ -2,13 +2,13 @@
   "experiment": "hessian/posterior-top",
   "title": "Error bars and cross-talk from the Hessian: from the top",
   "tier": "heavy",
-  "commit": "24b3fd471cbd591e819a57444207644adad5539d",
-  "commit_date": "2026-12-03T06:25:12+01:00",
+  "commit": "9ddd73e97dafdff2e4d4181f266e78cc9a9bcd83",
+  "commit_date": "2026-12-05T05:34:39+01:00",
   "dirty": [],
   "sources": {
-    "src": "c34adef81ffa77caa8da7daeee723bbc5979aaf0",
-    "Cargo.toml": "ba6a5938932989d0bd44503b44c3337394835fd5",
-    "Cargo.lock": "baae44c805479602680493328009c714cf16981e",
+    "src": "31b15eb1ef9df0ae6ad8f2a1042b7ef014d70e04",
+    "Cargo.toml": "4999ecbdc9f0eeb6dcac0f520f43b674fa1638a1",
+    "Cargo.lock": "8ec51d1243e77ce8abcd16b1e3cc085655bd8f4e",
     "rust-toolchain.toml": "16b999867609bbdf6a9de66fae29f9460fc9ec8b",
     "report/experiments/hessian/posterior-top.toml": "229031513cff4d016c3810bdc59a9afe13ef420b",
     "tests/hessian_posterior.rs": "98ea7078ebfa91cbcc114f5ea3fe03be770ed71d",
@@ -16,27 +16,27 @@
     "report/experiments/hessian/posterior.py": "c6f15698b9fe6a5137c2d35c71e7dfe18eb72015",
     "report/reportlib": "33025e56347e91e721448b667d40a67e87b3cabf"
   },
-  "date": "2026-12-03T07:04:59Z",
+  "date": "2026-12-05T18:14:20Z",
   "machine": {
-    "label": "M1 Max",
-    "cpu": "Apple M1 Max",
-    "architecture": "arm64",
-    "threads": 10,
-    "memory_gib": 32.0,
-    "system": "Darwin 27.2.0"
+    "label": "noether",
+    "cpu": "Intel(R) Core(TM) i7-3770K CPU @ 3.50GHz",
+    "architecture": "x86_64",
+    "threads": 8,
+    "memory_gib": 15.6,
+    "system": "Linux 6.12.118+deb13-amd64"
   },
   "toolchain": "rustc 1.99.1 (58cf8f9c3 2026-10-13)",
   "commands": [
     {
       "run": "python3 report/experiments/hessian/posterior.py run report/build/raw/hessian/posterior-top 2 top_start top_final",
-      "seconds": 5680.0
+      "seconds": 14763.5
     },
     {
       "run": "python3 report/experiments/hessian/posterior.py reduce report/build/raw/hessian/posterior-top report/data/hessian/posterior-top top_start top_final",
-      "seconds": 1.1
+      "seconds": 1.8
     }
   ],
-  "seconds": 5681.1,
+  "seconds": 14765.3,
   "files": {
     "corr-top_final-1-vp-rho.png": {
       "bytes": 10943,
@@ -283,12 +283,12 @@
       "sha256": "7eb58ea501dc3d65f88bc6a2a63517bf31293ef6c8082f233c6722e7e6dbcaf2"
     },
     "nystrom-top_final.csv": {
-      "bytes": 253,
-      "sha256": "96665a85065b3bc18f48fc39fd99a905656ea14780667b10d45d614837a457ca"
+      "bytes": 251,
+      "sha256": "1238563271a1a4e01b6279366173437bba9a94e1c4b2f67b869b3cd3fcaaf8c2"
     },
     "nystrom-top_start.csv": {
-      "bytes": 253,
-      "sha256": "a69c5904d3261b099c93a84f0fe0db414d9c9cafb827fe2eceea9e45ed4ffec1"
+      "bytes": 256,
+      "sha256": "586be87476ab1be7d5bc82a680f6d666a13a4d1a41971cc2d569b3facceb7684"
     },
     "resolved-top-1-rho.png": {
       "bytes": 7190,
@@ -500,7 +500,7 @@
     },
     "values.json": {
       "bytes": 14054,
-      "sha256": "bcf919d7b3e6d60076da7bcdc34b5c2325191a4bfc171a28741e87e13740dfc5"
+      "sha256": "a0aeba3746f15c26f9c051b01bbd69f82cfe0eb7c24882f1abe9e0bc8b98ec19"
     }
   }
 }

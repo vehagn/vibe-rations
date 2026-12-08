@@ -1,6 +1,6 @@
 # The second-order part of the Hessian between nodes, about a small inclusion (report/
 # sections/hessian.tex): the survey of hessian/between-nodes with a Gaussian 12 m wide at a
-# depth of 500 m in place of the disc (tests/hessian_poster.rs, `trials_inclusion`). The
+# depth of 500 m in place of the disc (studies/hessian_matrix.rs, `trials_inclusion`). The
 # matrix along the column every 10 m from 150 m to 850 m, at 8 Hz and at 32 Hz, on grids of
 # 10 m and 5 m. The test also runs the inclusion with another time stepping, which the
 # report does not use.
@@ -8,10 +8,10 @@
 title = "The second-order part between nodes about a small inclusion"
 tier = "study"
 needs = "about a quarter of an hour on four cores"
-depends = ["tests/hessian_poster.rs", "tests/common", "report/reportlib"]
+depends = ["studies/hessian_matrix.rs", "tests/common", "report/reportlib"]
 
 [[command]]
-run = "cargo test --release --test hessian_poster trials_inclusion -- --ignored --exact --nocapture"
+run = "cargo test --release --test hessian_matrix trials_inclusion -- --ignored --exact --nocapture"
 
 [[command]]
 run = "python3 report/experiments/hessian/inclusion.py {raw} {data}"

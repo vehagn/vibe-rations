@@ -40,7 +40,8 @@ in +recipe:
 [group("check")]
 ci: lint test
 
-# All tests, optimised: the physics tests run whole simulations (about 20 s).
+# All tests, optimised: the physics tests run whole simulations (about 20 s). The studies
+# (`studies/`) build only where their files hold checks of their own, which run here too.
 [group("check")]
 test *args:
     cargo test --release --workspace {{ args }}
@@ -85,6 +86,14 @@ verification *name:
 interfaces:
     cargo test --release --test interfaces -- --ignored --nocapture --test-threads 1
 
+# The staircase study: dipping interfaces, the Hessian study's disk and Marmousi2's central
+# section put on the nodes at the nodes, by MLAA, by cell shares and band-limited, against finer
+# grids (about 3 hours in all; `just staircase <name>` for one test, `STAIRCASE_CONTRAST` and
+# `STAIRCASE_DIPS` for some cases). Runs are kept in out/staircase/runs and reused.
+[group("check")]
+staircase *args:
+    cargo test --release --test staircase {{ args }} -- --ignored --nocapture --test-threads 1
+
 # The inversion study: misfits, frequency-continuation stages and preconditioners on small
 # surveys (about 30 minutes; `just study <name>` for one). The research log records the results.
 [group("check")]
@@ -92,12 +101,12 @@ study *args:
     cargo test --release --test inversion_study {{ args }} -- --ignored --nocapture --test-threads 1
 
 # The Hessian matrix along a column under the source, after the maintainer's SEG 2018 poster:
-# one case by its test's name, written under out/hessian-poster (`just hessian-poster
-# poster_2d_long`; seconds to minutes in 2D, `poster` 46 minutes in 3D). The test's header and
+# one case by its test's name, written under out/hessian-matrix (`just hessian-matrix
+# column_2d_long`; seconds to minutes in 2D, `column` 46 minutes in 3D). The test's header and
 # the research log list the cases and the trials.
 [group("check")]
-hessian-poster name:
-    cargo test --release --test hessian_poster -- --ignored --nocapture --exact {{ name }}
+hessian-matrix name:
+    cargo test --release --test hessian_matrix -- --ignored --nocapture --exact {{ name }}
 
 # What the Hessian adds, on a disk: one case by its test's name, written under
 # out/hessian-disk (`just hessian-disk edges_2_gn`; `disk_costs` times the runs). The test's header
@@ -171,11 +180,13 @@ mac-test test:
     cp "$exe" "out/mac/{{ test }}"
     echo "out/mac/{{ test }}"
 
-# rustfmt and clippy with -D warnings, and the pinned versions agreeing across files
+# rustfmt and clippy with -D warnings, and the pinned versions agreeing across files.
+# `--all-targets` leaves out the studies `cargo test` doesn't build: `--test '*'` takes all.
 [group("check")]
 lint: pins
     cargo fmt --check
     cargo clippy --release --workspace --all-targets -- -D warnings
+    cargo clippy --release --package vibe-rations --test '*' -- -D warnings
     cargo clippy --release --package vibe-rations-web --target wasm32-unknown-unknown -- -D warnings
     cargo clippy --release --package vibe-rations --target aarch64-apple-darwin --all-targets -- -D warnings
 
@@ -352,7 +363,7 @@ marmousi2:
     examples/marmousi2/fetch.sh
     examples/marmousi2/convert.sh
 
-# A Marmousi2 inversion study (after `just marmousi2`; tests/marmousi2_study.rs): `misfit_by_arrival`,
+# A Marmousi2 inversion study (after `just marmousi2`; studies/marmousi2_study.rs): `misfit_by_arrival`,
 # `misfit_by_mute`, `l2`, `l2_checkpointed`, `frequency_stages`, `time_shifts_then_l2`,
 # `phase_then_l2`, `stages_with_receivers_side`, `muted_l2`, `muted_stages`,
 # `down_weighted_l2`, `down_weighted_stages`, `stages_muted_after_the_first`,

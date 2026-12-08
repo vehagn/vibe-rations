@@ -2,20 +2,20 @@
   "experiment": "hessian/disk-edges",
   "title": "What the Hessian adds: a disk with shots on every side",
   "tier": "heavy",
-  "commit": "9ec6ec8ac88c03cdeb87d71d83b28d8ebbec2791",
-  "commit_date": "2026-12-01T09:46:26Z",
+  "commit": "9ddd73e97dafdff2e4d4181f266e78cc9a9bcd83",
+  "commit_date": "2026-12-05T05:34:39+01:00",
   "dirty": [],
   "sources": {
-    "src": "c34adef81ffa77caa8da7daeee723bbc5979aaf0",
-    "Cargo.toml": "ba6a5938932989d0bd44503b44c3337394835fd5",
-    "Cargo.lock": "baae44c805479602680493328009c714cf16981e",
+    "src": "31b15eb1ef9df0ae6ad8f2a1042b7ef014d70e04",
+    "Cargo.toml": "4999ecbdc9f0eeb6dcac0f520f43b674fa1638a1",
+    "Cargo.lock": "8ec51d1243e77ce8abcd16b1e3cc085655bd8f4e",
     "rust-toolchain.toml": "16b999867609bbdf6a9de66fae29f9460fc9ec8b",
     "report/experiments/hessian/disk-edges.toml": "21ad6119de0cfed2dd0fb6b6c6d7be9344ca00cd",
     "tests/hessian_disk.rs": "713a1f9fee067ffdaad7e382b6948052c72c3814",
     "report/experiments/hessian/disk.py": "89acfd9dcefbdcf92ae90dc317b3a8f4aec795aa",
     "report/reportlib": "33025e56347e91e721448b667d40a67e87b3cabf"
   },
-  "date": "2026-12-01T19:08:00Z",
+  "date": "2026-12-05T17:54:33Z",
   "machine": {
     "label": "gauss",
     "cpu": "Intel(R) Xeon(R) CPU E5-1650 v3 @ 3.50GHz",
@@ -28,18 +28,18 @@
   "commands": [
     {
       "run": "python3 report/experiments/hessian/disk.py run report/build/raw/hessian/disk-edges edges 2",
-      "seconds": 33509.0
+      "seconds": 33827.1
     },
     {
       "run": "python3 report/experiments/hessian/disk.py reduce report/build/raw/hessian/disk-edges report/data/hessian/disk-edges edges",
       "seconds": 1.5
     }
   ],
-  "seconds": 33510.5,
+  "seconds": 33828.6,
   "files": {
     "adaptive.csv": {
       "bytes": 411,
-      "sha256": "27c6037e9187dd88a3cf4d8bb95291d5381ae8372161103026536da1232ef651"
+      "sha256": "bc87e333e7b88bf9a2977debc7c6fa2800fb5fe89399de32bba3263255c2fadb"
     },
     "blocks.csv": {
       "bytes": 1840,
@@ -263,39 +263,39 @@
     },
     "edges_20_gn.csv": {
       "bytes": 1523,
-      "sha256": "5f4a6921b0c8d8708ef1865d1eaf08d3442cecb8077d344f6b85265f6fcfbf8e"
+      "sha256": "4df01223ddcc7ab76450077c6546bb8c3eca46c0d1c2ebbbb191ec6bad77a8bd"
     },
     "edges_20_gn5.csv": {
       "bytes": 2846,
-      "sha256": "2e3b8fa7d32b3e48284621b10a325ca1f233281ca9d80420af155659297387c8"
+      "sha256": "9d8b47e27852fb69ce96e5a68173ed44877955d00906dd76bfb4a28bc224fca1"
     },
     "edges_20_lbfgs.csv": {
-      "bytes": 22306,
-      "sha256": "96ecd0b4a1501e8b275aadd6bad5b4ae997e5fe27704dd00a17541d7ec166811"
+      "bytes": 22300,
+      "sha256": "b06ca7a69b44be7a0f3c0c8a405397eaf51cd350e3ff5dac97109745b164ebf9"
     },
     "edges_20_newton.csv": {
-      "bytes": 1501,
-      "sha256": "a5d2fe60e922d8e2a382bd81a6888bcefa3f4ee7a798fc1eb1bf0a48ac2ab740"
+      "bytes": 1502,
+      "sha256": "de1d418c456127de2e8e2884e917d20ea37eb285d93d849562959d0c76229593"
     },
     "edges_20_newton5.csv": {
-      "bytes": 2834,
-      "sha256": "86f64d612bb2253ae00a309f6d9c6d05533882bd108942615c01ef3107c9a235"
+      "bytes": 2832,
+      "sha256": "da47c9db382614d9b23c7729002aa6f679c378e6ea34affbe3db61f60f2ebd6d"
     },
     "edges_2_gn.csv": {
-      "bytes": 1526,
-      "sha256": "3b15107c1b8bc20671566a3478d6988c7971575441c19bd34f30deacdfd64e8c"
+      "bytes": 1531,
+      "sha256": "efd4ac1875ae9ca769dbf5a091148e74a2f35d3e2a827e8b1cbae6e1e015acfa"
     },
     "edges_2_lbfgs.csv": {
       "bytes": 22306,
-      "sha256": "bc199347ad2241de8f41bdef0e0cdf0e787abad692644c113e4bf6837872492a"
+      "sha256": "66fad6175da72ee4f6302e1300030b16421745b0e5fb8489395c9b267106ed25"
     },
     "edges_2_newton.csv": {
-      "bytes": 1516,
-      "sha256": "aeb2d940f5a0d58206f78d13d940b0cc3e71b962a3fa9644c4bcf84e540392e8"
+      "bytes": 1515,
+      "sha256": "f30eab44ea22d96114fba9aed382767b024352367304dda94a2ba78bc999a21b"
     },
     "equal-work.csv": {
-      "bytes": 558,
-      "sha256": "c1eab08b958d9a0127a09fbcd7991272c51e3866d5590ccb6c3e72bb0fef76b4"
+      "bytes": 564,
+      "sha256": "4aa5ae875846527409cdda4e89e8619ece19c4e8077a6cf29a8dd9a7fee3e930"
     },
     "model-edges_20_gn-rho.png": {
       "bytes": 3735,
@@ -394,8 +394,8 @@
       "sha256": "c47ddc972b1f80672656f55731fb9459108eaa0a05aa3c6a5c07304c1d9f5464"
     },
     "values.json": {
-      "bytes": 5606,
-      "sha256": "b8a1dfd7d9b86c52d28232bb3861197c73cfaad2adeeb30b028c8e74319e0fff"
+      "bytes": 5611,
+      "sha256": "93f37718efd7cf2bb34a725eb81be00093b76f3ce3ecc2784351188238d6546a"
     }
   }
 }

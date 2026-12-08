@@ -2,65 +2,65 @@
   "experiment": "hessian/between-nodes",
   "title": "The Hessian between the nodes of a column under a source",
   "tier": "study",
-  "commit": "0765d7de3591647b74a02b18639839a116a560e3",
-  "commit_date": "2026-12-02T05:56:47+00:00",
+  "commit": "3d15c79ec952d658d39b118c2fbfe2984d3300f9",
+  "commit_date": "2026-12-07T06:47:17+00:00",
   "dirty": [],
   "sources": {
-    "src": "c34adef81ffa77caa8da7daeee723bbc5979aaf0",
-    "Cargo.toml": "ba6a5938932989d0bd44503b44c3337394835fd5",
-    "Cargo.lock": "baae44c805479602680493328009c714cf16981e",
+    "src": "31b15eb1ef9df0ae6ad8f2a1042b7ef014d70e04",
+    "Cargo.toml": "4999ecbdc9f0eeb6dcac0f520f43b674fa1638a1",
+    "Cargo.lock": "8ec51d1243e77ce8abcd16b1e3cc085655bd8f4e",
     "rust-toolchain.toml": "16b999867609bbdf6a9de66fae29f9460fc9ec8b",
-    "report/experiments/hessian/between-nodes.py": "cf779ffc2acc8ec0512ec17e99229863646708fb",
-    "report/experiments/hessian/between-nodes.toml": "b92be38e82ce9ce7bb17ae9816b908956516a79f",
-    "tests/hessian_poster.rs": "a1486fa0f1e6626a61dc6f75a2b2a18fd76c595f",
+    "report/experiments/hessian/between-nodes.py": "63269f5eb230c97ac0152ac00bb5f64b2be0f547",
+    "report/experiments/hessian/between-nodes.toml": "83ea4e762dfcf0d036bb66cc65eae26694982aee",
+    "tests/hessian_matrix.rs": "59e9f230efb6eab76b06b77a9c5a6ce46177bbb6",
     "tests/common": "6fb0a911d5c7ed727a3ad4a295a56863a236464d",
     "report/reportlib": "33025e56347e91e721448b667d40a67e87b3cabf"
   },
-  "date": "2026-12-02T06:29:25Z",
+  "date": "2026-12-07T07:23:00Z",
   "machine": {
     "label": "",
     "cpu": "Intel(R) Xeon(R) Processor @ 2.10GHz",
     "architecture": "x86_64",
     "threads": 4,
     "memory_gib": 15.7,
-    "system": "Linux 6.18.44-fc-v1098"
+    "system": "Linux 6.18.44-fc-v1252"
   },
   "toolchain": "rustc 1.99.1 (58cf8f9c3 2026-10-13)",
   "commands": [
     {
-      "run": "cargo test --release --test hessian_poster poster_2d_long -- --ignored --exact --nocapture",
-      "seconds": 43.9
+      "run": "cargo test --release --test hessian_matrix column_2d_long -- --ignored --exact --nocapture",
+      "seconds": 46.4
     },
     {
-      "run": "cargo test --release --test hessian_poster poster_2d_floor -- --ignored --exact --nocapture",
-      "seconds": 101.0
+      "run": "cargo test --release --test hessian_matrix column_2d_floor -- --ignored --exact --nocapture",
+      "seconds": 91.9
     },
     {
-      "run": "cargo test --release --test hessian_poster poster_2d_towards -- --ignored --exact --nocapture",
-      "seconds": 35.7
+      "run": "cargo test --release --test hessian_matrix column_2d_towards -- --ignored --exact --nocapture",
+      "seconds": 36.4
     },
     {
-      "run": "cargo test --release --test hessian_poster poster_2d_floor_towards -- --ignored --exact --nocapture",
-      "seconds": 62.7
+      "run": "cargo test --release --test hessian_matrix column_2d_floor_towards -- --ignored --exact --nocapture",
+      "seconds": 66.5
     },
     {
-      "run": "cargo test --release --test hessian_poster trials_spacing -- --ignored --exact --nocapture",
-      "seconds": 136.1
+      "run": "cargo test --release --test hessian_matrix trials_spacing -- --ignored --exact --nocapture",
+      "seconds": 136.3
     },
     {
-      "run": "cargo test --release --test hessian_poster trials_report -- --ignored --exact --nocapture",
-      "seconds": 1103.2
+      "run": "cargo test --release --test hessian_matrix trials_report -- --ignored --exact --nocapture",
+      "seconds": 1262.4
     },
     {
-      "run": "cargo test --release --test hessian_poster coarse -- --ignored --exact --nocapture",
-      "seconds": 460.7
+      "run": "cargo test --release --test hessian_matrix coarse -- --ignored --exact --nocapture",
+      "seconds": 501.8
     },
     {
       "run": "python3 report/experiments/hessian/between-nodes.py report/build/raw/hessian/between-nodes report/data/hessian/between-nodes",
-      "seconds": 0.8
+      "seconds": 1.1
     }
   ],
-  "seconds": 1944.1,
+  "seconds": 2142.8,
   "files": {
     "floor-diagonal.csv": {
       "bytes": 2003,

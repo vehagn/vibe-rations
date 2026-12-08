@@ -5,7 +5,7 @@
 
 title = "The forward, Born, adjoint and second-order adjoint fields of a Hessian product"
 tier = "quick"
-depends = ["tests/report_wavefields.rs", "report/reportlib"]
+depends = ["studies/report_wavefields.rs", "report/reportlib"]
 
 [[command]]
 run = "cargo test --release --test report_wavefields wavefields -- --ignored --exact --nocapture"

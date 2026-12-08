@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """Reduces the Hessian between the nodes of a column about a small inclusion
-(tests/hessian_poster.rs, `trials_inclusion`) to what the report shows: the second-order part
+(studies/hessian_matrix.rs, `trials_inclusion`) to what the report shows: the second-order part
 between nodes at least two apart, as pictures on 10 m and 5 m grids at 8 Hz and 32 Hz, and
 where along the column it lies.
 
@@ -23,7 +23,7 @@ raw, data = Path(sys.argv[1]), Path(sys.argv[2])
 data.mkdir(parents=True, exist_ok=True)
 
 PARAMETERS = ("vp", "vs", "rho")
-# The survey (tests/hessian_poster.rs, TRIAL_INCLUSION): the inclusion's depth below the box's
+# The survey (studies/hessian_matrix.rs, TRIAL_INCLUSION): the inclusion's depth below the box's
 # top, its width, the source's depth, and the cases by frequency and spacing.
 INCLUSION = 500.0
 WIDTH = 12.0

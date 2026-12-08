@@ -84,7 +84,7 @@ at it.
     Misfit of an explosion and of a point force in a full space &
       up to \vpct{full-space/explosion_percent_most} and
       \vpct{full-space/force_percent_most} & \ref{sec:verification:full-space}\\
-    Observed order in space of the stencils of order 2, 4, and 8 &
+    Observed order in space of stencils of order 2, 4, and 8 &
       \vnum[3]{convergence-2d/S_order_2_far}, \vnum[3]{convergence-2d/S_order_4_far}, and
       \vnum[3]{convergence-2d/S_order_8_far} & \ref{sec:verification:convergence}\\
     Misfit of plane P and S waves reflected by an interface &
@@ -152,6 +152,11 @@ at it.
       and
       \valnum[round-mode=figures,round-precision=2,exponent-mode=fixed,fixed-exponent=0]{hessian/posterior-top/start_30_std_vs_target}
       & \ref{sec:hessian:posterior}\\
+    Error bar of $\rho$ in a window alone, over with a halo &
+      \valnum[round-mode=places,round-precision=2]{hessian/posterior-marmousi2/d750_100_alone_over_halo_rho}
+      and
+      \valnum[round-mode=places,round-precision=2]{hessian/posterior-gullfaks/d750_100_alone_over_halo_rho}
+      & \ref{sec:hessian:sections}\\
     \addlinespace
     \multicolumn{3}{@{}l}{\emph{The scheme and its use}}\\
     Fewer nodes at order \val{numerics/stencils/order} than at order 4 in 3D, for the same

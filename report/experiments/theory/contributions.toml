@@ -7,7 +7,7 @@
 
 title = "What the gradient and the Hessian's two parts contribute, with eight shots"
 tier = "quick"
-depends = ["tests/report_contributions.rs", "report/reportlib"]
+depends = ["studies/report_contributions.rs", "report/reportlib"]
 
 [[command]]
 run = "cargo test --release --test report_contributions contributions -- --ignored --exact --nocapture"

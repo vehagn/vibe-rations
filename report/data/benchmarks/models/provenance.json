@@ -2,13 +2,13 @@
   "experiment": "benchmarks/models",
   "title": "Marmousi2 on the solver's grid",
   "tier": "heavy",
-  "commit": "e19ba6a0a71f6c4b0e1d87ad26caac7a0dfbe3ba",
-  "commit_date": "2026-12-01T10:15:30+00:00",
+  "commit": "9ddd73e97dafdff2e4d4181f266e78cc9a9bcd83",
+  "commit_date": "2026-12-05T05:34:39+01:00",
   "dirty": [],
   "sources": {
-    "src": "c34adef81ffa77caa8da7daeee723bbc5979aaf0",
-    "Cargo.toml": "ba6a5938932989d0bd44503b44c3337394835fd5",
-    "Cargo.lock": "baae44c805479602680493328009c714cf16981e",
+    "src": "31b15eb1ef9df0ae6ad8f2a1042b7ef014d70e04",
+    "Cargo.toml": "4999ecbdc9f0eeb6dcac0f520f43b674fa1638a1",
+    "Cargo.lock": "8ec51d1243e77ce8abcd16b1e3cc085655bd8f4e",
     "rust-toolchain.toml": "16b999867609bbdf6a9de66fae29f9460fc9ec8b",
     "report/experiments/benchmarks/models.py": "173f7925e914bd4d0aa8637f15641ecc6035c37f",
     "report/experiments/benchmarks/models.toml": "17cce2cf894ef44cc1068260ef1b19cc0f3d6885",
@@ -16,23 +16,23 @@
     "examples/marmousi2/marmousi2.sha256": "117c654363cb8c5b271344108f24e0fcc1eea0c0",
     "report/reportlib": "33025e56347e91e721448b667d40a67e87b3cabf"
   },
-  "date": "2026-12-01T10:15:43Z",
+  "date": "2026-12-05T07:27:33Z",
   "machine": {
-    "label": "",
-    "cpu": "Intel(R) Xeon(R) Processor @ 2.10GHz",
+    "label": "gauss",
+    "cpu": "Intel(R) Xeon(R) CPU E5-1650 v3 @ 3.50GHz",
     "architecture": "x86_64",
-    "threads": 4,
-    "memory_gib": 15.7,
-    "system": "Linux 6.18.44-fc-v1045"
+    "threads": 12,
+    "memory_gib": 62.7,
+    "system": "Linux 6.12.117+deb13-amd64"
   },
   "toolchain": "rustc 1.99.1 (58cf8f9c3 2026-10-13)",
   "commands": [
     {
       "run": "python3 report/experiments/benchmarks/models.py report/data/benchmarks/models",
-      "seconds": 0.9
+      "seconds": 0.8
     }
   ],
-  "seconds": 0.9,
+  "seconds": 0.8,
   "files": {
     "marmousi2_rho.png": {
       "bytes": 50883,

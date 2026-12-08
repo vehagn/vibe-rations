@@ -2,7 +2,7 @@
 """Draws the S wave's kernel of vs on the plane through source and receiver, on the coarsest
 grid, for the report's verification section: the solver's, the exact one at the nodes, and
 the solver's differences from the exact one at the nodes and as the grid samples the model,
-from what `by_grid_spacing` of tests/gradient_accuracy.rs leaves in the raw directory.
+from what `by_grid_spacing` of studies/gradient_accuracy.rs leaves in the raw directory.
 
     python3 report/experiments/verification/kernels.py <raw directory> <data directory>
 """

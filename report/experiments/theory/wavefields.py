@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Draws the wavefields of one Hessian product for the report's theory section: the vertical
 velocity of each field at a few times, the true model, the model's change, and the gradient
-and the product's parts in v_s, from what tests/report_wavefields.rs leaves in the raw
+and the product's parts in v_s, from what studies/report_wavefields.rs leaves in the raw
 directory.
 
     python3 report/experiments/theory/wavefields.py <raw directory> <data directory>

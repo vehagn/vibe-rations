@@ -3,7 +3,7 @@
 
 title = "Convergence in space: the misfit against the line force's closed form, in 2D"
 tier = "study"
-depends = ["tests/verification.rs", "tests/common"]
+depends = ["studies/verification.rs", "tests/common"]
 
 [[command]]
 run = "cargo test --release --test verification convergence_in_2d -- --ignored --exact --nocapture --test-threads 1"

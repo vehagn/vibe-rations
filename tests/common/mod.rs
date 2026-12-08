@@ -1,5 +1,5 @@
-//! What the whole-simulation tests share: setup helpers and the closed-form solutions for a
-//! homogeneous full space (Aki & Richards 2002, §4.2–4.3).
+//! What the whole-simulation tests and the studies (`studies/`) share: setup helpers and the
+//! closed-form solutions for a homogeneous full space (Aki & Richards 2002, §4.2–4.3).
 
 #![allow(dead_code)]
 

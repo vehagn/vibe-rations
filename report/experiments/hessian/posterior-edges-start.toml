@@ -1,5 +1,5 @@
 # Error bars and cross-talk from the Hessian for the disk seen from all four sides, at the
-# homogeneous start (tests/hessian_posterior.rs, `edges_start`): the linearised posterior from
+# homogeneous start (studies/hessian_posterior.rs, `edges_start`): the linearised posterior from
 # a low-rank Gauss–Newton Hessian, the eigenvectors' make-up, and the resolution of the
 # truth's anomaly.
 
@@ -11,7 +11,7 @@
 title = "Error bars and cross-talk from the Hessian: every side, at the start"
 tier = "heavy"
 needs = "about four and a half hours on ten cores"
-depends = ["tests/hessian_posterior.rs", "tests/posterior", "report/experiments/hessian/posterior.py", "report/reportlib"]
+depends = ["studies/hessian_posterior.rs", "studies/posterior", "report/experiments/hessian/posterior.py", "report/reportlib"]
 
 [[command]]
 run = "python3 report/experiments/hessian/posterior.py run {raw} 0 edges_start"
