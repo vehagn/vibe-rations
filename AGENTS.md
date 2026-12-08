@@ -27,6 +27,7 @@ opens a shell there instead.
 | `just drift` | How far the rebuilt forward wavefield drifts, from the band (`gradient --reconstruct`) and inside a surface (`--surface`) | ~20 min |
 | `just gradient-accuracy [name]` | The solver's gradients against the exact kernels of a homogeneous full space | ~40 min |
 | `just hessian-disk <name>` | What the Hessian adds on a 2D disk: L-BFGS against truncated Gauss–Newton and Newton, Hessian columns, shots on all sides or the top, into `out/hessian-disk` | minutes to hours a case |
+| `just hessian-probe <name>` | Newton's steps after 200 of L-BFGS's on the same disk, against more L-BFGS at the same work: does ρ's cross-talk come apart? Into `out/hessian-probe` | hours a case |
 | `just hessian-posterior <name>` | Error bars and cross-talk on the same disk from a low-rank Hessian: the linearised posterior at the start and at L-BFGS's model, into `out/hessian-posterior` | hours a case |
 | `just hessian-matrix <name>` | One case of the Hessian matrix along a column (the SEG 2018 poster's survey and its trials), into `out/hessian-matrix` | seconds to minutes (3D: 46 min) |
 | `just lint` | The pinned versions agreeing across files, the rustfmt check, and clippy with `-D warnings` | |
@@ -206,7 +207,11 @@ studies/         the studies: ignored tests that run experiments when asked by n
                  against the von Neumann relation, the stability limit, energy in a closed
                  box, the layers by width (ignored; `just verification [name]`)
   hessian_study.rs  the Hessian probed on the sphere survey: point-spread functions from
-                 differences of the gradient, the Gauss–Newton diagonal from random probes (ignored)
+                 differences of the gradient, the Gauss–Newton diagonal from random probes
+                 (ignored); and `hessian_study/disk_probe.rs`, truncated Newton after 200
+                 iterations of L-BFGS on `hessian_disk`'s disk against more L-BFGS at the same
+                 work (ignored; `just hessian-probe <name>`), kept out of `hessian_disk.rs` so
+                 the report's disk experiments stay current
   hessian_matrix.rs  the Hessian matrix along a column under the source, after the SEG 2018
                  poster: exact blocks against closed forms, the misfit's own curvature, and
                  trials of what is numerical (ignored; `just hessian-matrix <name>`); the

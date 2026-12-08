@@ -116,6 +116,13 @@ hessian-matrix name:
 hessian-disk name:
     cargo test --release --test hessian_disk -- --ignored --nocapture --exact {{ name }}
 
+# Truncated Newton after 200 iterations of L-BFGS on the same disk, against more L-BFGS at the
+# same work, into out/hessian-probe (`just hessian-probe top_20_newton`; the cases are
+# `{top,edges}_20_{lbfgs,newton,gn}`, the test's header has the settings). Hours each.
+[group("check")]
+hessian-probe name:
+    cargo test --release --test hessian_study -- --ignored --nocapture --exact disk_probe::{{ name }}
+
 # Error bars and cross-talk from the Hessian on the same disk, into out/hessian-posterior
 # (`just hessian-posterior edges_start`): the cases are `edges_start`, `edges_final`,
 # `top_start` and `top_final`, and `edges_drawn` and `top_drawn` for a truth drawn from the
