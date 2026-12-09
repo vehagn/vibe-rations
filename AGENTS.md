@@ -380,8 +380,12 @@ doesn't show.
   (3) A redraw's flag is cleared after the tick it waits on, not before: with frames now
   synchronous, views that came in during the wait drew a second, identical frame.
   (4) **The page's traces are the command line's bit for bit** (`views.test.mjs`'s golden
-  test, `tiny.toml`, one thread: SIMD128 against AVX2, 0 apart); the test allows 1e-6 of the
-  peak (decision D6). (5) The gather's offsets run towards +x (or +y), as the section's axes
+  test, one thread: SIMD128 against AVX2, 0 apart in every component of `tiny.toml` and of
+  `golden.toml`, a 3D run with a free surface, layers meeting between nodes, an explosion and
+  a force and receivers between nodes); the test allows 1e-7 of each component's peak
+  (decision D6). Not 1e-6: a build with fused multiply-adds (`--fma`, through
+  `VIBE_RATIONS_BIN`) moves `tiny.toml`'s vz by only 3.9e-7, so vz alone at 1e-6 passed it;
+  at 1e-7 every component of `golden.toml` fails it (2.7e-7 to 4.6e-6). (5) The gather's offsets run towards +x (or +y), as the section's axes
   do, whichever end the receivers are listed from; receivers not evenly along one line keep
   their numbers. (6) Under AGC the precursors before the first arrival filled the gather at
   full colour: the RMS is floored at 1e-2 of the largest trace's.

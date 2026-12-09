@@ -252,9 +252,12 @@ just web-e2e       # those, then the page in headless Chromium (about 1.5 min)
   CPU's picture at the run's end is within 2/255 of the GPU's on average; the gather's
   wiggles, true amplitude's scale in m/s, a click on the middle column plotting "Receiver 13
   at offset 0 m: vz", all without asking the solver; and the golden test (decision D6):
-  `tiny.toml` with `?threads=1` to Done, the `#download-traces` file against `vibe-rations
-  run`'s `vz.npy` natively (skipped without `target/release/vibe-rations`), within 1e-6 of
-  the peak; it has been bit for bit, 0 apart.
+  `tiny.toml` and `golden.toml` (3D: a free surface, layers meeting between nodes, an
+  explosion and a force, receivers between nodes, vx, vy, vz and p) with `?threads=1` to Done,
+  each component's `#download-traces` file against `vibe-rations run`'s natively (skipped
+  without `target/release/vibe-rations`; `VIBE_RATIONS_BIN` names another build), within 1e-7
+  of that component's peak; it has been bit for bit, 0 apart, and a build with `--fma` fails
+  it (1.0e-6 to 4.6e-6).
 - `web/e2e/plan.test.mjs` checks the Plan tab: Marmousi2's central part typed 1601 nodes
   across y (4.7 GiB, not applied) turns the memory line red yet shows its dt, steps and
   points per wavelength; Over SSH with any GPU gives `--gpu` in `tmux new -d` (a saved

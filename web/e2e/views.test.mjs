@@ -1,7 +1,8 @@
 // The page's own pictures of the solver's values (M4): the section coloured on the GPU at the
 // screen's resolution, its gain and colours changed without asking the solver, the value under
 // the pointer, the same picture without WebGL2; the gather scaled and drawn on the page, and a
-// trace plotted from it; and the traces the page downloads against the command line's.
+// trace plotted from it; and the traces the page downloads against the command line's, every
+// component of tiny.toml and of golden.toml.
 
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
@@ -15,7 +16,9 @@ import * as lib from "./lib.mjs";
 const { chromium } = lib.playwright();
 const tinyFile = fileURLToPath(new URL("fixtures/tiny.toml", import.meta.url));
 const tiny = readFileSync(tinyFile, "utf8");
-const binary = fileURLToPath(new URL("../../target/release/vibe-rations", import.meta.url));
+// The command line to compare with: VIBE_RATIONS_BIN, to try another build (one that adds
+// --fma shows the golden test fails a change of rounding), or the release build here.
+const binary = process.env.VIBE_RATIONS_BIN ?? fileURLToPath(new URL("../../target/release/vibe-rations", import.meta.url));
 const SLOW = { timeout: 300_000 };
 
 let server;
@@ -172,32 +175,66 @@ test("the gather is drawn on the page: by offset, as wiggles, and a click plots 
   }),
 );
 
-test("the traces the page downloads are the command line's", SLOW, async (t) => {
-  if (!existsSync(binary)) return t.skip("no target/release/vibe-rations: cargo build --release");
-  const out = mkdtempSync(join(tmpdir(), "vr-golden-"));
-  try {
-    execFileSync(binary, ["run", tinyFile, "--out", out, "-q"], { stdio: "ignore" });
-    const native = npy(readFileSync(join(out, "vz.npy")));
-    await withPage("golden-traces", { query: "?debug&threads=1" }, async (page) => {
-      await runTiny(page);
-      const [download] = await Promise.all([page.waitForEvent("download"), page.click("#download-traces")]);
-      assert.equal(download.suggestedFilename(), "vz.npy");
-      const ours = npy(readFileSync(await download.path()));
-      assert.deepEqual(ours.shape, native.shape);
-      let [peak, worst] = [0, 0];
-      for (let i = 0; i < native.values.length; i++) {
-        peak = Math.max(peak, Math.abs(native.values[i]));
-        worst = Math.max(worst, Math.abs(ours.values[i] - native.values[i]));
-      }
-      // Within a tolerance (decision D6), not bit for bit: WebAssembly's SIMD against the
-      // machine's own loops, and its maths. Measured 0 here (the same bits).
-      assert.ok(worst <= 1e-6 * peak, `the traces differ by ${worst / peak} of their peak`);
-      t.diagnostic(`largest difference ${worst / peak} of the peak`);
-    });
-  } finally {
-    rmSync(out, { recursive: true, force: true });
-  }
-});
+// The golden test (decision D6): tiny.toml, and golden.toml, which touches what could tell the
+// two builds apart (3D, two layers meeting between nodes, a free surface, an explosion and a
+// force, receivers between nodes, velocities and pressure), run on the page's WebAssembly on
+// one thread against `vibe-rations run` here, every component the run records.
+//
+// The tolerance is a share of each component's largest magnitude. Measured: 0, bit for bit,
+// in every component of both (IEEE single precision either way, the page's SIMD128 or plain
+// loops against AVX2, the wavelets and the time-dispersion filter from the same Rust). A
+// little above that, about a float's last bit of the largest, so that a last bit of a sine
+// changed between the two builds doesn't fail it, while a change of rounding alone does: a
+// run here with fused multiply-adds (--fma) was 1.0e-6 (tiny's vx) to 4.6e-6 (golden's vy)
+// off, let alone a step out of place or a filter left out.
+const GOLDEN_TOLERANCE = 1e-7;
+
+for (const fixture of ["tiny.toml", "golden.toml"]) {
+  test(`${fixture}'s traces on the page are the command line's, every component`, SLOW, async (t) => {
+    if (!existsSync(binary)) return t.skip("no target/release/vibe-rations: cargo build --release");
+    const path = fileURLToPath(new URL(`fixtures/${fixture}`, import.meta.url));
+    const out = mkdtempSync(join(tmpdir(), "vr-golden-"));
+    try {
+      execFileSync(binary, ["run", path, "--out", out, "-q"], { stdio: "ignore" });
+      const { components } = JSON.parse(readFileSync(join(out, "run.json"), "utf8"));
+      assert.ok(components.length > 0);
+      await withPage(`golden-${fixture.replace(".toml", "")}`, { query: "?debug&threads=1" }, async (page) => {
+        await lib.waitReady(page);
+        let mark = await lib.statusMark(page);
+        await lib.applyConfig(page, readFileSync(path, "utf8"));
+        await lib.waitStatus(page, "Ready to run", { since: mark });
+        await page.click("#tab-run");
+        mark = await lib.statusMark(page);
+        await page.click("#run");
+        await lib.waitStatus(page, "Done", { since: mark, timeout: 180_000 });
+        assert.equal(await page.textContent("#stat-threads"), "1");
+        for (const component of components) {
+          await page.selectOption("#gather-component", component);
+          const [download] = await Promise.all([page.waitForEvent("download"), page.click("#download-traces")]);
+          assert.equal(download.suggestedFilename(), `${component}.npy`);
+          const ours = npy(readFileSync(await download.path()));
+          const native = npy(readFileSync(join(out, `${component}.npy`)));
+          assert.deepEqual(ours.shape, native.shape, component);
+          let [peak, worst, differ] = [0, 0, 0];
+          for (let i = 0; i < native.values.length; i++) {
+            const d = Math.abs(ours.values[i] - native.values[i]);
+            peak = Math.max(peak, Math.abs(native.values[i]));
+            worst = Math.max(worst, Number.isNaN(d) ? Infinity : d);
+            if (d !== 0) differ += 1;
+          }
+          assert.ok(peak > 0, `${fixture} ${component}: the command line's traces are all zero`);
+          assert.ok(
+            worst <= GOLDEN_TOLERANCE * peak,
+            `${fixture} ${component}: the page's traces are ${worst / peak} of the peak from the command line's`,
+          );
+          t.diagnostic(`${component}: ${worst / peak} of the peak, ${differ} of ${native.values.length} samples differ`);
+        }
+      });
+    } finally {
+      rmSync(out, { recursive: true, force: true });
+    }
+  });
+}
 
 /// A float32 .npy file's shape and values (version 1, little-endian, C order).
 function npy(bytes) {
