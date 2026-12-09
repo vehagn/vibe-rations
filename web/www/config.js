@@ -130,6 +130,11 @@ export const describe = (text) => JSON.parse(wasm.describe(text));
 /// `plan` and the solver need. None if it has none, or doesn't parse.
 export const modelFiles = (text) => wasm.Simulator.modelFiles(text);
 
+/// The threads the solver runs a configuration on in a browser with `cores` (decision D13):
+/// one for a small run, else as many as its step has tasks for, up to `cores`. Throws if the
+/// text doesn't parse.
+export const threadsOf = (text, cores) => wasm.Simulator.threads(text, cores);
+
 /// The run's plan, allocating nothing, however large: what `vibe-rations plan --json` prints and
 /// the server's POST /api/plan answers (memory::Preview). {points, spacing, extent, is_2d,
 /// nodes: {interior, padded, halo, layers, in_layers}, order, coefficients, band,

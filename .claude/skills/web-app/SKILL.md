@@ -50,7 +50,8 @@ web/sws.toml         static-web-server: COOP/COEP headers, no-cache, /health
 web/e2e/             serve.mjs (sws.toml's headers on node:http), lib.mjs, smoke.test.mjs,
                      look.test.mjs, robust.test.mjs, server.test.mjs, views.test.mjs,
                      box.test.mjs, model.test.mjs, energy.test.mjs, export.test.mjs and
-                     move.test.mjs (Playwright),
+                     move.test.mjs (Playwright), speeds.mjs (speeds by thread count, a
+                     script, not a test),
                      fixtures/, out/ (screenshots, ignored)
 web/test/            Node unit tests: util.js, plot.js's axes, scheduler.js with fake solvers,
                      remote.js's retries, replay.js's budget, gather.js's layout and scaling,
@@ -83,8 +84,9 @@ solver…". Check:
 
 - served by `just serve`, the Compute switch and the Runs list are hidden (they belong to
   `vibe-rations serve`);
-- the status line says "Solver ready" and **Threads** shows the core count (1 means the page
-  isn't cross-origin isolated, or `?threads=1`);
+- the status line says "Solver ready" and **Threads** shows "1 of N" for the first example
+  (a small run takes one thread: below) and the core count for a large 3D one ("1 (page not
+  isolated)" when it isn't cross-origin isolated; a plain number with `?threads=N`);
 - Run produces wavefronts in the section and a gather filling in; there are no console errors;
 - a configuration error (e.g. a misspelt key) shows in the red box and disables Run;
 - the memory line under the example follows the configuration as it is edited (its plan, on
@@ -152,7 +154,8 @@ solver…". Check:
   a page's own example chosen again has its own files; nothing of theirs is fetched; the Plan
   tab's Download bundle (.zip) holds them;
 
-Useful URLs: `?example=layered`, `?threads=1` (to compare speeds), `?autoplay=0`.
+Useful URLs: `?example=layered`, `?threads=1` (to compare speeds; any `?threads=N` overrides
+the thread policy), `?autoplay=0`.
 
 ## Testing
 
@@ -188,8 +191,10 @@ just web-e2e       # those, then the page in headless Chromium (about 1.5 min)
   source off it), their own order where they don't lie evenly along one, each scaling, AGC
   making a late weak arrival as large as an early strong one, and the colours by row.
 - `web/e2e/smoke.test.mjs` (node:test) starts `serve.mjs` on a free port, isolated and
-  `--plain`, and checks: "Ready to run" within 10 s; every core and the threaded build's
-  `workerHelpers.js` workers when isolated, "1 (page not isolated)" when not, 1 with
+  `--plain`, and checks: "Ready to run" within 10 s; isolated, one thread and no
+  `workerHelpers.js` worker for the 2D explosion, every core up to 26 and the threaded
+  build's helpers for the 3D one (set up on a worker started again, with no "Solver ready"
+  between), and none again back on the 2D one; "1 (page not isolated)" when not, 1 with
   `?threads=1` (the thread checks skip on one core, where they prove nothing); Run to step
   60 and Pause draws a wavefield; `fixtures/tiny.toml` (162 steps) runs to Done with a
   gather; a misspelt key shows `#error` and disables Run, and typed (not applied) shows in
@@ -524,6 +529,24 @@ util.js's `writeText` only when their text changes; the status dot's pulse stops
   of view or a run resumed while it records stops it and says so. `e2e/export.test.mjs`
   checks the files' sizes, the texts drawn into them, the scale's colours under the picture
   and the WebM's header, and keeps them in `e2e/out/`.
+- **Threads by the run's size** (decision D13; `threadsFor` in app.js, config.js's
+  `threadsOf`, `Simulator.threads` and `threads` in `web/src/lib.rs`, `solver::tasks`). A
+  run under 65,536 nodes (`ONE_THREAD_BELOW`) steps on one thread, the single-threaded
+  `pkg/` and no `workerHelpers.js` workers; a larger one on as many as its step has tasks
+  for (bands of 4 rows across y in 3D, 16 rows in 2D: `solver::tasks`), one per 16,384
+  nodes at most (`NODES_PER_THREAD`) and one per core. `load` compares that with the
+  worker's (`state.workerThreads`) and, when they differ, starts a worker on the new number
+  (`useSolver("browser", threads)`) and posts the set-up to it at once: a worker keeps
+  messages that come before it is ready, the visitor's model files and Live go first, the
+  FWI tab's inversion is cleared (it was the old worker's) and its estimate asked again, and
+  `on.ready` says nothing for a worker started so (`state.respawned`), so the status goes
+  "Setting up", "Ready to run". `?threads=N` and a page that isn't isolated fix the number.
+  **Threads** says "1 of 4" when the policy took fewer than the cores (its title says why);
+  a speed is kept under the threads the run had (`measuredSpeed`), and the Plan tab's
+  "This browser" times a configuration on the threads it would get here. The limits were
+  measured in headless Chromium on 4 cores (AGENTS.md, "Threads by the run's size"): a
+  band's hand-over between WebAssembly's threads costs about as much as tens of thousands
+  of nodes' updates, so the 2D examples ran 3–10 times slower on 4 threads than on one.
 - **Click moves the source** (`#move-source`, under Live pictures; `moveSourceTo` in
   app.js). A mode, offered once a run with sources is set up: while it is on, the section's
   cursor is a crosshair (`data-mode="source"`), `#move-hint` says what a click does (and

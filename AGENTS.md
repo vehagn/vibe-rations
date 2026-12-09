@@ -149,8 +149,9 @@ web/
                  sections, to go back through), util.js, style.css
   build.sh       builds web/dist: single-threaded and threaded WebAssembly, page, examples
   sws.toml       static-web-server settings, with the cross-origin isolation headers
-  e2e/           the built page in headless Chromium (Playwright, node:test), and serve.mjs,
-                 a static server with sws.toml's headers
+  e2e/           the built page in headless Chromium (Playwright, node:test), serve.mjs,
+                 a static server with sws.toml's headers, and speeds.mjs, the solver's
+                 speed by thread count
   test/          Node unit tests of the page's helpers and of the wasm's wrappers
   Containerfile  the hosted page's image
 Containerfile    the solver's image: `vibe-rations serve` with the page, for remote machines
@@ -281,6 +282,21 @@ examples/        annotated configurations; the marmousi2 ones need `just marmous
 
 Decisions and lessons, newest first. Add to them when you learn something the code
 doesn't show.
+
+- **Threads by the run's size** (decision D13; `threads` in `web/src/lib.rs`,
+  `solver::tasks`, `threadsFor` in app.js; the log's "The browser's threads by the run's
+  size", 2026-12-09; the `web-app` skill). A step is shared out a band at a time, and in the
+  browser a band's hand-over between WebAssembly's threads costs about as much as tens of
+  thousands of nodes' updates: in headless Chromium on 4 cores the 2D examples (2.5–20
+  thousand nodes) ran 3–10 times slower on 4 threads than on one, 3D grids of 30–52 thousand
+  no faster, and from 77 thousand (2D) and 153 thousand (3D) up the threads won. So a run
+  under 65,536 nodes takes one thread and the single-threaded build, a larger one
+  min(cores, the step's tasks, nodes / 16,384), and the page starts its worker again when
+  that changes, posting the set-up to it at once (a worker keeps what comes before it is
+  ready). Not "2D on one thread", as the roadmap had it: a 2D grid of 1.23 M nodes ran 3.7
+  times faster on 4 threads. The per-thread cap is for machines with many cores and wasn't
+  measured on one; `web/e2e/speeds.mjs` measures a machine. When the bands or the 2D blocks
+  change, `solver::tasks` follows by itself, but the limits may not.
 
 - **The picture as a PNG and the replay as a WebM** (`web/www/export.js`, 2026-12-09; the
   `web-app` skill). The section is drawn again for the PNG at twice the screen's pixels at

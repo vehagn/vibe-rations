@@ -6946,6 +6946,61 @@ staircase_by_dip`; `STAIRCASE_DIPS` takes any dips, and the default leaves out 2
 run on 7 December, two hours for both contrasts). Marmousi2's test reads traces 4800–9600 of `just marmousi2`'s 1.25 m
 SEG-Y files from `data/marmousi2-central/{vp,vs,density}_central.segy`.
 
+## 2026-12-09 — The browser's threads by the run's size
+
+**Question.** Decision D13 of the web page's roadmap: should the page choose how many threads
+its solver runs on, and by what? The roadmap proposed one thread for 2D runs and small grids,
+else $\min(\text{cores}, \lceil n_z/16 \rceil)$, written before the updates went in bands
+(2026-11-25): a step's tasks are now $\lceil n_y/4 \rceil$ bands in 3D and
+$\lceil n_z/16 \rceil$ blocks of rows in 2D (`solver::tasks`).
+
+**Method.** The built page in headless Chromium (Playwright) on the cloud container's four
+cores, cross-origin isolated, with `?threads=1`, 2 and 4; each configuration's duration made
+20 s, Live pictures off (chunks of half a second, no pacing), and the speed line read after 7 s
+(Mcells/s over the last 4 s). Order 8, the examples' and the page tests' fixtures, and
+`tiny.toml` and `layered-2d.toml` on larger grids.
+
+| Grid | Nodes | 1 thread | 2 threads | 4 threads |
+|---|---|---|---|---|
+| 2D 61 × 41 (`two-layers-2d`) | 2.5 k | 47 | 5 | 4 |
+| 2D 101 × 67 (`explosion-2d`) | 6.8 k | 53 | 10 | 9 |
+| 2D 161 × 101 (the fixture's `explosion-2d`) | 16 k | 66 | 23 | 20 |
+| 2D 241 × 81 (`layered-2d`) | 20 k | 67 | 27 | 23 |
+| 2D 481 × 161 | 77 k | 45 | 52 | 62 |
+| 2D 961 × 321 | 308 k | 51 | 73 | 110 |
+| 2D 1921 × 641 | 1.23 M | 53 | 97 | 197 |
+| 3D 36 × 32 × 26 (`sphere-inversion`) | 30 k | 28 | 24 | 25 |
+| 3D 41 × 29 × 29 (`golden`) | 34 k | 26 | 22 | 25 |
+| 3D 41 × 41 × 31 (`tiny`) | 52 k | 29 | 27 | 32 |
+| 3D 61 × 61 × 41 | 153 k | 31 | 41 | 53 |
+| 3D 81 × 81 × 51 | 335 k | 26 | 44 | 68 |
+| 3D 101 × 81 × 61 | 499 k | 15 | 39 | 70 |
+| 3D 101 × 101 × 67 (`explosion`) | 683 k | 13 | 32 | 65 |
+| 3D 129 × 129 × 81 (`layered`) | 1.35 M | 8 | 13 | 24 |
+
+**Results.** Sharing a step out costs a fixed amount per band handed between WebAssembly's
+threads, about as much as tens of thousands of nodes' updates: the 2D examples ran 3 to 10
+times slower on four threads than on one, and 3D grids of 30–52 thousand nodes no faster.
+From 77 thousand nodes (2D) and 153 thousand (3D) up, threads won, and a large 2D grid gains
+as much as a 3D one (1.23 M nodes: 3.7 times on four). Thirteen thousand nodes a thread didn't
+pay (`tiny` on four), nineteen thousand did (the 77 k 2D grid on four). The larger 3D grids'
+speeds fall with size on every count (`layered.toml` 8–24 Mcells/s, where a 10-core Mac's
+browser reached 234 on the explosion), likely the shared cloud machine's caches; not traced,
+and the comparison between counts stands. Starting a worker took 330–520 ms, page load
+included, on every count.
+
+**Decision.** A run under 65,536 nodes takes one thread and the single-threaded build,
+2D or 3D; a larger one $\min(\text{cores}, \text{tasks}, \text{nodes} / 16\,384)$
+(`web/src/lib.rs`, `threads`); and the page starts its worker again when a configuration
+wants another number, posting the set-up to it at once. Not "2D on one thread": every 2D
+example is under the line anyway, and a large 2D grid needs the threads. The cap per thread is
+for machines with many more cores than four, where a run just over the line would otherwise be
+spread as thin as the small ones above; it was not measured on one.
+
+**Reproduce.** `cargo build --release`, `bash web/build.sh`, then
+`node web/e2e/speeds.mjs <configs>` (`THREADS=1,2,4`, `SECONDS=7`); the larger grids are
+`web/e2e/fixtures/tiny.toml` and `examples/layered-2d.toml` with `points` changed.
+
 ## Open questions
 
 - **A test that discriminates the misfits.** The slow start (2026-11-21) left the deep model

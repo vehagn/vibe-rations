@@ -290,6 +290,12 @@ impl Simulator {
             .map_err(js)
     }
 
+    /// The threads to run a configuration on in a browser with `cores` of them ([`threads`]);
+    /// an error if it doesn't parse.
+    pub fn threads(config: &str, cores: usize) -> Result<usize, JsError> {
+        threads(config, cores).map_err(js)
+    }
+
     /// Sets up a run from a TOML configuration and the model files it names.
     #[wasm_bindgen(constructor)]
     pub fn new(config: &str, files: &ModelFiles) -> Result<Simulator, JsError> {
@@ -894,6 +900,34 @@ fn fits(m: &Memory, what: &str, instead: &str) -> Result<()> {
     Ok(())
 }
 
+/// Below this many nodes a run steps faster on one of the browser's threads than shared out
+/// (decision D13). Measured in headless Chromium on 4 cores (AGENTS.md, "Threads by the run's
+/// size"): a step is shared out a band at a time, and a band's hand-over between WebAssembly's
+/// threads costs as much as tens of thousands of nodes' updates, so the 2D examples, 7–35
+/// thousand nodes, ran 3 to 10 times slower on 4 threads than on one, and 3D grids of 30–50
+/// thousand nodes no faster; from 77 thousand (2D) and 150 thousand (3D) up, threads won.
+pub const ONE_THREAD_BELOW: usize = 1 << 16;
+
+/// The fewest nodes worth a thread of their own, so that a machine with many cores doesn't
+/// spread a run just over [`ONE_THREAD_BELOW`] so thin that the hand-overs cost more again.
+pub const NODES_PER_THREAD: usize = 1 << 14;
+
+/// The threads to run `config` on in a browser with `cores`: one for a run under
+/// [`ONE_THREAD_BELOW`] nodes, else as many as its step has tasks for
+/// ([`solver::tasks`](vibe_rations::solver::tasks)), one per [`NODES_PER_THREAD`] at most,
+/// and no more than `cores`.
+pub fn threads(config: &str, cores: usize) -> Result<usize> {
+    let grid = Config::from_toml(config)?.grid.grid()?;
+    let nodes: usize = grid.n.iter().product();
+    if nodes < ONE_THREAD_BELOW {
+        return Ok(1);
+    }
+    Ok(cores
+        .min(vibe_rations::solver::tasks(&grid))
+        .min(nodes / NODES_PER_THREAD)
+        .max(1))
+}
+
 /// The model files `config` names, in the order vp, vs, rho, each once.
 pub fn model_files(config: &str) -> Vec<String> {
     let Ok(cfg) = Config::from_toml(config) else {
@@ -1085,6 +1119,27 @@ mod tests {
     fn sets_up_and_steps() {
         let mut v = setup(CONFIG, &[]).unwrap();
         assert_eq!(v.advance(5, None).unwrap(), 5);
+    }
+
+    #[test]
+    fn small_runs_take_one_thread_and_larger_ones_as_many_as_they_have_tasks_for() {
+        let sized =
+            |points: &str| CONFIG.replace("points = [24, 20, 16]", &format!("points = [{points}]"));
+        // The 2D examples, and 3D grids up to tiny.toml's.
+        for points in ["101, 1, 67", "241, 1, 141", "41, 41, 31", "36, 32, 26"] {
+            assert_eq!(threads(&sized(points), 10).unwrap(), 1, "{points}");
+        }
+        // explosion.toml: 26 bands; tiny.toml's grid made 61 × 61 × 41: 16 bands, 9 threads'
+        // worth of nodes; a 2D grid of 1921 × 641: 41 blocks of 16 rows.
+        assert_eq!(threads(&sized("101, 101, 67"), 4).unwrap(), 4);
+        assert_eq!(threads(&sized("101, 101, 67"), 64).unwrap(), 26);
+        assert_eq!(threads(&sized("61, 61, 41"), 64).unwrap(), 9);
+        assert_eq!(threads(&sized("1921, 1, 641"), 10).unwrap(), 10);
+        assert_eq!(threads(&sized("1921, 1, 641"), 64).unwrap(), 41);
+        // A 2D grid 8 rows deep is one block; one core, one thread.
+        assert_eq!(threads(&sized("65536, 1, 8"), 10).unwrap(), 1);
+        assert_eq!(threads(&sized("101, 101, 67"), 1).unwrap(), 1);
+        assert!(threads("points = oops", 4).is_err());
     }
 
     #[test]

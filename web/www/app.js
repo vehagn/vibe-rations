@@ -20,6 +20,7 @@ import {
   withPrefix,
   readSettings,
   sizeOf,
+  threadsOf,
   ticks,
   withInversionOf,
 } from "./config.js";
@@ -177,6 +178,10 @@ const state = {
   // Set-ups so far, and the one that plays by itself once the hidden page is seen, if any.
   setups: 0,
   autoplay: null,
+  // The threads the browser's solver runs on (null with the server's), and whether it was
+  // started again for a set-up it hasn't said it is ready for yet (threadsFor).
+  workerThreads: null,
+  respawned: false,
 };
 
 /// ?debug: the messages the page has posted to its solver, by type, and what colours the
@@ -193,17 +198,36 @@ if (debug) window.__vr = debug;
 /// What colours the sections: WebGL2 unless ?gl=0 or the browser hasn't got it (field-view.js).
 const sections = renderer({ gl: params.get("gl") !== "0" });
 
-// ?threads=N picks the solver's thread count, e.g. 1 to compare.
-const workerUrl = new URL("./worker.js", import.meta.url);
-const askedThreads = new URLSearchParams(location.search).get("threads");
-if (askedThreads) workerUrl.searchParams.set("threads", askedThreads);
+/// The threads this browser can give the solver: one per core where the page is cross-origin
+/// isolated (threads share memory through SharedArrayBuffer), else one. ?threads=N fixes the
+/// count, e.g. 1 to compare.
+const isolated = self.crossOriginIsolated === true;
+const cores = isolated ? navigator.hardwareConcurrency || 1 : 1;
+const askedThreads = Math.floor(Number(params.get("threads"))) || null;
 let worker;
 
-/// Starts the solver: "browser" (WebAssembly here) or "server" (the one that served the page).
-/// Only the solver started last is listened to.
-function useSolver(kind) {
+/// The threads a configuration runs on here (decision D13): as ?threads=N asks, else one for
+/// a run so small that sharing its steps out costs more than it gains, else as many as its
+/// step has tasks for, up to the cores (config.js's threadsOf). The worker is started again
+/// when this changes. A text that doesn't parse keeps the worker's: setting it up says why.
+function threadsFor(text) {
+  if (!isolated) return 1;
+  if (askedThreads) return Math.max(1, askedThreads);
+  if (cores < 2) return 1;
+  try {
+    return threadsOf(text, cores);
+  } catch {
+    return state.workerThreads ?? 1;
+  }
+}
+
+/// Starts the solver: "browser" (WebAssembly here, on `threads` threads) or "server" (the one
+/// that served the page). Only the solver started last is listened to.
+function useSolver(kind, threads = state.workerThreads ?? 1) {
   worker?.terminate();
-  const solver = kind === "server" ? new RemoteSolver() : new Worker(workerUrl, { type: "module" });
+  const url = new URL("./worker.js", import.meta.url);
+  url.searchParams.set("threads", threads);
+  const solver = kind === "server" ? new RemoteSolver() : new Worker(url, { type: "module" });
   worker = solver;
   if (debug) {
     const post = solver.postMessage.bind(solver);
@@ -226,6 +250,7 @@ function useSolver(kind) {
     for (const id of ASKING) $(id).disabled = false;
   }
   state.compute = kind;
+  state.workerThreads = kind === "server" ? null : threads;
   state.ready = false;
   state.running = false;
   state.runId = state.inversionId = null;
@@ -279,13 +304,17 @@ const on = {
   async ready({ threads, isolated, server }) {
     await examplesLoaded;
     state.ready = true;
-    // This browser's threads, which its speeds are measured on (the Plan tab's profile).
-    if (!server) state.threads = threads;
-    $("#stat-threads").textContent =
-      (threads > 1 ? `${threads}` : isolated ? "1" : "1 (page not isolated)") + (server ? " on the server" : "");
-    setStatus("ready", "Solver ready");
+    // The threads this worker runs on, which its speeds are measured on (the Plan tab's profile).
+    if (!server) state.workerThreads = threads;
+    showThreads(threads, { isolated, server });
     sendLive();
     if (server) refreshRuns();
+    // Started again for a set-up's threads: the set-up went to it already, and says how it went.
+    if (state.respawned) {
+      state.respawned = false;
+      return;
+    }
+    setStatus("ready", "Solver ready");
     // A solver started again sets up what the one before had; switching solvers keeps the
     // configuration being edited; without the list of examples there may be nothing yet.
     const text = state.restarting ? state.loaded ?? editor().value : state.switched ? editor().value : null;
@@ -361,7 +390,7 @@ const on = {
     // Stopped: the speed line no longer says it is paced.
     if (!running) updateProgress(state.progress);
     if (!running && state.speedSeen) {
-      measuredSpeed({ speed: state.speedSeen, order: state.info?.order, threads: state.threads });
+      measuredSpeed({ speed: state.speedSeen, order: state.info?.order, threads: state.workerThreads });
       state.speedSeen = null;
       refreshPlan();
     }
@@ -903,8 +932,36 @@ function load(toml, { fresh = false } = {}) {
   draw();
   $("#run").disabled = true;
   setStatus("busy", "Setting up");
+  // A run that wants another number of threads gets a worker of its own (D13). The worker
+  // takes messages before it is ready, so the set-up goes to it at once.
+  const threads = state.compute === "browser" ? threadsFor(toml) : null;
+  if (threads !== null && threads !== state.workerThreads) {
+    // The inversion went with the worker before.
+    fwi.showStatus({ status: null, running: false, cleared: true });
+    useSolver("browser", threads);
+    state.respawned = true;
+    sendLive();
+    // What the one before was asked and hadn't answered, asked again.
+    fwi.estimateFwi();
+  }
   // The run is named after the Plan tab's file, as the command line would name it.
   worker.postMessage({ type: "load", toml, name: `${stem()}.toml` });
+}
+
+/// The threads line: the solver's threads, and the cores it might have had if fewer.
+function showThreads(threads, { isolated, server }) {
+  const out = $("#stat-threads");
+  out.textContent = server
+    ? `${threads} on the server`
+    : !isolated
+      ? "1 (page not isolated)"
+      : threads < cores && !askedThreads
+        ? `${threads} of ${cores}`
+        : `${threads}`;
+  out.title =
+    !server && isolated && threads < cores && !askedThreads
+      ? "A run this small steps faster on fewer threads: handing its parts between threads costs more than they gain"
+      : "";
 }
 
 /// Fills the list of runs on the server, to attach to.
@@ -1214,7 +1271,7 @@ for (const input of document.querySelectorAll('input[name="compute"]')) {
     if (!input.checked) return;
     state.running = false;
     setStatus("busy", "Switching the solver");
-    useSolver(input.value);
+    useSolver(input.value, threadsFor(editor().value));
   });
 }
 $("#server-runs").addEventListener("focus", refreshRuns);
@@ -2529,7 +2586,8 @@ async function start() {
     // Served by the run server: its solver may be the browser's now, but its plan is for it.
     server: () => Boolean(state.serverInfo),
     serverInfo: () => state.serverInfo,
-    threads: () => state.threads ?? null,
+    // The threads the configuration would run on here, whose speeds time it.
+    threads: () => threadsFor(editor().value),
     truth: () => $("#truth").value,
     // An example's text as served, which the repository's checkout has in examples/.
     exampleText: (file) => examples.get(file)?.text ?? null,
@@ -2576,6 +2634,7 @@ async function start() {
     $('input[name="compute"][value="server"]').checked = true;
     useSolver("server");
   } else {
-    useSolver("browser");
+    // One thread until a configuration asks for more: the first example is a small 2D one.
+    useSolver("browser", askedThreads && isolated ? askedThreads : 1);
   }
 }

@@ -259,10 +259,14 @@ that dies, files that don't arrive), with screenshots in `web/e2e/out/`. CI runs
 the page or the solver changes.
 
 When the page is cross-origin isolated (the server sends `Cross-Origin-Opener-Policy:
-same-origin` and `Cross-Origin-Embedder-Policy: require-corp`), the solver runs rayon on one
-Web Worker per core; otherwise it runs on one thread. A solver that breaks (WebAssembly that
-traps) is replaced by a new one, which sets up the configuration again. `?threads=N` picks the number, and
-`?example=layered` an example. An example starts on the plane, field and position of its
+same-origin` and `Cross-Origin-Embedder-Policy: require-corp`), the solver runs rayon on Web
+Workers, as many as the run is worth: one for a run under 65,536 nodes, where handing a
+step's parts between threads costs more than they gain (the 2D examples ran 3–10 times slower
+on four threads than on one), else a thread per part of its step (bands of four rows across
+$y$ in 3D, sixteen rows in 2D), at most one per 16,384 nodes and one per core; the solver is
+started again when a configuration wants another number. Otherwise it runs on one thread. A
+solver that breaks (WebAssembly that traps) is replaced by a new one, which sets up the
+configuration again. `?threads=N` fixes the number, and `?example=layered` picks an example. An example starts on the plane, field and position of its
 first snapshot (`layered`: $v_z$ at the surface), the $x$–$z$ plane through the source
 without one. Measured on a 10-core Apple Silicon Mac with the explosion
 example: one thread 51 Mcell/s, ten threads 234 Mcell/s. The 2D examples (`explosion-2d`,

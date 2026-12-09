@@ -40,15 +40,32 @@ const threadHelpers = (page) => page.workers().filter((w) => /\/pkg-threads\/.*\
 /// How many cores the browser reports.
 const cores = (page) => page.evaluate(() => navigator.hardwareConcurrency);
 
-test("starts on every core when the page is cross-origin isolated", SLOW, (t) =>
+test("isolated, a small run takes one thread, and a large one a thread per task of its step, up to the cores", SLOW, (t) =>
   withPage("isolated", {}, async (page) => {
     await lib.waitReady(page, { timeout: 10_000 });
     assert.equal(await page.evaluate(() => self.crossOriginIsolated), true);
     const n = await cores(page);
-    assert.equal(await page.textContent("#stat-threads"), String(n));
-    // On one core the page runs the single-threaded build.
+    // The first example, the 2D explosion (6.8 thousand nodes), steps fastest on one thread:
+    // the single-threaded build, no helpers.
+    assert.equal(await page.textContent("#stat-threads"), n > 1 ? `1 of ${n}` : "1");
+    assert.deepEqual(threadHelpers(page), []);
     if (n < 2) return t.skip("one core: the threaded build isn't used");
+    // The 3D explosion, 101 × 101 × 67 nodes: 26 bands of rows, so every core up to 26, on a
+    // worker started again for it, which sets it up without saying it is ready first.
+    let mark = await lib.statusMark(page);
+    await page.selectOption("#example", "explosion.toml");
+    await lib.waitStatus(page, "Ready to run", { since: mark });
+    const want = Math.min(n, 26);
+    assert.equal(await page.textContent("#stat-threads"), want < n ? `${want} of ${n}` : `${want}`);
     assert.ok(threadHelpers(page).length > 0, "no worker runs the threaded build's helper");
+    assert.deepEqual(await page.evaluate((m) => window.__statuses.slice(m), mark), ["Setting up", "Ready to run"]);
+    // Back on one thread for the 2D example, its helpers gone with the worker before.
+    mark = await lib.statusMark(page);
+    await page.selectOption("#example", "explosion-2d.toml");
+    await lib.waitStatus(page, "Ready to run", { since: mark });
+    assert.equal(await page.textContent("#stat-threads"), `1 of ${n}`);
+    for (let i = 0; i < 50 && threadHelpers(page).length; i++) await lib.sleep(100);
+    assert.deepEqual(threadHelpers(page), []);
   }),
 );
 
