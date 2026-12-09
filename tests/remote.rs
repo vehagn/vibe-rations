@@ -818,11 +818,7 @@ fn runs_nobody_asks_about_are_forgotten_in_their_time() {
     let done = api.create("done.toml", CONFIG);
     api.post(&done, "start");
     // A model file sent slowly, over longer than a run never started is kept.
-    let files = CONFIG.replace(
-        "[[model.layer]]\ntop = 0.0\nvp = 2000.0\nvs = 1000.0\nrho = 2000.0",
-        "[model.files]\nvp = \"model/vp.npy\"\nvs = \"model/vs.npy\"\nrho = \"model/rho.npy\"",
-    );
-    let uploading = api.create("files.toml", &files);
+    let uploading = api.create("files.toml", &files_config());
     let address = server.url.strip_prefix("http://").unwrap().to_string();
     // Half of it, then the rest: tiny_http reads a body under 1 KiB before it hands the
     // request on, so this one is larger.
@@ -897,6 +893,74 @@ fn runs_nobody_asks_about_are_forgotten_in_their_time() {
     assert!(data.join(&done).join("out/vz.npy").exists());
     assert_eq!(gone.len(), 4, "{gone:?}");
     assert_eq!(api.call("DELETE", &format!("runs/{running}")).0, 200);
+    drop(server);
+    fs::remove_dir_all(dir).unwrap();
+}
+
+/// [`CONFIG`] with its model in files to upload, `model/vp.npy` and the rest.
+fn files_config() -> String {
+    CONFIG.replace(
+        "[[model.layer]]\ntop = 0.0\nvp = 2000.0\nvs = 1000.0\nrho = 2000.0",
+        "[model.files]\nvp = \"model/vp.npy\"\nvs = \"model/vs.npy\"\nrho = \"model/rho.npy\"",
+    )
+}
+
+/// DELETE and `forget` answer at once while a model file of the run is still on its way,
+/// however slowly (a laptop's lid shut, a tunnel hung): the upload holds no lock they wait
+/// for while its body comes. They waited for as long as the client held the connection, the
+/// run already off the list and its directory still on disk. The upload, ended, is answered
+/// 404, and leaves nothing behind.
+#[test]
+fn deleting_a_run_waits_for_no_upload() {
+    let dir = scratch("delete-uploading");
+    let data = dir.join("data");
+    let server = Server::start(&data, None);
+    let api = Api::new(&server);
+    let address = server.url.strip_prefix("http://").unwrap();
+    for (how, path) in [("DELETE", ""), ("POST", "/forget")] {
+        let id = api.create("files.toml", &files_config());
+        // 4 KiB of 64, then nothing: tiny_http hands the request on once it has 1 KiB.
+        let mut stream = TcpStream::connect(address).unwrap();
+        write!(
+            stream,
+            "PUT /api/runs/{id}/files/model/vp.npy HTTP/1.1\r\nHost: x\r\n\
+             Content-Length: 65536\r\n\r\n"
+        )
+        .unwrap();
+        stream.write_all(&[0; 4096]).unwrap();
+        let file = data.join(&id).join("model/vp.npy");
+        let deadline = Instant::now() + Duration::from_secs(5);
+        while !file.exists() {
+            assert!(Instant::now() < deadline, "the upload didn't begin");
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        let asked = Instant::now();
+        let (code, answer) = std::thread::scope(|s| {
+            let request = s.spawn(|| api.call(how, &format!("runs/{id}{path}")));
+            while !request.is_finished() && asked.elapsed() < Duration::from_secs(5) {
+                std::thread::sleep(Duration::from_millis(10));
+            }
+            // Unanswered: the upload ends, failed, which lets the request through.
+            if !request.is_finished() {
+                let _ = stream.shutdown(std::net::Shutdown::Both);
+            }
+            request.join().unwrap()
+        });
+        let took = asked.elapsed();
+        assert!(
+            took < Duration::from_secs(2),
+            "{how} runs/{id}{path} waited {took:?} for the upload"
+        );
+        assert_eq!((code, &answer["deleted"]), (200, &serde_json::json!(id)));
+        assert_eq!(api.call("GET", &format!("runs/{id}")).0, 404);
+        removed(&data.join(&id));
+        // The rest of the file: answered as the run is, gone, and written nowhere.
+        stream.write_all(&[0; 65536 - 4096]).unwrap();
+        let mut head = [0; 12];
+        stream.read_exact(&mut head).unwrap();
+        assert_eq!(String::from_utf8_lossy(&head), "HTTP/1.1 404");
+        assert!(!data.join(&id).exists());
+    }
     drop(server);
     fs::remove_dir_all(dir).unwrap();
 }

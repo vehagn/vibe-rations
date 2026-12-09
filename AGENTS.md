@@ -170,8 +170,8 @@ tests/           what `cargo test` runs (`just test`): the solver's tests, a bin
   physics.rs     whole simulations: analytic solutions, layers, reciprocity, stability
   cli.rs         the binary, run as a process
   remote.rs      the server and client as processes: same results as local, reattach, restart,
-                 plans sent as text or a form, refused (400, 413) or large, forgetting, a
-                 burst of new connections answered at once
+                 plans sent as text or a form, refused (400, 413) or large, forgetting,
+                 deleting during a stalled upload, a burst of new connections answered at once
   examples.rs    every example sets up without warnings
   common/        closed-form solutions and setup helpers the tests and studies share (`planar`:
                  a 3D configuration cut to 2D along y = 0); report.rs: tables, curves and values
@@ -341,8 +341,10 @@ doesn't show.
   there by start, resume, upload and every save, so none acts on a run already decided
   against; (2) the directory removed only after the scheduler's chunk and requests have let
   go (`state`), and after an inversion's thread has finished writing (`Run::writes`), which
-  it then skips, else a write recreates what was removed; (3) an upload writing under
-  `state`. In the tests, a time measured from outside can only be late: a first version
+  it then skips, else a write recreates what was removed; (3) an upload making its file
+  under `writes`, and taking its body with no lock held: under `state`, a stalled upload (a
+  laptop's lid shut, a tunnel hung) kept DELETE and forget unanswered for as long as the
+  client held the connection, the run already off the list. In the tests, a time measured from outside can only be late: a first version
   watched after setting up a slow run, saw a run go 3.2 s after its 1.5 s, and failed 3 of 3
   suite runs; tiny_http reads a body under 1 KiB before it hands the request on, so a slow
   upload test needs a larger one.

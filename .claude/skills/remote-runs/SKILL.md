@@ -133,8 +133,12 @@ fail the same way; a real browser doesn't.
   `shared`: marks it `deleted`, which `start`, `resume`, `upload` and `save` check under
   `shared`) and `discard` (takes `state`, so the scheduler's chunk and requests let go, frees
   the wavefield, takes `Run::writes`, which an inversion's thread holds while writing, and
-  removes the directory). `upload` holds `state` while it writes the file, so a directory is
-  never removed under it. Lock order: `runs` → `shared`, `state` → `shared`, `state` → `runs`
+  removes the directory). `upload` makes its file and the directories above it under
+  `writes` and checks `deleted` there, so a directory is removed after them or not made
+  again, and takes the body with no lock held: DELETE and forget never wait on a client (a
+  stalled upload under `state` kept them unanswered for as long as it held the connection),
+  and a body that ends after its run was deleted is answered 404, written into the file
+  removed. Lock order: `runs` → `shared`, `state` → `shared`, `state` → `runs`
   (`evict`); never `shared` → anything. A `status.json` from before (no `started`, `seen`)
   reads as started if finished, running, or past step 0, and as seen at load (`Status::read`).
 - **`POST /api/runs/ID/forget`** deletes a run never started (answering `{"deleted": ID}`, as
@@ -196,7 +200,7 @@ while it carries on, plans: sent as text or a form with model files, bad input r
 67 MiB form planned, and a 413 before the body; and forgetting, with times of seconds
 (`Server::start_with`): runs never started gone in their time with their directories, a
 paused one kept for its time from a request meanwhile, one uploading slowly kept until its
-upload ends (tiny_http reads a body under 1 KiB before handing the request on, so the test
+upload ends, DELETE and forget answered at once during a stalled upload, which leaves nothing (tiny_http reads a body under 1 KiB before handing the request on, so the test
 sends 4 KiB), running and finished runs kept, `started` and `seen` through a restart, and
 `forget`'s answers (runs never started, an inversion's too, deleted; started ones kept, 409;
 unknown, 404); and a burst of 16 new connections on a fresh server, 60 times, each answered

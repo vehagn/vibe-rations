@@ -337,8 +337,9 @@ struct Run {
     /// Requests about it under way ([`Visit`]): it isn't forgotten while one is, however long
     /// it takes (an upload over a slow line).
     requests: AtomicUsize,
-    /// Held while an inversion's thread writes its outputs, so that its directory is removed
-    /// after a write, never during one (which would leave the files written behind).
+    /// Held while an inversion's thread writes its outputs, and while an upload makes its file
+    /// (not while the body comes), so that its directory is removed after a write, never
+    /// during one (which would leave the files written behind).
     writes: Mutex<()>,
 }
 
@@ -632,7 +633,8 @@ fn take_out(
 
 /// Frees what a run taken out ([`take_out`]) holds and removes its directory, once everything
 /// working on it has let go: the scheduler's chunk and requests reading its wavefield (its
-/// `state`), and an inversion's thread writing its outputs (`writes`). An inversion's thread
+/// `state`), and an inversion's thread writing its outputs or an upload making its file
+/// (`writes`); an upload's body, however slow, is no wait. An inversion's thread
 /// holds its inversion itself, and frees it when it next looks at `deleted`: within 0.1 s
 /// while paused, after the unit under way while running.
 fn discard(run: &Run) -> Result<(), Error> {
@@ -1524,9 +1526,6 @@ fn create(server: &Server, name: &str, toml: &str, kind: Kind) -> Result<Status,
 
 /// Stores a model file the configuration names.
 fn upload(run: &Run, name: &str, request: &mut Request) -> Result<Status, Error> {
-    // Held while the file is written: a run deleted meanwhile has its directory removed after
-    // the write ([`discard`] takes it), not before, which would leave the file behind.
-    let _st = run.state();
     {
         let sh = run.shared();
         if run.deleted.load(Ordering::SeqCst) {
@@ -1537,13 +1536,28 @@ fn upload(run: &Run, name: &str, request: &mut Request) -> Result<Status, Error>
         }
     }
     let path = run.dir.join(relative(name)?);
-    if let Some(parent) = path.parent() {
-        fs::create_dir_all(parent).map_err(internal)?;
-    }
-    let mut file = File::create(&path).map_err(internal)?;
+    let mut file = {
+        // The file and its directories are made under `writes`, as an inversion's outputs are
+        // written: a run deleted meanwhile has its directory removed after ([`discard`] takes
+        // it), with them, or is seen deleted here, so nothing is left behind.
+        let _writes = lock(&run.writes);
+        if run.deleted.load(Ordering::SeqCst) {
+            return Err(not_found("such run"));
+        }
+        if let Some(parent) = path.parent() {
+            fs::create_dir_all(parent).map_err(internal)?;
+        }
+        File::create(&path).map_err(internal)?
+    };
+    // The body comes with no lock held, however slowly (a laptop's lid shut, a tunnel hung):
+    // DELETE and forget wait for no client. A run deleted meanwhile takes the file with its
+    // directory, and the rest of the body goes into the file removed.
     io::copy(request.as_reader(), &mut file)
         .map_err(|e| Error(400, format!("receiving {name}: {e}")))?;
     let mut sh = run.shared();
+    if run.deleted.load(Ordering::SeqCst) {
+        return Err(not_found("such run"));
+    }
     sh.status.needs.retain(|n| n != name);
     run.save(&mut sh);
     Ok(sh.status())
