@@ -193,7 +193,7 @@ function browserProfile() {
     return {
       ...cited,
       id: "this-browser",
-      name: `This browser, ${threadsText} (not measured)`,
+      name: `This browser, ${threadsText} (not timed)`,
       source: `not measured here yet: timed as the README's ${cited.name.replace(/^Browser, /, "browser on ")}, ${cited.speed[0]} Mcell/s`,
       measured: false,
     };

@@ -363,7 +363,7 @@ test("a run in this browser measures its speed, which times the browser's plans"
     const threads = await page.textContent("#stat-threads");
     await page.click("#tab-plan");
     await page.selectOption("#plan-profile", "this-browser");
-    assert.match(await page.textContent("#plan-profile option[value='this-browser']"), / \(not measured\)$/);
+    assert.match(await page.textContent("#plan-profile option[value='this-browser']"), / \(not timed\)$/);
     assert.match(await page.textContent("#plan-time-notes"), /not measured here yet/);
     // A small 3D run flat out (live pictures off: not paced to watch).
     const mark = await lib.statusMark(page);
@@ -397,7 +397,7 @@ const storeSpeeds = (page, value) =>
 async function timedAsNotMeasured(page, stored) {
   await page.click("#tab-plan");
   await page.selectOption("#plan-profile", "this-browser");
-  assert.match(await page.textContent("#plan-profile option[value='this-browser']"), / \(not measured\)$/, stored);
+  assert.match(await page.textContent("#plan-profile option[value='this-browser']"), / \(not timed\)$/, stored);
   const time = await page.textContent("#plan-time-text");
   assert.ok(time !== "–" && time.length < 30, `${stored}: ${time}`);
   assert.doesNotMatch(await page.textContent("#plan-time-work"), /profile| 0 Mcell/, stored);
