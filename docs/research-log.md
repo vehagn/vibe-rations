@@ -6977,12 +6977,15 @@ on four idle cores of a cloud container.
 | | upstream's pool | fixed |
 |---|---|---|
 | bursts of 16 with connections unanswered after 2 s | 47 and 52 of 60 (1–12 of 16 each) | 0 of 600 |
-| slowest burst answered | — | 16 ms; 94 ms beside eight busy loops on four cores |
+| slowest burst answered | — | 16 ms alone; 22–55 ms in the whole `remote` suite; 94 ms beside eight busy loops on four cores |
 | first page loads stalled | 8 of 40 | 0 of 40 |
 | `server.test.mjs` runs failed, without its warm-up | 3 of 6 (4 of 54 pages) | 0 of 9 |
 
 The test's 600 bursts are ten runs: three alone, three beside the busy loops, four in the
-whole `remote` suite, whose other tests run simulations meanwhile. A stalled load never
+whole `remote` suite, whose other tests run simulations meanwhile. The slowest bursts of
+those four weren't recorded; eight runs of the suite since, in review and after its fixes,
+gave 22.3, 33.7, 36.6, 38.4, 40.4, 43.0, 52.1 and 54.7 ms, and seven more of the test alone
+4.5–9.2 ms. A stalled load never
 recovered within its 15 s, nor a page of `server.test.mjs` within `page.goto`'s 60 s. That
 test had warmed the server's pool before each page since 2026-12-02, opening 16 connections
 one at a time, each once the one before was answered; the last line ran it without that.
