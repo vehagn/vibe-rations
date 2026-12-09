@@ -59,7 +59,8 @@ fail the same way; a real browser doesn't.
   `live`, `npy`, `estimate`, and the inversion's `invert`, `stopInversion`,
   `resumeInversion`, `inversionView`, `modelNpy`; `attach` for the server). Change worker.js
   and remote.js together. A `frame` without a section is progress only (live pictures off).
-  remote.js serialises run and pause, answers a 409 with the run's state, follows runs and
+  remote.js serialises run and pause, answers a 409 (a run that has ended: a resume or
+  pause twice is no 409) with the run's state, follows runs and
   sends run and pause through a dropped connection with `reconnecting` and backoff, and
   drops statuses that are out of date (the `web-app` skill);
   `web/e2e/server.test.mjs` drives the page against `target/release/vibe-rations serve`.

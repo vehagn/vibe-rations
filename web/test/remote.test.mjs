@@ -64,7 +64,7 @@ test("following a run says it is reconnecting, backs off, and goes on once answe
 /// lost connection does. `close()` stops the solvers that follow it and restores fetch and
 /// createImageBitmap.
 function fakeServer() {
-  const run = { id: "r1", phase: "paused", step: 9, total_steps: 534, time: 0, speed: 0, live: true };
+  const run = { id: "r1", phase: "paused", step: 9, total_steps: 534, time: 0, speed: 0, live: true, started: true };
   const fake = { run, log: [], urls: [], held: [], hold: false, down: null, solvers: [] };
   const answer = (body, status = 200) =>
     new Response(typeof body === "string" ? body : JSON.stringify(body), { status, headers: { "X-Clip": "1" } });
@@ -79,13 +79,15 @@ function fakeServer() {
     if (fake.down?.(method, url.pathname)) throw new TypeError("Failed to fetch");
     if (url.pathname === "/api/info") return answer({ threads: 4 });
     if (url.pathname === "/api/runs/r1") return answer({ ...run });
+    // As the server does: a run already as asked answers its status; one ended, a 409.
     if (method === "POST" && url.pathname === "/api/runs/r1/resume") {
-      if (run.phase !== "paused") return answer({ error: "not paused" }, 409);
+      if (run.phase !== "paused" && run.phase !== "running") return answer({ error: `the run is ${run.phase}, not paused` }, 409);
       run.phase = "running";
+      run.started = true;
       return answer({ ...run });
     }
     if (method === "POST" && url.pathname === "/api/runs/r1/pause") {
-      if (run.phase !== "running") return answer({ error: "not running" }, 409);
+      if (run.phase !== "running" && run.phase !== "paused") return answer({ error: `the run is ${run.phase}, not running` }, 409);
       run.phase = "paused";
       return answer({ ...run });
     }
@@ -200,6 +202,77 @@ test("a pause asked for while the connection is down waits for it, and then paus
       [1, 2],
     );
     assert.deepEqual(sent.filter((m) => m.type === "error"), []);
+  } finally {
+    fake.close();
+  }
+});
+
+test("Run and Pause asked twice are answered alike, as the server takes them twice, with no error", async () => {
+  const fake = fakeServer();
+  try {
+    const { solver, sent, states } = following(fake);
+    solver.live = false;
+    // Two quick presses, or one sent again through a dropped connection: both reach the server.
+    solver.postMessage({ type: "run", id: 1 });
+    solver.postMessage({ type: "run", id: 2 });
+    await until(() => states().some((m) => m.id === 2));
+    assert.deepEqual(
+      states().filter((m) => m.id !== undefined),
+      [
+        { type: "state", running: true, id: 1 },
+        { type: "state", running: true, id: 2 },
+      ],
+    );
+    solver.postMessage({ type: "pause", id: 3 });
+    solver.postMessage({ type: "pause", id: 4 });
+    await until(() => states().some((m) => m.id === 4));
+    assert.deepEqual(
+      states().filter((m) => m.id > 2),
+      [
+        { type: "state", running: false, id: 3 },
+        { type: "state", running: false, id: 4 },
+      ],
+    );
+    assert.equal(fake.run.phase, "paused");
+    assert.deepEqual(
+      fake.log.filter((r) => r.startsWith("POST")),
+      ["POST /api/runs/r1/resume", "POST /api/runs/r1/resume", "POST /api/runs/r1/pause", "POST /api/runs/r1/pause"],
+    );
+    assert.deepEqual(sent.filter((m) => m.type === "error"), []);
+  } finally {
+    fake.close();
+  }
+});
+
+test("Run on a run that has ended (409) says it is done, with no error", async () => {
+  const fake = fakeServer();
+  try {
+    fake.run.phase = "done";
+    fake.run.step = fake.run.total_steps;
+    const { solver, sent, states } = following(fake);
+    solver.live = false;
+    solver.postMessage({ type: "run", id: 7 });
+    await until(() => states().some((m) => m.id === 7));
+    assert.deepEqual(states().at(-1), { type: "state", running: false, done: true, id: 7 });
+    assert.deepEqual(sent.filter((m) => m.type === "error"), []);
+    assert.ok(!solver.polling, "it follows a run that has ended");
+  } finally {
+    fake.close();
+  }
+});
+
+test("a run the page set up is no longer its to forget once a status says anyone started it", async () => {
+  const fake = fakeServer();
+  try {
+    const { solver } = following(fake);
+    solver.live = false;
+    // Set up by this page, paused at step 0, then run from the command line.
+    solver.unstarted = true;
+    Object.assign(fake.run, { phase: "running", step: 40, started: true });
+    solver.poll();
+    await until(() => !solver.unstarted);
+    fake.run.phase = "done";
+    await until(() => !solver.polling);
   } finally {
     fake.close();
   }

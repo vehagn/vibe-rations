@@ -243,7 +243,9 @@ export class RemoteSolver {
     } catch (e) {
       // A run replaced meanwhile isn't running.
       if (replaced()) return this.send({ type: "state", running: false, id });
-      // Not paused (409): someone else ran it, or it has ended. Say how it is.
+      // A run already running answers as one resumed (the server takes a resume twice
+      // alike: another client's, or ours sent again through a dropped connection), so a
+      // 409 says it has ended: done or failed. Say how it is.
       if (e.status === 409) return this.answer(id, of);
       this.send({ type: "state", running: false, id });
       this.fail("run", e);
@@ -258,7 +260,8 @@ export class RemoteSolver {
       this.send({ type: "state", running: false, id });
     } catch (e) {
       if (replaced()) return this.send({ type: "state", running: false, id });
-      // Not running (409): say how it is.
+      // Neither running nor paused (409: it has ended; a paused run answers as one paused),
+      // or no answer: say how it is.
       await this.answer(id, of);
     }
   }
@@ -267,7 +270,6 @@ export class RemoteSolver {
   async answer(id, of) {
     try {
       const s = await this.retrying(() => json("GET", run(of)), () => !this.stopped && this.id === of);
-      this.unstarted &&= s.phase === "paused" && s.step === 0;
       await this.report(s, { request: id, run: of });
       if (s.phase === "running") this.poll();
     } catch (e) {
@@ -473,6 +475,9 @@ export class RemoteSolver {
   async report(s, { request, run: of = this.id, mark } = {}) {
     const current = () => (mark === undefined ? !this.stopped && this.id === of : this.fresh(of, mark));
     if (!current()) return true;
+    // Started by anyone (another page, the command line), the run is no longer this page's to
+    // forget.
+    this.unstarted &&= !s.started;
     if (s.live || !this.live) await this.frame(s, current, of);
     if (!current()) return true;
     const running = s.phase === "running";

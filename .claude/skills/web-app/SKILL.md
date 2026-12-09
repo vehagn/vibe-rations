@@ -333,7 +333,9 @@ just web-e2e       # those, then the page in headless Chromium (about 1.5 min)
   were, and draws them dark. These
   open the 3D explosion (`?example=explosion`): the 2D one is over at once on a server, which
   keeps no pace. `remote.test.mjs` checks what is retried, the backoff and,
-  against a fake server behind `fetch`, statuses that arrive out of date.
+  against a fake server behind `fetch` (which takes a resume or pause twice, as the server
+  does), statuses that arrive out of date, Run and Pause asked twice, Run on a run that has
+  ended, and a status saying anyone started the run the page set up.
 - `lib.mjs` has the helpers: `openPage`, `pageErrors`, `statusMark`, `waitStatus` (every
   status the page shows is logged, so wait for one that follows an action with
   `since: await statusMark(page)`; the page writes a status only when it changes, so wait for
@@ -427,8 +429,10 @@ util.js's `writeText` only when their text changes; the status dot's pulse stops
   `during: "init"` (or a worker that dies before `ready`, or the page's own WebAssembly not
   loading) shows "Could not start" instead, and disables what would ask for a set-up.
 - **remote.js doesn't cry wolf:** it sends run and pause to the server one after the other,
-  in the page's order; a 409 (the run already running, paused or ended, by another client
-  or by itself) is answered with the run's state on the server, not an error; and following
+  in the page's order; the server takes a resume of a running run, or a pause of a paused
+  one, as done (200, its status: another client's, or ours sent again through a dropped
+  connection), and a 409 (the run has ended, done or failed) is answered with the run's
+  state on the server, not an error; and following
   a run or an inversion goes on through a lost connection (fetch's `TypeError`, or 502–504
   from a gateway): it sends `reconnecting` (the page shows "Reconnecting…") and tries again
   after 0.5 s, doubling to every 10 s, until the server answers; any answer of the server's
