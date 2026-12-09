@@ -90,7 +90,8 @@ src/
                  runs, replayed from checkpoints; and its entries between chosen nodes, part
                  by part, from one Born run per column (`hessian_block`)
   memory.rs      a run planned from its configuration alone, without building it (preview):
-                 time step, warnings, the memory of each way of running it, the disk it fills
+                 time step, warnings, the memory of each way of running it (on the GPU too),
+                 the disk it fills
   model.rs       vp, vs, rho on the nodes: layers, .npy files (on disk or in memory), spheres
   solver.rs      fields, staggered material, the update kernels (bands of rows marching up),
                  free surface, PointOp
@@ -129,7 +130,8 @@ web/
   src/lib.rs     wasm-bindgen wrappers (Simulator, Inverter) over View and InversionView
   src/settings.rs the TOML read and edited for the page's form (toml_edit), the commands
                  that run it elsewhere (here, a Mac, the dev container, a run server, SSH
-                 and tmux; checked against cli::Cli), an inversion's start and truth, a
+                 and tmux, on the CPU or a GPU through CUDA or OpenCL; checked against
+                 cli::Cli), an inversion's start and truth, a
                  configuration in 2D and back, machine profiles and how long a run takes on
                  each, a bundle to take a run away (a store-only zip); native tests
   www/           the page: index.html, app.js (wiring), worker.js (the solver here),
@@ -276,6 +278,24 @@ examples/        annotated configurations; the marmousi2 ones need `just marmous
 Decisions and lessons, newest first. Add to them when you learn something the code
 doesn't show.
 
+- **The Plan tab plans gradients and inversions on the GPU** (2026-12-09, written for M4 on 2026-12-03). The command
+  builder (`web/src/settings.rs`) puts `--gpu`, `--gpu=cuda` or `--gpu=opencl` (`Gpu`, a
+  target's `gpu`; a saved `true` reads as `auto`, plan.js reads a saved `ssh-gpu` place as
+  SSH with any GPU) on gradient and invert lines as on run lines, and `--cpu` on
+  `invert --gpu` when asked; it invents no hosts, so `--worker` is not offered. It falls
+  back to the CPU, and says why, where main's code would refuse or not take the GPU: the dev
+  container, CUDA on a Mac, a gradient or inversion on a Mac's GPU (no doubles), a gradient
+  rebuilt backwards. `memory::Plan::gpu_gradient_bytes` counts what `cuda::gradient`
+  allocates; `cuda::Counting` (tests only) counts every device allocation of `cuda::Host`, and
+  the gradient's and the inversion's tests check the plan against it byte for byte (an
+  inversion holds one shot's gradient at a time). A real card's context, compiled kernels and
+  rounding of allocations, and what it reports free, can't be tested here. `estimate_time`
+  takes a gradient on the card at 5.0–6.1 of its forward runs' time (`GPU_GRADIENT_RUNS`:
+  the log's "Shots spread over workers and machines" and "Inversions on a GPU"), and
+  `invert --gpu --cpu` as the shots fall greedily with the CPU 4 times slower
+  (`shots::CPU_SLOWER`, now public); its tests contain the log's 5631 s (30 iterations),
+  622.8 s and 491.4 s (3 iterations, with `--cpu`) for Marmousi2's central part. A profile
+  without `doubles` (`apple-gpu`, the M1 Max's OpenCL figures) times gradients on its CPU.
 - **The studies are out of `tests/`** (`studies/`, 2026-12-08, after the review of the
   code's quality). Nineteen of the 23 files in `tests/` were studies, ignored tests that run
   experiments when asked, and `cargo test` built every one of them: 309 s of a test build on
@@ -360,8 +380,12 @@ doesn't show.
   (3) A redraw's flag is cleared after the tick it waits on, not before: with frames now
   synchronous, views that came in during the wait drew a second, identical frame.
   (4) **The page's traces are the command line's bit for bit** (`views.test.mjs`'s golden
-  test, `tiny.toml`, one thread: SIMD128 against AVX2, 0 apart); the test allows 1e-6 of the
-  peak (decision D6). (5) The gather's offsets run towards +x (or +y), as the section's axes
+  test, one thread: SIMD128 against AVX2, 0 apart in every component of `tiny.toml` and of
+  `golden.toml`, a 3D run with a free surface, layers meeting between nodes, an explosion and
+  a force and receivers between nodes); the test allows 1e-7 of each component's peak
+  (decision D6). Not 1e-6: a build with fused multiply-adds (`--fma`, through
+  `VIBE_RATIONS_BIN`) moves `tiny.toml`'s vz by only 3.9e-7, so vz alone at 1e-6 passed it;
+  at 1e-7 every component of `golden.toml` fails it (2.7e-7 to 4.6e-6). (5) The gather's offsets run towards +x (or +y), as the section's axes
   do, whichever end the receivers are listed from; receivers not evenly along one line keep
   their numbers. (6) Under AGC the precursors before the first arrival filled the gather at
   full colour: the RMS is floored at 1e-2 of the largest trace's.

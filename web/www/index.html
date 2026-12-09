@@ -383,9 +383,17 @@
                   <option value="devcontainer">The dev container</option>
                   <option value="server">A run server</option>
                   <option value="ssh">Over SSH, in tmux</option>
-                  <option value="ssh-gpu">Over SSH, on a GPU</option>
                 </select>
               </label>
+              <label class="field" id="plan-gpu-field">GPU
+                <select id="plan-gpu">
+                  <option value="none">None: the CPU</option>
+                  <option value="auto">Any (CUDA, else OpenCL)</option>
+                  <option value="cuda">NVIDIA (CUDA)</option>
+                  <option value="opencl">Any GPU (OpenCL)</option>
+                </select>
+              </label>
+              <label class="check-line wide" id="plan-cpu-field"><input id="plan-cpu" type="checkbox"> The CPU takes shots too, beside the GPU (--cpu)</label>
               <label class="field wide" id="plan-host-field">Machine
                 <input id="command-target" spellcheck="false" autocomplete="off" placeholder="user@host, or the server's URL">
               </label>

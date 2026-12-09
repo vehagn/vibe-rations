@@ -334,8 +334,8 @@ impl Pace {
 
 /// How many times longer a CPU is taken to be than a device over a shot, until it is timed:
 /// gauss's six cores against its GTX 1080 took 4.0 times as long over Marmousi2's gradients
-/// and forward runs.
-const CPU_SLOWER: f64 = 4.0;
+/// and forward runs. The Plan tab times `invert --gpu --cpu` by it too.
+pub const CPU_SLOWER: f64 = 4.0;
 
 /// Which shots the workers have taken, shared between their threads.
 struct Board {

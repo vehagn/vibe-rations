@@ -73,13 +73,17 @@ export const editConfig = (text, edits) => wasm.editConfig(text, JSON.stringify(
 /// script}] in order: `group` is "prepare", "plan", "run", "follow" or "fetch"; `script` says
 /// whether it belongs in a script of them (run.sh: not watching by hand, nor a tunnel that
 /// waits for Ctrl-C); `command` is for bash or zsh. `input`: {file, mode ("run", "shots",
-/// {kind: "gradient", strategy, observed, balance} or {kind: "invert", reconstruct, observed}),
-/// target ("here", "mac", "devcontainer", "server", "ssh", or {kind, host, port, gpu,
-/// gpu_memory, ram, cores, dir}), threads, out, quiet, keep_awake, run (a run already on the
-/// server, to follow and fetch), files (modelFiles(text), to copy over SSH), truth (a synthetic
-/// inversion's true model, whose traces it observes), plan (plan()'s, to warn of more memory
-/// than the target's ram or gpu_memory)}. --gpu, --shots, gradients and inversions go to a
-/// server over SSH, in tmux; a server's --threads goes on the line that starts it.
+/// {kind: "gradient", strategy, observed, balance} or {kind: "invert", reconstruct, observed,
+/// cpu (the CPU takes shots beside the GPU, --cpu)}), target ("here", "mac", "devcontainer",
+/// "server", "ssh", or {kind, host, port, gpu ("auto", "cuda", "opencl" or "none"; true is
+/// "auto"), gpu_memory, ram, cores, dir}), threads, out, quiet, keep_awake, run (a run already
+/// on the server, to follow and fetch), files (modelFiles(text), to copy over SSH), truth (a
+/// synthetic inversion's true model, whose traces it observes), plan (plan()'s, to warn of more
+/// memory than the target's ram or gpu_memory)}. A GPU steps forward runs, gradients that replay
+/// checkpoints and inversions (--gpu, --gpu=cuda, --gpu=opencl); a run step's warning says
+/// where it can't (a Mac's GPU takes forward runs only, the dev container has none). --gpu,
+/// --shots, gradients and inversions go to a server over SSH, in tmux; a server's --threads
+/// goes on the line that starts it.
 export const commands = (input) => JSON.parse(wasm.commands(JSON.stringify(input)));
 
 /// The steps commands(input) gives, as a script for bash to paste where the configuration is:
@@ -133,14 +137,15 @@ export const modelFiles = (text) => wasm.Simulator.modelFiles(text);
 /// points_per_wavelength, min_points_per_wavelength, max_frequency, dominant_frequency,
 /// slowest_wave, vp_max, cell_updates, sources, receivers, components, warnings, memory: {run,
 /// shot, gradient: {checkpoints, reconstruct, surface (null where the run refuses it),
-/// surface_refused (why, or null)}, invert: null or {reconstruct, checkpoints, reconstructs,
-/// shots, iterations, stages, receiver_runs, hessian_probes, unknowns}, invert_refused (why
-/// `invert` refuses the [inversion] there is, or null), gpu_device}, disk: {traces, gathers,
-/// snapshots: [{field, plane, index, format, count, bytes}], run_json, model, total}}; each
-/// memory is {parts, resident, peak} in bytes. `files` holds the model files it names, as
-/// [name, bytes] pairs (a Map will do), bytes a Uint8Array. On the page's own thread, so it
-/// answers while the solver is busy and in server mode; the files stay in WebAssembly for the
-/// plans after (`held`). Throws if the configuration can't run, in set-up's words, or a model
+/// surface_refused (why, or null), gpu_device (gradient --gpu's bytes on the card)}, invert:
+/// null or {reconstruct, checkpoints, reconstructs, shots, iterations, stages, receiver_runs,
+/// hessian_probes, unknowns, gpu_device (invert --gpu's, a shot at a time)}, invert_refused
+/// (why `invert` refuses the [inversion] there is, or null), gpu_device (run --gpu's)}, disk:
+/// {traces, gathers, snapshots: [{field, plane, index, format, count, bytes}], run_json, model,
+/// total}}; each memory is {parts, resident, peak} in bytes. `files` holds the model files it
+/// names, as [name, bytes] pairs (a Map will do), bytes a Uint8Array. On the page's own thread,
+/// so it answers while the solver is busy and in server mode; the files stay in WebAssembly for
+/// the plans after (`held`). Throws if the configuration can't run, in set-up's words, or a model
 /// file is missing, naming it, or it is too large for the page's WebAssembly (`guarded`).
 export function plan(text, files = []) {
   return JSON.parse(guarded(() => wasm.plan(text, held(files))));
@@ -154,8 +159,9 @@ export const browserMemory = (plan) => JSON.parse(wasm.browserMemory(JSON.string
 
 /// The machines a run can be planned for, as measured: [{id, name, kind ("browser", "cpu" or
 /// "gpu"), speed: [slowest, fastest] in Mcell/s at stencil order `order`, cores, ram and
-/// gpu_memory in bytes (or null), host_speed (a GPU's CPU, which steps gradients and
-/// inversions), source}]. Ids: browser-1, browser, devcontainer, apple-laptop, workstation, gpu.
+/// gpu_memory in bytes (or null), host_speed (a GPU's CPU, which steps what the GPU doesn't),
+/// doubles (whether a GPU makes gradients: Apple's has no double precision), source}]. Ids:
+/// browser-1, browser, devcontainer, apple-laptop, workstation, gpu, apple-gpu.
 export const profiles = () => JSON.parse(wasm.profiles());
 
 /// How long a way of running the planned run takes on a machine: {low, high} in seconds, `text`

@@ -67,6 +67,9 @@ test("commands are {group, what, command, script} steps, with odd file names quo
   const gpu = JSON.parse(wasm.commands(JSON.stringify({ file: "a.toml", target: { kind: "server", host: "me@box", gpu: true } })));
   assert.ok(gpu.some((s) => s.command.includes("tmux new -d") && s.command.includes("--gpu")), JSON.stringify(gpu));
   assert.ok(!gpu.some((s) => s.command.includes("--remote")));
+  // An inversion on the GPU, through OpenCL, the CPU taking shots beside it.
+  const opencl = JSON.parse(wasm.commands(JSON.stringify({ file: "a.toml", mode: { kind: "invert", cpu: true }, target: { kind: "ssh", gpu: "opencl" } })));
+  assert.ok(opencl.some((s) => s.command.includes("vibe-rations invert --gpu=opencl --cpu --out out/a a.toml")), JSON.stringify(opencl));
   assert.throws(() => wasm.commands("not JSON"), /JSON/);
 });
 
@@ -359,7 +362,7 @@ test("plan gives a run's plan, allocating nothing, in memory::Preview's shape", 
     assert.deepEqual(p.warnings, []);
     assert.deepEqual(p.components, ["vx", "vz"]);
     assert.deepEqual(Object.keys(p.memory).sort(), ["gpu_device", "gradient", "invert", "invert_refused", "run", "shot"]);
-    assert.deepEqual(Object.keys(p.memory.gradient).sort(), ["checkpoints", "reconstruct", "surface", "surface_refused"]);
+    assert.deepEqual(Object.keys(p.memory.gradient).sort(), ["checkpoints", "gpu_device", "reconstruct", "surface", "surface_refused"]);
     assert.equal(p.memory.gradient.surface_refused, null);
     assert.equal(p.memory.invert_refused, null);
     for (const m of [p.memory.run, p.memory.shot, p.memory.gradient.checkpoints, p.memory.gradient.reconstruct, p.memory.gradient.surface]) {
@@ -370,6 +373,8 @@ test("plan gives a run's plan, allocating nothing, in memory::Preview's shape", 
     assert.ok(p.memory.gradient.checkpoints.peak > p.memory.gradient.reconstruct.peak);
     assert.equal(p.memory.invert, null);
     assert.ok(p.memory.gpu_device > 17 * 4 * p.nodes.padded);
+    // A gradient on the card holds two solvers' wavefields and the strains it correlates.
+    assert.ok(p.memory.gradient.gpu_device > 2 * p.memory.gpu_device);
     assert.deepEqual(Object.keys(p.disk).sort(), ["gathers", "model", "run_json", "snapshots", "total", "traces"]);
     assert.deepEqual(p.disk.snapshots.map((f) => Object.keys(f).sort()), [["bytes", "count", "field", "format", "index", "plane"]]);
     assert.deepEqual(
@@ -380,9 +385,13 @@ test("plan gives a run's plan, allocating nothing, in memory::Preview's shape", 
     // An inversion's both ways, with its size.
     const inversion = JSON.parse(wasm.plan(example("sphere-inversion.toml"), files)).memory.invert;
     assert.deepEqual(Object.keys(inversion).sort(), [
-      "checkpoints", "hessian_probes", "iterations", "receiver_runs", "reconstruct", "reconstructs", "shots", "stages", "unknowns",
+      "checkpoints", "gpu_device", "hessian_probes", "iterations", "receiver_runs", "reconstruct", "reconstructs", "shots", "stages",
+      "unknowns",
     ]);
     assert.deepEqual([inversion.shots, inversion.iterations, inversion.stages, inversion.reconstructs], [2, 5, 1, true]);
+    // On a card, a shot at a time: as much as one shot's gradient, less than two.
+    const shotGradient = JSON.parse(wasm.plan(example("sphere-inversion.toml"), files)).memory.gradient.gpu_device;
+    assert.ok(inversion.gpu_device > 0 && inversion.gpu_device < shotGradient, `${inversion.gpu_device} ${shotGradient}`);
 
     // Far beyond the browser, and beyond 32 bits of nodes: counted, not wrapped round.
     const huge = JSON.parse(wasm.plan(explosion.replace("[101, 101, 67]", "[2000, 2000, 2000]"), files));
@@ -416,10 +425,10 @@ test("profiles and estimateTime give a time range in the shapes the page reads",
   const profiles = JSON.parse(wasm.profiles());
   assert.deepEqual(
     profiles.map((p) => p.id),
-    ["browser-1", "browser", "devcontainer", "apple-laptop", "workstation", "gpu"],
+    ["browser-1", "browser", "devcontainer", "apple-laptop", "workstation", "gpu", "apple-gpu"],
   );
   for (const p of profiles) {
-    assert.deepEqual(Object.keys(p).sort(), ["cores", "gpu_memory", "host_speed", "id", "kind", "name", "order", "ram", "source", "speed"]);
+    assert.deepEqual(Object.keys(p).sort(), ["cores", "doubles", "gpu_memory", "host_speed", "id", "kind", "name", "order", "ram", "source", "speed"]);
     assert.ok(p.speed[0] > 0 && p.speed[0] <= p.speed[1], p.id);
   }
   const files = new wasm.ModelFiles();
@@ -438,6 +447,15 @@ test("profiles and estimateTime give a time range in the shapes the page reads",
     assert.match(inv.text, /^(about )?[0-9]+(–[0-9]+)? (s|min|h)|[0-9] (s|min|h) – [0-9]/);
     assert.doesNotMatch(inv.text, /\b([6-9][0-9]|[0-9]{3,}) min/);
     assert.throws(() => wasm.estimateTime(plan, JSON.stringify("fly"), "gpu", false), /run, shots, gradient or invert/);
+    // On a GPU the inversion steps there, its gradients slower against its forward runs than a
+    // CPU's; with --cpu the CPU takes shots too.
+    const gpu = (mode) => JSON.parse(wasm.estimateTime(plan, JSON.stringify(mode), "gpu", false));
+    const onCard = gpu({ kind: "invert" });
+    assert.ok(onCard.equivalents[1] > inv.equivalents[1], JSON.stringify(onCard));
+    assert.ok(onCard.notes.some((n) => n.startsWith("a gradient on the GPU takes")), JSON.stringify(onCard.notes));
+    const beside = gpu({ kind: "invert", cpu: true });
+    assert.equal(beside.high, onCard.high, "two shots: the GPU takes both");
+    assert.ok(beside.notes.includes("--cpu: the GPU takes all 2 shots, since the CPU, 4 times slower as measured, would end a round later"), JSON.stringify(beside.notes));
   } finally {
     files.free();
   }
