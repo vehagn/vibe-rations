@@ -400,8 +400,11 @@ const on = {
     fwi.savedModel(message);
   },
   /// A run deleted from the server (its list's Delete). The one on the screen gone, the
-  /// configuration it was of is set up afresh, as a run of its own.
+  /// configuration it was of is set up afresh, as a run of its own. Its Delete, about to be
+  /// hidden with what is under the list, gives the focus to the list rather than to the page,
+  /// where a keyboard's place is lost (and Space runs the run set up afresh).
   deleted({ id }) {
+    if ($("#server-run").contains(document.activeElement)) $("#server-runs").focus();
     if (id === state.inversionId) {
       state.inversionId = null;
       fwi.showStatus({ status: null, running: false, cleared: true });

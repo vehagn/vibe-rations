@@ -373,9 +373,12 @@ test("a finished run whose wavefield the server let go shows its results only, i
         return dialog.accept();
       });
       mark = await lib.statusMark(page);
-      await page.click("#server-run-delete");
+      await page.focus("#server-run-delete");
+      await page.keyboard.press("Enter");
       await lib.waitStatus(page, "Ready to run", { since: mark });
       assert.match(question, /^Delete the run “tiny” and all its results from the server\?/);
+      // From the keyboard, the place kept: the list, not the page.
+      assert.equal(await page.evaluate(() => document.activeElement.id), "server-runs");
       assert.equal((await api("GET", `api/runs/${done.id}`, other.url)).status, 404);
       const again = await newest(other.url);
       assert.notEqual(again.id, done.id);

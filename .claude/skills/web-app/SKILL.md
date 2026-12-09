@@ -86,7 +86,8 @@ solver…". Check:
   measurement to fit the select (on a 360 px phone too, and again when it is resized), shows
   the run the page is on, and a finished run attached shows `#server-run`: a note when it is
   results only, its output files as links (`GET …/outputs/PATH`) and **Delete this run…**,
-  which asks first (`confirm`) and then sends `delete`;
+  which asks first (`confirm`) and then sends `delete`, and leaves the focus on the list
+  (hidden with the panel, its button would leave it on the page);
 - the status line says "Solver ready" and **Threads** shows the core count (1 means the page
   isn't cross-origin isolated, or `?threads=1`);
 - Run produces wavefronts in the section and a gather filling in; there are no console errors;
@@ -356,8 +357,8 @@ just web-e2e       # those, then the page in headless Chromium (about 1.5 min)
   server) attaches, while the model under the page's own run is held on its way (that run
   is forgotten once it is in, so no 404), with its step count and no pictures asked for,
   downloads its traces and files as the server has them (the same bytes), and is deleted
-  only once the dialog is accepted (dismissed, it stays), after which the page sets its
-  configuration up again.
+  only once the dialog is accepted (dismissed, it stays; accepted from the keyboard, the
+  focus goes to the list), after which the page sets its configuration up again.
   `remote.test.mjs` checks what is retried, the backoff and,
   against a fake server behind `fetch` (which takes a resume or pause twice, as the server
   does), statuses that arrive out of date, Run and Pause asked twice, Run on a run that has
