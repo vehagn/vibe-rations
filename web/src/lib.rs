@@ -123,7 +123,7 @@ impl SectionValues {
 }
 
 /// The model under a section (`Simulator.underlay`): the shade its picture is drawn over,
-/// and vp, on the same nodes.
+/// and vp, vs and ρ, on the same nodes.
 #[wasm_bindgen]
 pub struct Underlay(std::sync::Arc<view::Underlay>);
 
@@ -147,6 +147,16 @@ impl Underlay {
     /// vp at each node, m/s: a copy, as a Float32Array.
     pub fn vp(&self) -> Vec<f32> {
         self.0.vp.clone()
+    }
+
+    /// vs at each node, m/s: a copy, as a Float32Array.
+    pub fn vs(&self) -> Vec<f32> {
+        self.0.vs.clone()
+    }
+
+    /// ρ at each node, kg/m³: a copy, as a Float32Array.
+    pub fn rho(&self) -> Vec<f32> {
+        self.0.rho.clone()
     }
 }
 
@@ -756,6 +766,26 @@ pub fn colour_section(
     Ok(Frame(view::colour_section(&slice, shade, clip, map)))
 }
 
+/// A model's section, `width` × `height` values of one parameter, coloured as an inversion's
+/// pictures colour a model (viridis from `lo` to `hi`) and scaled up for the screen
+/// ([`view::colour_model`]): the CPU's model view where WebGL2 isn't.
+#[wasm_bindgen(js_name = colourModel)]
+pub fn colour_model(
+    values: Vec<f32>,
+    width: usize,
+    height: usize,
+    lo: f32,
+    hi: f32,
+) -> Result<Frame, JsError> {
+    ensure_shape(values.len(), values.len(), width, height).map_err(js)?;
+    let slice = view::Slice {
+        width,
+        height,
+        values,
+    };
+    Ok(Frame(view::colour_model(&slice, lo, hi)))
+}
+
 fn ensure_shape(values: usize, shade: usize, width: usize, height: usize) -> Result<()> {
     ensure!(
         width > 0 && height > 0 && values == width * height,
@@ -794,12 +824,16 @@ pub fn colour_maps() -> String {
 }
 
 /// The 256 colours of the map `name`, from -1 to +1, as RGBA bytes (1024): for drawing its
-/// colour bar, or as a texture.
+/// colour bar, or as a texture. `model` is a model's sequential scale (viridis, as an
+/// inversion's pictures of models have it) from its least value (-1) to its largest (+1).
 #[wasm_bindgen]
 pub fn lut(name: &str) -> Result<Vec<u8>, JsError> {
-    let map = image::Map::parse(name).map_err(js)?;
-    Ok(map
-        .lut()
+    let colours = if name == "model" {
+        image::sequential_lut()
+    } else {
+        image::Map::parse(name).map_err(js)?.lut()
+    };
+    Ok(colours
         .iter()
         .flat_map(|&[r, g, b]| [r, g, b, 255])
         .collect())
@@ -976,6 +1010,32 @@ mod tests {
         count = 5
     "#;
 
+    /// The model view's colours: the shader's lookup in `lut("model")` (the entry nearest
+    /// (v - lo) / (hi - lo) of 255) is within a unit of rounding of what an inversion's
+    /// picture gives each value, which `colourModel` draws on the CPU.
+    #[test]
+    fn the_models_lookup_is_the_inversions_viridis() {
+        let table = lut("model").ok().unwrap();
+        assert_eq!(table.len(), 1024);
+        let (lo, hi) = (1500.0f32, 4500.0f32);
+        let values: Vec<f32> = (0..=600)
+            .map(|i| lo + (hi - lo) * i as f32 / 600.0)
+            .collect();
+        let mut frame = colour_model(values.clone(), values.len(), 1, lo, hi)
+            .ok()
+            .unwrap();
+        // One row of nodes stays one pixel high and is scaled up along its length only.
+        assert_eq!((frame.width(), frame.height()), (values.len(), 1));
+        let rgba = frame.take_rgba();
+        for (n, v) in values.iter().enumerate() {
+            let i = (((v - lo) / (hi - lo)) * 255.0).round() as usize;
+            for c in 0..3 {
+                let (a, b) = (table[4 * i + c] as i32, rgba[4 * n + c] as i32);
+                assert!((a - b).abs() <= 2, "{v}: channel {c} {a} against {b}");
+            }
+        }
+    }
+
     /// What the page colours itself (a section's values over its model's shade) is what the
     /// solver would have drawn, and the traces are the run's.
     #[test]
@@ -992,6 +1052,8 @@ mod tests {
             let (w, h, clip) = (values.width(), values.height(), values.clip());
             assert_eq!((underlay.width(), underlay.height()), (w, h));
             assert_eq!(underlay.vp(), vec![2000.0; w * h]);
+            assert_eq!(underlay.vs(), vec![1000.0; w * h]);
+            assert_eq!(underlay.rho(), vec![2000.0; w * h]);
             let shade = underlay.shade();
             let mut coloured = colour_section(values.take_values(), w, h, &shade, clip / 2.0, map)
                 .ok()

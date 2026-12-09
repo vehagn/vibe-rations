@@ -289,7 +289,7 @@ test("a Simulator sets up, steps and draws; one too big is refused", () => {
         assert.equal(sim.peak > 0, true);
         const [w, h, clip, v, shade] = [values.width, values.height, values.clip, values.take_values(), underlay.shade()];
         assert.ok(v instanceof Float32Array && v.length === w * h && shade.length === w * h);
-        assert.equal(underlay.vp().length, w * h);
+        for (const p of ["vp", "vs", "rho"]) assert.equal(underlay[p]().length, w * h, p);
         for (const map of ["classic", "dark", "grey"]) {
           const ours = wasm.colourSection(v, w, h, shade, clip / 4, map);
           const theirs = sim.section("vz", "xz", 20, 4, map);

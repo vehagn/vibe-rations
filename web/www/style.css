@@ -949,6 +949,19 @@ button.loop[aria-pressed="true"] {
   border-radius: 2px;
 }
 
+/* The model's lines, as the picture draws them: an interface solid, a layer's edge dashed. */
+.key .swatch.line {
+  width: 16px;
+  height: 0;
+  border: 0;
+  border-radius: 0;
+  border-top: 2px solid var(--ink);
+}
+
+.key .swatch.line.dashed {
+  border-top-style: dashed;
+}
+
 footer {
   padding: 4px 20px 20px;
   color: var(--muted);

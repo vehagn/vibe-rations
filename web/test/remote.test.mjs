@@ -3,7 +3,7 @@
 
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { RemoteSolver, backoff, transient } from "../www/remote.js";
+import { RemoteSolver, backoff, transient, underlayOf } from "../www/remote.js";
 
 test("a lost connection is worth trying again; the server's own answers are not", () => {
   // fetch's failure for want of a connection, and a tunnel's or proxy's gateway errors.
@@ -357,4 +357,18 @@ test("a 3D view's frame from a server has |v| in the volume when it shows it, an
   } finally {
     fake.close();
   }
+});
+
+test("the model under a section comes as its shade, vp, vs and ρ; an older server's as shade and vp", () => {
+  const all = Float32Array.from({ length: 16 }, (_, i) => i);
+  const u = underlayOf("xz 3", 2, 2, all);
+  assert.deepEqual([u.key, u.width, u.height], ["xz 3", 2, 2]);
+  assert.deepEqual([u.shade, u.vp, u.vs, u.rho].map((a) => [...a]), [
+    [0, 1, 2, 3],
+    [4, 5, 6, 7],
+    [8, 9, 10, 11],
+    [12, 13, 14, 15],
+  ]);
+  const old = underlayOf("xz 3", 2, 2, all.slice(0, 8));
+  assert.deepEqual([[...old.shade], [...old.vp], old.vs, old.rho], [[0, 1, 2, 3], [4, 5, 6, 7], null, null]);
 });

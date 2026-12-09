@@ -91,7 +91,25 @@
             <label class="check-line spaced" title="Off: progress only, which leaves more of the machine to the run, and runs a small one flat out">
               <input id="live" type="checkbox" checked> Live pictures
             </label>
+            <!-- The wavefield over the model's shade, the model itself in viridis, or the
+                 wavefield with the model's interfaces outlined. -->
             <div class="field">
+              Picture
+              <div id="pictures" class="segmented" role="radiogroup" aria-label="Picture">
+                <label title="The wavefield, over the model in shades of grey"><input type="radio" name="picture" value="wavefield" checked><span>Wavefield</span></label>
+                <label title="The model itself, its interfaces outlined, the absorbing layers' edges dashed"><input type="radio" name="picture" value="model"><span>Model</span></label>
+                <label title="The wavefield, with the model's interfaces outlined"><input type="radio" name="picture" value="both"><span>Both</span></label>
+              </div>
+            </div>
+            <div id="parameter-field" class="field" hidden>
+              Parameter
+              <div class="segmented" role="radiogroup" aria-label="Parameter">
+                <label title="P-wave speed"><input type="radio" name="model-parameter" value="vp" checked><span>vp</span></label>
+                <label title="S-wave speed"><input type="radio" name="model-parameter" value="vs"><span>vs</span></label>
+                <label title="Density"><input type="radio" name="model-parameter" value="rho"><span>ρ</span></label>
+              </div>
+            </div>
+            <div id="field-field" class="field">
               Field
               <div class="segmented" role="radiogroup" aria-label="Field">
                 <label><input type="radio" name="field" value="vx"><span>vx</span></label>
@@ -119,7 +137,7 @@
             <!-- In 3D: what the box shows, and where each slice is, the point all three go
                  through. -->
             <div id="slices-field" class="slices" hidden>
-              <div class="field">
+              <div id="box-show-field" class="field">
                 Show
                 <div id="box-show" class="segmented" role="radiogroup" aria-label="What the box shows">
                   <label title="The three slices, the field chosen above on each"><input type="radio" name="show" value="slices" checked><span>Slices</span></label>

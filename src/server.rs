@@ -38,7 +38,8 @@
 //!                                         f32 row by row from the top, with X-Width,
 //!                                         X-Height and X-Clip (the scale at gain 1)
 //! GET    /api/runs/ID/underlay?plane=P&index=I   the model under that section: its shade,
-//!                                         then vp, f32 as above, X-Width and X-Height
+//!                                         then vp, vs and ρ, f32 as above, X-Width and
+//!                                         X-Height
 //! GET    /api/runs/ID/volume?blocks=B     |v| over the grid in at most B blocks
 //!                                         (View::volume): a byte a block, x fastest,
 //!                                         with X-Width, X-Height and X-Depth (blocks
@@ -794,7 +795,9 @@ fn route(
             let plane = query.get("plane").map_or("xz", String::as_str);
             let u = view.underlay(plane, index)?;
             let mut body = f32_bytes(&u.shade);
-            body.extend(f32_bytes(&u.vp));
+            for values in [&u.vp, &u.vs, &u.rho] {
+                body.extend(f32_bytes(values));
+            }
             Ok(Reply::Bytes(
                 F32,
                 body,

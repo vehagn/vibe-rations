@@ -92,7 +92,8 @@ fail the same way; a real browser doesn't.
   lock in server.rs.
 - **The page asks for values, not pictures** (since M4): `section?…&format=f32` (the
   section's values on the nodes, `X-Width`, `X-Height`, `X-Clip`), `underlay?plane&index`
-  (the model under it, shade then vp, once per plane and position for a run) and
+  (the model under it, shade then vp, vs and ρ, once per plane and position for a run;
+  remote.js's `underlayOf` takes an older server's shade and vp alone) and
   `gather?component&format=f32&from=F` (each trace's samples from `F` to `X-Recorded`, so
   remote.js fetches only what is new, and everything again once the run ends, when the
   time-dispersion transform has changed every sample). Little-endian floats, as every

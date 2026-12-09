@@ -65,6 +65,8 @@
  * @property {Float32Array} shade 1 over the slowest rock, darker over faster rock and in the
  *   absorbing layers (snapshot.rs).
  * @property {Float32Array} vp m/s.
+ * @property {Float32Array | null} vs m/s (null from a server that doesn't send it).
+ * @property {Float32Array | null} rho kg/m³ (likewise).
  */
 
 /**

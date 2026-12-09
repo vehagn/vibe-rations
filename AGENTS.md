@@ -140,9 +140,10 @@ web/
                  messages' types, JSDoc), config.js (settings.rs on the page's thread),
                  form.js, plan.js (the Plan tab), fwi.js, plot.js, field-view.js (sections
                  coloured from the solver's values, WebGL2 or the CPU; the 3D view's box),
-                 box.js (the box's camera, projection, axes and picking), gather.js (the
-                 gather drawn from the traces), replay.js (the run's sections, to go back
-                 through), util.js, style.css
+                 box.js (the box's camera, projection, axes and picking), model-view.js
+                 (the model under a section as a picture, its interfaces outlined),
+                 gather.js (the gather drawn from the traces), replay.js (the run's
+                 sections, to go back through), util.js, style.css
   build.sh       builds web/dist: single-threaded and threaded WebAssembly, page, examples
   sws.toml       static-web-server settings, with the cross-origin isolation headers
   e2e/           the built page in headless Chromium (Playwright, node:test), and serve.mjs,
@@ -277,6 +278,23 @@ examples/        annotated configurations; the marmousi2 ones need `just marmous
 
 Decisions and lessons, newest first. Add to them when you learn something the code
 doesn't show.
+
+- **The model view** (the section's Picture: Wavefield, Model, Both; `web/www/model-view.js`,
+  2026-12-09; the `web-app` skill). The solver sends vs and ρ with vp under each section
+  (`view::Underlay`), and the page draws the model in viridis over the whole model's range
+  and outlines the interfaces it finds in them. Things that mattered: (1) **interfaces from
+  the nodes, not the configuration**: a line goes between two nodes whose jump (the largest
+  of vp's, vs's and ρ's over their ranges) is at least 2% and larger than the jumps beside it
+  along the same row or column, so it is where the grid has the interface, a staircase on a
+  dip, and a band-limited interface's side lobes, a smooth gradient or a cell-averaged node
+  give one line or none. Files and spheres need no code of their own. (2) The model goes
+  through the wavefield's shader with a `centre` (0 for a wavefield, so its pictures are the
+  same bits) and a linear scale in `lut("model")`, 256 colours of `image::sequential`, which
+  is within 2 of 255 of `sequential_rgba`'s; the CPU's fallback is `view::colour_model`, an
+  inversion's model picture exactly. (3) A water-on-rock-like contrast (compliance ratio
+  above 3.7) is cell-averaged, and the averaged node's two jumps aren't equal (vp from
+  averaged moduli isn't vp's mean), so the line falls on whichever is larger: half a node
+  either side of an interface on a node.
 
 - **The Plan tab plans gradients and inversions on the GPU** (2026-12-09, written for M4 on 2026-12-03). The command
   builder (`web/src/settings.rs`) puts `--gpu`, `--gpu=cuda` or `--gpu=opencl` (`Gpu`, a

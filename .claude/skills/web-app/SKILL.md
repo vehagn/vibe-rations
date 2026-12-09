@@ -403,11 +403,13 @@ util.js's `writeText` only when their text changes; the status dot's pulse stops
   (bytes, `View::volume`; with `show` "volume" no slices, and the frame's `clip` is the
   volume's), the models
   under them that the frame before didn't show, `underlays: [{key, width, height, shade,
-  vp}]` (the page keeps the last few by `key`, "xz 3", and touches those shown each frame) and
+  vp, vs, rho}]` (vs and rho null from a server older than the model view; the page keeps the last few by `key`, "xz 3", and touches those shown each frame) and
   the `gather`'s traces `{component, receivers, samples, recorded, values}`, its arrays
   transferred, with the `view` they are of (the page's replay keeps one view's sections, and
   values of the old view still on their way after a change mustn't open the new one's).
-  `view` carries `{field, plane, index, at, show, gather}` only (`plane` "3d" with `at`, the
+  `view` carries `{field, plane, index, at, show, gather}` only (the picture, Wavefield,
+  Model or Both, and the model's parameter are the page's; `show` is "slices" while a 3D
+  view shows the model, app.js's `boxShows`; `plane` "3d" with `at`, the
   node (i, j, k) the slices go through: yz at x node i, xz at y node j, xy at z node k, and
   `show`, "slices", "both" or "volume"; scheduler.js's `cuts`, `showsVolume` and `gathered`,
   which remote.js shares): **the gain, the colour map and the box's
@@ -501,6 +503,27 @@ util.js's `writeText` only when their text changes; the status dot's pulse stops
   leaves the canvas, on a laptop and a phone). Sources and receivers are drawn over the
   picture, faint where a slice is in front of them. No CPU fallback: without WebGL2 the
   option is hidden, and a draw that fails goes back to the x–z plane and says why.
+- **The model view** (`#pictures`: Wavefield, Model, Both; `state.view.picture` and
+  `parameter`, the page's alone; `model-view.js`). Model draws the underlay's vp, vs or ρ
+  (`#parameter-field`, in the Field's place) through the section's shader with `centre` its
+  range's middle and `clip` half its width, linear, in `lut("model")`, viridis
+  (`image::sequential_lut`, an inversion's model pictures' colours; on the CPU config.js's
+  `colourModel`, `view::colour_model`, the same picture as `Pictures::section`'s model). The
+  range is the whole model's (`info.vp_range` and the rest), so slices and planes compare.
+  Model and Both outline the interfaces (`interfaces`): between two nodes whose jump, the
+  largest of vp's, vs's and ρ's over their ranges, is at least `JUMP` (2%) and larger than
+  the jumps beside it along the row or column (the first of two equal), drawn along the cell
+  boundary halfway between them, runs of them merged: so a band-limited interface's side
+  lobes, a gradient and cell-averaged nodes draw one line or none, and the lines are where
+  the grid has the interfaces, steps and all. In 2D plot.js's `overlay` strokes them over the
+  picture, under the marks, in `--ink` on a halo of `--panel` (`strokeSegments`), and Model
+  dashes the absorbing layers' inner edges (`layerEdges`, from `info.layers`, [lo, hi] nodes a
+  axis: `View::info`); in 3D they are GL lines on the slices (`onSlice`, `scene.lines`),
+  drawn after the slices, which are pushed back, so slices in front hide them. A 3D view
+  showing the model shows slices only (no |v|, no Show), and asks for them if it showed |v|
+  alone; nothing else in the picture's choice posts anything. The readout adds vs and ρ, the
+  key the lines, and Model's key drops the shade's entries. `model.test.mjs` checks the
+  colours, the lines, the CPU's picture and what is posted.
 - **|v| in the volume** (`#box-show`: Slices, Slices + |v|, |v|; `view.show`). The solver
   sends the particle speed over the whole grid, layers included, as a byte a block
   (`View::volume`): each block of stride³ nodes' largest |v| (a value per block would alias

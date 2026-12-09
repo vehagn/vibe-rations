@@ -4,7 +4,7 @@ use std::path::Path;
 
 use anyhow::Result;
 
-use crate::config::PlaneKind;
+use crate::config::{Parameter, PlaneKind};
 use crate::image::{Section, write_section};
 use crate::npy;
 use crate::receiver::Component;
@@ -253,10 +253,16 @@ pub fn node_values(
     (shape, values)
 }
 
-/// The model's vp on the nodes of `plane` through node `index`, as [`node_values`] lays them
-/// out: what a section's picture is drawn over.
-pub fn node_vp(solver: &Solver, plane: PlaneKind, index: usize) -> Vec<f32> {
+/// The model's `parameter` (vp, vs or ρ) on the nodes of `plane` through node `index`, as
+/// [`node_values`] lays them out: what a section's picture is drawn over.
+pub fn node_parameter(
+    solver: &Solver,
+    plane: PlaneKind,
+    index: usize,
+    parameter: Parameter,
+) -> Vec<f32> {
     let g = solver.grid();
+    let values = solver.model().values(parameter);
     let (_, nodes) = Snapshot {
         component: Component::Vz,
         plane,
@@ -269,7 +275,7 @@ pub fn node_vp(solver: &Solver, plane: PlaneKind, index: usize) -> Vec<f32> {
     .nodes(solver);
     nodes
         .iter()
-        .map(|&[i, j, k]| solver.model().vp[g.interior_idx(i, j, k)])
+        .map(|&[i, j, k]| values[g.interior_idx(i, j, k)])
         .collect()
 }
 
@@ -405,13 +411,15 @@ mod tests {
         }
     }
 
-    /// The model under a section: vp at each node, and the shade a capture has.
+    /// The model under a section: each parameter at each node, and the shade a capture has.
     #[test]
-    fn node_vp_and_shade_follow_the_capture() {
+    fn node_parameters_and_shade_follow_the_capture() {
         let g = Grid::new([9, 8, 10], [10.0; 3]);
         let mut s = testing::solver(g, 3, true);
-        for (m, v) in s.model_mut().vp.iter_mut().enumerate() {
-            *v = 2000.0 + m as f32;
+        for (p, base) in Parameter::ALL.into_iter().zip([2000.0, 1000.0, 1500.0]) {
+            for (m, v) in s.model_mut().values_mut(p).iter_mut().enumerate() {
+                *v = base + m as f32;
+            }
         }
         let snap = snapshot(PlaneKind::Xz, 3);
         let capture = snap.capture(&s);
@@ -419,9 +427,15 @@ mod tests {
             node_shade(&s, PlaneKind::Xz, 3, s.model().vp_range()),
             capture.shade
         );
-        let vp = node_vp(&s, PlaneKind::Xz, 3);
-        // Row 2 (z = 2), column 5 (x = 5) of the section through y = 3.
-        assert_eq!(vp[2 * 9 + 5], 2000.0 + g.interior_idx(5, 3, 2) as f32);
+        for (p, base) in Parameter::ALL.into_iter().zip([2000.0, 1000.0, 1500.0]) {
+            let values = node_parameter(&s, PlaneKind::Xz, 3, p);
+            // Row 2 (z = 2), column 5 (x = 5) of the section through y = 3.
+            assert_eq!(
+                values[2 * 9 + 5],
+                base + g.interior_idx(5, 3, 2) as f32,
+                "{p:?}"
+            );
+        }
     }
 
     #[test]

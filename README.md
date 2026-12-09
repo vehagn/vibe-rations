@@ -132,7 +132,12 @@ three sliders move each, and the pointer reads out $x$, $y$, depth and the value
 **Show** adds the particle speed $|v|$ through the whole volume, in front of the slices
 (**Slices + |v|**) or alone (**|v|**): each block of nodes' largest speed, nearly clear where
 it is slow, so the wavefronts show as shells; the gain makes it stronger. Turning the box
-asks the solver for nothing. On a screen wide enough (1200 pixels and more) the gather sits beside the
+asks the solver for nothing. **Picture** shows the wavefield over the model in shades of grey
+(**Wavefield**), the model itself, $v_p$, $v_s$ or $\rho$ in viridis over the whole model's
+range, with the absorbing layers' edges dashed (**Model**), or the wavefield again with the
+model's interfaces outlined (**Both**). The outlines are where the grid has the interfaces,
+between the nodes where the model jumps, steps and all, on a plane or on the 3D view's
+slices. On a screen wide enough (1200 pixels and more) the gather sits beside the
 section, so both are on a laptop's first screen. The list of examples gives each one's
 size ("Explosion 2D · 6.8 k nodes · 1.19 MiB"; the memory of one whose model is in files
 once it has been set up), and an example says what to look for in its run (its `# Look for:`

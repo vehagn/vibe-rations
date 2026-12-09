@@ -519,15 +519,7 @@ export class RemoteSolver {
       if (sent.has(key)) continue;
       const model = await call("GET", run(of, `/underlay?${new URLSearchParams({ plane, index })}`));
       if (!current()) return;
-      const both = await floats(model);
-      const n = both.length / 2;
-      underlays.push({
-        key,
-        width: Number(model.headers.get("X-Width")),
-        height: Number(model.headers.get("X-Height")),
-        shade: both.slice(0, n),
-        vp: both.slice(n),
-      });
+      underlays.push(underlayOf(key, Number(model.headers.get("X-Width")), Number(model.headers.get("X-Height")), await floats(model)));
     }
     let volume = null;
     if (showsVolume(v)) {
@@ -598,3 +590,12 @@ export async function findServer() {
 
 /// The runs on that server, newest first.
 export const listRuns = () => json("GET", "/api/runs");
+
+/// An Underlay from the server's `/underlay` answer, `all` its floats: the shade, then vp, vs
+/// and ρ, each width × height; a server from before vs and ρ were sent answers the first two,
+/// and the model view then has vp alone. Exported for the tests.
+export function underlayOf(key, width, height, all) {
+  const n = width * height;
+  const part = (i) => (all.length >= (i + 1) * n ? all.slice(i * n, (i + 1) * n) : null);
+  return { key, width, height, shade: part(0), vp: part(1), vs: part(2), rho: part(3) };
+}

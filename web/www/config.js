@@ -233,6 +233,7 @@ export const withPrefix = (v) => wasm.withPrefix(v);
 export const colourMaps = () => JSON.parse(wasm.colourMaps());
 
 /// The map's 256 colours from -1 to +1 as RGBA bytes (a Uint8Array of 1024): its colour bar.
+/// "model" is a model's viridis, from its least value to its largest.
 export const lut = (name) => wasm.lut(name);
 
 /// A section's raw values coloured as the solver colours them (`view::colour_section`), the
@@ -243,6 +244,18 @@ export function colourSection(values, width, height, shade, clip, map) {
   const frame = guarded(() =>
     wasm.colourSection(values, width, height, shade ?? new Float32Array(width * height).fill(1), clip, map),
   );
+  try {
+    return { width: frame.width, height: frame.height, rgba: frame.take_rgba() };
+  } finally {
+    frame.free();
+  }
+}
+
+/// A model's section, one parameter's values, coloured as an inversion's pictures colour a
+/// model (viridis from `lo` to `hi`; `view::colour_model`), as a frame {width, height, rgba}
+/// scaled up for the screen: the model view where WebGL2 isn't there.
+export function colourModel(values, width, height, lo, hi) {
+  const frame = guarded(() => wasm.colourModel(values, width, height, lo, hi));
   try {
     return { width: frame.width, height: frame.height, rgba: frame.take_rgba() };
   } finally {

@@ -51,8 +51,9 @@ export function prepare(canvas) {
 /// the picture went, {left, top, width, height} in CSS pixels, or null if the canvas has no
 /// size. With `up`, y grows upwards (a trace's values) rather than down (depth, time).
 /// `count` {x, y} asks for about so many ticks along an axis rather than one per 85 pixels
-/// along x and 45 along y (a narrow gather's offsets, a short trace's values).
-export function plot(canvas, image, { x, y, aspect, smooth, markers = [], cursor, up = false, count = {} }) {
+/// along x and 45 along y (a narrow gather's offsets, a short trace's values). `overlay(ctx,
+/// box)` draws over the picture, under the marks, `box` being where the picture went.
+export function plot(canvas, image, { x, y, aspect, smooth, markers = [], cursor, up = false, count = {}, overlay }) {
   const p = prepare(canvas);
   if (!p) return null;
   const { ctx, box, style, ink } = p;
@@ -135,6 +136,7 @@ export function plot(canvas, image, { x, y, aspect, smooth, markers = [], cursor
     ctx.restore();
   }
 
+  overlay?.(ctx, { left, top, width: w, height: h });
   drawMarks(
     ctx,
     markers.map((m) => ({ ...m, x: px(m.x), y: py(m.y) })),

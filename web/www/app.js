@@ -27,7 +27,8 @@ import { initPlan, measuredSpeed, nameCommands, refreshPlan } from "./plan.js";
 import { files } from "./files.js";
 import * as fwi from "./fwi.js";
 import { renderer } from "./field-view.js";
-import { CAMERA, axisEdges, pick, projection, turned } from "./box.js";
+import { CAMERA, axisEdges, pick, projection, sliceCorners, turned } from "./box.js";
+import { PARAMETERS, interfaces, layerEdges, modelPicture, onSlice, rangeOf, strokeSegments } from "./model-view.js";
 import { AGC_FULL, colours, layout, SCALES, scale, traceLine, wiggles } from "./gather.js";
 import {
   aspectOf,
@@ -104,8 +105,20 @@ const state = {
   running: false,
   // What the solver sends values of (field, plane, index, gather: protocol.js's View), and how
   // the page colours them (gain, map), which the solver never hears of.
-  // `at` is the node a 3D view's three slices go through (plane "3d").
-  view: { field: "vz", plane: "xz", index: 0, at: [0, 0, 0], show: "slices", gain: 1, gather: null, map: schemeMap() },
+  // `at` is the node a 3D view's three slices go through (plane "3d"). `picture` is what the
+  // section shows (the wavefield, the model or both: model-view.js), `parameter` the model's.
+  view: {
+    field: "vz",
+    plane: "xz",
+    index: 0,
+    at: [0, 0, 0],
+    show: "slices",
+    gain: 1,
+    gather: null,
+    map: schemeMap(),
+    picture: "wavefield",
+    parameter: "vp",
+  },
   // How a 3D view's box is turned (box.js), the page's alone.
   camera: { ...CAMERA },
   // The run's sections so far, {step, time, clip, view, width, height, values} (replay.js),
@@ -150,7 +163,14 @@ const state = {
 
 /// ?debug: the messages the page has posted to its solver, by type, and what colours the
 /// sections ("webgl2" or "cpu"), in window.__vr, for the page's tests (web/e2e).
-const debug = params.has("debug") ? { posted: {}, renderer: () => sections.kind } : null;
+const debug = params.has("debug")
+  ? {
+      posted: {},
+      renderer: () => sections.kind,
+      // Where a plane's picture is on #section, in CSS pixels ({left, top, width, height}).
+      picture: () => (state.sectionBox && state.sectionBox.kind !== "3d" ? { ...state.sectionBox } : null),
+    }
+  : null;
 if (debug) window.__vr = debug;
 /// What colours the sections: WebGL2 unless ?gl=0 or the browser hasn't got it (field-view.js).
 const sections = renderer({ gl: params.get("gl") !== "0" });
@@ -941,6 +961,11 @@ function setupView(info, { fresh = false } = {}) {
   $("#planes").hidden = flat;
   $("#plane-2d").hidden = !flat;
   if (flat || (state.view.plane === "3d" && !sections.boxes)) setPlane("xz");
+  // What the picture shows stays across runs; a browser that kept the radios' state on a
+  // reload is set back to the page's.
+  $(`input[name="picture"][value="${state.view.picture}"]`).checked = true;
+  $(`input[name="model-parameter"][value="${state.view.parameter}"]`).checked = true;
+  syncPictureControls();
   $("#field-vy .sh").hidden = !flat;
   $("#field-vy").title = flat ? "SH: motion across the plane, zero unless a force along y drives it" : "";
   const source = info.sources[0]?.position ?? [0, 0, 0];
@@ -993,9 +1018,9 @@ function updatePositionSlider() {
   $("#position-field").hidden = !info || info.points[1] === 1 || box;
   $("#slices-field").hidden = !info || !box;
   // |v| alone has no slices to move.
-  $("#slice-sliders").hidden = state.view.show === "volume";
+  $("#slice-sliders").hidden = boxShows() === "volume";
   $("#box-hint").hidden = !info || !box;
-  $("#box-hint").textContent = state.view.show === "volume" ? BOX_HINT.volume : BOX_HINT.slices;
+  $("#box-hint").textContent = boxShows() === "volume" ? BOX_HINT.volume : BOX_HINT.slices;
   $("#section").tabIndex = box ? 0 : -1;
   if (!info) return;
   const name = (a) => (a === 2 ? "depth" : "xyz"[a]);
@@ -1022,9 +1047,22 @@ function updatePositionSlider() {
 /// run with fewer than two receivers). How they are coloured, and how the box is turned, is
 /// the page's.
 function sendView() {
-  const { field, plane, index, at, show } = state.view;
+  const { field, plane, index, at } = state.view;
   const gather = $("#gather-panel").hidden ? null : state.view.gather;
-  worker.postMessage({ type: "view", view: { field, plane, index, at: [...at], show, gather } });
+  worker.postMessage({ type: "view", view: { field, plane, index, at: [...at], show: boxShows(), gather } });
+}
+
+/// What a 3D view's box shows: as the view says, but slices alone while it shows the model,
+/// which lies on the slices (no |v| in the volume to hide it).
+const boxShows = () => (state.view.picture === "model" ? "slices" : state.view.show);
+
+/// The picture's controls as the view has it: while it shows the model, the model's parameter
+/// in place of the field, and in 3D nothing to choose but where the slices are.
+function syncPictureControls() {
+  const model = state.view.picture === "model";
+  $("#parameter-field").hidden = !model;
+  $("#field-field").hidden = model;
+  $("#box-show-field").hidden = model;
 }
 
 /// Live pictures as the switch says, and none while the page can't be seen: the run goes on,
@@ -1059,6 +1097,25 @@ for (const input of document.querySelectorAll('input[name="plane"]')) {
     }
     updatePositionSlider();
     sendView();
+  });
+}
+
+for (const input of document.querySelectorAll('input[name="picture"]')) {
+  input.addEventListener("change", () => {
+    const shows = boxShows();
+    state.view.picture = input.value;
+    syncPictureControls();
+    updatePositionSlider();
+    // In 3D the model shows on slices, which |v| alone hasn't got: the solver sends them.
+    if (state.view.plane === "3d" && boxShows() !== shows) sendView();
+    drawSection();
+  });
+}
+
+for (const input of document.querySelectorAll('input[name="model-parameter"]')) {
+  input.addEventListener("change", () => {
+    state.view.parameter = input.value;
+    drawSection();
   });
 }
 
@@ -1280,18 +1337,53 @@ function drawSection() {
   fitHeight(canvas, aspect);
   const clip = section.clip / view.gain;
   const model = underlayOf(section, view);
-  const picture = { values: section.values, width: section.width, height: section.height, shade: model?.shade, clip, map: view.map, scale: "sqrt" };
+  const parameter = parameterOf(model, view);
+  const picture = (parameter && modelPicture(model, parameter, rangeOf(info, parameter))) ?? {
+    values: section.values,
+    width: section.width,
+    height: section.height,
+    shade: model?.shade,
+    clip,
+    map: view.map,
+    scale: "sqrt",
+  };
+  // The interfaces over the model or the wavefield, and over the model, where the absorbing
+  // layers begin (the wavefield's shade shows them).
+  const lines = view.picture !== "wavefield" && model ? interfaces(model, info) : [];
+  const edges = parameter ? layerEdges(info, view.plane, model.width, model.height) : [];
   const box = plot(canvas, (pixels) => sections.draw(picture, pixels), {
     x: lengthAxis(extents[h], h === "z" ? "depth" : h),
     y: lengthAxis(extents[v], v === "z" ? "depth" : v),
     aspect,
     markers,
+    overlay: (ctx, at) => {
+      const look = outlineLook();
+      strokeSegments(ctx, edges, model ?? {}, at, { ...look, dash: [5, 4] });
+      strokeSegments(ctx, lines, model ?? {}, at, look);
+    },
   });
   state.sectionBox = box && { ...box, along: [h, v], extents: [extents[h], extents[v]] };
-  if (section.clip > 0) drawLegend(view.field, clip, view.map);
-  drawKey(info, markers, view.map);
+  $("#section-legend").hidden = !(parameter || section.clip > 0);
+  if (parameter) drawModelLegend(parameter, rangeOf(info, parameter));
+  else if (section.clip > 0) drawLegend(view.field, clip, view.map);
+  drawKey(info, markers, view.map, { parameter, interfaces: lines.length > 0, edges: edges.length > 0 });
   showReadout();
-  $("#section-title").textContent = sectionTitle(info, view);
+  $("#section-title").textContent = sectionTitle(info, view, parameter);
+}
+
+/// The model's parameter the section shows, if it shows the model and the solver sent it:
+/// the one chosen, or vp where the solver sent no other (an older server). Null otherwise.
+function parameterOf(model, view) {
+  if (view.picture !== "model" || !model) return null;
+  return model[view.parameter] ? view.parameter : "vp";
+}
+
+/// How the model's lines are drawn over a picture: in the page's ink on a halo of its panel's
+/// colour, so they show over any colour of the map or the model.
+function outlineLook() {
+  const style = getComputedStyle(document.documentElement);
+  const css = ([r, g, b, a]) => `rgb(${Math.round(r * 255)} ${Math.round(g * 255)} ${Math.round(b * 255)} / ${a})`;
+  return { ink: css(colourOf(style.getPropertyValue("--ink").trim(), 0.9)), halo: css(colourOf(style.getPropertyValue("--panel").trim(), 0.55)) };
 }
 
 /// The grid's size in metres, [x, y, z], from its first node to its last.
@@ -1313,16 +1405,27 @@ function drawBoxView(canvas, info, view, frame) {
   const viewport = { left: room, top: 8, width: Math.max(1, box.width - 2 * room), height: Math.max(1, box.height - 8 - room) };
   const project = projection(extents, state.camera, viewport);
   const at = view.at.map((n, a) => n * info.spacing[a]);
+  // The model under each slice, if the solver has sent all three; the model itself on them
+  // while the view shows it.
+  const models = frame.slices && SLICES.map((plane, a) => underlayFor(plane, view.at[a], frame.slices[plane]));
+  const parameter = models?.every(Boolean) ? parameterOf(models[0], view) : null;
+  const range = parameter && rangeOf(info, parameter);
   const slices =
     frame.slices &&
     Object.fromEntries(
       SLICES.map((plane, a) => {
         const slice = frame.slices[plane];
-        const model = underlayFor(plane, view.at[a], slice);
+        const model = models[a];
+        if (parameter) return [plane, { ...modelPicture(model, parameter, range), shade: null }];
         return [plane, { values: slice.values, width: slice.width, height: slice.height, shade: model?.shade }];
       }),
     );
-  const volume = frame.volume && { ...frame.volume, spacing: info.spacing, clip: frame.volume.clip / view.gain };
+  const volume = !parameter && frame.volume && { ...frame.volume, spacing: info.spacing, clip: frame.volume.clip / view.gain };
+  const corners = sliceCorners(at, extents);
+  const lines =
+    view.picture !== "wavefield" && slices
+      ? SLICES.flatMap((plane, a) => (models[a] ? onSlice(interfaces(models[a], info), corners[plane], models[a].width, models[a].height) : []))
+      : [];
   const dpr = window.devicePixelRatio || 1;
   const scene = {
     project,
@@ -1330,11 +1433,14 @@ function drawBoxView(canvas, info, view, frame) {
     at,
     slices,
     volume,
-    clip: (frame.slices?.clip ?? 0) / view.gain,
-    map: view.map,
-    scale: "sqrt",
+    clip: parameter ? (range[1] - range[0]) / 2 : (frame.slices?.clip ?? 0) / view.gain,
+    centre: parameter ? (range[0] + range[1]) / 2 : 0,
+    map: parameter ? "model" : view.map,
+    scale: parameter ? "linear" : "sqrt",
     ink: colourOf(style.getPropertyValue("--muted").trim(), 0.8),
     outline: colourOf(style.getPropertyValue("--ink").trim(), 0.9),
+    lines,
+    lineInk: colourOf(style.getPropertyValue("--ink").trim(), 0.85),
   };
   let image;
   try {
@@ -1362,13 +1468,14 @@ function drawBoxView(canvas, info, view, frame) {
   boxAxes(ctx, project, style, ink, narrow);
   drawMarks(ctx, marks, style);
   state.sectionBox = { kind: "3d", project, at, nodes: [...view.at], slices: Boolean(slices) };
-  $("#section-legend").hidden = !(frame.slices?.clip > 0);
-  if (frame.slices?.clip > 0) drawLegend(view.field, frame.slices.clip / view.gain, view.map);
-  $("#volume-legend").hidden = !(frame.volume?.clip > 0);
-  if (frame.volume?.clip > 0) drawVolumeLegend(volume.clip, view.map);
-  drawKey(info, marks, view.map);
+  $("#section-legend").hidden = !(parameter || frame.slices?.clip > 0);
+  if (parameter) drawModelLegend(parameter, range);
+  else if (frame.slices?.clip > 0) drawLegend(view.field, frame.slices.clip / view.gain, view.map);
+  $("#volume-legend").hidden = !(volume?.clip > 0);
+  if (volume?.clip > 0) drawVolumeLegend(volume.clip, view.map);
+  drawKey(info, marks, view.map, { parameter, interfaces: lines.length > 0, edges: false });
   showReadout();
-  $("#section-title").textContent = sectionTitle(info, view);
+  $("#section-title").textContent = sectionTitle(info, view, parameter);
 }
 
 /// The axes of a 3D view: each along the edge of the box's outline that box.js picks, its
@@ -1565,7 +1672,7 @@ function showReadout() {
     `${where(h, x, section.width, box.extents[0])}, ${where(w, y, section.height, box.extents[1])}`,
     `${view.field} = ${withPrefix(value)}${UNITS[view.field]}`,
   ];
-  if (model) lines.push(`vp = ${Math.round(nearestAt(model.vp, model.width, model.height, x, y))} m/s`);
+  lines.push(...modelReadout(model, x, y, view));
   placeReadout(out, lines, [px, py]);
 }
 
@@ -1585,8 +1692,20 @@ function showBoxReadout(out, box) {
   const model = underlayFor(hit.plane, box.nodes[SLICES.indexOf(hit.plane)], slice);
   const [px, py, pz] = hit.place.map((m) => formatLength(Math.max(0, m)));
   const lines = [`x = ${px}, y = ${py}, depth = ${pz}`, `${view.field} = ${withPrefix(value)}${UNITS[view.field]}`];
-  if (model) lines.push(`vp = ${Math.round(nearestAt(model.vp, model.width, model.height, x, y))} m/s`);
+  lines.push(...modelReadout(model, x, y, view));
   placeReadout(out, lines, pointer.at);
+}
+
+/// The readout's lines for the model at the node nearest (x, y) of a section: vp over the
+/// wavefield alone, and with the model or its interfaces shown, vs and ρ too.
+function modelReadout(model, x, y, view) {
+  if (!model) return [];
+  const at = (values) => nearestAt(values, model.width, model.height, x, y);
+  const lines = [`vp = ${Math.round(at(model.vp))} m/s`];
+  if (view.picture === "wavefield") return lines;
+  if (model.vs) lines.push(`vs = ${Math.round(at(model.vs))} m/s`);
+  if (model.rho) lines.push(`ρ = ${Math.round(at(model.rho))} kg/m³`);
+  return lines;
 }
 
 /// Shows `lines` in the readout beside point `at` of the section's canvas: below and right of
@@ -1606,7 +1725,7 @@ function placeReadout(out, lines, [px, py]) {
 
 /// The section's title, in words: the example (unless its configuration was edited), the field
 /// and the plane: "Explosion 2D · vertical velocity (vz) on the x–z plane".
-function sectionTitle(info, view) {
+function sectionTitle(info, view, parameter = null) {
   const flat = info.points[1] === 1;
   const axis = NORMAL_AXIS[view.plane];
   const words = flat && view.field === "vy" ? "SH velocity" : FIELD_WORDS[view.field];
@@ -1618,7 +1737,12 @@ function sectionTitle(info, view) {
       : `on the ${view.plane} plane at ${"xyz"[axis]} = ${length(axis, view.index)}`;
   const speed = "particle speed (|v|) in the volume";
   const show = view.plane === "3d" && !flat ? (view.show ?? "slices") : "slices";
-  const what = show === "volume" ? speed : `${words} (${view.field}) ${where}${show === "both" ? `, and ${speed}` : ""}`;
+  const outlined = view.picture === "both" ? ", interfaces outlined" : "";
+  const what = parameter
+    ? `${PARAMETERS[parameter].words} (${PARAMETERS[parameter].label}) ${where}`
+    : show === "volume"
+      ? speed
+      : `${words} (${view.field}) ${where}${show === "both" ? `, and ${speed}` : ""}${outlined}`;
   const file = state.loadedAs?.example;
   if (file && examples.get(file)?.text === state.loaded) {
     return `${exampleTitle(file).replace(/\s*\b[23]D\b/, "")} ${flat ? "2D" : "3D"} · ${what}`;
@@ -1662,6 +1786,24 @@ function drawLegend(field, clip, mapName) {
   $("#legend-caption").title = "The colour follows the square root of the value, so that weak waves show beside strong ones";
 }
 
+/// The model's colour scale: viridis from the least value of `parameter` anywhere in the model
+/// to its largest (`range`), as an inversion's pictures of a model have it, and what the
+/// lines over it are.
+function drawModelLegend(parameter, [lo, hi]) {
+  const bar = $("#legend-bar");
+  if (bar.dataset.map !== "model") {
+    colourBar(bar, lut("model"));
+    bar.dataset.map = "model";
+  }
+  const { label, unit, words } = PARAMETERS[parameter];
+  $("#legend-ticks").replaceChildren(
+    ...[0, 0.5, 1].map((t) => el("span", { textContent: `${formatSigned(lo + t * (hi - lo))} ${unit}`, style: `left: ${100 * t}%` })),
+  );
+  const caption = $("#legend-caption");
+  writeText(caption, `${label}: ${words}, over the whole model's range`);
+  caption.title = "The model as the solver has it on its nodes; the lines are where it jumps between neighbouring nodes";
+}
+
 /// |v|'s colour scale in a 3D view's volume, `clip` at full colour: the colour map's upper
 /// half, from no speed to `clip`, on the same square-root scale as the slices'.
 function drawVolumeLegend(clip, mapName) {
@@ -1683,8 +1825,10 @@ function drawVolumeLegend(clip, mapName) {
   caption.title = "The volume holds each block of nodes' largest speed; weak speeds are nearly clear, so the waves show through it";
 }
 
-/// What the marks and shades in the section are: those it shows.
-function drawKey(info, markers, mapName) {
+/// What the marks, shades and lines in the section are: those it shows. With the model shown
+/// (`parameter`), no shade under it; `interfaces` and `edges`: whether its interfaces and the
+/// absorbing layers' edges are outlined.
+function drawKey(info, markers, mapName, { parameter = null, interfaces = false, edges = false } = {}) {
   const map = colourMap(mapName);
   const swatch = (rgb) => el("span", { className: "swatch", style: `background: rgb(${rgb.join(" ")})` });
   const svg = (kind) => {
@@ -1702,8 +1846,11 @@ function drawKey(info, markers, mapName) {
   const items = [];
   if (markers.some((m) => m.kind === "source")) items.push([svg("source"), "source"]);
   if (markers.some((m) => m.kind === "receiver")) items.push([svg("receiver"), "receivers"]);
-  if (info.pml_width > 0) items.push([swatch(map.layers), `${map.faster} band: absorbing layers`]);
-  if (info.vp_range[1] > info.vp_range[0]) items.push([swatch(map.fastest), `${map.faster}: faster rock`]);
+  const line = (dashed) => el("span", { className: `swatch line${dashed ? " dashed" : ""}` });
+  if (!parameter && info.pml_width > 0) items.push([swatch(map.layers), `${map.faster} band: absorbing layers`]);
+  if (!parameter && info.vp_range[1] > info.vp_range[0]) items.push([swatch(map.fastest), `${map.faster}: faster rock`]);
+  if (interfaces) items.push([line(false), "interfaces"]);
+  if (edges) items.push([line(true), "absorbing layers' edge"]);
   const text = items.map(([, label]) => label).join("|");
   const key = $("#key");
   if (key.dataset.text === text) return;
