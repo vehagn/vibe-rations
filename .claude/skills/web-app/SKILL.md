@@ -346,16 +346,18 @@ just web-e2e       # those, then the page in headless Chromium (about 1.5 min)
   Runs list on a phone (360 px) labels every run within the select (measured in the page,
   and again at 1280 px after a resize), shows the page's own run and then one it attaches
   to, which lists its outputs; a run finished before a restart (results only, a second
-  server) attaches with its step count and no pictures asked for, downloads its traces and
-  files as the server has them (the same bytes), and is deleted only once the dialog is
-  accepted (dismissed, it stays), after which the page sets its configuration up again.
+  server) attaches, while the model under the page's own run is held on its way (that run
+  is forgotten once it is in, so no 404), with its step count and no pictures asked for,
+  downloads its traces and files as the server has them (the same bytes), and is deleted
+  only once the dialog is accepted (dismissed, it stays), after which the page sets its
+  configuration up again.
   `remote.test.mjs` checks what is retried, the backoff and,
   against a fake server behind `fetch` (which takes a resume or pause twice, as the server
   does), statuses that arrive out of date, Run and Pause asked twice, Run on a run that has
   ended, and a status saying anyone started the run the page set up; and against one that
   keeps runs as the server does (`runsServer`), what is forgotten: the run the page set up
-  and never started when it goes (`leave`, with keepalive) or sets another up, and not a run
-  started, by the page or by anyone else; the list's labels (`runLabel`, cut to a width);
+  and never started when it goes (`leave`, with keepalive) or sets another up (once the
+  pictures of it on their way are in), and not a run started, by the page or by anyone else; the list's labels (`runLabel`, cut to a width);
   a run attached results only (progress-only frames, traces from its outputs, no pictures
   asked for); and `delete` letting the page's run go before it is deleted.
 - `lib.mjs` has the helpers: `openPage`, `pageErrors`, `statusMark`, `waitStatus` (every

@@ -442,7 +442,9 @@ test("a 3D view's frame from a server has |v| in the volume when it shows it, an
 function runsServer() {
   const runs = new Map();
   let made = 0;
-  const fake = { runs, requests: [], solvers: [] };
+  // `hold`, while set, keeps pictures waiting on the server; `missed`, those that then found
+  // their run gone.
+  const fake = { runs, requests: [], solvers: [], hold: null, missed: [] };
   const saved = globalThis.fetch;
   const answer = (body, status = 200) => new Response(JSON.stringify(body), { status });
   globalThis.fetch = async (path, options = {}) => {
@@ -487,6 +489,11 @@ function runsServer() {
     if (action === "outputs/vz.npy") return new Response(new Uint8Array([1, 2, 3]));
     // What only a wavefield in memory gives: the traces as they are, and pictures.
     if (/^(traces\/|section|underlay|gather|volume)/.test(action)) {
+      await fake.hold;
+      if (!runs.has(r.id)) {
+        fake.missed.push(url.pathname);
+        return answer({ error: "no such run" }, 404);
+      }
       if (!r.live) return answer({ error: "this run's wavefield is no longer in memory; its outputs can still be fetched" }, 409);
       return new Response(new Float32Array(4).buffer, { headers: { "X-Width": "2", "X-Height": "2", "X-Clip": "1" } });
     }
@@ -528,6 +535,28 @@ test("going, the page has the server forget the run it set up and never started,
     const [forget] = fake.asked("POST", `/api/runs/${id}/forget`);
     assert.equal(forget.options.keepalive, true, "a request without keepalive may die with the page");
     assert.deepEqual(fake.asked("DELETE", `/api/runs/${id}`), []);
+    assert.deepEqual(sent.filter((m) => m.type === "error"), []);
+  } finally {
+    fake.close();
+  }
+});
+
+test("a run the page sets another up in place of is forgotten once the pictures of it on their way are in", async () => {
+  const fake = runsServer();
+  try {
+    const { solver, sent } = fake.solver();
+    const id = await setUp(solver, sent);
+    let release;
+    fake.hold = new Promise((resolve) => (release = resolve));
+    solver.live = true;
+    solver.postMessage({ type: "view", view: { plane: "xz" } });
+    await until(() => fake.requests.some((r) => r.path === `/api/runs/${id}/section`));
+    await setUp(solver, sent);
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    assert.deepEqual(fake.asked("POST", `/api/runs/${id}/forget`), [], "not while a picture of it is on its way");
+    release();
+    await until(() => !fake.runs.has(id));
+    assert.deepEqual(fake.missed, [], "a picture found its run gone");
     assert.deepEqual(sent.filter((m) => m.type === "error"), []);
   } finally {
     fake.close();

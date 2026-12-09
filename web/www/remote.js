@@ -179,9 +179,13 @@ export class RemoteSolver {
   }
 
   /// Has the server forget the run this page set up if it never ran, so trying configurations
-  /// leaves nothing; the server keeps it if anyone has started it meanwhile.
+  /// leaves nothing; the server keeps it if anyone has started it meanwhile. It asks once the
+  /// pictures of the run already on their way are in, which would find it gone (404s).
   forget() {
-    if (this.id && this.unstarted) forgetRun(this.id);
+    if (this.id && this.unstarted) {
+      const id = this.id;
+      this.frames.then(() => forgetRun(id));
+    }
     this.id = null;
     this.unstarted = this.resultsOnly = false;
   }
@@ -261,6 +265,8 @@ export class RemoteSolver {
     }
     if (this.inversion === id) this.inversion = null;
     try {
+      // Once the pictures of it already on their way are in, which would find it gone.
+      await this.frames;
       await json("DELETE", run(id));
     } catch (e) {
       if (e.status !== 404) return this.fail("delete", e);

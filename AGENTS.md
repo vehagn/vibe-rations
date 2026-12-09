@@ -284,32 +284,33 @@ Decisions and lessons, newest first. Add to them when you learn something the co
 doesn't show.
 
 - **The page's runs on the server** (M6, 2026-12-09; decision D7; the `web-app` and
-  `remote-runs` skills). Served by `vibe-rations serve`, the page sets a run up paused to
-  show a configuration, and every visit left one behind. Now the page has the server forget
-  the run it set up and never started when it goes (`pagehide`: remote.js's `leave`, `POST
-  …/forget` with fetch's `keepalive`, which must be sent inside the event, so `leave` is a
-  method app.js calls and not a message) and when it sets another configuration up in its
-  place (remote.js's `forget`, which sent DELETE before). Only that run: a started one,
+  `remote-runs` skills). Served by `vibe-rations serve`, the page sets a run up paused to show
+  a configuration, and every visit left one behind. Now the page has the server forget the run
+  it set up and never started when it goes (`pagehide`: remote.js's `leave`, `POST …/forget`
+  with fetch's `keepalive`, which must be sent inside the event, so `leave` is a method app.js
+  calls and not a message) and when it sets another configuration up in its place (remote.js's
+  `forget`, which sent DELETE before), there once the pictures of it already on their way are
+  in (`frames`), which would otherwise find it gone: a 404 in the console, and a failure of
+  the page's tests (2 of 5 runs, attaching right after set-up). Only that run: a started one,
   running or paused, outlives the tab, since a long run on gauss is what server mode is for.
   The server decides, not the page: it keeps (409) a run anyone has started, which DELETE
   deleted when another client had run the page's paused run, unseen, as paused runs aren't
-  polled; and the page counts a run started from any status that says so (`started`), not
-  from its phase and step. Pausing a paused run or resuming a running one answers its
-  status, so a 409 to Run or Pause means the run has ended. In Playwright, `page.close()`
-  fires `pagehide` and the keepalive request reaches the server; `context.close()` doesn't
-  (no request), so `lib.withPage` forgets nothing as it closes and the tests of it
-  (`web/e2e/runs.test.mjs`, a server of its own) close the page. **The Runs list** labels
-  runs in words (`runLabel`: name, "inversion", "running, 40%", "done", "results only") and
-  shows the run the page is on; a finished run attaches, with its output files to download
-  and **Delete this run…** behind a `confirm`. A finished run the server no longer holds
-  live (`live` false: after a restart, or freed for another run) is results only: remote.js
-  asks it for no pictures and reads its traces from `outputs/`, since every picture or
-  traces request would be a 409, which the page's tests count as errors. Labels are cut by
-  measurement in the page (`getComputedStyle(select).font`, the select's width less 28 px
-  for its arrow and padding), again when the select is resized (`ResizeObserver`): the
-  narrowest select is the 1280 px sidebar's (288 px), not a phone's (304 px), and a long
-  name such as "marmousi2-central · done · results only" measures 275 px in DejaVu Sans at
-  14 px, more than either holds.
+  polled; and the page counts a run started from any status that says so (`started`), not from
+  its phase and step. Pausing a paused run or resuming a running one answers its status, so a
+  409 to Run or Pause means the run has ended. In Playwright, `page.close()` fires `pagehide`
+  and the keepalive request reaches the server; `context.close()` doesn't (no request), so
+  `lib.withPage` forgets nothing as it closes and the tests of it (`web/e2e/runs.test.mjs`, a
+  server of its own) close the page. **The Runs list** labels runs in words (`runLabel`: name,
+  "inversion", "running, 40%", "done", "results only") and shows the run the page is on; a
+  finished run attaches, with its output files to download and **Delete this run…** behind a
+  `confirm`. A finished run the server no longer holds live (`live` false: after a restart, or
+  freed for another run) is results only: remote.js asks it for no pictures and reads its
+  traces from `outputs/`, since every picture or traces request would be a 409, which the
+  page's tests count as errors. Labels are cut by measurement in the page
+  (`getComputedStyle(select).font`, the select's width less 28 px for its arrow and padding),
+  again when the select is resized (`ResizeObserver`): the narrowest select is the 1280 px
+  sidebar's (288 px), not a phone's (304 px), and a long name such as "marmousi2-central ·
+  done · results only" measures 275 px in DejaVu Sans at 14 px, more than either holds.
 - **The server forgets runs nobody asks about** (M6, 2026-12-09; decision D7, the
   maintainer's; the `remote-runs` skill). Every visit to a page served by `vibe-rations
   serve` left a run set up paused on the server for good. Now a run never started (created,

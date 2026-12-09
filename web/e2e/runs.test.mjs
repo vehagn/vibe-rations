@@ -234,7 +234,17 @@ test("a finished run whose wavefield the server let go shows its results only, i
     const before = (await api("GET", `api/runs/${done.id}`, other.url)).body;
     assert.deepEqual([before.phase, before.live], ["done", false]);
     const asked = [];
-    await onPage("runs-results-only", { url: other.url, prepare: (page) => page.on("request", (r) => asked.push(new URL(r.url()))) }, async (page) => {
+    const prepare = async (page) => {
+      page.on("request", (r) => asked.push(new URL(r.url())));
+      // The model under the section of the run the page sets up, held back, is still on its way
+      // when the page attaches to another: the run it set up is forgotten once that is in, not
+      // before (it would find the run gone, a 404).
+      await page.route(/\/underlay\?/, async (route) => {
+        await lib.sleep(1500);
+        await route.continue();
+      });
+    };
+    await onPage("runs-results-only", { url: other.url, prepare }, async (page) => {
       await lib.waitReady(page);
       assert.match(new Map((await listed(page, done.id)).options).get(done.id), /^tiny · done · results only$/);
       let mark = await lib.statusMark(page);
