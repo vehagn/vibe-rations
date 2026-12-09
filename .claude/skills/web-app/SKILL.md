@@ -253,7 +253,10 @@ just web-e2e       # those, then the page in headless Chromium (about 1.5 min)
   narrower than it, its axis "offset (m)"; at 1100 × 800, under it, at least 30% of it on
   the first screen (plot.js's `fitHeight` gives the section at most 52% of the window's
   height beside the sidebar, 65% on a phone, and the header's name and subtitle share a line
-  there).
+  there); at 1280 × 900 and 1920 × 1080, scrolled down to a sphere's fields, the section
+  still wholly in the window, and scrolling with the page once the pictures are taller than
+  it; a 400 px sidebar from 1600 px across; a sphere's numbers, there and on a phone, in two
+  rows of four cells, each named and at least 56 px wide.
 - `web/e2e/views.test.mjs` checks what the page draws from the solver's values (opened with
   `?debug`): at a device pixel ratio of 2 `#section` is `round(clientWidth × 2)` pixels wide,
   drawn by WebGL2, with at least 5 ticks on its scale; the gain and the colour scheme change
@@ -831,6 +834,15 @@ util.js's `writeText` only when their text changes; the status dot's pulse stops
 - Logic worth testing goes in Rust: `settings.rs` (natively tested) for anything about the
   configuration's text or the commands, `view.rs` and `image.rs` for pictures. The
   JavaScript only wires.
+- **Layout beside the controls:** the sidebar (320 px, 400 from 1600 px across, 440 with the
+  Plan tab open from 1100) is a column three times a laptop's window, so from 861 px across
+  the pictures stay in view as it scrolls (`.views.stays`, position sticky), set by app.js's
+  `keepViews` while `#views` fits in the window; taller, they scroll, or their foot would
+  only show at the page's end. **A sphere's row is a card where it can't fit**: the model's
+  fieldset is a container (`container-type: inline-size`), and under 440 px `#spheres`'s
+  rows become grids of four cells, each named by a `::before` (the names are style.css's,
+  by column: change them with the table's columns), the header kept for screen readers. A
+  table of five columns or fewer fits the sidebar as it is.
 - **Axes' room:** `plot()` (plot.js) leaves as much room left of a picture as its y labels
   and title take, at least 48 px (`LEAST_LEFT`, so a paused run's play button stays off the
   picture) and at most `MARGIN.left`, which `fitHeight` assumes; so a picture's place on its

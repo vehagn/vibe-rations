@@ -2170,6 +2170,13 @@ function colourMap(name = state.view.map) {
   return state.maps.find((m) => m.name === name);
 }
 
+/// The pictures stay in view beside the controls (style.css's `.views.stays`) while they fit
+/// in the window; taller (an inversion and a trace under them, a short window), they scroll.
+const views = $("#views");
+const keepViews = () => views.classList.toggle("stays", views.offsetHeight + 32 <= innerHeight);
+new ResizeObserver(keepViews).observe(views);
+addEventListener("resize", keepViews);
+
 /// Puts the page in the theme chosen, or the system's, and draws everything again in it: the
 /// pictures' colours come from the theme's map and the page's colours at each drawing.
 function applyTheme(theme = chosenTheme()) {
