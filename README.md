@@ -772,6 +772,18 @@ live pictures off or closed. A headless run draws no pictures and steps in chunk
 4.9-million-node run took 18.7–19.6 s headless and 21.3–22.1 s watched with pictures five
 times a second: about 12% less time, and next to nothing over the network.
 
+**Runs nobody asks about** are forgotten, which is deleting them, counted from the last
+request about each (its status, pictures, files, a pause…; the list of runs doesn't count):
+a run never started (created, or set up paused and never resumed, as the page sets one up
+to show it) after an hour, and a run started and then paused after a day. A running run is
+never forgotten, and a finished one (done or failed) is kept until deleted, so a long run
+outlasts the page or the command line that started it. `vibe-rations serve
+--forget-unstarted SECONDS --forget-paused SECONDS` sets the two times. The time a run was
+last asked about is kept with it, so a restart doesn't start it again; a run the restart
+interrupts is forgotten as a run never started if it never was, and kept as a failed run is
+if it was. Each run's status says whether it `started` and when it was last asked about
+(`seen`, in seconds since 1970).
+
 **The API** is plain HTTP and JSON (listed in `src/server.rs`): create a run from a
 configuration, upload its model files, start, pause, resume or delete it (pausing a paused
 run, or resuming a running one, answers its status and changes nothing), read its status,
@@ -785,7 +797,9 @@ observed traces, the start, an iteration), pauses between units, and draws its m
 update and gradient as PNG. Each run keeps its
 configuration, model files, status and outputs in a directory of its own under the server's
 `--data`; after a restart, finished runs' results are still there, and runs that were in
-progress are marked interrupted.
+progress are marked interrupted. A status written by a server from before runs were
+forgotten reads as started if the run finished, was running, or took a step, and as last
+asked about when the new server loads it, so an upgrade forgets nothing at once.
 
 ## Marmousi2
 

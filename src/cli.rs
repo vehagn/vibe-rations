@@ -5,6 +5,7 @@
 use anyhow::{Result, ensure};
 use clap::{Parser, Subcommand, ValueEnum};
 use std::path::PathBuf;
+use std::time::Duration;
 
 use crate::gradient::Strategy;
 
@@ -128,6 +129,25 @@ pub struct ServeArgs {
     /// Print every request and its answer.
     #[arg(long)]
     pub log: bool,
+    /// Forget a run that was never started (created, or set up paused and never resumed) this
+    /// many seconds after the last request about it.
+    #[arg(long, value_name = "SECONDS", default_value = "3600", value_parser = seconds)]
+    pub forget_unstarted: Duration,
+    /// Forget a run that was started and is paused this many seconds after the last request
+    /// about it. A running run is never forgotten, and a finished one is kept until deleted.
+    #[arg(long, value_name = "SECONDS", default_value = "86400", value_parser = seconds)]
+    pub forget_paused: Duration,
+}
+
+/// A time in seconds, more than none (fractions too: the tests' times are short).
+fn seconds(text: &str) -> Result<Duration, String> {
+    let s: f64 = text
+        .parse()
+        .map_err(|_| format!("{text} isn't a number of seconds"))?;
+    Duration::try_from_secs_f64(s)
+        .ok()
+        .filter(|d| !d.is_zero())
+        .ok_or_else(|| format!("{text} isn't a time: give more than 0 seconds"))
 }
 
 /// The arguments of [`Command::Remote`].
@@ -394,4 +414,30 @@ pub enum RemoteAction {
         /// The run's id, as `list` shows it.
         id: String,
     },
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// `serve`'s times: seconds, fractions too, more than none; the defaults an hour and a day.
+    #[test]
+    fn reads_times_in_seconds() {
+        assert_eq!(seconds("3600"), Ok(Duration::from_secs(3600)));
+        assert_eq!(seconds("1.5"), Ok(Duration::from_millis(1500)));
+        for bad in ["0", "-1", "nan", "inf", "an hour", ""] {
+            assert!(seconds(bad).is_err(), "{bad}");
+        }
+        let cli = Cli::try_parse_from(["vibe-rations", "serve"]).unwrap();
+        let Command::Serve(args) = cli.command else {
+            panic!("serve parses as serve");
+        };
+        assert_eq!(args.forget_unstarted, Duration::from_secs(3600));
+        assert_eq!(args.forget_paused, Duration::from_secs(86_400));
+        let cli = Cli::try_parse_from(["vibe-rations", "serve", "--forget-paused", "2.5"]).unwrap();
+        let Command::Serve(args) = cli.command else {
+            panic!("serve parses as serve");
+        };
+        assert_eq!(args.forget_paused, Duration::from_millis(2500));
+    }
 }

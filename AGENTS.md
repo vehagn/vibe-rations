@@ -117,8 +117,9 @@ src/
                  or a GPU: checkpoints, segments replayed, and the order of a step back
                  (`gradient_step`, `product_step`), whose operations each backend supplies
   section.rs     model files from 2D SEG-Y sections: cell averages, smoothing, extrusion along y
-  server.rs      `vibe-rations serve`: runs kept for clients that come and go, an HTTP API;
-                 plans of what it is sent (POST /api/plan: TOML, or a form with model files)
+  server.rs      `vibe-rations serve`: runs kept for clients that come and go (and forgotten
+                 when nobody asks about them), an HTTP API; plans of what it is sent (POST
+                 /api/plan: TOML, or a form with model files)
   remote.rs      its client: submit, follow, fetch; an SSH tunnel through the system's ssh
   view.rs        sections, gathers and |v|'s volume of a live run, and an inversion of
                  synthetic data stepped a unit at a time with pictures of it (the browser and
@@ -277,6 +278,33 @@ examples/        annotated configurations; the marmousi2 ones need `just marmous
 
 Decisions and lessons, newest first. Add to them when you learn something the code
 doesn't show.
+
+- **The server forgets runs nobody asks about** (M6, 2026-12-09; decision D7, the
+  maintainer's; the `remote-runs` skill). Every visit to a page served by `vibe-rations
+  serve` left a run set up paused on the server for good. Now a run never started (created,
+  or set up paused and never resumed: `Status::started`) goes an hour after the last request
+  about it, a started run that is paused a day after; a running run never, since a long run
+  on gauss is what server mode is for, and a finished one is kept until deleted. Interrupted
+  by a restart, a run goes by whether it started: never started, as such; started, kept as a
+  failed run is. The times are `serve --forget-unstarted` and `--forget-paused`, in seconds.
+  "The last request" is any under `/api/runs/ID` (`find`'s `Visit`, set when a request begins
+  and ends; one under way, an upload over a slow line, holds it off), not the list of runs.
+  It is the wall clock (`Status::seen`), so it outlasts a restart; the sweep writes it into
+  `status.json` when it has moved, not at each of the several picture requests a second.
+  Status files from before read as started if the run finished, was running or took a step,
+  and as seen when loaded, so an upgrade forgets nothing at once. Pausing a paused run, or
+  resuming a running one, now answers its status (200), not a 409: a request sent again
+  through a dropped connection is no error. Forgetting is deleting, and shares DELETE's code
+  (`take_out`, `discard`); getting that right needed: (1) the decision taken under the runs'
+  lock (which `find` takes) and the run's status lock, with `deleted` set there and checked
+  there by start, resume, upload and every save, so none acts on a run already decided
+  against; (2) the directory removed only after the scheduler's chunk and requests have let
+  go (`state`), and after an inversion's thread has finished writing (`Run::writes`), which
+  it then skips, else a write recreates what was removed; (3) an upload writing under
+  `state`. In the tests, a time measured from outside can only be late: a first version
+  watched after setting up a slow run, saw a run go 3.2 s after its 1.5 s, and failed 3 of 3
+  suite runs; tiny_http reads a body under 1 KiB before it hands the request on, so a slow
+  upload test needs a larger one.
 
 - **The Plan tab plans gradients and inversions on the GPU** (2026-12-09, written for M4 on 2026-12-03). The command
   builder (`web/src/settings.rs`) puts `--gpu`, `--gpu=cuda` or `--gpu=opencl` (`Gpu`, a
@@ -1134,7 +1162,8 @@ doesn't show.
   127.0.0.1): SSH is the security, so never publish it more widely without adding
   authentication. The page and the CLI share the API; `web/www/remote.js` answers the
   worker's messages so `app.js` drives either solver the same way. A run the page set up but
-  never ran is deleted when replaced. After a server restart, finished runs keep their
+  never ran is deleted when replaced, and the server forgets runs nobody asks about (the note
+  above, "The server forgets"). After a server restart, finished runs keep their
   results and set-up ones are interrupted (no checkpoints yet). The dev container has no SSH
   agent, so its CLI reaches remotes through a tunnel opened on the host
   (`http://host.docker.internal:8089`); `--remote user@host` itself (the CLI's own tunnel) is

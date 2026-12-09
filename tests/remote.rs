@@ -35,9 +35,15 @@ struct Server {
 impl Server {
     /// Starts a server on a port of its own choosing, which it names on its first line.
     fn start(data: &Path, page: Option<&Path>) -> Server {
+        Server::start_with(data, page, &[])
+    }
+
+    /// The same with options of `serve`'s besides.
+    fn start_with(data: &Path, page: Option<&Path>, options: &[&str]) -> Server {
         let mut cmd = Command::new(BIN);
         cmd.args(["serve", "--listen", "127.0.0.1:0", "--data"])
             .arg(data)
+            .args(options)
             .stderr(Stdio::piped());
         if let Some(p) = page {
             cmd.arg("--page").arg(p);
@@ -373,6 +379,33 @@ impl Api {
         assert_eq!(code, 200, "{s}");
         s["id"].as_str().unwrap().to_string()
     }
+
+    /// `action` on run `id` (`start?paused=true`, `resume`, …), which must answer 200.
+    fn post(&self, id: &str, action: &str) -> serde_json::Value {
+        let (code, s) = self.call("POST", &format!("runs/{id}/{action}"));
+        assert_eq!(code, 200, "{action}: {s}");
+        s
+    }
+
+    /// Run `id`'s status from the list of runs, which isn't a request about it, so it doesn't
+    /// keep it; None once it is gone.
+    fn listed(&self, id: &str) -> Option<serde_json::Value> {
+        let (code, list) = self.call("GET", "runs");
+        assert_eq!(code, 200, "{list}");
+        list.as_array()
+            .unwrap()
+            .iter()
+            .find(|s| s["id"] == id)
+            .cloned()
+    }
+}
+
+/// The wall clock, in seconds since 1970, as the server keeps a run's `seen`.
+fn wall() -> f64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap()
+        .as_secs_f64()
 }
 
 /// [`CONFIG`] on a larger grid, without snapshots, for `duration` simulated seconds: a run
@@ -688,6 +721,223 @@ fn pausing_or_resuming_twice_changes_nothing() {
         assert_eq!(code, 409, "{action}: {e}");
         assert!(error(&e).contains("the run is done"), "{e}");
     }
+    drop(server);
+    fs::remove_dir_all(dir).unwrap();
+}
+
+/// Runs nobody asks about are forgotten in their time, counted from the last request about
+/// each: never started (created, or set up paused), after `--forget-unstarted`, their
+/// directories with them; started and paused, after `--forget-paused`, or that long after a
+/// request meanwhile. A request under way holds it off, however long it takes (an upload), and
+/// counts from its end. A running run and a finished one are kept.
+#[test]
+fn runs_nobody_asks_about_are_forgotten_in_their_time() {
+    let dir = scratch("forget");
+    let data = dir.join("data");
+    let (unstarted, paused) = (1.5, 4.0);
+    let options = [
+        "--threads",
+        "1",
+        "--forget-unstarted",
+        "1.5",
+        "--forget-paused",
+        "4",
+    ];
+    let server = Server::start_with(&data, None, &options);
+    let api = Api::new(&server);
+    // The runs that take longest to set up first, so that the rest are watched from the start.
+    let stopped = api.create("paused.toml", &long_config(30.0));
+    api.post(&stopped, "start?paused=true");
+    api.post(&stopped, "resume");
+    assert_eq!(api.post(&stopped, "pause")["phase"], "paused");
+    let stopped_at = Instant::now();
+    let running = api.create("running.toml", &long_config(60.0));
+    api.post(&running, "start");
+    let done = api.create("done.toml", CONFIG);
+    api.post(&done, "start");
+    // A model file sent slowly, over longer than a run never started is kept.
+    let files = CONFIG.replace(
+        "[[model.layer]]\ntop = 0.0\nvp = 2000.0\nvs = 1000.0\nrho = 2000.0",
+        "[model.files]\nvp = \"model/vp.npy\"\nvs = \"model/vs.npy\"\nrho = \"model/rho.npy\"",
+    );
+    let uploading = api.create("files.toml", &files);
+    let address = server.url.strip_prefix("http://").unwrap().to_string();
+    // Half of it, then the rest: tiny_http reads a body under 1 KiB before it hands the
+    // request on, so this one is larger.
+    let head = format!(
+        "PUT /api/runs/{uploading}/files/model/vp.npy HTTP/1.1\r\nHost: x\r\n\
+         Content-Length: 4096\r\n\r\n"
+    );
+    let slow = std::thread::spawn(move || {
+        let mut stream = TcpStream::connect(address).unwrap();
+        stream.write_all(head.as_bytes()).unwrap();
+        stream.write_all(&[0; 2048]).unwrap();
+        std::thread::sleep(Duration::from_millis(2500));
+        stream.write_all(&[0; 2048]).unwrap();
+        let mut answer = [0; 12];
+        stream.read_exact(&mut answer).unwrap();
+        (
+            String::from_utf8_lossy(&answer).into_owned(),
+            Instant::now(),
+        )
+    });
+    let created = api.create("created.toml", CONFIG);
+    let created_at = Instant::now();
+    let held = api.create("held.toml", CONFIG);
+    api.post(&held, "start?paused=true");
+    let held_at = Instant::now();
+    // Watch them go, asking about the paused run once, before its time.
+    let mut gone = std::collections::HashMap::new();
+    let mut asked = None;
+    let deadline = Instant::now() + Duration::from_secs(30);
+    while gone.len() < 4 && Instant::now() < deadline {
+        if asked.is_none() && stopped_at.elapsed() > Duration::from_millis(2500) {
+            assert_eq!(api.call("GET", &format!("runs/{stopped}")).0, 200);
+            asked = Some(Instant::now());
+        }
+        for id in [&created, &held, &stopped, &uploading, &running, &done] {
+            if !gone.contains_key(id) && api.listed(id).is_none() {
+                gone.insert(id.clone(), Instant::now());
+            }
+        }
+        std::thread::sleep(Duration::from_millis(50));
+    }
+    assert_eq!(
+        server.client().follow(&done, false).unwrap().phase,
+        Phase::Done
+    );
+    let (answer, uploaded_at) = slow.join().unwrap();
+    assert_eq!(
+        answer, "HTTP/1.1 200",
+        "the upload outlasted the time it was kept for"
+    );
+    let went = |id: &String, from: Instant, time: f64| {
+        let after = gone
+            .get(id)
+            .unwrap_or_else(|| panic!("{id} wasn't forgotten"))
+            .saturating_duration_since(from)
+            .as_secs_f64();
+        // Never before its time, and in it give or take a busy machine.
+        assert!(
+            after > time - 0.2 && after < time + 2.5,
+            "{id} went {after:.2} s after its last request, not {time} s"
+        );
+    };
+    went(&created, created_at, unstarted);
+    went(&held, held_at, unstarted);
+    went(&uploading, uploaded_at, unstarted);
+    went(&stopped, asked.unwrap(), paused);
+    for id in [&created, &held, &stopped, &uploading] {
+        removed(&data.join(id));
+    }
+    assert_eq!(api.listed(&running).unwrap()["phase"], "running");
+    assert_eq!(api.listed(&done).unwrap()["phase"], "done");
+    assert!(data.join(&done).join("out/vz.npy").exists());
+    assert_eq!(gone.len(), 4, "{gone:?}");
+    assert_eq!(api.call("DELETE", &format!("runs/{running}")).0, 200);
+    drop(server);
+    fs::remove_dir_all(dir).unwrap();
+}
+
+/// Waits for `dir` to be removed: a run forgotten is taken off the list first.
+fn removed(dir: &Path) {
+    let deadline = Instant::now() + Duration::from_secs(5);
+    while dir.exists() {
+        assert!(Instant::now() < deadline, "{} is left", dir.display());
+        std::thread::sleep(Duration::from_millis(50));
+    }
+}
+
+/// When each run was last asked about, read from `status.json` in `data`.
+fn seen_on_disk(data: &Path, id: &str) -> Option<f64> {
+    let text = fs::read_to_string(data.join(id).join("status.json")).ok()?;
+    serde_json::from_str::<serde_json::Value>(&text).ok()?["seen"].as_f64()
+}
+
+/// Whether a run started, and when it was last asked about, outlast a restart, which the time
+/// until it is forgotten goes on through. Interrupted by the restart, a run never started is
+/// forgotten in its time, and one that started is kept, as a failed run is.
+#[test]
+fn forgetting_goes_on_from_the_last_request_across_a_restart() {
+    let dir = scratch("forget-restart");
+    let data = dir.join("data");
+    let (long_ago, lately, ran);
+    let (asked_long_ago, asked_lately);
+    {
+        // Long enough to keep them all, short enough to write `seen` down within a second.
+        let options = ["--forget-unstarted", "60", "--forget-paused", "60"];
+        let server = Server::start_with(&data, None, &options);
+        let api = Api::new(&server);
+        // Written down once it has moved: within a second.
+        let written = |id: &str, seen: f64| {
+            let deadline = Instant::now() + Duration::from_secs(5);
+            while seen_on_disk(&data, id) != Some(seen) {
+                assert!(
+                    Instant::now() < deadline,
+                    "{id}'s seen {seen} isn't written"
+                );
+                std::thread::sleep(Duration::from_millis(100));
+            }
+        };
+        ran = api.create("ran.toml", &long_config(30.0));
+        api.post(&ran, "start?paused=true");
+        api.post(&ran, "resume");
+        api.post(&ran, "pause");
+        long_ago = api.create("long-ago.toml", CONFIG);
+        api.post(&long_ago, "start?paused=true");
+        assert_eq!(api.call("GET", &format!("runs/{long_ago}")).0, 200);
+        asked_long_ago = api.listed(&long_ago).unwrap()["seen"].as_f64().unwrap();
+        written(&long_ago, asked_long_ago);
+        std::thread::sleep(Duration::from_secs(3));
+        lately = api.create("lately.toml", CONFIG);
+        api.post(&lately, "start?paused=true");
+        let created = api.listed(&lately).unwrap()["seen"].as_f64().unwrap();
+        std::thread::sleep(Duration::from_secs(1));
+        assert_eq!(api.call("GET", &format!("runs/{lately}")).0, 200);
+        asked_lately = api.listed(&lately).unwrap()["seen"].as_f64().unwrap();
+        assert!(
+            asked_lately > created + 1.0,
+            "{asked_lately} after {created}"
+        );
+        written(&lately, asked_lately);
+    }
+    // A server that forgets a run never started 4 s after it was last asked about: more than
+    // that since the run asked about long ago, less since the one asked about lately.
+    let restarted = Instant::now();
+    let options = ["--forget-unstarted", "4", "--forget-paused", "4"];
+    let server = Server::start_with(&data, None, &options);
+    let api = Api::new(&server);
+    assert!(wall() - asked_long_ago > 4.0 && wall() - asked_lately < 3.0);
+    let s = api.listed(&lately).unwrap();
+    assert_eq!(s["phase"], "interrupted");
+    assert_eq!(
+        (s["started"].as_bool(), s["seen"].as_f64()),
+        (Some(false), Some(asked_lately))
+    );
+    let s = api.listed(&ran).unwrap();
+    assert_eq!(
+        (s["phase"].as_str(), s["started"].as_bool()),
+        (Some("interrupted"), Some(true))
+    );
+    // The one asked about long ago goes at once, as it would have without the restart (counted
+    // from the restart, it would stay 4 s).
+    while api.listed(&long_ago).is_some() {
+        assert!(
+            restarted.elapsed() < Duration::from_secs(2),
+            "{long_ago} is kept"
+        );
+        std::thread::sleep(Duration::from_millis(50));
+    }
+    // The one asked about lately goes 4 s after it was.
+    while api.listed(&lately).is_some() {
+        assert!(wall() - asked_lately < 6.5, "{lately} is kept");
+        std::thread::sleep(Duration::from_millis(50));
+    }
+    assert!(wall() - asked_lately > 3.8, "{lately} went early");
+    removed(&data.join(&lately));
+    removed(&data.join(&long_ago));
+    // The one that started is kept, though nobody has asked about it for longer than either.
+    assert_eq!(api.listed(&ran).unwrap()["phase"], "interrupted");
     drop(server);
     fs::remove_dir_all(dir).unwrap();
 }

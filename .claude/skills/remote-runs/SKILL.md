@@ -107,6 +107,23 @@ fail the same way; a real browser doesn't.
   (`?map=classic|dark|grey` on `section`, `gather` and `model`, classic by default, 400 for
   another; `image::Map`); the inversion's pictures (`model`) are still the server's, in the
   map the page's theme shows.
+- **Runs nobody asks about are forgotten** (`server::Forget`, `serve --forget-unstarted`
+  3600 and `--forget-paused` 86400 seconds; decision D7): never started (created, or set up
+  paused and never resumed; `Status::started`, set by `start` without `paused` and by
+  `resume`) an hour after the last request about it, started and paused a day after it; never
+  while running; done or failed (or interrupted after it started) kept until deleted. "About
+  it" is any request through `find`, which returns a `Visit`: the run's `seen` (wall clock,
+  seconds since 1970) is set when it begins and when it ends, and `Run::requests` keeps the
+  sweep off it meanwhile (an upload over a slow line). The sweep (`sweep`, every sixtieth of
+  the shorter time, 50 ms to 60 s) writes `seen` into `status.json` when it has moved, not at
+  every request. Forgetting and DELETE share `take_out` (under the runs' lock and the run's
+  `shared`: marks it `deleted`, which `start`, `resume`, `upload` and `save` check under
+  `shared`) and `discard` (takes `state`, so the scheduler's chunk and requests let go, frees
+  the wavefield, takes `Run::writes`, which an inversion's thread holds while writing, and
+  removes the directory). `upload` holds `state` while it writes the file, so a directory is
+  never removed under it. Lock order: `runs` → `shared`, `state` → `shared`, `state` → `runs`
+  (`evict`); never `shared` → anything. A `status.json` from before (no `started`, `seen`)
+  reads as started if finished, running, or past step 0, and as seen at load (`Status::read`).
 - **Pause and resume are idempotent:** pausing a paused run, or resuming a running one,
   answers 200 with its status and changes nothing (a request sent again through a dropped
   connection, or by a second client, is no error); from any other phase they answer 409.
@@ -150,7 +167,13 @@ fail the same way; a real browser doesn't.
 ## Tests
 
 `cargo test --release --test remote` starts real server processes on free ports: remote vs
-local traces, model-file uploads, pause/resume, reattach from a second connection, deletion,
-refusals, a restart, a 2D run's one-node-thick planes drawn while it carries on, and plans:
-sent as text or a form with model files, bad input refused, a 67 MiB form planned, and a 413
-before the body.
+local traces, model-file uploads, pause/resume (twice changes nothing), reattach from a
+second connection, deletion, refusals, a restart, a 2D run's one-node-thick planes drawn
+while it carries on, plans: sent as text or a form with model files, bad input refused, a
+67 MiB form planned, and a 413 before the body; and forgetting, with times of seconds
+(`Server::start_with`): runs never started gone in their time with their directories, a
+paused one kept for its time from a request meanwhile, one uploading slowly kept until its
+upload ends (tiny_http reads a body under 1 KiB before handing the request on, so the test
+sends 4 KiB), running and finished runs kept, and `started` and `seen` through a restart.
+Times measured from the test's side can only be late: watch from before the times start
+(set slow runs up first), and wait for a directory, which goes after the run leaves the list.

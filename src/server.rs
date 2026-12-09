@@ -12,6 +12,13 @@
 //! ([`InversionView`]): pausing takes effect between units, its progress is in units, and
 //! after each iteration it writes what `invert` writes.
 //!
+//! Runs nobody asks about are forgotten ([`Forget`], `serve --forget-unstarted` and
+//! `--forget-paused`), counted from the last request about each (`Status::seen`, kept in
+//! `status.json` so that it outlasts a restart): a run never started (created, or set up
+//! paused and never resumed) after an hour, a run started and paused after a day. A running
+//! run is never forgotten, since a long run on a machine elsewhere is what the server is for,
+//! and a finished one is kept until deleted. Forgetting a run is deleting it.
+//!
 //! ```text
 //! GET    /api/info                        version, threads, memory available
 //! POST   /api/estimate?kind=K             body: TOML → the memory it needs (memory::Memory)
@@ -26,10 +33,12 @@
 //! GET    /api/runs/ID                     its status
 //! PUT    /api/runs/ID/files/PATH          body: a file it needs (model files, truth.toml)
 //! GET    /api/runs/ID/files/PATH          one of them back
-//! POST   /api/runs/ID/start?paused=B      sets it up (allocating), then runs it or holds it
+//! POST   /api/runs/ID/start?paused=B      sets it up (allocating), then runs it (which
+//!                                         starts it) or holds it at step 0
 //! POST   /api/runs/ID/pause, …/resume     its status; a paused run asked to pause, or a
 //!                                         running one to resume, is left as it is (200),
-//!                                         a run in any other phase is 409
+//!                                         a run in any other phase is 409; resuming a run
+//!                                         starts it
 //! DELETE /api/runs/ID                    stops it and deletes it with its files; answers
 //!                                         {"deleted": ID}
 //! GET    /api/runs/ID/section?field=F&plane=P&index=I&gain=G&map=K   PNG, with an X-Clip
@@ -57,6 +66,8 @@
 //! GET    /api/runs/ID/outputs/PATH        one of them
 //! GET    /…                               the web page, when --page names its files
 //! ```
+//!
+//! Every request under `/api/runs/ID` counts as one about that run; the list of runs doesn't.
 
 use std::collections::BTreeMap;
 use std::collections::hash_map::RandomState;
@@ -196,6 +207,97 @@ pub struct Status {
     /// Its `step` and `total_steps` count units: shots, the start, iterations.
     #[serde(default)]
     pub inversion: Option<serde_json::Value>,
+    /// Whether it has been set running: started without `paused`, or resumed. One that never
+    /// was (created, or set up paused and never resumed) is forgotten sooner ([`Forget`]).
+    /// One written before this was kept is read as `Status::read` says.
+    #[serde(default)]
+    pub started: bool,
+    /// When a request about it (any under `/api/runs/ID`) last came or ended, in seconds since
+    /// 1970 by the wall clock, so that the time until it is forgotten outlasts a restart.
+    #[serde(default)]
+    pub seen: f64,
+}
+
+impl Status {
+    /// A status as `status.json` holds it, loaded by a server at `now`, with what a server
+    /// before `started` and `seen` were kept didn't write. A run finished or running had
+    /// started. One paused or interrupted had if it took a step: set up paused and never
+    /// resumed, a run waits at step 0, and one that ran has moved on (an inversion counts
+    /// units, the first of which is a shot's whole run, so one paused during its first unit
+    /// reads as never started). Such a run counts as seen at `now`, so that a server upgraded
+    /// forgets nothing at once.
+    fn read(text: &str, now: f64) -> Option<Status> {
+        let value: serde_json::Value = serde_json::from_str(text).ok()?;
+        let mut status: Status = serde_json::from_value(value.clone()).ok()?;
+        if value.get("started").is_none() {
+            status.started = match status.phase {
+                Phase::Created => false,
+                Phase::Running | Phase::Done | Phase::Failed => true,
+                Phase::Paused | Phase::Interrupted => status.step > 0,
+            };
+        }
+        if value.get("seen").is_none() {
+            status.seen = now;
+        }
+        Some(status)
+    }
+}
+
+/// How long the server keeps runs nobody asks about, counted from the last request about each
+/// (its `seen`). A running run is never forgotten, and a finished one is kept until deleted:
+/// done, failed, or interrupted (the server stopped) after it started, as a failed run is.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Forget {
+    /// A run never started: created, or set up paused and never resumed (or interrupted so).
+    pub unstarted: Duration,
+    /// A run started, then paused.
+    pub paused: Duration,
+}
+
+impl Default for Forget {
+    /// An hour and a day: a page left open on a run it set up asks about it while it is
+    /// shown, and a run paused for the night is still there in the morning.
+    fn default() -> Self {
+        Forget {
+            unstarted: Duration::from_secs(3600),
+            paused: Duration::from_secs(86_400),
+        }
+    }
+}
+
+impl Forget {
+    /// How long after the last request about it the run of `status` is kept; None: until it is
+    /// deleted.
+    pub fn keeps(&self, status: &Status) -> Option<Duration> {
+        match (status.phase, status.started) {
+            // A long run on a machine elsewhere is what the server is for.
+            (Phase::Running, _) => None,
+            // Its results, or why there are none.
+            (Phase::Done | Phase::Failed, _) | (Phase::Interrupted, true) => None,
+            (Phase::Paused, true) => Some(self.paused),
+            (Phase::Created | Phase::Paused | Phase::Interrupted, _) => Some(self.unstarted),
+        }
+    }
+
+    /// Whether the run of `status` is to be forgotten at `now` (seconds since 1970).
+    fn due(&self, status: &Status, now: f64) -> bool {
+        self.keeps(status)
+            .is_some_and(|t| now - status.seen >= t.as_secs_f64())
+    }
+
+    /// How often to look for runs due: a sixtieth of the shorter time, so that a run goes
+    /// within 2% of its time; at most a minute, and at least 50 ms for tests' short times.
+    fn every(&self) -> Duration {
+        (self.unstarted.min(self.paused) / 60)
+            .clamp(Duration::from_millis(50), Duration::from_secs(60))
+    }
+}
+
+/// The wall clock, in seconds since 1970.
+fn now() -> f64 {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map_or(0.0, |d| d.as_secs_f64())
 }
 
 /// How to serve.
@@ -208,6 +310,8 @@ pub struct Options {
     pub page: Option<PathBuf>,
     /// Print every request and its answer on stderr.
     pub log: bool,
+    /// How long runs nobody asks about are kept.
+    pub forget: Forget,
 }
 
 struct Run {
@@ -220,14 +324,26 @@ struct Run {
     /// Requests waiting for `state`: the scheduler lets them in before its next chunk, since
     /// the mutex isn't fair and would otherwise go straight back to the scheduler.
     waiting: AtomicUsize,
-    /// Deleted: an inversion's thread stops after its unit and writes nothing more.
+    /// Deleted, or forgotten: taken out of the server's runs, its directory about to go. Set
+    /// under `shared` ([`take_out`]), so that what is decided under that lock (a start, a
+    /// resume, a save) sees it. The scheduler leaves it, and an inversion's thread stops after
+    /// its unit and writes nothing more.
     deleted: AtomicBool,
+    /// Requests about it under way ([`Visit`]): it isn't forgotten while one is, however long
+    /// it takes (an upload over a slow line).
+    requests: AtomicUsize,
+    /// Held while an inversion's thread writes its outputs, so that its directory is removed
+    /// after a write, never during one (which would leave the files written behind).
+    writes: Mutex<()>,
 }
 
 struct Shared {
     status: Status,
     /// When a client last asked for a picture of it.
     pictured: Option<Instant>,
+    /// `status.seen` as `status.json` last had it: the sweep writes it when it has moved,
+    /// rather than each request (pictures come several times a second).
+    seen_saved: f64,
 }
 
 struct State {
@@ -262,6 +378,7 @@ impl Run {
         Run {
             dir,
             shared: Mutex::new(Shared {
+                seen_saved: status.seen,
                 status,
                 pictured: None,
             }),
@@ -273,6 +390,8 @@ impl Run {
             }),
             waiting: AtomicUsize::new(0),
             deleted: AtomicBool::new(false),
+            requests: AtomicUsize::new(0),
+            writes: Mutex::new(()),
         }
     }
 
@@ -303,7 +422,7 @@ impl Run {
         Ok(Config::from_toml(&text)?)
     }
 
-    /// Marks it set up, running or held if `paused`, and returns its status.
+    /// Marks it set up, running (started) or held if `paused`, and returns its status.
     fn set_up(&self, sh: &mut Shared, paused: bool) -> Status {
         sh.status.live = true;
         sh.status.phase = if paused {
@@ -311,7 +430,8 @@ impl Run {
         } else {
             Phase::Running
         };
-        self.save(&sh.status);
+        sh.status.started |= !paused;
+        self.save(sh);
         sh.status()
     }
 }
@@ -340,6 +460,7 @@ struct Server {
     runs: Mutex<BTreeMap<String, Arc<Run>>>,
     /// Signalled when a run starts or resumes.
     wake: Condvar,
+    forget: Forget,
 }
 
 /// Serves until the process is stopped.
@@ -351,6 +472,7 @@ pub fn serve(opts: Options) -> Result<()> {
         page: opts.page,
         log: opts.log,
         wake: Condvar::new(),
+        forget: opts.forget,
     });
     let http = tiny_http::Server::http(&opts.listen)
         .map_err(|e| anyhow!("listening on {}: {e}", opts.listen))?;
@@ -366,6 +488,8 @@ pub fn serve(opts: Options) -> Result<()> {
     );
     let s = server.clone();
     std::thread::spawn(move || schedule(&s));
+    let s = server.clone();
+    std::thread::spawn(move || sweep(&s));
     for request in http.incoming_requests() {
         let s = server.clone();
         std::thread::spawn(move || handle(&s, request));
@@ -374,15 +498,17 @@ pub fn serve(opts: Options) -> Result<()> {
 }
 
 /// The runs a previous server left: finished ones keep their outputs, set-up ones lost their
-/// wavefield.
+/// wavefield. Each keeps whether it started and when it was last asked about, so that the time
+/// until it is forgotten goes on from there.
 fn load_runs(data: &Path) -> Result<BTreeMap<String, Arc<Run>>> {
     let mut runs = BTreeMap::new();
+    let now = now();
     for entry in fs::read_dir(data)? {
         let dir = entry?.path();
         let Ok(text) = fs::read_to_string(dir.join("status.json")) else {
             continue;
         };
-        let Ok(mut status) = serde_json::from_str::<Status>(&text) else {
+        let Some(mut status) = Status::read(&text, now) else {
             continue;
         };
         if matches!(status.phase, Phase::Paused | Phase::Running) {
@@ -392,7 +518,7 @@ fn load_runs(data: &Path) -> Result<BTreeMap<String, Arc<Run>>> {
         status.live = false;
         let id = status.id.clone();
         let run = Run::new(dir, status);
-        run.save(&run.shared().status);
+        run.save(&mut run.shared());
         runs.insert(id, Arc::new(run));
     }
     Ok(runs)
@@ -439,10 +565,87 @@ fn schedule(server: &Server) {
     }
 }
 
+/// Forgets the runs nobody has asked about for their time ([`Forget`]), now and then, and
+/// writes down when each run still kept was last asked about, if that has moved.
+fn sweep(server: &Server) {
+    loop {
+        std::thread::sleep(server.forget.every());
+        let now = now();
+        let due: Vec<Arc<Run>> = {
+            let mut runs = lock(&server.runs);
+            let ids: Vec<String> = runs.keys().cloned().collect();
+            ids.iter()
+                .filter_map(|id| {
+                    take_out(&mut runs, id, |run, status| {
+                        let idle = run.requests.load(Ordering::SeqCst) == 0;
+                        if idle && server.forget.due(status, now) {
+                            Ok(())
+                        } else {
+                            Err(conflict("kept"))
+                        }
+                    })
+                    .ok()
+                })
+                .collect()
+        };
+        for run in due {
+            let id = run.status().id;
+            match discard(&run) {
+                Ok(()) if server.log => eprintln!("forgot {id}, which nobody had asked about"),
+                Ok(()) => {}
+                Err(Error(_, e)) => eprintln!("forgetting {id}: {e}"),
+            }
+        }
+        let kept: Vec<Arc<Run>> = lock(&server.runs).values().cloned().collect();
+        for run in kept {
+            let mut sh = run.shared();
+            if sh.status.seen != sh.seen_saved {
+                run.save(&mut sh);
+            }
+        }
+    }
+}
+
+/// Takes run `id` out of `runs` (the server's, locked), marked deleted, if `remove` allows it
+/// given the run and its status. Decided under the run's status lock, with `runs` locked: no
+/// request finds it afterwards, and none changes what was decided on meanwhile, since a
+/// start, a resume and an upload check `deleted` under that lock before they change anything.
+fn take_out(
+    runs: &mut BTreeMap<String, Arc<Run>>,
+    id: &str,
+    remove: impl FnOnce(&Run, &Status) -> Result<(), Error>,
+) -> Result<Arc<Run>, Error> {
+    let run = runs.get(id).cloned().ok_or_else(|| not_found("such run"))?;
+    {
+        let sh = run.shared();
+        remove(&run, &sh.status)?;
+        run.deleted.store(true, Ordering::SeqCst);
+    }
+    runs.remove(id);
+    Ok(run)
+}
+
+/// Frees what a run taken out ([`take_out`]) holds and removes its directory, once everything
+/// working on it has let go: the scheduler's chunk and requests reading its wavefield (its
+/// `state`), and an inversion's thread writing its outputs (`writes`). An inversion's thread
+/// holds its inversion itself, and frees it when it next looks at `deleted`: within 0.1 s
+/// while paused, after the unit under way while running.
+fn discard(run: &Run) -> Result<(), Error> {
+    let mut st = run.state();
+    st.view = None;
+    st.pictures = None;
+    drop(st);
+    let _writes = lock(&run.writes);
+    fs::remove_dir_all(&run.dir).map_err(internal)
+}
+
 impl Run {
     /// Takes one chunk of steps if the run is running and no request is waiting for it.
     /// `watched`: whether any running run is being watched, which keeps every chunk short.
     fn step(&self, watched: bool) -> Turn {
+        if self.deleted.load(Ordering::SeqCst) {
+            return Turn::Idle;
+        }
         let headless = {
             let sh = self.shared();
             // An inversion steps in a thread of its own.
@@ -464,7 +667,7 @@ impl Run {
             let mut sh = self.shared();
             sh.status.phase = Phase::Failed;
             sh.status.error = Some("the run lost its wavefield".into());
-            self.save(&sh.status);
+            self.save(&mut sh);
             return Turn::Idle;
         };
         let snapshots = self.dir.join("out/snapshots");
@@ -503,21 +706,27 @@ impl Run {
             Err(e) => {
                 status.phase = Phase::Failed;
                 status.error = Some(format!("{e:#}"));
-                self.save(status);
+                self.save(&mut sh);
             }
             Ok(true) => {
                 status.phase = Phase::Done;
-                self.save(status);
+                self.save(&mut sh);
             }
             Ok(false) => {}
         }
         Turn::Stepped
     }
 
-    /// Writes the status where the next server will find it.
-    fn save(&self, status: &Status) {
-        if let Ok(text) = serde_json::to_string_pretty(status) {
+    /// Writes the status where the next server will find it; nothing once the run is deleted,
+    /// whose directory is going. It takes the status's lock held (`sh`), which deleting a run
+    /// sets `deleted` under, so no save is under way when its directory goes.
+    fn save(&self, sh: &mut Shared) {
+        if self.deleted.load(Ordering::SeqCst) {
+            return;
+        }
+        if let Ok(text) = serde_json::to_string_pretty(&sh.status) {
             let _ = fs::write(self.dir.join("status.json"), text);
+            sh.seen_saved = sh.status.seen;
         }
     }
 }
@@ -707,16 +916,8 @@ fn route(
         }
         (Get, ["api", "runs", id]) => Ok(json(&status(&*find(server, id)?))),
         (Delete, ["api", "runs", id]) => {
-            let run = lock(&server.runs)
-                .remove(*id)
-                .ok_or_else(|| not_found("such run"))?;
-            run.deleted.store(true, Ordering::SeqCst);
-            // Waits for the scheduler to let go of it, then frees its memory.
-            let mut st = run.state();
-            st.view = None;
-            st.pictures = None;
-            drop(st);
-            fs::remove_dir_all(&run.dir).map_err(internal)?;
+            let run = take_out(&mut lock(&server.runs), id, |_, _| Ok(()))?;
+            discard(&run)?;
             // An answer with a body: answered 204 with none, the API's only such answer, the
             // page's DELETE was reported aborted (net::ERR_ABORTED) by Chromium on GitHub's
             // runners in every test that made one, and never here.
@@ -737,11 +938,14 @@ fn route(
             Ok(Reply::File(file, content_type(&path)))
         }
         (Post, ["api", "runs", id, "start"]) => {
-            start(server, &find(server, id)?, flag(query, "paused")).map(|s| json(&s))
+            start(server, &*find(server, id)?, flag(query, "paused")).map(|s| json(&s))
         }
         (Post, ["api", "runs", id, action @ ("pause" | "resume")]) => {
             let run = find(server, id)?;
             let mut sh = run.shared();
+            if run.deleted.load(Ordering::SeqCst) {
+                return Err(not_found("such run"));
+            }
             let (from, to) = match *action {
                 "pause" => (Phase::Running, Phase::Paused),
                 _ => (Phase::Paused, Phase::Running),
@@ -759,7 +963,9 @@ fn route(
                 )));
             }
             sh.status.phase = to;
-            run.save(&sh.status);
+            // Resuming a run set up paused is what starts it.
+            sh.status.started |= to == Phase::Running;
+            run.save(&mut sh);
             let s = sh.status();
             drop(sh);
             server.wake.notify_all();
@@ -944,11 +1150,34 @@ fn json(status: &Status) -> Reply {
     Reply::Json(serde_json::to_value(status).expect("Status serialises"))
 }
 
-fn find(server: &Server, id: &str) -> Result<Arc<Run>, Error> {
-    lock(&server.runs)
-        .get(id)
-        .cloned()
-        .ok_or_else(|| not_found("such run"))
+/// The run a request names, held for the request ([`Visit`]): it counts as asked about.
+fn find(server: &Server, id: &str) -> Result<Visit, Error> {
+    // Under the runs' lock, which the sweep decides under: a run found isn't forgotten.
+    let runs = lock(&server.runs);
+    let run = runs.get(id).cloned().ok_or_else(|| not_found("such run"))?;
+    run.requests.fetch_add(1, Ordering::SeqCst);
+    run.shared().status.seen = now();
+    Ok(Visit(run))
+}
+
+/// A request's hold on the run it names: the run counts as seen when the request begins and
+/// when it ends, and isn't forgotten in between however long that takes.
+struct Visit(Arc<Run>);
+
+impl std::ops::Deref for Visit {
+    type Target = Arc<Run>;
+
+    fn deref(&self) -> &Arc<Run> {
+        &self.0
+    }
+}
+
+impl Drop for Visit {
+    fn drop(&mut self) {
+        // Seen first: the sweep, finding no request under way, finds this one's time.
+        self.0.shared().status.seen = now();
+        self.0.requests.fetch_sub(1, Ordering::SeqCst);
+    }
 }
 
 fn status(run: &Run) -> Status {
@@ -1260,17 +1489,28 @@ fn create(server: &Server, name: &str, toml: &str, kind: Kind) -> Result<Status,
         headless: false,
         kind,
         inversion: None,
+        started: false,
+        seen: now(),
     };
     let run = Run::new(dir, status.clone());
-    run.save(&status);
+    run.save(&mut run.shared());
     lock(&server.runs).insert(id, Arc::new(run));
     Ok(status)
 }
 
 /// Stores a model file the configuration names.
 fn upload(run: &Run, name: &str, request: &mut Request) -> Result<Status, Error> {
-    if !run.shared().status.needs.iter().any(|n| n == name) {
-        return Err(conflict(format!("the run doesn't need {name}")));
+    // Held while the file is written: a run deleted meanwhile has its directory removed after
+    // the write ([`discard`] takes it), not before, which would leave the file behind.
+    let _st = run.state();
+    {
+        let sh = run.shared();
+        if run.deleted.load(Ordering::SeqCst) {
+            return Err(not_found("such run"));
+        }
+        if !sh.status.needs.iter().any(|n| n == name) {
+            return Err(conflict(format!("the run doesn't need {name}")));
+        }
     }
     let path = run.dir.join(relative(name)?);
     if let Some(parent) = path.parent() {
@@ -1281,7 +1521,7 @@ fn upload(run: &Run, name: &str, request: &mut Request) -> Result<Status, Error>
         .map_err(|e| Error(400, format!("receiving {name}: {e}")))?;
     let mut sh = run.shared();
     sh.status.needs.retain(|n| n != name);
-    run.save(&sh.status);
+    run.save(&mut sh);
     Ok(sh.status())
 }
 
@@ -1291,6 +1531,9 @@ fn start(server: &Server, run: &Arc<Run>, paused: bool) -> Result<Status, Error>
     let mut st = run.state();
     {
         let sh = run.shared();
+        if run.deleted.load(Ordering::SeqCst) {
+            return Err(not_found("such run"));
+        }
         if sh.status.phase != Phase::Created {
             return Err(conflict(format!(
                 "the run has been started already ({})",
@@ -1327,6 +1570,10 @@ fn start(server: &Server, run: &Arc<Run>, paused: bool) -> Result<Status, Error>
     fs::create_dir_all(out.join("snapshots")).map_err(internal)?;
     let view = View::new(sim);
     let mut sh = run.shared();
+    // Forgotten while it was set up (its page left): the run goes with what it allocated.
+    if run.deleted.load(Ordering::SeqCst) {
+        return Err(not_found("such run"));
+    }
     sh.status.info = Some(view.info());
     sh.status.total_steps = view.sim.steps;
     st.view = Some(view);
@@ -1366,8 +1613,11 @@ fn start_inversion(
         "receivers": cfg.receivers.positions()?.len(),
         "components": cfg.receivers.components.iter().map(|c| c.name()).collect::<Vec<_>>(),
     });
-    st.pictures = Some(view.pictures.clone());
     let mut sh = run.shared();
+    if run.deleted.load(Ordering::SeqCst) {
+        return Err(not_found("such run"));
+    }
+    st.pictures = Some(view.pictures.clone());
     sh.status.info = Some(info);
     sh.status.total_steps = view.units();
     sh.status.inversion = Some(view.status());
@@ -1394,15 +1644,20 @@ fn invert(run: &Run, mut view: InversionView) {
             }
             std::thread::sleep(Duration::from_millis(100));
         }
-        let result = view.advance().and_then(|more| {
-            if view.started() && !run.deleted.load(Ordering::SeqCst) {
-                view.write_outputs(&run.dir.join("out"))?;
+        let result = view.advance();
+        let result = {
+            // Not while its directory is removed ([`discard`] takes this), nor after.
+            let _writes = lock(&run.writes);
+            if run.deleted.load(Ordering::SeqCst) {
+                return;
             }
-            Ok(more)
-        });
-        if run.deleted.load(Ordering::SeqCst) {
-            return;
-        }
+            result.and_then(|more| {
+                if view.started() {
+                    view.write_outputs(&run.dir.join("out"))?;
+                }
+                Ok(more)
+            })
+        };
         run.state().pictures = Some(view.pictures.clone());
         let mut sh = run.shared();
         let status = &mut sh.status;
@@ -1416,8 +1671,8 @@ fn invert(run: &Run, mut view: InversionView) {
             Ok(false) => status.phase = Phase::Done,
             Ok(true) => {}
         }
-        run.save(status);
-        if status.phase.finished() {
+        run.save(&mut sh);
+        if sh.status.phase.finished() {
             return;
         }
     }
@@ -1445,7 +1700,7 @@ fn evict(server: &Server, keep: &Arc<Run>, wanted: u64) -> u64 {
             freed += pictures + view;
             let mut sh = r.shared();
             sh.status.live = false;
-            r.save(&sh.status);
+            r.save(&mut sh);
         }
     }
     freed
@@ -1623,6 +1878,8 @@ mod tests {
             headless: false,
             kind: Kind::Run,
             inversion: None,
+            started: true,
+            seen: 0.0,
         };
         // Nowhere to save its status, which saving tolerates.
         let run = Arc::new(Run::new(PathBuf::from("/nonexistent/vibe-rations"), status));
@@ -1741,6 +1998,109 @@ mod tests {
             message.starts_with("the request is 3.00 GiB, over the 1.00 GiB"),
             "{message}"
         );
+    }
+
+    /// A status as a run of `phase` at `step` has it, started or not, last seen at `seen`.
+    fn status(phase: Phase, step: usize, started: bool, seen: f64) -> Status {
+        Status {
+            id: "r".into(),
+            name: "r.toml".into(),
+            phase,
+            created: 1000,
+            step,
+            total_steps: 10,
+            time: 0.0,
+            speed: 0.0,
+            needs: vec![],
+            error: None,
+            info: None,
+            live: false,
+            headless: false,
+            kind: Kind::Run,
+            inversion: None,
+            started,
+            seen,
+        }
+    }
+
+    /// A status.json a server wrote before `started` and `seen` were kept: a run that ran
+    /// (finished, running, or paused or interrupted past step 0) started, one created or
+    /// held at step 0 didn't, and each counts as seen when it is loaded. Written since, both
+    /// are read as written.
+    #[test]
+    fn reads_statuses_from_before_runs_were_forgotten() {
+        let old = |phase, step| {
+            let mut value = serde_json::to_value(status(phase, step, false, 0.0)).unwrap();
+            let map = value.as_object_mut().unwrap();
+            map.remove("started");
+            map.remove("seen");
+            Status::read(&value.to_string(), 5000.5).unwrap()
+        };
+        for (phase, step, started) in [
+            (Phase::Created, 0, false),
+            (Phase::Paused, 0, false),
+            (Phase::Paused, 3, true),
+            (Phase::Running, 0, true),
+            (Phase::Running, 3, true),
+            (Phase::Done, 10, true),
+            (Phase::Failed, 0, true),
+            (Phase::Interrupted, 0, false),
+            (Phase::Interrupted, 3, true),
+        ] {
+            let s = old(phase, step);
+            assert_eq!(s.started, started, "{phase:?} at {step}");
+            assert_eq!(s.seen, 5000.5, "{phase:?}");
+        }
+        for started in [false, true] {
+            let text = serde_json::to_string(&status(Phase::Paused, 3, started, 1234.25)).unwrap();
+            let s = Status::read(&text, 5000.5).unwrap();
+            assert_eq!((s.started, s.seen), (started, 1234.25));
+        }
+        assert!(Status::read("{\"id\": 3}", 0.0).is_none());
+    }
+
+    /// Never started: an hour after the last request. Started and paused: a day. Running,
+    /// done, failed, or interrupted after it started: never.
+    #[test]
+    fn forgets_runs_by_phase_and_whether_they_started() {
+        let forget = Forget::default();
+        let (hour, day) = (
+            Some(Duration::from_secs(3600)),
+            Some(Duration::from_secs(86_400)),
+        );
+        for (phase, started, keeps) in [
+            (Phase::Created, false, hour),
+            (Phase::Paused, false, hour),
+            (Phase::Paused, true, day),
+            (Phase::Running, true, None),
+            (Phase::Done, true, None),
+            (Phase::Done, false, None),
+            (Phase::Failed, true, None),
+            (Phase::Interrupted, false, hour),
+            (Phase::Interrupted, true, None),
+        ] {
+            let s = status(phase, 0, started, 1000.0);
+            assert_eq!(forget.keeps(&s), keeps, "{phase:?}, started {started}");
+            if let Some(t) = keeps {
+                let t = t.as_secs_f64();
+                assert!(!forget.due(&s, 1000.0 + t - 0.5), "{phase:?}");
+                assert!(forget.due(&s, 1000.0 + t), "{phase:?}");
+            } else {
+                assert!(!forget.due(&s, 1e12), "{phase:?}");
+            }
+        }
+        // Looked for every minute; every 50 ms at the least, for a test's short times.
+        assert_eq!(forget.every(), Duration::from_secs(60));
+        let short = Forget {
+            unstarted: Duration::from_secs(6),
+            paused: Duration::from_millis(1500),
+        };
+        assert_eq!(short.every(), Duration::from_millis(50));
+        let long = Forget {
+            unstarted: Duration::from_secs(600),
+            paused: Duration::from_secs(1200),
+        };
+        assert_eq!(long.every(), Duration::from_secs(10));
     }
 
     #[test]

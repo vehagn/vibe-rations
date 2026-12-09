@@ -168,12 +168,18 @@ fn serve(args: ServeArgs) -> Result<()> {
         data,
         page,
         log,
+        forget_unstarted,
+        forget_paused,
     } = args;
     server::serve(server::Options {
         listen,
         data,
         page,
         log,
+        forget: server::Forget {
+            unstarted: forget_unstarted,
+            paused: forget_paused,
+        },
     })?;
     Ok(())
 }
