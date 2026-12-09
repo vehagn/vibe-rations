@@ -307,7 +307,7 @@ doesn't show.
   and the keepalive request reaches the server; `context.close()` doesn't (no request), so
   `lib.withPage` forgets nothing as it closes and the tests of it (`web/e2e/runs.test.mjs`, a
   server of its own) close the page. **The Runs list** labels runs in words (`runLabel`: name,
-  "inversion", "running, 40%", "done", "results only") and shows the run the page is on; a
+  "FWI", "running, 40%", "done", "results only") and shows the run the page is on; a
   finished run attaches, with its output files to download and **Delete this run…** behind a
   `confirm`. A finished run the server no longer holds live (`live` false: after a restart, or
   freed for another run) is results only: remote.js asks it for no pictures and reads its
@@ -321,7 +321,11 @@ doesn't show.
   from pixels (a row of blocks wider than it against no text, at 360, 412 and 1280 px, light
   and dark): its padding of 8 px each side, 4 px more before the text, 16 for the arrow.
   Less 28, the Plan tab's rule, every name cut to fit ended 1–8 px past it ("· don"); the
-  page keeps 4 px to spare besides.
+  page keeps 4 px to spare besides. The words besides the name must fit beside three letters
+  of it in the narrowest, 248 px: "sph… · inversion · interrupted · results only" measured
+  303, so an inversion is "FWI" (the tab's name) and an interrupted run, never held after a
+  restart, isn't called "results only" (`web/e2e/runs.test.mjs` labels every kind, phase and
+  hold).
 - **The server forgets runs nobody asks about** (M6, 2026-12-09; decision D7, the
   maintainer's; the `remote-runs` skill). Every visit to a page served by `vibe-rations
   serve` left a run set up paused on the server for good. Now a run never started (created,

@@ -80,8 +80,9 @@ solver…". Check:
 
 - served by `just serve`, the Compute switch and the Runs list are hidden (they belong to
   `vibe-rations serve`); served by it, the Runs list labels each run in words
-  (`remote.js`'s `runLabel`: name, "inversion", "not started", "running, 40%", "done", and
-  "results only" for a finished run the server no longer holds live), names cut short by
+  (`remote.js`'s `runLabel`: name, "FWI", "not started", "running, 40%", "done", and
+  "results only" for a run done or failed the server no longer holds live, words that fit
+  the narrowest list beside a name of three letters), names cut short by
   measurement to fit the select (on a 360 px phone too, and again when it is resized), shows
   the run the page is on, and a finished run attached shows `#server-run`: a note when it is
   results only, its output files as links (`GET …/outputs/PATH`) and **Delete this run…**,
@@ -347,8 +348,10 @@ just web-e2e       # those, then the page in headless Chromium (about 1.5 min)
   headless Chromium keeps no page in its back-forward cache, going back loads it afresh)
   sets a run up again, which goes as the page does; and Run, on a server that forgets a run
   never started after a second (`--forget-unstarted 1`), sets it up again and runs it. Its
-  Runs list on a phone (360 px) labels every run within the select (measured in the page,
-  and again at 1280 px after a resize), shows the page's own run and then one it attaches
+  Runs list on a phone (360 px) labels every run within what the closed select shows of
+  its text (its width less 36 px, measured in the page; again at 1280 px after a resize,
+  where `runLabel` also fits every kind, phase and hold of a run with a long name, in the
+  page's font and DejaVu Sans), shows the page's own run and then one it attaches
   to, which lists its outputs; a run finished before a restart (results only, a second
   server) attaches, while the model under the page's own run is held on its way (that run
   is forgotten once it is in, so no 404), with its step count and no pictures asked for,

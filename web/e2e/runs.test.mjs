@@ -104,6 +104,35 @@ function unfitting() {
   return [...select.options].map((o) => [o.text, ctx.measureText(o.text).width]).filter(([, w]) => w > room).map(([t, w]) => `${t}: ${w.toFixed(0)} px in ${room}`);
 }
 
+/// Runs of every kind and phase, held or not by the server, with a long name, in words that
+/// don't fit the list as it is drawn when cut as the page cuts them (`runLabel` in the room
+/// `labelRuns` gives, its width less 40 px), each with its width: measured in the select's font
+/// and in DejaVu Sans, CI's, wider than most.
+async function unfittingAnyRun() {
+  const { runLabel } = await import("/remote.js");
+  const select = document.querySelector("#server-runs");
+  const fonts = [getComputedStyle(select).font, '14px "DejaVu Sans"'];
+  await Promise.all(fonts.map((font) => document.fonts.load(font)));
+  const ctx = document.createElement("canvas").getContext("2d");
+  const width = (text) =>
+    Math.max(
+      ...fonts.map((font) => {
+        ctx.font = font;
+        return ctx.measureText(text).width;
+      }),
+    );
+  const room = select.clientWidth - 40;
+  const unfit = [];
+  for (const kind of ["run", "inversion"])
+    for (const [phase, started] of [["created", false], ["paused", false], ["paused", true], ["running", true], ["done", true], ["failed", true], ["interrupted", false], ["interrupted", true]])
+      for (const live of [true, false]) {
+        const r = { name: "a-configuration-with-a-rather-long-name.toml", kind, phase, started, live, step: 99, total_steps: 100 };
+        const label = runLabel(r, room, width);
+        if (width(label) > room) unfit.push(`${label}: ${width(label).toFixed(0)} px in ${room}`);
+      }
+  return unfit;
+}
+
 /// The list of runs as it is once it has been looked at (focused, which lists them afresh)
 /// and has `id` in it: [value, text] for each, and the value shown.
 async function listed(page, id) {
@@ -279,6 +308,8 @@ test("the list of runs says what each is in words that fit it, on a phone and a 
       await lib.waitUntil(page, "the list's words to fit a laptop's sidebar", `(${unfitting})().length === 0`);
       await listed(page, done.id);
       assert.deepEqual(await page.evaluate(unfitting), [], "in a laptop's sidebar");
+      // And any run there could be, its name cut to fit.
+      assert.deepEqual(await page.evaluate(unfittingAnyRun), [], "in a laptop's sidebar");
     });
   } finally {
     await api("DELETE", `api/runs/${done.id}`);

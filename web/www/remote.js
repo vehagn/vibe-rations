@@ -705,10 +705,13 @@ export const outputUrl = (id, path) => run(id, `/outputs/${path.split("/").map(e
 /// The phases a run goes no further from: what it has then is what it keeps.
 export const ENDED = new Set(["done", "failed", "interrupted"]);
 
-/// Run `r` (a status) in words, for the list of the server's runs: its name, its kind if an
-/// inversion, how far it is, and "results only" once the server no longer holds its
-/// wavefield. The name is cut short (…) where the words would be wider than `room` by
-/// `width` (a canvas's measureText in the list's font), so that the rest stays in view.
+/// Run `r` (a status) in words, for the list of the server's runs: its name, "FWI" if an
+/// inversion (the tab's name), how far it is, and "results only" once the server no longer holds
+/// the wavefield of a run done or failed (an interrupted run never holds it, which its word
+/// says). The name is cut short (…) where the words would be wider than `room` by `width` (a
+/// canvas's measureText in the list's font), so that the rest stays in view. The words beside
+/// a name cut to three letters fit the narrowest list, a laptop's sidebar, 248 px in DejaVu
+/// Sans: with "inversion", and "results only" after "interrupted", some didn't (303 px).
 export function runLabel(r, room = Infinity, width = (text) => text.length) {
   const share = `${r.total_steps ? Math.floor((100 * r.step) / r.total_steps) : 0}%`;
   const phase =
@@ -718,7 +721,8 @@ export function runLabel(r, room = Infinity, width = (text) => text.length) {
       paused: r.started ? `paused, ${share}` : "not started",
       created: "being set up",
     }[r.phase] ?? r.phase;
-  const rest = [r.kind === "inversion" ? "inversion" : null, phase, ENDED.has(r.phase) && !r.live ? "results only" : null]
+  const resultsOnly = (r.phase === "done" || r.phase === "failed") && !r.live;
+  const rest = [r.kind === "inversion" ? "FWI" : null, phase, resultsOnly ? "results only" : null]
     .filter(Boolean)
     .join(" · ");
   const whole = r.name.replace(/\.toml$/, "");

@@ -723,8 +723,10 @@ test("a run in words: its name, kind, how far it is, results only; the name cut 
   assert.equal(label({ phase: "paused", step: 533, started: true }), "explosion · paused, 99%");
   assert.equal(label({ phase: "done", step: 534, started: true }), "explosion · done");
   assert.equal(label({ phase: "done", step: 534, started: true, live: false }), "explosion · done · results only");
-  assert.equal(label({ phase: "interrupted", step: 12, started: true, live: false }), "explosion · interrupted · results only");
-  assert.equal(label({ name: "sphere.toml", kind: "inversion", phase: "running", step: 3, total_steps: 12, started: true }), "sphere · inversion · running, 25%");
+  assert.equal(label({ phase: "failed", step: 12, started: true, live: false }), "explosion · failed · results only");
+  // Never live after a restart, which it says.
+  assert.equal(label({ phase: "interrupted", step: 12, started: true, live: false }), "explosion · interrupted");
+  assert.equal(label({ name: "sphere.toml", kind: "inversion", phase: "running", step: 3, total_steps: 12, started: true }), "sphere · FWI · running, 25%");
   // Too wide: the name goes, a letter at a time, and the rest stays in view.
   const width = (text) => text.length;
   const room = "explosion · done · results only".length - 3;
