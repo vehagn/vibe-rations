@@ -100,6 +100,9 @@ pub struct RunInfo {
     /// they were designed for.
     pub coefficients: Coefficients,
     pub band: Option<f64>,
+    /// How the model attenuates, if it does (crate::attenuation).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub attenuation: Option<crate::attenuation::Summary>,
     /// The compiled update loops it runs (crate::simd): AVX2 or plain, the same results, or
     /// the fused ones, close to them.
     pub kernels: Kernels,
@@ -479,10 +482,6 @@ impl Simulation {
         // Where the model attenuates, the scheme steps the moduli of waves of infinite
         // frequency, the fastest, and those bound the time step.
         let mechanisms = model.loss.is_some().then(|| mechanisms(cfg)).transpose()?;
-        ensure!(
-            mechanisms.is_none(),
-            "the model attenuates (qp, qs), which the solver doesn't step yet"
-        );
         let vp_max = model.fastest(mechanisms.as_ref());
         let timing = timing(cfg, &grid, vp_max, model.slowest_wave())?;
         let Layout {
@@ -514,7 +513,7 @@ impl Simulation {
             vp_max: b.pml_vp_max.unwrap_or(vp_max),
             sponge: b.pml_sponge,
         };
-        let solver = Solver::new(model, dt, w, b.free_surface, &pml)
+        let solver = Solver::attenuating(model, dt, w, b.free_surface, &pml, mechanisms.as_ref())?
             .with_stencil(stencil)
             .with_surface_slope(b.surface_slope);
 
@@ -568,6 +567,7 @@ impl Simulation {
             remove_time_dispersion: cfg.scheme.remove_time_dispersion,
             coefficients: cfg.scheme.coefficients,
             band: solver.stencil().band(),
+            attenuation: solver.relaxation().map(|r| r.mechanisms.summary()),
             kernels: solver.kernels(),
             device: None,
             memory_bytes: memory.peak as usize,
@@ -980,6 +980,9 @@ impl RunInfo {
                 ""
             }
         );
+        if let Some(a) = &self.attenuation {
+            let _ = writeln!(s, "loss      {}", a.line());
+        }
         let top = if self.free_surface {
             "free surface on top"
         } else {

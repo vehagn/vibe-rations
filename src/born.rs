@@ -345,6 +345,7 @@ pub(crate) struct Scattering {
 impl Scattering {
     /// At rest beside `sim`, which must be too, for the model change `change`.
     pub(crate) fn new(sim: &Simulation, change: &Change) -> Result<Self> {
+        sim.solver.refuse_attenuation("the Born run")?;
         ensure!(sim.solver.step == 0, "the forward run must start at rest");
         let n = sim.solver.grid().interior_len();
         ensure!(

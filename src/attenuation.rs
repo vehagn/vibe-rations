@@ -31,7 +31,8 @@
 //! to 1000, and the cubic within 0.1% of weights fitted for each Q by itself.
 
 use crate::maths;
-use anyhow::{Result, ensure};
+use anyhow::{Result, anyhow, ensure};
+use serde::{Deserialize, Serialize};
 use std::f64::consts::PI;
 
 /// The most mechanisms a run may have. Three keep Q within 5% over two decades.
@@ -313,6 +314,18 @@ impl Mechanisms {
         self.reference
     }
 
+    /// What a run says of them.
+    pub fn summary(&self) -> Summary {
+        Summary {
+            mechanisms: self.count(),
+            band: self.band,
+            reference_frequency: self.reference,
+            relaxation_frequencies: self.frequencies(),
+            q_error: self.misfit(1e-3),
+            q_error_at_least: self.misfit(1.0 / MIN_Q),
+        }
+    }
+
     /// The relaxation frequencies, in Hz.
     pub fn frequencies(&self) -> Vec<f64> {
         self.omega.iter().map(|w| w / (2.0 * PI)).collect()
@@ -451,6 +464,60 @@ impl Mechanisms {
         stepping.k = k.map(|k| k as f32);
         Ok(stepping)
     }
+}
+
+/// What a run says of its attenuation (`run.json`, `plan --json`).
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct Summary {
+    /// Relaxation mechanisms of each modulus.
+    pub mechanisms: usize,
+    /// The band Q is fitted over, Hz.
+    pub band: [f64; 2],
+    /// The frequency the model's velocities are those of, Hz.
+    pub reference_frequency: f64,
+    /// The mechanisms' relaxation frequencies, Hz.
+    pub relaxation_frequencies: Vec<f64>,
+    /// The largest relative error of Q over the band where Q is large (1000), and at the
+    /// smallest Q a node may have ([`MIN_Q`]).
+    pub q_error: f64,
+    pub q_error_at_least: f64,
+}
+
+impl Summary {
+    /// A line for people.
+    pub fn line(&self) -> String {
+        let hz = |f: f64| {
+            let digits = match f {
+                f if f >= 100.0 => 0,
+                f if f >= 10.0 => 1,
+                f if f >= 1.0 => 2,
+                _ => 3,
+            };
+            let s = format!("{f:.digits$}");
+            match s.contains('.') {
+                true => s.trim_end_matches('0').trim_end_matches('.').to_string(),
+                false => s,
+            }
+        };
+        let at: Vec<String> = self.relaxation_frequencies.iter().map(|&f| hz(f)).collect();
+        format!(
+            "Q within {:.1}% of the model's over {}–{} Hz ({:.1}% at Q = {MIN_Q}), from {} \
+             mechanism(s) at {} Hz; the velocities are those at {} Hz",
+            100.0 * self.q_error,
+            hz(self.band[0]),
+            hz(self.band[1]),
+            100.0 * self.q_error_at_least,
+            self.mechanisms,
+            at.join(", "),
+            hz(self.reference_frequency)
+        )
+    }
+}
+
+/// The error of something that doesn't step a model that attenuates yet (`what`: "a
+/// gradient", "a GPU"): so far only the forward run on the CPU does.
+pub fn refused(what: &str) -> anyhow::Error {
+    anyhow!("the model attenuates (qp, qs), which {what} doesn't take yet")
 }
 
 impl Stepping {

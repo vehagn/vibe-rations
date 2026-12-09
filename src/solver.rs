@@ -28,6 +28,12 @@
 //! the surface, as they are everywhere else, so the scheme keeps conserving energy there and
 //! stays stable; every stencil stays fourth order.
 //!
+//! Where the model attenuates ([`Relaxation`], `crate::attenuation`), the stress update puts
+//! each strain rate through its modulus's relaxation before the modulus: the dilatation with
+//! the bulk modulus's, the deviators and the shear strain rates with the shear modulus's, a
+//! memory variable for each of the six and each mechanism, stepped as the absorbing layers'
+//! memory is and after it. A model that doesn't attenuate takes the loops it always did.
+//!
 //! Receivers and sources go through [`PointOp`]s: receivers interpolate staggered quantities
 //! onto nodes, and sources spread onto the staggered positions with the same weights, so
 //! injecting at a point is exactly the transpose of recording there (what back-propagating
@@ -40,6 +46,7 @@ use std::ops::Range;
 
 use rayon::prelude::*;
 
+use crate::attenuation::{MAX_MECHANISMS, Mechanisms, Stepping, TERMS};
 use crate::cpml::{CpmlAxis, PmlSettings, Stagger, layer_widths};
 use crate::fd::Stencil;
 use crate::grid::{AsPoint, Grid};
@@ -209,13 +216,40 @@ pub struct Material {
     pub mxy: Vec<f32>,
     pub mxz: Vec<f32>,
     pub myz: Vec<f32>,
+    /// How the moduli relax, where the model attenuates; they are then the unrelaxed ones.
+    pub relaxation: Option<Relaxation>,
+}
+
+/// How a model that attenuates relaxes, where the stress update needs it: 1/Q of each modulus
+/// at its stresses' positions, padded, and the coefficients that step the mechanisms. The
+/// material's moduli beside it are the unrelaxed ones, those of waves of infinite frequency.
+#[derive(Clone, Debug)]
+pub struct Relaxation {
+    /// 1/Q of the bulk modulus at the nodes.
+    pub bulk: Vec<f32>,
+    /// 1/Q of the shear modulus at the nodes.
+    pub shear: Vec<f32>,
+    /// 1/Q of the shear modulus at the σxy, σxz and σyz positions: the mean of the four
+    /// nodes' around, each weighted by its compliance, as the modulus there is their
+    /// harmonic mean.
+    pub sxy: Vec<f32>,
+    pub sxz: Vec<f32>,
+    pub syz: Vec<f32>,
+    /// The step's coefficients.
+    pub stepping: Stepping,
+    /// The mechanisms they come from.
+    pub mechanisms: Mechanisms,
 }
 
 impl Material {
-    pub fn new(model: &Model, dt: f64) -> Self {
+    /// The material of `model` for steps of `dt`: elastic, or with `mechanisms` and a model
+    /// that attenuates, the unrelaxed moduli and their relaxation. An error if the time step
+    /// is too long for the mechanisms.
+    pub fn new(model: &Model, dt: f64, mechanisms: Option<&Mechanisms>) -> anyhow::Result<Self> {
         let g = model.grid;
         let [nx, ny, nz] = g.n;
         let len = g.padded_len();
+        let relaxing = model.loss.as_ref().zip(mechanisms);
         let mut m = Self {
             bx: vec![0.0; len],
             by: vec![0.0; len],
@@ -225,46 +259,107 @@ impl Material {
             mxy: vec![0.0; len],
             mxz: vec![0.0; len],
             myz: vec![0.0; len],
+            relaxation: None,
+        };
+        let mut relaxation = match relaxing {
+            Some((_, mechanisms)) => Some(Relaxation {
+                bulk: vec![0.0; len],
+                shear: vec![0.0; len],
+                sxy: vec![0.0; len],
+                sxz: vec![0.0; len],
+                syz: vec![0.0; len],
+                stepping: mechanisms.stepping(dt)?,
+                mechanisms: mechanisms.clone(),
+            }),
+            None => None,
         };
         // Worked out from the model where needed, not kept in arrays of their own: 16 bytes a
         // node of temporaries, freed once the material was made, left a hole about the
         // grid's size in a browser's heap (WebAssembly never gives memory back), which the
         // threaded build couldn't reuse (web/tests/setup_heap.rs).
         let rho = |n: usize| model.rho[n] as f64;
-        let mu = |n: usize| model.rho[n] as f64 * model.vs[n] as f64 * model.vs[n] as f64;
+        // Where the model attenuates, the shear modulus of a wave of infinite frequency: the
+        // model's, at the reference frequency, stiffened. Most nodes lose what their
+        // neighbour does, so the last answer is kept.
+        let stiffened = std::cell::Cell::new((0.0f32, 1.0f64));
+        let shear_loss = |n: usize| relaxing.map_or(0.0, |(loss, _)| loss.s[n]);
+        let mu = |n: usize| {
+            let mu = model.rho[n] as f64 * model.vs[n] as f64 * model.vs[n] as f64;
+            let (Some((_, mechanisms)), s) = (relaxing, shear_loss(n)) else {
+                return mu;
+            };
+            if mu == 0.0 || s == 0.0 {
+                return mu;
+            }
+            if stiffened.get().0 != s {
+                stiffened.set((s, mechanisms.stiffening(s as f64)));
+            }
+            mu * stiffened.get().1
+        };
         // Neighbours past the last node take its values.
         let at = |i: usize, j: usize, k: usize| {
             g.interior_idx(i.min(nx - 1), j.min(ny - 1), k.min(nz - 1))
         };
+        // A node's medium as the scheme steps it, the last one kept likewise.
+        let mut unrelaxed = ([0.0f32; 4], None);
         for k in 0..nz {
             for j in 0..ny {
                 for i in 0..nx {
                     let p = g.idx(i, j, k);
                     let n = g.interior_idx(i, j, k);
-                    let vp = model.vp[n] as f64;
                     let r = rho(n);
-                    let l2m = r * vp * vp;
+                    let (l2m, node_mu) = match relaxing {
+                        None => {
+                            let vp = model.vp[n] as f64;
+                            (r * vp * vp, mu(n))
+                        }
+                        Some((loss, mechanisms)) => {
+                            let node = [model.vp[n], model.vs[n], loss.p[n], loss.s[n]];
+                            if unrelaxed.0 != node || unrelaxed.1.is_none() {
+                                let [vp, vs, lp, ls] = node.map(f64::from);
+                                unrelaxed = (node, Some(mechanisms.unrelaxed(vp, vs, lp, ls)));
+                            }
+                            let u = unrelaxed.1.expect("just set");
+                            let relaxation = relaxation.as_mut().expect("made with the mechanisms");
+                            relaxation.bulk[p] = u.bulk as f32;
+                            relaxation.shear[p] = u.shear as f32;
+                            (r * u.vp * u.vp, mu(n))
+                        }
+                    };
                     m.l2m[p] = (dt * l2m) as f32;
-                    m.lam[p] = (dt * (l2m - 2.0 * mu(n))) as f32;
+                    m.lam[p] = (dt * (l2m - 2.0 * node_mu)) as f32;
                     m.bx[p] = (dt * 2.0 / (r + rho(at(i + 1, j, k)))) as f32;
                     m.by[p] = (dt * 2.0 / (r + rho(at(i, j + 1, k)))) as f32;
                     m.bz[p] = (dt * 2.0 / (r + rho(at(i, j, k + 1)))) as f32;
+                    let around = |a: [usize; 3], b: [usize; 3]| {
+                        [
+                            at(i, j, k),
+                            at(i + a[0], j + a[1], k + a[2]),
+                            at(i + b[0], j + b[1], k + b[2]),
+                            at(i + a[0] + b[0], j + a[1] + b[1], k + a[2] + b[2]),
+                        ]
+                    };
                     let shear = |a: [usize; 3], b: [usize; 3]| {
-                        let mus = [
-                            mu(at(i, j, k)),
-                            mu(at(i + a[0], j + a[1], k + a[2])),
-                            mu(at(i + b[0], j + b[1], k + b[2])),
-                            mu(at(i + a[0] + b[0], j + a[1] + b[1], k + a[2] + b[2])),
-                        ];
-                        (dt * harmonic_mean(mus)) as f32
+                        (dt * harmonic_mean(around(a, b).map(mu))) as f32
                     };
                     m.mxy[p] = shear([1, 0, 0], [0, 1, 0]);
                     m.mxz[p] = shear([1, 0, 0], [0, 0, 1]);
                     m.myz[p] = shear([0, 1, 0], [0, 0, 1]);
+                    if let Some(relaxation) = &mut relaxation {
+                        let loss = |a: [usize; 3], b: [usize; 3]| {
+                            let nodes = around(a, b);
+                            compliance_mean(nodes.map(mu), nodes.map(|n| shear_loss(n) as f64))
+                                as f32
+                        };
+                        relaxation.sxy[p] = loss([1, 0, 0], [0, 1, 0]);
+                        relaxation.sxz[p] = loss([1, 0, 0], [0, 0, 1]);
+                        relaxation.syz[p] = loss([0, 1, 0], [0, 0, 1]);
+                    }
                 }
             }
         }
-        m
+        m.relaxation = relaxation;
+        Ok(m)
     }
 
     /// dt/ρ at the position of velocity component `axis` (0 = x).
@@ -282,6 +377,17 @@ fn harmonic_mean(v: [f64; 4]) -> f64 {
     }
 }
 
+/// The mean of `losses`, each weighted by the compliance of its modulus in `moduli`: 1/Q of
+/// the moduli's harmonic mean, to first order in 1/Q. Zero next to a fluid, where that
+/// modulus is.
+fn compliance_mean(moduli: [f64; 4], losses: [f64; 4]) -> f64 {
+    if moduli.iter().any(|&x| x <= 0.0) {
+        return 0.0;
+    }
+    let lost: f64 = moduli.iter().zip(losses).map(|(m, s)| s / m).sum();
+    lost / moduli.iter().map(|m| 1.0 / m).sum::<f64>()
+}
+
 /// Everything that changes as the solver steps: the fields, the CPML memory and the step
 /// count. Restoring one replays the run from there bit for bit, since the updates don't
 /// depend on how the work is split between threads.
@@ -290,13 +396,21 @@ pub struct State {
     fields: Fields,
     psi_v: [Vec<f32>; 3],
     psi_s: [Vec<f32>; 3],
+    /// The relaxation mechanisms' memory, if the model attenuates.
+    psi_q: [Vec<f32>; 6],
     step: usize,
 }
 
 impl State {
     /// Bytes it holds.
     pub fn memory_bytes(&self) -> usize {
-        let psi: usize = self.psi_v.iter().chain(&self.psi_s).map(Vec::len).sum();
+        let psi: usize = self
+            .psi_v
+            .iter()
+            .chain(&self.psi_s)
+            .chain(&self.psi_q)
+            .map(Vec::len)
+            .sum();
         self.fields.memory_bytes() + 4 * psi
     }
 
@@ -342,6 +456,10 @@ pub struct Solver {
     /// velocity (stress update). See [`Outputs::row`] for the layout.
     psi_v: [Vec<f32>; 3],
     psi_s: [Vec<f32>; 3],
+    /// The relaxation mechanisms' memory where the model attenuates, else empty: for the
+    /// dilatation, the xx and yy deviators and the xy, xz and yz shear strain rates, each
+    /// mechanism's values at the interior nodes one after another ([`Outputs::row`]).
+    psi_q: [Vec<f32>; 6],
     /// The spatial derivative operator.
     stencil: Stencil,
     /// Factors along x, y and z for the plain damping inside the side layers, if any.
@@ -407,7 +525,8 @@ impl Solver {
     }
 
     /// A solver at rest. Layers `pml_width` nodes thick line every side but the top when
-    /// there is a free surface ([`layer_widths`]).
+    /// there is a free surface ([`layer_widths`]). The model must not attenuate
+    /// ([`Solver::attenuating`] steps one that does).
     pub fn new(
         model: Model,
         dt: f64,
@@ -415,6 +534,26 @@ impl Solver {
         free_surface: bool,
         pml: &PmlSettings,
     ) -> Self {
+        assert!(
+            model.loss.is_none(),
+            "a model that attenuates needs its mechanisms (Solver::attenuating)"
+        );
+        Self::attenuating(model, dt, pml_width, free_surface, pml, None)
+            .expect("an elastic model's material needs no mechanisms")
+    }
+
+    /// [`Solver::new`] for a model that may attenuate: with `mechanisms`, the moduli of one
+    /// that does relax through them (`crate::attenuation`), and `dt` must be stable for its
+    /// fastest wave, one of infinite frequency ([`Model::fastest`]). An error if the time
+    /// step is too long for the mechanisms.
+    pub fn attenuating(
+        model: Model,
+        dt: f64,
+        pml_width: usize,
+        free_surface: bool,
+        pml: &PmlSettings,
+        mechanisms: Option<&Mechanisms>,
+    ) -> anyhow::Result<Self> {
         let g = model.grid;
         let [nx, ny, nz] = g.n;
         let widths = layer_widths(&g, pml_width, free_surface);
@@ -435,22 +574,42 @@ impl Solver {
             nz * cpml[1].width() * 3 * nx,
             cpml[2].width() * ny * 3 * nx,
         ];
-        Self {
+        let material = Material::new(&model, dt, mechanisms)?;
+        let relaxing = material
+            .relaxation
+            .as_ref()
+            .map_or(0, |r| r.mechanisms.count() * g.interior_len());
+        Ok(Self {
             grid: g,
             dt,
             free_surface,
-            material: Material::new(&model, dt),
+            material,
             model,
             fields: Fields::zeros(g.padded_len()),
             cpml,
             psi_v: sizes.map(|s| vec![0.0; s]),
             psi_s: sizes.map(|s| vec![0.0; s]),
+            psi_q: std::array::from_fn(|_| vec![0.0; relaxing]),
             sponge,
             stencil: Stencil::taylor(4).expect("order 4 exists"),
             surface_slope: false,
             step: 0,
             kernels: Kernels::chosen(),
             blocks: blocks(&g, block_size(&g)),
+        })
+    }
+
+    /// How the model relaxes, if it attenuates.
+    pub fn relaxation(&self) -> Option<&Relaxation> {
+        self.material.relaxation.as_ref()
+    }
+
+    /// An error saying `what` doesn't take attenuation, if the model attenuates: gradients,
+    /// the Born run and the GPU's kernels step elastic media only so far.
+    pub fn refuse_attenuation(&self, what: &str) -> anyhow::Result<()> {
+        match self.relaxation() {
+            Some(_) => Err(crate::attenuation::refused(what)),
+            None => Ok(()),
         }
     }
 
@@ -504,6 +663,7 @@ impl Solver {
             cpml: self.cpml.clone(),
             psi_v: self.psi_v.each_ref().map(|p| vec![0.0; p.len()]),
             psi_s: self.psi_s.each_ref().map(|p| vec![0.0; p.len()]),
+            psi_q: self.psi_q.each_ref().map(|p| vec![0.0; p.len()]),
             stencil: self.stencil.clone(),
             sponge: self.sponge.clone(),
             surface_slope: self.surface_slope,
@@ -519,6 +679,7 @@ impl Solver {
             fields: self.fields.clone(),
             psi_v: self.psi_v.clone(),
             psi_s: self.psi_s.clone(),
+            psi_q: self.psi_q.clone(),
             step: self.step,
         }
     }
@@ -530,13 +691,20 @@ impl Solver {
             fields: Fields::zeros(self.grid.padded_len()),
             psi_v: self.psi_v.each_ref().map(|p| vec![0.0; p.len()]),
             psi_s: self.psi_s.each_ref().map(|p| vec![0.0; p.len()]),
+            psi_q: self.psi_q.each_ref().map(|p| vec![0.0; p.len()]),
             step: 0,
         }
     }
 
     /// Bytes a [`State`] of it holds, without making one.
     pub fn state_bytes(&self) -> usize {
-        let psi: usize = self.psi_v.iter().chain(&self.psi_s).map(Vec::len).sum();
+        let psi: usize = self
+            .psi_v
+            .iter()
+            .chain(&self.psi_s)
+            .chain(&self.psi_q)
+            .map(Vec::len)
+            .sum();
         4 * (9 * self.grid.padded_len() + psi)
     }
 
@@ -546,6 +714,7 @@ impl Solver {
         self.fields.clone_from(&state.fields);
         self.psi_v.clone_from(&state.psi_v);
         self.psi_s.clone_from(&state.psi_s);
+        self.psi_q.clone_from(&state.psi_q);
         self.step = state.step;
     }
 
@@ -553,10 +722,15 @@ impl Solver {
     pub fn memory_bytes(&self) -> usize {
         let m = &self.material;
         let material = [&m.bx, &m.by, &m.bz, &m.lam, &m.l2m, &m.mxy, &m.mxz, &m.myz];
-        let psi = self.psi_v.iter().chain(&self.psi_s);
+        let relaxation = m
+            .relaxation
+            .iter()
+            .flat_map(|r| [&r.bulk, &r.shear, &r.sxy, &r.sxz, &r.syz]);
+        let psi = self.psi_v.iter().chain(&self.psi_s).chain(&self.psi_q);
         let sponge = self.sponge.iter().flatten();
         let values: usize = material
             .into_iter()
+            .chain(relaxation)
             .chain(psi)
             .chain(sponge)
             .map(Vec::len)
@@ -625,6 +799,12 @@ impl Solver {
         moment: impl FnOnce(&mut Fields, f64),
     ) {
         assert!(self.step > 0, "no step to take back");
+        // What a mechanism forgot in a step can't be had back: undoing its decay would
+        // multiply round-off by 1/b every step.
+        assert!(
+            self.relaxation().is_none(),
+            "a step in a medium that attenuates can't be taken back"
+        );
         let n = self.step - 1;
         let t = n as f64 * self.dt;
         moment(&mut self.fields, t + 0.5 * self.dt);
@@ -740,7 +920,14 @@ impl Solver {
         };
         let mut none = [Vec::new(), Vec::new(), Vec::new()];
         let psi = if layers { &mut self.psi_s } else { &mut none };
-        let outputs = Outputs::new([sxx, syy, szz, sxy, sxz, syz], psi);
+        let mut outputs = Outputs::new([sxx, syy, szz, sxy, sxz, syz], psi);
+        if let Some(relaxation) = &self.material.relaxation {
+            assert!(
+                sign == 1.0 && layers,
+                "a medium that attenuates steps forward only, with its layers"
+            );
+            outputs = outputs.relaxing(&mut self.psi_q, relaxation.mechanisms.count());
+        }
         sweep(self.kernels, &update, &g, &self.cpml, &self.blocks, outputs);
     }
 
@@ -1578,6 +1765,9 @@ impl<'a> Shared<'a> {
 struct Outputs<'a, const N: usize> {
     out: [Shared<'a>; N],
     psi: [Option<Shared<'a>>; 3],
+    /// The relaxation mechanisms' memory and how many mechanisms it holds, for a stress
+    /// update in a medium that attenuates.
+    relax: Option<([Shared<'a>; 6], usize)>,
 }
 
 /// What a row of a block writes: its nodes in each output array, and the CPML memory for
@@ -1588,7 +1778,13 @@ struct RowOut<'a, const N: usize> {
     x: Option<[&'a mut [f32]; 3]>,
     y: Option<(usize, [&'a mut [f32]; 3])>,
     z: Option<(usize, [&'a mut [f32]; 3])>,
+    /// The relaxation mechanisms' memory for them: for each of the six strain rates, each
+    /// mechanism's row; those past the last mechanism are empty.
+    q: Option<[Memory<'a>; 6]>,
 }
+
+/// A row of each mechanism's memory for one strain rate.
+type Memory<'a> = [&'a mut [f32]; MAX_MECHANISMS];
 
 impl<'a, const N: usize> Outputs<'a, N> {
     /// `out` the padded output arrays; `psi` the CPML memory, empty where the sweep keeps
@@ -1599,7 +1795,15 @@ impl<'a, const N: usize> Outputs<'a, N> {
             psi: psi
                 .each_mut()
                 .map(|v| (!v.is_empty()).then(|| Shared::new(v))),
+            relax: None,
         }
+    }
+
+    /// With the memory `psi` of `count` relaxation mechanisms, each strain rate's an array
+    /// of every mechanism's values at the interior nodes, one mechanism after another.
+    fn relaxing(mut self, psi: &'a mut [Vec<f32>; 6], count: usize) -> Self {
+        self.relax = Some((psi.each_mut().map(|v| Shared::new(v)), count));
+        self
     }
 
     /// Nodes `i` of row `j` of interior plane `k`. The memory along x holds, per plane and
@@ -1639,7 +1843,21 @@ impl<'a, const N: usize> Outputs<'a, N> {
             .as_ref()
             .zip(cpml[2].slab(k))
             .map(|(a, s)| (s, terms(a, (s * ny + j) * 3 * nx, nx, i.start, n)));
-        RowOut { out, x, y, z }
+        // SAFETY: a node's memory of mechanism l is at its interior index in the l-th stretch
+        // of each array, so these nodes' are the caller's alone too.
+        let q = self.relax.as_ref().map(|(arrays, count)| {
+            let (at, len) = (g.interior_idx(i.start, j, k), g.interior_len());
+            arrays.each_ref().map(|a| {
+                std::array::from_fn(|l| unsafe {
+                    if l < *count {
+                        a.part(l * len + at, n)
+                    } else {
+                        a.part(0, 0)
+                    }
+                })
+            })
+        });
+        RowOut { out, x, y, z, q }
     }
 }
 
@@ -1924,6 +2142,19 @@ impl Update<6> for StressUpdate<'_> {
         let lam = &m.lam[r..r + n];
         let l2m = &m.l2m[r..r + n];
         let (sxx, syy, szz) = (&mut sxx[..n], &mut syy[..n], &mut szz[..n]);
+        if let (Some(relaxation), Some(memory)) = (&m.relaxation, row.q) {
+            let moduli = Moduli {
+                lam,
+                l2m,
+                mxy: &m.mxy[r..r + n],
+                mxz: &m.mxz[r..r + n],
+                myz: &m.myz[r..r + n],
+            };
+            let stresses = [sxx, syy, szz, &mut sxy[..n], &mut sxz[..n], &mut syz[..n]];
+            let d = [d0, d1, d2, d3, d4, d5, d6, d7, d8];
+            relaxation.update::<A>(stresses, d, moduli, r, memory, surface);
+            return;
+        }
         let (d0, d1, d2) = (&d0[..n], &d1[..n], &d2[..n]);
         if surface {
             for i in 0..n {
@@ -1946,6 +2177,144 @@ impl Update<6> for StressUpdate<'_> {
         add_sum2::<A>(sxy, sign, &m.mxy[r..r + n], d3, d4);
         add_sum2::<A>(sxz, sign, &m.mxz[r..r + n], d5, d6);
         add_sum2::<A>(syz, sign, &m.myz[r..r + n], d7, d8);
+    }
+}
+
+/// A row of the unrelaxed moduli, times dt.
+struct Moduli<'a> {
+    lam: &'a [f32],
+    l2m: &'a [f32],
+    mxy: &'a [f32],
+    mxz: &'a [f32],
+    myz: &'a [f32],
+}
+
+const THIRD: f32 = 1.0 / 3.0;
+
+/// c₀s + c₁s² + c₂s³: a step's coefficient at a node whose modulus has 1/Q = s
+/// ([`Stepping`]).
+#[inline(always)]
+fn cubic<A: Arithmetic>(c: &[f32; TERMS], s: f32) -> f32 {
+    A::product_plus(A::product_plus(c[2], s, c[1]), s, c[0]) * s
+}
+
+/// A strain rate `e` through the relaxation of a modulus whose 1/Q is `s`, along a row: each
+/// mechanism's memory ψ ← b ψ + a(s) e, as the absorbing layers' (`cpml::update`), and into
+/// `out` what the modulus then multiplies, e + k(s) e + Σ ψ.
+#[inline(always)]
+fn relax<A: Arithmetic>(
+    out: &mut [f32],
+    e: &[f32],
+    s: &[f32],
+    memory: &mut Memory<'_>,
+    step: &Stepping,
+) {
+    let n = out.len();
+    let (e, s) = (&e[..n], &s[..n]);
+    for i in 0..n {
+        out[i] = A::product_plus(cubic::<A>(&step.k, s[i]), e[i], e[i]);
+    }
+    for ((psi, &b), a) in memory.iter_mut().zip(&step.b).zip(&step.a) {
+        let psi = &mut psi[..n];
+        for i in 0..n {
+            psi[i] = A::product_plus(b, psi[i], cubic::<A>(a, s[i]) * e[i]);
+            out[i] += psi[i];
+        }
+    }
+}
+
+impl Relaxation {
+    /// The stress update of a row in a medium that attenuates: `d` the nine derivatives of
+    /// velocity as [`StressUpdate`] leaves them, the layers' correction made, `r` the row's
+    /// padded index and `memory` its mechanisms' memory.
+    ///
+    /// The shear stresses take their strain rates through the shear modulus's relaxation.
+    /// The normal ones split theirs into the dilatation θ, which the bulk modulus's relaxes,
+    /// and the deviators exx − θ/3 and eyy − θ/3, which the shear modulus's does (ezz's is
+    /// minus their sum, and so is its memory): σxx += κ R(θ) + 2μ R(exx − θ/3). The two
+    /// moduli relaxing apart is what keeps a relaxation commuting with its modulus, and so
+    /// the adjoint the same step run backwards.
+    ///
+    /// On a free surface σzz stays zero, which fixes ∂z vz there: with the memory as it
+    /// stands, the one value that makes this step's change of σzz nothing. Without loss it
+    /// is the elastic −λ/(λ+2μ) (∂x vx + ∂y vy).
+    #[inline(always)]
+    fn update<A: Arithmetic>(
+        &self,
+        stresses: [&mut [f32]; 6],
+        d: [&mut [f32]; 9],
+        m: Moduli<'_>,
+        r: usize,
+        memory: [Memory<'_>; 6],
+        surface: bool,
+    ) {
+        let [sxx, syy, szz, sxy, sxz, syz] = stresses;
+        let [d0, d1, d2, d3, d4, d5, d6, d7, d8] = d;
+        let [mut qt, mut qx, mut qy, mut qxy, mut qxz, mut qyz] = memory;
+        let n = sxx.len();
+        let step = &self.stepping;
+        // The shear stresses first: their rows are then free for the normal ones'.
+        for (stress, modulus, loss, memory, (x, y)) in [
+            (sxy, m.mxy, &self.sxy, &mut qxy, (&mut *d3, &mut *d4)),
+            (sxz, m.mxz, &self.sxz, &mut qxz, (&mut *d5, &mut *d6)),
+            (syz, m.myz, &self.syz, &mut qyz, (&mut *d7, &mut *d8)),
+        ] {
+            let (x, y) = (&mut x[..n], &mut y[..n]);
+            for i in 0..n {
+                x[i] += y[i];
+            }
+            relax::<A>(y, x, &loss[r..r + n], memory, step);
+            for i in 0..n {
+                stress[i] = A::product_plus(modulus[i], y[i], stress[i]);
+            }
+        }
+
+        let (bulk, shear) = (&self.bulk[r..r + n], &self.shear[r..r + n]);
+        let (d0, d1, d2) = (&mut d0[..n], &mut d1[..n], &mut d2[..n]);
+        if surface {
+            for i in 0..n {
+                let two_mu = m.l2m[i] - m.lam[i];
+                let kappa = A::product_plus(two_mu, THIRD, m.lam[i]);
+                // What each relaxation makes of a unit strain rate this step, its memory
+                // aside, and what the memory adds whatever the strain rate.
+                let mut of_bulk = 1.0 + cubic::<A>(&step.k, bulk[i]);
+                let mut of_shear = 1.0 + cubic::<A>(&step.k, shear[i]);
+                let (mut kept, mut kept_zz) = (0.0, 0.0);
+                for (l, (&b, a)) in step.b.iter().zip(&step.a).enumerate() {
+                    of_bulk += cubic::<A>(a, bulk[i]);
+                    of_shear += cubic::<A>(a, shear[i]);
+                    kept += b * qt[l][i];
+                    kept_zz -= b * (qx[l][i] + qy[l][i]);
+                }
+                let (stiff, rigid) = (kappa * of_bulk, two_mu * of_shear);
+                let across = d0[i] + d1[i];
+                let pull = (stiff - rigid * THIRD) * across + kappa * kept + two_mu * kept_zz;
+                let hold = stiff + 2.0 * THIRD * rigid;
+                d2[i] = if hold > 0.0 { -pull / hold } else { 0.0 };
+            }
+        }
+        let theta = &mut d3[..n];
+        for i in 0..n {
+            theta[i] = (d0[i] + d1[i]) + d2[i];
+            let third = theta[i] * THIRD;
+            d0[i] -= third;
+            d1[i] -= third;
+        }
+        let (of_theta, of_xx, of_yy) = (&mut d4[..n], &mut d5[..n], &mut d6[..n]);
+        relax::<A>(of_theta, theta, bulk, &mut qt, step);
+        relax::<A>(of_xx, d0, shear, &mut qx, step);
+        relax::<A>(of_yy, d1, shear, &mut qy, step);
+        for i in 0..n {
+            let two_mu = m.l2m[i] - m.lam[i];
+            let kappa = A::product_plus(two_mu, THIRD, m.lam[i]);
+            let pressure = kappa * of_theta[i];
+            sxx[i] += A::product_plus(two_mu, of_xx[i], pressure);
+            syy[i] += A::product_plus(two_mu, of_yy[i], pressure);
+            szz[i] += pressure - two_mu * (of_xx[i] + of_yy[i]);
+        }
+        if surface {
+            szz.fill(0.0);
+        }
     }
 }
 
@@ -2292,7 +2661,7 @@ mod tests {
             }
         }
         let dt = 1e-3;
-        let m = Material::new(&model, dt);
+        let m = Material::new(&model, dt, None).unwrap();
         let (mu1, mu2) = (2000.0 * 1e6, 3000.0 * 1500.0 * 1500.0);
         let p = g.idx(3, 3, 3); // the last node above the interface
         assert!(rel(m.bx[p], dt / 2000.0));
@@ -2368,6 +2737,16 @@ mod tests {
     /// a free surface and rigid sides. Every value of the 2D run is the slab's, bit for bit.
     #[test]
     fn a_2d_grid_steps_as_a_3d_slab_constant_along_y() {
+        steps_as_a_slab(false);
+    }
+
+    /// The same where the model attenuates: the mechanisms' memory is the slab's too.
+    #[test]
+    fn a_2d_grid_that_attenuates_steps_as_a_3d_slab_constant_along_y() {
+        steps_as_a_slab(true);
+    }
+
+    fn steps_as_a_slab(attenuating: bool) {
         let h = [10.0, 1.0, 10.0];
         let flat = Grid::new([24, 1, 20], h).with_halo(4);
         let slab = Grid::new([24, 2, 20], h).with_halo(4);
@@ -2383,7 +2762,16 @@ mod tests {
                     }
                 }
             }
-            Solver::new(model, 4e-4, 0, true, &pml()).with_stencil(Stencil::taylor(8).unwrap())
+            let (model, mechanisms) = match attenuating {
+                true => (
+                    model.attenuating(Some(50.0), Some(25.0)).unwrap(),
+                    Some(mechanisms()),
+                ),
+                false => (model, None),
+            };
+            Solver::attenuating(model, 4e-4, 0, true, &pml(), mechanisms.as_ref())
+                .unwrap()
+                .with_stencil(Stencil::taylor(8).unwrap())
         };
         let (mut a, mut b) = (solver(flat), solver(slab));
         // The slab's values outside its two rows are those of the nearest row.
@@ -2435,6 +2823,28 @@ mod tests {
                 }
             }
         }
+        assert_eq!(a.psi_q[0].is_empty(), !attenuating);
+        // The mechanisms' memory along the slab's first row is the 2D grid's.
+        let first_row = |s: &Solver, g: Grid| -> Vec<u32> {
+            let mechanisms = s.psi_q.iter().flat_map(|q| q.chunks(g.interior_len()));
+            mechanisms
+                .flat_map(|q| q.chunks(g.n[0] * g.n[1]))
+                .flat_map(|plane| plane[..g.n[0]].iter().map(|x| x.to_bits()))
+                .collect()
+        };
+        assert!(first_row(&a, flat) == first_row(&b, slab));
+        if attenuating {
+            assert_eq!(first_row(&a, flat).len(), 6 * 3 * flat.interior_len());
+            // In the plane the dilatation, both deviators and the xz shear relax; nothing
+            // shears along y.
+            for (c, q) in a.psi_q.iter().enumerate() {
+                assert_eq!(
+                    q.iter().any(|&x| x != 0.0),
+                    [0, 1, 2, 4].contains(&c),
+                    "{c}"
+                );
+            }
+        }
     }
 
     #[test]
@@ -2466,6 +2876,260 @@ mod tests {
         assert_eq!(s.psi_s, first.psi_s);
         assert!(s.peak_velocity() > 0.0);
         assert_eq!(s.at_rest().peak_velocity(), 0.0);
+    }
+
+    /// Three mechanisms over two decades, for the tests' 0.4–0.5 ms steps.
+    fn mechanisms() -> Mechanisms {
+        Mechanisms::new(3, [1.0, 100.0], 20.0).unwrap()
+    }
+
+    /// Two solids that attenuate differently with a block of water in the lower one, under a
+    /// free surface, on `g`.
+    fn lossy_model(g: Grid) -> Model {
+        let mut model = Model::homogeneous(g, 3000.0, 1700.0, 2500.0);
+        let n = g.interior_len();
+        let (mut p, mut s) = (vec![1.0 / 60.0; n], vec![1.0 / 30.0; n]);
+        for k in 9..g.n[2] {
+            for j in 0..g.n[1] {
+                for i in 0..g.n[0] {
+                    let n = g.interior_idx(i, j, k);
+                    let water = (12..15).contains(&k) && (6..12).contains(&i) && j < 9;
+                    (model.vp[n], model.vs[n], model.rho[n], p[n], s[n]) = match water {
+                        true => (1500.0, 0.0, 1000.0, 1.0 / 200.0, 0.0),
+                        false => (3600.0, 2000.0, 2600.0, 1.0 / 120.0, 1.0 / 50.0),
+                    };
+                }
+            }
+        }
+        model.loss = Some(crate::model::Loss { p, s });
+        model.validate().unwrap();
+        model
+    }
+
+    /// A solver of [`lossy_model`] with layers and their sponge, and what kicks it.
+    fn lossy_solver(g: Grid) -> (Solver, impl Fn(&mut Fields, f64) + Copy) {
+        let pml = PmlSettings {
+            sponge: 0.2,
+            ..pml()
+        };
+        let s = Solver::attenuating(lossy_model(g), 5e-4, 4, true, &pml, Some(&mechanisms()))
+            .unwrap()
+            .with_stencil(Stencil::taylor(8).unwrap());
+        let kick = move |f: &mut Fields, t: f64| {
+            f.vz[g.idx(10, 9, 3)] += (t * 400.0).sin() as f32;
+            f.vx[g.idx(9, 8, 11)] += (t * 300.0).cos() as f32;
+        };
+        (s, kick)
+    }
+
+    /// A checkpoint of a run that attenuates holds the mechanisms' memory, so the run
+    /// replays from it bit for bit.
+    #[test]
+    fn restoring_a_state_replays_a_run_that_attenuates_exactly() {
+        let g = Grid::new([20, 18, 16], [10.0; 3]).with_halo(4);
+        let (mut s, kick) = lossy_solver(g);
+        assert_eq!(s.state_bytes(), s.state().memory_bytes());
+        for _ in 0..30 {
+            s.step_with(kick, |_, _| {});
+        }
+        let saved = s.state();
+        assert!(saved.psi_q.iter().all(|q| q.len() == 3 * g.interior_len()));
+        for _ in 0..25 {
+            s.step_with(kick, |_, _| {});
+        }
+        let first = s.state();
+        s.restore(&saved);
+        for _ in 0..25 {
+            s.step_with(kick, |_, _| {});
+        }
+        for (a, b) in s.fields.arrays().into_iter().zip(first.fields.arrays()) {
+            assert!(a == b);
+        }
+        assert!(s.psi_s == first.psi_s && s.psi_q == first.psi_q);
+        assert!(s.psi_q.iter().all(|q| q.iter().any(|&x| x != 0.0)));
+        assert!(saved.psi_q != first.psi_q);
+        let rest = s.at_rest();
+        assert!(rest.psi_q.iter().all(|q| q.iter().all(|&x| x == 0.0)));
+        assert_eq!(rest.psi_q[0].len(), s.psi_q[0].len());
+    }
+
+    /// Every value of a run that attenuates, mechanisms' memory included, as bits.
+    fn bits_of_a_run_that_attenuates(kernels: Kernels, size: Option<[usize; 3]>) -> Vec<Vec<u32>> {
+        let g = Grid::new([21, 19, 17], [10.0; 3]).with_halo(4);
+        let (mut s, kick) = lossy_solver(g);
+        assert_eq!(s.set_kernels(kernels), kernels);
+        if let Some(size) = size {
+            s.blocks = blocks(&g, size);
+        }
+        for _ in 0..40 {
+            s.step_with(kick, |_, _| {});
+        }
+        let state = s.state();
+        assert!(state.psi_q.iter().all(|q| q.iter().any(|&x| x != 0.0)));
+        let arrays = state.fields.arrays().into_iter().chain(&state.psi_s);
+        arrays
+            .chain(&state.psi_q)
+            .map(|a| a.iter().map(|x| x.to_bits()).collect())
+            .collect()
+    }
+
+    /// The relaxing stress update is the same arithmetic node by node in the plain and the
+    /// AVX2 loops and however the nodes are split into blocks, as the elastic one is; the
+    /// fused loops stay within 10⁻⁵ of each array's largest value.
+    #[test]
+    fn a_run_that_attenuates_is_the_same_bits_in_any_loops_and_blocks() {
+        let plain = bits_of_a_run_that_attenuates(Kernels::Plain, None);
+        let mut others = vec![
+            ("blocks of a node", Kernels::Plain, Some([1, 1, 1])),
+            ("uneven blocks", Kernels::Plain, Some([5, 4, 3])),
+            ("one block", Kernels::Plain, Some([64, 64, 64])),
+        ];
+        if Kernels::Avx2.available() {
+            others.push(("AVX2", Kernels::Avx2, None));
+            others.push(("AVX2 in uneven blocks", Kernels::Avx2, Some([8, 19, 17])));
+        }
+        for (what, kernels, size) in others {
+            let run = bits_of_a_run_that_attenuates(kernels, size);
+            assert_eq!(plain.len(), run.len());
+            for (a, (p, r)) in plain.iter().zip(&run).enumerate() {
+                assert!(p == r, "{what}: array {a} differs");
+            }
+        }
+        if Kernels::Fma.available() {
+            let fused = bits_of_a_run_that_attenuates(Kernels::Fma, None);
+            for (a, (p, f)) in plain.iter().zip(&fused).enumerate() {
+                let values = |v: &[u32]| v.iter().map(|&x| f32::from_bits(x)).collect::<Vec<_>>();
+                let (p, f) = (values(p), values(f));
+                let peak = p.iter().fold(0.0f32, |m, x| m.max(x.abs()));
+                let apart = p
+                    .iter()
+                    .zip(&f)
+                    .fold(0.0f32, |m, (x, y)| m.max((x - y).abs()));
+                assert!(
+                    apart <= 1e-5 * peak,
+                    "array {a}: {apart:e} apart, peak {peak:e}"
+                );
+            }
+        }
+    }
+
+    /// With every 1/Q zero the relaxing update is the elastic one written otherwise (strains
+    /// split into a dilatation and deviators, the surface's condition solved with the
+    /// memory): the same run to round-off, free surface, layers and water included, and the
+    /// memory stays at rest.
+    #[test]
+    fn a_model_that_loses_nothing_relaxes_as_the_elastic_one_steps() {
+        let g = Grid::new([21, 19, 17], [10.0; 3]).with_halo(4);
+        let (lossy, kick) = lossy_solver(g);
+        let mut model = lossy.model().clone();
+        let n = g.interior_len();
+        model.loss = Some(crate::model::Loss {
+            p: vec![0.0; n],
+            s: vec![0.0; n],
+        });
+        let pml = PmlSettings {
+            sponge: 0.2,
+            ..pml()
+        };
+        let stencil = || Stencil::taylor(8).unwrap();
+        let mut relaxing =
+            Solver::attenuating(model.clone(), 5e-4, 4, true, &pml, Some(&mechanisms()))
+                .unwrap()
+                .with_stencil(stencil());
+        model.loss = None;
+        let mut elastic = Solver::new(model, 5e-4, 4, true, &pml).with_stencil(stencil());
+        // The moduli are the elastic ones exactly.
+        assert!(relaxing.material.lam == elastic.material.lam);
+        assert!(relaxing.material.l2m == elastic.material.l2m);
+        assert!(relaxing.material.mxz == elastic.material.mxz);
+        for _ in 0..60 {
+            relaxing.step_with(kick, |_, _| {});
+            elastic.step_with(kick, |_, _| {});
+        }
+        let mut worst = 0.0f32;
+        for (field, (a, b)) in Field::ALL.iter().zip(
+            relaxing
+                .fields
+                .arrays()
+                .into_iter()
+                .zip(elastic.fields.arrays()),
+        ) {
+            let peak = b.iter().fold(0.0f32, |m, x| m.max(x.abs()));
+            let apart = a
+                .iter()
+                .zip(b)
+                .fold(0.0f32, |m, (x, y)| m.max((x - y).abs()));
+            assert!(peak > 0.0);
+            assert!(
+                apart <= 5e-6 * peak,
+                "{field:?}: {apart:e} apart, peak {peak:e}"
+            );
+            worst = worst.max(apart / peak);
+        }
+        eprintln!("lossless through the relaxation: within {worst:.3e} of the elastic run");
+        assert!(relaxing.psi_q.iter().all(|q| q.iter().all(|&x| x == 0.0)));
+    }
+
+    /// On a free surface the normal stress stays zero while the memory relaxes: the step
+    /// solves for the vertical strain rate that makes it so, given what the mechanisms hold.
+    /// Checked from the memory alone: a mechanism's change gives back the strain rate it was
+    /// fed, ε = (ψ⁺ − bψ)/a, every mechanism the same one; the relaxed rates R = (1 + k)ε + Σψ⁺
+    /// of the dilatation and the two deviators then leave σzz as it was,
+    /// κ R_θ − 2μ (R_xx + R_yy) = 0.
+    #[test]
+    fn the_free_surface_holds_no_normal_stress_while_the_memory_relaxes() {
+        let g = Grid::new([20, 18, 16], [10.0; 3]).with_halo(4);
+        let (mut s, kick) = lossy_solver(g);
+        for _ in 0..6 {
+            s.step_with(kick, |_, _| {});
+        }
+        let before = s.psi_q.clone();
+        s.step_with(kick, |_, _| {});
+        let r = s.material.relaxation.as_ref().unwrap();
+        let (count, len) = (r.mechanisms.count(), g.interior_len());
+        let cubic = |c: &[f32; TERMS], x: f32| {
+            let (c, x) = (c.map(f64::from), x as f64);
+            ((c[2] * x + c[1]) * x + c[0]) * x
+        };
+        let (mut checked, mut worst) = (0, 0.0f64);
+        for j in 5..13 {
+            for i in 5..15 {
+                let (at, node) = (g.idx(i, j, 0), g.interior_idx(i, j, 0));
+                assert_eq!(s.fields.szz[at], 0.0);
+                let relaxed: [f64; 3] = std::array::from_fn(|c| {
+                    let loss = if c == 0 { r.bulk[at] } else { r.shear[at] };
+                    let fed = |l: usize| {
+                        let (new, old) = (s.psi_q[c][l * len + node], before[c][l * len + node]);
+                        (new as f64 - r.stepping.b[l] as f64 * old as f64)
+                            / cubic(&r.stepping.a[l], loss)
+                    };
+                    // The fastest mechanism has the largest coefficient, so the best digits.
+                    let strain = fed(count - 1);
+                    for l in 0..count {
+                        assert!(
+                            (fed(l) - strain).abs() <= 2e-3 * strain.abs(),
+                            "mechanism {l} of {c} at ({i}, {j}): {} against {strain}",
+                            fed(l)
+                        );
+                    }
+                    let held: f64 = (0..count).map(|l| s.psi_q[c][l * len + node] as f64).sum();
+                    (1.0 + cubic(&r.stepping.k, loss)) * strain + held
+                });
+                let (lam, l2m) = (s.material.lam[at] as f64, s.material.l2m[at] as f64);
+                let two_mu = l2m - lam;
+                let kappa = two_mu / 3.0 + lam;
+                let (pressure, shear) = (kappa * relaxed[0], two_mu * (relaxed[1] + relaxed[2]));
+                if pressure.abs() > 0.0 {
+                    worst = worst.max((pressure - shear).abs() / pressure.abs());
+                    checked += 1;
+                }
+            }
+        }
+        assert_eq!(checked, 80);
+        assert!(
+            worst < 1e-4,
+            "σzz changes by {worst:e} of its pressure part"
+        );
     }
 
     /// A run with a free surface over two media, layers with their sponge, a force and a

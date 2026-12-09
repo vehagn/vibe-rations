@@ -442,6 +442,7 @@ pub struct GpuSolver<D: Device> {
 impl<D: Device> GpuSolver<D> {
     /// The state of `solver` on `device`, ready to step from there.
     pub fn new(mut device: D, solver: &Solver) -> Result<Self> {
+        solver.refuse_attenuation("a GPU")?;
         let g = solver.grid();
         let l = solver.stencil().half_length();
         let sponge = solver.sponge();

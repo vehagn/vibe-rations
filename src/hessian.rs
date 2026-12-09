@@ -803,6 +803,7 @@ pub fn hessian_block(
     checkpoint_every: Option<usize>,
     at_once: usize,
 ) -> Result<Block> {
+    sim.solver.refuse_attenuation("the Hessian")?;
     let steps = sim.steps;
     let every = checkpoint_interval(steps, checkpoint_every);
     let g = sim.solver.grid();
