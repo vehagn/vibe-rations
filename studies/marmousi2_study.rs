@@ -1372,15 +1372,17 @@ fn whole_by_region() {
     }
 }
 
-/// The long-offset survey's three inversions (`examples/marmousi2/long-offset.toml`, every
-/// offset to 16 km; `long-offset-near.toml`, the first 4.5 km; `long-offset-far.toml`, beyond
-/// 4.5 km; the same traces, grid and 7 s record), read from `out/marmousi2/<config's name>` and
-/// any `it<n>/` copies of the model kept inside it (the inversion overwrites its model after
-/// every iteration): the misfit left after each iteration, then by depth band the error ratio
-/// and cosine with the true update over the whole section and over its western (0–6 km),
-/// central (6–12 km) and eastern (12–17 km) parts, within `ACROSS` nodes of the receivers'
-/// plane as for the parts. Do the long offsets move the model below 1.5 km, where nothing moved
-/// from a 4.5 km spread and a 3.5 s record?
+/// The long-offset survey's inversions (`examples/marmousi2/long-offset.toml`, every offset to
+/// 16 km; `long-offset-near.toml`, the first 4.5 km; `long-offset-far.toml`, beyond 4.5 km;
+/// and from a start smoothed over 1 km, `long-offset-1km-near.toml` against
+/// `long-offset-1km-far-first.toml`, the far offsets alone and then all; the same traces, grid
+/// and 7 s record), read from `out/marmousi2/<config's name>` and any `it<n>/` copies of the
+/// model kept inside it (the inversion overwrites its model after every iteration): the misfit
+/// left after each iteration, then by depth band the error ratio (against the variant's own
+/// start) and cosine with the true update over the whole section and over its western
+/// (0–6 km), central (6–12 km) and eastern (12–17 km) parts, within `ACROSS` nodes of the
+/// receivers' plane as for the parts. Do the long offsets move the model below 1.5 km, where
+/// nothing moved from a 4.5 km spread and a 3.5 s record?
 #[test]
 #[ignore = "a study: `just marmousi2-study long_offset_by_region` (seconds, after the long-offset inversions)"]
 fn long_offset_by_region() {
@@ -1408,7 +1410,7 @@ fn long_offset_by_region() {
         ("central", 6000.0, 12000.0),
         ("east", 12000.0, 17000.0),
     ];
-    let table = |label: &str, m: &Model| {
+    let table = |label: &str, m: &Model, start: &Model| {
         println!("{label}: by depth (m), vp and vs: error ratio, cosine with the true update");
         for (region, lo, hi) in regions {
             let within = |n: &usize| {
@@ -1432,7 +1434,13 @@ fn long_offset_by_region() {
             println!("  {region:>8}  {}", cells.join(" | "));
         }
     };
-    for variant in ["long-offset-near", "long-offset", "long-offset-far"] {
+    for variant in [
+        "long-offset-near",
+        "long-offset",
+        "long-offset-far",
+        "long-offset-1km-near",
+        "long-offset-1km-far-first",
+    ] {
         let dir = PathBuf::from("out/marmousi2").join(variant);
         let Ok(text) = std::fs::read_to_string(dir.join("inversion.json")) else {
             println!(
@@ -1454,16 +1462,17 @@ fn long_offset_by_region() {
             "{variant}: misfit {first:.4e} at the start, then after each iteration {}",
             misfits.join(" ")
         );
+        let own = case.model(&config(&format!("{variant}.toml")));
         let read = |d: &Path| -> Option<Model> {
             if !d.join("vp.npy").is_file() {
                 return None;
             }
-            let mut m = start.clone();
+            let mut m = own.clone();
             m.vp = vibe_rations::npy::read(&d.join("vp.npy")).unwrap().1;
             m.vs = vibe_rations::npy::read(&d.join("vs.npy")).unwrap().1;
             assert_eq!(
                 m.vp.len(),
-                start.vp.len(),
+                own.vp.len(),
                 "{} isn't the survey's grid",
                 d.display()
             );
@@ -1479,13 +1488,14 @@ fn long_offset_by_region() {
         kept.sort();
         for i in kept {
             if let Some(m) = read(&dir.join(format!("it{i}"))) {
-                table(&format!("{variant}, iteration {i}"), &m);
+                table(&format!("{variant}, iteration {i}"), &m, &own);
             }
         }
         if let Some(m) = read(&dir) {
             table(
                 &format!("{variant}, as it ends ({} iterations)", misfits.len()),
                 &m,
+                &own,
             );
         }
     }
