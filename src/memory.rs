@@ -356,7 +356,9 @@ impl Plan {
     }
 
     /// Bytes a GPU run ([`crate::cuda`]) of `sources` sources holds on the device
-    /// ([`Memories::gpu_device`]).
+    /// ([`Memories::gpu_device`]): where the model attenuates, the mechanisms' memory and 1/Q
+    /// where each modulus acts as well (not the model's own two arrays, which stay on the
+    /// host).
     pub fn gpu_bytes(&self, sources: usize) -> u64 {
         let [_, ny, nz] = self.grid.n.map(|n| n as u64);
         let layers: u64 = self.layer_nodes.iter().map(|&n| n as u64).sum();
@@ -365,11 +367,20 @@ impl Plan {
         } else {
             0
         };
+        // Where the model attenuates, 1/Q where each modulus acts, and the mechanisms'
+        // memory.
+        let losses = if self.mechanisms == 0 {
+            0
+        } else {
+            5 * self.padded_nodes()
+        };
         // The wavefield and the material, the layers' memory, a, b and 1/κ at the nodes and
         // half nodes of each layer, the sponge's factors, the sources' values at every step,
         // and the largest velocity of each row.
         4 * (17 * self.padded_nodes()
+            + losses
             + self.psi()
+            + self.relaxing()
             + 6 * layers
             + self.sponge_factors()
             + sources as u64 * self.steps as u64
@@ -1142,12 +1153,12 @@ impl Preview {
         if let Some(why) = &m.invert_refused {
             let _ = writeln!(s, "        {:>10}  invert: refused, {why}", "–");
         }
+        let _ = writeln!(
+            s,
+            "        {:>10}  run --gpu: on the GPU, at most",
+            human(m.gpu_device)
+        );
         if elastic {
-            let _ = writeln!(
-                s,
-                "        {:>10}  run --gpu: on the GPU, at most",
-                human(m.gpu_device)
-            );
             let _ = writeln!(
                 s,
                 "        {:>10}  gradient --gpu: on the GPU, at most",
@@ -1156,7 +1167,7 @@ impl Preview {
         } else {
             let _ = writeln!(
                 s,
-                "        {:>10}  gradient, invert, --gpu: refused, they don't take a model that \
+                "        {:>10}  gradient, invert: refused, they don't take a model that \
                  attenuates (qp, qs) yet",
                 "–"
             );
@@ -1669,15 +1680,19 @@ mod tests {
             "{said}"
         );
         assert!(sim.info.summary().contains("loss      Q within"));
-        assert!(said.contains("gradient, invert, --gpu: refused"), "{said}");
+        assert!(said.contains("gradient, invert: refused"), "{said}");
         assert!(
             said.contains("invert: refused, the model attenuates"),
             "{said}"
         );
+        // A forward run goes on a GPU too, where it holds the mechanisms' memory as well.
+        assert!(said.contains("run --gpu: on the GPU"), "{said}");
         assert!(
-            !said.contains("on the GPU") && !said.contains("reconstruct"),
+            !said.contains("gradient --gpu") && !said.contains("reconstruct"),
             "{said}"
         );
+        let more = 4 * (5 * p.nodes.padded + 6 * 3 * p.nodes.interior);
+        assert!(p.memory.gpu_device >= unlossy.memory.gpu_device + more);
         assert!(unlossy.summary(None).contains("run --gpu: on the GPU"));
         assert_eq!(p.memory.invert, None);
 

@@ -424,17 +424,32 @@ impl State {
         [&self.psi_v, &self.psi_s]
     }
 
+    /// The relaxation mechanisms' memory ([`Solver::relaxing`]).
+    pub fn relaxing(&self) -> &[Vec<f32>; 6] {
+        &self.psi_q
+    }
+
     /// The steps taken to reach it.
     pub fn step(&self) -> usize {
         self.step
     }
 
-    /// Its fields, layers' memory and step count, to set them (crate::cuda).
+    /// Its fields, layers' memory, mechanisms' memory and step count, to set them
+    /// (crate::cuda).
     #[cfg(unix)]
-    pub(crate) fn parts_mut(&mut self) -> (&mut Fields, [&mut [Vec<f32>; 3]; 2], &mut usize) {
+    #[allow(clippy::type_complexity)]
+    pub(crate) fn parts_mut(
+        &mut self,
+    ) -> (
+        &mut Fields,
+        [&mut [Vec<f32>; 3]; 2],
+        &mut [Vec<f32>; 6],
+        &mut usize,
+    ) {
         (
             &mut self.fields,
             [&mut self.psi_v, &mut self.psi_s],
+            &mut self.psi_q,
             &mut self.step,
         )
     }
@@ -857,6 +872,19 @@ impl Solver {
     /// update's.
     pub fn layers_mut(&mut self) -> [&mut [Vec<f32>; 3]; 2] {
         [&mut self.psi_v, &mut self.psi_s]
+    }
+
+    /// The relaxation mechanisms' memory where the model attenuates, else six empty arrays:
+    /// of the dilatation, the xx and yy deviators and the xy, xz and yz shear strain rates,
+    /// each every mechanism's values at the interior nodes, one mechanism after another.
+    pub fn relaxing(&self) -> &[Vec<f32>; 6] {
+        &self.psi_q
+    }
+
+    /// The absorbing layers' memory and the mechanisms', to set them (crate::cuda).
+    #[cfg(unix)]
+    pub(crate) fn memory_mut(&mut self) -> ([&mut [Vec<f32>; 3]; 2], &mut [Vec<f32>; 6]) {
+        ([&mut self.psi_v, &mut self.psi_s], &mut self.psi_q)
     }
 
     /// The nodes outside the absorbing layers along x, y and z, where the update is the same

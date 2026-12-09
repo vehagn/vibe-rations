@@ -23,7 +23,9 @@
 //! ([`gradient`], `cuda/replay.rs`) and so inversions, and the Born run and the Hessian's
 //! products and entries between nodes ([`born`], [`hessian_product`], [`hessian_block`],
 //! `cuda/hessian.rs`); rebuilding the forward wavefield and the receivers' runs step on the
-//! CPU.
+//! CPU. Where the model attenuates the stress update is the mechanisms' ([`Kernel::Relax`],
+//! `Relaxation::update` in `solver.rs`), their memory on the device with the fields: forward
+//! runs only, as on the CPU.
 
 use std::cell::RefCell;
 use std::ops::Range;
@@ -33,6 +35,7 @@ use std::time::{Duration, Instant};
 
 use anyhow::{Context, Result, bail, ensure};
 
+use crate::attenuation::{MAX_MECHANISMS, TERMS};
 use crate::cpml::Stagger;
 use crate::grid::Grid;
 use crate::receiver::Receivers;
@@ -77,10 +80,11 @@ pub enum Kernel {
     ScatterStress,
     ScatterAt,
     CorrelateAt,
+    Relax,
 }
 
 impl Kernel {
-    pub const ALL: [Kernel; 15] = [
+    pub const ALL: [Kernel; 16] = [
         Kernel::Velocity,
         Kernel::Stress,
         Kernel::Damp,
@@ -96,6 +100,7 @@ impl Kernel {
         Kernel::ScatterStress,
         Kernel::ScatterAt,
         Kernel::CorrelateAt,
+        Kernel::Relax,
     ];
 
     /// Whether it sums in double precision, and so exists only on a device that has it.
@@ -121,6 +126,7 @@ impl Kernel {
             Kernel::ScatterStress => "scatter_stress",
             Kernel::ScatterAt => "scatter_at",
             Kernel::CorrelateAt => "correlate_at",
+            Kernel::Relax => "relax",
         }
     }
 }
@@ -150,6 +156,8 @@ pub struct Args {
     after: [u64; 3],
     sums: u64,
     lit: u64,
+    loss: [u64; 5],
+    psi_q: [u64; 6],
     volume: f64,
     n: [i32; 3],
     halo: [i32; 3],
@@ -167,14 +175,18 @@ pub struct Args {
     sources: i32,
     check: i32,
     skip: i32,
+    mechanisms: i32,
     pad: i32,
     sign: f32,
     c: [[f32; 8]; 3],
+    qb: [f32; MAX_MECHANISMS],
+    qa: [[f32; TERMS]; MAX_MECHANISMS],
+    qk: [f32; TERMS],
 }
 
 impl Args {
     /// The addresses it starts with.
-    pub(crate) const ADDRESSES: usize = 55;
+    pub(crate) const ADDRESSES: usize = 66;
 
     /// The arrays' addresses, in the structure's order: what an OpenCL kernel takes as its
     /// parameters after the structure.
@@ -202,6 +214,8 @@ impl Args {
             .chain(&self.before)
             .chain(&self.after)
             .chain(&sums)
+            .chain(&self.loss)
+            .chain(&self.psi_q)
             .copied();
         std::array::from_fn(|_| {
             all.next()
@@ -241,8 +255,9 @@ pub trait Device {
         true
     }
 
-    /// Makes the kernels ready for stencils `half_length` nodes long each way.
-    fn prepare(&mut self, half_length: usize) -> Result<()>;
+    /// Makes the kernels ready for stencils `half_length` nodes long each way, and for
+    /// `mechanisms` relaxation mechanisms (none where the model doesn't attenuate).
+    fn prepare(&mut self, half_length: usize, mechanisms: usize) -> Result<()>;
 
     /// Bytes it can still allocate, if it knows.
     fn free_bytes(&mut self) -> Result<Option<usize>>;
@@ -283,8 +298,8 @@ impl<D: Device + ?Sized> Device for Box<D> {
         (**self).doubles()
     }
 
-    fn prepare(&mut self, half_length: usize) -> Result<()> {
-        (**self).prepare(half_length)
+    fn prepare(&mut self, half_length: usize, mechanisms: usize) -> Result<()> {
+        (**self).prepare(half_length, mechanisms)
     }
 
     fn free_bytes(&mut self) -> Result<Option<usize>> {
@@ -320,8 +335,8 @@ impl<D: Device + ?Sized> Device for Box<D> {
 
 /// One device that several hold, each launching on it in turn: what is launched runs in the
 /// order launched, whoever launched it. The kernels are compiled once for each stencil
-/// length.
-pub struct Shared<D>(Rc<RefCell<(D, Option<usize>)>>);
+/// length and number of mechanisms.
+pub struct Shared<D>(Rc<RefCell<(D, Option<[usize; 2]>)>>);
 
 impl<D> Shared<D> {
     pub fn new(device: D) -> Self {
@@ -348,11 +363,11 @@ impl<D: Device> Device for Shared<D> {
         self.0.borrow().0.doubles()
     }
 
-    fn prepare(&mut self, half_length: usize) -> Result<()> {
+    fn prepare(&mut self, half_length: usize, mechanisms: usize) -> Result<()> {
         let mut held = self.0.borrow_mut();
-        if held.1 != Some(half_length) {
-            held.0.prepare(half_length)?;
-            held.1 = Some(half_length);
+        if held.1 != Some([half_length, mechanisms]) {
+            held.0.prepare(half_length, mechanisms)?;
+            held.1 = Some([half_length, mechanisms]);
         }
         Ok(())
     }
@@ -421,6 +436,8 @@ pub struct GpuSolver<D: Device> {
     dt: f64,
     free_surface: bool,
     sponge: bool,
+    /// Whether the model attenuates, and the stress update is the mechanisms' ([`Kernel::Relax`]).
+    relaxing: bool,
     /// Threads along x, y and z of a block of the sweeps over the nodes.
     block: [u32; 3],
     /// Steps taken.
@@ -442,19 +459,24 @@ pub struct GpuSolver<D: Device> {
 impl<D: Device> GpuSolver<D> {
     /// The state of `solver` on `device`, ready to step from there.
     pub fn new(mut device: D, solver: &Solver) -> Result<Self> {
-        solver.refuse_attenuation("a GPU")?;
         let g = solver.grid();
         let l = solver.stencil().half_length();
         let sponge = solver.sponge();
         let memory = solver.layers().map(|p| p.each_ref().map(Vec::len));
         let layers: usize = memory.iter().flatten().sum();
+        let relaxation = solver.relaxation();
+        // Each strain rate's memory of the mechanisms, where the model attenuates.
+        let relaxing = solver.relaxing()[0].len();
         // The kernels index with 32-bit integers.
         ensure!(
-            g.padded_len() < i32::MAX as usize && 3 * layers < i32::MAX as usize,
+            g.padded_len() < i32::MAX as usize
+                && 3 * layers < i32::MAX as usize
+                && relaxing < i32::MAX as usize,
             "{} nodes are more than the GPU's kernels index",
             g.padded_len()
         );
-        let need = 4 * (17 * g.padded_len() + layers);
+        let losses = if relaxation.is_some() { 5 } else { 0 };
+        let need = 4 * ((17 + losses) * g.padded_len() + layers + 6 * relaxing);
         if let Some(free) = device.free_bytes()? {
             ensure!(
                 need <= free,
@@ -463,7 +485,7 @@ impl<D: Device> GpuSolver<D> {
                 free as f64 / (1u64 << 30) as f64
             );
         }
-        device.prepare(l)?;
+        device.prepare(l, relaxation.map_or(0, |r| r.stepping.b.len()))?;
 
         let mut gpu = Self {
             device,
@@ -472,6 +494,7 @@ impl<D: Device> GpuSolver<D> {
             dt: solver.dt(),
             free_surface: solver.free_surface(),
             sponge: sponge.is_some(),
+            relaxing: relaxation.is_some(),
             block: block_shape(&g)?,
             step: solver.step,
             forces: 0..0,
@@ -525,6 +548,20 @@ impl<D: Device> GpuSolver<D> {
         {
             gpu.args.m[to] = gpu.put(values)?;
         }
+        if let Some(r) = relaxation {
+            // 1/Q where each modulus acts, and what steps the mechanisms.
+            for (to, values) in [&r.bulk, &r.shear, &r.sxy, &r.sxz, &r.syz]
+                .into_iter()
+                .enumerate()
+            {
+                gpu.args.loss[to] = gpu.put(values)?;
+            }
+            let step = &r.stepping;
+            gpu.args.mechanisms = int(step.b.len());
+            gpu.args.qb[..step.b.len()].copy_from_slice(&step.b);
+            gpu.args.qa[..step.a.len()].copy_from_slice(&step.a);
+            gpu.args.qk = step.k;
+        }
         for q in 0..9 {
             gpu.args.f[q] = gpu.reserve(4 * g.padded_len())?;
         }
@@ -532,6 +569,11 @@ impl<D: Device> GpuSolver<D> {
         for (axis, (v, s)) in of_v.into_iter().zip(of_s).enumerate() {
             gpu.args.psi_v[axis] = gpu.reserve(4 * v)?;
             gpu.args.psi_s[axis] = gpu.reserve(4 * s)?;
+        }
+        if relaxing > 0 {
+            for q in 0..6 {
+                gpu.args.psi_q[q] = gpu.reserve(4 * relaxing)?;
+            }
         }
         gpu.args.peak = gpu.reserve(4 * (g.n[1] * g.n[2]).max(4))?;
         gpu.check_layout()?;
@@ -565,7 +607,7 @@ impl<D: Device> GpuSolver<D> {
     /// back the structure's size and its last members.
     fn check_layout(&mut self) -> Result<()> {
         let mut args = self.args;
-        (args.check, args.sign, args.c[2][7]) = (0x5eed, -3.5, 0.625);
+        (args.check, args.sign, args.qk[2]) = (0x5eed, -3.5, 0.625);
         self.device.launch(Kernel::Layout, [1; 3], [1; 3], &args)?;
         let mut back = [0.0f32; 4];
         self.device.download(self.args.peak, bytes_mut(&mut back))?;
@@ -580,18 +622,29 @@ impl<D: Device> GpuSolver<D> {
     /// Takes `solver`'s fields, layers' memory and step count.
     pub fn upload(&mut self, solver: &Solver) -> Result<()> {
         ensure!(solver.grid() == self.grid, "another grid's solver");
-        self.upload_parts(solver.fields.arrays(), solver.layers(), solver.step)
+        self.upload_parts(
+            solver.fields.arrays(),
+            solver.layers(),
+            solver.relaxing(),
+            solver.step,
+        )
     }
 
     /// Takes up `state`, one of this solver's ([`Solver::state`]).
     pub fn upload_state(&mut self, state: &State) -> Result<()> {
-        self.upload_parts(state.fields().arrays(), state.layers(), state.step())
+        self.upload_parts(
+            state.fields().arrays(),
+            state.layers(),
+            state.relaxing(),
+            state.step(),
+        )
     }
 
     fn upload_parts(
         &mut self,
         fields: [&Vec<f32>; 9],
         [psi_v, psi_s]: [&[Vec<f32>; 3]; 2],
+        psi_q: &[Vec<f32>; 6],
         step: usize,
     ) -> Result<()> {
         ensure!(
@@ -606,6 +659,11 @@ impl<D: Device> GpuSolver<D> {
         {
             self.device.upload(at, bytes(values))?;
         }
+        if self.relaxing {
+            for (at, values) in self.args.psi_q.into_iter().zip(psi_q) {
+                self.device.upload(at, bytes(values))?;
+            }
+        }
         self.step = step;
         Ok(())
     }
@@ -615,11 +673,13 @@ impl<D: Device> GpuSolver<D> {
         ensure!(solver.grid() == self.grid, "another grid's solver");
         // Apart from the solver for a moment, to borrow both.
         let mut fields = std::mem::replace(&mut solver.fields, crate::solver::Fields::zeros(0));
+        let (layers, relaxing) = solver.memory_mut();
         let done = Self::download_parts(
             &mut self.device,
             &self.args,
             fields.arrays_mut(),
-            solver.layers_mut(),
+            layers,
+            relaxing,
         );
         solver.fields = fields;
         done?;
@@ -630,7 +690,7 @@ impl<D: Device> GpuSolver<D> {
     /// Gives `state` (one of this solver's) the fields, the layers' memory and the step count
     /// held here.
     pub fn download_state(&mut self, state: &mut State) -> Result<()> {
-        let (fields, layers, step) = state.parts_mut();
+        let (fields, layers, relaxing, step) = state.parts_mut();
         ensure!(
             fields
                 .arrays()
@@ -638,7 +698,13 @@ impl<D: Device> GpuSolver<D> {
                 .all(|f| f.len() == self.grid.padded_len()),
             "another grid's state"
         );
-        Self::download_parts(&mut self.device, &self.args, fields.arrays_mut(), layers)?;
+        Self::download_parts(
+            &mut self.device,
+            &self.args,
+            fields.arrays_mut(),
+            layers,
+            relaxing,
+        )?;
         *step = self.step;
         Ok(())
     }
@@ -648,6 +714,7 @@ impl<D: Device> GpuSolver<D> {
         args: &Args,
         fields: [&mut Vec<f32>; 9],
         [psi_v, psi_s]: [&mut [Vec<f32>; 3]; 2],
+        psi_q: &mut [Vec<f32>; 6],
     ) -> Result<()> {
         for (at, values) in args.f.into_iter().zip(fields) {
             device.download(at, bytes_mut(values))?;
@@ -656,6 +723,12 @@ impl<D: Device> GpuSolver<D> {
             .chain(args.psi_s.into_iter().zip(psi_s.iter_mut()))
         {
             device.download(at, bytes_mut(values))?;
+        }
+        // Where the model doesn't attenuate there is none, here or there.
+        if args.mechanisms > 0 {
+            for (at, values) in args.psi_q.into_iter().zip(psi_q.iter_mut()) {
+                device.download(at, bytes_mut(values))?;
+            }
         }
         Ok(())
     }
@@ -784,7 +857,11 @@ impl<D: Device> GpuSolver<D> {
         if self.free_surface {
             self.mirror(0, 1.0)?;
         }
-        self.sweep(Kernel::Stress)?;
+        self.sweep(if self.relaxing {
+            Kernel::Relax
+        } else {
+            Kernel::Stress
+        })?;
         self.inject(self.moments.clone())?;
         stress(self)?;
         if self.sponge {
@@ -1095,8 +1172,8 @@ impl<D: Device> Device for Counting<D> {
         self.device.doubles()
     }
 
-    fn prepare(&mut self, half_length: usize) -> Result<()> {
-        self.device.prepare(half_length)
+    fn prepare(&mut self, half_length: usize, mechanisms: usize) -> Result<()> {
+        self.device.prepare(half_length, mechanisms)
     }
 
     fn free_bytes(&mut self) -> Result<Option<usize>> {
@@ -1245,18 +1322,49 @@ mod tests {
         Simulation::new(&Config::from_toml(text).unwrap(), Path::new(".")).unwrap()
     }
 
-    /// Every bit of what a run leaves: the fields, the layers' memory and the traces.
+    /// `text` with quality factors where its layers say `rho`: a model that attenuates, with
+    /// three mechanisms. The layers of water lose in their bulk modulus alone, and a layer
+    /// with `qs` alone in its shear modulus.
+    fn attenuating(text: &str) -> String {
+        let mut out = String::new();
+        for line in text.lines() {
+            out.push_str(line);
+            out.push('\n');
+            let quality = match line.trim() {
+                "rho = 1000.0" => "qp = 200.0",
+                "rho = 2100.0" => "qp = 80.0\nqs = 40.0",
+                "rho = 2500.0" => "qp = 60.0\nqs = 30.0",
+                "rho = 2000.0" => "qp = 50.0\nqs = 25.0",
+                "rho = 2400.0" => "qs = 40.0",
+                _ => continue,
+            };
+            out.push_str(quality);
+            out.push('\n');
+        }
+        assert_ne!(
+            out.len(),
+            text.len() + 1,
+            "no layer to give a quality factor"
+        );
+        out
+    }
+
+    /// Every bit of what a run leaves: the fields, the layers' memory, the mechanisms' and
+    /// the traces.
     fn bits(sim: &Simulation) -> Vec<(String, Vec<u32>)> {
         let [psi_v, psi_s] = sim.solver.layers();
         let fields = Field::ALL
             .iter()
             .zip(sim.solver.fields.arrays())
             .map(|(f, v)| (format!("{f:?}"), v));
+        let relaxing = (sim.solver.relaxing().iter().enumerate())
+            .map(|(m, v)| (format!("mechanisms' memory {m}"), v));
         let memory = psi_v
             .iter()
             .chain(psi_s)
             .enumerate()
-            .map(|(m, v)| (format!("layer memory {m}"), v));
+            .map(|(m, v)| (format!("layer memory {m}"), v))
+            .chain(relaxing);
         let traces = sim
             .receivers
             .components
@@ -1305,6 +1413,30 @@ mod tests {
         }
     }
 
+    /// And where the model attenuates: the mechanisms' memory too, under a free surface,
+    /// where it enters the condition on σzz, in the layers and in 2D, with water that loses
+    /// in its bulk modulus alone and rock that loses in its shear modulus alone.
+    #[test]
+    fn the_kernels_step_a_medium_that_attenuates_as_the_solver_bit_for_bit() {
+        for (name, text) in CASES {
+            let text = attenuating(text);
+            let sim = simulation(&text);
+            let count = sim.solver.relaxation().unwrap().mechanisms.count();
+            let len = sim.solver.grid().interior_len();
+            assert!((sim.solver.relaxing().iter()).all(|q| q.len() == count * len));
+            runs_alike(name, &text, Host::build().unwrap());
+            // Something to compare: every mechanism's memory moved, of every strain rate
+            // the grid has (in 2D the xy and yz shears stay at rest).
+            let mut cpu = simulation(&text);
+            cpu.run(None, false).unwrap();
+            let moved = (cpu.solver.relaxing().iter())
+                .filter(|q| q.chunks(len).all(|m| m.iter().any(|&x| x != 0.0)))
+                .count();
+            let all = if cpu.solver.grid().is_2d() { 4 } else { 6 };
+            assert_eq!(moved, all, "{name}");
+        }
+    }
+
     /// The environment variable that makes the GPU's tests fail, instead of pass idly, where
     /// there is no GPU: set it where there should be one.
     const REQUIRE: &str = "VIBE_RATIONS_CUDA_REQUIRED";
@@ -1325,13 +1457,16 @@ mod tests {
         }
     }
 
-    /// A GPU, where there is one, leaves the same bits as the CPU too.
+    /// A GPU, where there is one, leaves the same bits as the CPU too, with and without
+    /// attenuation.
     #[test]
     fn a_gpu_steps_as_the_solver_bit_for_bit() {
         for (name, text) in CASES {
-            let Some(device) = gpu() else { return };
-            eprintln!("{name} on {}", device.name());
-            runs_alike(name, text, device);
+            for text in [text.to_string(), attenuating(text)] {
+                let Some(device) = gpu() else { return };
+                eprintln!("{name} on {}", device.name());
+                runs_alike(name, &text, device);
+            }
         }
     }
 
@@ -1378,10 +1513,12 @@ mod tests {
     #[test]
     fn a_gpu_with_fused_multiply_adds_stays_close_to_the_solver() {
         for (name, text) in CASES {
-            let Some(device) = gpu() else { return };
-            let device = device.fuse(true);
-            assert!(device.fused());
-            runs_close(name, text, device);
+            for text in [text.to_string(), attenuating(text)] {
+                let Some(device) = gpu() else { return };
+                let device = device.fuse(true);
+                assert!(device.fused());
+                runs_close(name, &text, device);
+            }
         }
     }
 
@@ -1404,13 +1541,16 @@ mod tests {
     #[test]
     fn an_opencl_device_steps_as_the_solver_bit_for_bit() {
         for (name, text) in CASES {
-            let Some(device) = opencl() else { return };
-            eprintln!("{name} on {}", device.name());
-            if device.exact() {
-                runs_alike(name, text, device);
-            } else {
-                // A device whose arithmetic is not the CPU's (the M1 Max's GPU) stays close.
-                runs_close(name, text, device);
+            for text in [text.to_string(), attenuating(text)] {
+                let Some(device) = opencl() else { return };
+                eprintln!("{name} on {}", device.name());
+                if device.exact() {
+                    runs_alike(name, &text, device);
+                } else {
+                    // A device whose arithmetic is not the CPU's (the M1 Max's GPU) stays
+                    // close.
+                    runs_close(name, &text, device);
+                }
             }
         }
     }
@@ -1419,10 +1559,12 @@ mod tests {
     #[test]
     fn an_opencl_device_with_fused_multiply_adds_stays_close_to_the_solver() {
         for (name, text) in CASES {
-            let Some(device) = opencl() else { return };
-            let device = device.fuse(true);
-            assert!(device.fused());
-            runs_close(name, text, device);
+            for text in [text.to_string(), attenuating(text)] {
+                let Some(device) = opencl() else { return };
+                let device = device.fuse(true);
+                assert!(device.fused());
+                runs_close(name, &text, device);
+            }
         }
     }
 
@@ -1430,30 +1572,95 @@ mod tests {
     /// back and handed over again midway, and the largest velocity, all as the solver's.
     #[test]
     fn fetches_in_chunks_and_resumes_from_a_download() {
-        let mut cpu = simulation(SURFACE);
-        let mut sim = simulation(SURFACE);
-        let mut gpu = GpuSolver::new(Host::build().unwrap(), &sim.solver).unwrap();
-        gpu.attach(&sim.sources, sim.steps, &sim.receivers).unwrap();
-        assert!(gpu.chunk > 3 && sim.steps > 20);
-        gpu.chunk = 3;
-        for n in 0..sim.steps {
-            cpu.advance();
-            gpu.step().unwrap();
-            if n.is_multiple_of(sim.record_every) {
-                gpu.record(&mut sim.receivers).unwrap();
+        for text in [SURFACE.to_string(), attenuating(SURFACE)] {
+            let mut cpu = simulation(&text);
+            let mut sim = simulation(&text);
+            let mut gpu = GpuSolver::new(Host::build().unwrap(), &sim.solver).unwrap();
+            gpu.attach(&sim.sources, sim.steps, &sim.receivers).unwrap();
+            assert!(gpu.chunk > 3 && sim.steps > 20);
+            gpu.chunk = 3;
+            for n in 0..sim.steps {
+                cpu.advance();
+                gpu.step().unwrap();
+                if n.is_multiple_of(sim.record_every) {
+                    gpu.record(&mut sim.receivers).unwrap();
+                }
+                if n == 17 {
+                    assert_eq!(gpu.peak_velocity().unwrap(), cpu.solver.peak_velocity());
+                    gpu.download(&mut sim.solver).unwrap();
+                    assert_eq!(sim.solver.step, 18);
+                    // Taken up from a state, as a replay takes up a checkpoint: the
+                    // mechanisms' memory comes with it.
+                    let state = sim.solver.state();
+                    sim.solver.restore(&sim.solver.at_rest().state());
+                    gpu.upload(&sim.solver).unwrap();
+                    gpu.upload_state(&state).unwrap();
+                    let mut back = sim.solver.blank_state();
+                    gpu.download_state(&mut back).unwrap();
+                    assert_eq!(back.step(), 18);
+                    assert!(back.relaxing() == state.relaxing());
+                    assert!(back.layers() == state.layers());
+                }
             }
-            if n == 17 {
-                assert_eq!(gpu.peak_velocity().unwrap(), cpu.solver.peak_velocity());
-                gpu.download(&mut sim.solver).unwrap();
-                assert_eq!(sim.solver.step, 18);
-                gpu.upload(&sim.solver).unwrap();
-            }
+            gpu.fetch(&mut sim.receivers).unwrap();
+            gpu.download(&mut sim.solver).unwrap();
+            assert_eq!(sim.receivers.recorded(), cpu.receivers.recorded());
+            assert_eq!(bits(&sim), bits(&cpu));
+            assert!(gpu.memory_bytes() > 17 * 4 * sim.solver.grid().padded_len());
         }
-        gpu.fetch(&mut sim.receivers).unwrap();
-        gpu.download(&mut sim.solver).unwrap();
-        assert_eq!(sim.receivers.recorded(), cpu.receivers.recorded());
-        assert_eq!(bits(&sim), bits(&cpu));
-        assert!(gpu.memory_bytes() > 17 * 4 * sim.solver.grid().padded_len());
+    }
+
+    /// A gradient, the Born run and the Hessian on a device refuse a model that attenuates,
+    /// as they do on the CPU, before anything steps.
+    #[test]
+    fn only_forward_runs_take_a_medium_that_attenuates() {
+        let text = attenuating(FULL_SPACE);
+        let refused = |e: anyhow::Error| {
+            let said = format!("{e:#}");
+            assert!(
+                said.contains("attenuates") && said.contains("yet"),
+                "{said}"
+            );
+        };
+        let mut sim = simulation(&text);
+        refused(
+            gradient(&mut sim, no_data, None, Host::build().unwrap())
+                .err()
+                .unwrap(),
+        );
+        let g = sim.solver.grid();
+        let change = some_change(&sim);
+        refused(
+            born(&mut sim, &change, Host::build().unwrap())
+                .err()
+                .unwrap(),
+        );
+        let curvature = |r: &[Vec<f32>]| Ok(r.to_vec());
+        refused(
+            hessian_product(
+                &mut sim,
+                &change,
+                no_data,
+                curvature,
+                None,
+                Host::build().unwrap(),
+            )
+            .err()
+            .unwrap(),
+        );
+        refused(
+            hessian_block(
+                &mut sim,
+                &[g.interior_len() / 2],
+                no_data,
+                curvature,
+                None,
+                Host::build().unwrap(),
+            )
+            .err()
+            .unwrap(),
+        );
+        assert_eq!(sim.solver.step, 0);
     }
 
     /// A plan counts what a run holds on the device ([`crate::memory::Memories::gpu_device`]):
@@ -1461,22 +1668,38 @@ mod tests {
     #[test]
     fn a_plan_counts_what_the_device_holds() {
         for (name, text) in CASES {
-            let cfg = Config::from_toml(text).unwrap();
-            let planned = crate::memory::preview(&cfg, crate::model::Files::Dir(Path::new(".")))
-                .unwrap()
-                .memory
-                .gpu_device;
-            let sim = simulation(text);
-            let mut gpu = GpuSolver::new(Host::build().unwrap(), &sim.solver).unwrap();
-            gpu.attach(&sim.sources, sim.steps, &sim.receivers).unwrap();
-            let weights = 16 * gpu.receivers.end;
-            let readings = gpu.chunk * 4 * gpu.receivers.len();
-            assert!(readings > 0 && readings < GATHERED_BYTES, "{name}");
-            assert_eq!(
-                gpu.memory_bytes() - weights - readings + GATHERED_BYTES,
-                planned as usize,
-                "{name}"
-            );
+            // With attenuation the device also holds 1/Q where each modulus acts, five
+            // padded arrays, and the mechanisms' memory.
+            let mut elastic = 0;
+            for text in [text.to_string(), attenuating(text)] {
+                let cfg = Config::from_toml(&text).unwrap();
+                let planned =
+                    crate::memory::preview(&cfg, crate::model::Files::Dir(Path::new(".")))
+                        .unwrap()
+                        .memory
+                        .gpu_device;
+                let sim = simulation(&text);
+                let mut gpu = GpuSolver::new(Host::build().unwrap(), &sim.solver).unwrap();
+                gpu.attach(&sim.sources, sim.steps, &sim.receivers).unwrap();
+                let weights = 16 * gpu.receivers.end;
+                let readings = gpu.chunk * 4 * gpu.receivers.len();
+                assert!(readings > 0 && readings < GATHERED_BYTES, "{name}");
+                assert_eq!(
+                    gpu.memory_bytes() - weights - readings + GATHERED_BYTES,
+                    planned as usize,
+                    "{name}"
+                );
+                let g = sim.solver.grid();
+                if sim.solver.relaxation().is_none() {
+                    elastic = gpu.memory_bytes();
+                } else {
+                    // And a little more: the time step is the unrelaxed speeds', shorter, so
+                    // the sources have more values and the receivers more readings.
+                    let more = 4 * (5 * g.padded_len() + 6 * 3 * g.interior_len());
+                    assert!(gpu.memory_bytes() >= elastic + more, "{name}");
+                    assert!(gpu.memory_bytes() < elastic + more + more / 20, "{name}");
+                }
+            }
         }
     }
 
@@ -1776,6 +1999,7 @@ mod tests {
                 "--gpu-architecture=compute_61".to_string(),
                 format!("--fmad={fused}"),
                 "-DSTENCIL_L=4".to_string(),
+                "-DMECHANISMS=3".to_string(),
             ]
         };
         let (ptx, version) = match compile(KERNELS, &options(false)) {
@@ -1803,28 +2027,34 @@ mod tests {
 
     #[test]
     fn the_arguments_are_laid_out_as_the_kernels_declare_them() {
-        // 55 addresses, a double and 54 four-byte members, with no padding: cuda/kernels.cu.
-        assert_eq!(size_of::<Args>(), 56 * 8 + 54 * 4);
+        // 66 addresses, a double and 78 four-byte members, with no padding: cuda/kernels.cu.
+        assert_eq!(size_of::<Args>(), 67 * 8 + 78 * 4);
         assert_eq!(align_of::<Args>(), 8);
         assert_eq!(std::mem::offset_of!(Args, volume), 8 * Args::ADDRESSES);
-        assert_eq!(std::mem::offset_of!(Args, n), 448);
+        assert_eq!(std::mem::offset_of!(Args, n), 536);
         let mut args = Args::default();
         (args.f[0], args.m[0], args.psi_v[0], args.psi_s[0]) = (1, 10, 18, 21);
         (args.profile, args.peak) = (24, 32);
         (args.v[0], args.e[0], args.ea[0]) = (33, 36, 42);
         (args.before[0], args.after[0], args.sums, args.lit) = (48, 51, 54, 55);
-        (args.volume, args.n[0], args.c[2][7]) = (0.375, 7, 0.625);
+        (args.loss[0], args.psi_q[0], args.psi_q[5]) = (56, 61, 66);
+        (args.volume, args.n[0], args.qk[2]) = (0.375, 7, 0.625);
         let at = args.addresses();
         assert_eq!(
-            [0, 9, 17, 20, 23, 31, 32, 35, 41, 47, 50, 53, 54].map(|k| at[k]),
-            [1, 10, 18, 21, 24, 32, 33, 36, 42, 48, 51, 54, 55]
+            [0, 9, 17, 20, 23, 31, 32, 35, 41, 47, 50, 53, 54, 55, 60, 65].map(|k| at[k]),
+            [
+                1, 10, 18, 21, 24, 32, 33, 36, 42, 48, 51, 54, 55, 56, 61, 66
+            ]
         );
         let numbers = args.numbers();
-        assert_eq!(numbers.len(), 8 + 54 * 4);
+        assert_eq!(numbers.len(), 8 + 78 * 4);
         assert_eq!(numbers[..8], 0.375f64.to_ne_bytes());
         assert_eq!(numbers[8..12], 7i32.to_ne_bytes());
         assert_eq!(numbers[numbers.len() - 4..], 0.625f32.to_ne_bytes());
-        assert_eq!(std::mem::offset_of!(Args, c), size_of::<Args>() - 96);
+        // The stencil's coefficients, then the mechanisms' 23 numbers.
+        assert_eq!(std::mem::offset_of!(Args, c), size_of::<Args>() - 96 - 92);
+        assert_eq!(std::mem::offset_of!(Args, mechanisms), 536 + 28 * 4);
+        assert_eq!(std::mem::offset_of!(Args, qb), size_of::<Args>() - 92);
         for (k, kernel) in Kernel::ALL.into_iter().enumerate() {
             assert_eq!(kernel as usize, k);
             assert!(KERNELS.contains(&format!("KERNEL({})", kernel.name())));

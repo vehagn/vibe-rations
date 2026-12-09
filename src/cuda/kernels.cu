@@ -10,8 +10,9 @@
  * device writes above this source). Keep it so: when the solver's arithmetic changes, this
  * must follow.
  *
- * Arrays are the solver's padded ones, x fastest. STENCIL_L, the stencil's half-length, is
- * defined when compiling for a GPU, so that the loops over it unroll.
+ * Arrays are the solver's padded ones, x fastest. STENCIL_L, the stencil's half-length, and
+ * MECHANISMS, how many mechanisms relax the moduli, are defined when compiling for a GPU, so
+ * that the loops over them unroll.
  */
 
 #ifdef __cplusplus
@@ -65,6 +66,12 @@ typedef struct Args {
     float *after[3];    /* and after it */
     double *sums;       /* the correlations' sums, eight a padded node (gradient::Sums) */
     double *lit;        /* the illumination, one an interior node */
+    /* A medium that attenuates (Relaxation in src/solver.rs): */
+    float *loss[5];     /* 1/Q of the bulk and of the shear modulus at the nodes, then of the
+                         * shear modulus where sxy, sxz and syz are */
+    float *psi_q[6];    /* the mechanisms' memory of the dilatation, the xx and yy deviators and
+                         * the xy, xz and yz shears: each holds every mechanism's interior
+                         * nodes, one mechanism after another */
 #endif
     Wide volume;        /* a cell's volume */
     int n[3];           /* interior nodes */
@@ -84,9 +91,16 @@ typedef struct Args {
     int sources;        /* values in a row */
     int check;          /* layout: comes back if the structure arrived whole */
     int skip;           /* inject: leaves out terms whose value is zero, as the adjoint does */
+    int mechanisms;     /* relax: the relaxation mechanisms, five at most (MECHANISMS, where
+                         * that is defined) */
     int pad;            /* keeps the four-byte members even */
     float sign;         /* +1 a step, -1 a step taken back; the mirrors' sign */
     float c[3][8];      /* the stencil's coefficients over the spacing along x, y, z */
+    /* What steps the mechanisms (attenuation::Stepping); the last two are cubics in 1/Q,
+     * three coefficients each: */
+    float qb[5];        /* what each mechanism keeps of its memory, */
+    float qa[15];       /* what it takes of the strain rate, */
+    float qk[3];        /* and what the strain rate itself gains */
 } Args;
 
 #ifndef STENCIL_L
@@ -96,9 +110,18 @@ typedef struct Args {
 #define STENCIL_L_OF(args) STENCIL_L
 #endif
 
+/* MECHANISMS, the relaxation mechanisms of a medium that attenuates, is defined likewise, so
+ * that the loops over them unroll and read the arguments at fixed places. */
+#ifndef MECHANISMS
+#define MECHANISMS a.mechanisms
+#define MECHANISMS_OF(args) ((args)->mechanisms)
+#else
+#define MECHANISMS_OF(args) MECHANISMS
+#endif
+
 /* What the languages word differently. KERNEL(name) opens a kernel, whose arguments are `a`;
- * F(q), M(q), PSI_V(q), PSI_S(q), V(q), E(q), EA(q), BEFORE(q), AFTER(q) and ARRAY(name) are
- * its arrays, q written as a digit; FIELD(q) is field q for a q worked out as it runs, in a
+ * F(q), M(q), PSI_V(q), PSI_S(q), V(q), E(q), EA(q), BEFORE(q), AFTER(q), LOSS(q), PSI_Q(q)
+ * and ARRAY(name) are its arrays, q written as a digit; FIELD(q) is field q for a q worked out as it runs, in a
  * kernel that says FIELDS first, and INTO(q) after TARGETS what `which` says a source adds
  * to, field q or e's q;
  * GLOBAL marks a pointer into an array; GID(x) is the thread's index along x among all the
@@ -123,7 +146,11 @@ typedef struct Args {
     GLOBAL float *ea4, GLOBAL float *ea5, \
     GLOBAL float *before0, GLOBAL float *before1, GLOBAL float *before2, \
     GLOBAL float *after0, GLOBAL float *after1, GLOBAL float *after2, \
-    GLOBAL Wide *sums_, GLOBAL Wide *lit_
+    GLOBAL Wide *sums_, GLOBAL Wide *lit_, \
+    GLOBAL float *loss0, GLOBAL float *loss1, GLOBAL float *loss2, GLOBAL float *loss3, \
+    GLOBAL float *loss4, \
+    GLOBAL float *psi_q0, GLOBAL float *psi_q1, GLOBAL float *psi_q2, GLOBAL float *psi_q3, \
+    GLOBAL float *psi_q4, GLOBAL float *psi_q5
 #define KERNEL(name) __kernel void name(Args a, ARRAYS)
 #define F(q) f##q
 #define M(q) m##q
@@ -134,6 +161,8 @@ typedef struct Args {
 #define EA(q) ea##q
 #define BEFORE(q) before##q
 #define AFTER(q) after##q
+#define LOSS(q) loss##q
+#define PSI_Q(q) psi_q##q
 #define ARRAY(name) name##_
 #define FIELDS GLOBAL float *fields[9] = {f0, f1, f2, f3, f4, f5, f6, f7, f8};
 #define FIELD(q) fields[q]
@@ -160,6 +189,8 @@ typedef struct Args {
 #define EA(q) a.ea[q]
 #define BEFORE(q) a.before[q]
 #define AFTER(q) a.after[q]
+#define LOSS(q) a.loss[q]
+#define PSI_Q(q) a.psi_q[q]
 #define ARRAY(name) a.name
 #define FIELDS
 #define FIELD(q) a.f[q]
@@ -281,59 +312,65 @@ KERNEL(velocity)
     F(2)[r] += a.sign * (M(2)[r] * (d6 + d7 + d8));
 }
 
+/* The nine derivatives of velocity a stress update takes at the thread's node, d0 to d8, the
+ * layers' correction made, and `surface`, whether the node is on a free surface
+ * (StressUpdate::row). */
+#define DERIVATIVES_OF_VELOCITY \
+    GLOBAL const float *vx = F(0), *vy = F(1), *vz = F(2); \
+    const int l = STENCIL_L; \
+    const int surface = a.free_surface && k == 0; \
+    float d0 = backward(vx, r, 1, a.c[0], l); /* dx vx at i */ \
+    /* On the free surface the condition szz = 0 replaces dz vz. */ \
+    float d2 = surface ? 0.0f : backward(vz, r, sz, a.c[2], l); /* dz vz at k */ \
+    float d4 = forward(vy, r, 1, a.c[0], l);  /* dx vy at i+1/2 */ \
+    float d5 = forward(vx, r, sz, a.c[2], l); /* dz vx at k+1/2 */ \
+    float d7 = forward(vy, r, sz, a.c[2], l); /* dz vy at k+1/2 */ \
+    float d6 = forward(vz, r, 1, a.c[0], l);  /* dx vz at i+1/2 */ \
+    float d1 = 0.0f, d3 = 0.0f, d8 = 0.0f; \
+    if (a.n[1] > 1) { \
+        d1 = backward(vy, r, sy, a.c[1], l); /* dy vy at j */ \
+        d3 = forward(vx, r, sy, a.c[1], l);  /* dy vx at j+1/2 */ \
+        d8 = forward(vz, r, sy, a.c[1], l);  /* dy vz at j+1/2 */ \
+    } \
+    /* At nodes: dx vx, dy vy and dz vz (the first along each axis); the rest at half nodes. */ \
+    if (a.layers) { \
+        int w, s; \
+        GLOBAL const float *p; \
+        w = a.lo[0] + a.hi[0]; \
+        s = slab(i, a.n[0], a.lo[0], a.hi[0]); \
+        if (s >= 0) { \
+            GLOBAL float *q = PSI_S(0) + (k * a.n[1] + j) * 3 * w + s; \
+            p = ARRAY(profile) + a.profile_at[0]; \
+            d0 = damped(d0, q, p, w, s); \
+            d4 = damped(d4, q + w, p + 3 * w, w, s); \
+            d6 = damped(d6, q + 2 * w, p + 3 * w, w, s); \
+        } \
+        w = a.lo[1] + a.hi[1]; \
+        s = slab(j, a.n[1], a.lo[1], a.hi[1]); \
+        if (s >= 0) { \
+            GLOBAL float *q = PSI_S(1) + (k * w + s) * 3 * a.n[0] + i; \
+            p = ARRAY(profile) + a.profile_at[1]; \
+            d1 = damped(d1, q, p, w, s); \
+            d3 = damped(d3, q + a.n[0], p + 3 * w, w, s); \
+            d8 = damped(d8, q + 2 * a.n[0], p + 3 * w, w, s); \
+        } \
+        w = a.lo[2] + a.hi[2]; \
+        s = slab(k, a.n[2], a.lo[2], a.hi[2]); \
+        if (s >= 0) { \
+            GLOBAL float *q = PSI_S(2) + (s * a.n[1] + j) * 3 * a.n[0] + i; \
+            p = ARRAY(profile) + a.profile_at[2]; \
+            d2 = damped(d2, q, p, w, s); \
+            d5 = damped(d5, q + a.n[0], p + 3 * w, w, s); \
+            d7 = damped(d7, q + 2 * a.n[0], p + 3 * w, w, s); \
+        } \
+    }
+
 /* Adds sign times the stress increment (StressUpdate::row). */
 KERNEL(stress)
 {
     NODE
     STRIDES
-    GLOBAL const float *vx = F(0), *vy = F(1), *vz = F(2);
-    const int l = STENCIL_L;
-    const int surface = a.free_surface && k == 0;
-    float d0 = backward(vx, r, 1, a.c[0], l); /* dx vx at i */
-    /* On the free surface the condition szz = 0 replaces dz vz. */
-    float d2 = surface ? 0.0f : backward(vz, r, sz, a.c[2], l); /* dz vz at k */
-    float d4 = forward(vy, r, 1, a.c[0], l);  /* dx vy at i+1/2 */
-    float d5 = forward(vx, r, sz, a.c[2], l); /* dz vx at k+1/2 */
-    float d7 = forward(vy, r, sz, a.c[2], l); /* dz vy at k+1/2 */
-    float d6 = forward(vz, r, 1, a.c[0], l);  /* dx vz at i+1/2 */
-    float d1 = 0.0f, d3 = 0.0f, d8 = 0.0f;
-    if (a.n[1] > 1) {
-        d1 = backward(vy, r, sy, a.c[1], l); /* dy vy at j */
-        d3 = forward(vx, r, sy, a.c[1], l);  /* dy vx at j+1/2 */
-        d8 = forward(vz, r, sy, a.c[1], l);  /* dy vz at j+1/2 */
-    }
-    /* At nodes: dx vx, dy vy and dz vz (the first along each axis); the rest at half nodes. */
-    if (a.layers) {
-        int w, s;
-        GLOBAL const float *p;
-        w = a.lo[0] + a.hi[0];
-        s = slab(i, a.n[0], a.lo[0], a.hi[0]);
-        if (s >= 0) {
-            GLOBAL float *q = PSI_S(0) + (k * a.n[1] + j) * 3 * w + s;
-            p = ARRAY(profile) + a.profile_at[0];
-            d0 = damped(d0, q, p, w, s);
-            d4 = damped(d4, q + w, p + 3 * w, w, s);
-            d6 = damped(d6, q + 2 * w, p + 3 * w, w, s);
-        }
-        w = a.lo[1] + a.hi[1];
-        s = slab(j, a.n[1], a.lo[1], a.hi[1]);
-        if (s >= 0) {
-            GLOBAL float *q = PSI_S(1) + (k * w + s) * 3 * a.n[0] + i;
-            p = ARRAY(profile) + a.profile_at[1];
-            d1 = damped(d1, q, p, w, s);
-            d3 = damped(d3, q + a.n[0], p + 3 * w, w, s);
-            d8 = damped(d8, q + 2 * a.n[0], p + 3 * w, w, s);
-        }
-        w = a.lo[2] + a.hi[2];
-        s = slab(k, a.n[2], a.lo[2], a.hi[2]);
-        if (s >= 0) {
-            GLOBAL float *q = PSI_S(2) + (s * a.n[1] + j) * 3 * a.n[0] + i;
-            p = ARRAY(profile) + a.profile_at[2];
-            d2 = damped(d2, q, p, w, s);
-            d5 = damped(d5, q + a.n[0], p + 3 * w, w, s);
-            d7 = damped(d7, q + 2 * a.n[0], p + 3 * w, w, s);
-        }
-    }
+    DERIVATIVES_OF_VELOCITY
     const float lam = M(3)[r], l2m = M(4)[r];
     if (surface) {
         /* With szz = 0, dz vz = -lam/(lam + 2 mu) (dx vx + dy vy). */
@@ -350,6 +387,86 @@ KERNEL(stress)
     F(6)[r] += a.sign * (M(5)[r] * (d3 + d4));
     F(7)[r] += a.sign * (M(6)[r] * (d5 + d6));
     F(8)[r] += a.sign * (M(7)[r] * (d7 + d8));
+}
+
+/* A third, as the solver's THIRD rounds it: written out, so that no compiler divides. */
+#define THIRD 0.33333334f
+
+/* c0 s + c1 s^2 + c2 s^3: a step's coefficient where a modulus has 1/Q = s (solver.rs's
+ * cubic). */
+INLINE float cubic(const float *c, float s)
+{
+    return ((c[2] * s + c[1]) * s + c[0]) * s;
+}
+
+/* A strain rate e through the relaxation of a modulus whose 1/Q is s (solver.rs's relax):
+ * each mechanism's memory, psi's every len values, becomes b psi + a(s) e, and what the
+ * modulus then multiplies is e + k(s) e and their sum. */
+INLINE float relaxed(float e, float s, GLOBAL float *psi, int len, const Args *a)
+{
+    float out = cubic(a->qk, s) * e + e;
+    for (int m = 0; m < MECHANISMS_OF(a); m++) {
+        const float memory = a->qb[m] * psi[m * len] + cubic(a->qa + 3 * m, s) * e;
+        psi[m * len] = memory;
+        out += memory;
+    }
+    return out;
+}
+
+/* Adds the stress increment of a medium that attenuates (Relaxation::update): the moduli are
+ * the unrelaxed ones, the shear stresses take their strain rates through the shear modulus's
+ * relaxation, and the normal ones the dilatation through the bulk modulus's and the deviators
+ * through the shear modulus's. Forward only, with the layers. */
+KERNEL(relax)
+{
+    NODE
+    STRIDES
+    DERIVATIVES_OF_VELOCITY
+    /* The node's memory of the first mechanism in each array, and how far on the next
+     * mechanism's is. */
+    const int len = a.n[0] * a.n[1] * a.n[2];
+    const int at = (k * a.n[1] + j) * a.n[0] + i;
+    F(6)[r] = M(5)[r] * relaxed(d3 + d4, LOSS(2)[r], PSI_Q(3) + at, len, &a) + F(6)[r];
+    F(7)[r] = M(6)[r] * relaxed(d5 + d6, LOSS(3)[r], PSI_Q(4) + at, len, &a) + F(7)[r];
+    F(8)[r] = M(7)[r] * relaxed(d7 + d8, LOSS(4)[r], PSI_Q(5) + at, len, &a) + F(8)[r];
+
+    const float bulk = LOSS(0)[r], shear = LOSS(1)[r];
+    const float two_mu = M(4)[r] - M(3)[r];
+    const float kappa = two_mu * THIRD + M(3)[r];
+    if (surface) {
+        /* szz stays zero: with the memory as it stands, the one dz vz that leaves it so. What
+         * each relaxation makes of a unit strain rate this step, and what its memory adds
+         * whatever the strain rate. */
+        float of_bulk = 1.0f + cubic(a.qk, bulk);
+        float of_shear = 1.0f + cubic(a.qk, shear);
+        float kept = 0.0f, kept_zz = 0.0f;
+        GLOBAL const float *qt = PSI_Q(0) + at, *qx = PSI_Q(1) + at, *qy = PSI_Q(2) + at;
+        for (int m = 0; m < MECHANISMS; m++) {
+            of_bulk += cubic(a.qa + 3 * m, bulk);
+            of_shear += cubic(a.qa + 3 * m, shear);
+            kept += a.qb[m] * qt[m * len];
+            kept_zz -= a.qb[m] * (qx[m * len] + qy[m * len]);
+        }
+        const float stiff = kappa * of_bulk, rigid = two_mu * of_shear;
+        const float across = d0 + d1;
+        const float pull = (stiff - rigid * THIRD) * across + kappa * kept + two_mu * kept_zz;
+        const float hold = stiff + 2.0f * THIRD * rigid;
+        d2 = hold > 0.0f ? -pull / hold : 0.0f;
+    }
+    const float theta = (d0 + d1) + d2;
+    const float third = theta * THIRD;
+    d0 -= third;
+    d1 -= third;
+    const float of_theta = relaxed(theta, bulk, PSI_Q(0) + at, len, &a);
+    const float of_xx = relaxed(d0, shear, PSI_Q(1) + at, len, &a);
+    const float of_yy = relaxed(d1, shear, PSI_Q(2) + at, len, &a);
+    const float pressure = kappa * of_theta;
+    F(3)[r] += two_mu * of_xx + pressure;
+    F(4)[r] += two_mu * of_yy + pressure;
+    if (surface)
+        F(5)[r] = 0.0f;
+    else
+        F(5)[r] += pressure - two_mu * (of_xx + of_yy);
 }
 
 /* Damps every field inside the side layers by the sponge's factors (Solver::damp_layers). */
@@ -700,7 +817,7 @@ KERNEL(layout)
     ARRAY(peak)[0] = (float)sizeof(Args);
     ARRAY(peak)[1] = (float)a.check;
     ARRAY(peak)[2] = a.sign;
-    ARRAY(peak)[3] = a.c[2][7];
+    ARRAY(peak)[3] = a.qk[2];
 }
 
 #ifdef __cplusplus
