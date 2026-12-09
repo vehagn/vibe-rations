@@ -112,9 +112,10 @@ back through its pictures (the time, step and a line across the gather follow it
 **Loop** plays them round; Run or Resume goes back to the run as it stands. The page keeps
 about 256 MB of sections, every other one once that is full, so the whole run stays covered;
 they are the section's values, so a change of gain or colours recolours them, and another
-field, plane or position starts them afresh. On a dark page (the system's dark mode) the
-pictures are drawn in a dark colour map, blue and red out of the panel's own colour, rather
-than the command line's blue, white and red.
+field, plane or position starts them afresh. On a dark page (the system's dark mode, or
+**Theme** in the header set to dark; it can also hold the page light) the pictures are drawn in
+a dark colour map, blue and red out of the panel's own colour, rather than the command line's
+blue, white and red.
 
 The solver sends the page values, not pictures, and the page colours them: on the GPU through
 WebGL2, at the screen's full resolution, or, without WebGL2 (or with `?gl=0`), through its own

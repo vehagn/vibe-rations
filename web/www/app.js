@@ -106,10 +106,23 @@ const TURN_PER_KEY = 5;
 const AUTOPLAY_CELL_STEPS = 5e8;
 const params = new URLSearchParams(location.search);
 const reducedMotion = matchMedia("(prefers-reduced-motion: reduce)");
-/// The pictures follow the page's colour scheme: blue, white and red on a light page; on a
-/// dark one the dark map, whose zero is the panel's colour, nothing near white.
+/// The pictures follow the page's theme: blue, white and red on a light page; on a dark one
+/// the dark map, whose zero is the panel's colour, nothing near white. The theme is the
+/// visitor's choice (#theme, kept under THEME_KEY), else the system's; theme.js sets it before
+/// the page paints, as `data-theme` on the root, which style.css follows.
 const darkScheme = matchMedia("(prefers-color-scheme: dark)");
-const schemeMap = () => (darkScheme.matches ? "dark" : "classic");
+const THEME_KEY = "vibe-rations.theme";
+const schemeMap = () => (document.documentElement.dataset.theme === "dark" ? "dark" : "classic");
+
+/// The theme chosen, "light" or "dark", or null to follow the system's.
+function chosenTheme() {
+  try {
+    const theme = localStorage.getItem(THEME_KEY);
+    return theme === "light" || theme === "dark" ? theme : null;
+  } catch {
+    return null;
+  }
+}
 
 const state = {
   info: null,
@@ -2155,13 +2168,28 @@ function colourMap(name = state.view.map) {
   return state.maps.find((m) => m.name === name);
 }
 
-// The scheme changed (the system went dark, say): the pictures are drawn again in its map, and
-// the axes, scale and key in its colours.
-darkScheme.addEventListener("change", () => {
+/// Puts the page in the theme chosen, or the system's, and draws everything again in it: the
+/// pictures' colours come from the theme's map and the page's colours at each drawing.
+function applyTheme(theme = chosenTheme()) {
+  document.documentElement.dataset.theme = theme ?? (darkScheme.matches ? "dark" : "light");
+  $("#theme").value = theme ?? "";
+  if (state.view.map === schemeMap()) return;
   state.view.map = schemeMap();
   fwi.lookChanged();
   draw();
+}
+// The system went dark, say: a page that follows it goes with it.
+darkScheme.addEventListener("change", () => applyTheme());
+$("#theme").addEventListener("change", (e) => {
+  const theme = e.target.value || null;
+  try {
+    if (theme) localStorage.setItem(THEME_KEY, theme);
+    else localStorage.removeItem(THEME_KEY);
+  } catch {} // not kept for the next visit, but this page has it
+  applyTheme(theme);
 });
+// theme.js set the theme already; the list says which was chosen.
+$("#theme").value = chosenTheme() ?? "";
 
 /// The colour scale: the map's colours, ticks at ±clip, ±clip/4 (half colour, under the
 /// square root) and 0, from Rust's `image::ticks`, and what the colours mean.

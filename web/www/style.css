@@ -18,25 +18,29 @@
   color-scheme: light dark;
 }
 
-/* Text colours keep WCAG AA's 4.5:1 on the panel and the page behind it: --blue 6.6 and 7.4,
-   --ok 7.4, --warn 7.4 (5.9 on the Apply bar's tint), --accent 5.3 as text; white on
+/* Dark: theme.js and app.js set data-theme on the root, from the visitor's choice or the
+   system's. Text colours keep WCAG AA's 4.5:1 on the panel and the page behind it: --blue 6.6
+   and 7.4, --ok 7.4, --warn 7.4 (5.9 on the Apply bar's tint), --accent 5.3 as text; white on
    --accent-fill 5.3. (Light: --blue 5.7, --warn 5.1, --accent 5.3.) The sections are drawn
    in the dark colour map (app.js), whose zero is --panel. */
-@media (prefers-color-scheme: dark) {
-  :root {
-    --bg: #12151a;
-    --panel: #1b2027;
-    --ink: #e6e9ee;
-    --muted: #9aa4b2;
-    --line: #313843;
-    --accent: #ec6873;
-    --accent-fill: #c23a47;
-    --blue: #7aa2ff;
-    --ok: #4cc38a;
-    --warn: #e2a23b;
-    --error-bg: #3a1d1f;
-    --error-ink: #ffb4b4;
-  }
+:root[data-theme="light"] {
+  color-scheme: light;
+}
+
+:root[data-theme="dark"] {
+  color-scheme: dark;
+  --bg: #12151a;
+  --panel: #1b2027;
+  --ink: #e6e9ee;
+  --muted: #9aa4b2;
+  --line: #313843;
+  --accent: #ec6873;
+  --accent-fill: #c23a47;
+  --blue: #7aa2ff;
+  --ok: #4cc38a;
+  --warn: #e2a23b;
+  --error-bg: #3a1d1f;
+  --error-ink: #ffb4b4;
 }
 
 /* Fields focused or scrolled to stop below the block kept in view at the top (.pending, whose
@@ -90,6 +94,25 @@ header {
     align-items: baseline;
     gap: 14px;
   }
+}
+
+/* The status, and the theme beside it. */
+.header-end {
+  display: flex;
+  align-items: center;
+  gap: 16px;
+}
+
+.theme {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  color: var(--muted);
+}
+
+.theme select {
+  width: auto;
+  padding: 2px 6px;
 }
 
 .status {
@@ -690,16 +713,14 @@ button.quiet {
 
 /* On a dark page a dark disc vanished into the dark picture (1.05:1): there it is light, its
    arrow dark. */
-@media (prefers-color-scheme: dark) {
-  .play-overlay {
-    background: rgb(230 233 238 / 0.85);
-    color: var(--bg);
-    box-shadow: 0 6px 24px rgb(0 0 0 / 0.45);
-  }
+:root[data-theme="dark"] .play-overlay {
+  background: rgb(230 233 238 / 0.85);
+  color: var(--bg);
+  box-shadow: 0 6px 24px rgb(0 0 0 / 0.45);
+}
 
-  .play-overlay:hover:not(:disabled) {
-    color: var(--accent-ink);
-  }
+:root[data-theme="dark"] .play-overlay:hover:not(:disabled) {
+  color: var(--accent-ink);
 }
 
 /* A paused run's: small, in the corner under the y axis's labels and left of the x axis's,
@@ -1652,8 +1673,19 @@ h3.group {
     grid-area: 1 / 1;
   }
 
-  header .status {
+  header .header-end {
     grid-area: 1 / 2;
+    gap: 10px;
+  }
+
+  /* The word goes before the status's room does; the select keeps it as its name. */
+  .theme-name {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+    white-space: nowrap;
   }
 
   /* Its size follows the width, up to 13 px, so the line fits in the widest common system

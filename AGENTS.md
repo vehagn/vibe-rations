@@ -146,7 +146,8 @@ web/
                  export.js (the picture with its title, scales and key, for a PNG or a
                  WebM of the replay),
                  gather.js (the gather drawn from the traces), replay.js (the run's
-                 sections, to go back through), util.js, style.css
+                 sections, to go back through), theme.js (light or dark before the page
+                 paints), util.js, style.css
   build.sh       builds web/dist: single-threaded and threaded WebAssembly, page, examples
   sws.toml       static-web-server settings, with the cross-origin isolation headers
   e2e/           the built page in headless Chromium (Playwright, node:test), serve.mjs,

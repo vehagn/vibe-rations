@@ -221,7 +221,9 @@ just web-e2e       # those, then the page in headless Chromium (about 1.5 min)
   starting it, nor opened hidden until it is seen; on a Pixel 7 the section's picture spans most of the width and the run bar's
   play button stays in view and plays and pauses; a
   dark page draws a dark section (mean luminance under 0.35, a light one over 0.65), its text
-  colours at AA, and draws it again light when the scheme changes;
+  colours at AA, and draws it again light when the scheme changes; the Theme list makes the
+  page dark on a light system and light on a dark one, redraws the paused picture, outlasts a
+  reload and the system's changes, and "auto" follows the system again;
   every example in `examples/index.json` sets up. Any page error,
   console error or failed request fails a test, except the 404 for `/api/info` (no run
   server served the page).
@@ -829,9 +831,15 @@ util.js's `writeText` only when their text changes; the status dot's pulse stops
 - Logic worth testing goes in Rust: `settings.rs` (natively tested) for anything about the
   configuration's text or the commands, `view.rs` and `image.rs` for pictures. The
   JavaScript only wires.
-- **Dark pages:** the page draws in `dark` while `prefers-color-scheme: dark` holds and in
-  `classic` otherwise, and draws again when it changes (a `view` and an `inversionView` with
-  the new map, the axes, scale and key in the new colours). The dark tokens in style.css keep
+- **Dark pages:** the page draws in `dark` while its theme is dark and in `classic`
+  otherwise, and draws again when it changes (a `view` and an `inversionView` with the new
+  map, the axes, scale and key in the new colours). The theme is `data-theme` on the root
+  element, `light` or `dark`, which style.css's tokens follow (never `prefers-color-scheme`
+  itself): the header's Theme list chooses it (kept in localStorage as
+  `vibe-rations.theme`), or "auto" follows the system's. `theme.js`, a classic script ahead
+  of the stylesheet, sets it before the page paints, so a dark choice never flashes light;
+  app.js's `applyTheme` follows the list and the system from then on. A new colour that
+  depends on the theme goes under `:root[data-theme="dark"]`. The dark tokens in style.css keep
   WCAG AA's 4.5:1 on `--panel` and `--bg` (`--accent-fill` is a button's red under white
   text); smoke.test.mjs computes the ratios, and the section's mean luminance, light and dark.
 - **Colour maps:** `Simulator.section(field, plane, index, gain, map)`, `gather(component,

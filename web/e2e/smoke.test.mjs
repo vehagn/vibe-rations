@@ -172,6 +172,63 @@ test("a dark page draws in the dark map, and follows the scheme as it changes", 
   }),
 );
 
+/// Waits for the section's mean luminance to pass `above` or fall under `below`: a theme's
+/// change redraws it at the next picture.
+async function waitLuminance(page, { above = -1, below = 2 }) {
+  let luminance;
+  for (const end = Date.now() + 10_000; Date.now() < end; await lib.sleep(100)) {
+    luminance = await lib.meanLuminance(page, "#section");
+    if (luminance > above && luminance < below) return;
+  }
+  assert.fail(`the section's mean luminance stayed at ${luminance.toFixed(2)}`);
+}
+
+test("the theme switch puts the page in light or dark whatever the system says, and keeps it", SLOW, () =>
+  withPage("theme", { context: { colorScheme: "light" } }, async (page) => {
+    const theme = () => page.evaluate(() => document.documentElement.dataset.theme);
+    const background = () => page.evaluate(() => getComputedStyle(document.body).backgroundColor);
+    await lib.waitReady(page);
+    assert.equal(await page.inputValue("#theme"), "");
+    assert.equal(await theme(), "light");
+    const light = await background();
+    const mark = await lib.statusMark(page);
+    await page.click("#run");
+    await lib.waitStep(page, 100);
+    await page.click("#run");
+    await lib.waitStatus(page, "Paused", { since: mark });
+    await waitLuminance(page, { above: 0.65 });
+
+    // Dark on a light system: the page's colours and the paused picture's map.
+    await page.selectOption("#theme", "dark");
+    assert.equal(await theme(), "dark");
+    assert.notEqual(await background(), light);
+    await waitLuminance(page, { below: 0.35 });
+    assert.equal((await page.$$eval("#key li", (items) => items.map((i) => i.textContent)))[2], "lighter band: absorbing layers");
+    assert.equal(await page.textContent("#status"), "Paused");
+    // The system's change doesn't undo a choice, and the next visit keeps it, dark from the
+    // start (theme.js, before the page paints).
+    await page.emulateMedia({ colorScheme: "dark" });
+    await page.emulateMedia({ colorScheme: "light" });
+    await lib.sleep(300);
+    assert.equal(await theme(), "dark");
+    await page.reload();
+    assert.equal(await theme(), "dark");
+    await lib.waitReady(page);
+    assert.equal(await page.inputValue("#theme"), "dark");
+
+    // Light on a dark system, then back to the system's.
+    await page.emulateMedia({ colorScheme: "dark" });
+    await page.selectOption("#theme", "light");
+    assert.equal(await theme(), "light");
+    assert.equal(await background(), light);
+    await page.selectOption("#theme", "");
+    assert.equal(await theme(), "dark");
+    assert.equal(await page.evaluate(() => localStorage.getItem("vibe-rations.theme")), null);
+    await page.emulateMedia({ colorScheme: "light" });
+    await lib.waitUntil(page, "the system's light theme", () => document.documentElement.dataset.theme === "light");
+  }),
+);
+
 test("runs a small configuration to the end", SLOW, () =>
   withPage("done", {}, async (page) => {
     await lib.waitReady(page);
