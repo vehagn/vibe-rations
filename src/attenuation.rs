@@ -1,0 +1,734 @@
+//! Attenuation: a visco-elastic medium as a generalised standard linear solid.
+//!
+//! A modulus relaxes through a few mechanisms (Emmerich & Korn 1987; the generalised Maxwell
+//! body which Moczo, Robertsson & Eisner 2007 show is the generalised Zener body too):
+//!
+//!   M(ω) = M_U [1 − Σ_l Y_l ω_l / (ω_l + iω)],   1/Q(ω) = Im M / Re M,
+//!
+//! where M_U is the unrelaxed modulus, the one a wave of infinite frequency meets, ω_l are
+//! the relaxation frequencies, spread evenly in log ω over the band a run carries, and the
+//! weights Y_l make Q nearly the same across that band (a field varying as e^{iωt}, so a
+//! modulus that attenuates has a positive imaginary part). Bulk and shear moduli relax
+//! apart, each with its own Q, which keeps the medium passive and its adjoint the forward
+//! solver run backwards.
+//!
+//! In time, σ̇ = M_U (ė + Σ_l ζ_l) with a memory variable per mechanism,
+//! ζ̇_l = −ω_l ζ_l − Y_l ω_l ė. A step holds the strain rate d and takes the memory's mean
+//! over the step by the trapezoid rule, which is the absorbing layers' recursion
+//! (`cpml::update`) with other coefficients:
+//!
+//!   ψ_l ← b_l ψ_l + a_l d,   R(d) = k d + Σ_l ψ_l,   σ ← σ + Δt M_U R(d),
+//!
+//! b_l = (2 − ω_l Δt) / (2 + ω_l Δt), a_l = −(1 − b_l)(1 + b_l) Y_l / (2 b_l) and
+//! k = 1 + Σ_l (1 − b_l) Y_l / (2 b_l). For a strain rate e^{iωt} that is exactly the modulus
+//! above at the frequency (2/Δt) tan(ωΔt/2) ([`stepped_frequency`]), so the scheme's own
+//! modulus is known in closed form. The layers' own coefficients (the memory at the step's
+//! end, k = 1) would be first order in Δt.
+//!
+//! The weights are a cubic in s = 1/Q with one set of coefficients for the whole model,
+//! Y_l(s) = p_l1 s + p_l2 s² + p_l3 s³, so a node stores its s and nothing else: a single
+//! shape scaled by s (the τ-method of Blanch et al. 1995) is 10–13% off in Q at Q from 100
+//! to 1000, and the cubic within 0.1% of weights fitted for each Q by itself.
+
+use crate::maths;
+use anyhow::{Result, ensure};
+use std::f64::consts::PI;
+
+/// The most mechanisms a run may have. Three keep Q within 5% over two decades.
+pub const MAX_MECHANISMS: usize = 5;
+
+/// The smallest Q a node may have: the weights are fitted from here up.
+pub const MIN_Q: f64 = 5.0;
+
+/// The terms of a weight's polynomial in 1/Q.
+pub const TERMS: usize = 3;
+
+/// The values of 1/Q the weights are fitted at, from 1/`MIN_Q` down over three decades.
+const LOSSES: usize = 48;
+
+/// The frequencies across the band at which a fit's error is measured.
+const SAMPLES: usize = 64;
+
+/// A complex number, for moduli and speeds.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Complex {
+    pub re: f64,
+    pub im: f64,
+}
+
+impl Complex {
+    pub const fn new(re: f64, im: f64) -> Self {
+        Self { re, im }
+    }
+
+    pub fn abs(self) -> f64 {
+        maths::hypot(self.re, self.im)
+    }
+
+    pub fn scale(self, by: f64) -> Self {
+        Self::new(by * self.re, by * self.im)
+    }
+
+    /// The reciprocal.
+    pub fn recip(self) -> Self {
+        let d = self.re * self.re + self.im * self.im;
+        Self::new(self.re / d, -self.im / d)
+    }
+
+    /// The square root in the right half plane.
+    pub fn sqrt(self) -> Self {
+        let r = self.abs();
+        if r == 0.0 {
+            return Self::new(0.0, 0.0);
+        }
+        // The larger of the two parts first, so nothing cancels.
+        let a = ((r + self.re.abs()) / 2.0).sqrt();
+        let b = self.im / (2.0 * a);
+        if self.re >= 0.0 {
+            Self::new(a, b)
+        } else {
+            Self::new(b.abs(), a.copysign(self.im))
+        }
+    }
+}
+
+impl std::ops::Add for Complex {
+    type Output = Self;
+    fn add(self, o: Self) -> Self {
+        Self::new(self.re + o.re, self.im + o.im)
+    }
+}
+
+impl std::ops::Sub for Complex {
+    type Output = Self;
+    fn sub(self, o: Self) -> Self {
+        Self::new(self.re - o.re, self.im - o.im)
+    }
+}
+
+impl std::ops::Mul for Complex {
+    type Output = Self;
+    fn mul(self, o: Self) -> Self {
+        Self::new(
+            self.re * o.re - self.im * o.im,
+            self.re * o.im + self.im * o.re,
+        )
+    }
+}
+
+impl std::ops::Div for Complex {
+    type Output = Self;
+    #[allow(clippy::suspicious_arithmetic_impl)]
+    fn div(self, o: Self) -> Self {
+        self * o.recip()
+    }
+}
+
+/// The relaxation mechanisms every node of a model shares: their frequencies and what their
+/// weights are for a given 1/Q.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Mechanisms {
+    /// The relaxation frequencies ω_l, in rad/s, rising.
+    omega: Vec<f64>,
+    /// Each weight's polynomial in s = 1/Q: Y_l = p[0] s + p[1] s² + p[2] s³.
+    weights: Vec<[f64; TERMS]>,
+    /// The band Q is fitted over, in Hz.
+    band: [f64; 2],
+    /// The frequency a model's speeds are given at, in Hz.
+    reference: f64,
+}
+
+/// A node's medium as the scheme takes it: the speeds of a wave of infinite frequency, which
+/// give the unrelaxed moduli, and the losses 1/Q of the bulk and shear moduli.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Unrelaxed {
+    pub vp: f64,
+    pub vs: f64,
+    /// 1/Q of the bulk modulus.
+    pub bulk: f64,
+    /// 1/Q of the shear modulus.
+    pub shear: f64,
+}
+
+/// The coefficients of a step: ψ_l ← b_l ψ_l + a_l(s) d and R(d) = (1 + k(s)) d + Σ_l ψ_l,
+/// where a node whose modulus has 1/Q = s takes a_l(s) = a[l][0] s + a[l][1] s² + a[l][2] s³
+/// and k(s) likewise.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Stepping {
+    pub b: Vec<f32>,
+    pub a: Vec<[f32; TERMS]>,
+    pub k: [f32; TERMS],
+}
+
+/// `count` frequencies evenly spaced in their logarithm from `band[0]` to `band[1]`, ends
+/// included, in rad/s; one alone at the band's geometric centre.
+fn spread(count: usize, band: [f64; 2]) -> Vec<f64> {
+    let (lo, hi) = (maths::ln(band[0]), maths::ln(band[1]));
+    (0..count)
+        .map(|i| {
+            let t = if count == 1 {
+                0.5
+            } else {
+                i as f64 / (count - 1) as f64
+            };
+            2.0 * PI * maths::exp(lo + t * (hi - lo))
+        })
+        .collect()
+}
+
+/// The least-squares solution of `rows` x = `rhs`, by Householder reflections: sums,
+/// products, quotients and square roots only, so the same bits on every machine.
+fn least_squares(mut rows: Vec<Vec<f64>>, mut rhs: Vec<f64>) -> Result<Vec<f64>> {
+    let (m, n) = (rows.len(), rows[0].len());
+    ensure!(m >= n, "a fit with fewer equations than unknowns");
+    for k in 0..n {
+        let norm = rows[k..].iter().map(|r| r[k] * r[k]).sum::<f64>().sqrt();
+        ensure!(norm > 0.0, "a fit whose unknowns aren't independent");
+        let alpha = if rows[k][k] > 0.0 { -norm } else { norm };
+        let mut v: Vec<f64> = rows[k..].iter().map(|r| r[k]).collect();
+        v[0] -= alpha;
+        let vv: f64 = v.iter().map(|x| x * x).sum();
+        for j in k..=n {
+            let column = |r: &mut Vec<f64>, b: &mut f64, f: &mut dyn FnMut(&mut f64)| {
+                if j < n { f(&mut r[j]) } else { f(b) }
+            };
+            let mut dot = 0.0;
+            for (i, (r, b)) in rows[k..].iter_mut().zip(&mut rhs[k..]).enumerate() {
+                column(r, b, &mut |x| dot += v[i] * *x);
+            }
+            let f = 2.0 * dot / vv;
+            for (i, (r, b)) in rows[k..].iter_mut().zip(&mut rhs[k..]).enumerate() {
+                column(r, b, &mut |x| *x -= f * v[i]);
+            }
+        }
+    }
+    let mut x = vec![0.0; n];
+    for k in (0..n).rev() {
+        let tail: f64 = (k + 1..n).map(|j| rows[k][j] * x[j]).sum();
+        x[k] = (rhs[k] - tail) / rows[k][k];
+    }
+    Ok(x)
+}
+
+/// What mechanism `l`'s weight contributes to 1/Q at `w`, per unit weight, when 1/Q should
+/// be `s` there: Emmerich & Korn's (1987) linear equation for the weights, Σ_l Y_l (ω_l w +
+/// ω_l² s) / (ω_l² + w²) = s, which is Im M = s Re M.
+fn share(omega: f64, w: f64, s: f64) -> f64 {
+    (omega * w + omega * omega * s) / (omega * omega + w * w)
+}
+
+impl Mechanisms {
+    /// `count` mechanisms that keep Q constant over `band` (Hz), for a model whose speeds are
+    /// those of waves at `reference` (Hz).
+    ///
+    /// The relaxation frequencies are spread over the band, its ends included, and the weights
+    /// are least squares over 2 `count` − 1 frequencies spread likewise (Emmerich & Korn 1987,
+    /// as Petersson & Sjögreen 2012 take them), for every 1/Q up to 1/`MIN_Q` at once: the
+    /// unknowns are the cubics' coefficients, and each equation is divided by its 1/Q so that
+    /// every Q counts alike.
+    pub fn new(count: usize, band: [f64; 2], reference: f64) -> Result<Self> {
+        ensure!(
+            (1..=MAX_MECHANISMS).contains(&count),
+            "attenuation takes 1 to {MAX_MECHANISMS} mechanisms, not {count}"
+        );
+        ensure!(
+            band[0].is_finite() && band[1].is_finite() && band[0] > 0.0 && band[1] > band[0],
+            "attenuation's band must run from a positive frequency to a higher one, not from \
+             {} to {} Hz",
+            band[0],
+            band[1]
+        );
+        ensure!(
+            reference.is_finite() && reference > 0.0,
+            "attenuation's reference frequency must be positive, not {reference} Hz"
+        );
+        let omega = spread(count, band);
+        let fitted = spread(2 * count - 1, band);
+        let largest = 1.0 / MIN_Q;
+        // 1/Q as a fraction of the largest, so the cubic's columns are all of order one.
+        let fractions: Vec<f64> = (0..LOSSES)
+            .map(|i| maths::exp(-maths::ln(1e3) * i as f64 / (LOSSES - 1) as f64))
+            .collect();
+        let mut rows = Vec::with_capacity(LOSSES * fitted.len());
+        for &t in &fractions {
+            let s = t * largest;
+            for &w in &fitted {
+                let mut row = Vec::with_capacity(TERMS * count);
+                for &o in &omega {
+                    let share = share(o, w, s) / s;
+                    row.extend([share * t, share * t * t, share * t * t * t]);
+                }
+                rows.push(row);
+            }
+        }
+        let rhs = vec![1.0; rows.len()];
+        let x = least_squares(rows, rhs)?;
+        let weights: Vec<[f64; TERMS]> = x
+            .as_chunks::<TERMS>()
+            .0
+            .iter()
+            .map(|c| {
+                [
+                    c[0] / largest,
+                    c[1] / (largest * largest),
+                    c[2] / (largest * largest * largest),
+                ]
+            })
+            .collect();
+        let mechanisms = Self {
+            omega,
+            weights,
+            band,
+            reference,
+        };
+        // Mechanisms closer than about a factor of three fit Q better with weights of both
+        // signs, and a mechanism with a negative weight feeds the wave instead of damping it.
+        for &t in &fractions {
+            let y = mechanisms.weights(t * largest);
+            ensure!(
+                y[..count].iter().all(|&y| y > 0.0) && y[..count].iter().sum::<f64>() < 1.0,
+                "{count} mechanisms are too many for attenuation over {} to {} Hz: the fit \
+                 gives one a negative weight, which would amplify. Take fewer, or a band \
+                 whose ends are at least {:.0} times apart",
+                band[0],
+                band[1],
+                maths::powf(3.2, (count - 1) as f64)
+            );
+        }
+        Ok(mechanisms)
+    }
+
+    /// How many mechanisms there are.
+    pub fn count(&self) -> usize {
+        self.omega.len()
+    }
+
+    /// The band Q is fitted over, in Hz.
+    pub fn band(&self) -> [f64; 2] {
+        self.band
+    }
+
+    /// The frequency a model's speeds are given at, in Hz.
+    pub fn reference(&self) -> f64 {
+        self.reference
+    }
+
+    /// The relaxation frequencies, in Hz.
+    pub fn frequencies(&self) -> Vec<f64> {
+        self.omega.iter().map(|w| w / (2.0 * PI)).collect()
+    }
+
+    /// The weights Y_l of a modulus whose 1/Q is `loss`; those past the count are zero.
+    pub fn weights(&self, loss: f64) -> [f64; MAX_MECHANISMS] {
+        let mut y = [0.0; MAX_MECHANISMS];
+        for (y, p) in y.iter_mut().zip(&self.weights) {
+            *y = ((p[2] * loss + p[1]) * loss + p[0]) * loss;
+        }
+        y
+    }
+
+    /// A modulus whose 1/Q is `loss`, over its unrelaxed value, at `frequency` (Hz).
+    pub fn modulus(&self, loss: f64, frequency: f64) -> Complex {
+        let w = 2.0 * PI * frequency;
+        let y = self.weights(loss);
+        let (mut re, mut im) = (1.0, 0.0);
+        for (&o, y) in self.omega.iter().zip(y) {
+            let d = o * o + w * w;
+            re -= y * o * o / d;
+            im += y * o * w / d;
+        }
+        Complex::new(re, im)
+    }
+
+    /// The Q a modulus whose 1/Q should be `loss` has at `frequency` (Hz).
+    pub fn quality(&self, loss: f64, frequency: f64) -> f64 {
+        let m = self.modulus(loss, frequency);
+        m.re / m.im
+    }
+
+    /// The largest relative error of Q over the band, for a modulus whose 1/Q should be
+    /// `loss`.
+    pub fn misfit(&self, loss: f64) -> f64 {
+        spread(SAMPLES, self.band)
+            .into_iter()
+            .map(|w| (self.quality(loss, w / (2.0 * PI)) * loss - 1.0).abs())
+            .fold(0.0, f64::max)
+    }
+
+    /// An unrelaxed modulus over ρc², for a wave whose phase speed at the reference frequency
+    /// is c and whose modulus has 1/Q = `loss`: the phase speed is 1 / Re(1/√(M/ρ)).
+    pub fn stiffening(&self, loss: f64) -> f64 {
+        if loss == 0.0 {
+            return 1.0;
+        }
+        let slowness = self.modulus(loss, self.reference).sqrt().recip().re;
+        slowness * slowness
+    }
+
+    /// 1/Q of the bulk modulus, for P and S waves of speeds `vp` and `vs` with 1/Q of
+    /// `loss_p` and `loss_s`: (vp²/Qp − 4/3 vs²/Qs) / (vp² − 4/3 vs²). Negative when P waves
+    /// are to lose less than their shear part alone takes, which no passive medium does.
+    pub fn bulk_loss(vp: f64, vs: f64, loss_p: f64, loss_s: f64) -> f64 {
+        let (p, s) = (vp * vp, 4.0 / 3.0 * vs * vs);
+        (p * loss_p - s * loss_s) / (p - s)
+    }
+
+    /// The medium the scheme steps for a node whose P and S waves run at `vp` and `vs` at the
+    /// reference frequency with 1/Q of `loss_p` and `loss_s` there. A bulk modulus that would
+    /// amplify is taken as lossless ([`Self::bulk_loss`]: check it first where it matters).
+    ///
+    /// The shear modulus is stiffened by [`Self::stiffening`]; the bulk modulus is then the
+    /// one that gives P waves their speed at the reference frequency, found by Newton's
+    /// method, since the P modulus relaxes as the sum of two.
+    pub fn unrelaxed(&self, vp: f64, vs: f64, loss_p: f64, loss_s: f64) -> Unrelaxed {
+        let shear = if vs > 0.0 { loss_s } else { 0.0 };
+        let bulk = Self::bulk_loss(vp, vs, loss_p, shear).max(0.0);
+        if bulk == 0.0 && shear == 0.0 {
+            return Unrelaxed {
+                vp,
+                vs,
+                bulk,
+                shear,
+            };
+        }
+        // Moduli over density.
+        let mu = vs * vs * self.stiffening(shear);
+        let from_shear = self.modulus(shear, self.reference).scale(4.0 / 3.0 * mu);
+        let relaxing = self.modulus(bulk, self.reference);
+        let mut kappa = (vp * vp - 4.0 / 3.0 * vs * vs) * self.stiffening(bulk);
+        for _ in 0..50 {
+            // Re(z^(-1/2)) = 1/vp for z = κ m_κ + 4/3 μ m_μ; its derivative is Re(−z^(-3/2) m_κ / 2).
+            let root = (relaxing.scale(kappa) + from_shear).sqrt().recip();
+            let slope = (root * root * root * relaxing).scale(-0.5).re;
+            let step = (root.re - 1.0 / vp) / slope;
+            kappa -= step;
+            if step.abs() <= 1e-15 * kappa {
+                break;
+            }
+        }
+        Unrelaxed {
+            vp: (kappa + 4.0 / 3.0 * mu).sqrt(),
+            vs: mu.sqrt(),
+            bulk,
+            shear,
+        }
+    }
+
+    /// The complex speeds of P and S waves at `frequency` (Hz) in the medium `m`; a wave
+    /// e^{iω(t − x/c)} with Im c > 0 decays as it runs.
+    pub fn speeds(&self, m: &Unrelaxed, frequency: f64) -> [Complex; 2] {
+        let mu = self.modulus(m.shear, frequency).scale(m.vs * m.vs);
+        let kappa = self
+            .modulus(m.bulk, frequency)
+            .scale(m.vp * m.vp - 4.0 / 3.0 * m.vs * m.vs);
+        [(kappa + mu.scale(4.0 / 3.0)).sqrt(), mu.sqrt()]
+    }
+
+    /// The step's coefficients for a time step `dt`.
+    pub fn stepping(&self, dt: f64) -> Result<Stepping> {
+        let mut stepping = Stepping {
+            b: Vec::with_capacity(self.count()),
+            a: Vec::with_capacity(self.count()),
+            k: [0.0; TERMS],
+        };
+        let mut k = [0.0; TERMS];
+        for (&o, p) in self.omega.iter().zip(&self.weights) {
+            let y = o * dt;
+            ensure!(
+                y < 1.0,
+                "attenuation's highest relaxation frequency, {:.3} Hz, is too high for a \
+                 time step of {dt} s",
+                o / (2.0 * PI)
+            );
+            let b = (2.0 - y) / (2.0 + y);
+            let (alpha, beta) = ((1.0 - b) * (1.0 + b) / (2.0 * b), (1.0 - b) / (2.0 * b));
+            stepping.b.push(b as f32);
+            stepping.a.push(p.map(|p| (-alpha * p) as f32));
+            for (k, p) in k.iter_mut().zip(p) {
+                *k += beta * p;
+            }
+        }
+        stepping.k = k.map(|k| k as f32);
+        Ok(stepping)
+    }
+}
+
+impl Stepping {
+    /// A cubic without a constant, as the update loops evaluate it.
+    #[inline(always)]
+    pub fn cubic(c: &[f32; TERMS], s: f32) -> f32 {
+        ((c[2] * s + c[1]) * s + c[0]) * s
+    }
+}
+
+/// The frequency (Hz) at which a run stepped at `dt` meets its moduli, for a frequency of its
+/// traces: the memory's trapezoid rule sees (2/Δt) tan(ωΔt/2) where the solver's clock shows
+/// ω. With the time error removed from the traces (`transformed`), a trace's frequency ω̃ is
+/// (2/Δt) sin(ωΔt/2) of the solver's, so the moduli are met at ω̃ / √(1 − (ω̃Δt/2)²): 0.3%
+/// higher at a tenth of the Nyquist frequency, where Q is flat and the speed moves by
+/// ln(1.003) / (πQ).
+pub fn stepped_frequency(frequency: f64, dt: f64, transformed: bool) -> f64 {
+    let half = PI * frequency * dt;
+    if transformed {
+        frequency / (1.0 - half * half).sqrt()
+    } else {
+        maths::tan(half) / (PI * dt)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Weights fitted for one Q alone, as Emmerich & Korn's.
+    fn fitted_alone(m: &Mechanisms, loss: f64) -> Vec<f64> {
+        let rows: Vec<Vec<f64>> = spread(2 * m.count() - 1, m.band)
+            .iter()
+            .map(|&w| m.omega.iter().map(|&o| share(o, w, loss)).collect())
+            .collect();
+        let rhs = vec![loss; rows.len()];
+        least_squares(rows, rhs).unwrap()
+    }
+
+    /// The largest relative error of Q over the band with the weights `y`.
+    fn misfit_with(m: &Mechanisms, y: &[f64], loss: f64) -> f64 {
+        spread(SAMPLES, m.band)
+            .into_iter()
+            .map(|w| {
+                let (mut re, mut im) = (1.0, 0.0);
+                for (&o, y) in m.omega.iter().zip(y) {
+                    re -= y * o * o / (o * o + w * w);
+                    im += y * o * w / (o * o + w * w);
+                }
+                (re / im * loss - 1.0).abs()
+            })
+            .fold(0.0, f64::max)
+    }
+
+    #[test]
+    fn least_squares_solves_a_small_system() {
+        // Three points on a line and one off it: the fit is the textbook's.
+        let rows = vec![
+            vec![1.0, 0.0],
+            vec![1.0, 1.0],
+            vec![1.0, 2.0],
+            vec![1.0, 3.0],
+        ];
+        let x = least_squares(rows, vec![1.0, 3.0, 5.0, 8.0]).unwrap();
+        assert!(
+            (x[0] - 0.8).abs() < 1e-14 && (x[1] - 2.3).abs() < 1e-14,
+            "{x:?}"
+        );
+        assert!(least_squares(vec![vec![1.0, 1.0], vec![2.0, 2.0]], vec![1.0, 2.0]).is_err());
+    }
+
+    #[test]
+    fn complex_roots_square_back() {
+        for z in [
+            Complex::new(3.0, 4.0),
+            Complex::new(-3.0, 4.0),
+            Complex::new(-3.0, -4.0),
+            Complex::new(2.0, 0.0),
+            Complex::new(-2.0, 0.0),
+        ] {
+            let r = z.sqrt();
+            assert!(r.re >= 0.0);
+            let back = r * r;
+            assert!((back - z).abs() < 1e-14, "{z:?} {r:?}");
+            assert!((z / z - Complex::new(1.0, 0.0)).abs() < 1e-15);
+        }
+    }
+
+    #[test]
+    fn relaxation_frequencies_span_the_band() {
+        let m = Mechanisms::new(3, [0.15, 15.0], 2.5).unwrap();
+        let f = m.frequencies();
+        assert!((f[0] - 0.15).abs() < 1e-12 && (f[1] - 1.5).abs() < 1e-12);
+        assert!((f[2] - 15.0).abs() < 1e-11);
+        let one = Mechanisms::new(1, [1.0, 4.0], 2.0).unwrap();
+        assert!((one.frequencies()[0] - 2.0).abs() < 1e-12);
+    }
+
+    /// The numbers of the design's prototype (the log's "Visco-elastic attenuation").
+    #[test]
+    fn three_mechanisms_keep_q_within_five_percent_over_two_decades() {
+        let two = Mechanisms::new(3, [0.15, 15.0], 2.5).unwrap();
+        let one = Mechanisms::new(3, [1.0, 10.0], 2.5).unwrap();
+        for (q, over_two, over_one) in [
+            (5.0, 0.063, 0.041),
+            (10.0, 0.058, 0.031),
+            (40.0, 0.050, 0.025),
+            (155.9, 0.049, 0.024),
+            (1000.0, 0.049, 0.024),
+            (1e6, 0.049, 0.024),
+        ] {
+            let (a, b) = (two.misfit(1.0 / q), one.misfit(1.0 / q));
+            assert!(a < over_two && a > 0.8 * over_two, "Q {q}: {a}");
+            assert!(b < over_one && b > 0.8 * over_one, "Q {q}: {b}");
+        }
+        // Fewer don't span two decades, more gain little.
+        let q = 1.0 / 40.0;
+        assert!(Mechanisms::new(2, [0.15, 15.0], 2.5).unwrap().misfit(q) > 1.0);
+        let four = Mechanisms::new(4, [0.15, 15.0], 2.5).unwrap().misfit(q);
+        let five = Mechanisms::new(5, [0.15, 15.0], 2.5).unwrap().misfit(q);
+        assert!(four < 0.034 && five < 0.029 && five > 0.02, "{four} {five}");
+    }
+
+    #[test]
+    fn the_cubic_is_as_good_as_weights_fitted_for_each_q() {
+        for (count, band) in [
+            (2, [1.0, 10.0]),
+            (3, [0.15, 15.0]),
+            (3, [1.0, 10.0]),
+            (4, [0.15, 15.0]),
+            (5, [0.015, 15.0]),
+        ] {
+            let m = Mechanisms::new(count, band, 1.0).unwrap();
+            for q in [5.0, 8.0, 20.0, 69.3, 120.0, 500.0, 5000.0, 1e5] {
+                let loss = 1.0 / q;
+                let alone = misfit_with(&m, &fitted_alone(&m, loss), loss);
+                let cubic = m.misfit(loss);
+                assert!(
+                    (cubic - alone).abs() < 4e-3,
+                    "{count} over {band:?}, Q {q}: {cubic} against {alone}"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn mechanisms_too_close_are_refused() {
+        // A decade holds three; a fourth gets a negative weight.
+        assert!(Mechanisms::new(3, [1.0, 10.0], 1.0).is_ok());
+        let e = Mechanisms::new(4, [1.0, 10.0], 1.0)
+            .unwrap_err()
+            .to_string();
+        assert!(e.contains("too many") && e.contains("33 times"), "{e}");
+        assert!(Mechanisms::new(3, [2.0, 6.0], 1.0).is_err());
+        assert!(Mechanisms::new(2, [2.0, 6.0], 1.0).is_ok());
+        assert!(Mechanisms::new(0, [1.0, 10.0], 1.0).is_err());
+        assert!(Mechanisms::new(6, [1e-3, 1e3], 1.0).is_err());
+        assert!(Mechanisms::new(3, [10.0, 1.0], 1.0).is_err());
+        assert!(Mechanisms::new(3, [0.0, 1.0], 1.0).is_err());
+        assert!(Mechanisms::new(3, [1.0, 10.0], 0.0).is_err());
+    }
+
+    #[test]
+    fn speeds_at_the_reference_frequency_are_the_models() {
+        let m = Mechanisms::new(3, [0.15, 15.0], 2.5).unwrap();
+        // LOH.3's layer and half-space (Day et al. 2003), a soft sediment, water.
+        for (vp, vs, qp, qs) in [
+            (4000.0, 2000.0, 120.0, 40.0),
+            (6000.0, 3464.0, 155.9, 69.3),
+            (1600.0, 300.0, 50.0, 10.0),
+            (1500.0, 0.0, 1000.0, 7.0),
+            (3000.0, 1500.0, 80.0, f64::INFINITY),
+        ] {
+            let u = m.unrelaxed(vp, vs, 1.0 / qp, 1.0 / qs);
+            let [p, s] = m.speeds(&u, m.reference());
+            let phase = |c: Complex| 1.0 / c.recip().re;
+            assert!((phase(p) / vp - 1.0).abs() < 1e-13, "{vp}: {}", phase(p));
+            if vs > 0.0 {
+                assert!((phase(s) / vs - 1.0).abs() < 1e-13, "{vs}: {}", phase(s));
+                // Q of both waves at the reference frequency, within the fit's error.
+                let q = |c: Complex| (c * c).re / (c * c).im;
+                assert!(
+                    (q(s) / qs - 1.0).abs() < 0.06 || qs.is_infinite(),
+                    "{}",
+                    q(s)
+                );
+                assert!((q(p) / qp - 1.0).abs() < 0.06, "Qp {qp}: {}", q(p));
+            } else {
+                assert_eq!((u.vs, u.shear), (0.0, 0.0));
+            }
+            // Waves of infinite frequency are the fastest.
+            assert!(u.vp > vp && u.vs >= vs && u.vp < 1.2 * vp);
+        }
+    }
+
+    #[test]
+    fn unrelaxed_speeds_match_the_prototypes() {
+        let m = Mechanisms::new(3, [0.15, 15.0], 2.5).unwrap();
+        for (q, ratio) in [
+            (20.0, 1.0520),
+            (40.0, 1.0259),
+            (69.3, 1.0149),
+            (120.0, 1.0086),
+            (155.9, 1.0066),
+        ] {
+            let stiff = m.stiffening(1.0 / q).sqrt();
+            assert!((stiff - ratio).abs() < 2e-4, "Q {q}: {stiff}");
+        }
+        assert_eq!(m.stiffening(0.0), 1.0);
+        // LOH.3's layer: Qp = 3/4 (vp/vs)² Qs, so the bulk modulus loses nothing.
+        let u = m.unrelaxed(4000.0, 2000.0, 1.0 / 120.0, 1.0 / 40.0);
+        assert!(u.bulk.abs() < 1e-17, "{}", u.bulk);
+        assert!((u.vs / 2000.0 - 1.0259).abs() < 2e-4);
+        // A medium without loss is left exactly as it is.
+        let e = m.unrelaxed(4000.0, 2000.0, 0.0, 0.0);
+        assert_eq!((e.vp, e.vs, e.bulk, e.shear), (4000.0, 2000.0, 0.0, 0.0));
+        // P waves that should lose less than their shear part does: no such passive medium.
+        assert!(Mechanisms::bulk_loss(4000.0, 2000.0, 1.0 / 200.0, 1.0 / 40.0) < 0.0);
+        assert_eq!(
+            m.unrelaxed(4000.0, 2000.0, 1.0 / 200.0, 1.0 / 40.0).bulk,
+            0.0
+        );
+    }
+
+    /// The recursion driven by a strain rate e^{iωt}, a step at a time, has the modulus of
+    /// the continuous medium at (2/Δt) tan(ωΔt/2).
+    #[test]
+    fn a_stepped_modulus_is_the_mediums_at_the_warped_frequency() {
+        let m = Mechanisms::new(3, [0.15, 15.0], 2.5).unwrap();
+        for dt in [1e-3, 8e-3] {
+            let stepping = m.stepping(dt).unwrap();
+            for q in [5.0, 40.0, 155.9] {
+                let s = (1.0 / q) as f32;
+                let a: Vec<f64> = stepping
+                    .a
+                    .iter()
+                    .map(|a| Stepping::cubic(a, s) as f64)
+                    .collect();
+                let k = 1.0 + Stepping::cubic(&stepping.k, s) as f64;
+                for f in [0.3, 2.5, 12.0] {
+                    let x = 2.0 * PI * f * dt;
+                    // Both phases of the strain rate at once: d = e^{ix(n + 1/2)}.
+                    let mut psi = vec![Complex::new(0.0, 0.0); m.count()];
+                    let steps = (40.0 / (2.0 * PI * 0.15 * dt)) as usize;
+                    let mut response = Complex::new(0.0, 0.0);
+                    for n in 0..steps {
+                        let phase = x * (n as f64 + 0.5);
+                        let d = Complex::new(maths::cos(phase), maths::sin(phase));
+                        let mut r = d.scale(k);
+                        for ((psi, &b), &a) in psi.iter_mut().zip(&stepping.b).zip(&a) {
+                            *psi = psi.scale(b as f64) + d.scale(a);
+                            r = r + *psi;
+                        }
+                        response = r / d;
+                    }
+                    let exact = m.modulus(s as f64, stepped_frequency(f, dt, false));
+                    assert!(
+                        (response - exact).abs() < 2e-6,
+                        "dt {dt}, Q {q}, {f} Hz: {response:?} against {exact:?}"
+                    );
+                    // The medium's at the frequency itself is close, not equal: the warp is
+                    // 3% at 12 Hz with the longer step.
+                    let unwarped = (m.modulus(s as f64, f) - exact).abs();
+                    assert!(unwarped < 6e-3 && unwarped > 0.0, "{unwarped}");
+                }
+            }
+        }
+        // A step so long the highest mechanism would overshoot is refused.
+        assert!(m.stepping(0.02).is_err());
+    }
+
+    #[test]
+    fn frequencies_met_by_the_memory() {
+        let dt = 2e-3;
+        // The solver's clock at the frequency whose trace, un-warped, shows 10 Hz.
+        let solver = (PI * 10.0 * dt).asin() / (PI * dt);
+        let met = stepped_frequency(solver, dt, false);
+        assert!((stepped_frequency(10.0, dt, true) / met - 1.0).abs() < 1e-14);
+        assert!(met > 10.0 && met < 10.03 && solver > 10.0);
+    }
+}
