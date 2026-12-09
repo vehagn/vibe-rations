@@ -64,14 +64,18 @@ const posted = (page) => page.evaluate(() => ({ ...window.__vr.posted }));
 const pixels = (page, selector) =>
   page.$eval(selector, (canvas) => Array.from(canvas.getContext("2d").getImageData(0, 0, canvas.width, canvas.height).data));
 
-/// Where the section's picture is on the screen, in CSS pixels.
-async function pictureBox(page) {
-  // The picture inside its axes: the frame's colours start where the axes' margins end; the
-  // readout's own box says where a node is, so this takes the canvas and its margins.
-  return page.$eval("#section", (c) => {
-    const r = c.getBoundingClientRect();
-    return { x: r.left + 74, y: r.top + 10, width: r.width - 74 - 30, height: r.height - 10 - 42 };
-  });
+/// Where a canvas's picture (`which`: the ?debug hook's `picture` for #section, `gather` for
+/// #gather) is on the screen, in CSS pixels: inside its axes, whose margin follows the labels.
+async function pictureBox(page, selector = "#section", which = "picture") {
+  return page.$eval(
+    selector,
+    (c, which) => {
+      const r = c.getBoundingClientRect();
+      const p = window.__vr[which]();
+      return { x: r.left + p.left, y: r.top + p.top, width: p.width, height: p.height };
+    },
+    which,
+  );
 }
 
 test("the section is drawn at the screen's resolution on the GPU, with a full scale", SLOW, () =>
@@ -161,11 +165,8 @@ test("the gather is drawn on the page: by offset, as wiggles, and a click plots 
     assert.match(await page.textContent("#gather-legend-ticks"), /m\/s/);
     assert.match(await page.textContent("#gather-title"), /true amplitude/);
     // The middle receiver of 25 along x from 80 to 320 m is at the source's x: offset 0.
-    const box = await page.$eval("#gather", (c) => {
-      const r = c.getBoundingClientRect();
-      return { x: r.left, y: r.top, width: r.width, height: r.height };
-    });
-    await page.mouse.click(box.x + 74 + (box.width - 74 - 30) / 2, box.y + box.height / 2);
+    const box = await pictureBox(page, "#gather", "gather");
+    await page.mouse.click(box.x + box.width / 2, box.y + box.height / 2);
     await lib.waitUntil(page, "the trace", () => !document.querySelector("#trace-panel").hidden);
     assert.equal(await page.textContent("#trace-title"), "Receiver 13 at offset 0 m: vz");
     assert.ok((await lib.canvasColours(page, "#trace")) > 2, "no trace drawn");

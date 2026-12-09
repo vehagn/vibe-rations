@@ -1,11 +1,15 @@
 // Drawing pictures with axes, and line charts, on canvases.
 
 // Room around a plot for the tick labels: the y label sits left of them, and the last x label
-// reaches past the edge.
+// reaches past the edge. The left is the most `fitHeight` allows for; `plot` takes what its y
+// labels need (`leftFor`).
 export const MARGIN = { left: 74, right: 30, top: 10, bottom: 42 };
 // On a canvas as narrow as a phone's, less: the picture is what the screen is for.
 const NARROW = 520;
 export const NARROW_MARGIN = { left: 56, right: 22, top: 10, bottom: 40 };
+// The least room left of a plot: a paused run's play button (38 px, 6 px in, style.css's
+// `.play-overlay[data-paused]`) sits there, off the picture.
+const LEAST_LEFT = 48;
 
 /// The room around a plot `width` pixels wide.
 export const marginFor = (width) => (width < NARROW ? NARROW_MARGIN : MARGIN);
@@ -23,6 +27,23 @@ export function fitHeight(canvas, aspect) {
   canvas.style.height = `${Math.round(Math.max(180, Math.min(max, fit)))}px`;
 }
 
+/// Pixels per CSS pixel the canvases are drawn at: the screen's, or an export's while it draws
+/// (`atRatio`).
+let ratio = null;
+export const pixelRatio = () => ratio ?? (window.devicePixelRatio || 1);
+
+/// Runs `draw` with every canvas drawn at `r` pixels per CSS pixel (a picture exported at more
+/// than the screen's), then as before.
+export function atRatio(r, draw) {
+  const was = ratio;
+  ratio = r;
+  try {
+    return draw();
+  } finally {
+    ratio = was;
+  }
+}
+
 export function clearCanvas(canvas) {
   const ctx = canvas.getContext("2d");
   ctx.clearRect(0, 0, canvas.width, canvas.height);
@@ -30,7 +51,7 @@ export function clearCanvas(canvas) {
 
 /// A canvas sized to its box at the screen's resolution, with its context and style.
 export function prepare(canvas) {
-  const dpr = window.devicePixelRatio || 1;
+  const dpr = pixelRatio();
   const box = canvas.getBoundingClientRect();
   if (box.width === 0) return null;
   canvas.width = Math.round(box.width * dpr);
@@ -51,23 +72,46 @@ export function prepare(canvas) {
 /// the picture went, {left, top, width, height} in CSS pixels, or null if the canvas has no
 /// size. With `up`, y grows upwards (a trace's values) rather than down (depth, time).
 /// `count` {x, y} asks for about so many ticks along an axis rather than one per 85 pixels
-/// along x and 45 along y (a narrow gather's offsets, a short trace's values).
-export function plot(canvas, image, { x, y, aspect, smooth, markers = [], cursor, up = false, count = {} }) {
+/// along x and 45 along y (a narrow gather's offsets, a short trace's values). `overlay(ctx,
+/// box)` draws over the picture, under the marks, `box` being where the picture went.
+export function plot(canvas, image, { x, y, aspect, smooth, markers = [], cursor, up = false, count = {}, overlay }) {
   const p = prepare(canvas);
   if (!p) return null;
   const { ctx, box, style, ink } = p;
-  const margin = marginFor(box.width);
-  const narrow = margin !== MARGIN;
-  let w = box.width - margin.left - margin.right;
-  let h = box.height - margin.top - margin.bottom;
-  if (aspect) {
-    if (w / h > aspect) w = h * aspect;
-    else h = w / aspect;
+  const narrow = marginFor(box.width) !== MARGIN;
+  const size = narrow ? 11 : 12;
+  ctx.font = `${size}px ${style.getPropertyValue("--font").trim()}`;
+  const fx = x[3] ?? String;
+  const fy = y[3] ?? String;
+  const yTicks = (h) => ticks(y[4] ?? y[0], y[1], count.y ?? Math.max(2, Math.floor(h / 45)));
+  // As much room on the left as the y axis's labels and its title take (7 px to the labels,
+  // 8 between them and the title), and no more: "250" needs 51 px where "-0.0012" needs 76.
+  const leftFor = (h) => {
+    const widest = Math.max(0, ...yTicks(h).map((t) => ctx.measureText(fy(t)).width));
+    return Math.max(LEAST_LEFT, Math.ceil(7 + widest + 8 + size + 4));
+  };
+  const margin = { ...marginFor(box.width) };
+  const fit = () => {
+    let w = box.width - margin.left - margin.right;
+    let h = box.height - margin.top - margin.bottom;
+    if (aspect) {
+      if (w / h > aspect) w = h * aspect;
+      else h = w / aspect;
+    }
+    return [w, h];
+  };
+  margin.left = leftFor(box.height - margin.top - margin.bottom);
+  let [w, h] = fit();
+  // Kept in proportion, the picture may be shorter, with ticks of another step.
+  const again = leftFor(h);
+  if (again > margin.left) {
+    margin.left = again;
+    [w, h] = fit();
   }
   const left = margin.left + (box.width - margin.left - margin.right - w) / 2;
   const top = margin.top;
   if (typeof image === "function") {
-    const dpr = window.devicePixelRatio || 1;
+    const dpr = pixelRatio();
     ({ image, smooth } = image([Math.max(1, Math.round(w * dpr)), Math.max(1, Math.round(h * dpr))]));
   }
   ctx.imageSmoothingEnabled = smooth;
@@ -78,11 +122,7 @@ export function plot(canvas, image, { x, y, aspect, smooth, markers = [], cursor
   ctx.lineWidth = 1;
   ctx.strokeRect(left + 0.5, top + 0.5, w - 1, h - 1);
   ctx.fillStyle = ink;
-  const size = narrow ? 11 : 12;
-  ctx.font = `${size}px ${style.getPropertyValue("--font").trim()}`;
 
-  const fx = x[3] ?? String;
-  const fy = y[3] ?? String;
   // A tick before the first value sits at the edge.
   const px = (v) => left + ((Math.max(v, x[0]) - x[0]) / (x[1] - x[0] || 1)) * w;
   const down = (v) => ((Math.max(v, y[0]) - y[0]) / (y[1] - y[0] || 1)) * h;
@@ -104,7 +144,7 @@ export function plot(canvas, image, { x, y, aspect, smooth, markers = [], cursor
   ctx.textAlign = "right";
   ctx.textBaseline = "middle";
   let widest = 0;
-  for (const t of ticks(y[4] ?? y[0], y[1], count.y ?? Math.max(2, Math.floor(h / 45)))) {
+  for (const t of yTicks(h)) {
     const label = fy(t);
     if (label === "") continue;
     ctx.fillRect(left - 4, py(t), 4, 1);
@@ -135,6 +175,7 @@ export function plot(canvas, image, { x, y, aspect, smooth, markers = [], cursor
     ctx.restore();
   }
 
+  overlay?.(ctx, { left, top, width: w, height: h });
   drawMarks(
     ctx,
     markers.map((m) => ({ ...m, x: px(m.x), y: py(m.y) })),
