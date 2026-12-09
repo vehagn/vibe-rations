@@ -13,8 +13,9 @@
 //! after each iteration it writes what `invert` writes.
 //!
 //! Runs nobody asks about are forgotten ([`Forget`], `serve --forget-unstarted` and
-//! `--forget-paused`), counted from the last request about each (`Status::seen`, kept in
-//! `status.json` so that it outlasts a restart): a run never started (created, or set up
+//! `--forget-paused`), counted from the last request about each on the monotonic clock, which
+//! a step of the wall clock doesn't move, and across a restart from `Status::seen`, kept in
+//! `status.json`: a run never started (created, or set up
 //! paused and never resumed) after an hour, a run started and paused after a day. A running
 //! run is never forgotten, since a long run on a machine elsewhere is what the server is for,
 //! and a finished one is kept until deleted. Forgetting a run is deleting it. A client that set
@@ -218,7 +219,9 @@ pub struct Status {
     #[serde(default)]
     pub started: bool,
     /// When a request about it (any under `/api/runs/ID`) last came or ended, in seconds since
-    /// 1970 by the wall clock, so that the time until it is forgotten outlasts a restart.
+    /// 1970 by the wall clock, so that the time until it is forgotten outlasts a restart. While
+    /// a server runs, it counts that time on the monotonic clock ([`Shared::unasked`]), which a
+    /// step of the wall clock doesn't move.
     #[serde(default)]
     pub seen: f64,
 }
@@ -284,10 +287,19 @@ impl Forget {
         }
     }
 
-    /// Whether the run of `status` is to be forgotten at `now` (seconds since 1970).
-    fn due(&self, status: &Status, now: f64) -> bool {
-        self.keeps(status)
-            .is_some_and(|t| now - status.seen >= t.as_secs_f64())
+    /// Whether the run of `status` is to be forgotten, nobody having asked about it for
+    /// `unasked`.
+    fn due(&self, status: &Status, unasked: Duration) -> bool {
+        self.keeps(status).is_some_and(|t| unasked >= t)
+    }
+
+    /// How long nobody had asked about the run of `status` when a server loads it at `now`
+    /// (seconds since 1970), from its `seen`: no less than nothing, since a `seen` ahead of the
+    /// clock (written while it was ahead, or before it was stepped back) is no promise to keep
+    /// the run longer, and no more than its time, which is as good as any more.
+    fn unasked(&self, status: &Status, now: f64) -> Duration {
+        let most = self.keeps(status).unwrap_or_default().as_secs_f64();
+        Duration::try_from_secs_f64((now - status.seen).clamp(0.0, most)).unwrap_or_default()
     }
 
     /// How often to look for runs due: a sixtieth of the shorter time, so that a run goes
@@ -347,6 +359,13 @@ struct Shared {
     status: Status,
     /// When a client last asked for a picture of it.
     pictured: Option<Instant>,
+    /// When a request about it last began or ended, on the monotonic clock: the time since is
+    /// what forgetting counts, not the wall clock's `status.seen`, which NTP correcting the
+    /// clock, settimeofday or a virtual machine restored can step a day at once.
+    asked: Instant,
+    /// How long nobody had asked about it before `asked`: from `seen` when the server loaded
+    /// it ([`Forget::unasked`]), nothing once a request came.
+    before: Duration,
     /// `status.seen` as `status.json` last had it: the sweep writes it when it has moved,
     /// rather than each request (pictures come several times a second).
     seen_saved: f64,
@@ -366,6 +385,18 @@ struct State {
 const WATCH_WINDOW: Duration = Duration::from_secs(5);
 
 impl Shared {
+    /// How long nobody has asked about it.
+    fn unasked(&self) -> Duration {
+        self.before + self.asked.elapsed()
+    }
+
+    /// A request about it begins or ends.
+    fn visited(&mut self) {
+        self.status.seen = now();
+        self.asked = Instant::now();
+        self.before = Duration::ZERO;
+    }
+
     fn watched(&self) -> bool {
         self.pictured.is_some_and(|t| t.elapsed() < WATCH_WINDOW)
     }
@@ -380,13 +411,16 @@ impl Shared {
 }
 
 impl Run {
-    fn new(dir: PathBuf, status: Status) -> Self {
+    /// A run of `status` whose files are in `dir`, nobody having asked about it for `unasked`.
+    fn new(dir: PathBuf, status: Status, unasked: Duration) -> Self {
         Run {
             dir,
             shared: Mutex::new(Shared {
                 seen_saved: status.seen,
                 status,
                 pictured: None,
+                asked: Instant::now(),
+                before: unasked,
             }),
             state: Mutex::new(State {
                 view: None,
@@ -473,7 +507,7 @@ struct Server {
 pub fn serve(opts: Options) -> Result<()> {
     fs::create_dir_all(&opts.data).with_context(|| format!("creating {}", opts.data.display()))?;
     let server = Arc::new(Server {
-        runs: Mutex::new(load_runs(&opts.data)?),
+        runs: Mutex::new(load_runs(&opts.data, &opts.forget)?),
         data: opts.data,
         page: opts.page,
         log: opts.log,
@@ -505,8 +539,8 @@ pub fn serve(opts: Options) -> Result<()> {
 
 /// The runs a previous server left: finished ones keep their outputs, set-up ones lost their
 /// wavefield. Each keeps whether it started and when it was last asked about, so that the time
-/// until it is forgotten goes on from there.
-fn load_runs(data: &Path) -> Result<BTreeMap<String, Arc<Run>>> {
+/// until it is forgotten (`forget`) goes on from there.
+fn load_runs(data: &Path, forget: &Forget) -> Result<BTreeMap<String, Arc<Run>>> {
     let mut runs = BTreeMap::new();
     let now = now();
     for entry in fs::read_dir(data)? {
@@ -523,7 +557,8 @@ fn load_runs(data: &Path) -> Result<BTreeMap<String, Arc<Run>>> {
         }
         status.live = false;
         let id = status.id.clone();
-        let run = Run::new(dir, status);
+        let unasked = forget.unasked(&status, now);
+        let run = Run::new(dir, status, unasked);
         run.save(&mut run.shared());
         runs.insert(id, Arc::new(run));
     }
@@ -576,15 +611,14 @@ fn schedule(server: &Server) {
 fn sweep(server: &Server) {
     loop {
         std::thread::sleep(server.forget.every());
-        let now = now();
         let due: Vec<Arc<Run>> = {
             let mut runs = lock(&server.runs);
             let ids: Vec<String> = runs.keys().cloned().collect();
             ids.iter()
                 .filter_map(|id| {
-                    take_out(&mut runs, id, |run, status| {
+                    take_out(&mut runs, id, |run, sh| {
                         let idle = run.requests.load(Ordering::SeqCst) == 0;
-                        if idle && server.forget.due(status, now) {
+                        if idle && server.forget.due(&sh.status, sh.unasked()) {
                             Ok(())
                         } else {
                             Err(conflict("kept"))
@@ -613,18 +647,18 @@ fn sweep(server: &Server) {
 }
 
 /// Takes run `id` out of `runs` (the server's, locked), marked deleted, if `remove` allows it
-/// given the run and its status. Decided under the run's status lock, with `runs` locked: no
+/// given the run and what clients read of it (its status). Decided under that lock, with `runs` locked: no
 /// request finds it afterwards, and none changes what was decided on meanwhile, since a
 /// start, a resume and an upload check `deleted` under that lock before they change anything.
 fn take_out(
     runs: &mut BTreeMap<String, Arc<Run>>,
     id: &str,
-    remove: impl FnOnce(&Run, &Status) -> Result<(), Error>,
+    remove: impl FnOnce(&Run, &Shared) -> Result<(), Error>,
 ) -> Result<Arc<Run>, Error> {
     let run = runs.get(id).cloned().ok_or_else(|| not_found("such run"))?;
     {
         let sh = run.shared();
-        remove(&run, &sh.status)?;
+        remove(&run, &sh)?;
         run.deleted.store(true, Ordering::SeqCst);
     }
     runs.remove(id);
@@ -936,7 +970,8 @@ fn route(
             // Sent as the page leaves (fetch's keepalive), and nobody reads the answer: it may
             // forget only a run it set up and never started. One started, running or paused,
             // outlives the page: a long run elsewhere is what the server is for.
-            let run = take_out(&mut lock(&server.runs), id, |_, status| {
+            let run = take_out(&mut lock(&server.runs), id, |_, sh| {
+                let status = &sh.status;
                 if status.started {
                     Err(conflict(format!(
                         "the run has been started, so it is kept ({}); DELETE deletes it",
@@ -1182,7 +1217,7 @@ fn find(server: &Server, id: &str) -> Result<Visit, Error> {
     let runs = lock(&server.runs);
     let run = runs.get(id).cloned().ok_or_else(|| not_found("such run"))?;
     run.requests.fetch_add(1, Ordering::SeqCst);
-    run.shared().status.seen = now();
+    run.shared().visited();
     Ok(Visit(run))
 }
 
@@ -1201,7 +1236,7 @@ impl std::ops::Deref for Visit {
 impl Drop for Visit {
     fn drop(&mut self) {
         // Seen first: the sweep, finding no request under way, finds this one's time.
-        self.0.shared().status.seen = now();
+        self.0.shared().visited();
         self.0.requests.fetch_sub(1, Ordering::SeqCst);
     }
 }
@@ -1518,7 +1553,7 @@ fn create(server: &Server, name: &str, toml: &str, kind: Kind) -> Result<Status,
         started: false,
         seen: now(),
     };
-    let run = Run::new(dir, status.clone());
+    let run = Run::new(dir, status.clone(), Duration::ZERO);
     run.save(&mut run.shared());
     lock(&server.runs).insert(id, Arc::new(run));
     Ok(status)
@@ -1920,7 +1955,11 @@ mod tests {
             seen: 0.0,
         };
         // Nowhere to save its status, which saving tolerates.
-        let run = Arc::new(Run::new(PathBuf::from("/nonexistent/vibe-rations"), status));
+        let run = Arc::new(Run::new(
+            PathBuf::from("/nonexistent/vibe-rations"),
+            status,
+            Duration::ZERO,
+        ));
         run.state().view = Some(view);
         let r = run.clone();
         let panicked = std::thread::spawn(move || {
@@ -2120,11 +2159,11 @@ mod tests {
             let s = status(phase, 0, started, 1000.0);
             assert_eq!(forget.keeps(&s), keeps, "{phase:?}, started {started}");
             if let Some(t) = keeps {
-                let t = t.as_secs_f64();
-                assert!(!forget.due(&s, 1000.0 + t - 0.5), "{phase:?}");
-                assert!(forget.due(&s, 1000.0 + t), "{phase:?}");
+                let early = t - Duration::from_millis(500);
+                assert!(!forget.due(&s, early), "{phase:?}");
+                assert!(forget.due(&s, t), "{phase:?}");
             } else {
-                assert!(!forget.due(&s, 1e12), "{phase:?}");
+                assert!(!forget.due(&s, Duration::from_secs(1 << 40)), "{phase:?}");
             }
         }
         // Looked for every minute; every 50 ms at the least, for a test's short times.
@@ -2139,6 +2178,29 @@ mod tests {
             paused: Duration::from_secs(1200),
         };
         assert_eq!(long.every(), Duration::from_secs(10));
+    }
+
+    /// Loaded, a run has gone unasked since its `seen`: never less than nothing (a `seen`
+    /// ahead of the clock counts as just now, not as a promise to keep it longer) and never more
+    /// than its time; nothing for a run kept until deleted.
+    #[test]
+    fn a_run_loaded_has_gone_unasked_since_its_seen() {
+        let forget = Forget::default();
+        let held = |seen| status(Phase::Paused, 0, false, seen);
+        let now = 100_000.0;
+        assert_eq!(
+            forget.unasked(&held(now - 600.25), now),
+            Duration::from_secs_f64(600.25)
+        );
+        assert_eq!(forget.unasked(&held(now + 864_000.0), now), Duration::ZERO);
+        assert_eq!(
+            forget.unasked(&held(now - 1e9), now),
+            Duration::from_secs(3600)
+        );
+        let ran = status(Phase::Paused, 3, true, now - 7200.0);
+        assert_eq!(forget.unasked(&ran, now), Duration::from_secs(7200));
+        let done = status(Phase::Done, 10, true, now - 1e6);
+        assert_eq!(forget.unasked(&done, now), Duration::ZERO);
     }
 
     #[test]

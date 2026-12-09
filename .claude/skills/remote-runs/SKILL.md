@@ -125,10 +125,14 @@ fail the same way; a real browser doesn't.
   paused and never resumed; `Status::started`, set by `start` without `paused` and by
   `resume`) an hour after the last request about it, started and paused a day after it; never
   while running; done or failed (or interrupted after it started) kept until deleted. "About
-  it" is any request through `find`, which returns a `Visit`: the run's `seen` (wall clock,
-  seconds since 1970) is set when it begins and when it ends, and `Run::requests` keeps the
-  sweep off it meanwhile (an upload over a slow line). The sweep (`sweep`, every sixtieth of
-  the shorter time, 50 ms to 60 s) writes `seen` into `status.json` when it has moved, not at
+  it" is any request through `find`, which returns a `Visit`: `Shared::visited` notes it when
+  it begins and when it ends, and `Run::requests` keeps the sweep off it meanwhile (an upload
+  over a slow line). The time since is counted on the monotonic clock (`Shared::asked`), so a
+  step of the wall clock (NTP, settimeofday, a VM restored; a test steps it through
+  LD_PRELOAD) forgets nothing; the run's `seen` (wall clock, seconds since 1970) carries it
+  across a restart (`Forget::unasked`: no less than nothing, so a `seen` in the future counts
+  as just now, and no more than the run's time). The sweep (`sweep`, every sixtieth of the
+  shorter time, 50 ms to 60 s) writes `seen` into `status.json` when it has moved, not at
   every request. Forgetting and DELETE share `take_out` (under the runs' lock and the run's
   `shared`: marks it `deleted`, which `start`, `resume`, `upload` and `save` check under
   `shared`) and `discard` (takes `state`, so the scheduler's chunk and requests let go, frees
@@ -200,8 +204,11 @@ while it carries on, plans: sent as text or a form with model files, bad input r
 67 MiB form planned, and a 413 before the body; and forgetting, with times of seconds
 (`Server::start_with`): runs never started gone in their time with their directories, a
 paused one kept for its time from a request meanwhile, one uploading slowly kept until its
-upload ends, DELETE and forget answered at once during a stalled upload, which leaves nothing (tiny_http reads a body under 1 KiB before handing the request on, so the test
-sends 4 KiB), running and finished runs kept, `started` and `seen` through a restart, and
+upload ends (tiny_http reads a body under 1 KiB before handing the request on, so the test
+sends 4 KiB), DELETE and forget answered at once during a stalled upload, which leaves
+nothing, running and finished runs kept, `started` and `seen` through a restart (a
+`seen` in the future counting as just now), a step of the server's wall clock forgetting
+nothing (an LD_PRELOAD shim built with `cc`, Linux only; skipped without `cc`), and
 `forget`'s answers (runs never started, an inversion's too, deleted; started ones kept, 409;
 unknown, 404); and a burst of 16 new connections on a fresh server, 60 times, each answered
 within 2 s (it failed 47 and 52 of 60 bursts with upstream's pool).

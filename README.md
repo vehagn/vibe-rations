@@ -789,8 +789,10 @@ a run never started (created, or set up paused and never resumed, as the page se
 to show it) after an hour, and a run started and then paused after a day. A running run is
 never forgotten, and a finished one (done or failed) is kept until deleted, so a long run
 outlasts the page or the command line that started it. `vibe-rations serve
---forget-unstarted SECONDS --forget-paused SECONDS` sets the two times. The time a run was
-last asked about is kept with it, so a restart doesn't start it again; a run the restart
+--forget-unstarted SECONDS --forget-paused SECONDS` sets the two times. They are counted on
+the server's monotonic clock, so a step of the system clock (NTP correcting it, a virtual
+machine restored) forgets nothing. The time a run was last asked about is kept with it, so
+a restart doesn't start it again (one in the future counts as just now); a run the restart
 interrupts is forgotten as a run never started if it never was, and kept as a failed run is
 if it was. Each run's status says whether it `started` and when it was last asked about
 (`seen`, in seconds since 1970). A client that set a run up and leaves without starting it

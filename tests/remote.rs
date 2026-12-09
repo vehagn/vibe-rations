@@ -40,10 +40,21 @@ impl Server {
 
     /// The same with options of `serve`'s besides.
     fn start_with(data: &Path, page: Option<&Path>, options: &[&str]) -> Server {
+        Server::start_in(data, page, options, &[])
+    }
+
+    /// The same in an environment with `env` besides.
+    fn start_in(
+        data: &Path,
+        page: Option<&Path>,
+        options: &[&str],
+        env: &[(&str, &Path)],
+    ) -> Server {
         let mut cmd = Command::new(BIN);
         cmd.args(["serve", "--listen", "127.0.0.1:0", "--data"])
             .arg(data)
             .args(options)
+            .envs(env.iter().copied())
             .stderr(Stdio::piped());
         if let Some(p) = page {
             cmd.arg("--page").arg(p);
@@ -1051,7 +1062,7 @@ fn seen_on_disk(data: &Path, id: &str) -> Option<f64> {
 fn forgetting_goes_on_from_the_last_request_across_a_restart() {
     let dir = scratch("forget-restart");
     let data = dir.join("data");
-    let (long_ago, lately, ran);
+    let (long_ago, lately, ran, ahead);
     let (asked_long_ago, asked_lately);
     {
         // Long enough to keep them all, short enough to write `seen` down within a second.
@@ -1090,7 +1101,16 @@ fn forgetting_goes_on_from_the_last_request_across_a_restart() {
             "{asked_lately} after {created}"
         );
         written(&lately, asked_lately);
+        ahead = api.create("ahead.toml", CONFIG);
+        api.post(&ahead, "start?paused=true");
     }
+    // Last asked about, says its status, ten days from now: written while the clock was ahead,
+    // which has been stepped back since.
+    let path = data.join(&ahead).join("status.json");
+    let mut status: serde_json::Value =
+        serde_json::from_str(&fs::read_to_string(&path).unwrap()).unwrap();
+    status["seen"] = serde_json::json!(wall() + 864_000.0);
+    fs::write(&path, status.to_string()).unwrap();
     // A server that forgets a run never started 4 s after it was last asked about: more than
     // that since the run asked about long ago, less since the one asked about lately.
     let restarted = Instant::now();
@@ -1124,10 +1144,112 @@ fn forgetting_goes_on_from_the_last_request_across_a_restart() {
         std::thread::sleep(Duration::from_millis(50));
     }
     assert!(wall() - asked_lately > 3.8, "{lately} went early");
+    // The one asked about in the future goes as one asked about as the server loaded it, not
+    // ten days and 4 s from now.
+    while api.listed(&ahead).is_some() {
+        assert!(restarted.elapsed().as_secs_f64() < 6.5, "{ahead} is kept");
+        std::thread::sleep(Duration::from_millis(50));
+    }
+    assert!(
+        restarted.elapsed().as_secs_f64() > 3.8,
+        "{ahead} went early"
+    );
+    removed(&data.join(&ahead));
     removed(&data.join(&lately));
     removed(&data.join(&long_ago));
     // The one that started is kept, though nobody has asked about it for longer than either.
     assert_eq!(api.listed(&ran).unwrap()["phase"], "interrupted");
+    drop(server);
+    fs::remove_dir_all(dir).unwrap();
+}
+
+/// An LD_PRELOAD shim that puts the wall clock (CLOCK_REALTIME) ahead by the whole seconds in
+/// the file `CLOCKSHIFT_FILE` names, read at each call, as NTP or settimeofday would step it,
+/// and leaves the monotonic clock as it is.
+#[cfg(target_os = "linux")]
+const CLOCK_SHIFT: &str = r#"
+#define _GNU_SOURCE
+#include <dlfcn.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <time.h>
+static int (*real)(clockid_t, struct timespec *);
+int clock_gettime(clockid_t id, struct timespec *ts) {
+    if (!real) real = dlsym(RTLD_NEXT, "clock_gettime");
+    int r = real(id, ts);
+    const char *path = getenv("CLOCKSHIFT_FILE");
+    FILE *f = r == 0 && id == CLOCK_REALTIME && path ? fopen(path, "r") : NULL;
+    if (f) {
+        long seconds = 0;
+        if (fscanf(f, "%ld", &seconds) == 1) ts->tv_sec += seconds;
+        fclose(f);
+    }
+    return r;
+}
+"#;
+
+/// A step of the wall clock while the server runs (NTP or chrony correcting it, settimeofday,
+/// a virtual machine restored from a snapshot) brings no run nearer being forgotten, since the
+/// server counts the time since a request on the monotonic clock. Counted on the wall clock, a
+/// step of 25 h forgot a paused run that had started, and one never started, at the next
+/// sweep. On Linux, where LD_PRELOAD steps the server's clock alone, and where `cc` builds the
+/// shim that does it.
+#[cfg(target_os = "linux")]
+#[test]
+fn a_step_of_the_wall_clock_forgets_nothing() {
+    let dir = scratch("clock-step");
+    let (source, shim) = (dir.join("shift.c"), dir.join("shift.so"));
+    fs::write(&source, CLOCK_SHIFT).unwrap();
+    let built = Command::new("cc")
+        .args(["-shared", "-fPIC", "-o"])
+        .arg(&shim)
+        .arg(&source)
+        .arg("-ldl")
+        .status();
+    if !built.is_ok_and(|s| s.success()) {
+        eprintln!("skipped: cc didn't build the shim that steps the clock");
+        return;
+    }
+    let shift = dir.join("shift");
+    fs::write(&shift, "0").unwrap();
+    let data = dir.join("data");
+    let options = [
+        "--threads",
+        "1",
+        "--forget-unstarted",
+        "4",
+        "--forget-paused",
+        "60",
+    ];
+    let env = [("LD_PRELOAD", shim.as_path()), ("CLOCKSHIFT_FILE", &shift)];
+    let server = Server::start_in(&data, None, &options, &env);
+    let api = Api::new(&server);
+    let stopped = api.create("paused.toml", &long_config(30.0));
+    api.post(&stopped, "start?paused=true");
+    api.post(&stopped, "resume");
+    assert_eq!(api.post(&stopped, "pause")["phase"], "paused");
+    let held = api.create("held.toml", CONFIG);
+    api.post(&held, "start?paused=true");
+    let held_at = Instant::now();
+    let before = api.listed(&held).unwrap()["seen"].as_f64().unwrap();
+    fs::write(&shift, "90000").unwrap();
+    // The sweep looks every 67 ms.
+    std::thread::sleep(Duration::from_millis(500));
+    assert!(
+        api.listed(&stopped).is_some(),
+        "the paused run is forgotten"
+    );
+    assert!(api.listed(&held).is_some(), "the run held is forgotten");
+    // Its time goes on all the same, and a request is seen at the clock's time.
+    while api.listed(&held).is_some() {
+        assert!(held_at.elapsed() < Duration::from_secs(7), "{held} is kept");
+        std::thread::sleep(Duration::from_millis(50));
+    }
+    assert!(held_at.elapsed().as_secs_f64() > 3.8, "{held} went early");
+    assert_eq!(api.call("GET", &format!("runs/{stopped}")).0, 200);
+    let seen = api.listed(&stopped).unwrap()["seen"].as_f64().unwrap();
+    assert!(seen > before + 90_000.0, "seen {seen}, before {before}");
+    assert_eq!(api.call("DELETE", &format!("runs/{stopped}")).0, 200);
     drop(server);
     fs::remove_dir_all(dir).unwrap();
 }

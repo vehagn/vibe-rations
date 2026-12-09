@@ -327,8 +327,12 @@ doesn't show.
   failed run is. The times are `serve --forget-unstarted` and `--forget-paused`, in seconds.
   "The last request" is any under `/api/runs/ID` (`find`'s `Visit`, set when a request begins
   and ends; one under way, an upload over a slow line, holds it off), not the list of runs.
-  It is the wall clock (`Status::seen`), so it outlasts a restart; the sweep writes it into
-  `status.json` when it has moved, not at each of the several picture requests a second.
+  The time since is counted on the monotonic clock (`Shared::asked`): counted on the wall
+  clock, a step of it (NTP correcting it, settimeofday, a VM restored) forgot runs D7 keeps,
+  every paused run for a step of a day, and a `seen` in the future kept a run that much
+  longer. The wall clock's `Status::seen` only carries it across a restart (no less than
+  nothing, no more than the run's time); the sweep writes it into `status.json` when it has
+  moved, not at each of the several picture requests a second.
   Status files from before read as started if the run finished, was running or took a step,
   and as seen when loaded, so an upgrade forgets nothing at once. Pausing a paused run, or
   resuming a running one, now answers its status (200), not a 409: a request sent again
