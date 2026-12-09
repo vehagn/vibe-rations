@@ -142,6 +142,7 @@ web/
                  coloured from the solver's values, WebGL2 or the CPU; the 3D view's box),
                  box.js (the box's camera, projection, axes and picking), model-view.js
                  (the model under a section as a picture, its interfaces outlined),
+                 energy.js (the largest velocity over the run, and whether it grows),
                  gather.js (the gather drawn from the traces), replay.js (the run's
                  sections, to go back through), util.js, style.css
   build.sh       builds web/dist: single-threaded and threaded WebAssembly, page, examples
@@ -278,6 +279,19 @@ examples/        annotated configurations; the marmousi2 ones need `just marmous
 
 Decisions and lessons, newest first. Add to them when you learn something the code
 doesn't show.
+
+- **The energy sparkline** (`web/www/energy.js`, 2026-12-09; the `web-app` skill). The page
+  plots each frame's largest velocity anywhere (`View::peak`; a server's as `X-Peak` on the
+  pictures it sends, so its run status is untouched) and flags a run whose peak, once every
+  source is quiet (`info.sources_until`, `Wavelet::quiet_after`), passes 10 times the largest
+  while they acted or 30 times the quietest since. Things that mattered: (1) **the limits come
+  from runs, not guesses**: over every example and fixture the cloud can run the largest rise
+  from the quietest was 1.76 (LOH.1, a wave into its soft layer), and the CPML instability along a free surface
+  (`web/e2e/fixtures/blows-up-2d.toml`) passes 30 at 10.5 s of the 132 s it takes to stop the
+  solver; Marmousi2's files weren't there to try. (2) Nothing is judged without the sources'
+  end: a source's own rise looks like growth. (3) The plot runs from 1e-6 of the sources'
+  largest peak, not of the run's: a blow-up's 10³² would otherwise push all before it off
+  the bottom. Infinite peaks are left out; the solver's "blew up" error flags those.
 
 - **The model view** (the section's Picture: Wavefield, Model, Both; `web/www/model-view.js`,
   2026-12-09; the `web-app` skill). The solver sends vs and ρ with vp under each section

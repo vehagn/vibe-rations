@@ -83,7 +83,12 @@
               <dt>Speed</dt><dd id="stat-speed">–</dd>
               <dt>Left</dt><dd id="stat-left">–</dd>
               <dt>Threads</dt><dd id="stat-threads">–</dd>
+              <dt>Peak |v|</dt><dd id="stat-peak">–</dd>
             </dl>
+            <!-- The largest velocity anywhere over the run, on a logarithmic scale (energy.js),
+                 the sources' time shaded: a run that is blowing up shows here first. -->
+            <canvas id="energy" class="spark" role="img" aria-label="The largest velocity over the run: no run yet"></canvas>
+            <p id="energy-flag" class="flag" role="status"></p>
           </section>
 
           <section>

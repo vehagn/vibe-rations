@@ -396,7 +396,7 @@ util.js's `writeText` only when their text changes; the status dot's pulse stops
   `web/www/protocol.js` types them all (JSDoc, decision D10: no TypeScript compiler); a new
   message goes there, here and in the README in the same change.
   A `frame` has `step`, `totalSteps`, `time`, `speed`, `paced`, `peak` (the largest velocity
-  anywhere; not from a server), `clip`, and, with live pictures, the `section`'s values
+  anywhere; a server's comes with its pictures, `X-Peak`, so none with live pictures off), `clip`, and, with live pictures, the `section`'s values
   `{width, height, clip, values}` (a plane's) or the `slices` `{yz, xz, xy, clip}` (a 3D
   view's, three such sections and the largest of their clips, which they share) and, when the
   view shows it, the `volume` of |v| `{width, height, depth, stride, max, clip, values}`
@@ -503,6 +503,22 @@ util.js's `writeText` only when their text changes; the status dot's pulse stops
   leaves the canvas, on a laptop and a phone). Sources and receivers are drawn over the
   picture, faint where a slice is in front of them. No CPU fallback: without WebGL2 the
   option is hidden, and a draw that fails goes back to the x–z plane and says why.
+- **The energy sparkline** (`#energy` under the Run section's numbers, `#stat-peak`,
+  `#energy-flag`; `energy.js`). Each frame's `peak` goes into `state.energy` (thinned to 512
+  points), drawn on a log scale against time with the sources' time shaded
+  (`info.sources_until`, `Wavelet::quiet_after`: t0 + 1.5/f0, the latest of the run's
+  sources) and a dot at the picture shown. `growth` flags a run whose peak, once the sources
+  are quiet, passes 10 times the largest while they acted (`PAST_SOURCES`) or 30 times the
+  quietest it has been since (`GROWTH`; peaks under 1e-6 of the largest don't count as the
+  quietest), the verdict kept (`state.unstable`) and the line drawn in `--warn` from where it
+  grew; a run error that says "blew up" flags it too. The limits were set from runs: across
+  the examples and the e2e fixtures (all but Marmousi2, whose files the cloud hasn't got) the
+  largest rise from the quietest was 1.76 (LOH.1; layered-2d 1.57, a wave into the soft layer); the CPML
+  instability along a free surface (`e2e/fixtures/blows-up-2d.toml`) grows tenfold every 3–4
+  s from 0.3 m/s and is flagged at 10.5 s of the 132 it takes to blow up. A slower growth
+  (a 6 m S wavelength on a 10 m grid, about 8 times in 13 s) passes 30 only later: the line
+  shows it before the flag does. The flag is a live region (`role="status"`), empty when
+  there is nothing to say.
 - **The model view** (`#pictures`: Wavefield, Model, Both; `state.view.picture` and
   `parameter`, the page's alone; `model-view.js`). Model draws the underlay's vp, vs or ρ
   (`#parameter-field`, in the Field's place) through the section's shader with `centre` its

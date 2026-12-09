@@ -154,9 +154,11 @@ impl View {
         self.peak
     }
 
-    /// The run's settings: `run.json`'s fields, plus the receivers' positions and how many
+    /// The run's settings: `run.json`'s fields, plus the receivers' positions, how many
     /// nodes of absorbing layer each axis has at its start and end (`layers`, [lo, hi] for x,
-    /// y and z: none at a free surface, nor across a 2D grid).
+    /// y and z: none at a free surface, nor across a 2D grid) and the time after which every
+    /// source is quiet (`sources_until`, s; `Wavelet::quiet_after`), from when the waves can
+    /// only spread and fade, which a page watching for a blow-up needs.
     pub fn info(&self) -> serde_json::Value {
         let mut info = serde_json::to_value(&self.sim.info).expect("RunInfo serialises");
         let g = self.sim.solver.grid();
@@ -170,6 +172,13 @@ impl View {
         info["receiver_positions"] = serde_json::json!(receivers);
         let layers: Vec<[usize; 2]> = self.sim.solver.cpml().iter().map(|c| c.widths()).collect();
         info["layers"] = serde_json::json!(layers);
+        let until = self
+            .sim
+            .sources
+            .iter()
+            .map(|s| s.wavelet.quiet_after())
+            .fold(0.0, f64::max);
+        info["sources_until"] = serde_json::json!(until);
         info
     }
 
@@ -1858,6 +1867,9 @@ mod tests {
             info["layers"],
             serde_json::json!([[4, 4], [4, 4], [top, 4]])
         );
+        // A 20 Hz Ricker centred on its default 1.2 / f0: quiet from 2.7 / f0.
+        let until = info["sources_until"].as_f64().unwrap();
+        assert!((until - 2.7 / 20.0).abs() < 1e-12, "{until}");
     }
 
     /// The model under a section, coloured on the page's thread, is an inversion's picture of

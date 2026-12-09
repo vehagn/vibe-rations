@@ -306,6 +306,29 @@ textarea {
   font-size: 13px;
 }
 
+/* The run's largest velocity over time (energy.js), under its numbers. */
+.spark {
+  display: block;
+  width: 100%;
+  height: 36px;
+  margin-top: 8px;
+  border-bottom: 1px solid var(--line);
+}
+
+/* A run that looks unstable, said under the sparkline; nothing while it doesn't. */
+.flag {
+  margin: 6px 0 0;
+  padding: 6px 10px;
+  border-left: 3px solid var(--warn);
+  border-radius: 0 6px 6px 0;
+  background: color-mix(in srgb, var(--warn) 10%, var(--panel));
+  font-size: 13px;
+}
+
+.flag:empty {
+  display: none;
+}
+
 /* The visitor's own files: a button, and a place to drop them. */
 .drop-zone {
   display: flex;

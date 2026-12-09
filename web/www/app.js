@@ -44,6 +44,7 @@ import {
   ticks as roundTicks,
 } from "./plot.js";
 import { Replay, budgetFor } from "./replay.js";
+import { Energy, drawEnergy, flagText, formatPeak, growth } from "./energy.js";
 import {
   $,
   bilinearAt,
@@ -134,6 +135,10 @@ const state = {
   underlays: new Map(),
   gather: null,
   peak: 0,
+  // That largest velocity over the run (energy.js), and whether it has grown as only an
+  // unstable run's grows (`growth`'s verdict, kept once it has).
+  energy: new Energy(),
+  unstable: null,
   // How the gather is scaled and drawn (gather.js), the receiver whose trace is plotted under
   // it, if any, and where its picture is on its canvas.
   gatherLook: { scale: "trace", mode: "image", trace: null },
@@ -370,7 +375,11 @@ const on = {
       state.replay.add(of.plane === "3d" ? { ...moment, slices: f.slices ?? null, volume: f.volume ?? null } : { ...moment, ...f.section });
     }
     if (f.gather) state.gather = f.gather;
-    if (f.peak !== undefined) state.peak = f.peak;
+    if (f.peak !== undefined) {
+      state.peak = f.peak;
+      state.energy.add(f.time, f.peak);
+      state.unstable ??= ((v) => (v.growing ? v : null))(growth(state.energy.points, state.info?.sources_until));
+    }
     state.step = f.step;
     // This browser's own speed, unpaced, on a 3D grid, once the run is under way: kept when it
     // stops, for the Plan tab (2D grids run slower, and are timed as such).
@@ -442,6 +451,10 @@ const on = {
       setStatus("error", "Configuration error");
     }
     if (during === "run" || during === "invert") setStatus("error", "Stopped");
+    if (during === "run" && /blew up/.test(message)) {
+      state.energy.blewUp = true;
+      drawSpark();
+    }
   },
 };
 
@@ -1299,7 +1312,39 @@ new ResizeObserver(() => {
 function draw() {
   drawSection();
   drawGather();
+  drawSpark();
   syncReplay();
+}
+
+/// The run's largest velocity over time under its numbers, a dot at the picture shown, and
+/// what it says of the run's stability (energy.js).
+function drawSpark() {
+  const canvas = $("#energy");
+  const { points, blewUp } = state.energy;
+  const unstable = state.unstable;
+  const style = getComputedStyle(document.documentElement);
+  const colour = (name) => style.getPropertyValue(name).trim();
+  const cursor = shown()?.time ?? points.at(-1)?.time ?? null;
+  drawEnergy(canvas, points, {
+    duration: state.info?.duration ?? 0,
+    until: state.info?.sources_until ?? 0,
+    ink: colour("--muted"),
+    warn: colour("--warn"),
+    shade: colour("--line"),
+    cursor,
+    from: unstable ? unstable.since : blewUp ? (points.at(-1)?.time ?? null) : null,
+  });
+  const now = points.at(-1)?.peak ?? 0;
+  const top = Math.max(0, ...points.map((p) => p.peak));
+  const flag = flagText(unstable, blewUp, now);
+  writeText($("#energy-flag"), flag);
+  canvas.setAttribute(
+    "aria-label",
+    points.length
+      ? `The largest velocity over the run, on a logarithmic scale: ${formatPeak(now)} at ${points.at(-1).time.toFixed(2)} s, ${formatPeak(top)} at most.` +
+          (flag ? ` ${flag}` : "")
+      : "The largest velocity over the run: no run yet",
+  );
 }
 
 function drawSection() {
@@ -2077,6 +2122,8 @@ function clearPictures() {
   state.gather = null;
   state.gatherLook.trace = null;
   state.peak = 0;
+  state.energy.clear();
+  state.unstable = null;
 }
 
 /// Back to the newest picture, the loop stopped; the play button comes back over it.
@@ -2091,6 +2138,7 @@ function scrubTo(i) {
   state.scrub = i >= state.replay.length - 1 && !state.loop ? null : i;
   drawSection();
   drawGather();
+  drawSpark();
   updateProgress(state.progress);
   syncReplay();
   syncRunControls();
@@ -2200,7 +2248,7 @@ function updateProgress(progress) {
   state.progress = progress;
   if (!progress) {
     $("#progress").value = $("#run-bar-progress").value = 0;
-    for (const id of ["#stat-time", "#stat-step", "#stat-speed", "#stat-left", "#run-bar-time"]) $(id).textContent = "–";
+    for (const id of ["#stat-time", "#stat-step", "#stat-speed", "#stat-left", "#stat-peak", "#run-bar-time"]) $(id).textContent = "–";
     return;
   }
   const { step, totalSteps, speed, paced } = progress;
@@ -2219,6 +2267,10 @@ function updateProgress(progress) {
   const cells = state.info ? state.info.points.reduce((a, b) => a * b, 1) : 0;
   const left = speed > 0 ? ((totalSteps - step) * cells) / (speed * 1e6) : NaN;
   $("#stat-left").textContent = Number.isFinite(left) && step < totalSteps ? formatDuration(left) : "–";
+  // The largest velocity when the picture shown was, as near as the sparkline has it.
+  const peaks = state.energy.points;
+  const near = peaks.reduce((best, p) => (best && Math.abs(best.time - at.time) <= Math.abs(p.time - at.time) ? best : p), null);
+  $("#stat-peak").textContent = near ? formatPeak(near.peak) : "–";
 }
 
 /// The status line, a live region: the same text again isn't written, or a screen reader may

@@ -501,12 +501,20 @@ export class RemoteSolver {
     const v = { field, plane, index, at: [...at], show, gather: component };
     const sections = [];
     const underlays = [];
+    // The largest velocity anywhere, as the server's last answer has it (none from a server
+    // from before it said).
+    let peak;
+    const peakOf = (response) => {
+      const p = response.headers.get("X-Peak");
+      if (p !== null && Number.isFinite(Number(p))) peak = Number(p);
+    };
     const sent = this.underlaysSent.run === of ? this.underlaysSent.keys : new Set();
     const keys = [];
     for (const [plane, index] of cuts(v)) {
       const query = new URLSearchParams({ field: v.field, plane, index, format: "f32" });
       const response = await call("GET", run(of, `/section?${query}`));
       if (!current()) return;
+      peakOf(response);
       sections.push({
         width: Number(response.headers.get("X-Width")),
         height: Number(response.headers.get("X-Height")),
@@ -525,6 +533,7 @@ export class RemoteSolver {
     if (showsVolume(v)) {
       const response = await call("GET", run(of, `/volume?${new URLSearchParams({ blocks: VOLUME_BLOCKS })}`));
       if (!current()) return;
+      peakOf(response);
       const [width, height, depth, stride, max, clip] = ["X-Width", "X-Height", "X-Depth", "X-Stride", "X-Max", "X-Clip"].map((h) =>
         Number(response.headers.get(h)),
       );
@@ -534,7 +543,7 @@ export class RemoteSolver {
     if (!current()) return;
     this.underlaysSent = { run: of, keys: new Set(keys) };
     const { section, slices, clip } = gathered(v, sections, volume);
-    this.send({ ...progress, view: v, section, slices, volume, clip, underlays, gather });
+    this.send({ ...progress, ...(peak === undefined ? {} : { peak }), view: v, section, slices, volume, clip, underlays, gather });
   }
 
   /// The traces of `component` of run `of` as status `s` has them, fetching only the samples

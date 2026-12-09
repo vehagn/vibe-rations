@@ -36,14 +36,16 @@
 //!                                         …&format=f32: the values on the plane's nodes
 //!                                         instead (View::section_values), little-endian
 //!                                         f32 row by row from the top, with X-Width,
-//!                                         X-Height and X-Clip (the scale at gain 1)
+//!                                         X-Height, X-Clip (the scale at gain 1) and
+//!                                         X-Peak (the largest velocity anywhere, m/s)
 //! GET    /api/runs/ID/underlay?plane=P&index=I   the model under that section: its shade,
 //!                                         then vp, vs and ρ, f32 as above, X-Width and
 //!                                         X-Height
 //! GET    /api/runs/ID/volume?blocks=B     |v| over the grid in at most B blocks
 //!                                         (View::volume): a byte a block, x fastest,
 //!                                         with X-Width, X-Height and X-Depth (blocks
-//!                                         along x, y and z), X-Stride, X-Max and X-Clip
+//!                                         along x, y and z), X-Stride, X-Max, X-Clip
+//!                                         and X-Peak
 //! GET    /api/runs/ID/gather?component=C&rows=R&map=K          PNG; …&format=f32&from=F:
 //!                                         each trace's samples from F to those recorded,
 //!                                         f32, with X-Receivers, X-Samples, X-Recorded
@@ -776,6 +778,7 @@ fn route(
                         ("X-Width", v.slice.width.to_string()),
                         ("X-Height", v.slice.height.to_string()),
                         ("X-Clip", v.clip.to_string()),
+                        ("X-Peak", view.peak().to_string()),
                     ],
                 ));
             }
@@ -824,6 +827,7 @@ fn route(
                     ("X-Stride", v.stride.to_string()),
                     ("X-Max", v.max.to_string()),
                     ("X-Clip", v.clip.to_string()),
+                    ("X-Peak", view.peak().to_string()),
                 ],
             ))
         }

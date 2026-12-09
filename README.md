@@ -137,7 +137,11 @@ asks the solver for nothing. **Picture** shows the wavefield over the model in s
 range, with the absorbing layers' edges dashed (**Model**), or the wavefield again with the
 model's interfaces outlined (**Both**). The outlines are where the grid has the interfaces,
 between the nodes where the model jumps, steps and all, on a plane or on the 3D view's
-slices. On a screen wide enough (1200 pixels and more) the gather sits beside the
+slices. Under the run's numbers a small line plots the largest velocity anywhere on the
+grid over the run, on a logarithmic scale, the sources' time shaded. Once the sources are quiet
+the waves can only spread and fade, so a peak that climbs ten times past the sources' or 30
+times past the quietest since is flagged as a run that looks unstable, in words and in
+another colour, usually long before the solver stops it as blown up. On a screen wide enough (1200 pixels and more) the gather sits beside the
 section, so both are on a laptop's first screen. The list of examples gives each one's
 size ("Explosion 2D · 6.8 k nodes · 1.19 MiB"; the memory of one whose model is in files
 once it has been set up), and an example says what to look for in its run (its `# Look for:`
