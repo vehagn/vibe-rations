@@ -209,6 +209,8 @@ const debug = params.has("debug")
       renderer: () => sections.kind,
       // Where a plane's picture is on #section, in CSS pixels ({left, top, width, height}).
       picture: () => (state.sectionBox && state.sectionBox.kind !== "3d" ? { ...state.sectionBox } : null),
+      // And the gather's on #gather.
+      gather: () => (state.gatherBox ? { ...state.gatherBox } : null),
     }
   : null;
 if (debug) window.__vr = debug;

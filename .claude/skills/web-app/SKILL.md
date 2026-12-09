@@ -831,6 +831,11 @@ util.js's `writeText` only when their text changes; the status dot's pulse stops
 - Logic worth testing goes in Rust: `settings.rs` (natively tested) for anything about the
   configuration's text or the commands, `view.rs` and `image.rs` for pictures. The
   JavaScript only wires.
+- **Axes' room:** `plot()` (plot.js) leaves as much room left of a picture as its y labels
+  and title take, at least 48 px (`LEAST_LEFT`, so a paused run's play button stays off the
+  picture) and at most `MARGIN.left`, which `fitHeight` assumes; so a picture's place on its
+  canvas is what `plot()` returns, never the margins. Tests take it from the `?debug` hooks
+  (`window.__vr.picture()` for the section, `.gather()` for the gather).
 - **Dark pages:** the page draws in `dark` while its theme is dark and in `classic`
   otherwise, and draws again when it changes (a `view` and an `inversionView` with the new
   map, the axes, scale and key in the new colours). The theme is `data-theme` on the root

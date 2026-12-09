@@ -1,11 +1,15 @@
 // Drawing pictures with axes, and line charts, on canvases.
 
 // Room around a plot for the tick labels: the y label sits left of them, and the last x label
-// reaches past the edge.
+// reaches past the edge. The left is the most `fitHeight` allows for; `plot` takes what its y
+// labels need (`leftFor`).
 export const MARGIN = { left: 74, right: 30, top: 10, bottom: 42 };
 // On a canvas as narrow as a phone's, less: the picture is what the screen is for.
 const NARROW = 520;
 export const NARROW_MARGIN = { left: 56, right: 22, top: 10, bottom: 40 };
+// The least room left of a plot: a paused run's play button (38 px, 6 px in, style.css's
+// `.play-overlay[data-paused]`) sits there, off the picture.
+const LEAST_LEFT = 48;
 
 /// The room around a plot `width` pixels wide.
 export const marginFor = (width) => (width < NARROW ? NARROW_MARGIN : MARGIN);
@@ -74,13 +78,35 @@ export function plot(canvas, image, { x, y, aspect, smooth, markers = [], cursor
   const p = prepare(canvas);
   if (!p) return null;
   const { ctx, box, style, ink } = p;
-  const margin = marginFor(box.width);
-  const narrow = margin !== MARGIN;
-  let w = box.width - margin.left - margin.right;
-  let h = box.height - margin.top - margin.bottom;
-  if (aspect) {
-    if (w / h > aspect) w = h * aspect;
-    else h = w / aspect;
+  const narrow = marginFor(box.width) !== MARGIN;
+  const size = narrow ? 11 : 12;
+  ctx.font = `${size}px ${style.getPropertyValue("--font").trim()}`;
+  const fx = x[3] ?? String;
+  const fy = y[3] ?? String;
+  const yTicks = (h) => ticks(y[4] ?? y[0], y[1], count.y ?? Math.max(2, Math.floor(h / 45)));
+  // As much room on the left as the y axis's labels and its title take (7 px to the labels,
+  // 8 between them and the title), and no more: "250" needs 51 px where "-0.0012" needs 76.
+  const leftFor = (h) => {
+    const widest = Math.max(0, ...yTicks(h).map((t) => ctx.measureText(fy(t)).width));
+    return Math.max(LEAST_LEFT, Math.ceil(7 + widest + 8 + size + 4));
+  };
+  const margin = { ...marginFor(box.width) };
+  const fit = () => {
+    let w = box.width - margin.left - margin.right;
+    let h = box.height - margin.top - margin.bottom;
+    if (aspect) {
+      if (w / h > aspect) w = h * aspect;
+      else h = w / aspect;
+    }
+    return [w, h];
+  };
+  margin.left = leftFor(box.height - margin.top - margin.bottom);
+  let [w, h] = fit();
+  // Kept in proportion, the picture may be shorter, with ticks of another step.
+  const again = leftFor(h);
+  if (again > margin.left) {
+    margin.left = again;
+    [w, h] = fit();
   }
   const left = margin.left + (box.width - margin.left - margin.right - w) / 2;
   const top = margin.top;
@@ -96,11 +122,7 @@ export function plot(canvas, image, { x, y, aspect, smooth, markers = [], cursor
   ctx.lineWidth = 1;
   ctx.strokeRect(left + 0.5, top + 0.5, w - 1, h - 1);
   ctx.fillStyle = ink;
-  const size = narrow ? 11 : 12;
-  ctx.font = `${size}px ${style.getPropertyValue("--font").trim()}`;
 
-  const fx = x[3] ?? String;
-  const fy = y[3] ?? String;
   // A tick before the first value sits at the edge.
   const px = (v) => left + ((Math.max(v, x[0]) - x[0]) / (x[1] - x[0] || 1)) * w;
   const down = (v) => ((Math.max(v, y[0]) - y[0]) / (y[1] - y[0] || 1)) * h;
@@ -122,7 +144,7 @@ export function plot(canvas, image, { x, y, aspect, smooth, markers = [], cursor
   ctx.textAlign = "right";
   ctx.textBaseline = "middle";
   let widest = 0;
-  for (const t of ticks(y[4] ?? y[0], y[1], count.y ?? Math.max(2, Math.floor(h / 45)))) {
+  for (const t of yTicks(h)) {
     const label = fy(t);
     if (label === "") continue;
     ctx.fillRect(left - 4, py(t), 4, 1);
