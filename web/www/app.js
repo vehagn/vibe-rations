@@ -1210,7 +1210,7 @@ function updatePositionSlider() {
       slider.max = info.points[a] - 1;
       state.view.at[a] = Math.min(state.view.at[a], info.points[a] - 1);
       slider.value = state.view.at[a];
-      $(`#at-${"xyz"[a]}-label`).textContent = `${name(a)} ${formatLength(state.view.at[a] * info.spacing[a])}`;
+      sliderSays(slider, `${name(a)} ${formatLength(state.view.at[a] * info.spacing[a])}`);
     }
     return;
   }
@@ -1219,7 +1219,14 @@ function updatePositionSlider() {
   slider.max = info.points[axis] - 1;
   state.view.index = Math.min(state.view.index, info.points[axis] - 1);
   slider.value = state.view.index;
-  $("#position-label").textContent = `${["x", "y", "z"][axis]} = ${formatLength(state.view.index * info.spacing[axis])}`;
+  sliderSays(slider, `${["x", "y", "z"][axis]} = ${formatLength(state.view.index * info.spacing[axis])}`);
+}
+
+/// Shows what a slider's position means beside it (its `-label` output), and says the same to
+/// a screen reader, which would otherwise read a node's number.
+function sliderSays(slider, text) {
+  $(`#${slider.id}-label`).textContent = text;
+  slider.setAttribute("aria-valuetext", text);
 }
 
 /// What the solver sends values of: the section's field, plane and position (or, in 3D, the
@@ -1323,7 +1330,7 @@ $("#position").addEventListener("input", (e) => {
 
 $("#gain").addEventListener("input", (e) => {
   state.view.gain = 2 ** Number(e.target.value);
-  $("#gain-label").textContent = `×${formatGain(state.view.gain)}`;
+  sliderSays(e.target, `×${formatGain(state.view.gain)}`);
   // The section and the gather are recoloured here; the inversion's pictures are the solver's.
   fwi.lookChanged();
   draw();

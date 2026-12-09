@@ -54,13 +54,13 @@
         </div>
 
         <nav class="tabs" role="tablist" aria-label="Panels">
-          <button role="tab" id="tab-run" data-tab="run" aria-selected="true">Run</button>
-          <button role="tab" id="tab-settings" data-tab="settings" aria-selected="false" tabindex="-1">Settings</button>
-          <button role="tab" id="tab-fwi" data-tab="fwi" aria-selected="false" tabindex="-1">FWI</button>
-          <button role="tab" id="tab-plan" data-tab="plan" aria-selected="false" tabindex="-1">Plan</button>
+          <button role="tab" id="tab-run" data-tab="run" aria-controls="panel-run" aria-selected="true">Run</button>
+          <button role="tab" id="tab-settings" data-tab="settings" aria-controls="panel-settings" aria-selected="false" tabindex="-1">Settings</button>
+          <button role="tab" id="tab-fwi" data-tab="fwi" aria-controls="panel-fwi" aria-selected="false" tabindex="-1">FWI</button>
+          <button role="tab" id="tab-plan" data-tab="plan" aria-controls="panel-plan" aria-selected="false" tabindex="-1">Plan</button>
         </nav>
 
-        <div class="tab-panel" data-panel="run" role="tabpanel" aria-labelledby="tab-run">
+        <div class="tab-panel" id="panel-run" data-panel="run" role="tabpanel" aria-labelledby="tab-run">
           <section>
             <h2>Run</h2>
             <div id="compute" class="field" hidden>
@@ -141,8 +141,8 @@
               <span id="plane-2d" class="hint flat" hidden>x–z, the 2D run's only plane</span>
             </div>
             <label id="position-field" class="field">
-              <span class="split">Position <output id="position-label"></output></span>
-              <input id="position" type="range" min="0" max="0" value="0">
+              <span class="split"><span id="position-name">Position</span> <output id="position-label"></output></span>
+              <input id="position" type="range" min="0" max="0" value="0" aria-labelledby="position-name">
             </label>
             <!-- In 3D: what the box shows, and where each slice is, the point all three go
                  through. -->
@@ -157,22 +157,22 @@
               </div>
               <div id="slice-sliders" class="slices">
                 <label class="field">
-                  <span class="split">yz slice <output id="at-x-label"></output></span>
-                  <input id="at-x" type="range" min="0" max="0" value="0" data-axis="0">
+                  <span class="split"><span id="at-x-name">yz slice</span> <output id="at-x-label"></output></span>
+                  <input id="at-x" type="range" min="0" max="0" value="0" data-axis="0" aria-labelledby="at-x-name">
                 </label>
                 <label class="field">
-                  <span class="split">xz slice <output id="at-y-label"></output></span>
-                  <input id="at-y" type="range" min="0" max="0" value="0" data-axis="1">
+                  <span class="split"><span id="at-y-name">xz slice</span> <output id="at-y-label"></output></span>
+                  <input id="at-y" type="range" min="0" max="0" value="0" data-axis="1" aria-labelledby="at-y-name">
                 </label>
                 <label class="field">
-                  <span class="split">xy slice <output id="at-z-label"></output></span>
-                  <input id="at-z" type="range" min="0" max="0" value="0" data-axis="2">
+                  <span class="split"><span id="at-z-name">xy slice</span> <output id="at-z-label"></output></span>
+                  <input id="at-z" type="range" min="0" max="0" value="0" data-axis="2" aria-labelledby="at-z-name">
                 </label>
               </div>
             </div>
             <label class="field">
-              <span class="split">Gain <output id="gain-label">×1</output></span>
-              <input id="gain" type="range" min="-3" max="5" step="0.25" value="0">
+              <span class="split"><span id="gain-name">Gain</span> <output id="gain-label">×1</output></span>
+              <input id="gain" type="range" min="-3" max="5" step="0.25" value="0" aria-labelledby="gain-name" aria-valuetext="×1">
             </label>
             <label class="field">Gather <select id="gather-component"></select></label>
           </section>
@@ -193,7 +193,7 @@
           </section>
         </div>
 
-        <div class="tab-panel" data-panel="settings" role="tabpanel" aria-labelledby="tab-settings" hidden>
+        <div class="tab-panel" id="panel-settings" data-panel="settings" role="tabpanel" aria-labelledby="tab-settings" hidden>
           <section id="settings">
             <h2>Settings</h2>
             <p class="hint">These edit the configuration below, which stays the whole story; Apply sets the run up again.</p>
@@ -311,7 +311,7 @@
           </section>
         </div>
 
-        <div class="tab-panel" data-panel="fwi" role="tabpanel" aria-labelledby="tab-fwi" hidden>
+        <div class="tab-panel" id="panel-fwi" data-panel="fwi" role="tabpanel" aria-labelledby="tab-fwi" hidden>
           <section id="fwi">
             <h2>Inversion</h2>
             <!-- An inversion this page can't run, said first, with one it can. -->
@@ -386,7 +386,7 @@
           </section>
         </div>
 
-        <div class="tab-panel" data-panel="plan" role="tabpanel" aria-labelledby="tab-plan" hidden>
+        <div class="tab-panel" id="panel-plan" data-panel="plan" role="tabpanel" aria-labelledby="tab-plan" hidden>
           <section id="plan" class="plan">
             <h2>Plan a run</h2>
             <p class="hint">
@@ -512,7 +512,8 @@
           <!-- What the picture is, in words (the example, the field, the plane), and when. -->
           <figcaption class="title-row"><span id="section-title">Wavefield</span> <output id="section-time" title="The time of the picture"></output></figcaption>
           <div class="stage">
-            <canvas id="section" class="section" aria-label="The wavefield"></canvas>
+            <!-- Named by its title and time, which say what it shows. -->
+            <canvas id="section" class="section" role="img" aria-labelledby="section-title section-time"></canvas>
             <!-- What is under the pointer: where, the field's value and vp there. -->
             <output id="readout" class="readout" hidden></output>
             <!-- Over the picture while there is a run to start or resume. -->
@@ -573,7 +574,7 @@
             </div>
             <input id="fwi-position" type="range" min="0" max="0" value="0" aria-label="Inversion plane position">
           </div>
-          <canvas id="inversion" class="section"></canvas>
+          <canvas id="inversion" class="section" role="img" aria-labelledby="inversion-title"></canvas>
           <!-- Its colour scale, as the section's: the colours, ticks under them, what they mean. -->
           <div id="fwi-legend" class="legend scale" hidden>
             <span id="fwi-legend-bar" class="bar" aria-hidden="true"></span>
@@ -581,11 +582,11 @@
             <p id="fwi-legend-caption" class="caption"></p>
           </div>
           <p id="fwi-picture-note" class="hint" hidden></p>
-          <canvas id="misfit" class="misfit"></canvas>
+          <canvas id="misfit" class="misfit" role="img" aria-label="The misfit by iteration, which the FWI tab's table lists"></canvas>
         </figure>
         <figure id="gather-panel" class="panel">
           <figcaption id="gather-title">Gather: each trace scaled to its own peak</figcaption>
-          <canvas id="gather" class="gather" title="Click a trace to plot it"></canvas>
+          <canvas id="gather" class="gather" title="Click a trace to plot it" role="img" aria-labelledby="gather-title"></canvas>
           <div id="gather-legend" class="legend scale" hidden>
             <canvas id="gather-legend-bar" class="bar" width="256" height="1" aria-hidden="true"></canvas>
             <div id="gather-legend-ticks" class="ticks"></div>
@@ -607,7 +608,7 @@
           <!-- One trace, the one clicked, against time. -->
           <div id="trace-panel" class="trace-panel" hidden>
             <div class="title-row"><span id="trace-title"></span> <button id="trace-close" class="quiet" aria-label="Close the trace">Close</button></div>
-            <canvas id="trace" class="trace"></canvas>
+            <canvas id="trace" class="trace" role="img" aria-labelledby="trace-title"></canvas>
           </div>
         </figure>
       </div>

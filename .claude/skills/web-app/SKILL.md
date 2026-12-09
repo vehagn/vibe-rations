@@ -49,8 +49,8 @@ web/build.sh         → web/dist: pkg/ (1 thread), pkg-threads/ (rayon on worke
 web/sws.toml         static-web-server: COOP/COEP headers, no-cache, /health
 web/e2e/             serve.mjs (sws.toml's headers on node:http), lib.mjs, smoke.test.mjs,
                      look.test.mjs, robust.test.mjs, server.test.mjs, views.test.mjs,
-                     box.test.mjs, model.test.mjs, energy.test.mjs, export.test.mjs and
-                     move.test.mjs (Playwright), speeds.mjs (speeds by thread count, a
+                     box.test.mjs, model.test.mjs, energy.test.mjs, export.test.mjs,
+                     move.test.mjs and a11y.test.mjs (Playwright), speeds.mjs (speeds by thread count, a
                      script, not a test),
                      fixtures/, out/ (screenshots, ignored)
 web/test/            Node unit tests: util.js, plot.js's axes, scheduler.js with fake solvers,
@@ -529,6 +529,17 @@ util.js's `writeText` only when their text changes; the status dot's pulse stops
   of view or a run resumed while it records stops it and says so. `e2e/export.test.mjs`
   checks the files' sizes, the texts drawn into them, the scale's colours under the picture
   and the WebM's header, and keeps them in `e2e/out/`.
+- **What a screen reader is told** (M7; `e2e/a11y.test.mjs`). Every control and picture
+  has a name in Playwright's accessibility snapshot (`locator.ariaSnapshot()`, on every tab,
+  in 3D, with an inversion and a trace shown): give a new one a `<label>`, an `aria-label`
+  or `aria-labelledby`. The pictures are `role="img"` named by their visible titles
+  (`aria-labelledby="section-title section-time"`, `gather-title`, `trace-title`,
+  `inversion-title`), so a title written keeps the name current with no code; the misfit
+  chart says the table lists it. A slider inside a `<label>` with an `<output>` gets no name
+  in Chromium, so each is `aria-labelledby` its name's span and `sliderSays` writes its
+  output and its `aria-valuetext` ("y = 160 m", "×2") together. Tabs are the ARIA pattern
+  (arrows, Home, End; `aria-controls` their `panel-*`). The Settings tab's table rows are
+  left to the form's half of M7 (form.js), and the test skips them.
 - **Threads by the run's size** (decision D13; `threadsFor` in app.js, config.js's
   `threadsOf`, `Simulator.threads` and `threads` in `web/src/lib.rs`, `solver::tasks`). A
   run under 65,536 nodes (`ONE_THREAD_BELOW`) steps on one thread, the single-threaded

@@ -41,8 +41,8 @@ async function setUp(page, toml) {
 const positions = async (page) =>
   [...(await page.inputValue("#editor")).matchAll(/^position = \[([^\]]+)\]/gm)].map((m) => m[1].split(",").map(Number));
 
-/// Clicks the picture at (u, v) of its width and height and waits for the run set up again.
-async function clickAt(page, u, v) {
+/// Where (u, v) of the picture's width and height is in the window, scrolled into view.
+async function pointAt(page, u, v) {
   const box = await page.evaluate(() => {
     // Checking the mode's box may have scrolled the picture out of the window.
     document.querySelector("#section").scrollIntoView({ block: "center" });
@@ -51,8 +51,14 @@ async function clickAt(page, u, v) {
     const picture = window.__vr.picture() ?? { left: 0, top: 0, width: canvas.width, height: canvas.height };
     return { left: canvas.left + picture.left, top: canvas.top + picture.top, width: picture.width, height: picture.height };
   });
+  return [box.left + u * box.width, box.top + v * box.height];
+}
+
+/// Clicks the picture at (u, v) of its width and height and waits for the run set up again.
+async function clickAt(page, u, v) {
+  const point = await pointAt(page, u, v);
   const mark = await lib.statusMark(page);
-  await page.mouse.click(box.left + u * box.width, box.top + v * box.height);
+  await page.mouse.click(...point);
   await lib.waitStatus(page, "Ready to run", { since: mark });
 }
 
@@ -61,13 +67,10 @@ test("on a plane, a click moves the source to the node under it, clear of the la
     await setUp(page, fixture("explosion-2d.toml"));
     assert.ok(await page.isEnabled("#move-source"));
     assert.ok(await page.isHidden("#move-hint"));
-    // Off, a click does nothing.
+    // Off, a click does nothing (away from the middle, where the play button would start
+    // the run, and so set it up again after the next click).
     const loads = await page.evaluate(() => window.__vr.posted.load);
-    const canvas = await page.$eval("#section", (c) => {
-      const b = c.getBoundingClientRect();
-      return [b.left + b.width / 2, b.top + b.height / 2];
-    });
-    await page.mouse.click(...canvas);
+    await page.mouse.click(...(await pointAt(page, 0.25, 0.6)));
     await lib.sleep(300);
     assert.equal(await page.evaluate(() => window.__vr.posted.load), loads);
     assert.deepEqual(await positions(page), [[800, 0, 300]]);
