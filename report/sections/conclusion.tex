@@ -81,10 +81,11 @@ second order.
 
 The comparison with published work is narrower than we would like. LOH.1 is its one test
 with an independent reference, and the solver's traces tend to a limit a few per cent from
-that reference (\cref{sec:benchmarks:loh1}). A second code, SW4, tends to traces about as
-far from it, and the reference holds a signal before any wave can arrive. A part of that
-limit is therefore the reference's, but the two codes' limits are still
-\lohpct{loh1-codes/limits_mean} apart. The solver's elastic inversions of Marmousi2 do not
+that reference (\cref{sec:benchmarks:loh1}). A second reference, computed with Axitra,
+shows that the organisers' reference is \lohax{peer_deficit_mean}\% too small on average,
+and a second code, SW4, converges to it (\cref{sec:benchmarks:loh1-codes}). The solver does
+too once an error of first order, most likely the free surface's, is allowed for, though we
+have not isolated that error. The solver's elastic inversions of Marmousi2 do not
 yet match the published ones either (\cref{sec:benchmarks:inversion}).
 
 The Hessian's verdict rests on one small target in a homogeneous start, in 2D, with
@@ -98,5 +99,5 @@ covers a heterogeneous 3D model. We have measured neither the error of an interf
 dips nor that of a fluid over a solid. The solver also models neither anisotropy,
 attenuation, nor topography, so the report says nothing about them.
 
-What remains follows from these caveats: the free surface, the rest of LOH.1's limit,
+What remains follows from these caveats: the free surface, LOH.1's error of first order,
 Marmousi2 on a hard seabed, and the Hessian on more surveys and larger models.
