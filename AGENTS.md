@@ -196,8 +196,9 @@ studies/         the studies: ignored tests that run experiments when asked by n
                  shares and band-limited, against finer grids (ignored; `just staircase`)
   inversion_study.rs  misfits, stages and preconditioning on small surveys (ignored; `just study`)
   marmousi2_study.rs  inverting Marmousi2's central and western parts: misfits, mutes, the
-                 slow-wave phase check, layer stripping, the true top (ignored; `just
-                 marmousi2-study <name>`; needs `just marmousi2`)
+                 slow-wave phase check, layer stripping, the true top, and the whole section's
+                 long-offset survey (`examples/marmousi2/long-offset*.toml`) scored by part
+                 (ignored; `just marmousi2-study <name>`; needs `just marmousi2`)
   reconstruction.rs  the rebuilt wavefield's drift, from the band and inside a surface
                  (ignored; `just drift`)
   gradient_accuracy.rs  gradients against the exact kernels (studies ignored; `just
