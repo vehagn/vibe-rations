@@ -756,7 +756,7 @@ energy
 the discrete counterpart of \eqref{eq:theory:energy} up to the factor $\dt$ in $\tens B$
 and $\tens C$, was not conserved. With the even mirror, reciprocity and the transpose of the
 forward run hold to round-off, which
-\cref{sec:verification:reciprocity,sec:verification:adjoint} measure.
+\cref{sec:inversion-checks:reciprocity,sec:inversion-checks:adjoint} measure.
 
 \paragraph{What it costs.} The even mirror is not what the boundary condition says. The
 true $v_z$ has the slope $\partial_z v_z = -\lambda/(\lambda + 2\mu)\,(\partial_x v_x +
@@ -1077,7 +1077,7 @@ $\langle\tens A^{-1}\vect a, \vect b\rangle$ and $\langle\vect a, \tens A^{-\mat
 T}\vect b\rangle$ should agree to round-off. The first is the forward run read at the
 receivers, and the second is the adjoint run read at the source. The test
 \code{the_adjoint_run_is_the_transpose_of_the_forward_run} checks this with rigid walls and
-with absorbing layers, and \cref{sec:verification:adjoint} reports the numbers.
+with absorbing layers, and \cref{sec:inversion-checks:adjoint} reports the numbers.
 
 Inside the absorbing layers the step is not \eqref{eq:numerics:step}, as discussed in
 \cref{sec:numerics:cpml}, and the adjoint run uses the same layers as the forward run. The
@@ -1138,7 +1138,7 @@ the result to $\vp$, $\vs$, and $\rho$ node by node.
 All of this is exact differentiation of the discrete misfit. Nothing is interpolated or
 smoothed along the way, and the fourth requirement of \cref{sec:theory:asks} holds to
 round-off. The test \code{the_gradient_matches_finite_differences} compares the result with
-differences of the misfit, and \cref{sec:verification:adjoint} reports how closely they agree.
+differences of the misfit, and \cref{sec:inversion-checks:adjoint} reports how closely they agree.
 
 \paragraph{Scale.} The discrete misfit sums samples where the continuous misfit
 \eqref{eq:theory:misfit} integrates over time. A node also stands for a cell of volume $V$.
@@ -1149,7 +1149,7 @@ therefore related as
   \label{eq:numerics:scale}
 \end{equation}
 up to the discretisation error. We use this relation when we compare gradients with
-closed-form kernels in \cref{sec:verification:kernels}.
+closed-form kernels in \cref{sec:inversion-checks:kernels}.
 
 \paragraph{Illumination.} The pass which accumulates \eqref{eq:numerics:correlations} also
 sums the squared forward velocity at every node. An inversion divides the gradient by this
@@ -1224,7 +1224,7 @@ difference accumulates over a segment as a drift of single-precision round-off. 
 therefore expect the rebuilt field to follow the forward field to a small multiple of that
 round-off, which restarting each segment from a checkpoint resets. The tests
 \code{the_rebuilt_wavefield_follows_the_run} and \code{rebuilt_gradients_match_the_replay}
-bound it, and \cref{sec:verification:adjoint} reports what we measure.
+bound it, and \cref{sec:inversion-checks:adjoint} reports what we measure.
 
 Inside the layers the rebuilt field means nothing, as for the adjoint field. An inversion
 rebuilds by default, and \code{vibe-rations gradient} replays checkpoints unless given
@@ -1410,7 +1410,7 @@ as products and as entries between nodes. An inversion with \code{--gpu} takes i
 products there. On any machine, the tests
 \code{the_hessian_on_the_kernels_is_the_solvers_bit_for_bit} and
 \code{the_hessian_between_nodes_on_the_kernels_is_the_solvers_bit_for_bit} compare them
-with the CPU's. \Cref{sec:verification:gpu} runs their counterparts on a card.
+with the CPU's. \Cref{sec:inversion-checks:gpu} runs their counterparts on a card.
 
 \paragraph{Other cards.} The kernel source is OpenCL C as well as CUDA C, so
 \code{--gpu=opencl} runs the same kernels on a card whose driver brings OpenCL. A driver
@@ -1420,7 +1420,7 @@ it opens it, and \file{run.json} says what it found.
 
 Only a card which passes that test is expected to give the CPU's bits. We have tried two
 cards so far. On an NVIDIA card the files of a run through OpenCL are those through CUDA
-and those of the CPU, byte for byte (\cref{sec:verification:gpu}). On the GPU of an Apple
+and those of the CPU, byte for byte (\cref{sec:inversion-checks:gpu}). On the GPU of an Apple
 M1 Max they are not, as the research log records, and we have not found the cause. That
 GPU also lacks double precision, so it computes no gradients.
 
@@ -1471,7 +1471,8 @@ classes and names the test which checks each.
 \centering\footnotesize
 \caption{What is exact and what is approximate in the scheme, with the tests which check
   each. The first two classes are properties of the code, and the third is where all of the
-  discretisation error lies. \Cref{sec:verification} gives the measured numbers.}
+  discretisation error lies. \Cref{sec:verification,sec:inversion-checks} give the measured
+  numbers.}
 \label{tab:numerics:exact}
 \begin{tabularx}{\linewidth}{@{}>{\raggedright\arraybackslash}X>{\raggedright\arraybackslash}p{9.3cm}@{}}
 \toprule
@@ -1511,5 +1512,5 @@ so those tests bound the error from above and do not measure it. The dot-product
 the reciprocity test have no such limit, which makes them the sharpest checks we have.
 
 With the scheme in place, we can now turn to how well it does. \Cref{sec:verification}
-compares the solver with closed-form solutions, and \cref{sec:benchmarks} compares it with
-published results.
+compares the solver with closed-form solutions, \cref{sec:inversion-checks} checks what an
+inversion relies on, and \cref{sec:benchmarks} compares the solver with published results.

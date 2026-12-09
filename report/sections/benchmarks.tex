@@ -195,7 +195,7 @@ for the first \qty{300}{m} under the seafloor. We return to what this means for 
 A third model, of the Gullfaks field, is used elsewhere in the project. It is not public,
 so we do not show it here.
 
-\subsection{A layer over a half-space}
+\subsection{LOH.1, a layer over a half-space}
 \label{sec:benchmarks:loh1}
 
 LOH.1 is the first test of the code validation that the Pacific Earthquake Engineering
@@ -530,7 +530,9 @@ the order of the method either.
   \label{fig:benchmarks:loh1-convergence}
 \end{figure}
 
-\paragraph{What the misfit depends on.}
+\subsection{What LOH.1's misfit depends on}
+\label{sec:benchmarks:loh1-depends}
+
 \Cref{tab:benchmarks:loh1-variants} repeats the test with one setting changed at a time.
 We go through its rows in order.
 
@@ -648,6 +650,9 @@ fourth-order stencils with Taylor coefficients, and no removal of the time error
 grid that the finite-difference codes of the original exercise had. Its mean envelope and
 phase misfits are \loh{order4_em_mean}\% and \loh{order4_pm_mean}\%, where the default
 scheme has \loh{narrow100_em_mean}\% and \loh{narrow100_pm_mean}\% on the same grid.
+
+\subsection{Other codes and a second reference}
+\label{sec:benchmarks:loh1-codes}
 
 \paragraph{A second code.}
 \ifbenchmarkssw

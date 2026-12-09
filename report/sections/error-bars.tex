@@ -1,0 +1,1184 @@
+% Owned by the Hessian study's thread. The values' macros (\hpn, \hpd, \hpp) are in the
+% preamble.
+\section{Error bars from the Hessian}
+\label{sec:error-bars}
+
+With a prior and a noise level, the Hessian gives error bars and cross-talk, which no
+gradient-based optimiser states. On the disk the error bars hold once the inversion has
+converged (\cref{sec:error-bars:posterior}). Under LOH.1's free surface they grow with depth,
+and below its interface $\vp$ and $\rho$ trade (\cref{sec:error-bars:loh1}). On sections of
+Marmousi2 and Gullfaks a window's error bars need a halo of about \qty{1}{km}, density's
+most (\cref{sec:error-bars:sections}).
+
+This section takes up the second half of the question in \cref{sec:hessian}, the error
+estimates. We first take the linearised posterior on the disk of \cref{sec:hessian:setup},
+and test its error bars against the inversions' actual errors. Next, we read the error bars
+by depth under LOH.1's free surface. Lastly, we take local error bars on sections of
+Marmousi2 and Gullfaks, where the whole posterior is out of reach.
+
+\subsection{Error bars and cross-talk on the disk}
+\label{sec:error-bars:posterior}
+
+\newif\ifhessianposterior
+\IfFileExists{\data/hessian/posterior-edges-start/levels-edges_start.csv}{%
+  \IfFileExists{\data/hessian/posterior-top/levels-top_final.csv}{\hessianposteriortrue}{\hessianposteriorfalse}}%
+  {\hessianposteriorfalse}
+\newif\ifhessianedgesfinal
+\IfFileExists{\data/hessian/posterior-edges-final/levels-edges_final.csv}{\hessianedgesfinaltrue}{\hessianedgesfinalfalse}
+
+With a prior and a noise level, the Gauss--Newton Hessian gives error bars and cross-talk
+that L-BFGS never states. Take \qty{30}{\percent} noise and the survey from every side.
+The data then shrink the prior's standard deviation at the disk to
+\hpn{edges-start}{start_30_std_vs_target} of itself for $\vs$ and
+\hpn{edges-start}{start_30_std_rho_target} for $\rho$, and no two parameters correlate by
+more than \hpp{edges-start}{start_30_corr_vp_vs_target}.
+
+Seen from the top in the homogeneous start, the same numbers are
+\hpn{top}{start_30_std_vs_target} and \hpn{top}{start_30_std_rho_target}, and $\vp$ and
+$\rho$ correlate at \hpp{top}{start_30_corr_vp_rho_target}. At the model L-BFGS reaches from
+the top, the standard deviation of $\vs$ falls to \hpn{top}{final_30_std_vs_target} of the
+prior's, and the correlation to \hpp{top}{final_30_corr_vp_rho_target}. So the error bars depend on the model as much as on
+the survey.
+
+This subsection asks what the Hessian says about the uncertainty of the disk's inversions. We
+first describe the linearised posterior and how we approximate it, before we read its
+spectrum, its error bars and its correlations. Next, we compare its prediction of the
+recovered disk with what L-BFGS recovered. Lastly, we test the error bars against the
+inversions' actual errors.
+
+\paragraph{The linearised posterior.} Around a model $\vect m$, with Gaussian noise in the
+data and a Gaussian prior on the relative unknowns, the posterior is Gaussian too
+\citep{tarantola1984,buithanh2013}. Its covariance is
+\begin{equation}
+  \label{eq:error-bars:posterior}
+  \tens{C} = \sigma^2 \tens{L} \left(\sigma^2 c\, \tens{L}\T \tens{G} \tens{L} + \tens{I}\right)^{-1}
+    \tens{L}\T,
+\end{equation}
+where $\tens{G}$ is the Gauss--Newton Hessian of the balanced L2 misfit at $\vect m$ and
+$\sigma^2 \tens{L} \tens{L}\T$ is the prior's covariance. We take $\tens{L}$ to smooth a white field on
+the whole grid by a Gaussian of width \qty{80}{m} and read it at the free nodes. The
+prior is then a stationary field of standard deviation $\sigma = 0.1$, whose correlation
+falls to $1/e$ at \qty{160}{m}, about one S wavelength.
+
+The weight $c = N / \eta^2$ holds the noise. Here $\eta$ is the noise's rms relative to each component's, and $N$ counts the
+independent samples in the data's band up to \qty{25}{Hz}. Only $\sigma^2 c$ enters, so a
+level $\eta$ stands for every $\sigma / \eta$ alike. We try $\eta$ from \qty{1}{\percent}
+to \qty{100}{\percent}.
+
+The prior is not a statement about the disk. It says which models we are willing to
+consider, smooth on the scale of a wavelength, and the posterior says how much of them the
+data pin down. Zhu et al.\ (\citeyear{zhu2016}) use the same construction for acoustic
+inversion, with a prior from migration. Fichtner and Trampert (\citeyear{fichtner2011resolution})
+read resolution from Hessian-vector products without a prior.
+
+\paragraph{A low-rank Hessian.} The matrix in \eqref{eq:error-bars:posterior} has
+\num{77763} rows, three parameters on each of the grid's $161 \times 161$ nodes, so we
+never form it. Instead we approximate $\tens{A} = \tens{L}\T \tens{G} \tens{L}$ by its leading
+eigenpairs, with a randomised Nystr\"om approximation \citep{halko2011,tropp2017}. Each
+block of 32 random vectors costs 32 Gauss--Newton products, which run side by side.
+
+Before a block joins, it tells how much the approximation still leaves out. We stop when
+that weighs less than one degree of freedom at \qty{3}{\percent} noise. Otherwise we stop
+at \hpd{edges-start}{start_rank} products from every side and \hpd{top}{start_rank} from
+the top, which is where both surveys stopped. The directions left out count as unresolved, so the error bars err
+large.
+
+That bound decides which noise levels we can trust. What the approximation leaves out is
+worth at most \hpd{edges-start}{start_100_left_out_dof} degrees of freedom at
+\qty{100}{\percent} noise from every side, against \hpd{edges-start}{start_100_dof} that
+it holds. At \qty{30}{\percent} the bound is \hpd{edges-start}{start_30_left_out_dof}, and at
+\qty{3}{\percent} it is useless. We therefore read the posterior at \qty{30}{\percent} and
+\qty{100}{\percent}, and treat the lower levels as bounds. The Gauss--Newton products are
+computed in single precision, so we expect directions whose curvature falls below about
+$10^{-6}$ of the largest to be lost in round-off at any noise level.
+
+The approximation takes \hpn{edges-start}{start_product_seconds} seconds a product from
+every side, with 32 shots on \hpd{edges-start}{start_threads} threads, and
+\hpn[3]{edges-start}{start_seconds} seconds in all. From the top, with 8 shots on two
+threads, it takes \hpn{top}{start_product_seconds} seconds a product.
+
+\ifhessianposterior
+\begin{figure}[htb]
+  \centering
+  \begin{tikzpicture}
+    \begin{axis}[
+        width=0.8\linewidth, height=0.5\linewidth,
+        ymode=log, xmin=0, xmax=770, ymin=1e-8, ymax=1e4,
+        xlabel={Rank}, ylabel={Eigenvalue $\mu$ of $\tens{L}\T \tens{G} \tens{L}$},
+        legend pos=north east,
+      ]
+      \addplot[vrblue, solid, line width=0.9pt] table[x=rank, y=mu]
+        {\data/hessian/posterior-edges-start/spectrum-edges_start.csv};
+      \addlegendentry{Every side, start}
+      \ifhessianedgesfinal
+      \addplot[vrblue, densely dashed, line width=0.9pt] table[x=rank, y=mu]
+        {\data/hessian/posterior-edges-final/spectrum-edges_final.csv};
+      \addlegendentry{Every side, L-BFGS's model}
+      \fi
+      \addplot[vrorange, solid, line width=0.9pt] table[x=rank, y=mu]
+        {\data/hessian/posterior-top/spectrum-top_start.csv};
+      \addlegendentry{Top, start}
+      \addplot[vrorange, densely dashed, line width=0.9pt] table[x=rank, y=mu]
+        {\data/hessian/posterior-top/spectrum-top_final.csv};
+      \addlegendentry{Top, L-BFGS's model}
+      \addplot[vrblue, dotted, line width=0.7pt, forget plot] table[x=rank, y=mu]
+        {\data/hessian/posterior-edges-start/threshold-30.csv};
+      \addplot[vrorange, dotted, line width=0.7pt, forget plot] table[x=rank, y=mu]
+        {\data/hessian/posterior-top/threshold-30.csv};
+      \addplot[vrblue, dotted, line width=0.7pt, forget plot] table[x=rank, y=mu]
+        {\data/hessian/posterior-edges-start/threshold-100.csv};
+      \addplot[vrorange, dotted, line width=0.7pt, forget plot] table[x=rank, y=mu]
+        {\data/hessian/posterior-top/threshold-100.csv};
+    \end{axis}
+  \end{tikzpicture}
+  \caption{The spectrum of the prior-preconditioned Gauss--Newton Hessian on the disk, at
+    the homogeneous start and at the model L-BFGS reaches after 200 iterations at a contrast
+    of \qty{20}{\percent}. A direction counts as resolved where $\sigma^2 c \mu > 1$. The
+    dotted lines mark that threshold at \qty{30}{\percent} (lower) and \qty{100}{\percent}
+    noise (upper), each in its survey's colour. Eigenvalues below about $10^{-6}$ of the
+    largest are lost in the products' round-off. \source{hessian/posterior-edges-start}
+    \source{hessian/posterior-top}}
+  \label{fig:error-bars:spectrum}
+\end{figure}
+\fi
+
+\paragraph{What the data resolve.} The data resolve a few hundred of the
+\hpd{top}{start_unknowns} unknowns. From every side at the start, the number of degrees of
+freedom, $\sum_i \lambda_i / (1 + \lambda_i)$ with $\lambda_i = \sigma^2 c \mu_i$, is
+\hpd{edges-start}{start_30_dof} at \qty{30}{\percent} noise and
+\hpd{edges-start}{start_100_dof} at \qty{100}{\percent}. From the top it is
+\hpd{top}{start_30_dof} and \hpd{top}{start_100_dof}. \Cref{fig:error-bars:spectrum} shows
+why the counts differ so little. Both spectra fall by six to eight orders of magnitude over
+the first 256 ranks, and the thresholds cross them where they are steep.
+
+The eigenvectors say which parameter the data see first. From every side the largest is
+almost pure $\vs$, $\vp$ joins at rank \hpd{edges-start}{start_first_rank_vp}, and $\rho$
+makes up a tenth of the eigenvectors only from rank \hpd{edges-start}{start_first_rank_rho}.
+From the top every eigenvector mixes all three from the first. That is the cross-talk of
+\cref{sec:hessian:columns}, seen in the whole Hessian instead of one column.
+
+\newcommand{\hprow}[3]{#1 & \hpd{#2}{#3_30_dof} & \hpd{#2}{#3_100_dof}
+  & \hpn{#2}{#3_30_std_vp_target} & \hpn{#2}{#3_30_std_vs_target}
+  & \hpn{#2}{#3_30_std_rho_target} & \hpp{#2}{#3_30_corr_vp_vs_target}
+  & \hpp{#2}{#3_30_corr_vp_rho_target} & \hpp{#2}{#3_30_corr_vs_rho_target}}
+\begin{table}[htb]
+  \centering\small
+  \begin{tabular}{@{}lcccccccc@{}}
+    \toprule
+    & \multicolumn{2}{c}{Resolved} & \multicolumn{3}{c}{Standard deviation} &
+      \multicolumn{3}{c}{Correlation} \\
+    \cmidrule(lr){2-3} \cmidrule(lr){4-6} \cmidrule(l){7-9}
+    Case & \qty{30}{\percent} & \qty{100}{\percent} & $\vp$ & $\vs$ & $\rho$ &
+      $\vp$--$\vs$ & $\vp$--$\rho$ & $\vs$--$\rho$ \\
+    \midrule
+    \hprow{Every side, start}{edges-start}{start} \\
+    \hprow{Every side, L-BFGS's model}{edges-final}{final} \\
+    \hprow{Top, start}{top}{start} \\
+    \hprow{Top, L-BFGS's model}{top}{final} \\
+    \bottomrule
+  \end{tabular}
+  \caption{The linearised posterior on the disk: the degrees of freedom the data resolve at
+    \qty{30}{\percent} and \qty{100}{\percent} noise, and at \qty{30}{\percent} the
+    posterior's standard deviation over the prior's and the correlations between parameters
+    at the same node, both averaged over the nodes within \qty{200}{m} of the disk's centre.
+    \source{hessian/posterior-edges-start} \source{hessian/posterior-edges-final}
+    \source{hessian/posterior-top}}
+  \label{tab:error-bars:posterior}
+\end{table}
+
+\paragraph{Error bars and correlations.} \Cref{tab:error-bars:posterior} and
+\cref{fig:error-bars:posterior} hold the posterior at \qty{30}{\percent} noise. From every side
+the error bars at the disk are a few per cent of the prior's, and they are nearly uniform
+over the free square. The correlations are weak, the largest
+\hpp{edges-start}{start_30_corr_vp_vs_target} between $\vp$ and $\vs$.
+
+From the top at the
+start the error bars are half the prior's, and they grow with depth. There all three
+parameters correlate, $\vp$ with $\vs$ at \hpp{top}{start_30_corr_vp_vs_target}, $\vp$ with
+$\rho$ at \hpp{top}{start_30_corr_vp_rho_target}, and $\vs$ with $\rho$ at
+\hpp{top}{start_30_corr_vs_rho_target}. A change of $\rho$ the data cannot tell from a
+change of the velocities is exactly what makes $\rho$'s recovery unreliable.
+
+At L-BFGS's model from the top the error bars shrink, for $\vs$ from
+\hpn{top}{start_30_std_vs_target} to \hpn{top}{final_30_std_vs_target} of the prior's. The homogeneous start
+sends nothing back from the target except what the target itself scatters. Under a smooth
+prior that is almost invisible, since a reflection sees wavelengths of half the wave's. The
+model L-BFGS reaches has the disk in it, which scatters waves through the target on their
+way back up. This is an observation on one model, not a rule, though it says that error bars
+must be taken at the model they describe.
+
+\begin{figure}[htb]
+  \centering
+  % A row of the posterior: \posteriorrow{experiment}{case}{title}{first panel}{last panel},
+  % the last two for the bottom row's colour bars.
+  \newcommand{\posteriorrow}[5]{%
+    \nextgroupplot[title={#3: $\sigma_{\vs}$}, colormap name=viridis, point meta min=0,
+      point meta max=1, #4]
+    \addplot graphics[xmin=-405, xmax=405, ymin=-405, ymax=405]
+      {\data/hessian/posterior-#1/std-#2-30-vs.png};
+    \nextgroupplot[title={$\vp$--$\vs$}]
+    \addplot graphics[xmin=-405, xmax=405, ymin=-405, ymax=405]
+      {\data/hessian/posterior-#1/corr-#2-30-vp-vs.png};
+    \nextgroupplot[title={$\vp$--$\rho$}]
+    \addplot graphics[xmin=-405, xmax=405, ymin=-405, ymax=405]
+      {\data/hessian/posterior-#1/corr-#2-30-vp-rho.png};
+    \nextgroupplot[title={$\vs$--$\rho$}, #5]
+    \addplot graphics[xmin=-405, xmax=405, ymin=-405, ymax=405]
+      {\data/hessian/posterior-#1/corr-#2-30-vs-rho.png};}
+  \begin{tikzpicture}
+    \begin{groupplot}[
+        group style={group size=4 by 3, horizontal sep=0.2cm, vertical sep=0.8cm,
+          x descriptions at=edge bottom, y descriptions at=edge left},
+        xz section, width=0.29\linewidth,
+        xmin=-405, xmax=405, ymin=-405, ymax=405,
+        xtick={-300,0,300}, ytick={-300,0,300},
+        xlabel={$x - x_0$ (m)}, ylabel={$z - z_0$ (m)},
+        tick label style={font=\scriptsize}, title style={font=\footnotesize},
+        colormap name=vrdiverging, point meta min=-1, point meta max=1,
+        colorbar style={height=1.5mm, width=3cm,
+          axis equal image=false, tick label style={font=\scriptsize}},
+      ]
+      \posteriorrow{edges-start}{edges_start}{Every side, start}{}{}
+      \posteriorrow{top}{top_start}{Top, start}{}{}
+      \posteriorrow{top}{top_final}{Top, L-BFGS}%
+        {colorbar horizontal, colorbar style={xtick={0,0.5,1}, width=3cm, height=1.5mm,
+          axis equal image=false, scale only axis}}%
+        {colorbar horizontal, colorbar style={xtick={-1,0,1}, width=3cm, height=1.5mm,
+          axis equal image=false, scale only axis}}
+    \end{groupplot}
+  \end{tikzpicture}
+  \caption{The posterior at \qty{30}{\percent} noise, over the free square: the standard
+    deviation of $\vs$ over the prior's (first column, 0 to 1), and the correlations between
+    parameters at the same node ($-1$ to $1$). The disk's centre is at the origin, and the
+    top survey lies \qty{550}{m} above it. \source{hessian/posterior-edges-start}
+    \source{hessian/posterior-top}}
+  \label{fig:error-bars:posterior}
+\end{figure}
+
+\paragraph{The recovered disk, predicted.} The posterior also predicts what a Bayesian
+inversion recovers. For the truth's anomaly $\vect a$, linearised at the start, that is the
+resolution
+\begin{equation}
+  \label{eq:error-bars:resolution}
+  \tens{R} \vect a = \tens{C}\, c\, \tens{G} \vect a ,
+\end{equation}
+which we solve by conjugate gradients on exact products, preconditioned by the low-rank
+approximation. From every side at \qty{30}{\percent} noise it recovers the disk to errors of
+\hpp{edges-start}{start_30_resolved_target_vp_error} in $\vp$ and
+\hpp{edges-start}{start_30_resolved_target_vs_error} in $\vs$, with a cross-talk into $\rho$
+of \hpp{edges-start}{start_30_resolved_target_rho_crosstalk}. L-BFGS reached
+\hde{20_lbfgs_vp_error_at_budget}, \hde{20_lbfgs_vs_error_at_budget} and
+\hdeT{20_lbfgs_rho_crosstalk_at_budget}. From the top the prediction is
+\hpp{top}{start_30_resolved_target_vp_error}, \hpp{top}{start_30_resolved_target_vs_error}
+and \hpp{top}{start_30_resolved_target_rho_crosstalk}, against L-BFGS's
+\hdt{20_lbfgs_vp_error_at_budget}, \hdt{20_lbfgs_vs_error_at_budget} and
+\hdt{20_lbfgs_rho_crosstalk_at_budget}.
+
+So the posterior ranks the surveys as the inversions
+did, and it puts $\rho$'s cross-talk from the top within a factor of two before any
+inversion has run.
+
+The prediction is smoother than L-BFGS's model, since the prior allows nothing sharper than
+a wavelength, and so its errors from every side are larger. Below \qty{30}{\percent} noise it
+breaks down. From the top at \qty{1}{\percent} it returns vertical stripes, with an error in
+$\vp$ of \hpn{top}{start_1_resolved_target_vp_error} times the disk itself. A
+smooth model must then fit the disk's sharp reflections exactly, and the directions it needs
+are those whose curvature is round-off.
+
+\paragraph{Do the error bars hold?} At L-BFGS's model the inversion's error is far outside
+the error bars. From the top, at \qty{30}{\percent} noise, its rms over the disk is
+\hpn{top}{final_30_z_vs_target_rms} standard deviations for $\vs$ and
+\hpn{top}{final_30_z_rho_target_rms} for $\rho$, and still \hpn{top}{final_100_z_vs_target_rms}
+and \hpn{top}{final_100_z_rho_target_rms} at \qty{100}{\percent}. The test is unfair to the
+error bars, though. The disk's edge is all but impossible under a prior smoothed over
+\qty{80}{m}, so most of the error lies where the posterior has no say.
+
+The fair test inverts for a truth drawn from the prior itself. We draw it with a standard
+deviation of 0.04 and use the same in the prior, since at 0.1 the draw would put $\vp/\vs$
+below $\sqrt 2$ at some nodes. L-BFGS then runs 200 iterations from the homogeneous start,
+and we take the posterior at its model. \Cref{fig:error-bars:drawn} shows the truth, the error,
+and the error over the error bars from the top, and \cref{tab:error-bars:z} the error in
+standard deviations.
+
+Where the prior is right, the error bars at \qty{100}{\percent} noise fit the errors of $\vs$
+and $\rho$. From the top their rms over the target is
+\hpp{drawn-top}{drawn_100_z_vs_target_rms} and \hpp{drawn-top}{drawn_100_z_rho_target_rms}
+standard deviations, and \hpn{drawn-top}{drawn_100_z_vs_target_within_1} of the $\vs$ errors
+lie within one, against 0.68 for a Gaussian. The error of $\vp$ is
+\hpn{drawn-top}{drawn_100_z_vp_target_rms} standard deviations. It is the truth's broad
+$\vp$ anomaly, which L-BFGS barely touched, while part of it went into $\rho$.
+
+At lower noise the error bars shrink, the errors do not, and at \qty{3}{\percent} the
+errors are \hpn{drawn-top}{drawn_3_z_vs_target_rms} standard deviations for $\vs$. The error
+bars say what the data could pin down, and L-BFGS inverted data with no noise at all. After 200
+iterations L-BFGS has not reached the directions the data pin down only weakly, and there its
+error is still the truth's. So the error bars of an L-BFGS model must be read at a noise
+level that matches what the optimiser has resolved. Here that is about
+\qty{100}{\percent}, whatever the noise in the data.
+
+From every side the error bars hold. There L-BFGS all but reaches the drawn truth: its
+relative error is \hpn{drawn-edges}{drawn_model_target_vp_error} in $\vp$ and
+\hpn{drawn-edges}{drawn_model_target_vs_error} in $\vs$ over the target.
+
+At \qty{30}{\percent} noise the rms error there is \hpp{drawn-edges}{drawn_30_z_vs_target_rms}
+standard deviations for $\vs$ and \hpp{drawn-edges}{drawn_30_z_rho_target_rms} for $\rho$. At
+\qty{10}{\percent} it is \hpp{drawn-edges}{drawn_10_z_vs_target_rms} for $\vs$, with
+\hpn{drawn-edges}{drawn_10_z_vs_target_within_1} of the errors within one. Only over the whole
+free region at \qty{10}{\percent} does $\vs$ outgrow its error bars, with an rms of
+\hpp{drawn-edges}{drawn_10_z_vs_free_rms}. That is a level where the approximation leaves out
+up to \hpd{drawn-edges}{drawn_10_left_out_dof} degrees of freedom.
+
+So the error bars bound
+the error of an inversion that has converged. For one that has not, they say only what the
+data could pin down.
+
+\newcommand{\hzrow}[4]{#1 & \hpp{#2}{#3_30_z_vp_target_rms} & \hpp{#2}{#3_30_z_vs_target_rms}
+  & \hpp{#2}{#3_30_z_rho_target_rms} & \hpp{#2}{#3_100_z_vp_target_rms}
+  & \hpp{#2}{#3_100_z_vs_target_rms} & \hpp{#2}{#3_100_z_rho_target_rms}
+  & \hpp{#2}{#3_100_z_vs_target_within_1}}
+\begin{table}[htb]
+  \centering\small
+  \begin{tabular}{@{}lccccccc@{}}
+    \toprule
+    & \multicolumn{3}{c}{\qty{30}{\percent} noise} & \multicolumn{4}{c}{\qty{100}{\percent} noise} \\
+    \cmidrule(lr){2-4} \cmidrule(l){5-8}
+    Truth & $\vp$ & $\vs$ & $\rho$ & $\vp$ & $\vs$ & $\rho$ & $\vs$ within 1 \\
+    \midrule
+    \hzrow{Disk, every side}{edges-final}{final}{} \\
+    \hzrow{Drawn, every side}{drawn-edges}{drawn}{} \\
+    \hzrow{Disk, top}{top}{final}{} \\
+    \hzrow{Drawn, top}{drawn-top}{drawn}{} \\
+    \bottomrule
+  \end{tabular}
+  \caption{L-BFGS's error after 200 iterations in units of the posterior's standard deviation
+    at its model: the rms over the nodes within \qty{200}{m} of the centre, and the share of
+    $\vs$'s errors within one standard deviation (0.68 for a Gaussian). The disk has a
+    contrast of \qty{20}{\percent} under a prior of 0.1. The drawn truths come from their
+    prior, of 0.04. \source{hessian/posterior-edges-final} \source{hessian/posterior-drawn-edges}
+    \source{hessian/posterior-top} \source{hessian/posterior-drawn-top}}
+  \label{tab:error-bars:z}
+\end{table}
+
+% The error over the error bars, once the experiment has made it; before, the error bars.
+\newif\ifdrawnz
+\IfFileExists{\data/hessian/posterior-drawn-top/z-top_drawn-100-vp.png}{\drawnztrue}{\drawnzfalse}
+\begin{figure}[htb]
+  \centering
+  % A panel of the drawn truth's maps: \drawnpanel{png}{title}{options}.
+  \newcommand{\drawnpanel}[3]{%
+    \nextgroupplot[title={#2}, #3]
+    \addplot graphics[xmin=-405, xmax=405, ymin=-405, ymax=405]
+      {\data/hessian/posterior-drawn-top/#1.png};}
+  \begin{tikzpicture}
+    \begin{groupplot}[
+        group style={group size=3 by 3, horizontal sep=0.3cm, vertical sep=1.1cm,
+          x descriptions at=edge bottom, y descriptions at=edge left},
+        xz section, width=0.36\linewidth,
+        xmin=-405, xmax=405, ymin=-405, ymax=405,
+        xtick={-300,0,300}, ytick={-300,0,300},
+        xlabel={$x - x_0$ (m)}, ylabel={$z - z_0$ (m)},
+        tick label style={font=\scriptsize}, title style={font=\footnotesize},
+        colorbar style={width=2mm, axis equal image=false, y dir=normal,
+          tick label style={font=\scriptsize}},
+      ]
+      \drawnpanel{truth-top_drawn-vp}{Truth, $\vp$}{}
+      \drawnpanel{truth-top_drawn-vs}{Truth, $\vs$}{}
+      \drawnpanel{truth-top_drawn-rho}{Truth, $\rho$}{colorbar, colormap name=vrdiverging,
+        point meta min=-2.5, point meta max=2.5, colorbar style={ytick={-2,0,2}}}
+      \drawnpanel{error-top_drawn-vp}{Error, $\vp$}{}
+      \drawnpanel{error-top_drawn-vs}{Error, $\vs$}{}
+      \drawnpanel{error-top_drawn-rho}{Error, $\rho$}{colorbar, colormap name=vrdiverging,
+        point meta min=-2.5, point meta max=2.5, colorbar style={ytick={-2,0,2}}}
+      \ifdrawnz
+        \drawnpanel{z-top_drawn-100-vp}{Error over error bar, $\vp$}{}
+        \drawnpanel{z-top_drawn-100-vs}{Error over error bar, $\vs$}{}
+        \drawnpanel{z-top_drawn-100-rho}{Error over error bar, $\rho$}{colorbar,
+          colormap name=vrdiverging, point meta min=-3, point meta max=3,
+          colorbar style={ytick={-3,-1,1,3}}}
+      \else
+        \drawnpanel{std-top_drawn-100-vp}{Error bar, $\vp$}{}
+        \drawnpanel{std-top_drawn-100-vs}{Error bar, $\vs$}{}
+        \drawnpanel{std-top_drawn-100-rho}{Error bar, $\rho$}{colorbar, colormap name=viridis,
+          point meta min=0, point meta max=1, colorbar style={ytick={0,0.5,1}}}
+      \fi
+    \end{groupplot}
+  \end{tikzpicture}
+  \caption{How far L-BFGS's error lies outside its error bars, for a truth drawn from the
+    prior and the survey on top. First row: the truth. Second row: L-BFGS's error after 200
+    iterations, its model less the truth. Both are relative changes in units of the prior's
+    standard deviation, 0.04. Third row: \ifdrawnz that error over the posterior's standard
+    deviation at \qty{100}{\percent} noise, so the error bars hold where it lies within
+    $\pm 1$. For $\vs$ and $\rho$ it mostly does, with an rms over the target of
+    \hpp{drawn-top}{drawn_100_z_vs_target_rms} and \hpp{drawn-top}{drawn_100_z_rho_target_rms}
+    (\cref{tab:error-bars:z}). The error of $\vp$ is most of the truth's broad anomaly, which
+    L-BFGS barely touched, and its rms is \hpn{drawn-top}{drawn_100_z_vp_target_rms}.\else the posterior's standard deviation at
+    \qty{100}{\percent} noise over the prior's.\fi\ \source{hessian/posterior-drawn-top}}
+  \label{fig:error-bars:drawn}
+\end{figure}
+
+\paragraph{The second-order part.} From the top, the full Hessian's curvature is
+Gauss--Newton's to within \qty{1}{\percent} along the first eight eigenvectors at the start.
+At L-BFGS's model it is so along all 16 we tried. From every side at the start it is not. Along the first eigenvector the full
+curvature is \hpp{edges-start}{start_curvature_ratio_first} of Gauss--Newton's, and over the
+16 directions we tried it lies between \hpp{edges-start}{start_curvature_ratio_min} and
+\hpp{edges-start}{start_curvature_ratio_max} of it.
+
+Waves that pass through a disk of
+\qty{20}{\percent} contrast leave a large residual, and that residual is what the
+second-order part correlates. A posterior from Gauss--Newton there describes a quadratic
+that the misfit does not follow. At L-BFGS's model the residual is gone, and the ratio of
+the two curvatures lies between
+\valnum[round-mode=places,round-precision=4]{hessian/posterior-edges-final/final_curvature_ratio_min}
+and
+\valnum[round-mode=places,round-precision=4]{hessian/posterior-edges-final/final_curvature_ratio_max}
+along all 16 directions. That is one more
+reason to take error bars at the final model.
+
+\paragraph{The cost.} The error bars cost \hpd{edges-start}{start_rank} Gauss--Newton
+products from every side, each worth \hde{cost_gauss_newton_gradients} gradients
+(\cref{sec:hessian:setup}). That is about five times the work of the 200 L-BFGS iterations
+that made the model. The number of products grows with the number of directions the data
+resolve, roughly as the area over the square of the prior's correlation length. The central
+part of Marmousi2 would resolve of the order of ten thousand directions, and need several
+times as many products. There the posterior has to be local instead, read
+from the Hessian between chosen nodes (\cref{sec:hessian:between-nodes}) or from a few
+columns, as in \cref{sec:hessian:columns}.
+
+\FloatBarrier
+\subsection{Error bars by depth on LOH.1}
+\label{sec:error-bars:loh1}
+
+\newif\ifhessianloh
+\IfFileExists{\data/hessian/posterior-loh1/profile-30.csv}{\hessianlohtrue}{\hessianlohfalse}
+% A value of LOH.1's profiles to two decimals: \hlp{30}{1500}{std_vs} is the noise in per cent,
+% a depth in metres (a multiple of 50) and a column of profile-<noise>.csv.
+\newcommand{\hlp}[3]{\ifhessianloh
+  \pgfplotstableread{\data/hessian/posterior-loh1/profile-#1.csv}\hlptable
+  \edef\hlprow{\the\numexpr#2/50\relax}%
+  \pgfplotstablegetelem{\hlprow}{#3}\of\hlptable
+  \num[round-mode=places,round-precision=2]{\pgfplotsretval}%
+  \else\missing{hessian/posterior-loh1/profile-#1}\fi}
+% A value of LOH.1's posterior as it stands, for the plots: 1 where it is missing.
+\newcommand{\hlraw}[1]{\ifcsname vr@val@hessian/posterior-loh1/#1\endcsname
+  \csname vr@val@hessian/posterior-loh1/#1\endcsname\else 1\fi}
+
+Under a free surface the error bars grow with depth, and they change at the interface. In
+LOH.1's layer the data pin $\vs$ down to \hlp{30}{300}{std_vs} of the prior's standard
+deviation at \qty{300}{m}, at \qty{30}{\percent} noise. At \qty{2.4}{km} in the half-space it
+is \hlp{30}{2400}{std_vs}. Below the interface $\vp$ and $\rho$ begin to trade, which they
+never did in the layer.
+
+The disk lacks three things an earth has: a free surface, a survey on it, and layers. LOH.1
+has all three (\cref{sec:benchmarks:loh1}). We take the posterior of
+\cref{sec:error-bars:posterior} on a 2D section of it, at the true model. No inversion comes
+first, the residual is zero, and the Hessian is Gauss--Newton's exactly.
+
+\paragraph{The section and its survey.} A layer \qty{1}{km} thick, with
+$\vp = \qty{4000}{m/s}$, $\vs = \qty{2000}{m/s}$ and $\rho = \qty{2600}{kg/m^3}$, lies over a
+half-space of \qty{6000}{m/s}, \qty{3464}{m/s} and \qty{2700}{kg/m^3}. Sixteen vertical forces
+on the free surface, \qty{500}{m} apart, are recorded in $v_x$ and $v_z$ every \qty{100}{m}
+between the outermost. The wavelet peaks at \qty{3}{Hz}, the record lasts \qty{4}{s}, and the
+grid's spacing is \qty{50}{m}.
+
+The free nodes are the whole section inside the absorbing layers, \qty{8}{km} across and
+\qty{3}{km} deep, with \hpd{loh1}{unknowns} unknowns. The prior is the disk's, scaled to the
+wavelength. Its Gaussian has a width of \qty{300}{m}, so its correlation falls to $1/e$ at
+\qty{600}{m}, against a shortest S wavelength of \qty{267}{m} in the layer. The data's band
+reaches \qty{7.5}{Hz}, and $\sigma = 0.1$ as before.
+
+\paragraph{Which noise levels hold.} Here only \qty{100}{\percent} noise is firm. The
+approximation stopped at its cap of \hpd{loh1}{rank} products. At \qty{100}{\percent} it holds
+\hpd{loh1}{100_dof} degrees of freedom and leaves out at most \hpd{loh1}{100_left_out_dof}.
+At \qty{30}{\percent} it holds \hpd{loh1}{30_dof} and leaves out at most
+\hpd{loh1}{30_left_out_dof}.
+
+The threshold at \qty{30}{\percent} also lies below a millionth of the largest eigenvalue
+(\cref{fig:error-bars:loh1-profiles}), where we expect the products' round-off to begin. So at
+\qty{30}{\percent} the error bars err large, and the correlations are a sketch. Below that
+the approximation, not the data, sets the numbers. The profiles at \qty{1}{\percent} and
+\qty{3}{\percent} differ by little more than a tenth. The data alone would shrink them up to
+$\sqrt 3$ times.
+
+\ifhessianloh
+\begin{figure}[htb]
+  \centering
+  \begin{tikzpicture}
+    \begin{groupplot}[
+        group style={group size=2 by 1, horizontal sep=0.4cm, y descriptions at=edge left},
+        width=0.36\linewidth, height=0.5\linewidth, y dir=reverse,
+        ymin=0, ymax=3000, ylabel={Depth (m)},
+        tick label style={font=\scriptsize}, legend style={font=\scriptsize},
+      ]
+      \nextgroupplot[xmin=0, xmax=1, xlabel={$\sigma_{\mathrm{post}} / \sigma$},
+        legend pos=south west]
+      \addplot[vrblue, solid, line width=0.9pt] table[x=std_vp, y=depth]
+        {\data/hessian/posterior-loh1/profile-30.csv};
+      \addlegendentry{$\vp$}
+      \addplot[vrorange, solid, line width=0.9pt] table[x=std_vs, y=depth]
+        {\data/hessian/posterior-loh1/profile-30.csv};
+      \addlegendentry{$\vs$}
+      \addplot[vrgreen, solid, line width=0.9pt] table[x=std_rho, y=depth]
+        {\data/hessian/posterior-loh1/profile-30.csv};
+      \addlegendentry{$\rho$}
+      \addplot[vrblue, densely dashed, line width=0.7pt, forget plot] table[x=std_vp, y=depth]
+        {\data/hessian/posterior-loh1/profile-100.csv};
+      \addplot[vrorange, densely dashed, line width=0.7pt, forget plot] table[x=std_vs, y=depth]
+        {\data/hessian/posterior-loh1/profile-100.csv};
+      \addplot[vrgreen, densely dashed, line width=0.7pt, forget plot] table[x=std_rho, y=depth]
+        {\data/hessian/posterior-loh1/profile-100.csv};
+      \addplot[gray, thin, forget plot] coordinates {(0,1000) (1,1000)};
+      \nextgroupplot[xmin=-1, xmax=1, xlabel={Correlation}, legend pos=north east]
+      \addplot[vrblue, solid, line width=0.9pt] table[x=corr_vp_vs, y=depth]
+        {\data/hessian/posterior-loh1/profile-30.csv};
+      \addlegendentry{$\vp$--$\vs$}
+      \addplot[vrorange, solid, line width=0.9pt] table[x=corr_vp_rho, y=depth]
+        {\data/hessian/posterior-loh1/profile-30.csv};
+      \addlegendentry{$\vp$--$\rho$}
+      \addplot[vrgreen, solid, line width=0.9pt] table[x=corr_vs_rho, y=depth]
+        {\data/hessian/posterior-loh1/profile-30.csv};
+      \addlegendentry{$\vs$--$\rho$}
+      \addplot[vrblue, densely dashed, line width=0.7pt, forget plot]
+        table[x=corr_vp_vs, y=depth] {\data/hessian/posterior-loh1/profile-100.csv};
+      \addplot[vrorange, densely dashed, line width=0.7pt, forget plot]
+        table[x=corr_vp_rho, y=depth] {\data/hessian/posterior-loh1/profile-100.csv};
+      \addplot[vrgreen, densely dashed, line width=0.7pt, forget plot]
+        table[x=corr_vs_rho, y=depth] {\data/hessian/posterior-loh1/profile-100.csv};
+      \addplot[gray, thin, forget plot] coordinates {(-1,1000) (1,1000)};
+      \addplot[gray, thin, forget plot] coordinates {(0,0) (0,3000)};
+    \end{groupplot}
+  \end{tikzpicture}\\[1ex]
+  \begin{tikzpicture}
+    \begin{axis}[
+        width=0.7\linewidth, height=0.32\linewidth,
+        ymode=log, xmin=0, xmax=770, ymin=1e-8, ymax=1e4,
+        xlabel={Rank}, ylabel={Eigenvalue $\mu$},
+        tick label style={font=\scriptsize},
+      ]
+      \addplot[vrblue, solid, line width=0.9pt] table[x=rank, y=mu]
+        {\data/hessian/posterior-loh1/spectrum.csv};
+      \addplot[vrblue, dotted, line width=0.7pt, domain=0:770, samples=2]
+        {\hlraw{threshold_30}};
+      \addplot[vrblue, dotted, line width=0.7pt, domain=0:770, samples=2]
+        {\hlraw{threshold_100}};
+    \end{axis}
+  \end{tikzpicture}
+  \caption{LOH.1's posterior at the true model, averaged over the middle \qty{4}{km} of the
+    section. Top left: the posterior's standard deviation over the prior's, by depth. Top right: the
+    correlations between parameters at a node. Solid lines are at \qty{30}{\percent} noise and
+    dashed ones at \qty{100}{\percent}. The grey line marks the interface. Below: the spectrum
+    of $\tens{L}\T \tens{G} \tens{L}$, with the thresholds $\sigma^2 c \mu = 1$ at
+    \qty{30}{\percent} (lower) and \qty{100}{\percent} noise (upper) dotted.
+    \source{hessian/posterior-loh1}}
+  \label{fig:error-bars:loh1-profiles}
+\end{figure}
+\fi
+
+\paragraph{Error bars by depth.} \Cref{fig:error-bars:loh1-profiles} shows the error bars by
+depth and \cref{fig:error-bars:loh1-maps} over the section. In the layer, at \qty{300}{m} and
+\qty{30}{\percent} noise, they are \hlp{30}{300}{std_vp} of the prior's for $\vp$,
+\hlp{30}{300}{std_vs} for $\vs$ and \hlp{30}{300}{std_rho} for $\rho$. Toward the interface
+$\rho$'s grows to \hlp{30}{900}{std_rho}, while the velocities' stay small.
+
+Below the interface all three grow. At \qty{1.5}{km} they are \hlp{30}{1500}{std_vp},
+\hlp{30}{1500}{std_vs} and \hlp{30}{1500}{std_rho}, and at \qty{2.4}{km}
+\hlp{30}{2400}{std_vp}, \hlp{30}{2400}{std_vs} and \hlp{30}{2400}{std_rho}. At
+\qty{100}{\percent} noise the shape is the same, with $\vs$ at \hlp{100}{300}{std_vs} at
+\qty{300}{m} and \hlp{100}{2400}{std_vs} at \qty{2.4}{km}.
+
+$\vs$ is the best resolved at every depth. The largest eigenvectors are almost pure $\vs$
+near the surface, the share of the surface waves (\cref{fig:error-bars:loh1-eigen}). $\vp$ joins
+within the first twenty, and from about the thirtieth all three mix. Toward the bottom
+corners, beyond the survey's reach, the error bars approach the prior's.
+
+\ifhessianloh
+\begin{figure}[htb]
+  \centering
+  % A row of the maps: \lohmaprow{p}{its title}{the correlation}{its title}{options}{options}.
+  \newcommand{\lohmaprow}[6]{%
+    \nextgroupplot[title={$\sigma_{#2}$}, colormap name=viridis, point meta min=0,
+      point meta max=1, #5]
+    \addplot graphics[xmin=-4025, xmax=4025, ymin=-25, ymax=3025]
+      {\data/hessian/posterior-loh1/std-#1.png};
+    \nextgroupplot[title={#4}, #6]
+    \addplot graphics[xmin=-4025, xmax=4025, ymin=-25, ymax=3025]
+      {\data/hessian/posterior-loh1/corr-#3.png};}
+  \begin{tikzpicture}
+    \begin{groupplot}[
+        group style={group size=2 by 3, horizontal sep=0.3cm, vertical sep=0.7cm,
+          x descriptions at=edge bottom, y descriptions at=edge left},
+        xz section, width=0.5\linewidth,
+        xmin=-4000, xmax=4000, ymin=0, ymax=3000,
+        xtick={-3000,0,3000}, ytick={0,1000,2000,3000},
+        xlabel={$x$ (m)}, ylabel={$z$ (m)},
+        tick label style={font=\scriptsize}, title style={font=\footnotesize},
+        colormap name=vrdiverging, point meta min=-1, point meta max=1,
+      ]
+      \lohmaprow{vp}{\vp}{vp-vs}{$\vp$--$\vs$}{}{}
+      \lohmaprow{vs}{\vs}{vp-rho}{$\vp$--$\rho$}{}{}
+      \lohmaprow{rho}{\rho}{vs-rho}{$\vs$--$\rho$}%
+        {colorbar horizontal, colorbar style={xtick={0,0.5,1}, width=4cm, height=1.5mm,
+          axis equal image=false, scale only axis, tick label style={font=\scriptsize}}}%
+        {colorbar horizontal, colorbar style={xtick={-1,0,1}, width=4cm, height=1.5mm,
+          axis equal image=false, scale only axis, tick label style={font=\scriptsize}}}
+    \end{groupplot}
+  \end{tikzpicture}
+  \caption{LOH.1's posterior at \qty{30}{\percent} noise over the section inside the
+    absorbing layers: the standard deviation of each parameter over the prior's (left, 0 to
+    1), and the correlations between parameters at a node (right, $-1$ to $1$). The sources
+    lie on the surface from $x = \qty{-3750}{m}$ to \qty{3750}{m}, and the interface is at
+    \qty{1}{km}. \source{hessian/posterior-loh1}}
+  \label{fig:error-bars:loh1-maps}
+\end{figure}
+\fi
+
+\paragraph{Cross-talk by depth.} In the layer the parameters barely correlate at a node, by
+at most a third. Just below the interface $\vp$ and $\vs$ correlate at
+\hlp{30}{1200}{corr_vp_vs} at \qty{30}{\percent} noise. Deeper, $\vp$ and $\rho$
+anticorrelate, at \hlp{30}{2400}{corr_vp_rho} at \qty{2.4}{km}.
+
+An anticorrelation says the data see least a change of $\vp$ and $\rho$ in opposite senses.
+Such a change leaves the P impedance $\rho\vp$ as it was, and the impedance is what a
+reflection measures. Likewise the data see least a change of $\vp$ and $\vs$ in the same
+sense. At lower noise the correlations strengthen, but there the approximation sets them.
+
+\paragraph{A smooth change at depth.} The posterior's mean says how much of a change the data
+recover, and where else it shows. We take a change of one parameter, shaped as the prior's
+correlation at the middle of the section, and read its image $\tens{R}\vect a$ of
+\eqref{eq:error-bars:resolution} off the approximation exactly. \Cref{fig:error-bars:loh1-blobs}
+shows the images at \qty{2.5}{km}.
+
+At \qty{30}{\percent} noise a change at \qty{500}{m} returns whole:
+\hpp{loh1}{30_blob_500_vp_vp} of $\vp$'s, \hpp{loh1}{30_blob_500_vs_vs} of $\vs$'s and
+\hpp{loh1}{30_blob_500_rho_rho} of $\rho$'s, with less than \qty{1}{\percent} in the others.
+At \qty{1.5}{km} $\vp$ returns \hpp{loh1}{30_blob_1500_vp_vp} and $\rho$
+\hpp{loh1}{30_blob_1500_rho_rho}, and they show \hpp{loh1}{30_blob_1500_vp_rho} and
+\hpp{loh1}{30_blob_1500_rho_vp} of themselves in each other.
+
+At \qty{2.5}{km} $\vp$ returns \hpp{loh1}{30_blob_2500_vp_vp}, $\vs$
+\hpp{loh1}{30_blob_2500_vs_vs} and $\rho$ \hpp{loh1}{30_blob_2500_rho_rho}. There a change of
+$\vp$ shows \hpp{loh1}{30_blob_2500_vp_rho} of itself in $\rho$, and one of $\rho$
+\hpp{loh1}{30_blob_2500_rho_vp} in $\vp$. A change of $\vp$ also shows in $\vs$, at
+\hpp{loh1}{30_blob_2500_vp_vs}. At \qty{100}{\percent}
+noise about half or less returns: \hpp{loh1}{100_blob_2500_vp_vp},
+\hpp{loh1}{100_blob_2500_vs_vs} and \hpp{loh1}{100_blob_2500_rho_rho}.
+
+So seen from the surface of a layered earth, the cross-talk that matters is between $\vp$
+and $\rho$ under the interface. On the disk it was between $\vs$ and $\rho$
+(\cref{sec:hessian:columns}). Here a change of $\vs$ shows only
+\hpp{loh1}{30_blob_2500_vs_rho} of itself in $\rho$ at \qty{2.5}{km}.
+
+\ifhessianloh
+\begin{figure}[htb]
+  \centering
+  % One image: \lohblob{p}{q}{title}{options}.
+  \newcommand{\lohblob}[4]{%
+    \nextgroupplot[title={#3}, #4]
+    \addplot graphics[xmin=-4025, xmax=4025, ymin=-25, ymax=3025]
+      {\data/hessian/posterior-loh1/blob-2500-#1-#2.png};}
+  \begin{tikzpicture}
+    \begin{groupplot}[
+        group style={group size=3 by 3, horizontal sep=0.25cm, vertical sep=0.7cm,
+          x descriptions at=edge bottom, y descriptions at=edge left},
+        xz section, width=0.36\linewidth,
+        xmin=-2000, xmax=2000, ymin=1000, ymax=3000,
+        xtick={-1000,0,1000}, ytick={1000,2000,3000},
+        xlabel={$x$ (m)}, ylabel={$z$ (m)},
+        tick label style={font=\scriptsize}, title style={font=\footnotesize},
+        colormap name=vrdiverging, point meta min=-1, point meta max=1,
+      ]
+      \lohblob{vp}{vp}{$\vp$ into $\vp$}{}
+      \lohblob{vp}{vs}{$\vp$ into $\vs$}{}
+      \lohblob{vp}{rho}{$\vp$ into $\rho$}{}
+      \lohblob{vs}{vp}{$\vs$ into $\vp$}{}
+      \lohblob{vs}{vs}{$\vs$ into $\vs$}{}
+      \lohblob{vs}{rho}{$\vs$ into $\rho$}{}
+      \lohblob{rho}{vp}{$\rho$ into $\vp$}{}
+      \lohblob{rho}{vs}{$\rho$ into $\vs$}{}
+      \lohblob{rho}{rho}{$\rho$ into $\rho$}{colorbar, colorbar style={width=2mm,
+        axis equal image=false, y dir=normal, ytick={-1,0,1},
+        tick label style={font=\scriptsize}}}
+    \end{groupplot}
+  \end{tikzpicture}
+  \caption{What the posterior's mean recovers of a smooth change at \qty{2.5}{km} depth in
+    LOH.1, at \qty{30}{\percent} noise. Each row is a change of one parameter, shaped as the
+    prior's correlation, and each column its image in a parameter, over the change's peak.
+    \source{hessian/posterior-loh1}}
+  \label{fig:error-bars:loh1-blobs}
+\end{figure}
+
+\begin{figure}[htb]
+  \centering
+  \begin{tikzpicture}
+    \begin{groupplot}[
+        group style={group size=2 by 2, horizontal sep=0.3cm, vertical sep=0.7cm,
+          x descriptions at=edge bottom, y descriptions at=edge left},
+        xz section, width=0.5\linewidth,
+        xmin=-4000, xmax=4000, ymin=0, ymax=3000,
+        xtick={-3000,0,3000}, ytick={0,1000,2000,3000},
+        xlabel={$x$ (m)}, ylabel={$z$ (m)},
+        tick label style={font=\scriptsize}, title style={font=\footnotesize},
+        colormap name=vrdiverging, point meta min=-1, point meta max=1,
+      ]
+      \nextgroupplot[title={First}]
+      \addplot graphics[xmin=-4025, xmax=4025, ymin=-25, ymax=3025]
+        {\data/hessian/posterior-loh1/eigen-1-vs.png};
+      \nextgroupplot[title={Second}]
+      \addplot graphics[xmin=-4025, xmax=4025, ymin=-25, ymax=3025]
+        {\data/hessian/posterior-loh1/eigen-2-vs.png};
+      \nextgroupplot[title={Third}]
+      \addplot graphics[xmin=-4025, xmax=4025, ymin=-25, ymax=3025]
+        {\data/hessian/posterior-loh1/eigen-3-vs.png};
+      \nextgroupplot[title={Fourth}]
+      \addplot graphics[xmin=-4025, xmax=4025, ymin=-25, ymax=3025]
+        {\data/hessian/posterior-loh1/eigen-4-vs.png};
+    \end{groupplot}
+  \end{tikzpicture}
+  \caption{The first four eigenvectors of LOH.1's $\tens{L}\T \tens{G} \tens{L}$ in $\vs$, each
+    over its largest magnitude in any parameter ($-1$ to $1$). They lie in the layer, where the
+    surface waves run, and hold almost nothing in $\vp$ or $\rho$.
+    \source{hessian/posterior-loh1}}
+  \label{fig:error-bars:loh1-eigen}
+\end{figure}
+\fi
+
+\paragraph{The cost.} The \hpd{loh1}{rank} products took \hpn[3]{loh1}{products_seconds}
+seconds on a GTX 1080, four at a time, or \hpn{loh1}{product_seconds} seconds a product of
+16 shots. These are the error bars of the true model, though. With no inversion's error to
+test them against, they say what the survey could resolve, not what an inversion did.
+
+\paragraph{Local error bars.} A window's error bars need a halo of about \qty{1}{km} around
+it, nearly two of the prior's correlation lengths. With it they lie between
+\hpp{local}{d1500_h1000_100_ratio_rho} and \hpp{local}{d500_h1000_100_ratio_vs} of the whole
+section's, at every depth we tried and \qty{100}{\percent} noise
+(\cref{tab:error-bars:local}). Without it they are off by up to half, in either direction.
+
+On Marmousi2 or Gullfaks the whole posterior is out of reach, so we free only a window and a
+halo around it. The window is \qty{500}{m} square, at a depth of \qty{0.5}{km},
+\qty{1.5}{km} or \qty{2.5}{km} in the section's middle. The rest of the section is held at the
+truth. Each product still runs over the whole section, so a window saves products, not the
+cost of each.
+
+The window alone errs both ways. At \qty{0.5}{km} its error bars for $\vp$ and $\vs$ are
+\hpp{local}{d500_h0_100_ratio_vp} and \hpp{local}{d500_h0_100_ratio_vs} times the whole's, and
+for $\rho$ \hpp{local}{d500_h0_100_ratio_rho} times. They are too wide where the prior ties the
+window to neighbours the data pin down, a tie the window alone loses. They are too narrow where
+neighbours held at the truth can no longer take up part of a change.
+
+A halo of \qty{500}{m} is not enough. At \qty{1.5}{km} it overshoots to
+\hpp{local}{d1500_h500_100_ratio_vp} for $\vp$, where the window alone gave
+\hpp{local}{d1500_h0_100_ratio_vp}. Deep down the halo matters less, since the data resolve
+little there. At \qty{2.5}{km} the window alone gives \hpp{local}{d2500_h0_100_ratio_vp} for
+$\vp$, and the \qty{1}{km} halo \hpp{local}{d2500_h1000_100_ratio_vp}.
+
+Both approximations leave directions out, and both err large. With its \qty{1}{km} halo at
+\qty{0.5}{km}, the window's approximation holds \hpd{local}{d500_h1000_100_dof} degrees of
+freedom and leaves out at most \hpd{local}{d500_h1000_100_left_out_dof}. So the last tenth of
+the gap is uncertain. A window with its halo took \hpd{local}{d1500_h1000_rank} products,
+against the whole section's \hpd{loh1}{rank} and more.
+
+\newcommand{\hlrow}[3]{#1 & #2 & \hpd{local}{d#1_h#2_free_nodes} & \hpd{local}{d#1_h#2_100_dof}
+  & \hpp{local}{d#1_h#2_100_ratio_vp} & \hpp{local}{d#1_h#2_100_ratio_vs}
+  & \hpp{local}{d#1_h#2_100_ratio_rho} & \hpp{local}{d#1_h#2_30_ratio_vs}}
+\begin{table}[htb]
+  \centering\small
+  \begin{tabular}{@{}rrrrcccc@{}}
+    \toprule
+    & & & & \multicolumn{3}{c}{\qty{100}{\percent} noise} & \qty{30}{\percent} \\
+    \cmidrule(lr){5-7} \cmidrule(l){8-8}
+    Depth (m) & Halo (m) & Free nodes & Resolved & $\vp$ & $\vs$ & $\rho$ & $\vs$ \\
+    \midrule
+    \hlrow{500}{0}{} \\ \hlrow{500}{500}{} \\ \hlrow{500}{1000}{} \\
+    \midrule
+    \hlrow{1500}{0}{} \\ \hlrow{1500}{500}{} \\ \hlrow{1500}{1000}{} \\
+    \midrule
+    \hlrow{2500}{0}{} \\ \hlrow{2500}{500}{} \\ \hlrow{2500}{1000}{} \\
+    \bottomrule
+  \end{tabular}
+  \caption{Local error bars on LOH.1's section: a \qty{500}{m} window and a halo free, the
+    rest held at the truth. The window's mean standard deviation over the whole section's at
+    the same depths, and the degrees of freedom the local posterior resolves. The prior's
+    correlation falls to $1/e$ at \qty{600}{m}. \source{hessian/posterior-local}}
+  \label{tab:error-bars:local}
+\end{table}
+\ifhessianloh\else
+The experiment's data are not in this build, so its figures are left out.
+\fi
+
+\subsection{Local error bars on Marmousi2 and Gullfaks}
+\label{sec:error-bars:sections}
+
+\newif\ifhessiansections
+\IfFileExists{\data/hessian/posterior-marmousi2/profile-750-1000.csv}{%
+  \IfFileExists{\data/hessian/posterior-gullfaks/profile-750-1000.csv}{\hessiansectionstrue}%
+  {\hessiansectionsfalse}}{\hessiansectionsfalse}
+% A value of the sections' experiments to one decimal, \hspo{marmousi2}{d750_h0_100_dof}, and
+% a percentage to two significant figures, \hspct{gullfaks}{100_wider_change_percent}.
+\providecommand{\hspo}[2]{\valnum[round-mode=places,round-precision=1]{hessian/posterior-#1/#2}}
+\providecommand{\hspct}[2]{\valqty[round-mode=figures,round-precision=2]{hessian/posterior-#1/#2}{\percent}}
+
+On Marmousi2 and Gullfaks the data resolve less with depth, and density's error bar needs the
+halo most. At \qty{750}{m} a \qty{500}{m} window alone gives $\rho$
+\hpp{marmousi2}{d750_100_alone_over_halo_rho} of the error bar it has with a \qty{1}{km} halo
+on Marmousi2, and \hpp{gullfaks}{d750_100_alone_over_halo_rho} on Gullfaks. A halo of
+\qty{1.5}{km} then moves the error bars by at most \hspct{marmousi2}{100_wider_change_percent}
+and \hspct{gullfaks}{100_wider_change_percent}. So LOH.1's halo of \qty{1}{km} holds on both.
+
+On these sections the whole posterior is out of reach. Marmousi2's is its central
+\qty{6}{km} on a \valqty{hessian/posterior-marmousi2/spacing}{m} grid, with
+\hpd{marmousi2}{shots} shots into \hpd{marmousi2}{receivers} receivers on the seabed.
+Gullfaks's is on a \valqty{hessian/posterior-gullfaks/spacing}{m} grid, with
+\hpd{gullfaks}{shots} shots into \hpd{gullfaks}{receivers} receivers. Both are taken at the
+true model, as LOH.1 was.
+
+A \qty{500}{m} window in the section's middle is free at three depths. Around it a halo of
+0, 1 or \qty{1.5}{km} is free too, so the window's neighbours can vary with it
+(\cref{fig:error-bars:halo}). The rest of the section is held at the truth. So are fluid nodes
+and the absorbing layers, which cut the halo short at the seabed and the bottom.
+
+% A window and its halos on Marmousi2's central part, cut where nodes are held. The central
+% part is x = 6 to 12 km of the whole section (examples/marmousi2/convert.sh), and its
+% absorbing layers are 16 nodes of 25 m (examples/marmousi2/central-true.toml).
+\newcommand{\hsbox}[3]{% depth, halo, style
+  \pgfmathsetmacro{\hsl}{\hsmid - \hshalf - #2}%
+  \pgfmathsetmacro{\hsr}{\hsmid + \hshalf + #2}%
+  \pgfmathsetmacro{\hst}{max(#1 - \hshalf - #2, \hsseabed)}%
+  \pgfmathsetmacro{\hsb}{min(#1 + \hshalf + #2, \hsfloor)}%
+  \edef\hsdraw{\noexpand\draw[#3] (axis cs:\hsl,\hst) rectangle (axis cs:\hsr,\hsb);}\hsdraw}
+\newcommand{\hspanel}[1]{%
+  \addplot graphics[xmin=-6000, xmax=\hsright, ymin=0,
+    ymax=\val{benchmarks/models/extent_z}] {\data/benchmarks/models/marmousi2_vp.png};
+  \fill[white, opacity=0.4] (axis cs:0,\hsfloor) rectangle (axis cs:\hswidth,\hsdepth)
+    (axis cs:0,0) rectangle (axis cs:\hslayer,\hsfloor)
+    (axis cs:\hsinner,0) rectangle (axis cs:\hswidth,\hsfloor);
+  \hsbox{#1}{1500}{white, dotted, line width=1pt}
+  \hsbox{#1}{1000}{white, solid, line width=0.8pt}
+  \hsbox{#1}{0}{white, densely dashed, line width=0.8pt}}
+\pgfmathsetmacro{\hsmid}{\val{hessian/posterior-marmousi2/middle}}
+\pgfmathsetmacro{\hshalf}{\val{hessian/posterior-marmousi2/half}}
+\pgfmathsetmacro{\hsseabed}{\val{benchmarks/models/seafloor_depth}}
+\pgfmathsetmacro{\hslayer}{16 * \val{hessian/posterior-marmousi2/spacing}}
+\pgfmathsetmacro{\hswidth}{(\val{hessian/posterior-marmousi2/points_x} - 1)
+  * \val{hessian/posterior-marmousi2/spacing}}
+\pgfmathsetmacro{\hsdepth}{(\val{hessian/posterior-marmousi2/points_z} - 1)
+  * \val{hessian/posterior-marmousi2/spacing}}
+\pgfmathsetmacro{\hsfloor}{\hsdepth - \hslayer}
+\pgfmathsetmacro{\hsinner}{\hswidth - \hslayer}
+\edef\hsright{\fpeval{\val{benchmarks/models/extent_x} - 6000}}% past pgfmath's 16383
+\begin{figure}[htb]
+  \centering
+  \begin{tikzpicture}
+    \begin{groupplot}[
+        group style={group size=3 by 1, horizontal sep=0.25cm, y descriptions at=edge left},
+        xz section, width=0.38\linewidth, xmin=0, xmax=\hswidth, ymin=0, ymax=\hsdepth,
+        xlabel={$x$ (km)}, ylabel={$z$ (km)}, scaled ticks=false,
+        xtick={1000,3000,5000}, ytick={0,1000,2000,3000},
+        xticklabel={\pgfmathparse{\tick/1000}\pgfmathprintnumber{\pgfmathresult}},
+        yticklabel={\pgfmathparse{\tick/1000}\pgfmathprintnumber{\pgfmathresult}},
+        tick label style={font=\scriptsize}, label style={font=\footnotesize},
+        title style={font=\footnotesize},
+        colormap name=viridis, point meta min=\val{benchmarks/models/vp_min},
+        point meta max=\val{benchmarks/models/vp_max},
+      ]
+      \nextgroupplot[title={Window at \qty{750}{m}}]
+      \hspanel{750}
+      \nextgroupplot[title={Window at \qty{1500}{m}}]
+      \hspanel{1500}
+      \nextgroupplot[title={Window at \qty{2500}{m}}, colorbar,
+        colorbar style={width=2mm, axis equal image=false, y dir=normal, ytick distance=1000,
+          scaled ticks=false, ylabel={$\vp$ (km/s)},
+          yticklabel={\pgfmathparse{\tick/1000}\pgfmathprintnumber{\pgfmathresult}},
+          tick label style={font=\scriptsize}, label style={font=\footnotesize}}]
+      \hspanel{2500}
+    \end{groupplot}
+  \end{tikzpicture}
+  \caption{The windows and their halos on Marmousi2's central section, drawn on its $\vp$:
+    the \qty{500}{m} window (dashed) at each depth, and the halos of \qty{1}{km} (solid) and
+    \qty{1.5}{km} (dotted) around it. Only solid nodes inside the absorbing layers (pale) are
+    free, so a halo stops at the seabed and at the bottom layer. Shots fire from near the
+    surface into receivers on the seabed. Gullfaks's windows sit the same way in the
+    middle of its \valqty{hessian/posterior-gullfaks/width_km}{km}.
+    \source{hessian/posterior-marmousi2} \source{benchmarks/models}}
+  \label{fig:error-bars:halo}
+\end{figure}
+
+\newif\ifhessianhalomaps
+\IfFileExists{\data/hessian/posterior-marmousi2/std-750-1500-rho.png}{\hessianhalomapstrue}%
+  {\hessianhalomapsfalse}
+\newif\ifhessiangullfaksmaps
+\IfFileExists{\data/hessian/posterior-gullfaks/std-750-1500-rho.png}{\hessiangullfaksmapstrue}%
+  {\hessiangullfaksmapsfalse}
+% One map of a section's window at 750 m: \hsmap{case}{halo}{picture}{options}. Held nodes
+% are grey; the dashed square is the window.
+\newcommand{\hsmap}[4]{%
+  \nextgroupplot[#4]
+  \addplot graphics[xmin=\val{hessian/posterior-#1/d750_h#2_left},
+    xmax=\val{hessian/posterior-#1/d750_h#2_right},
+    ymin=\val{hessian/posterior-#1/d750_h#2_top},
+    ymax=\val{hessian/posterior-#1/d750_h#2_bottom}]
+    {\data/hessian/posterior-#1/#3.png};
+  \draw[white, densely dashed, line width=0.7pt] (axis cs:\hswl,\hswt) rectangle
+    (axis cs:\hswr,\hswb);}
+% The maps of a section's window at 750 m with each halo: \hsmaps{case}{x ticks}.
+\newcommand{\hsmaps}[2]{%
+  \pgfmathsetmacro{\hswl}{\val{hessian/posterior-#1/middle} - \val{hessian/posterior-#1/half}}%
+  \pgfmathsetmacro{\hswr}{\val{hessian/posterior-#1/middle} + \val{hessian/posterior-#1/half}}%
+  \pgfmathsetmacro{\hswt}{750 - \val{hessian/posterior-#1/half}}%
+  \pgfmathsetmacro{\hswb}{750 + \val{hessian/posterior-#1/half}}%
+  \begin{tikzpicture}
+    \begin{groupplot}[
+        group style={group size=4 by 3, horizontal sep=0.2cm, vertical sep=0.25cm,
+          x descriptions at=edge bottom, y descriptions at=edge left},
+        xz section, width=0.3\linewidth,
+        xmin=\val{hessian/posterior-#1/d750_h1500_left},
+        xmax=\val{hessian/posterior-#1/d750_h1500_right},
+        ymin=\val{hessian/posterior-#1/d750_h1500_top},
+        ymax=\val{hessian/posterior-#1/d750_h1500_bottom},
+        axis background/.style={fill=black!15},
+        xlabel={$x$ (km)}, scaled ticks=false, xtick={#2}, ytick={1000,2000},
+        xticklabel={\pgfmathparse{\tick/1000}\pgfmathprintnumber{\pgfmathresult}},
+        yticklabel={\pgfmathparse{\tick/1000}\pgfmathprintnumber{\pgfmathresult}},
+        ylabel style={align=center}, tick label style={font=\scriptsize},
+        label style={font=\footnotesize}, title style={font=\footnotesize},
+        colormap name=viridis, point meta min=0, point meta max=1,
+      ]
+      \hsmap{#1}{0}{std-750-0-vp}{title={$\sigma_{\vp}$}, ylabel={Window alone\\$z$ (km)}}
+      \hsmap{#1}{0}{std-750-0-vs}{title={$\sigma_{\vs}$}}
+      \hsmap{#1}{0}{std-750-0-rho}{title={$\sigma_{\rho}$}}
+      \hsmap{#1}{0}{corr-750-0-vp-rho}{title={$\vp$--$\rho$}, colormap name=vrdiverging,
+        point meta min=-1}
+      \hsmap{#1}{1000}{std-750-1000-vp}{ylabel={\qty{1}{km} halo\\$z$ (km)}}
+      \hsmap{#1}{1000}{std-750-1000-vs}{}
+      \hsmap{#1}{1000}{std-750-1000-rho}{}
+      \hsmap{#1}{1000}{corr-750-1000-vp-rho}{colormap name=vrdiverging, point meta min=-1}
+      \hsmap{#1}{1500}{std-750-1500-vp}{ylabel={\qty{1.5}{km} halo\\$z$ (km)}}
+      \hsmap{#1}{1500}{std-750-1500-vs}{colorbar horizontal, colorbar style={xtick={0,0.5,1},
+        width=4cm, height=1.5mm, axis equal image=false, scale only axis,
+        xlabel={$\sigma_{\mathrm{post}} / \sigma$}, tick label style={font=\scriptsize},
+        label style={font=\footnotesize}}}
+      \hsmap{#1}{1500}{std-750-1500-rho}{}
+      \hsmap{#1}{1500}{corr-750-1500-vp-rho}{colormap name=vrdiverging, point meta min=-1,
+        colorbar horizontal, colorbar style={xtick={-1,0,1}, width=2.5cm, height=1.5mm,
+        axis equal image=false, scale only axis, xlabel={Correlation},
+        tick label style={font=\scriptsize}, label style={font=\footnotesize}}}
+    \end{groupplot}
+  \end{tikzpicture}}
+\ifhessianhalomaps
+\begin{figure}[htb]
+  \centering
+  \hsmaps{marmousi2}{2000,3000,4000}
+  \caption{Local error bars on Marmousi2's section around the window at \qty{750}{m}, at
+    \qty{100}{\percent} noise: each parameter's standard deviation over the prior's, and the
+    correlation of $\vp$ and $\rho$ at a node. The window alone (top), and with a halo of
+    \qty{1}{km} (middle) or \qty{1.5}{km} (bottom). The dashed square is the window, and
+    the grey nodes are held at the truth. \source{hessian/posterior-marmousi2}}
+  \label{fig:error-bars:halo-maps}
+\end{figure}
+\fi
+\ifhessiangullfaksmaps
+\begin{figure}[htb]
+  \centering
+  \hsmaps{gullfaks}{4000,5000,6000}
+  \caption{Local error bars on Gullfaks's section around the window at \qty{750}{m}, as in
+    \cref{fig:error-bars:halo-maps}. \source{hessian/posterior-gullfaks}}
+  \label{fig:error-bars:halo-maps-gullfaks}
+\end{figure}
+\fi
+
+The prior is smoothed over
+\valqty{hessian/posterior-marmousi2/smoothing}{m}, as Marmousi2's starting models are, with
+a standard deviation of \hpp{marmousi2}{prior_std}. The approximation takes at most
+\hpd{marmousi2}{d1500_h1000_rank} products. We read the error bars at
+\qty{100}{\percent} noise, where the halos leave out least (\cref{sec:error-bars:loh1}).
+
+\paragraph{Error bars by depth.} The data resolve less with depth
+(\cref{tab:error-bars:sections}). On Marmousi2 the window alone resolves
+\hspo{marmousi2}{d750_h0_100_dof}, \hspo{marmousi2}{d1500_h0_100_dof} and
+\hspo{marmousi2}{d2500_h0_100_dof} degrees of freedom at the three depths. With its
+\qty{1}{km} halo, $\vp$'s error bar grows from \hpp{marmousi2}{d750_h1000_100_std_vp} to
+\hpp{marmousi2}{d2500_h1000_100_std_vp} of the prior's, so at \qty{2.5}{km} the data add
+little. On Gullfaks $\vp$ is still at \hpp{gullfaks}{d2250_h1000_100_std_vp} at
+\qty{2250}{m}, but $\vs$ is at \hpp{gullfaks}{d1500_h1000_100_std_vs} from \qty{1500}{m}.
+
+\paragraph{The window alone.} As on LOH.1, the window alone errs both ways
+(\cref{fig:error-bars:sections}). At \qty{750}{m} on Marmousi2 its error bars for $\vp$ and $\vs$
+are \hpp{marmousi2}{d750_100_alone_over_halo_vp} and
+\hpp{marmousi2}{d750_100_alone_over_halo_vs} times those with the halo, so too wide. Its error
+bar for $\rho$ is too narrow at every depth, between
+\hpp{marmousi2}{100_alone_over_halo_rho_min} and \hpp{marmousi2}{100_alone_over_halo_rho_max}
+of the halo's on Marmousi2. On Gullfaks it is between
+\hpp{gullfaks}{100_alone_over_halo_rho_min} and \hpp{gullfaks}{100_alone_over_halo_rho_max}.
+Held at the truth, the neighbours can no longer take up part of a change of $\rho$, so the
+window looks better resolved than it is.
+
+\paragraph{Cross-talk.} With the halo, $\vp$ and $\rho$ anticorrelate at every depth, as
+under LOH.1's interface. At a node the correlation is
+\hpp{marmousi2}{d750_h1000_100_corr_vp_rho}, \hpp{marmousi2}{d1500_h1000_100_corr_vp_rho}
+and \hpp{marmousi2}{d2500_h1000_100_corr_vp_rho} on Marmousi2. Gullfaks's deepest window also
+couples $\vp$ and $\vs$, at \hpp{gullfaks}{d2250_h1000_100_corr_vp_vs}. Without the halo
+every window overstates the cross-talk of $\vp$ and $\rho$. At \qty{1500}{m} on Gullfaks they
+correlate at \hpp{gullfaks}{d1500_h0_100_corr_vp_rho} alone and
+\hpp{gullfaks}{d1500_h1000_100_corr_vp_rho} with the halo.
+
+\ifhessianhalomaps
+% A value of a window's profile at 750 m to two decimals: \hsprof{section}{halo}{depth}
+% {column}, a depth in metres on the section's grid (500 to 1000) and a column of the profile.
+\newcommand{\hsprof}[4]{%
+  \pgfplotstableread{\data/hessian/posterior-#1/profile-750-#2.csv}\hsproftable
+  \pgfmathtruncatemacro{\hsprofrow}{round((#3 - 500)
+    / \csname vr@val@hessian/posterior-#1/spacing\endcsname)}%
+  \pgfplotstablegetelem{\hsprofrow}{#4}\of\hsproftable
+  \num[round-mode=places,round-precision=2]{\pgfplotsretval}}
+\paragraph{The maps.} A free region errs most at its edges, and a halo moves those edges away
+from the window (\cref{fig:error-bars:halo-maps}). Alone, the window at \qty{750}{m} has $\vp$'s
+error bar at \hsprof{marmousi2}{0}{500}{std_vp} and \hsprof{marmousi2}{0}{1000}{std_vp} of the prior's along its top
+and bottom rows, against \hsprof{marmousi2}{0}{650}{std_vp} inside. With the \qty{1}{km} halo the bottom
+row is at \hsprof{marmousi2}{1000}{1000}{std_vp}, and the wide error bars sit at the halo's sides instead.
+Density's error bar stays narrow all through the window alone, between
+\hsprof{marmousi2}{0}{650}{std_rho} and \hsprof{marmousi2}{0}{1000}{std_rho}. With a halo it grows with depth, from
+\hsprof{marmousi2}{1000}{500}{std_rho} at the window's top to \hsprof{marmousi2}{1000}{1000}{std_rho} at its bottom.
+
+The \qty{1}{km} halo repeats the window's faults further out. Near its bottom $\rho$ is
+narrower than with the \qty{1.5}{km} halo, and $\vp$ and $\rho$ anticorrelate more strongly.
+Inside the window the two halos give nearly the same maps. So the halo is a buffer: its edges
+take the errors, and the window in its middle keeps its own.
+
+\ifhessiangullfaksmaps
+Gullfaks's maps show the same, more strongly (\cref{fig:error-bars:halo-maps-gullfaks}). Alone,
+its window at \qty{750}{m} has $\rho$'s error bar between \hsprof{gullfaks}{0}{500}{std_rho}
+and \hsprof{gullfaks}{0}{1000}{std_rho} of the prior's. With the \qty{1}{km} halo it grows
+from \hsprof{gullfaks}{1000}{500}{std_rho} to \hsprof{gullfaks}{1000}{1000}{std_rho}, and with
+\qty{1.5}{km} from \hsprof{gullfaks}{1500}{500}{std_rho} to
+\hsprof{gullfaks}{1500}{1000}{std_rho}. With the \qty{1.5}{km} halo $\rho$ stays close to the
+prior's down to about \qty{2}{km}, but near the \qty{1}{km} halo's bottom and sides it is about
+half that. Again $\vp$ and $\rho$ anticorrelate most at those edges.
+\fi
+\fi
+
+\paragraph{The approximation.} Twice the products change little. With
+\hpd{gullfaks}{check_rank} products instead of \hpd{gullfaks}{check_base_rank}, Gullfaks's
+window at \qty{1500}{m} with its \qty{1}{km} halo moved its error bars by at most
+\hspct{gullfaks}{check_100_std_change_percent}. The bound on the degrees of freedom left out
+fell from \hpd{gullfaks}{check_100_base_left_out_dof} to \hpd{gullfaks}{check_100_left_out_dof},
+but those resolved grew by \hspct{gullfaks}{check_100_dof_change_percent} only. So the bound
+overstates what is missing.
+
+\paragraph{The cost.} Each product still runs over the whole section. It took
+\hpn{marmousi2}{product_seconds} seconds on Marmousi2 and \hpn{gullfaks}{product_seconds}
+seconds on Gullfaks, on \hpd{marmousi2}{threads} and \hpd{gullfaks}{threads} threads. A depth
+with its three halos is about a thousand products.
+
+\newcommand{\hsrow}[3]{#2 & #3 & \hpd{#1}{d#2_h#3_free_nodes} & \hspo{#1}{d#2_h#3_100_dof}
+  & \hpp{#1}{d#2_h#3_100_std_vp} & \hpp{#1}{d#2_h#3_100_std_vs}
+  & \hpp{#1}{d#2_h#3_100_std_rho} & \hpp{#1}{d#2_h#3_100_corr_vp_rho}}
+\begin{table}[htb]
+  \centering\small
+  \begin{tabular}{@{}rrrrcccc@{}}
+    \toprule
+    Depth (m) & Halo (m) & Free nodes & Resolved & $\vp$ & $\vs$ & $\rho$ & $\vp$--$\rho$ \\
+    \midrule
+    \multicolumn{8}{@{}l}{\emph{Marmousi2}} \\
+    \hsrow{marmousi2}{750}{0} \\ \hsrow{marmousi2}{750}{1000} \\ \hsrow{marmousi2}{750}{1500} \\
+    \hsrow{marmousi2}{1500}{0} \\ \hsrow{marmousi2}{1500}{1000} \\
+    \hsrow{marmousi2}{1500}{1500} \\
+    \hsrow{marmousi2}{2500}{0} \\ \hsrow{marmousi2}{2500}{1000} \\
+    \hsrow{marmousi2}{2500}{1500} \\
+    \midrule
+    \multicolumn{8}{@{}l}{\emph{Gullfaks}} \\
+    \hsrow{gullfaks}{750}{0} \\ \hsrow{gullfaks}{750}{1000} \\ \hsrow{gullfaks}{750}{1500} \\
+    \hsrow{gullfaks}{1500}{0} \\ \hsrow{gullfaks}{1500}{1000} \\ \hsrow{gullfaks}{1500}{1500} \\
+    \hsrow{gullfaks}{2250}{0} \\ \hsrow{gullfaks}{2250}{1000} \\ \hsrow{gullfaks}{2250}{1500} \\
+    \bottomrule
+  \end{tabular}
+  \caption{Local error bars on Marmousi2's and Gullfaks's sections at \qty{100}{\percent}
+    noise: a \qty{500}{m} window and a halo free, the rest held at the truth. The window's
+    mean standard deviation over the prior's, the degrees of freedom resolved, and the
+    correlation of $\vp$ and $\rho$ at a node. \source{hessian/posterior-marmousi2}
+    \source{hessian/posterior-gullfaks}}
+  \label{tab:error-bars:sections}
+\end{table}
+
+\ifhessiansections
+% The window's profiles in one panel: \hsprofiles{section}{column}{depths}.
+\newcommand{\hsprofiles}[3]{%
+  \pgfplotsinvokeforeach{#3}{%
+    \addplot[vrorange, densely dashed, line width=0.7pt, forget plot] table[x=#2, y=depth]
+      {\data/hessian/posterior-#1/profile-##1-0.csv};
+    \addplot[vrblue, solid, line width=0.9pt, forget plot] table[x=#2, y=depth]
+      {\data/hessian/posterior-#1/profile-##1-1000.csv};
+    \addplot[vraqua, dotted, line width=0.9pt, forget plot] table[x=#2, y=depth]
+      {\data/hessian/posterior-#1/profile-##1-1500.csv};}}
+\begin{figure}[htb]
+  \centering
+  \begin{tikzpicture}
+    \begin{groupplot}[
+        group style={group size=3 by 2, horizontal sep=0.3cm, vertical sep=0.9cm,
+          x descriptions at=edge bottom, y descriptions at=edge left},
+        width=0.36\linewidth, height=0.42\linewidth, y dir=reverse,
+        ymin=450, ymax=2800, xmin=0, xmax=1, ylabel={Depth (m)},
+        xlabel={$\sigma_{\mathrm{post}} / \sigma$}, title style={font=\small},
+        tick label style={font=\scriptsize}, legend style={font=\scriptsize},
+      ]
+      \nextgroupplot[title={Marmousi2, $\vp$}]
+      \hsprofiles{marmousi2}{std_vp}{750,1500,2500}
+      \nextgroupplot[title={Marmousi2, $\vs$}]
+      \hsprofiles{marmousi2}{std_vs}{750,1500,2500}
+      \nextgroupplot[title={Marmousi2, $\rho$}]
+      \hsprofiles{marmousi2}{std_rho}{750,1500,2500}
+      \nextgroupplot[title={Gullfaks, $\vp$}, legend style={at={(0.97,0.5)}, anchor=east}]
+      \addlegendimage{vrorange, densely dashed, line width=0.7pt}
+      \addlegendentry{Window alone}
+      \addlegendimage{vrblue, solid, line width=0.9pt}
+      \addlegendentry{\qty{1}{km} halo}
+      \addlegendimage{vraqua, dotted, line width=0.9pt}
+      \addlegendentry{\qty{1.5}{km} halo}
+      \hsprofiles{gullfaks}{std_vp}{750,1500,2250}
+      \nextgroupplot[title={Gullfaks, $\vs$}]
+      \hsprofiles{gullfaks}{std_vs}{750,1500,2250}
+      \nextgroupplot[title={Gullfaks, $\rho$}]
+      \hsprofiles{gullfaks}{std_rho}{750,1500,2250}
+    \end{groupplot}
+  \end{tikzpicture}
+  \caption{Local error bars by depth on Marmousi2 (top) and Gullfaks (bottom), at
+    \qty{100}{\percent} noise: the posterior's standard deviation over the prior's, averaged
+    across each \qty{500}{m} window, for the window alone (dashed) and with a halo of
+    \qty{1}{km} (solid) or \qty{1.5}{km} (dotted). The halo widens $\rho$'s error bar at every
+    depth, and the two halos agree. \source{hessian/posterior-marmousi2}
+    \source{hessian/posterior-gullfaks}}
+  \label{fig:error-bars:sections}
+\end{figure}
+\else
+The experiments' data are not in this build yet, so their figure is left out.
+\fi
+
+\subsection{What this does not settle}
+\label{sec:error-bars:open}
+
+These results come from one small target in a homogeneous start, in 2D and with absorbing
+boundaries. In that setting the Hessian adds no model quality for its cost, and its value is
+what it says about resolution, coupling, and uncertainty.
+
+Three things could change that, and we leave them for the next runs. A free surface
+on the top survey brings surface waves and multiples, and with them a larger residual and
+second-order part. A sphere in 3D, seen from six faces or from the top, has more unknowns
+for the same data. And a model with layers, where reflections dominate, may make the
+coupling of $\vp$ and $\rho$ the main obstacle that Newton steps could address, as LOH.1's
+posterior suggests.
+
+The error bars of \cref{sec:error-bars:posterior} rest on a prior, a noise level, and a
+linearisation, and they cost several inversions. On larger models, such as Marmousi2 or
+Gullfaks, only local estimates are affordable. LOH.1 says a window needs a halo of about two
+correlation lengths, and Marmousi2 and Gullfaks agree
+(\cref{tab:error-bars:local,tab:error-bars:sections}). All three were taken at the true model,
+where the second-order part vanishes. Away from it, a free
+surface's surface waves may make that part matter more than on the disk.
+
+On the disk, the Hessian puts numbers on the cross-talk between parameters and on the error
+bars, which the question of \cref{sec:hessian} asks for and no gradient-based
+optimiser gives. It also ranks the two surveys as their inversions did.
+
+Where the prior is right, the error bars hold once the inversion has converged. From every
+side L-BFGS's error stays within them from \qty{10}{\percent} noise up. From the top, where
+it has not converged, they hold only at \qty{100}{\percent}.
+
+Under LOH.1's free surface the error bars grow with depth, and below its interface the
+cross-talk that matters is between $\vp$ and $\rho$, the P impedance's two parts.
