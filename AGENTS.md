@@ -350,7 +350,10 @@ doesn't show.
   laptop's lid shut, a tunnel hung) kept DELETE and forget unanswered for as long as the
   client held the connection, the run already off the list. In the tests, a time measured from outside can only be late: a first version
   watched after setting up a slow run, saw a run go 3.2 s after its 1.5 s, and failed 3 of 3
-  suite runs; tiny_http reads a body under 1 KiB before it hands the request on, so a slow
+  suite runs; and a time must start after the set-ups it doesn't measure: a paused run's 4 s,
+  counted from its pause, ran out while five more runs were set up beside busy loops (3 of 3
+  runs with 14 on 4 cores, 4 of 5 suite runs with 8), so a request about it starts it once
+  they are; tiny_http reads a body under 1 KiB before it hands the request on, so a slow
   upload test needs a larger one.
 
 - **The Plan tab plans gradients and inversions on the GPU** (2026-12-09, written for M4 on 2026-12-03). The command

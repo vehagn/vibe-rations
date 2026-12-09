@@ -818,16 +818,16 @@ fn runs_nobody_asks_about_are_forgotten_in_their_time() {
     ];
     let server = Server::start_with(&data, None, &options);
     let api = Api::new(&server);
-    // The runs that take longest to set up first, so that the rest are watched from the start.
-    let stopped = api.create("paused.toml", &long_config(30.0));
-    api.post(&stopped, "start?paused=true");
-    api.post(&stopped, "resume");
-    assert_eq!(api.post(&stopped, "pause")["phase"], "paused");
-    let stopped_at = Instant::now();
+    // The runs that take longest to set up first, so that the rest are watched from the start:
+    // those kept, then the paused one, whose time is the longest.
     let running = api.create("running.toml", &long_config(60.0));
     api.post(&running, "start");
     let done = api.create("done.toml", CONFIG);
     api.post(&done, "start");
+    let stopped = api.create("paused.toml", &long_config(30.0));
+    api.post(&stopped, "start?paused=true");
+    api.post(&stopped, "resume");
+    assert_eq!(api.post(&stopped, "pause")["phase"], "paused");
     // A model file sent slowly, over longer than a run never started is kept.
     let uploading = api.create("files.toml", &files_config());
     let address = server.url.strip_prefix("http://").unwrap().to_string();
@@ -855,7 +855,11 @@ fn runs_nobody_asks_about_are_forgotten_in_their_time() {
     let held = api.create("held.toml", CONFIG);
     api.post(&held, "start?paused=true");
     let held_at = Instant::now();
-    // Watch them go, asking about the paused run once, before its time.
+    // The paused run's time from a request about it now: counted from its pause, setting the
+    // rest up took more than all of it beside 14 busy loops on 4 cores (3 of 3 runs).
+    assert_eq!(api.call("GET", &format!("runs/{stopped}")).0, 200);
+    let stopped_at = Instant::now();
+    // Watch them go, asking about the paused run once more, before its time.
     let mut gone = std::collections::HashMap::new();
     let mut asked = None;
     let deadline = Instant::now() + Duration::from_secs(30);

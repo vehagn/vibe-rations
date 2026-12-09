@@ -214,3 +214,6 @@ unknown, 404); and a burst of 16 new connections on a fresh server, 60 times, ea
 within 2 s (it failed 47 and 52 of 60 bursts with upstream's pool).
 Times measured from the test's side can only be late: watch from before the times start
 (set slow runs up first), and wait for a directory, which goes after the run leaves the list.
+Start a time only after the set-ups it doesn't measure (with a request about the run): the
+paused run's 4 s, counted from its pause, ran out while five more runs were set up beside 14
+busy loops (3 of 3 runs).
