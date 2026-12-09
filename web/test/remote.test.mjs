@@ -443,8 +443,9 @@ function runsServer() {
   const runs = new Map();
   let made = 0;
   // `hold`, while set, keeps pictures waiting on the server; `missed`, those that then found
-  // their run gone.
-  const fake = { runs, requests: [], solvers: [], hold: null, missed: [] };
+  // their run gone. `holdRuns`, while set, keeps Run (resume) requests on their way, before
+  // they reach the server.
+  const fake = { runs, requests: [], solvers: [], hold: null, missed: [], holdRuns: null };
   const saved = globalThis.fetch;
   const answer = (body, status = 200) => new Response(JSON.stringify(body), { status });
   globalThis.fetch = async (path, options = {}) => {
@@ -459,6 +460,7 @@ function runsServer() {
       runs.set(id, { id, name, kind: "forward", phase: "created", step: 0, total_steps: 100, time: 0, speed: 0, needs: [], info: null, live: false, started: false });
       return answer(runs.get(id));
     }
+    if (method === "POST" && url.pathname.endsWith("/resume")) await fake.holdRuns;
     const [, , , id, ...rest] = url.pathname.split("/");
     const r = runs.get(decodeURIComponent(id));
     if (!r) return answer({ error: "no such run" }, 404);
@@ -639,6 +641,50 @@ test("a run started, running or paused, outlives the page", async () => {
       ["start", "resume", "pause"],
     );
     assert.ok(fake.runs.has(id));
+  } finally {
+    fake.close();
+  }
+});
+
+test("a run whose Run is on its way is not forgotten as the page goes: the visitor started it", async () => {
+  const fake = runsServer();
+  try {
+    const { solver, sent, states } = fake.solver();
+    const id = await setUp(solver, sent);
+    let release;
+    fake.holdRuns = new Promise((resolve) => (release = resolve));
+    solver.postMessage({ type: "run", id: 1 });
+    await until(() => fake.asked("POST", `/api/runs/${id}/resume`).length === 1);
+    // A forget sent now could reach the server before the Run, which would then find no run.
+    assert.equal(solver.leave(), false);
+    release();
+    await until(() => states().some((m) => m.id === 1));
+    assert.deepEqual(states().find((m) => m.id === 1), { type: "state", running: true, id: 1 });
+    assert.equal(fake.runs.get(id)?.phase, "running");
+    assert.deepEqual(fake.asked("POST", `/api/runs/${id}/forget`), []);
+  } finally {
+    fake.close();
+  }
+});
+
+test("a run whose Run is on its way is not forgotten when the page sets another up", async () => {
+  const fake = runsServer();
+  try {
+    const { solver, sent } = fake.solver();
+    const id = await setUp(solver, sent);
+    let release;
+    fake.holdRuns = new Promise((resolve) => (release = resolve));
+    solver.postMessage({ type: "run", id: 1 });
+    await until(() => fake.asked("POST", `/api/runs/${id}/resume`).length === 1);
+    const next = await setUp(solver, sent);
+    release();
+    await until(() => fake.runs.get(id)?.phase === "running");
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    assert.deepEqual(fake.asked("POST", `/api/runs/${id}/forget`), []);
+    // The next one is the page's to forget again.
+    assert.equal(solver.leave(), true);
+    await until(() => !fake.runs.has(next));
+    assert.deepEqual(sent.filter((m) => m.type === "error"), []);
   } finally {
     fake.close();
   }

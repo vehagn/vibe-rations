@@ -361,7 +361,8 @@ just web-e2e       # those, then the page in headless Chromium (about 1.5 min)
   ended, and a status saying anyone started the run the page set up; and against one that
   keeps runs as the server does (`runsServer`), what is forgotten: the run the page set up
   and never started when it goes (`leave`, with keepalive) or sets another up (once the
-  pictures of it on their way are in), and not a run started, by the page or by anyone else;
+  pictures of it on their way are in), and not a run started, by the page or by anyone else,
+  nor one whose Run is on its way (the server may take it first);
   a run let go as the page went not asked about again; Run on its run once the server has
   forgotten it answered `forgotten`, and on a started run gone, an error; the list's labels (`runLabel`, cut to a width);
   a run attached results only (progress-only frames, traces from its outputs, no pictures
@@ -433,7 +434,9 @@ util.js's `writeText` only when their text changes; the status dot's pulse stops
   page sets its configuration up afresh when it was the page's run. remote.js has `leave()` besides, which app.js calls on
   `pagehide`: it has the server forget the run the page set up and never started (`POST
   …/forget`, with fetch's `keepalive`, so it goes as the page does) and nothing else, so a
-  started run, running or paused, outlives the tab (decision D7). It must send at once,
+  started run, running or paused, outlives the tab (decision D7). Nor a run whose Run is on
+  its way (`starting`, from the press to the answer): the forget, on another connection, can
+  reach the server first and delete the run the visitor started. It must send at once,
   inside the event, hence a method and not a message; it lets the run go, and says whether
   it asked, so that a page brought back from the back-forward cache (`pageshow`, `persisted`)
   sets its configuration up again. Replacing such a run (a load) sends the same request, once

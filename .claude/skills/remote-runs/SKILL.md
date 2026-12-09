@@ -140,7 +140,8 @@ fail the same way; a real browser doesn't.
 - **`POST /api/runs/ID/forget`** deletes a run never started (answering `{"deleted": ID}`, as
   DELETE does) and keeps a started one, running, paused or finished (409, in words); 404 for
   none. The page sends it with `fetch(…, {keepalive: true})` on `pagehide` (remote.js's
-  `leave`), for the run it set up and never started only, and when it sets another
+  `leave`), for the run it set up and never started only (and not while a Run of it is on
+  its way, `starting`: the forget could overtake it), and when it sets another
   configuration up in that run's place (remote.js's `forget`; it sent DELETE before, which
   deleted a run another client had started meanwhile); nobody reads the answer. It counts
   as a request about the run (`find`), so a started run it keeps is seen. A page closed with

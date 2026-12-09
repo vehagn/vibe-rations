@@ -59,6 +59,9 @@ export class RemoteSolver {
     // Whether this page set the run up and nobody has started it since: the server is asked to
     // forget such a run when the page replaces it or goes (`forget`, `leave`).
     this.unstarted = false;
+    // The latest Run asked for and not yet answered ({run, …}): the server may start that run
+    // any moment, so it is not the page's to forget meanwhile (`forgettable`).
+    this.starting = null;
     // Whether the run attached has its results only: the server no longer holds its wavefield.
     this.resultsOnly = false;
     this.polling = false;
@@ -119,6 +122,8 @@ export class RemoteSolver {
     if (message.type === "run" || message.type === "pause") {
       // For the run there is when the page asks: a load meanwhile replaces it.
       const request = { ...message, run: this.id };
+      // From the press on, even while it waits its turn: the visitor started the run.
+      if (message.type === "run") this.starting = request;
       this.controls = this.controls.then(() => handler.call(this, request));
     } else {
       handler?.call(this, message);
@@ -178,12 +183,20 @@ export class RemoteSolver {
     }
   }
 
+  /// Whether the server may be asked to forget the run this page is on: the page set it up,
+  /// nobody has started it, and no Run of it is on its way. A forget sent after a Run can reach
+  /// the server first (another connection, a Run retried or waiting its turn) and delete the
+  /// run the visitor started; if that Run never arrives, the server forgets the run in its time.
+  forgettable() {
+    return Boolean(this.id && this.unstarted && this.starting?.run !== this.id);
+  }
+
   /// Has the server forget the run this page set up if it never ran, so trying configurations
   /// leaves nothing; the server keeps it if anyone has started it meanwhile. It asks once the
   /// pictures of the run already on their way are in, which would find it gone (404s), or, as
   /// the page goes (`now`), at once.
   forget(now = false) {
-    if (this.id && this.unstarted) {
+    if (this.forgettable()) {
       const id = this.id;
       if (now) forgetRun(id);
       else this.frames.then(() => forgetRun(id));
@@ -198,7 +211,7 @@ export class RemoteSolver {
   /// it, for a page the browser brings back (its back-forward cache). Whether it asked: a page
   /// brought back then has no run, and sets its configuration up again (app.js).
   leave() {
-    if (!this.id || !this.unstarted) return false;
+    if (!this.forgettable()) return false;
     // Inside the event: a request sent later may not be sent at all.
     this.forget(true);
     return true;
@@ -281,7 +294,16 @@ export class RemoteSolver {
   // `id` comes back on the state that answers, as from worker.js; `run` is the run there was
   // when the page asked. Through a lost connection the request waits and tries again: the
   // page shows "Reconnecting…" meanwhile, and the answer once the server has it.
-  async resume({ id, run: of }) {
+  async resume(request) {
+    try {
+      await this.resuming(request);
+    } finally {
+      // Answered, or never sent: the server's word decides from now on.
+      if (this.starting === request) this.starting = null;
+    }
+  }
+
+  async resuming({ id, run: of }) {
     const replaced = () => this.stopped || this.id !== of;
     if (!of || replaced()) return this.send({ type: "state", running: false, id });
     try {

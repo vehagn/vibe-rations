@@ -295,8 +295,11 @@ doesn't show.
   from its back-forward cache (`pageshow`, `persisted`) sets the run it let go up again, and
   Run on that run once the server has forgotten it (a 404, after an hour without a word about
   it) sets it up again and runs it (a `state` with `forgotten`). Only that run: a started one,
-  running or paused, outlives the tab, since a long run on gauss is what server mode is for.
-  The server decides, not the page: it keeps (409) a run anyone has started, which DELETE
+  running or paused, outlives the tab, since a long run on gauss is what server mode is for,
+  and so does one whose Run is on its way (`starting`, from the press to the answer): the
+  forget goes on another connection and can reach the server first, which deleted the run the
+  visitor had just started (3 of 3 tabs closed 20 ms after Run, the resume held 150 ms on its
+  way by a proxy). The server decides, not the page: it keeps (409) a run anyone has started, which DELETE
   deleted when another client had run the page's paused run, unseen, as paused runs aren't
   polled; and the page counts a run started from any status that says so (`started`), not from
   its phase and step. Pausing a paused run or resuming a running one answers its status, so a
