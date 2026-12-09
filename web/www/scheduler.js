@@ -146,7 +146,7 @@ export class Scheduler {
     const gather = v.gather ? traces(sim.traces(v.gather), v.gather) : null;
     this.underlaysSent = new Set(keys);
     const transfer = sections.map((s) => s.values.buffer);
-    for (const u of underlays) transfer.push(u.shade.buffer, u.vp.buffer);
+    for (const u of underlays) transfer.push(u.shade.buffer, u.vp.buffer, u.vs.buffer, u.rho.buffer);
     if (volume) transfer.push(volume.values.buffer);
     if (gather) transfer.push(gather.values.buffer);
     const { section, slices, clip } = gathered(v, sections, volume);
@@ -526,7 +526,7 @@ function blocks(v) {
 /// An Underlay's contents, as protocol.js has them, the WebAssembly object freed.
 function model(u, key) {
   try {
-    return { key, width: u.width, height: u.height, shade: u.shade(), vp: u.vp() };
+    return { key, width: u.width, height: u.height, shade: u.shade(), vp: u.vp(), vs: u.vs(), rho: u.rho() };
   } finally {
     u.free();
   }

@@ -60,6 +60,12 @@ class FakeUnderlay extends Freeable {
   vp() {
     return new Float32Array(12).fill(2000);
   }
+  vs() {
+    return new Float32Array(12).fill(1000);
+  }
+  rho() {
+    return new Float32Array(12).fill(2200);
+  }
 }
 
 /// |v| in blocks: 5 × 4 × 3 of them.
@@ -654,6 +660,8 @@ test("the model under a section goes once per plane and position, and again for 
   assert.deepEqual(keys(f), ["xz 3"]);
   const [u] = f.underlays;
   assert.deepEqual([u.width, u.height, u.shade.length], [4, 3, 12]);
+  // The model itself under it, each parameter, for the model view.
+  assert.deepEqual([u.vp[0], u.vs[0], u.rho[0], u.rho.length], [2000, 1000, 2200, 12]);
   // The values themselves, and the gather's traces, with what they are of.
   assert.deepEqual([f.section.width, f.section.height, f.section.values.length, f.clip], [4, 3, 12, 1]);
   assert.equal(f.slices, null);

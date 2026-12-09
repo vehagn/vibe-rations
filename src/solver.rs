@@ -1508,6 +1508,13 @@ fn block_size(g: &Grid) -> [usize; 3] {
 /// Rows of a 2D grid in each block: see [`block_size`].
 const ROWS_2D: usize = 16;
 
+/// How many blocks a step's updates split the interior of `g` into: the most threads a step
+/// can keep busy (`ny / 4` bands in 3D, `nz / 16` in 2D, rounded up). The page sizes its
+/// thread pool by it (`web/src/lib.rs`, `threads`).
+pub fn tasks(g: &Grid) -> usize {
+    blocks(g, block_size(g)).len()
+}
+
 /// Splits `0..n` into the fewest nearly equal parts of at most `size`.
 fn split(n: usize, size: usize) -> impl Iterator<Item = Range<usize>> + Clone {
     let parts = n.div_ceil(size.max(1)).max(1);
@@ -2056,6 +2063,17 @@ pub(crate) mod testing {
 mod tests {
     use super::testing::{pml, solver};
     use super::*;
+
+    #[test]
+    fn a_step_has_a_task_per_band_or_per_sixteen_rows_in_2d() {
+        let g = |n| Grid::new(n, [10.0; 3]);
+        assert_eq!(tasks(&g([41, 41, 31])), 11);
+        assert_eq!(tasks(&g([101, 101, 67])), 26);
+        assert_eq!(tasks(&g([241, 41, 141])), 11);
+        assert_eq!(tasks(&g([161, 1, 101])), 7);
+        assert_eq!(tasks(&g([1921, 1, 641])), 41);
+        assert_eq!(tasks(&g([8, 3, 8])), 1);
+    }
 
     #[test]
     fn harmonic_mean_vanishes_next_to_a_fluid() {
