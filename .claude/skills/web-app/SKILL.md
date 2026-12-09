@@ -342,7 +342,11 @@ just web-e2e       # those, then the page in headless Chromium (about 1.5 min)
 - `web/e2e/runs.test.mjs` follows the page's runs on a `vibe-rations serve` of its own over
   their lives (decision D7): a page closed (`page.close()`, which fires `pagehide`;
   `context.close()` doesn't) with the run it set up never started leaves no run on the
-  server, and one closed with its run started, running or paused, leaves it as it was. Its
+  server, and one closed with its run started, running or paused, leaves it as it was; one
+  told it was hidden and brought back (`PageTransitionEvent`s with `persisted`: Playwright's
+  headless Chromium keeps no page in its back-forward cache, going back loads it afresh)
+  sets a run up again, which goes as the page does; and Run, on a server that forgets a run
+  never started after a second (`--forget-unstarted 1`), sets it up again and runs it. Its
   Runs list on a phone (360 px) labels every run within the select (measured in the page,
   and again at 1280 px after a resize), shows the page's own run and then one it attaches
   to, which lists its outputs; a run finished before a restart (results only, a second
@@ -357,7 +361,9 @@ just web-e2e       # those, then the page in headless Chromium (about 1.5 min)
   ended, and a status saying anyone started the run the page set up; and against one that
   keeps runs as the server does (`runsServer`), what is forgotten: the run the page set up
   and never started when it goes (`leave`, with keepalive) or sets another up (once the
-  pictures of it on their way are in), and not a run started, by the page or by anyone else; the list's labels (`runLabel`, cut to a width);
+  pictures of it on their way are in), and not a run started, by the page or by anyone else;
+  a run let go as the page went not asked about again; Run on its run once the server has
+  forgotten it answered `forgotten`, and on a started run gone, an error; the list's labels (`runLabel`, cut to a width);
   a run attached results only (progress-only frames, traces from its outputs, no pictures
   asked for); and `delete` letting the page's run go before it is deleted.
 - `lib.mjs` has the helpers: `openPage`, `pageErrors`, `statusMark`, `waitStatus` (every
@@ -428,8 +434,13 @@ util.js's `writeText` only when their text changes; the status dot's pulse stops
   `pagehide`: it has the server forget the run the page set up and never started (`POST
   …/forget`, with fetch's `keepalive`, so it goes as the page does) and nothing else, so a
   started run, running or paused, outlives the tab (decision D7). It must send at once,
-  inside the event, hence a method and not a message. Replacing such a run (a load) sends
-  the same request, and the server keeps a run anyone has started since (409).
+  inside the event, hence a method and not a message; it lets the run go, and says whether
+  it asked, so that a page brought back from the back-forward cache (`pageshow`, `persisted`)
+  sets its configuration up again. Replacing such a run (a load) sends the same request, once
+  the pictures of it on their way are in, and the server keeps a run anyone has started since
+  (409). Run on that run once the server has forgotten it (a 404: an hour without a word
+  about it) is answered by a `state` with `forgotten`, and the page sets the configuration
+  up again and runs it, as Run again does; a picture asked of it meanwhile is no error.
   `web/www/protocol.js` types them all (JSDoc, decision D10: no TypeScript compiler); a new
   message goes there, here and in the README in the same change.
   A `frame` has `step`, `totalSteps`, `time`, `speed`, `paced`, `peak` (the largest velocity

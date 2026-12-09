@@ -541,6 +541,63 @@ test("going, the page has the server forget the run it set up and never started,
   }
 });
 
+test("a run the page let go as it went is not asked about again when the page sets another up", async () => {
+  const fake = runsServer();
+  try {
+    const { solver, sent } = fake.solver();
+    const id = await setUp(solver, sent);
+    assert.equal(solver.leave(), true);
+    // Brought back from the back-forward cache, the page sets its configuration up again.
+    const again = await setUp(solver, sent);
+    assert.notEqual(again, id);
+    assert.equal(fake.asked("POST", `/api/runs/${id}/forget`).length, 1, "the run gone is forgotten once, without a 404");
+    assert.ok(fake.runs.has(again));
+    assert.deepEqual(sent.filter((m) => m.type === "error"), []);
+  } finally {
+    fake.close();
+  }
+});
+
+test("Run on the run the page set up, once the server has forgotten it, has the page set it up again", async () => {
+  const fake = runsServer();
+  try {
+    const { solver, sent, states } = fake.solver();
+    const id = await setUp(solver, sent);
+    // Nobody asked about it for an hour: the server forgot it.
+    fake.runs.delete(id);
+    solver.postMessage({ type: "view", view: { plane: "xz" } });
+    solver.postMessage({ type: "run", id: 1 });
+    await until(() => states().some((m) => m.id === 1));
+    assert.deepEqual(states().find((m) => m.id === 1), { type: "state", running: false, id: 1, forgotten: true });
+    assert.deepEqual(sent.filter((m) => m.type === "error"), [], "neither the picture nor Run is an error");
+    // Let go: set up again, the run before isn't asked to be forgotten.
+    await setUp(solver, sent);
+    assert.deepEqual(fake.asked("POST", `/api/runs/${id}/forget`), []);
+  } finally {
+    fake.close();
+  }
+});
+
+test("Run on a run started, gone from the server, says so", async () => {
+  const fake = runsServer();
+  try {
+    const { solver, sent, states } = fake.solver();
+    const id = await setUp(solver, sent);
+    solver.postMessage({ type: "run", id: 1 });
+    await until(() => states().some((m) => m.id === 1));
+    solver.postMessage({ type: "pause", id: 2 });
+    await until(() => states().some((m) => m.id === 2));
+    // Deleted by another client: not the page's to set up again.
+    fake.runs.delete(id);
+    solver.postMessage({ type: "run", id: 3 });
+    await until(() => sent.some((m) => m.type === "error"));
+    assert.equal(sent.find((m) => m.type === "error").during, "run");
+    assert.ok(!states().some((m) => m.forgotten));
+  } finally {
+    fake.close();
+  }
+});
+
 test("a run the page sets another up in place of is forgotten once the pictures of it on their way are in", async () => {
   const fake = runsServer();
   try {

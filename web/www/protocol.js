@@ -122,7 +122,9 @@
  *   `ready` {threads, isolated, server?}; `loaded` {info, id?, toml?, name?, live?} (`toml`,
  *   `name` and `live` for a run attached: `live` false when the server no longer holds its
  *   wavefield, results only, so its frames carry progress alone); `state` {running, done?,
- *   id?}; `frame` (Frame); `estimate` {id, memory | error}; `npy` {component, bytes};
+ *   id?, forgotten?} (`forgotten`, from remote.js, answers a run of the run the page set up
+ *   and never started that the server has forgotten: the page sets it up again and runs it);
+ *   `frame` (Frame); `estimate` {id, memory | error}; `npy` {component, bytes};
  *   `inversion` {status, running, id?, cleared?}; `inversionFrame` {section: {width, height,
  *   bitmap} | null, clip, low, note?}; `modelNpy` {parameter, bytes}; `error` {during,
  *   message, fatal?}; `inversionAttached`, `reconnecting` and `deleted` {id} (remote.js
@@ -138,7 +140,8 @@
  * @property {() => void} terminate
  * @property {() => boolean} [leave] remote.js only, called on `pagehide`, at once (it must
  *   send before the page goes): has the server forget the run the page set up and never
- *   started (POST …/forget with fetch's keepalive), and only that; whether it asked.
+ *   started (POST …/forget with fetch's keepalive), and only that, and lets it go; whether it
+ *   asked, so that a page brought back from the back-forward cache sets it up again.
  */
 
 export {};

@@ -180,11 +180,13 @@ export class RemoteSolver {
 
   /// Has the server forget the run this page set up if it never ran, so trying configurations
   /// leaves nothing; the server keeps it if anyone has started it meanwhile. It asks once the
-  /// pictures of the run already on their way are in, which would find it gone (404s).
-  forget() {
+  /// pictures of the run already on their way are in, which would find it gone (404s), or, as
+  /// the page goes (`now`), at once.
+  forget(now = false) {
     if (this.id && this.unstarted) {
       const id = this.id;
-      this.frames.then(() => forgetRun(id));
+      if (now) forgetRun(id);
+      else this.frames.then(() => forgetRun(id));
     }
     this.id = null;
     this.unstarted = this.resultsOnly = false;
@@ -192,11 +194,13 @@ export class RemoteSolver {
 
   /// The page is going (pagehide): the server is asked to forget the run this page set up and
   /// never started, and nothing else. A started run, running or paused, outlives the page: a
-  /// long run on another machine is what the server is for. Whether it asked. The solver is
-  /// left as it was, for a page the browser brings back (its back-forward cache).
+  /// long run on another machine is what the server is for, and the solver goes on following
+  /// it, for a page the browser brings back (its back-forward cache). Whether it asked: a page
+  /// brought back then has no run, and sets its configuration up again (app.js).
   leave() {
     if (!this.id || !this.unstarted) return false;
-    forgetRun(this.id);
+    // Inside the event: a request sent later may not be sent at all.
+    this.forget(true);
     return true;
   }
 
@@ -289,6 +293,14 @@ export class RemoteSolver {
     } catch (e) {
       // A run replaced meanwhile isn't running.
       if (replaced()) return this.send({ type: "state", running: false, id });
+      // The run this page set up and never started is gone (404): the server forgot it, as
+      // nobody had asked about it for an hour (decision D7). The page sets its configuration
+      // up again and runs that (`forgotten`).
+      if (e.status === 404 && this.unstarted) {
+        this.id = null;
+        this.unstarted = false;
+        return this.send({ type: "state", running: false, id, forgotten: true });
+      }
       // A run already running answers as one resumed (the server takes a resume twice
       // alike: another client's, or ours sent again through a dropped connection), so a
       // 409 says it has ended: done or failed. Say how it is.
@@ -344,6 +356,9 @@ export class RemoteSolver {
       // The connection went while a poll has begun following the run (it was resumed): the
       // poll says it is reconnecting, and its next picture draws the view.
       if (transient(e) && this.polling) return;
+      // The run this page set up and never started, forgotten by the server: nothing to draw
+      // of it, and Run sets it up again.
+      if (e.status === 404 && this.unstarted) return;
       if (!this.stopped && this.id === id) this.fail("view", e);
     }
   }

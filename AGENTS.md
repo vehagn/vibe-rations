@@ -291,7 +291,10 @@ doesn't show.
   calls and not a message) and when it sets another configuration up in its place (remote.js's
   `forget`, which sent DELETE before), there once the pictures of it already on their way are
   in (`frames`), which would otherwise find it gone: a 404 in the console, and a failure of
-  the page's tests (2 of 5 runs, attaching right after set-up). Only that run: a started one,
+  the page's tests (2 of 5 runs, attaching right after set-up). A page the browser brings back
+  from its back-forward cache (`pageshow`, `persisted`) sets the run it let go up again, and
+  Run on that run once the server has forgotten it (a 404, after an hour without a word about
+  it) sets it up again and runs it (a `state` with `forgotten`). Only that run: a started one,
   running or paused, outlives the tab, since a long run on gauss is what server mode is for.
   The server decides, not the page: it keeps (409) a run anyone has started, which DELETE
   deleted when another client had run the page's paused run, unseen, as paused runs aren't

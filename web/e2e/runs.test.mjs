@@ -1,11 +1,13 @@
 // The page's runs on `vibe-rations serve` (target/release/vibe-rations, or VIBE_RATIONS_BIN)
 // over their lives (decision D7): a run the page set up and never started goes with the page,
-// and a started one, running or paused, outlives it; the list of the server's runs says what
-// each is, in words that fit it, and shows the one the page is on; a finished run attached
-// from it shows what it has, its results only once the server has let its wavefield go, with
-// its files to download, and is deleted once the visitor confirms. Each test file that serves
-// the page has a server of its own (here one, and another where a test stops and starts it
-// again). Skipped, saying why, when the binary isn't built: `cargo build --release` first.
+// and is set up again when the page is brought back or is asked to run it once the server has
+// forgotten it; a started one, running or paused, outlives the page; the list of the server's
+// runs says what each is, in words that fit it, and shows the one the page is on; a finished
+// run attached from it shows what it has, its results only once the server has let its
+// wavefield go, with its files to download, and is deleted once the visitor confirms. Each
+// test file that serves the page has a server of its own (here one, another where a test
+// stops and starts it again, and one that forgets quickly). Skipped, saying why, when the
+// binary isn't built: `cargo build --release` first.
 
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
@@ -150,6 +152,64 @@ test("a page closed with the run it set up never started leaves no run on the se
     await until("the run to be forgotten", async () => (await api("GET", `api/runs/${run.id}`)).status === 404, 5000);
   }),
 );
+
+test("a page brought back from the back-forward cache sets up again the run that went as it left", SLOW, () => {
+  // Pictures of the run that went, on their way as it went, find it gone.
+  let gone = null;
+  const allow = { test: (error) => gone !== null && / 404 /.test(error) && error.includes(`/api/runs/${gone}/`) };
+  return onPage("runs-back", { allow }, async (page) => {
+    await lib.waitReady(page);
+    const run = await newest();
+    gone = run.id;
+    // Headless Chromium under Playwright keeps no page in its back-forward cache (going back
+    // loads it afresh), so the page is told it was hidden and brought back as it would be.
+    await page.evaluate(() => dispatchEvent(new PageTransitionEvent("pagehide", { persisted: true })));
+    await until("the run it set up to be forgotten", async () => (await api("GET", `api/runs/${run.id}`)).status === 404, 5000);
+    const mark = await lib.statusMark(page);
+    await page.evaluate(() => dispatchEvent(new PageTransitionEvent("pageshow", { persisted: true })));
+    await lib.waitStatus(page, "Ready to run", { since: mark });
+    const again = await newest();
+    assert.notEqual(again.id, run.id);
+    assert.deepEqual([again.phase, again.started], ["paused", false]);
+    assert.equal((await listed(page, again.id)).shown, again.id);
+    // It goes with the page too.
+    await page.close();
+    await until("the run set up again to go with the page", async () => (await api("GET", `api/runs/${again.id}`)).status === 404, 5000);
+  });
+});
+
+test("Run on the run the page set up, once the server has forgotten it, sets it up again and runs it", SLOW, async () => {
+  // A server that forgets a run never started a second after the last word about it, where
+  // the default waits an hour.
+  const where = mkdtempSync(join(tmpdir(), "vibe-rations-runs-"));
+  const quick = await serve(where, ["--forget-unstarted", "1"]);
+  try {
+    // The 404 that Run gets for the run gone is how the page learns of it.
+    await onPage("runs-forgotten", { url: quick.url, allow: /404\b.*\/api\/runs\/[^/\s]+\/resume\)?$/ }, async (page) => {
+      await lib.waitReady(page);
+      const run = await newest(quick.url);
+      // The list of runs is no word about any of them.
+      const listed = async () => (await api("GET", "api/runs", quick.url)).body.some((r) => r.id === run.id);
+      await until("the server to forget the run", async () => !(await listed()), 10_000);
+      await page.click("#tab-run");
+      const mark = await lib.statusMark(page);
+      await page.click("#run");
+      await lib.waitStatus(page, "Done", { since: mark });
+      const statuses = await page.evaluate((from) => window.__statuses.slice(from), mark);
+      assert.deepEqual(
+        statuses.filter((s) => ["Setting up", "Running"].includes(s)),
+        ["Setting up", "Running"],
+        statuses.join(", "),
+      );
+      const again = await newest(quick.url);
+      assert.notEqual(again.id, run.id);
+      assert.deepEqual([again.phase, again.started], ["done", true]);
+    });
+  } finally {
+    await quick.stop();
+    rmSync(where, { recursive: true, force: true });
+  }
+});
 
 test("a page closed with its run started, running or paused, leaves the run going on the server", SLOW, async () => {
   const runs = [];

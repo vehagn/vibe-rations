@@ -757,7 +757,9 @@ and `vibe-rations remote … attach|fetch` fetch its model and `inversion.json` 
 A run started from the page, named after the Plan tab's file, keeps going when the page is
 closed, and so does one started and then paused; the run the page sets up to show a
 configuration, never started, goes with the page: closing it, or setting another
-configuration up, has the server forget that run (and only if nobody has started it). When
+configuration up, has the server forget that run (and only if nobody has started it); a page
+the browser brings back (its back-forward cache) sets it up again, and so does Run once the
+server has forgotten it after an hour without a word about it, which then runs it. When
 the connection drops, the page says "Reconnecting…" and picks the run up again once the
 server answers. The memory line shows what the run needs there, planned on the
 page (model files included), against what the server has available. Turning **Live pictures** off leaves progress only: the page asks

@@ -66,7 +66,9 @@ fail the same way; a real browser doesn't.
   `outputs` as links to download, and deletes one (`DELETE /api/runs/ID`) once the visitor
   confirms.
   remote.js serialises run and pause, answers a 409 (a run that has ended: a resume or
-  pause twice is no 409) with the run's state, follows runs and
+  pause twice is no 409) with the run's state, a 404 to Run on the run it set up and never
+  started (the server forgot it) with `forgotten`, so the page sets it up again and runs
+  it, follows runs and
   sends run and pause through a dropped connection with `reconnecting` and backoff, and
   drops statuses that are out of date (the `web-app` skill);
   `web/e2e/server.test.mjs` drives the page against `target/release/vibe-rations serve`.

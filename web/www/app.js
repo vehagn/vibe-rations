@@ -305,11 +305,18 @@ const on = {
       else ask("run");
     }
   },
-  state({ running, done, id }) {
+  state({ running, done, id, forgotten }) {
     // While a run or pause is on its way, states sent before it was handled are out of date.
     if (state.asked !== null) {
       if (id !== state.asked) return;
       state.asked = null;
+    }
+    // Asked to run a run the server has forgotten, set up and never started (remote.js): the
+    // configuration is set up again, and run, as Run again does.
+    if (forgotten) {
+      load(state.loaded ?? editor().value);
+      state.runAfterLoad = true;
+      return;
     }
     if (state.compute === "server" && state.running && !running) refreshRuns();
     state.running = running;
@@ -1211,7 +1218,14 @@ document.addEventListener("visibilitychange", () => {
 });
 // Going, the page has the server forget the run it set up and never started; a started one,
 // running or paused, carries on without it (remote.js's `leave`; the browser's solver has none).
-addEventListener("pagehide", () => worker?.leave?.());
+let left = false;
+addEventListener("pagehide", () => (left = worker?.leave?.() ?? false));
+// Brought back from the browser's back-forward cache, the page sets up again the run that went
+// as it left.
+addEventListener("pageshow", (e) => {
+  if (e.persisted && left) load(state.loaded ?? editor().value);
+  left = false;
+});
 $("#server-runs").addEventListener("change", (e) => {
   // The count says how many there are; the list goes on showing the run the page is on.
   if (!e.target.value) return void (e.target.value = state.listed ?? "");
