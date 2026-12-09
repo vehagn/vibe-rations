@@ -6979,20 +6979,26 @@ on four idle cores of a cloud container.
 | bursts of 16 with connections unanswered after 2 s | 47 and 52 of 60 (1–12 of 16 each) | 0 of 600 |
 | slowest burst answered | — | 16 ms; 94 ms beside eight busy loops on four cores |
 | first page loads stalled | 8 of 40 | 0 of 40 |
+| `server.test.mjs` runs failed, without its warm-up | 3 of 6 (4 of 54 pages) | 0 of 9 |
 
 The test's 600 bursts are ten runs: three alone, three beside the busy loops, four in the
 whole `remote` suite, whose other tests run simulations meanwhile. A stalled load never
-recovered within its 15 s.
+recovered within its 15 s, nor a page of `server.test.mjs` within `page.goto`'s 60 s. That
+test had warmed the server's pool before each page since 2026-12-02, opening 16 connections
+one at a time, each once the one before was answered; the last line ran it without that.
 
 **Decision.** Vendor tiny_http 0.12.0 (`vendor/tiny_http`, through `[patch.crates-io]`)
 with that one line changed: the fork fixes it too, but its cap and refusing queue change
 behaviour this fix doesn't need. `just lint` fails if `Cargo.lock` takes tiny_http from a
 registry, since a `[patch]` that stops matching is dropped with only a warning.
+`server.test.mjs` loads its pages cold, as a visitor does, without the warm-up.
 
 **Reproduce.** `cargo test --release --test remote a_burst_of_new_connections -- --nocapture`;
 for upstream's pool, put `== 0` back in `vendor/tiny_http/src/util/task_pool.rs`'s
 `TaskPool::spawn` (a run then takes 1–2 minutes, two seconds for each burst that stalls).
-For page loads, the loads of method (3) against `target/release/vibe-rations` built each way.
+For page loads, the loads of method (3) against `target/release/vibe-rations` built each way,
+and `node --test --test-force-exit web/e2e/server.test.mjs` with `VIBE_RATIONS_BIN` naming
+either build.
 
 ## Open questions
 

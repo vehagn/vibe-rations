@@ -1201,18 +1201,21 @@ doesn't show.
   opens a page's new connections 10–40 µs apart (the M3 review, 2026-12-02, with the pool's
   spawns logged). Now `spawn` starts a thread when no more threads are counted idle than
   connections are queued, since each one queued has claimed one of them. A first page load
-  on a fresh `vibe-rations serve`, with nothing warming it, stalled in 8 of
-  40 loads with upstream's pool (12 of 40 in the M3 review) and 0 of 40 with the fix; 16
-  connections at once on a fresh server left some unanswered in 47 and 52 of 60 bursts, and
-  in none of 600 with the fix (`a_burst_of_new_connections_is_answered_at_once`). tiny_http
-  0.12.0 is its latest release; tiny_http_dh 0.12.4, a fork, makes the same change among
-  larger ones (at most 64 threads, a queue that refuses connections past 256), so the one
-  line was vendored instead. A newer tiny_http, or another HTTP server, must pass that test,
-  and `just lint` fails if `Cargo.lock` takes tiny_http from crates.io (a `[patch]` that
-  stops matching is dropped with only a warning). `server.test.mjs` still opens 16
-  connections one at a time before each page, as the stall made it. The page's files carry ETags (length and
-  modification time) and come back as an empty 304 when unchanged, for metered lines; a
-  304 has no Content-Type, since caches take its headers into the response they keep.
+  on a fresh `vibe-rations serve`, with nothing warming it, stalled in 8 of 40 loads with
+  upstream's pool (12 of 40 in the M3 review) and 0 of 40 with the fix; 16 connections at
+  once on a fresh server left some unanswered in 47 and 52 of 60 bursts, and in none of 600
+  with the fix (`a_burst_of_new_connections_is_answered_at_once`). tiny_http 0.12.0 is its
+  latest release; tiny_http_dh 0.12.4, a fork, makes the same change among larger ones (at
+  most 64 threads, a queue that refuses connections past 256), so the one line was
+  vendored instead. A newer tiny_http, or another HTTP server, must pass that test, and
+  `just lint` fails if `Cargo.lock` takes tiny_http from crates.io (a `[patch]` that stops
+  matching is dropped with only a warning). `server.test.mjs` no longer warms the pool
+  before each page, as it had since 2026-12-02 (16 connections opened one at a time, each
+  once the one before was answered): without that, it passed 9 of 9 runs with the fix,
+  and with upstream's pool 3 of 6 runs failed on a `page.goto`'s 60 s timeout (4 of their
+  54 pages). The page's files carry ETags (length and modification time) and come back
+  as an empty 304 when unchanged, for metered lines; a 304 has no Content-Type, since
+  caches take its headers into the response they keep.
 - **Memory is counted before it is allocated** (`memory::estimate`, `vibe-rations memory`).
   It shares `simulation::timing` with `Simulation::new`, takes the model's extremes from
   `Model::extremes` (layers, spheres, or `.npy` files streamed), and must stay exact:

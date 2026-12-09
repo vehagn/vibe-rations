@@ -72,8 +72,8 @@ fail the same way; a real browser doesn't.
   only with it carried over or `a_burst_of_new_connections_is_answered_at_once` passing
   without it, and `just lint` fails if `Cargo.lock` takes tiny_http from crates.io (a
   `[patch]` that stops matching the version asked for is dropped with only a warning).
-  `web/e2e/server.test.mjs` still opens 16 connections one at a time before each page, as
-  the stall made it.
+  `web/e2e/server.test.mjs` loads its pages on the server cold, as a visitor does; it
+  warmed the pool first while the stall lasted.
 - **Inversions are runs of `kind=inversion`** (`POST /api/runs?kind=inversion`, then
   `PUT …/files/truth.toml`, then `start`): `Status::inversion` has `InversionView::status`,
   `step`/`total_steps` count units (shots, the start, iterations), `GET …/model` draws the

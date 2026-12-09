@@ -11,7 +11,6 @@ import { existsSync, mkdtempSync, rmSync } from "node:fs";
 import { readFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { connect } from "node:net";
 import { createInterface } from "node:readline";
 import { fileURLToPath } from "node:url";
 import { after, before, test } from "node:test";
@@ -56,39 +55,10 @@ after(async () => {
   if (data) rmSync(data, { recursive: true, force: true });
 });
 
-/// Gives the server's connection pool idle threads for a browser's burst of connections.
-/// tiny_http (0.12) runs each connection, for as long as it stays open, on a pool that wakes
-/// one idle thread per new connection; a thread woken but not yet run still counts as idle,
-/// so a connection that arrives meanwhile is queued with a wake-up that reaches nobody, and
-/// waits until some other connection closes: in these tests, the stalled page.goto's own
-/// 60 s timeout. It needs no busy cores: a woken thread takes 0.05–0.6 ms to run here, longer
-/// than the 10–40 µs between the page's new connections. A burst of connections to warm the
-/// pool loses its wake-ups the same way and grew it by nothing in 7 of 50 probes (the only
-/// stalls followed those), so they are opened one at a time, each once the one before is
-/// answered: each finds every earlier thread busy and gets a new one (12 new in 50 of 50),
-/// and closed, they wait 5 s before they go, more than the page's six connections use up.
-/// The server needs the fix itself (another HTTP server, or a patched pool); see AGENTS.md.
-async function warm() {
-  const { port, hostname } = new URL(url);
-  const sockets = [];
-  for (let i = 0; i < 16; i++) {
-    const socket = connect(Number(port), hostname);
-    socket.on("error", () => {});
-    await new Promise((resolve, reject) => {
-      socket.once("data", resolve);
-      socket.once("error", reject);
-      socket.write(`GET /api/info HTTP/1.1\r\nHost: ${hostname}\r\n\r\n`);
-    });
-    sockets.push(socket);
-  }
-  for (const socket of sockets) socket.destroy();
-  await lib.sleep(100);
-}
-
 /// Opens the page on the server with the 3D explosion example, which runs there for a while: the
 /// 2D one the page starts with is over in a moment on a server, which keeps no pace.
 const withPage = (name, options, check) =>
-  lib.withPage(browser, url, name, { prepare: warm, query: "?example=explosion", ...options }, check);
+  lib.withPage(browser, url, name, { query: "?example=explosion", ...options }, check);
 
 /// The server's API, from here.
 const api = async (method, path) => {
@@ -150,7 +120,6 @@ test("on a dark page the server's values are drawn in the dark map, the model un
     {
       context: { colorScheme: "dark" },
       prepare: async (page) => {
-        await warm();
         page.on("request", (r) => asked.push(new URL(r.url())));
       },
     },
@@ -184,7 +153,6 @@ test("in 3D the server sends the three slices through the source, the model unde
     "server-box",
     {
       prepare: async (page) => {
-        await warm();
         page.on("request", (r) => asked.push(new URL(r.url())));
       },
     },
@@ -223,7 +191,6 @@ test("in 3D the server sends |v| in the volume when the box shows it, and no sli
     "server-volume",
     {
       prepare: async (page) => {
-        await warm();
         page.on("request", (r) => asked.push(new URL(r.url())));
       },
     },
