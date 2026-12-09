@@ -782,13 +782,15 @@ outlasts the page or the command line that started it. `vibe-rations serve
 last asked about is kept with it, so a restart doesn't start it again; a run the restart
 interrupts is forgotten as a run never started if it never was, and kept as a failed run is
 if it was. Each run's status says whether it `started` and when it was last asked about
-(`seen`, in seconds since 1970).
+(`seen`, in seconds since 1970). A client that set a run up and leaves without starting it
+can forget it at once: `POST /api/runs/ID/forget` deletes a run never started, as `DELETE`
+does, and answers 409 for a started one, which it keeps.
 
 **The API** is plain HTTP and JSON (listed in `src/server.rs`): create a run from a
-configuration, upload its model files, start, pause, resume or delete it (pausing a paused
-run, or resuming a running one, answers its status and changes nothing), read its status,
-draw sections and gathers as PNG (in a colour map, `?map=classic`, `dark` or `grey`) or send
-their values as raw little-endian 32-bit floats for a client to colour (`?format=f32`, the
+configuration, upload its model files, start, pause, resume, forget or delete it (pausing a
+paused run, or resuming a running one, answers its status and changes nothing), read its
+status, draw sections and gathers as PNG (in a colour map, `?map=classic`, `dark` or `grey`)
+or send their values as raw little-endian 32-bit floats for a client to colour (`?format=f32`, the
 shape in `X-Width` and `X-Height` or `X-Receivers`, `X-Samples` and `X-Recorded`; a gather's
 from sample `from` on, so a client following the run fetches only what is new; the model
 under a section from `/underlay`), and fetch its traces and outputs. An inversion is a run

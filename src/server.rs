@@ -17,7 +17,9 @@
 //! `status.json` so that it outlasts a restart): a run never started (created, or set up
 //! paused and never resumed) after an hour, a run started and paused after a day. A running
 //! run is never forgotten, since a long run on a machine elsewhere is what the server is for,
-//! and a finished one is kept until deleted. Forgetting a run is deleting it.
+//! and a finished one is kept until deleted. Forgetting a run is deleting it. A client that set
+//! a run up and leaves without starting it (the page, as it is closed) forgets it at once
+//! (`forget`), which leaves a started run alone.
 //!
 //! ```text
 //! GET    /api/info                        version, threads, memory available
@@ -39,6 +41,9 @@
 //!                                         running one to resume, is left as it is (200),
 //!                                         a run in any other phase is 409; resuming a run
 //!                                         starts it
+//! POST   /api/runs/ID/forget              deletes it if it was never started, answering
+//!                                         as DELETE does; a started run is kept (409). The
+//!                                         page sends it as it leaves a run it set up
 //! DELETE /api/runs/ID                    stops it and deletes it with its files; answers
 //!                                         {"deleted": ID}
 //! GET    /api/runs/ID/section?field=F&plane=P&index=I&gain=G&map=K   PNG, with an X-Clip
@@ -921,6 +926,25 @@ fn route(
             // An answer with a body: answered 204 with none, the API's only such answer, the
             // page's DELETE was reported aborted (net::ERR_ABORTED) by Chromium on GitHub's
             // runners in every test that made one, and never here.
+            Ok(Reply::Json(serde_json::json!({ "deleted": id })))
+        }
+        (Post, ["api", "runs", id, "forget"]) => {
+            // A request about it like any other, so a started run it keeps counts as seen.
+            let _visit = find(server, id)?;
+            // Sent as the page leaves (fetch's keepalive), and nobody reads the answer: it may
+            // forget only a run it set up and never started. One started, running or paused,
+            // outlives the page: a long run elsewhere is what the server is for.
+            let run = take_out(&mut lock(&server.runs), id, |_, status| {
+                if status.started {
+                    Err(conflict(format!(
+                        "the run has been started, so it is kept ({}); DELETE deletes it",
+                        status.phase.name()
+                    )))
+                } else {
+                    Ok(())
+                }
+            })?;
+            discard(&run)?;
             Ok(Reply::Json(serde_json::json!({ "deleted": id })))
         }
         (Put, ["api", "runs", id, "files", rest @ ..]) => {

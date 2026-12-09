@@ -124,6 +124,11 @@ fail the same way; a real browser doesn't.
   never removed under it. Lock order: `runs` → `shared`, `state` → `shared`, `state` → `runs`
   (`evict`); never `shared` → anything. A `status.json` from before (no `started`, `seen`)
   reads as started if finished, running, or past step 0, and as seen at load (`Status::read`).
+- **`POST /api/runs/ID/forget`** deletes a run never started (answering `{"deleted": ID}`, as
+  DELETE does) and keeps a started one, running, paused or finished (409, in words); 404 for
+  none. The page is to send it with `fetch(…, {keepalive: true})` on `pagehide`, for a run it
+  set up and never started only, and nobody reads the answer. It counts as a request about
+  the run (`find`), so a started run it keeps is seen.
 - **Pause and resume are idempotent:** pausing a paused run, or resuming a running one,
   answers 200 with its status and changes nothing (a request sent again through a dropped
   connection, or by a second client, is no error); from any other phase they answer 409.
@@ -174,6 +179,8 @@ while it carries on, plans: sent as text or a form with model files, bad input r
 (`Server::start_with`): runs never started gone in their time with their directories, a
 paused one kept for its time from a request meanwhile, one uploading slowly kept until its
 upload ends (tiny_http reads a body under 1 KiB before handing the request on, so the test
-sends 4 KiB), running and finished runs kept, and `started` and `seen` through a restart.
+sends 4 KiB), running and finished runs kept, `started` and `seen` through a restart, and
+`forget`'s answers (runs never started, an inversion's too, deleted; started ones kept, 409;
+unknown, 404).
 Times measured from the test's side can only be late: watch from before the times start
 (set slow runs up first), and wait for a directory, which goes after the run leaves the list.

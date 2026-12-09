@@ -364,6 +364,7 @@ impl Api {
         let mut r = match method {
             "GET" => self.agent.get(&url).call(),
             "DELETE" => self.agent.delete(&url).call(),
+            "PUT" => self.agent.put(&url).send(body),
             _ => self.agent.post(&url).send(body),
         }
         .unwrap();
@@ -846,6 +847,70 @@ fn removed(dir: &Path) {
         assert!(Instant::now() < deadline, "{} is left", dir.display());
         std::thread::sleep(Duration::from_millis(50));
     }
+}
+
+/// `forget`, which the page sends as it leaves: a run never started (created, or set up paused,
+/// an inversion too) is deleted with its directory, answered as DELETE answers; a run started,
+/// whether running, paused or done, is kept and answered 409; an unknown run 404.
+#[test]
+fn forget_deletes_only_a_run_never_started() {
+    let dir = scratch("forget-call");
+    let data = dir.join("data");
+    let server = Server::start(&data, None);
+    let api = Api::new(&server);
+    let forget = |id: &str| api.call("POST", &format!("runs/{id}/forget"));
+    let forgotten = |id: &str| {
+        let (code, answer) = forget(id);
+        assert_eq!(
+            (code, &answer["deleted"]),
+            (200, &serde_json::json!(id)),
+            "{answer}"
+        );
+        assert_eq!(api.call("GET", &format!("runs/{id}")).0, 404);
+        assert!(!data.join(id).exists());
+    };
+    let created = api.create("created.toml", CONFIG);
+    forgotten(&created);
+    assert_eq!(forget(&created).0, 404);
+    let held = api.create("held.toml", CONFIG);
+    api.post(&held, "start?paused=true");
+    forgotten(&held);
+    // An inversion set up paused: its thread, waiting to be resumed, writes nothing after.
+    let (start, truth) = inversion_pair();
+    let (code, s) = api.send("POST", "runs?name=sphere.toml&kind=inversion", &start);
+    assert_eq!(code, 200, "{s}");
+    let inversion = s["id"].as_str().unwrap().to_string();
+    let (code, s) = api.send("PUT", &format!("runs/{inversion}/files/truth.toml"), &truth);
+    assert_eq!(code, 200, "{s}");
+    api.post(&inversion, "start?paused=true");
+    forgotten(&inversion);
+    std::thread::sleep(Duration::from_millis(300));
+    assert!(!data.join(&inversion).exists());
+
+    // Started: kept, whatever it is doing.
+    let running = api.create("running.toml", &long_config(30.0));
+    api.post(&running, "start");
+    let paused = api.create("paused.toml", &long_config(30.0));
+    api.post(&paused, "start?paused=true");
+    api.post(&paused, "resume");
+    api.post(&paused, "pause");
+    let done = api.create("done.toml", CONFIG);
+    api.post(&done, "start");
+    assert_eq!(
+        server.client().follow(&done, false).unwrap().phase,
+        Phase::Done
+    );
+    for (id, phase) in [(&running, "running"), (&paused, "paused"), (&done, "done")] {
+        let (code, e) = forget(id);
+        assert_eq!(code, 409, "{e}");
+        assert!(error(&e).contains("the run has been started"), "{e}");
+        assert_eq!(api.listed(id).unwrap()["phase"], phase);
+        assert!(data.join(id).exists());
+    }
+    assert_eq!(forget("nonesuch").0, 404);
+    assert_eq!(api.call("DELETE", &format!("runs/{running}")).0, 200);
+    drop(server);
+    fs::remove_dir_all(dir).unwrap();
 }
 
 /// When each run was last asked about, read from `status.json` in `data`.

@@ -294,8 +294,11 @@ doesn't show.
   Status files from before read as started if the run finished, was running or took a step,
   and as seen when loaded, so an upgrade forgets nothing at once. Pausing a paused run, or
   resuming a running one, now answers its status (200), not a 409: a request sent again
-  through a dropped connection is no error. Forgetting is deleting, and shares DELETE's code
-  (`take_out`, `discard`); getting that right needed: (1) the decision taken under the runs'
+  through a dropped connection is no error. `POST /api/runs/ID/forget` deletes a run never
+  started and keeps (409) a started one: the page is to send it on `pagehide`, with fetch's
+  `keepalive`, for a run it set up and never started, and a started run, running or paused,
+  outlives the tab. Forgetting is deleting, and shares DELETE's code (`take_out`,
+  `discard`); getting that right needed: (1) the decision taken under the runs'
   lock (which `find` takes) and the run's status lock, with `deleted` set there and checked
   there by start, resume, upload and every save, so none acts on a run already decided
   against; (2) the directory removed only after the scheduler's chunk and requests have let
