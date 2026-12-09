@@ -744,8 +744,14 @@ just tunnel me@bigbox     # ssh -N -L 8089:127.0.0.1:8088 me@bigbox
 ```
 
 and open http://localhost:8089. **Compute** chooses between the server and this browser;
-**Runs** lists the server's runs to attach to, including ones started from the command line.
-With the server chosen, the FWI tab's inversions run there too, each a run of its own that
+**Runs** lists the server's runs to attach to, including ones started from the command line,
+each in a few words: its name, "inversion" for one, and where it is ("not started",
+"running, 40%", "paused, 40%", "done", "failed"), with "results only" for a finished run whose
+wavefield the server no longer holds (after a restart, or once it made room for another run);
+a name too long for the list is cut short. The list shows the run the page is on. Attached to
+a finished run, the page shows its numbers, its pictures while the server still holds them,
+and its output files to download (the traces too); **Delete this run…** deletes it from the
+server, results and all, once you confirm. With the server chosen, the FWI tab's inversions run there too, each a run of its own that
 outlasts the page; attaching to one brings back its start, true model, misfits and pictures,
 and `vibe-rations remote … attach|fetch` fetch its model and `inversion.json` like `invert`'s.
 A run started from the page, named after the Plan tab's file, keeps going when the page is

@@ -4,6 +4,9 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { RemoteSolver, backoff, transient } from "../www/remote.js";
+// What later changes added, looked up when a test runs, so a page without them fails those
+// tests alone.
+import * as remote from "../www/remote.js";
 
 test("a lost connection is worth trying again; the server's own answers are not", () => {
   // fetch's failure for want of a connection, and a tunnel's or proxy's gateway errors.
@@ -479,6 +482,14 @@ function runsServer() {
       runs.delete(r.id);
       return answer({ deleted: r.id });
     }
+    if (action === "config") return new Response("# its configuration");
+    if (action === "outputs") return answer([{ path: "vz.npy", bytes: 3 }]);
+    if (action === "outputs/vz.npy") return new Response(new Uint8Array([1, 2, 3]));
+    // What only a wavefield in memory gives: the traces as they are, and pictures.
+    if (/^(traces\/|section|underlay|gather|volume)/.test(action)) {
+      if (!r.live) return answer({ error: "this run's wavefield is no longer in memory; its outputs can still be fetched" }, 409);
+      return new Response(new Float32Array(4).buffer, { headers: { "X-Width": "2", "X-Height": "2", "X-Clip": "1" } });
+    }
     return answer({ error: "no such API call" }, 404);
   };
   fake.solver = () => {
@@ -566,6 +577,90 @@ test("a run the page set up and anyone started since is kept when the page sets 
       fake.requests.filter((r) => r.method === "DELETE"),
       [],
     );
+  } finally {
+    fake.close();
+  }
+});
+
+test("a run in words: its name, kind, how far it is, results only; the name cut short to fit", () => {
+  const run = { name: "explosion.toml", kind: "forward", phase: "paused", step: 0, total_steps: 534, live: true, started: false, info: {} };
+  const label = (changes, ...fit) => remote.runLabel({ ...run, ...changes }, ...fit);
+  assert.equal(label({}), "explosion · not started");
+  assert.equal(label({ phase: "running", step: 267, started: true }), "explosion · running, 50%");
+  // Not 100% before it is done.
+  assert.equal(label({ phase: "paused", step: 533, started: true }), "explosion · paused, 99%");
+  assert.equal(label({ phase: "done", step: 534, started: true }), "explosion · done");
+  assert.equal(label({ phase: "done", step: 534, started: true, live: false }), "explosion · done · results only");
+  assert.equal(label({ phase: "interrupted", step: 12, started: true, live: false }), "explosion · interrupted · results only");
+  assert.equal(label({ name: "sphere.toml", kind: "inversion", phase: "running", step: 3, total_steps: 12, started: true }), "sphere · inversion · running, 25%");
+  // Too wide: the name goes, a letter at a time, and the rest stays in view.
+  const width = (text) => text.length;
+  const room = "explosion · done · results only".length - 3;
+  const cut = label({ phase: "done", step: 534, started: true, live: false }, room, width);
+  assert.equal(cut, "explo… · done · results only");
+  assert.ok(width(cut) <= room);
+  // At least three letters of it, however narrow.
+  assert.equal(label({}, 5, width), "exp… · not started");
+});
+
+test("a run attached whose wavefield the server let go is its results only: progress, no pictures asked for", async () => {
+  const fake = runsServer();
+  try {
+    const { solver, sent } = fake.solver();
+    solver.live = true;
+    fake.runs.set("old", {
+      ...{ id: "old", name: "tiny.toml", kind: "forward", phase: "done", step: 162, total_steps: 162, time: 0.4, speed: 0 },
+      ...{ needs: [], info: { steps: 162 }, live: false, started: true },
+    });
+    solver.postMessage({ type: "attach", id: "old" });
+    await until(() => sent.some((m) => m.type === "state"));
+    const loaded = sent.find((m) => m.type === "loaded");
+    assert.deepEqual([loaded.id, loaded.name, loaded.live, loaded.toml], ["old", "tiny.toml", false, "# its configuration"]);
+    const frame = sent.find((m) => m.type === "frame");
+    assert.deepEqual([frame.step, frame.totalSteps, frame.section, frame.gather], [162, 162, null, null]);
+    assert.deepEqual(sent.find((m) => m.type === "state"), { type: "state", running: false, done: true });
+    // A view changed: its progress again, and still nothing asked that needs the wavefield.
+    solver.postMessage({ type: "view", view: { field: "vx", gather: "vz" } });
+    await until(() => sent.filter((m) => m.type === "frame").length === 2);
+    // Its traces, from what it wrote as it ended.
+    solver.postMessage({ type: "npy", component: "vz" });
+    await until(() => sent.some((m) => m.type === "npy"));
+    assert.deepEqual([...sent.find((m) => m.type === "npy").bytes], [1, 2, 3]);
+    assert.deepEqual(
+      fake.requests.filter((r) => /\/(section|underlay|gather|volume)$/.test(r.path)),
+      [],
+    );
+    assert.deepEqual(sent.filter((m) => m.type === "error"), []);
+  } finally {
+    fake.close();
+  }
+});
+
+test("deleting the run the page is on lets it go first, deletes it, and says so", async () => {
+  const fake = runsServer();
+  try {
+    const { solver, sent } = fake.solver();
+    const id = await setUp(solver, sent);
+    solver.postMessage({ type: "run", id: 1 });
+    solver.postMessage({ type: "pause", id: 2 });
+    await until(() => sent.some((m) => m.type === "state" && m.id === 2));
+    solver.postMessage({ type: "delete", id });
+    await until(() => sent.some((m) => m.type === "deleted"));
+    assert.deepEqual(sent.find((m) => m.type === "deleted"), { type: "deleted", id });
+    assert.ok(!fake.runs.has(id));
+    assert.equal(fake.asked("DELETE", `/api/runs/${id}`).length, 1);
+    // Nothing asks after it: not a view change, not the page going.
+    const before = fake.requests.length;
+    solver.postMessage({ type: "view", view: { field: "vx" } });
+    assert.equal(solver.leave(), false);
+    await new Promise((resolve) => setTimeout(resolve, 50));
+    assert.deepEqual(fake.requests.slice(before), []);
+    // One gone already (another client deleted it, or the server forgot it) is as good as deleted.
+    fake.runs.set("gone", { id: "gone" });
+    fake.runs.delete("gone");
+    solver.postMessage({ type: "delete", id: "gone" });
+    await until(() => sent.some((m) => m.type === "deleted" && m.id === "gone"));
+    assert.deepEqual(sent.filter((m) => m.type === "error"), []);
   } finally {
     fake.close();
   }

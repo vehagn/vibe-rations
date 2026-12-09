@@ -335,6 +335,39 @@ textarea {
   align-items: center;
 }
 
+/* The run the server list shows, once ended: its files, each a link, and Delete. */
+.server-run {
+  margin: -4px 0 10px;
+}
+
+.server-run .hint {
+  margin: 0 0 6px;
+}
+
+.server-files {
+  margin: 6px 0;
+  padding: 0;
+  list-style: none;
+  font-size: 13px;
+}
+
+.server-files li {
+  display: flex;
+  gap: 8px;
+  justify-content: space-between;
+  padding: 2px 0;
+}
+
+/* A snapshot's path is long and unbroken: it wraps rather than widen a phone's page. */
+.server-files a {
+  overflow-wrap: anywhere;
+}
+
+.server-files .hint {
+  margin: 0;
+  white-space: nowrap;
+}
+
 /* Files dragged over the page: anywhere takes them. */
 .drop {
   position: fixed;
@@ -730,7 +763,8 @@ kbd {
   input:not([type]),
   .steps button.copy,
   .drop-zone button,
-  .opened button {
+  .opened button,
+  #server-run-delete {
     min-height: 32px;
   }
 

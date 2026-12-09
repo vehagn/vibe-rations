@@ -79,7 +79,13 @@ name is taken then). Don't `navigate` to it instead: on an origin it didn't open
 solver…". Check:
 
 - served by `just serve`, the Compute switch and the Runs list are hidden (they belong to
-  `vibe-rations serve`);
+  `vibe-rations serve`); served by it, the Runs list labels each run in words
+  (`remote.js`'s `runLabel`: name, "inversion", "not started", "running, 40%", "done", and
+  "results only" for a finished run the server no longer holds live), names cut short by
+  measurement to fit the select (on a 360 px phone too, and again when it is resized), shows
+  the run the page is on, and a finished run attached shows `#server-run`: a note when it is
+  results only, its output files as links (`GET …/outputs/PATH`) and **Delete this run…**,
+  which asks first (`confirm`) and then sends `delete`;
 - the status line says "Solver ready" and **Threads** shows the core count (1 means the page
   isn't cross-origin isolated, or `?threads=1`);
 - Run produces wavefronts in the section and a gather filling in; there are no console errors;
@@ -336,14 +342,22 @@ just web-e2e       # those, then the page in headless Chromium (about 1.5 min)
 - `web/e2e/runs.test.mjs` follows the page's runs on a `vibe-rations serve` of its own over
   their lives (decision D7): a page closed (`page.close()`, which fires `pagehide`;
   `context.close()` doesn't) with the run it set up never started leaves no run on the
-  server, and one closed with its run started, running or paused, leaves it as it was.
+  server, and one closed with its run started, running or paused, leaves it as it was. Its
+  Runs list on a phone (360 px) labels every run within the select (measured in the page,
+  and again at 1280 px after a resize), shows the page's own run and then one it attaches
+  to, which lists its outputs; a run finished before a restart (results only, a second
+  server) attaches with its step count and no pictures asked for, downloads its traces and
+  files as the server has them (the same bytes), and is deleted only once the dialog is
+  accepted (dismissed, it stays), after which the page sets its configuration up again.
   `remote.test.mjs` checks what is retried, the backoff and,
   against a fake server behind `fetch` (which takes a resume or pause twice, as the server
   does), statuses that arrive out of date, Run and Pause asked twice, Run on a run that has
   ended, and a status saying anyone started the run the page set up; and against one that
   keeps runs as the server does (`runsServer`), what is forgotten: the run the page set up
   and never started when it goes (`leave`, with keepalive) or sets another up, and not a run
-  started, by the page or by anyone else.
+  started, by the page or by anyone else; the list's labels (`runLabel`, cut to a width);
+  a run attached results only (progress-only frames, traces from its outputs, no pictures
+  asked for); and `delete` letting the page's run go before it is deleted.
 - `lib.mjs` has the helpers: `openPage`, `pageErrors`, `statusMark`, `waitStatus` (every
   status the page shows is logged, so wait for one that follows an action with
   `since: await statusMark(page)`; the page writes a status only when it changes, so wait for
@@ -400,10 +414,15 @@ util.js's `writeText` only when their text changes; the status dot's pulse stops
   worker started again; remote.js takes none, it puts the page's on the server), `load`, `run`, `pause`, `view`, `live`, `npy`,
   `estimate` (the page sends it with `kind: "inversion"`, for an inversion's; a run's memory
   comes from its plan), `invert`, `stopInversion`,
-  `resumeInversion`, `inversionView`, `modelNpy` in (`attach` for the server); `ready`,
-  `loaded`, `state`, `frame`, `estimate`, `npy`, `inversion`, `inversionFrame`, `modelNpy`,
-  `error` out (`inversionAttached` and `reconnecting` from the server). worker.js and
-  remote.js answer the same. remote.js has `leave()` besides, which app.js calls on
+  `resumeInversion`, `inversionView`, `modelNpy` in (`attach` and `delete` for the
+  server); `ready`, `loaded`, `state`, `frame`, `estimate`, `npy`, `inversion`,
+  `inversionFrame`, `modelNpy`, `error` out (`inversionAttached`, `deleted` and
+  `reconnecting` from the server). worker.js and remote.js answer the same. A run attached
+  on the server comes `loaded` with `live`: false when the server no longer holds its
+  wavefield, and then its frames are progress only and `npy` reads its written outputs
+  (`vx.npy`) rather than the traces, which the server would refuse (409). `delete` lets the
+  run go first if the page is on it (no status of it may land after), then deletes it; the
+  page sets its configuration up afresh when it was the page's run. remote.js has `leave()` besides, which app.js calls on
   `pagehide`: it has the server forget the run the page set up and never started (`POST
   …/forget`, with fetch's `keepalive`, so it goes as the page does) and nothing else, so a
   started run, running or paused, outlives the tab (decision D7). It must send at once,

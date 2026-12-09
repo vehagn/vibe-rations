@@ -4,7 +4,7 @@
 // of truth: the settings form (form.js) and the inversion (fwi.js) edit it through config.js,
 // and the Plan tab (plan.js) plans it and shows how to run it without the page.
 
-import { RemoteSolver, findServer, listRuns } from "./remote.js";
+import { ENDED, RemoteSolver, findServer, listOutputs, listRuns, outputUrl, runLabel } from "./remote.js";
 import {
   ready as configReady,
   browserMemory,
@@ -137,9 +137,11 @@ const state = {
   loading: null,
   loadedAs: null,
   loadingAs: null,
-  // The run on the server, and the inversion there, for the commands.
+  // The run on the server, and the inversion there, for the commands; and the one of them the
+  // list of the server's runs shows, the one set up or attached last.
   runId: null,
   inversionId: null,
+  listed: null,
   // Run and pause requests so far, and the one whose answer is awaited, if any.
   requests: 0,
   asked: null,
@@ -190,9 +192,10 @@ function useSolver(kind) {
   state.compute = kind;
   state.ready = false;
   state.running = false;
-  state.runId = state.inversionId = null;
+  state.runId = state.inversionId = state.listed = null;
   state.asked = null;
   $("#server-runs-field").hidden = kind !== "server";
+  $("#server-run").hidden = true;
   // The memory line measures against this solver's room: the browser's, or the server's.
   if (state.plan) planText(editor().value);
 }
@@ -267,7 +270,7 @@ const on = {
     state.loaded = toml ?? state.loading ?? state.loaded;
     state.loadedAs = (toml === undefined && state.loadingAs) || shownAs();
     state.loading = state.loadingAs = null;
-    state.runId = id ?? null;
+    state.runId = state.listed = id ?? null;
     if (state.compute === "server") refreshRuns();
     setInfo(info);
     if (state.restarting) {
@@ -376,7 +379,8 @@ const on = {
     fwi.showFrame(f);
   },
   inversionAttached(message) {
-    state.inversionId = message.id;
+    state.inversionId = state.listed = message.id;
+    refreshRuns();
     setText(message.start);
     let truth = message.truth;
     try {
@@ -387,6 +391,21 @@ const on = {
   },
   modelNpy(message) {
     fwi.savedModel(message);
+  },
+  /// A run deleted from the server (its list's Delete). The one on the screen gone, the
+  /// configuration it was of is set up afresh, as a run of its own.
+  deleted({ id }) {
+    if (id === state.inversionId) {
+      state.inversionId = null;
+      fwi.showStatus({ status: null, running: false, cleared: true });
+    }
+    if (id === state.listed) state.listed = null;
+    if (id === state.runId) {
+      state.runId = null;
+      load(state.loaded ?? editor().value);
+    }
+    refreshRuns();
+    refreshPlan();
   },
   /// The server didn't answer (remote.js): it tries again until it does, and the state or
   /// inversion it then sends puts the status back.
@@ -407,6 +426,7 @@ const on = {
       invert: "The inversion stopped",
       view: "The picture failed",
       download: "The download failed",
+      delete: "The run wasn't deleted",
     }[during];
     showError(what ? `${what}: ${message}` : message);
     if (during === "load") {
@@ -420,6 +440,8 @@ const on = {
       }
       markEdited();
       setStatus("error", "Configuration error");
+      // A run that couldn't be attached isn't the one the list shows.
+      if (state.compute === "server") refreshRuns();
     }
     if (during === "run" || during === "invert") setStatus("error", "Stopped");
   },
@@ -861,28 +883,74 @@ function load(toml, { fresh = false } = {}) {
   worker.postMessage({ type: "load", toml, name: `${stem()}.toml` });
 }
 
-/// Fills the list of runs on the server, to attach to.
+/// Fills the list of runs on the server, to attach to, showing the one the page is on; and
+/// what is under it.
+let listings = 0;
+let runsListed = [];
 async function refreshRuns() {
   const select = $("#server-runs");
+  const ticket = ++listings;
   try {
-    const runs = await listRuns();
-    const progress = (r) => (r.total_steps ? ` ${Math.round((100 * r.step) / r.total_steps)}%` : "");
-    select.replaceChildren(
-      el("option", { value: "", textContent: `${runs.length} run(s) on the server…` }),
-      ...runs
-        .filter((r) => r.info)
-        .map((r) =>
-          el("option", {
-            value: r.id,
-            textContent:
-              `${r.name.replace(/\.toml$/, "")}${r.kind === "inversion" ? " · inversion" : ""} · ${r.phase}` +
-              `${r.phase === "done" ? "" : progress(r)}${r.live ? "" : " (results only)"}`,
-            disabled: !r.live,
-          }),
-        ),
-    );
+    // Those set up: one still taking its model files has nothing to show yet.
+    const runs = (await listRuns()).filter((r) => r.info);
+    if (ticket !== listings) return;
+    runsListed = runs;
+    const count = runs.length ? `${runs.length} run${runs.length === 1 ? "" : "s"} on the server` : "No runs on the server";
+    select.replaceChildren(el("option", { value: "", textContent: count }), ...runs.map((r) => el("option", { value: r.id })));
+    labelRuns();
+    const shown = runs.find((r) => r.id === state.listed) ?? null;
+    select.value = shown?.id ?? "";
+    showServerRun(shown);
   } catch (e) {
     showError(`Listing the server's runs: ${e.message}`);
+  }
+}
+
+/// Words for each run in the list (remote.js's `runLabel`) that fit it as it is drawn now: in
+/// its font, less the room its arrow takes; while it isn't drawn (another tab), the room of
+/// the sidebar's on a laptop, the narrowest it is drawn.
+function labelRuns() {
+  const select = $("#server-runs");
+  const ctx = document.createElement("canvas").getContext("2d");
+  ctx.font = getComputedStyle(select).font;
+  const room = select.clientWidth ? select.clientWidth - 28 : 260;
+  const width = (text) => ctx.measureText(text).width;
+  for (const r of runsListed) {
+    const option = [...select.options].find((o) => o.value === r.id);
+    if (option) option.textContent = runLabel(r, room, width);
+  }
+}
+
+/// Under the list, the run it shows once that has ended: whether it has its results only (the
+/// server let its wavefield go, for memory or by a restart), its files to download, and Delete.
+async function showServerRun(r) {
+  const box = $("#server-run");
+  box.hidden = !r || !ENDED.has(r.phase);
+  if (box.hidden) return void (box.dataset.key = "");
+  Object.assign(box.dataset, { id: r.id, name: r.name.replace(/\.toml$/, "") });
+  $("#server-run-note").hidden = r.live;
+  // Its outputs, listed again only when what they can be has changed.
+  const key = `${r.id} ${r.phase}`;
+  if (box.dataset.key === key) return;
+  box.dataset.key = key;
+  $("#server-run-summary").textContent = "Outputs";
+  $("#server-run-files").replaceChildren();
+  try {
+    const outputs = await listOutputs(r.id);
+    if (box.dataset.key !== key) return;
+    const bytes = outputs.reduce((sum, f) => sum + f.bytes, 0);
+    $("#server-run-summary").textContent = `Outputs: ${outputs.length} file${outputs.length === 1 ? "" : "s"}, ${formatBytes(bytes)}`;
+    $("#server-run-files").replaceChildren(
+      ...outputs.map((f) =>
+        el("li", {}, [
+          el("a", { href: outputUrl(r.id, f.path), download: f.path.split("/").at(-1), textContent: f.path }),
+          el("span", { className: "hint", textContent: formatBytes(f.bytes) }),
+        ]),
+      ),
+    );
+  } catch (e) {
+    box.dataset.key = "";
+    showError(`Listing the run's outputs: ${e.message}`);
   }
 }
 
@@ -1134,6 +1202,8 @@ for (const input of document.querySelectorAll('input[name="compute"]')) {
   });
 }
 $("#server-runs").addEventListener("focus", refreshRuns);
+// Drawn wider or narrower (a phone turned, the tab shown), its words are fitted again.
+new ResizeObserver(labelRuns).observe($("#server-runs"));
 $("#live").addEventListener("change", sendLive);
 document.addEventListener("visibilitychange", () => {
   sendLive();
@@ -1143,11 +1213,17 @@ document.addEventListener("visibilitychange", () => {
 // running or paused, carries on without it (remote.js's `leave`; the browser's solver has none).
 addEventListener("pagehide", () => worker?.leave?.());
 $("#server-runs").addEventListener("change", (e) => {
-  if (!e.target.value) return;
+  // The count says how many there are; the list goes on showing the run the page is on.
+  if (!e.target.value) return void (e.target.value = state.listed ?? "");
   clearPictures();
   setStatus("busy", "Attaching");
   worker.postMessage({ type: "attach", id: e.target.value });
-  e.target.value = "";
+});
+$("#server-run-delete").addEventListener("click", () => {
+  const { id, name } = $("#server-run").dataset;
+  if (id && confirm(`Delete the run “${name}” and all its results from the server? This can't be undone.`)) {
+    worker.postMessage({ type: "delete", id });
+  }
 });
 // The memory estimate, the form and the commands follow the configuration as it is typed.
 editor().addEventListener("input", () => edited({ wait: 300 }));

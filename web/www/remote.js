@@ -59,6 +59,8 @@ export class RemoteSolver {
     // Whether this page set the run up and nobody has started it since: the server is asked to
     // forget such a run when the page replaces it or goes (`forget`, `leave`).
     this.unstarted = false;
+    // Whether the run attached has its results only: the server no longer holds its wavefield.
+    this.resultsOnly = false;
     this.polling = false;
     this.stopped = false;
     // What the section and gather show (protocol.js's View): the page colours them.
@@ -112,6 +114,7 @@ export class RemoteSolver {
       resumeInversion: this.resumeInversion,
       inversionView: this.setInversionView,
       modelNpy: this.modelNpy,
+      delete: this.delete,
     }[message.type];
     if (message.type === "run" || message.type === "pause") {
       // For the run there is when the page asks: a load meanwhile replaces it.
@@ -180,7 +183,7 @@ export class RemoteSolver {
   forget() {
     if (this.id && this.unstarted) forgetRun(this.id);
     this.id = null;
-    this.unstarted = false;
+    this.unstarted = this.resultsOnly = false;
   }
 
   /// The page is going (pagehide): the server is asked to forget the run this page set up and
@@ -235,14 +238,34 @@ export class RemoteSolver {
       this.changes += 1;
       this.underlaysSent = { run: null, keys: new Set() };
       this.id = id;
+      // A run whose wavefield the server no longer holds (finished, then let go for memory or
+      // by a restart) has its results only: its progress, its files, nothing to draw.
+      this.resultsOnly = !s.live;
       const toml = await (await call("GET", run(id, "/config"))).text();
       if (this.id !== id) return;
-      this.send({ type: "loaded", info: s.info, id, toml, name: s.name });
+      this.send({ type: "loaded", info: s.info, id, toml, name: s.name, live: s.live });
       await this.report(s, { run: id });
       if (s.phase === "running") this.poll();
     } catch (e) {
       this.fail("load", e);
     }
+  }
+
+  /// Deletes run `id` on the server, results and all (the visitor asked, and confirmed),
+  /// answering `deleted`. The run this page follows, or its inversion, is let go first, so that
+  /// nothing asks after it; one the server no longer has (404) is as good as deleted.
+  async delete({ id }) {
+    if (this.id === id) {
+      this.id = null;
+      this.unstarted = this.resultsOnly = false;
+    }
+    if (this.inversion === id) this.inversion = null;
+    try {
+      await json("DELETE", run(id));
+    } catch (e) {
+      if (e.status !== 404) return this.fail("delete", e);
+    }
+    this.send({ type: "deleted", id });
   }
 
   // `id` comes back on the state that answers, as from worker.js; `run` is the run there was
@@ -320,8 +343,17 @@ export class RemoteSolver {
   }
 
   async npy({ component }) {
+    const id = this.id;
+    const written = () => call("GET", run(id, `/outputs/${component}.npy`));
     try {
-      const response = await call("GET", run(this.id, `/traces/${component}.npy`));
+      // A run's traces as they are, or, once its wavefield is gone (results only, or let go
+      // since: 409), as it wrote them when it ended.
+      const response = this.resultsOnly
+        ? await written()
+        : await call("GET", run(id, `/traces/${component}.npy`)).catch((e) => {
+            if (e.status === 409) return written();
+            throw e;
+          });
       this.send({ type: "npy", component, bytes: new Uint8Array(await response.arrayBuffer()) });
     } catch (e) {
       this.fail("download", e);
@@ -495,7 +527,9 @@ export class RemoteSolver {
     // Started by anyone (another page, the command line), the run is no longer this page's to
     // forget.
     this.unstarted &&= !s.started;
-    if (s.live || !this.live) await this.frame(s, current, of);
+    // Its progress at least: with nothing to draw (live pictures off, or a run whose wavefield
+    // the server no longer holds), nothing else.
+    await this.frame(s, current, of);
     if (!current()) return true;
     const running = s.phase === "running";
     this.send({ type: "state", running, done: s.phase === "done", ...(request === undefined ? {} : { id: request }) });
@@ -518,7 +552,7 @@ export class RemoteSolver {
 
   async drawFrame(s, current, of) {
     const progress = { type: "frame", step: s.step, totalSteps: s.total_steps, time: s.time, speed: s.speed };
-    if (!this.live) return current() && this.send({ ...progress, section: null, slices: null, volume: null, underlays: [], gather: null });
+    if (!this.live || !s.live) return current() && this.send({ ...progress, section: null, slices: null, volume: null, underlays: [], gather: null });
     const { field, plane, index, at, show, gather: component } = this.view;
     const v = { field, plane, index, at: [...at], show, gather: component };
     const sections = [];
@@ -620,3 +654,32 @@ export async function findServer() {
 
 /// The runs on that server, newest first.
 export const listRuns = () => json("GET", "/api/runs");
+
+/// The files run `id` has written, [{path, bytes}], and where each is fetched from.
+export const listOutputs = (id) => json("GET", run(id, "/outputs"));
+export const outputUrl = (id, path) => run(id, `/outputs/${path.split("/").map(encodeURIComponent).join("/")}`);
+
+/// The phases a run goes no further from: what it has then is what it keeps.
+export const ENDED = new Set(["done", "failed", "interrupted"]);
+
+/// Run `r` (a status) in words, for the list of the server's runs: its name, its kind if an
+/// inversion, how far it is, and "results only" once the server no longer holds its
+/// wavefield. The name is cut short (…) where the words would be wider than `room` by
+/// `width` (a canvas's measureText in the list's font), so that the rest stays in view.
+export function runLabel(r, room = Infinity, width = (text) => text.length) {
+  const share = `${r.total_steps ? Math.floor((100 * r.step) / r.total_steps) : 0}%`;
+  const phase =
+    {
+      running: `running, ${share}`,
+      // Set up to be shown and never run, or run and paused.
+      paused: r.started ? `paused, ${share}` : "not started",
+      created: "being set up",
+    }[r.phase] ?? r.phase;
+  const rest = [r.kind === "inversion" ? "inversion" : null, phase, ENDED.has(r.phase) && !r.live ? "results only" : null]
+    .filter(Boolean)
+    .join(" · ");
+  const whole = r.name.replace(/\.toml$/, "");
+  let label = `${whole} · ${rest}`;
+  for (let keep = whole.length - 1; keep >= 3 && width(label) > room; keep--) label = `${whole.slice(0, keep)}… · ${rest}`;
+  return label;
+}

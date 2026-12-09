@@ -82,13 +82,14 @@
 /**
  * @typedef {object} ToSolver
  * @property {"open" | "load" | "run" | "pause" | "view" | "live" | "npy" | "estimate" | "invert"
- *   | "stopInversion" | "resumeInversion" | "inversionView" | "modelNpy" | "attach"} type
+ *   | "stopInversion" | "resumeInversion" | "inversionView" | "modelNpy" | "attach" | "delete"} type
  *   `open` {files: [name, Uint8Array][], replace}: the visitor's model files (worker.js only);
  *   `load` {toml, name}; `run` and `pause` {id}, answered by a `state` carrying the id;
  *   `view` {view: View}; `live` {on}; `npy` {component}; `estimate` {toml, id, kind};
  *   `invert` {start, truth, name}; `stopInversion`, `resumeInversion`; `inversionView`
  *   {view: {parameter, show, plane, index, gain, map}}; `modelNpy` {parameter}; `attach`
- *   {id} (remote.js only).
+ *   {id} and `delete` {id} (a run on the server, results and all; answered by `deleted`)
+ *   (remote.js only).
  */
 
 /**
@@ -104,7 +105,8 @@
  * @property {View} [view] The view the values are of.
  * @property {number} [clip] The section's clip, as `section` has it, or the slices' shared one,
  *   or the volume's when it is shown alone.
- * @property {SectionValues | null} section A plane's; none with live pictures off, or in 3D.
+ * @property {SectionValues | null} section A plane's; none with live pictures off, in 3D, or
+ *   from a server that no longer holds the run's wavefield (results only: progress alone).
  * @property {Slices | null} [slices] A "3d" view's, unless it shows |v| alone; none otherwise.
  * @property {Volume | null} [volume] |v| in a "3d" view's volume, when it shows it.
  * @property {Underlay[]} [underlays] The model under each section or slice the frame before
@@ -115,13 +117,16 @@
 /**
  * @typedef {object} FromSolver
  * @property {"ready" | "loaded" | "state" | "frame" | "estimate" | "npy" | "inversion"
- *   | "inversionFrame" | "modelNpy" | "error" | "inversionAttached" | "reconnecting"} type
- *   `ready` {threads, isolated, server?}; `loaded` {info, id?, toml?, name?}; `state`
- *   {running, done?, id?}; `frame` (Frame); `estimate` {id, memory | error}; `npy`
- *   {component, bytes}; `inversion` {status, running, id?, cleared?}; `inversionFrame`
- *   {section: {width, height, bitmap} | null, clip, low, note?}; `modelNpy` {parameter,
- *   bytes}; `error` {during, message, fatal?}; `inversionAttached` and `reconnecting`
- *   (remote.js only).
+ *   | "inversionFrame" | "modelNpy" | "error" | "inversionAttached" | "reconnecting"
+ *   | "deleted"} type
+ *   `ready` {threads, isolated, server?}; `loaded` {info, id?, toml?, name?, live?} (`toml`,
+ *   `name` and `live` for a run attached: `live` false when the server no longer holds its
+ *   wavefield, results only, so its frames carry progress alone); `state` {running, done?,
+ *   id?}; `frame` (Frame); `estimate` {id, memory | error}; `npy` {component, bytes};
+ *   `inversion` {status, running, id?, cleared?}; `inversionFrame` {section: {width, height,
+ *   bitmap} | null, clip, low, note?}; `modelNpy` {parameter, bytes}; `error` {during,
+ *   message, fatal?}; `inversionAttached`, `reconnecting` and `deleted` {id} (remote.js
+ *   only).
  */
 
 /**

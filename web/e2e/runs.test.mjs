@@ -1,7 +1,10 @@
 // The page's runs on `vibe-rations serve` (target/release/vibe-rations, or VIBE_RATIONS_BIN)
 // over their lives (decision D7): a run the page set up and never started goes with the page,
-// and a started one, running or paused, outlives it. Each test file that serves the page has
-// a server of its own (here one, started afresh where a test needs one stopped and started
+// and a started one, running or paused, outlives it; the list of the server's runs says what
+// each is, in words that fit it, and shows the one the page is on; a finished run attached
+// from it shows what it has, its results only once the server has let its wavefield go, with
+// its files to download, and is deleted once the visitor confirms. Each test file that serves
+// the page has a server of its own (here one, and another where a test stops and starts it
 // again). Skipped, saying why, when the binary isn't built: `cargo build --release` first.
 
 import assert from "node:assert/strict";
@@ -19,6 +22,7 @@ import { DIST } from "./serve.mjs";
 const BIN = process.env.VIBE_RATIONS_BIN ?? fileURLToPath(new URL("../../target/release/vibe-rations", import.meta.url));
 const missing = existsSync(BIN) ? false : `${BIN} isn't built: \`cargo build --release\` (or set VIBE_RATIONS_BIN)`;
 const SLOW = { timeout: 240_000, skip: missing };
+const tiny = await readFile(new URL("fixtures/tiny.toml", import.meta.url), "utf8");
 // The 3D explosion example, five times as long: still running for as long as a test needs.
 const long = (await readFile(new URL("../../examples/explosion.toml", import.meta.url), "utf8")).replace(
   /^duration = 0\.8\b/m,
@@ -67,13 +71,43 @@ after(async () => {
 });
 
 /// The server's API, from here: the status and the body, as JSON.
-async function api(method, path, base = server.url) {
-  const response = await fetch(new URL(path, base), { method });
+async function api(method, path, base = server.url, body = undefined) {
+  const response = await fetch(new URL(path, base), { method, body });
   return { status: response.status, body: await response.json() };
 }
 
 /// The newest run on the server.
-const newest = async () => (await api("GET", "api/runs")).body[0];
+const newest = async (base = server.url) => (await api("GET", "api/runs", base)).body[0];
+
+/// Runs `toml`, named `name`, on the server at `base` as the command line does, to its end:
+/// its status then.
+async function runToEnd(toml, name, base = server.url) {
+  const { body: created } = await api("POST", `api/runs?name=${encodeURIComponent(name)}`, base, toml);
+  assert.equal((await api("POST", `api/runs/${created.id}/start`, base)).status, 200);
+  let s;
+  await until(`${name} to end`, async () => (s = (await api("GET", `api/runs/${created.id}`, base)).body).phase === "done", 60_000);
+  return s;
+}
+
+/// The options of the list of runs that don't fit it: each with the room it had. Measured as
+/// the Plan tab's are (plan.test.mjs): in the select's font, less 28 px for its arrow.
+function unfitting() {
+  const select = document.querySelector("#server-runs");
+  const ctx = document.createElement("canvas").getContext("2d");
+  ctx.font = getComputedStyle(select).font;
+  const room = select.clientWidth - 28;
+  return [...select.options].map((o) => [o.text, ctx.measureText(o.text).width]).filter(([, w]) => w > room).map(([t, w]) => `${t}: ${w.toFixed(0)} px in ${room}`);
+}
+
+/// The list of runs as it is once it has been looked at (focused, which lists them afresh)
+/// and has `id` in it: [value, text] for each, and the value shown.
+async function listed(page, id) {
+  // Looked at afresh: a list focused already isn't focused again.
+  await page.$eval("#server-runs", (select) => select.blur());
+  await page.focus("#server-runs");
+  await lib.waitUntil(page, `run ${id} in the list`, (id) => [...document.querySelector("#server-runs").options].some((o) => o.value === id), id);
+  return page.$eval("#server-runs", (select) => ({ options: [...select.options].map((o) => [o.value, o.text]), shown: select.value }));
+}
 
 /// Waits until `check()` holds, or fails saying `what` after `ms`.
 async function until(what, check, ms = 10_000) {
@@ -87,8 +121,8 @@ async function until(what, check, ms = 10_000) {
 /// Opens the page on the server with the 3D explosion example, runs `check` on it with the
 /// page's own context, and closes what is left; the page's unexpected errors fail the test.
 /// `check` may close the page itself, as a visitor closes the tab.
-async function onPage(name, options, check) {
-  const { page, context, errors } = await lib.openPage(browser, server.url, { query: "?example=explosion", ...options });
+async function onPage(name, { url = server.url, ...options }, check) {
+  const { page, context, errors } = await lib.openPage(browser, url, { query: "?example=explosion", ...options });
   try {
     await check(page);
     if (!page.isClosed()) {
@@ -148,5 +182,107 @@ test("a page closed with its run started, running or paused, leaves the run goin
   } finally {
     // Long runs share the machine with the other tests: gone once looked at.
     for (const id of runs) await api("DELETE", `api/runs/${id}`).catch(() => {});
+  }
+});
+
+test("the list of runs says what each is in words that fit it, on a phone and a laptop, and shows the run the page is on", SLOW, async () => {
+  const done = await runToEnd(tiny, "a-configuration-with-a-rather-long-name.toml");
+  try {
+    await onPage("runs-list", { viewport: { width: 360, height: 800 } }, async (page) => {
+      await lib.waitReady(page);
+      const own = await newest();
+      let list = await listed(page, done.id);
+      // The run the page set up, never started, shown; the one run to its end, named.
+      assert.equal(list.shown, own.id);
+      const text = new Map(list.options);
+      assert.equal(text.get(own.id), "explosion · not started");
+      assert.match(text.get(done.id), /^a-config.* · done$/);
+      assert.match(list.options[0][1], /^\d+ runs? on the server$/);
+      assert.deepEqual(await page.evaluate(unfitting), [], "on a 360 px phone");
+      // Attached, the finished run is the one shown, with its files and Delete under it; its
+      // wavefield is still in the server's memory, so it has more than its results.
+      const mark = await lib.statusMark(page);
+      await page.selectOption("#server-runs", done.id);
+      await lib.waitStatus(page, "Done", { since: mark });
+      list = await listed(page, done.id);
+      assert.equal(list.shown, done.id);
+      assert.ok(await page.isVisible("#server-run"));
+      assert.ok(await page.isHidden("#server-run-note"));
+      await lib.waitUntil(page, "its outputs", () => /^Outputs: \d+ files?, /.test(document.querySelector("#server-run-summary").textContent));
+      // The run the page had set up to show and never started went when this one came.
+      await until("the page's run never started to go", async () => (await api("GET", `api/runs/${own.id}`)).status === 404);
+      // Drawn in a laptop's sidebar, the narrowest it is drawn, its words are fitted again.
+      await page.setViewportSize({ width: 1280, height: 900 });
+      await lib.waitUntil(page, "the list's words to fit a laptop's sidebar", `(${unfitting})().length === 0`);
+      await listed(page, done.id);
+      assert.deepEqual(await page.evaluate(unfitting), [], "in a laptop's sidebar");
+    });
+  } finally {
+    await api("DELETE", `api/runs/${done.id}`);
+  }
+});
+
+test("a finished run whose wavefield the server let go shows its results only, its files to download, and goes once Delete is confirmed", SLOW, async () => {
+  // Run to its end, then the server stopped and started again: the run keeps its files, and
+  // has no wavefield in memory.
+  const where = mkdtempSync(join(tmpdir(), "vibe-rations-runs-"));
+  let other = await serve(where);
+  try {
+    const done = await runToEnd(tiny, "tiny.toml", other.url);
+    await other.stop();
+    other = await serve(where);
+    const before = (await api("GET", `api/runs/${done.id}`, other.url)).body;
+    assert.deepEqual([before.phase, before.live], ["done", false]);
+    const asked = [];
+    await onPage("runs-results-only", { url: other.url, prepare: (page) => page.on("request", (r) => asked.push(new URL(r.url()))) }, async (page) => {
+      await lib.waitReady(page);
+      assert.match(new Map((await listed(page, done.id)).options).get(done.id), /^tiny · done · results only$/);
+      let mark = await lib.statusMark(page);
+      const from = asked.length;
+      await page.selectOption("#server-runs", done.id);
+      await lib.waitStatus(page, "Done", { since: mark });
+      // What it has: its configuration, its numbers, its end; no picture asked of it.
+      assert.equal(await page.inputValue("#editor"), tiny);
+      assert.equal(await page.textContent("#stat-step"), `${done.total_steps} / ${done.total_steps}`);
+      assert.equal(await page.inputValue("#server-runs"), done.id);
+      assert.ok(await page.isVisible("#server-run-note"));
+      await lib.waitUntil(page, "its outputs", () => /^Outputs: \d+ files?, /.test(document.querySelector("#server-run-summary").textContent));
+      const drawn = asked.slice(from).filter((u) => /\/(section|underlay|gather|volume)$/.test(u.pathname));
+      assert.deepEqual(drawn.map(String), []);
+      // Its files, each a download: vz's traces as the server has them.
+      await page.click("#server-run summary");
+      const written = new Uint8Array(await (await fetch(new URL(`api/runs/${done.id}/outputs/vz.npy`, other.url))).arrayBuffer());
+      const [file] = await Promise.all([page.waitForEvent("download"), page.click('#server-run-files a[download="vz.npy"]')]);
+      assert.deepEqual(new Uint8Array(await readFile(await file.path())), written);
+      // And from the gather's Traces button, from the same file.
+      const [traces] = await Promise.all([page.waitForEvent("download"), page.click("#download-traces")]);
+      assert.deepEqual(new Uint8Array(await readFile(await traces.path())), written);
+      // Delete, not confirmed: it stays.
+      page.once("dialog", (dialog) => dialog.dismiss());
+      await page.click("#server-run-delete");
+      await lib.sleep(500);
+      assert.equal((await api("GET", `api/runs/${done.id}`, other.url)).status, 200);
+      // Confirmed: it goes, and the page sets its configuration up afresh, a run of its own.
+      let question;
+      page.once("dialog", (dialog) => {
+        question = dialog.message();
+        return dialog.accept();
+      });
+      mark = await lib.statusMark(page);
+      await page.click("#server-run-delete");
+      await lib.waitStatus(page, "Ready to run", { since: mark });
+      assert.match(question, /^Delete the run “tiny” and all its results from the server\?/);
+      assert.equal((await api("GET", `api/runs/${done.id}`, other.url)).status, 404);
+      const again = await newest(other.url);
+      assert.notEqual(again.id, done.id);
+      assert.equal(again.started, false);
+      const list = await listed(page, again.id);
+      assert.ok(!list.options.some(([id]) => id === done.id));
+      assert.equal(list.shown, again.id);
+      assert.ok(await page.isHidden("#server-run"));
+    });
+  } finally {
+    await other.stop();
+    rmSync(where, { recursive: true, force: true });
   }
 });
