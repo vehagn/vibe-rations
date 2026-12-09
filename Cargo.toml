@@ -9,6 +9,8 @@ publish = false
 
 [workspace]
 members = [".", "web"]
+# A dependency kept here, not code of ours: no `cargo test --workspace`, clippy or fmt of it.
+exclude = ["vendor"]
 
 [[bin]]
 name = "vibe-rations"
@@ -133,6 +135,10 @@ test = true
 name = "verification"
 path = "studies/verification.rs"
 test = false
+# tiny_http as published, from vendor/ (vendor/tiny_http/VENDORED.md says why).
+[patch.crates-io]
+tiny_http = { path = "vendor/tiny_http" }
+
 [profile.release]
 lto = "thin"
 codegen-units = 1

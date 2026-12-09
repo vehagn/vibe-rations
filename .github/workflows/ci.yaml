@@ -49,6 +49,7 @@ jobs:
               - "src/**"
               - "examples/**"
               - "Cargo.*"
+              - "vendor/**"
               - "rust-toolchain.toml"
               - ".cargo/**"
               - "Justfile"

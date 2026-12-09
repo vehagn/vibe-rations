@@ -193,7 +193,9 @@ lint: pins
 # The versions pinned in several files must agree: the wasm-bindgen crate and CLI, the nightly
 # for the threaded web build, static-web-server's image, and the Playwright that CI installs
 # and the docs tell you to. A mismatch builds a page that fails at run time, or a different
-# one in each place. So must the two crates' own version, which `just release` sets.
+# one in each place. So must the two crates' own version, which `just release` sets. And
+# tiny_http must come from vendor/: a `[patch]` that no longer matches the version asked for
+# is dropped with only a warning, and the server would lose its fix unseen.
 [private]
 pins:
     #!/usr/bin/env bash
@@ -224,6 +226,11 @@ pins:
     agree playwright 'playwright@[0-9]+(\.[0-9]+)*' \
       .github/workflows/ci.yaml Justfile README.md web/e2e/lib.mjs .claude/skills/web-app/SKILL.md
     agree crate '^version = "[0-9][0-9A-Za-z.+-]*' Cargo.toml web/Cargo.toml
+    # A package from a registry has a `source` line in Cargo.lock; one from a path hasn't.
+    if awk '/^name = /{n=$3} /^source = /&&n=="\"tiny_http\""{found=1} END{exit !found}' Cargo.lock; then
+      echo "Cargo.lock takes tiny_http from a registry, not vendor/tiny_http: does Cargo.toml's [patch.crates-io] still match its version?" >&2
+      status=1
+    fi
     exit $status
 
 # Formats the code.

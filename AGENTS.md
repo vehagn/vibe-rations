@@ -246,6 +246,9 @@ studies/         the studies: ignored tests that run experiments when asked by n
 examples/        annotated configurations; the marmousi2 ones need `just marmousi2`'s model
                  files, and loh1's reference solution comes from `examples/loh1/fetch.sh`
                  and SW4, a second code to run it, from `examples/loh1/sw4.sh`
+vendor/tiny_http/  the server's HTTP library as published, taken in crates.io's place
+                 (`[patch.crates-io]`) and kept out of the workspace; VENDORED.md says
+                 where it is from and what differs
 ```
 
 ## Conventions
