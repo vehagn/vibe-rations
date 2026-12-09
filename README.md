@@ -191,7 +191,8 @@ The configuration's TOML is the whole story, and four tabs work on it:
   preconditioner's water level, bounds). **Gradient** computes the misfit and gradient at the
   start, **Invert** runs L-BFGS; the page shows each iteration's misfit, as a table and a chart,
   and the model, its update, the true update and $-\nabla\chi$ for $v_p$, $v_s$ or $\rho$ on any
-  plane. `examples/sphere-inversion.toml` takes about a minute in a browser. A gradient needs
+  plane. In the browser it runs in a worker of its own, so the Run tab answers while it
+  computes. `examples/sphere-inversion.toml` takes about a minute in a browser. A gradient needs
   about 25 times a forward run's memory, and a browser gives WebAssembly 4 GiB, so larger
   inversions belong on a run server (below); for one over the limit, or with its model in
   files (which the browser's inversions can't read), the tab says so at its top, holds

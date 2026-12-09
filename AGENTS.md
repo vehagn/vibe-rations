@@ -296,7 +296,11 @@ doesn't show.
   ready). Not "2D on one thread", as the roadmap had it: a 2D grid of 1.23 M nodes ran 3.7
   times faster on 4 threads. The per-thread cap is for machines with many cores and wasn't
   measured on one; `web/e2e/speeds.mjs` measures a machine. When the bands or the 2D blocks
-  change, `solver::tasks` follows by itself, but the limits may not.
+  change, `solver::tasks` follows by itself, but the limits may not. The browser's inversion
+  has a worker of its own, started for each inversion on the threads its start wants
+  (`startInverter` in app.js): a unit of it is one call into WebAssembly that its worker
+  hears nothing during, seconds to minutes, which held the run's messages up while they
+  shared one. One still runs at a time, and a set-up ends the inversion at once.
 
 - **The picture as a PNG and the replay as a WebM** (`web/www/export.js`, 2026-12-09; the
   `web-app` skill). The section is drawn again for the PNG at twice the screen's pixels at

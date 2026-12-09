@@ -798,6 +798,23 @@ util.js's `writeText` only when their text changes; the status dot's pulse stops
   handled while it waits for its tick sets up a run the page will send its own view for (in
   the old one a plane could be off the new grid). Keep it so when adding a handler, with a
   test in `scheduler.test.mjs`.
+- **The inversion in a worker of its own** (D13; `startInverter`, `inversionSolver` in
+  app.js). A unit of an inversion (a shot, the start, an iteration) is one call into
+  WebAssembly that its worker hears nothing during, seconds to minutes; so in the browser
+  each `invert` starts a worker of its own (`worker.js?threads=N&for=inversion`, N from
+  `threadsFor(start)`), given the FWI tab's latest `inversionView` first. fwi.js posts to
+  `inversionSolver`, which sends `invert` there, `stopInversion`, `resumeInversion`,
+  `inversionView` and `modelNpy` to that worker (to the run's while there is none, which
+  answers that there is no inversion), and `estimate` to the run's. That worker's `ready` is
+  ignored (`onInverter`) and a broken one is dropped, the inversion said to have stopped;
+  the next inversion starts another. One still runs at a time: an inversion started or
+  resumed pauses the run (`ask("pause")`), and Run posts `stopInversion` there, which takes
+  after its unit while the run already steps; the status line follows whichever was asked
+  for last (`state.lead`), so the inversion's late "stopped" doesn't overwrite "Running".
+  A set-up (`load`) ends it at once (`dropInverter`, FWI tab cleared), where the shared worker
+  used to finish the unit first; so does switching solvers. With the server's solver all of
+  it goes to the server, as before. `robust.test.mjs` holds the inversion's worker up for
+  ten seconds and steps the run meanwhile.
 - Logic worth testing goes in Rust: `settings.rs` (natively tested) for anything about the
   configuration's text or the commands, `view.rs` and `image.rs` for pictures. The
   JavaScript only wires.

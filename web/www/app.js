@@ -182,6 +182,10 @@ const state = {
   // started again for a set-up it hasn't said it is ready for yet (threadsFor).
   workerThreads: null,
   respawned: false,
+  // Whether an inversion is under way, as the solver last said, and which of a run and an
+  // inversion was asked for last ("run", "inversion"), which the status line follows.
+  inverting: false,
+  lead: "run",
 };
 
 /// ?debug: the messages the page has posted to its solver, by type, and what colours the
@@ -229,13 +233,9 @@ function useSolver(kind, threads = state.workerThreads ?? 1) {
   url.searchParams.set("threads", threads);
   const solver = kind === "server" ? new RemoteSolver() : new Worker(url, { type: "module" });
   worker = solver;
-  if (debug) {
-    const post = solver.postMessage.bind(solver);
-    solver.postMessage = (message, transfer) => {
-      debug.posted[message.type] = (debug.posted[message.type] ?? 0) + 1;
-      return transfer ? post(message, transfer) : post(message);
-    };
-  }
+  counted(solver);
+  // The browser's inversion was this solver's configuration's; the server keeps its own.
+  dropInverter();
   // The visitor's model files, which a worker keeps (started again, it has none).
   if (kind === "browser" && files.openedFiles().length) solver.postMessage({ type: "open", files: files.openedFiles() });
   solver.onmessage = ({ data }) => solver === worker && on[data.type]?.(data);
@@ -259,6 +259,91 @@ function useSolver(kind, threads = state.workerThreads ?? 1) {
   // The memory line measures against this solver's room: the browser's, or the server's.
   if (state.plan) planText(editor().value);
 }
+
+/// ?debug: counts what is posted to `solver`, by type (debug.posted).
+function counted(solver) {
+  if (!debug) return;
+  const post = solver.postMessage.bind(solver);
+  solver.postMessage = (message, transfer) => {
+    debug.posted[message.type] = (debug.posted[message.type] ?? 0) + 1;
+    return transfer ? post(message, transfer) : post(message);
+  };
+}
+
+/// The browser's inversion, in a worker of its own (D13): started for each inversion, on the
+/// threads its start wants, so that a unit of it (a shot, the start, an iteration: seconds to
+/// minutes in which its worker hears nothing) never holds up the run's messages. A set-up
+/// ends it at once, its memory with it. With the server's solver the server keeps both.
+let inverter = null;
+
+function startInverter(start) {
+  dropInverter();
+  const url = new URL("./worker.js", import.meta.url);
+  url.searchParams.set("threads", threadsFor(start));
+  // Told apart from the run's in the browser's tools; the worker doesn't read it.
+  url.searchParams.set("for", "inversion");
+  const solver = new Worker(url, { type: "module" });
+  inverter = solver;
+  counted(solver);
+  solver.onmessage = ({ data }) => solver === inverter && onInverter[data.type]?.(data);
+  solver.onerror = (e) => {
+    e.preventDefault?.();
+    if (solver === inverter) inverterBroke(e.message || "its script didn't load");
+  };
+  return solver;
+}
+
+/// Ends the inversion's worker, if any; `cleared`: and the FWI tab forgets the inversion.
+function dropInverter({ cleared = false } = {}) {
+  inverter?.terminate();
+  inverter = null;
+  state.inverting = false;
+  if (cleared) fwi.showStatus({ status: null, running: false, cleared: true });
+}
+
+/// The inversion's worker broke (WebAssembly that trapped, an exception it didn't catch, or
+/// one that didn't start): the inversion stops, and the next starts another worker.
+function inverterBroke(message) {
+  dropInverter();
+  fwi.showStatus({ status: null, running: false });
+  on.error({ during: "invert", message: message.replace(/^Uncaught (\w*Error: )?/, "") });
+}
+
+/// What the inversion's worker says: about the inversion only. Its `ready` is not the page's,
+/// whose solver is the run's.
+const onInverter = {
+  ready() {},
+  inversion: (m) => on.inversion(m),
+  inversionFrame: (m) => on.inversionFrame(m),
+  modelNpy: (m) => on.modelNpy(m),
+  error({ during, message, fatal }) {
+    if (fatal || during === "init") return inverterBroke(message);
+    on.error({ during, message });
+  },
+};
+
+/// What fwi.js posts its messages to. In the browser an inversion goes to a worker of its
+/// own, and the rest of what concerns it follows it there (to the run's solver while there
+/// is none, which answers that there is no inversion); its memory is estimated by the run's
+/// solver. One runs at a time, as when they shared a worker: an inversion started or resumed
+/// pauses the run, and a run stops the inversion (after its unit: ask). The server's solver
+/// takes all of it.
+const inversionSolver = {
+  // The FWI tab's latest view, which a new worker is given before its inversion.
+  view: null,
+  postMessage(message, transfer) {
+    if (["invert", "resumeInversion", "stopInversion"].includes(message.type)) state.lead = "inversion";
+    if (state.compute !== "browser" || message.type === "estimate") return worker?.postMessage(message, transfer);
+    if (message.type === "inversionView") this.view = message;
+    if ((message.type === "invert" || message.type === "resumeInversion") && state.running) ask("pause");
+    let to = inverter ?? worker;
+    if (message.type === "invert") {
+      to = startInverter(message.start);
+      if (this.view) to.postMessage(this.view);
+    }
+    to?.postMessage(message, transfer);
+  },
+};
 
 /// The solver broke: an exception it didn't catch, or WebAssembly that trapped, after which
 /// nothing in it can be trusted. A new one takes its place and sets up the configuration the
@@ -382,9 +467,12 @@ const on = {
     state.done = Boolean(state.info) && !running && Boolean(done || (state.totalSteps && state.step >= state.totalSteps));
     $("#run").textContent = running ? "Pause" : state.done ? "Run again" : state.info && state.step > 0 ? "Resume" : "Run";
     $("#run").disabled = !state.info;
+    // Paused for an inversion, the run leaves it the status line.
     if (running) setStatus("running", "Running");
-    else if (state.done) setStatus("done", "Done");
-    else if (state.info) setStatus("ready", state.step > 0 ? "Paused" : "Ready to run");
+    else if (state.lead !== "inversion") {
+      if (state.done) setStatus("done", "Done");
+      else if (state.info) setStatus("ready", state.step > 0 ? "Paused" : "Ready to run");
+    }
     syncReplay();
     if (!running) sizeWaiting();
     // Stopped: the speed line no longer says it is paced.
@@ -437,16 +525,22 @@ const on = {
   },
   inversion(message) {
     if (message.id) state.inversionId = message.id;
+    state.inverting = Boolean(message.running);
     fwi.showStatus(message);
-    if (message.running) setStatus("running", "Inverting");
-    else if (message.status?.stage === "done") setStatus("done", "Inversion done");
-    else if (message.status) setStatus("ready", "Inversion stopped");
+    // A run started since has the status line: the browser's inversion, in a worker of its
+    // own, stops only after the unit it was in, and says so then.
+    if (state.lead === "inversion") {
+      if (message.running) setStatus("running", "Inverting");
+      else if (message.status?.stage === "done") setStatus("done", "Inversion done");
+      else if (message.status) setStatus("ready", "Inversion stopped");
+    }
     refreshPlan();
   },
   inversionFrame(f) {
     fwi.showFrame(f);
   },
   inversionAttached(message) {
+    state.lead = "inversion";
     state.inversionId = message.id;
     setText(message.start);
     let truth = message.truth;
@@ -932,12 +1026,14 @@ function load(toml, { fresh = false } = {}) {
   draw();
   $("#run").disabled = true;
   setStatus("busy", "Setting up");
+  // The browser's inversion was of the configuration before: it goes, as the server's does
+  // when its solver sets another up.
+  state.lead = "run";
+  if (state.compute === "browser") dropInverter({ cleared: true });
   // A run that wants another number of threads gets a worker of its own (D13). The worker
   // takes messages before it is ready, so the set-up goes to it at once.
   const threads = state.compute === "browser" ? threadsFor(toml) : null;
   if (threads !== null && threads !== state.workerThreads) {
-    // The inversion went with the worker before.
-    fwi.showStatus({ status: null, running: false, cleared: true });
     useSolver("browser", threads);
     state.respawned = true;
     sendLive();
@@ -1284,6 +1380,7 @@ $("#server-runs").addEventListener("change", (e) => {
   if (!e.target.value) return;
   clearPictures();
   setStatus("busy", "Attaching");
+  state.lead = "run";
   worker.postMessage({ type: "attach", id: e.target.value });
   e.target.value = "";
 });
@@ -1343,6 +1440,9 @@ function ask(type) {
   }
   state.running = type === "run";
   state.asked = (state.requests += 1);
+  if (type === "run") state.lead = "run";
+  // The browser's inversion has a worker of its own: it stops after the unit under way.
+  if (type === "run" && inverter && state.inverting) inverter.postMessage({ type: "stopInversion" });
   worker.postMessage({ type, id: state.asked });
   syncReplay();
   syncRunControls();
@@ -2596,7 +2696,7 @@ async function start() {
     balance: () => (settings()?.inversion ?? settings()?.inversion_defaults)?.balance ?? true,
   });
   fwi.initFwi({
-    solver: () => worker,
+    solver: () => inversionSolver,
     text: () => editor().value,
     truthDefault: (text = editor().value) => {
       try {
