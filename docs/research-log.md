@@ -6980,15 +6980,15 @@ $+M_0$ for $M_{xy} = +M_0$; its $z$ is up). With a period across of 600 km, $a =
 $10^{-4}$ in `parameter.f90`) was not varied.
 
 **Results: the organisers' reference is late and small** (at 10 km; radial / transverse /
-vertical; these numbers from the 8 ms comparison of 8 December, the experiment's from the
-committed 16 ms samples):
+vertical, as the experiment computes them from the committed 16 ms samples):
 
 - Against Axitra the organisers' traces are 1.88 / 1.51 / 1.19% smaller (least-squares
   factor) and differ by 5.0 / 3.8 / 3.1% (L2).
-- Most of that is a delay of 1.8 / 2.0 / 1.8 ms, a quarter of the file's 8 ms sampling, and
+- Most of that is a delay of 1.8 / 2.0 / 1.9 ms, a quarter of the file's 8 ms sampling, and
   a factor of 0.982 / 0.985 / 0.988: Axitra delayed and scaled by them is within 3.1 / 1.3 /
-  1.3% of it. The radial rest is mostly the signal before the first arrival: before 1.6 s
-  the reference holds 1.47 / 0.50 / 0.31% of its norm, and Axitra 0.003 / 0.001 / 0.004%.
+  1.3% of it. The radial rest is mostly the signal before the first arrival: before 1.8 s,
+  the earliest arrival, the reference holds 1.56 / 0.51 / 0.31% of its norm, and Axitra
+  0.003 / 0.002 / 0.004%.
 - The raw file alternates in sign sample by sample from its first rows (a ringing at its
   Nyquist frequency); the convolution with the source removes that, so what remains before
   the arrival is lower in frequency.
