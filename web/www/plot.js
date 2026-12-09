@@ -23,6 +23,23 @@ export function fitHeight(canvas, aspect) {
   canvas.style.height = `${Math.round(Math.max(180, Math.min(max, fit)))}px`;
 }
 
+/// Pixels per CSS pixel the canvases are drawn at: the screen's, or an export's while it draws
+/// (`atRatio`).
+let ratio = null;
+export const pixelRatio = () => ratio ?? (window.devicePixelRatio || 1);
+
+/// Runs `draw` with every canvas drawn at `r` pixels per CSS pixel (a picture exported at more
+/// than the screen's), then as before.
+export function atRatio(r, draw) {
+  const was = ratio;
+  ratio = r;
+  try {
+    return draw();
+  } finally {
+    ratio = was;
+  }
+}
+
 export function clearCanvas(canvas) {
   const ctx = canvas.getContext("2d");
   ctx.clearRect(0, 0, canvas.width, canvas.height);
@@ -30,7 +47,7 @@ export function clearCanvas(canvas) {
 
 /// A canvas sized to its box at the screen's resolution, with its context and style.
 export function prepare(canvas) {
-  const dpr = window.devicePixelRatio || 1;
+  const dpr = pixelRatio();
   const box = canvas.getBoundingClientRect();
   if (box.width === 0) return null;
   canvas.width = Math.round(box.width * dpr);
@@ -68,7 +85,7 @@ export function plot(canvas, image, { x, y, aspect, smooth, markers = [], cursor
   const left = margin.left + (box.width - margin.left - margin.right - w) / 2;
   const top = margin.top;
   if (typeof image === "function") {
-    const dpr = window.devicePixelRatio || 1;
+    const dpr = pixelRatio();
     ({ image, smooth } = image([Math.max(1, Math.round(w * dpr)), Math.max(1, Math.round(h * dpr))]));
   }
   ctx.imageSmoothingEnabled = smooth;

@@ -39,12 +39,15 @@ import {
   gatherAxes,
   lengthAxis,
   MARKER,
+  atRatio,
+  pixelRatio,
   plot,
   prepare,
   ticks as roundTicks,
 } from "./plot.js";
 import { Replay, budgetFor } from "./replay.js";
 import { Energy, drawEnergy, flagText, formatPeak, growth } from "./energy.js";
+import { measure, render } from "./export.js";
 import {
   $,
   bilinearAt,
@@ -129,6 +132,10 @@ const state = {
   scrub: null,
   replayView: null,
   loop: null,
+  // The replay being recorded as a video (export.js), and the key to the section's marks as
+  // drawKey last made it, which an exported picture draws too.
+  recording: false,
+  key: [],
   // The model under the last few planes the run has shown, by "plane index" (protocol.js's
   // Underlay; UNDERLAYS of them: a position dragged through a large grid would otherwise keep
   // megabytes a plane), the gather's traces as last sent, and the largest velocity anywhere.
@@ -1290,13 +1297,128 @@ document.addEventListener("keydown", (e) => {
     if (!e.repeat && !$("#run").disabled) $("#run").click();
   }
 });
-$("#download-section").addEventListener("click", () => {
+/// A file name for the picture on the screen: what it shows and where.
+function pictureName() {
   const { field, plane, index, at, show } = shown()?.view ?? state.view;
-  const step = shown()?.step ?? state.step;
+  const what = state.view.picture === "model" ? state.view.parameter : field;
   const where = plane === "3d" ? `3d_${at.join("_")}${show === "both" ? "_speed" : ""}` : `${plane}${index}`;
-  const name = plane === "3d" && show === "volume" ? "speed_3d" : `${field}_${where}`;
-  $("#section").toBlob((blob) => download(blob, `${name}_${String(step).padStart(6, "0")}.png`));
+  return plane === "3d" && show === "volume" && state.view.picture !== "model" ? "speed_3d" : `${what}_${where}`;
+}
+
+/// What the section's file holds (export.js's Parts): the picture as the screen shows it, its
+/// canvas drawn at `ratio` pixels per CSS pixel, with its title, time, scales and key.
+function exportParts(ratio) {
+  const style = getComputedStyle(document.documentElement);
+  const css = (name) => style.getPropertyValue(name).trim();
+  const canvas = $("#section");
+  const box = canvas.getBoundingClientRect();
+  const legends = ["#section-legend", "#volume-legend"]
+    .map((id) => $(id))
+    .filter((legend) => !legend.hidden)
+    .map((legend) => ({
+      bar: legend.querySelector(".bar"),
+      // A label a narrow screen hides (style.css) keeps its tick alone, as there.
+      ticks: [...legend.querySelectorAll(".ticks span")].map((span) => ({
+        text: getComputedStyle(span).fontSize === "0px" ? "" : span.textContent,
+        at: parseFloat(span.style.left) / 100,
+      })),
+      caption: legend.querySelector(".caption").textContent,
+    }));
+  return {
+    title: $("#section-title").textContent,
+    time: $("#section-time").textContent,
+    picture: canvas,
+    width: box.width,
+    height: box.height,
+    ratio,
+    legends,
+    key: $("#key").hidden ? [] : (state.key ?? []),
+    look: { font: css("--font"), ink: css("--ink"), muted: css("--muted"), line: css("--line"), panel: css("--panel") },
+  };
+}
+
+/// The picture as a PNG: drawn again at twice the CSS pixels at least (or the screen's, if
+/// more; at most 4096 across), with its title, scales and key around it, then as before.
+$("#download-section").addEventListener("click", () => {
+  const width = $("#section").getBoundingClientRect().width;
+  const ratio = Math.min(Math.max(2, window.devicePixelRatio || 1), 4096 / Math.max(width, 1));
+  const file = atRatio(ratio, () => {
+    drawSection();
+    return render(exportParts(ratio));
+  });
+  drawSection();
+  const step = shown()?.step ?? state.step;
+  file.toBlob((blob) => download(blob, `${pictureName()}_${String(step).padStart(6, "0")}.png`));
 });
+
+/// Whether this browser records a canvas as video, and in what: WebM, VP9 or VP8.
+const VIDEO = (() => {
+  if (typeof MediaRecorder === "undefined" || !HTMLCanvasElement.prototype.captureStream) return null;
+  return ["video/webm;codecs=vp9", "video/webm;codecs=vp8", "video/webm"].find((t) => MediaRecorder.isTypeSupported(t)) ?? null;
+})();
+$("#download-replay").hidden = !VIDEO;
+
+/// Frames a second in the replay's video.
+const FPS = 30;
+
+/// Records the replay as a WebM: through its time evenly, as Loop plays it, each picture with
+/// its title, scales and key as the PNG has them, at the screen's resolution; then back to the
+/// picture that was shown. Given up, saying so, if the replay starts afresh meanwhile.
+async function recordReplay() {
+  const replay = state.replay;
+  if (!VIDEO || state.recording || replay.length < 2) return;
+  stopLoop();
+  const was = state.scrub;
+  const view = state.replayView;
+  state.recording = true;
+  syncReplay();
+  const button = $("#download-replay");
+  button.textContent = "Recording…";
+  try {
+    const ratio = window.devicePixelRatio || 1;
+    const [first, last] = [replay.at(0).time, replay.last.time];
+    const seconds = Math.min(8, Math.max(3, replay.length / 30));
+    const frames = Math.round(seconds * FPS);
+    // Every frame one size, the larger of the first's and the last's: the first may have no
+    // scale yet (nothing to scale), and a later one's caption may wrap.
+    scrubTo(replay.length - 1);
+    const end = measure(exportParts(ratio))[1];
+    scrubTo(0);
+    const height = Math.max(end, measure(exportParts(ratio))[1]);
+    const canvas = render(exportParts(ratio), { height });
+    const stream = canvas.captureStream(0);
+    const track = stream.getVideoTracks()[0];
+    const recorder = new MediaRecorder(stream, { mimeType: VIDEO, videoBitsPerSecond: 8e6 });
+    const chunks = [];
+    recorder.ondataavailable = (e) => e.data.size && chunks.push(e.data);
+    const stopped = new Promise((resolve) => (recorder.onstop = resolve));
+    recorder.start();
+    const t0 = performance.now();
+    // The last picture held a moment, as the loop holds it.
+    for (let k = 0; k <= frames + Math.round(0.6 * FPS); k++) {
+      if (state.replayView !== view || state.running) break;
+      const i = replay.find(first + Math.min(1, k / frames) * (last - first));
+      if (i !== (state.scrub ?? replay.length - 1)) scrubTo(i);
+      render(exportParts(ratio), { height, canvas });
+      track.requestFrame();
+      const wait = t0 + ((k + 1) * 1000) / FPS - performance.now();
+      await new Promise((resolve) => setTimeout(resolve, Math.max(0, wait)));
+    }
+    recorder.stop();
+    await stopped;
+    track.stop();
+    if (state.replayView !== view || state.running) return showError("The replay changed while it was being recorded: record it again once the run is paused or done");
+    download(new Blob(chunks, { type: "video/webm" }), `${pictureName()}_replay.webm`);
+  } catch (e) {
+    showError(`The replay couldn't be recorded: ${e.message ?? e}`);
+  } finally {
+    state.recording = false;
+    button.textContent = "Replay (WebM)";
+    if (state.replayView === view && !state.running && replay.length) scrubTo(was === null ? replay.length - 1 : Math.min(was, replay.length - 1));
+    syncReplay();
+  }
+}
+$("#download-replay").addEventListener("click", recordReplay);
 $("#download-traces").addEventListener("click", () => {
   if (state.view.gather) worker.postMessage({ type: "npy", component: state.view.gather });
 });
@@ -1471,7 +1593,7 @@ function drawBoxView(canvas, info, view, frame) {
     view.picture !== "wavefield" && slices
       ? SLICES.flatMap((plane, a) => (models[a] ? onSlice(interfaces(models[a], info), corners[plane], models[a].width, models[a].height) : []))
       : [];
-  const dpr = window.devicePixelRatio || 1;
+  const dpr = pixelRatio();
   const scene = {
     project,
     dpr,
@@ -1888,19 +2010,23 @@ function drawKey(info, markers, mapName, { parameter = null, interfaces = false,
     icon.append(path);
     return icon;
   };
-  const items = [];
-  if (markers.some((m) => m.kind === "source")) items.push([svg("source"), "source"]);
-  if (markers.some((m) => m.kind === "receiver")) items.push([svg("receiver"), "receivers"]);
   const line = (dashed) => el("span", { className: `swatch line${dashed ? " dashed" : ""}` });
-  if (!parameter && info.pml_width > 0) items.push([swatch(map.layers), `${map.faster} band: absorbing layers`]);
-  if (!parameter && info.vp_range[1] > info.vp_range[0]) items.push([swatch(map.fastest), `${map.faster}: faster rock`]);
-  if (interfaces) items.push([line(false), "interfaces"]);
-  if (edges) items.push([line(true), "absorbing layers' edge"]);
-  const text = items.map(([, label]) => label).join("|");
+  // Each as export.js draws it too: {mark} a source's or receiver's, {swatch} a colour,
+  // {line} an outline, dashed or not.
+  const items = [];
+  if (markers.some((m) => m.kind === "source")) items.push({ mark: "source", label: "source" });
+  if (markers.some((m) => m.kind === "receiver")) items.push({ mark: "receiver", label: "receivers" });
+  if (!parameter && info.pml_width > 0) items.push({ swatch: map.layers, label: `${map.faster} band: absorbing layers` });
+  if (!parameter && info.vp_range[1] > info.vp_range[0]) items.push({ swatch: map.fastest, label: `${map.faster}: faster rock` });
+  if (interfaces) items.push({ line: "solid", label: "interfaces" });
+  if (edges) items.push({ line: "dashed", label: "absorbing layers' edge" });
+  state.key = items;
+  const text = items.map((i) => i.label).join("|");
   const key = $("#key");
   if (key.dataset.text === text) return;
   key.dataset.text = text;
-  key.replaceChildren(...items.map(([mark, label]) => el("li", {}, [mark, label])));
+  const shown = (i) => (i.mark ? svg(i.mark) : i.swatch ? swatch(i.swatch) : line(i.line === "dashed"));
+  key.replaceChildren(...items.map((i) => el("li", {}, [shown(i), i.label])));
 }
 
 /// Where the run's receivers are along their line from its first source (gather.js's layout),
@@ -2149,6 +2275,7 @@ function syncReplay() {
   const replay = state.replay;
   const show = Boolean(state.info) && !state.running && replay.length > 1 && (state.done || state.step > 0);
   $("#replay").hidden = !show;
+  $("#download-replay").disabled = !show || state.recording;
   if (!show) return;
   const scrub = $("#scrub");
   scrub.max = replay.length - 1;

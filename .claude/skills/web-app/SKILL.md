@@ -42,17 +42,20 @@ web/www/             index.html, app.js (wiring), worker.js (loads the WebAssemb
                      coloured on the GPU, or the CPU, and the 3D view's box on the GPU),
                      box.js (the box's geometry: camera, projection, axes, picking),
                      gather.js (the gather drawn on the page), replay.js (the run's
-                     sections, to scrub back through), util.js, style.css (no bundler, no
-                     npm)
+                     sections, to scrub back through), model-view.js (the model view),
+                     energy.js (the energy sparkline), export.js (the picture's PNG and
+                     the replay's WebM), util.js, style.css (no bundler, no npm)
 web/build.sh         → web/dist: pkg/ (1 thread), pkg-threads/ (rayon on workers), page, examples
 web/sws.toml         static-web-server: COOP/COEP headers, no-cache, /health
 web/e2e/             serve.mjs (sws.toml's headers on node:http), lib.mjs, smoke.test.mjs,
-                     look.test.mjs, robust.test.mjs, server.test.mjs, views.test.mjs and
-                     box.test.mjs (Playwright),
+                     look.test.mjs, robust.test.mjs, server.test.mjs, views.test.mjs,
+                     box.test.mjs, model.test.mjs, energy.test.mjs and export.test.mjs
+                     (Playwright),
                      fixtures/, out/ (screenshots, ignored)
 web/test/            Node unit tests: util.js, plot.js's axes, scheduler.js with fake solvers,
                      remote.js's retries, replay.js's budget, gather.js's layout and scaling,
-                     files.js's cache and the names it fetches, and the wasm's wrappers through
+                     files.js's cache and the names it fetches, model-view.js, energy.js,
+                     and the wasm's wrappers through
                      web/dist/pkg
 ```
 
@@ -503,6 +506,24 @@ util.js's `writeText` only when their text changes; the status dot's pulse stops
   leaves the canvas, on a laptop and a phone). Sources and receivers are drawn over the
   picture, faint where a slice is in front of them. No CPU fallback: without WebGL2 the
   option is hidden, and a draw that fails goes back to the x–z plane and says why.
+- **The picture as files** (`export.js`; `#download-section` "Picture (PNG)",
+  `#download-replay` "Replay (WebM)"). `render(parts)` draws the section's canvas with what
+  the page says of it in HTML around it, laid out as style.css lays it out: the title and
+  time, each colour scale shown (`#section-legend`, `#volume-legend`: the bar canvas
+  stretched, the tick spans' text at their `left`, a label a narrow screen hides left out,
+  the caption wrapped) and the key (`state.key`, the items drawKey made, marks from plot.js's
+  `MARKER`). For the PNG the section is drawn again at `max(2, devicePixelRatio)` (at most
+  4096 px across) through plot.js's `atRatio`, which `prepare`, `plot` and the 3D box take
+  their pixel ratio from (`pixelRatio()`: never read `window.devicePixelRatio` for a
+  section's canvas), then drawn again at the screen's. The WebM records a canvas off the page
+  (`captureStream(0)`, a `requestFrame()` per picture) at 30 frames a second through the
+  replay's time as Loop plays it (3 to 8 s and the last held 0.6 s), each frame `render`ed at
+  the screen's pixels and the size of the first's or the last's, whichever is larger; then
+  the scrubber goes back where it was. VP9 where `MediaRecorder` has it (headless Chromium
+  does), else VP8; the button is hidden without `MediaRecorder` or `captureStream`. A change
+  of view or a run resumed while it records stops it and says so. `e2e/export.test.mjs`
+  checks the files' sizes, the texts drawn into them, the scale's colours under the picture
+  and the WebM's header, and keeps them in `e2e/out/`.
 - **The energy sparkline** (`#energy` under the Run section's numbers, `#stat-peak`,
   `#energy-flag`; `energy.js`). Each frame's `peak` goes into `state.energy` (thinned to 512
   points), drawn on a log scale against time with the sources' time shaded

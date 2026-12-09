@@ -162,7 +162,10 @@ The configuration's TOML is the whole story, and four tabs work on it:
 
 - **Run**: run, pause, run again once done, the section (with its colour scale, what red
   and blue mean for the field, and a key to the source, receivers, absorbing layers and
-  faster rock), the gather, the run's grid and accuracy, downloads. A 2D run says so, shows
+  faster rock), the gather, the run's grid and accuracy, downloads: the picture as a PNG
+  drawn at twice the screen's pixels with its title, scale and key; the replay as a WebM
+  video, as Loop plays it (where the browser records canvases: Chrome, Edge, Firefox); and
+  the gather's traces as `.npy`. A 2D run says so, shows
   its $x$–$z$ plane alone (in the FWI tab's pictures too), and marks $v_y$ as SH (still
   unless a force along $y$ drives it).
 - **Settings**: the common settings as controls that write into the TOML, keeping its

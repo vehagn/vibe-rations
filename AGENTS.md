@@ -143,6 +143,8 @@ web/
                  box.js (the box's camera, projection, axes and picking), model-view.js
                  (the model under a section as a picture, its interfaces outlined),
                  energy.js (the largest velocity over the run, and whether it grows),
+                 export.js (the picture with its title, scales and key, for a PNG or a
+                 WebM of the replay),
                  gather.js (the gather drawn from the traces), replay.js (the run's
                  sections, to go back through), util.js, style.css
   build.sh       builds web/dist: single-threaded and threaded WebAssembly, page, examples
@@ -279,6 +281,16 @@ examples/        annotated configurations; the marmousi2 ones need `just marmous
 
 Decisions and lessons, newest first. Add to them when you learn something the code
 doesn't show.
+
+- **The picture as a PNG and the replay as a WebM** (`web/www/export.js`, 2026-12-09; the
+  `web-app` skill). The section is drawn again for the PNG at twice the screen's pixels at
+  least, so **a section's canvas takes its pixel ratio from plot.js's `pixelRatio()`**,
+  which `atRatio(r, draw)` sets while an export draws: a new canvas or picture that read
+  `window.devicePixelRatio` itself would come out blurred in the file. The title, scales and
+  key, HTML on the page, are drawn around it from what the page shows (the tick spans, the
+  key's items), not worked out again, so the file says what the screen says. The WebM is a
+  canvas off the page recorded with `captureStream(0)` and a `requestFrame()` per picture,
+  which headless Chromium does (VP9), so the browser tests check a real file.
 
 - **The energy sparkline** (`web/www/energy.js`, 2026-12-09; the `web-app` skill). The page
   plots each frame's largest velocity anywhere (`View::peak`; a server's as `X-Peak` on the
