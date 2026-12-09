@@ -819,7 +819,7 @@ pub struct SnapshotFiles {
 /// from its layers and spheres, or from its files, read once from `files`.
 pub fn preview(cfg: &Config, files: Files) -> Result<Preview> {
     let grid = Simulation::grid(cfg)?;
-    let [vp_max, slowest] = Model::extremes_in(grid, &cfg.model, files)?;
+    let [vp_max, slowest] = extremes(cfg, grid, files)?;
     let timing = timing(cfg, &grid, vp_max, slowest)?;
     let layout = layout(cfg, &grid, &timing, vp_max)?;
     let plan = Plan::new(cfg, grid, timing.steps)?;
@@ -1241,8 +1241,24 @@ fn plan(cfg: &Config, files: Files) -> Result<Plan> {
 /// The grid with its halo, and the run's timing, from the model's extremes.
 fn timed(cfg: &Config, files: Files) -> Result<(Grid, Timing)> {
     let grid = Simulation::grid(cfg)?;
-    let [vp_max, slowest] = Model::extremes_in(grid, &cfg.model, files)?;
+    let [vp_max, slowest] = extremes(cfg, grid, files)?;
     Ok((grid, timing(cfg, &grid, vp_max, slowest)?))
+}
+
+/// The fastest P speed the run steps and the model's slowest wave ([`Model::extremes_in`]),
+/// as setting the run up finds them: where the model attenuates, the fastest is a wave of
+/// infinite frequency.
+fn extremes(cfg: &Config, grid: Grid, files: Files) -> Result<[f64; 2]> {
+    let mechanisms = cfg
+        .model
+        .attenuates()
+        .then(|| simulation::mechanisms(cfg))
+        .transpose()?;
+    anyhow::ensure!(
+        mechanisms.is_none(),
+        "the model attenuates (qp, qs), which the solver doesn't step yet"
+    );
+    Model::extremes_in(grid, &cfg.model, files, mechanisms.as_ref())
 }
 
 /// Nodes an inversion may change (`Inversion::new`): outside the absorbing layers, not above
