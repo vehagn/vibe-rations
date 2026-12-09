@@ -914,13 +914,17 @@ async function refreshRuns() {
 }
 
 /// Words for each run in the list (remote.js's `runLabel`) that fit it as it is drawn now: in
-/// its font, less the room its arrow takes; while it isn't drawn (another tab), the room of
-/// the sidebar's on a laptop, the narrowest it is drawn.
+/// its font, in what the closed select shows of its text, its width less its padding and 20 px
+/// of Chromium's own (the text starts 4 px further in, and the arrow keeps 16: measured from
+/// pixels, 36 px in all with its padding), and 4 px to spare; while it isn't drawn (another
+/// tab), the room of the sidebar's on a laptop (288 px wide), the narrowest it is drawn.
 function labelRuns() {
   const select = $("#server-runs");
+  const style = getComputedStyle(select);
   const ctx = document.createElement("canvas").getContext("2d");
-  ctx.font = getComputedStyle(select).font;
-  const room = select.clientWidth ? select.clientWidth - 28 : 260;
+  ctx.font = style.font;
+  const padding = parseFloat(style.paddingLeft) + parseFloat(style.paddingRight);
+  const room = (select.clientWidth || 288) - padding - 24;
   const width = (text) => ctx.measureText(text).width;
   for (const r of runsListed) {
     const option = [...select.options].find((o) => o.value === r.id);

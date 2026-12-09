@@ -91,13 +91,16 @@ async function runToEnd(toml, name, base = server.url) {
   return s;
 }
 
-/// The options of the list of runs that don't fit it: each with the room it had. Measured as
-/// the Plan tab's are (plan.test.mjs): in the select's font, less 28 px for its arrow.
+/// The options of the list of runs that don't fit it: each with the room it had. Measured in
+/// the select's font against what the closed select shows of its text, found from pixels (a
+/// row of blocks wider than it against none): its width less 36 px, its padding of 8 px each
+/// side, 4 px more before the text and 16 for the arrow. (Less 28, the Plan tab's rule in
+/// plan.test.mjs, let a name cut to it end with "· don".)
 function unfitting() {
   const select = document.querySelector("#server-runs");
   const ctx = document.createElement("canvas").getContext("2d");
   ctx.font = getComputedStyle(select).font;
-  const room = select.clientWidth - 28;
+  const room = select.clientWidth - 36;
   return [...select.options].map((o) => [o.text, ctx.measureText(o.text).width]).filter(([, w]) => w > room).map(([t, w]) => `${t}: ${w.toFixed(0)} px in ${room}`);
 }
 

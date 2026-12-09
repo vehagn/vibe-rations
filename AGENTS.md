@@ -313,10 +313,15 @@ doesn't show.
   freed for another run) is results only: remote.js asks it for no pictures and reads its
   traces from `outputs/`, since every picture or traces request would be a 409, which the
   page's tests count as errors. Labels are cut by measurement in the page
-  (`getComputedStyle(select).font`, the select's width less 28 px for its arrow and padding),
+  (`getComputedStyle(select).font`, in the select's width less its padding and 24 px),
   again when the select is resized (`ResizeObserver`): the narrowest select is the 1280 px
   sidebar's (288 px), not a phone's (304 px), and a long name such as "marmousi2-central ·
   done · results only" measures 275 px in DejaVu Sans at 14 px, more than either holds.
+  **What a closed select shows of its text** is its width less 36 px in Chromium, measured
+  from pixels (a row of blocks wider than it against no text, at 360, 412 and 1280 px, light
+  and dark): its padding of 8 px each side, 4 px more before the text, 16 for the arrow.
+  Less 28, the Plan tab's rule, every name cut to fit ended 1–8 px past it ("· don"); the
+  page keeps 4 px to spare besides.
 - **The server forgets runs nobody asks about** (M6, 2026-12-09; decision D7, the
   maintainer's; the `remote-runs` skill). Every visit to a page served by `vibe-rations
   serve` left a run set up paused on the server for good. Now a run never started (created,
