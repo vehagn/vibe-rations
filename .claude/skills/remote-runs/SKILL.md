@@ -61,7 +61,9 @@ fail the same way; a real browser doesn't.
   Change worker.js and remote.js together. A `frame` without a section is progress only (live
   pictures off, or a run attached whose wavefield the server no longer holds: `live` false in
   its status, after a restart or once it made room for another run; remote.js then asks for
-  no pictures, which would be 409s, and reads traces from the run's outputs). The page's
+  no pictures, which would be 409s, and reads traces from the run's outputs). An inversion
+  the server no longer holds (`live` false, after a restart) is the same: an `inversionFrame`
+  with a note and no section, and no `model` asked for. The page's
   Runs list labels runs in words (`runLabel`), lets a finished run be attached, lists its
   `outputs` as links to download, and deletes one (`DELETE /api/runs/ID`) once the visitor
   confirms.

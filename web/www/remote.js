@@ -73,8 +73,10 @@ export class RemoteSolver {
     this.underlaysSent = { run: null, keys: new Set() };
     this.kept = null;
     this.live = true;
-    // The inversion this page follows, and how it looks at it.
+    // The inversion this page follows, whether the server holds it (`live`: else it has its
+    // results only, and no pictures), and how the page looks at it.
     this.inversion = null;
+    this.inversionLive = true;
     this.following = false;
     this.inversionView = { parameter: "vs", show: "update", plane: "xz", index: 0, gain: 1, map: "classic" };
     // Run and pause requests, one after the other, so that the server sees them in the
@@ -432,6 +434,8 @@ export class RemoteSolver {
     const start = await (await call("GET", run(s.id, "/config"))).text();
     const truth = await (await call("GET", run(s.id, "/files/truth.toml"))).text();
     this.inversion = s.id;
+    // Before the page hears of it: it asks for a picture as it does (fwi.js's `attached`).
+    this.inversionLive = s.live;
     this.send({ type: "inversionAttached", id: s.id, start, truth, name: s.name });
     await this.reportInversion(s);
     if (s.phase === "running") this.followInversion();
@@ -456,7 +460,7 @@ export class RemoteSolver {
 
   async setInversionView({ view }) {
     this.inversionView = { ...this.inversionView, ...view };
-    if (this.inversion && !this.following) await this.inversionFrame(this.inversion);
+    if (this.inversion && !this.following && this.inversionLive) await this.inversionFrame(this.inversion);
   }
 
   async modelNpy({ parameter }) {
@@ -506,11 +510,15 @@ export class RemoteSolver {
     }
   }
 
-  /// Sends an inversion's status and picture; whether it is still running.
+  /// Sends an inversion's status and picture; whether it is still running. One the server no
+  /// longer holds (after a restart) has its results only: a note, and no picture asked for,
+  /// which would be a 409.
   async reportInversion(s) {
     const running = s.phase === "running";
     this.send({ type: "inversion", id: s.id, status: s.inversion, running });
-    await this.inversionFrame(s.id);
+    this.inversionLive = s.live;
+    if (s.live) await this.inversionFrame(s.id);
+    else if (this.inversion === s.id) this.send({ type: "inversionFrame", section: null, note: RESULTS_ONLY });
     if (s.phase === "failed" || s.phase === "interrupted") this.fail("invert", s.error ?? s.phase);
     return running;
   }
@@ -665,6 +673,10 @@ export class RemoteSolver {
     return { component, receivers, samples, recorded, values: values.slice() };
   }
 }
+
+/// The note for an inversion the server no longer holds.
+const RESULTS_ONLY =
+  "Results only: the server no longer holds this inversion, so there is nothing to draw. Model (.npy) takes its model as it last wrote it.";
 
 /// A response's body as little-endian 32-bit floats.
 /// A volume of |v| from a server at most this many blocks, 80³: half a MiB a frame, which

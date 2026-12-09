@@ -487,10 +487,11 @@ function runsServer() {
       return answer({ deleted: r.id });
     }
     if (action === "config") return new Response("# its configuration");
+    if (action === "files/truth.toml") return new Response("# its truth");
     if (action === "outputs") return answer([{ path: "vz.npy", bytes: 3 }]);
     if (action === "outputs/vz.npy") return new Response(new Uint8Array([1, 2, 3]));
     // What only a wavefield in memory gives: the traces as they are, and pictures.
-    if (/^(traces\/|section|underlay|gather|volume)/.test(action)) {
+    if (/^(traces\/|section|underlay|gather|volume|model)/.test(action)) {
       await fake.hold;
       if (!runs.has(r.id)) {
         fake.missed.push(url.pathname);
@@ -764,6 +765,30 @@ test("a run attached whose wavefield the server let go is its results only: prog
       fake.requests.filter((r) => /\/(section|underlay|gather|volume)$/.test(r.path)),
       [],
     );
+    assert.deepEqual(sent.filter((m) => m.type === "error"), []);
+  } finally {
+    fake.close();
+  }
+});
+
+test("an inversion attached whose pictures the server let go is its results only: a note, no picture asked for", async () => {
+  const fake = runsServer();
+  try {
+    const { solver, sent } = fake.solver();
+    // As the page does, which asks for a picture as it hears of the inversion (fwi.js).
+    solver.onmessage = ({ data }) => {
+      sent.push(data);
+      if (data.type === "inversionAttached") solver.postMessage({ type: "inversionView", view: { parameter: "vs" } });
+    };
+    fake.runs.set("fwi", { id: "fwi", name: "sphere.toml", kind: "inversion", phase: "done", step: 12, total_steps: 12, live: false, started: true, info: {}, inversion: { stage: "done", unknowns: 10 } });
+    solver.postMessage({ type: "attach", id: "fwi" });
+    await until(() => sent.some((m) => m.type === "inversionFrame"));
+    assert.deepEqual(sent.find((m) => m.type === "inversionAttached"), { type: "inversionAttached", id: "fwi", start: "# its configuration", truth: "# its truth", name: "sphere.toml" });
+    assert.match(sent.find((m) => m.type === "inversionFrame").note, /^Results only: /);
+    // Looked at another way: still nothing asked of the server.
+    solver.postMessage({ type: "inversionView", view: { parameter: "vp" } });
+    await new Promise((resolve) => setTimeout(resolve, 50));
+    assert.deepEqual(fake.requests.filter((r) => r.path.endsWith("/model")), []);
     assert.deepEqual(sent.filter((m) => m.type === "error"), []);
   } finally {
     fake.close();

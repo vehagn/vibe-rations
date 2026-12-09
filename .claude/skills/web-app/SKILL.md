@@ -369,7 +369,8 @@ just web-e2e       # those, then the page in headless Chromium (about 1.5 min)
   a run let go as the page went not asked about again; Run on its run once the server has
   forgotten it answered `forgotten`, and on a started run gone, an error; the list's labels (`runLabel`, cut to a width);
   a run attached results only (progress-only frames, traces from its outputs, no pictures
-  asked for); and `delete` letting the page's run go before it is deleted.
+  asked for), and an inversion so (a note, no `model` asked for, nor when its view changes);
+  and `delete` letting the page's run go before it is deleted.
 - `lib.mjs` has the helpers: `openPage`, `pageErrors`, `statusMark`, `waitStatus` (every
   status the page shows is logged, so wait for one that follows an action with
   `since: await statusMark(page)`; the page writes a status only when it changes, so wait for
