@@ -165,7 +165,9 @@ The configuration's TOML is the whole story, and four tabs work on it:
   faster rock), the gather, the run's grid and accuracy, downloads: the picture as a PNG
   drawn at twice the screen's pixels with its title, scale and key; the replay as a WebM
   video, as Loop plays it (where the browser records canvases: Chrome, Edge, Firefox); and
-  the gather's traces as `.npy`. A 2D run says so, shows
+  the gather's traces as `.npy`. With **Click moves the source** on, a click on the picture
+  (or on a slice of the 3D view) puts the nearest source there, on the nearest node clear of
+  the absorbing layers, writes it into the TOML and sets the run up again. A 2D run says so, shows
   its $x$–$z$ plane alone (in the FWI tab's pictures too), and marks $v_y$ as SH (still
   unless a force along $y$ drives it).
 - **Settings**: the common settings as controls that write into the TOML, keeping its

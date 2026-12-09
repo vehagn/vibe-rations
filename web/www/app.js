@@ -11,6 +11,7 @@ import {
   colourMaps,
   defaultTruth,
   describe,
+  editConfig,
   forwardPart,
   lut,
   modelFiles,
@@ -87,6 +88,11 @@ const SLICES = ["yz", "xz", "xy"];
 /// The 3D view's canvas, width over height: taller than most sections, since the box must
 /// fit whichever way it is turned.
 const BOX_ASPECT = 1.2;
+/// What a click does with "Click moves the source" on, on a plane and on the box.
+const MOVE_HINT = {
+  plane: "Click the picture to move the nearest source there; the run is set up again.",
+  box: "Click a slice to move the nearest source there; the run is set up again. Drag still turns the box.",
+};
 /// What the hint under a 3D view says, with slices and with |v| alone.
 const BOX_HINT = {
   slices: "Drag to turn the box (arrow keys too), double-click to set it back; click a slice to move the other two through that point.",
@@ -1039,7 +1045,8 @@ function updatePositionSlider() {
   $("#slices-field").hidden = !info || !box;
   // |v| alone has no slices to move.
   $("#slice-sliders").hidden = boxShows() === "volume";
-  $("#box-hint").hidden = !info || !box;
+  syncMoveSource();
+  $("#box-hint").hidden = !info || !box || moving();
   $("#box-hint").textContent = boxShows() === "volume" ? BOX_HINT.volume : BOX_HINT.slices;
   $("#section").tabIndex = box ? 0 : -1;
   if (!info) return;
@@ -1767,9 +1774,69 @@ const endDrag = (e) => {
   const drag = pointer.drag;
   if (!drag || drag.id !== e.pointerId) return;
   pointer.drag = null;
-  if (e.type === "pointerup" && drag.moved < CLICK_SLOP) moveSlicesTo(pointer.at);
+  if (e.type === "pointerup" && drag.moved < CLICK_SLOP) (moving() ? moveSourceTo : moveSlicesTo)(pointer.at);
   showReadout();
 };
+// On a plane a click is a click: only the box turns under a drag.
+$("#section").addEventListener("click", () => {
+  if (moving() && state.sectionBox && state.sectionBox.kind !== "3d") moveSourceTo(pointer.at);
+});
+
+/// Whether a click on the picture moves the source: the mode is on, and there is one to move.
+const moving = () => $("#move-source").checked && !$("#move-source").disabled;
+
+/// "Click moves the source": offered once a run with sources is set up; while it is on, the
+/// picture says what a click does, and its cursor is a crosshair.
+function syncMoveSource() {
+  const box = $("#move-source");
+  box.disabled = !state.info?.sources.length;
+  const on = moving();
+  $("#section").dataset.mode = on ? "source" : "";
+  $("#move-hint").hidden = !on;
+  $("#move-hint").textContent = state.view.plane === "3d" ? MOVE_HINT.box : MOVE_HINT.plane;
+  $("#box-hint").hidden = !state.info || state.view.plane !== "3d" || on;
+}
+$("#move-source").addEventListener("change", syncMoveSource);
+
+/// Moves the source nearest the point clicked on the picture (`at`, in the canvas's CSS
+/// pixels) there, on the nearest node clear of the absorbing layers, keeping its coordinate
+/// across a plane; writes it into the configuration (config.js's editConfig, as the form
+/// does) and sets the run up again, as Apply would. A click off the picture does nothing.
+function moveSourceTo(at) {
+  const { info } = state;
+  const box = state.sectionBox;
+  if (!info?.sources.length || !box || !at) return;
+  // The coordinates the click gives, in metres, by axis.
+  const known = new Map();
+  if (box.kind === "3d") {
+    const hit = box.slices && pick(box.project, at, box.at);
+    if (!hit) return;
+    hit.place.forEach((m, a) => known.set(a, m));
+  } else {
+    const [u, v] = [(at[0] - box.left) / box.width, (at[1] - box.top) / box.height];
+    if (!(u >= 0 && u <= 1 && v >= 0 && v <= 1)) return;
+    const axis = { x: 0, y: 1, z: 2 };
+    known.set(axis[box.along[0]], u * box.extents[0]);
+    known.set(axis[box.along[1]], v * box.extents[1]);
+  }
+  const distance = (p) => Math.hypot(...[...known].map(([a, m]) => p[a] - m));
+  const nearest = info.sources.reduce((best, s, i) => (distance(s.position) < distance(info.sources[best].position) ? i : best), 0);
+  const position = info.sources[nearest].position.map((m, a) => {
+    if (!known.has(a)) return m;
+    const [lo, hi] = info.layers?.[a] ?? [0, 0];
+    const node = Math.round(known.get(a) / info.spacing[a]);
+    return Math.min(info.points[a] - 1 - hi, Math.max(lo, node)) * info.spacing[a];
+  });
+  if (position.every((m, a) => m === info.sources[nearest].position[a])) return;
+  let text;
+  try {
+    text = editConfig(editor().value, [{ path: `source.${nearest}.position`, value: position }]);
+  } catch (e) {
+    return showError(`The source couldn't be moved: ${e.message ?? e}`);
+  }
+  setText(text);
+  load(text);
+}
 $("#section").addEventListener("pointerup", endDrag);
 $("#section").addEventListener("pointercancel", endDrag);
 $("#section").addEventListener("dblclick", () => {
@@ -2330,6 +2397,7 @@ function stopLoop({ settle = false } = {}) {
 function setInfo(info) {
   state.info = info;
   $("#download-section").disabled = $("#download-traces").disabled = !info;
+  syncMoveSource();
 }
 
 /// The run's grid, model and accuracy; none (null) when nothing is set up.

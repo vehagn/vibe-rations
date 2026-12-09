@@ -96,6 +96,11 @@
             <label class="check-line spaced" title="Off: progress only, which leaves more of the machine to the run, and runs a small one flat out">
               <input id="live" type="checkbox" checked> Live pictures
             </label>
+            <!-- A mode: a click on the picture moves the source nearest it there, in the
+                 configuration, and sets the run up again. -->
+            <label class="check-line spaced" title="A click on the picture puts the nearest source there, on the nearest node clear of the absorbing layers, and sets the run up again">
+              <input id="move-source" type="checkbox" disabled> Click moves the source
+            </label>
             <!-- The wavefield over the model's shade, the model itself in viridis, or the
                  wavefield with the model's interfaces outlined. -->
             <div class="field">
@@ -528,6 +533,7 @@
             <p id="volume-legend-caption" class="caption"></p>
           </div>
           <ul id="key" class="key" hidden></ul>
+          <p id="move-hint" class="hint box-hint" hidden></p>
           <p id="box-hint" class="hint box-hint" hidden>Drag to turn the box (arrow keys too), double-click to set it back; click a slice to move the other two through that point.</p>
           <!-- On a phone the example's "Look for" is a long way down: what to watch first comes
                with the picture. -->

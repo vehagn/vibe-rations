@@ -100,6 +100,8 @@ test("the model view draws the model in viridis, its interface and the layers' e
     assert.match(await page.textContent("#legend-ticks"), /kg\/m³/);
     // The readout gives the model at the node: all three of it.
     const box = await page.evaluate(() => {
+      // Choosing a parameter may have scrolled the picture partly out of the window.
+      document.querySelector("#section").scrollIntoView({ block: "center" });
       const b = window.__vr.picture();
       const r = document.querySelector("#section").getBoundingClientRect();
       return { x: r.left + b.left, y: r.top + b.top, width: b.width, height: b.height };

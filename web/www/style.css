@@ -549,6 +549,12 @@ canvas.section[tabindex="0"]:active {
   cursor: grabbing;
 }
 
+/* "Click moves the source": a click puts it where the crosshair is, on the box too. */
+canvas.section[data-mode="source"],
+canvas.section[data-mode="source"][tabindex="0"] {
+  cursor: crosshair;
+}
+
 canvas.section:focus-visible {
   outline: 2px solid var(--accent);
   outline-offset: 2px;

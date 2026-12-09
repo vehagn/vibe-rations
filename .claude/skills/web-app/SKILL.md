@@ -49,8 +49,8 @@ web/build.sh         → web/dist: pkg/ (1 thread), pkg-threads/ (rayon on worke
 web/sws.toml         static-web-server: COOP/COEP headers, no-cache, /health
 web/e2e/             serve.mjs (sws.toml's headers on node:http), lib.mjs, smoke.test.mjs,
                      look.test.mjs, robust.test.mjs, server.test.mjs, views.test.mjs,
-                     box.test.mjs, model.test.mjs, energy.test.mjs and export.test.mjs
-                     (Playwright),
+                     box.test.mjs, model.test.mjs, energy.test.mjs, export.test.mjs and
+                     move.test.mjs (Playwright),
                      fixtures/, out/ (screenshots, ignored)
 web/test/            Node unit tests: util.js, plot.js's axes, scheduler.js with fake solvers,
                      remote.js's retries, replay.js's budget, gather.js's layout and scaling,
@@ -524,6 +524,18 @@ util.js's `writeText` only when their text changes; the status dot's pulse stops
   of view or a run resumed while it records stops it and says so. `e2e/export.test.mjs`
   checks the files' sizes, the texts drawn into them, the scale's colours under the picture
   and the WebM's header, and keeps them in `e2e/out/`.
+- **Click moves the source** (`#move-source`, under Live pictures; `moveSourceTo` in
+  app.js). A mode, offered once a run with sources is set up: while it is on, the section's
+  cursor is a crosshair (`data-mode="source"`), `#move-hint` says what a click does (and
+  stands in for `#box-hint` in 3D), and a click on a plane's picture, or on a slice of the
+  box (`pick`, as moving the slices does; a drag still turns the box), puts the source
+  nearest the point there. Only the coordinates the click gives change (a plane's two; a
+  slice's three), each on the nearest node clear of the absorbing layers (`info.layers`;
+  none above a free surface). The new position goes into the TOML through config.js's
+  `editConfig` (`source.N.position`), as the form writes it, and the run is set up again as
+  Apply would, so the move is undone by editing the configuration, and a set-up that fails
+  says why. A click off the picture, or onto the node the source is on, does nothing.
+  `e2e/move.test.mjs` clicks a plane and a slice and reads the positions from the editor.
 - **The energy sparkline** (`#energy` under the Run section's numbers, `#stat-peak`,
   `#energy-flag`; `energy.js`). Each frame's `peak` goes into `state.energy` (thinned to 512
   points), drawn on a log scale against time with the sources' time shaded
