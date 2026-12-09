@@ -1,0 +1,22 @@
+# Changes to what every solver experiment depends on (report.py's ALWAYS: src, the Cargo
+# files and the toolchain) which were checked to leave every result as it was. An experiment
+# made where the path's hash was `before` stays current where it is now `after`. Record a
+# change only with the evidence that the report's appendix asks for (section "Current, stale,
+# dirty, and missing"): every quick experiment that runs the solver, rerun after the change,
+# gives the same files byte for byte apart from their provenance.
+
+[[change]]
+path = "src"
+before = "65dfce8050e2c3e2a2ee1c7d4735f98debd7d6e1"
+after = "2408d6a7983dabb3327b612e92e8ac74227b6d32"
+commit = "94938c52f6a7f9b47acec5ad71c993d3e1ffa301"
+what = """PR 37: the memory plans of a gradient and an inversion on a GPU (src/memory.rs) and the \
+planner's wording, tests of those plans (src/cuda.rs and src/inversion.rs, test code only), \
+and shots::CPU_SLOWER made public for the web page's timing. Nothing that a run, a \
+gradient, a Hessian product or an inversion computes changed."""
+checked = """On 9 Dec 2026 in the cloud container, the ten quick experiments that run the solver \
+(numerics/stencils, reproducibility/determinism, theory/contributions, theory/wavefields, \
+usage/explosion, usage/plane, verification/energy, verification/full-space, \
+verification/line-sources, verification/stability) were run at 4ac1096, before the change, \
+and at 1c58f7d, with main merged: every file was the same byte for byte apart from \
+provenance.json."""

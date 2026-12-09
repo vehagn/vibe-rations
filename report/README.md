@@ -39,6 +39,8 @@ report/
                          (CSV, JSON, a little PNG), and provenance.json
   reportlib/             what the scripts share: .npy reader, CSV, values.json and PNG writers
   report.py              the generator: list, run, render, pdf, check
+  checked-changes.toml   changes of the code checked to leave every result as it was, so
+                         data made before one stay current (the appendix says when)
   build/                 git-ignored: raw run outputs (raw/), what LaTeX reads from the
                          generator (gen/), LaTeX's own files (latex/), the PDF
 ```
