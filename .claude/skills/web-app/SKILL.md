@@ -368,7 +368,8 @@ just web-e2e       # those, then the page in headless Chromium (about 1.5 min)
   and never started when it goes (`leave`, with keepalive) or sets another up (once the
   pictures of it on their way are in), and not a run started, by the page or by anyone else,
   nor one whose Run is on its way (the server may take it first);
-  a run let go as the page went not asked about again; Run on its run once the server has
+  a run let go as the page went not asked about again, nor pictured from a status of it on
+  its way then; Run on its run once the server has
   forgotten it answered `forgotten`, and on a started run gone, an error; the list's labels (`runLabel`, cut to a width);
   a run attached results only (progress-only frames, traces from its outputs, no pictures
   asked for), and an inversion so (a note, no `model` asked for, nor when its view changes);
@@ -447,7 +448,10 @@ util.js's `writeText` only when their text changes; the status dot's pulse stops
   it asked, so that a page brought back from the back-forward cache (`pageshow`, `persisted`)
   sets its configuration up again. Replacing such a run (a load) sends the same request, once
   the pictures of it on their way are in, and the server keeps a run anyone has started since
-  (409). Run on that run once the server has forgotten it (a 404: an hour without a word
+  (409). A view whose status was on its way as the run was let go draws nothing of it
+  (`redraw` frames the run it asked about, if it is still the page's): framed as `this.id`
+  read then, it asked for `/api/runs/null/…`, a 404 that failed `runs.test.mjs` once in the
+  whole suite. Run on that run once the server has forgotten it (a 404: an hour without a word
   about it) is answered by a `state` with `forgotten`, and the page sets the configuration
   up again and runs it, as Run again does; a picture asked of it meanwhile is no error.
   `web/www/protocol.js` types them all (JSDoc, decision D10: no TypeScript compiler); a new

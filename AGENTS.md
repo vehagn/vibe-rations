@@ -291,7 +291,9 @@ doesn't show.
   calls and not a message) and when it sets another configuration up in its place (remote.js's
   `forget`, which sent DELETE before), there once the pictures of it already on their way are
   in (`frames`), which would otherwise find it gone: a 404 in the console, and a failure of
-  the page's tests (2 of 5 runs, attaching right after set-up). A page the browser brings back
+  the page's tests (2 of 5 runs, attaching right after set-up); and a view whose status was on
+  its way as the page let the run go draws nothing (`redraw`; it framed `this.id` as read
+  then, null, and asked for `/api/runs/null/section`). A page the browser brings back
   from its back-forward cache (`pageshow`, `persisted`) sets the run it let go up again, and
   Run on that run once the server has forgotten it (a 404, after an hour without a word about
   it) sets it up again and runs it (a `state` with `forgotten`). Only that run: a started one,

@@ -444,8 +444,8 @@ function runsServer() {
   let made = 0;
   // `hold`, while set, keeps pictures waiting on the server; `missed`, those that then found
   // their run gone. `holdRuns`, while set, keeps Run (resume) requests on their way, before
-  // they reach the server.
-  const fake = { runs, requests: [], solvers: [], hold: null, missed: [], holdRuns: null };
+  // they reach the server; `holdStatus`, a run's status on its way back, answered as it was.
+  const fake = { runs, requests: [], solvers: [], hold: null, missed: [], holdRuns: null, holdStatus: null };
   const saved = globalThis.fetch;
   const answer = (body, status = 200) => new Response(JSON.stringify(body), { status });
   globalThis.fetch = async (path, options = {}) => {
@@ -465,7 +465,11 @@ function runsServer() {
     const r = runs.get(decodeURIComponent(id));
     if (!r) return answer({ error: "no such run" }, 404);
     const action = rest.join("/");
-    if (method === "GET" && action === "") return answer(r);
+    if (method === "GET" && action === "") {
+      const status = { ...r };
+      await fake.holdStatus;
+      return answer(status);
+    }
     if (method === "POST" && action === "start") {
       const paused = url.searchParams.get("paused") === "true";
       Object.assign(r, { phase: paused ? "paused" : "running", live: true, info: { steps: r.total_steps }, started: r.started || !paused });
@@ -617,6 +621,33 @@ test("a run the page sets another up in place of is forgotten once the pictures 
     release();
     await until(() => !fake.runs.has(id));
     assert.deepEqual(fake.missed, [], "a picture found its run gone");
+    assert.deepEqual(sent.filter((m) => m.type === "error"), []);
+  } finally {
+    fake.close();
+  }
+});
+
+test("a view whose status was on its way as the page let its run go asks nothing of it, nor of no run", async () => {
+  const fake = runsServer();
+  try {
+    const { solver, sent } = fake.solver();
+    const id = await setUp(solver, sent);
+    solver.live = true;
+    let release;
+    fake.holdStatus = new Promise((resolve) => (release = resolve));
+    // The page asks for its view as the run is ready, and goes before the status is back.
+    solver.postMessage({ type: "view", view: { plane: "xz" } });
+    await until(() => fake.asked("GET", `/api/runs/${id}`).length === 1);
+    assert.equal(solver.leave(), true);
+    release();
+    await until(() => !fake.runs.has(id));
+    await solver.frames;
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    assert.deepEqual(
+      fake.requests.filter((r) => /\/(section|underlay|gather|volume)$/.test(r.path)).map((r) => r.path),
+      [],
+      "a picture asked for of a run let go, or of none (/api/runs/null/…)",
+    );
     assert.deepEqual(sent.filter((m) => m.type === "error"), []);
   } finally {
     fake.close();

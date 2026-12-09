@@ -374,8 +374,12 @@ export class RemoteSolver {
   async redraw() {
     const id = this.id;
     if (!id || this.polling) return;
+    const current = () => !this.stopped && this.id === id;
     try {
-      await this.frame(await json("GET", run(id)), () => !this.stopped && this.id === id);
+      const s = await json("GET", run(id));
+      // Let go while its status was on its way (the page went, or set another run up): the
+      // frame would ask for pictures of a run forgotten, or, of `this.id` by then, of none.
+      if (current()) await this.frame(s, current, id);
     } catch (e) {
       // The connection went while a poll has begun following the run (it was resumed): the
       // poll says it is reconnecting, and its next picture draws the view.
