@@ -288,10 +288,11 @@ surface.
 | `[time]` | `duration`; `dt`, or `courant` (fraction of the stability limit; by default 0.85, or 0.3 at orders above 4 without `remove_time_dispersion`) |
 | `[scheme]` | `order` of the spatial derivatives: 2, 4, ..., 16 (default 8); `coefficients`, `optimised` (default) or `taylor`, and `optimised_for` (points per wavelength to optimise for; by default the run's own); `remove_time_dispersion` (default true): take leapfrog's time error out of the traces. See "Accuracy" |
 | `[boundary]` | `pml_width` (default 20 nodes), `free_surface` (default true), PML tuning; `surface_slope` (default false): sources and receivers near the free surface continue the mirrored fields with their slope (see "Accuracy") |
-| `[[model.layer]]` | Horizontal layers: `top` depth, `vp`, `vs`, `rho`. `vs = 0` is a fluid |
+| `[[model.layer]]` | Horizontal layers: `top` depth, `vp`, `vs`, `rho`. `vs = 0` is a fluid. `qp`, `qs`: quality factors, where the layer attenuates (see "Attenuation" under "Numerics") |
 | `[model]` | `interfaces`: how the layers meet the nodes. `"band-limited"` (default): smoothed to the grid so an interface acts where it lies (see "Accuracy"); `"nodes"`: each node takes the layer it lies in, so an interface acts midway between nodes, up to half a node off |
-| `[model.files]` | Or `.npy` arrays for `vp`, `vs`, `rho`, relative to the configuration: shape (nz, ny, nx), or (nz, nx) for a section the same at every $y$; `vibe-rations extrude` makes them from a 2D SEG-Y section (see "Marmousi2") |
-| `[[model.sphere]]` | Spheres painted over the model |
+| `[model.files]` | Or `.npy` arrays for `vp`, `vs`, `rho` (and `qp`, `qs`), relative to the configuration: shape (nz, ny, nx), or (nz, nx) for a section the same at every $y$; `vibe-rations extrude` makes them from a 2D SEG-Y section (see "Marmousi2") |
+| `[[model.sphere]]` | Spheres painted over the model (`qp`, `qs` as a layer's) |
+| `[attenuation]` | Where the model has a `qp` or a `qs`: `mechanisms` (1 to 5, default 3), the `band` of frequencies $Q$ is held over (Hz; by default the two decades up to the sources' highest frequency) and `reference_frequency`, the one the model's speeds are those of (by default the sources' dominant frequency) |
 | `[[source]]` | `position`, `wavelet` (Ricker or Gaussian), and one of `explosion`, `moment`, `double_couple` (strike, dip, rake, m0) or `force` |
 | `[receivers]` | `components` (`vx`, `vy`, `vz`, `p`), `[[receivers.line]]`s and `[[receivers.point]]`s |
 | `[[snapshot]]` | `field`, `plane` (`xy`, `xz`, `yz` or `volume`), `at`, `interval`, `formats` (`png`, `npy`) |
@@ -609,6 +610,10 @@ Both compile the one source held in the binary (`src/cuda/kernels.cu`, written i
 CUDA C and OpenCL C share), told not to fuse products into sums, so both give the CPU's
 bits. Nothing more is needed to build it: the libraries are looked for on the machine when a
 run asks, and where one is missing `--gpu` says which.
+
+A model that attenuates steps there as well, the mechanisms' memory on the card with the
+fields, bit for bit like the rest (checked on the kernels compiled for the CPU and through
+an OpenCL driver for the CPU; not yet on a card).
 
 `gradient --gpu` and `invert --gpu` take the gradient there too, by either route
 (`--gpu=cuda`, `--gpu=opencl`): the forward run, keeping its checkpoints on the host, the
@@ -945,6 +950,32 @@ layer traps surface waves along the sides for a whole record it sends part of th
 (LOH.1's radial envelope misfit rises from 4% to 14%), so set `pml_sponge = 0` when
 $v_p/v_s$ near the surface is ordinary.
 
+**Attenuation.** A model with quality factors (`qp`, `qs`) is visco-elastic: a generalised
+standard linear solid (Emmerich & Korn 1987; Moczo et al. 2007), whose moduli relax through a
+few mechanisms,
+
+$$
+M(\omega) = M_U \Big[ 1 - \sum_{l} Y_l\, \frac{\omega_l}{\omega_l + i\omega} \Big], \qquad
+\frac{1}{Q} = \frac{\operatorname{Im} M}{\operatorname{Re} M},
+$$
+
+with relaxation frequencies $\omega_l$ spread evenly in $\log\omega$ over a band and weights
+fitted so that $Q$ is nearly constant across it: within 5% over two decades with three
+mechanisms, the default. Each mechanism is a memory variable of a strain rate, stepped by
+the recursion that steps the absorbing layers' memory, with coefficients for which the
+stepped modulus is exactly the one above at the frequency $\frac{2}{\Delta t}
+\tan\frac{\omega \Delta t}{2}$. Bulk and shear moduli relax apart, each with its own $Q$
+($Q_\kappa$ from $Q_p$ and $Q_s$; a layer without `qp` loses nothing in its bulk modulus).
+The weights are a cubic in $1/Q$ with one set of coefficients for the model, so a node
+stores its $1/Q$ and each mechanism six memory arrays. A medium that attenuates disperses:
+the model's speeds are those at `reference_frequency`, lower frequencies run slower and
+higher ones faster, and the time step follows the unrelaxed speeds. On the free surface
+$\sigma_{zz} = 0$ fixes $\partial_z v_z$ with the memory as it stands. A run with three
+mechanisms takes about twice the time and memory of the elastic one (`plan` says how well $Q$
+is held, and counts the memory); a model without `qp` or `qs` runs as before, bit for bit.
+Forward runs only, on the CPU or a GPU: gradients and inversions refuse a model that
+attenuates, for now.
+
 **Sources and receivers.** Receivers interpolate staggered velocities onto nodes from as
 many values as the stencil spans, fewer near the edges of the grid, with weights optimised
 like the coefficients; with Taylor coefficients they are Lagrange's (the cubic
@@ -1128,6 +1159,8 @@ removed) unless stated:
 | Dot-product test of the adjoint run, $\langle F w, \tilde d \rangle = \langle w, F^{T} \tilde d \rangle$, every component, rigid or absorbing walls (orders 4 and 8) | $\le 8.3 \times 10^{-8}$ |
 | Gradients with respect to $v_p$, $v_s$ and $\rho$ against finite differences (Richardson-extrapolated), every node outside the layers perturbed down the gradient, with $\Delta t$ and the layers held (orders 4 and 8; and rigid walls with a water layer and uneven spacing) | $\le 7.4 \times 10^{-5}$ ($v_p$ and $\rho$: $\le 1.2 \times 10^{-5}$) |
 | 9 s with a water layer, soft sediment and a free surface (orders 4 and 8) | drains to $\le 3 \times 10^{-6}$ of peak |
+| With attenuation ($Q_p = 50$, $Q_s = 25$): the explosion and the point force against the same solutions with the stepped mechanisms' complex speeds, summed over frequency | 0.004–0.007% and 0.002–0.008% (the elastic solutions are 5–19% off) |
+| Plane P and S waves through $Q_p = 60$, $Q_s = 30$: $Q$ and phase speed at 5, 10 and 20 Hz from two planes' spectra | $Q$ within 0.1% of the mechanisms' and 4.3% of the model's, the speeds within $4 \times 10^{-5}$ |
 | 2D: a line explosion and a line force against their closed forms (`tests/common/line.rs`), 100–250 m | 0.002–0.006% and 0.0002–0.0005% |
 | 2D: reciprocity, the dot-product test, gradients, the Born run and the Hessian's products, as in 3D | as accurate as in 3D or better (the research log's "A 2D solver") |
 | The Hessian between chosen nodes from one Born run per column (`hessian_block`) against whole products, with a free surface and water, in 3D and 2D | $\le 2.1 \times 10^{-7}$ of the matrix |
@@ -1143,6 +1176,14 @@ the research log's entry of 2026-11-30). It also runs a second code on the same 
 codes' traces are larger than the reference by about the same, 1.1–1.7% for SW4 and
 0.8–2.2% for this solver, so a part of what remains is the reference's (the log's entry of
 2026-12-02).
+
+`examples/loh3.toml` is LOH.3, the same test with attenuation ($Q_p = 120$, $Q_s = 40$ in the
+layer, 155.9 and 69.3 below, the speeds given at 2.5 Hz), and `examples/loh3/compare.py`
+compares a run with two references for an exactly constant $Q$: the organisers' file
+(`examples/loh3/fetch.sh`) and Axitra's, a discrete-wavenumber code (Cotton & Coutant 1997;
+`examples/loh1/axitra.sh` builds it). Against Axitra the 50 m grid's envelope and phase misfits
+are 1.6–2.5% and 1.2–1.6%, and 1.4–1.7% and 0.9–1.1% at 33 m; the two references themselves
+differ by 4% in amplitude (the log's entry of 2026-12-09).
 
 ## Towards elastic FWI
 

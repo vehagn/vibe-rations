@@ -6946,6 +6946,162 @@ staircase_by_dip`; `STAIRCASE_DIPS` takes any dips, and the default leaves out 2
 run on 7 December, two hours for both contrasts). Marmousi2's test reads traces 4800–9600 of `just marmousi2`'s 1.25 m
 SEG-Y files from `data/marmousi2-central/{vp,vs,density}_central.segy`.
 
+## 2026-12-09 — Attenuation: a visco-elastic medium
+
+**Question.** The earth attenuates, the codes LOH.1 is compared with are tested on LOH.3,
+which has $Q$, and the solver had none. The maintainer's lead: the absorbing layers already
+keep a memory variable for each derivative and step it by a recursion. Does the same
+recursion carry a visco-elastic medium, how exact is the result, what does it cost, and can
+the GPUs step it bit for bit like the rest?
+
+**Method** (`src/attenuation.rs`; `Relaxation::update` in `src/solver.rs`; `relax` in
+`src/cuda/kernels.cu`). A generalised standard linear solid [@emmerich1987; @moczo2007]: a
+modulus relaxes through $L$ mechanisms,
+
+$$
+M(\omega) = M_U \Big[ 1 - \sum_{l=1}^{L} Y_l\, \frac{\omega_l}{\omega_l + i\omega} \Big],
+\qquad \frac{1}{Q(\omega)} = \frac{\operatorname{Im} M}{\operatorname{Re} M},
+$$
+
+with $M_U$ the unrelaxed modulus, the relaxation frequencies $\omega_l$ spread evenly in
+$\log\omega$ over the band a run carries and the weights $Y_l$ fitted so that $Q$ is nearly
+constant there (the fit and the choice of frequencies as [@petersson2012] take them). In time
+each mechanism is a memory variable, $\dot\zeta_l = -\omega_l \zeta_l - Y_l\,\omega_l\,\dot
+e$, and $\dot\sigma = M_U(\dot e + \sum_l \zeta_l)$. What was decided, and why:
+
+- *The step is the layers' recursion with other coefficients.* With the strain rate $d$ held
+  over a step and the memory's mean taken by the trapezoid rule, $\psi_l \leftarrow b_l \psi_l
+  + a_l d$ and $\sigma \leftarrow \sigma + \Delta t\, M_U (k\, d + \sum_l \psi_l)$, with $b_l =
+  (2 - \omega_l \Delta t)/(2 + \omega_l \Delta t)$: `cpml::update`'s form. The layers' own
+  coefficients (the memory at the step's end, $k = 1$) are first order in $\Delta t$: in a 1D
+  prototype they attenuated 2–6% too little at 0.9 of the stability limit, the midpoint form
+  within 0.6%. With the trapezoid's $b_l$ the stepped modulus is *exactly* the one above at
+  the frequency $(2/\Delta t)\tan(\omega \Delta t/2)$ (`attenuation::stepped_frequency`), so
+  the scheme's own medium is known in closed form and the tests below can ask for more than
+  an order of accuracy.
+- *Bulk and shear moduli relax apart*, $Q_\kappa$ from the model's $Q_p$ and $Q_s$ (a negative
+  one is refused; a layer without `qp` loses nothing in its bulk modulus, one without `qs`
+  nothing in shear). The memory is kept on strain rates, after the layers' correction: the
+  dilatation, two deviators and three shears, six arrays a mechanism on the grid without its
+  halo. A relaxation then commutes with its modulus, which in the 1D prototype made the
+  adjoint the same step run backwards to round-off (dot product 1.000000000000000 with $Q$
+  varying from node to node) and the gradients match differences to $10^{-8}$. That is for
+  the next phase; nothing of it is in the code yet.
+- *The weights are a cubic in $1/Q$ with one set of coefficients for the whole model*, so a
+  node stores $1/Q$ of each modulus and nothing per mechanism but its memory. One linear
+  least squares for all $Q$ from 5 up (Emmerich and Korn's equations at $2L - 1$ frequencies,
+  each divided by its $1/Q$). A single shape scaled by $1/Q$ (the $\tau$ method) was 10–13%
+  off in $Q$ at $Q$ from 100 to 1000; the cubic is within 0.1% of weights fitted for each $Q$
+  by itself. Mechanisms closer than about 3.2 times apart get weights of both signs, and a
+  negative one amplifies: refused (a decade holds three, two decades five).
+- *The model's speeds are those at a reference frequency* (`[attenuation]
+  reference_frequency`, by default the sources' dominant one), as a medium that attenuates
+  must disperse; the time step follows the unrelaxed speeds, a few percent faster.
+- *On a free surface* $\sigma_{zz} = 0$ fixes $\partial_z v_z$: with the memory as it
+  stands, the one value that leaves this step's change of $\sigma_{zz}$ nothing. Without
+  loss it is the elastic one.
+- *A model without `qp` or `qs` takes the code it took*, bit for bit, and holds no array more.
+- *On a GPU* the stress update is another kernel (`relax`), so the elastic kernel is the
+  same tokens as before; the two share the derivatives and the layers through a macro. The
+  mechanisms' memory and five arrays of $1/Q$ are on the device with the fields.
+
+Gradients, the Born run, the Hessian and inversions refuse a model that attenuates
+(`attenuation::refused`): the adjoint with memory, and the free surface's part of it, are
+the next phase.
+
+**Results.**
+
+*The fit.* Three mechanisms over two decades hold $Q$ within 4.8% of the model's (6.2% at
+$Q = 5$), 2.4% over one decade; `plan` and `run` print it (`loss`).
+
+*Elastic runs are unchanged*: `explosion.toml`, `layered-2d.toml` and `layered.toml` write
+main's files byte for byte, at the same speed. A model whose $Q$ is infinite, sent through
+the relaxation's arithmetic, stays within $4.9 \times 10^{-7}$ of the elastic run.
+
+*Closed forms* (`tests/common/attenuating.rs`, `tests/physics.rs`): by the correspondence
+principle the elastic solutions at each frequency with complex speeds, summed over
+frequency, and the speeds those of the *stepped* moduli. A trace's frequency $f$ meets the
+moduli at $f/\sqrt{1 - (\pi f \Delta t)^2}$ once the time error is removed. At the default
+scheme, $Q_p = 50$ and $Q_s = 25$:
+
+| | with $Q$ | the same test without | the elastic solution against it | moduli not stepped |
+|---|---|---|---|---|
+| explosion, pressure and velocity | 0.004–0.007% | 0.005–0.007% | 4.8–10.3% | 0.016–0.032% |
+| point force, three components | 0.002–0.008% | 0.001–0.005% | 7.9–19.1% | |
+
+So the attenuated runs are as exact as the elastic ones, and the step's own frequency warp
+is measurable: leaving it out costs four times the misfit. Plane waves through $Q_p = 60$,
+$Q_s = 30$, from the spectral ratio and phase between two planes:
+
+| | 5 Hz | 10 Hz | 20 Hz |
+|---|---|---|---|
+| $Q_p$ measured (the mechanisms') | 57.88 (57.85) | 61.31 (61.30) | 61.29 (61.24) |
+| $Q_s$ | 28.71 (28.72) | 30.64 (30.64) | 30.75 (30.74) |
+| P phase speed, m/s | 1992.13 | 2000.02 | 2006.33 |
+| S phase speed, m/s | 1145.85 | 1155.02 | 1162.32 |
+
+$Q$ within 0.1% of the mechanisms' and 4.3% of what was asked, the speeds within $4 \times
+10^{-5}$ of the mechanisms'. A 9.4 s run of water over soft sediments under a free surface
+drains to $3.2 \times 10^{-7}$ of its peak ($9.6 \times 10^{-7}$ without $Q$).
+
+*Cost.* On $120^3$ nodes with three mechanisms 2.0 times the time and 1.95 times the memory
+of the elastic run (the memory plan counts it exactly: 18 arrays on the interior and 5 padded
+ones beside the elastic 17); each mechanism more is six arrays.
+
+*On the GPU's kernels.* Compiled as C for the CPU (`cuda::Host`) and as OpenCL C by a real
+driver (PoCL, on the CPU), the kernels leave the solver's fields, layers' memory, mechanisms'
+memory and traces bit for bit in three cases: water over rock under a free surface, a full
+space at order 4, a 2D grid at order 16. With fused multiply-adds they stay within $2.2
+\times 10^{-6}$ of an array's peak, as without $Q$ ($2.6 \times 10^{-6}$). The plan's bytes
+on the device are what a run allocates there. Not yet run on a card.
+
+*LOH.3* [@day2003; @petersson2012] (`examples/loh3.toml`): LOH.1 with $Q_p = 120$, $Q_s =
+40$ in the layer and 155.9, 69.3 in the half-space, the speeds given at 2.5 Hz, three
+mechanisms over 0.15–15 Hz as SW4 runs it. Two references at the station 10 km out, both for
+an exactly constant $Q$: the organisers' file (SW4's `tools/LOH.3_prose_corrected`, fetched
+by `examples/loh3/fetch.sh`), and Axitra [@cotton1997], the discrete-wavenumber code that
+gave LOH.1 its second reference, with Kjartansson's constant-$Q$ speeds [@kjartansson1979]
+taken from the test's 2.5 Hz to the 1 Hz Axitra gives them at. Misfits over 9 s in %,
+radial, transverse and vertical (L2; envelope and phase after [@kristekova2006]):
+
+| | L2 | envelope | phase |
+|---|---|---|---|
+| the organisers' file against Axitra | 3.80, 4.14, 4.12 | 4.03, 4.35, 4.27 | 0.39, 0.28, 0.31 |
+| 50 m, three mechanisms, against the file | 11.16, 8.85, 8.50 | 5.28, 5.42, 5.39 | 1.87, 1.63, 1.46 |
+| 50 m, three mechanisms, against Axitra | 8.85, 6.56, 6.28 | 2.45, 1.58, 1.83 | 1.55, 1.40, 1.22 |
+| 50 m, five mechanisms, against Axitra | 8.00, 5.72, 5.67 | 2.09, 1.15, 1.60 | 1.44, 1.18, 1.00 |
+| 33 m, three mechanisms, against the file | 8.41, 7.30, 6.99 | 4.91, 5.36, 5.27 | 1.38, 1.24, 1.16 |
+| 33 m, three mechanisms, against Axitra | 5.93, 4.74, 4.44 | 1.70, 1.43, 1.46 | 1.06, 1.01, 0.92 |
+
+The two references differ by 4% in amplitude and almost nothing in phase: the organisers'
+file is 0.96–0.98 of Axitra's, where LOH.1's was 1.5% small (the entry on LOH.1's second
+reference, on the report's branch as this is written). Which is right isn't settled here; the
+solver's envelope misfit sides with Axitra, and against the file it stays near 5% on both
+grids. The
+phase misfit is LOH.1's at this spacing (1.1–1.5%), so it is the grid's. Five mechanisms
+instead of three take 0.6–0.9 off the L2 misfit and 0.2–0.4 off the envelope's: that much is
+the three-mechanism medium's 5% in $Q$, the rest the grid's. From 50 m to 33 m the L2 misfit
+against Axitra falls to 0.67–0.72 of itself, the ratio of the spacings: first order, as
+LOH.1's against the same code, where the free surface is the likely cause. With $Q$ the 50 m
+grid's L2 misfit is below LOH.1's against Axitra (11.4, 9.3 and 8.7%): the waves trapped in
+the layer, where the grid errs most, are the ones attenuation takes most of.
+
+**Decision.** Attenuation is in the forward solver, on the CPU and on the GPU's kernels, opt-in
+by giving a model `qp` or `qs`; three mechanisms are the default. Next: a card (gauss and
+noether, after the report's reruns), then the adjoint with memory and gradients with $Q$
+known, from checkpoints only, since a medium that attenuates can't be stepped back
+(the memory would grow as $e^{\omega_l t}$).
+
+**Reproduce:** `cargo test --release --lib attenuation`, `cargo test --release --lib
+attenuat`, `cargo test --release --test physics attenuat` (the closed forms; the misfits are
+printed with `--nocapture`); for the OpenCL build, PoCL as AGENTS.md says. LOH.3:
+`examples/loh3/fetch.sh`, `examples/loh1/axitra.sh` (needs gfortran), `just run
+examples/loh3.toml` (409 s and 1.31 GiB on four cloud cores), `python3
+examples/loh3/compare.py out/loh3`; five mechanisms take `mechanisms = 5` in its
+`[attenuation]` (1.61 GiB), and the 33 m grid `points = [361, 421, 151]` with `spacing =
+33.333333333333336` (4.20 GiB; 47 minutes on four cores that the test suite shared). The 1D
+prototype and the design are the project's, not the repository's.
+
 ## Open questions
 
 - **A test that discriminates the misfits.** The slow start (2026-11-21) left the deep model
