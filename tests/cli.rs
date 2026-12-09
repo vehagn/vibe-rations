@@ -138,9 +138,22 @@ fn plan_answers_where_check_is_refused() {
             "no {label} line in\n{text}"
         );
     }
-    for what in ["gradient --reconstruct", "run --gpu", "run writes"] {
+    for what in [
+        "gradient --reconstruct",
+        "run --gpu",
+        "gradient --gpu",
+        "run writes",
+    ] {
         assert!(text.contains(what), "no {what} in\n{text}");
     }
+    // An inversion's, on a GPU a shot at a time.
+    let out = vibe(&["plan", "examples/sphere-inversion.toml"]);
+    let text = String::from_utf8_lossy(&out.stdout).into_owned();
+    assert!(out.status.success(), "{}", stderr(&out));
+    assert!(
+        text.contains("invert --gpu: on the GPU, a shot at a time"),
+        "{text}"
+    );
     // A 2D grid has no room for a surface inside its layers: no figure, but why.
     let out = vibe(&["plan", "examples/explosion-2d.toml"]);
     let text = String::from_utf8_lossy(&out.stdout).into_owned();
@@ -165,6 +178,8 @@ fn plan_answers_where_check_is_refused() {
             .unwrap()
             > 0
     );
+    let gpu = |what: &serde_json::Value| what["gpu_device"].as_u64().unwrap();
+    assert!(gpu(&plan["memory"]["gradient"]) > 2 * gpu(&plan["memory"]));
 
     let dir = scratch("plan");
     // Thin layers: the same warning as `check`'s, on stderr.

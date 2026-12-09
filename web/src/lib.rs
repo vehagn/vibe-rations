@@ -602,7 +602,7 @@ pub fn browser_memory_json(plan: &str) -> Result<String> {
 
 /// The machines a run can be planned for, as JSON `[Profile]` ([`settings::profiles`]): `{id,
 /// name, kind, speed: [slowest, fastest] Mcell/s, order, cores, ram, gpu_memory, host_speed,
-/// source}`.
+/// doubles, source}`.
 #[wasm_bindgen]
 pub fn profiles() -> String {
     serde_json::to_string(&settings::profiles()).expect("profiles serialise")

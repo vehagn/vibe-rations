@@ -135,7 +135,9 @@ fail the same way; a real browser doesn't.
   bash says the id isn't set; the CLI refuses an empty id, naming `remote HOST list`),
   attach and fetch with `--out out/NAME` as over SSH (not `out/<id>`), and the tunnel as `just tunnel` opens it (`ssh -N -L 8089:127.0.0.1:PORT`);
   `--gpu`, `--shots`, gradients and inversions over SSH in tmux instead (`--remote`
-  conflicts with the first two, and takes forward runs only). With threads it writes the
+  conflicts with the first two, and takes forward runs only), the GPU's flag (`--gpu`,
+  `--gpu=cuda`, `--gpu=opencl`) on gradient and invert lines as on run lines, and `--cpu` on
+  `invert --gpu` when the CPU is to take shots beside the card. With threads it writes the
   server's own line, `ssh HOST '… docker run … ghcr.io/vehagn/vibe-rations:main --threads N
   serve …'`. Change `remote-up`'s or `tunnel`'s line or the image and those lines (`IMAGE`)
   together; a test reads the Justfile to hold them alike.

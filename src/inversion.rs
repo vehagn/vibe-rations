@@ -2712,6 +2712,66 @@ mod tests {
         }
     }
 
+    /// On a device an inversion holds at most one shot's gradient at a time, as its memory
+    /// plan says ([`crate::memory::Inversions::gpu_device`]): each run, a gradient or a
+    /// line-search trial, opens the device afresh and lets it go when done. Counted here on
+    /// the GPU's kernels run by this CPU, less the operators' weights and readings the plan
+    /// leaves out ([`crate::cuda::unplanned_gradient_bytes`]).
+    #[cfg(unix)]
+    #[test]
+    fn an_inversion_holds_a_shots_gradient_at_a_time_on_the_device() {
+        use std::sync::Mutex;
+        use std::sync::atomic::AtomicUsize;
+        static RUNS: Mutex<Vec<Arc<AtomicUsize>>> = Mutex::new(Vec::new());
+        fn counted() -> Result<Box<dyn crate::cuda::Device>> {
+            let bytes = Arc::new(AtomicUsize::new(0));
+            RUNS.lock().unwrap().push(bytes.clone());
+            let device = crate::cuda::Host::build()?;
+            Ok(Box::new(crate::cuda::Counting { device, bytes }))
+        }
+        let layers = |vs: &str| {
+            format!(
+                "[[model.layer]]\ntop = 0.0\nvp = 1500.0\nvs = 0.0\nrho = 1000.0\n\
+                 [[model.layer]]\ntop = 30.0\nvp = 2000.0\nvs = {vs}\nrho = 2000.0\n\
+                 [[source]]\nposition = [60.0, 70.0, 60.0]\nexplosion = 1e12\n\
+                 wavelet = {{ kind = \"ricker\", frequency = 25.0 }}"
+            )
+        };
+        let truth = survey(&layers("1350.0"), "");
+        let observed = (0..2).map(|s| recorded(&truth.shot(s).unwrap())).collect();
+        let cfg = survey(&layers("1300.0"), "parameters = [\"vp\", \"vs\"]");
+        let settings = cfg.inversion.clone().unwrap();
+        let compute = Compute::Device(counted);
+        let mut inv = Inversion::new(&cfg, start(&cfg), observed, &settings, compute).unwrap();
+        inv.iterate().unwrap().expect("a step");
+        let planned = crate::memory::preview(&cfg, crate::model::Files::Dir(Path::new(".")))
+            .unwrap()
+            .memory
+            .invert
+            .unwrap()
+            .gpu_device;
+        let unplanned: Vec<_> = (0..2)
+            .map(|s| {
+                let shot = truth.shot(s).unwrap();
+                let sim = Simulation::with_model(&shot, inv.model.clone()).unwrap();
+                crate::cuda::unplanned_gradient_bytes(&sim)
+            })
+            .collect();
+        assert_eq!(unplanned[0], unplanned[1], "the shots' operators differ");
+        let (weights, readings) = unplanned[0];
+        let runs: Vec<usize> = RUNS
+            .lock()
+            .unwrap()
+            .iter()
+            .map(|b| b.load(Ordering::Relaxed))
+            .collect();
+        // The device opened to name it, the start's two gradients, a trial and two more.
+        assert!(runs.len() >= 6, "{runs:?}");
+        let most = runs.iter().max().unwrap();
+        let receivers = crate::memory::GPU_RECEIVER_BUFFER as usize;
+        assert_eq!(most - weights - readings + receivers, planned as usize);
+    }
+
     /// Shots spread over workers give the inversion on one bit for bit, whichever worker
     /// takes which shot: here the CPU, the GPU's kernels run by this CPU, and a worker
     /// answering through pipes as `vibe-rations worker` does. A worker's failed job leaves it
