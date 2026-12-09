@@ -323,7 +323,8 @@ just web-e2e       # those, then the page in headless Chromium (about 1.5 min)
   the server, the run named after the Plan tab's file (planned for that server by default);
   Marmousi2 2D (model files) gets
   its memory line, planned on the page, against the server's; Run on a run another client already
-  set running (the server's 409) follows it instead of reporting an error; a run whose
+  set running (the server answers its status, or a 409 once it is done) follows it instead of
+  reporting an error; a run whose
   requests fail for a while (`page.route` aborts them) shows "Reconnecting…" and still ends
   Done; a Pause pressed meanwhile pauses it once the server answers; and a configuration
   applied while a status of the run before is on its way (`page.route` delays it) is set

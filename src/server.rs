@@ -27,8 +27,10 @@
 //! PUT    /api/runs/ID/files/PATH          body: a file it needs (model files, truth.toml)
 //! GET    /api/runs/ID/files/PATH          one of them back
 //! POST   /api/runs/ID/start?paused=B      sets it up (allocating), then runs it or holds it
-//! POST   /api/runs/ID/pause, …/resume
-//! DELETE /api/runs/ID                     stops it and deletes it with its files; answers
+//! POST   /api/runs/ID/pause, …/resume     its status; a paused run asked to pause, or a
+//!                                         running one to resume, is left as it is (200),
+//!                                         a run in any other phase is 409
+//! DELETE /api/runs/ID                    stops it and deletes it with its files; answers
 //!                                         {"deleted": ID}
 //! GET    /api/runs/ID/section?field=F&plane=P&index=I&gain=G&map=K   PNG, with an X-Clip
 //!                                         header; K is a colour map, classic (the default),
@@ -744,6 +746,11 @@ fn route(
                 "pause" => (Phase::Running, Phase::Paused),
                 _ => (Phase::Paused, Phase::Running),
             };
+            // Asked twice (a retry through a dropped connection, two pages, the page and the
+            // command line), the run is already as asked: the answer the first one had.
+            if sh.status.phase == to {
+                return Ok(json(&sh.status()));
+            }
             if sh.status.phase != from {
                 return Err(conflict(format!(
                     "the run is {}, not {}",

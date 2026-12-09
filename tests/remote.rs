@@ -329,6 +329,61 @@ fn error(answer: &serde_json::Value) -> &str {
     answer["error"].as_str().unwrap_or("")
 }
 
+/// A server's API as the page calls it: each answer's status and JSON.
+struct Api {
+    agent: ureq::Agent,
+    url: String,
+}
+
+impl Api {
+    fn new(server: &Server) -> Api {
+        let agent = ureq::Agent::config_builder()
+            .http_status_as_error(false)
+            .build()
+            .into();
+        Api {
+            agent,
+            url: server.url.clone(),
+        }
+    }
+
+    /// `method` on `path` (from `/api/`) with an empty body: the status and the JSON answer.
+    fn call(&self, method: &str, path: &str) -> (u16, serde_json::Value) {
+        self.send(method, path, "")
+    }
+
+    /// `method` on `path` with `body`.
+    fn send(&self, method: &str, path: &str, body: &str) -> (u16, serde_json::Value) {
+        let url = format!("{}/api/{path}", self.url);
+        let mut r = match method {
+            "GET" => self.agent.get(&url).call(),
+            "DELETE" => self.agent.delete(&url).call(),
+            _ => self.agent.post(&url).send(body),
+        }
+        .unwrap();
+        let code = r.status().as_u16();
+        let text = r.body_mut().read_to_string().unwrap();
+        let value = serde_json::from_str(&text).unwrap_or_else(|e| panic!("{e}: {text}"));
+        (code, value)
+    }
+
+    /// A new run of `config` named `name`: its id.
+    fn create(&self, name: &str, config: &str) -> String {
+        let (code, s) = self.send("POST", &format!("runs?name={name}"), config);
+        assert_eq!(code, 200, "{s}");
+        s["id"].as_str().unwrap().to_string()
+    }
+}
+
+/// [`CONFIG`] on a larger grid, without snapshots, for `duration` simulated seconds: a run
+/// still going while a test pauses, resumes and looks at it (2 s take 5.4 s on 4 cores).
+fn long_config(duration: f64) -> String {
+    let text = CONFIG
+        .replace("points = [24, 24, 20]", "points = [72, 72, 64]")
+        .replace("duration = 0.05", &format!("duration = {duration}"));
+    text[..text.find("[[snapshot]]").unwrap()].to_string()
+}
+
 /// [`CONFIG`] on a grid of `points` with its model in files under `dir` (vp from 2400 m/s,
 /// vs from 1100, rho from 2000, each up to 12 more), and the form's parts that send them:
 /// the configuration, then vp, vs and rho.
@@ -509,7 +564,6 @@ fn runs_outlast_their_clients_and_the_server() {
         let (_, body) = call("GET", &format!("{u}/api/runs/{id}"), "");
         assert!(body.contains("\"headless\":false"), "{body}");
         assert_eq!(call("POST", &format!("{u}/api/runs/{id}/start"), "").0, 409);
-        assert_eq!(call("POST", &format!("{u}/api/runs/{id}/pause"), "").0, 409);
         // Run, then follow from a second connection to the end.
         assert_eq!(
             call("POST", &format!("{u}/api/runs/{id}/resume"), "").0,
@@ -573,6 +627,68 @@ fn runs_outlast_their_clients_and_the_server() {
     assert!(!done.live);
     assert!(r.download(&done.id, &dir.join("after")).unwrap() >= 6);
     assert_eq!(r.status(&held).unwrap().phase, Phase::Interrupted);
+    fs::remove_dir_all(dir).unwrap();
+}
+
+/// Pausing a paused run, or resuming a running one, is no error (a request sent again through
+/// a dropped connection, or by a second client): it answers the run's status and changes
+/// nothing. A run that hasn't been set up, or has finished, can't be paused or resumed.
+#[test]
+fn pausing_or_resuming_twice_changes_nothing() {
+    let dir = scratch("twice");
+    let server = Server::start(&dir.join("data"), None);
+    let api = Api::new(&server);
+    let id = api.create("long.toml", &long_config(4.0));
+    let run = |action: &str| api.call("POST", &format!("runs/{id}/{action}"));
+    for action in ["pause", "resume"] {
+        let (code, e) = run(action);
+        assert_eq!(code, 409, "{action}: {e}");
+        assert!(error(&e).contains("the run is created"), "{e}");
+    }
+    assert_eq!(run("start?paused=true").0, 200);
+    let (code, s) = run("pause");
+    assert_eq!(code, 200, "{s}");
+    assert_eq!(
+        (s["phase"].as_str(), s["step"].as_u64()),
+        (Some("paused"), Some(0))
+    );
+    for _ in 0..2 {
+        let (code, s) = run("resume");
+        assert_eq!(code, 200, "{s}");
+        assert_eq!(s["phase"], "running");
+    }
+    std::thread::sleep(Duration::from_millis(300));
+    let (code, paused) = run("pause");
+    assert_eq!((code, paused["phase"].as_str()), (200, Some("paused")));
+    // The chunk under way when it paused (2 s, headless) ends first. A picture waits for it,
+    // since the chunk holds the wavefield.
+    let section = format!("{}/api/runs/{id}/section?format=f32", server.url);
+    assert_eq!(
+        api.agent.get(&section).call().unwrap().status().as_u16(),
+        200
+    );
+    let step = || api.call("GET", &format!("runs/{id}")).1["step"].clone();
+    let held = step();
+    let (code, again) = run("pause");
+    assert_eq!(code, 200, "{again}");
+    assert_eq!(again["phase"], "paused");
+    assert_eq!(again["step"], held);
+    std::thread::sleep(Duration::from_millis(300));
+    assert_eq!(step(), held);
+    assert_eq!(api.call("DELETE", &format!("runs/{id}")).0, 200);
+    // Finished: neither.
+    let done = api.create("tiny.toml", CONFIG);
+    assert_eq!(api.call("POST", &format!("runs/{done}/start")).0, 200);
+    assert_eq!(
+        server.client().follow(&done, false).unwrap().phase,
+        Phase::Done
+    );
+    for action in ["pause", "resume"] {
+        let (code, e) = api.call("POST", &format!("runs/{done}/{action}"));
+        assert_eq!(code, 409, "{action}: {e}");
+        assert!(error(&e).contains("the run is done"), "{e}");
+    }
+    drop(server);
     fs::remove_dir_all(dir).unwrap();
 }
 

@@ -107,6 +107,9 @@ fail the same way; a real browser doesn't.
   (`?map=classic|dark|grey` on `section`, `gather` and `model`, classic by default, 400 for
   another; `image::Map`); the inversion's pictures (`model`) are still the server's, in the
   map the page's theme shows.
+- **Pause and resume are idempotent:** pausing a paused run, or resuming a running one,
+  answers 200 with its status and changes nothing (a request sent again through a dropped
+  connection, or by a second client, is no error); from any other phase they answer 409.
 - **Headless is inferred, not set:** a run is watched while picture requests (`section`,
   `gather`) keep coming, within `WATCH_WINDOW`. Don't add a flag clients must remember to
   clear.

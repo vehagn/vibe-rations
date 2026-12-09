@@ -773,7 +773,8 @@ live pictures off or closed. A headless run draws no pictures and steps in chunk
 times a second: about 12% less time, and next to nothing over the network.
 
 **The API** is plain HTTP and JSON (listed in `src/server.rs`): create a run from a
-configuration, upload its model files, start, pause, resume or delete it, read its status,
+configuration, upload its model files, start, pause, resume or delete it (pausing a paused
+run, or resuming a running one, answers its status and changes nothing), read its status,
 draw sections and gathers as PNG (in a colour map, `?map=classic`, `dark` or `grey`) or send
 their values as raw little-endian 32-bit floats for a client to colour (`?format=f32`, the
 shape in `X-Width` and `X-Height` or `X-Receivers`, `X-Samples` and `X-Recorded`; a gather's

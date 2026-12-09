@@ -255,14 +255,18 @@ test("in 3D the server sends |v| in the volume when the box shows it, and no sli
 });
 
 test("a run the server is running already isn't an error when the page asks to run it", SLOW, () =>
-  // The browser reports the 409 the page is answered with; the page itself shows nothing.
+  // The browser reports a 409 the page may be answered with (the run done already); the page
+  // itself shows nothing.
   withPage("server-409", { allow: /409/ }, async (page) => {
     await lib.waitReady(page);
     const run = await newest();
     assert.equal(run.phase, "paused");
     // Someone else (another page, `vibe-rations remote`) runs it.
     assert.equal((await api("POST", `api/runs/${run.id}/resume`)).status, 200);
-    assert.equal((await api("POST", `api/runs/${run.id}/resume`)).status, 409);
+    // Resumed again, it is left running (200), or it has ended already (409).
+    const again = await api("POST", `api/runs/${run.id}/resume`);
+    const running = again.status === 200 && again.body.phase === "running";
+    assert.ok(running || (again.status === 409 && again.body.error.includes("done")), JSON.stringify(again));
     const mark = await lib.statusMark(page);
     await page.click("#run");
     // Running, or done already: the page follows it either way.
