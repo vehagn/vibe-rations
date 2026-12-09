@@ -341,7 +341,8 @@ just web-e2e       # those, then the page in headless Chromium (about 1.5 min)
   were, and draws them dark. These
   open the 3D explosion (`?example=explosion`): the 2D one is over at once on a server, which
   keeps no pace.
-- `web/e2e/runs.test.mjs` follows the page's runs on a `vibe-rations serve` of its own over
+- `web/e2e/runs.test.mjs` (`target/release/vibe-rations` or `VIBE_RATIONS_BIN`; skipped,
+  saying so, without it) follows the page's runs on a `vibe-rations serve` of its own over
   their lives (decision D7): a page closed (`page.close()`, which fires `pagehide`;
   `context.close()` doesn't) with the run it set up never started leaves no run on the
   server, and one closed with its run started, running or paused, leaves it as it was; one
