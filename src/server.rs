@@ -45,7 +45,7 @@
 //! POST   /api/runs/ID/forget              deletes it if it was never started, answering
 //!                                         as DELETE does; a started run is kept (409). The
 //!                                         page sends it as it leaves a run it set up
-//! DELETE /api/runs/ID                    stops it and deletes it with its files; answers
+//! DELETE /api/runs/ID                     stops it and deletes it with its files; answers
 //!                                         {"deleted": ID}
 //! GET    /api/runs/ID/section?field=F&plane=P&index=I&gain=G&map=K   PNG, with an X-Clip
 //!                                         header; K is a colour map, classic (the default),
