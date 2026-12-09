@@ -131,6 +131,9 @@
  * @property {((event: { data: FromSolver | Frame }) => void) | null} onmessage
  * @property {((event: ErrorEvent | Event) => void) | null} onerror
  * @property {() => void} terminate
+ * @property {() => boolean} [leave] remote.js only, called on `pagehide`, at once (it must
+ *   send before the page goes): has the server forget the run the page set up and never
+ *   started (POST …/forget with fetch's keepalive), and only that; whether it asked.
  */
 
 export {};

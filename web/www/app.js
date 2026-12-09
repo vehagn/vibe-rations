@@ -1139,6 +1139,9 @@ document.addEventListener("visibilitychange", () => {
   sendLive();
   playWhenSeen();
 });
+// Going, the page has the server forget the run it set up and never started; a started one,
+// running or paused, carries on without it (remote.js's `leave`; the browser's solver has none).
+addEventListener("pagehide", () => worker?.leave?.());
 $("#server-runs").addEventListener("change", (e) => {
   if (!e.target.value) return;
   clearPictures();

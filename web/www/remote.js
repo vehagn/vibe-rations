@@ -41,9 +41,14 @@ const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 
 const json = async (method, path, body) => (await call(method, path, body)).json();
 const run = (id, rest = "") => `/api/runs/${encodeURIComponent(id)}${rest}`;
-/// Deletes a run, without waiting: nothing follows from the answer, which is read all the
-/// same, so the browser doesn't drop the request on its way.
-const remove = (id) => json("DELETE", run(id)).catch(() => {});
+/// Asks the server to forget run `id`, which it does only if nobody ever started it: a run
+/// started since, by anyone, it keeps (409). Without waiting, and with fetch's keepalive, so
+/// that the request goes even as the page does; nothing follows from the answer, which is
+/// read all the same, so the browser doesn't drop the request on its way.
+const forgetRun = (id) =>
+  fetch(run(id, "/forget"), { method: "POST", keepalive: true })
+    .then((response) => response.text())
+    .catch(() => {});
 
 /// @implements {import("./protocol.js").Solver}
 export class RemoteSolver {
@@ -51,7 +56,8 @@ export class RemoteSolver {
     this.onmessage = null;
     this.onerror = null;
     this.id = null;
-    // Whether this page created the run and never ran it: such a run is deleted when replaced.
+    // Whether this page set the run up and nobody has started it since: the server is asked to
+    // forget such a run when the page replaces it or goes (`forget`, `leave`).
     this.unstarted = false;
     this.polling = false;
     this.stopped = false;
@@ -169,11 +175,22 @@ export class RemoteSolver {
     }
   }
 
-  /// Deletes the run this page set up if it never ran, so trying configurations leaves nothing.
+  /// Has the server forget the run this page set up if it never ran, so trying configurations
+  /// leaves nothing; the server keeps it if anyone has started it meanwhile.
   forget() {
-    if (this.id && this.unstarted) remove(this.id);
+    if (this.id && this.unstarted) forgetRun(this.id);
     this.id = null;
     this.unstarted = false;
+  }
+
+  /// The page is going (pagehide): the server is asked to forget the run this page set up and
+  /// never started, and nothing else. A started run, running or paused, outlives the page: a
+  /// long run on another machine is what the server is for. Whether it asked. The solver is
+  /// left as it was, for a page the browser brings back (its back-forward cache).
+  leave() {
+    if (!this.id || !this.unstarted) return false;
+    forgetRun(this.id);
+    return true;
   }
 
   async load({ toml, name }) {
@@ -187,7 +204,7 @@ export class RemoteSolver {
     const replaced = () => mine !== this.loads;
     try {
       const created = await json("POST", `/api/runs?name=${encodeURIComponent(name ?? "page.toml")}`, toml);
-      if (replaced()) return remove(created.id);
+      if (replaced()) return forgetRun(created.id);
       this.id = created.id;
       this.unstarted = true;
       // The model files it names, as the browser's solver takes them (files.js: the

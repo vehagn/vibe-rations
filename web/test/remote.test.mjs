@@ -431,3 +431,142 @@ test("a 3D view's frame from a server has |v| in the volume when it shows it, an
     fake.close();
   }
 });
+
+/// A fake `vibe-rations serve` behind fetch that keeps runs as the server does: created, set
+/// up (paused, or running), resumed and paused (twice alike), forgotten only if never started,
+/// and deleted. `requests` has each request's method, path and fetch options; `solver()` makes
+/// a server's solver and collects what it sends; `close()` stops them and restores fetch.
+function runsServer() {
+  const runs = new Map();
+  let made = 0;
+  const fake = { runs, requests: [], solvers: [] };
+  const saved = globalThis.fetch;
+  const answer = (body, status = 200) => new Response(JSON.stringify(body), { status });
+  globalThis.fetch = async (path, options = {}) => {
+    const method = options.method ?? "GET";
+    const url = new URL(path, "http://server/");
+    fake.requests.push({ method, path: url.pathname, options });
+    if (url.pathname === "/api/info") return answer({ threads: 4 });
+    if (url.pathname === "/api/runs") {
+      if (method === "GET") return answer([...runs.values()]);
+      const id = `run${++made}`;
+      const name = url.searchParams.get("name");
+      runs.set(id, { id, name, kind: "forward", phase: "created", step: 0, total_steps: 100, time: 0, speed: 0, needs: [], info: null, live: false, started: false });
+      return answer(runs.get(id));
+    }
+    const [, , , id, ...rest] = url.pathname.split("/");
+    const r = runs.get(decodeURIComponent(id));
+    if (!r) return answer({ error: "no such run" }, 404);
+    const action = rest.join("/");
+    if (method === "GET" && action === "") return answer(r);
+    if (method === "POST" && action === "start") {
+      const paused = url.searchParams.get("paused") === "true";
+      Object.assign(r, { phase: paused ? "paused" : "running", live: true, info: { steps: r.total_steps }, started: r.started || !paused });
+      return answer(r);
+    }
+    if (method === "POST" && (action === "resume" || action === "pause")) {
+      const [from, to] = action === "resume" ? ["paused", "running"] : ["running", "paused"];
+      if (r.phase !== from && r.phase !== to) return answer({ error: `the run is ${r.phase}, not ${from}` }, 409);
+      Object.assign(r, { phase: to, started: r.started || to === "running" });
+      return answer(r);
+    }
+    if (method === "POST" && action === "forget") {
+      if (r.started) return answer({ error: `the run has been started, so it is kept (${r.phase}); DELETE deletes it` }, 409);
+      runs.delete(r.id);
+      return answer({ deleted: r.id });
+    }
+    if (method === "DELETE" && action === "") {
+      runs.delete(r.id);
+      return answer({ deleted: r.id });
+    }
+    return answer({ error: "no such API call" }, 404);
+  };
+  fake.solver = () => {
+    const solver = new RemoteSolver();
+    const sent = [];
+    solver.onmessage = ({ data }) => sent.push(data);
+    // Progress only: these tests are about runs, not pictures.
+    solver.live = false;
+    fake.solvers.push(solver);
+    return { solver, sent, states: () => sent.filter((m) => m.type === "state") };
+  };
+  fake.asked = (method, path) => fake.requests.filter((r) => r.method === method && r.path === path);
+  fake.close = () => {
+    for (const solver of fake.solvers) solver.terminate();
+    globalThis.fetch = saved;
+  };
+  return fake;
+}
+
+/// Sets `toml` up on `solver`, as the page does, and waits until it is: the run's id.
+async function setUp(solver, sent, name = "page.toml") {
+  const loads = sent.filter((m) => m.type === "loaded").length;
+  solver.postMessage({ type: "load", toml: "# a configuration", name });
+  await until(() => sent.filter((m) => m.type === "loaded").length > loads);
+  return sent.filter((m) => m.type === "loaded").at(-1).id;
+}
+
+test("going, the page has the server forget the run it set up and never started, sent to outlive it", async () => {
+  const fake = runsServer();
+  try {
+    const { solver, sent } = fake.solver();
+    const id = await setUp(solver, sent);
+    assert.equal(fake.runs.get(id).phase, "paused");
+    assert.equal(solver.leave(), true);
+    await until(() => !fake.runs.has(id));
+    const [forget] = fake.asked("POST", `/api/runs/${id}/forget`);
+    assert.equal(forget.options.keepalive, true, "a request without keepalive may die with the page");
+    assert.deepEqual(fake.asked("DELETE", `/api/runs/${id}`), []);
+    assert.deepEqual(sent.filter((m) => m.type === "error"), []);
+  } finally {
+    fake.close();
+  }
+});
+
+test("a run started, running or paused, outlives the page", async () => {
+  const fake = runsServer();
+  try {
+    const { solver, sent, states } = fake.solver();
+    const id = await setUp(solver, sent);
+    solver.postMessage({ type: "run", id: 1 });
+    await until(() => states().some((m) => m.id === 1));
+    assert.equal(solver.leave(), false);
+    solver.postMessage({ type: "pause", id: 2 });
+    await until(() => states().some((m) => m.id === 2));
+    assert.equal(fake.runs.get(id).phase, "paused");
+    assert.equal(solver.leave(), false);
+    // Nothing asked of it but to run and pause.
+    await new Promise((resolve) => setTimeout(resolve, 50));
+    assert.deepEqual(
+      fake.requests.filter((r) => r.path.startsWith(`/api/runs/${id}/`) && r.method !== "GET").map((r) => r.path.split("/").at(-1)),
+      ["start", "resume", "pause"],
+    );
+    assert.ok(fake.runs.has(id));
+  } finally {
+    fake.close();
+  }
+});
+
+test("a run the page set up and anyone started since is kept when the page sets another up", async () => {
+  const fake = runsServer();
+  try {
+    const { solver, sent } = fake.solver();
+    // Never started: replaced, it goes.
+    const first = await setUp(solver, sent);
+    const second = await setUp(solver, sent);
+    await until(() => !fake.runs.has(first));
+    // Started by another client (the command line, another page), which the page hasn't seen:
+    // the server keeps it.
+    Object.assign(fake.runs.get(second), { phase: "running", started: true });
+    await setUp(solver, sent);
+    await until(() => fake.asked("POST", `/api/runs/${second}/forget`).length === 1);
+    await new Promise((resolve) => setTimeout(resolve, 50));
+    assert.equal(fake.runs.get(second)?.phase, "running");
+    assert.deepEqual(
+      fake.requests.filter((r) => r.method === "DELETE"),
+      [],
+    );
+  } finally {
+    fake.close();
+  }
+});

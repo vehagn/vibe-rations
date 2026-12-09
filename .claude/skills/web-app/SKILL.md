@@ -47,8 +47,8 @@ web/www/             index.html, app.js (wiring), worker.js (loads the WebAssemb
 web/build.sh         → web/dist: pkg/ (1 thread), pkg-threads/ (rayon on workers), page, examples
 web/sws.toml         static-web-server: COOP/COEP headers, no-cache, /health
 web/e2e/             serve.mjs (sws.toml's headers on node:http), lib.mjs, smoke.test.mjs,
-                     look.test.mjs, robust.test.mjs, server.test.mjs, views.test.mjs and
-                     box.test.mjs (Playwright),
+                     look.test.mjs, robust.test.mjs, server.test.mjs, runs.test.mjs,
+                     views.test.mjs and box.test.mjs (Playwright),
                      fixtures/, out/ (screenshots, ignored)
 web/test/            Node unit tests: util.js, plot.js's axes, scheduler.js with fake solvers,
                      remote.js's retries, replay.js's budget, gather.js's layout and scaling,
@@ -332,10 +332,18 @@ just web-e2e       # those, then the page in headless Chromium (about 1.5 min)
   the model under the section once, the traces after the first time only from where they
   were, and draws them dark. These
   open the 3D explosion (`?example=explosion`): the 2D one is over at once on a server, which
-  keeps no pace. `remote.test.mjs` checks what is retried, the backoff and,
+  keeps no pace.
+- `web/e2e/runs.test.mjs` follows the page's runs on a `vibe-rations serve` of its own over
+  their lives (decision D7): a page closed (`page.close()`, which fires `pagehide`;
+  `context.close()` doesn't) with the run it set up never started leaves no run on the
+  server, and one closed with its run started, running or paused, leaves it as it was.
+  `remote.test.mjs` checks what is retried, the backoff and,
   against a fake server behind `fetch` (which takes a resume or pause twice, as the server
   does), statuses that arrive out of date, Run and Pause asked twice, Run on a run that has
-  ended, and a status saying anyone started the run the page set up.
+  ended, and a status saying anyone started the run the page set up; and against one that
+  keeps runs as the server does (`runsServer`), what is forgotten: the run the page set up
+  and never started when it goes (`leave`, with keepalive) or sets another up, and not a run
+  started, by the page or by anyone else.
 - `lib.mjs` has the helpers: `openPage`, `pageErrors`, `statusMark`, `waitStatus` (every
   status the page shows is logged, so wait for one that follows an action with
   `since: await statusMark(page)`; the page writes a status only when it changes, so wait for
@@ -395,7 +403,12 @@ util.js's `writeText` only when their text changes; the status dot's pulse stops
   `resumeInversion`, `inversionView`, `modelNpy` in (`attach` for the server); `ready`,
   `loaded`, `state`, `frame`, `estimate`, `npy`, `inversion`, `inversionFrame`, `modelNpy`,
   `error` out (`inversionAttached` and `reconnecting` from the server). worker.js and
-  remote.js answer the same.
+  remote.js answer the same. remote.js has `leave()` besides, which app.js calls on
+  `pagehide`: it has the server forget the run the page set up and never started (`POST
+  …/forget`, with fetch's `keepalive`, so it goes as the page does) and nothing else, so a
+  started run, running or paused, outlives the tab (decision D7). It must send at once,
+  inside the event, hence a method and not a message. Replacing such a run (a load) sends
+  the same request, and the server keeps a run anyone has started since (409).
   `web/www/protocol.js` types them all (JSDoc, decision D10: no TypeScript compiler); a new
   message goes there, here and in the README in the same change.
   A `frame` has `step`, `totalSteps`, `time`, `speed`, `paced`, `peak` (the largest velocity

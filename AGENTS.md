@@ -283,6 +283,22 @@ vendor/tiny_http/  the server's HTTP library, its pool's lost wake-ups fixed, ta
 Decisions and lessons, newest first. Add to them when you learn something the code
 doesn't show.
 
+- **The page's runs on the server** (M6, 2026-12-09; decision D7; the `web-app` and
+  `remote-runs` skills). Served by `vibe-rations serve`, the page sets a run up paused to
+  show a configuration, and every visit left one behind. Now the page has the server forget
+  the run it set up and never started when it goes (`pagehide`: remote.js's `leave`, `POST
+  …/forget` with fetch's `keepalive`, which must be sent inside the event, so `leave` is a
+  method app.js calls and not a message) and when it sets another configuration up in its
+  place (remote.js's `forget`, which sent DELETE before). Only that run: a started one,
+  running or paused, outlives the tab, since a long run on gauss is what server mode is for.
+  The server decides, not the page: it keeps (409) a run anyone has started, which DELETE
+  deleted when another client had run the page's paused run, unseen, as paused runs aren't
+  polled; and the page counts a run started from any status that says so (`started`), not
+  from its phase and step. Pausing a paused run or resuming a running one answers its
+  status, so a 409 to Run or Pause means the run has ended. In Playwright, `page.close()`
+  fires `pagehide` and the keepalive request reaches the server; `context.close()` doesn't
+  (no request), so `lib.withPage` forgets nothing as it closes and the tests of it
+  (`web/e2e/runs.test.mjs`, a server of its own) close the page.
 - **The server forgets runs nobody asks about** (M6, 2026-12-09; decision D7, the
   maintainer's; the `remote-runs` skill). Every visit to a page served by `vibe-rations
   serve` left a run set up paused on the server for good. Now a run never started (created,
@@ -299,9 +315,9 @@ doesn't show.
   and as seen when loaded, so an upgrade forgets nothing at once. Pausing a paused run, or
   resuming a running one, now answers its status (200), not a 409: a request sent again
   through a dropped connection is no error. `POST /api/runs/ID/forget` deletes a run never
-  started and keeps (409) a started one: the page is to send it on `pagehide`, with fetch's
-  `keepalive`, for a run it set up and never started, and a started run, running or paused,
-  outlives the tab. Forgetting is deleting, and shares DELETE's code (`take_out`,
+  started and keeps (409) a started one: the page sends it on `pagehide`, with fetch's
+  `keepalive`, for a run it set up and never started (the note above), and a started run,
+  running or paused, outlives the tab. Forgetting is deleting, and shares DELETE's code (`take_out`,
   `discard`); getting that right needed: (1) the decision taken under the runs'
   lock (which `find` takes) and the run's status lock, with `deleted` set there and checked
   there by start, resume, upload and every save, so none acts on a run already decided
@@ -1169,8 +1185,8 @@ doesn't show.
   127.0.0.1): SSH is the security, so never publish it more widely without adding
   authentication. The page and the CLI share the API; `web/www/remote.js` answers the
   worker's messages so `app.js` drives either solver the same way. A run the page set up but
-  never ran is deleted when replaced, and the server forgets runs nobody asks about (the note
-  above, "The server forgets"). After a server restart, finished runs keep their
+  never ran is forgotten when replaced or when the page goes, and the server forgets runs
+  nobody asks about (the notes above, "The page's runs" and "The server forgets"). After a server restart, finished runs keep their
   results and set-up ones are interrupted (no checkpoints yet). The dev container has no SSH
   agent, so its CLI reaches remotes through a tunnel opened on the host
   (`http://host.docker.internal:8089`); `--remote user@host` itself (the CLI's own tunnel) is

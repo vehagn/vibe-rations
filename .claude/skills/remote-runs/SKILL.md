@@ -131,9 +131,13 @@ fail the same way; a real browser doesn't.
   reads as started if finished, running, or past step 0, and as seen at load (`Status::read`).
 - **`POST /api/runs/ID/forget`** deletes a run never started (answering `{"deleted": ID}`, as
   DELETE does) and keeps a started one, running, paused or finished (409, in words); 404 for
-  none. The page is to send it with `fetch(…, {keepalive: true})` on `pagehide`, for a run it
-  set up and never started only, and nobody reads the answer. It counts as a request about
-  the run (`find`), so a started run it keeps is seen.
+  none. The page sends it with `fetch(…, {keepalive: true})` on `pagehide` (remote.js's
+  `leave`), for the run it set up and never started only, and when it sets another
+  configuration up in that run's place (remote.js's `forget`; it sent DELETE before, which
+  deleted a run another client had started meanwhile); nobody reads the answer. It counts
+  as a request about the run (`find`), so a started run it keeps is seen. A page closed with
+  a started run, running or paused, sends nothing: the run outlives it
+  (`web/e2e/runs.test.mjs`).
 - **Pause and resume are idempotent:** pausing a paused run, or resuming a running one,
   answers 200 with its status and changes nothing (a request sent again through a dropped
   connection, or by a second client, is no error); from any other phase they answer 409.

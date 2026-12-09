@@ -749,8 +749,11 @@ With the server chosen, the FWI tab's inversions run there too, each a run of it
 outlasts the page; attaching to one brings back its start, true model, misfits and pictures,
 and `vibe-rations remote … attach|fetch` fetch its model and `inversion.json` like `invert`'s.
 A run started from the page, named after the Plan tab's file, keeps going when the page is
-closed; when the connection drops, the page says "Reconnecting…" and picks the run up again
-once the server answers. The memory line shows what the run needs there, planned on the
+closed, and so does one started and then paused; the run the page sets up to show a
+configuration, never started, goes with the page: closing it, or setting another
+configuration up, has the server forget that run (and only if nobody has started it). When
+the connection drops, the page says "Reconnecting…" and picks the run up again once the
+server answers. The memory line shows what the run needs there, planned on the
 page (model files included), against what the server has available. Turning **Live pictures** off leaves progress only: the page asks
 for the run's status every 2 s instead of a section and a gather five times a second, which
 matters over a slow link; in the browser, the solver stops drawing. A page in a tab that
@@ -784,7 +787,8 @@ interrupts is forgotten as a run never started if it never was, and kept as a fa
 if it was. Each run's status says whether it `started` and when it was last asked about
 (`seen`, in seconds since 1970). A client that set a run up and leaves without starting it
 can forget it at once: `POST /api/runs/ID/forget` deletes a run never started, as `DELETE`
-does, and answers 409 for a started one, which it keeps.
+does, and answers 409 for a started one, which it keeps. The page sends it as it goes
+(`pagehide`, with fetch's `keepalive`) for the run it set up and never started.
 
 **The API** is plain HTTP and JSON (listed in `src/server.rs`): create a run from a
 configuration, upload its model files, start, pause, resume, forget or delete it (pausing a
