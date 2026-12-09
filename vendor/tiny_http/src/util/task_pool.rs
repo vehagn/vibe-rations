@@ -69,7 +69,11 @@ impl TaskPool {
     pub fn spawn(&self, code: Box<dyn FnMut() + Send>) {
         let mut queue = self.sharing.todo.lock().unwrap();
 
-        if self.sharing.waiting_tasks.load(Ordering::Acquire) == 0 {
+        // vibe-rations (VENDORED.md): `waiting_tasks` counts a thread woken but not yet run
+        // as idle, and each task queued has a wake-up on its way to one of those. With as many
+        // queued as counted, none is left to take this one, and its `notify_one` would reach
+        // nobody: it would wait for some other task to end. Upstream tested `== 0`.
+        if self.sharing.waiting_tasks.load(Ordering::Acquire) <= queue.len() {
             self.add_thread(Some(code));
         } else {
             queue.push_back(code);

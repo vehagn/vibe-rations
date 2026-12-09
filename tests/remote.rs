@@ -540,6 +540,67 @@ fn the_page_is_revalidated_not_sent_again() {
     fs::remove_dir_all(dir).unwrap();
 }
 
+/// A browser opens a page's connections at once, and each is answered at once. tiny_http runs
+/// a connection on a pool thread for as long as it stays open, waking an idle thread for each
+/// new one, and its pool counted a thread woken but not yet run as idle: a connection that
+/// came meanwhile was queued with a wake-up that reached nobody, and waited until another
+/// connection closed (AGENTS.md, Notes, "Remote runs"; `vendor/tiny_http`). A fresh server
+/// has four idle threads, so a burst of 16 on one is the case: without the fix, 47 and 52 of
+/// 60 bursts here left some unanswered (1 to 12 of 16); with it, every burst is answered
+/// within 16 ms, and within 94 ms beside eight busy loops on four cores.
+#[test]
+fn a_burst_of_new_connections_is_answered_at_once() {
+    let dir = scratch("burst");
+    let probes = 60;
+    let mut late = Vec::new();
+    let mut slowest = Duration::ZERO;
+    for _ in 0..probes {
+        let server = Server::start(&dir.join("data"), None);
+        let address = server.url.strip_prefix("http://").unwrap();
+        // All connected before any request is written, so that the server accepts them back to
+        // back, faster than a woken thread runs.
+        let start = Instant::now();
+        let mut streams: Vec<TcpStream> = (0..16)
+            .map(|_| TcpStream::connect(address).unwrap())
+            .collect();
+        for stream in &mut streams {
+            stream
+                .write_all(b"GET /api/info HTTP/1.1\r\nHost: localhost\r\n\r\n")
+                .unwrap();
+        }
+        // A stalled connection waits for another to close, and these stay open until all
+        // are answered or the time is up, so a stall shows as no answer at all.
+        let deadline = start + Duration::from_secs(2);
+        let unanswered = streams
+            .iter()
+            .filter(|stream| !answers_by(stream, deadline))
+            .count();
+        if unanswered > 0 {
+            late.push(unanswered);
+        } else {
+            slowest = slowest.max(start.elapsed());
+        }
+    }
+    assert!(
+        late.is_empty(),
+        "{} of {probes} bursts of 16 connections left some unanswered for 2 s: {late:?}",
+        late.len()
+    );
+    eprintln!("{probes} bursts of 16 answered, the slowest in {slowest:?}");
+    fs::remove_dir_all(dir).unwrap();
+}
+
+/// Whether `stream` gets the head of a 200 before `deadline`.
+fn answers_by(mut stream: &TcpStream, deadline: Instant) -> bool {
+    let left = deadline.saturating_duration_since(Instant::now());
+    // A zero timeout is an error, not "don't wait".
+    stream
+        .set_read_timeout(Some(left.max(Duration::from_millis(1))))
+        .unwrap();
+    let mut head = [0; 12];
+    stream.read_exact(&mut head).is_ok() && &head == b"HTTP/1.1 200"
+}
+
 /// What the page does: create a run held at step 0, look at it, run it, pause and resume it,
 /// and pick it up again from another connection; and what a restart leaves.
 #[test]

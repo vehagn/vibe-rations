@@ -6946,6 +6946,54 @@ staircase_by_dip`; `STAIRCASE_DIPS` takes any dips, and the default leaves out 2
 run on 7 December, two hours for both contrasts). Marmousi2's test reads traces 4800–9600 of `just marmousi2`'s 1.25 m
 SEG-Y files from `data/marmousi2-central/{vp,vs,density}_central.segy`.
 
+## 2026-12-09 — A burst of new connections on the run server
+
+**Question.** `vibe-rations serve` sometimes left a file of a page load unanswered until
+another connection closed: a stalled `page.goto` in `web/e2e/server.test.mjs`, and about one
+first load in four on a fresh server (12 of 40 in the M3 review, 2026-12-02). That review
+logged tiny_http 0.12.0's pool and found the cause: it runs each connection on a thread for
+as long as the connection stays open, wakes an idle thread for each new one, and counts a
+thread woken but not yet run as idle, so `TaskPool::spawn`, which queued a connection
+whenever the count was above 0, could queue one with a wake-up that reached nobody. Does
+starting a thread whenever `waiting_tasks <= queue.len()` (each queued connection has
+claimed one of the threads counted) end it, and is vendoring the crate the smallest way to
+get it?
+
+**Method.** (1) The alternatives, read from their published crates: tiny_http 0.12.0 is the
+latest release; tiny_http_dh 0.12.4, a fork, has the same test in its `dispatch`, with a cap
+of 64 threads and a queue of 256 that refuses connections beyond it, among changes to some
+twenty files; teeny-http 0.12.2 keeps upstream's test; tiny_http_fork 0.12.18 rewrote its
+pools (not read further). (2) A regression test,
+`tests/remote.rs`'s `a_burst_of_new_connections_is_answered_at_once`: a fresh server (four
+idle threads), 16 connections opened from one thread as fast as it can, then a GET of
+`/api/info` on each, all answered within 2 s; 60 servers a run. (3) First page loads as
+`server.test.mjs` makes them, with nothing warming the server: a fresh `serve --listen
+127.0.0.1:0`, a fresh headless Chromium, `page.goto(url + "?example=explosion")` given
+15 s, then "Ready to run"; 40 loads with upstream's pool and 40 with the fix, alternating,
+on four idle cores of a cloud container.
+
+**Results.**
+
+| | upstream's pool | fixed |
+|---|---|---|
+| bursts of 16 with connections unanswered after 2 s | 47 and 52 of 60 (1–12 of 16 each) | 0 of 600 |
+| slowest burst answered | — | 16 ms; 94 ms beside eight busy loops on four cores |
+| first page loads stalled | 8 of 40 | 0 of 40 |
+
+The test's 600 bursts are ten runs: three alone, three beside the busy loops, four in the
+whole `remote` suite, whose other tests run simulations meanwhile. A stalled load never
+recovered within its 15 s.
+
+**Decision.** Vendor tiny_http 0.12.0 (`vendor/tiny_http`, through `[patch.crates-io]`)
+with that one line changed: the fork fixes it too, but its cap and refusing queue change
+behaviour this fix doesn't need. `just lint` fails if `Cargo.lock` takes tiny_http from a
+registry, since a `[patch]` that stops matching is dropped with only a warning.
+
+**Reproduce.** `cargo test --release --test remote a_burst_of_new_connections -- --nocapture`;
+for upstream's pool, put `== 0` back in `vendor/tiny_http/src/util/task_pool.rs`'s
+`TaskPool::spawn` (a run then takes 1–2 minutes, two seconds for each burst that stalls).
+For page loads, the loads of method (3) against `target/release/vibe-rations` built each way.
+
 ## Open questions
 
 - **A test that discriminates the misfits.** The slow start (2026-11-21) left the deep model

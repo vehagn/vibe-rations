@@ -170,7 +170,8 @@ tests/           what `cargo test` runs (`just test`): the solver's tests, a bin
   physics.rs     whole simulations: analytic solutions, layers, reciprocity, stability
   cli.rs         the binary, run as a process
   remote.rs      the server and client as processes: same results as local, reattach, restart,
-                 plans sent as text or a form, refused (400, 413) or large
+                 plans sent as text or a form, refused (400, 413) or large, forgetting, a
+                 burst of new connections answered at once
   examples.rs    every example sets up without warnings
   common/        closed-form solutions and setup helpers the tests and studies share (`planar`:
                  a 3D configuration cut to 2D along y = 0); report.rs: tables, curves and values
@@ -246,9 +247,9 @@ studies/         the studies: ignored tests that run experiments when asked by n
 examples/        annotated configurations; the marmousi2 ones need `just marmousi2`'s model
                  files, and loh1's reference solution comes from `examples/loh1/fetch.sh`
                  and SW4, a second code to run it, from `examples/loh1/sw4.sh`
-vendor/tiny_http/  the server's HTTP library as published, taken in crates.io's place
-                 (`[patch.crates-io]`) and kept out of the workspace; VENDORED.md says
-                 where it is from and what differs
+vendor/tiny_http/  the server's HTTP library, its pool's lost wake-ups fixed, taken in
+                 crates.io's place (`[patch.crates-io]`) and kept out of the workspace;
+                 VENDORED.md says where it is from and what differs
 ```
 
 ## Conventions
@@ -1187,28 +1188,29 @@ doesn't show.
   so the scheduler lets them in before its next chunk. A panic in a request answers 500
   (`guarded`) and the locks are taken back despite the poison (`server::lock`): unwrapped,
   one bad picture (a 2D grid's xy section) once stopped its run for good. **A burst of new
-  connections can stall** (seen 2026-11-28, not fixed in the server): tiny_http 0.12 runs
-  each connection, for as long as it stays open, on a pool that wakes one idle thread per
-  new connection and counts a woken thread as idle until it runs. `TaskPool::spawn` queues a
-  connection with a `notify_one` whenever that count is above 0, so a connection that
-  arrives while a woken thread hasn't run yet is queued with a wake-up that reaches nobody,
-  and waits until another connection's task ends: a keep-alive connection closing, which in
-  `web/e2e/server.test.mjs` was the stalled `page.goto`'s own 60 s timeout (the browser
-  doesn't give up within a minute). Busy cores aren't needed: a woken thread took
-  0.05–0.6 ms to run on idle cores here, and Chrome opens a page's new connections 10–40 µs
-  apart (the M3 review, 2026-12-02, with the pool's spawns logged; both natural stalls in 18
-  runs had the other processes at 2–3% CPU). A first page load on a fresh `vibe-rations
-  serve`, with nothing warming it, stalled in 12 of 40 loads (5 of 20 before M3). The test
-  warms the pool first: a burst of 16 connections at once lost its wake-ups the same way and
-  grew the pool by nothing in 7 of 50 probes (the only 2 stalls in 40 probes followed those;
-  server.test's first load had timed out in 4 of 15 full runs during M2's fixes), so since
-  2026-12-02 it opens them one at a time, each once the one before is answered, which grew
-  12 threads in 50 of 50 probes and stalled in 0 of 50. A visitor's first load may still
-  stall; the fix is the server's (M6): in tiny_http's `TaskPool::spawn`, `if waiting <=
-  queue.len() { add_thread } else { push; notify_one }` instead of `if waiting == 0` (each
-  connection queued has claimed one of the idle threads counted), which in a patched build
-  (a vendored tiny_http, the server beside a busy loop) took the burst warm-up from 4 stalls
-  in 7 to 0 in 7; or another HTTP server. The page's files carry ETags (length and
+  connections stalled** (seen 2026-11-28, fixed 2026-12-09 in a vendored tiny_http,
+  `vendor/tiny_http/VENDORED.md`; the log's "A burst of new connections on the run
+  server"): tiny_http 0.12 runs each connection, for as long as it stays open, on a pool
+  that wakes one idle thread per new connection and counted a woken thread as idle until it
+  ran. `TaskPool::spawn` queued a connection with a `notify_one` whenever that count was
+  above 0, so a connection that arrived while a woken thread hadn't run yet was queued with
+  a wake-up that reached nobody, and waited until another connection's task ended: a
+  keep-alive connection closing, which in `web/e2e/server.test.mjs` was the stalled
+  `page.goto`'s own 60 s timeout (the browser doesn't give up within a minute). Busy cores
+  weren't needed: a woken thread took 0.05–0.6 ms to run on idle cores here, and Chrome
+  opens a page's new connections 10–40 µs apart (the M3 review, 2026-12-02, with the pool's
+  spawns logged). Now `spawn` starts a thread when no more threads are counted idle than
+  connections are queued, since each one queued has claimed one of them. A first page load
+  on a fresh `vibe-rations serve`, with nothing warming it, stalled in 8 of
+  40 loads with upstream's pool (12 of 40 in the M3 review) and 0 of 40 with the fix; 16
+  connections at once on a fresh server left some unanswered in 47 and 52 of 60 bursts, and
+  in none of 600 with the fix (`a_burst_of_new_connections_is_answered_at_once`). tiny_http
+  0.12.0 is its latest release; tiny_http_dh 0.12.4, a fork, makes the same change among
+  larger ones (at most 64 threads, a queue that refuses connections past 256), so the one
+  line was vendored instead. A newer tiny_http, or another HTTP server, must pass that test,
+  and `just lint` fails if `Cargo.lock` takes tiny_http from crates.io (a `[patch]` that
+  stops matching is dropped with only a warning). `server.test.mjs` still opens 16
+  connections one at a time before each page, as the stall made it. The page's files carry ETags (length and
   modification time) and come back as an empty 304 when unchanged, for metered lines; a
   304 has no Content-Type, since caches take its headers into the response they keep.
 - **Memory is counted before it is allocated** (`memory::estimate`, `vibe-rations memory`).

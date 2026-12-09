@@ -564,7 +564,7 @@ util.js's `writeText` only when their text changes; the status dot's pulse stops
   worker) gets the model files it names, the visitor's or fetched beside the examples once
   each (by name; only names relative to the configuration and inside its directory, each
   segment percent-encoded: `modelUrl`, so a configuration reaches no other path or host),
-  one at a time (a burst can stall `vibe-rations serve`), and remembers a 404. `files` are `[name, Uint8Array]` pairs of the model files `modelFiles(text)`
+  one at a time (chosen while a burst could stall `vibe-rations serve`), and remembers a 404. `files` are `[name, Uint8Array]` pairs of the model files `modelFiles(text)`
   names, as the solver takes them; a missing one throws, naming it. Up to a tenth of a second
   for a stencil design; the model files are copied into wasm once and kept there while the
   same ones (the same arrays by the same names) are planned (`held`), and read a piece at a
@@ -675,8 +675,8 @@ util.js's `writeText` only when their text changes; the status dot's pulse stops
   (30.3–31.5 s) as the log timed them.
 - **The list of examples** reads `exampleTitle(file) · formatCount(nodes) nodes · memory`
   (util.js; `sizeOf` in config.js, `size` in `web/src/lib.rs`): the texts are fetched one at a
-  time after the first set-up (not in the page load's burst, which a busy `vibe-rations
-  serve` can stall), sized while no run plays (sizing may design a stencil: up to a tenth of
+  time after the first set-up (not in the page load's burst, which could stall `vibe-rations
+  serve` before its pool was fixed), sized while no run plays (sizing may design a stencil: up to a tenth of
   a second on the page's thread), all at once when the list is opened; a model in files
   (whose speeds set the time step) gets its memory from the memory line once set up, the first
   one too (its text is the list's from `loadExample` on, so the estimate that comes before

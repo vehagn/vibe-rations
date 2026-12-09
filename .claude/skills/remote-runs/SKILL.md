@@ -63,14 +63,17 @@ fail the same way; a real browser doesn't.
   sends run and pause through a dropped connection with `reconnecting` and backoff, and
   drops statuses that are out of date (the `web-app` skill);
   `web/e2e/server.test.mjs` drives the page against `target/release/vibe-rations serve`.
-- **tiny_http's connection pool loses wake-ups** (AGENTS.md, Notes, "Remote runs"): a page
-  load's burst of connections can leave a file waiting until another connection closes, on
-  idle cores too (a woken thread that hasn't run yet still counts as idle; a fresh server's
-  first load stalled in about 1 of 4). Not fixed yet. The server test opens 16 connections
-  one at a time first, each once the one before is answered, which grows the pool by 12
-  threads every time (a burst of 16 grew nothing in 7 of 50 and stalled after those). The
-  fix is the server's: `if waiting <= queue.len()` in `TaskPool::spawn` (a patched pool), or
-  another HTTP server (M6).
+- **tiny_http is vendored, its pool fixed** (`vendor/tiny_http`, its VENDORED.md; AGENTS.md,
+  Notes, "Remote runs"). Upstream's pool counted a thread woken but not yet run as idle, so
+  a page load's burst of new connections could leave a file waiting until another
+  connection closed, on idle cores too (a fresh server's first load stalled in 8 of 40, and
+  in 0 of 40 since). `TaskPool::spawn` now starts a thread when no more are counted idle than
+  connections are queued. Keep the fix: a newer tiny_http, or another HTTP server, comes in
+  only with it carried over or `a_burst_of_new_connections_is_answered_at_once` passing
+  without it, and `just lint` fails if `Cargo.lock` takes tiny_http from crates.io (a
+  `[patch]` that stops matching the version asked for is dropped with only a warning).
+  `web/e2e/server.test.mjs` still opens 16 connections one at a time before each page, as
+  the stall made it.
 - **Inversions are runs of `kind=inversion`** (`POST /api/runs?kind=inversion`, then
   `PUT …/files/truth.toml`, then `start`): `Status::inversion` has `InversionView::status`,
   `step`/`total_steps` count units (shots, the start, iterations), `GET …/model` draws the
@@ -99,10 +102,11 @@ fail the same way; a real browser doesn't.
   browser's typed arrays are. `section` and `gather` mark the run watched; `underlay` doesn't.
   In the page's 3D view remote.js asks for three sections a frame (yz, xz and xy through the
   view's node), and the models under those the last frame didn't show, one request at a time
-  (a burst of new connections can stall tiny_http, above). With |v| shown it also asks for
-  `volume?blocks=B` (`View::volume`: a byte a block, x fastest, with `X-Width`, `X-Height`,
-  `X-Depth` in blocks, `X-Stride`, `X-Max` and `X-Clip`; remote.js asks for 2¹⁹ blocks, half a
-  MiB); with |v| alone, that and no sections. `volume` marks the run watched.
+  (chosen while a burst of new connections could stall tiny_http, above). With |v| shown it
+  also asks for `volume?blocks=B` (`View::volume`: a byte a block, x fastest, with
+  `X-Width`, `X-Height`, `X-Depth` in blocks, `X-Stride`, `X-Max` and `X-Clip`; remote.js
+  asks for 2¹⁹ blocks, half a MiB); with |v| alone, that and no sections. `volume` marks the
+  run watched.
   The PNGs stay for the command line and curl: **they take a colour map**
   (`?map=classic|dark|grey` on `section`, `gather` and `model`, classic by default, 400 for
   another; `image::Map`); the inversion's pictures (`model`) are still the server's, in the
@@ -181,6 +185,7 @@ paused one kept for its time from a request meanwhile, one uploading slowly kept
 upload ends (tiny_http reads a body under 1 KiB before handing the request on, so the test
 sends 4 KiB), running and finished runs kept, `started` and `seen` through a restart, and
 `forget`'s answers (runs never started, an inversion's too, deleted; started ones kept, 409;
-unknown, 404).
+unknown, 404); and a burst of 16 new connections on a fresh server, 60 times, each answered
+within 2 s (it failed 47 and 52 of 60 bursts with upstream's pool).
 Times measured from the test's side can only be late: watch from before the times start
 (set slow runs up first), and wait for a directory, which goes after the run leaves the list.
