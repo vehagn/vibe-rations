@@ -167,14 +167,16 @@ reportlib.write_csv(data / "parts.csv", ["part", "replayed", "rebuilt"],
 # A cut across x, the box's longest axis, has the fewest nodes. Each step sends, across it,
 # every field that is differentiated along x: three velocities and three stresses. A
 # staggered stencil of half-length L reads L planes on one side of a field's own plane and
-# L - 1 on the other, so the two slabs swap 2L - 1 planes of each, in single precision.
+# L - 1 on the other, so the two slabs need 2L - 1 planes of each between them. The
+# solver's split (`run --slabs`, in review) sends L each way, which is simpler: L planes of
+# six fields in single precision, each way.
 halo_rows = []
 for h in SPACINGS:
     plan = plans[h]
     L = plan["nodes"]["halo"]
     nx, ny, nz = (p + 2 * L for p in plan["points"])
     cut = ny * nz
-    each_way = 6 * (2 * L - 1) * 4 / 2 * cut
+    each_way = 6 * L * 4 * cut
     step = plan["nodes"]["interior"] / 2 / CARD
     row = [h, cut, each_way / 1e6, step * 1e3]
     for name, rate in LINKS.items():
@@ -200,8 +202,10 @@ reportlib.write_csv(data / "halo.csv",
 
 L = plans[25.0]["nodes"]["halo"]
 values["order"] = plans[25.0]["order"]
-values["halo_planes"] = 2 * L - 1
-values["halo_bytes_per_node"] = 6 * (2 * L - 1) * 4 / 2
+values["halo_planes"] = L
+values["halo_planes_least"] = 2 * L - 1
+values["halo_bytes_per_node"] = 6 * L * 4
+values["halo_bytes_least"] = 6 * (2 * L - 1) * 4 / 2
 values["card_gcells"] = CARD / 1e9
 values["state_mb_25"] = 9 * 4 * plans[25.0]["nodes"]["padded"] / 1e6
 for name, rate in LINKS.items():
