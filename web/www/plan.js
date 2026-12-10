@@ -4,7 +4,7 @@
 // the place chosen, with Copy buttons and the whole as a script. Shown for every
 // configuration, those far too large for a browser too. What it chooses is remembered here.
 
-import { browserMemory, bundle, commands, estimateTime, profiles, script, synthetic, written } from "./config.js";
+import { browserMemory, bundle, commands, estimateTime, profiles, script, serverProfiles, synthetic, written } from "./config.js";
 import { files } from "./files.js";
 import { $, el, copy, download, formatBytes, formatBytesPair, formatCount } from "./util.js";
 
@@ -65,11 +65,12 @@ let hooks = {
   inversion: () => null,
   balance: () => true,
 };
-let measured = null;
+/// The machines measured for the project (settings.rs's profiles), by kind.
+let builtins = null;
 
 export function initPlan(h) {
   hooks = h;
-  measured = profiles();
+  builtins = profiles();
   fillProfiles();
   const saved = read(CHOICES_KEY) ?? {};
   // A page served by `vibe-rations serve` plans for that server unless told otherwise; "Over
@@ -79,6 +80,9 @@ export function initPlan(h) {
   $("#plan-gpu").value = GPUS.includes(saved.gpu) ? saved.gpu : saved.target === "ssh-gpu" ? "auto" : "none";
   $("#plan-cpu").checked = Boolean(saved.cpu);
   $("#plan-mode").value = saved.mode in MODES ? saved.mode : "run";
+  offerGpus();
+  // The server's profiles are timed by the work chosen.
+  fillProfiles();
   $("#plan-profile").value = [...$("#plan-profile").options].some((o) => o.value === saved.profile) ? saved.profile : placeProfile();
   $("#plan-threads").value = saved.threads ?? "";
   $("#plan-out").value = saved.out ?? "";
@@ -93,11 +97,16 @@ export function initPlan(h) {
 
   for (const id of ["#plan-target", "#plan-gpu"]) {
     $(id).addEventListener("change", () => {
-      // A machine of the kind the place and its GPU are, until another is chosen.
+      // A machine of the kind the place and its GPU are, until another is chosen: on the run
+      // server that served the page, one of the GPUs it has.
+      offerGpus();
+      fillProfiles();
       $("#plan-profile").value = placeProfile();
       changed();
     });
   }
+  // Names cut to what the select shows, again as it is resized.
+  new ResizeObserver(() => fillProfiles()).observe($("#plan-profile"));
   for (const id of ["#plan-mode", "#plan-profile", "#plan-quiet", "#plan-awake", "#plan-cpu"]) $(id).addEventListener("change", changed);
   for (const id of ["#plan-threads", "#plan-out", "#plan-observed", "#command-file"]) $(id).addEventListener("input", changed);
   $("#command-target").addEventListener("input", (e) => {
@@ -145,8 +154,7 @@ async function downloadBundle() {
   const error = $("#bundle-error");
   try {
     const pairs = await files.all(hooks.files());
-    const machine = profile();
-    const input = { ...stepsInput(), profile: machine.id === "this-browser" ? machine : machine.id };
+    const input = { ...stepsInput(), profile: timedBy(profile()) };
     download(bundle(file(), hooks.text(), pairs, input), `${stem()}.zip`);
     error.hidden = true;
   } catch (e) {
@@ -182,11 +190,41 @@ function storedSpeeds(threads) {
 const believable = (run) =>
   typeof run?.speed === "number" && run.speed >= SPEED_RANGE[0] && run.speed <= SPEED_RANGE[1] && ORDERS.includes(run.order);
 
+/// A profile as estimateTime() and bundle() take it: a built-in one by its id, one the page
+/// made itself (this browser's, the run server's) whole.
+const timedBy = (p) => (builtins.some((b) => b.id === p.id) ? p.id : p);
+
+/// The work the way chosen is, as a run server's speeds are kept by: "run" for forward runs
+/// and shots, "gradient", "inversion".
+function work() {
+  const chosen = MODES[$("#plan-mode").value];
+  return chosen?.kind === "gradient" ? "gradient" : chosen?.kind === "invert" ? "inversion" : "run";
+}
+
+/// The machine of the run server that served the page as profiles (config.js's serverProfiles):
+/// its CPU, then its GPUs, timed by the runs it finished of the work chosen, or as the nearest
+/// built-in profile is, which they say. None on a static host, or from a server that says
+/// nothing of its machine.
+let servers = { info: null, work: null, list: [] };
+function serverMachines() {
+  const info = hooks.serverInfo();
+  if (!info) return [];
+  const w = work();
+  if (servers.info !== info || servers.work !== w) {
+    let list = [];
+    try {
+      list = serverProfiles(info, w);
+    } catch {}
+    servers = { info, work: w, list };
+  }
+  return servers.list;
+}
+
 /// This browser as a machine: the speeds measured here on as many threads as it has, at the
 /// latest run's order; or, not measured yet, the speeds the README cites for one thread or ten.
 function browserProfile() {
   const threads = hooks.threads() ?? 1;
-  const cited = measured.find((p) => p.id === (threads > 1 ? "browser" : "browser-1"));
+  const cited = builtins.find((p) => p.id === (threads > 1 ? "browser" : "browser-1"));
   const runs = storedSpeeds(threads);
   const threadsText = `${threads} thread${threads === 1 ? "" : "s"}`;
   if (!runs.length) {
@@ -212,17 +250,69 @@ function browserProfile() {
   };
 }
 
-/// The machines to time it on: this browser, then the measured kinds (not the README's two
-/// browsers, which this one stands for).
+/// The machines to time it on: this browser, the run server that served the page (its CPU and
+/// GPUs), then the measured kinds (not the README's two browsers, which this one stands for).
+const offered = () => [browserProfile(), ...serverMachines(), ...builtins.filter((p) => p.kind !== "browser")];
+
+/// For measuring names in a select's font.
+let measure = null;
+
+/// Profile `p`'s name as `select` shows it: whole, or with the machine's words in it (a run
+/// server's CPU or GPU, `machine`) cut short (…) where the name is wider than the select
+/// shows, measured in its own font. A closed select shows its width less 36 px in Chromium
+/// (AGENTS.md, Notes, "The page's runs on the server"), and 4 more are kept to spare. The
+/// words around a machine's fit beside three letters of it in the narrowest select, 264 px
+/// on a 320 px phone (288 in a window 900–1099 px wide), less those 40: in DejaVu Sans at
+/// 14 px "Run server, GTX… (not timed)" measures 210 px, "Measured (run…, 128 threads)" 215.
+function shown(p, select) {
+  const room = select.clientWidth ? select.clientWidth - 40 : Infinity;
+  if (!p.machine || room === Infinity) return p.name;
+  measure ??= document.createElement("canvas").getContext("2d");
+  measure.font = getComputedStyle(select).font;
+  const width = (text) => measure.measureText(text).width;
+  const at = p.name.indexOf(p.machine);
+  if (at < 0) return p.name;
+  const [before, after] = [p.name.slice(0, at), p.name.slice(at + p.machine.length)];
+  let label = p.name;
+  for (let keep = p.machine.length - 1; keep >= 3 && width(label) > room; keep--) label = `${before}${p.machine.slice(0, keep).trimEnd()}…${after}`;
+  return label;
+}
+
 function fillProfiles() {
   const select = $("#plan-profile");
   const chosen = select.value;
-  const offered = [browserProfile(), ...measured.filter((p) => p.kind !== "browser")];
+  const all = offered();
+  const labels = all.map((p) => shown(p, select));
   // As they were: left alone, so that a list open in the visitor's hand stays open.
-  if (offered.map((p) => p.name).join("|") === [...select.options].map((o) => o.textContent).join("|")) return;
-  select.replaceChildren(...offered.map((p) => el("option", { value: p.id, textContent: p.name })));
+  if (all.map((p, i) => `${p.id}=${labels[i]}`).join("|") === [...select.options].map((o) => `${o.value}=${o.textContent}`).join("|")) return;
+  select.replaceChildren(...all.map((p, i) => el("option", { value: p.id, textContent: labels[i], title: p.name })));
   select.value = chosen;
-  if (!chosen || select.value !== chosen) select.value = "workstation";
+  if (!chosen || select.value !== chosen) select.value = placeProfile();
+}
+
+/// The GPU choices a run server that served the page can take, once it has asked its drivers:
+/// one it has no GPU for (none at all, none CUDA lists, none OpenCL lists) is offered no
+/// more, saying why, and a choice of it goes back to the CPU. Every choice elsewhere, and
+/// while the server is still asking. Whether the choice changed.
+function offerGpus() {
+  const select = $("#plan-gpu");
+  const info = hooks.serverInfo();
+  const known = place().target.kind === "server" && info?.gpu_search?.finished === true && Array.isArray(info.gpus);
+  const has = (driver) => info.gpus.some((g) => g.kind === driver);
+  const why = known
+    ? {
+        auto: info.gpus.length ? null : "The run server has no GPU",
+        cuda: has("cuda") ? null : "The run server has no GPU that CUDA lists",
+        opencl: has("opencl") ? null : "The run server has no GPU that OpenCL lists",
+      }
+    : {};
+  for (const option of select.options) {
+    option.disabled = Boolean(why[option.value]);
+    option.title = why[option.value] ?? "";
+  }
+  if (!select.selectedOptions[0]?.disabled) return false;
+  select.value = "none";
+  return true;
 }
 
 /// The place chosen, as TARGETS has it.
@@ -236,17 +326,26 @@ const gpu = () => (place().gpu ? $("#plan-gpu").value : "none");
 const cpuBeside = () => gpu() !== "none" && place().target.kind !== "mac";
 
 /// The machine that times the place and GPU chosen, until another is chosen: the place's, or
-/// its GPU's (a Mac's reached through OpenCL, not CUDA).
+/// its GPU's (a Mac's reached through OpenCL, not CUDA); on the run server that served the
+/// page, its own CPU, or its GPU that the driver chosen lists (any: CUDA's first, as
+/// `--gpu` takes them).
 function placeProfile() {
   const p = place();
   const g = gpu();
+  const own = p.target.kind === "server" ? serverMachines() : [];
+  if (own.length) {
+    if (g === "none") return own[0].id;
+    const cards = own.slice(1);
+    const card = g === "auto" ? (cards.find((c) => c.drivers.includes("cuda")) ?? cards[0]) : cards.find((c) => c.drivers.includes(g));
+    if (card) return card.id;
+  }
   return g === "none" || (p.target.kind === "mac" && g === "cuda") ? p.profile : p.gpu;
 }
 
 /// The profile chosen.
 function profile() {
   const id = $("#plan-profile").value;
-  return id === "this-browser" ? browserProfile() : measured.find((p) => p.id === id) ?? measured.find((p) => p.id === "workstation");
+  return offered().find((p) => p.id === id) ?? builtins.find((p) => p.id === "workstation");
 }
 
 /// The way to run it chosen, as commands() and estimateTime() take it, with where the
@@ -315,7 +414,9 @@ export function refreshPlan() {
   $("#plan-pending").hidden = !pending;
   $("#plan-pending").textContent = `Planning the configuration as it is now${hooks.files().length ? ": fetching its model files…" : "…"}`;
   $("#plan-facts").dataset.pending = pending;
-  // This browser's name says its threads, which the solver gives once it is ready.
+  // This browser's name says its threads, which the solver gives once it is ready; the run
+  // server's are timed by the work chosen.
+  if (offerGpus()) $("#plan-profile").value = placeProfile();
   fillProfiles();
   offerModes(plan);
   const where = place();
@@ -416,8 +517,9 @@ function onGpu(p, m, kind) {
 }
 
 /// Bars of the memory needed against what each place has: this browser (a forward run, as the
-/// page sets it up, said so under another way), this page's server, the machine timed, and a
-/// GPU's where the place can have one that takes the way chosen (onGpu).
+/// page sets it up, said so under another way), this page's server, the machine timed (not
+/// the server's own again), and a GPU's where the place can have one that takes the way
+/// chosen (onGpu): the run server's own, on the server that served the page.
 function showMemoryBars(p, place) {
   const m = mode();
   const peak = need(p, m);
@@ -429,16 +531,27 @@ function showMemoryBars(p, place) {
     { what: forward ? "This browser" : "This browser (a forward run)", note: "a forward run, as the page sets it up", need: browser.peak, limit: browser.limit, id: "browser" },
   ];
   const info = hooks.serverInfo();
-  if (hooks.server() && info?.available && peak != null) bars.push({ what: "This page's server", note: "available now", need: peak, limit: info.available, id: "server" });
-  if (machine.kind !== "browser" && peak != null) {
+  const serverBar = hooks.server() && info?.available && peak != null;
+  if (serverBar) bars.push({ what: "This page's server", note: "available now", need: peak, limit: info.available, id: "server" });
+  // The server's own profile has what it has available, which its bar shows already.
+  const own = serverMachines().some((s) => s.id === machine.id);
+  if (machine.kind !== "browser" && peak != null && !(own && serverBar)) {
     // Its memory, as the profile gives it (a laptop's is a common size, not measured).
     const what = machine.id === "apple-laptop" ? "The machine (a common size)" : "The machine";
     bars.push({ what, note: machine.name, need: peak, limit: machine.ram, id: "machine" });
   }
   const card = onGpu(p, m, place.kind);
-  if (card) {
-    const limit = machine.gpu_memory ?? GPU_MEMORY;
-    bars.push({ what: `A GPU (${+(limit / GIB).toFixed(1)} GiB)`, note: card.note, need: card.need, limit, id: "gpu" });
+  // On the run server that served the page, its own card: the one timed, else the one `--gpu`
+  // takes; none once it has said it has none.
+  const cards = place.kind === "server" ? serverMachines().slice(1) : [];
+  const theirs = own && machine.kind === "gpu" ? machine : (cards.find((c) => c.drivers.includes("cuda")) ?? cards[0]);
+  const none = place.kind === "server" && serverMachines().length > 0 && !cards.length && hooks.serverInfo()?.gpu_search?.finished === true;
+  if (card && !none) {
+    // Else one of the size the profile says (8 GiB where it doesn't).
+    const limit = theirs?.gpu_memory ?? machine.gpu_memory ?? GPU_MEMORY;
+    const size = `${+(limit / GIB).toFixed(1)} GiB`;
+    const what = theirs ? `The server's GPU (${size})` : `A GPU (${size})`;
+    bars.push({ what, note: theirs ? `${theirs.name}: ${card.note}` : card.note, need: card.need, limit, id: "gpu" });
   }
   $("#plan-memory-bars").replaceChildren(...bars.map(bar));
 }
@@ -461,7 +574,7 @@ function showTime(p) {
   $("#plan-time-on").textContent = `on ${machine.name}`;
   let t;
   try {
-    t = estimateTime(p, mode(), machine.id === "this-browser" ? machine : machine.id, false);
+    t = estimateTime(p, mode(), timedBy(machine), false);
   } catch (e) {
     $("#plan-time-text").textContent = "–";
     $("#plan-time-work").textContent = String(e?.message ?? e);
@@ -475,7 +588,8 @@ function showTime(p) {
   const speed = slow === fast ? `${slow}` : `${slow}–${fast}`;
   $("#plan-time-work").textContent = `${runs} work: ${formatCount(t.cell_updates[1])} cell updates at ${speed} Mcell/s, and setting each run up`;
   const notes = [...t.notes];
-  if (machine.id === "this-browser") notes.push(machine.source);
+  // Where the page's own profiles' speeds come from: measured, or a guess and from what.
+  if (timedBy(machine) !== machine.id) notes.push(machine.source);
   if (machine.id === "this-browser" && !machine.measured) notes.push("a 3D run on this page measures this browser's own speed");
   $("#plan-time-notes").replaceChildren(...notes.map((n) => el("li", { textContent: n })));
 }

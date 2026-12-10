@@ -2143,6 +2143,338 @@ pub fn profile(id: &str) -> Result<Profile> {
         .with_context(|| format!("there is no machine profile called {id:?}"))
 }
 
+// Machines measured by the runs they finished: a run server's own, from what it says of itself
+// (`GET /api/info`), and the one a run's file imported on the page stands for.
+
+/// The speeds, in Mcell/s, a measured run can be believed to have reached: a slow phone's one
+/// thread to a large GPU, with room both ways. The page keeps the speeds it measures and is
+/// given to the same (plan.js's `SPEED_RANGE`).
+pub const SPEED_RANGE: [f64; 2] = [0.1, 1e5];
+
+/// A finished run's speed, as a run server lists it (`GET /api/info`'s `speeds`:
+/// vibe_rations::machine::Ran) or as the page reads it from a run's file it is given: its
+/// forward runs' Mcell/s at its stencil order, on a device (vibe_rations::speed's terms).
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct Timed {
+    /// The work it was: `run`, `gradient` or `inversion`.
+    pub kind: String,
+    /// `cpu`, or a GPU as its driver's kind and its name: `cuda: NAME`, `opencl: NAME`.
+    pub device: String,
+    pub mcells_per_second: f64,
+    pub order: usize,
+    /// When it finished, in seconds since 1970.
+    #[serde(default)]
+    pub finished: Option<u64>,
+}
+
+impl Timed {
+    /// Whether it could be a run's speed: within [`SPEED_RANGE`], at a stencil's order (2 to
+    /// 16, even).
+    pub fn believable(&self) -> bool {
+        (SPEED_RANGE[0]..=SPEED_RANGE[1]).contains(&self.mcells_per_second)
+            && (2..=16).contains(&self.order)
+            && self.order.is_multiple_of(2)
+    }
+}
+
+/// A profile made from what was measured on a machine, with what the page says of it.
+#[derive(Clone, Debug, PartialEq, Serialize)]
+pub struct Measured {
+    #[serde(flatten)]
+    pub profile: Profile,
+    /// The machine in a few words, which its name holds and the page may cut short to fit: a
+    /// CPU's or GPU's model, short (`Xeon E5-2620 v4`, `GTX 1080`), or the file imported;
+    /// none where its server didn't say.
+    pub machine: Option<String>,
+    /// How many finished runs its speed rests on: none for a guess.
+    pub runs: usize,
+    /// For a guess, the built-in profile whose speed it takes (its name).
+    pub guess: Option<String>,
+    /// For a run server's GPU, the drivers that list it, as `--gpu=` names them: `cuda`,
+    /// `opencl`.
+    pub drivers: Vec<String>,
+}
+
+/// The slowest and fastest of the newest speeds `timed` on a device that `on` takes, at the
+/// newest one's order: of the work `work` where any finished, else of any work, since each
+/// counts its work in forward runs (a gradient's speed is that of a forward run of its time).
+/// With how many there are, and whether they are of `work`.
+fn measured_speed(
+    timed: &[Timed],
+    on: impl Fn(&str) -> bool,
+    work: &str,
+) -> Option<([f64; 2], usize, usize, bool)> {
+    let on: Vec<&Timed> = timed
+        .iter()
+        .filter(|t| t.believable() && on(&t.device))
+        .collect();
+    let of_work: Vec<&Timed> = on.iter().copied().filter(|t| t.kind == work).collect();
+    let is_work = !of_work.is_empty();
+    let pool = if is_work { of_work } else { on };
+    // Newest first, as a server lists them; of two in the same second, the first listed.
+    let newest = pool
+        .iter()
+        .enumerate()
+        .max_by_key(|(i, t)| (t.finished.unwrap_or(0), std::cmp::Reverse(*i)))?
+        .1;
+    let speeds: Vec<f64> = pool
+        .iter()
+        .filter(|t| t.order == newest.order)
+        .map(|t| t.mcells_per_second)
+        .collect();
+    let slowest = speeds.iter().copied().fold(f64::INFINITY, f64::min);
+    let fastest = speeds.iter().copied().fold(0.0, f64::max);
+    Some(([slowest, fastest], newest.order, speeds.len(), is_work))
+}
+
+/// Speeds measured at stencil order `from` as they would be at `to` ([`order_speed`]).
+fn at_order(speed: [f64; 2], from: usize, to: usize) -> [f64; 2] {
+    speed.map(|s| s * order_speed(to) / order_speed(from))
+}
+
+/// A speed for people: three figures, whole above 100 Mcell/s.
+fn mcells(s: f64) -> String {
+    if s >= 100.0 {
+        format!("{s:.0}")
+    } else if s >= 10.0 {
+        format!("{s:.1}")
+    } else {
+        format!("{s:.2}")
+    }
+}
+
+/// A range of speeds for people: "62.7–80.5", or one figure for one speed.
+fn speeds(s: [f64; 2]) -> String {
+    let (a, b) = (mcells(s[0]), mcells(s[1]));
+    if a == b { a } else { format!("{a}–{b}") }
+}
+
+/// `count` runs of the work `kind` in words: "3 forward runs", "a gradient".
+fn works(kind: &str, count: usize) -> String {
+    let (one, many) = match kind {
+        "gradient" => ("gradient", "gradients"),
+        "inversion" => ("inversion", "inversions"),
+        _ => ("forward run", "forward runs"),
+    };
+    counted(count, one, many)
+}
+
+/// A CPU's model as the system names it, short: without the marks, the vendor, the
+/// generation, the core count and the clock (`Intel(R) Xeon(R) CPU E5-2620 v4 @ 2.10GHz` is
+/// `Xeon E5-2620 v4`, `AMD Ryzen 9 5950X 16-Core Processor` is `Ryzen 9 5950X`); Apple's
+/// keeps its maker, without which `M1 Max` says little.
+pub fn short_cpu(name: &str) -> String {
+    // ARM's numbers, where the kernel names no model (vibe_rations::machine), say nothing
+    // shorter.
+    if name.starts_with("CPU implementer") {
+        return name.to_string();
+    }
+    // "13th", as in "13th Gen".
+    let ordinal = |w: &str| {
+        let digits = w.trim_end_matches(|c: char| c.is_ascii_alphabetic());
+        !digits.is_empty()
+            && digits.chars().all(|c| c.is_ascii_digit())
+            && ["st", "nd", "rd", "th"].contains(&&w[digits.len()..])
+    };
+    let name = name.split(" @ ").next().unwrap_or(name);
+    let words: Vec<&str> = name
+        .split_whitespace()
+        .map(|w| {
+            w.trim_end_matches("(R)")
+                .trim_end_matches("(TM)")
+                .trim_end_matches("(tm)")
+        })
+        .take_while(|w| !w.eq_ignore_ascii_case("with") && *w != "w/")
+        .filter(|w| {
+            !matches!(*w, "" | "Intel" | "AMD" | "CPU" | "Processor" | "Gen")
+                && !w.to_ascii_lowercase().ends_with("-core")
+                && !w.to_ascii_lowercase().ends_with("-cores")
+                && !ordinal(w)
+        })
+        .collect();
+    if words.is_empty() {
+        name.trim().to_string()
+    } else {
+        words.join(" ")
+    }
+}
+
+/// A GPU's name as its driver gives it, short: without the marks and the maker's brands
+/// (`NVIDIA GeForce RTX 4090` is `RTX 4090`).
+pub fn short_gpu(name: &str) -> String {
+    let words: Vec<&str> = name
+        .split_whitespace()
+        .map(|w| w.trim_end_matches("(R)").trim_end_matches("(TM)"))
+        .filter(|w| !matches!(*w, "" | "NVIDIA" | "GeForce" | "AMD"))
+        .collect();
+    if words.is_empty() {
+        name.trim().to_string()
+    } else {
+        words.join(" ")
+    }
+}
+
+/// `p` timed by the speeds `timed` on a device that `on` takes ([`measured_speed`]), or, where
+/// none finished there, at `nearest`'s speeds, said to be a guess; named for people after the
+/// run server and `machine` (a CPU's or GPU's model, short), or `part` ("CPU", "GPU") where
+/// it said none.
+#[allow(clippy::too_many_arguments)]
+fn on_server(
+    mut p: Profile,
+    nearest: &Profile,
+    timed: &[Timed],
+    on: impl Fn(&str) -> bool,
+    work: &str,
+    machine: Option<String>,
+    part: &str,
+    drivers: Vec<String>,
+) -> Measured {
+    let named = machine
+        .as_deref()
+        .map_or(format!("Run server's {part}"), |m| {
+            format!("Run server, {m}")
+        });
+    let (runs, guess) = match measured_speed(timed, on, work) {
+        Some((speed, order, n, is_work)) => {
+            p.speed = speed;
+            p.order = order;
+            let what = if is_work {
+                format!("{} at order {order}", works(work, n))
+            } else {
+                format!(
+                    "{} at order {order} (none {} yet)",
+                    counted(n, "finished run", "finished runs"),
+                    works(work, 1).replacen("1 ", "a ", 1)
+                )
+            };
+            p.name = named;
+            p.source = format!(
+                "measured on the run server: {what}, {} Mcell/s",
+                speeds(speed)
+            );
+            (n, None)
+        }
+        None => {
+            p.speed = nearest.speed;
+            p.order = nearest.order;
+            p.name = format!("{named} (not timed)");
+            p.source = format!(
+                "a guess: no run has finished on the run server's {part} yet, so it is timed \
+                 as the {} is ({} Mcell/s at order {})",
+                nearest.name,
+                speeds(nearest.speed),
+                nearest.order
+            );
+            (0, Some(nearest.name.clone()))
+        }
+    };
+    Measured {
+        profile: p,
+        machine,
+        runs,
+        guess,
+        drivers,
+    }
+}
+
+/// The machine a run server describes (`info`: what `GET /api/info` answers) as profiles to
+/// plan for: its CPU (`this-server`), then its GPUs (`this-server-gpu-N`; a card that CUDA and
+/// OpenCL both list, once), with its cores (or threads), the memory a run may have now
+/// (`available`, else all of it), each GPU's memory and precision, and the speeds of the runs
+/// it finished on that device ([`measured_speed`], of the work `work`: `run`, `gradient` or
+/// `inversion`). Where none finished there, the speed is the nearest built-in profile's,
+/// said to be a guess: an Apple-silicon laptop's on a Mac with one, the dev container's on
+/// other ARM, the workstation's on x86; a consumer GPU's, or Apple's for one without double
+/// precision. A GPU's CPU beside it is the server's. None for a server that says nothing of
+/// its machine.
+pub fn server_profiles(info: &Json, work: &str) -> Vec<Measured> {
+    let m = &info["machine"];
+    if !m.is_object() {
+        return Vec::new();
+    }
+    let timed: Vec<Timed> = info["speeds"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(|t| Timed::deserialize(t).ok())
+        .collect();
+    let builtin = |id: &str| profile(id).expect("a built-in profile");
+    let count = |v: &Json| v.as_u64().filter(|&n| n > 0).map(|n| n as usize);
+    let cores = count(&m["cores"]).or_else(|| count(&m["threads"]));
+    let ram = info["available"].as_u64().or_else(|| m["memory"].as_u64());
+    let nearest = builtin(match (m["os"].as_str(), m["arch"].as_str()) {
+        (Some("macos"), Some("aarch64")) => "apple-laptop",
+        (_, Some("aarch64")) => "devcontainer",
+        _ => "workstation",
+    });
+    let cpu = on_server(
+        Profile {
+            id: "this-server".into(),
+            kind: "cpu".into(),
+            cores,
+            ram,
+            gpu_memory: None,
+            host_speed: None,
+            doubles: true,
+            ..nearest.clone()
+        },
+        &nearest,
+        &timed,
+        |d| d == "cpu",
+        work,
+        m["cpu"].as_str().map(short_cpu),
+        "CPU",
+        Vec::new(),
+    );
+    // Each card once, under every driver that lists it.
+    let mut cards: Vec<(String, Vec<String>, u64, bool)> = Vec::new();
+    for g in info["gpus"].as_array().into_iter().flatten() {
+        let (Some(driver), Some(name)) = (g["kind"].as_str(), g["name"].as_str()) else {
+            continue;
+        };
+        let memory = g["memory"].as_u64().unwrap_or(0);
+        let doubles = g["doubles"].as_bool().unwrap_or(true);
+        match cards.iter_mut().find(|c| c.0 == name) {
+            Some(card) => {
+                if !card.1.iter().any(|d| d == driver) {
+                    card.1.push(driver.into());
+                }
+                card.2 = card.2.max(memory);
+                card.3 |= doubles;
+            }
+            None => cards.push((name.into(), vec![driver.into()], memory, doubles)),
+        }
+    }
+    let mut all = vec![cpu];
+    for (i, (name, drivers, memory, doubles)) in cards.into_iter().enumerate() {
+        let nearest = builtin(if doubles { "gpu" } else { "apple-gpu" });
+        let devices: Vec<String> = drivers.iter().map(|d| format!("{d}: {name}")).collect();
+        let mut gpu = on_server(
+            Profile {
+                id: format!("this-server-gpu-{i}"),
+                kind: "gpu".into(),
+                cores,
+                ram,
+                gpu_memory: (memory > 0).then_some(memory),
+                doubles,
+                ..nearest.clone()
+            },
+            &nearest,
+            &timed,
+            |d| devices.iter().any(|x| x == d),
+            work,
+            Some(short_gpu(&name)),
+            "GPU",
+            drivers,
+        );
+        // The CPU beside it is the server's, as measured or guessed, at the card's order.
+        let host = &all[0].profile;
+        gpu.profile.host_speed = Some(at_order(host.speed, host.order, gpu.profile.order));
+        all.push(gpu);
+    }
+    all
+}
+
 /// How a gradient run gets the forward wavefield back (`gradient`'s flags).
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum Rebuild {
@@ -3731,6 +4063,237 @@ dir = "out/test"
         assert_eq!(Mode::from_json(&Json::Null).unwrap(), Mode::Run);
         assert!(Mode::from_json(&json!("fly")).is_err());
         assert!(Mode::from_json(&json!({ "kind": "gradient", "strategy": "guess" })).is_err());
+    }
+
+    /// A speed as a run server lists it (machine::Ran's fields), `finished` seconds after a
+    /// start.
+    fn ran(kind: &str, device: &str, mcells: f64, order: usize, finished: u64) -> Json {
+        json!({
+            "kind": kind, "device": device, "mcells_per_second": mcells, "order": order,
+            "wall_seconds": 4.8, "forward_runs": 1.0, "cell_updates": 364971378,
+            "points": [101, 101, 67], "threads": 12, "kernels": "avx2",
+            "finished": 1_796_000_000 + finished
+        })
+    }
+
+    /// What a run server with a Xeon, a GTX 1080 that CUDA and OpenCL both list, and a
+    /// card without double precision says of itself, with `speeds`.
+    fn server_info(speeds: Json) -> Json {
+        json!({
+            "version": "0.1.0", "threads": 12, "available": 60 * GIB,
+            "machine": {
+                "cpu": "Intel(R) Xeon(R) CPU E5-2620 v4 @ 2.10GHz", "cores": 6, "threads": 12,
+                "memory": 64 * GIB, "kernels": "avx2", "os": "linux", "arch": "x86_64"
+            },
+            "gpus": [
+                { "kind": "cuda", "name": "NVIDIA GeForce GTX 1080", "memory": 8 * GIB,
+                  "free": 7 * GIB, "checked": 1_796_000_000, "doubles": true },
+                { "kind": "opencl", "name": "NVIDIA GeForce GTX 1080", "memory": 8 * GIB,
+                  "free": null, "checked": null, "doubles": true },
+                { "kind": "opencl", "name": "Single Card", "memory": 4 * GIB,
+                  "free": null, "checked": null, "doubles": false }
+            ],
+            "gpu_search": { "finished": true, "cuda": "gpus", "opencl": "gpus" },
+            "speeds": speeds
+        })
+    }
+
+    /// The run server's machine is planned for as it is: its cores, the memory a run may have
+    /// now, each card once with its memory, and the speeds of its newest runs of the work
+    /// planned, at the newest one's order, on that device; a card nothing finished on is
+    /// timed as the nearest built-in profile is, said to be a guess.
+    #[test]
+    fn a_run_servers_profiles_are_its_machine_timed_by_its_runs() {
+        let gtx = "cuda: NVIDIA GeForce GTX 1080";
+        let info = server_info(json!([
+            ran("run", "cpu", 80.0, 8, 50),
+            ran("gradient", "cpu", 70.0, 8, 40),
+            ran("run", "cpu", 60.0, 8, 30),
+            // Older, at another order: not with the newest's.
+            ran("run", "cpu", 200.0, 4, 20),
+            ran("run", "opencl: NVIDIA GeForce GTX 1080", 480.0, 8, 10),
+            ran("run", gtx, 500.0, 8, 5),
+            // No run's: left out.
+            ran("run", "cpu", 0.0, 8, 60),
+            ran("run", "cpu", 1e9, 8, 61),
+            ran("run", "cpu", 90.0, 3, 62),
+            json!({ "kind": "run", "device": "cpu" }),
+        ]));
+        let all = server_profiles(&info, "run");
+        let ids: Vec<&str> = all.iter().map(|m| m.profile.id.as_str()).collect();
+        assert_eq!(
+            ids,
+            ["this-server", "this-server-gpu-0", "this-server-gpu-1"]
+        );
+        let [cpu, gtx1080, single] = &all[..] else {
+            unreachable!()
+        };
+        assert_eq!(cpu.profile.name, "Run server, Xeon E5-2620 v4");
+        assert_eq!(cpu.machine.as_deref(), Some("Xeon E5-2620 v4"));
+        assert_eq!(
+            (cpu.profile.speed, cpu.profile.order, cpu.runs),
+            ([60.0, 80.0], 8, 2)
+        );
+        assert_eq!(cpu.profile.kind, "cpu");
+        assert_eq!(
+            (cpu.profile.cores, cpu.profile.ram),
+            (Some(6), Some(60 * GIB))
+        );
+        assert_eq!(cpu.guess, None);
+        assert_eq!(
+            cpu.profile.source,
+            "measured on the run server: 2 forward runs at order 8, 60.0–80.0 Mcell/s"
+        );
+        // One card, under both drivers, timed by its runs through either.
+        assert_eq!(gtx1080.profile.name, "Run server, GTX 1080");
+        assert_eq!(gtx1080.drivers, ["cuda", "opencl"]);
+        assert_eq!(gtx1080.profile.kind, "gpu");
+        assert_eq!(gtx1080.profile.gpu_memory, Some(8 * GIB));
+        assert_eq!((gtx1080.profile.speed, gtx1080.runs), ([480.0, 500.0], 2));
+        // The CPU beside it is the server's.
+        assert_eq!(gtx1080.profile.host_speed, Some([60.0, 80.0]));
+        assert!(gtx1080.profile.doubles);
+        // Nothing finished on this one: a guess, from Apple's GPU, which has no doubles either.
+        let apple = profile("apple-gpu").unwrap();
+        assert_eq!(single.profile.name, "Run server, Single Card (not timed)");
+        assert_eq!(
+            (single.runs, single.guess.as_deref()),
+            (0, Some(apple.name.as_str()))
+        );
+        assert_eq!(
+            (single.profile.speed, single.profile.order),
+            (apple.speed, 8)
+        );
+        assert!(!single.profile.doubles);
+        assert_eq!(single.drivers, ["opencl"]);
+        assert_eq!(
+            single.profile.source,
+            "a guess: no run has finished on the run server's GPU yet, so it is timed as the \
+             Apple-silicon laptop's GPU (OpenCL) is (682–700 Mcell/s at order 8)"
+        );
+
+        // A gradient is timed by the gradients that finished there, else by its other runs.
+        let gradient = server_profiles(&info, "gradient");
+        assert_eq!(
+            (gradient[0].profile.speed, gradient[0].runs),
+            ([70.0, 70.0], 1)
+        );
+        assert_eq!(
+            gradient[0].profile.source,
+            "measured on the run server: 1 gradient at order 8, 70.0 Mcell/s"
+        );
+        assert_eq!(gradient[1].profile.speed, [480.0, 500.0]);
+        assert_eq!(
+            gradient[1].profile.source,
+            "measured on the run server: 2 finished runs at order 8 (none a gradient yet), \
+             480–500 Mcell/s"
+        );
+
+        // Each reads back as a profile, its own time estimated on it.
+        let p = planned(CONFIG);
+        for m in &all {
+            let back: Profile = serde_json::from_value(serde_json::to_value(m).unwrap()).unwrap();
+            assert_eq!(&back, &m.profile);
+            let t = estimate_time(&p, Mode::Run, &back, false).unwrap();
+            assert!(t.low > 0.0 && t.low <= t.high, "{t:?}");
+        }
+    }
+
+    /// The newest run's order is the one planned at, and a run server that finished nothing
+    /// is timed as the nearest built-in profile is: a guess, said so in its name and source.
+    #[test]
+    fn a_run_server_that_finished_nothing_is_timed_as_the_nearest_profile() {
+        let newest_at_4 = server_info(json!([
+            ran("run", "cpu", 200.0, 4, 90),
+            ran("run", "cpu", 80.0, 8, 50),
+        ]));
+        let cpu = &server_profiles(&newest_at_4, "run")[0];
+        assert_eq!((cpu.profile.speed, cpu.profile.order), ([200.0, 200.0], 4));
+
+        for (os, arch, nearest) in [
+            ("linux", "x86_64", "workstation"),
+            ("macos", "aarch64", "apple-laptop"),
+            ("linux", "aarch64", "devcontainer"),
+        ] {
+            let mut info = server_info(json!([]));
+            info["machine"]["os"] = json!(os);
+            info["machine"]["arch"] = json!(arch);
+            info["machine"]["cpu"] = Json::Null;
+            info["machine"]["cores"] = Json::Null;
+            info["available"] = Json::Null;
+            let nearest = profile(nearest).unwrap();
+            let cpu = &server_profiles(&info, "inversion")[0];
+            assert_eq!(cpu.profile.name, "Run server's CPU (not timed)");
+            assert_eq!(
+                (cpu.profile.speed, cpu.profile.order),
+                (nearest.speed, nearest.order)
+            );
+            assert_eq!(cpu.guess.as_deref(), Some(nearest.name.as_str()));
+            assert!(
+                cpu.profile.source.starts_with(
+                    "a guess: no run has finished on the run server's CPU yet, so it is timed \
+                     as the "
+                ),
+                "{}",
+                cpu.profile.source
+            );
+            // Its threads where its cores aren't known, and all its memory where what a run
+            // may have isn't.
+            assert_eq!(
+                (cpu.profile.cores, cpu.profile.ram),
+                (Some(12), Some(64 * GIB))
+            );
+            // A card's CPU beside it is guessed too, at the card's order.
+            let gtx = &server_profiles(&info, "run")[1];
+            assert_eq!(gtx.profile.host_speed, Some(nearest.speed));
+        }
+        // A server from before it said what it runs on: nothing to plan for.
+        assert!(server_profiles(&json!({ "version": "0.1.0", "threads": 4 }), "run").is_empty());
+        assert!(server_profiles(&Json::Null, "run").is_empty());
+    }
+
+    /// Machines named short: no marks, vendors, generations, core counts or clocks.
+    #[test]
+    fn names_cpus_and_gpus_short() {
+        for (long, short) in [
+            (
+                "Intel(R) Xeon(R) CPU E5-2620 v4 @ 2.10GHz",
+                "Xeon E5-2620 v4",
+            ),
+            ("Intel(R) Core(TM) i7-8700K CPU @ 3.70GHz", "Core i7-8700K"),
+            ("13th Gen Intel(R) Core(TM) i7-13700K", "Core i7-13700K"),
+            ("AMD Ryzen 9 5950X 16-Core Processor", "Ryzen 9 5950X"),
+            ("AMD EPYC 7763 64-Core Processor", "EPYC 7763"),
+            (
+                "AMD Ryzen Threadripper PRO 7995WX 96-Cores",
+                "Ryzen Threadripper PRO 7995WX",
+            ),
+            (
+                "AMD Ryzen 7 PRO 4750U with Radeon Graphics",
+                "Ryzen 7 PRO 4750U",
+            ),
+            ("Apple M1 Max", "Apple M1 Max"),
+            (
+                "Raspberry Pi 4 Model B Rev 1.4",
+                "Raspberry Pi 4 Model B Rev 1.4",
+            ),
+            (
+                "CPU implementer 0x41, part 0xd0c",
+                "CPU implementer 0x41, part 0xd0c",
+            ),
+        ] {
+            assert_eq!(short_cpu(long), short, "{long}");
+        }
+        for (long, short) in [
+            ("NVIDIA GeForce GTX 1080", "GTX 1080"),
+            ("NVIDIA GeForce RTX 4090", "RTX 4090"),
+            ("NVIDIA A100-SXM4-80GB", "A100-SXM4-80GB"),
+            ("Tesla V100-PCIE-32GB", "Tesla V100-PCIE-32GB"),
+            ("AMD Radeon RX 6800", "Radeon RX 6800"),
+            ("Apple M1 Max", "Apple M1 Max"),
+        ] {
+            assert_eq!(short_gpu(long), short, "{long}");
+        }
     }
 
     /// Durations read in s, min and h, never 180 min or 90 s.

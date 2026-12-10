@@ -189,10 +189,17 @@ The configuration's TOML is the whole story, and four tabs work on it:
   each place it could run: this browser (a forward run, as the page sets it up), the page's
   run server, the machine chosen, and the GPU chosen with what the way chosen holds on it
   (a forward run's wavefield, a gradient's forward and adjoint runs, an inversion's gradient
-  a shot at a time); red where it doesn't fit), **Time** (a range on the machine chosen:
+  a shot at a time; on the run server that served the page, its own card, and none where it
+  has none); red where it doesn't fit), **Time** (a range on the machine chosen:
   a workstation CPU, the dev container, an Apple-silicon laptop, a consumer GPU through CUDA
-  or OpenCL, an Apple-silicon laptop's GPU through OpenCL, or this browser at the speed its
-  own 3D runs reached, kept per thread count; a gradient on a GPU taking 5.0–6.1 of its
+  or OpenCL, an Apple-silicon laptop's GPU through OpenCL, this browser at the speed its
+  own 3D runs reached, kept per thread count, or, on a page a run server served, that
+  server's own CPU and each of its GPUs, named short ("Run server, Xeon E5-1650 v3",
+  "Run server, GTX 1080"), with its threads and memory, at the speeds its runs of the way
+  chosen reached at their order, the slowest to the fastest of the latest (`GET /api/info`,
+  "Remote runs" below; a gradient's from forward runs until one has finished), or, before
+  any has, "not timed" and timed as the nearest profile is, which the time says in words;
+  a gradient on a GPU taking 5.0–6.1 of its
   forward runs' time, as the research log measured, and `invert --gpu --cpu` giving the CPU
   its share of the shots at its measured 4 times slower) and **Disk** (what
   the way chosen writes: a forward run's files, once or per shot, with a gradient's three
@@ -202,7 +209,8 @@ The configuration's TOML is the whole story, and four tabs work on it:
   (this computer, a Mac natively under `caffeinate -i`, the dev container, a run server,
   over SSH in `tmux`) and the GPU (none, any, NVIDIA's through CUDA, any through OpenCL:
   `--gpu`, `--gpu=cuda`, `--gpu=opencl`, on forward runs, gradients and inversions alike,
-  and for an inversion the CPU taking shots beside it, `invert --gpu --cpu`), and it lists
+  and for an inversion the CPU taking shots beside it, `invert --gpu --cpu`; on the run
+  server that served the page, only those its drivers list), and it lists
   the steps, grouped prepare, plan, run, follow and fetch, each with a Copy button and its
   warnings (more memory than the machine or the GPU has, a gradient rebuilt backwards
   stepping on the CPU since the GPU replays checkpoints, a Mac's GPU taking forward runs

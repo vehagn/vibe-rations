@@ -332,3 +332,150 @@ test("a configuration applied while a status of the run before is on its way set
     await lib.waitStatus(page, "Done", { since: mark });
   }),
 );
+
+/// Answers the page's /api/info as the server does, with `more(info)`'s fields in place of the
+/// server's own: a machine, GPUs and runs it may not have.
+const infoWith = (more) => (page) =>
+  page.route(/\/api\/info$/, async (route) => {
+    const response = await route.fetch();
+    const info = await response.json();
+    await route.fulfill({ response, json: { ...info, ...more(info) } });
+  });
+
+const GIB = 2 ** 30;
+const card = (kind, name, memory, doubles = true) => ({ kind, name, memory, free: null, checked: null, doubles });
+const ran = (kind, device, mcells_per_second, order, finished) => ({
+  kind,
+  device,
+  mcells_per_second,
+  wall_seconds: 10,
+  forward_runs: 1,
+  cell_updates: Math.round(mcells_per_second * 1e7),
+  order,
+  points: [101, 101, 67],
+  threads: 64,
+  kernels: "avx2",
+  finished,
+});
+
+/// The Plan tab's choices and what it shows for them.
+const planShows = (page) =>
+  page.evaluate(() => {
+    const select = document.querySelector("#plan-profile");
+    const ctx = document.createElement("canvas").getContext("2d");
+    ctx.font = getComputedStyle(select).font;
+    return {
+      profile: select.value,
+      label: select.selectedOptions[0].text,
+      title: select.selectedOptions[0].title,
+      // The words against what the select shows of them, as plan.test.mjs measures them.
+      over: ctx.measureText(select.selectedOptions[0].text).width - (select.clientWidth - 28),
+      on: document.querySelector("#plan-time-on").textContent,
+      work: document.querySelector("#plan-time-work").textContent,
+      notes: [...document.querySelectorAll("#plan-time-notes li")].map((li) => li.textContent),
+      gpuBar: document.querySelector('#plan-memory-bars [data-place="gpu"] .bar-what')?.textContent ?? null,
+      gpuLimit: document.querySelector('#plan-memory-bars [data-place="gpu"] .bar-amount')?.textContent ?? null,
+      machineBar: Boolean(document.querySelector('#plan-memory-bars [data-place="machine"]')),
+    };
+  });
+
+test("the Plan tab times the run server on its own machine: its CPU and GPUs, by the runs it finished", SLOW, () =>
+  withPage(
+    "server-own-machine",
+    {
+      // A window whose select is the narrowest (288 px), where a long CPU's name is cut.
+      viewport: { width: 1000, height: 900 },
+      prepare: infoWith((info) => ({
+        machine: { ...info.machine, cpu: "AMD Ryzen Threadripper PRO 7995WX 96-Cores", cores: 96, threads: 192 },
+        gpus: [card("cuda", "NVIDIA GeForce GTX 1080", 8 * GIB), card("opencl", "NVIDIA GeForce GTX 1080", 8 * GIB), card("opencl", "AMD Radeon RX 7900 XTX", 24 * GIB)],
+        gpu_search: { finished: true, cuda: "gpus", opencl: "gpus" },
+        // Newest first: two forward runs at order 8 on the CPU, one before at order 4.
+        speeds: [ran("run", "cpu", 120, 8, 1796000300), ran("run", "cpu", 100, 8, 1796000200), ran("run", "cpu", 210, 4, 1796000100)],
+      })),
+    },
+    async (page) => {
+      await lib.waitReady(page);
+      await page.click("#tab-plan");
+      await lib.waitUntil(page, "the plan", () => !document.querySelector("#plan-facts").hidden);
+      assert.equal(await page.inputValue("#plan-target"), "server");
+      await page.selectOption("#plan-gpu", "none");
+      let shows = await planShows(page);
+      // Its CPU, named short and cut to fit, whole in its title.
+      assert.equal(shows.profile, "this-server");
+      assert.equal(shows.title, "Run server, Ryzen Threadripper PRO 7995WX");
+      assert.match(shows.label, /^Run server, Ryzen Thr.*…$/);
+      assert.ok(shows.over <= 0, `${shows.label}: ${shows.over} px over`);
+      // Timed by its runs at the newest's order, the slowest to the fastest.
+      assert.match(shows.work, / at 100–120 Mcell\/s,/);
+      assert.ok(shows.notes.includes("measured on the run server: 2 forward runs at order 8, 100–120 Mcell/s"), JSON.stringify(shows.notes));
+      // Its memory is the server's bar, not a second one.
+      assert.equal(shows.machineBar, false);
+      assert.equal(shows.gpuBar, "The server's GPU (8 GiB)");
+      // Each GPU it has once, timed as the nearest profile is until a run finishes on it.
+      const options = await page.$$eval("#plan-profile option", (all) => all.map((o) => [o.value, o.title]));
+      assert.deepEqual(
+        options.filter(([id]) => id.startsWith("this-server")),
+        [
+          ["this-server", "Run server, Ryzen Threadripper PRO 7995WX"],
+          ["this-server-gpu-0", "Run server, GTX 1080 (not timed)"],
+          ["this-server-gpu-1", "Run server, Radeon RX 7900 XTX (not timed)"],
+        ],
+      );
+      // `--gpu` takes CUDA's first; `--gpu=opencl` the first OpenCL lists.
+      for (const [gpu, id] of [["auto", "this-server-gpu-0"], ["cuda", "this-server-gpu-0"], ["opencl", "this-server-gpu-0"]]) {
+        await page.selectOption("#plan-gpu", gpu);
+        assert.equal(await page.inputValue("#plan-profile"), id, gpu);
+      }
+      await page.selectOption("#plan-profile", "this-server-gpu-1");
+      shows = await planShows(page);
+      assert.equal(shows.gpuBar, "The server's GPU (24 GiB)");
+      assert.match(shows.gpuLimit, / of 24 GiB$/);
+      assert.ok(
+        shows.notes.some((n) => /^a guess: no run has finished on the run server's GPU yet, so it is timed as the Consumer GPU \(GTX 1080 class, 8 GiB\) is \(\d+–\d+ Mcell\/s at order 8\)$/.test(n)),
+        JSON.stringify(shows.notes),
+      );
+      // A gradient's time from forward runs, until a gradient has finished there.
+      await page.selectOption("#plan-gpu", "none");
+      await page.selectOption("#plan-mode", "gradient");
+      shows = await planShows(page);
+      assert.equal(shows.profile, "this-server");
+      assert.ok(shows.notes.some((n) => n.startsWith("measured on the run server: 2 finished runs at order 8 (none a gradient yet)")), JSON.stringify(shows.notes));
+      // The server's names fit the select, cut or not. (Not every built-in name does here: the
+      // consumer GPU's is 2 px over in a 1000 px window, and more in CI's font.)
+      for (const id of await page.$$eval("#plan-profile option", (all) => all.map((o) => o.value).filter((v) => v.startsWith("this-server")))) {
+        await page.selectOption("#plan-profile", id);
+        const { label, over } = await planShows(page);
+        assert.ok(over <= 0, `${label}: ${over} px over`);
+      }
+    },
+  ),
+);
+
+test("a run server without a GPU offers none, and plans no GPU's memory", SLOW, () =>
+  withPage(
+    "server-no-gpu",
+    {
+      prepare: infoWith(() => ({ gpus: [], gpu_search: { finished: true, cuda: "no_driver", opencl: "no_gpu" }, speeds: [] })),
+    },
+    async (page) => {
+      await lib.waitReady(page);
+      await page.click("#tab-plan");
+      await lib.waitUntil(page, "the plan", () => !document.querySelector("#plan-facts").hidden);
+      const gpus = await page.$$eval("#plan-gpu option", (all) => all.map((o) => [o.value, o.disabled, o.title]));
+      assert.deepEqual(gpus, [
+        ["none", false, ""],
+        ["auto", true, "The run server has no GPU"],
+        ["cuda", true, "The run server has no GPU that CUDA lists"],
+        ["opencl", true, "The run server has no GPU that OpenCL lists"],
+      ]);
+      const shows = await planShows(page);
+      assert.equal(shows.profile, "this-server");
+      assert.match(shows.label, /\(not timed\)$/);
+      assert.ok(shows.notes.some((n) => /^a guess: no run has finished on the run server's CPU yet, so it is timed as the .+ is \(\d+–\d+ Mcell\/s at order 8\)$/.test(n)), JSON.stringify(shows.notes));
+      assert.equal(shows.gpuBar, null);
+      // Elsewhere every GPU is offered again.
+      await page.selectOption("#plan-target", "ssh");
+      assert.deepEqual(await page.$$eval("#plan-gpu option", (all) => all.filter((o) => o.disabled).length), 0);
+    },
+  ),
+);

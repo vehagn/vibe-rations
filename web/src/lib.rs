@@ -608,6 +608,18 @@ pub fn profiles() -> String {
     serde_json::to_string(&settings::profiles()).expect("profiles serialise")
 }
 
+/// The machine of the run server that served the page as profiles, as JSON `[Measured]`
+/// ([`settings::server_profiles`]: each a profile with `machine`, `runs`, `guess` and
+/// `drivers` besides), from what `GET /api/info` answered (`info`, JSON), timed by the runs it
+/// finished of the work planned (`work`: `run`, `gradient` or `inversion`).
+#[wasm_bindgen(js_name = serverProfiles)]
+pub fn server_profiles(info: &str, work: &str) -> Result<String, JsError> {
+    let info: serde_json::Value = serde_json::from_str(info)
+        .context("the server's answer must be JSON")
+        .map_err(js)?;
+    Ok(serde_json::to_string(&settings::server_profiles(&info, work)).expect("profiles serialise"))
+}
+
 /// How long a run takes, as JSON ([`settings::TimeEstimate`]: `{low, high, text, cell_updates,
 /// equivalents, speed, profile, notes}`), from its `plan` (JSON, [`plan`]'s), the `mode` (JSON:
 /// `"run"`, or `{kind, strategy, reconstruct}`) and the `profile`: an id from [`profiles`], or a

@@ -351,7 +351,12 @@ just web-e2e       # those, then the page in headless Chromium (about 1.5 min)
   applied while a status of the run before is on its way (`page.route` delays it) is set
   up paused, its progress its own; a dark page asks for values (`format=f32`, no `map`),
   the model under the section once, the traces after the first time only from where they
-  were, and draws them dark. These
+  were, and draws them dark; with `/api/info` answered with a machine, GPUs and speeds it
+  hasn't got (`infoWith`), the Plan tab times the server's CPU by its runs at the newest's
+  order and its cards as the consumer GPU, "not timed", a long CPU's name cut to the
+  1000 px window's 288 px select, each driver's choice picking its card and the GPU bar
+  that card's memory, and a gradient by forward runs until one has finished; a server with
+  no GPU disables the three GPU choices, saying why, and has no GPU bar. These
   open the 3D explosion (`?example=explosion`): the 2D one is over at once on a server, which
   keeps no pace.
 - `web/e2e/runs.test.mjs` (`target/release/vibe-rations` or `VIBE_RATIONS_BIN`; skipped,
@@ -690,8 +695,23 @@ util.js's `writeText` only when their text changes; the status dot's pulse stops
   has. "This browser" is a profile of its own: the speeds a 3D run here reached unpaced,
   the latest five per thread count in localStorage (`measuredSpeed`, at the run's stop;
   `storedSpeeds` keeps only {speed in 0.1–10⁵ Mcell/s, order 2–16 and even}),
-  or, not measured yet, the README's browser on one thread or ten. On a wide screen the
-  sidebar widens to 440 px while the tab is open.
+  or, not measured yet, the README's browser on one thread or ten. On a page a run server
+  served, its machine is offered too (`serverMachines`, config.js's `serverProfiles`,
+  `settings::server_profiles` over `GET /api/info`): `this-server`, its CPU, and
+  `this-server-gpu-N`, each GPU once by name with the drivers that list it, named short
+  (`short_cpu`, `short_gpu`: "Run server, Xeon E5-1650 v3"), with its threads, memory and
+  card's memory, at the speeds of its runs of the work chosen (`work()`: run, gradient,
+  inversion; any kind on the device when none of that work has finished) at the newest's
+  order, the slowest to the fastest; with none on the device, "(not timed)" and the nearest
+  built-in profile's speed (an Apple laptop's on a Mac, the dev container's on other ARM,
+  else the workstation's; the consumer GPU's, or Apple's without doubles), which its
+  `source` says in the time's notes. There the GPU choices its drivers don't list are
+  disabled, saying why (`offerGpus`, once `gpu_search.finished`), a GPU chosen picks the
+  card the driver lists (`placeProfile`: `--gpu` takes CUDA's first), the GPU bar is that
+  card's (none where it has none), and the machine bar isn't shown twice beside the
+  server's. A name is cut (…) inside the machine's words (`machine`) to the select's width
+  less 40 px, measured in its font, again on resize (`shown`, a `ResizeObserver`), whole in
+  the option's title. On a wide screen the sidebar widens to 440 px while the tab is open.
 - **The commands** (`commands(input)` in config.js; `settings::commands`): steps `{group,
   what, command, warning?, script}` grouped prepare, plan, run, follow, fetch, for a mode
   (run, shots, gradient by strategy, invert with `cpu`) and a target (here, mac,

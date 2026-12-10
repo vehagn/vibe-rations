@@ -147,7 +147,8 @@ web/
                  and tmux, on the CPU or a GPU through CUDA or OpenCL; checked against
                  cli::Cli), an inversion's start and truth, a
                  configuration in 2D and back, machine profiles and how long a run takes on
-                 each, a bundle to take a run away (a store-only zip); native tests
+                 each (a run server's own from its `/api/info`: server_profiles), a bundle
+                 to take a run away (a store-only zip); native tests
   www/           the page: index.html, app.js (wiring), worker.js (the solver here),
                  files.js (model files, the visitor's or fetched once each),
                  remote.js (the server's solver, same messages), protocol.js (those
@@ -301,6 +302,31 @@ vendor/tiny_http/  the server's HTTP library, its pool's lost wake-ups fixed and
 
 Decisions and lessons, newest first. Add to them when you learn something the code
 doesn't show.
+
+- **The Plan tab plans for the run server on its own machine** (M6 B2, 2026-12-10; the
+  `web-app` skill). On a page a run server served, `settings::server_profiles` makes
+  profiles of what `GET /api/info` says (the note below): its CPU (`this-server`: threads,
+  cores, memory available) and each GPU once (`this-server-gpu-N`; CUDA and OpenCL each list
+  an NVIDIA card, so a card is its name, with the drivers that list it), and the page offers
+  only the GPU choices those drivers allow, disabled with a title saying why (hidden, the
+  choice a saved plan made would vanish unexplained). **A speed is the server's runs of the
+  work chosen on that device at the newest's order**, the slowest to the fastest of them:
+  the order because speed depends on it (order 4's 220 Mcell/s taken as order 8's would time
+  a run 27% short); the extremes, not a mean, so that `estimate_time`'s range holds
+  each run measured; grid size and threads aren't matched, as no profile has them. With no
+  gradient finished, a gradient is timed by the device's forward runs (`run.json`'s speed is
+  forward runs' whatever the kind, crate::speed), saying so. **With no run on a device the
+  speed is a guess**: the nearest built-in profile's (an Apple laptop's on macOS on ARM, the
+  dev container's on other ARM, else the workstation's; the consumer GPU's, Apple's for a
+  card without doubles), the name says "(not timed)" and the time's notes say what it is
+  timed as, in words: a number that looks measured and isn't would be trusted. Names are
+  short (`short_cpu`, `short_gpu`: marks, brands, clock and core counts out, Apple's maker
+  kept, ARM's numbers whole) and the machine's words are cut (…) to the select by
+  measurement (`plan.js`'s `shown`), not by a count of letters: a select's width runs from
+  264 px (a 320 px phone) to 408, and the fonts differ (CI's DejaVu Sans is wider than this
+  container's Inter). Found on the way, not fixed: "Consumer GPU (GTX 1080 class, 8 GiB)"
+  measures 275 px in DejaVu Sans, more than the 260 px the 288 px select of a 900–1099 px
+  window shows, so it is clipped there; the Plan tab's tests open phones and 1280 px.
 
 - **What the server says of its machine** (M6 B2, 2026-12-10; the `remote-runs` skill). `GET
   /api/info` gives, besides what it gave (version, threads, `available`), what a planner

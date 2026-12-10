@@ -461,6 +461,70 @@ test("profiles and estimateTime give a time range in the shapes the page reads",
   }
 });
 
+test("serverProfiles makes the run server's CPU and GPUs profiles, timed by its runs or said to be a guess", () => {
+  const ran = (kind, device, mcells_per_second, order, finished) => ({
+    kind,
+    device,
+    mcells_per_second,
+    wall_seconds: 10,
+    forward_runs: 1,
+    cell_updates: 1e9,
+    order,
+    points: [101, 101, 67],
+    threads: 8,
+    kernels: "avx2",
+    finished,
+  });
+  const info = {
+    threads: 8,
+    available: 12 * GiB,
+    machine: { cpu: "Intel(R) Xeon(R) CPU E5-1650 v3 @ 3.50GHz", cores: 6, threads: 12, memory: 64 * GiB, kernels: "avx2", os: "linux", arch: "x86_64" },
+    gpus: [
+      { kind: "cuda", name: "NVIDIA GeForce GTX 1080", memory: 8 * GiB, free: null, checked: null, doubles: true },
+      { kind: "opencl", name: "NVIDIA GeForce GTX 1080", memory: 8 * GiB, free: null, checked: null, doubles: true },
+    ],
+    gpu_search: { finished: true, cuda: "gpus", opencl: "gpus" },
+    speeds: [ran("run", "cpu", 110, 8, 20), ran("run", "cpu", 105, 8, 10), ran("gradient", "cuda: NVIDIA GeForce GTX 1080", 500, 8, 30)],
+  };
+  const [cpu, card, ...more] = JSON.parse(wasm.serverProfiles(JSON.stringify(info), "run"));
+  assert.deepEqual(more, []);
+  assert.deepEqual(
+    { ...cpu, source: undefined },
+    {
+      id: "this-server",
+      name: "Run server, Xeon E5-1650 v3",
+      kind: "cpu",
+      speed: [105, 110],
+      order: 8,
+      cores: 6,
+      ram: 12 * GiB,
+      gpu_memory: null,
+      host_speed: null,
+      doubles: true,
+      source: undefined,
+      machine: "Xeon E5-1650 v3",
+      runs: 2,
+      guess: null,
+      drivers: [],
+    },
+  );
+  assert.equal(cpu.source, "measured on the run server: 2 forward runs at order 8, 105–110 Mcell/s");
+  // The card once, with both drivers; no forward run on it, so a gradient's speed stands in.
+  assert.equal(card.id, "this-server-gpu-0");
+  assert.deepEqual(card.drivers, ["cuda", "opencl"]);
+  assert.equal(card.gpu_memory, 8 * GiB);
+  assert.equal(card.name, "Run server, GTX 1080");
+  assert.match(card.source, /^measured on the run server: 1 finished run at order 8 \(none a forward run yet\), 500 Mcell\/s$/);
+  // Nothing on the device: a guess, said so.
+  const bare = JSON.parse(wasm.serverProfiles(JSON.stringify({ ...info, speeds: [] }), "inversion"));
+  assert.equal(bare[0].name, "Run server, Xeon E5-1650 v3 (not timed)");
+  assert.match(bare[0].guess, /^Workstation CPU/);
+  assert.match(bare[0].source, /^a guess: no run has finished on the run server's CPU yet, so it is timed as the Workstation CPU/);
+  // A server that says nothing of its machine has no profile; one that isn't JSON is an error.
+  assert.deepEqual(JSON.parse(wasm.serverProfiles(JSON.stringify({ threads: 4 }), "run")), []);
+  assert.throws(() => wasm.serverProfiles("{", "run"), /must be JSON/);
+});
+
 /// The names in a zip's central directory.
 function zipNames(zip) {
   const view = new DataView(zip.buffer, zip.byteOffset, zip.byteLength);
