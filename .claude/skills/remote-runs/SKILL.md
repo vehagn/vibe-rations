@@ -52,7 +52,11 @@ fail the same way; a real browser doesn't.
 ## Rules
 
 - **Never expose the server.** No authentication: localhost plus SSH is the security model.
-  Publish the container's port on 127.0.0.1 only. Anything wider needs auth first.
+  Publish the container's port on 127.0.0.1 only. Anything wider needs auth first, and an
+  HTTP proxy in front (for that auth, say) needs tiny_http's request framing made strict
+  before it: tiny_http 0.12 reads any `Transfer-Encoding` as chunked (CVE-2026-66752), so a
+  proxy that frames by `Content-Length` lets a request be smuggled past it
+  (`vendor/tiny_http/VENDORED.md`, "Not carried over").
 - **Paths from clients stay inside the run** (`server::relative`): model files, outputs and
   page files. Keep the refusal tests in `tests/remote.rs` passing.
 - **The page's two solvers answer the same messages** (`load`, `run`, `pause`, `view`,

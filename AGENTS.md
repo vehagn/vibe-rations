@@ -251,7 +251,7 @@ examples/        annotated configurations; the marmousi2 ones need `just marmous
 vendor/tiny_http/  the server's HTTP library, its pool's lost wake-ups fixed and a body left
                  unread drained a few KiB at a time, taken in crates.io's place
                  (`[patch.crates-io]`) and kept out of the workspace; VENDORED.md says where
-                 it is from and what differs
+                 it is from, what differs, and why a fork's fixes for two CVEs are not taken
 ```
 
 ## Conventions
@@ -1283,9 +1283,19 @@ doesn't show.
   upload to a run gone meanwhile, a refusal) aborted it (SIGABRT), every run's wavefield
   with it. It reads 4 KiB at a time now, as the fork and upstream's unmerged pull requests
   #290 and #294 do (`a_body_declared_huge_and_never_read_aborts_nothing`, which failed 3 of
-  3 runs before). The page's files carry ETags (length and modification time) and come
-  back as an empty 304 when unchanged, for metered lines; a 304 has no Content-Type, since
-  caches take its headers into the response they keep.
+  3 runs before). **tiny_http's two CVEs** (2026-07-28; checked 2026-12-10, VENDORED.md)
+  don't reach `serve` as it is used: CVE-2026-66752's request smuggling (any
+  `Transfer-Encoding` read as chunked, `Content-Length` then ignored) needs a proxy in front
+  that frames a request by the other header, and `serve` has none (SSH and the container's
+  port pass bytes on unread, and a browser sets neither header); CVE-2026-66753's response
+  splitting (CR and LF taken into headers) needs request data put into a response header,
+  and `serve` puts none. tiny_http_dh 0.12.4's fixes for them are not carried over: they
+  leave `Content-Length` as it was (a list, or two that differ, still smuggle a request),
+  check one `Transfer-Encoding` line of several, and refuse a tab HTTP allows in a value.
+  A proxy in front of `serve`, for the authentication any wider exposure needs, needs
+  tiny_http's framing made strict first. The page's files carry ETags (length and
+  modification time) and come back as an empty 304 when unchanged, for metered lines; a 304
+  has no Content-Type, since caches take its headers into the response they keep.
 - **Memory is counted before it is allocated** (`memory::estimate`, `vibe-rations memory`).
   It shares `simulation::timing` with `Simulation::new`, takes the model's extremes from
   `Model::extremes` (layers, spheres, or `.npy` files streamed), and must stay exact:

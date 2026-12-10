@@ -54,3 +54,51 @@ hold a TLS key pair), `Cargo.toml.orig`, `Cargo.lock`, `.github/`, `.gitattribut
 Nothing else. To check, unpack the `.crate`
 (`https://crates.io/api/v1/crates/tiny_http/0.12.0/download`) and `diff -r` it against this
 directory.
+
+## Not carried over: the fork's fixes for CVE-2026-66752 and CVE-2026-66753
+
+Both CVEs (VulnCheck, 2026-07-28) name tiny_http through 0.12.0. No release of tiny_http
+fixes them. On 2026-12-10 GitHub's advisory database had them unreviewed and with no package
+named (GHSA-5hc2-r3jq-vc45, GHSA-5wm6-g4fr-88x8), and RustSec not at all, so `cargo audit`
+doesn't report them. tiny_http_dh 0.12.4 says it fixes both, and its code does this:
+
+- **66752, request smuggling.** 0.12.0 decodes a body as chunked whenever a request has a
+  `Transfer-Encoding`, whatever it says, and then ignores its `Content-Length`. The fork
+  answers 400 and closes the connection unless the first `Transfer-Encoding` line is
+  `chunked` alone, and when a `Content-Length` comes beside it (`request.rs`, `client.rs`).
+- **66753, CR and LF in headers.** 0.12.0 takes any ASCII byte into a header's name or
+  value, a request's (a bare LF stays in the value) or one an application builds. The fork
+  refuses every control byte there (`common.rs`): a request with one is answered 400, and
+  `Header::from_bytes` fails.
+
+Neither reaches `serve` as it is used, and neither fix is clean, so neither is carried
+over (both were tried on a `serve` built with them, with raw requests like the one below):
+
+- 66752 is a disagreement with a second reader of the same bytes, a proxy in front that
+  frames a request by the other header. `serve` has none: SSH's forwarding and the
+  container's published port pass each connection's bytes on unread, and a browser can set
+  neither header. Against `serve` alone it does what the CVE says (below: one request by
+  its `Content-Length`, whose body is a second, is answered twice), but a client that
+  smuggles a request past nobody sends what it could have sent anyway; and a body not
+  chunked under `Transfer-Encoding` holds its thread until the client closes, as a body
+  declared and never sent does. The fork checks only the first `Transfer-Encoding` line
+  and leaves `Content-Length` as it was (`35, 35` reads as no length, so no body, and of
+  two that differ the first counts: either is answered twice with its fix too), so it
+  would not make a proxy in front safe either.
+- 66753's response side needs an application that puts what a request sent into a
+  response header. `serve` puts none there (its headers are constants, numbers and its own
+  ETags), and tiny_http takes none from the request. The request side matters to a proxy
+  that passes the header on to a server that ends lines at a bare LF, and `serve` passes
+  nothing on. The fork also refuses a tab inside a value, which HTTP allows (RFC 9110,
+  5.5): a request with one is answered 400.
+
+Put an HTTP proxy in front of `serve` (to add authentication, say) and 66752 applies: first
+make tiny_http frame a request one way only, the strict reading of RFC 9112, 6.3
+(`Transfer-Encoding: chunked` alone and no `Content-Length`, or one `Content-Length` of
+digits; anything else refused and the connection closed), with a test of each case. To see
+it, against a `serve` on port 8088:
+
+    printf 'GET /api/info HTTP/1.1\r\nHost: x\r\nTransfer-Encoding: identity\r\nContent-Length: 35\r\n\r\nGET /api/runs HTTP/1.1\r\nHost: x\r\n\r\n' | nc -w 3 localhost 8088
+
+answers twice, where a proxy reading the `Content-Length` sent one request; without the
+`Transfer-Encoding` line, once.
