@@ -12,6 +12,7 @@ change nothing in the plan but the time step, given here. `vibe-rations plan --j
 each without allocating anything.
 
 Writes `memory.csv` (one row a grid: nodes, steps, and the bytes of each way of running it),
+`card-rebuilt.csv` (a card's rebuilt gradient, where the solver plans one),
 `parts.csv` (the gradient's memory at 25 m by part, replayed and rebuilt), `halo.csv` (the
 bytes a cut sends each way a step, and how long they take on three links against a card's
 step) and `values.json`.
@@ -128,6 +129,13 @@ for h in SPACINGS:
 reportlib.write_csv(data / "memory.csv",
                     ["spacing", "nodes", "steps", "run", "replayed", "rebuilt", "surface",
                      "card_run", "card_gradient"], rows)
+# A gradient rebuilt from the band on a card, where the solver plans one (`gradient --gpu
+# --reconstruct`): its own file, so the figure draws it only when it is there.
+if all("gpu_reconstruct_device" in plans[h]["memory"]["gradient"] for h in SPACINGS):
+    reportlib.write_csv(
+        data / "card-rebuilt.csv", ["spacing", "nodes", "card_rebuilt"],
+        [[h, plans[h]["nodes"]["padded"],
+          plans[h]["memory"]["gradient"]["gpu_reconstruct_device"] / GIB] for h in SPACINGS])
 
 # The gradient at 25 m, part by part, replayed and rebuilt.
 values = {}
@@ -207,6 +215,9 @@ for row in rows:
     values[f"rebuilt_over_replayed_{key}"] = row[5] / row[4]
     values[f"bytes_per_node_run_{key}"] = row[3] * GIB / row[1]
     values[f"bytes_per_node_card_gradient_{key}"] = row[8] * GIB / row[1]
+    card_rebuilt = plans[row[0]]["memory"]["gradient"].get("gpu_reconstruct_device")
+    if card_rebuilt is not None:
+        values[f"card_rebuilt_{key}"] = card_rebuilt / GIB
 for way, sums in parts.items():
     for part, b in sums.items():
         values[f"part_{way}_{part}"] = b / GIB
