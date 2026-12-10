@@ -2,19 +2,19 @@
   "experiment": "large/memory",
   "title": "Memory by grid size, and the halo of a slab, on Marmousi2-sized grids",
   "tier": "quick",
-  "commit": "9a3eb543e482e7f7512079634b867a6551789f4f",
-  "commit_date": "2026-12-10T08:22:53+00:00",
+  "commit": "d3448321038e99f186606130112cd464e49a9ab4",
+  "commit_date": "2026-12-10T08:57:32+00:00",
   "dirty": [],
   "sources": {
     "src": "2408d6a7983dabb3327b612e92e8ac74227b6d32",
     "Cargo.toml": "307e23b4093af45778f8ba69e33869396e5109b1",
     "Cargo.lock": "8ec51d1243e77ce8abcd16b1e3cc085655bd8f4e",
     "rust-toolchain.toml": "16b999867609bbdf6a9de66fae29f9460fc9ec8b",
-    "report/experiments/large/memory.py": "bb4104abdad6410e63f417547be47ab72c06831c",
+    "report/experiments/large/memory.py": "fe28e9aa7a9df9b917584488a26220fed320b37b",
     "report/experiments/large/memory.toml": "028bcb4b2ccc9b6cd7eb8875fb9147fb0179d473",
     "report/reportlib": "33025e56347e91e721448b667d40a67e87b3cabf"
   },
-  "date": "2026-12-10T08:22:55Z",
+  "date": "2026-12-10T08:57:43Z",
   "machine": {
     "label": "",
     "cpu": "Intel(R) Xeon(R) Processor @ 2.10GHz",
@@ -27,14 +27,14 @@
   "commands": [
     {
       "run": "python3 report/experiments/large/memory.py report/data/large/memory report/build/raw/large/memory",
-      "seconds": 1.3
+      "seconds": 1.5
     }
   ],
-  "seconds": 1.3,
+  "seconds": 1.5,
   "files": {
     "halo.csv": {
-      "bytes": 286,
-      "sha256": "aed4b196083783d8b665ccf58c69721558c020671e41fee5268ec4cc34b646f2"
+      "bytes": 289,
+      "sha256": "5b309613769f223fe3149c262a9328a81d436fe945c9dcc41765d3b2c5ab32dc"
     },
     "memory.csv": {
       "bytes": 334,
@@ -45,8 +45,8 @@
       "sha256": "015aa3d5b4873b022c9b817d7abd4e3ff1d96e261201268aa3998f8b7d97122c"
     },
     "values.json": {
-      "bytes": 4223,
-      "sha256": "af59334e248ba7aec5b664ba5ffa270cae6fbc130a8fdb410bdca61d33dde9de"
+      "bytes": 4280,
+      "sha256": "35a7c3369630b0580b5a541615056cbb887bbd54166462d29a3c3d2500f723b5"
     }
   }
 }
