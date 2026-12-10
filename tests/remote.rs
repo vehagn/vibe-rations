@@ -327,7 +327,7 @@ fn refuses_plans_it_cannot_read_and_takes_large_ones() {
     let len = server::PLAN_LIMIT + 1;
     for expect in ["", "Expect: 100-continue\r\n"] {
         let head = format!(
-            "POST /api/plan HTTP/1.1\r\nHost: x\r\nContent-Type: {multipart}\r\n\
+            "POST /api/plan HTTP/1.1\r\nHost: localhost\r\nContent-Type: {multipart}\r\n\
              Content-Length: {len}\r\n{expect}\r\n"
         );
         let answer = raw_request(&server.url, &head);
@@ -693,6 +693,395 @@ fn a_body_declared_huge_and_never_read_aborts_nothing() {
     fs::remove_dir_all(dir).unwrap();
 }
 
+/// What the server at `url` answers a request of `line` (`GET / HTTP/1.1`) with `headers`
+/// (each a whole field line) and `body`, on a connection of its own that it then closes: the
+/// status code and the body.
+fn ask(url: &str, line: &str, headers: &[String], body: &str) -> (u16, String) {
+    let mut stream = TcpStream::connect(url.strip_prefix("http://").unwrap()).unwrap();
+    stream
+        .set_read_timeout(Some(Duration::from_secs(30)))
+        .unwrap();
+    let mut head = format!("{line}\r\n");
+    for h in headers {
+        head += &format!("{h}\r\n");
+    }
+    head += &format!(
+        "Content-Length: {}\r\nConnection: close\r\n\r\n",
+        body.len()
+    );
+    stream.write_all(head.as_bytes()).unwrap();
+    stream.write_all(body.as_bytes()).unwrap();
+    let mut answer = String::new();
+    stream.read_to_string(&mut answer).unwrap();
+    let code = answer
+        .split(' ')
+        .nth(1)
+        .and_then(|c| c.parse().ok())
+        .unwrap_or_else(|| panic!("{line}: {answer:?}"));
+    let body = answer.split_once("\r\n\r\n").map_or("", |(_, b)| b);
+    (code, body.to_string())
+}
+
+/// The runs a server's data directory holds.
+fn run_dirs(data: &Path) -> usize {
+    fs::read_dir(data)
+        .unwrap()
+        .filter(|e| e.as_ref().unwrap().path().is_dir())
+        .count()
+}
+
+/// Another site's page can send a "simple" request (the Fetch standard's: a POST of a
+/// text/plain body, with no preflight) to the server, blind, and a page on a name pointed at
+/// 127.0.0.1 (DNS rebinding) is the server's own origin to the browser and reads every answer.
+/// So the server answers only requests addressed to a name it is reached by (Host: localhost
+/// and its subdomains, loopback addresses, host.docker.internal; compared as RFC 3986 compares
+/// hosts, at any port), refuses a Host it can't read or two of them (400, as RFC 9112 says),
+/// and of requests that change something answers only those from its own page or from no
+/// page (Origin). Before, it answered all of them: the GETs with a foreign Host (200, the
+/// list and the page), and every POST, a run created for each.
+#[test]
+fn requests_for_other_names_or_from_other_sites_are_refused() {
+    let dir = scratch("guard");
+    let page = dir.join("page");
+    fs::create_dir_all(&page).unwrap();
+    fs::write(page.join("index.html"), "<!doctype html><title>t</title>").unwrap();
+    let data = dir.join("data");
+    let server = Server::start(&data, Some(&page));
+    let url = server.url.as_str();
+    let port = url.rsplit(':').next().unwrap();
+    let ours = format!("127.0.0.1:{port}");
+    let fields = |pairs: &[(&str, &str)]| -> Vec<String> {
+        pairs.iter().map(|(k, v)| format!("{k}: {v}")).collect()
+    };
+    let api = Api::new(&server);
+    let nothing_created = |after: &str| {
+        assert_eq!(api.call("GET", "runs").1, serde_json::json!([]), "{after}");
+        assert_eq!(run_dirs(&data), 0, "{after}");
+    };
+    let create = "POST /api/runs?name=evil.toml HTTP/1.1";
+
+    // Names that don't reach the server here: a rebinding attacker's, one that merely starts
+    // or ends like ours, an address that isn't loopback, none at all.
+    for host in [
+        "evil.example".to_string(),
+        format!("evil.example:{port}"),
+        format!("localhost.evil.example:{port}"),
+        format!("127.0.0.1.evil.example:{port}"),
+        format!("evillocalhost:{port}"),
+        format!("host.docker.internal.evil.example:{port}"),
+        format!("10.0.0.1:{port}"),
+        format!("0.0.0.0:{port}"),
+        format!("[::2]:{port}"),
+        format!("[2001:db8::1]:{port}"),
+        String::new(),
+    ] {
+        let headers = fields(&[("Host", &host)]);
+        for line in [
+            "GET / HTTP/1.1",
+            "GET /api/runs HTTP/1.1",
+            "GET /api/info HTTP/1.1",
+        ] {
+            let (code, body) = ask(url, line, &headers, "");
+            assert_eq!(code, 403, "{line}, Host {host:?}: {body}");
+            assert!(body.contains("--allow-host"), "{body}");
+        }
+        let (code, body) = ask(url, create, &headers, CONFIG);
+        assert_eq!(code, 403, "POST, Host {host:?}: {body}");
+        nothing_created(&host);
+    }
+    // A target in absolute form names the server itself, whatever Host says (RFC 9112).
+    let (code, _) = ask(
+        url,
+        "GET http://evil.example/api/runs HTTP/1.1",
+        &fields(&[("Host", &ours)]),
+        "",
+    );
+    assert_eq!(code, 403);
+    let (code, body) = ask(
+        url,
+        &format!("GET http://{ours}/api/runs HTTP/1.1"),
+        &fields(&[("Host", "evil.example")]),
+        "",
+    );
+    assert_eq!((code, body.as_str()), (200, "[]"));
+
+    // Not a host at all, two of them, or none in HTTP/1.1: a bad request.
+    for host in [
+        format!("localhost:{port}:{port}"),
+        format!("me@localhost:{port}"),
+        format!("localhost:{port}/api"),
+        "localhost:http".to_string(),
+        "localhost:65536".to_string(),
+        "[::1".to_string(),
+        "[v1.fe80]".to_string(),
+        "local host".to_string(),
+        "local%6".to_string(),
+    ] {
+        let (code, body) = ask(
+            url,
+            "GET /api/runs HTTP/1.1",
+            &fields(&[("Host", &host)]),
+            "",
+        );
+        assert_eq!(code, 400, "Host {host:?}: {body}");
+    }
+    for headers in [
+        fields(&[("Host", &ours), ("Host", &ours)]),
+        fields(&[("Host", &ours), ("host", "evil.example")]),
+        vec![],
+    ] {
+        let (code, body) = ask(url, "GET /api/runs HTTP/1.1", &headers, "");
+        assert_eq!(code, 400, "{headers:?}: {body}");
+        let (code, _) = ask(url, create, &headers, CONFIG);
+        assert_eq!(code, 400, "{headers:?}");
+    }
+    nothing_created("bad Hosts");
+    // HTTP/1.0 had no Host, and a browser always sends one: answered.
+    let (code, body) = ask(url, "GET /api/runs HTTP/1.0", &[], "");
+    assert_eq!((code, body.as_str()), (200, "[]"));
+
+    // The names it is reached by, in any case, with a trailing dot, at any port or none.
+    for host in [
+        ours.clone(),
+        format!("localhost:{port}"),
+        "localhost".to_string(),
+        "localhost:".to_string(),
+        format!("LocalHost:{port}"),
+        format!("localhost.:{port}"),
+        format!("runs.localhost:{port}"),
+        format!("127.0.0.2:{port}"),
+        format!("[::1]:{port}"),
+        "[0:0:0:0:0:0:0:1]".to_string(),
+        format!("[::FFFF:127.0.0.1]:{port}"),
+        format!("host.docker.internal:{port}"),
+        "HOST.DOCKER.INTERNAL.:8089".to_string(),
+    ] {
+        let (code, body) = ask(
+            url,
+            "GET /api/runs HTTP/1.1",
+            &fields(&[("Host", &host)]),
+            "",
+        );
+        assert_eq!((code, body.as_str()), (200, "[]"), "Host {host:?}");
+        let (code, _) = ask(url, "GET / HTTP/1.1", &fields(&[("Host", &host)]), "");
+        assert_eq!(code, 200, "Host {host:?}");
+    }
+
+    // A request that changes something, from another site's page: whatever it is, refused,
+    // its body unread. A page served over https, or with no referrer, sends Origin: null.
+    for origin in [
+        "http://evil.example".to_string(),
+        format!("http://evil.example:{port}"),
+        "null".to_string(),
+        format!("http://localhost:{port}"),
+        format!("https://{ours}"),
+        "http://127.0.0.1".to_string(),
+        format!("http://127.0.0.1:{}", port.parse::<u16>().unwrap() ^ 1),
+        format!("http://{ours}/"),
+        format!("http://me@{ours}"),
+        String::new(),
+    ] {
+        let headers = fields(&[("Host", &ours), ("Origin", &origin)]);
+        let (code, body) = ask(url, create, &headers, CONFIG);
+        assert_eq!(code, 403, "Origin {origin:?}: {body}");
+        assert!(body.contains("page"), "{body}");
+    }
+    let two = fields(&[("Host", &ours), ("Origin", &format!("http://{ours}"))])
+        .into_iter()
+        .chain(fields(&[("Origin", "http://evil.example")]))
+        .collect::<Vec<_>>();
+    assert_eq!(ask(url, create, &two, CONFIG).0, 403);
+    nothing_created("foreign Origins");
+
+    // From its own page (the Host as sent, over http, the port 80 when none is said), or from
+    // no page at all: answered.
+    let mut ids = Vec::new();
+    for (host, origin) in [
+        (ours.clone(), Some(format!("http://{ours}"))),
+        (ours.clone(), Some(format!("HTTP://{ours}"))),
+        (
+            format!("localhost:{port}"),
+            Some(format!("http://localhost:{port}")),
+        ),
+        (
+            format!("localhost.:{port}"),
+            Some(format!("http://localhost.:{port}")),
+        ),
+        (
+            "localhost".to_string(),
+            Some("http://localhost:80".to_string()),
+        ),
+        (
+            "localhost:80".to_string(),
+            Some("http://localhost".to_string()),
+        ),
+        (
+            format!("[::1]:{port}"),
+            Some(format!("http://[::1]:{port}")),
+        ),
+        (ours.clone(), None),
+    ] {
+        let mut headers = fields(&[("Host", &host)]);
+        headers.extend(origin.iter().map(|o| format!("Origin: {o}")));
+        let (code, body) = ask(url, create, &headers, CONFIG);
+        assert_eq!(code, 200, "Host {host:?}, Origin {origin:?}: {body}");
+        let status: serde_json::Value = serde_json::from_str(&body).unwrap();
+        ids.push(status["id"].as_str().unwrap().to_string());
+    }
+    assert_eq!(run_dirs(&data), ids.len());
+    // Every method but GET and HEAD is checked: a foreign page can neither upload, nor
+    // delete, nor forget; a GET from one is answered (it can't read it: no CORS header).
+    let id = &ids[0];
+    let evil = fields(&[("Host", &ours), ("Origin", "http://evil.example")]);
+    for line in [
+        format!("PUT /api/runs/{id}/files/model/vp.npy HTTP/1.1"),
+        format!("DELETE /api/runs/{id} HTTP/1.1"),
+        format!("POST /api/runs/{id}/forget HTTP/1.1"),
+        format!("POST /api/runs/{id}/start HTTP/1.1"),
+        format!("OPTIONS /api/runs/{id} HTTP/1.1"),
+    ] {
+        let (code, body) = ask(url, &line, &evil, "x");
+        assert_eq!(code, 403, "{line}: {body}");
+    }
+    assert_eq!(api.call("GET", &format!("runs/{id}")).1["phase"], "created");
+    let answer = raw_request(
+        url,
+        &format!(
+            "GET /api/runs/{id} HTTP/1.1\r\nHost: {ours}\r\nOrigin: http://evil.example\r\n\
+             Connection: close\r\n\r\n"
+        ),
+    );
+    assert!(answer.starts_with("HTTP/1.1 200"), "{answer}");
+    assert!(
+        !answer.to_ascii_lowercase().contains("access-control"),
+        "{answer}"
+    );
+    let own = fields(&[("Host", &ours), ("Origin", &format!("http://{ours}"))]);
+    let (code, body) = ask(
+        url,
+        &format!("POST /api/runs/{id}/forget HTTP/1.1"),
+        &own,
+        "",
+    );
+    assert_eq!(code, 200, "{body}");
+    assert_eq!(run_dirs(&data), ids.len() - 1);
+    drop(server);
+    fs::remove_dir_all(dir).unwrap();
+}
+
+/// A name given to `serve --allow-host` (a proxy's, say) is answered as localhost is, at any
+/// port, in any case, as an address too; another isn't, nor one under it. A port given with
+/// it is refused, since any port is allowed.
+#[test]
+fn names_allowed_by_hand_are_answered() {
+    let dir = scratch("allow-host");
+    let data = dir.join("data");
+    let server = Server::start_with(
+        &data,
+        None,
+        &[
+            "--allow-host",
+            "Runs.Example",
+            "--allow-host",
+            "192.0.2.7",
+            "--allow-host",
+            "2001:db8::7",
+            "--allow-host",
+            "[2001:db8::8]",
+        ],
+    );
+    let url = server.url.as_str();
+    let get = |host: &str| {
+        ask(
+            url,
+            "GET /api/runs HTTP/1.1",
+            &[format!("Host: {host}")],
+            "",
+        )
+        .0
+    };
+    for host in [
+        "runs.example",
+        "runs.example:8088",
+        "RUNS.EXAMPLE.:443",
+        "192.0.2.7:8088",
+        "[2001:db8::7]",
+        "[2001:DB8:0::8]:1",
+        "localhost:8089",
+    ] {
+        assert_eq!(get(host), 200, "Host {host:?}");
+    }
+    for host in [
+        "other.example",
+        "a.runs.example",
+        "192.0.2.8",
+        "[2001:db8::9]",
+    ] {
+        assert_eq!(get(host), 403, "Host {host:?}");
+    }
+    let (code, body) = ask(
+        url,
+        "POST /api/runs?name=proxied.toml HTTP/1.1",
+        &[
+            "Host: runs.example:8088".to_string(),
+            "Origin: http://runs.example:8088".to_string(),
+        ],
+        CONFIG,
+    );
+    assert_eq!(code, 200, "{body}");
+    drop(server);
+    for bad in ["runs.example:8088", "http://runs.example", "a b", ""] {
+        let out = Command::new(BIN)
+            .args([
+                "serve",
+                "--listen",
+                "127.0.0.1:0",
+                "--allow-host",
+                bad,
+                "--data",
+            ])
+            .arg(&data)
+            .output()
+            .unwrap();
+        let said = String::from_utf8_lossy(&out.stderr);
+        assert!(!out.status.success(), "{bad:?}: {said}");
+        assert!(said.contains("--allow-host"), "{bad:?}: {said}");
+    }
+    fs::remove_dir_all(dir).unwrap();
+}
+
+/// A server listening on IPv6's loopback is reached at it (where the machine has one: the
+/// dev container hasn't).
+#[test]
+fn a_server_on_ipv6_loopback_is_reached_there() {
+    if std::net::TcpListener::bind("[::1]:0").is_err() {
+        eprintln!("no IPv6 loopback here: skipped");
+        return;
+    }
+    let dir = scratch("ipv6");
+    let mut child = Command::new(BIN)
+        .args(["serve", "--listen", "[::1]:0", "--data"])
+        .arg(dir.join("data"))
+        .stderr(Stdio::piped())
+        .spawn()
+        .unwrap();
+    let mut line = String::new();
+    BufReader::new(child.stderr.take().unwrap())
+        .read_line(&mut line)
+        .unwrap();
+    // "serving on http://[::1]:PORT: …"
+    let url = line
+        .strip_prefix("serving on ")
+        .and_then(|rest| rest.split_once("]:"))
+        .map(|(host, rest)| format!("{host}]:{}", rest.split(':').next().unwrap()))
+        .unwrap_or_else(|| panic!("the server said {line:?}"));
+    let reply = remote::connect(&url, 0).and_then(|r| r.runs());
+    let _ = child.kill();
+    let _ = child.wait();
+    assert_eq!(reply.unwrap().len(), 0);
+    fs::remove_dir_all(dir).unwrap();
+}
+
 /// What the page does: create a run held at step 0, look at it, run it, pause and resume it,
 /// and pick it up again from another connection; and what a restart leaves.
 #[test]
@@ -954,7 +1343,7 @@ fn runs_nobody_asks_about_are_forgotten_in_their_time() {
     // Half of it, then the rest: tiny_http reads a body under 1 KiB before it hands the
     // request on, so this one is larger.
     let head = format!(
-        "PUT /api/runs/{uploading}/files/model/vp.npy HTTP/1.1\r\nHost: x\r\n\
+        "PUT /api/runs/{uploading}/files/model/vp.npy HTTP/1.1\r\nHost: localhost\r\n\
          Content-Length: 4096\r\n\r\n"
     );
     let slow = std::thread::spawn(move || {
@@ -1058,7 +1447,7 @@ fn deleting_a_run_waits_for_no_upload() {
         let mut stream = TcpStream::connect(address).unwrap();
         write!(
             stream,
-            "PUT /api/runs/{id}/files/model/vp.npy HTTP/1.1\r\nHost: x\r\n\
+            "PUT /api/runs/{id}/files/model/vp.npy HTTP/1.1\r\nHost: localhost\r\n\
              Content-Length: 65536\r\n\r\n"
         )
         .unwrap();

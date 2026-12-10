@@ -12,6 +12,10 @@ no WebAssembly, so Node tests it. The page (`app.js`) draws them with axes and h
 controls. Served by `vibe-rations serve` instead (the `remote-runs` skill), the
 page can also use that server's solver through `remote.js`, which answers the same messages;
 the values come from `src/view.rs` either way, and the page colours them (`field-view.js`).
+remote.js asks the server that served the page only, by relative URLs: the server refuses a
+change whose Origin is another page's, and any request addressed to a name it isn't
+reached by (`server::guard`, the `remote-runs` skill), so the page can't drive a server from
+elsewhere.
 
 The configuration's text (`#editor`) is the source of truth. The **Settings** tab's form
 reads it and writes into it through `web/src/settings.rs` (`toml_edit`, so comments and

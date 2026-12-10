@@ -5,6 +5,9 @@
 //! status and outputs), so finished runs' results outlast the server. `vibe-rations run
 //! --remote` and the web page both use its HTTP API. It listens on localhost only by default:
 //! reach it through an SSH tunnel, which authenticates and encrypts, rather than exposing it.
+//! It answers only requests addressed to a name it is reached by, and of those that change
+//! something only those from its own page or from no page ([`guard`]), so that no other site's
+//! page in the user's browser reaches it.
 //!
 //! A run may also be an inversion of synthetic data (`kind=inversion`, as the web page makes
 //! them): its configuration is the start, with `[inversion]`, and it needs `truth.toml`, the
@@ -82,6 +85,10 @@
 //! ```
 //!
 //! Every request under `/api/runs/ID` counts as one about that run; the list of runs doesn't.
+//! Any request may be refused first: 400 for a Host that isn't one, 403 for one that isn't
+//! this server's or for a change asked by another site's page ([`guard`]).
+
+pub mod guard;
 
 use std::collections::BTreeMap;
 use std::collections::hash_map::RandomState;
@@ -105,6 +112,7 @@ use crate::memory;
 use crate::model::Files;
 use crate::simulation::Simulation;
 use crate::view::{InversionView, Pictures, VOLUME_BLOCKS, View};
+use guard::{Asked, Guard, Host};
 
 /// Where a run is.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -338,6 +346,8 @@ pub struct Options {
     pub log: bool,
     /// How long runs nobody asks about are kept.
     pub forget: Forget,
+    /// Names it is reached by besides localhost's and the address it listens on (a proxy's).
+    pub allow: Vec<Host>,
 }
 
 struct Run {
@@ -516,6 +526,8 @@ struct Server {
     gpus: Arc<GpuSearch>,
     /// How fast the runs it finished went, newest first.
     speeds: Arc<Speeds>,
+    /// The names it is reached by, which a request must be addressed to.
+    guard: Guard,
 }
 
 /// Serves until the process is stopped.
@@ -527,6 +539,13 @@ pub fn serve(opts: Options) -> Result<()> {
         .filter(|r| r.shared().status.phase == Phase::Done)
         .map(|r| r.dir.join("out"));
     let speeds = Arc::new(Speeds::load(&opts.data, done));
+    let http = tiny_http::Server::http(&opts.listen)
+        .map_err(|e| anyhow!("listening on {}: {e}", opts.listen))?;
+    // The address bound, which differs from the one asked for with port 0.
+    let bound = http
+        .server_addr()
+        .to_ip()
+        .map_or(opts.listen.clone(), |a| a.to_string());
     let server = Arc::new(Server {
         runs: Mutex::new(runs),
         speeds,
@@ -537,14 +556,8 @@ pub fn serve(opts: Options) -> Result<()> {
         forget: opts.forget,
         machine: Machine::here(),
         gpus: GpuSearch::start(),
+        guard: Guard::new(&[&opts.listen, &bound], opts.allow),
     });
-    let http = tiny_http::Server::http(&opts.listen)
-        .map_err(|e| anyhow!("listening on {}: {e}", opts.listen))?;
-    // The address bound, which differs from the one asked for with port 0.
-    let bound = http
-        .server_addr()
-        .to_ip()
-        .map_or(opts.listen.clone(), |a| a.to_string());
     eprintln!(
         "serving on http://{bound}: {} run(s) in {}",
         lock(&server.runs).len(),
@@ -844,7 +857,8 @@ enum Reply {
 
 fn handle(server: &Server, mut request: Request) {
     let url = request.url().to_string();
-    let (path, query) = url.split_once('?').unwrap_or((&url, ""));
+    let (addressed, target) = absolute(&url);
+    let (path, query) = target.split_once('?').unwrap_or((target, ""));
     let parts: Vec<String> = path
         .split('/')
         .filter(|p| !p.is_empty())
@@ -857,7 +871,26 @@ fn handle(server: &Server, mut request: Request) {
         Method::Head => Method::Get,
         m => m.clone(),
     };
-    let reply = guarded(|| route(server, &method, &parts, &query, &mut request));
+    // Before anything is read or done: a refused request's body is never read.
+    let fields = |name: &'static str| -> Vec<&str> {
+        request
+            .headers()
+            .iter()
+            .filter(|h| h.field.equiv(name))
+            .map(|h| h.value.as_str())
+            .collect()
+    };
+    let allowed = server.guard.check(&Asked {
+        hosts: fields("Host"),
+        target: addressed,
+        http11: *request.http_version() >= (1, 1),
+        changes: method != Method::Get,
+        origins: fields("Origin"),
+    });
+    let reply = match allowed {
+        Ok(()) => guarded(|| route(server, &method, &parts, &query, &mut request)),
+        Err((code, why)) => Err(Error(code, why.into())),
+    };
     if server.log {
         let code = match &reply {
             Ok(Reply::NotModified(_)) => 304,
@@ -903,6 +936,29 @@ fn handle(server: &Server, mut request: Request) {
             vec![],
         ),
     };
+}
+
+/// The authority of a request target in absolute form (`http://host:port/path?query`, RFC 9112
+/// §3.2.2), which a server must accept, and whose authority, not Host, says where the request
+/// is addressed; and the path and query that follow it (`/` for none). A target in origin form
+/// (`/path?query`, what clients send a server that isn't a proxy) has none and is all path.
+fn absolute(target: &str) -> (Option<&str>, &str) {
+    for scheme in ["http://", "https://"] {
+        let Some(rest) = target
+            .get(..scheme.len())
+            .filter(|s| s.eq_ignore_ascii_case(scheme))
+            .map(|_| &target[scheme.len()..])
+        else {
+            continue;
+        };
+        let end = rest.find(['/', '?']).unwrap_or(rest.len());
+        let path = match &rest[end..] {
+            "" => "/",
+            p => p,
+        };
+        return (Some(&rest[..end]), path);
+    }
+    (None, target)
 }
 
 /// What `f` answers, or a 500 if it panics, so that the client hears why and the server goes on
@@ -1939,6 +1995,21 @@ fn decode(s: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A target in absolute form is the server's authority and a path, which is `/` if it
+    /// says none; one in origin form is all path.
+    #[test]
+    fn splits_a_target_in_absolute_form() {
+        assert_eq!(absolute("/api/runs?x=1"), (None, "/api/runs?x=1"));
+        assert_eq!(absolute("*"), (None, "*"));
+        assert_eq!(
+            absolute("http://localhost:8088/api/runs?x=1"),
+            (Some("localhost:8088"), "/api/runs?x=1")
+        );
+        assert_eq!(absolute("HTTPS://[::1]:1"), (Some("[::1]:1"), "/"));
+        assert_eq!(absolute("http://a?x"), (Some("a"), "?x"));
+        assert_eq!(absolute("http:/a"), (None, "http:/a"));
+    }
 
     #[test]
     fn decodes_percent_escapes() {

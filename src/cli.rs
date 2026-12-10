@@ -8,6 +8,7 @@ use std::path::PathBuf;
 use std::time::Duration;
 
 use crate::gradient::Strategy;
+use crate::server::guard::Host;
 
 /// 3D elastic seismic wave simulator.
 #[derive(Parser)]
@@ -137,6 +138,12 @@ pub struct ServeArgs {
     /// about it. A running run is never forgotten, and a finished one is kept until deleted.
     #[arg(long, value_name = "SECONDS", default_value = "86400", value_parser = seconds)]
     pub forget_paused: Duration,
+    /// Answer requests addressed to this host name or address too, at any port (a proxy's in
+    /// front of it, say), besides localhost, loopback addresses, host.docker.internal and the
+    /// address it listens on; others are refused, so that no other site's page reaches it
+    /// through a name of its own (DNS rebinding). Give it once for each.
+    #[arg(long, value_name = "NAME", value_parser = Host::allowed)]
+    pub allow_host: Vec<Host>,
 }
 
 /// A time in seconds, more than none (fractions too: the tests' times are short).

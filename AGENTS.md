@@ -119,7 +119,9 @@ src/
   section.rs     model files from 2D SEG-Y sections: cell averages, smoothing, extrusion along y
   server.rs      `vibe-rations serve`: runs kept for clients that come and go (and forgotten
                  when nobody asks about them), an HTTP API; plans of what it is sent (POST
-                 /api/plan: TOML, or a form with model files); the machine (GET /api/info)
+                 /api/plan: TOML, or a form with model files); the machine (GET /api/info);
+                 server/guard.rs the requests it answers: addressed to a name it is reached
+                 by (Host), and changes from its own page or none (Origin)
   machine.rs     what the machine is, for a run server's clients: its CPU, cores, threads,
                  memory and kernels (Machine), its GPUs as CUDA and OpenCL list them
                  (GpuSearch: asked once in a thread, CUDA's free memory again when a minute
@@ -183,7 +185,8 @@ tests/           what `cargo test` runs (`just test`): the solver's tests, a bin
                  plans sent as text or a form, refused (400, 413) or large, forgetting,
                  deleting during a stalled upload, a burst of new connections answered at
                  once, a body declared huge and never read, the machine described naming
-                 nobody, finished runs' speeds kept across a restart
+                 nobody, finished runs' speeds kept across a restart, requests for other
+                 names or from other sites refused
   examples.rs    every example sets up without warnings
   common/        closed-form solutions and setup helpers the tests and studies share (`planar`:
                  a 3D configuration cut to 2D along y = 0); report.rs: tables, curves and values
@@ -1288,8 +1291,39 @@ doesn't show.
   a chunk of about 0.1 s at a time; request threads draw pictures between chunks under the
   run's lock. It listens on localhost (0.0.0.0 inside its container, published on the host's
   127.0.0.1): SSH is the security, so never publish it more widely without adding
-  authentication. The page and the CLI share the API; `web/www/remote.js` answers the
-  worker's messages so `app.js` drives either solver the same way. A run the page set up but
+  authentication. **Other sites' pages are refused** (fixed 2026-12-10, `server::guard`;
+  README, "Other sites' pages"): the user's browser was the way round SSH. Any page it had open
+  could send `serve` a simple request (Fetch: a POST of text/plain, no preflight) and create,
+  start or forget runs blind (Barth, Jackson and Mitchell 2008), and a page on a name its owner
+  points at 127.0.0.1 (DNS rebinding, Jackson et al. 2009) was the server's origin to the
+  browser and read everything: in Chromium, a page on another origin created a run with
+  `fetch(…, {mode: "no-cors", method: "POST"})`, and one on a name resolved to 127.0.0.1 read
+  `/api/runs` and a run's configuration. Both show in headers a page can't set (Fetch's
+  forbidden request-headers), checked before routing. **Host** (RFC 9110 §7.2) must be a name
+  the server is reached by: `localhost` and names under it (which no registrar may grant, RFC
+  6761 §6.3), loopback addresses (`::ffff:127.0.0.1` too), `host.docker.internal` (the dev
+  container's way to a tunnel on its host; like an `--allow-host` name, only as safe as the
+  DNS that answers for it on the user's machine), the host `--listen` names and the address
+  bound unless unspecified (0.0.0.0: its clients use some other name), and `--allow-host`
+  names (repeatable; for a proxy someday), at any port;
+  compared as RFC 3986 compares hosts (case, one trailing dot, IPv6 by value; IPv4 dotted
+  decimal only, so `2130706433` is a name and refused). 403 otherwise; 400 for a Host that
+  isn't RFC 3986's `host [":" port]`, for two, and for none in HTTP/1.1 (RFC 9112 §3.2). A
+  request without Host in HTTP/1.0 is answered: browsers always send one, and a program the
+  check can't stop anyway. A target in absolute form (`GET http://host/path`) is addressed by
+  its own authority, Host aside, as RFC 9112 §3.2.2 has a server do, and routed (it was a 404,
+  taken as a page file). **Origin** must be absent (the CLI's ureq, curl, Node's fetch) or the
+  request's own (`http://` and the Host as sent, port 80 if none) on any method but GET and
+  HEAD; `null`, which browsers send for a page over https posting to http or with no
+  referrer, and two Origins, are refused. GETs aren't Origin-checked: another page can send
+  one but not read the answer (no CORS header is sent), and they change nothing but a run's
+  `seen` and whether it is watched. The answer names neither the Host sent nor the names
+  allowed (answers get pasted). It is no authentication: anything that isn't a browser and
+  reaches the port does what it likes. A proxy serving the page over https would need its
+  origin accepted besides, and authentication, before `--allow-host` is enough. A raw request
+  in a test needs `Host: localhost` (three sent `Host: x`). The page and the CLI share the
+  API; `web/www/remote.js` answers the worker's messages so `app.js` drives either solver the
+  same way. A run the page set up but
   never ran is forgotten when replaced or when the page goes, and the server forgets runs
   nobody asks about (the notes above, "The page's runs" and "The server forgets"). After a server restart, finished runs keep their
   results and set-up ones are interrupted (no checkpoints yet), at the step last saved in

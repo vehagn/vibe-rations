@@ -858,6 +858,26 @@ not; a server that lost the file finds them again in its finished runs' outputs.
 remote me@bigbox info` says all of it in words. Nothing in the answer names the machine,
 anyone on it, or a path.
 
+**Other sites' pages.** A page open in your browser can send requests to the server through
+your tunnel too: a POST of plain text, say, which the browser sends anywhere without asking
+the server first (the Fetch standard's "simple" requests), so that the page can create, start
+or forget runs without seeing the answer (cross-site request forgery; Barth, Jackson and
+Mitchell 2008); or, from a name of its own that its owner then points at 127.0.0.1, read every
+answer, results and model files included, which the browser takes for the page's own (DNS
+rebinding; Jackson et al. 2009). So the server answers only requests addressed to a name it is
+reached by, as the browser writes it in the request's Host header (RFC 9110): `localhost` and
+names under it, loopback addresses (`127.0.0.1`, `[::1]`), `host.docker.internal` (the dev
+container's way to a tunnel on its host) and the address it listens on, at any port; another
+name gets a 403, and a Host that isn't one, or two of them, a 400 (RFC 9112). And it takes a
+request that changes something (any but GET and HEAD) only from its own page or from a program:
+one whose Origin header, which browsers send with every such request, names another page, or
+`null` (as a page over https or without a referrer sends), gets a 403. The command line, curl
+and the page served by the server itself are answered as before. A name to reach it by besides
+those, a proxy's in front of it someday, is given with `vibe-rations serve --allow-host NAME`
+(once for each). This keeps other pages out, not people: it is no authentication, and anything
+else that can open a connection to the port can do anything there, so the server still listens
+on localhost only, behind SSH.
+
 **The API** is plain HTTP and JSON (listed in `src/server.rs`): create a run from a
 configuration, upload its model files, start, pause, resume, forget or delete it (pausing a
 paused run, or resuming a running one, answers its status and changes nothing), read its

@@ -172,6 +172,7 @@ fn serve(args: ServeArgs) -> Result<()> {
         log,
         forget_unstarted,
         forget_paused,
+        allow_host,
     } = args;
     server::serve(server::Options {
         listen,
@@ -182,6 +183,7 @@ fn serve(args: ServeArgs) -> Result<()> {
             unstarted: forget_unstarted,
             paused: forget_paused,
         },
+        allow: allow_host,
     })?;
     Ok(())
 }

@@ -52,7 +52,25 @@ fail the same way; a real browser doesn't.
 ## Rules
 
 - **Never expose the server.** No authentication: localhost plus SSH is the security model.
-  Publish the container's port on 127.0.0.1 only. Anything wider needs auth first, and an
+  Publish the container's port on 127.0.0.1 only. What it does check (`server::guard`, before
+  routing) keeps the user's other browser tabs out, not people: it answers only requests
+  addressed (Host, RFC 9110 §7.2; RFC 3986's syntax, compared without case or a trailing
+  dot) to `localhost` or a name under it, a loopback address, `host.docker.internal`, the
+  address `--listen` names, or a name given with `serve --allow-host` (repeatable), at any
+  port, which stops DNS rebinding, a page on the attacker's name pointed at 127.0.0.1 (Jackson
+  et al. 2009); 400 for a Host that isn't one, two, or none in HTTP/1.1 (RFC 9112 §3.2;
+  HTTP/1.0 may leave it out, as no browser does), and a target in absolute form is addressed
+  by its own authority (§3.2.2). And of requests that change something (any method but GET
+  and HEAD) it answers only those with no Origin (the CLI, curl) or its own (`http://` and the
+  Host as sent, port 80 if none), so another site's simple request (Fetch: a POST of
+  text/plain, no preflight) does nothing (Barth, Jackson and Mitchell 2008); `null` is
+  refused. A GET needs only the Host check: another page can't read the answer, as the server
+  sends no CORS header (add none). Anything that isn't a browser and reaches the port can
+  still do anything. The page calls its own server only (relative URLs in remote.js); a page
+  served from elsewhere can't drive one. `tests/remote.rs`'s
+  `requests_for_other_names_or_from_other_sites_are_refused` and
+  `names_allowed_by_hand_are_answered` hold it; a raw request with a made-up Host there
+  needs `Host: localhost`. Anything wider needs auth first, and an
   HTTP proxy in front (for that auth, say) needs tiny_http's request framing made strict
   before it: tiny_http 0.12 reads any `Transfer-Encoding` as chunked (CVE-2026-66752), so a
   proxy that frames by `Content-Length` lets a request be smuggled past it
@@ -226,7 +244,12 @@ fail the same way; a real browser doesn't.
 
 `cargo test --release --test remote` starts real server processes on free ports: remote vs
 local traces, model-file uploads, pause/resume (twice changes nothing), reattach from a
-second connection, deletion, refusals, a restart (a run paused during a chunk found at the
+second connection, deletion, refusals, requests from other names or sites (raw requests: a
+foreign Host on GETs and a POST, 403 and nothing created; a foreign or `null` Origin on
+every method that changes something, 403; its own Origin or none, answered; uppercase,
+trailing dots, IPv6 literals, no port, two Hosts, HTTP/1.0 without one, absolute form),
+`--allow-host`, a server on `[::1]` (skipped where there is no IPv6, as in the dev
+container), a restart (a run paused during a chunk found at the
 step the chunk ended), a 2D run's one-node-thick planes drawn
 while it carries on, plans: sent as text or a form with model files, bad input refused, a
 67 MiB form planned, and a 413 before the body; and forgetting, with times of seconds
