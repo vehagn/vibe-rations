@@ -8,6 +8,8 @@ use std::time::{Instant, SystemTime, UNIX_EPOCH};
 
 use serde::{Deserialize, Serialize};
 
+use crate::gradient::Strategy;
+
 /// The clock, where there is one: none in WebAssembly in a browser, where std's `Instant`
 /// panics. What is timed by it is recorded only where it is.
 pub fn clock() -> Option<Instant> {
@@ -45,6 +47,24 @@ pub const REBUILT: f64 = 1.16;
 /// Rebuilt inside a surface: 24–28% slower than checkpoints (AGENTS.md, Notes, "Rebuilding
 /// inside a surface", layered.toml's gradient).
 pub const INSIDE_A_SURFACE: f64 = 1.25;
+
+/// What a gradient run counts as in forward runs when it records its speed: the middle of
+/// the planner's range for where it ran, [`GPU_GRADIENT_RUNS`] on a GPU (which replays
+/// checkpoints whatever it is asked), [`GRADIENT_RUNS`] on a CPU times what rebuilding the
+/// forward wavefield costs. A profile at the speed so recorded puts the planner's range for
+/// the same run evenly around the time it took.
+pub fn gradient_runs(on_gpu: bool, strategy: &Strategy) -> f64 {
+    let middle = |[low, high]: [f64; 2]| (low + high) / 2.0;
+    if on_gpu {
+        return middle(GPU_GRADIENT_RUNS);
+    }
+    middle(GRADIENT_RUNS)
+        * match strategy {
+            Strategy::Checkpoints { .. } => 1.0,
+            Strategy::Reconstruct { .. } => REBUILT,
+            Strategy::Surface { .. } => INSIDE_A_SURFACE,
+        }
+}
 
 /// How fast a run went: the time it stepped and the work done in it, in forward runs.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -88,6 +108,16 @@ impl Speed {
     }
 }
 
+/// Adds `speed`'s fields to `summary`, a JSON object (gradient.json's, inversion.json's), as
+/// run.json has them beside its own.
+pub fn merge(summary: &mut serde_json::Value, speed: &Speed) {
+    if let (Some(fields), Ok(serde_json::Value::Object(more))) =
+        (summary.as_object_mut(), serde_json::to_value(speed))
+    {
+        fields.extend(more);
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -99,5 +129,22 @@ mod tests {
         assert!(s.threads >= 1 && s.finished > 1_700_000_000, "{s:?}");
         assert_eq!(Speed::new(2.0, 3_000_000, 4.0).mcells_per_second, 6.0);
         assert_eq!(Speed::new(0.0, 3_000_000, 1.0).mcells_per_second, 0.0);
+    }
+
+    /// A gradient counts as the middle of the planner's forward runs for where it ran.
+    #[test]
+    fn counts_a_gradient_as_the_planners_middle() {
+        let checkpoints = Strategy::default();
+        assert_eq!(gradient_runs(false, &checkpoints), 4.75);
+        assert_eq!(gradient_runs(true, &checkpoints), 5.55);
+        let rebuilt = Strategy::Reconstruct { segment: None };
+        assert_eq!(gradient_runs(false, &rebuilt), 4.75 * REBUILT);
+        // A GPU replays checkpoints whatever it is asked.
+        assert_eq!(gradient_runs(true, &rebuilt), 5.55);
+        let surface = Strategy::Surface {
+            segment: None,
+            inset: None,
+        };
+        assert_eq!(gradient_runs(false, &surface), 4.75 * INSIDE_A_SURFACE);
     }
 }

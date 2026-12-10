@@ -127,8 +127,9 @@ src/
   snapshot.rs    sections and volumes during a run
   simulation.rs  a run set up from a configuration; outputs
   speed.rs       how fast a run went (Speed: its stepping's time and Mcell/s, as a machine
-                 profile counts them), which run.json records; no clock in WebAssembly;
-                 a gradient's time in forward runs', which the planner shares
+                 profile counts them), which run.json, gradient.json and inversion.json
+                 record (a gradient as gradient_runs forward runs); no clock in
+                 WebAssembly; a gradient's time in forward runs', which the planner shares
   image.rs, npy.rs
 web/
   src/lib.rs     wasm-bindgen wrappers (Simulator, Inverter) over View and InversionView

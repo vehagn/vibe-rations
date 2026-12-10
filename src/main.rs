@@ -1,5 +1,6 @@
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
+use std::time::Instant;
 
 use anyhow::{Context, Result, ensure};
 use clap::Parser;
@@ -16,6 +17,7 @@ use vibe_rations::npy;
 use vibe_rations::receiver::Receivers;
 use vibe_rations::shots::Worker;
 use vibe_rations::simulation::{self, Simulation};
+use vibe_rations::speed::{self, Speed};
 use vibe_rations::{memory, remote, section, server};
 
 fn main() -> ExitCode {
@@ -574,11 +576,16 @@ fn gradient(args: GradientArgs) -> Result<()> {
     };
     eprintln!("running forward, then the adjoint back with the forward run replayed");
     let adjoint_source = |r: &Receivers| l2_misfit(&r.traces, &data, &weights);
-    let run = if let Some(how) = gpu {
-        gradient_on_gpu(&mut sim, adjoint_source, how)?
+    // The whole gradient, a GPU's opening too: the planner's forward runs a gradient takes
+    // were measured so, from shots each opening the card afresh.
+    let clock = Instant::now();
+    let (run, device) = if let Some(how) = gpu {
+        let (run, device) = gradient_on_gpu(&mut sim, adjoint_source, how)?;
+        (run, Some(device))
     } else {
-        gradient_with(&mut sim, adjoint_source, strategy)?
+        (gradient_with(&mut sim, adjoint_source, strategy)?, None)
     };
+    let seconds = clock.elapsed().as_secs_f64();
     sim.write_outputs(&out)?;
     let shape = sim.solver.grid().shape();
     let [vp, vs, rho] = run.gradient.velocities(sim.solver.model());
@@ -588,14 +595,23 @@ fn gradient(args: GradientArgs) -> Result<()> {
     }
     // What the run held at its peak, with the observed traces: what the plan counts.
     let held = run.memory_bytes + 4 * data.iter().map(Vec::len).sum::<usize>();
-    let summary = serde_json::json!({
+    let info = &sim.info;
+    let cells = sim.solver.grid().interior_len() as u64 * sim.steps as u64;
+    let runs = speed::gradient_runs(device.is_some(), &run.strategy);
+    let mut summary = serde_json::json!({
         "misfit": run.misfit,
         "weights": weights,
         "checkpoint_every": run.checkpoint_every,
         "strategy": run.strategy,
         "memory_bytes": held,
         "receivers_next_to_layers": next_to_layers,
+        "points": info.points,
+        "order": info.order,
+        "kernels": info.kernels,
+        "device": device,
+        "setup_seconds": info.setup_seconds,
     });
+    speed::merge(&mut summary, &Speed::new(seconds, cells, runs));
     std::fs::write(
         out.join("gradient.json"),
         serde_json::to_string_pretty(&summary)? + "\n",
@@ -742,16 +758,21 @@ fn run_on_gpu(_: &mut Simulation, _: &Path, _: Gpu, _: bool, _: bool) -> Result<
     anyhow::bail!(NOT_HERE)
 }
 
-/// The gradient of `sim` on this machine's GPU (`gradient --gpu`), reached as `how` says.
+/// The gradient of `sim` on this machine's GPU (`gradient --gpu`), reached as `how` says,
+/// and the GPU's name.
 #[cfg(unix)]
 fn gradient_on_gpu(
     sim: &mut Simulation,
     adjoint_source: impl FnOnce(&Receivers) -> Result<(f64, Vec<Vec<f32>>)>,
     how: Gpu,
-) -> Result<vibe_rations::gradient::Run> {
+) -> Result<(vibe_rations::gradient::Run, String)> {
     let device = open_gpu(how, fuses(false))?;
-    eprintln!("device    {}", device.name());
-    vibe_rations::cuda::gradient(sim, adjoint_source, None, device)
+    let name = device.name();
+    eprintln!("device    {name}");
+    Ok((
+        vibe_rations::cuda::gradient(sim, adjoint_source, None, device)?,
+        name,
+    ))
 }
 
 #[cfg(not(unix))]
@@ -759,7 +780,7 @@ fn gradient_on_gpu(
     _: &mut Simulation,
     _: impl FnOnce(&Receivers) -> Result<(f64, Vec<Vec<f32>>)>,
     _: Gpu,
-) -> Result<vibe_rations::gradient::Run> {
+) -> Result<(vibe_rations::gradient::Run, String)> {
     anyhow::bail!(NOT_HERE)
 }
 

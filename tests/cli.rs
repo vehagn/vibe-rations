@@ -403,6 +403,12 @@ fn records_its_speed(info: &serde_json::Value, cells: u64, runs: f64) {
     assert!(finished <= now && finished + 3600 > now, "{info}");
 }
 
+/// The steps of the run whose run.json is at `path`.
+fn steps_of(path: &Path) -> u64 {
+    let info: serde_json::Value = serde_json::from_slice(&fs::read(path).unwrap()).unwrap();
+    info["steps"].as_u64().unwrap()
+}
+
 /// Every file under `dir`, by its path from there.
 fn files(dir: &Path) -> Vec<PathBuf> {
     let mut found = Vec::new();
@@ -686,6 +692,18 @@ fn gradient_writes_one_array_per_parameter() {
     // TINY's receivers are clear of the layers.
     assert_eq!(info["receivers_next_to_layers"], 0, "vz is read along z");
     assert!(info["strategy"]["checkpoints"]["every"].is_u64(), "{info}");
+    // How fast it went, counted in forward runs as the planner counts a gradient.
+    let checkpoints = vibe_rations::gradient::Strategy::default();
+    let cells = 24 * 24 * 20 * steps_of(&grad.join("run.json"));
+    let runs = vibe_rations::speed::gradient_runs(false, &checkpoints);
+    records_its_speed(&info, cells, runs);
+    assert!(info["setup_seconds"].as_f64().unwrap() > 0.0, "{info}");
+    assert_eq!(info["order"], 8, "{info}");
+    assert_eq!(info["points"], serde_json::json!([24, 24, 20]), "{info}");
+    assert!(
+        info["kernels"].is_string() && info["device"].is_null(),
+        "{info}"
+    );
     // Rebuilding the forward wavefield backwards instead: the same misfit.
     let rebuilt = dir.join("rebuilt");
     let out = vibe(&[
@@ -706,6 +724,8 @@ fn gradient_writes_one_array_per_parameter() {
         serde_json::from_str(&fs::read_to_string(rebuilt.join("gradient.json")).unwrap()).unwrap();
     assert_eq!(again["misfit"], info["misfit"]);
     assert_eq!(again["strategy"]["reconstruct"]["segment"], 7, "{again}");
+    // Which the planner times at REBUILT times a gradient that replays checkpoints.
+    records_its_speed(&again, cells, runs * vibe_rations::speed::REBUILT);
     // The observed traces must be there, sampled as the receivers record.
     fs::write(&guess, TINY.replace("vp = 2000.0", "vp = 2100.0")).unwrap();
     let out = args(&observed);
@@ -792,6 +812,17 @@ fn invert_writes_the_model_and_its_history() {
     );
     assert!(now < start, "{now} vs {start}");
     assert!(info["memory_bytes"].as_u64().unwrap() > 0, "{info}");
+    // How fast its runs went, in forward runs: the line search's trials, a forward run per
+    // shot each, and a gradient per shot at the start and after the step, rebuilding the
+    // forward wavefield (the default).
+    let trials = iterations[0]["trials"].as_u64().unwrap() as f64;
+    let rebuilt = vibe_rations::gradient::Strategy::Reconstruct { segment: None };
+    let gradient = vibe_rations::speed::gradient_runs(false, &rebuilt);
+    let cells = 24 * 24 * 20 * steps_of(&observed.join("shot-000/run.json"));
+    records_its_speed(&info, cells, 2.0 * trials + 4.0 * gradient);
+    assert!(info["setup_seconds"].as_f64().unwrap() > 0.0, "{info}");
+    assert_eq!(info["order"], 8, "{info}");
+    assert_eq!(info["points"], serde_json::json!([24, 24, 20]), "{info}");
 
     // Spread over a second worker in another process (`vibe-rations worker`), each taking a
     // shot: the model the same bit for bit as on one, both replaying checkpoints.

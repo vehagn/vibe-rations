@@ -92,8 +92,22 @@ In `[output] dir`:
 | `time.npy` | sample times; the first is dt/2 (velocities lag stresses by half a step) |
 | `receivers.csv` | receiver positions, in metres |
 | `run.json` | dt, steps, accuracy figures, warnings; how fast it went: `setup_seconds`, `wall_seconds` (stepping only), `cell_updates` (nodes × steps), `mcells_per_second` (their ratio, in millions: a machine profile's speed at `order`), `threads`, `kernels` |
+| `gradient.json`, `inversion.json` | the same speed fields, the work counted in forward runs (`forward_runs`; see below) |
 | `*_gather.png` | a column per receiver, time down, each trace scaled to its own peak |
 | `snapshots/<field>_<plane><index>_<step>.png` | blue negative, red positive, colour $\propto \sqrt{|u|}$; grey shows the model, darker in the layers |
+
+**Recorded speeds** are in the terms of the Plan tab's machine profiles (`Profile`,
+`estimate_time` in `web/src/settings.rs`): a forward run's Mcell/s at `order`,
+`mcells_per_second` = `forward_runs` × `cell_updates` / `wall_seconds` / 10⁶, where
+`cell_updates` is one forward run's nodes × steps. `wall_seconds` leaves out set-up
+(`setup_seconds`, beside it) and writing outputs: a run's is its stepping, as the progress
+line times it (the server's: its chunks, not its pauses); a gradient's the whole gradient
+(a GPU's opening included). `forward_runs` is 1 for a run; a gradient counts as the middle
+of the planner's range (`speed::gradient_runs`: 4.75 on a CPU, 5.55 on a GPU, ×1.16 rebuilt,
+×1.25 inside a surface); an inversion counts its runs as they happen (forward runs for
+line-search trials and receivers' runs, gradients for each shot at each stage's start and
+step, and for probes), its time its runs' own, their set-ups included. A profile at the
+speed recorded puts `estimate_time`'s range for the same run evenly around the time taken.
 
 Look at the PNGs with your image-reading tool, a mid-run snapshot and the last one at
 least. Check that waves leave through the darker layers without coming back, and that the

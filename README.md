@@ -358,8 +358,26 @@ the L2 misfit, `--balance` weighting each component by its observed energy, and 
   files; approximate inside the absorbing layers
 - `gradient.json`: the misfit, the component weights, the checkpoint interval, the most
   memory the run held (with the observed traces: what `memory --gradient` works out
-  beforehand), and how many receivers sit next to the layers (which makes the gradient
-  approximate: move them further in, as many nodes as the stencil reaches, four at order 8)
+  beforehand), how many receivers sit next to the layers (which makes the gradient
+  approximate: move them further in, as many nodes as the stencil reaches, four at order 8),
+  and how fast it went, as `run.json` says it (below)
+
+**Speeds of gradients and inversions.** `gradient.json` and `inversion.json` record their
+speed as a forward run's, so that it reads as a machine's speed does in the Plan tab: the
+work counted in forward runs as the planner counts it (`forward_runs`), a forward run's cell
+updates (`cell_updates`), their time (`wall_seconds`), and `mcells_per_second` = `forward_runs`
+× `cell_updates` / `wall_seconds`, in millions, at `order`, with `setup_seconds`, `points`,
+`threads`, `kernels`, `device` (none on the CPU) and `finished` beside them. A gradient counts
+as the middle of the planner's range for it: 4.75 forward runs on a CPU (4.5–5.0), 5.55 on a
+GPU (5.0–6.1), times 1.16 rebuilt from the band (`--reconstruct`) or 1.25 inside a surface;
+its time is the whole gradient, from the first forward step to the gradient made, a GPU's
+opening included (as the planner's figures were measured), not the set-up or the outputs.
+An inversion counts its runs as they happen: a forward run for each shot of each line-search
+trial and for each of the receivers' runs (`receiver_runs`), a gradient for each shot at
+each stage's start and after each step, and for each probe (`hessian_probes`); its time is
+its runs' own, each run's set-up included, not its pauses on a server nor the observed
+traces it makes there. A machine profile at the speed recorded puts the planner's range for
+the same run evenly around the time it took (besides what the planner adds for setting up).
 
 The misfit is of the traces as `run` writes them, free of leapfrog's time error by default;
 the gradient takes it back through the transform's transpose. Give the observed and the
@@ -376,7 +394,8 @@ just gradient guess.toml out/observed --balance --out out/gradient
 traces are in `<observed>/shot-NNN/` as `run --shots` writes them (or `<observed>/` itself for
 one source). After every iteration it writes the model, `vp.npy`, `vs.npy` and `rho.npy`
 (shape (nz, ny, nx), ready for `[model.files]`), and `inversion.json`: the settings and each
-iteration's misfit, step and largest change, and the most memory it has held. The time step,
+iteration's misfit, step and largest change, the most memory it has held, and how fast its
+runs went so far ("Speeds of gradients and inversions", above). The time step,
 the layers' damping and the optimised coefficients' band (`optimised_for`) are held at the
 starting model's, so give the observed run the same `[time] dt` (and `pml_vp_max`, and
 `optimised_for` too if the observed traces should come from the same operator); `invert`

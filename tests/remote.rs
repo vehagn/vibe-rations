@@ -1780,6 +1780,17 @@ fn an_inversion_on_the_server_gives_what_one_here_does() {
     let summary: serde_json::Value =
         serde_json::from_str(&fs::read_to_string(out.join("inversion.json")).unwrap()).unwrap();
     assert_eq!(summary["iterations"].as_array().unwrap().len(), 2);
+    // How fast its runs went, as `invert` records it: more than its gradients' worth of
+    // forward runs, at a speed that is their work over its time.
+    let runs = summary["forward_runs"].as_f64().unwrap();
+    let wall = summary["wall_seconds"].as_f64().unwrap();
+    let cells = summary["cell_updates"].as_f64().unwrap();
+    assert!(runs > 4.0 && wall > 0.0 && cells > 0.0, "{summary}");
+    let speed = summary["mcells_per_second"].as_f64().unwrap();
+    assert!(
+        (speed - runs * cells / wall / 1e6).abs() <= 1e-9 * speed,
+        "{summary}"
+    );
 
     // Its pictures, and its true model back; nothing else of the run's.
     let picture = agent
