@@ -382,8 +382,10 @@ just web-e2e       # those, then the page in headless Chromium (about 1.5 min)
   forgotten it answered `forgotten`, and so once a restart interrupted it before it started,
   the server asked to forget it, a Pause queued behind that Run answered as on no run, and
   another page's so interrupted attached with no error and set up again on Run, unasked to
-  be forgotten; on a started run gone, or interrupted, an error; the list's
-  labels (`runLabel`, cut to a width);
+  be forgotten, but not on Pause (its state, the run kept), nor from a status on its way as
+  the page set another up (the new run kept); on a started run gone, or interrupted, an
+  error, the page's own too when another client started it unseen (kept, not forgotten);
+  the list's labels (`runLabel`, cut to a width);
   a run attached results only (progress-only frames, traces from its outputs, no pictures
   asked for), and an inversion so (a note, no `model` asked for, nor when its view changes);
   and `delete` letting the page's run go before it is deleted.

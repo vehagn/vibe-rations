@@ -688,6 +688,72 @@ test("Run on a run started, then interrupted by a restart, says it stopped, and 
   }
 });
 
+test("Run on the run the page set up, started unseen by another client, then interrupted, says it stopped, and keeps it", async () => {
+  const fake = runsServer();
+  try {
+    const { solver, sent, states } = fake.solver();
+    const id = await setUp(solver, sent);
+    // Run by another client, which the page didn't see (it polls no paused run), then
+    // interrupted by a restart: its results so far are on the server, not the page's to
+    // set up again or forget.
+    Object.assign(fake.runs.get(id), { phase: "interrupted", started: true, step: 40, live: false, error: "the server stopped during the run" });
+    solver.postMessage({ type: "run", id: 1 });
+    await until(() => sent.some((m) => m.type === "error"));
+    assert.deepEqual(
+      sent.filter((m) => m.type === "error").map((m) => [m.during, m.message]),
+      [["run", "the server stopped during the run"]],
+    );
+    assert.ok(!states().some((m) => m.forgotten));
+    assert.equal(solver.leave(), false);
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    assert.deepEqual(fake.asked("POST", `/api/runs/${id}/forget`), []);
+  } finally {
+    fake.close();
+  }
+});
+
+test("Pause on the run the page set up, interrupted before anyone started it, is answered with its state, and keeps it", async () => {
+  const fake = runsServer();
+  try {
+    const { solver, sent, states } = fake.solver();
+    const id = await setUp(solver, sent);
+    Object.assign(fake.runs.get(id), { phase: "interrupted", live: false, error: "the server stopped during the run" });
+    // Pause asks to run nothing: the run stays the page's, ready to run, until Run.
+    solver.postMessage({ type: "pause", id: 1 });
+    await until(() => states().some((m) => m.id === 1));
+    assert.deepEqual(states().find((m) => m.id === 1), { type: "state", running: false, done: false, id: 1 });
+    assert.equal(solver.id, id);
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    assert.deepEqual(fake.asked("POST", `/api/runs/${id}/forget`), []);
+    assert.deepEqual(sent.filter((m) => m.type === "error"), []);
+  } finally {
+    fake.close();
+  }
+});
+
+test("Run on the run interrupted, its status on its way as the page sets another up, leaves the new one be", async () => {
+  const fake = runsServer();
+  try {
+    const { solver, sent, states } = fake.solver();
+    const id = await setUp(solver, sent);
+    Object.assign(fake.runs.get(id), { phase: "interrupted", live: false, error: "the server stopped during the run" });
+    let release;
+    fake.holdStatus = new Promise((resolve) => (release = resolve));
+    solver.postMessage({ type: "run", id: 1 });
+    await until(() => fake.asked("GET", `/api/runs/${id}`).length);
+    const again = await setUp(solver, sent);
+    release();
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    // The status speaks of a run the page let go: the one it set up since is its run.
+    assert.equal(solver.id, again);
+    assert.ok(!states().some((m) => m.forgotten));
+    assert.ok(fake.runs.has(again));
+    assert.deepEqual(sent.filter((m) => m.type === "error"), []);
+  } finally {
+    fake.close();
+  }
+});
+
 test("Run on a run started, gone from the server, says so", async () => {
   const fake = runsServer();
   try {
