@@ -68,7 +68,7 @@ Task guides in `.claude/skills/*/SKILL.md`; any agent can read them:
 
 ```
 src/
-  main.rs        the CLI: run [--remote | --shots | --gpu[=cuda|opencl]] [--fma] | plan | check | memory | gradient [--gpu] | invert [--gpu [--cpu]] [--worker CMD] | worker [--gpu] | extrude | serve | remote
+  main.rs        the CLI: run [--remote | --shots | --gpu[=cuda|opencl] | --slabs N] [--fma] | plan | check | memory | gradient [--gpu] | invert [--gpu [--cpu]] [--worker CMD] | worker [--gpu] | extrude | serve | remote
   cli.rs         its arguments (clap's Cli), in the library so the page's commands are
                  checked against the real parser
   adjoint.rs     the adjoint run: residuals back through the forward solver, reversed
@@ -125,6 +125,8 @@ src/
                  the server share it)
   snapshot.rs    sections and volumes during a run
   simulation.rs  a run set up from a configuration; outputs
+  slabs.rs       a run split along x into slabs, a solver each, their halos swapped between
+                 the half steps (`run --slabs`; a prototype of splitting a model over machines)
   image.rs, npy.rs
 web/
   src/lib.rs     wasm-bindgen wrappers (Simulator, Inverter) over View and InversionView
@@ -283,6 +285,27 @@ examples/        annotated configurations; the marmousi2 ones need `just marmous
 
 Decisions and lessons, newest first. Add to them when you learn something the code
 doesn't show.
+
+- **A run split into slabs** (`src/slabs.rs`, `run --slabs N`; the log's "Splitting a run
+  into slabs", 2026-12-10). The first step to splitting one model over GPUs or machines: slabs
+  along x, each a `Solver::slab` over its nodes alone, stepped as threads of one process, the
+  undivided run's state after every step and its traces bit for bit (unit tests in
+  `slabs.rs`, `run_in_slabs_writes_what_run_writes`). What keeps it so: (1) after the
+  velocities' half `step_velocity_with` the slabs swap vx, vy, vz, after the stresses'
+  `step_stress_with` σxx, σxy, σxz, L planes each way: the fields each update differentiates
+  along x. **When an update gains an x-derivative of another field, or a pass between the
+  halves reads across a cut, the swaps must follow**; the tests catch a miss at the first
+  step. (2) The sponge damps the velocities after their swap, so their halo is stale until the
+  next one, which comes before anything reads it. (3) A slab's material comes from its window
+  and the next slab's first plane (`Material::of_first`); the layers' profiles and the
+  sponge's factors depend only on the depth into a layer, so a slab's are the whole's. (4)
+  Interpolation shortens near a grid's end, so near a cut a slab's own weights aren't the
+  whole's: receivers read with the whole grid's (`Sampling`, which holds the point-weight
+  functions the solver delegates to), each term from its slab (`PointOp::weigh`); sources
+  must lie L nodes from a cut, and the cuts move to keep them so. Not yet: snapshots,
+  sources across a cut, gradients, the GPU, a memory plan, other machines. In one process it
+  is slower (three slabs of `layered.toml` 43% on four threads, 39% on one; the swaps 6%),
+  most likely the shorter rows, x being the fastest axis.
 
 - **Threads by the run's size** (decision D13; `threads` in `web/src/lib.rs`,
   `solver::tasks`, `threadsFor` in app.js; the log's "The browser's threads by the run's
