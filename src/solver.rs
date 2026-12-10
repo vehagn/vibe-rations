@@ -1399,6 +1399,20 @@ impl Band {
         }
     }
 
+    /// The values of a record that are velocities, its first ones.
+    pub fn velocity_len(&self) -> usize {
+        3 * self.shell_len
+    }
+
+    /// Each value of a record, in its order: the array and the padded index it is read from
+    /// (what a GPU saves and restores, [`crate::cuda`]).
+    pub fn positions(&self) -> impl Iterator<Item = (Field, usize)> + '_ {
+        self.arrays().flat_map(|(f, runs)| {
+            runs.iter()
+                .flat_map(move |&(start, n)| (start..start + n).map(move |i| (f, i)))
+        })
+    }
+
     /// Each array and its runs, in the order of a record ([`Field::ALL`]'s): the velocities
     /// on the shell, then each stress on its faces.
     fn arrays(&self) -> impl Iterator<Item = (Field, &[(usize, usize)])> {

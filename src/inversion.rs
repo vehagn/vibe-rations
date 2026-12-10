@@ -547,10 +547,10 @@ pub enum Compute {
     #[default]
     Cpu,
     /// A device that each run opens afresh (crate::cuda), such as a GPU: its gradient runs
-    /// replay checkpoints whatever `reconstruct` says, and every run is the CPU's bit for
-    /// bit unless the device fuses products into sums. That includes the Hessian's probes and
-    /// its products, Gauss–Newton's and the full one's; the receivers' runs still step on the
-    /// CPU.
+    /// replay checkpoints unless `reconstruct = true` is written, and every run is the CPU's
+    /// bit for bit unless the device fuses products into sums. That includes the Hessian's
+    /// probes and its products, Gauss–Newton's and the full one's, which replay checkpoints
+    /// whatever `reconstruct` says; the receivers' runs still step on the CPU.
     #[cfg(unix)]
     Device(fn() -> Result<Box<dyn crate::cuda::Device>>),
 }
@@ -1066,10 +1066,13 @@ impl Inversion {
         })
     }
 
-    /// How a gradient run gets each shot's forward wavefield back (`[inversion] reconstruct`;
-    /// on a device or spread over workers, always from checkpoints).
+    /// How a gradient run gets each shot's forward wavefield back (`[inversion] reconstruct`:
+    /// left out, rebuilt from the band alone on the CPU and replayed from checkpoints on a
+    /// device or spread over workers). Every worker takes the same, so their gradients are
+    /// alike bit for bit.
     pub fn strategy(&self) -> Strategy {
-        if self.settings.reconstruct && self.device.is_none() && self.others.is_empty() {
+        let alone = self.device.is_none() && self.others.is_empty();
+        if self.settings.reconstructs(alone) {
             Strategy::Reconstruct { segment: None }
         } else {
             Strategy::default()
@@ -2640,8 +2643,9 @@ mod tests {
     /// On a device the inversion takes the CPU's steps bit for bit: the misfits, the
     /// gradients and the models, here on the GPU's kernels run by this CPU and, where there
     /// is one, by an OpenCL driver, with water so the free surface, the fluid and the sponge
-    /// all act. On a device the gradient runs replay checkpoints even where `reconstruct`
-    /// asks to rebuild.
+    /// all act. On a device the gradient runs replay checkpoints unless `reconstruct = true`
+    /// is written, and then they rebuild from the band as the CPU's do by default, bit for
+    /// bit.
     #[cfg(unix)]
     #[test]
     fn an_inversion_on_the_kernels_is_the_cpus_bit_for_bit() {
@@ -2690,6 +2694,13 @@ mod tests {
         assert!(misfits[2] < misfits[0], "{misfits:?}");
         assert_eq!(misfits, misfits_d);
         assert!(g == g_d && vp == vp_d && vs == vs_d);
+        let (rebuilt, misfits_r, g_r, vp_r, vs_r) = run(Compute::Cpu, "");
+        let (rebuilt_d, misfits_rd, g_rd, vp_rd, vs_rd) =
+            run(Compute::Device(host), "reconstruct = true");
+        assert_eq!(rebuilt, Strategy::Reconstruct { segment: None });
+        assert_eq!(rebuilt_d, rebuilt);
+        assert_eq!(misfits_r, misfits_rd);
+        assert!(g_r == g_rd && vp_r == vp_rd && vs_r == vs_rd);
         // And through an OpenCL driver, where one computes in double precision.
         fn opencl() -> Result<Box<dyn crate::cuda::Device>> {
             Ok(Box::new(crate::cuda::OpenCl::open_any()?))
@@ -3212,7 +3223,7 @@ mod tests {
         let asymmetry = (a - b).abs() / (uu * vv).sqrt();
         assert!(asymmetry < 1e-6, "{a} against {b}: {asymmetry}");
         let mut settings = cfg.inversion.clone().unwrap();
-        settings.reconstruct = true;
+        settings.reconstruct = Some(true);
         let rebuilding = Inversion::new(
             &cfg,
             start(&cfg),

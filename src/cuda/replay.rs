@@ -6,13 +6,19 @@
 //! replay (the host keeps them, since the device has less memory); the traces once, for the
 //! misfit; the residuals once, as the adjoint's sources; and the sums at the end. A segment's
 //! velocities, both runs and the sums stay on the device.
+//!
+//! Or [`crate::gradient::gradient_with`]'s rebuild from the band ([`rebuild`]): the forward
+//! run taken back a step at a time from the band's records, which cross a record a step,
+//! down when saved and up when taken back, and stay on the host with the checkpoints. The
+//! device then holds one copy of the velocities where a replay holds a segment's.
 
-use anyhow::{Result, ensure};
+use anyhow::{Result, bail, ensure};
 
 use super::{Args, Device, GpuSolver, Kernel, LINE, Shared, bytes, bytes_mut};
 use crate::adjoint::Adjoint;
 use crate::gradient::{
-    PressureResiduals, Run, Strategy, Sums, checkpoint_interval, residuals_of, to_nodes,
+    PressureResiduals, Run, Strategy, Sums, checkpoint_interval, reconstruction_segment,
+    residuals_of, to_nodes,
 };
 use crate::receiver::Receivers;
 use crate::replay::{self, Correlate};
@@ -34,6 +40,132 @@ pub fn gradient<D: Device>(
 ) -> Result<Run> {
     let replayed = replay(sim, adjoint_source, checkpoint_every, device, &[])?;
     Ok(replayed.run)
+}
+
+/// [`crate::gradient::gradient_with`] on `device`: the forward wavefield replayed from
+/// checkpoints ([`gradient`]) or rebuilt backwards from the band ([`Strategy::Reconstruct`]),
+/// the CPU's results bit for bit either way. Rebuilding inside a surface is the CPU's alone.
+pub fn gradient_with<D: Device>(
+    sim: &mut Simulation,
+    adjoint_source: impl FnOnce(&Receivers) -> Result<(f64, Vec<Vec<f32>>)>,
+    strategy: Strategy,
+    device: D,
+) -> Result<Run> {
+    match strategy {
+        Strategy::Checkpoints { every } => gradient(sim, adjoint_source, every, device),
+        Strategy::Reconstruct { segment } => rebuild(sim, adjoint_source, segment, device),
+        Strategy::Surface { .. } => {
+            bail!("a GPU doesn't rebuild the wavefield inside a surface; the CPU does")
+        }
+    }
+}
+
+/// The rebuild from the band on `device`, in the CPU's segments and order
+/// ([`crate::gradient::gradient_with`] with [`Strategy::Reconstruct`]), so with its bits:
+/// forward with a checkpoint at the start of every segment but the last, whose band is saved
+/// on the way; then back a segment at a time, each but the last replayed from its checkpoint
+/// to save its band, its steps taken back from the band's records
+/// ([`GpuSolver::step_back`]) as the adjoint run steps back beside them.
+fn rebuild<D: Device>(
+    sim: &mut Simulation,
+    adjoint_source: impl FnOnce(&Receivers) -> Result<(f64, Vec<Vec<f32>>)>,
+    segment: Option<usize>,
+    device: D,
+) -> Result<Run> {
+    ensure!(sim.solver.step == 0, "the forward run must start at rest");
+    ensure!(
+        device.doubles(),
+        "{} has no double precision, in which a gradient's correlations are summed: it steps \
+         forward runs only",
+        device.name()
+    );
+    let steps = sim.steps;
+    let band = sim.band();
+    let blen = band.len();
+    let every = reconstruction_segment(
+        steps,
+        sim.solver.state_bytes() as u64,
+        4 * blen as u64,
+        segment,
+    );
+    let segments = steps.div_ceil(every);
+    // The last segment needs no checkpoint: its band is saved on the way forward.
+    let last = segments.saturating_sub(1) * every;
+    let device = Shared::new(device);
+    let g = sim.solver.grid();
+    let len = g.padded_len();
+
+    let mut forward = GpuSolver::new(device.clone(), &sim.solver)?;
+    forward.attach(&sim.sources, steps, &sim.receivers)?;
+    let on_device = forward.band(&band)?;
+    let mut records = vec![0.0f32; every * blen];
+    let mut checkpoints: Vec<State> = Vec::with_capacity(segments);
+    for n in 0..steps {
+        if n.is_multiple_of(every) && n < last {
+            checkpoints.push(replay::Forward::checkpoint(&mut forward, sim)?);
+        }
+        if n >= last {
+            let r = (n - last) * blen;
+            forward.save_band(&on_device, &mut records[r..r + blen])?;
+        }
+        replay::Forward::advance(&mut forward, sim, n)?;
+        if (n.is_multiple_of(100) || n + 1 == steps) && !forward.peak_velocity()?.is_finite() {
+            bail!("the forward wavefield blew up by step {}", n + 1);
+        }
+    }
+    forward.fetch(&mut sim.receivers)?;
+    forward.download(&mut sim.solver)?;
+    let (misfit, residuals) = residuals_of(sim, adjoint_source)?;
+    let pressure = PressureResiduals::new(sim, &residuals);
+    let back = adjoint_run(&device, &Adjoint::new(sim, residuals)?, steps)?;
+    // One slot: the velocities after the step being taken back.
+    let mut c = Correlations::new(device, back, pressure, steps, 1, len, g.interior_len())?;
+    c.add_pressure(steps)?;
+    let after = c.segment[0];
+    for s in (0..segments).rev() {
+        let start = s * every;
+        let end = (start + every).min(steps);
+        if start < last {
+            // Replay the segment for its band; it ends where the next one started.
+            forward.upload_state(&checkpoints[s])?;
+            for n in start..end {
+                let r = (n - start) * blen;
+                forward.save_band(&on_device, &mut records[r..r + blen])?;
+                forward.step()?;
+            }
+        }
+        for n in (start..end).rev() {
+            c.keep_slot(&forward, 0)?;
+            let r = (n - start) * blen;
+            forward.step_back(&on_device, &records[r..r + blen])?;
+            replay::gradient_step(&mut c, &forward, n, forward.velocities(), after)?;
+        }
+        ensure!(
+            c.back.peak_velocity()?.is_finite(),
+            "the adjoint wavefield blew up"
+        );
+    }
+    // As on the CPU, the solver holds the state rebuilt before the first step.
+    forward.download(&mut sim.solver)?;
+    let (sums, illumination) = c.finish()?;
+    // On the host: the run, the checkpoints, the band's records and runs, and the sums.
+    let held: usize = checkpoints.iter().map(State::memory_bytes).sum();
+    let memory_bytes = sim.memory_bytes()
+        + held
+        + 4 * records.len()
+        + band.memory_bytes()
+        + 64 * len
+        + 8 * illumination.len();
+    Ok(Run {
+        gradient: to_nodes(&sim.solver, &sums),
+        misfit,
+        checkpoint_every: every,
+        memory_bytes,
+        illumination,
+        strategy: Strategy::Reconstruct {
+            segment: Some(every),
+        },
+    })
 }
 
 /// What [`replay`] leaves besides the gradient run.
@@ -85,7 +217,8 @@ pub(super) fn replay<D: Device>(
     let pressure = PressureResiduals::new(sim, &residuals);
     // The adjoint run, from the state Adjoint::new starts it in.
     let back = adjoint_run(&device, &Adjoint::new(sim, residuals)?, steps)?;
-    let mut c = Correlations::new(device, back, pressure, steps, every, len, g.interior_len())?;
+    let slots = every + 1;
+    let mut c = Correlations::new(device, back, pressure, steps, slots, len, g.interior_len())?;
     c.add_pressure(steps)?;
     c.keeper = Keeper::new(&mut c.device, points, steps)?;
     let mut segments = Segments { forward, c };
@@ -272,7 +405,8 @@ impl<D: Device> replay::Back for Segments<D> {
     }
 
     fn step_back(&mut self, _: &Simulation, n: usize, before: usize) -> Result<()> {
-        replay::gradient_step(&mut self.c, &self.forward, n, before, before + 1)
+        let (before, after) = (self.c.segment[before], self.c.segment[before + 1]);
+        replay::gradient_step(&mut self.c, &self.forward, n, before, after)
     }
 
     fn finite(&mut self) -> Result<bool> {
@@ -306,7 +440,8 @@ struct Correlations<D: Device> {
     back: GpuSolver<Shared<D>>,
     /// What the kernels read: the adjoint run's arguments with these arrays.
     args: Args,
-    /// The forward velocities before the segment's first step and after each of its steps.
+    /// Slots for the forward velocities: a replayed segment's before its first step and
+    /// after each of its steps, or a rebuilt step's after it.
     segment: Vec<[u64; 3]>,
     /// The forward strain rate and the adjoint strain.
     strain: [u64; 6],
@@ -328,11 +463,11 @@ impl<D: Device> Correlations<D> {
         back: GpuSolver<Shared<D>>,
         pressure: PressureResiduals,
         steps: usize,
-        every: usize,
+        slots: usize,
         len: usize,
         interior: usize,
     ) -> Result<Self> {
-        let need = 4 * (12 + 3 * (every + 1)) * len + 64 * len + 8 * interior;
+        let need = 4 * (12 + 3 * slots) * len + 64 * len + 8 * interior;
         if let Some(free) = device.free_bytes()? {
             ensure!(
                 need <= free,
@@ -352,7 +487,7 @@ impl<D: Device> Correlations<D> {
         let mut c = Self {
             args,
             back,
-            segment: Vec::with_capacity(every + 1),
+            segment: Vec::with_capacity(slots),
             strain,
             adjoint_strain: strain,
             pressure,
@@ -369,7 +504,7 @@ impl<D: Device> Correlations<D> {
         for a in &mut c.adjoint_strain {
             *a = zeros(&mut c.device, 4 * len)?;
         }
-        for _ in 0..=every {
+        for _ in 0..slots {
             let slot = [(); 3].map(|_| c.device.alloc(4 * len));
             let [x, y, z] = slot;
             c.segment.push([x?, y?, z?]);
@@ -411,11 +546,11 @@ impl<D: Device> Correlations<D> {
 
 impl<D: Device> Correlate for Correlations<D> {
     type Forward = GpuSolver<Shared<D>>;
-    type Velocities<'a> = usize;
+    type Velocities<'a> = [u64; 3];
 
-    fn strain_rate(&mut self, forward: &GpuSolver<Shared<D>>, after: usize) -> Result<()> {
+    fn strain_rate(&mut self, forward: &GpuSolver<Shared<D>>, after: [u64; 3]) -> Result<()> {
         let args = Args {
-            v: self.segment[after],
+            v: after,
             e: self.strain,
             which: 0,
             ..self.args
@@ -428,22 +563,27 @@ impl<D: Device> Correlate for Correlations<D> {
         Ok(self.steps.checked_sub(self.back.step))
     }
 
-    fn correlate(&mut self, _: &GpuSolver<Shared<D>>, before: usize, after: usize) -> Result<()> {
+    fn correlate(
+        &mut self,
+        _: &GpuSolver<Shared<D>>,
+        before: [u64; 3],
+        after: [u64; 3],
+    ) -> Result<()> {
         let args = Args {
             f: self.back.args.f,
             e: self.strain,
-            before: self.segment[before],
-            after: self.segment[after],
+            before,
+            after,
             ..self.args
         };
         sweep(&mut self.device, &self.back, Kernel::Correlate, &args)
     }
 
-    fn keep(&mut self, n: usize, _: usize, after: usize) -> Result<()> {
+    fn keep(&mut self, n: usize, _: [u64; 3], after: [u64; 3]) -> Result<()> {
         let Some(k) = &mut self.keeper else {
             return Ok(());
         };
-        let ([vx, vy, vz], [a, b, d, e, f, h]) = (self.segment[after], self.strain);
+        let ([vx, vy, vz], [a, b, d, e, f, h]) = (after, self.strain);
         k.keep(&mut self.device, n, 0, [vx, vy, vz, a, b, d, e, f, h])?;
         let ([vx, vy, vz, ..], [a, b, d, e, f, h]) = (self.back.args.f, self.adjoint_strain);
         k.keep(&mut self.device, n, 1, [vx, vy, vz, a, b, d, e, f, h])

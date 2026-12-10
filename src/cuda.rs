@@ -19,11 +19,11 @@
 //! NVRTC and launched through the driver's API ([`Cuda`]), for any GPU by its OpenCL driver
 //! ([`OpenCl`]), all found at run time. A build is the same with or without a GPU, and the
 //! same kernels compile for a CPU ([`Host`]), where a test steps them a thread at a time
-//! against the solver. Forward runs ([`run`]), gradients replayed from checkpoints
-//! ([`gradient`], `cuda/replay.rs`) and so inversions, and the Born run and the Hessian's
-//! products and entries between nodes ([`born`], [`hessian_product`], [`hessian_block`],
-//! `cuda/hessian.rs`); rebuilding the forward wavefield and the receivers' runs step on the
-//! CPU.
+//! against the solver. Forward runs ([`run`]), gradients replayed from checkpoints or
+//! rebuilt backwards from the band ([`gradient`], [`gradient_with`], `cuda/replay.rs`) and so
+//! inversions, and the Born run and the Hessian's products and entries between nodes
+//! ([`born`], [`hessian_product`], [`hessian_block`], `cuda/hessian.rs`); rebuilding inside a
+//! surface and the receivers' runs step on the CPU.
 
 use std::cell::RefCell;
 use std::ops::Range;
@@ -37,7 +37,7 @@ use crate::cpml::Stagger;
 use crate::grid::Grid;
 use crate::receiver::Receivers;
 use crate::simulation::{Simulation, human_time};
-use crate::solver::{Field, PointOp, Solver, State};
+use crate::solver::{Band, Field, PointOp, Solver, State};
 use crate::source::Source;
 
 mod driver;
@@ -50,7 +50,7 @@ pub use driver::{Cuda, NVRTC_VARIABLE, compile, nvrtc_found};
 pub use hessian::{born, hessian_block, hessian_product};
 pub use host::Host;
 pub use opencl::{OPENCL_DEVICE_VARIABLE, OPENCL_OPTIONS_VARIABLE, OPENCL_VARIABLE, OpenCl};
-pub use replay::gradient;
+pub use replay::{gradient, gradient_with};
 
 /// The kernels' source: CUDA C and OpenCL C at once, in what they share with C.
 pub const KERNELS: &str = include_str!("cuda/kernels.cu");
@@ -77,10 +77,11 @@ pub enum Kernel {
     ScatterStress,
     ScatterAt,
     CorrelateAt,
+    Place,
 }
 
 impl Kernel {
-    pub const ALL: [Kernel; 15] = [
+    pub const ALL: [Kernel; 16] = [
         Kernel::Velocity,
         Kernel::Stress,
         Kernel::Damp,
@@ -96,6 +97,7 @@ impl Kernel {
         Kernel::ScatterStress,
         Kernel::ScatterAt,
         Kernel::CorrelateAt,
+        Kernel::Place,
     ];
 
     /// Whether it sums in double precision, and so exists only on a device that has it.
@@ -121,6 +123,7 @@ impl Kernel {
             Kernel::ScatterStress => "scatter_stress",
             Kernel::ScatterAt => "scatter_at",
             Kernel::CorrelateAt => "correlate_at",
+            Kernel::Place => "place",
         }
     }
 }
@@ -167,7 +170,7 @@ pub struct Args {
     sources: i32,
     check: i32,
     skip: i32,
-    pad: i32,
+    negate: i32,
     sign: f32,
     c: [[f32; 8]; 3],
 }
@@ -911,6 +914,118 @@ impl<D: Device> GpuSolver<D> {
     pub fn wait(&mut self) -> Result<()> {
         self.device.wait()
     }
+
+    /// `band` on the device: where each value of its records is read from, and room for one
+    /// record, which [`GpuSolver::save_band`] and [`GpuSolver::step_back`] pass through. The
+    /// records themselves stay with the caller.
+    pub fn band(&mut self, band: &Band) -> Result<DeviceBand> {
+        let len = band.len();
+        ensure!(
+            len < i32::MAX as usize,
+            "a band of {len} values is more than the GPU's kernels index"
+        );
+        let (mut field, mut index) = (Vec::with_capacity(len), Vec::with_capacity(len));
+        for (f, i) in band.positions() {
+            field.push(Field::ALL.iter().position(|&g| g == f).expect("a field") as i32);
+            index.push(i as i32);
+        }
+        Ok(DeviceBand {
+            field: self.put(&field)?,
+            index: self.put(&index)?,
+            record: self.reserve(4 * len)?,
+            len,
+            velocities: band.velocity_len(),
+        })
+    }
+
+    /// Copies the band of the state held into `record`, one of `band`'s records
+    /// ([`Band::save`]).
+    pub fn save_band(&mut self, band: &DeviceBand, record: &mut [f32]) -> Result<()> {
+        ensure!(record.len() == band.len, "another band's record");
+        if band.len == 0 {
+            return Ok(());
+        }
+        let args = Args {
+            term_field: band.field,
+            term_index: band.index,
+            gathered: band.record,
+            from: 0,
+            to: band.len as i32,
+            row: 0,
+            ..self.args
+        };
+        let grid = [(band.len as u32).div_ceil(LINE), 1, 1];
+        self.device
+            .launch(Kernel::Gather, grid, [LINE, 1, 1], &args)?;
+        self.device.download(band.record, bytes_mut(record))
+    }
+
+    /// Takes the last step back inside `band` ([`Solver::step_back_with`], in its order) from
+    /// `before`, the band's record of the state before that step, withdrawing what the
+    /// attached sources added during it ([`Source::withdraw`]). The layers' memory is left as
+    /// it was, so upload a [`State`] before stepping forward again.
+    pub fn step_back(&mut self, band: &DeviceBand, before: &[f32]) -> Result<()> {
+        ensure!(self.step > 0, "no step to take back");
+        ensure!(before.len() == band.len, "another band's record");
+        if band.len > 0 {
+            self.device.upload(band.record, bytes(before))?;
+        }
+        self.step -= 1;
+        let kept = self.args;
+        // The increments subtracted, the layers' memory left alone, the sources withdrawn.
+        (self.args.sign, self.args.layers, self.args.negate) = (-1.0, 0, 1);
+        let back = self.undo(band);
+        (self.args.sign, self.args.layers, self.args.negate) =
+            (kept.sign, kept.layers, kept.negate);
+        back
+    }
+
+    /// [`GpuSolver::step_back`]'s operations, with its arguments set.
+    fn undo(&mut self, band: &DeviceBand) -> Result<()> {
+        self.inject(self.moments.clone())?;
+        self.sweep(Kernel::Stress)?;
+        self.place(band, band.velocities..band.len)?;
+        if self.free_surface {
+            self.mirror(1, -1.0)?;
+        }
+        self.inject(self.forces.clone())?;
+        self.sweep(Kernel::Velocity)?;
+        self.place(band, 0..band.velocities)?;
+        if self.free_surface {
+            self.mirror(0, 1.0)?;
+        }
+        Ok(())
+    }
+
+    /// Puts the values `terms` of the record on the device back where `band` read them.
+    fn place(&mut self, band: &DeviceBand, terms: Range<usize>) -> Result<()> {
+        if terms.is_empty() {
+            return Ok(());
+        }
+        let args = Args {
+            term_field: band.field,
+            term_index: band.index,
+            gathered: band.record,
+            from: terms.start as i32,
+            to: terms.end as i32,
+            ..self.args
+        };
+        let grid = [(terms.len() as u32).div_ceil(LINE), 1, 1];
+        self.device.launch(Kernel::Place, grid, [LINE, 1, 1], &args)
+    }
+}
+
+/// A [`Band`] on a device ([`GpuSolver::band`]): where each value of a record is read from,
+/// and one record.
+pub struct DeviceBand {
+    /// Each value's field and padded index.
+    field: u64,
+    index: u64,
+    /// The record passing through.
+    record: u64,
+    /// Values in a record, and those of them that are velocities, its first.
+    len: usize,
+    velocities: usize,
 }
 
 /// The terms of point operators, as the device holds them.
@@ -1479,36 +1594,45 @@ mod tests {
         }
     }
 
-    /// A plan counts what a gradient run holds on the device
-    /// ([`crate::memory::Gradients::gpu_device`]): all of it but the operators' weights (the
+    /// A plan counts what a gradient run holds on the device, replaying checkpoints or
+    /// rebuilding from the band ([`crate::memory::Gradients::gpu_device`],
+    /// [`crate::memory::Gradients::gpu_reconstruct_device`]): all of it but the operators' weights (the
     /// sources' and receivers' in the forward run, the residuals' in the adjoint run and the
     /// pressure residuals' into the adjoint strain), with the receivers' readings at their
     /// most. On the kernels' CPU stand-in, every byte allocated counted; a GPU's driver adds
     /// its own (the context, some 100 MiB), which no plan knows.
     #[test]
     fn a_plan_counts_what_a_gradient_holds_on_the_device() {
+        use crate::gradient::Strategy;
         use std::sync::{Arc, atomic::AtomicUsize};
         for (name, text) in CASES {
             let cfg = Config::from_toml(text).unwrap();
             let planned = crate::memory::preview(&cfg, crate::model::Files::Dir(Path::new(".")))
                 .unwrap()
                 .memory
-                .gradient
-                .gpu_device;
+                .gradient;
             let (weights, readings) = unplanned_gradient_bytes(&simulation(text));
-            let bytes = Arc::new(AtomicUsize::new(0));
-            let device = Counting {
-                device: Host::build().unwrap(),
-                bytes: bytes.clone(),
-            };
-            let mut sim = simulation(text);
-            gradient(&mut sim, no_data, None, device).unwrap();
-            let held = bytes.load(std::sync::atomic::Ordering::Relaxed);
-            assert_eq!(
-                held - weights - readings + GATHERED_BYTES,
-                planned as usize,
-                "{name}"
-            );
+            for (strategy, planned) in [
+                (Strategy::default(), planned.gpu_device),
+                (
+                    Strategy::Reconstruct { segment: None },
+                    planned.gpu_reconstruct_device,
+                ),
+            ] {
+                let bytes = Arc::new(AtomicUsize::new(0));
+                let device = Counting {
+                    device: Host::build().unwrap(),
+                    bytes: bytes.clone(),
+                };
+                let mut sim = simulation(text);
+                gradient_with(&mut sim, no_data, strategy, device).unwrap();
+                let held = bytes.load(std::sync::atomic::Ordering::Relaxed);
+                assert_eq!(
+                    held - weights - readings + GATHERED_BYTES,
+                    planned as usize,
+                    "{name}, {strategy:?}"
+                );
+            }
         }
     }
 
@@ -1581,6 +1705,81 @@ mod tests {
             }
             eprintln!("{name} on {}", device.name());
             gradients_alike(name, text, device);
+        }
+    }
+
+    /// A gradient of `text` rebuilt from the band on `device`, in segments of `segment` steps
+    /// (by default those that need least memory), leaves the CPU's rebuilt gradient's bits:
+    /// the gradient, the illumination, the misfit, the traces, and the state rebuilt before
+    /// the first step with the layers' memory the last replay left.
+    fn rebuilt_gradients_alike<D: Device>(
+        name: &str,
+        text: &str,
+        segment: Option<usize>,
+        device: D,
+    ) {
+        let strategy = crate::gradient::Strategy::Reconstruct { segment };
+        let mut cpu = simulation(text);
+        let a = crate::gradient::gradient_with(&mut cpu, no_data, strategy).unwrap();
+        let mut gpu = simulation(text);
+        let on = device.name();
+        let b = gradient_with(&mut gpu, no_data, strategy, device).unwrap();
+        assert_eq!(a.strategy, b.strategy, "{name}: the segments");
+        assert!(
+            a.gradient.mu.iter().any(|&g| g != 0.0),
+            "{name}: nothing to compare"
+        );
+        assert_eq!(a.misfit.to_bits(), b.misfit.to_bits(), "{name}: the misfit");
+        let parts = [
+            ("ρ", &a.gradient.rho, &b.gradient.rho),
+            ("λ", &a.gradient.lambda, &b.gradient.lambda),
+            ("μ", &a.gradient.mu, &b.gradient.mu),
+            ("the illumination", &a.illumination, &b.illumination),
+        ];
+        for (what, x, y) in parts {
+            let differ = x.iter().zip(y).filter(|(p, q)| p.to_bits() != q.to_bits());
+            assert!(
+                x.len() == y.len() && differ.count() == 0,
+                "{name}, {what}: values differ on {on}"
+            );
+        }
+        for ((what, x), (_, y)) in bits(&cpu).into_iter().zip(bits(&gpu)) {
+            assert!(x == y, "{name}, {what}: differs on {on}");
+        }
+    }
+
+    /// The same cases rebuilt from the band on the kernels: in one segment, saved on the way
+    /// forward; in segments of 7 steps, each but the last replayed from a checkpoint; and in
+    /// the segments that need least memory.
+    #[test]
+    fn a_rebuilt_gradient_on_the_kernels_is_the_solvers_bit_for_bit() {
+        for (name, text) in CASES {
+            for segment in [Some(usize::MAX), Some(7), None] {
+                rebuilt_gradients_alike(name, text, segment, Host::build().unwrap());
+            }
+        }
+    }
+
+    /// A GPU, where there is one, rebuilds the CPU's gradients too.
+    #[test]
+    fn a_gpu_rebuilds_the_solvers_gradient_bit_for_bit() {
+        for (name, text) in CASES {
+            let Some(device) = gpu() else { return };
+            eprintln!("{name} on {}", device.name());
+            rebuilt_gradients_alike(name, text, Some(7), device);
+        }
+    }
+
+    /// And an OpenCL device that computes in double precision.
+    #[test]
+    fn an_opencl_device_rebuilds_the_solvers_gradient_bit_for_bit() {
+        for (name, text) in CASES {
+            let Some(device) = opencl() else { return };
+            if !device.doubles() || !device.exact() {
+                return eprintln!("{} can't make the solver's bits, skipped", device.name());
+            }
+            eprintln!("{name} on {}", device.name());
+            rebuilt_gradients_alike(name, text, Some(7), device);
         }
     }
 
