@@ -634,6 +634,34 @@ test("Run, then Pause before Run's answer, on the run set up again: Run answered
   }
 });
 
+test("another page's run, interrupted before anyone started it, attaches as not started, and Run sets it up again here, leaving it be", async () => {
+  const fake = runsServer();
+  try {
+    const { solver, sent, states } = fake.solver();
+    fake.runs.set("theirs", {
+      ...{ id: "theirs", name: "explosion.toml", kind: "forward", phase: "interrupted", step: 0, total_steps: 100, time: 0, speed: 0 },
+      ...{ needs: [], info: { steps: 100 }, live: false, started: false, error: "the server stopped during the run" },
+    });
+    solver.postMessage({ type: "attach", id: "theirs" });
+    await until(() => states().length);
+    // It never ran, so nothing stopped: as the list says, "not started".
+    assert.deepEqual(states(), [{ type: "state", running: false, done: false }]);
+    assert.deepEqual(sent.filter((m) => m.type === "error"), []);
+    solver.postMessage({ type: "run", id: 1 });
+    await until(() => states().some((m) => m.id === 1));
+    assert.deepEqual(states().find((m) => m.id === 1), { type: "state", running: false, id: 1, forgotten: true });
+    assert.deepEqual(sent.filter((m) => m.type === "error"), []);
+    // Set up again as this page's run; the other page's is that page's to forget, or the
+    // server's in its time.
+    await setUp(solver, sent);
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    assert.deepEqual(fake.asked("POST", "/api/runs/theirs/forget"), []);
+    assert.ok(fake.runs.has("theirs"));
+  } finally {
+    fake.close();
+  }
+});
+
 test("Run on a run started, then interrupted by a restart, says it stopped, and keeps it", async () => {
   const fake = runsServer();
   try {

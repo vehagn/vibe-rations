@@ -762,7 +762,9 @@ configuration, never started, goes with the page: closing it, or setting another
 configuration up, has the server forget that run (and only if nobody has started it); a page
 the browser brings back (its back-forward cache) sets it up again, and so does Run once the
 server has forgotten it after an hour without a word about it, or once a restart of the
-server has interrupted it (it is then forgotten), which then runs it. When
+server has interrupted it (it is then forgotten), which then runs it. Run does the same on
+another page's run that a restart interrupted before it started, attached from the list,
+leaving that run to its page. When
 the connection drops, the page says "Reconnecting…" and picks the run up again once the
 server answers. The memory line shows what the run needs there, planned on the
 page (model files included), against what the server has available. Turning **Live pictures** off leaves progress only: the page asks

@@ -337,7 +337,11 @@ doesn't show.
   restart, isn't called "results only" (`web/e2e/runs.test.mjs` labels every kind, phase and
   hold). One a restart interrupted before anyone started it has no results and no files: it
   reads "not started", as before, with nothing under the list (it read "interrupted", over
-  "Results only: …" and "Outputs: 0 files, 0 B").
+  "Results only: …" and "Outputs: 0 files, 0 B"). Another page that attaches it from the
+  list shows it as not started too, ready to run with no error, and Run there sets its
+  configuration up again as that page's own run, leaving the run interrupted to the page that
+  set it up, or to the server in its time (attaching it said "The run stopped: the server
+  stopped during the run", under a list that said "not started", and so did each Run).
 - **The server forgets runs nobody asks about** (M6, 2026-12-09; decision D7, the
   maintainer's; the `remote-runs` skill). Every visit to a page served by `vibe-rations
   serve` left a run set up paused on the server for good. Now a run never started (created,

@@ -334,6 +334,45 @@ test("Run, then Pause before Run's answer, on the run a restart interrupted befo
   }),
 );
 
+test("another page's run, interrupted by a restart before it started, attaches as not started, and Run sets it up again there", SLOW, () =>
+  afterRestart("runs-interrupted-attached", async (page, run, base) => {
+    // A second page, which sets its own run up, then attaches the first page's from the list.
+    const allow = /409\b.*\/api\/runs\/[^/\s]+\/resume\)?$/;
+    const { page: other, context, errors } = await lib.openPage(browser, base, { query: "?example=explosion", allow });
+    try {
+      await lib.waitReady(other);
+      const list = await listed(other, run.id);
+      assert.equal(new Map(list.options).get(run.id), "explosion · not started");
+      let mark = await lib.statusMark(other);
+      await other.selectOption("#server-runs", run.id);
+      // It never ran, so nothing stopped: no error, and nothing under the list.
+      await lib.waitStatus(other, "Ready to run", { since: mark });
+      assert.deepEqual(await lib.shownErrors(other), []);
+      assert.ok(await other.isHidden("#server-run"));
+      await other.click("#tab-run");
+      mark = await lib.statusMark(other);
+      await other.click("#run");
+      await lib.waitStatus(other, "Done", { since: mark });
+      const statuses = await other.evaluate((from) => window.__statuses.slice(from), mark);
+      assert.deepEqual(
+        statuses.filter((s) => ["Setting up", "Running"].includes(s)),
+        ["Setting up", "Running"],
+        statuses.join(", "),
+      );
+      const again = await newest(base);
+      assert.notEqual(again.id, run.id);
+      assert.deepEqual([again.phase, again.started], ["done", true]);
+      // The first page's run is that page's to forget, or the server's in its time.
+      assert.equal((await api("GET", `api/runs/${run.id}`, base)).status, 200);
+      assert.deepEqual(await lib.shownErrors(other), []);
+      await lib.screenshot(other, "runs-interrupted-attached-other");
+    } finally {
+      await context.close();
+    }
+    assert.deepEqual(errors, [], "unexpected errors on the second page");
+  }),
+);
+
 test("a page closed with its run started, running or paused, leaves the run going on the server", SLOW, async () => {
   const runs = [];
   try {

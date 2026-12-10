@@ -319,7 +319,7 @@ export class RemoteSolver {
       if (replaced()) return this.send({ type: "state", running: false, id });
       // The run this page set up and never started is gone (404): the server forgot it, as
       // nobody had asked about it for an hour (decision D7).
-      if (e.status === 404 && this.unstarted) return this.remake(id, of, { gone: true });
+      if (e.status === 404 && this.unstarted) return this.remake(id, of, { forget: false });
       // A run already running answers as one resumed (the server takes a resume twice
       // alike: another client's, or ours sent again through a dropped connection), so a
       // 409 says it has ended: done, failed or interrupted. Say how it is.
@@ -329,12 +329,12 @@ export class RemoteSolver {
     }
   }
 
-  /// Lets go of run `of`, the one this page set up and never started, which can't be run: the
-  /// server forgot it (`gone`), or a restart interrupted it, and then it is asked to forget it,
-  /// once the pictures of it on their way are in (it has nothing to keep). Run request `id` is
-  /// answered with `forgotten`: the page sets its configuration up again and runs that.
-  remake(id, of, { gone }) {
-    if (!gone) this.frames.then(() => forgetRun(of));
+  /// Lets go of run `of`, never started, which can't be run: the server forgot it, or a restart
+  /// interrupted it. Run request `id` is answered with `forgotten`: the page sets its
+  /// configuration up again and runs that. The server is asked to forget it too (`forget`), once
+  /// the pictures of it on their way are in, if this page set it up: it has nothing to keep.
+  remake(id, of, { forget }) {
+    if (forget) this.frames.then(() => forgetRun(of));
     this.id = null;
     this.unstarted = this.resultsOnly = false;
     this.send({ type: "state", running: false, id, forgotten: true });
@@ -355,13 +355,15 @@ export class RemoteSolver {
   }
 
   /// Answers run or pause request `id` with the state of run `of` on the server; a Run
-  /// (`resume`) of the run this page set up, ended before anyone started it (a restart of the
-  /// server interrupted it), as one the server forgot (`remake`): the visitor asked to run a
-  /// configuration, not to hear that a run of it which never ran has stopped.
+  /// (`resume`) of a run a restart interrupted before anyone started it, as one the server
+  /// forgot (`remake`): the visitor asked to run a configuration, not to hear that a run of it
+  /// which never ran has stopped. Attached from the list, another page's (which the list calls
+  /// "not started"), it is set up again all the same, as this page's, and left to that page to
+  /// forget, or to the server in its time.
   async answer(id, of, { resume = false } = {}) {
     try {
       const s = await this.retrying(() => json("GET", run(of)), () => !this.stopped && this.id === of);
-      if (resume && this.unstarted && this.id === of && !s.started && ENDED.has(s.phase)) return this.remake(id, of, { gone: false });
+      if (resume && this.id === of && interruptedUnstarted(s)) return this.remake(id, of, { forget: this.unstarted });
       await this.report(s, { request: id, run: of });
       if (s.phase === "running") this.poll();
     } catch (e) {
@@ -598,7 +600,9 @@ export class RemoteSolver {
     if (!current()) return true;
     const running = s.phase === "running";
     this.send({ type: "state", running, done: s.phase === "done", ...(request === undefined ? {} : { id: request }) });
-    if (s.phase === "failed" || s.phase === "interrupted") this.fail("run", s.error ?? s.phase);
+    // One a restart interrupted before anyone started it never ran, so nothing stopped: it
+    // reads as not started, as the list says, and Run sets it up again (`answer`).
+    if (s.phase === "failed" || (s.phase === "interrupted" && s.started)) this.fail("run", s.error ?? s.phase);
     return running;
   }
 
@@ -732,6 +736,11 @@ export const outputUrl = (id, path) => run(id, `/outputs/${path.split("/").map(e
 
 /// The phases a run goes no further from: what it has then is what it keeps.
 export const ENDED = new Set(["done", "failed", "interrupted"]);
+
+/// Whether run `s` (a status) was interrupted by a restart of the server before anyone started
+/// it: it never ran, has no results or files, and can't be run, so the page treats it as a
+/// configuration not started (`runLabel`), which Run sets up again.
+const interruptedUnstarted = (s) => s.phase === "interrupted" && !s.started;
 
 /// Run `r` (a status) in words, for the list of the server's runs: its name, "FWI" if an
 /// inversion (the tab's name), how far it is, and "results only" once the server no longer holds
