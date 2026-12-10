@@ -9,6 +9,9 @@
 \providecommand{\lm}[1]{\valnum[round-mode=figures,round-precision=2]{large/memory/#1}}
 \providecommand{\lmi}[1]{\valnum{large/memory/#1}}
 \providecommand{\lmt}[1]{\valnum[round-mode=places,round-precision=1]{large/memory/#1}}
+% \iflm{key}{with}{without}: whether large/memory gave a value, for what the solver plans
+% only once a feature is merged.
+\providecommand{\iflm}[3]{\ifcsname vr@val@\detokenize{large/memory/#1}\endcsname #2\else #3\fi}
 
 \section{Large models}
 \label{sec:large}
@@ -70,6 +73,10 @@ count with what a run holds (\cref{sec:numerics:reverse}).
       \addplot[vrviolet, line width=0.9pt, densely dashed, mark=diamond*, mark size=1.8pt]
         table[x=nodes, y=card_gradient] {\data/large/memory/memory.csv};
       \addlegendentry{gradient on a GPU, replayed}
+      \iflm{card_rebuilt_25}{%
+        \addplot[vrviolet, line width=0.9pt, densely dotted, mark=diamond, mark size=1.8pt]
+          table[x=nodes, y=card_rebuilt] {\data/large/memory/card-rebuilt.csv};
+        \addlegendentry{gradient on a GPU, rebuilt}}{}
       \addplot[black!55, line width=0.9pt, mark=o, mark size=1.6pt]
         table[x=nodes, y=run] {\data/large/memory/memory.csv};
       \addlegendentry{run}
@@ -84,8 +91,9 @@ count with what a run holds (\cref{sec:numerics:reverse}).
   \end{tikzpicture}
   \caption{The memory of one shot's run and gradient on the box of the whole Marmousi2
     model, by the number of nodes, at spacings of \qty{50}{m} to \qty{6.25}{m}. The dotted
-    lines mark what a device holds. Note that every gradient grows faster than the run,
-    and the replayed one fastest. \source{large/memory}}
+    lines mark what a device holds. Note that the replayed gradients grow fastest, since
+    their checkpoints and segment grow with the steps as well as the grid.
+    \source{large/memory}}
   \label{fig:large:memory}
 \end{figure}
 
@@ -226,11 +234,14 @@ the whole Marmousi2 model at \qty{25}{m} does not fit a GTX 1080.
   \end{tabularx}
 \end{table}
 
-A rebuild on the GPU is being written as an option for gradients and inversions, with the
-replay as the default and Hessian products left as they are.
-% TODO: result. The memory of a rebuilt gradient on a card at 25 m, and whether it fits a
-% GTX 1080, once the GPU's rebuild is merged and `plan` counts it.
-\pending{The memory of a rebuilt gradient on a GPU, once the solver can plan it.}
+A rebuild on the GPU is in review as an option for gradients and inversions. The replay
+stays the default there, and Hessian products are left as they are.
+\iflm{card_rebuilt_25}{It keeps the checkpoints and the band on the host. On the card it
+needs \lm{card_rebuilt_25}~GiB at \qty{25}{m}, which fits a GTX 1080
+(\cref{fig:large:memory}).}{%
+% TODO: result. The memory of a rebuilt gradient on a card at 25 m, once the GPU's rebuild
+% is merged and `plan` counts it (memory.gradient.gpu_reconstruct_device).
+\pending{The memory of a rebuilt gradient on a GPU, once the solver plans it.}}
 
 \subsection{Spreading the shots}
 \label{sec:large:shots}
@@ -336,9 +347,10 @@ way. It tests the claim that a split run gives the undivided run's bits.
 % TODO: result. What the prototype matched bit for bit, and what it took.
 \pending{What the prototype of slabs on a CPU matched against the undivided run.}
 
-For the Hessian the split matters most. Its products always replay checkpoints, and a
-product replays the Born field beside the forward field, so it needs more than the
-replayed gradient's \lm{card_gradient_25}~GiB on a card at \qty{25}{m}. Products on the
-whole Marmousi2 model therefore need several GTX 1080s in slabs, or one card with several
-times the memory of a GTX 1080.
-% TODO: result. The memory of a Hessian product on a card at 25 m, once the solver plans it.
+For the Hessian the split matters most. Its products always replay checkpoints, and the
+planner does not count them yet. By our count at \qty{25}{m}, a Gauss--Newton product needs
+about \qty{23}{GiB} on a card, as much as the replayed gradient, and a full product about
+\qty{48}{GiB}. Neither fits a GTX 1080, while both fit the \qty{96}{GB} of a GH200.
+Checkpoints on two levels, which we have not built, would bring a Gauss--Newton product to
+about \qty{8}{GiB}.
+% TODO: result. Replace the counts by hand with the planner's, once it plans products.
