@@ -147,8 +147,9 @@ web/
                  and tmux, on the CPU or a GPU through CUDA or OpenCL; checked against
                  cli::Cli), an inversion's start and truth, a
                  configuration in 2D and back, machine profiles and how long a run takes on
-                 each (a run server's own from its `/api/info`: server_profiles), a bundle
-                 to take a run away (a store-only zip); native tests
+                 each (a run server's own from its `/api/info`: server_profiles; a run's
+                 speed imported from its file: imported_speed), a bundle to take a run
+                 away (a store-only zip); native tests
   www/           the page: index.html, app.js (wiring), worker.js (the solver here),
                  files.js (model files, the visitor's or fetched once each),
                  remote.js (the server's solver, same messages), protocol.js (those
@@ -162,7 +163,9 @@ web/
                  mode.json (no run server: a static host's answer to the page)
   sws.toml       static-web-server settings, with the cross-origin isolation headers
   e2e/           the built page in headless Chromium (Playwright, node:test), and serve.mjs,
-                 a static server with sws.toml's headers
+                 a static server with sws.toml's headers; fixtures/ its configurations, and
+                 runs' files to import (speeds/: the solver's, an older version's, one cut
+                 short)
   test/          Node unit tests of the page's helpers and of the wasm's wrappers
   Containerfile  the hosted page's image
 Containerfile    the solver's image: `vibe-rations serve` with the page, for remote machines
@@ -303,6 +306,27 @@ vendor/tiny_http/  the server's HTTP library, its pool's lost wake-ups fixed and
 Decisions and lessons, newest first. Add to them when you learn something the code
 doesn't show.
 
+- **Import run.json… makes a machine of its own** (M6 B2, 2026-12-10; the `web-app`
+  skill). The Plan tab takes the speed a run's `run.json`, `gradient.json` or
+  `inversion.json` records as a new profile, `measured` ("Measured (run.json, 4 threads)"),
+  **not as the chosen machine's speed recalibrated**: a built-in profile's name and source
+  cite the runs its figures came from (README, the research log), so a speed from
+  elsewhere under its name would make it mean two things, and a file names no machine
+  (nothing in it may: the repository and the answers pasted from it are public), so the
+  page can't tell which profile it was; a profile of its own is also how "This browser"
+  is timed. It is read as a run server reads its runs' (`machine::Ran::parse`, public for
+  this), so the page and `/api/info` take the same from a file, and told apart by fields,
+  not by name. Refusals say why in words, each pinned by a test: not JSON (a file cut
+  short), no fields, none of the three files', no `mcells_per_second` (a version before
+  speeds were recorded, or an inversion stopped before it timed anything), 0 (a run too
+  short to time) or less, a speed outside 0.1–10⁵ Mcell/s or an odd order (the stored
+  speeds' `believable` rule), no threads, or a speed without what it is of. One is kept at
+  a time, in localStorage as the browser's speeds are (`vibe-rations.imported`), and read
+  back through the same checks, so an edited or older record is as good as none. Its
+  button is 44 px whatever the pointer (WCAG 2.5.5), a `<button>` opening the hidden file
+  input as Open files… does, so Tab reaches it. In Playwright, a file dialog listened for
+  just before the key that opens it was missed once beside another test file (a minute's
+  wait): listen from before the page loads.
 - **The Plan tab plans for the run server on its own machine** (M6 B2, 2026-12-10; the
   `web-app` skill). On a page a run server served, `settings::server_profiles` makes
   profiles of what `GET /api/info` says (the note below): its CPU (`this-server`: threads,

@@ -4,15 +4,20 @@
 // the place chosen, with Copy buttons and the whole as a script. Shown for every
 // configuration, those far too large for a browser too. What it chooses is remembered here.
 
-import { browserMemory, bundle, commands, estimateTime, profiles, script, serverProfiles, synthetic, written } from "./config.js";
+import { browserMemory, bundle, commands, estimateTime, importedProfile, importedSpeed, profiles, script, serverProfiles, synthetic, written } from "./config.js";
 import { files } from "./files.js";
 import { $, el, copy, download, formatBytes, formatBytesPair, formatCount } from "./util.js";
 
-/// The choices made (mode, target, profile, flags), the machine typed, and the speeds this
-/// browser measured, per thread count, in localStorage.
+/// The choices made (mode, target, profile, flags), the machine typed, the speeds this
+/// browser measured, per thread count, and the speed imported from a run's file, in
+/// localStorage.
 const CHOICES_KEY = "vibe-rations.plan";
 const TARGET_KEY = "vibe-rations.command-target";
 const SPEED_KEY = "vibe-rations.speed";
+const IMPORTED_KEY = "vibe-rations.imported";
+/// A run's file is a few kB (an inversion's grows a few hundred bytes an iteration): more than
+/// this isn't one, and isn't read.
+const IMPORT_LIMIT = 4 * 2 ** 20;
 /// Speeds kept per thread count: the latest runs'.
 const SPEEDS_KEPT = 5;
 /// The speeds, in Mcell/s, a run in a browser can be believed to reach (one thread of a slow
@@ -107,6 +112,23 @@ export function initPlan(h) {
   }
   // Names cut to what the select shows, again as it is resized.
   new ResizeObserver(() => fillProfiles()).observe($("#plan-profile"));
+  $("#plan-import-button").addEventListener("click", () => $("#plan-import").click());
+  $("#plan-import").addEventListener("change", (e) => {
+    const [chosen] = e.target.files;
+    // Cleared, so that the same file chosen again (rewritten by another run) is read again.
+    e.target.value = "";
+    if (chosen) importRun(chosen);
+  });
+  $("#plan-forget-import").addEventListener("click", () => {
+    try {
+      localStorage.removeItem(IMPORTED_KEY);
+    } catch {}
+    $("#plan-import-error").hidden = true;
+    // The machine chosen goes with it, back to the place's own.
+    fillProfiles();
+    changed();
+    $("#plan-import-button").focus();
+  });
   for (const id of ["#plan-mode", "#plan-profile", "#plan-quiet", "#plan-awake", "#plan-cpu"]) $(id).addEventListener("change", changed);
   for (const id of ["#plan-threads", "#plan-out", "#plan-observed", "#command-file"]) $(id).addEventListener("input", changed);
   $("#command-target").addEventListener("input", (e) => {
@@ -250,20 +272,74 @@ function browserProfile() {
   };
 }
 
+/// The speed imported from a run's file (config.js's importedSpeed, kept) as the machine it stands
+/// for (config.js's importedProfile), or null. What the key holds that importedProfile refuses
+/// (another version's, a hand edit), or that `believable` doesn't, as for the speeds this
+/// browser measured, is as good as nothing imported.
+let imported = { raw: undefined, profile: null };
+function importedMachine() {
+  let raw = null;
+  try {
+    raw = localStorage.getItem(IMPORTED_KEY);
+  } catch {}
+  if (raw !== imported.raw) {
+    let profile = null;
+    try {
+      const record = JSON.parse(raw);
+      if (believable({ speed: record?.mcells_per_second, order: record?.order })) profile = importedProfile(record);
+    } catch {}
+    imported = { raw, profile };
+  }
+  return imported.profile;
+}
+
+/// Reads a run's file the visitor chose (run.json, gradient.json, inversion.json) and keeps its
+/// speed for a machine of its own, `measured`, which is then chosen; or says why not, in words.
+/// One at a time: another replaces it.
+async function importRun(file) {
+  const error = $("#plan-import-error");
+  try {
+    if (file.size > IMPORT_LIMIT) throw new Error(`${file.name} is ${formatBytes(file.size)}, and a run's file is a few kB`);
+    write(IMPORTED_KEY, importedSpeed(file.name, await file.text()));
+    if (!importedMachine()) throw new Error("this browser keeps nothing for the page (its site data is blocked), so there is nowhere to keep it");
+    error.hidden = true;
+    fillProfiles();
+    $("#plan-profile").value = "measured";
+    changed();
+  } catch (e) {
+    error.textContent = `Not imported: ${e?.message ?? e}`;
+    error.hidden = false;
+  }
+}
+
+/// What was imported, and Forget it, while it is kept.
+function showImported() {
+  const p = importedMachine();
+  $("#plan-imported").hidden = !p;
+  $("#plan-imported-text").textContent = p ? `Imported: ${p.taken}` : "";
+}
+
 /// The machines to time it on: this browser, the run server that served the page (its CPU and
-/// GPUs), then the measured kinds (not the README's two browsers, which this one stands for).
-const offered = () => [browserProfile(), ...serverMachines(), ...builtins.filter((p) => p.kind !== "browser")];
+/// GPUs), the one a run's file imported, then the measured kinds (not the README's two
+/// browsers, which this one stands for).
+const offered = () => [
+  browserProfile(),
+  ...serverMachines(),
+  ...[importedMachine()].filter(Boolean),
+  ...builtins.filter((p) => p.kind !== "browser"),
+];
 
 /// For measuring names in a select's font.
 let measure = null;
 
 /// Profile `p`'s name as `select` shows it: whole, or with the machine's words in it (a run
-/// server's CPU or GPU, `machine`) cut short (…) where the name is wider than the select
-/// shows, measured in its own font. A closed select shows its width less 36 px in Chromium
-/// (AGENTS.md, Notes, "The page's runs on the server"), and 4 more are kept to spare. The
-/// words around a machine's fit beside three letters of it in the narrowest select, 264 px
-/// on a 320 px phone (288 in a window 900–1099 px wide), less those 40: in DejaVu Sans at
-/// 14 px "Run server, GTX… (not timed)" measures 210 px, "Measured (run…, 128 threads)" 215.
+/// server's CPU or GPU, an imported file's name: `machine`) cut short (…) where the name is
+/// wider than the select shows, measured in its own font. A closed select shows its width
+/// less 36 px in Chromium (AGENTS.md, Notes, "The page's runs on the server"), and 4 more are
+/// kept to spare. The words around a machine's fit beside three letters of it in the
+/// narrowest select, 264 px on a 320 px phone (288 in a window 900–1099 px wide), less those
+/// 40: in DejaVu Sans at 14 px "Run server, GTX… (not timed)" measures 210 px, "Measured
+/// (run…, 128 threads)" 215.
 function shown(p, select) {
   const room = select.clientWidth ? select.clientWidth - 40 : Infinity;
   if (!p.machine || room === Infinity) return p.name;
@@ -418,6 +494,7 @@ export function refreshPlan() {
   // server's are timed by the work chosen.
   if (offerGpus()) $("#plan-profile").value = placeProfile();
   fillProfiles();
+  showImported();
   offerModes(plan);
   const where = place();
   $("#plan-host-field").hidden = !where.host;

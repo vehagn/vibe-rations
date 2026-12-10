@@ -109,7 +109,10 @@ line-search trials and receivers' runs, gradients for each shot at each stage's 
 step, and for probes), its time its runs' own, their set-ups included. A profile at the
 speed recorded puts `estimate_time`'s range for the same run evenly around the time taken.
 A run server lists the speeds of the runs it finished (`GET /api/info`'s `speeds`,
-`vibe-rations remote HOST info`; `machine::Ran`), a few of each kind on each device.
+`vibe-rations remote HOST info`; `machine::Ran`), a few of each kind on each device. The
+page's Plan tab takes one from the file itself (**Import run.json…**,
+`settings::imported_speed`, which reads it with the same `Ran::parse`) as a machine of its
+own to time runs on; a file from before speeds were recorded is refused, saying so.
 
 Look at the PNGs with your image-reading tool, a mid-run snapshot and the last one at
 least. Check that waves leave through the darker layers without coming back, and that the

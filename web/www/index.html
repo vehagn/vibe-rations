@@ -409,6 +409,17 @@
               <label class="field wide">Timed on
                 <select id="plan-profile"></select>
               </label>
+              <!-- A run's own speed, from the file it wrote, as a machine to time on. -->
+              <div class="plan-import wide">
+                <button id="plan-import-button" type="button" aria-describedby="plan-import-hint">Import run.json…</button>
+                <span id="plan-import-hint" class="hint">a run's speed, from its run.json, gradient.json or inversion.json</span>
+                <input id="plan-import" type="file" accept=".json,application/json" aria-label="A run's run.json, gradient.json or inversion.json" hidden>
+              </div>
+              <p id="plan-imported" class="hint opened wide" hidden>
+                <span id="plan-imported-text"></span>
+                <button id="plan-forget-import" type="button">Forget it</button>
+              </p>
+              <p id="plan-import-error" class="hint warn wide" role="alert" hidden></p>
             </div>
             <details class="plan-flags">
               <summary>File and flags</summary>

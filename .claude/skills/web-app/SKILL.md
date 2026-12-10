@@ -191,6 +191,7 @@ just web-e2e       # those, then the page in headless Chromium (about 1.5 min)
   `profiles` and `estimateTime` (their keys, `doubles`, `apple-gpu`, a time in s, min or h,
   a GPU inversion's notes and `--cpu`'s), `serverProfiles` (a server's CPU and card,
   timed by its runs or a guess, none from a server that says nothing of its machine),
+  `importedSpeed` and `importedProfile` (the fixtures' files, refusals in words),
   `commands` (steps, --gpu over SSH,
   `invert --gpu=opencl`), `bundle` (its pieces, the model files left to the page; a zip's names, a
   model file missing),
@@ -300,7 +301,14 @@ just web-e2e       # those, then the page in headless Chromium (about 1.5 min)
   the example's steps name `examples/<file>`, here the file, and edited it is the file with
   where to put it said; a 3D run with live pictures off keeps this browser's speed (`vibe-rations.speed.<threads>`)
   for its profile, and what that key holds in another shape or out of range is as good as
-  none (the page starts, plans and bundles, and measures); the choices outlast a reload; on a phone, light and dark, the tab fits
+  none (the page starts, plans and bundles, and measures); Import run.json…, reached by
+  Tab from Timed on and opened by Enter (its file dialogs caught from before the page
+  loads: one listened for just before the key was missed once), refuses
+  `fixtures/speeds/old/run.json` (no speed) and `broken/run.json` (cut short) in words and
+  keeps nothing, takes `run.json` (the solver's, for tiny.toml) as "Measured (run.json, 4
+  threads)", chosen, timing the run at its 35 Mcell/s, bundled, kept over a reload, then
+  `gradient.json` in its place, its name fitting a phone's select, and Forget it drops it;
+  a kept record that is no run's speed is as good as none; the choices outlast a reload; on a phone, light and dark, the tab fits
   the width and its words keep 4.5:1 against what is behind them; Marmousi2 2D typed over
   the 2D explosion, its model files 3 s late, shows the plan before dimmed and "planning"
   until they come; the Disk card's total,
@@ -713,7 +721,22 @@ util.js's `writeText` only when their text changes; the status dot's pulse stops
   card's (none where it has none), and the machine bar isn't shown twice beside the
   server's. A name is cut (…) inside the machine's words (`machine`) to the select's width
   less 40 px, measured in its font, again on resize (`shown`, a `ResizeObserver`), whole in
-  the option's title. On a wide screen the sidebar widens to 440 px while the tab is open.
+  the option's title. **Import run.json…** (`#plan-import-button`, 44 px, opening the
+  hidden `#plan-import`; `importRun`) reads a run's `run.json`, `gradient.json` or
+  `inversion.json` (told by their fields; config.js's `importedSpeed`,
+  `settings::imported_speed`, which reads it with the server's own `machine::Ran::parse`)
+  and keeps its speed in localStorage (`vibe-rations.imported`, one at a time) as a machine
+  of its own, `measured` (`importedProfile`, `settings::imported_profile`: a CPU on its
+  threads, or a GPU with the consumer GPU's or Apple's CPU beside it; "Measured (run.json,
+  4 threads)"), chosen at once; `#plan-imported` says what was taken from what (`taken`:
+  "35.5 Mcell/s at order 8, 4 threads, AVX2 loops; from run.json") with Forget it, and
+  `#plan-import-error` why a file was refused, in words (not JSON, no fields, none of the
+  three files', no speed: an older version's, 0 or less, out of 0.1–10⁵ Mcell/s, an odd
+  order, no threads). What the key holds that `believable` or `importedProfile` refuses is
+  as good as nothing imported. A profile of its own, not the chosen machine's speed
+  changed: a built-in profile's name and source cite the runs its figures came from, and
+  a file names no machine. On a wide screen the sidebar widens to 440 px while the tab is
+  open.
 - **The commands** (`commands(input)` in config.js; `settings::commands`): steps `{group,
   what, command, warning?, script}` grouped prepare, plan, run, follow, fetch, for a mode
   (run, shots, gradient by strategy, invert with `cpu`) and a target (here, mac,

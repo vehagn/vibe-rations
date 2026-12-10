@@ -15,6 +15,7 @@ use vibe_rations::config::{
     Coefficients, Config, Format, InversionConfig, Spacing, WaveletConfig, default_courant,
 };
 use vibe_rations::inversion::shared_operator;
+use vibe_rations::machine::Ran;
 use vibe_rations::memory::{Preview, counted};
 use vibe_rations::speed::{GPU_GRADIENT_RUNS, GRADIENT_RUNS, INSIDE_A_SURFACE, REBUILT};
 
@@ -2193,6 +2194,10 @@ pub struct Measured {
     /// For a run server's GPU, the drivers that list it, as `--gpu=` names them: `cuda`,
     /// `opencl`.
     pub drivers: Vec<String>,
+    /// For a speed imported from a run's file, what was taken from what, in words: "35.5
+    /// Mcell/s at order 8, 4 threads, AVX2 loops; from run.json".
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub taken: Option<String>,
 }
 
 /// The slowest and fastest of the newest speeds `timed` on a device that `on` takes, at the
@@ -2374,6 +2379,7 @@ fn on_server(
         runs,
         guess,
         drivers,
+        taken: None,
     }
 }
 
@@ -2473,6 +2479,201 @@ pub fn server_profiles(info: &Json, work: &str) -> Vec<Measured> {
         all.push(gpu);
     }
     all
+}
+
+/// A run's speed as the page imports it from the file the run wrote, and keeps it: what a run
+/// server lists of its runs ([`Timed`]), with the CPU's threads and loops and the file's name.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct Imported {
+    #[serde(flatten)]
+    pub timed: Timed,
+    pub threads: usize,
+    /// The CPU's update loops: `plain`, `avx2` or `fma` (vibe_rations::simd::Kernels).
+    pub kernels: String,
+    /// The file's name, as the visitor's computer gave it.
+    pub from: String,
+}
+
+/// What a run's file (`text`, named `name`) records of the run's speed, for the page to time
+/// runs by: `run.json`, `gradient.json` or `inversion.json`, told apart by their fields, not
+/// their names (a download may be renamed), and read as a run server reads its own runs'
+/// (vibe_rations::machine::Ran::parse), so the page takes from it what a server would.
+/// Refused, saying why in words, where it isn't such a file, records no speed (written by a
+/// version from before runs recorded theirs, or by an inversion stopped before it timed
+/// anything), or records one no run could reach (0 or less, or out of [`SPEED_RANGE`], or at
+/// an order no stencil has).
+pub fn imported_speed(name: &str, text: &str) -> Result<Imported> {
+    const FILES: &str = "a run's run.json, gradient.json or inversion.json";
+    let json: Json =
+        serde_json::from_str(text).with_context(|| format!("{name} isn't JSON, as {FILES} is"))?;
+    let fields = json
+        .as_object()
+        .filter(|f| !f.is_empty())
+        .with_context(|| format!("{name} holds no fields: it isn't {FILES}"))?;
+    let has = |key: &str| fields.contains_key(key);
+    // Each file's own fields: an inversion's stages, a gradient's checkpoints, a run's steps.
+    let kind = if has("stages") && has("unknowns") {
+        "inversion"
+    } else if has("checkpoint_every") && has("strategy") {
+        "gradient"
+    } else if has("steps") && has("dt") {
+        "run"
+    } else {
+        bail!("{name} isn't {FILES}: it has none of their fields");
+    };
+    let Some(speed) = fields.get("mcells_per_second") else {
+        bail!(
+            "{name} records no speed: a version of vibe-rations from before runs recorded \
+             theirs wrote it, or its run stopped before any of it was timed; run it again with \
+             this version"
+        );
+    };
+    let speed = speed
+        .as_f64()
+        .with_context(|| format!("{name} records a speed of {speed}, which isn't a number"))?;
+    ensure!(
+        speed != 0.0,
+        "{name} records 0 Mcell/s: its run was over too soon to be timed; import a longer one's"
+    );
+    ensure!(
+        speed > 0.0,
+        "{name} records {speed} Mcell/s, and a speed is more than 0"
+    );
+    let ran = Ran::parse(kind, text).with_context(|| {
+        format!(
+            "{name} records a speed without all it is of (the work, order, threads and loops): \
+             an older version of vibe-rations wrote it; run it again with this one"
+        )
+    })?;
+    let imported = Imported {
+        timed: Timed {
+            kind: ran.kind,
+            device: ran.device,
+            mcells_per_second: ran.mcells_per_second,
+            order: ran.order,
+            finished: Some(ran.finished),
+        },
+        threads: ran.threads,
+        kernels: ran.kernels,
+        from: name.to_string(),
+    };
+    ensure!(
+        imported.timed.believable(),
+        "{name} records {speed} Mcell/s at order {}, which no run reaches",
+        imported.timed.order
+    );
+    ensure!(imported.threads > 0, "{name} records a run on no threads");
+    Ok(imported)
+}
+
+/// The machine a run's imported speed (`record`: an [`Imported`], as the page keeps it) stands
+/// for, as a profile of its own, `measured`: a CPU on its threads, or a GPU with the nearest
+/// built-in GPU's CPU beside it (Apple's for one of Apple's, else the consumer GPU's), at the
+/// one speed measured, at its order; its memory unknown. Not the chosen machine's speed
+/// changed: a built-in profile's name and source cite the runs its figures came from, and a
+/// file names no machine, so the page can't tell which profile it was. Refuses what
+/// [`imported_speed`] would not have taken (a key edited by hand, another version's).
+pub fn imported_profile(record: &Json) -> Result<Measured> {
+    let r = Imported::deserialize(record)
+        .context("an imported speed is {kind, device, mcells_per_second, order, threads, …}")?;
+    let t = &r.timed;
+    ensure!(
+        t.believable() && r.threads > 0,
+        "{} Mcell/s at order {} on {} threads is no run's speed",
+        t.mcells_per_second,
+        t.order,
+        r.threads
+    );
+    ensure!(
+        ["run", "gradient", "inversion"].contains(&t.kind.as_str()),
+        "{:?} is no work a run's file records",
+        t.kind
+    );
+    let at = format!(
+        "{} Mcell/s at order {}",
+        mcells(t.mcells_per_second),
+        t.order
+    );
+    // A file renamed says what it was.
+    let what = match t.kind.as_str() {
+        "gradient" => "a gradient's",
+        "inversion" => "an inversion's",
+        _ => "a run's",
+    };
+    let from = if r.from.starts_with(&t.kind) {
+        r.from.clone()
+    } else {
+        format!("{} ({what})", r.from)
+    };
+    let speed = [t.mcells_per_second; 2];
+    let gpu = t.device.split_once(": ");
+    let (profile, taken) = match gpu {
+        None => {
+            let loops = match r.kernels.as_str() {
+                "plain" => "plain loops",
+                "avx2" => "AVX2 loops",
+                "fma" => "fused loops (FMA)",
+                other => other,
+            };
+            let taken = format!("{at}, {}, {loops}", counted(r.threads, "thread", "threads"));
+            let profile = Profile {
+                id: "measured".into(),
+                name: format!(
+                    "Measured ({}, {})",
+                    r.from,
+                    counted(r.threads, "thread", "threads")
+                ),
+                kind: "cpu".into(),
+                speed,
+                order: t.order,
+                cores: Some(r.threads),
+                ram: None,
+                gpu_memory: None,
+                host_speed: None,
+                doubles: true,
+                source: format!("measured where {from} was written: {taken}"),
+            };
+            (profile, taken)
+        }
+        Some((driver, card)) => {
+            let nearest = self::profile(if card.contains("Apple") {
+                "apple-gpu"
+            } else {
+                "gpu"
+            })?;
+            let host = nearest.host_speed.unwrap_or(nearest.speed);
+            let through = if driver == "cuda" { "CUDA" } else { "OpenCL" };
+            let taken = format!("{at} on {} through {through}", short_gpu(card));
+            let profile = Profile {
+                id: "measured".into(),
+                name: format!("Measured ({}, a GPU)", r.from),
+                kind: "gpu".into(),
+                speed,
+                order: t.order,
+                cores: None,
+                ram: None,
+                gpu_memory: None,
+                host_speed: Some(at_order(host, nearest.order, t.order)),
+                doubles: nearest.doubles,
+                source: format!(
+                    "measured where {from} was written: {taken}; the CPU beside it timed as the \
+                     {}'s",
+                    nearest.name
+                ),
+            };
+            (profile, taken)
+        }
+    };
+    Ok(Measured {
+        profile,
+        machine: Some(r.from.clone()),
+        runs: 1,
+        guess: None,
+        drivers: gpu
+            .map(|(driver, _)| vec![driver.to_string()])
+            .unwrap_or_default(),
+        taken: Some(format!("{taken}; from {from}")),
+    })
 }
 
 /// How a gradient run gets the forward wavefield back (`gradient`'s flags).
@@ -4250,6 +4451,189 @@ dir = "out/test"
         // A server from before it said what it runs on: nothing to plan for.
         assert!(server_profiles(&json!({ "version": "0.1.0", "threads": 4 }), "run").is_empty());
         assert!(server_profiles(&Json::Null, "run").is_empty());
+    }
+
+    /// The files `run`, `gradient` and `invert` wrote, imported: their speed, work, device,
+    /// threads and loops, the run's and the gradient's as the solver wrote them for
+    /// `web/e2e/fixtures/tiny.toml` (`web/e2e/fixtures/speeds`).
+    #[test]
+    fn imports_the_speed_a_runs_file_records() {
+        let run =
+            imported_speed("run.json", include_str!("../e2e/fixtures/speeds/run.json")).unwrap();
+        assert_eq!(run.timed.kind, "run");
+        assert_eq!(run.timed.device, "cpu");
+        assert_eq!(run.timed.order, 8);
+        assert_eq!(run.threads, 4);
+        assert_eq!(run.kernels, "avx2");
+        assert_eq!(run.from, "run.json");
+        assert!((run.timed.mcells_per_second - 35.451279).abs() < 1e-6);
+        assert_eq!(run.timed.finished, Some(1796917462));
+        let gradient = imported_speed(
+            "gradient.json",
+            include_str!("../e2e/fixtures/speeds/gradient.json"),
+        )
+        .unwrap();
+        assert_eq!(gradient.timed.kind, "gradient");
+        assert_eq!(gradient.timed.device, "cpu");
+        // As a run server lists its runs: the same fields, the same values.
+        let server = Ran::parse(
+            "gradient",
+            include_str!("../e2e/fixtures/speeds/gradient.json"),
+        )
+        .unwrap();
+        assert_eq!(gradient.timed.mcells_per_second, server.mcells_per_second);
+        // An inversion on a GPU, told by its fields whatever the file is called.
+        let inversion = json!({
+            "settings": {}, "unknowns": 3000, "starting_misfit": 1.0, "stages": [],
+            "iterations": [], "memory_bytes": 1, "stopped": null, "points": [41, 41, 31],
+            "order": 4, "kernels": "avx2", "setup_seconds": 0.1,
+            "device": "NVIDIA GeForce GTX 1080 (CUDA, compute capability 6.1, 8.0 GiB)",
+            "wall_seconds": 10.0, "cell_updates": 1000000, "forward_runs": 3000.0,
+            "mcells_per_second": 300.0, "threads": 12, "finished": 1796000000u64,
+        });
+        let gpu = imported_speed("downloaded.json", &inversion.to_string()).unwrap();
+        assert_eq!(gpu.timed.kind, "inversion");
+        assert_eq!(gpu.timed.device, "cuda: NVIDIA GeForce GTX 1080");
+        assert_eq!(gpu.timed.order, 4);
+    }
+
+    /// What isn't a run's file with a speed is refused, saying why in words.
+    #[test]
+    fn refuses_a_file_without_a_speed_in_words() {
+        let run: Json =
+            serde_json::from_str(include_str!("../e2e/fixtures/speeds/run.json")).unwrap();
+        let with = |key: &str, value: Json| {
+            let mut r = run.clone();
+            r[key] = value;
+            r.to_string()
+        };
+        let refused =
+            |name: &str, text: &str| format!("{:#}", imported_speed(name, text).expect_err(text));
+        let cases = [
+            (
+                include_str!("../e2e/fixtures/speeds/broken/run.json").to_string(),
+                "run.json isn't JSON, as a run's run.json, gradient.json or inversion.json is: \
+                 EOF while parsing",
+            ),
+            (
+                "{}".into(),
+                "run.json holds no fields: it isn't a run's run.json, gradient.json or \
+                 inversion.json",
+            ),
+            ("[1, 2]".into(), "run.json holds no fields"),
+            (
+                r#"{"mcells_per_second": 50, "order": 8}"#.into(),
+                "run.json isn't a run's run.json, gradient.json or inversion.json: it has none \
+                 of their fields",
+            ),
+            (
+                include_str!("../e2e/fixtures/speeds/old/run.json").to_string(),
+                "run.json records no speed: a version of vibe-rations from before runs recorded \
+                 theirs wrote it",
+            ),
+            (
+                with("mcells_per_second", json!(0.0)),
+                "run.json records 0 Mcell/s: its run was over too soon to be timed",
+            ),
+            (
+                with("mcells_per_second", json!(-12.5)),
+                "run.json records -12.5 Mcell/s, and a speed is more than 0",
+            ),
+            (
+                with("mcells_per_second", json!("fast")),
+                "run.json records a speed of \"fast\", which isn't a number",
+            ),
+            (
+                with("mcells_per_second", json!(1e9)),
+                "run.json records 1000000000 Mcell/s at order 8, which no run reaches",
+            ),
+            (
+                with("order", json!(7)),
+                "run.json records 35.45127909449362 Mcell/s at order 7, which no run reaches",
+            ),
+            (
+                with("threads", json!(0)),
+                "run.json records a run on no threads",
+            ),
+            (
+                {
+                    let mut r = run.clone();
+                    r.as_object_mut().unwrap().remove("threads");
+                    r.to_string()
+                },
+                "run.json records a speed without all it is of (the work, order, threads and \
+                 loops): an older version of vibe-rations wrote it",
+            ),
+        ];
+        for (text, words) in cases {
+            let said = refused("run.json", &text);
+            assert!(said.starts_with(words), "{said}\nnot: {words}");
+        }
+    }
+
+    /// An imported speed is a profile of its own, `measured`, which says what it took from
+    /// what; one kept that is no run's is refused, as the page's stored speeds are.
+    #[test]
+    fn an_imported_speed_stands_for_its_machine() {
+        let run =
+            imported_speed("run.json", include_str!("../e2e/fixtures/speeds/run.json")).unwrap();
+        let record = serde_json::to_value(&run).unwrap();
+        let m = imported_profile(&record).unwrap();
+        assert_eq!(m.profile.id, "measured");
+        assert_eq!(m.profile.name, "Measured (run.json, 4 threads)");
+        assert_eq!(m.profile.kind, "cpu");
+        assert_eq!(m.profile.speed, [run.timed.mcells_per_second; 2]);
+        assert_eq!(m.profile.order, 8);
+        assert_eq!(m.profile.cores, Some(4));
+        assert_eq!(m.profile.ram, None);
+        assert_eq!(m.machine.as_deref(), Some("run.json"));
+        assert_eq!(
+            m.taken.as_deref(),
+            Some("35.5 Mcell/s at order 8, 4 threads, AVX2 loops; from run.json")
+        );
+        assert_eq!(
+            m.profile.source,
+            "measured where run.json was written: 35.5 Mcell/s at order 8, 4 threads, AVX2 loops"
+        );
+        // It times a run as a profile at that speed does.
+        let p = planned(include_str!("../e2e/fixtures/tiny.toml"));
+        let t = estimate_time(&p, Mode::Run, &m.profile, false).unwrap();
+        assert_eq!(t.speed, [run.timed.mcells_per_second; 2]);
+        // A GPU's, renamed: the card through its driver, the CPU beside it the consumer GPU's.
+        let mut gpu = run.clone();
+        gpu.timed.device = "opencl: NVIDIA GeForce GTX 1080".into();
+        gpu.timed.kind = "gradient".into();
+        gpu.timed.mcells_per_second = 512.0;
+        gpu.from = "noether.json".into();
+        let g = imported_profile(&serde_json::to_value(&gpu).unwrap()).unwrap();
+        assert_eq!(g.profile.name, "Measured (noether.json, a GPU)");
+        assert_eq!(g.profile.kind, "gpu");
+        assert_eq!(g.drivers, ["opencl"]);
+        let consumer = profile("gpu").unwrap();
+        assert_eq!(g.profile.host_speed, consumer.host_speed);
+        assert_eq!(
+            g.taken.as_deref(),
+            Some(
+                "512 Mcell/s at order 8 on GTX 1080 through OpenCL; from noether.json (a \
+                 gradient's)"
+            )
+        );
+        // Kept, then edited by hand or by another version: nothing.
+        for (key, value) in [
+            ("mcells_per_second", json!(0.01)),
+            ("mcells_per_second", json!(-3)),
+            ("order", json!(5)),
+            ("threads", json!(0)),
+            ("kind", json!("shots")),
+        ] {
+            let mut r = record.clone();
+            r[key] = value;
+            assert!(imported_profile(&r).is_err(), "{key}");
+        }
+        let mut r = record.clone();
+        r.as_object_mut().unwrap().remove("order");
+        assert!(imported_profile(&r).is_err());
+        assert!(imported_profile(&json!("run.json")).is_err());
     }
 
     /// Machines named short: no marks, vendors, generations, core counts or clocks.

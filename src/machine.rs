@@ -452,7 +452,10 @@ impl Ran {
             })
     }
 
-    fn parse(kind: &str, text: &str) -> Option<Ran> {
+    /// The speed `text`, the file a run of `kind` wrote, records, if it records one. The page
+    /// reads a file it is given with this too (the web crate's `settings::imported_speed`),
+    /// so that it takes from it what a server would.
+    pub fn parse(kind: &str, text: &str) -> Option<Ran> {
         #[derive(Deserialize)]
         struct Recorded {
             points: [usize; 3],

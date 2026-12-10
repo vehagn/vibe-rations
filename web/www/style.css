@@ -1300,6 +1300,31 @@ canvas.misfit {
   margin: 0 0 8px;
 }
 
+/* Import run.json… and Forget it: targets of 44 px (WCAG 2.5.5) under any pointer, as each
+   opens a dialog or drops what was kept. */
+.plan-import {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 10px;
+  align-items: center;
+  margin-bottom: 8px;
+}
+
+.plan-import .hint {
+  margin: 0;
+}
+
+#plan-import-button,
+#plan-forget-import {
+  min-width: 44px;
+  min-height: 44px;
+}
+
+#plan-imported,
+#plan-import-error {
+  margin: 0 0 8px;
+}
+
 /* On a phone half a row is too narrow for the choices' words ("A gradient, rebuilt
    backwards", "Any (CUDA, else OpenCL)"): each takes a row of its own. */
 @media (max-width: 520px) {

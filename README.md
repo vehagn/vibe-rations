@@ -199,6 +199,11 @@ The configuration's TOML is the whole story, and four tabs work on it:
   chosen reached at their order, the slowest to the fastest of the latest (`GET /api/info`,
   "Remote runs" below; a gradient's from forward runs until one has finished), or, before
   any has, "not timed" and timed as the nearest profile is, which the time says in words;
+  or a machine measured elsewhere: **Import run.json…** takes the speed a run's `run.json`,
+  `gradient.json` or `inversion.json` records, at its order, on its threads and loops or
+  its GPU, as a machine of its own, "Measured (run.json, 4 threads)", chosen at once and
+  kept in the browser until **Forget it**; a file that isn't a run's (one cut short) or
+  records no speed (an older version's, 0 Mcell/s) is refused, saying why;
   a gradient on a GPU taking 5.0–6.1 of its
   forward runs' time, as the research log measured, and `invert --gpu --cpu` giving the CPU
   its share of the shots at its measured 4 times slower) and **Disk** (what
@@ -351,7 +356,8 @@ In the output directory:
   of `wall_seconds`, in millions: the progress line's last figure, and what the Plan tab's
   machine profiles hold, at the run's `order`), `threads`, `kernels` and `finished`
   (seconds since 1970). A run on the server records its stepping alone, not its pauses, and
-  the server lists its speed among its machine's ("Remote runs", "The machine")
+  the server lists its speed among its machine's ("Remote runs", "The machine"); the page's
+  Plan tab imports it to time runs by (**Import run.json…**, "Web app")
 - `snapshots/`: sections as PNG (blue negative, red positive, colour $\propto \sqrt{|u|}$,
   over the model in grey with the absorbing layers darker) or `.npy`
 

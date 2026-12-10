@@ -525,6 +525,36 @@ test("serverProfiles makes the run server's CPU and GPUs profiles, timed by its 
   assert.throws(() => wasm.serverProfiles("{", "run"), /must be JSON/);
 });
 
+test("importedSpeed reads a run's file, importedProfile makes it a machine; nonsense is refused in words", () => {
+  const fixture = (path) => readFileSync(new URL(`../e2e/fixtures/speeds/${path}`, import.meta.url), "utf8");
+  const record = JSON.parse(wasm.importedSpeed("run.json", fixture("run.json")));
+  assert.deepEqual(Object.keys(record).sort(), ["device", "finished", "from", "kernels", "kind", "mcells_per_second", "order", "threads"]);
+  assert.equal(record.kind, "run");
+  assert.equal(record.device, "cpu");
+  assert.equal(record.from, "run.json");
+  const p = JSON.parse(wasm.importedProfile(JSON.stringify(record)));
+  assert.equal(p.id, "measured");
+  assert.equal(p.name, "Measured (run.json, 4 threads)");
+  assert.deepEqual(p.speed, [record.mcells_per_second, record.mcells_per_second]);
+  assert.equal(p.machine, "run.json");
+  assert.equal(p.taken, "35.5 Mcell/s at order 8, 4 threads, AVX2 loops; from run.json");
+  // It times a run as any profile does.
+  const files = new wasm.ModelFiles();
+  try {
+    const t = JSON.parse(wasm.estimateTime(wasm.plan(tiny, files), JSON.stringify("run"), JSON.stringify(p), false));
+    assert.equal(t.profile, "measured");
+    assert.deepEqual(t.speed, p.speed);
+  } finally {
+    files.free();
+  }
+  // Refused: an older version's file, one cut short, a speed of nothing, a record edited.
+  assert.throws(() => wasm.importedSpeed("run.json", fixture("old/run.json")), /^Error: run\.json records no speed: a version of vibe-rations from before/);
+  assert.throws(() => wasm.importedSpeed("run.json", fixture("broken/run.json")), /^Error: run\.json isn't JSON/);
+  assert.throws(() => wasm.importedSpeed("run.json", fixture("run.json").replace(/"mcells_per_second": [0-9.]+/, '"mcells_per_second": 0')), /records 0 Mcell\/s/);
+  assert.throws(() => wasm.importedProfile(JSON.stringify({ ...record, order: 9 })), /is no run's speed/);
+  assert.throws(() => wasm.importedProfile("{"), /must be JSON/);
+});
+
 /// The names in a zip's central directory.
 function zipNames(zip) {
   const view = new DataView(zip.buffer, zip.byteOffset, zip.byteLength);
