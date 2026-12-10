@@ -150,6 +150,7 @@ for way in ("checkpoints", "reconstruct"):
         if m := re.search(r"(\d+) values a step", what):
             values["band_values_per_step"] = int(m[1])
             values["band_mb_per_step"] = 4 * int(m[1]) / 1e6
+            values["band_whole_run_gib"] = 4 * int(m[1]) * plans[25.0]["steps"] / GIB
 order = ["run", "adjoint", "checkpoints", "segment", "band", "sums"]
 reportlib.write_csv(data / "parts.csv", ["part", "replayed", "rebuilt"],
                     [[p, parts["checkpoints"].get(p, 0) / GIB,
