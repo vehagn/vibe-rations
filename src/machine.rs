@@ -405,8 +405,12 @@ fn opencl_gpus() -> Listing {
     Listing::NoDriver
 }
 
-/// How many speeds a server keeps of each kind of work on each device: enough to see what
-/// the machine does and whether that holds, few enough to read at a glance.
+/// How many speeds a server keeps of each kind of work on each device, of 2D runs and of 3D
+/// ones: enough to see what the machine does and whether that holds, few enough to read at
+/// a glance. 2D runs are kept apart: their rows too short to keep threads busy, they step
+/// five to six times slower a cell (the research log, "A 2D run's speed as a machine's"),
+/// and a planner times runs by 3D runs' alone, which the page's 2D examples, run first,
+/// would otherwise push out.
 pub const KEPT: usize = 5;
 
 /// The file in a server's data directory that keeps them.
@@ -499,7 +503,7 @@ fn device_of(recorded: Option<&str>) -> String {
 }
 
 /// The speeds of the runs a server finished, newest first, at most [`KEPT`] of each kind on
-/// each device, kept in its data directory ([`SPEEDS`]) so that they outlast the runs, which
+/// each device in 2D and in 3D, kept in its data directory ([`SPEEDS`]) so that they outlast the runs, which
 /// get deleted.
 pub struct Speeds {
     file: PathBuf,
@@ -562,7 +566,8 @@ fn io_error(e: serde_json::Error) -> std::io::Error {
     std::io::Error::other(e)
 }
 
-/// `all`, newest first, each once, at most [`KEPT`] of each kind on each device.
+/// `all`, newest first, each once, at most [`KEPT`] of each kind on each device in 2D and in
+/// 3D.
 fn kept(mut all: Vec<Ran>) -> Vec<Ran> {
     // Runs finished in the same second go fastest first, so that the list comes out the same
     // whatever order it was put together in (by a server as runs finish, or at its start).
@@ -571,7 +576,11 @@ fn kept(mut all: Vec<Ran>) -> Vec<Ran> {
     });
     let mut kept: Vec<Ran> = Vec::new();
     for ran in all {
-        let alike = |r: &&Ran| r.kind == ran.kind && r.device == ran.device;
+        let alike = |r: &&Ran| {
+            r.kind == ran.kind
+                && r.device == ran.device
+                && (r.points[1] == 1) == (ran.points[1] == 1)
+        };
         if !kept.contains(&ran) && kept.iter().filter(alike).count() < KEPT {
             kept.push(ran);
         }
@@ -912,6 +921,27 @@ Model\t\t: Raspberry Pi 4 Model B Rev 1.4
                 ("inversion", "cpu", 10),
             ]
         );
+    }
+
+    /// A 2D run's speed is kept apart from 3D runs', which a planner times runs by: the
+    /// page's examples start with 2D ones, and five of them pushed every 3D run's out.
+    #[test]
+    fn keeps_2d_runs_apart_from_3d_runs() {
+        let flat = |finished: u64| Ran {
+            points: [101, 1, 67],
+            ..ran("run", "cpu", finished)
+        };
+        let mut all: Vec<Ran> = (0..3).map(|i| ran("run", "cpu", 100 + i)).collect();
+        all.extend((0..7).map(|i| flat(200 + i)));
+        let kept = kept(all);
+        let of = |two_d: bool| {
+            kept.iter()
+                .filter(|r| (r.points[1] == 1) == two_d)
+                .map(|r| r.finished)
+                .collect::<Vec<u64>>()
+        };
+        assert_eq!(of(false), [102, 101, 100]);
+        assert_eq!(of(true), [206, 205, 204, 203, 202]);
     }
 
     /// The speeds outlast the runs and the server: kept in the data directory, and found

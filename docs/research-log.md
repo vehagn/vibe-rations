@@ -7048,6 +7048,46 @@ configuration, `POST /api/runs/ID/start?paused=true`, then the size of `D/ID/sta
 Times: put a timer and an `eprintln!` around `Run::save`'s serialising and writing, run a
 configuration with `duration` raised to 20 s, started, for 16 s, and read the server's log.
 
+## 2026-12-10 — A 2D run's speed as a machine's
+
+**Question.** A run server lists its finished runs' speeds (`GET /api/info`), and the Plan
+tab times runs on its machine by them, as it times them by a speed imported from a run's
+`run.json`. The page's first examples are 2D. Does a 2D run's speed say how fast the same
+machine runs 3D ones?
+
+**Method.** `examples/explosion-2d.toml` (101 × 1 × 67 nodes) and `examples/explosion.toml`
+(101 × 101 × 67), three runs each, alternating, with a release build of `vibe-rations run`
+on a cloud container's four idle cores (four threads, AVX2 loops); the speed each `run.json`
+records (`mcells_per_second`, its stepping only). A review of the page measured the same on
+a run server and on another machine.
+
+**Results.**
+
+| run | grid | Mcell/s | stepping |
+|---|---|---|---|
+| explosion-2d | 101 × 1 × 67 | 12.3, 12.9, 14.0 | 0.45–0.51 s |
+| explosion | 101 × 101 × 67 | 67.9, 70.4, 74.7 | 4.88–5.38 s |
+
+The 2D run steps five to six times slower a cell, its rows too short to keep the threads
+busy. A profile at 12.3–14.0 Mcell/s times explosion.toml's 365 M cell updates at 26–30 s
+against the 4.9–5.4 s it steps in. The review saw the same: after explosion-2d ran on a run
+server (13.2 Mcell/s), the Plan tab timed explosion.toml there at "about 28 s", which
+stepped in 5.16 s (70.7 Mcell/s); elsewhere 7.64 against 36.9 Mcell/s, "about 48 s" against
+9.9 s, and an imported 2D `run.json` (11.9) "about 31 s" against 7.0 s (51.8).
+
+**Decision.** A machine's speed is its 3D runs' (`Timed::is_3d` in `web/src/settings.rs`),
+as a built-in profile's is and as the browser's own already was (app.js keeps only 3D
+runs'): a run server's 2D runs time nothing, and a 2D run's file is refused at import,
+saying why. A 2D plan is timed by 3D speeds as `estimate_time` caps them (`SPEED_2D`). The
+server keeps its 2D runs' speeds apart from its 3D runs' (`machine::KEPT` of each), so that
+the page's 2D examples can't push the 3D ones out. Not changed here: `SPEED_2D`'s 30–70
+Mcell/s were measured on 101 × 101 and 201 × 201 nodes, and explosion-2d's 6.8 k nodes ran
+at 12–14, so the stepping of a 2D plan that small is timed 0.2–0.4 s short.
+
+**Reproduce.** `vibe-rations run examples/explosion-2d.toml --out e2d` and `vibe-rations run
+examples/explosion.toml --out e3d`, three times each, then `mcells_per_second` and
+`wall_seconds` in each `run.json`.
+
 ## Open questions
 
 - **A test that discriminates the misfits.** The slow start (2026-11-21) left the deep model

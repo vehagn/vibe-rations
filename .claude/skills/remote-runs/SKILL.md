@@ -226,8 +226,8 @@ fail the same way; a real browser doesn't.
   (`machine::Speeds`) are what finished runs' `run.json` and `inversion.json` recorded
   (`machine::Ran::read`, one way for both: as a run finishes, `Run::step` and `invert` add
   it from the file just written, and at start, `serve` adds those of its done runs that
-  `DATA/speeds.json` hadn't), at most `KEPT` (5) of each kind on each device, newest
-  first; `speeds.json` is written through a file renamed into place, and outlasts the runs
+  `DATA/speeds.json` hadn't), at most `KEPT` (5) of each kind on each device, of 2D runs
+  and of 3D ones (the page times runs by 3D runs' alone), newest first; `speeds.json` is written through a file renamed into place, and outlasts the runs
   (`speeds_of_finished_runs_outlast_the_runs_and_the_server`). `remote … info` prints it
   all in words (`remote::describe`, which reads an older server's answer too); there is no
   `--json`, as no other `remote` subcommand has one: `curl …/api/info` gives the JSON.

@@ -33,8 +33,9 @@
 //!                                         driver found (finished false while they are
 //!                                         asked, at the server's start); speeds, how
 //!                                         fast its finished runs went, newest first, a
-//!                                         few of each kind on each device
-//!                                         (machine::Ran), kept in DATA/speeds.json
+//!                                         few of each kind on each device, in 2D and
+//!                                         in 3D (machine::Ran), kept in
+//!                                         DATA/speeds.json
 //! POST   /api/estimate?kind=K             body: TOML → the memory it needs (memory::Memory)
 //! POST   /api/plan                        body: TOML, or multipart/form-data with the TOML in
 //!                                         a part named config and each model file in a part

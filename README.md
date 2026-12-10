@@ -195,15 +195,16 @@ The configuration's TOML is the whole story, and four tabs work on it:
   or OpenCL, an Apple-silicon laptop's GPU through OpenCL, this browser at the speed its
   own 3D runs reached, kept per thread count, or, on a page a run server served, that
   server's own CPU and each of its GPUs, named short ("Run server, Xeon E5-1650 v3",
-  "Run server, GTX 1080"), with its threads and memory, at the speeds its runs of the way
-  chosen reached at their order, the slowest to the fastest of the latest (`GET /api/info`,
+  "Run server, GTX 1080"), with its threads and memory, at the speeds its 3D runs of the
+  way chosen reached at their order (a 2D run's, its rows too short to keep threads busy,
+  times nothing), the slowest to the fastest of the latest (`GET /api/info`,
   "Remote runs" below; a gradient's from forward runs until one has finished), or, before
   any has, "not timed" and timed as the nearest profile is, which the time says in words;
   or a machine measured elsewhere: **Import run.json…** takes the speed a run's `run.json`,
   `gradient.json` or `inversion.json` records, at its order, on its threads and loops or
   its GPU, as a machine of its own, "Measured (run.json, 4 threads)", chosen at once and
-  kept in the browser until **Forget it**; a file that isn't a run's (one cut short) or
-  records no speed (an older version's, 0 Mcell/s) is refused, saying why;
+  kept in the browser until **Forget it**; a file that isn't a run's (one cut short),
+  records no speed (an older version's, 0 Mcell/s) or is a 2D run's is refused, saying why;
   a gradient on a GPU taking 5.0–6.1 of its
   forward runs' time, as the research log measured, and `invert --gpu --cpu` giving the CPU
   its share of the shots at its measured 4 times slower) and **Disk** (what
@@ -873,7 +874,7 @@ log saying why). CUDA's free memory is asked again, in the background, when a re
 it more than a minute old: asking takes a context on each card, too much for every request,
 and a context held would keep its memory from runs. `speeds` lists how fast the runs it
 finished went, newest first, at most five of each kind (`run` or `inversion`) on each
-device (`cpu`, or a GPU as `cuda: NAME`): each with what its `run.json` or
+device (`cpu`, or a GPU as `cuda: NAME`), of 2D runs and of 3D ones: each with what its `run.json` or
 `inversion.json` recorded (`mcells_per_second`, a forward run's Mcell/s as the Plan tab's
 machine profiles hold it, with `wall_seconds`, `forward_runs` and `cell_updates`, of which it
 is made), its `order`, `points`, `threads`, `kernels` and when it `finished`. They are kept

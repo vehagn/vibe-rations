@@ -342,7 +342,8 @@ doesn't show.
   short), no fields, none of the three files', no `mcells_per_second` (a version before
   speeds were recorded, or an inversion stopped before it timed anything), 0 (a run too
   short to time) or less, a speed outside 0.1–10⁵ Mcell/s or an odd order (the stored
-  speeds' `believable` rule), no threads, or a speed without what it is of. One is kept at
+  speeds' `believable` rule), no threads, a speed without what it is of, or a 2D run's
+  (the note below). One is kept at
   a time, in localStorage as the browser's speeds are (`vibe-rations.imported`), and read
   back through the same checks, so an edited or older record is as good as none. Its
   button is 44 px whatever the pointer (WCAG 2.5.5), a `<button>` opening the hidden file
@@ -359,7 +360,12 @@ doesn't show.
   work chosen on that device at the newest's order**, the slowest to the fastest of them:
   the order because speed depends on it (order 4's 220 Mcell/s taken as order 8's would time
   a run 27% short); the extremes, not a mean, so that `estimate_time`'s range holds
-  each run measured; grid size and threads aren't matched, as no profile has them. With no
+  each run measured; **3D runs' only** (`Timed::is_3d`, fixed 2026-12-10), as this browser's
+  own are: explosion-2d.toml's 13.2 Mcell/s timed explosion.toml at 28 s on a run server
+  where it stepped in 5.2 s (70.7 Mcell/s), its rows too short to keep threads busy, so a
+  2D run times nothing and a 2D run's file isn't imported, and a 2D plan is timed by 3D
+  speeds as `estimate_time` caps them. Grid size otherwise and threads aren't matched, as
+  no profile has them. With no
   gradient finished, a gradient is timed by the device's forward runs (`run.json`'s speed is
   forward runs' whatever the kind, crate::speed), saying so. **With no run on a device the
   speed is a guess**: the nearest built-in profile's (an Apple laptop's on macOS on ARM, the
@@ -409,8 +415,9 @@ doesn't show.
   of forward runs, so a profile at that speed centres `estimate_time`'s range on the time
   taken; an inversion its runs as they happen). Speeds depend on the grid's size (cache),
   the order, threads and kernels, so each comes with them, and on the device, so they are
-  kept by kind and device: at most `KEPT` (5) of each, newest first, enough to see whether a
-  figure holds. Each is read from the file its run wrote (`Ran::read`), as the run ends and
+  kept by kind and device, 2D runs apart from 3D ones (a planner takes 3D runs' alone, and
+  the page's first examples are 2D): at most `KEPT` (5) of each, newest first, enough to
+  see whether a figure holds. Each is read from the file its run wrote (`Ran::read`), as the run ends and
   at the server's start, never put together apart from it, so that the list and the outputs
   agree; the list is kept in `DATA/speeds.json`, so that deleting runs (which forgetting
   does) loses none. `remote … info` prints it in words and has no `--json`, as no other

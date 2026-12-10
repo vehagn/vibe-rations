@@ -710,9 +710,10 @@ util.js's `writeText` only when their text changes; the status dot's pulse stops
   `settings::server_profiles` over `GET /api/info`): `this-server`, its CPU, and
   `this-server-gpu-N`, each GPU once by name with the drivers that list it, named short
   (`short_cpu`, `short_gpu`: "Run server, Xeon E5-1650 v3"), with its threads, memory and
-  card's memory, at the speeds of its runs of the work chosen (`work()`: run, gradient,
+  card's memory, at the speeds of its 3D runs of the work chosen (`work()`: run, gradient,
   inversion; any kind on the device when none of that work has finished) at the newest's
-  order, the slowest to the fastest; with none on the device, "(not timed)" and the nearest
+  order, the slowest to the fastest (`Timed::is_3d`: a 2D run's would time 3D runs several
+  times too long, and a 2D plan is timed by 3D speeds as `estimate_time` caps them); with none on the device, "(not timed)" and the nearest
   built-in profile's speed (an Apple laptop's on a Mac, the dev container's on other ARM,
   else the workstation's; the consumer GPU's, or Apple's without doubles), which its
   `source` says in the time's notes. There the GPU choices its drivers don't list are
@@ -732,7 +733,7 @@ util.js's `writeText` only when their text changes; the status dot's pulse stops
   "35.5 Mcell/s at order 8, 4 threads, AVX2 loops; from run.json") with Forget it, and
   `#plan-import-error` why a file was refused, in words (not JSON, no fields, none of the
   three files', no speed: an older version's, 0 or less, out of 0.1–10⁵ Mcell/s, an odd
-  order, no threads). What the key holds that `believable` or `importedProfile` refuses is
+  order, no threads, a 2D run's). What the key holds that `believable` or `importedProfile` refuses is
   as good as nothing imported. A profile of its own, not the chosen machine's speed
   changed: a built-in profile's name and source cite the runs its figures came from, and
   a file names no machine. On a wide screen the sidebar widens to 440 px while the tab is

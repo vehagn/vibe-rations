@@ -431,7 +431,7 @@ test("the Plan tab times the run server on its own machine: its CPU and GPUs, by
       assert.equal(shows.gpuBar, "The server's GPU (24 GiB)");
       assert.match(shows.gpuLimit, / of 24 GiB$/);
       assert.ok(
-        shows.notes.some((n) => /^a guess: no run has finished on the run server's GPU yet, so it is timed as the Consumer GPU \(GTX 1080 class, 8 GiB\) is \(\d+–\d+ Mcell\/s at order 8\)$/.test(n)),
+        shows.notes.some((n) => /^a guess: no 3D run has finished on the run server's GPU yet, so it is timed as the Consumer GPU \(GTX 1080 class, 8 GiB\) is \(\d+–\d+ Mcell\/s at order 8\)$/.test(n)),
         JSON.stringify(shows.notes),
       );
       // A gradient's time from forward runs, until a gradient has finished there.
@@ -471,7 +471,7 @@ test("a run server without a GPU offers none, and plans no GPU's memory", SLOW, 
       const shows = await planShows(page);
       assert.equal(shows.profile, "this-server");
       assert.match(shows.label, /\(not timed\)$/);
-      assert.ok(shows.notes.some((n) => /^a guess: no run has finished on the run server's CPU yet, so it is timed as the .+ is \(\d+–\d+ Mcell\/s at order 8\)$/.test(n)), JSON.stringify(shows.notes));
+      assert.ok(shows.notes.some((n) => /^a guess: no 3D run has finished on the run server's CPU yet, so it is timed as the .+ is \(\d+–\d+ Mcell\/s at order 8\)$/.test(n)), JSON.stringify(shows.notes));
       assert.equal(shows.gpuBar, null);
       // Elsewhere every GPU is offered again.
       await page.selectOption("#plan-target", "ssh");

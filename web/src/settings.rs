@@ -2163,6 +2163,9 @@ pub struct Timed {
     pub device: String,
     pub mcells_per_second: f64,
     pub order: usize,
+    /// The grid's nodes as configured: one across y is a 2D run's ([`Timed::is_3d`]).
+    #[serde(default)]
+    pub points: Option<[usize; 3]>,
     /// When it finished, in seconds since 1970.
     #[serde(default)]
     pub finished: Option<u64>,
@@ -2175,6 +2178,16 @@ impl Timed {
         (SPEED_RANGE[0]..=SPEED_RANGE[1]).contains(&self.mcells_per_second)
             && (2..=16).contains(&self.order)
             && self.order.is_multiple_of(2)
+    }
+
+    /// Whether it is a 3D run's, as a profile's speed is ([`Profile::speed`]); not a 2D
+    /// run's, nor one whose grid isn't known. 2D grids run slower, their rows too short to
+    /// keep threads busy, so a 2D run's speed would time 3D runs several times too long: 13.2
+    /// Mcell/s from explosion-2d.toml timed explosion.toml at 28 s on a run server where it
+    /// stepped in 5.2 s, at 70.7. A 2D plan is timed by 3D speeds as [`estimate_time`] caps
+    /// them, as this browser's own is (app.js keeps 3D runs' speeds only).
+    pub fn is_3d(&self) -> bool {
+        self.points.is_some_and(|p| p[1] > 1)
     }
 }
 
@@ -2200,10 +2213,10 @@ pub struct Measured {
     pub taken: Option<String>,
 }
 
-/// The slowest and fastest of the newest speeds `timed` on a device that `on` takes, at the
-/// newest one's order: of the work `work` where any finished, else of any work, since each
-/// counts its work in forward runs (a gradient's speed is that of a forward run of its time).
-/// With how many there are, and whether they are of `work`.
+/// The slowest and fastest of the newest 3D runs' speeds `timed` ([`Timed::is_3d`]) on a
+/// device that `on` takes, at the newest one's order: of the work `work` where any finished,
+/// else of any work, since each counts its work in forward runs (a gradient's speed is that
+/// of a forward run of its time). With how many there are, and whether they are of `work`.
 fn measured_speed(
     timed: &[Timed],
     on: impl Fn(&str) -> bool,
@@ -2211,7 +2224,7 @@ fn measured_speed(
 ) -> Option<([f64; 2], usize, usize, bool)> {
     let on: Vec<&Timed> = timed
         .iter()
-        .filter(|t| t.believable() && on(&t.device))
+        .filter(|t| t.believable() && t.is_3d() && on(&t.device))
         .collect();
     let of_work: Vec<&Timed> = on.iter().copied().filter(|t| t.kind == work).collect();
     let is_work = !of_work.is_empty();
@@ -2364,8 +2377,8 @@ fn on_server(
             p.order = nearest.order;
             p.name = format!("{named} (not timed)");
             p.source = format!(
-                "a guess: no run has finished on the run server's {part} yet, so it is timed \
-                 as the {} is ({} Mcell/s at order {})",
+                "a guess: no 3D run has finished on the run server's {part} yet, so it is \
+                 timed as the {} is ({} Mcell/s at order {})",
                 nearest.name,
                 speeds(nearest.speed),
                 nearest.order
@@ -2388,7 +2401,8 @@ fn on_server(
 /// OpenCL both list, once), with its cores (or threads), the memory a run may have now
 /// (`available`, else all of it), each GPU's memory and precision, and the speeds of the runs
 /// it finished on that device ([`measured_speed`], of the work `work`: `run`, `gradient` or
-/// `inversion`). Where none finished there, the speed is the nearest built-in profile's,
+/// `inversion`; 3D runs' only). Where none finished there, the speed is the nearest
+/// built-in profile's,
 /// said to be a guess: an Apple-silicon laptop's on a Mac with one, the dev container's on
 /// other ARM, the workstation's on x86; a consumer GPU's, or Apple's for one without double
 /// precision. A GPU's CPU beside it is the server's. None for a server that says nothing of
@@ -2500,8 +2514,9 @@ pub struct Imported {
 /// (vibe_rations::machine::Ran::parse), so the page takes from it what a server would.
 /// Refused, saying why in words, where it isn't such a file, records no speed (written by a
 /// version from before runs recorded theirs, or by an inversion stopped before it timed
-/// anything), or records one no run could reach (0 or less, or out of [`SPEED_RANGE`], or at
-/// an order no stencil has).
+/// anything), records one no run could reach (0 or less, or out of [`SPEED_RANGE`], or at
+/// an order no stencil has), or is a 2D run's, which would time 3D runs several times too
+/// long ([`Timed::is_3d`]).
 pub fn imported_speed(name: &str, text: &str) -> Result<Imported> {
     const FILES: &str = "a run's run.json, gradient.json or inversion.json";
     let json: Json =
@@ -2551,6 +2566,7 @@ pub fn imported_speed(name: &str, text: &str) -> Result<Imported> {
             device: ran.device,
             mcells_per_second: ran.mcells_per_second,
             order: ran.order,
+            points: Some(ran.points),
             finished: Some(ran.finished),
         },
         threads: ran.threads,
@@ -2563,6 +2579,13 @@ pub fn imported_speed(name: &str, text: &str) -> Result<Imported> {
         imported.timed.order
     );
     ensure!(imported.threads > 0, "{name} records a run on no threads");
+    let [nx, ny, nz] = ran.points;
+    ensure!(
+        imported.timed.is_3d(),
+        "{name} is a 2D run's ({nx} × {ny} × {nz} nodes), and 2D grids run slower than 3D \
+         ones, their rows too short to keep threads busy: its speed would time 3D runs \
+         several times too long. Import a 3D run's file"
+    );
     Ok(imported)
 }
 
@@ -2572,7 +2595,8 @@ pub fn imported_speed(name: &str, text: &str) -> Result<Imported> {
 /// one speed measured, at its order; its memory unknown. Not the chosen machine's speed
 /// changed: a built-in profile's name and source cite the runs its figures came from, and a
 /// file names no machine, so the page can't tell which profile it was. Refuses what
-/// [`imported_speed`] would not have taken (a key edited by hand, another version's).
+/// [`imported_speed`] would not have taken (a key edited by hand, another version's, a 2D
+/// run's or one whose grid it doesn't say).
 pub fn imported_profile(record: &Json) -> Result<Measured> {
     let r = Imported::deserialize(record)
         .context("an imported speed is {kind, device, mcells_per_second, order, threads, …}")?;
@@ -2588,6 +2612,10 @@ pub fn imported_profile(record: &Json) -> Result<Measured> {
         ["run", "gradient", "inversion"].contains(&t.kind.as_str()),
         "{:?} is no work a run's file records",
         t.kind
+    );
+    ensure!(
+        t.is_3d(),
+        "an imported speed is a 3D run's, with its grid's points"
     );
     let at = format!(
         "{} Mcell/s at order {}",
@@ -4369,8 +4397,8 @@ dir = "out/test"
         assert_eq!(single.drivers, ["opencl"]);
         assert_eq!(
             single.profile.source,
-            "a guess: no run has finished on the run server's GPU yet, so it is timed as the \
-             Apple-silicon laptop's GPU (OpenCL) is (682–700 Mcell/s at order 8)"
+            "a guess: no 3D run has finished on the run server's GPU yet, so it is timed as \
+             the Apple-silicon laptop's GPU (OpenCL) is (682–700 Mcell/s at order 8)"
         );
 
         // A gradient is timed by the gradients that finished there, else by its other runs.
@@ -4432,8 +4460,8 @@ dir = "out/test"
             assert_eq!(cpu.guess.as_deref(), Some(nearest.name.as_str()));
             assert!(
                 cpu.profile.source.starts_with(
-                    "a guess: no run has finished on the run server's CPU yet, so it is timed \
-                     as the "
+                    "a guess: no 3D run has finished on the run server's CPU yet, so it is \
+                     timed as the "
                 ),
                 "{}",
                 cpu.profile.source
@@ -4451,6 +4479,80 @@ dir = "out/test"
         // A server from before it said what it runs on: nothing to plan for.
         assert!(server_profiles(&json!({ "version": "0.1.0", "threads": 4 }), "run").is_empty());
         assert!(server_profiles(&Json::Null, "run").is_empty());
+    }
+
+    /// A 2D run's speed times no run, as this browser's own doesn't (app.js keeps 3D runs'
+    /// only): 2D grids run slower, their rows too short to keep threads busy, and a 2D speed
+    /// taken for a 3D run's timed explosion.toml at 28 s on a run server where it stepped in
+    /// 5.2 s. A server with 2D runs only is a guess, saying so; its 3D runs time it, whatever
+    /// 2D runs finished after them; a 2D plan is timed by them as estimate_time caps it.
+    #[test]
+    fn a_2d_runs_speed_times_no_run() {
+        let flat = |kind: &str, mcells: f64, finished: u64| {
+            let mut r = ran(kind, "cpu", mcells, 8, finished);
+            r["points"] = json!([101, 1, 67]);
+            r
+        };
+        let only_2d = server_info(json!([flat("run", 13.2, 50)]));
+        let cpu = &server_profiles(&only_2d, "run")[0];
+        let workstation = profile("workstation").unwrap();
+        assert_eq!((cpu.runs, cpu.profile.speed), (0, workstation.speed));
+        assert_eq!(cpu.profile.name, "Run server, Xeon E5-2620 v4 (not timed)");
+        assert!(
+            cpu.profile.source.starts_with(
+                "a guess: no 3D run has finished on the run server's CPU yet, so it is timed \
+                 as the Workstation CPU"
+            ),
+            "{}",
+            cpu.profile.source
+        );
+        // Nor does a 2D gradient's stand in for a run's.
+        let cpu = &server_profiles(&server_info(json!([flat("gradient", 9.0, 50)])), "run")[0];
+        assert_eq!(cpu.runs, 0);
+        let both = server_info(json!([
+            flat("run", 13.2, 50),
+            ran("run", "cpu", 70.7, 8, 40)
+        ]));
+        let cpu = &server_profiles(&both, "run")[0];
+        assert_eq!((cpu.runs, cpu.profile.speed), (1, [70.7, 70.7]));
+        let example = |name: &str| {
+            let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("../examples");
+            planned(&std::fs::read_to_string(dir.join(name)).unwrap())
+        };
+        let t = estimate_time(&example("explosion.toml"), Mode::Run, &cpu.profile, false).unwrap();
+        assert!((5.0..6.5).contains(&t.low), "{t:?}");
+        let t = estimate_time(
+            &example("explosion-2d.toml"),
+            Mode::Run,
+            &cpu.profile,
+            false,
+        )
+        .unwrap();
+        assert_eq!(t.speed, [30.0, 70.0]);
+
+        // Nor is a 2D run's file imported: the page would time 3D runs by it.
+        let mut run: Json =
+            serde_json::from_str(include_str!("../e2e/fixtures/speeds/run.json")).unwrap();
+        run["points"] = json!([101, 1, 67]);
+        let said = format!(
+            "{:#}",
+            imported_speed("run.json", &run.to_string()).expect_err("a 2D run's")
+        );
+        assert_eq!(
+            said,
+            "run.json is a 2D run's (101 × 1 × 67 nodes), and 2D grids run slower than 3D \
+             ones, their rows too short to keep threads busy: its speed would time 3D runs \
+             several times too long. Import a 3D run's file"
+        );
+        // Kept from before, or edited by hand: nothing.
+        let record =
+            imported_speed("run.json", include_str!("../e2e/fixtures/speeds/run.json")).unwrap();
+        let mut record = serde_json::to_value(&record).unwrap();
+        assert_eq!(record["points"], json!([41, 41, 31]));
+        record["points"] = json!([101, 1, 67]);
+        assert!(imported_profile(&record).is_err());
+        record.as_object_mut().unwrap().remove("points");
+        assert!(imported_profile(&record).is_err());
     }
 
     /// The files `run`, `gradient` and `invert` wrote, imported: their speed, work, device,

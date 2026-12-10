@@ -519,7 +519,7 @@ test("serverProfiles makes the run server's CPU and GPUs profiles, timed by its 
   const bare = JSON.parse(wasm.serverProfiles(JSON.stringify({ ...info, speeds: [] }), "inversion"));
   assert.equal(bare[0].name, "Run server, Xeon E5-1650 v3 (not timed)");
   assert.match(bare[0].guess, /^Workstation CPU/);
-  assert.match(bare[0].source, /^a guess: no run has finished on the run server's CPU yet, so it is timed as the Workstation CPU/);
+  assert.match(bare[0].source, /^a guess: no 3D run has finished on the run server's CPU yet, so it is timed as the Workstation CPU/);
   // A server that says nothing of its machine has no profile; one that isn't JSON is an error.
   assert.deepEqual(JSON.parse(wasm.serverProfiles(JSON.stringify({ threads: 4 }), "run")), []);
   assert.throws(() => wasm.serverProfiles("{", "run"), /must be JSON/);
@@ -528,7 +528,7 @@ test("serverProfiles makes the run server's CPU and GPUs profiles, timed by its 
 test("importedSpeed reads a run's file, importedProfile makes it a machine; nonsense is refused in words", () => {
   const fixture = (path) => readFileSync(new URL(`../e2e/fixtures/speeds/${path}`, import.meta.url), "utf8");
   const record = JSON.parse(wasm.importedSpeed("run.json", fixture("run.json")));
-  assert.deepEqual(Object.keys(record).sort(), ["device", "finished", "from", "kernels", "kind", "mcells_per_second", "order", "threads"]);
+  assert.deepEqual(Object.keys(record).sort(), ["device", "finished", "from", "kernels", "kind", "mcells_per_second", "order", "points", "threads"]);
   assert.equal(record.kind, "run");
   assert.equal(record.device, "cpu");
   assert.equal(record.from, "run.json");
@@ -552,6 +552,10 @@ test("importedSpeed reads a run's file, importedProfile makes it a machine; nons
   assert.throws(() => wasm.importedSpeed("run.json", fixture("broken/run.json")), /^Error: run\.json isn't JSON/);
   assert.throws(() => wasm.importedSpeed("run.json", fixture("run.json").replace(/"mcells_per_second": [0-9.]+/, '"mcells_per_second": 0')), /records 0 Mcell\/s/);
   assert.throws(() => wasm.importedProfile(JSON.stringify({ ...record, order: 9 })), /is no run's speed/);
+  // A 2D run's would time 3D runs several times too long.
+  const flat = fixture("run.json").replace(/"points": \[\s*41,\s*41,/, '"points": [41, 1,');
+  assert.throws(() => wasm.importedSpeed("run.json", flat), /^Error: run\.json is a 2D run's \(41 × 1 × 31 nodes\)/);
+  assert.throws(() => wasm.importedProfile(JSON.stringify({ ...record, points: [41, 1, 31] })), /a 3D run's/);
   assert.throws(() => wasm.importedProfile("{"), /must be JSON/);
 });
 
