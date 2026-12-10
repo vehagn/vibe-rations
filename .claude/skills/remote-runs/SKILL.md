@@ -242,7 +242,9 @@ fail the same way; a real browser doesn't.
   serve …'`. Change `remote-up`'s or `tunnel`'s line or the image and those lines (`IMAGE`)
   together; a test reads the Justfile to hold them alike.
 - A run's directory: `config.toml`, model files at their configured relative paths,
-  `status.json`, `out/` (what `write_outputs` writes, plus `snapshots/`).
+  `status.json` (written as `status.json.new` and renamed over it, so a restart after the
+  server was killed mid-save finds it whole; `Run::save`), `out/` (what `write_outputs`
+  writes, plus `snapshots/`).
 
 ## Tests
 

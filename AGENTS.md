@@ -1342,7 +1342,12 @@ doesn't show.
   examples, 130 kB with 2001), about a millisecond a write under the status's lock: 116–250
   MB a day at 5 s, 2.2 GB with 2001 (the research log, "How often a running run's status is
   saved"). `a_running_run_is_found_near_where_it_got_to_after_a_restart` kills the server
-  (SIGKILL) 10 s after it saw a step and finds at least that step. The dev container has
+  (SIGKILL) 10 s after it saw a step and finds at least that step. A save writes
+  `status.json.new` and renames it over `status.json`, which replaces it whole (fixed
+  2026-12-10): truncated and written in place, it read torn in 97–98% of reads while saved
+  in a loop, and a server killed mid-save left a status the restart skipped, the run gone
+  from the list (`a_status_is_found_whole_while_it_is_saved`). Nothing is synced (fsync), so
+  after a power cut a file system may still find it empty. The dev container has
   no SSH agent, so its CLI reaches remotes through a tunnel opened on the host
   (`http://host.docker.internal:8089`); `--remote user@host` itself (the CLI's own tunnel) is
   untested against a real remote. `tests/remote.rs` checks remote traces match local ones bit

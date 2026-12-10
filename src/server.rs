@@ -837,7 +837,12 @@ impl Run {
             return;
         }
         if let Ok(text) = serde_json::to_string_pretty(&sh.status) {
-            let _ = fs::write(self.dir.join("status.json"), text);
+            // Written beside it and renamed over it, which replaces it whole: whoever reads it
+            // meanwhile, or a restart after the server was killed mid-save, finds this status
+            // or the one before, not a file cut short, which a restart would skip.
+            let new = self.dir.join("status.json.new");
+            let _ =
+                fs::write(&new, text).and_then(|()| fs::rename(&new, self.dir.join("status.json")));
             sh.seen_saved = sh.status.seen;
             sh.step_saved = (sh.status.step, Instant::now());
         }
@@ -2347,6 +2352,52 @@ mod tests {
         assert_eq!(forget.unasked(&ran, now), Duration::from_secs(7200));
         let done = status(Phase::Done, 10, true, now - 1e6);
         assert_eq!(forget.unasked(&done, now), Duration::ZERO);
+    }
+
+    /// A status is replaced whole: whoever reads `status.json` while it is saved finds the
+    /// status before or the one after, never a file cut short. A server killed mid-save leaves
+    /// what a reader would have found then, and a restart skips a status it can't read, so
+    /// the run would drop out of the list (its directory left behind); a running run's is
+    /// saved every few seconds. Truncated and written in place, it read torn in 97–98% of reads
+    /// while saved in a loop (178568 of 182435).
+    #[test]
+    fn a_status_is_found_whole_while_it_is_saved() {
+        let dir = std::env::temp_dir().join(format!("vibe-rations-whole-{}", std::process::id()));
+        fs::create_dir_all(&dir).unwrap();
+        let mut st = status(Phase::Running, 0, true, 0.0);
+        // As large as 2001 receivers make it (130 kB).
+        st.info = Some(serde_json::json!({ "receivers": vec![[1000.25, 0.0, 20.5]; 2001] }));
+        let run = Arc::new(Run::new(dir.clone(), st, Duration::ZERO));
+        run.save(&mut run.shared());
+        let stop = Arc::new(AtomicBool::new(false));
+        let saver = {
+            let (run, stop) = (run.clone(), stop.clone());
+            std::thread::spawn(move || {
+                while !stop.load(Ordering::Relaxed) {
+                    let mut sh = run.shared();
+                    sh.status.step += 1;
+                    run.save(&mut sh);
+                }
+            })
+        };
+        let (mut reads, mut torn) = (0, 0);
+        let start = Instant::now();
+        while start.elapsed() < Duration::from_secs(2) {
+            let whole = fs::read_to_string(dir.join("status.json"))
+                .ok()
+                .and_then(|text| serde_json::from_str::<Status>(&text).ok());
+            reads += 1;
+            torn += usize::from(whole.is_none());
+        }
+        stop.store(true, Ordering::Relaxed);
+        saver.join().unwrap();
+        let saves = run.status().step;
+        fs::remove_dir_all(&dir).unwrap();
+        assert!(saves > 100 && reads > 100, "{saves} saves, {reads} reads");
+        assert_eq!(
+            torn, 0,
+            "{torn} of {reads} reads found it torn, over {saves} saves"
+        );
     }
 
     #[test]
