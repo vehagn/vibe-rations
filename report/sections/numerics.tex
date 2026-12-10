@@ -1244,7 +1244,7 @@ before it allocates anything. We take the layered example of the repository,
 Next, \code{vibe-rations memory --gradient} itemises the gradient run.
 \lstinputlisting[style=output]{\data/numerics/stencils/memory.txt}
 The checkpoints and the replayed segment dominate. The last line of the listing shows what
-rebuilding saves.
+rebuilding saves, and \cref{sec:large} follows both to grids a hundred times larger.
 
 \paragraph{In the code.} \code{gradient::Strategy} in \file{src/gradient.rs} selects between
 the three ways. \code{Solver::step_back_with} is \eqref{eq:numerics:stepback}, \code{Band}
@@ -1434,6 +1434,7 @@ A slow worker must not hold the others up. The solver times every worker, and a 
 takes a shot only if the shots left would not finish sooner without it. On any machine, the
 test \code{shots_spread_over_workers_invert_as_on_one_bit_for_bit} inverts three shots on
 the CPU alone and spread over three kinds of worker. It finds the same models bit for bit.
+\Cref{sec:large:shots} reports what spreading gains.
 
 \paragraph{The same bits on every machine.} Workers on two machines must set a run up
 alike, or their shots belong to slightly different operators. The set-up passes through the

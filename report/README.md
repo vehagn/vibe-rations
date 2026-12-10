@@ -26,9 +26,10 @@ python3 report/report.py pdf
 report/
   main.tex               the document: \input of the preamble and of each section
   preamble.tex           packages, styles and the shared macros (colours.tex: the palette)
-  sections/<section>.tex abstract, intro, theory, numerics, verification, inversion-checks,
-                         benchmarks, hessian, error-bars, conclusion, ai-use, and the
-                         appendices usage and reproducibility: one file each, one owner each
+  sections/<section>.tex abstract, intro, theory, numerics, large, verification,
+                         inversion-checks, benchmarks, hessian, error-bars, conclusion,
+                         ai-use, and the appendices usage and reproducibility: one file
+                         each, one owner each
                          (inversion-checks and error-bars quote experiments of verification
                          and hessian, the sections they were split from)
   figures/<section>/     hand-made figures: TikZ files and static pictures

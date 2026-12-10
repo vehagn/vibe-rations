@@ -38,7 +38,8 @@ The report has four aims. We first state the method. \Cref{sec:theory} derives t
 equations the solver integrates, together with the adjoint equations and the gradients
 built on them. \Cref{sec:numerics} gives the discrete scheme, from the stencils and their
 stability limit to the absorbing layers, the free surface, and how sources, receivers, and
-interfaces are put on the grid.
+interfaces are put on the grid. \Cref{sec:large} shows what a gradient needs in memory as the
+grid grows, and how the work spreads over several devices.
 
 We then measure how right the solver is. \Cref{sec:verification} compares whole simulations
 with closed-form solutions. \Cref{sec:inversion-checks} checks the properties an inversion
