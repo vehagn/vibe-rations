@@ -891,7 +891,8 @@ observed traces, the start, an iteration), pauses between units, and draws its m
 update and gradient as PNG. Each run keeps its
 configuration, model files, status and outputs in a directory of its own under the server's
 `--data`; after a restart, finished runs' results are still there, and runs that were in
-progress are marked interrupted. A status written by a server from before runs were
+progress are marked interrupted, at about the step they had reached (a running run's is
+saved every 5 s). A status written by a server from before runs were
 forgotten reads as started if the run finished, was running, or took a step, and as last
 asked about when the new server loads it, so an upgrade forgets nothing at once.
 

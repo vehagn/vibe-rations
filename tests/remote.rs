@@ -1307,6 +1307,62 @@ fn a_run_paused_mid_chunk_is_found_where_it_stopped_after_a_restart() {
     fs::remove_dir_all(dir).unwrap();
 }
 
+/// A running run's status is saved as it goes, at the end of a chunk once
+/// `server::SAVE_EVERY` (5 s) has passed since it last was, so that a server killed and
+/// started again finds the run about where it got to (its snapshots that far). Before, it
+/// found the step the run was started at (0 here), or where the sweep had found it after a
+/// request (once a minute): restarted within a minute of its start, a run at steps 433–716
+/// read step 0.
+#[test]
+fn a_running_run_is_found_near_where_it_got_to_after_a_restart() {
+    let dir = scratch("running-step");
+    let data = dir.join("data");
+    let (id, reached);
+    {
+        let server = Server::start(&data, None);
+        let api = Api::new(&server);
+        // Far longer than the test: still running when the server is killed.
+        id = api.create("long.toml", &long_config(40.0));
+        assert_eq!(api.post(&id, "start")["phase"], "running");
+        let status = || api.call("GET", &format!("runs/{id}")).1;
+        let start = Instant::now();
+        // Past its first chunk, of one step, which times the next.
+        reached = loop {
+            let step = status()["step"].as_u64().unwrap();
+            if step > 1 {
+                break step;
+            }
+            assert!(
+                start.elapsed() < Duration::from_secs(60),
+                "no step in a minute"
+            );
+            std::thread::sleep(Duration::from_millis(50));
+        };
+        // Saved at the end of the first chunk SAVE_EVERY after the save before, which may
+        // have come just before `reached`: nobody asks for its pictures, so its chunks take
+        // about 2 s, and 5 s leave room for one slowed by the tests beside it.
+        std::thread::sleep(server::SAVE_EVERY + Duration::from_secs(5));
+        let s = status();
+        assert_eq!(
+            s["phase"], "running",
+            "it ended before the server was stopped: {s}"
+        );
+        assert!(s["step"].as_u64() > Some(reached), "{s}");
+        // Dropped, the server is killed (SIGKILL): nothing is saved on the way out.
+    }
+    let server = Server::start(&data, None);
+    let (_, s) = Api::new(&server).call("GET", &format!("runs/{id}"));
+    assert_eq!(s["phase"], "interrupted");
+    let found = s["step"].as_u64().unwrap();
+    assert!(
+        found >= reached,
+        "a restart found step {found} of a run seen at {reached} more than {:?} before",
+        server::SAVE_EVERY
+    );
+    drop(server);
+    fs::remove_dir_all(dir).unwrap();
+}
+
 /// Runs nobody asks about are forgotten in their time, counted from the last request about
 /// each: never started (created, or set up paused), after `--forget-unstarted`, their
 /// directories with them; started and paused, after `--forget-paused`, or that long after a

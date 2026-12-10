@@ -7003,6 +7003,51 @@ For page loads, the loads of method (3) against `target/release/vibe-rations` bu
 and `node --test --test-force-exit web/e2e/server.test.mjs` with `VIBE_RATIONS_BIN` naming
 either build.
 
+## 2026-12-10 — How often a running run's status is saved
+
+**Question.** After a restart, `vibe-rations serve` marks a run that was running interrupted
+at the step its `status.json` last had, which was where it was started or resumed, or where
+the sweep found it after a request (once a minute with the default times): restarted within
+a minute of its start, a run that had reached steps 433–716, its snapshots written that far,
+read step 0. Saving at every chunk's end would be ten writes a second while the run is
+watched. How large is the file, what does a save cost, and how often should a running run's
+be written?
+
+**Method.** (1) The size of `status.json` for runs set up paused (so that its `info`, with
+each receiver's position, is filled in) from `examples/explosion.toml` (71 receivers),
+`examples/layered.toml` (97) and `examples/layered-2d.toml` (209), and from the explosion
+with its receiver line's `count` raised to 2001, on a release build of `serve`. (2) The time
+of each save (`serde_json::to_string_pretty`, then `fs::write`), printed by a build with a
+timer around `Run::save`, for the explosion and its 2001-receiver form run for 16 s each,
+headless (2 s chunks), saving every 5 s. Four idle cores of a cloud container, the data
+directory on ext4.
+
+**Results.**
+
+| run | receivers | `status.json` | a save | a day at one save each 5 s |
+|---|---|---|---|---|
+| explosion | 71 | 6.7 kB | 0.6–1.2 ms | 116 MB |
+| layered | 97 | 8.5 kB | | 147 MB |
+| layered-2d | 209 | 14.5 kB | | 250 MB |
+| explosion, longer line | 2001 | 130 kB | 0.9–1.2 ms | 2.2 GB |
+
+The file grows by about 60 bytes a receiver. Each save holds the run's status lock, which
+status requests take, for about a millisecond. With 2 s chunks and saves due every 5 s, a
+save came every third chunk, at steps 470 and 1235 of the explosion (6 s apart).
+
+**Decision.** Save a running run's status at the end of a chunk once its step has moved and
+5 s have passed since the save before (`server::SAVE_EVERY`). A run interrupted can't go on
+(there are no checkpoints yet), so its step only says how far it got; 5 s and a chunk behind
+its snapshots says that well enough, and a shorter time would buy seconds of it for more
+writes. `tests/remote.rs`'s `a_running_run_is_found_near_where_it_got_to_after_a_restart`
+kills a server (SIGKILL) more than 5 s after a running run reached a step and finds the run
+at that step or later after a restart (it found step 0 before, against 29 seen).
+
+**Reproduce.** Sizes: `vibe-rations serve --data D`, `POST /api/runs?name=N` with each
+configuration, `POST /api/runs/ID/start?paused=true`, then the size of `D/ID/status.json`.
+Times: put a timer and an `eprintln!` around `Run::save`'s serialising and writing, run a
+configuration with `duration` raised to 20 s, started, for 16 s, and read the server's log.
+
 ## Open questions
 
 - **A test that discriminates the misfits.** The slow start (2026-11-21) left the deep model

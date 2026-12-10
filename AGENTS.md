@@ -186,7 +186,8 @@ tests/           what `cargo test` runs (`just test`): the solver's tests, a bin
                  deleting during a stalled upload, a burst of new connections answered at
                  once, a body declared huge and never read, the machine described naming
                  nobody, finished runs' speeds kept across a restart, requests for other
-                 names or from other sites refused
+                 names or from other sites refused, a running run found near where it got
+                 to after the server is killed
   examples.rs    every example sets up without warnings
   common/        closed-form solutions and setup helpers the tests and studies share (`planar`:
                  a 3D configuration cut to 2D along y = 0); report.rs: tables, curves and values
@@ -1330,10 +1331,18 @@ doesn't show.
   their status. A paused run's is where it stopped: a run paused during a chunk stops where
   the chunk ends, after the pause has answered and saved its status, so the scheduler saves
   it again then (a restart put it back by up to a chunk, 40 steps to 37 on the page). A
-  running run's is not where it got to, since the end of a chunk isn't saved: it is where it
-  was started or resumed, or where the sweep found it after a request about it (once a
-  minute with the default times): restarted within a minute of its start, a run that had
-  reached steps 433–716, its snapshots written that far, read step 0. The dev container has
+  running run's is about where it got to (fixed 2026-12-10): the scheduler saves its status
+  at the end of a chunk once its step has moved and `server::SAVE_EVERY` (5 s) has passed
+  since the save before, so a restart finds it at most that and a chunk (2 s headless)
+  behind its snapshots. Only its start, a resume and the sweep (once a minute with the
+  default times) saved it before: restarted within a minute of its start, a run that had
+  reached steps 433–716, its snapshots written that far, read step 0. It can't go on from
+  there (no checkpoints), so a few seconds behind is enough; every chunk would be ten writes
+  a second while watched. `status.json` is about 60 bytes a receiver (7–15 kB for the
+  examples, 130 kB with 2001), about a millisecond a write under the status's lock: 116–250
+  MB a day at 5 s, 2.2 GB with 2001 (the research log, "How often a running run's status is
+  saved"). `a_running_run_is_found_near_where_it_got_to_after_a_restart` kills the server
+  (SIGKILL) 10 s after it saw a step and finds at least that step. The dev container has
   no SSH agent, so its CLI reaches remotes through a tunnel opened on the host
   (`http://host.docker.internal:8089`); `--remote user@host` itself (the CLI's own tunnel) is
   untested against a real remote. `tests/remote.rs` checks remote traces match local ones bit

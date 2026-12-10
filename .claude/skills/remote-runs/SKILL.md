@@ -163,7 +163,11 @@ fail the same way; a real browser doesn't.
   across a restart (`Forget::unasked`: no less than nothing, so a `seen` in the future counts
   as just now, and no more than the run's time). The sweep (`sweep`, every sixtieth of the
   shorter time, 50 ms to 60 s) writes `seen` into `status.json` when it has moved, not at
-  every request. Forgetting and DELETE share `take_out` (under the runs' lock and the run's
+  every request. A running run's `step` is written at the end of a chunk once it has moved
+  and `server::SAVE_EVERY` (5 s) has passed since the last save (`Shared::step_saved`), so a
+  restart after the server was killed finds it a few seconds behind its snapshots, not at
+  its start; every chunk would be ten writes a second while watched (the research log,
+  "How often a running run's status is saved"). Forgetting and DELETE share `take_out` (under the runs' lock and the run's
   `shared`: marks it `deleted`, which `start`, `resume`, `upload` and `save` check under
   `shared`) and `discard` (takes `state`, so the scheduler's chunk and requests let go, frees
   the wavefield, takes `Run::writes`, which an inversion's thread holds while writing, and
@@ -250,7 +254,8 @@ every method that changes something, 403; its own Origin or none, answered; uppe
 trailing dots, IPv6 literals, no port, two Hosts, HTTP/1.0 without one, absolute form),
 `--allow-host`, a server on `[::1]` (skipped where there is no IPv6, as in the dev
 container), a restart (a run paused during a chunk found at the
-step the chunk ended), a 2D run's one-node-thick planes drawn
+step the chunk ended; a running one, the server killed 10 s after a step was seen, found at
+that step or past it), a 2D run's one-node-thick planes drawn
 while it carries on, plans: sent as text or a form with model files, bad input refused, a
 67 MiB form planned, and a 413 before the body; and forgetting, with times of seconds
 (`Server::start_with`): runs never started gone in their time with their directories, a

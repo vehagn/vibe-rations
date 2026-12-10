@@ -388,6 +388,9 @@ struct Shared {
     /// `status.seen` as `status.json` last had it: the sweep writes it when it has moved,
     /// rather than each request (pictures come several times a second).
     seen_saved: f64,
+    /// `status.step` as `status.json` last had it, and when that was written: a running run's
+    /// is written when it has moved, every [`SAVE_EVERY`] at most.
+    step_saved: (usize, Instant),
 }
 
 struct State {
@@ -436,6 +439,7 @@ impl Run {
             dir,
             shared: Mutex::new(Shared {
                 seen_saved: status.seen,
+                step_saved: (status.step, Instant::now()),
                 status,
                 pictured: None,
                 asked: Instant::now(),
@@ -608,6 +612,17 @@ const WATCHED_CHUNK: f64 = 0.1;
 /// And a headless run's, when no watched run shares the machine: long, so the work done once
 /// per chunk (the blow-up check, the status) costs next to nothing.
 const HEADLESS_CHUNK: f64 = 2.0;
+
+/// How often, at most, a running run's status is saved as its step moves: at the end of the
+/// first chunk this long after the save before, so that a restart finds the run about where it
+/// got to (it found the step it was started or resumed at). A run interrupted can't go on
+/// (there are no checkpoints), so that step only says how far it got, and this and a chunk
+/// (2 s headless) behind its snapshots says it well enough; every chunk would be ten writes a
+/// second while watched. status.json is 7–15 kB for the examples (71–209 receivers) and
+/// 130 kB with 2001 (each receiver's position is in it): 116–250 MB a day at this rate, 2.2 GB
+/// with 2001, each write about a millisecond under the status's lock (the research log,
+/// 2026-12-10).
+pub const SAVE_EVERY: Duration = Duration::from_secs(5);
 
 /// What a run did with its turn.
 enum Turn {
@@ -802,6 +817,13 @@ impl Run {
             // stopped where the chunk ended, the step a restart must find (it found the pause's,
             // up to a chunk back).
             Ok(false) if status.phase == Phase::Paused => self.save(&mut sh),
+            // Running on: saved now and then, so that a restart finds it about where it got to
+            // (it found the step it was started or resumed at, or where the sweep had found it).
+            Ok(false)
+                if sh.step_saved.0 != sh.status.step && sh.step_saved.1.elapsed() >= SAVE_EVERY =>
+            {
+                self.save(&mut sh)
+            }
             Ok(false) => {}
         }
         Turn::Stepped
@@ -817,6 +839,7 @@ impl Run {
         if let Ok(text) = serde_json::to_string_pretty(&sh.status) {
             let _ = fs::write(self.dir.join("status.json"), text);
             sh.seen_saved = sh.status.seen;
+            sh.step_saved = (sh.status.step, Instant::now());
         }
     }
 }
