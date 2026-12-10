@@ -91,7 +91,7 @@ In `[output] dir`:
 | `vx.npy` … `p.npy` | float32, shape (receivers, samples) |
 | `time.npy` | sample times; the first is dt/2 (velocities lag stresses by half a step) |
 | `receivers.csv` | receiver positions, in metres |
-| `run.json` | dt, steps, accuracy figures, warnings |
+| `run.json` | dt, steps, accuracy figures, warnings; how fast it went: `setup_seconds`, `wall_seconds` (stepping only), `cell_updates` (nodes × steps), `mcells_per_second` (their ratio, in millions: a machine profile's speed at `order`), `threads`, `kernels` |
 | `*_gather.png` | a column per receiver, time down, each trace scaled to its own peak |
 | `snapshots/<field>_<plane><index>_<step>.png` | blue negative, red positive, colour $\propto \sqrt{|u|}$; grey shows the model, darker in the layers |
 

@@ -730,6 +730,8 @@ impl Run {
         let outcome = match result {
             Err(e) => Err(e),
             Ok(_) if v.sim.remaining() == 0 => {
+                // Its chunks' time: not the pauses, nor the pictures drawn between them.
+                v.sim.record_speed(v.sim.solver.step, work.1);
                 v.sim.write_outputs(&self.dir.join("out")).map(|_| true)
             }
             Ok(_) => Ok(false),

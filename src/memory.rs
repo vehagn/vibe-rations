@@ -28,6 +28,7 @@ use crate::simulation::{
     self, Layout, RunInfo, Simulation, Timing, layout, min_points_per_wavelength, timing,
 };
 use crate::solver::{Band, BandSize};
+use crate::speed::Speed;
 use crate::surface::Surface;
 
 /// One part of a run's memory.
@@ -1214,6 +1215,16 @@ fn run_json(cfg: &Config, grid: &Grid, timing: &Timing, layout: &Layout, run: &M
         band: timing.stencil.band(),
         kernels: Kernels::chosen(),
         device: None,
+        // Numbers as long as most written (no clock is read: the browser has none).
+        setup_seconds: Some(1.0 / 3.0),
+        speed: Some(Speed {
+            wall_seconds: 1.0 / 3.0,
+            cell_updates: timing.steps as u64 * grid.interior_len() as u64,
+            forward_runs: 1.0,
+            mcells_per_second: 1.0 / 3.0,
+            threads: 16,
+            finished: 1_800_000_000,
+        }),
         memory_bytes: usize::try_from(run.peak).unwrap_or(usize::MAX),
         memory: run.clone(),
         sources: layout.sources.iter().map(|s| s.info.clone()).collect(),

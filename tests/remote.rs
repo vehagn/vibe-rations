@@ -147,6 +147,22 @@ fn a_remote_run_gives_what_a_local_one_does() {
         npy::read(&out.join("vz.npy")).unwrap().1,
         local_traces(&dir, &config)
     );
+    // Its run.json says how fast it stepped, from its chunks' time, as a local run's does.
+    let info: serde_json::Value =
+        serde_json::from_slice(&fs::read(out.join("run.json")).unwrap()).unwrap();
+    let cells = 24 * 24 * 20 * info["steps"].as_u64().unwrap();
+    assert_eq!(info["cell_updates"], cells, "{info}");
+    assert_eq!(info["forward_runs"], 1.0, "{info}");
+    let wall = info["wall_seconds"].as_f64().unwrap();
+    let speed = info["mcells_per_second"].as_f64().unwrap();
+    assert!(
+        wall > 0.0 && info["setup_seconds"].as_f64().unwrap() > 0.0,
+        "{info}"
+    );
+    assert!(
+        (speed - cells as f64 / wall / 1e6).abs() <= 1e-9 * speed,
+        "{info}"
+    );
     // The CLI does the same in one go.
     let cli_out = dir.join("cli-out");
     let ok = Command::new(BIN)

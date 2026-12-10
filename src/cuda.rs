@@ -1032,6 +1032,9 @@ pub fn run<D: Device>(
             }
         }
     }
+    // The last step's check above waited for the card, so this is the stepping's time, as
+    // the progress line's.
+    sim.record_speed(gpu.step - first, start.elapsed().as_secs_f64());
     gpu.fetch(&mut sim.receivers)?;
     gpu.download(&mut sim.solver)?;
     sim.finish();

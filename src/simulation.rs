@@ -23,6 +23,7 @@ use crate::simd::Kernels;
 use crate::snapshot::Snapshot;
 use crate::solver::{Band, Fields, PointOp, Solver};
 use crate::source::{Mechanism, Source, Wavelet};
+use crate::speed::{self, Speed};
 use crate::surface::Surface;
 use crate::tdt::Warp;
 
@@ -105,6 +106,15 @@ pub struct RunInfo {
     /// What stepped it, when that wasn't this CPU (crate::cuda): a GPU's name and arithmetic.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub device: Option<String>,
+    /// Seconds setting it up ([`Simulation::new`]): reading the model and making the material,
+    /// the layers, the sources and the receivers; on a GPU, not opening the card and copying
+    /// the run to it. None without a clock (WebAssembly).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub setup_seconds: Option<f64>,
+    /// How fast it stepped, once it has run to its end: `wall_seconds`,
+    /// `mcells_per_second` and what they are of (crate::speed).
+    #[serde(flatten)]
+    pub speed: Option<Speed>,
     /// The most memory the run holds at once (`memory.peak`).
     pub memory_bytes: usize,
     /// What it holds, part by part (crate::memory).
@@ -410,9 +420,12 @@ impl Simulation {
 
     /// Sets up a run with the model's files from `files`, e.g. held in memory by a browser.
     pub fn with_files(cfg: &Config, files: Files) -> Result<Self> {
+        let clock = speed::clock();
         // from_files validates the model.
         let model = Model::from_files(Self::grid(cfg)?, &cfg.model, files)?;
-        Self::set_up(cfg, model)
+        let mut sim = Self::set_up(cfg, model)?;
+        sim.info.setup_seconds = speed::since(clock);
+        Ok(sim)
     }
 
     /// The grid a configuration describes, with the halo its stencil needs: what a model
@@ -438,8 +451,10 @@ impl Simulation {
             grid.h,
             grid.halo
         );
+        let clock = speed::clock();
         model.validate()?;
         let mut sim = Self::set_up(cfg, model)?;
+        sim.info.setup_seconds = speed::since(clock);
         if cfg.scheme.coefficients == Coefficients::Optimised && cfg.scheme.optimised_for.is_none()
         {
             sim.info.warnings.push(
@@ -542,6 +557,8 @@ impl Simulation {
             band: solver.stencil().band(),
             kernels: solver.kernels(),
             device: None,
+            setup_seconds: None,
+            speed: None,
             memory_bytes: memory.peak as usize,
             memory,
             sources: source_info,
@@ -815,9 +832,8 @@ impl Simulation {
         {
             fs::create_dir_all(dir).with_context(|| format!("creating {}", dir.display()))?;
         }
-        // The clock only for the reports: WebAssembly has none, and the browser and the run
-        // server's inversions run quietly.
-        let start = progress.then(Instant::now);
+        // WebAssembly has no clock: the browser's runs report nothing and record no speed.
+        let start = speed::clock();
         let mut last_report = start;
         let cells = self.solver.grid().interior_len() as f64;
         for n in 0..self.steps {
@@ -826,7 +842,7 @@ impl Simulation {
                 None => self.advance(),
             }
             let done = n + 1;
-            let now = start.map(|_| Instant::now());
+            let now = start.filter(|_| progress).map(|_| Instant::now());
             let report = match (now, last_report) {
                 (Some(now), Some(last)) => {
                     now - last >= Duration::from_secs(2) || done == self.steps
@@ -854,8 +870,18 @@ impl Simulation {
                 }
             }
         }
+        // Timed to the last step as the progress line is, the traces' un-warping left out.
+        if let Some(seconds) = speed::since(start) {
+            self.record_speed(self.steps, seconds);
+        }
         self.finish();
         Ok(())
+    }
+
+    /// Records that it took `steps` steps in `seconds` of stepping (`run.json`'s speed).
+    pub fn record_speed(&mut self, steps: usize, seconds: f64) {
+        let cells = self.solver.grid().interior_len() as u64 * steps as u64;
+        self.info.speed = Some(Speed::new(seconds, cells, 1.0));
     }
 
     /// Times of the receiver samples.

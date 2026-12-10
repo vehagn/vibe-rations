@@ -126,6 +126,8 @@ src/
                  the server share it)
   snapshot.rs    sections and volumes during a run
   simulation.rs  a run set up from a configuration; outputs
+  speed.rs       how fast a run went (Speed: its stepping's time and Mcell/s, as a machine
+                 profile counts them), which run.json records; no clock in WebAssembly
   image.rs, npy.rs
 web/
   src/lib.rs     wasm-bindgen wrappers (Simulator, Inverter) over View and InversionView

@@ -333,7 +333,14 @@ In the output directory:
   "Numerics"); snapshots are not.
 - `receivers.csv`: the receivers' positions
 - `*_gather.png`: one column per receiver, each trace scaled to its own peak
-- `run.json`: the run's settings, time step, accuracy figures and warnings
+- `run.json`: the run's settings, time step, accuracy figures and warnings, and how fast it
+  went: `setup_seconds` (setting it up: the model read, the material, the layers),
+  `wall_seconds` (stepping, from the first step to the last, snapshots included, as the
+  progress line times it), `cell_updates` (the grid's nodes, `points`, times the steps),
+  `forward_runs` (1), `mcells_per_second` (the cell updates of `forward_runs` runs a second
+  of `wall_seconds`, in millions: the progress line's last figure, and what the Plan tab's
+  machine profiles hold, at the run's `order`), `threads`, `kernels` and `finished`
+  (seconds since 1970). A run on the server records its stepping alone, not its pauses
 - `snapshots/`: sections as PNG (blue negative, red positive, colour $\propto \sqrt{|u|}$,
   over the model in grey with the absorbing layers darker) or `.npy`
 
