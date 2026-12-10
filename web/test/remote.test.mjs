@@ -346,7 +346,8 @@ test("a 3D view's frame has its three slices on one scale, asked for one at a ti
     fake.urls.length = 0;
     fake.hold = true;
     const frame = solver.frame(fake.run, () => true, "r1");
-    // One section at a time: a burst of new connections can stall the server.
+    // One section at a time (chosen while a burst of new connections could stall the server;
+    // it draws them one at a time anyway, under the run's lock).
     for (let i = 0; i < 3; i++) {
       await until(() => fake.held.length === 1);
       await new Promise((resolve) => setTimeout(resolve, 20));
