@@ -340,7 +340,8 @@ In the output directory:
   `forward_runs` (1), `mcells_per_second` (the cell updates of `forward_runs` runs a second
   of `wall_seconds`, in millions: the progress line's last figure, and what the Plan tab's
   machine profiles hold, at the run's `order`), `threads`, `kernels` and `finished`
-  (seconds since 1970). A run on the server records its stepping alone, not its pauses
+  (seconds since 1970). A run on the server records its stepping alone, not its pauses, and
+  the server lists its speed among its machine's ("Remote runs", "The machine")
 - `snapshots/`: sections as PNG (blue negative, red positive, colour $\propto \sqrt{|u|}$,
   over the model in grey with the absorbing layers darker) or `.npy`
 
@@ -743,6 +744,7 @@ would:
 ```bash
 vibe-rations run examples/layered.toml --remote me@bigbox
 vibe-rations remote me@bigbox list
+vibe-rations remote me@bigbox info       # its machine, GPUs and recent speeds
 vibe-rations remote me@bigbox attach layered-1795184607-3f2a
 vibe-rations remote me@bigbox cancel layered-1795184607-3f2a
 ```
@@ -845,8 +847,16 @@ take seconds: until they have answered, `gpu_search.finished` is false, and then
 `gpu_search` says what each found (`gpus`, `no_driver`, `no_gpu`, or `failed`, the server's
 log saying why). CUDA's free memory is asked again, in the background, when a request finds
 it more than a minute old: asking takes a context on each card, too much for every request,
-and a context held would keep its memory from runs. Nothing in the answer names the
-machine, anyone on it, or a path.
+and a context held would keep its memory from runs. `speeds` lists how fast the runs it
+finished went, newest first, at most five of each kind (`run` or `inversion`) on each
+device (`cpu`, or a GPU as `cuda: NAME`): each with what its `run.json` or
+`inversion.json` recorded (`mcells_per_second`, a forward run's Mcell/s as the Plan tab's
+machine profiles hold it, with `wall_seconds`, `forward_runs` and `cell_updates`, of which it
+is made), its `order`, `points`, `threads`, `kernels` and when it `finished`. They are kept
+in the data directory (`speeds.json`), so they outlast a restart and the runs, deleted or
+not; a server that lost the file finds them again in its finished runs' outputs. `vibe-rations
+remote me@bigbox info` says all of it in words. Nothing in the answer names the machine,
+anyone on it, or a path.
 
 **The API** is plain HTTP and JSON (listed in `src/server.rs`): create a run from a
 configuration, upload its model files, start, pause, resume, forget or delete it (pausing a

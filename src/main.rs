@@ -18,7 +18,7 @@ use vibe_rations::receiver::Receivers;
 use vibe_rations::shots::Worker;
 use vibe_rations::simulation::{self, Simulation};
 use vibe_rations::speed::{self, Speed};
-use vibe_rations::{memory, remote, section, server};
+use vibe_rations::{machine, memory, remote, section, server};
 
 fn main() -> ExitCode {
     match run() {
@@ -205,7 +205,10 @@ fn remote(args: RemoteArgs) -> Result<()> {
     }
     let r = remote::connect(&target, port)?;
     match action {
-        RemoteAction::Info => println!("{}", serde_json::to_string_pretty(&r.info()?)?),
+        RemoteAction::Info => print!(
+            "{}",
+            remote::describe(&serde_json::from_value(r.info()?)?, machine::now())
+        ),
         RemoteAction::List => {
             for s in r.runs()? {
                 let done = if s.total_steps > 0 {

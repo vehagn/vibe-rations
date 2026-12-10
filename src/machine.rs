@@ -1,10 +1,13 @@
 //! What this machine is, for a run server to tell its clients (`GET /api/info`, `vibe-rations
 //! remote … info`): its CPU as the system names it, its cores and threads, its memory and the
-//! update loops a run steps with, and the GPUs its drivers offer. Nothing in it names the
-//! machine or anyone on it: no host name, user name or path, since a client may show it, and
-//! this repository's own records of machines are public.
+//! update loops a run steps with, the GPUs its drivers offer, and how fast the runs it
+//! finished went ([`Speeds`]). Nothing in it names the machine or anyone on it: no host name,
+//! user name or path, since a client may show it, and this repository's own records of
+//! machines are public.
 
+use std::fs;
 use std::panic::{self, AssertUnwindSafe};
+use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::{SystemTime, UNIX_EPOCH};
 
@@ -13,6 +16,7 @@ use serde::{Deserialize, Serialize};
 #[cfg(unix)]
 use crate::cuda::{cuda_gpus, opencl_gpus};
 use crate::simd::Kernels;
+use crate::speed::Speed;
 
 /// This machine's CPU and memory.
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
@@ -256,7 +260,7 @@ pub const FRESH: u64 = 60;
 pub struct GpuSearch(Mutex<Searched>);
 
 /// What the search has found so far.
-#[derive(Clone, Debug, Default, PartialEq, Serialize)]
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 pub struct Searched {
     /// Every driver has answered.
     pub finished: bool,
@@ -399,6 +403,177 @@ fn cuda_gpus(_free: bool) -> Listing {
 #[cfg(not(unix))]
 fn opencl_gpus() -> Listing {
     Listing::NoDriver
+}
+
+/// How many speeds a server keeps of each kind of work on each device: enough to see what
+/// the machine does and whether that holds, few enough to read at a glance.
+pub const KEPT: usize = 5;
+
+/// The file in a server's data directory that keeps them.
+pub const SPEEDS: &str = "speeds.json";
+
+/// A finished run's speed, as a run server lists it (`GET /api/info`'s `speeds`): what its
+/// `run.json`, `gradient.json` or `inversion.json` recorded (crate::speed::Speed), with what
+/// to read it by.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct Ran {
+    /// `run`, `gradient` or `inversion`: the file it was read from.
+    pub kind: String,
+    /// `cpu`, or the GPU it ran on as its driver's kind and its name (`cuda: NVIDIA …`).
+    pub device: String,
+    /// Forward runs' Mcell/s: what a machine profile's speed is ([`Speed`]).
+    pub mcells_per_second: f64,
+    /// The seconds it stepped, the work done in them in forward runs, and one forward run's
+    /// cell updates, of which the speed is made.
+    pub wall_seconds: f64,
+    pub forward_runs: f64,
+    pub cell_updates: u64,
+    /// The stencil's order and the grid's nodes as configured, which a profile's speed
+    /// depends on.
+    pub order: usize,
+    pub points: [usize; 3],
+    /// The CPU's threads it ran with, and its update loops.
+    pub threads: usize,
+    pub kernels: String,
+    /// When it finished, in seconds since 1970.
+    pub finished: u64,
+}
+
+impl Ran {
+    /// The speed the outputs in `out` record, if they record one: outputs from before speeds
+    /// were recorded don't. An inversion's directory may hold a run's too, so its own comes
+    /// first.
+    pub fn read(out: &Path) -> Option<Ran> {
+        ["inversion", "gradient", "run"]
+            .into_iter()
+            .find_map(|kind| {
+                let text = fs::read_to_string(out.join(format!("{kind}.json"))).ok()?;
+                Ran::parse(kind, &text)
+            })
+    }
+
+    fn parse(kind: &str, text: &str) -> Option<Ran> {
+        #[derive(Deserialize)]
+        struct Recorded {
+            points: [usize; 3],
+            order: usize,
+            kernels: String,
+            #[serde(default)]
+            device: Option<String>,
+            #[serde(flatten)]
+            speed: Speed,
+        }
+        let r: Recorded = serde_json::from_str(text).ok()?;
+        Some(Ran {
+            kind: kind.into(),
+            device: device_of(r.device.as_deref()),
+            mcells_per_second: r.speed.mcells_per_second,
+            wall_seconds: r.speed.wall_seconds,
+            forward_runs: r.speed.forward_runs,
+            cell_updates: r.speed.cell_updates,
+            order: r.order,
+            points: r.points,
+            threads: r.speed.threads,
+            kernels: r.kernels,
+            finished: r.speed.finished,
+        })
+    }
+}
+
+/// The device a run's file names, as a speed is listed by: `cpu` for none, else the GPU's
+/// name with its driver's kind, out of the device's description (`NAME (CUDA, compute
+/// capability …)`, `NAME (OpenCL 3.0 …, platform; …)`).
+fn device_of(recorded: Option<&str>) -> String {
+    let Some(d) = recorded else {
+        return "cpu".into();
+    };
+    for (marker, kind) in [(" (CUDA", "cuda"), (" (OpenCL", "opencl")] {
+        if let Some(at) = d.rfind(marker) {
+            return format!("{kind}: {}", &d[..at]);
+        }
+    }
+    d.into()
+}
+
+/// The speeds of the runs a server finished, newest first, at most [`KEPT`] of each kind on
+/// each device, kept in its data directory ([`SPEEDS`]) so that they outlast the runs, which
+/// get deleted.
+pub struct Speeds {
+    file: PathBuf,
+    list: Mutex<Vec<Ran>>,
+}
+
+impl Speeds {
+    /// Those a server kept in `data`, with those of finished runs' outputs (`outs`) it
+    /// hadn't: a server from before speeds were kept, or one whose file was lost.
+    pub fn load(data: &Path, outs: impl IntoIterator<Item = PathBuf>) -> Speeds {
+        let file = data.join(SPEEDS);
+        let saved: Vec<Ran> = fs::read_to_string(&file)
+            .ok()
+            .and_then(|text| serde_json::from_str(&text).ok())
+            .unwrap_or_default();
+        let mut all = saved.clone();
+        all.extend(outs.into_iter().filter_map(|out| Ran::read(&out)));
+        let speeds = Speeds {
+            file,
+            list: Mutex::new(kept(all)),
+        };
+        let list = lock(&speeds.list).clone();
+        if list != saved {
+            speeds.save(&list);
+        }
+        speeds
+    }
+
+    /// Adds the speed the outputs just written in `out` record.
+    pub fn add(&self, out: &Path) {
+        let Some(ran) = Ran::read(out) else {
+            return;
+        };
+        let mut list = lock(&self.list);
+        let mut all = list.clone();
+        all.push(ran);
+        *list = kept(all);
+        self.save(&list);
+    }
+
+    pub fn list(&self) -> Vec<Ran> {
+        lock(&self.list).clone()
+    }
+
+    /// Writes them where the next server finds them: whole, through a file renamed into
+    /// place, so that one stopped as it writes leaves the last list.
+    fn save(&self, list: &[Ran]) {
+        let part = self.file.with_extension("json.part");
+        let written = serde_json::to_string_pretty(list)
+            .map_err(io_error)
+            .and_then(|text| fs::write(&part, text + "\n"))
+            .and_then(|()| fs::rename(&part, &self.file));
+        if let Err(e) = written {
+            eprintln!("keeping the runs' speeds: {e}");
+        }
+    }
+}
+
+fn io_error(e: serde_json::Error) -> std::io::Error {
+    std::io::Error::other(e)
+}
+
+/// `all`, newest first, each once, at most [`KEPT`] of each kind on each device.
+fn kept(mut all: Vec<Ran>) -> Vec<Ran> {
+    // Runs finished in the same second go fastest first, so that the list comes out the same
+    // whatever order it was put together in (by a server as runs finish, or at its start).
+    all.sort_by(|a, b| {
+        (b.finished.cmp(&a.finished)).then(b.mcells_per_second.total_cmp(&a.mcells_per_second))
+    });
+    let mut kept: Vec<Ran> = Vec::new();
+    for ran in all {
+        let alike = |r: &&Ran| r.kind == ran.kind && r.device == ran.device;
+        if !kept.contains(&ran) && kept.iter().filter(alike).count() < KEPT {
+            kept.push(ran);
+        }
+    }
+    kept
 }
 
 fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
@@ -651,6 +826,117 @@ Model\t\t: Raspberry Pi 4 Model B Rev 1.4
         let text = serde_json::to_value(&found).unwrap();
         let keys: Vec<&String> = text.as_object().unwrap().keys().collect();
         assert_eq!(keys, ["cuda", "finished", "opencl"]);
+    }
+
+    /// What a run's file records, as `run.json` has it on the CPU.
+    const RUN_JSON: &str = r#"{
+        "points": [24, 24, 20], "order": 8, "kernels": "avx2", "steps": 100,
+        "setup_seconds": 0.1, "wall_seconds": 2.0, "cell_updates": 1152000,
+        "forward_runs": 1.0, "mcells_per_second": 0.576, "threads": 4,
+        "finished": 1800000000
+    }"#;
+
+    fn ran(kind: &str, device: &str, finished: u64) -> Ran {
+        Ran {
+            kind: kind.into(),
+            device: device.into(),
+            finished,
+            ..Ran::parse("run", RUN_JSON).unwrap()
+        }
+    }
+
+    #[test]
+    fn reads_a_speed_from_what_a_run_recorded() {
+        let r = Ran::parse("run", RUN_JSON).unwrap();
+        assert_eq!(
+            r,
+            Ran {
+                kind: "run".into(),
+                device: "cpu".into(),
+                mcells_per_second: 0.576,
+                wall_seconds: 2.0,
+                forward_runs: 1.0,
+                cell_updates: 1152000,
+                order: 8,
+                points: [24, 24, 20],
+                threads: 4,
+                kernels: "avx2".into(),
+                finished: 1800000000,
+            }
+        );
+        // A file from before speeds were recorded has none.
+        assert_eq!(
+            Ran::parse("run", r#"{"points": [1, 1, 1], "order": 8}"#),
+            None
+        );
+        // The device by its driver's kind and its name.
+        assert_eq!(device_of(None), "cpu");
+        assert_eq!(
+            device_of(Some(
+                "NVIDIA GeForce GTX 1080 (CUDA, compute capability 6.1, kernels compiled by \
+                 NVRTC 12.4; the CPU's arithmetic)"
+            )),
+            "cuda: NVIDIA GeForce GTX 1080"
+        );
+        assert_eq!(
+            device_of(Some(
+                "NVIDIA GeForce GTX 1080 (OpenCL 3.0 CUDA, NVIDIA CUDA; the CPU's arithmetic)"
+            )),
+            "opencl: NVIDIA GeForce GTX 1080"
+        );
+    }
+
+    #[test]
+    fn keeps_a_few_of_each_kind_on_each_device_newest_first() {
+        let mut all: Vec<Ran> = (0..8).map(|i| ran("run", "cpu", 100 + i)).collect();
+        all.push(ran("run", "cuda: A", 50));
+        all.push(ran("inversion", "cpu", 10));
+        all.push(ran("run", "cpu", 107));
+        let kept = kept(all);
+        let order: Vec<(&str, &str, u64)> = kept
+            .iter()
+            .map(|r| (r.kind.as_str(), r.device.as_str(), r.finished))
+            .collect();
+        assert_eq!(
+            order,
+            [
+                ("run", "cpu", 107),
+                ("run", "cpu", 106),
+                ("run", "cpu", 105),
+                ("run", "cpu", 104),
+                ("run", "cpu", 103),
+                ("run", "cuda: A", 50),
+                ("inversion", "cpu", 10),
+            ]
+        );
+    }
+
+    /// The speeds outlast the runs and the server: kept in the data directory, and found
+    /// again in finished runs' outputs where that was lost.
+    #[test]
+    fn keeps_the_speeds_in_the_data_directory() {
+        let data = std::env::temp_dir().join(format!("vibe-rations-speeds-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&data);
+        let (a, b) = (data.join("a/out"), data.join("b/out"));
+        for (out, finished) in [(&a, 1800000000), (&b, 1800000100)] {
+            fs::create_dir_all(out).unwrap();
+            let text = RUN_JSON.replace("1800000000", &finished.to_string());
+            fs::write(out.join("run.json"), text).unwrap();
+        }
+        // Nothing yet, and nothing written for it.
+        let speeds = Speeds::load(&data, []);
+        assert!(speeds.list().is_empty() && !data.join(SPEEDS).exists());
+        speeds.add(&a);
+        speeds.add(&data.join("none"));
+        assert_eq!(speeds.list().len(), 1);
+        // A later server finds it, and b's from its outputs, each once.
+        let again = Speeds::load(&data, [a.clone(), b.clone()]);
+        let finished: Vec<u64> = again.list().iter().map(|r| r.finished).collect();
+        assert_eq!(finished, [1800000100, 1800000000]);
+        let saved: Vec<Ran> =
+            serde_json::from_str(&fs::read_to_string(data.join(SPEEDS)).unwrap()).unwrap();
+        assert_eq!(saved, again.list());
+        fs::remove_dir_all(&data).unwrap();
     }
 
     /// This machine, as far as it says: here a Linux container says it all.

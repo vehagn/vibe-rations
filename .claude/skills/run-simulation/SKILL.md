@@ -108,6 +108,8 @@ of the planner's range (`speed::gradient_runs`: 4.75 on a CPU, 5.55 on a GPU, ×
 line-search trials and receivers' runs, gradients for each shot at each stage's start and
 step, and for probes), its time its runs' own, their set-ups included. A profile at the
 speed recorded puts `estimate_time`'s range for the same run evenly around the time taken.
+A run server lists the speeds of the runs it finished (`GET /api/info`'s `speeds`,
+`vibe-rations remote HOST info`; `machine::Ran`), a few of each kind on each device.
 
 Look at the PNGs with your image-reading tool, a mid-run snapshot and the last one at
 least. Check that waves leave through the darker layers without coming back, and that the

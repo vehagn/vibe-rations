@@ -28,7 +28,10 @@
 //!                                         cores, threads, memory and kernels; its GPUs
 //!                                         (machine::Gpu) and gpu_search, what each
 //!                                         driver found (finished false while they are
-//!                                         asked, at the server's start)
+//!                                         asked, at the server's start); speeds, how
+//!                                         fast its finished runs went, newest first, a
+//!                                         few of each kind on each device
+//!                                         (machine::Ran), kept in DATA/speeds.json
 //! POST   /api/estimate?kind=K             body: TOML → the memory it needs (memory::Memory)
 //! POST   /api/plan                        body: TOML, or multipart/form-data with the TOML in
 //!                                         a part named config and each model file in a part
@@ -97,7 +100,7 @@ use tiny_http::{Header, Method, Request, Response};
 
 use crate::config::Config;
 use crate::image::Map;
-use crate::machine::{GpuSearch, Machine};
+use crate::machine::{GpuSearch, Machine, Speeds};
 use crate::memory;
 use crate::model::Files;
 use crate::simulation::Simulation;
@@ -511,13 +514,22 @@ struct Server {
     machine: Machine,
     /// Its GPUs, found by a thread of their own ([`GpuSearch`]).
     gpus: Arc<GpuSearch>,
+    /// How fast the runs it finished went, newest first.
+    speeds: Arc<Speeds>,
 }
 
 /// Serves until the process is stopped.
 pub fn serve(opts: Options) -> Result<()> {
     fs::create_dir_all(&opts.data).with_context(|| format!("creating {}", opts.data.display()))?;
+    let runs = load_runs(&opts.data, &opts.forget)?;
+    let done = runs
+        .values()
+        .filter(|r| r.shared().status.phase == Phase::Done)
+        .map(|r| r.dir.join("out"));
+    let speeds = Arc::new(Speeds::load(&opts.data, done));
     let server = Arc::new(Server {
-        runs: Mutex::new(load_runs(&opts.data, &opts.forget)?),
+        runs: Mutex::new(runs),
+        speeds,
         data: opts.data,
         page: opts.page,
         log: opts.log,
@@ -603,7 +615,7 @@ fn schedule(server: &Server) {
         });
         let (mut stepped, mut yielded) = (false, false);
         for run in all {
-            match run.step(watched) {
+            match run.step(watched, &server.speeds) {
                 Turn::Stepped => stepped = true,
                 Turn::Yielded => yielded = true,
                 Turn::Idle => {}
@@ -695,7 +707,8 @@ fn discard(run: &Run) -> Result<(), Error> {
 impl Run {
     /// Takes one chunk of steps if the run is running and no request is waiting for it.
     /// `watched`: whether any running run is being watched, which keeps every chunk short.
-    fn step(&self, watched: bool) -> Turn {
+    /// A run that finishes adds its speed to `speeds`.
+    fn step(&self, watched: bool, speeds: &Speeds) -> Turn {
         if self.deleted.load(Ordering::SeqCst) {
             return Turn::Idle;
         }
@@ -744,7 +757,12 @@ impl Run {
             Ok(_) if v.sim.remaining() == 0 => {
                 // Its chunks' time: not the pauses, nor the pictures drawn between them.
                 v.sim.record_speed(v.sim.solver.step, work.1);
-                v.sim.write_outputs(&self.dir.join("out")).map(|_| true)
+                let out = self.dir.join("out");
+                let written = v.sim.write_outputs(&out);
+                if written.is_ok() {
+                    speeds.add(&out);
+                }
+                written.map(|_| true)
             }
             Ok(_) => Ok(false),
         };
@@ -952,6 +970,7 @@ fn route(
                 "machine": server.machine,
                 "gpus": found.gpus,
                 "gpu_search": found,
+                "speeds": server.speeds.list(),
             })))
         }
         (Post, ["api", "estimate"]) => {
@@ -1660,7 +1679,7 @@ fn start(server: &Server, run: &Arc<Run>, paused: bool) -> Result<Status, Error>
         }
     }
     if kind == Kind::Inversion {
-        return start_inversion(run, &cfg, st, paused);
+        return start_inversion(run, &cfg, st, paused, server.speeds.clone());
     }
     let sim = Simulation::new(&cfg, &run.dir)?;
     let out = run.dir.join("out");
@@ -1681,12 +1700,14 @@ fn start(server: &Server, run: &Arc<Run>, paused: bool) -> Result<Status, Error>
     Ok(s)
 }
 
-/// Sets an inversion up and starts its thread, which holds it at its first unit if `paused`.
+/// Sets an inversion up and starts its thread, which holds it at its first unit if `paused`
+/// and adds its speed to `speeds` once it is done.
 fn start_inversion(
     run: &Arc<Run>,
     cfg: &Config,
     mut st: MutexGuard<'_, State>,
     paused: bool,
+    speeds: Arc<Speeds>,
 ) -> Result<Status, Error> {
     let text = fs::read_to_string(run.dir.join(TRUTH)).map_err(internal)?;
     let truth = Config::from_toml(&text).map_err(|e| Error(400, format!("in {TRUTH}: {e:#}")))?;
@@ -1722,13 +1743,14 @@ fn start_inversion(
     drop(sh);
     drop(st);
     let run = run.clone();
-    std::thread::spawn(move || invert(&run, view));
+    std::thread::spawn(move || invert(&run, view, &speeds));
     Ok(s)
 }
 
 /// Steps an inversion a unit at a time while it is running, waiting while it is paused,
-/// writing its model and history after each unit from the start on.
-fn invert(run: &Run, mut view: InversionView) {
+/// writing its model and history after each unit from the start on, and its speed into
+/// `speeds` once it is done.
+fn invert(run: &Run, mut view: InversionView, speeds: &Speeds) {
     loop {
         loop {
             if run.deleted.load(Ordering::SeqCst) {
@@ -1769,7 +1791,12 @@ fn invert(run: &Run, mut view: InversionView) {
             Ok(true) => {}
         }
         run.save(&mut sh);
-        if sh.status.phase.finished() {
+        let phase = sh.status.phase;
+        drop(sh);
+        if phase == Phase::Done {
+            speeds.add(&run.dir.join("out"));
+        }
+        if phase.finished() {
             return;
         }
     }
@@ -1992,7 +2019,8 @@ mod tests {
         })
         .join();
         assert!(panicked.is_err() && run.state.is_poisoned());
-        assert!(matches!(run.step(false), Turn::Stepped));
+        let speeds = Speeds::load(Path::new("/nonexistent/vibe-rations"), []);
+        assert!(matches!(run.step(false, &speeds), Turn::Stepped));
         assert_eq!(run.status().step, 1);
         let mut st = run.state();
         let view = st.view.as_mut().unwrap();

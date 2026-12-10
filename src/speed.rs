@@ -2,7 +2,8 @@
 //! profiles (`Profile` in the web crate's settings): a forward run's Mcell/s at a stencil
 //! order, the cells being the grid's nodes as configured (`points`, the absorbing layers
 //! among them, not the halo around them), each step updating each once, as the progress line
-//! counts them.
+//! counts them. A run server lists the speeds of the runs it finished (`GET /api/info`'s
+//! `speeds`, crate::machine::Speeds), so that a client can plan for its machine.
 
 use std::time::{Instant, SystemTime, UNIX_EPOCH};
 

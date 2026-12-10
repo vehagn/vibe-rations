@@ -1791,6 +1791,15 @@ fn an_inversion_on_the_server_gives_what_one_here_does() {
         (speed - runs * cells / wall / 1e6).abs() <= 1e-9 * speed,
         "{summary}"
     );
+    // The server lists that speed among its machine's.
+    let speeds = r.info().unwrap()["speeds"].clone();
+    let listed = &speeds[0];
+    assert_eq!(
+        (&listed["kind"], &listed["device"]),
+        (&"inversion".into(), &"cpu".into()),
+        "{speeds}"
+    );
+    assert_eq!(listed["mcells_per_second"], summary["mcells_per_second"]);
 
     // Its pictures, and its true model back; nothing else of the run's.
     let picture = agent
@@ -1915,5 +1924,89 @@ fn info_describes_the_machine_and_names_nobody() {
     for path in [data.to_string_lossy().into_owned(), home] {
         assert!(path.len() < 2 || !text.contains(&path), "{path} in {text}");
     }
+    fs::remove_dir_all(dir).unwrap();
+}
+
+/// How fast the runs a server finished went: listed by `GET /api/info` as they finish, each
+/// as its `run.json` recorded it, kept across a restart and the run's deletion, and found
+/// again in finished runs' outputs when the list is lost; `remote … info` says them in words.
+#[test]
+fn speeds_of_finished_runs_outlast_the_runs_and_the_server() {
+    let dir = scratch("speeds");
+    let data = dir.join("data");
+    let config = dir.join("tiny.toml");
+    fs::write(&config, CONFIG).unwrap();
+    let speeds = |server: &Server| server.client().info().unwrap()["speeds"].clone();
+    let recorded = |out: &Path| -> serde_json::Value {
+        let info: serde_json::Value =
+            serde_json::from_slice(&fs::read(out.join("run.json")).unwrap()).unwrap();
+        let mut ran = serde_json::json!({ "kind": "run", "device": "cpu" });
+        for key in [
+            "mcells_per_second",
+            "wall_seconds",
+            "forward_runs",
+            "cell_updates",
+            "order",
+            "points",
+            "threads",
+            "kernels",
+            "finished",
+        ] {
+            ran[key] = info[key].clone();
+        }
+        ran
+    };
+    let (listed, kept);
+    {
+        let server = Server::start(&data, None);
+        assert_eq!(speeds(&server), serde_json::json!([]));
+        let r = server.client();
+        let mut runs = Vec::new();
+        for i in 0..2 {
+            let s = r.submit(&config).unwrap();
+            assert_eq!(r.follow(&s.id, false).unwrap().phase, Phase::Done);
+            let out = dir.join(format!("out-{i}"));
+            r.download(&s.id, &out).unwrap();
+            runs.push((s.id, recorded(&out)));
+        }
+        listed = speeds(&server);
+        let list = listed.as_array().unwrap();
+        assert_eq!(list.len(), 2, "{listed}");
+        for (_, ran) in &runs {
+            assert!(list.contains(ran), "{ran} not in {listed}");
+        }
+        assert!(list[0]["finished"].as_u64() >= list[1]["finished"].as_u64());
+        // In words.
+        let words = Command::new(BIN)
+            .args(["remote", &server.url, "info"])
+            .output()
+            .unwrap();
+        assert!(words.status.success());
+        let words = String::from_utf8(words.stdout).unwrap();
+        let speed = list[0]["mcells_per_second"].as_f64().unwrap();
+        assert!(
+            words.contains(&format!(
+                "Recent speeds, newest first:\n  run on the CPU: {speed:.1} Mcell/s at order 8, \
+                 24×24×20 nodes"
+            )),
+            "{words}"
+        );
+        assert!(
+            words.contains("\nRuns use ") && words.contains("\nGPUs: "),
+            "{words}"
+        );
+        // A run deleted keeps its speed listed.
+        let (gone, _) = &runs[0];
+        r.delete(gone).unwrap();
+        assert_eq!(speeds(&server), listed);
+        kept = runs[1].1.clone();
+    }
+    let server = Server::start(&data, None);
+    assert_eq!(speeds(&server), listed);
+    drop(server);
+    // The list lost, the finished run's outputs give its speed again; the deleted run's is gone.
+    fs::remove_file(data.join("speeds.json")).unwrap();
+    let server = Server::start(&data, None);
+    assert_eq!(speeds(&server), serde_json::json!([kept]));
     fs::remove_dir_all(dir).unwrap();
 }

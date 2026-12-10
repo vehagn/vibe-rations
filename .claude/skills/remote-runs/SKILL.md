@@ -180,7 +180,15 @@ fail the same way; a real browser doesn't.
   never a driver's error text, which goes to the server's log
   (`info_describes_the_machine_and_names_nobody`). The GPUs are asked for in a thread at
   serve's start (`GpuSearch`), never on a request: a request reads what has been found, and
-  at most starts CUDA's free memory being asked again in the background.
+  at most starts CUDA's free memory being asked again in the background. Its `speeds`
+  (`machine::Speeds`) are what finished runs' `run.json` and `inversion.json` recorded
+  (`machine::Ran::read`, one way for both: as a run finishes, `Run::step` and `invert` add
+  it from the file just written, and at start, `serve` adds those of its done runs that
+  `DATA/speeds.json` hadn't), at most `KEPT` (5) of each kind on each device, newest
+  first; `speeds.json` is written through a file renamed into place, and outlasts the runs
+  (`speeds_of_finished_runs_outlast_the_runs_and_the_server`). `remote … info` prints it
+  all in words (`remote::describe`, which reads an older server's answer too); there is no
+  `--json`, as no other `remote` subcommand has one: `curl …/api/info` gives the JSON.
 - **`POST /api/plan` plans what it is sent** (`memory::preview`, as `plan --json`):
   the TOML as the body, or `multipart/form-data` (a browser's `FormData`, `curl -F
   config=@run.toml -F 'm/vp.npy=@vp.npy'`) with the TOML in a part named `config` and each

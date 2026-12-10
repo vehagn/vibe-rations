@@ -10,12 +10,14 @@ use std::process::{Child, Command, Stdio};
 use std::time::{Duration, Instant};
 
 use anyhow::{Context, Result, bail, ensure};
+use serde::Deserialize;
 use serde::de::DeserializeOwned;
 use ureq::Agent;
 use ureq::http::Response;
 
 use crate::config::Config;
-use crate::memory::human;
+use crate::machine::{Found, Gpu, Machine, Ran, Searched};
+use crate::memory::{self, human};
 use crate::server::{Kind, Phase, Status, TRUTH};
 use crate::simulation::human_time;
 
@@ -138,7 +140,7 @@ impl Remote {
         self.parse(r)
     }
 
-    /// The server: version, threads, memory available.
+    /// The server and its machine, as `GET /api/info` answers ([`Info`]).
     pub fn info(&self) -> Result<serde_json::Value> {
         self.get("/api/info")
     }
@@ -296,6 +298,142 @@ impl Remote {
     }
 }
 
+/// What `GET /api/info` answers, as far as the server says: one from before the machine was
+/// described gives its version, threads and memory available alone.
+#[derive(Debug, Deserialize)]
+pub struct Info {
+    pub version: String,
+    /// The threads a run steps with.
+    pub threads: usize,
+    /// The memory a run can have, in bytes.
+    pub available: Option<u64>,
+    #[serde(default)]
+    pub machine: Option<Machine>,
+    #[serde(default)]
+    pub gpus: Vec<Gpu>,
+    #[serde(default)]
+    pub gpu_search: Option<Searched>,
+    #[serde(default)]
+    pub speeds: Vec<Ran>,
+}
+
+/// The server's machine in words, as `remote … info` prints it at `now` (seconds since 1970):
+/// its CPU and memory, its GPUs, and how fast its recent runs went.
+pub fn describe(info: &Info, now: u64) -> String {
+    let m = info.machine.as_ref();
+    let mut text = format!("vibe-rations {}", info.version);
+    if let Some(m) = m {
+        text += &format!(" on {} {}", m.os, m.arch);
+    }
+    text += "\n";
+    if let Some(m) = m {
+        let mut cpu = vec![m.cpu.clone().unwrap_or_else(|| "not named".into())];
+        cpu.extend(m.cores.map(|n| memory::counted(n, "core", "cores")));
+        cpu.extend(m.threads.map(|n| memory::counted(n, "thread", "threads")));
+        text += &format!("CPU: {}\n", cpu.join(", "));
+    }
+    let kernels = m.map_or(String::new(), |m| format!(" and the {} kernels", m.kernels));
+    text += &format!(
+        "Runs use {}{kernels}\n",
+        memory::counted(info.threads, "thread", "threads")
+    );
+    let mut memory = Vec::new();
+    memory.extend(
+        m.and_then(|m| m.memory)
+            .map(|b| format!("{} in all", human(b))),
+    );
+    memory.extend(info.available.map(|b| format!("{} available", human(b))));
+    if !memory.is_empty() {
+        text += &format!("Memory: {}\n", memory.join(", "));
+    }
+    if let Some(search) = &info.gpu_search {
+        text += &gpus(&info.gpus, search, now);
+    }
+    if info.speeds.is_empty() {
+        text += "Recent speeds: none yet\n";
+    } else {
+        text += "Recent speeds, newest first:\n";
+        for r in &info.speeds {
+            let [x, y, z] = r.points;
+            text += &format!(
+                "  {} on {}: {:.1} Mcell/s at order {}, {x}×{y}×{z} nodes, {}, {} kernels; \
+                 stepped {}, {}\n",
+                r.kind,
+                device(&r.device),
+                r.mcells_per_second,
+                r.order,
+                memory::counted(r.threads, "thread", "threads"),
+                r.kernels,
+                human_time(r.wall_seconds),
+                ago(now, r.finished),
+            );
+        }
+    }
+    text
+}
+
+/// The GPUs' lines of [`describe`].
+fn gpus(gpus: &[Gpu], search: &Searched, now: u64) -> String {
+    if !search.finished && gpus.is_empty() {
+        return "GPUs: still being looked for\n".into();
+    }
+    if gpus.is_empty() {
+        let said = |driver: &str, found: Option<Found>| {
+            let found = match found {
+                Some(Found::NoDriver) => "no driver",
+                Some(Found::Failed) => "failed (the server's log says why)",
+                Some(Found::NoGpu | Found::Gpus) | None => "no GPU",
+            };
+            format!("{driver}: {found}")
+        };
+        return format!(
+            "GPUs: none ({}; {})\n",
+            said("CUDA", search.cuda),
+            said("OpenCL", search.opencl)
+        );
+    }
+    let mut text = String::from("GPUs:\n");
+    for g in gpus {
+        let mut parts = vec![human(g.memory)];
+        if let (Some(free), Some(when)) = (g.free, g.checked) {
+            parts.push(format!("{} free {}", human(free), ago(now, when)));
+        }
+        if !g.doubles {
+            parts.push("single precision only: forward runs, no gradients".into());
+        }
+        text += &format!(
+            "  {}: {}\n",
+            device(&format!("{}: {}", g.kind, g.name)),
+            parts.join(", ")
+        );
+    }
+    if !search.finished {
+        text += "  (still looking for more)\n";
+    }
+    text
+}
+
+/// A device as a speed lists it (`cpu`, `cuda: NAME`), in words.
+fn device(listed: &str) -> String {
+    match listed.split_once(": ") {
+        Some(("cuda", name)) => format!("{name} (CUDA)"),
+        Some(("opencl", name)) => format!("{name} (OpenCL)"),
+        _ if listed == "cpu" => "the CPU".into(),
+        _ => listed.into(),
+    }
+}
+
+/// How long before `now` the moment `then` was, roughly, both in seconds since 1970.
+fn ago(now: u64, then: u64) -> String {
+    let s = now.saturating_sub(then);
+    match s {
+        0..60 => "just now".into(),
+        60..3600 => format!("{} min ago", s / 60),
+        3600..172_800 => format!("{} h ago", s / 3600),
+        _ => format!("{} days ago", s / 86_400),
+    }
+}
+
 /// A run's progress in one line: share done, step, speed and time left; for an inversion, its
 /// units of work (shots, the start, iterations) and its misfit.
 pub fn progress_line(s: &Status) -> String {
@@ -350,6 +488,84 @@ fn encode(s: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn describes_the_machine_in_words() {
+        let t: u64 = 1_800_000_000;
+        let info: Info = serde_json::from_value(serde_json::json!({
+            "version": "0.1.0",
+            "threads": 6,
+            "available": 60u64 << 30,
+            "machine": {
+                "cpu": "Intel(R) Xeon(R) E-2246G CPU @ 3.60GHz", "cores": 6, "threads": 12,
+                "memory": 64u64 << 30, "kernels": "avx2", "os": "linux", "arch": "x86_64",
+            },
+            "gpus": [
+                { "kind": "cuda", "name": "NVIDIA GeForce GTX 1080", "memory": 8u64 << 30,
+                  "free": 7u64 << 30, "checked": t, "doubles": true },
+                { "kind": "opencl", "name": "Intel(R) UHD Graphics", "memory": 3u64 << 30,
+                  "free": null, "checked": null, "doubles": false },
+            ],
+            "gpu_search": { "finished": true, "cuda": "gpus", "opencl": "gpus" },
+            "speeds": [{
+                "kind": "run", "device": "cpu", "mcells_per_second": 114.27,
+                "wall_seconds": 21.0, "forward_runs": 1.0, "cell_updates": 2_400_000_000u64,
+                "order": 8, "points": [400, 300, 200], "threads": 6, "kernels": "avx2",
+                "finished": t - 7200,
+            }, {
+                "kind": "gradient", "device": "cuda: NVIDIA GeForce GTX 1080",
+                "mcells_per_second": 300.0, "wall_seconds": 31.3, "forward_runs": 5.55,
+                "cell_updates": 1_000_000_000u64, "order": 8, "points": [400, 300, 200],
+                "threads": 6, "kernels": "avx2", "finished": t - 3 * 86_400,
+            }],
+        }))
+        .unwrap();
+        assert_eq!(
+            describe(&info, t + 120),
+            "vibe-rations 0.1.0 on linux x86_64
+CPU: Intel(R) Xeon(R) E-2246G CPU @ 3.60GHz, 6 cores, 12 threads
+Runs use 6 threads and the avx2 kernels
+Memory: 64 GiB in all, 60 GiB available
+GPUs:
+  NVIDIA GeForce GTX 1080 (CUDA): 8.00 GiB, 7.00 GiB free 2 min ago
+  Intel(R) UHD Graphics (OpenCL): 3.00 GiB, single precision only: forward runs, no gradients
+Recent speeds, newest first:
+  run on the CPU: 114.3 Mcell/s at order 8, 400×300×200 nodes, 6 threads, avx2 kernels; \
+stepped 21s, 2 h ago
+  gradient on NVIDIA GeForce GTX 1080 (CUDA): 300.0 Mcell/s at order 8, 400×300×200 nodes, \
+6 threads, avx2 kernels; stepped 31s, 3 days ago
+"
+        );
+        // A server still asking its drivers, with no runs finished, and one from before the
+        // machine was described.
+        let early: Info = serde_json::from_value(serde_json::json!({
+            "version": "0.1.0", "threads": 4, "available": null, "machine": null,
+            "gpus": [], "gpu_search": { "finished": false, "cuda": "no_driver" },
+        }))
+        .unwrap();
+        assert_eq!(
+            describe(&early, 0),
+            "vibe-rations 0.1.0\nRuns use 4 threads\nGPUs: still being looked for\n\
+             Recent speeds: none yet\n"
+        );
+        let old: Info = serde_json::from_value(serde_json::json!({
+            "version": "0.0.9", "threads": 1, "available": 1u64 << 30,
+        }))
+        .unwrap();
+        assert_eq!(
+            describe(&old, 0),
+            "vibe-rations 0.0.9\nRuns use 1 thread\nMemory: 1.00 GiB available\n\
+             Recent speeds: none yet\n"
+        );
+        let none: Info = serde_json::from_value(serde_json::json!({
+            "version": "0.1.0", "threads": 4, "available": null,
+            "gpu_search": { "finished": true, "cuda": "no_driver", "opencl": "failed" },
+        }))
+        .unwrap();
+        assert!(describe(&none, 0).contains(
+            "GPUs: none (CUDA: no driver; OpenCL: failed (the server's log says why))\n"
+        ));
+    }
 
     #[test]
     fn encodes_what_a_url_path_cannot_hold() {

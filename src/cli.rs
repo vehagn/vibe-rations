@@ -386,7 +386,7 @@ impl StrategyArgs {
 
 #[derive(Subcommand)]
 pub enum RemoteAction {
-    /// The server: version, threads, memory available.
+    /// The server's machine: its CPU, memory and GPUs, and how fast its recent runs went.
     Info,
     /// Every run on the server, newest first.
     List,
