@@ -8,10 +8,24 @@
 # container, so publish its port on the host's localhost only, as above: SSH is what
 # authenticates and encrypts.
 #
-# Both build stages run on the build machine's platform: the WebAssembly is the same
-# everywhere, and the solver is cross-compiled, so arm64 needs no emulation.
+# Every build stage runs on the build machine's platform: the WebAssembly and Marmousi2's
+# model files are the same everywhere, and the solver is cross-compiled, so arm64 needs no
+# emulation.
 
-# The web page, as in web/Containerfile.
+# Marmousi2's model files for its examples on the page (README, "Marmousi2"): the stage of
+# the same name in web/Containerfile, instruction for instruction, so that both images make
+# the same files the same way; keep the two alike. The 467 MB download is a layer of its
+# own that only the checksums change, so a build cache keeps it; a download that fails, or
+# doesn't match them, fails the build, so no page is built without the examples.
+FROM --platform=$BUILDPLATFORM docker.io/library/rust:1.99.1-trixie AS marmousi2
+SHELL ["/bin/bash", "-euo", "pipefail", "-c"]
+WORKDIR /src
+COPY examples/marmousi2/fetch.sh examples/marmousi2/marmousi2.sha256 examples/marmousi2/
+RUN examples/marmousi2/fetch.sh
+COPY . .
+RUN examples/marmousi2/convert.sh
+
+# The web page, as in web/Containerfile, with the Marmousi2 examples.
 FROM --platform=$BUILDPLATFORM docker.io/library/rust:1.99.1-trixie AS page
 
 # Must match the wasm-bindgen crate version in web/Cargo.toml exactly.
@@ -30,6 +44,7 @@ RUN apt-get update; \
 
 WORKDIR /src
 COPY . .
+COPY --from=marmousi2 /src/examples/marmousi2/ examples/marmousi2/
 RUN WASM_THREADS_TOOLCHAIN="${WASM_THREADS_TOOLCHAIN}" web/build.sh
 
 # The solver, for the platform the image is for.

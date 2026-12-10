@@ -37,6 +37,9 @@ For the page, the browser needs the port: build the image on the host,
 docker build --file Containerfile --tag vibe-rations-solver:test .
 ```
 
+(the first build fetches Marmousi2, 467 MB, for the page's examples; later ones take it
+from the build cache, and so does the web image's build on the same machine)
+
 and start the `solver` entry of `.claude/launch.json` with `preview_start` (it publishes the
 container on 127.0.0.1:8090). **Compute** shows "Server", the Threads line says "on the
 server", Run steps it and **Runs** lists it; switching to "This browser" runs the threaded
@@ -75,6 +78,16 @@ fail the same way; a real browser doesn't.
   before it: tiny_http 0.12 reads any `Transfer-Encoding` as chunked (CVE-2026-66752), so a
   proxy that frames by `Content-Length` lets a request be smuggled past it
   (`vendor/tiny_http/VENDORED.md`, "Not carried over").
+- **The image's page is the hosted page** (`Containerfile`): its `marmousi2` and `page`
+  stages are web/Containerfile's `marmousi2` and `build`, instruction for instruction, so
+  BuildKit makes the same graph of them (the same cache keys: on one machine the second
+  image takes both from the first's cache), and the page has every example, Marmousi2's
+  made by `examples/marmousi2/fetch.sh` and `convert.sh` as the web image makes them.
+  Change the two files' stages together. A fetch that fails, or a file that doesn't match
+  its SHA-256 sum, fails the build: no image ships a page without the examples. Each
+  image's cache in CI (publish.yaml's `scope`; `mode=max` keeps the stages' layers) holds
+  its own copy of the download, 5 MB with gzip, and of the conversion, 57 MB with the
+  solver it builds.
 - **Paths from clients stay inside the run** (`server::relative`): model files, outputs and
   page files. Keep the refusal tests in `tests/remote.rs` passing.
 - **`GET /mode.json` says it is a run server**: `{"server": true}`, `no-store`, whatever

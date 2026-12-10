@@ -168,7 +168,9 @@ web/
                  short)
   test/          Node unit tests of the page's helpers and of the wasm's wrappers
   Containerfile  the hosted page's image
-Containerfile    the solver's image: `vibe-rations serve` with the page, for remote machines
+Containerfile    the solver's image: `vibe-rations serve` with the page, for remote machines;
+                 its `marmousi2` and `page` stages are web/Containerfile's, instruction for
+                 instruction
 docs/
   references.bib every work cited anywhere in the repository
   research-log.md experiments, results and decisions, for the paper
@@ -306,6 +308,26 @@ vendor/tiny_http/  the server's HTTP library, its pool's lost wake-ups fixed and
 Decisions and lessons, newest first. Add to them when you learn something the code
 doesn't show.
 
+- **The solver image's page has Marmousi2's examples** (M6 B2, 2026-12-10; the
+  `remote-runs` skill). The root `Containerfile` has web/Containerfile's `marmousi2` stage,
+  instruction for instruction, and its `page` stage copies the model files in before
+  `web/build.sh`, as web's `build` does. Before, `build.sh` left `marmousi2-*` out of the
+  page `serve` serves, saying so only in the build's log, since the context holds no
+  `data/`: six examples where the hosted page has nine. Nothing more is shared than the
+  stage's text and its two scripts: a Containerfile can't include another, and taking the
+  files from the web image (`COPY --from=ghcr.io/…`) or a bake target would make one image's
+  build need the other. The same instructions are enough to share the work: converted to
+  LLB by BuildKit's own frontend (v0.24.0 as a Go program, as no daemon was at hand), the
+  two `marmousi2` stages are one graph and the solver's `page` is web's `build`, each the
+  same for amd64 and arm64, so a two-platform build makes them once, and on one machine the
+  second image takes both from the first's cache. A fetch that fails (curl's exit, as with
+  no network) or a file that isn't the checksums' fails its `RUN` and so the build, as it
+  already did the web image's: neither ships a page without the examples. CI keeps a copy
+  in each image's cache scope (`mode=max` keeps the stages' layers): the download is 5 MB
+  with gzip (the SEG-Y are mostly repeated values), the conversion 57 MB with the solver it
+  builds. The image's page grows by 0.35 MB compressed (the six model files the three
+  examples name), which `just remote-update` fetches with each new page over gauss's
+  metered line.
 - **Import run.json… makes a machine of its own** (M6 B2, 2026-12-10; the `web-app`
   skill). The Plan tab takes the speed a run's `run.json`, `gradient.json` or
   `inversion.json` records as a new profile, `measured` ("Measured (run.json, 4 threads)"),
@@ -1286,8 +1308,9 @@ doesn't show.
   waves' speed from the gathers failed (stacks and f-k within 1 km: the direct wave holds the
   energy, the slow waves the misfit). Each variant is 45–65 minutes and 2.4 GiB rebuilt (4.4 with checkpoints), so run
   them one at a time. Without the files, `tests/examples.rs` only parses the
-  configurations and `web/build.sh` leaves them out; the web image's `marmousi2` stage fetches
-  and converts them itself, so the hosted page has them.
+  configurations and `web/build.sh` leaves them out; both images' `marmousi2` stages (the
+  same) fetch and convert them themselves, so the hosted page and the solver image's have
+  them.
 - **Model files in the browser** (`model::Files`). A browser has no files: the worker asks
   `Simulator.modelFiles` what a configuration names, gets those from `web/www/files.js` (the
   visitor's own, kept with the configuration they were opened for, or fetched relative to

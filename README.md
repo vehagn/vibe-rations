@@ -271,8 +271,9 @@ updates: seconds even on one thread.
 An example may take its model from `.npy` files (`[model.files]`): `web/build.sh` copies them
 next to it, and the page fetches them, so the browser, which has no files, gets them as the
 command line would. An example whose files aren't there is left out of the build: the
-Marmousi2 ones until `just in marmousi2` has made theirs. Served by `vibe-rations serve`, the
-page uploads them to the server with the configuration.
+Marmousi2 ones until `just in marmousi2` has made theirs, which both images' builds make for
+themselves ("Marmousi2"). Served by `vibe-rations serve`, the page uploads them to the server
+with the configuration.
 
 **Hosting.** `web/Containerfile` builds a 4 MB image: static-web-server, non-root, read-only
 root filesystem, with the headers above (`web/sws.toml`). Every file is revalidated on each
@@ -791,7 +792,10 @@ and open http://localhost:8089. The page knows a run server served it from `mode
 which the server answers itself (`{"server": true}`, never kept), whatever its page's files
 hold; a static host serves the `{"server": false}` the page's build writes, and the page asks
 it nothing more. The page and the server are built together (the solver's image), so they
-agree. **Compute** chooses between the server and this browser;
+agree. It is the hosted page, built the same way, with the same examples, Marmousi2's
+included: the image's build fetches Marmousi2 (467 MB, which a build cache keeps) and makes
+their model files as the page's image does, and fails if it can't. **Compute** chooses
+between the server and this browser;
 **Runs** lists the server's runs to attach to, including ones started from the command line,
 each in a few words: its name, "FWI" for an inversion, and where it is ("not started",
 "running, 40%", "paused, 40%", "done", "failed", "interrupted" by a restart, or still "not
@@ -929,7 +933,8 @@ just in marmousi2                                 # once
 just in run examples/marmousi2/marmousi2.toml     # about a minute
 ```
 
-Three of them run in the web page too, which the image build includes them in:
+Three of them run in the web page too, and both images' pages have them (the hosted page's
+and the solver's, whose builds fetch and convert Marmousi2 themselves):
 `examples/marmousi2-50m.toml`, the whole section decimated to 50 m (1 M nodes, 15 s on ten
 threads of an M1 Max), `examples/marmousi2-central.toml`, its central 6 km at 25 m (21 s),
 and `examples/marmousi2-2d.toml`, the same part in 2D (34 k nodes, a few seconds on the

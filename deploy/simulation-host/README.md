@@ -135,16 +135,25 @@ gauss's line is metered, so what crosses it is kept small, within reason:
   cd examples/marmousi2 && tar czf - 25m 25m-* 50m | ssh gauss 'tar xzf - -C /srv/data/vibe-rations/examples/marmousi2 && chown -R 1000:1000 /srv/data/vibe-rations/examples/marmousi2'
   ```
 
+  Building the solver image there fetches the SEG-Y as well, for its page's Marmousi2
+  examples (since 2026-12-10), unless Docker's build cache holds them from an earlier build
+  of the image (the one `prefetch.sh` made on 2026-11-22 predates them): pull the published
+  image instead (`just remote-update gauss`).
+
 - **Updates.** `git pull` is a few kB (the whole history is 1.2 MB). `just remote-update gauss`
-  fetches only the image's changed layers: the binary (4.4 MB) and the page (2.6 MB), and
+  fetches only the image's changed layers: the binary (4.4 MB) and the page (2.6 MB, and
+  0.35 MB more since it has Marmousi2's examples), and
   the Debian base (79 MB unpacked) only when CI's base image has changed. Update when there
   is something to have, not by habit; don't prune Docker's images or build cache, which would
   all come again.
 - **The page.** The first load through the tunnel downloads it, 2.6 MB; later loads ask
   whether each file has changed and get an empty 304 if not (ETags in the server's
-  page route), until a new image changes them. Watching a run keeps fetching its pictures for
-  as long as the page is open. Follow long runs with `vibe-rations remote gauss list` (a line of JSON) and leave
-  the page closed; a run nobody watches also runs about 12% faster.
+  page route), until a new image changes them. A Marmousi2 example fetches its model files
+  once a visit (0.3 MB at 50 m, 0.4 MB the central part at 25 m) and sends them back to the
+  server with each set-up, as the page sends any run's. Watching a run keeps fetching its
+  pictures for as long as the page is open. Follow long runs with `vibe-rations remote gauss
+  list` (a line of JSON) and leave the page closed; a run nobody watches also runs about 12%
+  faster.
 - **Results.** `run --remote` fetches all of a run's outputs, snapshots included. For long
   runs leave snapshots out or few, or run them in the clone there and fetch what you need.
 

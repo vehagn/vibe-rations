@@ -882,7 +882,9 @@ util.js's `writeText` only when their text changes; the status dot's pulse stops
   `..`) are copied next to it by `build.sh` and fetched by the worker (`modelFiles` in
   `worker.js`, `ModelFiles` in `web/src/lib.rs`); one whose files are missing is left out of
   the build. Prefer sections, (nz, nx), to whole grids: they are ny times smaller to fetch.
-  The image's `marmousi2` stage fetches and converts Marmousi2 for its two examples.
+  Both images' `marmousi2` stages (web/Containerfile's and the solver's `Containerfile`,
+  the same instructions) fetch and convert Marmousi2 for its three examples, and a fetch
+  that fails fails the build.
 
 ## Threads
 

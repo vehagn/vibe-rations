@@ -74,8 +74,12 @@ jobs:
             type=ref,event=branch
             type=ref,event=tag
             type=sha
-      # The build stages run on the runner's platform (the WebAssembly is the same everywhere,
-      # and the solver is cross-compiled), so arm64 needs no emulation.
+      # The build stages run on the runner's platform (the WebAssembly and Marmousi2's model
+      # files are the same everywhere, and the solver is cross-compiled), so arm64 needs no
+      # emulation. `mode=max` caches the build stages' layers too, not only the image's: so
+      # Marmousi2's 467 MB download, which both images make their page's examples from, is
+      # fetched again only when its checksums change or the cache drops it (each image's
+      # scope keeps its own).
       - uses: docker/build-push-action@v6
         with:
           context: .
