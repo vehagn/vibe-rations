@@ -117,6 +117,10 @@ pub struct RunInfo {
     pub sample_interval: f64,
     pub samples: usize,
     pub snapshots: usize,
+    /// For a run split along x into slabs (crate::slabs), each slab's first node along x and
+    /// its nodes there.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub slabs: Option<Vec<[usize; 2]>>,
     pub warnings: Vec<String>,
 }
 
@@ -511,6 +515,7 @@ impl Prepared {
             sample_interval: record_every as f64 * dt,
             samples,
             snapshots: snapshots.len(),
+            slabs: None,
             warnings,
         };
         Ok(Self {
