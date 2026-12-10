@@ -1823,3 +1823,97 @@ fn an_inversion_on_the_server_gives_what_one_here_does() {
     assert!(String::from_utf8_lossy(&list.stdout).contains("sphere.toml (inversion)"));
     fs::remove_dir_all(dir).unwrap();
 }
+
+/// `GET /api/info` once the drivers have been asked for their GPUs, which happens in the
+/// background as the server starts: until then, `gpu_search` says it isn't over.
+fn info_searched(r: &Remote) -> serde_json::Value {
+    let deadline = Instant::now() + Duration::from_secs(60);
+    loop {
+        let info = r.info().unwrap();
+        if info["gpu_search"]["finished"] == true || Instant::now() > deadline {
+            return info;
+        }
+        std::thread::sleep(Duration::from_millis(20));
+    }
+}
+
+/// The names of an object's fields, in order.
+fn keys(value: &serde_json::Value) -> Vec<&str> {
+    value
+        .as_object()
+        .unwrap()
+        .keys()
+        .map(String::as_str)
+        .collect()
+}
+
+/// The machine, as `GET /api/info` describes it: its CPU, memory and kernels, and its GPUs or
+/// what each driver found instead, in fields of their own and nothing else, so that nothing
+/// names the machine or anyone on it.
+#[test]
+fn info_describes_the_machine_and_names_nobody() {
+    let dir = scratch("info");
+    let data = dir.join("data");
+    let server = Server::start(&data, None);
+    let info = info_searched(&server.client());
+    assert_eq!(info["gpu_search"]["finished"], true, "{info}");
+    let m = &info["machine"];
+    assert_eq!(
+        keys(m),
+        ["arch", "cores", "cpu", "kernels", "memory", "os", "threads"]
+    );
+    let threads = m["threads"].as_u64().unwrap();
+    assert!(threads >= 1, "{m}");
+    if let Some(cores) = m["cores"].as_u64() {
+        assert!((1..=threads).contains(&cores), "{m}");
+    }
+    assert!(
+        ["avx2", "plain", "fma"].contains(&m["kernels"].as_str().unwrap()),
+        "{m}"
+    );
+    assert_eq!(m["os"], std::env::consts::OS);
+    if cfg!(target_os = "linux") {
+        assert!(!m["cpu"].as_str().unwrap().is_empty(), "{m}");
+        let memory = m["memory"].as_u64().unwrap();
+        assert!(memory > 1 << 20, "{m}");
+    }
+    // The GPUs, or none and why: here there is no driver.
+    let search = &info["gpu_search"];
+    let gpus = info["gpus"].as_array().unwrap();
+    for driver in ["cuda", "opencl"] {
+        let found = search[driver].as_str().unwrap();
+        assert!(
+            ["gpus", "no_driver", "no_gpu", "failed"].contains(&found),
+            "{search}"
+        );
+        let listed = gpus.iter().any(|g| g["kind"] == driver);
+        assert_eq!(listed, found == "gpus", "{info}");
+    }
+    for g in gpus {
+        assert_eq!(
+            keys(g),
+            ["checked", "doubles", "free", "kind", "memory", "name"]
+        );
+        let memory = g["memory"].as_u64().unwrap();
+        assert!(memory > 0 && !g["name"].as_str().unwrap().is_empty(), "{g}");
+        if let Some(free) = g["free"].as_u64() {
+            assert!(free <= memory && g["checked"].as_u64().is_some(), "{g}");
+        }
+    }
+    // Nothing names the machine, its user or a path on it.
+    let text = info.to_string();
+    let host = Command::new("hostname")
+        .output()
+        .map(|o| String::from_utf8_lossy(&o.stdout).trim().to_string())
+        .unwrap_or_default();
+    let user = std::env::var("USER").unwrap_or_default();
+    // A name of a letter or two may be part of any word.
+    for name in [host, user].iter().filter(|n| n.len() >= 3) {
+        assert!(!text.contains(name.as_str()), "{name} in {text}");
+    }
+    let home = std::env::var("HOME").unwrap_or_default();
+    for path in [data.to_string_lossy().into_owned(), home] {
+        assert!(path.len() < 2 || !text.contains(&path), "{path} in {text}");
+    }
+    fs::remove_dir_all(dir).unwrap();
+}

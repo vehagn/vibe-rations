@@ -23,7 +23,12 @@
 //! (`forget`), which leaves a started run alone.
 //!
 //! ```text
-//! GET    /api/info                        version, threads, memory available
+//! GET    /api/info                        version, threads, memory available; the
+//!                                         machine (crate::machine::Machine): its CPU,
+//!                                         cores, threads, memory and kernels; its GPUs
+//!                                         (machine::Gpu) and gpu_search, what each
+//!                                         driver found (finished false while they are
+//!                                         asked, at the server's start)
 //! POST   /api/estimate?kind=K             body: TOML → the memory it needs (memory::Memory)
 //! POST   /api/plan                        body: TOML, or multipart/form-data with the TOML in
 //!                                         a part named config and each model file in a part
@@ -92,6 +97,7 @@ use tiny_http::{Header, Method, Request, Response};
 
 use crate::config::Config;
 use crate::image::Map;
+use crate::machine::{GpuSearch, Machine};
 use crate::memory;
 use crate::model::Files;
 use crate::simulation::Simulation;
@@ -501,6 +507,10 @@ struct Server {
     /// Signalled when a run starts or resumes.
     wake: Condvar,
     forget: Forget,
+    /// This machine, as `GET /api/info` describes it: read once, as it doesn't change.
+    machine: Machine,
+    /// Its GPUs, found by a thread of their own ([`GpuSearch`]).
+    gpus: Arc<GpuSearch>,
 }
 
 /// Serves until the process is stopped.
@@ -513,6 +523,8 @@ pub fn serve(opts: Options) -> Result<()> {
         log: opts.log,
         wake: Condvar::new(),
         forget: opts.forget,
+        machine: Machine::here(),
+        gpus: GpuSearch::start(),
     });
     let http = tiny_http::Server::http(&opts.listen)
         .map_err(|e| anyhow!("listening on {}: {e}", opts.listen))?;
@@ -931,11 +943,17 @@ fn route(
 ) -> Result<Reply, Error> {
     use Method::{Delete, Get, Post, Put};
     match (method, parts) {
-        (Get, ["api", "info"]) => Ok(Reply::Json(serde_json::json!({
-            "version": env!("CARGO_PKG_VERSION"),
-            "threads": rayon::current_num_threads(),
-            "available": memory::available(),
-        }))),
+        (Get, ["api", "info"]) => {
+            let found = server.gpus.found();
+            Ok(Reply::Json(serde_json::json!({
+                "version": env!("CARGO_PKG_VERSION"),
+                "threads": rayon::current_num_threads(),
+                "available": memory::available(),
+                "machine": server.machine,
+                "gpus": found.gpus,
+                "gpu_search": found,
+            })))
+        }
         (Post, ["api", "estimate"]) => {
             let cfg = Config::from_toml(&body_text(request)?)?;
             let m = Kind::parse(query)?.estimate(&cfg, &server.data)?;

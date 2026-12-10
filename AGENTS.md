@@ -119,7 +119,11 @@ src/
   section.rs     model files from 2D SEG-Y sections: cell averages, smoothing, extrusion along y
   server.rs      `vibe-rations serve`: runs kept for clients that come and go (and forgotten
                  when nobody asks about them), an HTTP API; plans of what it is sent (POST
-                 /api/plan: TOML, or a form with model files)
+                 /api/plan: TOML, or a form with model files); the machine (GET /api/info)
+  machine.rs     what the machine is, for a run server's clients: its CPU, cores, threads,
+                 memory and kernels (Machine), its GPUs as CUDA and OpenCL list them
+                 (GpuSearch: asked once in a thread, CUDA's free memory again when a minute
+                 old); nothing that names it or anyone on it
   remote.rs      its client: submit, follow, fetch; an SSH tunnel through the system's ssh
   view.rs        sections, gathers and |v|'s volume of a live run, and an inversion of
                  synthetic data stepped a unit at a time with pictures of it (the browser and
@@ -176,7 +180,8 @@ tests/           what `cargo test` runs (`just test`): the solver's tests, a bin
   remote.rs      the server and client as processes: same results as local, reattach, restart,
                  plans sent as text or a form, refused (400, 413) or large, forgetting,
                  deleting during a stalled upload, a burst of new connections answered at
-                 once, a body declared huge and never read
+                 once, a body declared huge and never read, the machine described naming
+                 nobody
   examples.rs    every example sets up without warnings
   common/        closed-form solutions and setup helpers the tests and studies share (`planar`:
                  a 3D configuration cut to 2D along y = 0); report.rs: tables, curves and values
@@ -289,6 +294,31 @@ vendor/tiny_http/  the server's HTTP library, its pool's lost wake-ups fixed and
 Decisions and lessons, newest first. Add to them when you learn something the code
 doesn't show.
 
+- **What the server says of its machine** (M6 B2, 2026-12-10; the `remote-runs` skill).
+  `GET /api/info` gives, besides what it gave (version, threads, `available`), what a planner
+  needs to know about the machine it plans for: `machine` (crate::machine::Machine: the CPU
+  as the system names it, physical cores where known, logical threads, memory in all, the
+  kernels) and `gpus` with `gpu_search`. The CPU's name comes from `/proc/cpuinfo`'s `model
+  name`; ARM's kernel gives none, and then the board's `Model`, the SoC's `Hardware`, or the
+  implementer's and part's numbers stand in (raw: `lscpu` names them from a table, which
+  would be one more thing to keep up). Physical cores are distinct (`physical id`, `core
+  id`) pairs, else distinct sysfs `thread_siblings_list`s, else unknown: a processor
+  without both ids leaves them unknown rather than short. **The GPUs are asked for once,
+  off the request path** (`GpuSearch::start`, a thread at serve's start; a driver's library
+  can take seconds to load, and its code runs inside `catch_unwind`), and the answer says
+  where the search is (`finished`) and what each driver found in fixed words (`gpus`,
+  `no_driver`, `no_gpu`, `failed`), never the driver's own, which can name a library's path
+  (`VIBE_RATIONS_OPENCL`); the server's log has those. OpenCL's library with no driver
+  registered (ocl-icd alone, as in the dev container) counts as no driver; a CPU's OpenCL
+  device isn't listed. **CUDA's free memory is refreshed lazily**: a request that finds it
+  over `machine::FRESH` (60 s) old starts one refresh in the background and answers with the
+  old figure and its `checked` time. Asking takes a context per card (a fraction of a
+  second and some of its memory): per request is too much for clients that poll every few
+  seconds, and a context held for the server's life would keep that memory from runs and
+  shut other programs out of a card in exclusive-process mode. OpenCL can't say what is
+  free. Nothing names the machine or anyone on it (the repository is public, and so are
+  answers pasted from it): `tests/remote.rs` checks the answer's fields are only those, and
+  that the host name, user name, home and data paths are not in it.
 - **The page's runs on the server** (M6, 2026-12-09; decision D7; the `web-app` and
   `remote-runs` skills). Served by `vibe-rations serve`, the page sets a run up paused to show
   a configuration, and every visit left one behind. Now the page has the server forget the run

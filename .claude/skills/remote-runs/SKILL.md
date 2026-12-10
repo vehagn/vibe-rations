@@ -174,6 +174,13 @@ fail the same way; a real browser doesn't.
   `gather`) keep coming, within `WATCH_WINDOW`. Don't add a flag clients must remember to
   clear.
 - **Results must match local runs bit for bit** (`a_remote_run_gives_what_a_local_one_does`).
+- **`GET /api/info` names nobody** (crate::machine; AGENTS.md, Notes, "What the server says
+  of its machine"): the machine's CPU, cores, threads, memory and kernels, its GPUs and
+  what each driver found, in fixed fields and words; no host name, user name or path, and
+  never a driver's error text, which goes to the server's log
+  (`info_describes_the_machine_and_names_nobody`). The GPUs are asked for in a thread at
+  serve's start (`GpuSearch`), never on a request: a request reads what has been found, and
+  at most starts CUDA's free memory being asked again in the background.
 - **`POST /api/plan` plans what it is sent** (`memory::preview`, as `plan --json`):
   the TOML as the body, or `multipart/form-data` (a browser's `FormData`, `curl -F
   config=@run.toml -F 'm/vp.npy=@vp.npy'`) with the TOML in a part named `config` and each

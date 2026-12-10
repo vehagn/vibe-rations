@@ -831,6 +831,23 @@ can forget it at once: `POST /api/runs/ID/forget` deletes a run never started, a
 does, and answers 409 for a started one, which it keeps. The page sends it as it goes
 (`pagehide`, with fetch's `keepalive`) for the run it set up and never started.
 
+**The machine.** `GET /api/info` describes the server's machine, for planning runs for it:
+besides the version, the solver's threads and the memory available to a run, `machine` has
+its CPU as the system names it (`/proc/cpuinfo`'s model name, or on ARM the board's or the
+CPU's implementer and part; macOS's `machdep.cpu.brand_string`), its physical cores where
+the system says, its logical threads, its memory in all (`MemTotal`, `hw.memsize`) and the
+update loops a run steps with (`kernels`: `avx2`, `plain` or `fma`). `gpus` lists its GPUs,
+each with its driver (`kind`: `cuda` or `opencl`, a card both offer listed under each), name,
+memory, memory free where the driver tells it (CUDA's, with when it was asked, `checked`)
+and whether it computes in double precision (`doubles`), which a gradient on a GPU needs.
+The drivers are asked once, in the background as the server starts, since loading one can
+take seconds: until they have answered, `gpu_search.finished` is false, and then
+`gpu_search` says what each found (`gpus`, `no_driver`, `no_gpu`, or `failed`, the server's
+log saying why). CUDA's free memory is asked again, in the background, when a request finds
+it more than a minute old: asking takes a context on each card, too much for every request,
+and a context held would keep its memory from runs. Nothing in the answer names the
+machine, anyone on it, or a path.
+
 **The API** is plain HTTP and JSON (listed in `src/server.rs`): create a run from a
 configuration, upload its model files, start, pause, resume, forget or delete it (pausing a
 paused run, or resuming a running one, answers its status and changes nothing), read its
