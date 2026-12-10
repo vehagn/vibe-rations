@@ -123,9 +123,10 @@
  *   `name` and `live` for a run attached: `live` false when the server no longer holds its
  *   wavefield, results only, so its frames carry progress alone); `state` {running, done?,
  *   id?, forgotten?} (`forgotten`, from remote.js, answers a run of the run the page set up
- *   and never started that the server has forgotten, or that a restart of the server
- *   interrupted: the page sets it up again, whatever request came after it, and runs it if
- *   Run is still the latest);
+ *   and never started that the server has forgotten, or of a run, the page's or one
+ *   attached, that a restart of the server interrupted before anyone started it: the page
+ *   sets it up again, whatever request came after it, and runs it if Run is still the
+ *   latest);
  *   `frame` (Frame); `estimate` {id, memory | error}; `npy` {component, bytes};
  *   `inversion` {status, running, id?, cleared?}; `inversionFrame` {section: {width, height,
  *   bitmap} | null, clip, low, note?}; `modelNpy` {parameter, bytes}; `error` {during,
