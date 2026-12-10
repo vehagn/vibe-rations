@@ -717,14 +717,39 @@ async function bitmap(response) {
   return { width: image.width, height: image.height, bitmap: image };
 }
 
-/// The server that served this page, if it is `vibe-rations serve`: { threads, available, … }.
-export async function findServer() {
+/// Whether `vibe-rations serve` served this page, as `mode.json` beside it says: the page's build
+/// writes `{"server": false}` for a static host, and the run server answers `{"server": true}`
+/// itself. Any other answer (none, an error, something else) is a static host, and nothing is
+/// said of it: only a run server is asked anything under /api/, which a static host would
+/// answer 404, an error in the console on every visit. Beside the page, like its other files,
+/// so a static host may serve it under a path of its own; the run server serves it at /.
+/// Revalidated whatever the host says: one address may serve the static page one day and a
+/// run server the next (localhost:8088, `just serve` and the solver's image).
+export async function served(get = fetch) {
   try {
-    const response = await fetch("/api/info");
+    const response = await get("mode.json", { cache: "no-cache" });
+    if (!response.ok) return false;
+    return (await response.json())?.server === true;
+  } catch {
+    return false;
+  }
+}
+
+/// What the run server says of itself and its machine (GET /api/info): { threads, available,
+/// machine, gpus, speeds, … }; null if it doesn't answer.
+export async function serverInfo(get = fetch) {
+  try {
+    const response = await get("/api/info");
     return response.ok ? await response.json() : null;
   } catch {
     return null;
   }
+}
+
+/// The server that served this page, if it is `vibe-rations serve`: what it says of itself
+/// (serverInfo), or null for a static host, which is asked nothing more than `mode.json`.
+export async function findServer(get = fetch) {
+  return (await served(get)) ? serverInfo(get) : null;
 }
 
 /// The runs on that server, newest first.

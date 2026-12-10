@@ -62,6 +62,41 @@ test("following a run says it is reconnecting, backs off, and goes on once answe
   solver.terminate();
 });
 
+test("the page asks a run server, and only a run server, of itself", async () => {
+  // Each answer `mode.json` may get, from a static host, a run server or neither.
+  const hosts = {
+    static: () => new Response('{"server": false}\n'),
+    server: () => new Response('{"server":true}\n'),
+    missing: () => new Response("404\n", { status: 404 }),
+    unreachable: () => {
+      throw new TypeError("Failed to fetch");
+    },
+    "not JSON": () => new Response("<!doctype html><title>Not here</title>"),
+    "JSON, not an object": () => new Response("null"),
+    "a server, said as a string": () => new Response('{"server": "true"}'),
+    "an error": () => new Response('{"server": true}', { status: 500 }),
+  };
+  for (const [host, mode] of Object.entries(hosts)) {
+    const asked = [];
+    const get = async (url, options = {}) => {
+      asked.push([url, options.cache]);
+      return url === "mode.json" ? mode() : new Response(JSON.stringify({ threads: 4 }));
+    };
+    const found = await remote.findServer(get);
+    if (host === "server") {
+      assert.deepEqual(found, { threads: 4 });
+      assert.deepEqual(asked, [["mode.json", "no-cache"], ["/api/info", undefined]]);
+    } else {
+      // Asked nothing under /api/, which a static host answers 404.
+      assert.equal(found, null, host);
+      assert.deepEqual(asked, [["mode.json", "no-cache"]], host);
+    }
+  }
+  // A run server that doesn't answer what it is: none to plan for, and no error.
+  const down = async (url) => (url === "mode.json" ? new Response('{"server": true}') : new Response("", { status: 502 }));
+  assert.equal(await remote.findServer(down), null);
+});
+
 /// A fake `vibe-rations serve` behind fetch, with one run, "r1": its status answers at once,
 /// the pictures whenever `hold` lets them (`release()`), and `down` makes requests fail as a
 /// lost connection does. `close()` stops the solvers that follow it and restores fetch and

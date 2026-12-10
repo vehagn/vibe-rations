@@ -567,6 +567,44 @@ fn the_page_is_revalidated_not_sent_again() {
     fs::remove_dir_all(dir).unwrap();
 }
 
+/// The page asks `mode.json` whether `serve` served it, and a static host has the file the
+/// page's build wrote, which says no: the server answers it itself, whatever its page holds or
+/// without one, and never to be kept (`no-store`), so a browser that had the static host's at
+/// the same address (`just serve` and a run server both on localhost:8088) asks again.
+#[test]
+fn says_it_is_a_server_whatever_its_page_holds() {
+    let dir = scratch("mode");
+    let page = dir.join("page");
+    fs::create_dir_all(&page).unwrap();
+    fs::write(page.join("index.html"), "<!doctype html><title>t</title>").unwrap();
+    fs::write(page.join("mode.json"), "{\"server\": false}\n").unwrap();
+    let agent: ureq::Agent = ureq::Agent::config_builder()
+        .http_status_as_error(false)
+        .build()
+        .into();
+    for page in [Some(page.as_path()), None] {
+        let server = Server::start(&dir.join("data"), page);
+        let url = format!("{}/mode.json", server.url);
+        // As a browser revalidating the static host's file would ask it.
+        let mut answer = agent
+            .get(&url)
+            .header("If-None-Match", "\"static\"")
+            .header("If-Modified-Since", "Thu, 10 Dec 2026 00:00:00 GMT")
+            .call()
+            .unwrap();
+        assert_eq!(answer.status().as_u16(), 200, "{page:?}");
+        let headers = answer.headers().clone();
+        assert_eq!(headers["content-type"], "application/json");
+        let caching: Vec<_> = headers.get_all("cache-control").iter().collect();
+        assert_eq!(caching, ["no-store"], "{page:?}");
+        assert!(!headers.contains_key("etag"));
+        let body = answer.body_mut().read_to_string().unwrap();
+        let body: serde_json::Value = serde_json::from_str(&body).unwrap();
+        assert_eq!(body, serde_json::json!({ "server": true }));
+    }
+    fs::remove_dir_all(dir).unwrap();
+}
+
 /// A browser opens a page's connections at once, and each is answered at once. tiny_http runs
 /// a connection on a pool thread for as long as it stays open, waking an idle thread for each
 /// new one, and its pool counted a thread woken but not yet run as idle: a connection that

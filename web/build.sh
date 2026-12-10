@@ -68,6 +68,11 @@ fi
 # Recursively, so the page may have directories of its own, leaving out the dotfiles in
 # web/www itself (editors' swap files, .DS_Store); a subdirectory is copied whole.
 cp -r "$root"/web/www/* "$out/"
+# What a static host says when the page asks whether `vibe-rations serve` served it
+# (remote.js's `served`): no. A run server answers mode.json itself, yes, whatever this file
+# says. One from before it did would serve this file, and its page would take it for a static
+# host; but a run server's page is built with it (the solver's image, Containerfile).
+printf '{"server": false}\n' > "$out/mode.json"
 # The examples, each with the model files it names, at the same paths relative to it, where
 # the page fetches them. One whose files aren't there (Marmousi2's, before `just marmousi2`)
 # is left out. The 2D explosion comes first: it is the first run to offer a visitor.

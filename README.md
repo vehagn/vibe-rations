@@ -262,7 +262,9 @@ Marmousi2 ones until `just in marmousi2` has made theirs. Served by `vibe-ration
 page uploads them to the server with the configuration.
 
 **Hosting.** `web/Containerfile` builds a 4 MB image: static-web-server, non-root, read-only
-root filesystem, with the headers above (`web/sws.toml`). GitHub Actions publish it to
+root filesystem, with the headers above (`web/sws.toml`). Every file is revalidated on each
+load (`no-cache`), `mode.json` too, so the page asks again whether a run server served it:
+one address can serve the static page one day and a run server the next. GitHub Actions publish it to
 `ghcr.io/vehagn/vibe-rations-web` for amd64 and arm64 (`.github/workflows/publish.yaml`):
 tagged `latest`, `main` and `sha-<commit>` on every push to `main`, and `v<version>` for a
 release (see "Getting started"). `deploy/kubernetes/` has a Kustomization with a
@@ -771,7 +773,11 @@ host (`just tunnel me@bigbox`) and use `--remote http://host.docker.internal:808
 just tunnel me@bigbox     # ssh -N -L 8089:127.0.0.1:8088 me@bigbox
 ```
 
-and open http://localhost:8089. **Compute** chooses between the server and this browser;
+and open http://localhost:8089. The page knows a run server served it from `mode.json`,
+which the server answers itself (`{"server": true}`, never kept), whatever its page's files
+hold; a static host serves the `{"server": false}` the page's build writes, and the page asks
+it nothing more. The page and the server are built together (the solver's image), so they
+agree. **Compute** chooses between the server and this browser;
 **Runs** lists the server's runs to attach to, including ones started from the command line,
 each in a few words: its name, "FWI" for an inversion, and where it is ("not started",
 "running, 40%", "paused, 40%", "done", "failed", "interrupted" by a restart, or still "not

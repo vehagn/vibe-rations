@@ -120,6 +120,7 @@ src/
   server.rs      `vibe-rations serve`: runs kept for clients that come and go (and forgotten
                  when nobody asks about them), an HTTP API; plans of what it is sent (POST
                  /api/plan: TOML, or a form with model files); the machine (GET /api/info);
+                 that it is a run server (GET /mode.json, whatever the page's files hold);
                  server/guard.rs the requests it answers: addressed to a name it is reached
                  by (Host), and changes from its own page or none (Origin)
   machine.rs     what the machine is, for a run server's clients: its CPU, cores, threads,
@@ -156,7 +157,8 @@ web/
                  box.js (the box's camera, projection, axes and picking), gather.js (the
                  gather drawn from the traces), replay.js (the run's sections, to go back
                  through), util.js, style.css
-  build.sh       builds web/dist: single-threaded and threaded WebAssembly, page, examples
+  build.sh       builds web/dist: single-threaded and threaded WebAssembly, page, examples,
+                 mode.json (no run server: a static host's answer to the page)
   sws.toml       static-web-server settings, with the cross-origin isolation headers
   e2e/           the built page in headless Chromium (Playwright, node:test), and serve.mjs,
                  a static server with sws.toml's headers
@@ -187,7 +189,7 @@ tests/           what `cargo test` runs (`just test`): the solver's tests, a bin
                  once, a body declared huge and never read, the machine described naming
                  nobody, finished runs' speeds kept across a restart, requests for other
                  names or from other sites refused, a running run found near where it got
-                 to after the server is killed
+                 to after the server is killed, mode.json saying it is a server
   examples.rs    every example sets up without warnings
   common/        closed-form solutions and setup helpers the tests and studies share (`planar`:
                  a 3D configuration cut to 2D along y = 0); report.rs: tables, curves and values

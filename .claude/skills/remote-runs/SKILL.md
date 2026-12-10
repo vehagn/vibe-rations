@@ -77,6 +77,13 @@ fail the same way; a real browser doesn't.
   (`vendor/tiny_http/VENDORED.md`, "Not carried over").
 - **Paths from clients stay inside the run** (`server::relative`): model files, outputs and
   page files. Keep the refusal tests in `tests/remote.rs` passing.
+- **`GET /mode.json` says it is a run server**: `{"server": true}`, `no-store`, whatever
+  `--page` holds, or with none. The page asks it before anything under /api/, and a static
+  host serves the `{"server": false}` that `web/build.sh` writes, so a static page asks
+  nothing that would be a 404 (remote.js's `served`). A server's page is built with it (the
+  solver's image), so no older answer needs reading: an older server would serve the
+  build's file, and its page would plan as a static one. `tests/remote.rs`'s
+  `says_it_is_a_server_whatever_its_page_holds`.
 - **The page's two solvers answer the same messages** (`load`, `run`, `pause`, `view`,
   `live`, `npy`, `estimate`, and the inversion's `invert`, `stopInversion`,
   `resumeInversion`, `inversionView`, `modelNpy`; `attach` and `delete` for the server).

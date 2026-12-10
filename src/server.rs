@@ -81,6 +81,10 @@
 //! GET    /api/runs/ID/config              its configuration
 //! GET    /api/runs/ID/outputs             the files it wrote: [{path, bytes}]
 //! GET    /api/runs/ID/outputs/PATH        one of them
+//! GET    /mode.json                       {"server": true}, not to be kept (no-store),
+//!                                         whatever the page's files hold: the page asks
+//!                                         it before any /api/ request, and a static host
+//!                                         serves the build's {"server": false}
 //! GET    /…                               the web page, when --page names its files
 //! ```
 //!
@@ -1014,21 +1018,22 @@ fn respond(
 }
 
 /// The content type, the extra headers, and those every response gets: cross-origin isolation
-/// (the page's threads need it), revalidation before any reuse (`no-cache`; the page's files
-/// carry ETags, so that costs a 304), no sniffing.
+/// (the page's threads need it), revalidation before any reuse (`no-cache`, unless the extra
+/// headers say otherwise; the page's files carry ETags, so that costs a 304), no sniffing.
 fn with_headers<R: io::Read>(
     mut response: Response<R>,
     kind: &str,
     extra: Vec<(&'static str, String)>,
 ) -> Response<R> {
+    let cached = extra.iter().any(|(name, _)| *name == "Cache-Control");
     let fixed = [
         ("Content-Type", kind.to_string()),
         ("Cross-Origin-Opener-Policy", "same-origin".into()),
         ("Cross-Origin-Embedder-Policy", "require-corp".into()),
-        ("Cache-Control", "no-cache".into()),
         ("X-Content-Type-Options", "nosniff".into()),
     ];
-    for (name, value) in fixed.into_iter().chain(extra) {
+    let revalidated = (!cached).then(|| ("Cache-Control", "no-cache".to_string()));
+    for (name, value) in fixed.into_iter().chain(revalidated).chain(extra) {
         if let Ok(h) = Header::from_bytes(name.as_bytes(), value.as_bytes()) {
             response.add_header(h);
         }
@@ -1313,6 +1318,17 @@ fn route(
             Ok(Reply::File(file, "application/octet-stream"))
         }
         (Get, ["api", ..]) | (_, ["api", ..]) => Err(not_found("such API call")),
+        // The page asks this first whether it was served by a run server, before any /api/
+        // request, which a static host would answer 404 (a console error on every visit).
+        // The page's build writes the file a static host serves (`{"server": false}`); this
+        // answer is the server's own, whatever its page holds. Never kept: a browser that
+        // has the static host's (no-cache, so revalidated) from the same address asks again
+        // and is answered here.
+        (Get, ["mode.json"]) => Ok(Reply::Bytes(
+            "application/json",
+            b"{\"server\":true}\n".to_vec(),
+            vec![("Cache-Control", "no-store".into())],
+        )),
         (Get, rest) => {
             let page = server.page.as_ref().ok_or_else(|| not_found("page here"))?;
             let rel = if rest.is_empty() {

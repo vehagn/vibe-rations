@@ -4,7 +4,7 @@
 // of truth: the settings form (form.js) and the inversion (fwi.js) edit it through config.js,
 // and the Plan tab (plan.js) plans it and shows how to run it without the page.
 
-import { ENDED, RemoteSolver, findServer, listOutputs, listRuns, outputUrl, runLabel } from "./remote.js";
+import { ENDED, RemoteSolver, findServer, listOutputs, listRuns, outputUrl, runLabel, serverInfo } from "./remote.js";
 import {
   ready as configReady,
   browserMemory,
@@ -836,7 +836,7 @@ async function planText(text, { again = false } = {}) {
   showPlanned();
   // On the server, measured against what it has available now.
   if (state.compute === "server") {
-    const info = await findServer();
+    const info = await serverInfo();
     if (info) state.serverInfo = info;
     if (ticket === plans) showPlanned();
   }
