@@ -301,7 +301,10 @@ doesn't show.
   it) sets it up again and runs it (a `state` with `forgotten`); so does Run on it once a
   restart of the server has interrupted it (a 409, and a status with `started` false), and
   the server is asked to forget it, as it has nothing to keep (before, each Run said "The
-  run stopped: the server stopped during the run", until the page was reloaded). Only that
+  run stopped: the server stopped during the run", until the page was reloaded). The page
+  takes `forgotten` whatever request came after it, and runs the run set up again only if Run
+  is still the latest: dropped as out of date behind a Pause pressed before Run's answer, it
+  left Run doing nothing until a reload, as the solver had no run left. Only that
   run: a started one, running or paused, outlives the tab, since a long run on gauss is what
   server mode is for, and so does one whose Run is on its way (`starting`, from the press to
   the answer): the forget goes on another connection and can reach the server first, which

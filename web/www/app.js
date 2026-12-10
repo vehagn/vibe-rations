@@ -306,17 +306,22 @@ const on = {
     }
   },
   state({ running, done, id, forgotten }) {
+    // Asked to run a run the solver has let go, never started and gone from the server or
+    // interrupted (remote.js's `remake`): the configuration is set up again, as Run again
+    // does, and run if Run is still the latest request (`ask` set `running` so). Even with a
+    // later request on its way: the solver has no run now, so this answer is the page's one
+    // word of it, and Pause pressed before Run's answer left Run doing nothing until a reload.
+    if (forgotten) {
+      const run = state.running;
+      if (id === state.asked) state.asked = null;
+      load(state.loaded ?? editor().value);
+      state.runAfterLoad = run;
+      return;
+    }
     // While a run or pause is on its way, states sent before it was handled are out of date.
     if (state.asked !== null) {
       if (id !== state.asked) return;
       state.asked = null;
-    }
-    // Asked to run a run the server has forgotten, set up and never started (remote.js): the
-    // configuration is set up again, and run, as Run again does.
-    if (forgotten) {
-      load(state.loaded ?? editor().value);
-      state.runAfterLoad = true;
-      return;
     }
     if (state.compute === "server" && state.running && !running) refreshRuns();
     state.running = running;

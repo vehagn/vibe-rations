@@ -354,7 +354,8 @@ just web-e2e       # those, then the page in headless Chromium (about 1.5 min)
   never started after a second (`--forget-unstarted 1`), sets it up again and runs it, as it
   does once a restart of the server (stopped and started again on the same port, once the
   page's requests are in) has interrupted the run before it started, which reads "not
-  started" with nothing under the list, and is forgotten. Its
+  started" with nothing under the list, and is forgotten; Run then Pause, pressed before
+  Run's answer (its 409 held on its way), set it up again, ready to run. Its
   Runs list on a phone (360 px) labels every run within what the closed select shows of
   its text (its width less 36 px, measured in the page; again at 1280 px after a resize,
   where `runLabel` also fits every kind, phase and hold of a run with a long name, in the
@@ -376,7 +377,8 @@ just web-e2e       # those, then the page in headless Chromium (about 1.5 min)
   a run let go as the page went not asked about again, nor pictured from a status of it on
   its way then; Run on its run once the server has
   forgotten it answered `forgotten`, and so once a restart interrupted it before it started,
-  the server asked to forget it; on a started run gone, or interrupted, an error; the list's
+  the server asked to forget it, a Pause queued behind that Run answered as on no run; on a
+  started run gone, or interrupted, an error; the list's
   labels (`runLabel`, cut to a width);
   a run attached results only (progress-only frames, traces from its outputs, no pictures
   asked for), and an inversion so (a note, no `model` asked for, nor when its view changes);
@@ -463,7 +465,11 @@ util.js's `writeText` only when their text changes; the status dot's pulse stops
   up again and runs it, as Run again does; a picture asked of it meanwhile is no error. So
   is Run on it once a restart of the server has interrupted it (a 409, and a status with
   `started` false: `answer`, `remake`), which the server is then asked to forget, as it has
-  nothing to keep; a run started and then interrupted still answers with its error.
+  nothing to keep; a run started and then interrupted still answers with its error. The page
+  takes `forgotten` whatever request came after it, and runs the run set up again only if
+  Run is still the latest (`ask` sets `state.running` so): dropped as out of date behind a
+  Pause pressed before Run's answer, it left Run doing nothing until a reload, as the solver
+  had no run left (`run: null` on every request after).
   `web/www/protocol.js` types them all (JSDoc, decision D10: no TypeScript compiler); a new
   message goes there, here and in the README in the same change.
   A `frame` has `step`, `totalSteps`, `time`, `speed`, `paced`, `peak` (the largest velocity

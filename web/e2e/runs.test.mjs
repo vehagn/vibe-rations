@@ -244,8 +244,11 @@ test("Run on the run the page set up, once the server has forgotten it, sets it 
   }
 });
 
-test("Run on the run the page set up, interrupted by a restart of the server before it started, sets it up again and runs it", SLOW, async () => {
-  // A server of its own, stopped and started again on the same address under the open page.
+/// Opens the page on a server of its own, stopped and started again on the same address under
+/// the open page once the page has set its run up, and runs `check(page, run, base)`: the
+/// page's run, interrupted before anyone started it, and the server's address. The 409 that
+/// Run gets for the run interrupted is how the page learns of it.
+async function afterRestart(name, check) {
   const where = mkdtempSync(join(tmpdir(), "vibe-rations-runs-"));
   let other = await serve(where);
   // The page's requests on their way: the server stops once none has been for a while (the
@@ -256,8 +259,7 @@ test("Run on the run the page set up, interrupted by a restart of the server bef
     for (const end of ["requestfinished", "requestfailed"]) page.on(end, () => pending--);
   };
   try {
-    // The 409 that Run gets for the run interrupted is how the page learns of it.
-    await onPage("runs-interrupted", { url: other.url, prepare, allow: /409\b.*\/api\/runs\/[^/\s]+\/resume\)?$/ }, async (page) => {
+    await onPage(name, { url: other.url, prepare, allow: /409\b.*\/api\/runs\/[^/\s]+\/resume\)?$/ }, async (page) => {
       await lib.waitReady(page);
       const run = await newest(other.url);
       let since = Date.now();
@@ -269,32 +271,68 @@ test("Run on the run the page set up, interrupted by a restart of the server bef
       other = await serve(where, [], new URL(other.url).host);
       const after = (await api("GET", `api/runs/${run.id}`, other.url)).body;
       assert.deepEqual([after.phase, after.started, after.live], ["interrupted", false, false]);
-      // Never started, it has no results: it reads as it did, with nothing under the list.
-      const list = await listed(page, run.id);
-      assert.equal(list.shown, run.id);
-      assert.equal(new Map(list.options).get(run.id), "explosion · not started");
-      assert.ok(await page.isHidden("#server-run"));
-      await page.click("#tab-run");
-      const mark = await lib.statusMark(page);
-      await page.click("#run");
-      await lib.waitStatus(page, "Done", { since: mark });
-      const statuses = await page.evaluate((from) => window.__statuses.slice(from), mark);
-      assert.deepEqual(
-        statuses.filter((s) => ["Setting up", "Running"].includes(s)),
-        ["Setting up", "Running"],
-        statuses.join(", "),
-      );
-      const again = await newest(other.url);
-      assert.notEqual(again.id, run.id);
-      assert.deepEqual([again.phase, again.started], ["done", true]);
-      // The run interrupted, which can't be run, is forgotten: it has nothing to keep.
-      assert.equal((await api("GET", `api/runs/${run.id}`, other.url)).status, 404);
+      await check(page, run, other.url);
     });
   } finally {
     await other.stop();
     rmSync(where, { recursive: true, force: true });
   }
-});
+}
+
+test("Run on the run the page set up, interrupted by a restart of the server before it started, sets it up again and runs it", SLOW, () =>
+  afterRestart("runs-interrupted", async (page, run, base) => {
+    // Never started, it has no results: it reads as it did, with nothing under the list.
+    const list = await listed(page, run.id);
+    assert.equal(list.shown, run.id);
+    assert.equal(new Map(list.options).get(run.id), "explosion · not started");
+    assert.ok(await page.isHidden("#server-run"));
+    await page.click("#tab-run");
+    const mark = await lib.statusMark(page);
+    await page.click("#run");
+    await lib.waitStatus(page, "Done", { since: mark });
+    const statuses = await page.evaluate((from) => window.__statuses.slice(from), mark);
+    assert.deepEqual(
+      statuses.filter((s) => ["Setting up", "Running"].includes(s)),
+      ["Setting up", "Running"],
+      statuses.join(", "),
+    );
+    const again = await newest(base);
+    assert.notEqual(again.id, run.id);
+    assert.deepEqual([again.phase, again.started], ["done", true]);
+    // The run interrupted, which can't be run, is forgotten: it has nothing to keep.
+    assert.equal((await api("GET", `api/runs/${run.id}`, base)).status, 404);
+  }),
+);
+
+test("Run, then Pause before Run's answer, on the run a restart interrupted before it started, set it up again, ready to run", SLOW, () =>
+  afterRestart("runs-interrupted-twice", async (page, run, base) => {
+    await page.click("#tab-run");
+    // Run's 409 is held on its way until the second press, which asks for a pause, is in.
+    let release;
+    const held = new Promise((resolve) => (release = resolve));
+    await page.route("**/resume", async (route) => {
+      await held;
+      await route.continue();
+    });
+    const mark = await lib.statusMark(page);
+    await page.click("#run");
+    await page.click("#run");
+    release();
+    // The latest press was Pause: set up again, the run waits for Run.
+    await lib.waitStatus(page, "Ready to run", { since: mark, timeout: 20_000 });
+    const statuses = await page.evaluate((from) => window.__statuses.slice(from), mark);
+    assert.deepEqual(statuses, ["Setting up", "Ready to run"], statuses.join(", "));
+    const again = await newest(base);
+    assert.notEqual(again.id, run.id);
+    assert.deepEqual([again.phase, again.started], ["paused", false]);
+    await until("the run interrupted to be forgotten", async () => (await api("GET", `api/runs/${run.id}`, base)).status === 404, 5000);
+    // And Run runs it.
+    const ran = await lib.statusMark(page);
+    await page.click("#run");
+    await lib.waitStatus(page, "Done", { since: ran });
+    assert.deepEqual([(await api("GET", `api/runs/${again.id}`, base)).body.phase], ["done"]);
+  }),
+);
 
 test("a page closed with its run started, running or paused, leaves the run going on the server", SLOW, async () => {
   const runs = [];

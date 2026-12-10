@@ -608,6 +608,32 @@ test("Run on the run the page set up, interrupted by a restart before anyone sta
   }
 });
 
+test("Run, then Pause before Run's answer, on the run set up again: Run answered `forgotten`, Pause as on no run", async () => {
+  const fake = runsServer();
+  try {
+    const { solver, sent, states } = fake.solver();
+    const id = await setUp(solver, sent);
+    Object.assign(fake.runs.get(id), { phase: "interrupted", live: false, error: "the server stopped during the run" });
+    solver.postMessage({ type: "run", id: 1 });
+    solver.postMessage({ type: "pause", id: 2 });
+    await until(() => states().some((m) => m.id === 2));
+    // The page sets the configuration up again on the first, though the second is the latest
+    // request (app.js), and runs it only if that is a Run: the solver has no run left.
+    assert.deepEqual(
+      states().filter((m) => m.id !== undefined),
+      [
+        { type: "state", running: false, id: 1, forgotten: true },
+        { type: "state", running: false, id: 2 },
+      ],
+    );
+    assert.equal(solver.id, null);
+    assert.deepEqual(fake.asked("POST", `/api/runs/${id}/pause`), [], "the run let go is asked nothing more");
+    assert.deepEqual(sent.filter((m) => m.type === "error"), []);
+  } finally {
+    fake.close();
+  }
+});
+
 test("Run on a run started, then interrupted by a restart, says it stopped, and keeps it", async () => {
   const fake = runsServer();
   try {
