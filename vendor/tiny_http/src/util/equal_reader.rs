@@ -65,11 +65,17 @@ where
 {
     fn drop(&mut self) {
         let mut remaining_to_read = self.size;
+        // vibe-rations (VENDORED.md): what is left is what the client declared less what
+        // was read, any number it likes. Upstream drained it into one buffer that long, so
+        // one request declaring more than the machine could map aborted the process. A few
+        // KiB at a time reads the same bytes, as tiny_http_dh 0.12.4 and upstream's PR #290
+        // do.
+        let mut buf = [0u8; 4096];
 
         while remaining_to_read > 0 {
-            let mut buf = vec![0; remaining_to_read];
+            let want = remaining_to_read.min(buf.len());
 
-            match self.reader.read(&mut buf) {
+            match self.reader.read(&mut buf[..want]) {
                 Err(e) => {
                     self.last_read_signal.send(Err(e)).ok();
                     break;

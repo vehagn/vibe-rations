@@ -195,7 +195,7 @@ lint: pins
 # and the docs tell you to. A mismatch builds a page that fails at run time, or a different
 # one in each place. So must the two crates' own version, which `just release` sets. And
 # tiny_http must come from vendor/: a `[patch]` that no longer matches the version asked for
-# is dropped with only a warning, and the server would lose its fix unseen.
+# is dropped with only a warning, and the server would lose its fixes unseen.
 [private]
 pins:
     #!/usr/bin/env bash

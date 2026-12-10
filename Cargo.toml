@@ -135,7 +135,7 @@ test = true
 name = "verification"
 path = "studies/verification.rs"
 test = false
-# tiny_http as published, from vendor/ (vendor/tiny_http/VENDORED.md says why).
+# tiny_http from vendor/, with its fixes (vendor/tiny_http/VENDORED.md says which and why).
 [patch.crates-io]
 tiny_http = { path = "vendor/tiny_http" }
 

@@ -171,7 +171,8 @@ tests/           what `cargo test` runs (`just test`): the solver's tests, a bin
   cli.rs         the binary, run as a process
   remote.rs      the server and client as processes: same results as local, reattach, restart,
                  plans sent as text or a form, refused (400, 413) or large, forgetting,
-                 deleting during a stalled upload, a burst of new connections answered at once
+                 deleting during a stalled upload, a burst of new connections answered at
+                 once, a body declared huge and never read
   examples.rs    every example sets up without warnings
   common/        closed-form solutions and setup helpers the tests and studies share (`planar`:
                  a 3D configuration cut to 2D along y = 0); report.rs: tables, curves and values
@@ -247,9 +248,10 @@ studies/         the studies: ignored tests that run experiments when asked by n
 examples/        annotated configurations; the marmousi2 ones need `just marmousi2`'s model
                  files, and loh1's reference solution comes from `examples/loh1/fetch.sh`
                  and SW4, a second code to run it, from `examples/loh1/sw4.sh`
-vendor/tiny_http/  the server's HTTP library, its pool's lost wake-ups fixed, taken in
-                 crates.io's place (`[patch.crates-io]`) and kept out of the workspace;
-                 VENDORED.md says where it is from and what differs
+vendor/tiny_http/  the server's HTTP library, its pool's lost wake-ups fixed and a body left
+                 unread drained a few KiB at a time, taken in crates.io's place
+                 (`[patch.crates-io]`) and kept out of the workspace; VENDORED.md says where
+                 it is from and what differs
 ```
 
 ## Conventions
@@ -1267,14 +1269,22 @@ doesn't show.
   with the fix (`a_burst_of_new_connections_is_answered_at_once`). tiny_http 0.12.0 is its
   latest release; tiny_http_dh 0.12.4, a fork, makes the same change among larger ones (at
   most 64 threads, a queue that refuses connections past 256), so the one line was
-  vendored instead. A newer tiny_http, or another HTTP server, must pass that test, and
-  `just lint` fails if `Cargo.lock` takes tiny_http from crates.io (a `[patch]` that stops
-  matching is dropped with only a warning). `server.test.mjs` no longer warms the pool
-  before each page, as it had since 2026-12-02 (16 connections opened one at a time, each
-  once the one before was answered): without that, it passed 9 of 9 runs with the fix,
-  and with upstream's pool 3 of 6 runs failed on a `page.goto`'s 60 s timeout (4 of their
-  54 pages). The page's files carry ETags (length and modification time) and come back
-  as an empty 304 when unchanged, for metered lines; a 304 has no Content-Type, since
+  vendored instead. A newer tiny_http, or another HTTP server, must pass that test and
+  the drain's (below), and `just lint` fails if `Cargo.lock` takes tiny_http from
+  crates.io (a `[patch]` that stops matching is dropped with only a warning).
+  `server.test.mjs` no longer warms the pool before each page, as it had since 2026-12-02
+  (16 connections opened one at a time, each once the one before was answered): without
+  that, it passed 9 of 9 runs with the fix, and with upstream's pool 3 of 6 runs failed on
+  a `page.goto`'s 60 s timeout (4 of their 54 pages). **A body declared huge and never
+  read aborted the server** (found 2026-12-10 in tiny_http_dh 0.12.4's changes;
+  VENDORED.md): as it drops a request, tiny_http reads and throws away what the handler
+  left of its body, and 0.12.0 read it into one buffer as long as the client declared, so
+  one request declaring 2^62 bytes to any path `serve` answers without reading the body (an
+  upload to a run gone meanwhile, a refusal) aborted it (SIGABRT), every run's wavefield
+  with it. It reads 4 KiB at a time now, as the fork and upstream's unmerged pull requests
+  #290 and #294 do (`a_body_declared_huge_and_never_read_aborts_nothing`, which failed 3 of
+  3 runs before). The page's files carry ETags (length and modification time) and come
+  back as an empty 304 when unchanged, for metered lines; a 304 has no Content-Type, since
   caches take its headers into the response they keep.
 - **Memory is counted before it is allocated** (`memory::estimate`, `vibe-rations memory`).
   It shares `simulation::timing` with `Simulation::new`, takes the model's extremes from

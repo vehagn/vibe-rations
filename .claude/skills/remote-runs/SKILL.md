@@ -75,15 +75,19 @@ fail the same way; a real browser doesn't.
   sends run and pause through a dropped connection with `reconnecting` and backoff, and
   drops statuses that are out of date (the `web-app` skill);
   `web/e2e/server.test.mjs` drives the page against `target/release/vibe-rations serve`.
-- **tiny_http is vendored, its pool fixed** (`vendor/tiny_http`, its VENDORED.md; AGENTS.md,
+- **tiny_http is vendored, with two fixes** (`vendor/tiny_http`, its VENDORED.md; AGENTS.md,
   Notes, "Remote runs"). Upstream's pool counted a thread woken but not yet run as idle, so
   a page load's burst of new connections could leave a file waiting until another
   connection closed, on idle cores too (a fresh server's first load stalled in 8 of 40, and
   in 0 of 40 since). `TaskPool::spawn` now starts a thread when no more are counted idle than
-  connections are queued. Keep the fix: a newer tiny_http, or another HTTP server, comes in
-  only with it carried over or `a_burst_of_new_connections_is_answered_at_once` passing
-  without it, and `just lint` fails if `Cargo.lock` takes tiny_http from crates.io (a
-  `[patch]` that stops matching the version asked for is dropped with only a warning).
+  connections are queued. And upstream drained a body its handler left unread into one
+  buffer as long as the client declared, so one request declaring 2^62 bytes aborted the
+  server; `EqualReader`'s `Drop` now reads it 4 KiB at a time. Keep both: a newer
+  tiny_http, or another HTTP server, comes in only with them carried over or
+  `a_burst_of_new_connections_is_answered_at_once` and
+  `a_body_declared_huge_and_never_read_aborts_nothing` passing without them, and `just lint`
+  fails if `Cargo.lock` takes tiny_http from crates.io (a `[patch]` that stops matching the
+  version asked for is dropped with only a warning).
   `web/e2e/server.test.mjs` loads its pages on the server cold, as a visitor does; it
   warmed the pool first while the stall lasted.
 - **Inversions are runs of `kind=inversion`** (`POST /api/runs?kind=inversion`, then
@@ -213,8 +217,10 @@ nothing, running and finished runs kept, `started` and `seen` through a restart 
 `seen` in the future counting as just now), a step of the server's wall clock forgetting
 nothing (an LD_PRELOAD shim built with `cc`, Linux only; skipped without `cc`), and
 `forget`'s answers (runs never started, an inversion's too, deleted; started ones kept, 409;
-unknown, 404); and a burst of 16 new connections on a fresh server, 60 times, each answered
-within 2 s (it failed 47 and 52 of 60 bursts with upstream's pool).
+unknown, 404); a burst of 16 new connections on a fresh server, 60 times, each answered
+within 2 s (it failed 47 and 52 of 60 bursts with upstream's pool); and a body declared
+2^62 bytes long and never read, which aborted the server, and one read to its end and no
+further.
 Times measured from the test's side can only be late: watch from before the times start
 (set slow runs up first), and wait for a directory, which goes after the run leaves the list.
 Start a time only after the set-ups it doesn't measure (with a request about the run): the

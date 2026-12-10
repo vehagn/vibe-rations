@@ -613,6 +613,70 @@ fn answers_by(mut stream: &TcpStream, deadline: Instant) -> bool {
     stream.read_exact(&mut head).is_ok() && &head == b"HTTP/1.1 200"
 }
 
+/// A body the server answers without reading (an upload to a run gone meanwhile, a request
+/// refused) is read and thrown away by tiny_http as it drops the request, so that the
+/// connection's next request starts where this one's body ends. 0.12.0 read it into one
+/// buffer of the length the client declared: one request declaring more than the machine
+/// could map aborted the server, and every run's wavefield with it (`vendor/tiny_http`,
+/// VENDORED.md). Now it is read a few KiB at a time.
+#[test]
+fn a_body_declared_huge_and_never_read_aborts_nothing() {
+    let dir = scratch("unread");
+    let mut server = Server::start(&dir.join("data"), None);
+    let address = server.url.strip_prefix("http://").unwrap().to_string();
+    let mut stream = TcpStream::connect(&address).unwrap();
+    stream
+        .set_read_timeout(Some(Duration::from_secs(30)))
+        .unwrap();
+    // 2^62 bytes, past any machine's address space, so that allocating it fails however the
+    // kernel overcommits. No body follows: over 1 KiB, tiny_http leaves it to the handler.
+    let head = format!(
+        "PUT /api/runs/gone/files/vp.npy HTTP/1.1\r\nHost: localhost\r\n\
+         Content-Length: {}\r\n\r\n",
+        1u64 << 62
+    );
+    stream.write_all(head.as_bytes()).unwrap();
+    // Our end closed, a server that read what it could of the body closes the connection
+    // too; one that aborted closed it as it went. Either way the body is behind it by then.
+    stream.shutdown(std::net::Shutdown::Write).unwrap();
+    let mut answer = Vec::new();
+    let _ = stream.read_to_end(&mut answer);
+    let answer = String::from_utf8_lossy(&answer);
+    assert!(answer.starts_with("HTTP/1.1 404"), "{answer}");
+    assert!(
+        TcpStream::connect(&address).is_ok(),
+        "the server stopped: {:?}",
+        server.child.wait().unwrap()
+    );
+    let info = raw_request(
+        &server.url,
+        "GET /api/info HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\n\r\n",
+    );
+    assert!(info.starts_with("HTTP/1.1 200"), "{info}");
+    // A body sent whole is read to its end and no further: the request after it on the same
+    // connection is answered, neither cut into nor taken from the body.
+    let mut stream = TcpStream::connect(&address).unwrap();
+    stream
+        .set_read_timeout(Some(Duration::from_secs(30)))
+        .unwrap();
+    let mut requests = b"PUT /api/runs/gone/files/vp.npy HTTP/1.1\r\nHost: localhost\r\n\
+        Content-Length: 10000\r\n\r\n"
+        .to_vec();
+    requests.extend([b'x'; 10_000]);
+    requests.extend(b"GET /api/info HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\n\r\n");
+    stream.write_all(&requests).unwrap();
+    let mut answers = String::new();
+    stream.read_to_string(&mut answers).unwrap();
+    let codes: Vec<&str> = answers
+        .split("HTTP/1.1 ")
+        .skip(1)
+        .map(|r| &r[..3])
+        .collect();
+    assert_eq!(codes, ["404", "200"], "{answers}");
+    drop(server);
+    fs::remove_dir_all(dir).unwrap();
+}
+
 /// What the page does: create a run held at step 0, look at it, run it, pause and resume it,
 /// and pick it up again from another connection; and what a restart leaves.
 #[test]
