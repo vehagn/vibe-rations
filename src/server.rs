@@ -564,7 +564,7 @@ pub fn serve(opts: Options) -> Result<()> {
         wake: Condvar::new(),
         forget: opts.forget,
         machine: Machine::here(),
-        gpus: GpuSearch::start(),
+        gpus: GpuSearch::start(crate::machine::in_processes(None)),
         guard: Guard::new(&[&opts.listen, &bound], opts.allow),
     });
     eprintln!(

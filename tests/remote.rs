@@ -2410,6 +2410,106 @@ fn info_describes_the_machine_and_names_nobody() {
     fs::remove_dir_all(dir).unwrap();
 }
 
+/// A library standing in for a GPU's driver, built with the system's C compiler (`cc`, or
+/// what `CC` names) into `path`, that does `body` as it is loaded: whatever asks it for its
+/// GPUs meets that first.
+fn driver_that(path: &Path, body: &str) {
+    let source = path.with_extension("c");
+    fs::write(
+        &source,
+        format!(
+            "#include <stdlib.h>\n#include <unistd.h>\n\
+             __attribute__((constructor)) static void load(void) {{ {body} }}\n"
+        ),
+    )
+    .unwrap();
+    let compiler = std::env::var("CC").unwrap_or_else(|_| "cc".into());
+    let built = Command::new(&compiler)
+        .args(["-shared", "-fPIC", "-o"])
+        .arg(path)
+        .arg(&source)
+        .status()
+        .unwrap_or_else(|e| panic!("running the C compiler, {compiler}: {e}"));
+    assert!(built.success(), "{compiler} built no {}", path.display());
+}
+
+/// A GPU's driver that faults or aborts as it is asked for its GPUs takes down the process
+/// that asks, which is not the server: it asks each driver in one of its own (`vibe-rations
+/// gpus`). Asked in the server's, either ended it at every start (SIGSEGV, exit 139; abort,
+/// 134), before it answered anything, where `run` on the CPU went on working.
+#[test]
+fn a_gpu_driver_that_crashes_leaves_the_server_running() {
+    let dir = scratch("crashing-drivers");
+    let data = dir.join("data");
+    // CUDA's found by the system's loader, OpenCL's where the variable says.
+    let cuda = dir.join("cuda");
+    fs::create_dir_all(&cuda).unwrap();
+    driver_that(&cuda.join("libcuda.so.1"), "*(volatile int *)0 = 0;");
+    let opencl = dir.join("libOpenCL.so.1");
+    driver_that(&opencl, "abort();");
+    let server = Server::start_in(
+        &data,
+        None,
+        &[],
+        &[("LD_LIBRARY_PATH", &cuda), ("VIBE_RATIONS_OPENCL", &opencl)],
+    );
+    let info = info_searched(&server.client());
+    assert_eq!(
+        info["gpu_search"],
+        serde_json::json!({ "finished": true, "cuda": "failed", "opencl": "failed" }),
+        "{info}"
+    );
+    assert_eq!(info["gpus"], serde_json::json!([]));
+    // And it runs runs as before.
+    let config = dir.join("tiny.toml");
+    fs::write(&config, CONFIG).unwrap();
+    let r = server.client();
+    let s = r.submit(&config).unwrap();
+    assert_eq!(r.follow(&s.id, false).unwrap().phase, Phase::Done);
+    drop(server);
+    fs::remove_dir_all(dir).unwrap();
+}
+
+/// A driver that never answers keeps no other from being asked: each is asked apart. A CUDA
+/// that hung as it was loaded (a wedged card, say) kept OpenCL from being asked for the
+/// server's life, and a GPU OpenCL offers unlisted.
+#[test]
+fn a_gpu_driver_that_hangs_keeps_no_other_from_being_asked() {
+    let dir = scratch("hanging-driver");
+    let data = dir.join("data");
+    let cuda = dir.join("cuda");
+    fs::create_dir_all(&cuda).unwrap();
+    driver_that(&cuda.join("libcuda.so.1"), "for (;;) pause();");
+    // No library at all where the variable points: no OpenCL driver, as OpenCL answers.
+    let opencl = dir.join("none.so");
+    let server = Server::start_in(
+        &data,
+        None,
+        &[],
+        &[("LD_LIBRARY_PATH", &cuda), ("VIBE_RATIONS_OPENCL", &opencl)],
+    );
+    // Asked with a time limit: a driver hung as it is loaded holds the loader's lock, and
+    // a server that loaded it itself answered nothing more.
+    let host = ["Host: localhost".to_string()];
+    let deadline = Instant::now() + Duration::from_secs(30);
+    let info = loop {
+        let (code, body) = ask(&server.url, "GET /api/info HTTP/1.1", &host, "");
+        assert_eq!(code, 200, "{body}");
+        let info: serde_json::Value = serde_json::from_str(&body).unwrap();
+        if !info["gpu_search"]["opencl"].is_null() || Instant::now() > deadline {
+            break info;
+        }
+        std::thread::sleep(Duration::from_millis(20));
+    };
+    assert_eq!(
+        info["gpu_search"],
+        serde_json::json!({ "finished": false, "cuda": null, "opencl": "no_driver" }),
+        "{info}"
+    );
+    drop(server);
+    fs::remove_dir_all(dir).unwrap();
+}
+
 /// How fast the runs a server finished went: listed by `GET /api/info` as they finish, each
 /// as its `run.json` recorded it, kept across a restart and the run's deletion, and found
 /// again in finished runs' outputs when the list is lost; `remote … info` says them in words.

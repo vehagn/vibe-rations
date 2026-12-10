@@ -6,8 +6,8 @@ use anyhow::{Context, Result, ensure};
 use clap::Parser;
 
 use vibe_rations::cli::{
-    CheckArgs, Cli, Command, ExtrudeArgs, Gpu, GradientArgs, InvertArgs, MemoryArgs, PlanArgs,
-    RemoteAction, RemoteArgs, RunArgs, ServeArgs, WorkerArgs,
+    CheckArgs, Cli, Command, ExtrudeArgs, Gpu, GpuDriver, GpusArgs, GradientArgs, InvertArgs,
+    MemoryArgs, PlanArgs, RemoteAction, RemoteArgs, RunArgs, ServeArgs, WorkerArgs,
 };
 use vibe_rations::config::{Config, shot_dir};
 use vibe_rations::gradient::{Strategy, balancing_weights, gradient_with, l2_misfit};
@@ -49,7 +49,45 @@ fn run() -> Result<()> {
         Command::Worker(args) => worker(args),
         Command::Invert(args) => invert(args),
         Command::Gradient(args) => gradient(args),
+        Command::Gpus(args) => gpus(args),
     }
+}
+
+/// Asks a GPU driver for its GPUs and prints what it said, for a server that asked in this
+/// process rather than its own (machine::in_processes).
+fn gpus(args: GpusArgs) -> Result<()> {
+    // A driver hung here outlives no server: once the one that asked has gone (this process
+    // handed to another parent), so does this. One hung as it is loaded holds the loader's
+    // lock, which a thread's start and `exit`'s handlers take, so the watch is under way
+    // before the driver is loaded and ends the process with `_exit`, which takes none.
+    #[cfg(unix)]
+    {
+        unsafe extern "C" {
+            fn _exit(status: std::ffi::c_int) -> !;
+        }
+        let parent = std::os::unix::process::parent_id();
+        let (started, watching) = std::sync::mpsc::channel();
+        std::thread::spawn(move || {
+            let _ = started.send(());
+            loop {
+                std::thread::sleep(std::time::Duration::from_secs(1));
+                if std::os::unix::process::parent_id() != parent {
+                    // SAFETY: ends the process at once, as a fault would.
+                    unsafe { _exit(1) }
+                }
+            }
+        });
+        let _ = watching.recv();
+    }
+    let driver = match args.driver {
+        GpuDriver::Cuda => machine::Driver::Cuda,
+        GpuDriver::Opencl => machine::Driver::Opencl,
+    };
+    println!(
+        "{}",
+        machine::listing_line(machine::list_gpus(driver, args.free))
+    );
+    Ok(())
 }
 
 /// Runs a simulation on a machine running `vibe-rations serve` and fetches its results.

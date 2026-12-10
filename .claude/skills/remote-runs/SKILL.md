@@ -220,8 +220,12 @@ fail the same way; a real browser doesn't.
   of its machine"): the machine's CPU, cores, threads, memory and kernels, its GPUs and
   what each driver found, in fixed fields and words; no host name, user name or path, and
   never a driver's error text, which goes to the server's log
-  (`info_describes_the_machine_and_names_nobody`). The GPUs are asked for in a thread at
-  serve's start (`GpuSearch`), never on a request: a request reads what has been found, and
+  (`info_describes_the_machine_and_names_nobody`). The GPUs are asked for at serve's start
+  (`GpuSearch`), each driver from a thread of its own in a process of its own (the hidden
+  `vibe-rations gpus cuda|opencl [--free]`, `machine::in_processes`), so that a driver that
+  faults, aborts or hangs takes neither the server nor the other driver with it
+  (`a_gpu_driver_that_crashes_leaves_the_server_running`,
+  `a_gpu_driver_that_hangs_keeps_no_other_from_being_asked`), never on a request: a request reads what has been found, and
   at most starts CUDA's free memory being asked again in the background. Its `speeds`
   (`machine::Speeds`) are what finished runs' `run.json` and `inversion.json` recorded
   (`machine::Ran::read`, one way for both: as a run finishes, `Run::step` and `invert` add

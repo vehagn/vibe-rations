@@ -870,7 +870,9 @@ each with its driver (`kind`: `cuda` or `opencl`, a card both offer listed under
 memory, memory free where the driver tells it (CUDA's, with when it was asked, `checked`)
 and whether it computes in double precision (`doubles`), which a gradient on a GPU needs.
 The drivers are asked once, in the background as the server starts, since loading one can
-take seconds: until they have answered, `gpu_search.finished` is false, and then
+take seconds, each in a process of its own (`vibe-rations gpus`, hidden), so that a broken
+driver that crashes ends that process and not the server, and one that hangs keeps the
+other from being asked no more: until they have answered, `gpu_search.finished` is false, and then
 `gpu_search` says what each found (`gpus`, `no_driver`, `no_gpu`, or `failed`, the server's
 log saying why). CUDA's free memory is asked again, in the background, when a request finds
 it more than a minute old: asking takes a context on each card, too much for every request,

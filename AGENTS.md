@@ -68,7 +68,7 @@ Task guides in `.claude/skills/*/SKILL.md`; any agent can read them:
 
 ```
 src/
-  main.rs        the CLI: run [--remote | --shots | --gpu[=cuda|opencl]] [--fma] | plan | check | memory | gradient [--gpu] | invert [--gpu [--cpu]] [--worker CMD] | worker [--gpu] | extrude | serve | remote
+  main.rs        the CLI: run [--remote | --shots | --gpu[=cuda|opencl]] [--fma] | plan | check | memory | gradient [--gpu] | invert [--gpu [--cpu]] [--worker CMD] | worker [--gpu] | extrude | serve | remote; gpus (hidden: how serve asks a driver)
   cli.rs         its arguments (clap's Cli), in the library so the page's commands are
                  checked against the real parser
   adjoint.rs     the adjoint run: residuals back through the forward solver, reversed
@@ -125,7 +125,8 @@ src/
                  by (Host), and changes from its own page or none (Origin)
   machine.rs     what the machine is, for a run server's clients: its CPU, cores, threads,
                  memory and kernels (Machine), its GPUs as CUDA and OpenCL list them
-                 (GpuSearch: asked once in a thread, CUDA's free memory again when a minute
+                 (GpuSearch: each driver asked once, in a process of its own, `vibe-rations
+                 gpus`, from a thread of its own; CUDA's free memory again when a minute
                  old), how fast its finished runs went (Speeds of Ran, in speeds.json);
                  nothing that names it or anyone on it
   remote.rs      its client: submit, follow, fetch; an SSH tunnel through the system's ssh;
@@ -193,7 +194,8 @@ tests/           what `cargo test` runs (`just test`): the solver's tests, a bin
                  plans sent as text or a form, refused (400, 413) or large, forgetting,
                  deleting during a stalled upload, a burst of new connections answered at
                  once, a body declared huge and never read, the machine described naming
-                 nobody, finished runs' speeds kept across a restart, requests for other
+                 nobody, GPU drivers that crash or hang leaving it answering, finished
+                 runs' speeds kept across a restart, requests for other
                  names or from other sites refused, a running run found near where it got
                  to after the server is killed, mode.json saying it is a server
   examples.rs    every example sets up without warnings
@@ -390,8 +392,21 @@ doesn't show.
   would be one more thing to keep up). Physical cores are distinct (`physical id`, `core
   id`) pairs, else distinct sysfs `thread_siblings_list`s, else unknown: a processor without
   both ids leaves them unknown rather than short. **The GPUs are asked for once, off the
-  request path** (`GpuSearch::start`, a thread at serve's start; a driver's library can take
-  seconds to load, and its code runs inside `catch_unwind`), and the answer says where the
+  request path** (`GpuSearch::start`, a thread for each driver at serve's start: a driver's
+  library can take seconds to load), **each driver in a process of its own** (fixed
+  2026-12-10: `machine::in_processes`, the hidden `vibe-rations gpus cuda|opencl [--free]`
+  printing a line of JSON). Asked in the server's own, behind only `catch_unwind`, a driver
+  that faulted or aborted (a broken ICD or libcuda; fakes that write through a null pointer
+  or call abort) ended the server at every start, before it answered anything, though
+  `run` on the CPU worked; one that hung as it was loaded held the dynamic loader's lock,
+  which a thread's start takes, and the server answered nothing more; and CUDA hung in
+  `cuInit` kept OpenCL from being asked, its GPU unlisted, as the drivers were asked one
+  after the other. Now the asking process ends, the driver is `failed` and the log says
+  how (`ended with signal: 11 (SIGSEGV)`), and a hung one leaves the search unfinished, the
+  other driver answered, CUDA's free memory asked again once CUDA has answered. The asking
+  process ends itself (`_exit`, as the loader's lock may be held) once the server that
+  asked has gone. `tests/remote.rs` builds such drivers with `cc` as libraries that fault,
+  abort or hang as they are loaded. The answer says where the
   search is (`finished`) and what each driver found in fixed words (`gpus`, `no_driver`,
   `no_gpu`, `failed`), never the driver's own, which can name a library's path
   (`VIBE_RATIONS_OPENCL`); the server's log has those. OpenCL's library with no driver

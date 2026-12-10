@@ -64,6 +64,29 @@ pub enum Command {
     Extrude(ExtrudeArgs),
     /// Work out the memory a simulation needs, part by part, without setting it up.
     Memory(MemoryArgs),
+    /// Ask a GPU driver for its GPUs and print what it said as a line of JSON: `serve` asks
+    /// each driver in such a process of its own, which a driver's fault ends rather than the
+    /// server (crate::machine::in_processes).
+    #[command(hide = true)]
+    Gpus(GpusArgs),
+}
+
+/// The arguments of [`Command::Gpus`].
+#[derive(clap::Args)]
+pub struct GpusArgs {
+    /// The driver to ask.
+    #[arg(value_enum)]
+    pub driver: GpuDriver,
+    /// CUDA's free memory too, from a context on each card.
+    #[arg(long)]
+    pub free: bool,
+}
+
+/// A GPU driver, as `gpus` takes it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, ValueEnum)]
+pub enum GpuDriver {
+    Cuda,
+    Opencl,
 }
 
 /// The arguments of [`Command::Run`].

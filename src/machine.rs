@@ -6,8 +6,10 @@
 //! machines are public.
 
 use std::fs;
+use std::io::Write;
 use std::panic::{self, AssertUnwindSafe};
 use std::path::{Path, PathBuf};
+use std::process::{Command, Stdio};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::{SystemTime, UNIX_EPOCH};
 
@@ -206,7 +208,7 @@ pub struct Gpu {
 }
 
 /// A GPU as a driver lists it (`crate::cuda`).
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct Listed {
     pub name: String,
     /// Its memory, in bytes.
@@ -252,12 +254,128 @@ pub enum Found {
 /// recent enough for deciding whether a run fits, which leaves room besides.
 pub const FRESH: u64 = 60;
 
-/// The GPUs, as the drivers offer them: asked once, in a thread started as the server starts,
+/// A GPU driver, as `--gpu=` names it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Driver {
+    Cuda,
+    Opencl,
+}
+
+impl Driver {
+    pub const ALL: [Driver; 2] = [Driver::Cuda, Driver::Opencl];
+
+    /// As `--gpu=` and the answer's fields name it.
+    pub fn kind(self) -> &'static str {
+        match self {
+            Driver::Cuda => "cuda",
+            Driver::Opencl => "opencl",
+        }
+    }
+
+    /// As people name it.
+    fn words(self) -> &'static str {
+        match self {
+            Driver::Cuda => "CUDA",
+            Driver::Opencl => "OpenCL",
+        }
+    }
+}
+
+/// How a search asks a driver for its GPUs, with CUDA's free memory if `free`.
+pub type Asker = dyn Fn(Driver, bool) -> Listing + Send + Sync;
+
+/// Asks `driver` for its GPUs in this process, with CUDA's free memory if `free`: what
+/// `vibe-rations gpus` does for a server ([`in_processes`]). A panic in the driver's code is
+/// a failure; a fault or an abort there ends the process.
+pub fn list_gpus(driver: Driver, free: bool) -> Listing {
+    ask(driver.words(), || match driver {
+        Driver::Cuda => cuda_gpus(free),
+        Driver::Opencl => opencl_gpus(),
+    })
+}
+
+/// What a driver said, as a line of text for the process that asked ([`in_processes`]).
+#[derive(Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+enum Said {
+    NoDriver,
+    Failed(String),
+    Gpus(Vec<Listed>),
+}
+
+/// `listing` as `vibe-rations gpus` prints it: a line of JSON.
+pub fn listing_line(listing: Listing) -> String {
+    let said = match listing {
+        Listing::NoDriver => Said::NoDriver,
+        Listing::Failed(e) => Said::Failed(format!("{e:#}")),
+        Listing::Gpus(gpus) => Said::Gpus(gpus),
+    };
+    serde_json::to_string(&said).expect("a listing serialises")
+}
+
+/// The listing `vibe-rations gpus` printed: its last line, since a driver's own words may
+/// come before it.
+fn listing_of(output: &str) -> Option<Listing> {
+    let line = output.lines().rev().find(|l| !l.trim().is_empty())?;
+    Some(match serde_json::from_str(line).ok()? {
+        Said::NoDriver => Listing::NoDriver,
+        Said::Failed(why) => Listing::Failed(anyhow::anyhow!(why)),
+        Said::Gpus(gpus) => Listing::Gpus(gpus),
+    })
+}
+
+/// Asks each driver in a process of its own, this program's `gpus` (`exe`, else this
+/// program): a driver whose code faults or aborts as it is asked ends that process, not the
+/// one that asked, which a panic caught can't promise; and one that hangs as it is loaded
+/// holds the dynamic loader's lock there, which, in a server, kept its threads from
+/// starting and so its requests from being answered. Its words of a failure go to the
+/// asker's log, as its standard error does.
+pub fn in_processes(exe: Option<PathBuf>) -> Arc<Asker> {
+    Arc::new(move |driver, free| {
+        let words = driver.words();
+        let exe = match exe.clone().map_or_else(std::env::current_exe, Ok) {
+            Ok(exe) => exe,
+            Err(e) => {
+                return Listing::Failed(
+                    anyhow::Error::new(e).context("finding this program to ask a driver with"),
+                );
+            }
+        };
+        let mut command = Command::new(exe);
+        command.args(["gpus", driver.kind()]);
+        if free {
+            command.arg("--free");
+        }
+        let output = command
+            .stdin(Stdio::null())
+            .stderr(Stdio::inherit())
+            .output();
+        match output {
+            Err(e) => Listing::Failed(
+                anyhow::Error::new(e).context(format!("starting a process to ask {words}")),
+            ),
+            Ok(o) if !o.status.success() => Listing::Failed(anyhow::anyhow!(
+                "the process asking {words} ended with {}",
+                o.status
+            )),
+            Ok(o) => listing_of(&String::from_utf8_lossy(&o.stdout)).unwrap_or_else(|| {
+                Listing::Failed(anyhow::anyhow!(
+                    "the process asking {words} said nothing that reads as its GPUs"
+                ))
+            }),
+        }
+    })
+}
+
+/// The GPUs, as the drivers offer them: each asked once, in a thread of its own started as
+/// the server starts, so that one slow to answer or hung keeps no other from being asked,
 /// since loading a GPU's driver can take seconds and fail in ways of its own; requests read
 /// what has been found so far without waiting. CUDA's free memory is asked again in the
 /// background when it is older than [`FRESH`] and wanted.
-#[derive(Default)]
-pub struct GpuSearch(Mutex<Searched>);
+pub struct GpuSearch {
+    found: Mutex<Searched>,
+    ask: Arc<Asker>,
+}
 
 /// What the search has found so far.
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
@@ -278,49 +396,59 @@ pub struct Searched {
 }
 
 impl GpuSearch {
-    /// Starts asking the drivers for their GPUs, in a thread of its own.
-    pub fn start() -> Arc<GpuSearch> {
-        let search = Arc::new(GpuSearch::default());
-        let s = search.clone();
-        let spawned = std::thread::Builder::new()
-            .name("gpus".into())
-            .spawn(move || s.search());
-        if spawned.is_err() {
-            // No thread, no search: say so rather than "not finished" for ever.
-            let mut s = lock(&search.0);
-            (s.finished, s.cuda, s.opencl) = (true, Some(Found::Failed), Some(Found::Failed));
+    /// Starts asking each driver for its GPUs through `ask` ([`in_processes`] for a server),
+    /// in a thread of its own.
+    pub fn start(ask: Arc<Asker>) -> Arc<GpuSearch> {
+        let search = Arc::new(GpuSearch {
+            found: Mutex::new(Searched::default()),
+            ask,
+        });
+        for driver in Driver::ALL {
+            let s = search.clone();
+            let spawned = std::thread::Builder::new()
+                .name(format!("gpus {}", driver.kind()))
+                .spawn(move || s.answered(driver, (s.ask)(driver, driver == Driver::Cuda)));
+            if let Err(e) = spawned {
+                // No thread, no search: say so rather than "not finished" for ever.
+                let why = anyhow::Error::new(e).context("no thread to ask it in");
+                search.answered(driver, Listing::Failed(why));
+            }
         }
         search
     }
 
-    fn search(&self) {
-        let (found, gpus) = answer("cuda", ask("CUDA", || cuda_gpus(true)));
-        {
-            let mut s = lock(&self.0);
-            s.cuda = Some(found);
-            s.asked = Some(now());
-            s.gpus.extend(gpus);
+    /// Takes what `driver` answered: CUDA's GPUs first in the list, as `--gpu` takes them,
+    /// whichever answered first.
+    fn answered(&self, driver: Driver, listing: Listing) {
+        let (found, gpus) = answer(driver.kind(), listing);
+        let mut s = lock(&self.found);
+        match driver {
+            Driver::Cuda => {
+                s.cuda = Some(found);
+                s.asked = Some(now());
+                s.gpus.splice(0..0, gpus);
+            }
+            Driver::Opencl => {
+                s.opencl = Some(found);
+                s.gpus.extend(gpus);
+            }
         }
-        let (found, gpus) = answer("opencl", ask("OpenCL", opencl_gpus));
-        let mut s = lock(&self.0);
-        s.opencl = Some(found);
-        s.gpus.extend(gpus);
-        s.finished = true;
+        s.finished = s.cuda.is_some() && s.opencl.is_some();
     }
 
     /// What has been found so far. Starts asking CUDA's GPUs for their free memory again, in
     /// the background, if the figure is older than [`FRESH`]: this answer has the old figure,
     /// with when it was asked (`checked`), and a later one the new.
     pub fn found(self: &Arc<Self>) -> Searched {
-        let mut s = lock(&self.0);
+        let mut s = lock(&self.found);
         if s.refresh_due(now()) {
             s.refreshing = true;
             let search = self.clone();
             let spawned = std::thread::Builder::new()
                 .name("gpu memory".into())
                 .spawn(move || {
-                    let listing = ask("CUDA", || cuda_gpus(true));
-                    let mut s = lock(&search.0);
+                    let listing = (search.ask)(Driver::Cuda, true);
+                    let mut s = lock(&search.found);
                     s.refreshed(listing, now());
                 });
             s.refreshing = spawned.is_ok();
@@ -330,9 +458,10 @@ impl GpuSearch {
 }
 
 impl Searched {
-    /// Whether CUDA's GPUs' free memory should be asked for again at `now`.
+    /// Whether CUDA's GPUs' free memory should be asked for again at `now`: once CUDA has
+    /// answered, whether or not OpenCL has.
     fn refresh_due(&self, now: u64) -> bool {
-        self.finished
+        self.cuda.is_some()
             && !self.refreshing
             && self.gpus.iter().any(|g| g.kind == "cuda")
             && self.asked.is_none_or(|t| now.saturating_sub(t) >= FRESH)
@@ -371,7 +500,12 @@ fn answer(kind: &str, listing: Listing) -> (Found, Vec<Gpu>) {
     match listing {
         Listing::NoDriver => (Found::NoDriver, Vec::new()),
         Listing::Failed(e) => {
-            eprintln!("asking the {kind} driver for its GPUs: {e:#}");
+            // Not `eprintln!`, which panics where the log can't be written (its reader gone)
+            // and would lose the answer with the thread.
+            let _ = writeln!(
+                std::io::stderr(),
+                "asking the {kind} driver for its GPUs: {e:#}"
+            );
             (Found::Failed, Vec::new())
         }
         Listing::Gpus(gpus) if gpus.is_empty() => (Found::NoGpu, gpus_of(kind, gpus)),
@@ -745,6 +879,7 @@ Model\t\t: Raspberry Pi 4 Model B Rev 1.4
     fn asks_cuda_for_free_memory_again_when_it_is_old() {
         let mut s = Searched {
             finished: true,
+            cuda: Some(Found::Gpus),
             gpus: vec![
                 gpu("cuda", "A", Some(1)),
                 gpu("opencl", "A", None),
@@ -755,7 +890,7 @@ Model\t\t: Raspberry Pi 4 Model B Rev 1.4
         };
         assert!(!s.refresh_due(1000 + FRESH - 1));
         assert!(s.refresh_due(1000 + FRESH));
-        // Once at a time, and not before the search is over.
+        // Once at a time, and not before CUDA has answered; OpenCL needn't have.
         assert!(
             !Searched {
                 refreshing: true,
@@ -765,6 +900,13 @@ Model\t\t: Raspberry Pi 4 Model B Rev 1.4
         );
         assert!(
             !Searched {
+                cuda: None,
+                ..s.clone()
+            }
+            .refresh_due(5000)
+        );
+        assert!(
+            Searched {
                 finished: false,
                 ..s.clone()
             }
@@ -815,10 +957,64 @@ Model\t\t: Raspberry Pi 4 Model B Rev 1.4
         assert!(matches!(panicked, Listing::Failed(_)));
     }
 
+    /// Each driver is asked apart, so one that never answers keeps none other from being
+    /// asked: OpenCL's GPU is listed while CUDA is still asked, and CUDA's come first once it
+    /// answers. Asked one after the other, a hung CUDA kept OpenCL unasked for good.
+    #[test]
+    fn a_driver_slow_to_answer_keeps_no_other_waiting() {
+        let (answer, wait) = std::sync::mpsc::channel::<()>();
+        let wait = Mutex::new(wait);
+        let search = GpuSearch::start(Arc::new(move |driver, _| match driver {
+            Driver::Cuda => {
+                let _ = lock(&wait).recv();
+                Listing::Gpus(vec![listed("C", Some(1))])
+            }
+            Driver::Opencl => Listing::Gpus(vec![listed("O", None)]),
+        }));
+        let until = std::time::Instant::now() + std::time::Duration::from_secs(10);
+        let mut found = search.found();
+        while found.opencl.is_none() && std::time::Instant::now() < until {
+            std::thread::sleep(std::time::Duration::from_millis(5));
+            found = search.found();
+        }
+        assert_eq!(
+            (found.finished, found.cuda, found.opencl),
+            (false, None, Some(Found::Gpus))
+        );
+        assert_eq!(found.gpus, [gpu("opencl", "O", None)]);
+        answer.send(()).unwrap();
+        while !found.finished && std::time::Instant::now() < until {
+            std::thread::sleep(std::time::Duration::from_millis(5));
+            found = search.found();
+        }
+        let names: Vec<(&str, &str)> = found
+            .gpus
+            .iter()
+            .map(|g| (g.kind.as_str(), g.name.as_str()))
+            .collect();
+        assert_eq!(names, [("cuda", "C"), ("opencl", "O")]);
+    }
+
+    /// What `vibe-rations gpus` prints reads back as the listing it was, after anything a
+    /// driver printed before it.
+    #[test]
+    fn a_listing_goes_through_a_line_of_text() {
+        let line = listing_line(Listing::Gpus(vec![listed("A", Some(5))]));
+        let back = listing_of(&format!("a driver's words\n{line}\n"));
+        assert!(matches!(back, Some(Listing::Gpus(g)) if g == [listed("A", Some(5))]));
+        assert!(matches!(
+            listing_of(&listing_line(Listing::NoDriver)),
+            Some(Listing::NoDriver)
+        ));
+        let failed = listing_of(&listing_line(Listing::Failed(anyhow::anyhow!("no card"))));
+        assert!(matches!(failed, Some(Listing::Failed(e)) if e.to_string() == "no card"));
+        assert!(listing_of("").is_none() && listing_of("Segmentation fault").is_none());
+    }
+
     /// The search here, where there is no GPU: it ends, and says each driver found none.
     #[test]
     fn searches_for_gpus_in_the_background() {
-        let search = GpuSearch::start();
+        let search = GpuSearch::start(Arc::new(list_gpus));
         let until = std::time::Instant::now() + std::time::Duration::from_secs(60);
         let found = loop {
             let found = search.found();
