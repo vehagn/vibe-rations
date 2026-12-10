@@ -23,6 +23,29 @@ pub fn since(start: Option<Instant>) -> Option<f64> {
     start.map(|t| t.elapsed().as_secs_f64())
 }
 
+// What a gradient run's time is in forward runs', as the planner times runs by them
+// (`estimate_time` in the web crate's settings).
+
+/// A gradient run's time in forward runs, Marmousi2's central part at order 8: 4.5–4.6 on the
+/// dev container (README, "Marmousi2", the `just marmousi2-bench` table), 4.8 on the
+/// workstation CPU (README, "Speed": 102 s, against its forward run at 114 Mcell/s, 21 s) and
+/// 5.0 on the Apple-silicon laptop (62 s against 198 Mcell/s, 12 s).
+pub const GRADIENT_RUNS: [f64; 2] = [4.5, 5.0];
+/// A gradient run's time on a GPU in its forward runs', Marmousi2's central part on a GTX 1080
+/// (order 8): 5.0 in the research log's "Shots spread over workers and machines" (run a, its
+/// gradients about 26 s against forward runs of 5.2–5.4 s), 6.0 in "Inversions on a GPU" (31.3
+/// s against 5.2 s), and 6.1 on Gullfaks's larger grid there (77 s against 12.6 s). More than a
+/// CPU's: the checkpoints go down to the host and back, and the correlations are summed in
+/// double precision, which the card does at a 32nd of its single-precision rate.
+pub const GPU_GRADIENT_RUNS: [f64; 2] = [5.0, 6.1];
+/// The forward wavefield rebuilt from the band instead of replayed: about 16% slower (AGENTS.md,
+/// Notes, "Rebuilding the forward wavefield backwards": five inversion iterations on
+/// Marmousi2's central part, rebuilt against checkpointed).
+pub const REBUILT: f64 = 1.16;
+/// Rebuilt inside a surface: 24–28% slower than checkpoints (AGENTS.md, Notes, "Rebuilding
+/// inside a surface", layered.toml's gradient).
+pub const INSIDE_A_SURFACE: f64 = 1.25;
+
 /// How fast a run went: the time it stepped and the work done in it, in forward runs.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct Speed {
