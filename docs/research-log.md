@@ -7001,6 +7001,69 @@ spread as thin as the small ones above; it was not measured on one.
 `node web/e2e/speeds.mjs <configs>` (`THREADS=1,2,4`, `SECONDS=7`); the larger grids are
 `web/e2e/fixtures/tiny.toml` and `examples/layered-2d.toml` with `points` changed.
 
+## 2026-12-10 — Gradients on a GPU rebuilt from the band
+
+**Question.** A gradient on a GPU replays checkpoints, and the segment of velocities it keeps on
+the card sets how large a model fits: whole Marmousi2 in 3D at 25 m (21.5 M padded nodes,
+1,750 steps) needs 23.2 GiB there, 17.7 GiB of it 74 copies of the velocities, against a GTX
+1080's 8. The CPU's inversions have rebuilt the forward wavefield backwards from the band
+around the layers since 2026-11-24 (45% less memory, about 16% more time). Can a card rebuild
+it too, with the CPU's rebuilt bits, and what does that leave on the card?
+
+**Design** (`gradient --gpu --reconstruct`; `[inversion] reconstruct = true` with `invert
+--gpu`, `--cpu` or `--worker`; `cuda::gradient_with`, `GpuSolver::step_back`).
+
+- *A step back on the card* is `Solver::step_back_with`'s, in its order: the moment tensors
+  withdrawn, the stress update with the kernels' sign $-1$ and the layers off, the band's
+  stresses put back, the mirror; then the forces, the velocity update, the band's velocities,
+  the mirror. The kernels already took a sign and a switch for the layers (for the adjoint),
+  and multiplying by $\pm 1$ is exact. A source is withdrawn by `inject` adding its value's
+  negative (`negate`, the spare four bytes of the kernels' arguments), as `Source::withdraw`
+  does on the CPU.
+- *The band.* Where each of a record's values is read from goes to the card once
+  (`GpuSolver::band`); `gather` saves a record and a new kernel, `place`, puts one back. The
+  records stay on the host with the checkpoints, one crossing each way a step (7.6 M values,
+  29 MiB, for whole Marmousi2), so the card holds a single copy of the velocities, those after
+  the step being taken back, where a replay holds a segment's.
+- *Segments.* The same lengths as the CPU's (`reconstruction_segment` from the same sizes):
+  the drift depends on where each segment starts from an exact checkpoint, so other lengths
+  would give other bits.
+- *Where it applies.* `[inversion] reconstruct` became optional: left out, an inversion alone
+  on the CPU rebuilds and one on a card or spread over workers replays, as before; `true` or
+  `false` holds for every worker, and the worker protocol (version 3) carries it. The
+  Hessian's products and probes replay checkpoints whatever it says, since rebuilt products
+  were $1.4 \times 10^{-5}$ asymmetric against $1.5 \times 10^{-6}$ replayed (2026-11-27).
+
+**Results.** On the kernels run by the CPU (`cuda::Host`), the rebuilt gradient, the
+illumination, the misfit, the traces and the state rebuilt before the first step are the
+CPU's rebuilt ones bit for bit, for water over rock under a free surface, a full space at
+order 4 and a 2D grid at order 16, in one segment, in segments of 7 steps and in those that
+need least memory (`a_rebuilt_gradient_on_the_kernels_is_the_solvers_bit_for_bit`; a step
+back that left the sources' sign alone failed it). So is an inversion on the kernels with
+`reconstruct = true` against one alone on the CPU (two iterations, the gradients and models),
+and one spread over a worker process against one alone, rebuilding or replaying (`tests/cli.rs`).
+The memory plan counts what the card holds byte for byte (`Plan::gpu_reconstruct_bytes`,
+`memory.gradient.gpu_reconstruct_device` in `plan --json`):
+
+| Model | Gradient on a GPU, replayed | Rebuilt | Host, rebuilt (checkpoints + band) |
+|---|---|---|---|
+| Marmousi2 whole, 25 m | 23.2 GiB | 5.77 GiB | 6.0 + 6.2 GiB |
+
+So whole Marmousi2's gradients and inversions fit one GTX 1080, which they didn't. Not
+measured on a card yet: the record's two copies a step cross PCIe synchronously, about
+5 ms each for whole Marmousi2 against a step of about 35 ms on a GTX 1080, so expect the
+rebuild to cost more than the CPU's 16%; pinned, asynchronous copies would hide most of it.
+
+**Decision.** An option, not a default, on a card and on workers (the maintainer, 2026-12-10:
+the Hessian is the main goal, the rebuild a feature): replay stays exact and the default
+there, and the Hessian's runs stay on it. Timings on gauss's and noether's cards follow when
+the report's reruns free them.
+
+**Reproduce.** `cargo test --release --lib cuda::tests::a_rebuilt_gradient` (no card needed);
+on a card `VIBE_RATIONS_CUDA_REQUIRED=1` with `a_gpu_rebuilds_the_solvers_gradient_bit_for_bit`
+and `an_opencl_device_rebuilds_the_solvers_gradient_bit_for_bit`; `vibe-rations plan
+examples/marmousi2/whole.toml` (or a layered stand-in on its grid) for the memory.
+
 ## Open questions
 
 - **A test that discriminates the misfits.** The slow start (2026-11-21) left the deep model
