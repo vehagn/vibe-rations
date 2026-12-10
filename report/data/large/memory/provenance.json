@@ -2,19 +2,19 @@
   "experiment": "large/memory",
   "title": "Memory by grid size, and the halo of a slab, on Marmousi2-sized grids",
   "tier": "quick",
-  "commit": "a25430cc16fc8652ce4c9da52245bf2c46a58068",
-  "commit_date": "2026-12-10T07:56:05+00:00",
+  "commit": "f06a83dd99ccdc69507b0f3035b7b6bd4d82a03f",
+  "commit_date": "2026-12-10T07:58:26+00:00",
   "dirty": [],
   "sources": {
     "src": "2408d6a7983dabb3327b612e92e8ac74227b6d32",
     "Cargo.toml": "307e23b4093af45778f8ba69e33869396e5109b1",
     "Cargo.lock": "8ec51d1243e77ce8abcd16b1e3cc085655bd8f4e",
     "rust-toolchain.toml": "16b999867609bbdf6a9de66fae29f9460fc9ec8b",
-    "report/experiments/large/memory.py": "a25f841ce0a9aa36057fdcf4aee2eb3a209187e6",
+    "report/experiments/large/memory.py": "bd7ec8c54a52cc0fd0543f55634978c73739b0f0",
     "report/experiments/large/memory.toml": "028bcb4b2ccc9b6cd7eb8875fb9147fb0179d473",
     "report/reportlib": "33025e56347e91e721448b667d40a67e87b3cabf"
   },
-  "date": "2026-12-10T07:56:08Z",
+  "date": "2026-12-10T07:58:27Z",
   "machine": {
     "label": "",
     "cpu": "Intel(R) Xeon(R) Processor @ 2.10GHz",
@@ -27,10 +27,10 @@
   "commands": [
     {
       "run": "python3 report/experiments/large/memory.py report/data/large/memory report/build/raw/large/memory",
-      "seconds": 0.7
+      "seconds": 0.8
     }
   ],
-  "seconds": 0.7,
+  "seconds": 0.8,
   "files": {
     "halo.csv": {
       "bytes": 286,
@@ -45,8 +45,8 @@
       "sha256": "015aa3d5b4873b022c9b817d7abd4e3ff1d96e261201268aa3998f8b7d97122c"
     },
     "values.json": {
-      "bytes": 4190,
-      "sha256": "d10fc0544655d3a7d5e93e89694847ff67e2e1daf1c9aa46446bb785fa58aefb"
+      "bytes": 4223,
+      "sha256": "af59334e248ba7aec5b664ba5ffa270cae6fbc130a8fdb410bdca61d33dde9de"
     }
   }
 }

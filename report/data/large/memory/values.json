@@ -5,6 +5,7 @@
   "reconstruct_every": 219,
   "band_values_per_step": 7643640,
   "band_mb_per_step": 30.5746,
+  "band_whole_run_gib": 49.8309,
   "halo_cut_nodes_50": 8611,
   "halo_mb_50": 0.723324,
   "half_step_ms_50": 2.22301,
