@@ -481,7 +481,9 @@ test("a finished run whose wavefield the server let go shows its results only, i
       assert.equal(await page.inputValue("#server-runs"), done.id);
       assert.ok(await page.isVisible("#server-run-note"));
       await lib.waitUntil(page, "its outputs", () => /^Outputs: \d+ files?, /.test(document.querySelector("#server-run-summary").textContent));
-      const drawn = asked.slice(from).filter((u) => /\/(section|underlay|gather|volume)$/.test(u.pathname));
+      // Asked of it, not of the run the page set up, whose first frame may still be asking for
+      // its own after `from` (one run in 10 to 16 counted its underlay).
+      const drawn = asked.slice(from).filter((u) => u.pathname.startsWith(`/api/runs/${done.id}/`) && /\/(section|underlay|gather|volume)$/.test(u.pathname));
       assert.deepEqual(drawn.map(String), []);
       // Its files, each a download: vz's traces as the server has them.
       await page.click("#server-run summary");
