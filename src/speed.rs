@@ -72,7 +72,8 @@ pub fn gradient_runs(on_gpu: bool, strategy: &Strategy) -> f64 {
 pub struct Speed {
     /// Seconds of stepping: from the first step to the last, snapshots written meanwhile
     /// included, as the progress line times it; not setting the run up (`setup_seconds`
-    /// beside it) nor writing its outputs.
+    /// beside it) nor writing its outputs. An inversion's are its runs', each one's set-up
+    /// with its stepping (crate::inversion), which a planner then adds no more of.
     pub wall_seconds: f64,
     /// One forward run's work: its interior nodes × its steps.
     pub cell_updates: u64,

@@ -7088,6 +7088,45 @@ at 12–14, so the stepping of a 2D plan that small is timed 0.2–0.4 s short.
 examples/explosion.toml --out e3d`, three times each, then `mcells_per_second` and
 `wall_seconds` in each `run.json`.
 
+## 2026-12-10 — An inversion's speed and its runs' set-up
+
+**Question.** `inversion.json` records its runs' speed (`mcells_per_second`), and the Plan
+tab times an inversion on a run server by the speeds of the inversions it finished. The
+inversion times its runs whole, each one's set-up with its stepping, while `run.json` and
+`gradient.json` leave set-up out, and `estimate_time` adds each run's set-up besides (0.2 s
+and 0.18 µs a node, `SET_UP`). Does a profile at an inversion's recorded speed time the same
+inversion as it went?
+
+**Method.** The review's sphere inversion: `examples/sphere-inversion.toml` with `dt =
+1.2e-3`, `pml_vp_max = 2800.0`, Taylor coefficients and no snapshots (36 × 32 × 26 nodes, 2
+shots, 5 iterations, rebuilt), its observed traces from the same with a sphere of 2700 m/s
+at (175, 155, 140) m, radius 40 m. `vibe-rations invert`, timed from outside, on a cloud
+container's four idle cores; then `estimate_time` (through a small program over the web
+crate) for its plan (`vibe-rations plan --json`) on a CPU profile at the speed its
+`inversion.json` recorded, before and after the change below.
+
+**Results.** The inversion took 14.92 s, of which `inversion.json` recorded 14.88 s over
+76.12 forward runs: 38.3 Mcell/s. The planner counts 72.64–79.6 forward runs, whose middle is
+76.12, and set 22 runs up. With set-up added it said 18.72–20.08 s, the inversion 25% under
+its low end; the middle, 19.40 s, is 14.88 s and 22 × 0.2054 s. Without it, 14.20–15.56 s,
+whose middle is 14.88 s. The review measured the same (15.14 s against 18.93–20.31 s), and
+under load (23.29 s against 26.74–28.87 s).
+
+**Decision.** A profile whose speed was measured on inversions (`Profile::set_up_in_speed`:
+a run server's inversions, an imported `inversion.json`) times an inversion with no set-up
+added, its notes saying so. Not the other way, an inversion timing only its runs' stepping:
+`SET_UP` for an inversion's runs, which read and write no files, also stands for their
+stepping slower on a grid as small as the sphere's than the built-in profiles' larger grids
+do, and a speed measured on the inversion has that in it already. A run's and a gradient's
+speed still leave set-up out, which the planner adds. A test in `web/src/settings.rs` holds
+the middle of the range to the time recorded
+(`an_inversions_speed_times_an_inversion_without_its_set_up_again`).
+
+**Reproduce.** `vibe-rations run --shots truth.toml --out observed`, then `time vibe-rations
+invert start.toml --out inv-out` and `vibe-rations plan --json start.toml > plan.json`; then
+`settings::estimate_time` on that plan, `{"kind": "invert"}`, and a CPU profile at
+`inv-out/inversion.json`'s `mcells_per_second` (with `set_up_in_speed` true, and without).
+
 ## Open questions
 
 - **A test that discriminates the misfits.** The slow start (2026-11-21) left the deep model

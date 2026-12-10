@@ -2006,6 +2006,12 @@ pub struct Profile {
     /// Where the figures come from.
     #[serde(default)]
     pub source: String,
+    /// Whether `speed` was measured over inversions' runs whole, each one's set-up with its
+    /// stepping, as an inversion times its runs (vibe_rations::speed): an inversion timed by
+    /// it is then set up in its speed, not again besides ([`estimate_time`]). Left out of
+    /// what the page is sent where false.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub set_up_in_speed: bool,
 }
 
 const GIB: u64 = 1 << 30;
@@ -2030,6 +2036,7 @@ pub fn profiles() -> Vec<Profile> {
             host_speed: None,
             doubles: true,
             source: source.into(),
+            set_up_in_speed: false,
         };
     let gpu = Profile {
         gpu_memory: Some(8 * GIB),
@@ -2356,6 +2363,8 @@ fn on_server(
         Some((speed, order, n, is_work)) => {
             p.speed = speed;
             p.order = order;
+            // An inversion's speed has its runs' set-up in it.
+            p.set_up_in_speed = is_work && work == "inversion";
             let what = if is_work {
                 format!("{} at order {order}", works(work, n))
             } else {
@@ -2660,6 +2669,7 @@ pub fn imported_profile(record: &Json) -> Result<Measured> {
                 host_speed: None,
                 doubles: true,
                 source: format!("measured where {from} was written: {taken}"),
+                set_up_in_speed: t.kind == "inversion",
             };
             (profile, taken)
         }
@@ -2688,6 +2698,7 @@ pub fn imported_profile(record: &Json) -> Result<Measured> {
                      {}'s",
                     nearest.name
                 ),
+                set_up_in_speed: t.kind == "inversion",
             };
             (profile, taken)
         }
@@ -2900,7 +2911,8 @@ pub fn written(plan: &Preview, mode: Mode) -> Written {
 /// How long `mode` takes for the run `plan` describes on the machine `profile`: its work in
 /// forward runs, at the profile's speeds measured at its order scaled to this run's order
 /// ([`order_speed`]), capped at what 2D grids reach, plus setting each run up, and a GPU's
-/// start. `watched` for a run the page draws as it steps on the run server.
+/// start; an inversion on a profile whose speed inversions were measured at is set up in
+/// that speed ([`Profile::set_up_in_speed`]). `watched` for a run the page draws as it steps on the run server.
 ///
 /// On a GPU profile a gradient takes [`GPU_GRADIENT_RUNS`] of the card's forward runs, and an
 /// inversion's runs are set up as a CPU's are (they read and write no files; the card is
@@ -3076,7 +3088,14 @@ pub fn estimate_time(
     } else {
         SET_UP
     };
-    let extra = set_ups * (fixed + per_node * plan.nodes.interior as f64);
+    // An inversion's speed measured has its runs' set-up in it: adding it again timed the
+    // sphere inversion, which took 15.1 s, at 18.9–20.3 s.
+    let extra = if invert.is_some() && profile.set_up_in_speed {
+        notes.push("each run's set-up inside the speed, as in the inversions measured".into());
+        0.0
+    } else {
+        set_ups * (fixed + per_node * plan.nodes.interior as f64)
+    };
     let watched = if watched {
         notes.push("drawn as it steps: about 12% slower than headless".into());
         WATCHED
@@ -4056,6 +4075,7 @@ dir = "out/test"
             host_speed: None,
             doubles: true,
             source: String::new(),
+            set_up_in_speed: false,
         };
         let inverted = estimate_time(
             &p,
@@ -4553,6 +4573,51 @@ dir = "out/test"
         assert!(imported_profile(&record).is_err());
         record.as_object_mut().unwrap().remove("points");
         assert!(imported_profile(&record).is_err());
+    }
+
+    /// An inversion times its runs whole, each one's set-up with its stepping (crate::speed),
+    /// so a profile at an inversion's speed times an inversion without adding set-up again:
+    /// it centres `estimate_time`'s range on the time the inversion took, as a run's speed
+    /// does a run's. Adding it timed the sphere inversion, which took 15.1 s at 37.7 Mcell/s
+    /// over 76.12 forward runs (the middle of the planner's 72.64–79.6), at 18.9–20.3 s.
+    #[test]
+    fn an_inversions_speed_times_an_inversion_without_its_set_up_again() {
+        let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("../examples/sphere-inversion.toml");
+        let p = planned(&std::fs::read_to_string(path).unwrap());
+        let invert = Mode::Invert {
+            reconstruct: None,
+            cpu: false,
+        };
+        let mut timed = ran("inversion", "cpu", 37.7, 8, 50);
+        timed["points"] = json!(p.points);
+        let cpu = server_profiles(&server_info(json!([timed])), "inversion").remove(0);
+        let t = estimate_time(&p, invert, &cpu.profile, false).unwrap();
+        let middle = |[a, b]: [f64; 2]| (a + b) / 2.0;
+        let took = middle(t.equivalents) * p.cell_updates as f64 / 37.7e6;
+        assert!(
+            (middle([t.low, t.high]) - took).abs() < 1e-9 * took,
+            "{t:?}, against {took} s"
+        );
+        // Imported from its inversion.json, the same.
+        let record = json!({
+            "kind": "inversion", "device": "cpu", "mcells_per_second": 37.7, "order": 8,
+            "points": p.points, "threads": 4, "kernels": "avx2", "from": "inversion.json"
+        });
+        let imported = imported_profile(&record).unwrap();
+        let t = estimate_time(&p, invert, &imported.profile, false).unwrap();
+        assert!(
+            (middle([t.low, t.high]) - took).abs() < 1e-9 * took,
+            "{t:?}"
+        );
+        // A forward run's speed leaves its set-up out, which the planner adds, as it does for
+        // an inversion timed by forward runs.
+        let mut timed = ran("run", "cpu", 37.7, 8, 50);
+        timed["points"] = json!(p.points);
+        let runs = server_profiles(&server_info(json!([timed])), "inversion").remove(0);
+        let t = estimate_time(&p, invert, &runs.profile, false).unwrap();
+        assert!(middle([t.low, t.high]) > took + 1.0, "{t:?}");
+        let t = estimate_time(&p, Mode::Run, &cpu.profile, false).unwrap();
+        assert!(t.low > p.cell_updates as f64 / 37.7e6 + 0.2, "{t:?}");
     }
 
     /// The files `run`, `gradient` and `invert` wrote, imported: their speed, work, device,

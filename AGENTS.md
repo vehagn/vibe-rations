@@ -413,7 +413,10 @@ doesn't show.
   included, halo not, × steps), the definitions in crate::speed (a run's time its stepping,
   not set-up, outputs or a server's pauses; a gradient as the middle of the planner's range
   of forward runs, so a profile at that speed centres `estimate_time`'s range on the time
-  taken; an inversion its runs as they happen). Speeds depend on the grid's size (cache),
+  taken; an inversion its runs as they happen, each one's set-up with its stepping, so a
+  profile of inversions' speeds adds no set-up to an inversion, `Profile::set_up_in_speed`:
+  adding it again timed a sphere inversion that took 14.9 s at 18.7–20.1 s, fixed
+  2026-12-10). Speeds depend on the grid's size (cache),
   the order, threads and kernels, so each comes with them, and on the device, so they are
   kept by kind and device, 2D runs apart from 3D ones (a planner takes 3D runs' alone, and
   the page's first examples are 2D): at most `KEPT` (5) of each, newest first, enough to

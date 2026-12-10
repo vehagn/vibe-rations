@@ -515,6 +515,9 @@ test("serverProfiles makes the run server's CPU and GPUs profiles, timed by its 
   assert.equal(card.gpu_memory, 8 * GiB);
   assert.equal(card.name, "Run server, GTX 1080");
   assert.match(card.source, /^measured on the run server: 1 finished run at order 8 \(none a forward run yet\), 500 Mcell\/s$/);
+  // An inversion's speed has its runs' set-up in it, which the planner then adds no more of.
+  const inverted = JSON.parse(wasm.serverProfiles(JSON.stringify({ ...info, speeds: [ran("inversion", "cpu", 40, 8, 40)] }), "inversion"));
+  assert.equal(inverted[0].set_up_in_speed, true);
   // Nothing on the device: a guess, said so.
   const bare = JSON.parse(wasm.serverProfiles(JSON.stringify({ ...info, speeds: [] }), "inversion"));
   assert.equal(bare[0].name, "Run server, Xeon E5-1650 v3 (not timed)");

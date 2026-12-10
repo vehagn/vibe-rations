@@ -107,7 +107,11 @@ of the planner's range (`speed::gradient_runs`: 4.75 on a CPU, 5.55 on a GPU, ×
 ×1.25 inside a surface); an inversion counts its runs as they happen (forward runs for
 line-search trials and receivers' runs, gradients for each shot at each stage's start and
 step, and for probes), its time its runs' own, their set-ups included. A profile at the
-speed recorded puts `estimate_time`'s range for the same run evenly around the time taken.
+speed recorded puts `estimate_time`'s range for the same run evenly around the time taken:
+for a run or a gradient the planner adds set-up besides, and for an inversion timed by
+inversions' speeds it adds none (`Profile::set_up_in_speed`), as it is in the speed. Adding
+it timed a sphere inversion that took 14.9 s at 18.7–20.1 s (the research log, "An
+inversion's speed and its runs' set-up").
 A run server lists the speeds of the runs it finished (`GET /api/info`'s `speeds`,
 `vibe-rations remote HOST info`; `machine::Ran`), a few of each kind on each device. The
 page's Plan tab takes one from the file itself (**Import run.json…**,

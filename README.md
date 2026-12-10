@@ -396,7 +396,9 @@ trial and for each of the receivers' runs (`receiver_runs`), a gradient for each
 each stage's start and after each step, and for each probe (`hessian_probes`); its time is
 its runs' own, each run's set-up included, not its pauses on a server nor the observed
 traces it makes there. A machine profile at the speed recorded puts the planner's range for
-the same run evenly around the time it took (besides what the planner adds for setting up).
+the same run evenly around the time it took: the planner adds a run's and a gradient's
+set-up besides, and an inversion timed by inversions' speeds has its runs' set-up in the
+speed already, so it adds none then.
 
 The misfit is of the traces as `run` writes them, free of leapfrog's time error by default;
 the gradient takes it back through the transform's transpose. Give the observed and the
