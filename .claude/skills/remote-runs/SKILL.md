@@ -211,7 +211,8 @@ fail the same way; a real browser doesn't.
 
 `cargo test --release --test remote` starts real server processes on free ports: remote vs
 local traces, model-file uploads, pause/resume (twice changes nothing), reattach from a
-second connection, deletion, refusals, a restart, a 2D run's one-node-thick planes drawn
+second connection, deletion, refusals, a restart (a run paused during a chunk found at the
+step the chunk ended), a 2D run's one-node-thick planes drawn
 while it carries on, plans: sent as text or a form with model files, bad input refused, a
 67 MiB form planned, and a 413 before the body; and forgetting, with times of seconds
 (`Server::start_with`): runs never started gone in their time with their directories, a

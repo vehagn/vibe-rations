@@ -753,6 +753,10 @@ impl Run {
                 status.phase = Phase::Done;
                 self.save(&mut sh);
             }
+            // Paused while the chunk ran: the pause saved the step it found, and the run has
+            // stopped where the chunk ended, the step a restart must find (it found the pause's,
+            // up to a chunk back).
+            Ok(false) if status.phase == Phase::Paused => self.save(&mut sh),
             Ok(false) => {}
         }
         Turn::Stepped

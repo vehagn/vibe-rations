@@ -863,6 +863,45 @@ fn pausing_or_resuming_twice_changes_nothing() {
     fs::remove_dir_all(dir).unwrap();
 }
 
+/// A run paused while a chunk is under way stops where that chunk ends, after the pause has
+/// answered, and a restart finds it there: the pause's own save said the step before the
+/// chunk, so a restart put the run back by up to a chunk (8 of 8 runs paused mid-chunk; on
+/// the page, 40 of 534 steps before the restart, 37 after).
+#[test]
+fn a_run_paused_mid_chunk_is_found_where_it_stopped_after_a_restart() {
+    let dir = scratch("paused-step");
+    let data = dir.join("data");
+    let (id, held);
+    {
+        let server = Server::start(&data, None);
+        let api = Api::new(&server);
+        id = api.create("long.toml", &long_config(4.0));
+        let run = |action: &str| api.call("POST", &format!("runs/{id}/{action}"));
+        assert_eq!(run("start").0, 200);
+        // Nobody has asked for its pictures: after a first step, its chunks take 2 s.
+        std::thread::sleep(Duration::from_millis(300));
+        let (code, paused) = run("pause");
+        assert_eq!((code, paused["phase"].as_str()), (200, Some("paused")));
+        // A picture waits for the chunk under way to end, since it holds the wavefield.
+        let section = format!("{}/api/runs/{id}/section?format=f32", server.url);
+        assert_eq!(
+            api.agent.get(&section).call().unwrap().status().as_u16(),
+            200
+        );
+        held = api.call("GET", &format!("runs/{id}")).1["step"].clone();
+        assert!(
+            held.as_u64() > paused["step"].as_u64(),
+            "paused between chunks, at {held}: nothing to test"
+        );
+    }
+    let server = Server::start(&data, None);
+    let (_, s) = Api::new(&server).call("GET", &format!("runs/{id}"));
+    assert_eq!(s["phase"], "interrupted");
+    assert_eq!(s["step"], held);
+    drop(server);
+    fs::remove_dir_all(dir).unwrap();
+}
+
 /// Runs nobody asks about are forgotten in their time, counted from the last request about
 /// each: never started (created, or set up paused), after `--forget-unstarted`, their
 /// directories with them; started and paused, after `--forget-paused`, or that long after a

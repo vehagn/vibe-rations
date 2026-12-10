@@ -1240,7 +1240,10 @@ doesn't show.
   worker's messages so `app.js` drives either solver the same way. A run the page set up but
   never ran is forgotten when replaced or when the page goes, and the server forgets runs
   nobody asks about (the notes above, "The page's runs" and "The server forgets"). After a server restart, finished runs keep their
-  results and set-up ones are interrupted (no checkpoints yet). The dev container has no SSH
+  results and set-up ones are interrupted (no checkpoints yet), at the step they had reached:
+  a run paused during a chunk stops where the chunk ends, after the pause has answered and
+  saved its status, so the scheduler saves it again then (a restart put it back by up to a
+  chunk, 40 steps to 37 on the page). The dev container has no SSH
   agent, so its CLI reaches remotes through a tunnel opened on the host
   (`http://host.docker.internal:8089`); `--remote user@host` itself (the CLI's own tunnel) is
   untested against a real remote. `tests/remote.rs` checks remote traces match local ones bit
