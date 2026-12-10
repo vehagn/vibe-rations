@@ -499,8 +499,10 @@ util.js's `writeText` only when their text changes; the status dot's pulse stops
 - **remote.js doesn't cry wolf:** it sends run and pause to the server one after the other,
   in the page's order; the server takes a resume of a running run, or a pause of a paused
   one, as done (200, its status: another client's, or ours sent again through a dropped
-  connection), and a 409 (the run has ended, done or failed) is answered with the run's
-  state on the server, not an error; and following
+  connection), and a 409 (the run has ended: done, failed or interrupted) is answered with
+  the run's state on the server, not an error of its own (a run that failed or was
+  interrupted says so); Run's 409 on the run the page set up, interrupted by a restart
+  before anyone started it, sets it up again and runs it instead (`remake`); and following
   a run or an inversion goes on through a lost connection (fetch's `TypeError`, or 502–504
   from a gateway): it sends `reconnecting` (the page shows "Reconnecting…") and tries again
   after 0.5 s, doubling to every 10 s, until the server answers; any answer of the server's
