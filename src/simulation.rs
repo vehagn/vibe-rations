@@ -402,6 +402,163 @@ fn in_layers(grid: &Grid, widths: &[(usize, usize); 3], point: [f64; 3]) -> bool
     })
 }
 
+/// What setting a run up works out from its configuration and validated model before it
+/// allocates a solver: the timing, the layout, the layers' settings and the run's description.
+/// [`Simulation::new`] makes one solver from it; a run split into slabs (crate::slabs), one a
+/// slab.
+pub(crate) struct Prepared {
+    pub stencil: Stencil,
+    pub dt: f64,
+    pub steps: usize,
+    pub pml: PmlSettings,
+    pub pml_width: usize,
+    pub free_surface: bool,
+    pub surface_slope: bool,
+    /// Where each source is and its wavelet.
+    pub sources: Vec<(Placed, Wavelet)>,
+    /// The receivers' grid coordinates.
+    pub receivers: Vec<[f64; 3]>,
+    pub components: Vec<Component>,
+    pub samples: usize,
+    pub snapshots: Vec<Snapshot>,
+    pub record_every: usize,
+    /// The highest frequency pre-warped sources keep, if the run removes time dispersion.
+    warp_band: Option<f64>,
+    pub info: RunInfo,
+}
+
+impl Prepared {
+    pub fn new(cfg: &Config, model: &Model) -> Result<Self> {
+        let grid = model.grid;
+        let [_, vp_max] = model.vp_range();
+        let timing = timing(cfg, &grid, vp_max, model.slowest_wave())?;
+        let Layout {
+            sources: placed,
+            receivers,
+            samples,
+            snapshots: placed_snapshots,
+            warnings,
+        } = layout(cfg, &grid, &timing, vp_max)?;
+        let Timing {
+            stencil,
+            dt,
+            dt_stable,
+            steps,
+            ppw,
+            slowest,
+            f_max,
+            f_dominant,
+            wavelets,
+        } = timing;
+
+        let b = &cfg.boundary;
+        let w = b.pml_width;
+        let pml = PmlSettings {
+            power: b.pml_power,
+            reflection: b.pml_reflection,
+            kappa_max: b.pml_kappa_max,
+            alpha_max: PI * b.pml_alpha_frequency.unwrap_or(f_dominant),
+            vp_max: b.pml_vp_max.unwrap_or(vp_max),
+            sponge: b.pml_sponge,
+        };
+        let record_every = cfg.output.record_every;
+        let components = cfg.receivers.components.clone();
+        let snapshots: Vec<Snapshot> = cfg
+            .snapshots
+            .iter()
+            .zip(placed_snapshots)
+            .map(|(s, (index, every))| Snapshot {
+                component: s.field,
+                plane: s.plane,
+                index,
+                every,
+                png: s.formats.contains(&Format::Png),
+                npy: s.formats.contains(&Format::Npy),
+                clip: s.clip.map(|c| c as f32),
+            })
+            .collect();
+
+        let memory = Plan::new(cfg, grid, steps)?.memory();
+        let info = RunInfo {
+            points: grid.n,
+            spacing: grid.h,
+            extent: grid.extent(),
+            vp_range: model.vp_range(),
+            vs_range: model.vs_range(),
+            rho_range: model.rho_range(),
+            dt,
+            dt_stable,
+            steps,
+            duration: steps as f64 * dt,
+            max_frequency: f_max,
+            slowest_wave: slowest,
+            points_per_wavelength: ppw,
+            pml_width: w,
+            free_surface: b.free_surface,
+            order: cfg.scheme.order,
+            remove_time_dispersion: cfg.scheme.remove_time_dispersion,
+            coefficients: cfg.scheme.coefficients,
+            band: stencil.band(),
+            // What a solver starts with (Solver::new).
+            kernels: Kernels::chosen(),
+            device: None,
+            memory_bytes: memory.peak as usize,
+            memory,
+            sources: placed.iter().map(|p| p.info.clone()).collect(),
+            receivers: receivers.len(),
+            components: components.iter().map(|c| c.name().to_string()).collect(),
+            first_sample_time: 0.5 * dt,
+            sample_interval: record_every as f64 * dt,
+            samples,
+            snapshots: snapshots.len(),
+            warnings,
+        };
+        Ok(Self {
+            stencil,
+            dt,
+            steps,
+            pml,
+            pml_width: w,
+            free_surface: b.free_surface,
+            surface_slope: b.surface_slope,
+            sources: placed.into_iter().zip(wavelets).collect(),
+            receivers,
+            components,
+            samples,
+            snapshots,
+            record_every,
+            warp_band: cfg
+                .scheme
+                .remove_time_dispersion
+                .then_some(TRANSFORM_BAND * f_max),
+            info,
+        })
+    }
+
+    /// The solver of the whole of `model`.
+    pub fn solver(&self, model: Model) -> Solver {
+        let solver = Solver::new(model, self.dt, self.pml_width, self.free_surface, &self.pml);
+        self.finish_solver(solver)
+    }
+
+    /// `solver` with the run's stencil and free surface's reading.
+    pub fn finish_solver(&self, solver: Solver) -> Solver {
+        solver
+            .with_stencil(self.stencil.clone())
+            .with_surface_slope(self.surface_slope)
+    }
+
+    /// Source `s` on `solver`, at its grid coordinates `point` there (for a slab, its own).
+    pub fn source(&self, solver: &Solver, s: usize, point: [f64; 3]) -> Source {
+        let (placed, wavelet) = &self.sources[s];
+        let mut source = Source::new(solver, point, placed.mechanism, *wavelet);
+        if let Some(band) = self.warp_band {
+            source.remove_time_dispersion(self.dt, self.steps, band);
+        }
+        source
+    }
+}
+
 impl Simulation {
     /// Sets up a run; `base` is the directory relative paths in the configuration start from.
     pub fn new(cfg: &Config, base: &Path) -> Result<Self> {
@@ -454,117 +611,25 @@ impl Simulation {
 
     /// The rest of [`Simulation::new`], for a validated model on the configuration's grid.
     fn set_up(cfg: &Config, model: Model) -> Result<Self> {
-        let grid = model.grid;
-        let [_, vp_max] = model.vp_range();
-        let timing = timing(cfg, &grid, vp_max, model.slowest_wave())?;
-        let Layout {
-            sources: placed,
-            receivers: points,
-            samples,
-            snapshots: placed_snapshots,
-            warnings,
-        } = layout(cfg, &grid, &timing, vp_max)?;
-        let Timing {
-            stencil,
-            dt,
-            dt_stable,
-            steps,
-            ppw,
-            slowest,
-            f_max,
-            f_dominant,
-            wavelets,
-        } = timing;
-
-        let b = &cfg.boundary;
-        let w = b.pml_width;
-        let pml = PmlSettings {
-            power: b.pml_power,
-            reflection: b.pml_reflection,
-            kappa_max: b.pml_kappa_max,
-            alpha_max: PI * b.pml_alpha_frequency.unwrap_or(f_dominant),
-            vp_max: b.pml_vp_max.unwrap_or(vp_max),
-            sponge: b.pml_sponge,
-        };
-        let solver = Solver::new(model, dt, w, b.free_surface, &pml)
-            .with_stencil(stencil)
-            .with_surface_slope(b.surface_slope);
-
-        let mut sources = Vec::new();
-        let mut source_info = Vec::new();
-        for (placed, wavelet) in placed.into_iter().zip(wavelets) {
-            let mut source = Source::new(&solver, placed.point, placed.mechanism, wavelet);
-            if cfg.scheme.remove_time_dispersion {
-                source.remove_time_dispersion(dt, steps, TRANSFORM_BAND * f_max);
-            }
-            sources.push(source);
-            source_info.push(placed.info);
-        }
-
-        let record_every = cfg.output.record_every;
-        let receivers = Receivers::new(&solver, points, cfg.receivers.components.clone(), samples);
-        let snapshots: Vec<Snapshot> = cfg
-            .snapshots
-            .iter()
-            .zip(placed_snapshots)
-            .map(|(s, (index, every))| Snapshot {
-                component: s.field,
-                plane: s.plane,
-                index,
-                every,
-                png: s.formats.contains(&Format::Png),
-                npy: s.formats.contains(&Format::Npy),
-                clip: s.clip.map(|c| c as f32),
-            })
+        let p = Prepared::new(cfg, &model)?;
+        let solver = p.solver(model);
+        let sources = (0..p.sources.len())
+            .map(|s| p.source(&solver, s, p.sources[s].0.point))
             .collect();
-
-        let memory = Plan::new(cfg, grid, steps)?.memory();
-        let m = solver.model();
-        let info = RunInfo {
-            points: grid.n,
-            spacing: grid.h,
-            extent: grid.extent(),
-            vp_range: m.vp_range(),
-            vs_range: m.vs_range(),
-            rho_range: m.rho_range(),
-            dt,
-            dt_stable,
-            steps,
-            duration: steps as f64 * dt,
-            max_frequency: f_max,
-            slowest_wave: slowest,
-            points_per_wavelength: ppw,
-            pml_width: w,
-            free_surface: b.free_surface,
-            order: cfg.scheme.order,
-            remove_time_dispersion: cfg.scheme.remove_time_dispersion,
-            coefficients: cfg.scheme.coefficients,
-            band: solver.stencil().band(),
-            kernels: solver.kernels(),
-            device: None,
-            memory_bytes: memory.peak as usize,
-            memory,
-            sources: source_info,
-            receivers: receivers.points.len(),
-            components: receivers
-                .components
-                .iter()
-                .map(|c| c.name().to_string())
-                .collect(),
-            first_sample_time: 0.5 * dt,
-            sample_interval: record_every as f64 * dt,
-            samples,
-            snapshots: snapshots.len(),
-            warnings,
-        };
+        let receivers = Receivers::new(
+            &solver,
+            p.receivers.clone(),
+            p.components.clone(),
+            p.samples,
+        );
         Ok(Self {
             solver,
             sources,
             receivers,
-            snapshots,
-            steps,
-            record_every,
-            info,
+            snapshots: p.snapshots,
+            steps: p.steps,
+            record_every: p.record_every,
+            info: p.info,
             finished: false,
         })
     }
@@ -729,24 +794,12 @@ impl Simulation {
     /// removes time dispersion. The misfit's derivative with respect to the recorded samples is
     /// its transpose applied to the derivative with respect to the un-warped ones.
     pub fn trace_warp(&self, component: Component) -> Option<Warp> {
-        if !self.info.remove_time_dispersion {
-            return None;
-        }
-        let dt = self.solver.dt();
-        // A sample follows its step: velocities from half a step before its end, stresses
-        // from its end.
-        let first = match component {
-            Component::P => dt,
-            _ => 0.5 * dt,
-        };
-        let f_max = TRANSFORM_BAND * self.info.max_frequency;
-        Some(Warp::from_leapfrog(
-            dt,
-            first,
-            self.record_every as f64 * dt,
+        trace_warp(
+            &self.info,
+            self.record_every,
             self.receivers.samples,
-            f_max,
-        ))
+            component,
+        )
     }
 
     /// After the last step, un-warps the traces if the run removes time dispersion. Only the
@@ -756,13 +809,7 @@ impl Simulation {
             return;
         }
         self.finished = true;
-        let samples = self.receivers.samples;
-        let components = self.receivers.components.clone();
-        for (c, data) in components.into_iter().zip(0..) {
-            if let Some(warp) = self.trace_warp(c) {
-                map_traces(&mut self.receivers.traces[data], samples, |x| warp.apply(x));
-            }
-        }
+        unwarp(&mut self.receivers, &self.info, self.record_every);
     }
 
     /// Bytes the run holds: its solver's, the sources' pre-warped series and the traces
@@ -860,49 +907,106 @@ impl Simulation {
 
     /// Times of the receiver samples.
     pub fn sample_times(&self) -> Vec<f64> {
-        (0..self.receivers.samples)
-            .map(|m| (m * self.record_every) as f64 * self.solver.dt() + 0.5 * self.solver.dt())
-            .collect()
+        sample_times(&self.info, self.record_every, self.receivers.samples)
     }
 
     /// Writes the traces (`<component>.npy`, receiver-major), their times (`time.npy`), the
     /// receivers' positions (`receivers.csv`), gathers (`<component>_gather.png`) and the
     /// run's settings (`run.json`) into `dir`.
     pub fn write_outputs(&self, dir: &Path) -> Result<()> {
-        fs::create_dir_all(dir).with_context(|| format!("creating {}", dir.display()))?;
-        let r = &self.receivers;
-        if !r.points.is_empty() {
-            for (c, data) in r.components.iter().zip(&r.traces) {
-                npy::write(
-                    &dir.join(format!("{}.npy", c.name())),
-                    &[r.points.len(), r.samples],
+        write_outputs(dir, &self.receivers, &self.info, self.record_every)
+    }
+}
+
+/// The transform that un-warps the traces of `component` (crate::tdt) of the run `info`
+/// describes, recording every `record_every` steps `samples` times, if it removes time
+/// dispersion ([`Simulation::trace_warp`]).
+pub(crate) fn trace_warp(
+    info: &RunInfo,
+    record_every: usize,
+    samples: usize,
+    component: Component,
+) -> Option<Warp> {
+    if !info.remove_time_dispersion {
+        return None;
+    }
+    let dt = info.dt;
+    // A sample follows its step: velocities from half a step before its end, stresses
+    // from its end.
+    let first = match component {
+        Component::P => dt,
+        _ => 0.5 * dt,
+    };
+    let f_max = TRANSFORM_BAND * info.max_frequency;
+    Some(Warp::from_leapfrog(
+        dt,
+        first,
+        record_every as f64 * dt,
+        samples,
+        f_max,
+    ))
+}
+
+/// Un-warps `receivers`' traces, all recorded, if the run `info` describes removes time
+/// dispersion ([`Simulation::finish`]).
+pub(crate) fn unwarp(receivers: &mut Receivers, info: &RunInfo, record_every: usize) {
+    let samples = receivers.samples;
+    for (&c, data) in receivers.components.iter().zip(&mut receivers.traces) {
+        if let Some(warp) = trace_warp(info, record_every, samples, c) {
+            map_traces(data, samples, |x| warp.apply(x));
+        }
+    }
+}
+
+/// Times of the receiver samples of the run `info` describes.
+fn sample_times(info: &RunInfo, record_every: usize, samples: usize) -> Vec<f64> {
+    (0..samples)
+        .map(|m| (m * record_every) as f64 * info.dt + 0.5 * info.dt)
+        .collect()
+}
+
+/// [`Simulation::write_outputs`] for `receivers` of the run `info` describes.
+pub(crate) fn write_outputs(
+    dir: &Path,
+    r: &Receivers,
+    info: &RunInfo,
+    record_every: usize,
+) -> Result<()> {
+    fs::create_dir_all(dir).with_context(|| format!("creating {}", dir.display()))?;
+    if !r.points.is_empty() {
+        for (c, data) in r.components.iter().zip(&r.traces) {
+            npy::write(
+                &dir.join(format!("{}.npy", c.name())),
+                &[r.points.len(), r.samples],
+                data,
+            )?;
+            if r.points.len() >= 2 {
+                image::write_gather(
+                    &dir.join(format!("{}_gather.png", c.name())),
+                    r.points.len(),
+                    r.samples,
                     data,
                 )?;
-                if r.points.len() >= 2 {
-                    image::write_gather(
-                        &dir.join(format!("{}_gather.png", c.name())),
-                        r.points.len(),
-                        r.samples,
-                        data,
-                    )?;
-                }
             }
-            let times: Vec<f32> = self.sample_times().iter().map(|&t| t as f32).collect();
-            npy::write(&dir.join("time.npy"), &[times.len()], &times)?;
-            let mut csv = String::from("receiver,x,y,z\n");
-            let h = self.solver.grid().h;
-            for (n, p) in r.points.iter().enumerate() {
-                let [x, y, z] = [p[0] * h[0], p[1] * h[1], p[2] * h[2]];
-                writeln!(csv, "{n},{x},{y},{z}")?;
-            }
-            fs::write(dir.join("receivers.csv"), csv)?;
         }
-        fs::write(
-            dir.join("run.json"),
-            serde_json::to_string_pretty(&self.info)? + "\n",
-        )?;
-        Ok(())
+        let times: Vec<f32> = sample_times(info, record_every, r.samples)
+            .iter()
+            .map(|&t| t as f32)
+            .collect();
+        npy::write(&dir.join("time.npy"), &[times.len()], &times)?;
+        let mut csv = String::from("receiver,x,y,z\n");
+        let h = info.spacing;
+        for (n, p) in r.points.iter().enumerate() {
+            let [x, y, z] = [p[0] * h[0], p[1] * h[1], p[2] * h[2]];
+            writeln!(csv, "{n},{x},{y},{z}")?;
+        }
+        fs::write(dir.join("receivers.csv"), csv)?;
     }
+    fs::write(
+        dir.join("run.json"),
+        serde_json::to_string_pretty(info)? + "\n",
+    )?;
+    Ok(())
 }
 
 impl RunInfo {
