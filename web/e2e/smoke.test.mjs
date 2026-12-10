@@ -1,6 +1,7 @@
 // The built page (web/dist) in headless Chromium: it starts on every core when isolated and
-// on one otherwise, runs, pauses and draws, refuses a broken configuration, offers the
-// commands, fits a phone, and sets up every example, all without an unexpected error.
+// on one otherwise, asks a static host nothing that isn't there, runs, pauses and draws,
+// refuses a broken configuration, offers the commands, fits a phone, and sets up every
+// example, all without an unexpected error.
 // `just web-e2e` runs it; web/e2e/out/ gets a screenshot of each state.
 
 import assert from "node:assert/strict";
@@ -51,6 +52,37 @@ test("starts on every core when the page is cross-origin isolated", SLOW, (t) =>
     assert.ok(threadHelpers(page).length > 0, "no worker runs the threaded build's helper");
   }),
 );
+
+/// The page as a static host serves it, `mode.json` answered by `answer` (a route's fulfil
+/// options; as built when null), the paths it asked for collected in `asked`.
+const onStaticHost = (name, answer, asked, options = {}) =>
+  withPage(
+    name,
+    {
+      ...options,
+      prepare: async (page) => {
+        page.on("request", (r) => asked.push(new URL(r.url()).pathname));
+        if (answer) await page.route("**/mode.json", (route) => route.fulfill(answer));
+      },
+    },
+    async (page) => {
+      await lib.waitReady(page);
+      assert.ok(asked.includes("/mode.json"), JSON.stringify(asked));
+      // Nothing under /api/: a static host answers it 404, an error in the console.
+      assert.deepEqual(asked.filter((p) => p.startsWith("/api/")), []);
+      assert.ok(await page.isHidden("#compute"), "the server's solver is offered");
+    },
+  );
+
+test("asks a static host whether a run server served it, and nothing more of it", SLOW, () => onStaticHost("static-host", null, []));
+
+test("takes any answer but a run server's for a static host, and says nothing of it", SLOW, async () => {
+  // Another page's, which the console says nothing of: the page says nothing either.
+  await onStaticHost("static-host-html", { status: 200, contentType: "text/html", body: "<!doctype html><title>Not here</title>" }, []);
+  await onStaticHost("static-host-null", { status: 200, contentType: "application/json", body: "null" }, []);
+  // None at all: the browser's own console line for the 404 is all.
+  await onStaticHost("static-host-404", { status: 404, contentType: "text/plain", body: "404" }, [], { allow: /\/mode\.json\b/ });
+});
 
 test("runs on one thread when the page isn't isolated", SLOW, () =>
   withPage("plain", { server: plain }, async (page) => {

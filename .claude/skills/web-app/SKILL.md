@@ -234,8 +234,10 @@ just web-e2e       # those, then the page in headless Chromium (about 1.5 min)
   dark page draws a dark section (mean luminance under 0.35, a light one over 0.65), its text
   colours at AA, and draws it again light when the scheme changes;
   every example in `examples/index.json` sets up. Any page error,
-  console error or failed request fails a test, except the 404 for `/api/info` (no run
-  server served the page).
+  console error or failed request fails a test, none excepted unless a test allows it (it
+  excepted the 404 for `/api/info`, which the page asked a static host before it read
+  `mode.json`); a static host is asked `mode.json` and nothing under /api/, and any answer
+  but a run server's (another page, `null`, a 404) is a static host's, with nothing said.
 - `web/e2e/look.test.mjs` measures how the page looks rather than eyeing it: the replay's
   controls under the picture's scale and key, in no colour of the data's; the play button
   over the picture before the first step and off it (no opaque pixel under it) once paused,
