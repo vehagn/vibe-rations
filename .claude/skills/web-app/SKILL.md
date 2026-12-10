@@ -189,7 +189,9 @@ just web-e2e       # those, then the page in headless Chromium (about 1.5 min)
   `withInversionOf`, `to2d`, `to3d`, `truthAcross`, `ticks`, `colourMaps`, `lut`, `describe`, `sizeOf`,
   `plan` (memory::Preview's keys, a grid past 32 bits of nodes, model files from bytes),
   `profiles` and `estimateTime` (their keys, `doubles`, `apple-gpu`, a time in s, min or h,
-  a GPU inversion's notes and `--cpu`'s), `commands` (steps, --gpu over SSH,
+  a GPU inversion's notes and `--cpu`'s), `serverProfiles` (a server's CPU and card,
+  timed by its runs or a guess, none from a server that says nothing of its machine),
+  `commands` (steps, --gpu over SSH,
   `invert --gpu=opencl`), `bundle` (its pieces, the model files left to the page; a zip's names, a
   model file missing),
   `Simulator.estimateMemory` (and `browserMemory`, the same from a plan) and a stepped `Simulator` (its sections and gathers in each
