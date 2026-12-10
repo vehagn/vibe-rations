@@ -585,6 +585,54 @@ test("Run on the run the page set up, once the server has forgotten it, has the 
   }
 });
 
+test("Run on the run the page set up, interrupted by a restart before anyone started it, has the page set it up again", async () => {
+  const fake = runsServer();
+  try {
+    const { solver, sent, states } = fake.solver();
+    const id = await setUp(solver, sent);
+    // The server stopped and started again: the run, never started, is interrupted.
+    Object.assign(fake.runs.get(id), { phase: "interrupted", live: false, error: "the server stopped during the run" });
+    solver.postMessage({ type: "run", id: 1 });
+    await until(() => states().some((m) => m.id === 1));
+    assert.deepEqual(states().find((m) => m.id === 1), { type: "state", running: false, id: 1, forgotten: true });
+    assert.deepEqual(sent.filter((m) => m.type === "error"), [], "Run is no error");
+    // It can't be run, and has nothing to keep: the server is asked to forget it.
+    await until(() => !fake.runs.has(id));
+    // Let go: set up again, the run before isn't asked about again.
+    await setUp(solver, sent);
+    assert.equal(fake.asked("POST", `/api/runs/${id}/forget`).length, 1);
+    assert.deepEqual(sent.filter((m) => m.type === "error"), []);
+  } finally {
+    fake.close();
+  }
+});
+
+test("Run on a run started, then interrupted by a restart, says it stopped, and keeps it", async () => {
+  const fake = runsServer();
+  try {
+    const { solver, sent, states } = fake.solver();
+    const id = await setUp(solver, sent);
+    solver.postMessage({ type: "run", id: 1 });
+    solver.postMessage({ type: "pause", id: 2 });
+    await until(() => states().some((m) => m.id === 2));
+    // Its results so far are on the server: not the page's to set up again or forget.
+    Object.assign(fake.runs.get(id), { phase: "interrupted", live: false, error: "the server stopped during the run" });
+    solver.postMessage({ type: "run", id: 3 });
+    await until(() => sent.some((m) => m.type === "error"));
+    assert.deepEqual(
+      sent.filter((m) => m.type === "error").map((m) => [m.during, m.message]),
+      [["run", "the server stopped during the run"]],
+    );
+    assert.ok(!states().some((m) => m.forgotten));
+    assert.equal(solver.leave(), false);
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    assert.deepEqual(fake.asked("POST", `/api/runs/${id}/forget`), []);
+    assert.ok(fake.runs.has(id));
+  } finally {
+    fake.close();
+  }
+});
+
 test("Run on a run started, gone from the server, says so", async () => {
   const fake = runsServer();
   try {
@@ -758,6 +806,8 @@ test("a run in words: its name, kind, how far it is, results only; the name cut 
   assert.equal(label({ phase: "failed", step: 12, started: true, live: false }), "explosion · failed · results only");
   // Never live after a restart, which it says.
   assert.equal(label({ phase: "interrupted", step: 12, started: true, live: false }), "explosion · interrupted");
+  // Interrupted before anyone started it, it has no results at all: as it was.
+  assert.equal(label({ phase: "interrupted", live: false }), "explosion · not started");
   assert.equal(label({ name: "sphere.toml", kind: "inversion", phase: "running", step: 3, total_steps: 12, started: true }), "sphere · FWI · running, 25%");
   // Too wide: the name goes, a letter at a time, and the rest stays in view.
   const width = (text) => text.length;

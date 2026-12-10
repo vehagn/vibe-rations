@@ -746,7 +746,8 @@ just tunnel me@bigbox     # ssh -N -L 8089:127.0.0.1:8088 me@bigbox
 and open http://localhost:8089. **Compute** chooses between the server and this browser;
 **Runs** lists the server's runs to attach to, including ones started from the command line,
 each in a few words: its name, "FWI" for an inversion, and where it is ("not started",
-"running, 40%", "paused, 40%", "done", "failed", "interrupted" by a restart), with "results
+"running, 40%", "paused, 40%", "done", "failed", "interrupted" by a restart, or still "not
+started" if a restart interrupted it before it started, as it has no results), with "results
 only" for a run done or failed whose wavefield the server no longer holds (after a restart,
 or once it made room for another run);
 a name too long for the list is cut short. The list shows the run the page is on. Attached to
@@ -760,7 +761,8 @@ closed, and so does one started and then paused; the run the page sets up to sho
 configuration, never started, goes with the page: closing it, or setting another
 configuration up, has the server forget that run (and only if nobody has started it); a page
 the browser brings back (its back-forward cache) sets it up again, and so does Run once the
-server has forgotten it after an hour without a word about it, which then runs it. When
+server has forgotten it after an hour without a word about it, or once a restart of the
+server has interrupted it (it is then forgotten), which then runs it. When
 the connection drops, the page says "Reconnecting…" and picks the run up again once the
 server answers. The memory line shows what the run needs there, planned on the
 page (model files included), against what the server has available. Turning **Live pictures** off leaves progress only: the page asks

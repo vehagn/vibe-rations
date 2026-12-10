@@ -80,11 +80,13 @@ solver…". Check:
 
 - served by `just serve`, the Compute switch and the Runs list are hidden (they belong to
   `vibe-rations serve`); served by it, the Runs list labels each run in words
-  (`remote.js`'s `runLabel`: name, "FWI", "not started", "running, 40%", "done", and
+  (`remote.js`'s `runLabel`: name, "FWI", "not started" (also for a run a restart
+  interrupted before it started, which has no results), "running, 40%", "done", and
   "results only" for a run done or failed the server no longer holds live, words that fit
   the narrowest list beside a name of three letters), names cut short by
   measurement to fit the select (on a 360 px phone too, and again when it is resized), shows
-  the run the page is on, and a finished run attached shows `#server-run`: a note when it is
+  the run the page is on, and a finished run attached (one started: a run never started has
+  no results) shows `#server-run`: a note when it is
   results only, its output files as links (`GET …/outputs/PATH`) and **Delete this run…**,
   which asks first (`confirm`) and then sends `delete`, and leaves the focus on the list
   (hidden with the panel, its button would leave it on the page);
@@ -349,7 +351,10 @@ just web-e2e       # those, then the page in headless Chromium (about 1.5 min)
   told it was hidden and brought back (`PageTransitionEvent`s with `persisted`: Playwright's
   headless Chromium keeps no page in its back-forward cache, going back loads it afresh)
   sets a run up again, which goes as the page does; and Run, on a server that forgets a run
-  never started after a second (`--forget-unstarted 1`), sets it up again and runs it. Its
+  never started after a second (`--forget-unstarted 1`), sets it up again and runs it, as it
+  does once a restart of the server (stopped and started again on the same port, once the
+  page's requests are in) has interrupted the run before it started, which reads "not
+  started" with nothing under the list, and is forgotten. Its
   Runs list on a phone (360 px) labels every run within what the closed select shows of
   its text (its width less 36 px, measured in the page; again at 1280 px after a resize,
   where `runLabel` also fits every kind, phase and hold of a run with a long name, in the
@@ -370,7 +375,9 @@ just web-e2e       # those, then the page in headless Chromium (about 1.5 min)
   nor one whose Run is on its way (the server may take it first);
   a run let go as the page went not asked about again, nor pictured from a status of it on
   its way then; Run on its run once the server has
-  forgotten it answered `forgotten`, and on a started run gone, an error; the list's labels (`runLabel`, cut to a width);
+  forgotten it answered `forgotten`, and so once a restart interrupted it before it started,
+  the server asked to forget it; on a started run gone, or interrupted, an error; the list's
+  labels (`runLabel`, cut to a width);
   a run attached results only (progress-only frames, traces from its outputs, no pictures
   asked for), and an inversion so (a note, no `model` asked for, nor when its view changes);
   and `delete` letting the page's run go before it is deleted.
@@ -453,7 +460,10 @@ util.js's `writeText` only when their text changes; the status dot's pulse stops
   read then, it asked for `/api/runs/null/…`, a 404 that failed `runs.test.mjs` once in the
   whole suite. Run on that run once the server has forgotten it (a 404: an hour without a word
   about it) is answered by a `state` with `forgotten`, and the page sets the configuration
-  up again and runs it, as Run again does; a picture asked of it meanwhile is no error.
+  up again and runs it, as Run again does; a picture asked of it meanwhile is no error. So
+  is Run on it once a restart of the server has interrupted it (a 409, and a status with
+  `started` false: `answer`, `remake`), which the server is then asked to forget, as it has
+  nothing to keep; a run started and then interrupted still answers with its error.
   `web/www/protocol.js` types them all (JSDoc, decision D10: no TypeScript compiler); a new
   message goes there, here and in the README in the same change.
   A `frame` has `step`, `totalSteps`, `time`, `speed`, `paced`, `peak` (the largest velocity

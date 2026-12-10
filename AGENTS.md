@@ -296,12 +296,15 @@ doesn't show.
   then, null, and asked for `/api/runs/null/section`). A page the browser brings back
   from its back-forward cache (`pageshow`, `persisted`) sets the run it let go up again, and
   Run on that run once the server has forgotten it (a 404, after an hour without a word about
-  it) sets it up again and runs it (a `state` with `forgotten`). Only that run: a started one,
-  running or paused, outlives the tab, since a long run on gauss is what server mode is for,
-  and so does one whose Run is on its way (`starting`, from the press to the answer): the
-  forget goes on another connection and can reach the server first, which deleted the run the
-  visitor had just started (3 of 3 tabs closed 20 ms after Run, the resume held 150 ms on its
-  way by a proxy). The server decides, not the page: it keeps (409) a run anyone has started, which DELETE
+  it) sets it up again and runs it (a `state` with `forgotten`); so does Run on it once a
+  restart of the server has interrupted it (a 409, and a status with `started` false), and
+  the server is asked to forget it, as it has nothing to keep (before, each Run said "The
+  run stopped: the server stopped during the run", until the page was reloaded). Only that
+  run: a started one, running or paused, outlives the tab, since a long run on gauss is what
+  server mode is for, and so does one whose Run is on its way (`starting`, from the press to
+  the answer): the forget goes on another connection and can reach the server first, which
+  deleted the run the visitor had just started (3 of 3 tabs closed 20 ms after Run, the
+  resume held 150 ms on its way by a proxy). The server decides, not the page: it keeps (409) a run anyone has started, which DELETE
   deleted when another client had run the page's paused run, unseen, as paused runs aren't
   polled; and the page counts a run started from any status that says so (`started`), not from
   its phase and step. Pausing a paused run or resuming a running one answers its status, so a
@@ -327,7 +330,9 @@ doesn't show.
   of it in the narrowest, 248 px: "sph… · inversion · interrupted · results only" measured
   303, so an inversion is "FWI" (the tab's name) and an interrupted run, never held after a
   restart, isn't called "results only" (`web/e2e/runs.test.mjs` labels every kind, phase and
-  hold).
+  hold). One a restart interrupted before anyone started it has no results and no files: it
+  reads "not started", as before, with nothing under the list (it read "interrupted", over
+  "Results only: …" and "Outputs: 0 files, 0 B").
 - **The server forgets runs nobody asks about** (M6, 2026-12-09; decision D7, the
   maintainer's; the `remote-runs` skill). Every visit to a page served by `vibe-rations
   serve` left a run set up paused on the server for good. Now a run never started (created,

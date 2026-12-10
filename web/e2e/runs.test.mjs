@@ -1,13 +1,13 @@
 // The page's runs on `vibe-rations serve` (target/release/vibe-rations, or VIBE_RATIONS_BIN)
 // over their lives (decision D7): a run the page set up and never started goes with the page,
 // and is set up again when the page is brought back or is asked to run it once the server has
-// forgotten it; a started one, running or paused, outlives the page; the list of the server's
-// runs says what each is, in words that fit it, and shows the one the page is on; a finished
-// run attached from it shows what it has, its results only once the server has let its
-// wavefield go, with its files to download, and is deleted once the visitor confirms. Each
-// test file that serves the page has a server of its own (here one, another where a test
-// stops and starts it again, and one that forgets quickly). Skipped, saying why, when the
-// binary isn't built: `cargo build --release` first.
+// forgotten it or a restart has interrupted it; a started one, running or paused, outlives the
+// page; the list of the server's runs says what each is, in words that fit it, and shows the
+// one the page is on; a finished run attached from it shows what it has, its results only
+// once the server has let its wavefield go, with its files to download, and is deleted once
+// the visitor confirms. Each test file that serves the page has a server of its own (here
+// one, others where a test stops and starts one again, and one that forgets quickly).
+// Skipped, saying why, when the binary isn't built: `cargo build --release` first.
 
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
@@ -32,9 +32,10 @@ const long = (await readFile(new URL("../../examples/explosion.toml", import.met
 );
 assert.match(long, /^duration = 4\.0/m);
 
-/// `vibe-rations serve` on `data` with `args` besides: { url, stop() }.
-async function serve(data, args = []) {
-  const server = spawn(BIN, ["serve", "--listen", "127.0.0.1:0", "--data", data, "--page", process.env.WEB_DIST ?? DIST, ...args], {
+/// `vibe-rations serve` on `data` with `args` besides, listening on `listen` (any free port by
+/// default): { url, stop() }.
+async function serve(data, args = [], listen = "127.0.0.1:0") {
+  const server = spawn(BIN, ["serve", "--listen", listen, "--data", data, "--page", process.env.WEB_DIST ?? DIST, ...args], {
     stdio: ["ignore", "ignore", "pipe"],
   });
   // It says where it listens on stderr: "serving on http://127.0.0.1:<port>: …".
@@ -239,6 +240,58 @@ test("Run on the run the page set up, once the server has forgotten it, sets it 
     });
   } finally {
     await quick.stop();
+    rmSync(where, { recursive: true, force: true });
+  }
+});
+
+test("Run on the run the page set up, interrupted by a restart of the server before it started, sets it up again and runs it", SLOW, async () => {
+  // A server of its own, stopped and started again on the same address under the open page.
+  const where = mkdtempSync(join(tmpdir(), "vibe-rations-runs-"));
+  let other = await serve(where);
+  // The page's requests on their way: the server stops once none has been for a while (the
+  // examples' texts are fetched one at a time after the first set-up), so that none fails.
+  let pending = 0;
+  const prepare = (page) => {
+    page.on("request", () => pending++);
+    for (const end of ["requestfinished", "requestfailed"]) page.on(end, () => pending--);
+  };
+  try {
+    // The 409 that Run gets for the run interrupted is how the page learns of it.
+    await onPage("runs-interrupted", { url: other.url, prepare, allow: /409\b.*\/api\/runs\/[^/\s]+\/resume\)?$/ }, async (page) => {
+      await lib.waitReady(page);
+      const run = await newest(other.url);
+      let since = Date.now();
+      await until("the page's requests to be in", async () => {
+        if (pending) since = Date.now();
+        return Date.now() - since > 500;
+      });
+      await other.stop();
+      other = await serve(where, [], new URL(other.url).host);
+      const after = (await api("GET", `api/runs/${run.id}`, other.url)).body;
+      assert.deepEqual([after.phase, after.started, after.live], ["interrupted", false, false]);
+      // Never started, it has no results: it reads as it did, with nothing under the list.
+      const list = await listed(page, run.id);
+      assert.equal(list.shown, run.id);
+      assert.equal(new Map(list.options).get(run.id), "explosion · not started");
+      assert.ok(await page.isHidden("#server-run"));
+      await page.click("#tab-run");
+      const mark = await lib.statusMark(page);
+      await page.click("#run");
+      await lib.waitStatus(page, "Done", { since: mark });
+      const statuses = await page.evaluate((from) => window.__statuses.slice(from), mark);
+      assert.deepEqual(
+        statuses.filter((s) => ["Setting up", "Running"].includes(s)),
+        ["Setting up", "Running"],
+        statuses.join(", "),
+      );
+      const again = await newest(other.url);
+      assert.notEqual(again.id, run.id);
+      assert.deepEqual([again.phase, again.started], ["done", true]);
+      // The run interrupted, which can't be run, is forgotten: it has nothing to keep.
+      assert.equal((await api("GET", `api/runs/${run.id}`, other.url)).status, 404);
+    });
+  } finally {
+    await other.stop();
     rmSync(where, { recursive: true, force: true });
   }
 });

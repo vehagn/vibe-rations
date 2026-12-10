@@ -318,20 +318,26 @@ export class RemoteSolver {
       // A run replaced meanwhile isn't running.
       if (replaced()) return this.send({ type: "state", running: false, id });
       // The run this page set up and never started is gone (404): the server forgot it, as
-      // nobody had asked about it for an hour (decision D7). The page sets its configuration
-      // up again and runs that (`forgotten`).
-      if (e.status === 404 && this.unstarted) {
-        this.id = null;
-        this.unstarted = false;
-        return this.send({ type: "state", running: false, id, forgotten: true });
-      }
+      // nobody had asked about it for an hour (decision D7).
+      if (e.status === 404 && this.unstarted) return this.remake(id, of, { gone: true });
       // A run already running answers as one resumed (the server takes a resume twice
       // alike: another client's, or ours sent again through a dropped connection), so a
-      // 409 says it has ended: done or failed. Say how it is.
-      if (e.status === 409) return this.answer(id, of);
+      // 409 says it has ended: done, failed or interrupted. Say how it is.
+      if (e.status === 409) return this.answer(id, of, { resume: true });
       this.send({ type: "state", running: false, id });
       this.fail("run", e);
     }
+  }
+
+  /// Lets go of run `of`, the one this page set up and never started, which can't be run: the
+  /// server forgot it (`gone`), or a restart interrupted it, and then it is asked to forget it,
+  /// once the pictures of it on their way are in (it has nothing to keep). Run request `id` is
+  /// answered with `forgotten`: the page sets its configuration up again and runs that.
+  remake(id, of, { gone }) {
+    if (!gone) this.frames.then(() => forgetRun(of));
+    this.id = null;
+    this.unstarted = this.resultsOnly = false;
+    this.send({ type: "state", running: false, id, forgotten: true });
   }
 
   async pause({ id, run: of }) {
@@ -348,10 +354,14 @@ export class RemoteSolver {
     }
   }
 
-  /// Answers run or pause request `id` with the state of run `of` on the server.
-  async answer(id, of) {
+  /// Answers run or pause request `id` with the state of run `of` on the server; a Run
+  /// (`resume`) of the run this page set up, ended before anyone started it (a restart of the
+  /// server interrupted it), as one the server forgot (`remake`): the visitor asked to run a
+  /// configuration, not to hear that a run of it which never ran has stopped.
+  async answer(id, of, { resume = false } = {}) {
     try {
       const s = await this.retrying(() => json("GET", run(of)), () => !this.stopped && this.id === of);
+      if (resume && this.unstarted && this.id === of && !s.started && ENDED.has(s.phase)) return this.remake(id, of, { gone: false });
       await this.report(s, { request: id, run: of });
       if (s.phase === "running") this.poll();
     } catch (e) {
@@ -724,7 +734,8 @@ export const ENDED = new Set(["done", "failed", "interrupted"]);
 /// Run `r` (a status) in words, for the list of the server's runs: its name, "FWI" if an
 /// inversion (the tab's name), how far it is, and "results only" once the server no longer holds
 /// the wavefield of a run done or failed (an interrupted run never holds it, which its word
-/// says). The name is cut short (…) where the words would be wider than `room` by `width` (a
+/// says; one interrupted before anyone started it has no results, and is "not started" as
+/// before). The name is cut short (…) where the words would be wider than `room` by `width` (a
 /// canvas's measureText in the list's font), so that the rest stays in view. The words beside
 /// a name cut to three letters fit the narrowest list, a laptop's sidebar, 248 px in DejaVu
 /// Sans: with "inversion", and "results only" after "interrupted", some didn't (303 px).
@@ -736,6 +747,9 @@ export function runLabel(r, room = Infinity, width = (text) => text.length) {
       // Set up to be shown and never run, or run and paused.
       paused: r.started ? `paused, ${share}` : "not started",
       created: "being set up",
+      // Stopped by a restart of the server: a run never started has nothing to show for it,
+      // results or files, and is as it was.
+      interrupted: r.started ? "interrupted" : "not started",
     }[r.phase] ?? r.phase;
   const resultsOnly = (r.phase === "done" || r.phase === "failed") && !r.live;
   const rest = [r.kind === "inversion" ? "FWI" : null, phase, resultsOnly ? "results only" : null]

@@ -937,9 +937,11 @@ function labelRuns() {
 
 /// Under the list, the run it shows once that has ended: whether it has its results only (the
 /// server let its wavefield go, for memory or by a restart), its files to download, and Delete.
+/// Not one a restart interrupted before anyone started it: it has no results and no files, and
+/// the server forgets it in its time, as it does one set up and never started.
 async function showServerRun(r) {
   const box = $("#server-run");
-  box.hidden = !r || !ENDED.has(r.phase);
+  box.hidden = !r || !ENDED.has(r.phase) || !r.started;
   if (box.hidden) return void (box.dataset.key = "");
   Object.assign(box.dataset, { id: r.id, name: r.name.replace(/\.toml$/, "") });
   $("#server-run-note").hidden = r.live;
