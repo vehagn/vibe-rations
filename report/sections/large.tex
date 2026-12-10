@@ -265,35 +265,38 @@ machine's GTX 1080 over \code{ssh} it took 6:04, 1.71 times faster, and a shot t
 \subsection{Splitting a model into slabs}
 \label{sec:large:slabs}
 
-The solver cannot yet split one model over several devices. Our estimate is that a split
-over the gigabit network between our two machines would buy memory but not speed. The
-copies across a cut through the \qty{25}{m} grid would take \lm{halo_ms_gigabit_25}~ms a step
-on that network, against \lm{half_step_ms_25}~ms for a GTX 1080 to step its half.
+A run split into slabs gives the undivided run's files bit for bit, in a prototype that
+steps the slabs as threads on one CPU. It cannot yet split a model over several devices or
+machines. Our estimate is that a split of the \qty{25}{m} grid over the gigabit network
+between our two machines would buy memory but little speed. The copies across the cut would
+take \lm{halo_ms_gigabit_25}~ms a step, against \lm{half_step_ms_25}~ms for a GTX 1080 to
+step its half.
 
 A split cuts the grid into slabs along one axis and gives each slab to a device
-(\cref{fig:large:slabs}). Each device steps its own nodes. It also keeps copies of its
+(\cref{fig:large:slabs}). Each device steps its own nodes and keeps copies of its
 neighbours' planes nearest the cut, which its stencils read. These copies are refreshed
-twice a step, the velocities after their update and the stresses after theirs. Since the
-copies are exact and every node keeps its own arithmetic, a split run should give the
-undivided run's bits.
+twice a step. The velocities go after their update, the force and the mirror, and the
+stresses after their update, the moment, the sponge and the mirror. Since the copies are
+exact and every node keeps its own arithmetic, a split run gives the undivided run's bits.
 
 \begin{figure}[htb]
   \centering
   \input{figures/large/slabs.tikz}
   \caption{A model split into three slabs along $x$, one a device, seen from above. Each
     slab keeps copies of its neighbours' planes nearest the cut, and the neighbours refresh
-    them after each half of the step. Below, one cut as each slab holds it. Note that the
-    stencil of a derivative at the cut reads $L$ planes on each side, so the two slabs
-    copy $2L - 1$ planes of each field between them.}
+    them after each half of the step. Below, one cut as each slab holds the planes it
+    needs. Note that the stencil of a derivative at the cut reads $L$ planes on each side,
+    so the two slabs need $2L - 1$ planes of each field between them.}
   \label{fig:large:slabs}
 \end{figure}
 
 Six fields are differentiated across a cut along $x$, namely the three velocities and the
 stresses $\sigma_{xx}$, $\sigma_{xy}$ and $\sigma_{xz}$. A stencil of half-length $L$ reads
 $L$ planes on one side of a derivative and $L$ on the other. One slab therefore needs $L$
-of its neighbour's planes of a field, and the neighbour needs $L - 1$ of the first slab's. At order
-\lmi{order} that is \lmi{halo_planes} planes of six fields in single precision, or
-\lmi{halo_bytes_per_node} bytes each way for every node of the cut.
+of its neighbour's planes of a field, and the neighbour needs $L - 1$ of the first slab's.
+The prototype sends $L$ each way, which is simpler. At order \lmi{order} that is
+\lmi{halo_planes} planes of six fields in single precision, or \lmi{halo_bytes_per_node}
+bytes each way for every node of the cut, against \lmi{halo_bytes_least} at the least.
 
 The grid's longest axis has the fewest nodes across it, so we cut along $x$.
 \Cref{tab:large:halo} sets the copies a step against the time a GTX 1080 takes to step half
@@ -315,17 +318,17 @@ rates of two faster ones.
     columns/spacing/.style={column name={Spacing (m)}, column type={r}},
     columns/cut_nodes/.style={column name={Cut nodes}, column type={r},
       fixed, precision=0, 1000 sep={\,}},
-    columns/mb_each_way/.style={column name={MB}, column type={r}, fixed, precision=1},
-    columns/half_step_ms/.style={column name={Step}, column type={r}, fixed, precision=1},
-    columns/gigabit_ms/.style={column name={\qty{1}{Gbit/s}}, column type={r}, fixed, precision=1},
-    columns/ten_gigabit_ms/.style={column name={\qty{10}{Gbit/s}}, column type={r}, fixed, precision=2},
-    columns/slingshot_ms/.style={column name={Slingshot}, column type={r}, fixed, precision=3},
+    columns/mb_each_way/.style={column name={MB}, column type={r}, fixed, fixed zerofill, precision=1, 1000 sep={\,}},
+    columns/half_step_ms/.style={column name={Step}, column type={r}, fixed, fixed zerofill, precision=1, 1000 sep={\,}},
+    columns/gigabit_ms/.style={column name={\qty{1}{Gbit/s}}, column type={r}, fixed, fixed zerofill, precision=1, 1000 sep={\,}},
+    columns/ten_gigabit_ms/.style={column name={\qty{10}{Gbit/s}}, column type={r}, fixed, fixed zerofill, precision=2, 1000 sep={\,}},
+    columns/slingshot_ms/.style={column name={Slingshot}, column type={r}, fixed, fixed zerofill, precision=3, 1000 sep={\,}},
   ]{\data/large/memory/halo.csv}
 \end{table}
 
 The update grows with the volume of a slab and the copies with the area of the cut, so a
 split pays better the larger the grid. At \qty{25}{m} the gigabit link takes longer than
-the step. Two cards would then step \lm{speedup_gigabit_hidden_25} times faster than one
+the step. Two cards would then step \lm{speedup_gigabit_hidden_25} times as fast as one
 if the copies went on during the update, and \lm{speedup_gigabit_after_25} times as fast if
 they waited for it. At \qty{12.5}{m} the step takes longer than the copies, and the split
 would approach twice the speed of one card if the two overlap.
@@ -336,16 +339,29 @@ if it stepped half the grid faster than \lm{slingshot_breakeven_gcells_25} billi
 second. A GTX 1080 steps \lm{card_gcells} billion, and we have not measured a GH200.
 % TODO: result. A GH200's cells a second on layered.toml, once a node is at hand.
 
-Some things besides the copies must cross a cut. A receiver whose interpolation reads
-nodes on both sides needs their values sent to one slab, and a source likewise. The last
-step of a gradient, which takes the sums to the nodes, needs one plane of the neighbour's
-sums. The checkpoints and the band stay with each slab, and the optimiser stays in one
-process.
+Some things besides the copies cross a cut. A slab's medium needs the next slab's first
+plane. A receiver near a cut reads with the whole grid's interpolation weights, and each
+term comes from the slab that holds it. A source must sit $L$ nodes from a cut, and the
+cuts move to keep it so.
 
-A prototype of the forward run on a CPU, with slabs as threads in one process, is under
-way. It tests the claim that a split run gives the undivided run's bits.
-% TODO: result. What the prototype matched bit for bit, and what it took.
-\pending{What the prototype of slabs on a CPU matched against the undivided run.}
+The prototype (\code{run --slabs}, in review) splits a forward run on one CPU, each slab a
+solver of its own and a thread. Every file it writes matched the undivided run's bit for
+bit. We tried four examples in 2D and 3D, with and without a free surface, cut into two to
+five slabs. Unit tests also compare every field and the layers' memory after every step.
+They use a rough 3D model with fluid nodes, an explosion and a force, and a 2D model at
+order 12 with \code{surface_slope}.
+
+In one process the split was slower. On \file{examples/layered.toml} the undivided run took
+\qty{13.4}{s} on four threads and three slabs \qty{19.1}{s}, of which the swaps took
+\qty{1.25}{s}. The rest is most likely the slabs' shorter rows, since $x$ is the fastest
+axis of the arrays, but we have not traced it. A cut along $y$ keeps the rows whole, though
+on this box its cut is over three times larger. The research log has the details in its
+entry of 2026-12-10.
+
+The prototype has no snapshots, gradients, GPU or second machine yet. A gradient will add
+one plane of the neighbour's sums for its last step, which takes the sums to the nodes.
+The checkpoints and the band stay with each slab, and the optimiser stays in one
+process.
 
 For the Hessian the split matters most. Its products always replay checkpoints, and the
 planner does not count them yet. By our count at \qty{25}{m}, a Gauss--Newton product needs
