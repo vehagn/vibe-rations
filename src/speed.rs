@@ -86,6 +86,12 @@ pub struct Speed {
     pub threads: usize,
     /// When it was recorded, in seconds since 1970.
     pub finished: u64,
+    /// Whether other work stepped on the machine's CPU while it was timed (a run server's run
+    /// beside an inversion, or two inversions): its speed is then not the machine's, and a
+    /// server keeps it out of the speeds it lists (crate::machine::Ran::parse), as the page's
+    /// import refuses it. Written only when so.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub shared: bool,
 }
 
 impl Speed {
@@ -106,6 +112,7 @@ impl Speed {
             finished: SystemTime::now()
                 .duration_since(UNIX_EPOCH)
                 .map_or(0, |d| d.as_secs()),
+            shared: false,
         }
     }
 }

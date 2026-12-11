@@ -918,6 +918,14 @@ impl InversionView {
         self.inversion.as_ref().map_or(0, |i| i.memory_bytes()) + self.pictures.memory_bytes()
     }
 
+    /// Says that other work stepped on the machine's CPU while it ran ([`Inversion::shared_cpu`]);
+    /// nothing before the inversion has started, whose runs are the ones timed.
+    pub fn shared_cpu(&self) {
+        if let Some(inversion) = &self.inversion {
+            inversion.shared_cpu();
+        }
+    }
+
     /// What `invert` writes after each iteration ([`Inversion::write_outputs`]), once the
     /// inversion has started; nothing before.
     pub fn write_outputs(&self, out: &Path) -> Result<()> {

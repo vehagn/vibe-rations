@@ -2643,6 +2643,52 @@ fn a_gpu_driver_that_hangs_keeps_no_other_from_being_asked() {
     fs::remove_dir_all(dir).unwrap();
 }
 
+/// A run whose chunks stepped beside an inversion's units, and the inversion, shared the
+/// CPU: their speeds aren't the machine's, so neither is listed, and their files say why
+/// (`"shared": true`). A run alone after them is listed. Before, both were, each at about half
+/// the machine's speed, and would have timed runs planned for the server twice too long.
+#[test]
+fn runs_that_shared_the_cpu_keep_no_speed() {
+    let dir = scratch("shared-cpu");
+    let server = Server::start(&dir.join("data"), None);
+    let r = server.client();
+    let config = dir.join("tiny.toml");
+    fs::write(&config, CONFIG).unwrap();
+    let speeds = || r.info().unwrap()["speeds"].clone();
+    let read = |id: &str, file: &str| -> serde_json::Value {
+        let out = dir.join(format!("out-{id}"));
+        r.download(id, &out).unwrap();
+        serde_json::from_slice(&fs::read(out.join(file)).unwrap()).unwrap()
+    };
+    // An inversion long enough to run through the run beside it.
+    let (start, truth) = inversion_pair();
+    let start = start.replace("iterations = 2", "iterations = 6");
+    let inversion = r.submit_inversion("sphere.toml", &start, &truth).unwrap();
+    let beside = r.submit(&config).unwrap();
+    assert_eq!(r.follow(&beside.id, false).unwrap().phase, Phase::Done);
+    assert_eq!(
+        r.status(&inversion.id).unwrap().phase,
+        Phase::Running,
+        "over too soon"
+    );
+    let recorded = read(&beside.id, "run.json");
+    assert_eq!(recorded["shared"], true, "{recorded}");
+    assert!(recorded["mcells_per_second"].as_f64().unwrap() > 0.0);
+    assert_eq!(speeds(), serde_json::json!([]));
+    let end = r.follow(&inversion.id, false).unwrap();
+    assert_eq!(end.phase, Phase::Done, "{:?}", end.error);
+    assert_eq!(read(&inversion.id, "inversion.json")["shared"], true);
+    assert_eq!(speeds(), serde_json::json!([]));
+    // Alone: the machine's speed, and its file says nothing of sharing.
+    let alone = r.submit(&config).unwrap();
+    assert_eq!(r.follow(&alone.id, false).unwrap().phase, Phase::Done);
+    assert_eq!(read(&alone.id, "run.json").get("shared"), None);
+    let listed = speeds();
+    assert_eq!(listed.as_array().map(Vec::len), Some(1), "{listed}");
+    drop(server);
+    fs::remove_dir_all(dir).unwrap();
+}
+
 /// How fast the runs a server finished went: listed by `GET /api/info` as they finish, each
 /// as its `run.json` recorded it, kept across a restart and the run's deletion, and found
 /// again in finished runs' outputs when the list is lost; `remote … info` says them in words.

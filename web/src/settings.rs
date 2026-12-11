@@ -2531,7 +2531,8 @@ pub struct Imported {
 /// (vibe_rations::machine::Ran::parse), so the page takes from it what a server would.
 /// Refused, saying why in words, where it isn't such a file, records no speed (written by a
 /// version from before runs recorded theirs, or by an inversion stopped before it timed
-/// anything), records one no run could reach (0 or less, or out of [`SPEED_RANGE`], or at
+/// anything), records one timed while other work shared the CPU (a run server's run beside
+/// an inversion), records one no run could reach (0 or less, or out of [`SPEED_RANGE`], or at
 /// an order no stencil has), or is a 2D run's, which would time 3D runs several times too
 /// long ([`Timed::is_3d`]).
 pub fn imported_speed(name: &str, text: &str) -> Result<Imported> {
@@ -2570,6 +2571,12 @@ pub fn imported_speed(name: &str, text: &str) -> Result<Imported> {
     ensure!(
         speed > 0.0,
         "{name} records {speed} Mcell/s, and a speed is more than 0"
+    );
+    ensure!(
+        fields.get("shared") != Some(&Json::Bool(true)),
+        "{name}'s run shared its machine's CPU with other work (an inversion beside it on a \
+         run server), so its {speed} Mcell/s is not the machine's: import the file of a run \
+         that had it to itself"
     );
     let ran = Ran::parse(kind, text).with_context(|| {
         format!(
@@ -4734,6 +4741,11 @@ dir = "out/test"
             (
                 with("threads", json!(0)),
                 "run.json records a run on no threads",
+            ),
+            (
+                with("shared", json!(true)),
+                "run.json's run shared its machine's CPU with other work (an inversion beside \
+                 it on a run server), so its 35.45127909449362 Mcell/s is not the machine's",
             ),
             (
                 {

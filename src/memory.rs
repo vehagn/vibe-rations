@@ -1224,6 +1224,7 @@ fn run_json(cfg: &Config, grid: &Grid, timing: &Timing, layout: &Layout, run: &M
             mcells_per_second: 1.0 / 3.0,
             threads: 16,
             finished: 1_800_000_000,
+            shared: false,
         }),
         memory_bytes: usize::try_from(run.peak).unwrap_or(usize::MAX),
         memory: run.clone(),

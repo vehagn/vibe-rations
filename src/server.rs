@@ -381,6 +381,60 @@ struct Run {
     /// (not while the body comes), so that its directory is removed after a write, never
     /// during one (which would leave the files written behind).
     writes: Mutex<()>,
+    /// Other work stepped on the CPU while it did ([`Load`]): its speed isn't the machine's.
+    crowded: AtomicBool,
+}
+
+/// The work stepping on the machine's CPU now: the scheduler's chunk of a run, an
+/// inversion's unit in its thread. A run's speed is the machine's only if nothing else
+/// stepped while it was timed: an inversion beside a run takes half the cores' time, and its
+/// speed, kept, would time every run planned for the server about twice too long.
+#[derive(Default)]
+struct Load {
+    /// Units under way.
+    busy: AtomicUsize,
+    /// Units begun so far.
+    begun: AtomicUsize,
+}
+
+/// A unit of work under way ([`Load::enter`]); it ends when dropped.
+struct Busy<'a> {
+    load: &'a Load,
+    /// `begun` before it began.
+    before: usize,
+    /// Another was under way when it began.
+    beside: bool,
+}
+
+impl Load {
+    fn enter(&self) -> Busy<'_> {
+        // Read before it counts itself, so that one begun after it (counted after it) is
+        // seen however the two interleave.
+        let before = self.begun.load(Ordering::SeqCst);
+        let beside = self.busy.fetch_add(1, Ordering::SeqCst) > 0;
+        self.begun.fetch_add(1, Ordering::SeqCst);
+        Busy {
+            load: self,
+            before,
+            beside,
+        }
+    }
+}
+
+impl Busy<'_> {
+    /// Whether other work stepped while this did: under way as it began, still under way, or
+    /// begun since.
+    fn crowded(&self) -> bool {
+        self.beside
+            || self.load.busy.load(Ordering::SeqCst) > 1
+            || self.load.begun.load(Ordering::SeqCst) > self.before + 1
+    }
+}
+
+impl Drop for Busy<'_> {
+    fn drop(&mut self) {
+        self.load.busy.fetch_sub(1, Ordering::SeqCst);
+    }
 }
 
 struct Shared {
@@ -464,6 +518,7 @@ impl Run {
             deleted: AtomicBool::new(false),
             requests: AtomicUsize::new(0),
             writes: Mutex::new(()),
+            crowded: AtomicBool::new(false),
         }
     }
 
@@ -539,6 +594,8 @@ struct Server {
     gpus: Arc<GpuSearch>,
     /// How fast the runs it finished went, newest first.
     speeds: Arc<Speeds>,
+    /// The work stepping on its CPU now, which tells a run whose speed isn't the machine's.
+    load: Arc<Load>,
     /// The names it is reached by, which a request must be addressed to.
     guard: Guard,
 }
@@ -567,6 +624,7 @@ pub fn serve(opts: Options) -> Result<()> {
         forget: opts.forget,
         machine: Machine::here(),
         gpus: GpuSearch::start(crate::machine::in_processes(None)),
+        load: Arc::default(),
         guard: Guard::new(&[&opts.listen, &bound], opts.allow),
     });
     // Bound to every address (0.0.0.0 or [::], as in its container), it is reached here at
@@ -664,7 +722,7 @@ fn schedule(server: &Server) {
         });
         let (mut stepped, mut yielded) = (false, false);
         for run in all {
-            match run.step(watched, &server.speeds) {
+            match run.step(watched, &server.speeds, &server.load) {
                 Turn::Stepped => stepped = true,
                 Turn::Yielded => yielded = true,
                 Turn::Idle => {}
@@ -756,8 +814,9 @@ fn discard(run: &Run) -> Result<(), Error> {
 impl Run {
     /// Takes one chunk of steps if the run is running and no request is waiting for it.
     /// `watched`: whether any running run is being watched, which keeps every chunk short.
-    /// A run that finishes adds its speed to `speeds`.
-    fn step(&self, watched: bool, speeds: &Speeds) -> Turn {
+    /// A run that finishes adds its speed to `speeds`, unless other work (`load`) stepped
+    /// beside one of its chunks, when its `run.json` says so instead.
+    fn step(&self, watched: bool, speeds: &Speeds, load: &Load) -> Turn {
         if self.deleted.load(Ordering::SeqCst) {
             return Turn::Idle;
         }
@@ -787,9 +846,14 @@ impl Run {
         };
         let snapshots = self.dir.join("out/snapshots");
         let snapshots = (!v.sim.snapshots.is_empty()).then_some(snapshots.as_path());
+        let busy = load.enter();
         let start = Instant::now();
         let result = v.advance(*chunk, snapshots);
         let seconds = start.elapsed().as_secs_f64();
+        if busy.crowded() {
+            self.crowded.store(true, Ordering::SeqCst);
+        }
+        drop(busy);
         if let Ok(taken) = result {
             work.0 += taken as f64 * v.sim.solver.grid().interior_len() as f64;
             work.1 += seconds;
@@ -806,6 +870,9 @@ impl Run {
             Ok(_) if v.sim.remaining() == 0 => {
                 // Its chunks' time: not the pauses, nor the pictures drawn between them.
                 v.sim.record_speed(v.sim.solver.step, work.1);
+                if let Some(speed) = &mut v.sim.info.speed {
+                    speed.shared = self.crowded.load(Ordering::SeqCst);
+                }
                 let out = self.dir.join("out");
                 let written = v.sim.write_outputs(&out);
                 if written.is_ok() {
@@ -1815,7 +1882,14 @@ fn start(server: &Server, run: &Arc<Run>, paused: bool) -> Result<Status, Error>
         }
     }
     if kind == Kind::Inversion {
-        return start_inversion(run, &cfg, st, paused, server.speeds.clone());
+        return start_inversion(
+            run,
+            &cfg,
+            st,
+            paused,
+            server.speeds.clone(),
+            server.load.clone(),
+        );
     }
     let sim = Simulation::new(&cfg, &run.dir)?;
     let out = run.dir.join("out");
@@ -1837,13 +1911,14 @@ fn start(server: &Server, run: &Arc<Run>, paused: bool) -> Result<Status, Error>
 }
 
 /// Sets an inversion up and starts its thread, which holds it at its first unit if `paused`
-/// and adds its speed to `speeds` once it is done.
+/// and adds its speed to `speeds` once it is done, if nothing else stepped (`load`) beside it.
 fn start_inversion(
     run: &Arc<Run>,
     cfg: &Config,
     mut st: MutexGuard<'_, State>,
     paused: bool,
     speeds: Arc<Speeds>,
+    load: Arc<Load>,
 ) -> Result<Status, Error> {
     let text = fs::read_to_string(run.dir.join(TRUTH)).map_err(internal)?;
     let truth = Config::from_toml(&text).map_err(|e| Error(400, format!("in {TRUTH}: {e:#}")))?;
@@ -1879,14 +1954,15 @@ fn start_inversion(
     drop(sh);
     drop(st);
     let run = run.clone();
-    std::thread::spawn(move || invert(&run, view, &speeds));
+    std::thread::spawn(move || invert(&run, view, &speeds, &load));
     Ok(s)
 }
 
 /// Steps an inversion a unit at a time while it is running, waiting while it is paused,
 /// writing its model and history after each unit from the start on, and its speed into
-/// `speeds` once it is done, before its status says so.
-fn invert(run: &Run, mut view: InversionView, speeds: &Speeds) {
+/// `speeds` once it is done, before its status says so, unless other work (`load`) stepped
+/// beside one of its units, when its `inversion.json` says so instead.
+fn invert(run: &Run, mut view: InversionView, speeds: &Speeds, load: &Load) {
     loop {
         loop {
             if run.deleted.load(Ordering::SeqCst) {
@@ -1899,7 +1975,15 @@ fn invert(run: &Run, mut view: InversionView, speeds: &Speeds) {
             }
             std::thread::sleep(Duration::from_millis(100));
         }
+        let busy = load.enter();
         let result = view.advance();
+        if busy.crowded() {
+            run.crowded.store(true, Ordering::SeqCst);
+        }
+        drop(busy);
+        if run.crowded.load(Ordering::SeqCst) {
+            view.shared_cpu();
+        }
         let result = {
             // Not while its directory is removed ([`discard`] takes this), nor after.
             let _writes = lock(&run.writes);
@@ -2182,11 +2266,41 @@ mod tests {
         .join();
         assert!(panicked.is_err() && run.state.is_poisoned());
         let speeds = Speeds::load(Path::new("/nonexistent/vibe-rations"), []);
-        assert!(matches!(run.step(false, &speeds), Turn::Stepped));
+        assert!(matches!(
+            run.step(false, &speeds, &Load::default()),
+            Turn::Stepped
+        ));
         assert_eq!(run.status().step, 1);
         let mut st = run.state();
         let view = st.view.as_mut().unwrap();
         assert!(view.section("vz", "xz", 0, 1.0, Map::Classic).is_ok());
+    }
+
+    /// Work steps crowded when another unit was under way as it began, still is as it ends, or
+    /// began and ended in between; one after another, nothing is.
+    #[test]
+    fn work_beside_other_work_is_crowded() {
+        let load = Load::default();
+        let alone = load.enter();
+        assert!(!alone.crowded());
+        drop(alone);
+        let next = load.enter();
+        assert!(!next.crowded(), "one after the other");
+        drop(next);
+        let first = load.enter();
+        let second = load.enter();
+        assert!(first.crowded() && second.crowded());
+        drop(second);
+        assert!(
+            first.crowded(),
+            "the second began and ended while it stepped"
+        );
+        drop(first);
+        let long = load.enter();
+        drop(load.enter());
+        assert!(long.crowded(), "one began and ended in between");
+        drop(long);
+        assert!(!load.enter().crowded());
     }
 
     /// A form's parts as browsers and curl send them: the configuration, and model files whose

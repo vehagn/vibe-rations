@@ -590,7 +590,8 @@ impl Ran {
             })
     }
 
-    /// The speed `text`, the file a run of `kind` wrote, records, if it records one. The page
+    /// The speed `text`, the file a run of `kind` wrote, records, if it records one of the
+    /// machine's: not one timed while other work shared its CPU ([`Speed::shared`]). The page
     /// reads a file it is given with this too (the web crate's `settings::imported_speed`),
     /// so that it takes from it what a server would.
     pub fn parse(kind: &str, text: &str) -> Option<Ran> {
@@ -605,6 +606,9 @@ impl Ran {
             speed: Speed,
         }
         let r: Recorded = serde_json::from_str(text).ok()?;
+        if r.speed.shared {
+            return None;
+        }
         Some(Ran {
             kind: kind.into(),
             device: device_of(r.device.as_deref()),

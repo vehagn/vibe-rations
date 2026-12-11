@@ -625,6 +625,8 @@ struct Work {
     forward: usize,
     gradients: usize,
     seconds: Option<f64>,
+    /// Other work stepped on the CPU meanwhile ([`Inversion::shared_cpu`]).
+    shared: bool,
 }
 
 /// What [`Inversion::new`] refuses in an `[inversion]` section alone, for a configuration of
@@ -1050,7 +1052,19 @@ impl Inversion {
         let work = self.work.lock().unwrap_or_else(PoisonError::into_inner);
         let gradient = speed::gradient_runs(self.device.is_some(), &self.strategy());
         let runs = work.forward as f64 + work.gradients as f64 * gradient;
-        Some(Speed::new(work.seconds?, self.cell_updates, runs))
+        Some(Speed {
+            shared: work.shared,
+            ..Speed::new(work.seconds?, self.cell_updates, runs)
+        })
+    }
+
+    /// Says that other work stepped on the machine's CPU while its runs were timed (a run
+    /// server's other runs), so that its speed says so ([`Speed::shared`]).
+    pub fn shared_cpu(&self) {
+        self.work
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .shared = true;
     }
 
     /// The shots spread over workers since this was last asked: which took which, and how

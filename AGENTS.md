@@ -453,8 +453,15 @@ doesn't show.
   see whether a figure holds. Each is read from the file its run wrote (`Ran::read`), as the run ends and
   at the server's start, never put together apart from it, so that the list and the outputs
   agree; the list is kept in `DATA/speeds.json`, so that deleting runs (which forgetting
-  does) loses none. `remote … info` prints it in words and has no `--json`, as no other
-  `remote` subcommand has one.
+  does) loses none. **A run whose stepping overlapped other work is no measure of the
+  machine** (fixed 2026-12-11): an inversion steps in a thread of its own, beside the
+  scheduler's runs, and each takes every core, so both went at about half speed and were
+  listed as the machine's. The server counts what is stepping (`server::Load`), and a run or
+  inversion that stepped while anything else did, or while something began and ended in
+  between, writes `"shared": true` with its speed (`Speed::shared`); `Ran::parse` lists none
+  of those, and the Plan tab's Import refuses such a file, saying why. Runs the scheduler
+  steps one after the other don't share: each chunk has the cores to itself. `remote … info`
+  prints it in words and has no `--json`, as no other `remote` subcommand has one.
 - **The page's runs on the server** (M6, 2026-12-09; decision D7; the `web-app` and
   `remote-runs` skills). Served by `vibe-rations serve`, the page sets a run up paused to show
   a configuration, and every visit left one behind. Now the page has the server forget the run
