@@ -2,12 +2,12 @@
   "experiment": "usage/inversion",
   "title": "The tutorial's gradient and inversion: a faster sphere under two sources",
   "tier": "study",
-  "commit": "4ee0423cd079903c6684bc34c8f48fbd8ec1c551",
-  "commit_date": "2026-12-05T18:35:08+00:00",
+  "commit": "f757c6414b58490b34538c65b29fbe253e924cd3",
+  "commit_date": "2026-12-08T21:33:14Z",
   "dirty": [],
   "sources": {
-    "src": "31b15eb1ef9df0ae6ad8f2a1042b7ef014d70e04",
-    "Cargo.toml": "4999ecbdc9f0eeb6dcac0f520f43b674fa1638a1",
+    "src": "65dfce8050e2c3e2a2ee1c7d4735f98debd7d6e1",
+    "Cargo.toml": "307e23b4093af45778f8ba69e33869396e5109b1",
     "Cargo.lock": "8ec51d1243e77ce8abcd16b1e3cc085655bd8f4e",
     "rust-toolchain.toml": "16b999867609bbdf6a9de66fae29f9460fc9ec8b",
     "report/experiments/usage/inversion": "45298b8279073443ac17ec8ec0bfbfcb17bcbe07",
@@ -15,14 +15,14 @@
     "report/experiments/usage/inversion.toml": "d9c9c2b07a0eeb8a88b608ef9c33b8805e8c4f92",
     "report/reportlib": "33025e56347e91e721448b667d40a67e87b3cabf"
   },
-  "date": "2026-12-05T19:05:22Z",
+  "date": "2026-12-08T22:08:08Z",
   "machine": {
-    "label": "",
-    "cpu": "Intel(R) Xeon(R) Processor @ 2.10GHz",
+    "label": "gauss",
+    "cpu": "Intel(R) Xeon(R) CPU E5-1650 v3 @ 3.50GHz",
     "architecture": "x86_64",
-    "threads": 4,
-    "memory_gib": 15.7,
-    "system": "Linux 6.18.44-fc-v1252"
+    "threads": 12,
+    "memory_gib": 62.7,
+    "system": "Linux 6.12.117+deb13-amd64"
   },
   "toolchain": "rustc 1.99.1 (58cf8f9c3 2026-10-13)",
   "commands": [
@@ -32,33 +32,33 @@
     },
     {
       "run": "vibe-rations run report/build/raw/usage/inversion/truth.toml --out report/build/raw/usage/inversion/observed --quiet",
-      "seconds": 22.5
+      "seconds": 17.4
     },
     {
       "run": "vibe-rations memory report/build/raw/usage/inversion/start.toml --gradient",
-      "seconds": 0.0,
+      "seconds": 0.1,
       "output": "memory_gradient.txt"
     },
     {
       "run": "vibe-rations gradient report/build/raw/usage/inversion/start.toml --observed report/build/raw/usage/inversion/observed --out report/build/raw/usage/inversion/gradient",
-      "seconds": 104.6,
+      "seconds": 76.3,
       "output": "gradient.txt"
     },
     {
       "run": "vibe-rations run --shots report/build/raw/usage/inversion/truth.toml --out report/build/raw/usage/inversion/shots --quiet",
-      "seconds": 48.3
+      "seconds": 35.8
     },
     {
       "run": "vibe-rations invert report/build/raw/usage/inversion/start.toml --out report/build/raw/usage/inversion/inverted",
-      "seconds": 1630.9,
+      "seconds": 1203.8,
       "output": "invert.txt"
     },
     {
       "run": "python3 report/experiments/usage/inversion.py report/build/raw/usage/inversion report/data/usage/inversion",
-      "seconds": 8.0
+      "seconds": 10.0
     }
   ],
-  "seconds": 1814.3,
+  "seconds": 1343.4,
   "files": {
     "gradient.txt": {
       "bytes": 915,
@@ -74,7 +74,7 @@
     },
     "memory_gradient.txt": {
       "bytes": 813,
-      "sha256": "a78464d23d534e09184264f7f6ac496acf38205d172f62275a6f2cc22233e1ec"
+      "sha256": "859d7a7eba58cdb88f3ee3ee49f6c3dbe4a72bb7d27d54e400ae4bdc5bf73e29"
     },
     "misfit.csv": {
       "bytes": 187,

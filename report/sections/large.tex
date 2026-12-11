@@ -1,0 +1,372 @@
+% Large models: what a gradient needs in memory as the grid grows, the three ways of getting
+% the forward field back and where the solver uses each, and two ways of spreading the work
+% over several devices, one built (shots) and one not yet (slabs). Numbers come from the
+% experiment large/memory, which plans runs with the solver and allocates nothing, and from
+% the research log where they were measured once.
+
+% A memory in GiB, or a ratio, to two significant figures; a count as it stands; a table's
+% GiB to one decimal.
+\providecommand{\lm}[1]{\valnum[round-mode=figures,round-precision=2]{large/memory/#1}}
+\providecommand{\lmi}[1]{\valnum{large/memory/#1}}
+\providecommand{\lmt}[1]{\valnum[round-mode=places,round-precision=1]{large/memory/#1}}
+% \iflm{key}{with}{without}: whether large/memory gave a value, for what the solver plans
+% only once a feature is merged.
+\providecommand{\iflm}[3]{\ifcsname vr@val@\detokenize{large/memory/#1}\endcsname #2\else #3\fi}
+
+\section{Large models}
+\label{sec:large}
+
+A gradient needs far more memory than the run it differentiates, and this, more than
+speed, decides how large a model one machine can invert. On a grid the size of the whole
+Marmousi2 model at \qty{25}{m}, a run needs \lm{run_25}~GiB. Its gradient needs
+\lm{replayed_25}~GiB when it replays checkpoints and \lm{rebuilt_25}~GiB when it rebuilds
+the forward field from the band. On a GPU the replayed gradient needs \lm{card_gradient_25}~GiB,
+about three times the memory of the cards we have.
+
+In this section we first show where the memory of a gradient goes as the grid grows. We
+then compare the three ways of getting the forward field back, which trade memory against
+work and exactness, and say where the solver uses each today. Lastly, we compare two ways
+of using several devices at once. The solver spreads the shots of an inversion over
+workers, but it cannot yet split one model over several devices.
+
+\subsection{Where the memory goes}
+\label{sec:large:memory}
+
+The memory of a gradient grows faster than the grid, since the number of steps grows with
+it. A run needs about \lm{bytes_per_node_run_25} bytes a node, while a replayed gradient
+needs \lm{replayed_over_run_50} times the run at \qty{50}{m} and
+\lm{replayed_over_run_6_25} times at \qty{6.25}{m} (\cref{fig:large:memory}).
+
+The grids of this section are the box of \file{examples/marmousi2/whole.toml}, which is
+\qtyproduct{17 x 5 x 3.5}{km}, with layers 16 nodes wide and a single shot. We plan it at
+spacings from \qty{50}{m} to \qty{6.25}{m}, with the time step in proportion, so the number
+of steps doubles each time the spacing halves. A layered model stands in for the model
+files, which change nothing in the plan but the time step, given here. \code{vibe-rations
+plan} counts what each way of running needs without allocating it, and tests compare its
+count with what a run holds (\cref{sec:numerics:reverse}).
+
+\begin{figure}[htb]
+  \centering
+  \begin{tikzpicture}
+    \begin{loglogaxis}[
+        width=0.86\linewidth, height=7.2cm,
+        xmin=1.6e6, xmax=2.4e9, ymin=0.15, ymax=3e4,
+        xlabel={Nodes on the grid, with the halo},
+        ylabel={Memory (GiB)},
+        legend pos=north west, legend cell align=left,
+        legend style={font=\footnotesize, draw=none, fill=white, fill opacity=0.85,
+          text opacity=1},
+        tick label style={font=\footnotesize},
+      ]
+      \addplot[vrblue, line width=0.9pt, mark=*, mark size=1.6pt,
+        nodes near coords={\pgfmathprintnumber{\pgfplotspointmeta}\,m},
+        nodes near coords style={font=\scriptsize, black!70, anchor=south east},
+        point meta=explicit]
+        table[x=nodes, y=replayed, meta=spacing] {\data/large/memory/memory.csv};
+      \addlegendentry{gradient, replayed}
+      \addplot[vrorange, line width=0.9pt, mark=square*, mark size=1.5pt]
+        table[x=nodes, y=rebuilt] {\data/large/memory/memory.csv};
+      \addlegendentry{gradient, rebuilt from the band}
+      \addplot[vraqua, line width=0.9pt, mark=triangle*, mark size=1.8pt]
+        table[x=nodes, y=surface] {\data/large/memory/memory.csv};
+      \addlegendentry{gradient, rebuilt inside a surface}
+      \addplot[vrviolet, line width=0.9pt, densely dashed, mark=diamond*, mark size=1.8pt]
+        table[x=nodes, y=card_gradient] {\data/large/memory/memory.csv};
+      \addlegendentry{gradient on a GPU, replayed}
+      \iflm{card_rebuilt_25}{%
+        \addplot[vrviolet, line width=0.9pt, densely dotted, mark=diamond, mark size=1.8pt]
+          table[x=nodes, y=card_rebuilt] {\data/large/memory/card-rebuilt.csv};
+        \addlegendentry{gradient on a GPU, rebuilt}}{}
+      \addplot[black!55, line width=0.9pt, mark=o, mark size=1.6pt]
+        table[x=nodes, y=run] {\data/large/memory/memory.csv};
+      \addlegendentry{run}
+      % What a device holds: a GTX 1080, a machine with 64 GiB, a GH200's 96 GB of HBM.
+      \draw[black!45, line width=0.5pt, densely dotted] (axis cs:1.6e6,8) -- (axis cs:2.4e9,8);
+      \draw[black!45, line width=0.5pt, densely dotted] (axis cs:1.6e6,64) -- (axis cs:2.4e9,64);
+      \draw[black!45, line width=0.5pt, densely dotted] (axis cs:1.6e6,89.4) -- (axis cs:2.4e9,89.4);
+      \node[font=\scriptsize, black!60, anchor=south east] at (axis cs:2.3e9,8) {a GTX 1080, \qty{8}{GiB}};
+      \node[font=\scriptsize, black!60, anchor=north east] at (axis cs:2.3e9,64) {a machine with \qty{64}{GiB}};
+      \node[font=\scriptsize, black!60, anchor=south east] at (axis cs:2.3e9,89.4) {a GH200, \qty{96}{GB}};
+    \end{loglogaxis}
+  \end{tikzpicture}
+  \caption{The memory of one shot's run and gradient on the box of the whole Marmousi2
+    model, by the number of nodes, at spacings of \qty{50}{m} to \qty{6.25}{m}. The dotted
+    lines mark what a device holds. Note that the replayed gradients grow fastest, since
+    their checkpoints and segment grow with the steps as well as the grid.
+    \source{large/memory}}
+  \label{fig:large:memory}
+\end{figure}
+
+A run holds the nine fields, the eight arrays of the staggered medium, the model and the
+memory of the layers, all in single precision. A gradient adds the adjoint run, which is a
+second solver of the same size, and the sums of the gradient in double precision. It also
+adds whatever holds the forward field until the adjoint run needs it.
+\Cref{tab:large:parts} splits the gradient at \qty{25}{m} into these parts.
+
+\begin{table}[htb]
+  \centering\small
+  \caption{The memory of a gradient at \qty{25}{m} by part, in GiB, replayed from
+    checkpoints and rebuilt from the band. The run and the adjoint run are the same in
+    both, and what holds the forward field makes the difference. \source{large/memory}}
+  \label{tab:large:parts}
+  \begin{tabular}{@{}lrr@{}}
+    \toprule
+    Part & Replayed & Rebuilt \\
+    \midrule
+    The run: fields, medium, model and layers & \lmt{part_checkpoints_run} & \lmt{part_reconstruct_run} \\
+    The adjoint run & \lmt{part_checkpoints_adjoint} & \lmt{part_reconstruct_adjoint} \\
+    Sums, strains and illumination & \lmt{part_checkpoints_sums} & \lmt{part_reconstruct_sums} \\
+    Checkpoints & \lmt{part_checkpoints_checkpoints} & \lmt{part_reconstruct_checkpoints} \\
+    \quad how many & \lmi{checkpoints_checkpoints} & \lmi{reconstruct_checkpoints} \\
+    One segment's velocities & \lmt{part_checkpoints_segment} & --- \\
+    One segment's band & --- & \lmt{part_reconstruct_band} \\
+    \midrule
+    Total & \lmt{replayed_25} & \lmt{rebuilt_25} \\
+    \bottomrule
+  \end{tabular}
+\end{table}
+
+With checkpoints, the forward field is held as \lmi{checkpoints_checkpoints} states, one
+every \lmi{checkpoints_every} steps, and the velocities of one segment of that many steps.
+The interval \eqref{eq:numerics:interval} balances the two, so each grows as the square root
+of the number of steps. Together they are \lm{part_checkpoints_checkpoints} and
+\lm{part_checkpoints_segment}~GiB, which is nine tenths of the gradient. The rest grows only
+with the grid.
+
+\subsection{Three ways back}
+\label{sec:large:reverse}
+
+Rebuilding the forward field from the band needs \lm{rebuilt_over_replayed_25} of the
+memory of a replay at \qty{25}{m}, and \lm{rebuilt_over_replayed_6_25} at \qty{6.25}{m}.
+It costs one more pass over the steps, and the rebuilt gradient differs from the replayed
+one by round-off. \Cref{sec:numerics:reverse} derives the three ways, and here we compare
+what each keeps (\cref{fig:large:stores}) and when it does the work
+(\cref{fig:large:timelines}).
+
+\begin{figure}[htb]
+  \centering
+  \input{figures/large/stores.tikz}
+  \caption{What each way of getting the forward field back keeps, on a vertical section of
+    the grid. Checkpoints keep the whole state now and then. The band keeps, every step,
+    what the stencils of the interior read from the absorbing layers. The surface keeps one
+    node's width inside the interior every step. Note that the band and the surface grow
+    with the area of the interior's boundary, and a checkpoint with its volume.}
+  \label{fig:large:stores}
+\end{figure}
+
+\paragraph{Replayed from checkpoints.} The forward run keeps a checkpoint every $k$ steps.
+The adjoint run then takes the segments from last to first, and replays each from its
+checkpoint just before it needs it (\cref{fig:large:timelines}a). The replayed field is the
+forward field bit for bit. The work is three passes of one solver over the steps: forward,
+replayed, and adjoint.
+
+\paragraph{Rebuilt from the band.} The band is what the stencils of the interior read from
+the absorbing layers, $L$ nodes deep (\cref{fig:large:stores}). At \qty{25}{m} it is
+\lm{band_mb_per_step}~MB a step, against \lm{state_mb_25}~MB for the nine fields of a
+checkpoint. Kept for all \lmi{steps_25} steps it would take \lm{band_whole_run_gib}~GiB, more
+than the whole replayed gradient, so the solver keeps it for one segment at a time. The forward run records the last
+segment's band on its way, and the field is stepped back from the last state beside the
+adjoint run.
+
+Every other segment is first replayed from its checkpoint to record its band
+(\cref{fig:large:timelines}b). The band's segments are longer than a replay's,
+\lmi{reconstruct_every} steps against \lmi{checkpoints_every} at \qty{25}{m}, so there are
+fewer checkpoints. Stepping back beside the adjoint run costs a forward step each, so the
+work is $4N - K$ steps of one solver for $N$ steps in segments of $K$. On Marmousi2's
+central part an inversion took \qty{16}{\percent} longer this way, in
+\qty{45}{\percent} less memory, as the research log records in its entry of 2026-11-24.
+
+\begin{figure}[htb]
+  \centering
+  \input{figures/large/timelines.tikz}
+  \caption{The step each run is at as the work goes on, for a gradient of $N$ steps. Up is
+    the forward run (blue), solid when it is run or replayed and dashed when it is stepped
+    back. Down is the adjoint run (orange). Squares are checkpoints, and the wide pale line
+    marks what is kept for the adjoint run. Work is counted in steps of one solver. (a) A
+    replay from four checkpoints. (b) A rebuild from the band in two segments, the last of
+    which needs no checkpoint. Note that the rebuild keeps less but takes more work.}
+  \label{fig:large:timelines}
+\end{figure}
+
+The rebuilt field drifts from the forward field by single-precision round-off, which
+accumulates over a segment. It retraces the run to \vsci{identities/rebuilt_wavefield} of
+each array's peak, and the gradient follows the replayed one to
+\vsci{identities/rebuilt_gradient} (\cref{sec:inversion-checks:adjoint}). An inversion does
+not notice it. Over five iterations on Marmousi2's central part, the rebuilt inversion
+reached the replayed one's model to about $10^{-5}$ of the update.
+
+A Hessian product does notice it. Gauss--Newton products were symmetric to \num{1.5e-6}
+replayed and to \num{1.4e-5} rebuilt, as the research log records in its entry of
+2026-11-27 on the Hessian.
+
+\paragraph{Rebuilt inside a surface.} The surface of \citet{aaker2020gji} records less than
+the band, and its gradient needs the least memory of the three in \cref{fig:large:memory}.
+A surface one node wide cannot stand in for a stencil which reaches $L$ nodes, though.
+At eighth order its gradient is off by up to \num{4e-3} of its largest value
+(\cref{sec:benchmarks:reconstruction}), so we keep it for comparison only.
+
+\paragraph{Where each is used.} \Cref{tab:large:ways} lists what each kind of run does
+today. The rule is that an inversion on one CPU rebuilds, and everything that must give the
+same bits wherever it runs replays. A gradient on a GPU replays too, so the replayed
+segment of \lm{part_checkpoints_segment}~GiB sits on the card. This is why a gradient on
+the whole Marmousi2 model at \qty{25}{m} does not fit a GTX 1080.
+
+\begin{table}[htb]
+  \centering\small
+  \caption{Where the forward field comes from in each kind of run, and why.}
+  \label{tab:large:ways}
+  \begin{tabularx}{\linewidth}{@{}>{\raggedright\arraybackslash}p{3.5cm}
+      >{\raggedright\arraybackslash}p{4.6cm}>{\raggedright\arraybackslash}X@{}}
+    \toprule
+    Run & Forward field & Why \\
+    \midrule
+    \code{gradient} & replayed; \code{--reconstruct} rebuilds, \code{--surface} for comparison
+      & exact by default \\
+    \code{invert} on a CPU & rebuilt (\code{reconstruct = false} replays) & less than half the
+      memory, the same models to $10^{-5}$ of the update \\
+    \code{gradient --gpu}, \code{invert --gpu} & replayed & the replay came first on the GPU,
+      and a rebuild there is being written \\
+    shots on several workers & replayed & every worker's gradient is then the same bits \\
+    Hessian products & replayed, always & the rebuilt field's drift makes them asymmetric \\
+    Hessian entries between nodes & replayed, keeping the chosen nodes & one gradient run,
+      then a Born run per column \\
+    \bottomrule
+  \end{tabularx}
+\end{table}
+
+A rebuild on the GPU is in review as an option for gradients and inversions. The replay
+stays the default there, and Hessian products are left as they are.
+\iflm{card_rebuilt_25}{It keeps the checkpoints and the band on the host. On the card it
+needs \lm{card_rebuilt_25}~GiB at \qty{25}{m}, which fits a GTX 1080
+(\cref{fig:large:memory}).}{%
+% TODO: result. The memory of a rebuilt gradient on a card at 25 m, once the GPU's rebuild
+% is merged and `plan` counts it (memory.gradient.gpu_reconstruct_device).
+\pending{The memory of a rebuilt gradient on a GPU, once the solver plans it.}}
+
+\subsection{Spreading the shots}
+\label{sec:large:shots}
+
+Shots spread over workers make an inversion faster, but not larger. Two GTX 1080s on two
+machines inverted Marmousi2's central part 1.71 times faster than one, with the same models
+bit for bit. Every worker holds the whole model and a gradient run of its own, though, so a
+model which does not fit one worker does not fit two.
+
+The shots of an inversion are independent until their gradients are summed, and
+\cref{sec:numerics:backends} describes how the solver hands them out. A worker receives the
+model when it changes, returns traces, receives their residuals, and returns a gradient in
+double precision. No wavefield crosses the network.
+
+We measured it on five shots of Marmousi2's central part over three iterations. One
+GTX 1080 took 10 minutes and 23 seconds. With the CPU of the same machine as a second
+worker it took 8:11, 1.27 times faster, since the CPU took one shot in five. With a second
+machine's GTX 1080 over \code{ssh} it took 6:04, 1.71 times faster, and a shot there cost
+0.5--\qty{0.8}{s} more. These numbers are from the research log's entry of 2026-11-30.
+
+\subsection{Splitting a model into slabs}
+\label{sec:large:slabs}
+
+A run split into slabs gives the undivided run's files bit for bit, in a prototype that
+steps the slabs as threads on one CPU. It cannot yet split a model over several devices or
+machines. Our estimate is that a split of the \qty{25}{m} grid over the gigabit network
+between our two machines would buy memory but little speed. The copies across the cut would
+take \lm{halo_ms_gigabit_25}~ms a step, against \lm{half_step_ms_25}~ms for a GTX 1080 to
+step its half.
+
+A split cuts the grid into slabs along one axis and gives each slab to a device
+(\cref{fig:large:slabs}). Each device steps its own nodes and keeps copies of its
+neighbours' planes nearest the cut, which its stencils read. These copies are refreshed
+twice a step. The velocities go after their update, the force and the mirror, and the
+stresses after their update, the moment, the sponge and the mirror. Since the copies are
+exact and every node keeps its own arithmetic, a split run gives the undivided run's bits.
+
+\begin{figure}[htb]
+  \centering
+  \input{figures/large/slabs.tikz}
+  \caption{A model split into three slabs along $x$, one a device, seen from above. Each
+    slab keeps copies of its neighbours' planes nearest the cut, and the neighbours refresh
+    them after each half of the step. Below, one cut as each slab holds the planes it
+    needs. Note that the stencil of a derivative at the cut reads $L$ planes on each side,
+    so the two slabs need $2L - 1$ planes of each field between them.}
+  \label{fig:large:slabs}
+\end{figure}
+
+Six fields are differentiated across a cut along $x$, namely the three velocities and the
+stresses $\sigma_{xx}$, $\sigma_{xy}$ and $\sigma_{xz}$. A stencil of half-length $L$ reads
+$L$ planes on one side of a derivative and $L$ on the other. One slab therefore needs $L$
+of its neighbour's planes of a field, and the neighbour needs $L - 1$ of the first slab's.
+The prototype sends $L$ each way, which is simpler. At order \lmi{order} that is
+\lmi{halo_planes} planes of six fields in single precision, or \lmi{halo_bytes_per_node}
+bytes each way for every node of the cut, against \lmi{halo_bytes_least} at the least.
+
+The grid's longest axis has the fewest nodes across it, so we cut along $x$.
+\Cref{tab:large:halo} sets the copies a step against the time a GTX 1080 takes to step half
+the grid. The card's speed is \lm{card_gcells} billion cells a second, the middle of what
+we measured on it. The links are the gigabit network as \code{ssh} carried it and the line
+rates of two faster ones.
+
+\begin{table}[htb]
+  \centering\small
+  \caption{Splitting the grids of \cref{fig:large:memory} into two slabs along $x$: the
+    nodes of the cut, the megabytes sent each way a step, the time a GTX 1080 takes to step
+    one slab, and the time the copies take on three links, all in milliseconds a step.
+    The links carry \qty{100}{MB/s} (gigabit Ethernet through \code{ssh}, measured),
+    \qty{1.25}{GB/s} (\qty{10}{Gbit/s}) and \qty{25}{GB/s} (Slingshot, \qty{200}{Gbit/s}).
+    \source{large/memory}}
+  \label{tab:large:halo}
+  \pgfplotstabletypeset[
+    columns={spacing,cut_nodes,mb_each_way,half_step_ms,gigabit_ms,ten_gigabit_ms,slingshot_ms},
+    columns/spacing/.style={column name={Spacing (m)}, column type={r}},
+    columns/cut_nodes/.style={column name={Cut nodes}, column type={r},
+      fixed, precision=0, 1000 sep={\,}},
+    columns/mb_each_way/.style={column name={MB}, column type={r}, fixed, fixed zerofill, precision=1, 1000 sep={\,}},
+    columns/half_step_ms/.style={column name={Step}, column type={r}, fixed, fixed zerofill, precision=1, 1000 sep={\,}},
+    columns/gigabit_ms/.style={column name={\qty{1}{Gbit/s}}, column type={r}, fixed, fixed zerofill, precision=1, 1000 sep={\,}},
+    columns/ten_gigabit_ms/.style={column name={\qty{10}{Gbit/s}}, column type={r}, fixed, fixed zerofill, precision=2, 1000 sep={\,}},
+    columns/slingshot_ms/.style={column name={Slingshot}, column type={r}, fixed, fixed zerofill, precision=3, 1000 sep={\,}},
+  ]{\data/large/memory/halo.csv}
+\end{table}
+
+The update grows with the volume of a slab and the copies with the area of the cut, so a
+split pays better the larger the grid. At \qty{25}{m} the gigabit link takes longer than
+the step. Two cards would then step \lm{speedup_gigabit_hidden_25} times as fast as one
+if the copies went on during the update, and \lm{speedup_gigabit_after_25} times as fast if
+they waited for it. At \qty{12.5}{m} the step takes longer than the copies, and the split
+would approach twice the speed of one card if the two overlap.
+
+A faster link removes the question. Ten gigabits take \lm{halo_ms_ten_gigabit_25}~ms at
+\qty{25}{m}. Slingshot takes \lm{halo_ms_slingshot_25}~ms, which would hold a card up only
+if it stepped half the grid faster than \lm{slingshot_breakeven_gcells_25} billion cells a
+second. A GTX 1080 steps \lm{card_gcells} billion, and we have not measured a GH200.
+% TODO: result. A GH200's cells a second on layered.toml, once a node is at hand.
+
+Some things besides the copies cross a cut. A slab's medium needs the next slab's first
+plane. A receiver near a cut reads with the whole grid's interpolation weights, and each
+term comes from the slab that holds it. A source must sit $L$ nodes from a cut, and the
+cuts move to keep it so.
+
+The prototype (\code{run --slabs}, in review) splits a forward run on one CPU, each slab a
+solver of its own and a thread. Every file it writes matched the undivided run's bit for
+bit. We tried four examples in 2D and 3D, with and without a free surface, cut into two to
+five slabs. Unit tests also compare every field and the layers' memory after every step.
+They use a rough 3D model with fluid nodes, an explosion and a force, and a 2D model at
+order 12 with \code{surface_slope}.
+
+In one process the split was slower. On \file{examples/layered.toml} the undivided run took
+\qty{13.4}{s} on four threads and three slabs \qty{19.1}{s}, of which the swaps took
+\qty{1.25}{s}. The rest is most likely the slabs' shorter rows, since $x$ is the fastest
+axis of the arrays, but we have not traced it. A cut along $y$ keeps the rows whole, though
+on this box its cut is over three times larger. The research log has the details in its
+entry of 2026-12-10.
+
+The prototype has no snapshots, gradients, GPU or second machine yet. A gradient will add
+one plane of the neighbour's sums for its last step, which takes the sums to the nodes.
+The checkpoints and the band stay with each slab, and the optimiser stays in one
+process.
+
+For the Hessian the split matters most. Its products always replay checkpoints, and the
+planner does not count them yet. By our count at \qty{25}{m}, a Gauss--Newton product needs
+about \qty{23}{GiB} on a card, as much as the replayed gradient, and a full product about
+\qty{48}{GiB}. Neither fits a GTX 1080, while both fit the \qty{96}{GB} of a GH200.
+Checkpoints on two levels, which we have not built, would bring a Gauss--Newton product to
+about \qty{8}{GiB}.
+% TODO: result. Replace the counts by hand with the planner's, once it plans products.

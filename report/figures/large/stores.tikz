@@ -1,0 +1,51 @@
+% What each way of getting the forward field back keeps, on a vertical section of the grid
+% with a free surface on top and absorbing layers on the sides and the bottom: a checkpoint
+% of the whole state every k steps, the band L nodes deep just outside the interior every
+% step, or a closed surface one node wide inside the interior every step.
+\begin{tikzpicture}[x=1cm, y=1cm,
+    lab/.style={font=\footnotesize, inner sep=1.5pt},
+    small/.style={font=\scriptsize, inner sep=1pt},
+    layer/.style={pattern=north east lines, pattern color=black!30},
+    kept/.style={fill=vrblue!70},
+    frame/.style={draw=black!70, line width=0.5pt}]
+  % One panel: \panel{x offset}{title}.
+  \newcommand{\panel}[2]{%
+    \begin{scope}[shift={(#1,0)}]
+      \fill[layer] (0,0) rectangle (4,2.6);
+      \fill[white] (0.45,0.45) rectangle (3.55,2.6);
+      \draw[frame] (0,0) rectangle (4,2.6);
+      \draw[black!50, line width=0.4pt, densely dotted] (0.45,2.6) -- (0.45,0.45) -- (3.55,0.45)
+        -- (3.55,2.6);
+      \draw[black, line width=1.2pt] (0,2.6) -- (4,2.6);
+      \node[lab, above=2pt] at (2,2.6) {#2};
+    \end{scope}}
+  % 1. A checkpoint: everything, now and then.
+  \fill[kept] (0,0) rectangle (4,2.6);
+  \panel{0}{checkpoints}
+  \fill[kept, opacity=0.55] (0,0) rectangle (4,2.6);
+  \node[small, align=center, fill=white, rounded corners=1pt] at (2,1.45)
+    {the whole state,\\ every $k$ steps};
+  % 2. The band: what the interior's stencils read from the layers, every step.
+  \panel{4.6}{band}
+  \begin{scope}[shift={(4.6,0)}]
+    \fill[kept] (0.2,0.2) rectangle (3.8,2.6);
+    \fill[white] (0.45,0.45) rectangle (3.55,2.6);
+    \draw[black, line width=1.2pt] (0,2.6) -- (4,2.6);
+    \draw[black!50, line width=0.4pt, densely dotted] (0.45,2.6) -- (0.45,0.45) -- (3.55,0.45)
+      -- (3.55,2.6);
+    \node[small, align=center] at (2,1.45) {stepped back\\ from the last state};
+    \draw[black!60, line width=0.4pt] (3.8,0.32) -- (4.25,-0.15)
+      node[small, anchor=north west, align=left] {$L$ nodes deep,\\ every step};
+  \end{scope}
+  % 3. The surface: one node wide, inside the interior, every step.
+  \panel{9.2}{surface}
+  \begin{scope}[shift={(9.2,0)}]
+    \draw[vrblue, line width=1.6pt] (0.85,0.85) rectangle (3.15,2.3);
+    \node[small, align=center] at (2,1.55) {rebuilt\\ approximately};
+    \draw[black!60, line width=0.4pt] (3.15,0.95) -- (4.25,-0.15)
+      node[small, anchor=north west, align=left] {one node wide,\\ every step};
+  \end{scope}
+  % Shared notes under the panels.
+  \node[small, anchor=north west, align=left] at (0,-0.15)
+    {hatched: absorbing layers;\\ bold: the free surface};
+\end{tikzpicture}
