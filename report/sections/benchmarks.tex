@@ -1062,11 +1062,11 @@ traces against that test's reference only as figures, so the table has no row fo
   \label{tab:benchmarks:loh1-published}
 \end{table}
 
-The comparison is not like for like, and we say where. LOH.3 has attenuation, which the
-solver does not model. The first four rows therefore also contain the error of how each
-code handles attenuation. The published numbers may also differ from ours in the frequency
-band of the misfit, in the number of frequencies, and in how the reference was filtered.
-We could not check these.
+The comparison is not like for like, and we say where. LOH.3 has attenuation, and LOH.1,
+which we ran here, has none. The first four rows therefore also contain the error of how
+each code handles attenuation. The published numbers may also differ from ours in the
+frequency band of the misfit, in the number of frequencies, and in how the reference was
+filtered. We could not check these.
 
 With these caveats, the solver's mean misfits on the \qty{100}{m} grid are below those of
 the four codes of the exercise. They are \loh{narrow100_em_mean}\% against 16--32\% for
@@ -1255,7 +1255,8 @@ than the window that is compared. The inversions follow the same pattern as the 
 ones only on the hard seabed that those studies use.
 
 Three comparisons remain to be made. SW4 is a finite-difference code like ours, and we
-have not run a code of another kind, e.g.\ the spectral elements of SPECFEM3D. We have not
-run the tests of the exercise that need attenuation, which the solver does not model.
+have not run a code of another kind, e.g.\ the spectral elements of SPECFEM3D. The tests
+of the exercise that need attenuation are not among this report's experiments, since the
+solver's attenuation is newer than they are.
 Lastly, the inversion has not been run at the frequencies and on the hard seabed of the
 published Marmousi2 studies.
