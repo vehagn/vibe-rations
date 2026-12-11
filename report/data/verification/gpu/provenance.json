@@ -2,11 +2,11 @@
   "experiment": "verification/gpu",
   "title": "Runs, a gradient, an inversion and the Hessian on an NVIDIA GPU, through CUDA and OpenCL, against the CPU's, bit for bit",
   "tier": "heavy",
-  "commit": "f757c6414b58490b34538c65b29fbe253e924cd3",
-  "commit_date": "2026-12-08T21:33:14Z",
+  "commit": "44bcb472bac6017e8b0c5bf5b6924d57e24c0286",
+  "commit_date": "2026-12-11T05:22:32Z",
   "dirty": [],
   "sources": {
-    "src": "65dfce8050e2c3e2a2ee1c7d4735f98debd7d6e1",
+    "src": "e65400d75cfe1ba46df99e16e243faf6fa638222",
     "Cargo.toml": "307e23b4093af45778f8ba69e33869396e5109b1",
     "Cargo.lock": "8ec51d1243e77ce8abcd16b1e3cc085655bd8f4e",
     "rust-toolchain.toml": "16b999867609bbdf6a9de66fae29f9460fc9ec8b",
@@ -18,7 +18,7 @@
     "report/experiments/usage/inversion": "45298b8279073443ac17ec8ec0bfbfcb17bcbe07",
     "report/reportlib": "33025e56347e91e721448b667d40a67e87b3cabf"
   },
-  "date": "2026-12-09T19:06:10Z",
+  "date": "2026-12-11T20:57:03Z",
   "machine": {
     "label": "gauss",
     "cpu": "Intel(R) Xeon(R) CPU E5-1650 v3 @ 3.50GHz",
@@ -31,39 +31,39 @@
   "commands": [
     {
       "run": "vibe-rations run examples/explosion.toml --out report/build/raw/verification/gpu/explosion-cpu --quiet",
-      "seconds": 31.1
+      "seconds": 4.2
     },
     {
       "run": "vibe-rations run examples/explosion.toml --out report/build/raw/verification/gpu/explosion-cuda --quiet --gpu=cuda",
-      "seconds": 2.6
+      "seconds": 1.9
     },
     {
       "run": "vibe-rations run examples/explosion.toml --out report/build/raw/verification/gpu/explosion-opencl --quiet --gpu=opencl",
-      "seconds": 1.8
+      "seconds": 1.3
     },
     {
       "run": "vibe-rations run examples/layered.toml --out report/build/raw/verification/gpu/layered-cpu --quiet",
-      "seconds": 171.5
+      "seconds": 20.7
     },
     {
       "run": "vibe-rations run examples/layered.toml --out report/build/raw/verification/gpu/layered-cuda --quiet --gpu=cuda",
-      "seconds": 6.6
+      "seconds": 5.9
     },
     {
       "run": "vibe-rations run examples/layered.toml --out report/build/raw/verification/gpu/layered-opencl --quiet --gpu=opencl",
-      "seconds": 5.8
+      "seconds": 5.3
     },
     {
       "run": "vibe-rations run report/experiments/usage/plane/explosion.toml --out report/build/raw/verification/gpu/plane-cpu --quiet",
-      "seconds": 0.3
+      "seconds": 0.2
     },
     {
       "run": "vibe-rations run report/experiments/usage/plane/explosion.toml --out report/build/raw/verification/gpu/plane-cuda --quiet --gpu=cuda",
-      "seconds": 1.0
+      "seconds": 0.6
     },
     {
       "run": "vibe-rations run report/experiments/usage/plane/explosion.toml --out report/build/raw/verification/gpu/plane-opencl --quiet --gpu=opencl",
-      "seconds": 0.5
+      "seconds": 0.3
     },
     {
       "run": "python3 report/experiments/verification/gpu.py configs report/build/raw/verification/gpu",
@@ -71,48 +71,48 @@
     },
     {
       "run": "vibe-rations run report/build/raw/verification/gpu/truth.toml --out report/build/raw/verification/gpu/observed --quiet",
-      "seconds": 127.5
+      "seconds": 16.0
     },
     {
       "run": "vibe-rations gradient report/build/raw/verification/gpu/start.toml --observed report/build/raw/verification/gpu/observed --out report/build/raw/verification/gpu/gradient-cpu",
-      "seconds": 470.8
+      "seconds": 70.8
     },
     {
       "run": "vibe-rations gradient report/build/raw/verification/gpu/start.toml --observed report/build/raw/verification/gpu/observed --out report/build/raw/verification/gpu/gradient-cuda --gpu=cuda",
-      "seconds": 17.1
+      "seconds": 16.4
     },
     {
       "run": "vibe-rations gradient report/build/raw/verification/gpu/start.toml --observed report/build/raw/verification/gpu/observed --out report/build/raw/verification/gpu/gradient-opencl --gpu=opencl",
-      "seconds": 16.9
+      "seconds": 15.2
     },
     {
       "run": "vibe-rations run --shots report/build/raw/verification/gpu/truth.toml --out report/build/raw/verification/gpu/shots --quiet",
-      "seconds": 251.7
+      "seconds": 32.9
     },
     {
       "run": "vibe-rations invert report/build/raw/verification/gpu/start.toml --out report/build/raw/verification/gpu/inversion-cpu",
-      "seconds": 6463.2
+      "seconds": 1064.8
     },
     {
       "run": "vibe-rations invert report/build/raw/verification/gpu/start.toml --out report/build/raw/verification/gpu/inversion-cuda --gpu=cuda",
-      "seconds": 244.0,
+      "seconds": 237.0,
       "output": "invert_gpu.txt"
     },
     {
       "run": "vibe-rations invert report/build/raw/verification/gpu/start.toml --out report/build/raw/verification/gpu/inversion-opencl --gpu=opencl",
-      "seconds": 243.7,
+      "seconds": 220.3,
       "output": "invert_opencl.txt"
     },
     {
       "run": "python3 report/experiments/verification/gpu.py tests report/build/raw/verification/gpu report/data/verification/gpu",
-      "seconds": 43.5
+      "seconds": 32.7
     },
     {
       "run": "python3 report/experiments/verification/gpu.py compare report/build/raw/verification/gpu report/data/verification/gpu",
-      "seconds": 0.6
+      "seconds": 0.4
     }
   ],
-  "seconds": 8100.3,
+  "seconds": 1747.0,
   "files": {
     "hashes.csv": {
       "bytes": 1473,
@@ -132,7 +132,7 @@
     },
     "tests.csv": {
       "bytes": 609,
-      "sha256": "97c85e849aff974cd72f3ad56c96d2edcfcced309985a40570ece3ad6925e7db"
+      "sha256": "2eb5dd012f18e0de168d75ece3f70b1df0d7f0abf6457700f47ab1f820664a2f"
     },
     "values.json": {
       "bytes": 1069,
