@@ -2,23 +2,23 @@
   "experiment": "hessian/posterior-marmousi2",
   "title": "Local error bars from the Hessian: Marmousi2",
   "tier": "heavy",
-  "commit": "be8efb0a2dca6e027c1d2e8f1bec03a022127892",
-  "commit_date": "2026-12-05T10:33:37Z",
+  "commit": "851e82ba70c11f6cb01ad3b70ab65d3c79b98faa",
+  "commit_date": "2026-12-08T22:13:57Z",
   "dirty": [],
   "sources": {
-    "src": "31b15eb1ef9df0ae6ad8f2a1042b7ef014d70e04",
-    "Cargo.toml": "4999ecbdc9f0eeb6dcac0f520f43b674fa1638a1",
+    "src": "65dfce8050e2c3e2a2ee1c7d4735f98debd7d6e1",
+    "Cargo.toml": "307e23b4093af45778f8ba69e33869396e5109b1",
     "Cargo.lock": "8ec51d1243e77ce8abcd16b1e3cc085655bd8f4e",
     "rust-toolchain.toml": "16b999867609bbdf6a9de66fae29f9460fc9ec8b",
-    "report/experiments/hessian/posterior-marmousi2.toml": "972589acbc0a999f1d827df749adb6a555af985d",
-    "tests/section_posterior.rs": "556137f7276a4ea389765654dcebddc5cbd2936e",
-    "tests/posterior": "b5c3331f0bbc88300d051aff8f07f5cda8183283",
-    "report/experiments/hessian/section_posterior.py": "579ba43765d43516c5377c940f02892def49108e",
+    "report/experiments/hessian/posterior-marmousi2.toml": "3b015ca3059e453e1a6dfcdccdc8858b37e1f3b7",
+    "studies/section_posterior.rs": "2263f98e9dc696efd46557fa2065231aa64a81d7",
+    "studies/posterior": "2056c42a421ee33e8e06e7db3118ad98ac722a3e",
+    "report/experiments/hessian/section_posterior.py": "d6eee5fca734a883eeec93f768796406b42ed2a2",
     "report/reportlib": "33025e56347e91e721448b667d40a67e87b3cabf",
     "examples/marmousi2/central-true.toml": "5abebd3d355aed415a417905fcd6f874dbc2fe91",
-    "examples/marmousi2/convert.sh": "1dde320d56567b868a4324446d8036944c04d4cd"
+    "examples/marmousi2/convert.sh": "69ac9c358e39377d37d7db85f19b2c58d1f12403"
   },
-  "date": "2026-12-06T06:29:23Z",
+  "date": "2026-12-11T01:30:11Z",
   "machine": {
     "label": "gauss",
     "cpu": "Intel(R) Xeon(R) CPU E5-1650 v3 @ 3.50GHz",
@@ -31,14 +31,14 @@
   "commands": [
     {
       "run": "python3 report/experiments/hessian/section_posterior.py run report/build/raw/hessian/posterior-marmousi2 marmousi2 0",
-      "seconds": 45234.2
+      "seconds": 45662.8
     },
     {
       "run": "python3 report/experiments/hessian/section_posterior.py reduce report/build/raw/hessian/posterior-marmousi2 report/data/hessian/posterior-marmousi2 marmousi2",
       "seconds": 0.6
     }
   ],
-  "seconds": 45234.8,
+  "seconds": 45663.4,
   "files": {
     "corr-1500-0-vp-rho.png": {
       "bytes": 1145,
@@ -221,8 +221,8 @@
       "sha256": "aeffe840f1d050e25492e5fa9c5af0ac55ade0efd512e989569d3c9ca57b03b3"
     },
     "values.json": {
-      "bytes": 22248,
-      "sha256": "5790d1c4298c270dc23529d8bc9c041105bbe05c80f19cc148a0669cdba51186"
+      "bytes": 22247,
+      "sha256": "13e6e0c7108ba072100680dadca404a6d6758fa3d7959d3c4c3167e4a2cda1cd"
     }
   }
 }

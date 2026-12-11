@@ -2,20 +2,20 @@
   "experiment": "theory/contributions",
   "title": "What the gradient and the Hessian's two parts contribute, with eight shots",
   "tier": "quick",
-  "commit": "9ddd73e97dafdff2e4d4181f266e78cc9a9bcd83",
-  "commit_date": "2026-12-05T05:34:39+01:00",
+  "commit": "2160e4b0be4d9c1a26a18558053b2ccc26a675a9",
+  "commit_date": "2026-12-08T22:03:52Z",
   "dirty": [],
   "sources": {
-    "src": "31b15eb1ef9df0ae6ad8f2a1042b7ef014d70e04",
-    "Cargo.toml": "4999ecbdc9f0eeb6dcac0f520f43b674fa1638a1",
+    "src": "65dfce8050e2c3e2a2ee1c7d4735f98debd7d6e1",
+    "Cargo.toml": "307e23b4093af45778f8ba69e33869396e5109b1",
     "Cargo.lock": "8ec51d1243e77ce8abcd16b1e3cc085655bd8f4e",
     "rust-toolchain.toml": "16b999867609bbdf6a9de66fae29f9460fc9ec8b",
-    "report/experiments/theory/contributions.py": "be4146c67b295bebfb02a13c6d5e921bb812bc50",
-    "report/experiments/theory/contributions.toml": "64875071f29518b2b2e4711b2382e48cd93780f4",
-    "tests/report_contributions.rs": "1d88aa5121139aaa6c5d0d266669c9e659feb36e",
+    "report/experiments/theory/contributions.py": "aed77283fe1b0c31c185e32b07f4f3b2ac3d7624",
+    "report/experiments/theory/contributions.toml": "c265314ff2a0b3b5186e9c6d6e6783afeeab4a70",
+    "studies/report_contributions.rs": "d31b3e2d41e68c4ca132fd0ee560276237ab65b2",
     "report/reportlib": "33025e56347e91e721448b667d40a67e87b3cabf"
   },
-  "date": "2026-12-05T05:26:28Z",
+  "date": "2026-12-08T22:15:01Z",
   "machine": {
     "label": "gauss",
     "cpu": "Intel(R) Xeon(R) CPU E5-1650 v3 @ 3.50GHz",
@@ -28,14 +28,14 @@
   "commands": [
     {
       "run": "cargo test --release --test report_contributions contributions -- --ignored --exact --nocapture",
-      "seconds": 379.8
+      "seconds": 388.3
     },
     {
       "run": "python3 report/experiments/theory/contributions.py report/build/raw/theory/contributions report/data/theory/contributions",
       "seconds": 0.4
     }
   ],
-  "seconds": 380.2,
+  "seconds": 388.7,
   "files": {
     "gauss_newton_inside.png": {
       "bytes": 11994,

@@ -2,21 +2,21 @@
   "experiment": "verification/kernels",
   "title": "The gradient against the exact kernels of a full space, by grid spacing",
   "tier": "study",
-  "commit": "9ddd73e97dafdff2e4d4181f266e78cc9a9bcd83",
-  "commit_date": "2026-12-05T05:34:39+01:00",
+  "commit": "851e82ba70c11f6cb01ad3b70ab65d3c79b98faa",
+  "commit_date": "2026-12-08T22:13:57Z",
   "dirty": [],
   "sources": {
-    "src": "31b15eb1ef9df0ae6ad8f2a1042b7ef014d70e04",
-    "Cargo.toml": "4999ecbdc9f0eeb6dcac0f520f43b674fa1638a1",
+    "src": "65dfce8050e2c3e2a2ee1c7d4735f98debd7d6e1",
+    "Cargo.toml": "307e23b4093af45778f8ba69e33869396e5109b1",
     "Cargo.lock": "8ec51d1243e77ce8abcd16b1e3cc085655bd8f4e",
     "rust-toolchain.toml": "16b999867609bbdf6a9de66fae29f9460fc9ec8b",
-    "report/experiments/verification/kernels.py": "1ba50984aded50292f0a3400d8cd8e1902b04070",
-    "report/experiments/verification/kernels.toml": "ae36fbc8ca8de26d50a522ff9fe8b791304014fa",
-    "tests/gradient_accuracy.rs": "6bd2db40740b331eeb18294ffdfc04aed244f33f",
-    "tests/common": "6fb0a911d5c7ed727a3ad4a295a56863a236464d",
+    "report/experiments/verification/kernels.py": "585b83e083a8c0f83c7c1143498b5808548d562a",
+    "report/experiments/verification/kernels.toml": "c7f10b2a5e32ad271c971ac6b2113f459f6dce85",
+    "studies/gradient_accuracy.rs": "bd10b2c2b57c7d3cad536c4a25f0bb44ee8f0a9d",
+    "tests/common": "33a09c644d669345a5c6242af9fa30ed38b4586e",
     "report/reportlib": "33025e56347e91e721448b667d40a67e87b3cabf"
   },
-  "date": "2026-12-05T06:06:21Z",
+  "date": "2026-12-09T00:13:33Z",
   "machine": {
     "label": "gauss",
     "cpu": "Intel(R) Xeon(R) CPU E5-1650 v3 @ 3.50GHz",
@@ -29,14 +29,14 @@
   "commands": [
     {
       "run": "cargo test --release --test gradient_accuracy by_grid_spacing -- --ignored --exact --nocapture --test-threads 1",
-      "seconds": 1003.3
+      "seconds": 1250.7
     },
     {
       "run": "python3 report/experiments/verification/kernels.py report/build/raw/verification/kernels report/data/verification/kernels",
-      "seconds": 3.6
+      "seconds": 3.9
     }
   ],
-  "seconds": 1006.9,
+  "seconds": 1254.6,
   "files": {
     "kernels-across-P.csv": {
       "bytes": 1715,

@@ -369,6 +369,36 @@ impl Plan {
             + readings
     }
 
+    /// Bytes a gradient run on a GPU (`gradient --gpu`, [`crate::cuda::gradient`]) of
+    /// `sources` sources holds on the device, at its peak, the adjoint's backward pass: the
+    /// forward run as [`Plan::gpu_bytes`] counts it, the adjoint run's solver as well (its
+    /// sources the receivers' residuals, a value per step and recorded trace, and no
+    /// readings), the forward and adjoint strains, a segment's velocities replayed from a
+    /// checkpoint every [`checkpoint_interval`] steps (one copy more than the steps, as on the
+    /// CPU), the correlation sums and the illumination in double precision, and the pressure
+    /// residuals where pressure is recorded. The checkpoints stay on the host. Not the
+    /// operators' weights, as for a forward run. The tests count it byte for byte against
+    /// the GPU's kernels run by the CPU ([`crate::cuda::Host`]); what a real card adds on top
+    /// (the driver's context, the compiled kernels, its rounding of each allocation) and what
+    /// it reports free can't be tested without one.
+    pub fn gpu_gradient_bytes(&self, sources: usize) -> u64 {
+        let padded = self.padded_nodes();
+        let [_, ny, nz] = self.grid.n.map(|n| n as u64);
+        let layers: u64 = self.layer_nodes.iter().map(|&n| n as u64).sum();
+        let every = checkpoint_interval(self.steps, None) as u64;
+        let adjoint = 4
+            * (17 * padded
+                + self.psi()
+                + 6 * layers
+                + self.sponge_factors()
+                + self.traces as u64 * self.steps as u64
+                + (ny * nz).max(4));
+        let correlations =
+            4 * (12 + 3 * (every + 1)) * padded + 8 * 8 * padded + 8 * self.interior_nodes();
+        let pressure = 4 * self.pressure_traces as u64 * self.samples as u64;
+        self.gpu_bytes(sources) + adjoint + correlations + pressure
+    }
+
     /// The band a step back reads ([`Band`]), counted.
     pub fn band(&self) -> BandSize {
         Band::size(&self.interior, self.free_surface, self.grid.halos())
@@ -713,6 +743,10 @@ pub struct Gradients {
     pub surface: Option<Memory>,
     /// Why `--surface` is refused, where it is: the run's words.
     pub surface_refused: Option<String>,
+    /// `gradient --gpu`: bytes on the GPU ([`Plan::gpu_gradient_bytes`]), which replays
+    /// checkpoints (it takes neither `--reconstruct` nor `--surface`); the checkpoints are the
+    /// host's.
+    pub gpu_device: u64,
 }
 
 /// An inversion's memory ([`estimate_inversion`]) and size.
@@ -738,6 +772,11 @@ pub struct Inversions {
     pub hessian_probes: usize,
     /// The inverted parameters at their free nodes.
     pub unknowns: u64,
+    /// `invert --gpu`: bytes on the GPU, the most a shot's gradient run holds there
+    /// ([`Plan::gpu_gradient_bytes`] with one source), whatever `reconstruct` says, since a
+    /// card replays checkpoints. Each run (a shot's gradient, its Hessian probes' gradients, a
+    /// line search's forward run, which holds less) opens the card afresh, one at a time.
+    pub gpu_device: u64,
 }
 
 /// What a planned run writes, in bytes.
@@ -810,6 +849,7 @@ pub fn preview(cfg: &Config, files: Files) -> Result<Preview> {
         reconstruct: plan.reconstruction_memory(None),
         surface_refused: surface.as_ref().err().map(|e| format!("{e:#}")),
         surface: surface.ok(),
+        gpu_device: plan.gpu_gradient_bytes(cfg.sources.len()),
     };
     // Planned apart: an [inversion] that `invert` would refuse leaves the run, which takes no
     // notice of it, planned, and says why.
@@ -906,6 +946,8 @@ fn inversions(
         receiver_runs: preconditioned(settings.receiver_runs),
         hessian_probes: preconditioned(settings.hessian_probes),
         unknowns: unknowns(cfg, &grid, settings),
+        // Every shot runs with the time step they all set, as `inversion_memory` plans it.
+        gpu_device: Plan::new(&cfg.shot(0)?, grid, timing.steps)?.gpu_gradient_bytes(1),
     })
 }
 
@@ -1010,7 +1052,11 @@ impl Preview {
             };
             rows.push((
                 now.peak,
-                format!("invert ({} shot(s), {} iterations)", i.shots, i.iterations),
+                format!(
+                    "invert ({}, {})",
+                    counted(i.shots, "shot", "shots"),
+                    counted(i.iterations, "iteration", "iterations")
+                ),
             ));
             rows.push((
                 other.peak,
@@ -1036,6 +1082,18 @@ impl Preview {
             "        {:>10}  run --gpu: on the GPU, at most",
             human(m.gpu_device)
         );
+        let _ = writeln!(
+            s,
+            "        {:>10}  gradient --gpu: on the GPU, at most",
+            human(g.gpu_device)
+        );
+        if let Some(i) = &m.invert {
+            let _ = writeln!(
+                s,
+                "        {:>10}  invert --gpu: on the GPU, a shot at a time, at most",
+                human(i.gpu_device)
+            );
+        }
         if let Some(a) = available {
             let _ = writeln!(s, "        {:>10}  available now", human(a));
         }
@@ -1287,6 +1345,11 @@ fn count(n: u64) -> String {
         s.push(c);
     }
     s
+}
+
+/// `n` and the word for that many, for people: "1 shot", "5 shots".
+pub fn counted(n: usize, one: &str, many: &str) -> String {
+    format!("{n} {}", if n == 1 { one } else { many })
 }
 
 /// Bytes for people: B, KiB, MiB or GiB.
@@ -2034,6 +2097,7 @@ mod tests {
         assert_eq!(p.nodes.interior, (side as u64).pow(3));
         assert!(p.memory.gradient.checkpoints.peak > p.memory.run.peak);
         assert!(p.memory.gpu_device > 4 * 17 * p.nodes.padded);
+        assert!(p.memory.gradient.gpu_device > 2 * p.memory.gpu_device);
     }
 
     /// What a run writes is what the plan says: exactly, for its traces and `.npy` snapshots;
@@ -2135,7 +2199,7 @@ mod tests {
             "run --shots",
             "gradient --reconstruct",
             "gradient --surface",
-            "invert (2 shot(s), 10 iterations)",
+            "invert (2 shots, 10 iterations)",
             "invert with reconstruct = false",
             "run --gpu",
             "available now",
@@ -2153,6 +2217,16 @@ mod tests {
         assert!(!line("  run").contains("more than"), "{s}");
         assert!(line("  gradient").contains("more than is available"), "{s}");
         assert!(!p.summary(None).contains("available"));
+        // One shot, one iteration: counted in words, not "(s)".
+        let second = text.rfind("[[source]]").unwrap()..text.find("[receivers]").unwrap();
+        let mut one = text.replace("observed = \"o\"", "observed = \"o\"\niterations = 1");
+        one.replace_range(second, "");
+        let one = Config::from_toml(&one).unwrap();
+        assert_eq!(one.sources.len(), 1);
+        let s = preview(&one, Files::Dir(Path::new(".")))
+            .unwrap()
+            .summary(None);
+        assert!(s.contains("invert (1 shot, 1 iteration)"), "{s}");
     }
 
     #[test]

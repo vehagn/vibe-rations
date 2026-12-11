@@ -59,11 +59,12 @@ count = 5
 test("the threaded page sets up a run just under its limit, and refuses one just over it", SLOW, () =>
   lib.withPage(browser, server.url, "limit", { expectError: true }, async (page) => {
     await lib.waitReady(page);
-    assert.notEqual(await page.textContent("#stat-threads"), "1", "the page runs one thread");
     let mark = await lib.statusMark(page);
     await lib.applyConfig(page, sized(399));
     await page.waitForFunction(() => /^Memory: 3\.87 GiB of the browser's 3\.88 GiB$/.test(document.querySelector("#memory summary").textContent));
     await lib.waitStatus(page, "Ready to run", { since: mark, timeout: 300_000 });
+    // A run this large has the threaded build (the first example, a small one, had not).
+    assert.doesNotMatch(await page.textContent("#stat-threads"), /^1\b/, "the page runs one thread");
     assert.match(await page.textContent("#info"), /399 × 400 × 303 nodes/);
     await page.click("#tab-run");
     await page.click("#run");

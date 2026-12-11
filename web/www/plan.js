@@ -24,15 +24,18 @@ const GIB = 2 ** 30;
 const GPU_MEMORY = 8 * GIB;
 
 /// Where the steps run, as the select offers them: the command builder's target, and the
-/// machine profile that times it until another is chosen.
+/// machine profiles that time it until another is chosen, on its CPU and on its GPU (the dev
+/// container sees none).
 const TARGETS = {
-  here: { target: { kind: "here" }, profile: "workstation" },
-  mac: { target: { kind: "mac" }, profile: "apple-laptop" },
-  devcontainer: { target: { kind: "devcontainer" }, profile: "devcontainer" },
-  server: { target: { kind: "server" }, profile: "workstation", host: true },
-  ssh: { target: { kind: "ssh" }, profile: "workstation", host: true },
-  "ssh-gpu": { target: { kind: "ssh", gpu: true }, profile: "gpu", host: true },
+  here: { target: { kind: "here" }, profile: "workstation", gpu: "gpu" },
+  mac: { target: { kind: "mac" }, profile: "apple-laptop", gpu: "apple-gpu" },
+  devcontainer: { target: { kind: "devcontainer" }, profile: "devcontainer", gpu: null },
+  server: { target: { kind: "server" }, profile: "workstation", gpu: "gpu", host: true },
+  ssh: { target: { kind: "ssh" }, profile: "workstation", gpu: "gpu", host: true },
 };
+
+/// How the runs reach a GPU, as the select offers them: commands()'s target.gpu.
+const GPUS = ["none", "auto", "cuda", "opencl"];
 
 /// The ways to run it, as the select offers them: commands()'s and estimateTime()'s mode.
 const MODES = {
@@ -69,11 +72,14 @@ export function initPlan(h) {
   measured = profiles();
   fillProfiles();
   const saved = read(CHOICES_KEY) ?? {};
-  // A page served by `vibe-rations serve` plans for that server unless told otherwise.
-  const target = saved.target in TARGETS ? saved.target : hooks.server() ? "server" : "here";
+  // A page served by `vibe-rations serve` plans for that server unless told otherwise; "Over
+  // SSH, on a GPU", as an earlier page offered it, is SSH with any GPU.
+  const target = saved.target === "ssh-gpu" ? "ssh" : saved.target in TARGETS ? saved.target : hooks.server() ? "server" : "here";
   $("#plan-target").value = target;
+  $("#plan-gpu").value = GPUS.includes(saved.gpu) ? saved.gpu : saved.target === "ssh-gpu" ? "auto" : "none";
+  $("#plan-cpu").checked = Boolean(saved.cpu);
   $("#plan-mode").value = saved.mode in MODES ? saved.mode : "run";
-  $("#plan-profile").value = [...$("#plan-profile").options].some((o) => o.value === saved.profile) ? saved.profile : TARGETS[target].profile;
+  $("#plan-profile").value = [...$("#plan-profile").options].some((o) => o.value === saved.profile) ? saved.profile : placeProfile();
   $("#plan-threads").value = saved.threads ?? "";
   $("#plan-out").value = saved.out ?? "";
   $("#plan-observed").value = saved.observed ?? "";
@@ -85,12 +91,14 @@ export function initPlan(h) {
   } catch {}
   $("#command-target").value = host ?? "";
 
-  $("#plan-target").addEventListener("change", (e) => {
-    // A machine of the kind the place is, until another is chosen.
-    $("#plan-profile").value = TARGETS[e.target.value].profile;
-    changed();
-  });
-  for (const id of ["#plan-mode", "#plan-profile", "#plan-quiet", "#plan-awake"]) $(id).addEventListener("change", changed);
+  for (const id of ["#plan-target", "#plan-gpu"]) {
+    $(id).addEventListener("change", () => {
+      // A machine of the kind the place and its GPU are, until another is chosen.
+      $("#plan-profile").value = placeProfile();
+      changed();
+    });
+  }
+  for (const id of ["#plan-mode", "#plan-profile", "#plan-quiet", "#plan-awake", "#plan-cpu"]) $(id).addEventListener("change", changed);
   for (const id of ["#plan-threads", "#plan-out", "#plan-observed", "#command-file"]) $(id).addEventListener("input", changed);
   $("#command-target").addEventListener("input", (e) => {
     try {
@@ -118,6 +126,8 @@ function changed() {
   write(CHOICES_KEY, {
     mode: $("#plan-mode").value,
     target: $("#plan-target").value,
+    gpu: $("#plan-gpu").value,
+    cpu: $("#plan-cpu").checked,
     profile: $("#plan-profile").value,
     threads: $("#plan-threads").value,
     out: $("#plan-out").value,
@@ -183,7 +193,7 @@ function browserProfile() {
     return {
       ...cited,
       id: "this-browser",
-      name: `This browser, ${threadsText}, not measured yet`,
+      name: `This browser, ${threadsText} (not timed)`,
       source: `not measured here yet: timed as the README's ${cited.name.replace(/^Browser, /, "browser on ")}, ${cited.speed[0]} Mcell/s`,
       measured: false,
     };
@@ -197,7 +207,7 @@ function browserProfile() {
     speed: [Math.min(...speeds), Math.max(...speeds)],
     order,
     cores: threads,
-    source: `measured on this page: ${speeds.length} run(s) at order ${order}`,
+    source: `measured on this page: ${speeds.length} run${speeds.length === 1 ? "" : "s"} at order ${order}`,
     measured: true,
   };
 }
@@ -213,6 +223,24 @@ function fillProfiles() {
   select.replaceChildren(...offered.map((p) => el("option", { value: p.id, textContent: p.name })));
   select.value = chosen;
   if (!chosen || select.value !== chosen) select.value = "workstation";
+}
+
+/// The place chosen, as TARGETS has it.
+const place = () => TARGETS[$("#plan-target").value] ?? TARGETS.here;
+
+/// The GPU chosen, as commands() takes it: "none" where the place has none.
+const gpu = () => (place().gpu ? $("#plan-gpu").value : "none");
+
+/// Whether the GPU chosen takes an inversion's shots, so that the CPU can take some beside it
+/// (a Mac's makes no gradients).
+const cpuBeside = () => gpu() !== "none" && place().target.kind !== "mac";
+
+/// The machine that times the place and GPU chosen, until another is chosen: the place's, or
+/// its GPU's (a Mac's reached through OpenCL, not CUDA).
+function placeProfile() {
+  const p = place();
+  const g = gpu();
+  return g === "none" || (p.target.kind === "mac" && g === "cuda") ? p.profile : p.gpu;
 }
 
 /// The profile chosen.
@@ -232,17 +260,18 @@ function mode() {
     return { ...chosen, ...(observed ? { observed } : {}), balance: hooks.balance() };
   }
   const inversion = hooks.inversion();
-  return inversion?.observed ? { ...chosen, observed: inversion.observed } : chosen;
+  const invert = { ...chosen, cpu: cpuBeside() && $("#plan-cpu").checked };
+  return inversion?.observed ? { ...invert, observed: inversion.observed } : invert;
 }
 
 /// The place chosen, as commands() takes it: with the machine typed, and the profile's memory
 /// and cores, so that the steps warn of more than it has.
 function target() {
-  const { target: t } = TARGETS[$("#plan-target").value] ?? TARGETS.here;
+  const { target: t } = place();
   const p = profile();
   const typed = $("#command-target").value.trim();
   const host = typed || (t.kind === "server" && hooks.server() ? location.origin : null);
-  return { ...t, host, ram: p.ram ?? null, cores: p.cores ?? null, gpu_memory: p.gpu_memory ?? null };
+  return { ...t, gpu: gpu(), host, ram: p.ram ?? null, cores: p.cores ?? null, gpu_memory: p.gpu_memory ?? null };
 }
 
 /// The plan of the configuration as it is now ({text, plan} or {text, error}), or null while
@@ -289,10 +318,12 @@ export function refreshPlan() {
   // This browser's name says its threads, which the solver gives once it is ready.
   fillProfiles();
   offerModes(plan);
-  const place = TARGETS[$("#plan-target").value] ?? TARGETS.here;
-  $("#plan-host-field").hidden = !place.host;
-  $("#command-target").placeholder = place.target.kind === "server" ? "user@host, or the server's URL" : "user@host";
-  $("#plan-awake-field").hidden = place.target.kind !== "mac";
+  const where = place();
+  $("#plan-host-field").hidden = !where.host;
+  $("#command-target").placeholder = where.target.kind === "server" ? "user@host, or the server's URL" : "user@host";
+  $("#plan-awake-field").hidden = where.target.kind !== "mac";
+  $("#plan-gpu-field").hidden = !where.gpu;
+  $("#plan-cpu-field").hidden = !(cpuBeside() && $("#plan-mode").value === "invert");
   $("#plan-observed-field").hidden = MODES[$("#plan-mode").value]?.kind !== "gradient";
 
   $("#plan-error").hidden = !planned?.error || pending;
@@ -304,9 +335,9 @@ export function refreshPlan() {
   $("#plan-warnings").replaceChildren(...warnings.map((w) => el("li", { textContent: w })));
   if (plan) {
     showAccuracy(plan);
-    showMemoryBars(plan, place.target);
+    showMemoryBars(plan, where.target);
     showTime(plan);
-    showDisk(plan, place.target.kind);
+    showDisk(plan, where.target.kind);
   }
   showSteps(now?.plan ?? null);
   showFwiSteps();
@@ -369,9 +400,24 @@ function need(p, m = mode()) {
   return i ? (i.reconstructs ? i.reconstruct.peak : i.checkpoints.peak) : null;
 }
 
+/// What the way chosen holds on a GPU at `kind` of place, {need, note}, or null where no GPU
+/// there takes it: the dev container has none, a Mac's takes forward runs only (through
+/// OpenCL, not CUDA), and a gradient that rebuilds the forward wavefield stays on the CPU.
+function onGpu(p, m, kind) {
+  const forward = m === "run" || m === "shots";
+  if (kind === "devcontainer" || (kind === "mac" && (!forward || gpu() === "cuda"))) return null;
+  if (forward) return { need: p.memory.gpu_device, note: "--gpu: the wavefield, material and layers on the card" };
+  if (m.kind === "gradient") {
+    return m.strategy === "checkpoints"
+      ? { need: p.memory.gradient.gpu_device, note: "gradient --gpu: the forward and adjoint runs and the strains they correlate on the card, the checkpoints on the host" }
+      : null;
+  }
+  return p.memory.invert ? { need: p.memory.invert.gpu_device, note: "invert --gpu: a shot's gradient at a time on the card" } : null;
+}
+
 /// Bars of the memory needed against what each place has: this browser (a forward run, as the
 /// page sets it up, said so under another way), this page's server, the machine timed, and a
-/// GPU's for forward runs where the place can have one (not a Mac or the dev container).
+/// GPU's where the place can have one that takes the way chosen (onGpu).
 function showMemoryBars(p, place) {
   const m = mode();
   const peak = need(p, m);
@@ -389,9 +435,10 @@ function showMemoryBars(p, place) {
     const what = machine.id === "apple-laptop" ? "The machine (a common size)" : "The machine";
     bars.push({ what, note: machine.name, need: peak, limit: machine.ram, id: "machine" });
   }
-  if (forward && place.kind !== "mac" && place.kind !== "devcontainer") {
-    const gpu = machine.gpu_memory ?? GPU_MEMORY;
-    bars.push({ what: `A GPU (${+(gpu / GIB).toFixed(1)} GiB)`, note: "--gpu: the wavefield, material and layers on the card", need: p.memory.gpu_device, limit: gpu, id: "gpu" });
+  const card = onGpu(p, m, place.kind);
+  if (card) {
+    const limit = machine.gpu_memory ?? GPU_MEMORY;
+    bars.push({ what: `A GPU (${+(limit / GIB).toFixed(1)} GiB)`, note: card.note, need: card.need, limit, id: "gpu" });
   }
   $("#plan-memory-bars").replaceChildren(...bars.map(bar));
 }

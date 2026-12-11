@@ -42,17 +42,21 @@ web/www/             index.html, app.js (wiring), worker.js (loads the WebAssemb
                      coloured on the GPU, or the CPU, and the 3D view's box on the GPU),
                      box.js (the box's geometry: camera, projection, axes, picking),
                      gather.js (the gather drawn on the page), replay.js (the run's
-                     sections, to scrub back through), util.js, style.css (no bundler, no
-                     npm)
+                     sections, to scrub back through), model-view.js (the model view),
+                     energy.js (the energy sparkline), export.js (the picture's PNG and
+                     the replay's WebM), util.js, style.css (no bundler, no npm)
 web/build.sh         → web/dist: pkg/ (1 thread), pkg-threads/ (rayon on workers), page, examples
 web/sws.toml         static-web-server: COOP/COEP headers, no-cache, /health
 web/e2e/             serve.mjs (sws.toml's headers on node:http), lib.mjs, smoke.test.mjs,
-                     look.test.mjs, robust.test.mjs, server.test.mjs, views.test.mjs and
-                     box.test.mjs (Playwright),
+                     look.test.mjs, robust.test.mjs, server.test.mjs, views.test.mjs,
+                     box.test.mjs, model.test.mjs, energy.test.mjs, export.test.mjs,
+                     move.test.mjs and a11y.test.mjs (Playwright), speeds.mjs (speeds by thread count, a
+                     script, not a test),
                      fixtures/, out/ (screenshots, ignored)
 web/test/            Node unit tests: util.js, plot.js's axes, scheduler.js with fake solvers,
                      remote.js's retries, replay.js's budget, gather.js's layout and scaling,
-                     files.js's cache and the names it fetches, and the wasm's wrappers through
+                     files.js's cache and the names it fetches, model-view.js, energy.js,
+                     and the wasm's wrappers through
                      web/dist/pkg
 ```
 
@@ -80,8 +84,9 @@ solver…". Check:
 
 - served by `just serve`, the Compute switch and the Runs list are hidden (they belong to
   `vibe-rations serve`);
-- the status line says "Solver ready" and **Threads** shows the core count (1 means the page
-  isn't cross-origin isolated, or `?threads=1`);
+- the status line says "Solver ready" and **Threads** shows "1 of N" for the first example
+  (a small run takes one thread: below) and the core count for a large 3D one ("1 (page not
+  isolated)" when it isn't cross-origin isolated; a plain number with `?threads=N`);
 - Run produces wavefronts in the section and a gather filling in; there are no console errors;
 - a configuration error (e.g. a misspelt key) shows in the red box and disables Run;
 - the memory line under the example follows the configuration as it is edited (its plan, on
@@ -116,11 +121,15 @@ solver…". Check:
   (points per wavelength against the minimum, `#plan-ppw`, a badge enough / just enough /
   too coarse; `#plan-dt` as a share of the stable step; `#plan-steps`; the waves; the grid),
   Memory (a bar per place, `data-place` browser, server, machine, gpu, red over its room;
-  the browser's a forward run, said so under another way; no GPU for a Mac or the dev
-  container), Time (`#plan-time-text`, on the profile chosen), Disk (what the way chosen
+  the browser's a forward run, said so under another way; the GPU's what the way chosen
+  holds there, `gpu_device` of `memory`, `gradient` or `invert`, its note saying which
+  (`onGpu`), none where the commands take the CPU: no GPU chosen, the dev container, a
+  gradient rebuilt backwards, a gradient or inversion on a Mac), Time (`#plan-time-text`, on the profile chosen), Disk (what the way chosen
   writes, `written`: a forward run's files, once or per shot, a gradient's arrays besides,
-  or the model an inversion ends with; and what comes back from another machine); the Run (mode), Where (target), Machine (host) and
-  Timed on (profile) choices and the file and flags, kept in localStorage; the steps by
+  or the model an inversion ends with; and what comes back from another machine); the Run (mode), Where (target), GPU
+  (`#plan-gpu`: none, auto, cuda, opencl; hidden for the dev container), the CPU beside it
+  (`#plan-cpu`, `invert --gpu --cpu`, shown for an inversion on a GPU), Machine (host) and
+  Timed on (profile) choices (a row each on a phone, every option's text fitting its select) and the file and flags, kept in localStorage; the steps by
   group with Copy buttons (each named for its step, `aria-label` "Copy: …"), "by hand" on
   those a script leaves out, warnings under them, and
   Copy all as script (where the page may not write the clipboard, an origin that isn't
@@ -145,7 +154,8 @@ solver…". Check:
   a page's own example chosen again has its own files; nothing of theirs is fetched; the Plan
   tab's Download bundle (.zip) holds them;
 
-Useful URLs: `?example=layered`, `?threads=1` (to compare speeds), `?autoplay=0`.
+Useful URLs: `?example=layered`, `?threads=1` (to compare speeds; any `?threads=N` overrides
+the thread policy), `?autoplay=0`.
 
 ## Testing
 
@@ -165,8 +175,9 @@ just web-e2e       # those, then the page in headless Chromium (about 1.5 min)
   `web/dist/pkg` with `initSync` and pins what `readSettings`, `commands`, `forwardPart`,
   `withInversionOf`, `to2d`, `to3d`, `truthAcross`, `ticks`, `colourMaps`, `lut`, `describe`, `sizeOf`,
   `plan` (memory::Preview's keys, a grid past 32 bits of nodes, model files from bytes),
-  `profiles` and `estimateTime` (their keys, a time in s, min or h), `commands` (steps,
-  --gpu over SSH), `bundle` (its pieces, the model files left to the page; a zip's names, a
+  `profiles` and `estimateTime` (their keys, `doubles`, `apple-gpu`, a time in s, min or h,
+  a GPU inversion's notes and `--cpu`'s), `commands` (steps, --gpu over SSH,
+  `invert --gpu=opencl`), `bundle` (its pieces, the model files left to the page; a zip's names, a
   model file missing),
   `Simulator.estimateMemory` (and `browserMemory`, the same from a plan) and a stepped `Simulator` (its sections and gathers in each
   colour map; its section's values and the model under them, which `colourSection` colours
@@ -180,8 +191,10 @@ just web-e2e       # those, then the page in headless Chromium (about 1.5 min)
   source off it), their own order where they don't lie evenly along one, each scaling, AGC
   making a late weak arrival as large as an early strong one, and the colours by row.
 - `web/e2e/smoke.test.mjs` (node:test) starts `serve.mjs` on a free port, isolated and
-  `--plain`, and checks: "Ready to run" within 10 s; every core and the threaded build's
-  `workerHelpers.js` workers when isolated, "1 (page not isolated)" when not, 1 with
+  `--plain`, and checks: "Ready to run" within 10 s; isolated, one thread and no
+  `workerHelpers.js` worker for the 2D explosion, every core up to 26 and the threaded
+  build's helpers for the 3D one (set up on a worker started again, with no "Solver ready"
+  between), and none again back on the 2D one; "1 (page not isolated)" when not, 1 with
   `?threads=1` (the thread checks skip on one core, where they prove nothing); Run to step
   60 and Pause draws a wavefield; `fixtures/tiny.toml` (162 steps) runs to Done with a
   gather; a misspelt key shows `#error` and disables Run, and typed (not applied) shows in
@@ -208,7 +221,9 @@ just web-e2e       # those, then the page in headless Chromium (about 1.5 min)
   starting it, nor opened hidden until it is seen; on a Pixel 7 the section's picture spans most of the width and the run bar's
   play button stays in view and plays and pauses; a
   dark page draws a dark section (mean luminance under 0.35, a light one over 0.65), its text
-  colours at AA, and draws it again light when the scheme changes;
+  colours at AA, and draws it again light when the scheme changes; the Theme list makes the
+  page dark on a light system and light on a dark one, redraws the paused picture, outlasts a
+  reload and the system's changes, and "auto" follows the system again;
   every example in `examples/index.json` sets up. Any page error,
   console error or failed request fails a test, except the 404 for `/api/info` (no run
   server served the page).
@@ -238,7 +253,10 @@ just web-e2e       # those, then the page in headless Chromium (about 1.5 min)
   narrower than it, its axis "offset (m)"; at 1100 × 800, under it, at least 30% of it on
   the first screen (plot.js's `fitHeight` gives the section at most 52% of the window's
   height beside the sidebar, 65% on a phone, and the header's name and subtitle share a line
-  there).
+  there); at 1280 × 900 and 1920 × 1080, scrolled down to a sphere's fields, the section
+  still wholly in the window, and scrolling with the page once the pictures are taller than
+  it; a 400 px sidebar from 1600 px across; a sphere's numbers, there and on a phone, in two
+  rows of four cells, each named and at least 56 px wide.
 - `web/e2e/views.test.mjs` checks what the page draws from the solver's values (opened with
   `?debug`): at a device pixel ratio of 2 `#section` is `round(clientWidth × 2)` pixels wide,
   drawn by WebGL2, with at least 5 ticks on its scale; the gain and the colour scheme change
@@ -247,13 +265,21 @@ just web-e2e       # those, then the page in headless Chromium (about 1.5 min)
   CPU's picture at the run's end is within 2/255 of the GPU's on average; the gather's
   wiggles, true amplitude's scale in m/s, a click on the middle column plotting "Receiver 13
   at offset 0 m: vz", all without asking the solver; and the golden test (decision D6):
-  `tiny.toml` with `?threads=1` to Done, the `#download-traces` file against `vibe-rations
-  run`'s `vz.npy` natively (skipped without `target/release/vibe-rations`), within 1e-6 of
-  the peak; it has been bit for bit, 0 apart.
+  `tiny.toml` and `golden.toml` (3D: a free surface, layers meeting between nodes, an
+  explosion and a force, receivers between nodes, vx, vy, vz and p) with `?threads=1` to Done,
+  each component's `#download-traces` file against `vibe-rations run`'s natively (skipped
+  without `target/release/vibe-rations`; `VIBE_RATIONS_BIN` names another build), within 1e-7
+  of that component's peak; it has been bit for bit, 0 apart, and a build with `--fma` fails
+  it (1.0e-6 to 4.6e-6).
 - `web/e2e/plan.test.mjs` checks the Plan tab: Marmousi2's central part typed 1601 nodes
   across y (4.7 GiB, not applied) turns the memory line red yet shows its dt, steps and
-  points per wavelength; Over SSH, on a GPU gives `--gpu` in `tmux new -d`, and no place or
-  mode gives a line with `--remote` and `--gpu` or `--shots`; the time reads in s, min or
+  points per wavelength; Over SSH with any GPU gives `--gpu` in `tmux new -d` (a saved
+  `ssh-gpu` place reads so), and no place or mode gives a line with `--remote` and `--gpu`
+  or `--shots`; on a GPU a gradient and an inversion step there too (`--gpu=cuda`,
+  `invert --gpu --cpu`, the GPU bar's notes, a gradient's amount not a forward run's), a
+  gradient rebuilt backwards on the CPU, a Mac's inversion on its CPU with no GPU bar, and
+  the dev container without a GPU choice; no step says `--gpu` takes forward runs only; on a
+  phone (412 px light, 360 px dark) the choices take a row each and every option fits; the time reads in s, min or
   h, never 60 min or more nor 90 s or more, and hours for a long run; Copy all as script
   (clipboard permissions) holds the script steps as lines and the by-hand ones as comments,
   each Copy button named for its step; and on `http://planbox.test` (no secure context) a
@@ -383,18 +409,20 @@ util.js's `writeText` only when their text changes; the status dot's pulse stops
   `web/www/protocol.js` types them all (JSDoc, decision D10: no TypeScript compiler); a new
   message goes there, here and in the README in the same change.
   A `frame` has `step`, `totalSteps`, `time`, `speed`, `paced`, `peak` (the largest velocity
-  anywhere; not from a server), `clip`, and, with live pictures, the `section`'s values
+  anywhere; a server's comes with its pictures, `X-Peak`, so none with live pictures off), `clip`, and, with live pictures, the `section`'s values
   `{width, height, clip, values}` (a plane's) or the `slices` `{yz, xz, xy, clip}` (a 3D
   view's, three such sections and the largest of their clips, which they share) and, when the
   view shows it, the `volume` of |v| `{width, height, depth, stride, max, clip, values}`
   (bytes, `View::volume`; with `show` "volume" no slices, and the frame's `clip` is the
   volume's), the models
   under them that the frame before didn't show, `underlays: [{key, width, height, shade,
-  vp}]` (the page keeps the last few by `key`, "xz 3", and touches those shown each frame) and
+  vp, vs, rho}]` (vs and rho null from a server older than the model view; the page keeps the last few by `key`, "xz 3", and touches those shown each frame) and
   the `gather`'s traces `{component, receivers, samples, recorded, values}`, its arrays
   transferred, with the `view` they are of (the page's replay keeps one view's sections, and
   values of the old view still on their way after a change mustn't open the new one's).
-  `view` carries `{field, plane, index, at, show, gather}` only (`plane` "3d" with `at`, the
+  `view` carries `{field, plane, index, at, show, gather}` only (the picture, Wavefield,
+  Model or Both, and the model's parameter are the page's; `show` is "slices" while a 3D
+  view shows the model, app.js's `boxShows`; `plane` "3d" with `at`, the
   node (i, j, k) the slices go through: yz at x node i, xz at y node j, xy at z node k, and
   `show`, "slices", "both" or "volume"; scheduler.js's `cuts`, `showsVolume` and `gathered`,
   which remote.js shares): **the gain, the colour map and the box's
@@ -488,6 +516,102 @@ util.js's `writeText` only when their text changes; the status dot's pulse stops
   leaves the canvas, on a laptop and a phone). Sources and receivers are drawn over the
   picture, faint where a slice is in front of them. No CPU fallback: without WebGL2 the
   option is hidden, and a draw that fails goes back to the x–z plane and says why.
+- **The picture as files** (`export.js`; `#download-section` "Picture (PNG)",
+  `#download-replay` "Replay (WebM)"). `render(parts)` draws the section's canvas with what
+  the page says of it in HTML around it, laid out as style.css lays it out: the title and
+  time, each colour scale shown (`#section-legend`, `#volume-legend`: the bar canvas
+  stretched, the tick spans' text at their `left`, a label a narrow screen hides left out,
+  the caption wrapped) and the key (`state.key`, the items drawKey made, marks from plot.js's
+  `MARKER`). For the PNG the section is drawn again at `max(2, devicePixelRatio)` (at most
+  4096 px across) through plot.js's `atRatio`, which `prepare`, `plot` and the 3D box take
+  their pixel ratio from (`pixelRatio()`: never read `window.devicePixelRatio` for a
+  section's canvas), then drawn again at the screen's. The WebM records a canvas off the page
+  (`captureStream(0)`, a `requestFrame()` per picture) at 30 frames a second through the
+  replay's time as Loop plays it (3 to 8 s and the last held 0.6 s), each frame `render`ed at
+  the screen's pixels and the size of the first's or the last's, whichever is larger; then
+  the scrubber goes back where it was. VP9 where `MediaRecorder` has it (headless Chromium
+  does), else VP8; the button is hidden without `MediaRecorder` or `captureStream`. A change
+  of view or a run resumed while it records stops it and says so. `e2e/export.test.mjs`
+  checks the files' sizes, the texts drawn into them, the scale's colours under the picture
+  and the WebM's header, and keeps them in `e2e/out/`.
+- **What a screen reader is told** (M7; `e2e/a11y.test.mjs`). Every control and picture
+  has a name in Playwright's accessibility snapshot (`locator.ariaSnapshot()`, on every tab,
+  in 3D, with an inversion and a trace shown): give a new one a `<label>`, an `aria-label`
+  or `aria-labelledby`. The pictures are `role="img"` named by their visible titles
+  (`aria-labelledby="section-title section-time"`, `gather-title`, `trace-title`,
+  `inversion-title`), so a title written keeps the name current with no code; the misfit
+  chart says the table lists it. A slider inside a `<label>` with an `<output>` gets no name
+  in Chromium, so each is `aria-labelledby` its name's span and `sliderSays` writes its
+  output and its `aria-valuetext` ("y = 160 m", "×2") together. Tabs are the ARIA pattern
+  (arrows, Home, End; `aria-controls` their `panel-*`). The Settings tab's table rows are
+  left to the form's half of M7 (form.js), and the test skips them.
+- **Threads by the run's size** (decision D13; `threadsFor` in app.js, config.js's
+  `threadsOf`, `Simulator.threads` and `threads` in `web/src/lib.rs`, `solver::tasks`). A
+  run under 65,536 nodes (`ONE_THREAD_BELOW`) steps on one thread, the single-threaded
+  `pkg/` and no `workerHelpers.js` workers; a larger one on as many as its step has tasks
+  for (bands of 4 rows across y in 3D, 16 rows in 2D: `solver::tasks`), one per 16,384
+  nodes at most (`NODES_PER_THREAD`) and one per core. `load` compares that with the
+  worker's (`state.workerThreads`) and, when they differ, starts a worker on the new number
+  (`useSolver("browser", threads)`) and posts the set-up to it at once: a worker keeps
+  messages that come before it is ready, the visitor's model files and Live go first, the
+  FWI tab's inversion is cleared (it was the old worker's) and its estimate asked again, and
+  `on.ready` says nothing for a worker started so (`state.respawned`), so the status goes
+  "Setting up", "Ready to run". `?threads=N` and a page that isn't isolated fix the number.
+  **Threads** says "1 of 4" when the policy took fewer than the cores (its title says why);
+  a speed is kept under the threads the run had (`measuredSpeed`), and the Plan tab's
+  "This browser" times a configuration on the threads it would get here. The limits were
+  measured in headless Chromium on 4 cores (AGENTS.md, "Threads by the run's size"): a
+  band's hand-over between WebAssembly's threads costs about as much as tens of thousands
+  of nodes' updates, so the 2D examples ran 3–10 times slower on 4 threads than on one.
+- **Click moves the source** (`#move-source`, under Live pictures; `moveSourceTo` in
+  app.js). A mode, offered once a run with sources is set up: while it is on, the section's
+  cursor is a crosshair (`data-mode="source"`), `#move-hint` says what a click does (and
+  stands in for `#box-hint` in 3D), and a click on a plane's picture, or on a slice of the
+  box (`pick`, as moving the slices does; a drag still turns the box), puts the source
+  nearest the point there. Only the coordinates the click gives change (a plane's two; a
+  slice's three), each on the nearest node clear of the absorbing layers (`info.layers`;
+  none above a free surface). The new position goes into the TOML through config.js's
+  `editConfig` (`source.N.position`), as the form writes it, and the run is set up again as
+  Apply would, so the move is undone by editing the configuration, and a set-up that fails
+  says why. A click off the picture, or onto the node the source is on, does nothing.
+  `e2e/move.test.mjs` clicks a plane and a slice and reads the positions from the editor.
+- **The energy sparkline** (`#energy` under the Run section's numbers, `#stat-peak`,
+  `#energy-flag`; `energy.js`). Each frame's `peak` goes into `state.energy` (thinned to 512
+  points), drawn on a log scale against time with the sources' time shaded
+  (`info.sources_until`, `Wavelet::quiet_after`: t0 + 1.5/f0, the latest of the run's
+  sources) and a dot at the picture shown. `growth` flags a run whose peak, once the sources
+  are quiet, passes 10 times the largest while they acted (`PAST_SOURCES`) or 30 times the
+  quietest it has been since (`GROWTH`; peaks under 1e-6 of the largest don't count as the
+  quietest), the verdict kept (`state.unstable`) and the line drawn in `--warn` from where it
+  grew; a run error that says "blew up" flags it too. The limits were set from runs: across
+  the examples and the e2e fixtures (all but Marmousi2, whose files the cloud hasn't got) the
+  largest rise from the quietest was 1.76 (LOH.1; layered-2d 1.57, a wave into the soft layer); the CPML
+  instability along a free surface (`e2e/fixtures/blows-up-2d.toml`) grows tenfold every 3–4
+  s from 0.3 m/s and is flagged at 10.5 s of the 132 it takes to blow up. A slower growth
+  (a 6 m S wavelength on a 10 m grid, about 8 times in 13 s) passes 30 only later: the line
+  shows it before the flag does. The flag is a live region (`role="status"`), empty when
+  there is nothing to say.
+- **The model view** (`#pictures`: Wavefield, Model, Both; `state.view.picture` and
+  `parameter`, the page's alone; `model-view.js`). Model draws the underlay's vp, vs or ρ
+  (`#parameter-field`, in the Field's place) through the section's shader with `centre` its
+  range's middle and `clip` half its width, linear, in `lut("model")`, viridis
+  (`image::sequential_lut`, an inversion's model pictures' colours; on the CPU config.js's
+  `colourModel`, `view::colour_model`, the same picture as `Pictures::section`'s model). The
+  range is the whole model's (`info.vp_range` and the rest), so slices and planes compare.
+  Model and Both outline the interfaces (`interfaces`): between two nodes whose jump, the
+  largest of vp's, vs's and ρ's over their ranges, is at least `JUMP` (2%) and larger than
+  the jumps beside it along the row or column (the first of two equal), drawn along the cell
+  boundary halfway between them, runs of them merged: so a band-limited interface's side
+  lobes, a gradient and cell-averaged nodes draw one line or none, and the lines are where
+  the grid has the interfaces, steps and all. In 2D plot.js's `overlay` strokes them over the
+  picture, under the marks, in `--ink` on a halo of `--panel` (`strokeSegments`), and Model
+  dashes the absorbing layers' inner edges (`layerEdges`, from `info.layers`, [lo, hi] nodes a
+  axis: `View::info`); in 3D they are GL lines on the slices (`onSlice`, `scene.lines`),
+  drawn after the slices, which are pushed back, so slices in front hide them. A 3D view
+  showing the model shows slices only (no |v|, no Show), and asks for them if it showed |v|
+  alone; nothing else in the picture's choice posts anything. The readout adds vs and ρ, the
+  key the lines, and Model's key drops the shade's entries. `model.test.mjs` checks the
+  colours, the lines, the CPU's picture and what is posted.
 - **|v| in the volume** (`#box-show`: Slices, Slices + |v|, |v|; `view.show`). The solver
   sends the particle speed over the whole grid, layers included, as a byte a block
   (`View::volume`): each block of stride³ nodes' largest |v| (a value per block would alias
@@ -567,9 +691,11 @@ util.js's `writeText` only when their text changes; the status dot's pulse stops
   `script` ("Copy all as script": the steps as a bash script, `settings::script`, run.sh's
   formatting). Its choices: mode (run, shots with more than one source, a gradient by
   strategy, the inversion with `[inversion]`), target (here, mac, devcontainer, server,
-  ssh, ssh-gpu: commands()'s with `gpu`), the host typed (`vibe-rations.command-target`),
-  the profile (each target's own until another is chosen: workstation, apple-laptop,
-  devcontainer, gpu), threads, out, observed (a gradient's traces, offered for the gradient
+  ssh; a saved `ssh-gpu` reads as ssh with any GPU), the GPU (`gpu`: none, auto, cuda,
+  opencl, commands()'s `gpu`), the CPU beside it (`cpu`, an inversion's), the host typed
+  (`vibe-rations.command-target`), the profile (each place's own, its GPU's when one is
+  chosen, until another is chosen: workstation, apple-laptop, devcontainer, gpu, apple-gpu
+  for a Mac's), threads, out, observed (a gradient's traces, offered for the gradient
   modes; untyped, `mode` has no `observed`), quiet, keep awake (a Mac's); the target's `ram`,
   `cores` and `gpu_memory` are the profile's, so the run step warns of more memory than it
   has. "This browser" is a profile of its own: the speeds a 3D run here reached unpaced,
@@ -579,13 +705,21 @@ util.js's `writeText` only when their text changes; the status dot's pulse stops
   sidebar widens to 440 px while the tab is open.
 - **The commands** (`commands(input)` in config.js; `settings::commands`): steps `{group,
   what, command, warning?, script}` grouped prepare, plan, run, follow, fetch, for a mode
-  (run, shots, gradient by strategy, invert) and a target (here, mac, devcontainer, server,
-  ssh; host, port, gpu, gpu_memory, ram, cores, dir), with example (the configuration is an
+  (run, shots, gradient by strategy, invert with `cpu`) and a target (here, mac,
+  devcontainer, server, ssh; host, port, gpu (`settings::Gpu`: none, auto, cuda, opencl; a
+  boolean reads as none or auto), gpu_memory, ram, cores, dir), with example (the configuration is an
   example as served, `hooks.exampleText(file) === hooks.text()`: a Mac and the dev container
   run from the checkout's root, so it is `examples/<file>` there; without it their plan step
   says to put the file there; a bundle drops it), threads, out, quiet, keep_awake,
   run (a run on the server to follow), files (to copy over SSH), truth (a synthetic
-  inversion) and plan (memory warnings on the run step). `--gpu` and `--shots` conflict with
+  inversion) and plan (memory warnings on the run step: the machine's, and the GPU's for
+  the way chosen). The GPU's flag (`--gpu`, `--gpu=cuda`, `--gpu=opencl`) goes on run, shots,
+  gradient and invert lines alike, with `--cpu` on `invert --gpu` when asked (no `--worker`:
+  the page invents no hosts); where main's code would refuse it or not take the card the
+  line runs on the CPU and a warning says why (`on_the_gpu`: the dev container, CUDA on a
+  Mac, a gradient or inversion on a Mac's GPU, which has no doubles, a gradient rebuilt
+  backwards, since a GPU's replays checkpoints); an inversion that reconstructs is told the
+  GPU replays checkpoints whatever reconstruct says. `--gpu` and `--shots` conflict with
   `--remote` (clap), so they, gradients and inversions go to a server over SSH in tmux. Over
   SSH the configuration goes to the top of the run's directory there (`rsync -aR dir/./file`,
   its model files `dir/./m/vp.npy`, `./` dropped: `normal`), is planned there, and runs in
@@ -636,12 +770,19 @@ util.js's `writeText` only when their text changes; the status dot's pulse stops
   and a gradient per shot per iteration), at the profile's speed scaled to the run's order
   (`order_speed`: 220/160/130/105 Mcell/s at orders 4/8/12/16), capped at 30–70 on 2D grids,
   plus 0.2 s and 0.18 µs a node to set each run up on a CPU (an inversion's runs inside it
-  too), and 1 s, 0.18 µs a node and 0.33 s for a GPU's start for a forward run on a GPU. A
-  GPU profile steps forward runs only; gradients and inversions use its CPU's speed. The page
-  may pass its own profile (the speed it measured here). Tests: the central Marmousi2
-  inversion's 40 minutes and the whole section's 68–69 s forward run on the dev container,
-  and the sphere's synthetic pair on a cloud container (0.4 s for the truth's shots, 11 s to
-  invert).
+  too), and 1 s, 0.18 µs a node and 0.33 s for a GPU's start for a forward run on a GPU. On a
+  GPU profile a gradient takes 5.0–6.1 of its forward runs' time (`GPU_GRADIENT_RUNS`, the
+  research log's "Shots spread over workers and machines" and "Inversions on a GPU"), and an
+  inversion's gradients and probes are there too, its receivers' runs on the CPU beside it;
+  with `cpu` the shots fall greedily as `invert --gpu --cpu` gives them (`spread`, the CPU
+  `shots::CPU_SLOWER` = 4 times slower), each round as long as its slower side. A gradient
+  rebuilt backwards, or one on a profile without `doubles` (`apple-gpu`, the M1 Max's OpenCL
+  682–700 Mcell/s), takes the host's speed (`host_speed`). The page may pass its own profile
+  (the speed it measured here). Tests: the central Marmousi2 inversion's 40 minutes and the
+  whole section's 68–69 s forward run on the dev container, the sphere's synthetic pair on a
+  cloud container (0.4 s for the truth's shots, 11 s to invert), and on a GPU the central
+  part's 30 iterations (1 h 34 min), 3 iterations (10:23, 8:11 with `--cpu`) and gradient
+  (30.3–31.5 s) as the log timed them.
 - **The list of examples** reads `exampleTitle(file) · formatCount(nodes) nodes · memory`
   (util.js; `sizeOf` in config.js, `size` in `web/src/lib.rs`): the texts are fetched one at a
   time after the first set-up (not in the page load's burst, which a busy `vibe-rations
@@ -673,12 +814,49 @@ util.js's `writeText` only when their text changes; the status dot's pulse stops
   handled while it waits for its tick sets up a run the page will send its own view for (in
   the old one a plane could be off the new grid). Keep it so when adding a handler, with a
   test in `scheduler.test.mjs`.
+- **The inversion in a worker of its own** (D13; `startInverter`, `inversionSolver` in
+  app.js). A unit of an inversion (a shot, the start, an iteration) is one call into
+  WebAssembly that its worker hears nothing during, seconds to minutes; so in the browser
+  each `invert` starts a worker of its own (`worker.js?threads=N&for=inversion`, N from
+  `threadsFor(start)`), given the FWI tab's latest `inversionView` first. fwi.js posts to
+  `inversionSolver`, which sends `invert` there, `stopInversion`, `resumeInversion`,
+  `inversionView` and `modelNpy` to that worker (to the run's while there is none, which
+  answers that there is no inversion), and `estimate` to the run's. That worker's `ready` is
+  ignored (`onInverter`) and a broken one is dropped, the inversion said to have stopped;
+  the next inversion starts another. One still runs at a time: an inversion started or
+  resumed pauses the run (`ask("pause")`), and Run posts `stopInversion` there, which takes
+  after its unit while the run already steps; the status line follows whichever was asked
+  for last (`state.lead`), so the inversion's late "stopped" doesn't overwrite "Running".
+  A set-up (`load`) ends it at once (`dropInverter`, FWI tab cleared), where the shared worker
+  used to finish the unit first; so does switching solvers. With the server's solver all of
+  it goes to the server, as before. `robust.test.mjs` holds the inversion's worker up for
+  ten seconds and steps the run meanwhile.
 - Logic worth testing goes in Rust: `settings.rs` (natively tested) for anything about the
   configuration's text or the commands, `view.rs` and `image.rs` for pictures. The
   JavaScript only wires.
-- **Dark pages:** the page draws in `dark` while `prefers-color-scheme: dark` holds and in
-  `classic` otherwise, and draws again when it changes (a `view` and an `inversionView` with
-  the new map, the axes, scale and key in the new colours). The dark tokens in style.css keep
+- **Layout beside the controls:** the sidebar (320 px, 400 from 1600 px across, 440 with the
+  Plan tab open from 1100) is a column three times a laptop's window, so from 861 px across
+  the pictures stay in view as it scrolls (`.views.stays`, position sticky), set by app.js's
+  `keepViews` while `#views` fits in the window; taller, they scroll, or their foot would
+  only show at the page's end. **A sphere's row is a card where it can't fit**: the model's
+  fieldset is a container (`container-type: inline-size`), and under 440 px `#spheres`'s
+  rows become grids of four cells, each named by a `::before` (the names are style.css's,
+  by column: change them with the table's columns), the header kept for screen readers. A
+  table of five columns or fewer fits the sidebar as it is.
+- **Axes' room:** `plot()` (plot.js) leaves as much room left of a picture as its y labels
+  and title take, at least 48 px (`LEAST_LEFT`, so a paused run's play button stays off the
+  picture) and at most `MARGIN.left`, which `fitHeight` assumes; so a picture's place on its
+  canvas is what `plot()` returns, never the margins. Tests take it from the `?debug` hooks
+  (`window.__vr.picture()` for the section, `.gather()` for the gather).
+- **Dark pages:** the page draws in `dark` while its theme is dark and in `classic`
+  otherwise, and draws again when it changes (a `view` and an `inversionView` with the new
+  map, the axes, scale and key in the new colours). The theme is `data-theme` on the root
+  element, `light` or `dark`, which style.css's tokens follow (never `prefers-color-scheme`
+  itself): the header's Theme list chooses it (kept in localStorage as
+  `vibe-rations.theme`), or "auto" follows the system's. `theme.js`, a classic script ahead
+  of the stylesheet, sets it before the page paints, so a dark choice never flashes light;
+  app.js's `applyTheme` follows the list and the system from then on. A new colour that
+  depends on the theme goes under `:root[data-theme="dark"]`. The dark tokens in style.css keep
   WCAG AA's 4.5:1 on `--panel` and `--bg` (`--accent-fill` is a button's red under white
   text); smoke.test.mjs computes the ratios, and the section's mean luminance, light and dark.
 - **Colour maps:** `Simulator.section(field, plane, index, gain, map)`, `gather(component,

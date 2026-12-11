@@ -55,7 +55,8 @@ run up, however large (`--json` for a program), and `just in check <config>` set
   are the most accurate per unit of compute: order 12 at 3.0 points per wavelength beats
   order 8 with Taylor coefficients at 4.6, for a quarter of the compute (README, "Accuracy").
 - **Cost:** `just in plan <config>` gives the memory of every way to run it (run, shots,
-  gradient by strategy, invert, the GPU's share) and the disk its outputs take, and
+  gradient by strategy, invert, and on the GPU a forward run's, a gradient's and an
+  inversion's, a shot's gradient at a time) and the disk its outputs take, and
   `just in memory <config>` one of them part by part, without building
   anything (add `--gradient` for a gradient run, which needs many times more: checkpoints
   and a replayed segment, about $42\sqrt N$ bytes per padded node for $N$ steps; `--invert`

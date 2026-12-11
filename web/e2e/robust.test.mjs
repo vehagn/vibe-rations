@@ -109,6 +109,55 @@ test("setting up a configuration drops the inversion of the one before", SLOW, (
   }),
 );
 
+/// The worker the browser's inversion runs in, if there is one.
+const inversionWorker = (page) => page.workers().findLast((w) => /\/worker\.js\?.*\bfor=inversion\b/.test(w.url()));
+
+test("the inversion has a worker of its own: a run goes on while a unit of it holds that up", SLOW, () =>
+  withPage("inversion-worker", {}, async (page) => {
+    await lib.waitReady(page);
+    let mark = await lib.statusMark(page);
+    await lib.applyConfig(page, tiny);
+    await lib.waitStatus(page, "Ready to run", { since: mark });
+    await page.click("#tab-fwi");
+    const iterations = '#fwi [data-inversion="iterations"]';
+    await page.fill(iterations, "20");
+    await page.press(iterations, "Tab");
+    mark = await lib.statusMark(page);
+    await page.click("#fwi-run");
+    await lib.waitStatus(page, "Inverting", { since: mark });
+    const inverting = inversionWorker(page);
+    assert.ok(inverting, "no worker of the inversion's own");
+    // A unit that takes ten seconds: the inversion's worker hears nothing meanwhile.
+    await inverting.evaluate(() => {
+      setTimeout(() => {
+        const end = Date.now() + 10_000;
+        while (Date.now() < end);
+      });
+    });
+    await page.click("#tab-run");
+    mark = await lib.statusMark(page);
+    const asked = Date.now();
+    await page.click("#run");
+    await lib.waitStep(page, 1, { timeout: 8_000 });
+    assert.ok(Date.now() - asked < 8_000);
+    // Once the unit is done, the inversion stops, and leaves the run the status line.
+    await page.click("#tab-fwi");
+    await page.waitForFunction(() => document.querySelector("#fwi-stop").textContent === "Continue", null, { timeout: 60_000 });
+    const statuses = (await page.evaluate(() => window.__statuses)).slice(mark);
+    assert.equal(statuses[0], "Running", JSON.stringify(statuses));
+    assert.ok(!statuses.includes("Inversion stopped"), JSON.stringify(statuses));
+    // Another set-up ends it at once, worker and all.
+    mark = await lib.statusMark(page);
+    await page.click("#tab-settings");
+    await lib.applyConfig(page, `${tiny}\n# another\n`);
+    await lib.waitStatus(page, "Ready to run", { since: mark });
+    for (let i = 0; i < 50 && inversionWorker(page); i++) await lib.sleep(100);
+    assert.equal(inversionWorker(page), undefined, "the inversion's worker is still there");
+    await page.click("#tab-fwi");
+    assert.ok(await page.isHidden("#inversion-panel"));
+  }),
+);
+
 /// The page's latest worker that runs the solver (not the threaded build's helpers): one it
 /// terminated may still be listed.
 const solverWorker = (page) => page.workers().findLast((w) => /\/worker\.js(\?|$)/.test(w.url()));

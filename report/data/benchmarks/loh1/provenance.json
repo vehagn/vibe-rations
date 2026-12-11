@@ -2,93 +2,102 @@
   "experiment": "benchmarks/loh1",
   "title": "LOH.1: a layer over a half-space against its frequency\u2013wavenumber solution",
   "tier": "study",
-  "commit": "571e947c99e79db9b09d5800407274c967e93116",
-  "commit_date": "2026-12-05T19:05:22+00:00",
+  "commit": "851e82ba70c11f6cb01ad3b70ab65d3c79b98faa",
+  "commit_date": "2026-12-08T22:13:57Z",
   "dirty": [],
   "sources": {
-    "src": "31b15eb1ef9df0ae6ad8f2a1042b7ef014d70e04",
-    "Cargo.toml": "4999ecbdc9f0eeb6dcac0f520f43b674fa1638a1",
+    "src": "65dfce8050e2c3e2a2ee1c7d4735f98debd7d6e1",
+    "Cargo.toml": "307e23b4093af45778f8ba69e33869396e5109b1",
     "Cargo.lock": "8ec51d1243e77ce8abcd16b1e3cc085655bd8f4e",
     "rust-toolchain.toml": "16b999867609bbdf6a9de66fae29f9460fc9ec8b",
     "report/experiments/benchmarks/loh1.py": "4b75c8878da46a03843d901bdff26f8d8dd9587c",
-    "report/experiments/benchmarks/loh1.toml": "b8b47803d43b016170b0532e2efcc6b6294eef53",
+    "report/experiments/benchmarks/loh1.toml": "8f557ad2250e01494f7618bcae3b423f69c84cbc",
     "examples/loh1.toml": "58648f0863aa1611cc57a78c4194f2f4d4a888ac",
     "examples/loh1/fetch.sh": "d0611783a17e5535204a883ffbf8d2ebda3a821f",
+    "report/experiments/benchmarks/loh1-stations.py": "92c293f3c9f0b41ee59b867f5a1ec3a3dcd06ddf",
     "report/reportlib": "33025e56347e91e721448b667d40a67e87b3cabf"
   },
-  "date": "2026-12-05T19:33:09Z",
+  "date": "2026-12-09T00:44:28Z",
   "machine": {
-    "label": "",
-    "cpu": "Intel(R) Xeon(R) Processor @ 2.10GHz",
+    "label": "gauss",
+    "cpu": "Intel(R) Xeon(R) CPU E5-1650 v3 @ 3.50GHz",
     "architecture": "x86_64",
-    "threads": 4,
-    "memory_gib": 15.7,
-    "system": "Linux 6.18.44-fc-v1252"
+    "threads": 12,
+    "memory_gib": 62.7,
+    "system": "Linux 6.12.117+deb13-amd64"
   },
   "toolchain": "rustc 1.99.1 (58cf8f9c3 2026-10-13)",
   "commands": [
     {
       "run": "examples/loh1/fetch.sh",
-      "seconds": 0.6
+      "seconds": 0.0
     },
     {
       "run": "python3 report/experiments/benchmarks/loh1.py run report/build/raw/benchmarks/loh1 h100",
-      "seconds": 18.4
+      "seconds": 18.0
     },
     {
       "run": "python3 report/experiments/benchmarks/loh1.py run report/build/raw/benchmarks/loh1 h67",
-      "seconds": 78.9
+      "seconds": 72.7
     },
     {
       "run": "python3 report/experiments/benchmarks/loh1.py run report/build/raw/benchmarks/loh1 h50",
-      "seconds": 218.8
+      "seconds": 184.5
     },
     {
       "run": "python3 report/experiments/benchmarks/loh1.py run report/build/raw/benchmarks/loh1 wide100",
-      "seconds": 397.0
+      "seconds": 294.8
     },
     {
       "run": "python3 report/experiments/benchmarks/loh1.py run report/build/raw/benchmarks/loh1 short100",
-      "seconds": 16.3
+      "seconds": 16.6
     },
     {
       "run": "python3 report/experiments/benchmarks/loh1.py run report/build/raw/benchmarks/loh1 sponge100",
-      "seconds": 20.8
+      "seconds": 20.7
     },
     {
       "run": "python3 report/experiments/benchmarks/loh1.py run report/build/raw/benchmarks/loh1 sponge50",
-      "seconds": 254.6
+      "seconds": 210.9
     },
     {
       "run": "python3 report/experiments/benchmarks/loh1.py run report/build/raw/benchmarks/loh1 slope50",
-      "seconds": 201.3
+      "seconds": 183.4
     },
     {
       "run": "python3 report/experiments/benchmarks/loh1.py run report/build/raw/benchmarks/loh1 nodes50",
-      "seconds": 200.8
+      "seconds": 173.0
     },
     {
       "run": "python3 report/experiments/benchmarks/loh1.py run report/build/raw/benchmarks/loh1 narrow100",
-      "seconds": 16.9
+      "seconds": 18.0
     },
     {
       "run": "python3 report/experiments/benchmarks/loh1.py run report/build/raw/benchmarks/loh1 narrow50",
-      "seconds": 210.2
+      "seconds": 187.3
     },
     {
       "run": "python3 report/experiments/benchmarks/loh1.py run report/build/raw/benchmarks/loh1 order4",
-      "seconds": 9.6
+      "seconds": 11.6
     },
     {
       "run": "python3 report/experiments/benchmarks/loh1.py reduce report/build/raw/benchmarks/loh1 report/data/benchmarks/loh1 h100 h67 h50 wide100 short100 sponge100 sponge50 slope50 nodes50 narrow100 narrow50 order4",
-      "seconds": 22.6
+      "seconds": 36.9
+    },
+    {
+      "run": "python3 report/experiments/benchmarks/loh1-stations.py report/build/raw/benchmarks/loh1 report/data/benchmarks/loh1 h50",
+      "seconds": 0.1
     }
   ],
-  "seconds": 1666.8,
+  "seconds": 1428.5,
   "files": {
     "grids.csv": {
-      "bytes": 555,
-      "sha256": "1f52793a62399e30df410f5995c65ca5f659bf2e1073fe99edf296950dcade1f"
+      "bytes": 553,
+      "sha256": "d9bf94d27783ee0d617a6bf28ed5aaceec808993f43f168faf4ae7fb01199f13"
+    },
+    "stations.csv": {
+      "bytes": 183804,
+      "sha256": "c0f30fcbc52b5f7f3801fcb35b96516d4f01f0d9d83ed4e46810ccb30977b622"
     },
     "surface_a.png": {
       "bytes": 56110,
@@ -107,12 +116,12 @@
       "sha256": "d3834a95d0826eb1af9e8985f1d168db14a9ed0668381d98f0d36a9a7a8dec8c"
     },
     "values.json": {
-      "bytes": 6629,
-      "sha256": "0a8707756d5d551dc443cc7fa79bca0f2697d160b8c4e6caf9723fe318040419"
+      "bytes": 6630,
+      "sha256": "97e90f152589216d36a0fce8132846de7b857d24aa92866abcf98fee5de2f5a6"
     },
     "variants.csv": {
-      "bytes": 1621,
-      "sha256": "f65eb63026f558495aaf46f971ddda7912165b86ab9ea83eefa3d706b999ce2c"
+      "bytes": 1620,
+      "sha256": "ac66477b65b9d0929350fc37a4b588f815145175ad439d7ca098790ee9790aba"
     }
   }
 }

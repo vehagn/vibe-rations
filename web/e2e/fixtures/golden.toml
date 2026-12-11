@@ -1,0 +1,47 @@
+# The golden run (web/e2e/views.test.mjs): computed by the page's WebAssembly on one thread and
+# by `vibe-rations run` here, whose traces must agree within the test's tolerance. Small enough
+# for a few seconds in a headless browser, and touching what could tell the two apart: 3D, two
+# layers with an interface between nodes (averaged material), a free surface, an explosion and
+# a force, receivers between nodes (interpolated), velocities and pressure, the defaults'
+# order-8 optimised stencils and leapfrog's time error removed from the traces at the end.
+
+[grid]
+points = [41, 29, 29]
+spacing = 10.0
+
+[time]
+duration = 0.25
+
+[boundary]
+pml_width = 10
+free_surface = true
+
+[[model.layer]]
+top = 0.0
+vp = 1800.0
+vs = 1000.0
+rho = 1900.0
+
+[[model.layer]]
+top = 135.0
+vp = 2600.0
+vs = 1500.0
+rho = 2200.0
+
+[[source]]
+position = [153.0, 147.0, 74.0]
+explosion = 1e12
+wavelet = { kind = "ricker", frequency = 10.0 }
+
+[[source]]
+position = [233.0, 141.0, 98.0]
+force = [0.0, 0.0, 1e9]
+wavelet = { kind = "ricker", frequency = 8.0 }
+
+[receivers]
+components = ["vx", "vy", "vz", "p"]
+
+[[receivers.line]]
+from = [105.0, 143.0, 3.0]
+to = [295.0, 143.0, 3.0]
+count = 20

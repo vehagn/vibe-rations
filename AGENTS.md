@@ -91,7 +91,8 @@ src/
                  runs, replayed from checkpoints; and its entries between chosen nodes, part
                  by part, from one Born run per column (`hessian_block`)
   memory.rs      a run planned from its configuration alone, without building it (preview):
-                 time step, warnings, the memory of each way of running it, the disk it fills
+                 time step, warnings, the memory of each way of running it (on the GPU too),
+                 the disk it fills
   model.rs       vp, vs, rho on the nodes: layers, .npy files (on disk or in memory), spheres
   solver.rs      fields, staggered material, the update kernels (bands of rows marching up),
                  free surface, PointOp
@@ -130,7 +131,8 @@ web/
   src/lib.rs     wasm-bindgen wrappers (Simulator, Inverter) over View and InversionView
   src/settings.rs the TOML read and edited for the page's form (toml_edit), the commands
                  that run it elsewhere (here, a Mac, the dev container, a run server, SSH
-                 and tmux; checked against cli::Cli), an inversion's start and truth, a
+                 and tmux, on the CPU or a GPU through CUDA or OpenCL; checked against
+                 cli::Cli), an inversion's start and truth, a
                  configuration in 2D and back, machine profiles and how long a run takes on
                  each, a bundle to take a run away (a store-only zip); native tests
   www/           the page: index.html, app.js (wiring), worker.js (the solver here),
@@ -139,13 +141,19 @@ web/
                  messages' types, JSDoc), config.js (settings.rs on the page's thread),
                  form.js, plan.js (the Plan tab), fwi.js, plot.js, field-view.js (sections
                  coloured from the solver's values, WebGL2 or the CPU; the 3D view's box),
-                 box.js (the box's camera, projection, axes and picking), gather.js (the
-                 gather drawn from the traces), replay.js (the run's sections, to go back
-                 through), util.js, style.css
+                 box.js (the box's camera, projection, axes and picking), model-view.js
+                 (the model under a section as a picture, its interfaces outlined),
+                 energy.js (the largest velocity over the run, and whether it grows),
+                 export.js (the picture with its title, scales and key, for a PNG or a
+                 WebM of the replay),
+                 gather.js (the gather drawn from the traces), replay.js (the run's
+                 sections, to go back through), theme.js (light or dark before the page
+                 paints), util.js, style.css
   build.sh       builds web/dist: single-threaded and threaded WebAssembly, page, examples
   sws.toml       static-web-server settings, with the cross-origin isolation headers
-  e2e/           the built page in headless Chromium (Playwright, node:test), and serve.mjs,
-                 a static server with sws.toml's headers
+  e2e/           the built page in headless Chromium (Playwright, node:test), serve.mjs,
+                 a static server with sws.toml's headers, and speeds.mjs, the solver's
+                 speed by thread count
   test/          Node unit tests of the page's helpers and of the wasm's wrappers
   Containerfile  the hosted page's image
 Containerfile    the solver's image: `vibe-rations serve` with the page, for remote machines
@@ -246,8 +254,9 @@ studies/         the studies: ignored tests that run experiments when asked by n
                  coefficients, stability limits, dispersion curves, defaults, read from the
                  code with no simulation (ignored; the experiment `numerics/stencils`)
 examples/        annotated configurations; the marmousi2 ones need `just marmousi2`'s model
-                 files, and loh1's reference solution comes from `examples/loh1/fetch.sh`
-                 and SW4, a second code to run it, from `examples/loh1/sw4.sh`
+                 files, and loh1's reference solution comes from `examples/loh1/fetch.sh`,
+                 SW4, a second code to run it, from `examples/loh1/sw4.sh`, and Axitra,
+                 a second reference, from `examples/loh1/axitra.sh`
 ```
 
 ## Conventions
@@ -281,6 +290,83 @@ examples/        annotated configurations; the marmousi2 ones need `just marmous
 Decisions and lessons, newest first. Add to them when you learn something the code
 doesn't show.
 
+- **Threads by the run's size** (decision D13; `threads` in `web/src/lib.rs`,
+  `solver::tasks`, `threadsFor` in app.js; the log's "The browser's threads by the run's
+  size", 2026-12-09; the `web-app` skill). A step is shared out a band at a time, and in the
+  browser a band's hand-over between WebAssembly's threads costs about as much as tens of
+  thousands of nodes' updates: in headless Chromium on 4 cores the 2D examples (2.5–20
+  thousand nodes) ran 3–10 times slower on 4 threads than on one, 3D grids of 30–52 thousand
+  no faster, and from 77 thousand (2D) and 153 thousand (3D) up the threads won. So a run
+  under 65,536 nodes takes one thread and the single-threaded build, a larger one
+  min(cores, the step's tasks, nodes / 16,384), and the page starts its worker again when
+  that changes, posting the set-up to it at once (a worker keeps what comes before it is
+  ready). Not "2D on one thread", as the roadmap had it: a 2D grid of 1.23 M nodes ran 3.7
+  times faster on 4 threads. The per-thread cap is for machines with many cores and wasn't
+  measured on one; `web/e2e/speeds.mjs` measures a machine. When the bands or the 2D blocks
+  change, `solver::tasks` follows by itself, but the limits may not. The browser's inversion
+  has a worker of its own, started for each inversion on the threads its start wants
+  (`startInverter` in app.js): a unit of it is one call into WebAssembly that its worker
+  hears nothing during, seconds to minutes, which held the run's messages up while they
+  shared one. One still runs at a time, and a set-up ends the inversion at once.
+
+- **The picture as a PNG and the replay as a WebM** (`web/www/export.js`, 2026-12-09; the
+  `web-app` skill). The section is drawn again for the PNG at twice the screen's pixels at
+  least, so **a section's canvas takes its pixel ratio from plot.js's `pixelRatio()`**,
+  which `atRatio(r, draw)` sets while an export draws: a new canvas or picture that read
+  `window.devicePixelRatio` itself would come out blurred in the file. The title, scales and
+  key, HTML on the page, are drawn around it from what the page shows (the tick spans, the
+  key's items), not worked out again, so the file says what the screen says. The WebM is a
+  canvas off the page recorded with `captureStream(0)` and a `requestFrame()` per picture,
+  which headless Chromium does (VP9), so the browser tests check a real file.
+
+- **The energy sparkline** (`web/www/energy.js`, 2026-12-09; the `web-app` skill). The page
+  plots each frame's largest velocity anywhere (`View::peak`; a server's as `X-Peak` on the
+  pictures it sends, so its run status is untouched) and flags a run whose peak, once every
+  source is quiet (`info.sources_until`, `Wavelet::quiet_after`), passes 10 times the largest
+  while they acted or 30 times the quietest since. Things that mattered: (1) **the limits come
+  from runs, not guesses**: over every example and fixture the cloud can run the largest rise
+  from the quietest was 1.76 (LOH.1, a wave into its soft layer), and the CPML instability along a free surface
+  (`web/e2e/fixtures/blows-up-2d.toml`) passes 30 at 10.5 s of the 132 s it takes to stop the
+  solver; Marmousi2's files weren't there to try. (2) Nothing is judged without the sources'
+  end: a source's own rise looks like growth. (3) The plot runs from 1e-6 of the sources'
+  largest peak, not of the run's: a blow-up's 10³² would otherwise push all before it off
+  the bottom. Infinite peaks are left out; the solver's "blew up" error flags those.
+
+- **The model view** (the section's Picture: Wavefield, Model, Both; `web/www/model-view.js`,
+  2026-12-09; the `web-app` skill). The solver sends vs and ρ with vp under each section
+  (`view::Underlay`), and the page draws the model in viridis over the whole model's range
+  and outlines the interfaces it finds in them. Things that mattered: (1) **interfaces from
+  the nodes, not the configuration**: a line goes between two nodes whose jump (the largest
+  of vp's, vs's and ρ's over their ranges) is at least 2% and larger than the jumps beside it
+  along the same row or column, so it is where the grid has the interface, a staircase on a
+  dip, and a band-limited interface's side lobes, a smooth gradient or a cell-averaged node
+  give one line or none. Files and spheres need no code of their own. (2) The model goes
+  through the wavefield's shader with a `centre` (0 for a wavefield, so its pictures are the
+  same bits) and a linear scale in `lut("model")`, 256 colours of `image::sequential`, which
+  is within 2 of 255 of `sequential_rgba`'s; the CPU's fallback is `view::colour_model`, an
+  inversion's model picture exactly. (3) A water-on-rock-like contrast (compliance ratio
+  above 3.7) is cell-averaged, and the averaged node's two jumps aren't equal (vp from
+  averaged moduli isn't vp's mean), so the line falls on whichever is larger: half a node
+  either side of an interface on a node.
+
+- **The Plan tab plans gradients and inversions on the GPU** (2026-12-09, written for M4 on 2026-12-03). The command
+  builder (`web/src/settings.rs`) puts `--gpu`, `--gpu=cuda` or `--gpu=opencl` (`Gpu`, a
+  target's `gpu`; a saved `true` reads as `auto`, plan.js reads a saved `ssh-gpu` place as
+  SSH with any GPU) on gradient and invert lines as on run lines, and `--cpu` on
+  `invert --gpu` when asked; it invents no hosts, so `--worker` is not offered. It falls
+  back to the CPU, and says why, where main's code would refuse or not take the GPU: the dev
+  container, CUDA on a Mac, a gradient or inversion on a Mac's GPU (no doubles), a gradient
+  rebuilt backwards. `memory::Plan::gpu_gradient_bytes` counts what `cuda::gradient`
+  allocates; `cuda::Counting` (tests only) counts every device allocation of `cuda::Host`, and
+  the gradient's and the inversion's tests check the plan against it byte for byte (an
+  inversion holds one shot's gradient at a time). A real card's context, compiled kernels and
+  rounding of allocations, and what it reports free, can't be tested here. `estimate_time`
+  takes a gradient on the card at 5.0–6.1 of its forward runs' time (`GPU_GRADIENT_RUNS`:
+  the log's "Shots spread over workers and machines" and "Inversions on a GPU"), and
+  `invert --gpu --cpu` as the shots fall greedily with the CPU 4 times slower
+  (`shots::CPU_SLOWER`, now public); its tests contain the log's 5631 s (30 iterations),
+  622.8 s and 491.4 s (3 iterations, with `--cpu`) for Marmousi2's central part. A profile
+  without `doubles` (`apple-gpu`, the M1 Max's OpenCL figures) times gradients on its CPU.
 - **The studies are out of `tests/`** (`studies/`, 2026-12-08, after the review of the
   code's quality). Nineteen of the 23 files in `tests/` were studies, ignored tests that run
   experiments when asked, and `cargo test` built every one of them: 309 s of a test build on
@@ -365,8 +451,12 @@ doesn't show.
   (3) A redraw's flag is cleared after the tick it waits on, not before: with frames now
   synchronous, views that came in during the wait drew a second, identical frame.
   (4) **The page's traces are the command line's bit for bit** (`views.test.mjs`'s golden
-  test, `tiny.toml`, one thread: SIMD128 against AVX2, 0 apart); the test allows 1e-6 of the
-  peak (decision D6). (5) The gather's offsets run towards +x (or +y), as the section's axes
+  test, one thread: SIMD128 against AVX2, 0 apart in every component of `tiny.toml` and of
+  `golden.toml`, a 3D run with a free surface, layers meeting between nodes, an explosion and
+  a force and receivers between nodes); the test allows 1e-7 of each component's peak
+  (decision D6). Not 1e-6: a build with fused multiply-adds (`--fma`, through
+  `VIBE_RATIONS_BIN`) moves `tiny.toml`'s vz by only 3.9e-7, so vz alone at 1e-6 passed it;
+  at 1e-7 every component of `golden.toml` fails it (2.7e-7 to 4.6e-6). (5) The gather's offsets run towards +x (or +y), as the section's axes
   do, whichever end the receivers are listed from; receivers not evenly along one line keep
   their numbers. (6) Under AGC the precursors before the first arrival filled the gather at
   full colour: the RMS is floored at 1e-2 of the largest trace's.
@@ -501,9 +591,19 @@ doesn't show.
   The reference also holds a signal before any wave can arrive (1.6% of its radial norm), so
   a part of the gap is the reference's: don't read an L2 misfit below about 4% there as
   either code's error. SW4 needs 60-point super-grid layers (its default 30 moved its traces
-  by 1.0–1.7%). The reference file and SW4 are GPL: fetched (and built) into git-ignored
-  `data/loh1`, checked, never committed. The SW4 experiments are `solver = false`, so a
-  change to `src` leaves them current. Envelope
+  by 1.0–1.7%). (6) **A second reference settles the gap** (Axitra, a discrete-wavenumber
+  code, `examples/loh1/axitra.sh`, the experiment `benchmarks/loh1-axitra`; the log's
+  2026-12-08 entry): the organisers' file is about 2 ms late (a quarter of its sampling)
+  and 1.2–1.9% small, with its early signal; SW4 at 25 m lies within 0.7% of Axitra; and
+  the solver's error has a part of first order (most likely the free surface's, not yet
+  isolated), so its limit needs a first-order term (from 50, 33.3 and 25 m it comes within
+  1% at all ten stations, where the second-order limit stalls at 2%). Its horizontal error grows with offset, its vertical
+  one doesn't. Axitra's $z$ is up and its first elementary source is Mxy + Myx with
+  coefficient $+M_0$ (checked against the full-space closed form to 0.07%); build it with
+  `-O2`, not its Makefile's `-Ofast`. `benchmarks/loh1` and `loh1-fine` keep every station
+  (`stations.csv`, `loh1-stations.py`) for it. The reference file, SW4 and Axitra are GPL:
+  fetched (and built) into git-ignored `data/loh1`, checked, never committed. The SW4 and
+  Axitra experiments are `solver = false`, so a change to `src` leaves them current. Envelope
   and phase misfits are computed in `report/experiments/benchmarks/loh1.py` as ObsPy does,
   with the standard library (ObsPy's percentages to 0.01). `examples/loh1.toml`,
   `fetch.sh` and `loh1.py` are what the experiments depend on (the SW4 ones import

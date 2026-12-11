@@ -91,8 +91,10 @@ fail the same way; a real browser doesn't.
   one bad picture (a 2D grid's xy section, once) stopped its run for good. Don't unwrap a
   lock in server.rs.
 - **The page asks for values, not pictures** (since M4): `section?…&format=f32` (the
-  section's values on the nodes, `X-Width`, `X-Height`, `X-Clip`), `underlay?plane&index`
-  (the model under it, shade then vp, once per plane and position for a run) and
+  section's values on the nodes, `X-Width`, `X-Height`, `X-Clip`, and `X-Peak`, the largest
+  velocity anywhere, for the page's energy sparkline), `underlay?plane&index`
+  (the model under it, shade then vp, vs and ρ, once per plane and position for a run;
+  remote.js's `underlayOf` takes an older server's shade and vp alone) and
   `gather?component&format=f32&from=F` (each trace's samples from `F` to `X-Recorded`, so
   remote.js fetches only what is new, and everything again once the run ends, when the
   time-dispersion transform has changed every sample). Little-endian floats, as every
@@ -101,7 +103,7 @@ fail the same way; a real browser doesn't.
   view's node), and the models under those the last frame didn't show, one request at a time
   (a burst of new connections can stall tiny_http, above). With |v| shown it also asks for
   `volume?blocks=B` (`View::volume`: a byte a block, x fastest, with `X-Width`, `X-Height`,
-  `X-Depth` in blocks, `X-Stride`, `X-Max` and `X-Clip`; remote.js asks for 2¹⁹ blocks, half a
+  `X-Depth` in blocks, `X-Stride`, `X-Max`, `X-Clip` and `X-Peak`; remote.js asks for 2¹⁹ blocks, half a
   MiB); with |v| alone, that and no sections. `volume` marks the run watched.
   The PNGs stay for the command line and curl: **they take a colour map**
   (`?map=classic|dark|grey` on `section`, `gather` and `model`, classic by default, 400 for
@@ -135,7 +137,9 @@ fail the same way; a real browser doesn't.
   bash says the id isn't set; the CLI refuses an empty id, naming `remote HOST list`),
   attach and fetch with `--out out/NAME` as over SSH (not `out/<id>`), and the tunnel as `just tunnel` opens it (`ssh -N -L 8089:127.0.0.1:PORT`);
   `--gpu`, `--shots`, gradients and inversions over SSH in tmux instead (`--remote`
-  conflicts with the first two, and takes forward runs only). With threads it writes the
+  conflicts with the first two, and takes forward runs only), the GPU's flag (`--gpu`,
+  `--gpu=cuda`, `--gpu=opencl`) on gradient and invert lines as on run lines, and `--cpu` on
+  `invert --gpu` when the CPU is to take shots beside the card. With threads it writes the
   server's own line, `ssh HOST '… docker run … ghcr.io/vehagn/vibe-rations:main --threads N
   serve …'`. Change `remote-up`'s or `tunnel`'s line or the image and those lines (`IMAGE`)
   together; a test reads the Justfile to hold them alike.

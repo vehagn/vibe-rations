@@ -59,6 +59,19 @@
   exponent-mode=scientific]{verification/#2}}
 % A misfit of LOH.1 in per cent to one decimal, from benchmarks/<experiment>/<key>.
 \newcommand{\lohpct}[1]{\valqty[round-mode=places,round-precision=1]{benchmarks/#1}{\percent}}
+% Values of the Hessian's experiments, which its two sections and the conclusion quote.
+% A value of the disk's experiments: \hde{20_lbfgs_vs_error_at_budget} (all edges),
+% \hdt{...} (the top alone), to two decimals; \hdeT and \hdtT to three, for the tables.
+\newcommand{\hde}[1]{\valnum[round-mode=places,round-precision=2]{hessian/disk-edges/#1}}
+\newcommand{\hdt}[1]{\valnum[round-mode=places,round-precision=2]{hessian/disk-top/#1}}
+\newcommand{\hdeT}[1]{\valnum[round-mode=places,round-precision=3]{hessian/disk-edges/#1}}
+\newcommand{\hdtT}[1]{\valnum[round-mode=places,round-precision=3]{hessian/disk-top/#1}}
+% A value of the posterior's experiments: \hpn{top}{start_30_dof} to two significant figures,
+% \hpd to whole numbers, \hpp to two decimals.
+\newcommand{\hpn}[3][2]{\valnum[round-mode=figures,round-precision=#1,
+  exponent-mode=fixed,fixed-exponent=0]{hessian/posterior-#2/#3}}
+\newcommand{\hpd}[2]{\valnum[round-mode=places,round-precision=0]{hessian/posterior-#1/#2}}
+\newcommand{\hpp}[2]{\valnum[round-mode=places,round-precision=2]{hessian/posterior-#1/#2}}
 
 % ---------------------------------------------------------------------------------------------
 % Where things are, from report/ (where LaTeX runs)

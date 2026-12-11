@@ -48,6 +48,11 @@ TIERS = ("quick", "study", "heavy")
 # What every experiment's results depend on, besides its own manifest and scripts and what
 # its manifest lists under `depends`: the solver and how it is built.
 ALWAYS = ("src", "Cargo.toml", "Cargo.lock", "rust-toolchain.toml")
+# Changes to those paths which were checked to leave every experiment's results as they
+# were, e.g. a change to the memory plans or the tests alone. An experiment made before
+# such a change stays current after it. Each entry names the path, its content hash before
+# and after, the commit that made it, and how it was checked.
+CHECKED = REPORT / "checked-changes.toml"
 # Committed data are meant to be small text; larger files are reported.
 FILE_LIMIT = 512 * 1024
 DIRECTORY_LIMIT = 2 * 1024 * 1024
@@ -89,6 +94,36 @@ def commit() -> str:
 def object_hash(path: str) -> str:
     """The hash of a path's content in the commit checked out: a tree's or a file's."""
     return git("rev-parse", "--verify", "--quiet", f"HEAD:{path}")
+
+
+def checked_changes() -> dict[tuple[str, str], tuple[str, str]]:
+    """The checked changes of CHECKED, as (path, hash before) -> (hash after, commit)."""
+    if not CHECKED.exists():
+        return {}
+    changes = {}
+    for entry in tomllib.loads(CHECKED.read_text()).get("change", []):
+        missing = {"path", "before", "after", "commit", "what", "checked"} - set(entry)
+        if missing:
+            raise SystemExit(f"{CHECKED.name}: a change lacks {sorted(missing)}")
+        key = (entry["path"], entry["before"])
+        if key in changes:
+            raise SystemExit(f"{CHECKED.name}: two changes start from {key}")
+        changes[key] = (entry["after"], entry["commit"])
+    return changes
+
+
+def checked_path(path: str, made: str, now: str) -> list[str] | None:
+    """The commits of the checked changes which lead from the hash an experiment was made
+    with to the one checked out, or None where none do."""
+    changes = checked_changes()
+    commits: list[str] = []
+    while made != now:
+        step = changes.get((path, made))
+        if step is None or len(commits) > len(changes):
+            return None
+        made, commit = step
+        commits.append(commit)
+    return commits
 
 
 class Experiment:
@@ -138,7 +173,8 @@ class Experiment:
 
     def status(self) -> tuple[str, list[str]]:
         """missing, dirty (made with uncommitted changes), stale (what it depends on has
-        changed since) or current; and for stale, which paths changed."""
+        changed since) or current; for stale, which paths changed, and for current, the
+        commits of the checked changes it is current through (CHECKED)."""
         made = self.provenance()
         if made is None:
             return "missing", []
@@ -146,16 +182,22 @@ class Experiment:
             return "stale", ["no commit recorded"]
         # A hash that is missing on either side says nothing, so it counts as a change:
         # two empty ones must not read as the same content.
-        changed = [
-            path
-            for path in self.depends
-            if not made["sources"].get(path) or made["sources"][path] != object_hash(path)
-        ]
+        changed, through = [], []
+        for path in self.depends:
+            was, now = made["sources"].get(path), object_hash(path)
+            if not was or not now:
+                changed.append(path)
+            elif was != now:
+                commits = checked_path(path, was, now)
+                if commits is None:
+                    changed.append(path)
+                else:
+                    through.extend(c for c in commits if c not in through)
         if changed:
             return "stale", changed
         if made["dirty"]:
             return "dirty", made["dirty"]
-        return "current", []
+        return "current", through
 
 
 def experiments() -> list[Experiment]:
@@ -390,7 +432,8 @@ def cmd_list(_args: argparse.Namespace) -> int:
                 made.get("commit", "")[:7],
                 made.get("date", "")[:10],
                 f"{made['seconds']:.0f} s" if made else "",
-                ", ".join(why) if status == "stale" else "",
+                ", ".join(why) if status == "stale" else
+                ("checked: " + ", ".join(c[:7] for c in why) if why else ""),
             )
         )
     head = ("experiment", "tier", "status", "commit", "made", "took", "changed since")
@@ -603,6 +646,12 @@ def cmd_render(_args: argparse.Namespace) -> int:
             facts.append(rf"Status \statusmark{{stale}}, since these changed: {listed}")
         elif status == "dirty":
             facts.append(r"Status \statusmark{dirty}, made with uncommitted changes")
+        elif why:
+            listed = ", ".join(rf"\commit{{{c}}}" for c in why)
+            facts.append(
+                rf"Current through checked changes of the code since, at {listed} "
+                r"(\cref{sec:reproducibility:status})"
+            )
         # Ragged, as the file names below: a path or a processor's name has few places to break.
         appendix.append(
             "{\\raggedright " + ". ".join(fact.rstrip(".") for fact in facts) + ".\\par}"

@@ -18,25 +18,29 @@
   color-scheme: light dark;
 }
 
-/* Text colours keep WCAG AA's 4.5:1 on the panel and the page behind it: --blue 6.6 and 7.4,
-   --ok 7.4, --warn 7.4 (5.9 on the Apply bar's tint), --accent 5.3 as text; white on
+/* Dark: theme.js and app.js set data-theme on the root, from the visitor's choice or the
+   system's. Text colours keep WCAG AA's 4.5:1 on the panel and the page behind it: --blue 6.6
+   and 7.4, --ok 7.4, --warn 7.4 (5.9 on the Apply bar's tint), --accent 5.3 as text; white on
    --accent-fill 5.3. (Light: --blue 5.7, --warn 5.1, --accent 5.3.) The sections are drawn
    in the dark colour map (app.js), whose zero is --panel. */
-@media (prefers-color-scheme: dark) {
-  :root {
-    --bg: #12151a;
-    --panel: #1b2027;
-    --ink: #e6e9ee;
-    --muted: #9aa4b2;
-    --line: #313843;
-    --accent: #ec6873;
-    --accent-fill: #c23a47;
-    --blue: #7aa2ff;
-    --ok: #4cc38a;
-    --warn: #e2a23b;
-    --error-bg: #3a1d1f;
-    --error-ink: #ffb4b4;
-  }
+:root[data-theme="light"] {
+  color-scheme: light;
+}
+
+:root[data-theme="dark"] {
+  color-scheme: dark;
+  --bg: #12151a;
+  --panel: #1b2027;
+  --ink: #e6e9ee;
+  --muted: #9aa4b2;
+  --line: #313843;
+  --accent: #ec6873;
+  --accent-fill: #c23a47;
+  --blue: #7aa2ff;
+  --ok: #4cc38a;
+  --warn: #e2a23b;
+  --error-bg: #3a1d1f;
+  --error-ink: #ffb4b4;
 }
 
 /* Fields focused or scrolled to stop below the block kept in view at the top (.pending, whose
@@ -92,6 +96,25 @@ header {
   }
 }
 
+/* The status, and the theme beside it. */
+.header-end {
+  display: flex;
+  align-items: center;
+  gap: 16px;
+}
+
+.theme {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  color: var(--muted);
+}
+
+.theme select {
+  width: auto;
+  padding: 2px 6px;
+}
+
 .status {
   display: inline-flex;
   align-items: center;
@@ -141,6 +164,24 @@ aside {
   display: flex;
   flex-direction: column;
   gap: 12px;
+}
+
+/* Beside the controls, a column three times the window's height on a laptop, the pictures
+   stay in view as the page scrolls, while they fit in the window (app.js sets `stays`): one
+   taller would hide its foot until the page's end. */
+@media (min-width: 861px) {
+  .views.stays {
+    position: sticky;
+    top: 16px;
+  }
+}
+
+/* With room to spare, a wider sidebar: the form's fields less cramped, the controls' column
+   shorter. */
+@media (min-width: 1600px) {
+  main {
+    grid-template-columns: 400px minmax(0, 1fr);
+  }
 }
 
 section,
@@ -304,6 +345,29 @@ textarea {
   border-radius: 0 6px 6px 0;
   background: color-mix(in srgb, var(--warn) 10%, var(--panel));
   font-size: 13px;
+}
+
+/* The run's largest velocity over time (energy.js), under its numbers. */
+.spark {
+  display: block;
+  width: 100%;
+  height: 36px;
+  margin-top: 8px;
+  border-bottom: 1px solid var(--line);
+}
+
+/* A run that looks unstable, said under the sparkline; nothing while it doesn't. */
+.flag {
+  margin: 6px 0 0;
+  padding: 6px 10px;
+  border-left: 3px solid var(--warn);
+  border-radius: 0 6px 6px 0;
+  background: color-mix(in srgb, var(--warn) 10%, var(--panel));
+  font-size: 13px;
+}
+
+.flag:empty {
+  display: none;
 }
 
 /* The visitor's own files: a button, and a place to drop them. */
@@ -526,6 +590,12 @@ canvas.section[tabindex="0"]:active {
   cursor: grabbing;
 }
 
+/* "Click moves the source": a click puts it where the crosshair is, on the box too. */
+canvas.section[data-mode="source"],
+canvas.section[data-mode="source"][tabindex="0"] {
+  cursor: crosshair;
+}
+
 canvas.section:focus-visible {
   outline: 2px solid var(--accent);
   outline-offset: 2px;
@@ -661,16 +731,14 @@ button.quiet {
 
 /* On a dark page a dark disc vanished into the dark picture (1.05:1): there it is light, its
    arrow dark. */
-@media (prefers-color-scheme: dark) {
-  .play-overlay {
-    background: rgb(230 233 238 / 0.85);
-    color: var(--bg);
-    box-shadow: 0 6px 24px rgb(0 0 0 / 0.45);
-  }
+:root[data-theme="dark"] .play-overlay {
+  background: rgb(230 233 238 / 0.85);
+  color: var(--bg);
+  box-shadow: 0 6px 24px rgb(0 0 0 / 0.45);
+}
 
-  .play-overlay:hover:not(:disabled) {
-    color: var(--accent-ink);
-  }
+:root[data-theme="dark"] .play-overlay:hover:not(:disabled) {
+  color: var(--accent-ink);
 }
 
 /* A paused run's: small, in the corner under the y axis's labels and left of the x axis's,
@@ -949,6 +1017,19 @@ button.loop[aria-pressed="true"] {
   border-radius: 2px;
 }
 
+/* The model's lines, as the picture draws them: an interface solid, a layer's edge dashed. */
+.key .swatch.line {
+  width: 16px;
+  height: 0;
+  border: 0;
+  border-radius: 0;
+  border-top: 2px solid var(--ink);
+}
+
+.key .swatch.line.dashed {
+  border-top-style: dashed;
+}
+
 footer {
   padding: 4px 20px 20px;
   color: var(--muted);
@@ -1163,6 +1244,86 @@ table.rows button {
   padding: 2px 0;
 }
 
+/* Too narrow for a sphere's seven numbers in a row (the sidebar, a phone): each sphere is a
+   card of two rows, each number under its name, the header kept for screen readers alone. */
+#model-fields {
+  container-type: inline-size;
+}
+
+@container (max-width: 440px) {
+  #spheres,
+  #spheres tbody {
+    display: block;
+  }
+
+  #spheres thead {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+    white-space: nowrap;
+  }
+
+  #spheres tr {
+    display: grid;
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+    gap: 2px 4px;
+    padding: 4px 0 6px;
+  }
+
+  #spheres tr + tr {
+    border-top: 1px solid var(--line);
+  }
+
+  #spheres td,
+  #spheres td:last-child {
+    display: flex;
+    flex-direction: column;
+    justify-content: flex-end;
+    gap: 1px;
+    width: auto;
+    padding: 0;
+  }
+
+  #spheres td::before {
+    color: var(--muted);
+    font-size: 11px;
+  }
+
+  #spheres td:nth-child(1)::before {
+    content: "x (m)";
+  }
+
+  #spheres td:nth-child(2)::before {
+    content: "y (m)";
+  }
+
+  #spheres td:nth-child(3)::before {
+    content: "z (m)";
+  }
+
+  #spheres td:nth-child(4)::before {
+    content: "radius (m)";
+  }
+
+  #spheres td:nth-child(5)::before {
+    content: "vp (m/s)";
+  }
+
+  #spheres td:nth-child(6)::before {
+    content: "vs (m/s)";
+  }
+
+  #spheres td:nth-child(7)::before {
+    content: "ρ (kg/m³)";
+  }
+
+  #spheres td:last-child {
+    align-items: flex-end;
+  }
+}
+
 textarea.short {
   height: 180px;
 }
@@ -1260,6 +1421,18 @@ canvas.misfit {
 /* The machines' names are long ("Workstation CPU (AVX2, 6 cores)"): the whole row. */
 .plan-choices .wide {
   grid-column: 1 / -1;
+}
+
+.plan-choices .check-line {
+  margin: 0 0 8px;
+}
+
+/* On a phone half a row is too narrow for the choices' words ("A gradient, rebuilt
+   backwards", "Any (CUDA, else OpenCL)"): each takes a row of its own. */
+@media (max-width: 520px) {
+  .plan-choices {
+    grid-template-columns: minmax(0, 1fr);
+  }
 }
 
 .plan-flags {
@@ -1598,8 +1771,19 @@ h3.group {
     grid-area: 1 / 1;
   }
 
-  header .status {
+  header .header-end {
     grid-area: 1 / 2;
+    gap: 10px;
+  }
+
+  /* The word goes before the status's room does; the select keeps it as its name. */
+  .theme-name {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+    white-space: nowrap;
   }
 
   /* Its size follows the width, up to 13 px, so the line fits in the widest common system
