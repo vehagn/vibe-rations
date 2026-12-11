@@ -5,14 +5,16 @@
 
 With a prior and a noise level, the Hessian gives error bars and cross-talk, which no
 gradient-based optimiser states. On the disk the error bars hold once the inversion has
-converged (\cref{sec:error-bars:posterior}). Under LOH.1's free surface they grow with depth,
+converged (\cref{sec:error-bars:posterior}). Between wells they tell the
+parameters apart (\cref{sec:error-bars:wells}). Under LOH.1's free surface they grow with depth,
 and below its interface $\vp$ and $\rho$ trade (\cref{sec:error-bars:loh1}). On sections of
 Marmousi2 and Gullfaks a window's error bars need a halo of about \qty{1}{km}, density's
 most (\cref{sec:error-bars:sections}).
 
 This section takes up the second half of the question in \cref{sec:hessian}, the error
 estimates. We first take the linearised posterior on the disk of \cref{sec:hessian:setup},
-and test its error bars against the inversions' actual errors. Next, we read the error bars
+and test its error bars against the inversions' actual errors. We then take it from wells
+beside the disk. Next, we read the error bars
 by depth under LOH.1's free surface. Lastly, we take local error bars on sections of
 Marmousi2 and Gullfaks, where the whole posterior is out of reach.
 
@@ -445,6 +447,143 @@ from the Hessian between chosen nodes (\cref{sec:hessian:between-nodes}) or from
 columns, as in \cref{sec:hessian:columns}.
 
 \FloatBarrier
+\subsection{Error bars from wells}
+\label{sec:error-bars:wells}
+
+% Values of the well surveys' experiments: \htn{vsp}{key} to two significant figures, \htp to
+% two decimals (also defined in the Hessian section).
+\providecommand{\htn}[3][2]{\valnum[round-mode=figures,round-precision=#1,
+  exponent-mode=fixed,fixed-exponent=0]{hessian/transmission-#2/#3}}
+\providecommand{\htp}[2]{\valnum[round-mode=places,round-precision=2]{hessian/transmission-#1/#2}}
+\newif\ifhessianwellsposterior
+\IfFileExists{\data/hessian/transmission-vsp/levels-vsp_final.csv}{%
+  \IfFileExists{\data/hessian/transmission-crosswell/levels-crosswell_final.csv}%
+    {\hessianwellsposteriortrue}{\hessianwellsposteriorfalse}}%
+  {\hessianwellsposteriorfalse}
+
+From wells the error bars tell the parameters apart. At the start and \qty{30}{\percent} noise
+the crosswell survey narrows $\vs$'s error bar to \htn{crosswell}{start_30_std_vs_target} of the
+prior's, against \hpn{top}{start_30_std_vs_target} from the top. It leaves $\rho$'s the widest
+of its three, at \htn{crosswell}{start_30_std_rho_target}. From the top all three are about
+equal, and traded against each other.
+
+We take the posterior of \cref{sec:error-bars:posterior} for the two well surveys of
+\cref{sec:hessian:transmission}, with the same prior, noise levels, and target. Each takes at
+most 384 products, at the start and at the model that L-BFGS reaches after 200 iterations at
+\qty{20}{\percent}. \Cref{tab:error-bars:wells} gives the error bars over the disk, and
+\cref{fig:error-bars:wells} maps them at the start.
+
+\newcommand{\hwstd}[4]{%
+  #1{#2}{start_30_std_vp_target} & #1{#2}{start_30_std_vs_target}
+  & #1{#2}{start_30_std_rho_target} & #1{#3}{final_30_std_vp_target}
+  & #1{#3}{final_30_std_vs_target} & #1{#3}{final_30_std_rho_target}
+  & #1{#4}{final_100_z_vp_target_rms} & #1{#4}{final_100_z_vs_target_rms}
+  & #1{#4}{final_100_z_rho_target_rms}}
+\begin{table}[htb]
+  \centering\small
+  \begin{tabular}{@{}lccccccccc@{}}
+    \toprule
+    & \multicolumn{3}{c}{Start} & \multicolumn{3}{c}{L-BFGS's model}
+      & \multicolumn{3}{c}{Error in $\sigma$, \qty{100}{\percent}} \\
+    \cmidrule(lr){2-4} \cmidrule(lr){5-7} \cmidrule(l){8-10}
+    Survey & $\vp$ & $\vs$ & $\rho$ & $\vp$ & $\vs$ & $\rho$ & $\vp$ & $\vs$ & $\rho$ \\
+    \midrule
+    Top & \hwstd{\hpn}{top}{top}{top} \\
+    VSP & \hwstd{\htn}{vsp}{vsp}{vsp} \\
+    Crosswell & \hwstd{\htn}{crosswell}{crosswell}{crosswell} \\
+    Every side & \hwstd{\hpn}{edges-start}{edges-final}{edges-final} \\
+    \bottomrule
+  \end{tabular}
+  \caption{The posterior at \qty{30}{\percent} noise from each survey: the standard deviation
+    over the prior's, averaged over the disk and \qty{100}{m} about it, at the homogeneous start
+    and at L-BFGS's model after 200 iterations at \qty{20}{\percent}. The last three columns hold
+    L-BFGS's error there in units of the posterior's standard deviation at \qty{100}{\percent}
+    noise, as rms over the same nodes. \source{hessian/posterior-top}
+    \source{hessian/transmission-vsp} \source{hessian/transmission-crosswell}
+    \source{hessian/posterior-edges-start} \source{hessian/posterior-edges-final}}
+  \label{tab:error-bars:wells}
+\end{table}
+
+\ifhessianwellsposterior
+\begin{figure}[htb]
+  \centering
+  % A row of error bars: \wellsstd{experiment}{case}{survey's name}{options of the last panel}.
+  \newcommand{\wellsstd}[4]{%
+    \nextgroupplot[title={#3: $\sigma_{\vp}$}]
+    \addplot graphics[xmin=-405, xmax=405, ymin=-405, ymax=405]
+      {\data/hessian/#1/std-#2-30-vp.png};
+    \nextgroupplot[title={$\sigma_{\vs}$}]
+    \addplot graphics[xmin=-405, xmax=405, ymin=-405, ymax=405]
+      {\data/hessian/#1/std-#2-30-vs.png};
+    \nextgroupplot[title={$\sigma_{\rho}$}, #4]
+    \addplot graphics[xmin=-405, xmax=405, ymin=-405, ymax=405]
+      {\data/hessian/#1/std-#2-30-rho.png};}
+  \begin{tikzpicture}
+    \begin{groupplot}[
+        group style={group size=3 by 4, horizontal sep=0.25cm, vertical sep=0.75cm,
+          x descriptions at=edge bottom, y descriptions at=edge left},
+        xz section, width=0.32\linewidth,
+        xmin=-405, xmax=405, ymin=-405, ymax=405,
+        xtick={-300,0,300}, ytick={-300,0,300},
+        xlabel={$x - x_0$ (m)}, ylabel={$z - z_0$ (m)},
+        tick label style={font=\scriptsize}, title style={font=\footnotesize},
+        colormap name=viridis, point meta min=0, point meta max=1,
+        colorbar style={width=2.5mm, axis equal image=false, y dir=normal,
+          ytick={0,0.5,1}, tick label style={font=\scriptsize}},
+      ]
+      \wellsstd{posterior-top}{top_start}{Top}{colorbar}
+      \wellsstd{transmission-vsp}{vsp_start}{VSP}{colorbar}
+      \wellsstd{transmission-crosswell}{crosswell_start}{Crosswell}{colorbar}
+      \wellsstd{posterior-edges-start}{edges_start}{Every side}{colorbar}
+    \end{groupplot}
+  \end{tikzpicture}
+  \caption{The posterior's standard deviation over the prior's at the homogeneous start and
+    \qty{30}{\percent} noise, over the free square, from each survey (0 to 1). The disk's centre
+    is at the origin. The top survey lies \qty{550}{m} above it, the VSP's well \qty{550}{m} to
+    its left, and the crosswell survey's wells \qty{550}{m} to either side.
+    \source{hessian/posterior-top} \source{hessian/transmission-vsp}
+    \source{hessian/transmission-crosswell} \source{hessian/posterior-edges-start}}
+  \label{fig:error-bars:wells}
+\end{figure}
+\fi
+
+% WELLS-MAPS-TEXT: what the maps show, written once the data are in.
+
+\paragraph{Correlations.} The wells' parameters barely correlate at a node. At the start the
+crosswell's $\vs$ and $\rho$ correlate at \htp{crosswell}{start_30_corr_vs_rho_target}, and its
+$\vp$ and $\rho$ at \htp{crosswell}{start_30_corr_vp_rho_target}. From the top $\vp$ and $\rho$
+correlate at \hpp{top}{start_30_corr_vp_rho_target}. So the error bars from wells can be read one
+parameter at a time, and those from the top cannot.
+
+\paragraph{The start against L-BFGS's model.} Unlike the top's, the wells' error bars of $\vs$
+and $\rho$ change little between the start and L-BFGS's model. The crosswell's of $\vs$ goes
+from \htn{crosswell}{start_30_std_vs_target} to \htn{crosswell}{final_30_std_vs_target}, where
+the top's falls from \hpn{top}{start_30_std_vs_target} to \hpn{top}{final_30_std_vs_target}.
+Waves that cross the target do not need the disk to send them back. Only $\vp$'s error bars
+narrow, by about half.
+
+\paragraph{Do the error bars hold?} L-BFGS's error lies far closer to the wells' error bars than
+to the top's. At \qty{100}{\percent} noise its rms over the disk is
+\htn{crosswell}{final_100_z_vs_target_rms} standard deviations for the crosswell's $\vs$,
+against \hpn{top}{final_100_z_vs_target_rms} from the top. Most of that is the wells' wider
+error bars, though. The disk's sharp edge still lies outside the prior smoothed over
+\qty{80}{m}, so this tests the error bars no better than \cref{tab:error-bars:z} did.
+
+\paragraph{The recovered disk, predicted.} The posterior ranks the surveys as L-BFGS does. At
+\qty{30}{\percent} noise its mean's error of $\vp$ is
+\hpp{edges-start}{start_30_resolved_target_vp_error} from every side,
+\htp{crosswell}{start_30_resolved_target_vp_error} from the crosswell,
+\htp{vsp}{start_30_resolved_target_vp_error} from the VSP, and
+\hpp{top}{start_30_resolved_target_vp_error} from the top. Its cross-talk into $\rho$ is
+\hpp{edges-start}{start_30_resolved_target_rho_crosstalk},
+\htp{crosswell}{start_30_resolved_target_rho_crosstalk},
+\htp{vsp}{start_30_resolved_target_rho_crosstalk}, and
+\hpp{top}{start_30_resolved_target_rho_crosstalk}, where L-BFGS left
+\hde{20_lbfgs_rho_crosstalk}, \htp{crosswell}{20_lbfgs_rho_crosstalk},
+\htp{vsp}{20_lbfgs_rho_crosstalk}, and \hdt{20_lbfgs_rho_crosstalk}.
+
+\FloatBarrier
+
 \subsection{Error bars by depth on LOH.1}
 \label{sec:error-bars:loh1}
 

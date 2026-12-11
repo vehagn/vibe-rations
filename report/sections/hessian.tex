@@ -36,7 +36,8 @@ We first take one step with each method on the survey of \cref{sec:theory:hessia
 we describe the disk, the two surveys, and the three methods, and compare the models that
 the methods reach for the same work. We also check that the verdict holds when the Newton
 steps solve their equations less exactly. Lastly, we read the Hessian's columns at the
-disk, and the Hessian between the nodes of a column under a source. There we sort what
+disk, put the same disk between wells, and take the Hessian between the nodes of a column
+under a source. There we sort what
 belongs to the survey from what belongs to the grid and the boundaries.
 \ifhessiandisk\else
 The experiments' data are not in this build, so their figures are left out.
@@ -460,6 +461,314 @@ every side the full Hessian's diagonal of $\vs$ at the centre is negative,
 so is that of $\rho$. The full Hessian is indefinite there, which is what turned full
 Newton's first steps. From the top the two Hessians differ less, since reflections carry a
 smaller second-order part than waves passing through the disk.
+
+\subsection{Wells instead of the surface}
+\label{sec:hessian:transmission}
+
+% Values of the well surveys' experiments: \htp{vsp}{key} or \htp{crosswell}{key} to two
+% decimals, \htpT to three, for the tables.
+\providecommand{\htp}[2]{\valnum[round-mode=places,round-precision=2]{hessian/transmission-#1/#2}}
+\providecommand{\htpT}[2]{\valnum[round-mode=places,round-precision=3]{hessian/transmission-#1/#2}}
+\newif\ifhessianwells
+\IfFileExists{\data/hessian/transmission-vsp/blocks.csv}{%
+  \IfFileExists{\data/hessian/transmission-crosswell/blocks.csv}{\hessianwellstrue}{\hessianwellsfalse}}%
+  {\hessianwellsfalse}
+
+The coupling of $\vs$ and $\rho$ in \cref{tab:hessian:coupling} belongs to the survey, not to
+the disk. Put the disk between two wells, and the Gauss--Newton block at its centre
+correlates them at \htp{crosswell}{20_start_gn_vs_rho}, against \hdt{20_start_gn_vs_rho} from
+the top. With no more data than the top's, the wells also recover the disk's speeds far
+better.
+
+We add two surveys on the same disk, grid, start, and inversion (\cref{fig:hessian:wells}).
+The wells are the left and right lines of the survey from every side, \qty{550}{m} either side
+of the disk's centre. A \emph{VSP} keeps the top's eight shots and records them down the left
+well. A \emph{crosswell} survey shoots down the left well and records down the right one. Both
+carry about the top's amount of data, eight shots into 54 receivers against 56.
+
+% The sketch's marks: eight sources (stars) along a line across at depth #1 or down at #1,
+% and a line of receivers (triangles) across at depth #1 or down at #1.
+\newcommand{\wellshots}[1]{%
+  \pgfplotsinvokeforeach{-480,-340,-210,-70,70,210,340,480}{%
+    \node[star, star points=5, star point ratio=2.2, fill=vrorange, draw=black!70,
+      inner sep=0.9pt] at (axis cs:##1,#1) {};}}
+\newcommand{\wellshotsdown}[1]{%
+  \pgfplotsinvokeforeach{-480,-340,-210,-70,70,210,340,480}{%
+    \node[star, star points=5, star point ratio=2.2, fill=vrorange, draw=black!70,
+      inner sep=0.9pt] at (axis cs:#1,##1) {};}}
+\newcommand{\wellreceivers}[2]{%
+  \pgfplotsinvokeforeach{#2}{%
+    \node[regular polygon, regular polygon sides=3, shape border rotate=180, fill=vrblue,
+      inner sep=0.42pt] at (axis cs:#1) {};}}
+\newcommand{\wellacross}[1]{\wellreceivers{##1,#1}{-550,-530,...,550}}
+\newcommand{\welldown}[1]{\wellreceivers{#1,##1}{-530,-510,...,530}}
+% Each panel: the absorbing layers (grey), the region the inversion changes (dashed circle),
+% and the disk.
+\newcommand{\wellframe}{%
+  \fill[black!12] (axis cs:-800,-800) rectangle (axis cs:800,800);
+  \fill[white] (axis cs:-600,-600) rectangle (axis cs:600,600);
+  \addplot[black!55, densely dashed, domain=0:360, samples=73] ({400*cos(x)}, {400*sin(x)});
+  \addplot[draw=black!70, fill=black!30, domain=0:360, samples=73]
+    ({100*cos(x)}, {100*sin(x)}) -- cycle;}
+\begin{figure}[htb]
+  \centering
+  \begin{tikzpicture}
+    \begin{groupplot}[
+        group style={group size=4 by 1, horizontal sep=0.25cm,
+          y descriptions at=edge left},
+        xz section, width=0.3\linewidth, clip=false, axis on top=false,
+        xmin=-800, xmax=800, ymin=-800, ymax=800,
+        xtick={-550,0,550}, ytick={-550,0,550},
+        xlabel={$x - x_0$ (m)}, ylabel={$z - z_0$ (m)},
+        tick label style={font=\scriptsize}, label style={font=\footnotesize},
+        title style={font=\footnotesize},
+      ]
+      \nextgroupplot[title={Top}]
+      \wellframe \wellacross{-550} \wellshots{-550}
+      \nextgroupplot[title={VSP}]
+      \wellframe \welldown{-550} \wellshots{-550}
+      \nextgroupplot[title={Crosswell}]
+      \wellframe \welldown{550} \wellshotsdown{-550}
+      \nextgroupplot[title={Every side}]
+      \wellframe \wellacross{-550} \wellacross{550} \welldown{-550} \welldown{550}
+      \wellshots{-550} \wellshots{550} \wellshotsdown{-550} \wellshotsdown{550}
+    \end{groupplot}
+  \end{tikzpicture}
+  \caption{The disk's four surveys to scale: line forces (stars, eight to a line) and
+    two-component receivers (triangles, every \qty{20}{m}). The grey band is the absorbing
+    layers, the dashed circle bounds the region the inversion changes, and the disk is grey.
+    The VSP and crosswell surveys are new here. The top and every-side surveys are those of
+    \cref{sec:hessian:setup}.}
+  \label{fig:hessian:wells}
+\end{figure}
+
+\paragraph{The models.} With the top's amount of data, both well surveys nearly halve its error of
+$\vp$ at \qty{20}{\percent} and take two thirds off its error of $\vs$
+(\cref{tab:hessian:wells}). They put a quarter as much into $\rho$. At \qty{2}{\percent} the
+crosswell survey leaves the least cross-talk of all four, \htp{crosswell}{2_lbfgs_rho_crosstalk}
+against \hde{2_lbfgs_rho_crosstalk} from every side. Every side still recovers both speeds best,
+with four times the shots and receivers.
+
+\newcommand{\hwrow}[1]{%
+  \csname #1\endcsname{20_lbfgs_vp_error} & \csname #1\endcsname{20_lbfgs_vs_error}
+  & \csname #1\endcsname{20_lbfgs_rho_crosstalk} & \csname #1\endcsname{2_lbfgs_vp_error}
+  & \csname #1\endcsname{2_lbfgs_vs_error} & \csname #1\endcsname{2_lbfgs_rho_crosstalk}}
+\newcommand{\hwv}[1]{\htpT{vsp}{#1}}
+\newcommand{\hwc}[1]{\htpT{crosswell}{#1}}
+\begin{table}[htb]
+  \centering\small
+  \begin{tabular}{@{}lcccccc@{}}
+    \toprule
+    & \multicolumn{3}{c}{\qty{20}{\percent}} & \multicolumn{3}{c}{\qty{2}{\percent}} \\
+    \cmidrule(lr){2-4} \cmidrule(l){5-7}
+    Survey & $\vp$ error & $\vs$ error & $\rho$ cross-talk & $\vp$ error & $\vs$ error
+      & $\rho$ cross-talk \\
+    \midrule
+    Top & \hwrow{hdtT} \\
+    VSP & \hwrow{hwv} \\
+    Crosswell & \hwrow{hwc} \\
+    Every side & \hwrow{hdeT} \\
+    \bottomrule
+  \end{tabular}
+  \caption{The disk after 200 iterations of L-BFGS from each survey, scored over the disk and
+    \qty{100}{m} about it, as in \cref{tab:hessian:equal}. The top and the two wells have
+    eight shots each, every side has 32. \source{hessian/disk-top}
+    \source{hessian/transmission-vsp} \source{hessian/transmission-crosswell}
+    \source{hessian/disk-edges}}
+  \label{tab:hessian:wells}
+\end{table}
+
+\ifhessianwells
+\begin{figure}[htb]
+  \centering
+  \pgfplotsset{
+    wells top/.style={vrorange, densely dashed},
+    wells vsp/.style={vraqua!85!black, dashdotted},
+    wells crosswell/.style={vrmagenta, solid},
+    wells edges/.style={vrblue, solid},
+  }
+  % One panel: a score against the iteration for the four surveys at one contrast.
+  \newcommand{\wellscurves}[2]{%
+    \addplot[wells top] table[x expr=\coordindex, y=target_#1] {\data/hessian/disk-top/top_#2_lbfgs.csv};
+    \addplot[wells vsp] table[x=iteration, y=target_#1] {\data/hessian/transmission-vsp/vsp_#2_lbfgs.csv};
+    \addplot[wells crosswell] table[x=iteration, y=target_#1] {\data/hessian/transmission-crosswell/crosswell_#2_lbfgs.csv};
+    \addplot[wells edges] table[x expr=\coordindex, y=target_#1] {\data/hessian/disk-edges/edges_#2_lbfgs.csv};}
+  \begin{tikzpicture}
+    \begin{groupplot}[
+        group style={group size=3 by 2, horizontal sep=1.1cm, vertical sep=1.6cm},
+        width=0.34\linewidth, height=0.3\linewidth,
+        xmin=0, xmax=200, xtick={0,50,...,200}, ymin=0,
+        xlabel={Iteration}, tick label style={font=\scriptsize},
+        label style={font=\footnotesize}, title style={font=\footnotesize},
+        legend style={font=\scriptsize},
+      ]
+      \nextgroupplot[title={$\vp$ error, \qty{20}{\percent}}, ymax=1.05]
+      \wellscurves{vp_error}{20}
+      \nextgroupplot[title={$\vs$ error, \qty{20}{\percent}}, ymax=1.05]
+      \wellscurves{vs_error}{20}
+      \nextgroupplot[title={$\rho$ cross-talk, \qty{20}{\percent}},
+        legend to name=wellslegend, legend columns=4]
+      \wellscurves{rho_crosstalk}{20}
+      \legend{Top, VSP, Crosswell, Every side}
+      \nextgroupplot[title={$\vp$ error, \qty{2}{\percent}}, ymax=1.05]
+      \wellscurves{vp_error}{2}
+      \nextgroupplot[title={$\vs$ error, \qty{2}{\percent}}, ymax=1.05]
+      \wellscurves{vs_error}{2}
+      \nextgroupplot[title={$\rho$ cross-talk, \qty{2}{\percent}}]
+      \wellscurves{rho_crosstalk}{2}
+    \end{groupplot}
+    \node[anchor=north] at ($(group c2r2.outer south) + (0,-0.15cm)$) {\pgfplotslegendfromname{wellslegend}};
+  \end{tikzpicture}
+  \caption{How L-BFGS recovers the disk from each survey, iteration by iteration, at
+    \qty{20}{\percent} (top row) and \qty{2}{\percent} (bottom row). The errors start at 1
+    and the cross-talk at 0. \source{hessian/disk-top} \source{hessian/transmission-vsp}
+    \source{hessian/transmission-crosswell} \source{hessian/disk-edges}}
+  \label{fig:hessian:wells-convergence}
+\end{figure}
+\fi
+
+The well surveys settle early (\cref{fig:hessian:wells-convergence}). After iteration 100 the
+crosswell's error of $\vs$ at \qty{20}{\percent} moves only from
+\htp{crosswell}{20_lbfgs_vs_error_at_100} to \htp{crosswell}{20_lbfgs_vs_error}. Its error of
+$\vp$ keeps falling, from \htp{crosswell}{20_lbfgs_vp_error_at_100} to
+\htp{crosswell}{20_lbfgs_vp_error}. Its cross-talk grows late as $\vp$ improves, from
+\htp{crosswell}{20_lbfgs_rho_crosstalk_at_50} at iteration 50 to
+\htp{crosswell}{20_lbfgs_rho_crosstalk} at 200.
+
+\ifhessianwells
+\begin{figure}[htb]
+  \centering
+  \begin{tikzpicture}
+    \begin{groupplot}[
+        group style={group size=3 by 2, horizontal sep=0.35cm, vertical sep=0.9cm,
+          x descriptions at=edge bottom, y descriptions at=edge left},
+        xz section, width=0.33\linewidth,
+        xmin=-405, xmax=405, ymin=-405, ymax=405,
+        xtick={-300,0,300}, ytick={-300,0,300},
+        colorbar style={width=2.5mm, axis equal image=false, y dir=normal,
+          ytick={-1,0,1}, tick label style={font=\footnotesize}},
+        xlabel={$x - x_0$ (m)}, ylabel={$z - z_0$ (m)},
+        tick label style={font=\footnotesize}, title style={font=\small},
+        colormap name=viridis, point meta min=-1, point meta max=1,
+      ]
+      \nextgroupplot[title={$\vp$, VSP}]
+      \addplot graphics[xmin=-405, xmax=405, ymin=-405, ymax=405] {\data/hessian/transmission-vsp/model-vsp_20_lbfgs-vp.png};
+      \addplot[black, densely dashed, domain=0:360, samples=73] ({100*cos(x)}, {100*sin(x)});
+      \nextgroupplot[title={$\vs$, VSP}]
+      \addplot graphics[xmin=-405, xmax=405, ymin=-405, ymax=405] {\data/hessian/transmission-vsp/model-vsp_20_lbfgs-vs.png};
+      \addplot[black, densely dashed, domain=0:360, samples=73] ({100*cos(x)}, {100*sin(x)});
+      \nextgroupplot[title={$\rho$, VSP}, colorbar]
+      \addplot graphics[xmin=-405, xmax=405, ymin=-405, ymax=405] {\data/hessian/transmission-vsp/model-vsp_20_lbfgs-rho.png};
+      \addplot[black, densely dashed, domain=0:360, samples=73] ({100*cos(x)}, {100*sin(x)});
+      \nextgroupplot[title={$\vp$, crosswell}]
+      \addplot graphics[xmin=-405, xmax=405, ymin=-405, ymax=405] {\data/hessian/transmission-crosswell/model-crosswell_20_lbfgs-vp.png};
+      \addplot[black, densely dashed, domain=0:360, samples=73] ({100*cos(x)}, {100*sin(x)});
+      \nextgroupplot[title={$\vs$, crosswell}]
+      \addplot graphics[xmin=-405, xmax=405, ymin=-405, ymax=405] {\data/hessian/transmission-crosswell/model-crosswell_20_lbfgs-vs.png};
+      \addplot[black, densely dashed, domain=0:360, samples=73] ({100*cos(x)}, {100*sin(x)});
+      \nextgroupplot[title={$\rho$, crosswell}, colorbar]
+      \addplot graphics[xmin=-405, xmax=405, ymin=-405, ymax=405] {\data/hessian/transmission-crosswell/model-crosswell_20_lbfgs-rho.png};
+      \addplot[black, densely dashed, domain=0:360, samples=73] ({100*cos(x)}, {100*sin(x)});
+    \end{groupplot}
+  \end{tikzpicture}
+  \caption{The last L-BFGS models of the disk at \qty{20}{\percent} from the VSP (top row) and
+    the crosswell survey (bottom row), as in \cref{fig:hessian:models}. The receivers' well lies
+    \qty{550}{m} to the left of the centre for the VSP and to the right for the crosswell
+    survey. \source{hessian/transmission-vsp} \source{hessian/transmission-crosswell}}
+  \label{fig:hessian:wells-models}
+\end{figure}
+\fi
+
+% WELLS-MODELS-TEXT: what the pictures show, written once the data are in.
+
+\paragraph{The coupling.} The crosswell survey all but decouples $\vs$ from $\rho$
+(\cref{tab:hessian:wells-coupling}). Over the four points at the start its Gauss--Newton
+correlation lies between \htp{crosswell}{20_start_gn_vs_rho_min} and
+\htp{crosswell}{20_start_gn_vs_rho_max}, against \htp{vsp}{20_start_gn_vs_rho_min} to
+\htp{vsp}{20_start_gn_vs_rho_max} from the VSP. It also sees $\rho$ least. At the centre its
+diagonal of $\rho$ is \htp{crosswell}{20_start_gn_rho_over_vs} of that of $\vs$, against
+\htp{vsp}{20_start_gn_rho_over_vs} for the VSP.
+
+That is what transmission should give. A change of density with the speeds held changes the
+impedance but not the travel time, so it scatters little straight ahead. What it scatters
+to wide angles, the wells do not record. The VSP records the disk's scattering to the side,
+and it couples $\vs$ and $\rho$ about as the survey from every side does.
+
+\newcommand{\hwcouple}[1]{%
+  \csname #1\endcsname{20_start_gn_vp_vs} & \csname #1\endcsname{20_start_gn_vp_rho}
+  & \csname #1\endcsname{20_start_gn_vs_rho} & \csname #1\endcsname{20_truth_gn_vp_vs}
+  & \csname #1\endcsname{20_truth_gn_vp_rho} & \csname #1\endcsname{20_truth_gn_vs_rho}}
+\newcommand{\hwvp}[1]{\htp{vsp}{#1}}
+\newcommand{\hwcp}[1]{\htp{crosswell}{#1}}
+\begin{table}[htb]
+  \centering\small
+  \begin{tabular}{@{}lcccccc@{}}
+    \toprule
+    & \multicolumn{3}{c}{Start} & \multicolumn{3}{c}{Truth at \qty{20}{\percent}} \\
+    \cmidrule(lr){2-4} \cmidrule(l){5-7}
+    Survey & $\vp$--$\vs$ & $\vp$--$\rho$ & $\vs$--$\rho$ & $\vp$--$\vs$ & $\vp$--$\rho$
+      & $\vs$--$\rho$ \\
+    \midrule
+    Top & \hwcouple{hdt} \\
+    VSP & \hwcouple{hwvp} \\
+    Crosswell & \hwcouple{hwcp} \\
+    Every side & \hwcouple{hde} \\
+    \bottomrule
+  \end{tabular}
+  \caption{The coupling of the parameters at the disk's centre in the Gauss--Newton Hessian,
+    as correlations in its $3 \times 3$ block, from each survey. \source{hessian/disk-top}
+    \source{hessian/transmission-vsp} \source{hessian/transmission-crosswell}
+    \source{hessian/disk-edges}}
+  \label{tab:hessian:wells-coupling}
+\end{table}
+
+\ifhessianwells
+\begin{figure}[htb]
+  \centering
+  \begin{tikzpicture}
+    \begin{groupplot}[
+        group style={group size=2 by 2, horizontal sep=0.35cm, vertical sep=0.9cm,
+          x descriptions at=edge bottom, y descriptions at=edge left},
+        xz section, width=0.4\linewidth,
+        xmin=-405, xmax=405, ymin=-405, ymax=405,
+        xtick={-300,0,300}, ytick={-300,0,300},
+        colorbar style={width=2.5mm, axis equal image=false, y dir=normal,
+          ytick={-1,0,1}, tick label style={font=\footnotesize}},
+        xlabel={$x - x_0$ (m)}, ylabel={$z - z_0$ (m)},
+        tick label style={font=\footnotesize}, title style={font=\small},
+        colormap name=viridis, point meta min=-1, point meta max=1,
+      ]
+      \nextgroupplot[title={Its $\vs$ part, VSP}]
+      \addplot graphics[xmin=-405, xmax=405, ymin=-405, ymax=405] {\data/hessian/transmission-vsp/column-vsp-start-gn-vs-vs.png};
+      \nextgroupplot[title={Its $\rho$ part, VSP}, colorbar]
+      \addplot graphics[xmin=-405, xmax=405, ymin=-405, ymax=405] {\data/hessian/transmission-vsp/column-vsp-start-gn-vs-rho.png};
+      \nextgroupplot[title={Its $\vs$ part, crosswell}]
+      \addplot graphics[xmin=-405, xmax=405, ymin=-405, ymax=405] {\data/hessian/transmission-crosswell/column-crosswell-start-gn-vs-vs.png};
+      \nextgroupplot[title={Its $\rho$ part, crosswell}, colorbar]
+      \addplot graphics[xmin=-405, xmax=405, ymin=-405, ymax=405] {\data/hessian/transmission-crosswell/column-crosswell-start-gn-vs-rho.png};
+    \end{groupplot}
+  \end{tikzpicture}
+  \caption{The Gauss--Newton Hessian's column for a bump of $\vs$ at the disk's centre, in the
+    homogeneous start, from the VSP (top row) and the crosswell survey (bottom row), as in
+    \cref{fig:hessian:columns}. Each part is divided by the largest magnitude of the $\vs$
+    part. \source{hessian/transmission-vsp} \source{hessian/transmission-crosswell}}
+  \label{fig:hessian:wells-columns}
+\end{figure}
+\fi
+
+% WELLS-COLUMNS-TEXT: what the columns show, written once the data are in.
+
+\paragraph{The second-order part.} The full Hessian at the start is indefinite at the disk for
+both well surveys. The crosswell's diagonals of $\vs$ and $\rho$ are negative at all four
+points, at most \htp{crosswell}{20_start_full_vs_diagonal_max} and
+\htp{crosswell}{20_start_full_rho_diagonal_max}, where Gauss--Newton's are positive. Waves
+that pass through the disk overlap the residual in time all the way across. So the
+second-order part stays large until the model fits, as it did from every side at
+\qty{20}{\percent}.
+
+So what the Hessian says about cross-talk depends on the survey, and it says so before any
+inversion runs. Reflected and sideways-scattered waves tie $\vs$ to $\rho$, and transmitted
+waves do not. \Cref{sec:error-bars:wells} reads the same surveys' error bars.
 
 \subsection{The Hessian between nodes}
 \label{sec:hessian:between-nodes}

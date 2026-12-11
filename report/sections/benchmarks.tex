@@ -1205,6 +1205,138 @@ then \qtyrange{3}{8}{Hz} where ours is a \qty{1.2}{Hz} wavelet, and they run eig
 many iterations. They also do not state which part of the model they invert. A run of ours
 at their frequencies on the hard seabed is the comparison that remains to be made.
 
+\subsection{Long offsets over the whole section}
+\label{sec:benchmarks:long-offset}
+
+Offsets to \qty{16}{km} add almost nothing to an inversion from the start smoothed over
+\qty{250}{m}. With every offset, 20 iterations leave \qty{62.9}{\percent} of the misfit, and
+with the first \qty{4.5}{km} alone \qty{61.4}{\percent}. Their error ratios by depth differ by
+\num{0.01} at most. Below \qty{750}{m} both move $\vs$ away from the truth, as the central
+\qty{6}{km} did in \cref{tab:benchmarks:marmousi2-results}.
+% LONGOFFSET-1KM-FINDING
+\pending{what the start smoothed over \qty{1}{km} gives, once its two inversions end}
+
+Our survey of the central \qty{6}{km} recorded offsets of up to \qty{4.5}{km} for
+\qty{3.5}{s}. Long offsets carry diving waves that turn deep, and those are what fill in the
+long wavelengths of a smooth start \citep{virieux2009}. Ray paths through the true section
+show the limit. Up to \qty{4}{km} offset the first arrivals turn at \qtyrange{475}{650}{m}, from
+\qty{6}{km} at about \qty{2.2}{km}, and at \qty{16}{km} at \qty{3}{km}. No wave in a
+\qty{3.5}{s} record turns below about \qty{1.5}{km}, so we ran the whole section with a survey
+that records to \qty{16}{km} for \qty{7}{s} (\cref{fig:benchmarks:long-offset}).
+
+There are nine explosions every \qty{2}{km}, \qty{50}{m} deep, and 641 receivers every
+\qty{25}{m} on the seafloor's first solid nodes, at \qty{475}{m}. The record is \qty{7}{s}
+long, so the first arrivals reach the far end. We invert $\vp$ and $\vs$ with 20 iterations of
+L-BFGS and plain L2, with the top \qty{500}{m} held fixed. Two controls keep the same traces
+but mute them by offset. The \emph{near} control keeps the first \qty{4.5}{km}, and the
+\emph{far} control keeps only what lies beyond about \qty{4.9}{km}.
+
+\begin{figure}[htb]
+  \centering
+  \begin{tikzpicture}
+    \begin{axis}[
+        xz section, width=0.92\linewidth, clip=false,
+        xmin=0, xmax=\val{benchmarks/models/extent_x},
+        ymin=0, ymax=\val{benchmarks/models/extent_z},
+        xlabel={$x$ (km)}, ylabel={$z$ (km)},
+        scaled ticks=false, xtick={0,2000,...,16000}, ytick={0,1000,2000,3000},
+        xticklabel={\pgfmathparse{\tick/1000}\pgfmathprintnumber{\pgfmathresult}},
+        yticklabel={\pgfmathparse{\tick/1000}\pgfmathprintnumber{\pgfmathresult}},
+        tick label style={font=\footnotesize}, label style={font=\footnotesize},
+        colormap name=viridis, colorbar, point meta min=\val{benchmarks/models/vs_min},
+        point meta max=\val{benchmarks/models/vs_max},
+        colorbar style={width=2.5mm, axis equal image=false, y dir=normal,
+          ytick distance=1000, scaled ticks=false, ylabel={$\vs$ (km/s)},
+          yticklabel={\pgfmathparse{\tick/1000}\pgfmathprintnumber{\pgfmathresult}},
+          tick label style={font=\footnotesize}, label style={font=\footnotesize}},
+      ]
+      \addplot graphics[xmin=0, xmax=\val{benchmarks/models/extent_x}, ymin=0,
+        ymax=\val{benchmarks/models/extent_z}] {\data/benchmarks/models/marmousi2_vs.png};
+      % The parts the scores are given for.
+      \draw[white, densely dashed, line width=0.8pt] (axis cs:6000,500) -- (axis cs:6000,3500)
+        (axis cs:12000,500) -- (axis cs:12000,3500);
+      \node[font=\footnotesize, text=white] at (axis cs:3000,900) {west};
+      \node[font=\footnotesize, text=white] at (axis cs:9000,900) {centre};
+      \node[font=\footnotesize, text=white] at (axis cs:14500,900) {east};
+      % The receivers and the explosions.
+      \draw[vrorange, line width=1.4pt] (axis cs:500,475) -- (axis cs:16500,475);
+      \pgfplotsinvokeforeach{500,2500,4500,6500,8500,10500,12500,14500,16500}{%
+        \node[star, star points=5, star point ratio=2.2, fill=vrorange, draw=black!70,
+          inner sep=1.4pt] at (axis cs:#1,50) {};}
+      % What the controls keep of the shot at 8.5 km.
+      \draw[black!70, densely dotted] (axis cs:8500,50) -- (axis cs:8500,-600);
+      \draw[decorate, decoration={brace, amplitude=4pt, mirror}, black]
+        (axis cs:4000,-250) -- node[midway, above=4pt, font=\footnotesize]
+        {near: \qty{4.5}{km} each way} (axis cs:13000,-250);
+      \draw[decorate, decoration={brace, amplitude=4pt, mirror}, black]
+        (axis cs:500,-250) -- node[midway, above=4pt, font=\footnotesize] {far}
+        (axis cs:3600,-250);
+      \draw[decorate, decoration={brace, amplitude=4pt, mirror}, black]
+        (axis cs:13400,-250) -- node[midway, above=4pt, font=\footnotesize] {far}
+        (axis cs:16500,-250);
+    \end{axis}
+  \end{tikzpicture}
+  \caption{The long-offset survey over Marmousi2's S velocity: nine explosions (stars) every
+    \qty{2}{km}, \qty{50}{m} deep, and 641 two-component receivers every \qty{25}{m} along
+    the orange line at \qty{475}{m}. The braces show what the near and far controls keep of the
+    shot at \qty{8.5}{km}. Scores are given over the whole section and over its western,
+    central, and eastern parts (dashed). \source{benchmarks/models}}
+  \label{fig:benchmarks:long-offset}
+\end{figure}
+
+\paragraph{From the start smoothed over \qty{250}{m}.} Near and all offsets end at the same
+model, near enough (\cref{fig:benchmarks:long-offset-profiles}). Both lower the error of $\vp$
+only at \qtyrange{500}{750}{m}, to 0.92 over the whole section and 0.84 in its centre. Below
+\qty{750}{m} both make $\vs$ worse, by \qtyrange{9}{16}{\percent}, with cosines of $-0.2$ to
+$-0.45$ with the true update.
+
+Checks made before the runs say why. Offsets beyond
+\qty{5}{km} hold about \qty{1}{\percent} of the misfit once each component is balanced, and
+the start predicts their first arrivals to within \qty{0.1}{s}. Inverted alone, they leave \qty{66.9}{\percent} of their own
+misfit, and move both speeds by \qty{5}{\percent} or less over the whole section. In the west
+they make $\vp$ worse just under the seafloor, to an error ratio of 1.45 at
+\qtyrange{500}{750}{m}.
+
+% LONGOFFSET-1KM-TEXT
+\pending{the start smoothed over \qty{1}{km}: near, and far first}
+
+\begin{figure}[htb]
+  \centering
+  \begin{tikzpicture}
+    \begin{groupplot}[
+        group style={group size=2 by 1, horizontal sep=1.0cm, y descriptions at=edge left},
+        width=0.44\linewidth, height=0.42\linewidth,
+        y dir=reverse, ymin=500, ymax=3125, ytick={500,750,1000,1500,2500,3125},
+        ylabel={Depth (m)}, xlabel={Error ratio},
+        tick label style={font=\scriptsize}, label style={font=\footnotesize},
+        title style={font=\footnotesize}, legend style={font=\scriptsize},
+        every axis plot/.append style={mark size=1.4pt},
+      ]
+      \nextgroupplot[title={$\vp$}, xmin=0.8, xmax=1.25]
+      \addplot[black!40, thin, forget plot] coordinates {(1,500) (1,3125)};
+      \addplot[vrblue, solid, mark=*] coordinates {(0.919,625) (1.001,875) (1.021,1250) (1.014,2000) (1.011,2812)};
+      \addplot[vrorange, densely dashed, mark=square*] coordinates {(0.921,625) (1.004,875) (1.023,1250) (1.015,2000) (1.012,2812)};
+      \addplot[vraqua!85!black, dashdotted, mark=triangle*] coordinates {(0.986,625) (1.045,875) (1.006,1250) (1.009,2000) (1.034,2812)};
+      % LONGOFFSET-1KM-VP
+      \nextgroupplot[title={$\vs$}, xmin=0.8, xmax=1.25, legend pos=south west]
+      \addplot[black!40, thin, forget plot] coordinates {(1,500) (1,3125)};
+      \addplot[vrblue, solid, mark=*] coordinates {(1.036,625) (1.114,875) (1.147,1250) (1.133,2000) (1.089,2812)};
+      \addplot[vrorange, densely dashed, mark=square*] coordinates {(1.038,625) (1.121,875) (1.158,1250) (1.142,2000) (1.095,2812)};
+      \addplot[vraqua!85!black, dashdotted, mark=triangle*] coordinates {(1.007,625) (1.029,875) (1.015,1250) (1.014,2000) (1.016,2812)};
+      % LONGOFFSET-1KM-VS
+      \legend{All offsets, Near, Far}% LONGOFFSET-1KM-LEGEND
+    \end{groupplot}
+  \end{tikzpicture}
+  \caption{The error ratio (\ref{eq:benchmarks:error-ratio}) over the whole section after 20
+    iterations, by depth band (marks at the bands' middles), each against its own start. Below
+    1 is closer to the truth than the start. From the research log's entry of 2026-12-11,
+    which \code{just in marmousi2-study long_offset_by_region} reproduces after the inversions
+    that \file{examples/marmousi2/long-offset.toml} lists.}
+  \label{fig:benchmarks:long-offset-profiles}
+\end{figure}
+
+% LONGOFFSET-CLOSE
+
 \subsection{Wavefield reconstruction}
 \label{sec:benchmarks:reconstruction}
 
