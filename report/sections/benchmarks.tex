@@ -1213,8 +1213,11 @@ Offsets to \qty{16}{km} add almost nothing to an inversion from the start smooth
 with the first \qty{4.5}{km} alone \qty{61.4}{\percent}. Their error ratios by depth differ by
 \num{0.01} at most. Below \qty{750}{m} both move $\vs$ away from the truth, as the central
 \qty{6}{km} did in \cref{tab:benchmarks:marmousi2-results}.
-% LONGOFFSET-1KM-FINDING
-\pending{what the start smoothed over \qty{1}{km} gives, once its two inversions end}
+
+From a start smoothed over \qty{1}{km} the near offsets alone improve $\vp$ down to
+\qty{1}{km}, and $\vs$ down to \qty{750}{m}. Starting with the far offsets instead makes $\vp$ worse at every depth, and ten
+iterations with every offset after them do not undo it. So at \qty{1.2}{Hz} and with L2, long
+offsets either add nothing or skip a cycle.
 
 Our survey of the central \qty{6}{km} recorded offsets of up to \qty{4.5}{km} for
 \qty{3.5}{s}. Long offsets carry diving waves that turn deep, and those are what fill in the
@@ -1297,8 +1300,19 @@ misfit, and move both speeds by \qty{5}{\percent} or less over the whole section
 they make $\vp$ worse just under the seafloor, to an error ratio of 1.45 at
 \qtyrange{500}{750}{m}.
 
-% LONGOFFSET-1KM-TEXT
-\pending{the start smoothed over \qty{1}{km}: near, and far first}
+\paragraph{From the start smoothed over \qty{1}{km}.} This start is where long offsets should
+matter. At the far offsets its first arrivals lag the observed ones by
+\qtyrange{0.17}{0.43}{s}. With the near offsets alone, 20 iterations leave
+\qty{80.4}{\percent} of the misfit. The error of $\vp$ falls to 0.91 at \qtyrange{500}{750}{m}
+and 0.94 at \qtyrange{750}{1000}{m}, and that of $\vs$ to 0.93 at the top, all with positive
+cosines. Nothing below \qty{1}{km} moves by more than \qty{1}{\percent}.
+
+The far offsets first undo that. Ten iterations on them alone turn the update of $\vp$ away from
+the truth, with cosines of $-0.78$ at \qtyrange{750}{1500}{m}. Its error grows at every depth, by up
+to \qty{7}{\percent}. Ten iterations with every offset then lower the misfit of all
+offsets by only \qty{7}{\percent}, and leave $\vp$ worse than the start at every depth. The far
+arrivals' lag reaches half the period of the \qty{1.2}{Hz} wavelet, so L2 most likely matches
+them to the wrong cycle.
 
 \begin{figure}[htb]
   \centering
@@ -1317,25 +1331,34 @@ they make $\vp$ worse just under the seafloor, to an error ratio of 1.45 at
       \addplot[vrblue, solid, mark=*] coordinates {(0.919,625) (1.001,875) (1.021,1250) (1.014,2000) (1.011,2812)};
       \addplot[vrorange, densely dashed, mark=square*] coordinates {(0.921,625) (1.004,875) (1.023,1250) (1.015,2000) (1.012,2812)};
       \addplot[vraqua!85!black, dashdotted, mark=triangle*] coordinates {(0.986,625) (1.045,875) (1.006,1250) (1.009,2000) (1.034,2812)};
-      % LONGOFFSET-1KM-VP
-      \nextgroupplot[title={$\vs$}, xmin=0.8, xmax=1.25, legend pos=south west]
+      \addplot[vrmagenta, solid, mark=diamond*] coordinates {(0.910,625) (0.943,875) (0.994,1250) (1.001,2000) (0.998,2812)};
+      \addplot[vrgreen!70!black, loosely dashed, mark=pentagon*] coordinates {(1.032,625) (1.037,875) (1.055,1250) (1.015,2000) (1.065,2812)};
+      \nextgroupplot[title={$\vs$}, xmin=0.8, xmax=1.25,
+        legend to name=longoffsetlegend, legend columns=3]
       \addplot[black!40, thin, forget plot] coordinates {(1,500) (1,3125)};
       \addplot[vrblue, solid, mark=*] coordinates {(1.036,625) (1.114,875) (1.147,1250) (1.133,2000) (1.089,2812)};
       \addplot[vrorange, densely dashed, mark=square*] coordinates {(1.038,625) (1.121,875) (1.158,1250) (1.142,2000) (1.095,2812)};
       \addplot[vraqua!85!black, dashdotted, mark=triangle*] coordinates {(1.007,625) (1.029,875) (1.015,1250) (1.014,2000) (1.016,2812)};
-      % LONGOFFSET-1KM-VS
-      \legend{All offsets, Near, Far}% LONGOFFSET-1KM-LEGEND
+      \addplot[vrmagenta, solid, mark=diamond*] coordinates {(0.930,625) (1.002,875) (1.003,1250) (1.009,2000) (1.000,2812)};
+      \addplot[vrgreen!70!black, loosely dashed, mark=pentagon*] coordinates {(1.016,625) (0.978,875) (1.014,1250) (1.010,2000) (0.996,2812)};
+      \legend{All offsets, Near, Far, {Near, \qty{1}{km} start}, {Far first, \qty{1}{km} start}}
     \end{groupplot}
+    \node[anchor=north] at ($(group c1r1.outer south)!0.5!(group c2r1.outer south) + (0,-0.15cm)$)
+      {\pgfplotslegendfromname{longoffsetlegend}};
   \end{tikzpicture}
   \caption{The error ratio (\ref{eq:benchmarks:error-ratio}) over the whole section after 20
-    iterations, by depth band (marks at the bands' middles), each against its own start. Below
-    1 is closer to the truth than the start. From the research log's entry of 2026-12-11,
+    iterations, by depth band (marks at the bands' middles), each against its own start: the
+    one smoothed over \qty{250}{m} for the first three, the one smoothed over \qty{1}{km} for the
+    last two. Below 1 is closer to the truth than the start. From the research log's entry of 2026-12-11,
     which \code{just in marmousi2-study long_offset_by_region} reproduces after the inversions
     that \file{examples/marmousi2/long-offset.toml} lists.}
   \label{fig:benchmarks:long-offset-profiles}
 \end{figure}
 
-% LONGOFFSET-CLOSE
+So on this section long offsets do not pay at this frequency with L2. A start that predicts
+their arrivals already holds what they carry, and one that does not is fitted a cycle off. Lower
+frequencies or a misfit of time shifts would be the way to use them, and we have not tried
+either.
 
 \subsection{Wavefield reconstruction}
 \label{sec:benchmarks:reconstruction}
