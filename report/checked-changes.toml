@@ -20,3 +20,21 @@ usage/explosion, usage/plane, verification/energy, verification/full-space, \
 verification/line-sources, verification/stability) were run at 4ac1096, before the change, \
 and at 1c58f7d, with main merged: every file was the same byte for byte apart from \
 provenance.json."""
+
+[[change]]
+path = "src"
+before = "2408d6a7983dabb3327b612e92e8ac74227b6d32"
+after = "419d33be7385a57c807633a2149adb126b555e87"
+commit = "2cfa469d55654700d7739d21ea5390073e15c422"
+what = """PR 38: the web page's views. In src only additions the page calls: the layers' widths \
+(src/cpml.rs), a step's number of tasks (src/solver.rs), when a wavelet falls quiet \
+(src/source.rs), the sequential colour table (src/image.rs), any model parameter under a \
+section (src/snapshot.rs, which was vp alone), and the views and server routes that use \
+them (src/view.rs, src/server.rs). Nothing that a run, a gradient, a Hessian product or an \
+inversion computes changed."""
+checked = """On 11 Dec 2026 in the cloud container, the eleven quick experiments that run the \
+solver (large/memory, numerics/stencils, reproducibility/determinism, theory/contributions, \
+theory/wavefields, usage/explosion, usage/plane, verification/energy, \
+verification/full-space, verification/line-sources, verification/stability) were run at \
+1d8e051, before the change, and at 8625499, with main merged: every file was the same byte \
+for byte apart from provenance.json."""
