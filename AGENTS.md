@@ -389,9 +389,13 @@ doesn't show.
   kept, ARM's numbers whole) and the machine's words are cut (…) to the select by
   measurement (`plan.js`'s `shown`), not by a count of letters: a select's width runs from
   264 px (a 320 px phone) to 408, and the fonts differ (CI's DejaVu Sans is wider than this
-  container's Inter). Found on the way, not fixed: "Consumer GPU (GTX 1080 class, 8 GiB)"
-  measures 275 px in DejaVu Sans, more than the 260 px the 288 px select of a 900–1099 px
-  window shows, so it is clipped there; the Plan tab's tests open phones and 1280 px.
+  container's Inter). The tests measure against what a select shows, its width less 36
+  px (they took 28, which passed names 1–8 px too wide, fixed 2026-12-11); so measured, the
+  consumer GPU's name, "… (GTX 1080 class, 8 GiB)", 275 px in DejaVu Sans, was clipped on a
+  phone (268 px shown), and is now "… (GTX 1080, 8 GiB)" (236). Not fixed: a 900–1099 px
+  window's select shows 252 px, which three built-in names pass in DejaVu Sans (the Apple
+  laptop's 266, the dev container's 262, the Apple laptop's GPU 253); the Plan tab's tests
+  open phones and 1280 px, and check the run server's names in 1000 px.
 
 - **What the server says of its machine** (M6 B2, 2026-12-10; the `remote-runs` skill). `GET
   /api/info` gives, besides what it gave (version, threads, `available`), what a planner

@@ -369,7 +369,7 @@ const planShows = (page) =>
       label: select.selectedOptions[0].text,
       title: select.selectedOptions[0].title,
       // The words against what the select shows of them, as plan.test.mjs measures them.
-      over: ctx.measureText(select.selectedOptions[0].text).width - (select.clientWidth - 28),
+      over: ctx.measureText(select.selectedOptions[0].text).width - (select.clientWidth - 36),
       on: document.querySelector("#plan-time-on").textContent,
       work: document.querySelector("#plan-time-work").textContent,
       notes: [...document.querySelectorAll("#plan-time-notes li")].map((li) => li.textContent),
@@ -431,7 +431,7 @@ test("the Plan tab times the run server on its own machine: its CPU and GPUs, by
       assert.equal(shows.gpuBar, "The server's GPU (24 GiB)");
       assert.match(shows.gpuLimit, / of 24 GiB$/);
       assert.ok(
-        shows.notes.some((n) => /^a guess: no 3D run has finished on the run server's GPU yet, so it is timed as the Consumer GPU \(GTX 1080 class, 8 GiB\) is \(\d+–\d+ Mcell\/s at order 8\)$/.test(n)),
+        shows.notes.some((n) => /^a guess: no 3D run has finished on the run server's GPU yet, so it is timed as the Consumer GPU \(GTX 1080, 8 GiB\) is \(\d+–\d+ Mcell\/s at order 8\)$/.test(n)),
         JSON.stringify(shows.notes),
       );
       // A gradient's time from forward runs, until a gradient has finished there.
@@ -440,8 +440,8 @@ test("the Plan tab times the run server on its own machine: its CPU and GPUs, by
       shows = await planShows(page);
       assert.equal(shows.profile, "this-server");
       assert.ok(shows.notes.some((n) => n.startsWith("measured on the run server: 2 finished runs at order 8 (none a gradient yet)")), JSON.stringify(shows.notes));
-      // The server's names fit the select, cut or not. (Not every built-in name does here: the
-      // consumer GPU's is 2 px over in a 1000 px window, and more in CI's font.)
+      // The server's names fit the select, cut or not. (Not every built-in name does in a
+      // window this wide: three are 1–14 px over in CI's font, AGENTS.md says which.)
       for (const id of await page.$$eval("#plan-profile option", (all) => all.map((o) => o.value).filter((v) => v.startsWith("this-server")))) {
         await page.selectOption("#plan-profile", id);
         const { label, over } = await planShows(page);

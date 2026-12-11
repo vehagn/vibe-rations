@@ -548,7 +548,7 @@ test("Import run.json… takes a run's speed for a machine of its own, refuses a
     const [text, room] = await page.$eval("#plan-profile", (select) => {
       const ctx = document.createElement("canvas").getContext("2d");
       ctx.font = getComputedStyle(select).font;
-      return [ctx.measureText(select.selectedOptions[0].text).width, select.clientWidth - 28];
+      return [ctx.measureText(select.selectedOptions[0].text).width, select.clientWidth - 36];
     });
     assert.ok(text <= room, `${text} px of words in ${room} px`);
     // Forgotten: the machine goes, and the place's own is chosen.
@@ -644,7 +644,7 @@ for (const scheme of ["light", "dark"]) {
         const clipped = await page.$eval(`#${id}`, (select) => {
           const ctx = document.createElement("canvas").getContext("2d");
           ctx.font = getComputedStyle(select).font;
-          const room = select.clientWidth - 28;
+          const room = select.clientWidth - 36;
           return [...select.options].map((o) => [o.text, ctx.measureText(o.text).width]).filter(([, w]) => w > room).map(([t, w]) => `${t}: ${w.toFixed(0)} px in ${room}`);
         });
         assert.deepEqual(clipped, [], `#${id}`);
@@ -782,7 +782,7 @@ test("the Disk card and what comes back follow the way chosen; the memory bars s
       const [text, room] = await page.$eval("#plan-profile", (select) => {
         const ctx = document.createElement("canvas").getContext("2d");
         ctx.font = getComputedStyle(select).font;
-        return [ctx.measureText(select.selectedOptions[0].text).width, select.clientWidth - 28];
+        return [ctx.measureText(select.selectedOptions[0].text).width, select.clientWidth - 36];
       });
       assert.ok(text <= room, `${id}: ${text} px of words in ${room} px`);
     }

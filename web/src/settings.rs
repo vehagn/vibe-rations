@@ -2044,7 +2044,7 @@ pub fn profiles() -> Vec<Profile> {
         host_speed: Some([106.0, 117.0]),
         ..profile(
             "gpu",
-            "Consumer GPU (GTX 1080 class, 8 GiB)",
+            "Consumer GPU (GTX 1080, 8 GiB)",
             "gpu",
             [446.0, 664.0],
             8,
