@@ -661,7 +661,8 @@ function showTime(p) {
   $("#plan-time-text").textContent = t.text;
   const [few, many] = t.equivalents;
   const runs = few === many ? (few === 1 ? "A forward run's" : `${+few.toFixed(2)} forward runs'`) : `${+few.toFixed(1)}–${+many.toFixed(1)} forward runs'`;
-  const [slow, fast] = t.speed.map((s) => Math.round(s));
+  // Whole numbers, but two figures under 10 Mcell/s: a slow run's 0.31 isn't 0.
+  const [slow, fast] = t.speed.map((s) => (s >= 10 ? Math.round(s) : +s.toPrecision(2)));
   const speed = slow === fast ? `${slow}` : `${slow}–${fast}`;
   $("#plan-time-work").textContent = `${runs} work: ${formatCount(t.cell_updates[1])} cell updates at ${speed} Mcell/s, and setting each run up`;
   const notes = [...t.notes];

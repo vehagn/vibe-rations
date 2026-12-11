@@ -551,6 +551,15 @@ test("Import run.json… takes a run's speed for a machine of its own, refuses a
       return [ctx.measureText(select.selectedOptions[0].text).width, select.clientWidth - 36];
     });
     assert.ok(text <= room, `${text} px of words in ${room} px`);
+    // A run slower than 0.5 Mcell/s (a large grid on a small machine) is timed at its figure,
+    // not at 0.
+    const imported = JSON.parse(await page.evaluate(() => localStorage.getItem("vibe-rations.imported")));
+    await page.evaluate((v) => localStorage.setItem("vibe-rations.imported", JSON.stringify(v)), { ...imported, mcells_per_second: 0.314 });
+    await page.reload();
+    await lib.waitStatus(page, "Ready to run", { since: 0 });
+    await page.click("#tab-plan");
+    assert.equal(await page.inputValue("#plan-profile"), "measured");
+    assert.match(await page.textContent("#plan-time-work"), / at 0\.31 Mcell\/s,/);
     // Forgotten: the machine goes, and the place's own is chosen.
     await page.click("#plan-forget-import");
     assert.ok(await page.isHidden("#plan-imported"));
