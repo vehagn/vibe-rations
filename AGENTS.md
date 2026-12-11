@@ -355,8 +355,8 @@ doesn't show.
   has LOH.1's spread of 0.06 s, not the test's 0.05 s, which the 50 m grid samples with 3.5
   points and warns about; the references are a spike's response, convolved with either.
   `compare.py` borrows the reader and the misfits of `report/experiments/benchmarks/loh1.py`.
-  `examples/loh1/axitra.sh` and the `cotton1997` and `duru2020` entries are the report
-  branch's, byte for byte, so that the branches merge. (10) **Not done:** the web page's form
+  `examples/loh1/axitra.sh`, which builds Axitra, is LOH.1's: the report's experiment
+  `benchmarks/loh1-axitra` runs it too. (10) **Not done:** the web page's form
   and command builder know nothing of `qp`, `qs` or `[attenuation]` (its plan shows the
   `loss` line, since it prints `Preview::summary`); no card has run `relax` yet (gauss and
   noether, after the report's reruns); gradients with $Q$ known, then $Q$ as an unknown.

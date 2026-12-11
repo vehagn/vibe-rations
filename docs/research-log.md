@@ -7210,8 +7210,8 @@ radial, transverse and vertical (L2; envelope and phase after [@kristekova2006])
 | 33 m, three mechanisms, against Axitra | 5.93, 4.74, 4.44 | 1.70, 1.43, 1.46 | 1.06, 1.01, 0.92 |
 
 The two references differ by 4% in amplitude and almost nothing in phase: the organisers'
-file is 0.96–0.98 of Axitra's, where LOH.1's was 1.5% small (the entry on LOH.1's second
-reference, on the report's branch as this is written). Which is right isn't settled here; the
+file is 0.96–0.98 of Axitra's, where LOH.1's was 1.2–1.9% small (the entry of 2026-12-08,
+"LOH.1 against a second reference"). Which is right isn't settled here; the
 solver's envelope misfit sides with Axitra, and against the file it stays near 5% on both
 grids. The
 phase misfit is LOH.1's at this spacing (1.1–1.5%), so it is the grid's. Five mechanisms
