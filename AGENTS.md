@@ -1489,7 +1489,9 @@ doesn't show.
   6761 §6.3), loopback addresses (`::ffff:127.0.0.1` too), `host.docker.internal` (the dev
   container's way to a tunnel on its host; like an `--allow-host` name, only as safe as the
   DNS that answers for it on the user's machine), the host `--listen` names and the address
-  bound unless unspecified (0.0.0.0: its clients use some other name), and `--allow-host`
+  bound unless unspecified (0.0.0.0: its clients use some other name, and `serve` then
+  says it serves on the loopback address, fixed 2026-12-11: it said 0.0.0.0, which a
+  browser or the CLI sends as Host and is refused), and `--allow-host`
   names (repeatable; for a proxy someday), at any port;
   compared as RFC 3986 compares hosts (case, one trailing dot, IPv6 by value; IPv4 dotted
   decimal only, so `2130706433` is a name and refused). 403 otherwise; 400 for a Host that

@@ -1120,6 +1120,36 @@ fn a_server_on_ipv6_loopback_is_reached_there() {
     fs::remove_dir_all(dir).unwrap();
 }
 
+/// A server listening on every address (as in its container: 0.0.0.0) says where it is
+/// reached here, an address it answers: not 0.0.0.0, which a client sends as its Host and
+/// the server refuses (403).
+#[test]
+fn a_server_on_every_address_says_an_address_it_answers() {
+    let dir = scratch("every-address");
+    let mut child = Command::new(BIN)
+        .args(["serve", "--listen", "0.0.0.0:0", "--data"])
+        .arg(dir.join("data"))
+        .stderr(Stdio::piped())
+        .spawn()
+        .unwrap();
+    let mut line = String::new();
+    BufReader::new(child.stderr.take().unwrap())
+        .read_line(&mut line)
+        .unwrap();
+    let url = line
+        .strip_prefix("serving on ")
+        .and_then(|rest| rest.split(':').take(3).collect::<Vec<_>>().join(":").into())
+        .unwrap_or_else(|| panic!("the server said {line:?}"));
+    let reply = remote::connect(&url, 0).and_then(|r| r.runs());
+    let _ = child.kill();
+    let _ = child.wait();
+    let runs = reply.unwrap_or_else(|e| panic!("{line}: {e:#}"));
+    assert!(runs.is_empty(), "{line}");
+    assert!(url.starts_with("http://127.0.0.1:"), "{line}");
+    assert!(line.contains("every address (0.0.0.0:"), "{line}");
+    fs::remove_dir_all(dir).unwrap();
+}
+
 /// What the page does: create a run held at step 0, look at it, run it, pause and resume it,
 /// and pick it up again from another connection; and what a restart leaves.
 #[test]

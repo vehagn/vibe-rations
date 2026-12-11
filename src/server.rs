@@ -103,6 +103,7 @@ use std::collections::hash_map::RandomState;
 use std::fs::{self, File};
 use std::hash::{BuildHasher, Hasher};
 use std::io;
+use std::net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr};
 use std::panic::{self, AssertUnwindSafe};
 use std::path::{Component as PathPart, Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
@@ -554,10 +555,8 @@ pub fn serve(opts: Options) -> Result<()> {
     let http = tiny_http::Server::http(&opts.listen)
         .map_err(|e| anyhow!("listening on {}: {e}", opts.listen))?;
     // The address bound, which differs from the one asked for with port 0.
-    let bound = http
-        .server_addr()
-        .to_ip()
-        .map_or(opts.listen.clone(), |a| a.to_string());
+    let address = http.server_addr().to_ip();
+    let bound = address.map_or(opts.listen.clone(), |a| a.to_string());
     let server = Arc::new(Server {
         runs: Mutex::new(runs),
         speeds,
@@ -570,10 +569,24 @@ pub fn serve(opts: Options) -> Result<()> {
         gpus: GpuSearch::start(crate::machine::in_processes(None)),
         guard: Guard::new(&[&opts.listen, &bound], opts.allow),
     });
+    // Bound to every address (0.0.0.0 or [::], as in its container), it is reached here at
+    // the loopback address: a client sends the address it was given as its Host, and the
+    // guard refuses an unspecified one (it names no host).
+    let every = address.filter(|a| a.ip().is_unspecified());
+    let reached = every.map_or(bound.clone(), |a| {
+        let loopback = match a.ip() {
+            IpAddr::V4(_) => IpAddr::V4(Ipv4Addr::LOCALHOST),
+            IpAddr::V6(_) => IpAddr::V6(Ipv6Addr::LOCALHOST),
+        };
+        SocketAddr::new(loopback, a.port()).to_string()
+    });
     eprintln!(
-        "serving on http://{bound}: {} run(s) in {}",
+        "serving on http://{reached}: {} run(s) in {}{}",
         lock(&server.runs).len(),
-        server.data.display()
+        server.data.display(),
+        every.map_or(String::new(), |a| format!(
+            ", listening on every address ({a})"
+        ))
     );
     let s = server.clone();
     std::thread::spawn(move || schedule(&s));
