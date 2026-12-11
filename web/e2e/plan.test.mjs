@@ -523,6 +523,11 @@ test("Import run.json… takes a run's speed for a machine of its own, refuses a
     assert.equal(await page.textContent("#plan-imported-text"), "Imported: 35.5 Mcell/s at order 8, 4 threads, AVX2 loops; from run.json");
     assert.equal(await page.textContent("#plan-time-on"), "on Measured (run.json, 4 threads)");
     assert.match(await page.textContent("#plan-time-work"), / at 35 Mcell\/s,/);
+    // Said to a screen reader too: a status there before it changed, as the error is an alert.
+    assert.equal(
+      await page.locator("#plan-import-said").ariaSnapshot(),
+      "- status: \"Imported: 35.5 Mcell/s at order 8, 4 threads, AVX2 loops; from run.json. The plan is timed on it.\"",
+    );
     assert.ok(
       (await page.$$eval("#plan-time-notes li", (all) => all.map((li) => li.textContent))).includes(
         "measured where run.json was written: 35.5 Mcell/s at order 8, 4 threads, AVX2 loops",
@@ -563,6 +568,7 @@ test("Import run.json… takes a run's speed for a machine of its own, refuses a
     // Forgotten: the machine goes, and the place's own is chosen.
     await page.click("#plan-forget-import");
     assert.ok(await page.isHidden("#plan-imported"));
+    assert.match(await page.textContent("#plan-import-said"), /^Forgotten: the plan is timed on .+ again\.$/);
     assert.ok(!(await options()).includes("measured"));
     assert.notEqual(await page.inputValue("#plan-profile"), "");
     assert.equal(await page.evaluate(() => localStorage.getItem("vibe-rations.imported")), null);

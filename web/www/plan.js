@@ -128,6 +128,8 @@ export function initPlan(h) {
     fillProfiles();
     changed();
     $("#plan-import-button").focus();
+    // The machine's whole name (its title), however the select cuts it.
+    say(`Forgotten: the plan is timed on ${$("#plan-profile").selectedOptions[0]?.title} again.`);
   });
   for (const id of ["#plan-mode", "#plan-profile", "#plan-quiet", "#plan-awake", "#plan-cpu"]) $(id).addEventListener("change", changed);
   for (const id of ["#plan-threads", "#plan-out", "#plan-observed", "#command-file"]) $(id).addEventListener("input", changed);
@@ -306,10 +308,19 @@ async function importRun(file) {
     fillProfiles();
     $("#plan-profile").value = "measured";
     changed();
+    say(`Imported: ${importedMachine().taken}. The plan is timed on it.`);
   } catch (e) {
     error.textContent = `Not imported: ${e?.message ?? e}`;
     error.hidden = false;
   }
+}
+
+/// Tells a screen reader what an import or Forget did (`#plan-import-said`, a status). Emptied
+/// first, so that the same words said twice are heard twice.
+function say(words) {
+  const said = $("#plan-import-said");
+  said.textContent = "";
+  requestAnimationFrame(() => (said.textContent = words));
 }
 
 /// What was imported, and Forget it, while it is kept.

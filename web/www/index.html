@@ -461,6 +461,9 @@
                 <button id="plan-forget-import" type="button">Forget it</button>
               </p>
               <p id="plan-import-error" class="hint warn wide" role="alert" hidden></p>
+              <!-- What an import or Forget did, read out: a status present before it changes,
+                   which #plan-imported, hidden until then, can't be. -->
+              <p id="plan-import-said" class="unseen" role="status"></p>
             </div>
             <details class="plan-flags">
               <summary>File and flags</summary>
