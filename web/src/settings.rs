@@ -2368,10 +2368,15 @@ fn on_server(
             let what = if is_work {
                 format!("{} at order {order}", works(work, n))
             } else {
+                let one = works(work, 1).replacen("1 ", "", 1);
+                let a = if one.starts_with(['a', 'e', 'i', 'o', 'u']) {
+                    "an"
+                } else {
+                    "a"
+                };
                 format!(
-                    "{} at order {order} (none {} yet)",
+                    "{} at order {order} (none {a} {one} yet)",
                     counted(n, "finished run", "finished runs"),
-                    works(work, 1).replacen("1 ", "a ", 1)
                 )
             };
             p.name = named;
@@ -4435,6 +4440,12 @@ dir = "out/test"
         assert_eq!(
             gradient[1].profile.source,
             "measured on the run server: 2 finished runs at order 8 (none a gradient yet), \
+             480–500 Mcell/s"
+        );
+        // And an inversion, said as one says it.
+        assert_eq!(
+            server_profiles(&info, "inversion")[1].profile.source,
+            "measured on the run server: 2 finished runs at order 8 (none an inversion yet), \
              480–500 Mcell/s"
         );
 
