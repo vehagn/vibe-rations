@@ -7192,6 +7192,97 @@ there, the rest hours on CPUs); `DISK_QUICK=1` runs any of them in a minute with
 line. Cases `top_*` and `edges_*` other than the blocks repeat the report's
 `hessian/disk-*` and `hessian/posterior-*`.
 
+## 2026-12-11 — Marmousi2: long offsets over the whole section
+
+**Question.** Every Marmousi2 inversion so far recorded offsets of up to 4.5 km for 3.5 s, and
+from the start smoothed over 250 m the central part's $v_s$ update pointed away from the truth
+below 750 m. Diving waves at long offsets carry the long wavelengths a smooth start lacks
+[@virieux2009]. Does a survey that records to 16 km for 7 s change that? Or, as checks before
+the runs suggested, does the 250 m start already hold those long wavelengths, so that long
+offsets matter only from a cruder start?
+
+**Method** (`examples/marmousi2/long-offset{-true,,-near,-far,-1km-near,-1km-far-first}.toml`,
+`studies/marmousi2_study.rs` `long_offset_by_region`). The whole 17 km section at 25 m (681 ×
+41 × 141 nodes, 2.5D as `whole.toml`), nine explosions every 2 km at 50 m, 641 receivers every
+25 m from 0.5 to 16.5 km on the seafloor's first solid nodes (475 m), $v_x$ and $v_z$, 7 s at
+2 ms. Twenty L-BFGS iterations of plain L2 for $v_p$ and $v_s$, the top 500 m fixed, density
+the truth's, checkpoints replayed (`reconstruct = false`). Variants differ only in the mute or
+the start:
+
+- *all* (`long-offset`): every offset, from the 250 m start;
+- *near*: the first 4.5 km, the 6 km parts' longest offset (a mute after the line
+  $t = (|x| - 4500)/50$ m/s, so whole traces by offset, tapered over 350 m);
+- *far*: only what lies beyond about 4.9 km (the same line, kept before it);
+- *1 km near*: the first 4.5 km from a start smoothed over 1 km (`25m-smooth1000`, `extrude
+  --smooth 1000`; not in `convert.sh`, which two report experiments depend on);
+- *1 km far first*: from that start, ten iterations far only, then ten with every offset.
+
+Checks made before the runs (cloud, 9 Dec): ray paths on the true section turn at 475–650 m up
+to 4 km offset, at about 2.2 km from 6 km and at 3 km at 16 km, so no wave in a 3.5 s record
+turns below about 1.5 km; offsets beyond 5 km hold about 1% of the balanced L2 misfit and the
+250 m start predicts their first arrivals within 0.01–0.09 s, where the 1 km start lags
+0.17–0.43 s. The truth was made on noether's GTX 1080 (`run --shots --gpu`, 5 min); every
+inversion ran from gauss's GTX 1080 with noether's GTX 1080 as `--worker` (7877 of 8192 MiB on
+each card; a gradient 148–154 s a shot on either; about 15 min an iteration, 5.3 h a run).
+noether can't drive `invert --gpu` itself: its host check takes the CPU plan's 16.4 GiB peak
+against noether's 15.6 GiB, where the GPU path holds about 9 GiB (a fix for `src/main.rs`).
+Scored by depth band against each variant's own start, over the whole section and its
+western (0–6 km), central (6–12 km) and eastern (12–17 km) parts, after 5, 10, 15 and 20
+iterations.
+
+**Results.** Misfit left after 20 iterations (each of its own misfit): all 62.9%, near 61.4%,
+far 66.9%, 1 km near 80.4%. 1 km far first: 87.9% of the far misfit after its ten far iterations,
+then 92.8% of every offset's misfit after the ten with every offset (5.375 to 4.987).
+
+Error ratio and cosine over the whole section after 20 iterations:
+
+| variant | | 500–750 m | 750–1000 | 1000–1500 | 1500–2500 | 2500–3125 |
+|---|---|---|---|---|---|---|
+| all | $v_p$ | 0.919 +0.40 | 1.001 +0.13 | 1.021 −0.09 | 1.014 −0.19 | 1.011 −0.20 |
+| | $v_s$ | 1.036 +0.11 | 1.114 −0.19 | 1.147 −0.24 | 1.133 −0.45 | 1.089 −0.33 |
+| near | $v_p$ | 0.921 +0.40 | 1.004 +0.13 | 1.023 −0.09 | 1.015 −0.19 | 1.012 −0.20 |
+| | $v_s$ | 1.038 +0.11 | 1.121 −0.19 | 1.158 −0.24 | 1.142 −0.44 | 1.095 −0.32 |
+| far | $v_p$ | 0.986 +0.25 | 1.045 +0.15 | 1.006 +0.10 | 1.009 −0.01 | 1.034 −0.06 |
+| | $v_s$ | 1.007 +0.10 | 1.029 −0.25 | 1.015 −0.04 | 1.014 −0.12 | 1.016 −0.07 |
+| 1 km near | $v_p$ | 0.910 +0.46 | 0.943 +0.57 | 0.994 +0.14 | 1.001 −0.01 | 0.998 +0.14 |
+| | $v_s$ | 0.930 +0.42 | 1.002 +0.06 | 1.003 +0.04 | 1.009 −0.03 | 1.000 +0.03 |
+| 1 km far first, it 10 | $v_p$ | 1.062 −0.41 | 1.054 −0.78 | 1.056 −0.77 | 1.015 −0.22 | 1.066 −0.47 |
+| | $v_s$ | 1.042 −0.49 | 0.980 +0.54 | 1.014 −0.25 | 1.009 −0.12 | 0.996 +0.10 |
+| 1 km far first | $v_p$ | 1.032 −0.13 | 1.037 −0.67 | 1.055 −0.75 | 1.015 −0.22 | 1.065 −0.47 |
+| | $v_s$ | 1.016 −0.13 | 0.978 +0.41 | 1.014 −0.21 | 1.010 −0.12 | 0.996 +0.10 |
+
+- From the 250 m start, near and all end within 0.01 of each other in every band and part:
+  the far offsets change nothing. $v_p$ improves only at 500–750 m (central 0.839), and $v_s$
+  moves away from the truth below 750 m in every part, as on the 6 km parts with plain L2.
+- Far alone moves both speeds by 5% or less over the whole section, but makes the west's
+  $v_p$ worse just under the seafloor (1.449 at 500–750 m, 1.257 at 750–1000 m).
+- The 1 km pair is scored against its own start, smoothed over 1 km. With the near offsets alone
+  $v_p$ improves down to 1 km and $v_s$ down to 750 m, with positive cosines in every part (west $v_p$ 0.857 and
+  0.915 at 500–750 and 750–1000 m; the west's $v_s$ at 750–1000 m is the one exception, 1.034
+  −0.31), and nothing below 1 km moves by more than 1%. The misfit falls more slowly than from
+  the 250 m start (80.4% against 61.4%) and is still falling 0.8–0.9% an iteration at 20.
+- Far first from the same start turns $v_p$'s update away from the truth at every depth after
+  ten iterations, in every part (cosines −0.22 to −0.78 over the whole section, errors up
+  1.5–6.6%). Ten iterations with every offset then lower every offset's misfit by only 7.2% and
+  leave $v_p$ worse than the start in every band over the whole section (1.015–1.065); only the
+  east's top band ends better (0.986). $v_s$ moves little either way
+  (0.978–1.016). The far arrivals' lag (0.17–0.43 s, see the checks) reaches half the 1.2 Hz
+  wavelet's period of 0.83 s, so L2 most likely fits them to the wrong cycle.
+
+**Decision.** At 1.2 Hz with L2, long offsets don't pay on this section: from the 250 m start
+they add nothing that the near offsets don't, and from the 1 km start they are fitted a cycle
+off and spoil the near offsets' work. The Marmousi2 studies keep the 4.5 km survey of the 6 km
+parts. Using long offsets would need lower frequencies or a misfit of time shifts, run first;
+neither has been tried. The `invert --gpu` host check (CPU plan's peak) is still to fix. In the
+report: `sec:benchmarks:long-offset`.
+
+**Reproduce:** `vibe-rations run --shots --gpu examples/marmousi2/long-offset-true.toml`, then
+`vibe-rations invert --gpu <variant>.toml --out out/marmousi2/<variant>` for each (keep
+`it5/`, `it10/`, `it15/` copies beside the result for the scores by iteration), then `just
+marmousi2-study long_offset_by_region`. The 1 km start: `vibe-rations extrude <segy> --input-spacing
+1.25 --speed-scale 1000 --rho-scale 1000 --spacing 25 --smooth 1000` into
+`examples/marmousi2/25m-smooth1000`.
+
 ## Open questions
 
 - **A test that discriminates the misfits.** The slow start (2026-11-21) left the deep model
