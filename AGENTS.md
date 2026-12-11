@@ -140,13 +140,19 @@ web/
                  messages' types, JSDoc), config.js (settings.rs on the page's thread),
                  form.js, plan.js (the Plan tab), fwi.js, plot.js, field-view.js (sections
                  coloured from the solver's values, WebGL2 or the CPU; the 3D view's box),
-                 box.js (the box's camera, projection, axes and picking), gather.js (the
-                 gather drawn from the traces), replay.js (the run's sections, to go back
-                 through), util.js, style.css
+                 box.js (the box's camera, projection, axes and picking), model-view.js
+                 (the model under a section as a picture, its interfaces outlined),
+                 energy.js (the largest velocity over the run, and whether it grows),
+                 export.js (the picture with its title, scales and key, for a PNG or a
+                 WebM of the replay),
+                 gather.js (the gather drawn from the traces), replay.js (the run's
+                 sections, to go back through), theme.js (light or dark before the page
+                 paints), util.js, style.css
   build.sh       builds web/dist: single-threaded and threaded WebAssembly, page, examples
   sws.toml       static-web-server settings, with the cross-origin isolation headers
-  e2e/           the built page in headless Chromium (Playwright, node:test), and serve.mjs,
-                 a static server with sws.toml's headers
+  e2e/           the built page in headless Chromium (Playwright, node:test), serve.mjs,
+                 a static server with sws.toml's headers, and speeds.mjs, the solver's
+                 speed by thread count
   test/          Node unit tests of the page's helpers and of the wasm's wrappers
   Containerfile  the hosted page's image
 Containerfile    the solver's image: `vibe-rations serve` with the page, for remote machines
@@ -278,6 +284,65 @@ examples/        annotated configurations; the marmousi2 ones need `just marmous
 
 Decisions and lessons, newest first. Add to them when you learn something the code
 doesn't show.
+
+- **Threads by the run's size** (decision D13; `threads` in `web/src/lib.rs`,
+  `solver::tasks`, `threadsFor` in app.js; the log's "The browser's threads by the run's
+  size", 2026-12-09; the `web-app` skill). A step is shared out a band at a time, and in the
+  browser a band's hand-over between WebAssembly's threads costs about as much as tens of
+  thousands of nodes' updates: in headless Chromium on 4 cores the 2D examples (2.5–20
+  thousand nodes) ran 3–10 times slower on 4 threads than on one, 3D grids of 30–52 thousand
+  no faster, and from 77 thousand (2D) and 153 thousand (3D) up the threads won. So a run
+  under 65,536 nodes takes one thread and the single-threaded build, a larger one
+  min(cores, the step's tasks, nodes / 16,384), and the page starts its worker again when
+  that changes, posting the set-up to it at once (a worker keeps what comes before it is
+  ready). Not "2D on one thread", as the roadmap had it: a 2D grid of 1.23 M nodes ran 3.7
+  times faster on 4 threads. The per-thread cap is for machines with many cores and wasn't
+  measured on one; `web/e2e/speeds.mjs` measures a machine. When the bands or the 2D blocks
+  change, `solver::tasks` follows by itself, but the limits may not. The browser's inversion
+  has a worker of its own, started for each inversion on the threads its start wants
+  (`startInverter` in app.js): a unit of it is one call into WebAssembly that its worker
+  hears nothing during, seconds to minutes, which held the run's messages up while they
+  shared one. One still runs at a time, and a set-up ends the inversion at once.
+
+- **The picture as a PNG and the replay as a WebM** (`web/www/export.js`, 2026-12-09; the
+  `web-app` skill). The section is drawn again for the PNG at twice the screen's pixels at
+  least, so **a section's canvas takes its pixel ratio from plot.js's `pixelRatio()`**,
+  which `atRatio(r, draw)` sets while an export draws: a new canvas or picture that read
+  `window.devicePixelRatio` itself would come out blurred in the file. The title, scales and
+  key, HTML on the page, are drawn around it from what the page shows (the tick spans, the
+  key's items), not worked out again, so the file says what the screen says. The WebM is a
+  canvas off the page recorded with `captureStream(0)` and a `requestFrame()` per picture,
+  which headless Chromium does (VP9), so the browser tests check a real file.
+
+- **The energy sparkline** (`web/www/energy.js`, 2026-12-09; the `web-app` skill). The page
+  plots each frame's largest velocity anywhere (`View::peak`; a server's as `X-Peak` on the
+  pictures it sends, so its run status is untouched) and flags a run whose peak, once every
+  source is quiet (`info.sources_until`, `Wavelet::quiet_after`), passes 10 times the largest
+  while they acted or 30 times the quietest since. Things that mattered: (1) **the limits come
+  from runs, not guesses**: over every example and fixture the cloud can run the largest rise
+  from the quietest was 1.76 (LOH.1, a wave into its soft layer), and the CPML instability along a free surface
+  (`web/e2e/fixtures/blows-up-2d.toml`) passes 30 at 10.5 s of the 132 s it takes to stop the
+  solver; Marmousi2's files weren't there to try. (2) Nothing is judged without the sources'
+  end: a source's own rise looks like growth. (3) The plot runs from 1e-6 of the sources'
+  largest peak, not of the run's: a blow-up's 10³² would otherwise push all before it off
+  the bottom. Infinite peaks are left out; the solver's "blew up" error flags those.
+
+- **The model view** (the section's Picture: Wavefield, Model, Both; `web/www/model-view.js`,
+  2026-12-09; the `web-app` skill). The solver sends vs and ρ with vp under each section
+  (`view::Underlay`), and the page draws the model in viridis over the whole model's range
+  and outlines the interfaces it finds in them. Things that mattered: (1) **interfaces from
+  the nodes, not the configuration**: a line goes between two nodes whose jump (the largest
+  of vp's, vs's and ρ's over their ranges) is at least 2% and larger than the jumps beside it
+  along the same row or column, so it is where the grid has the interface, a staircase on a
+  dip, and a band-limited interface's side lobes, a smooth gradient or a cell-averaged node
+  give one line or none. Files and spheres need no code of their own. (2) The model goes
+  through the wavefield's shader with a `centre` (0 for a wavefield, so its pictures are the
+  same bits) and a linear scale in `lut("model")`, 256 colours of `image::sequential`, which
+  is within 2 of 255 of `sequential_rgba`'s; the CPU's fallback is `view::colour_model`, an
+  inversion's model picture exactly. (3) A water-on-rock-like contrast (compliance ratio
+  above 3.7) is cell-averaged, and the averaged node's two jumps aren't equal (vp from
+  averaged moduli isn't vp's mean), so the line falls on whichever is larger: half a node
+  either side of an interface on a node.
 
 - **The Plan tab plans gradients and inversions on the GPU** (2026-12-09, written for M4 on 2026-12-03). The command
   builder (`web/src/settings.rs`) puts `--gpu`, `--gpu=cuda` or `--gpu=opencl` (`Gpu`, a

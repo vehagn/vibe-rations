@@ -3,7 +3,7 @@
 
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { RemoteSolver, backoff, transient } from "../www/remote.js";
+import { RemoteSolver, backoff, transient, underlayOf } from "../www/remote.js";
 
 test("a lost connection is worth trying again; the server's own answers are not", () => {
   // fetch's failure for want of a connection, and a tunnel's or proxy's gateway errors.
@@ -65,7 +65,8 @@ test("following a run says it is reconnecting, backs off, and goes on once answe
 /// createImageBitmap.
 function fakeServer() {
   const run = { id: "r1", phase: "paused", step: 9, total_steps: 534, time: 0, speed: 0, live: true };
-  const fake = { run, log: [], urls: [], held: [], hold: false, down: null, solvers: [] };
+  // `peak`: the largest velocity the pictures say the run has (X-Peak), none from an older server.
+  const fake = { run, log: [], urls: [], held: [], hold: false, down: null, solvers: [], peak: "0.25" };
   const answer = (body, status = 200) =>
     new Response(typeof body === "string" ? body : JSON.stringify(body), { status, headers: { "X-Clip": "1" } });
   // A section's values, or the model under it, as the server sends them: raw 32-bit floats.
@@ -95,11 +96,11 @@ function fakeServer() {
       if (fake.down?.(method, url.pathname)) throw new TypeError("Failed to fetch");
       // Each plane its own clip, as the solver's are.
       const clip = { yz: "2", xy: "0.5" }[url.searchParams.get("plane")] ?? "1";
-      return floats(4, { "X-Width": "2", "X-Height": "2", "X-Clip": clip });
+      return floats(4, { "X-Width": "2", "X-Height": "2", "X-Clip": clip, ...(fake.peak ? { "X-Peak": fake.peak } : {}) });
     }
     if (url.pathname.startsWith("/api/runs/r1/underlay")) return floats(8, { "X-Width": "2", "X-Height": "2" });
     if (url.pathname.startsWith("/api/runs/r1/volume")) {
-      const headers = { "X-Width": "3", "X-Height": "2", "X-Depth": "2", "X-Stride": "4", "X-Max": "5", "X-Clip": "3" };
+      const headers = { "X-Width": "3", "X-Height": "2", "X-Depth": "2", "X-Stride": "4", "X-Max": "5", "X-Clip": "3", ...(fake.peak ? { "X-Peak": fake.peak } : {}) };
       return new Response(new Uint8Array(12).fill(9).buffer, { headers });
     }
     return answer({ error: "no such thing" }, 404);
@@ -357,4 +358,41 @@ test("a 3D view's frame from a server has |v| in the volume when it shows it, an
   } finally {
     fake.close();
   }
+});
+
+test("a frame from a server has the largest velocity its pictures say, and none from an older one", async () => {
+  const fake = fakeServer();
+  try {
+    const { solver, sent } = following(fake);
+    const frame = async (view) => {
+      solver.view = { field: "vz", plane: "xz", index: 2, at: [1, 2, 3], show: "slices", gather: null, ...view };
+      await solver.frame(fake.run, () => true, "r1");
+      return sent.filter((m) => m.type === "frame").at(-1);
+    };
+    assert.equal((await frame({})).peak, 0.25);
+    fake.peak = "3.5e-7";
+    assert.equal((await frame({ plane: "3d", show: "volume" })).peak, 3.5e-7);
+    fake.peak = null;
+    assert.ok(!("peak" in (await frame({}))), "no peak from a server that doesn't say");
+    // Without live pictures a server's frames have no pictures, and so no peak.
+    fake.peak = "1";
+    solver.live = false;
+    assert.ok(!("peak" in (await frame({}))));
+  } finally {
+    fake.close();
+  }
+});
+
+test("the model under a section comes as its shade, vp, vs and ρ; an older server's as shade and vp", () => {
+  const all = Float32Array.from({ length: 16 }, (_, i) => i);
+  const u = underlayOf("xz 3", 2, 2, all);
+  assert.deepEqual([u.key, u.width, u.height], ["xz 3", 2, 2]);
+  assert.deepEqual([u.shade, u.vp, u.vs, u.rho].map((a) => [...a]), [
+    [0, 1, 2, 3],
+    [4, 5, 6, 7],
+    [8, 9, 10, 11],
+    [12, 13, 14, 15],
+  ]);
+  const old = underlayOf("xz 3", 2, 2, all.slice(0, 8));
+  assert.deepEqual([[...old.shade], [...old.vp], old.vs, old.rho], [[0, 1, 2, 3], [4, 5, 6, 7], null, null]);
 });

@@ -61,13 +61,16 @@ pub struct SectionValues {
 }
 
 /// The model under a section, on the same nodes: the shade a picture is drawn over (faster
-/// rock and the absorbing layers darker; `snapshot::Capture::shade`) and vp itself.
+/// rock and the absorbing layers darker; `snapshot::Capture::shade`), and vp, vs and ρ
+/// themselves, which a page draws as the model and outlines the interfaces of.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Underlay {
     pub width: usize,
     pub height: usize,
     pub shade: Vec<f32>,
     pub vp: Vec<f32>,
+    pub vs: Vec<f32>,
+    pub rho: Vec<f32>,
 }
 
 /// The particle speed |v| over the whole grid in blocks of nodes, for a page that draws it as
@@ -151,7 +154,11 @@ impl View {
         self.peak
     }
 
-    /// The run's settings: `run.json`'s fields, plus the receivers' positions.
+    /// The run's settings: `run.json`'s fields, plus the receivers' positions, how many
+    /// nodes of absorbing layer each axis has at its start and end (`layers`, [lo, hi] for x,
+    /// y and z: none at a free surface, nor across a 2D grid) and the time after which every
+    /// source is quiet (`sources_until`, s; `Wavelet::quiet_after`), from when the waves can
+    /// only spread and fade, which a page watching for a blow-up needs.
     pub fn info(&self) -> serde_json::Value {
         let mut info = serde_json::to_value(&self.sim.info).expect("RunInfo serialises");
         let g = self.sim.solver.grid();
@@ -163,6 +170,15 @@ impl View {
             .map(|p| std::array::from_fn(|a| p[a] * g.h[a]))
             .collect();
         info["receiver_positions"] = serde_json::json!(receivers);
+        let layers: Vec<[usize; 2]> = self.sim.solver.cpml().iter().map(|c| c.widths()).collect();
+        info["layers"] = serde_json::json!(layers);
+        let until = self
+            .sim
+            .sources
+            .iter()
+            .map(|s| s.wavelet.quiet_after())
+            .fold(0.0, f64::max);
+        info["sources_until"] = serde_json::json!(until);
         info
     }
 
@@ -302,8 +318,8 @@ impl View {
         })
     }
 
-    /// The model under `plane` (xy, xz or yz) through node `index`: its shade and vp on the
-    /// nodes, kept for the next picture of the same plane.
+    /// The model under `plane` (xy, xz or yz) through node `index`: its shade, vp, vs and ρ
+    /// on the nodes, kept for the next picture of the same plane.
     pub fn underlay(&mut self, plane: &str, index: usize) -> Result<Arc<Underlay>> {
         let (_, plane) = self.place("vz", plane, index)?;
         if let Some((_, u)) = self
@@ -328,7 +344,9 @@ impl View {
             width: shape[1],
             height: shape[0],
             shade: snapshot::node_shade(solver, plane, index, self.vp_range),
-            vp: snapshot::node_vp(solver, plane, index),
+            vp: snapshot::node_parameter(solver, plane, index, Parameter::Vp),
+            vs: snapshot::node_parameter(solver, plane, index, Parameter::Vs),
+            rho: snapshot::node_parameter(solver, plane, index, Parameter::Rho),
         });
         if self.underlays.len() == UNDERLAYS {
             self.underlays.remove(0);
@@ -934,6 +952,22 @@ pub fn colour_section(slice: &Slice, shade: &[f32], clip: f32, map: Map) -> Fram
     }
 }
 
+/// A model's section (one parameter's values on its nodes) coloured as an inversion's
+/// pictures colour a model: viridis from `lo` to `hi`, scaled up for the screen as
+/// [`colour_section`] scales a wavefield's. A page that can't colour values itself draws the
+/// model under a run through this.
+pub fn colour_model(slice: &Slice, lo: f32, hi: f32) -> Frame {
+    let factor = screen_factor(slice.width, slice.height);
+    let (values, width, height) = upsample(&slice.values, slice.width, slice.height, factor);
+    Frame {
+        width,
+        height,
+        rgba: image::sequential_rgba(&values, lo, hi),
+        clip: hi,
+        low: lo,
+    }
+}
+
 /// How many times a section `w` × `h` nodes is scaled up for the screen: to about
 /// [`SECTION_PIXELS`] along its longer side, at most 8.
 fn screen_factor(w: usize, h: usize) -> usize {
@@ -1396,7 +1430,9 @@ mod tests {
             );
             let underlay = v.underlay(plane, index).unwrap();
             assert_eq!(underlay.shade, capture.shade);
-            assert_eq!(underlay.vp.len(), capture.values.len());
+            for values in [&underlay.vp, &underlay.vs, &underlay.rho] {
+                assert_eq!(values.len(), capture.values.len());
+            }
             let coloured = colour_section(&values.slice, &underlay.shade, picture.clip, Map::Dark);
             assert_eq!(coloured.rgba, picture.rgba, "{field} {plane}");
         }
@@ -1818,11 +1854,70 @@ mod tests {
 
     #[test]
     fn describes_the_run_with_receiver_positions() {
-        let info = view().info();
+        let v = view();
+        let info = v.info();
         assert_eq!(info["points"], serde_json::json!([24, 20, 16]));
         assert_eq!(
             info["receiver_positions"][4],
             serde_json::json!([180.0, 100.0, 0.0])
         );
+        // Four nodes of layer on every side but the free surface's.
+        let top = if v.sim.info.free_surface { 0 } else { 4 };
+        assert_eq!(
+            info["layers"],
+            serde_json::json!([[4, 4], [4, 4], [top, 4]])
+        );
+        // A 20 Hz Ricker centred on its default 1.2 / f0: quiet from 2.7 / f0.
+        let until = info["sources_until"].as_f64().unwrap();
+        assert!((until - 2.7 / 20.0).abs() < 1e-12, "{until}");
+    }
+
+    /// The model under a section, coloured on the page's thread, is an inversion's picture of
+    /// the same model: the same nodes, scaled up the same way, the same viridis.
+    #[test]
+    fn colours_the_model_as_an_inversions_pictures_do() {
+        let mut v = view();
+        // Every node its own value, so a node out of place would show.
+        for p in Parameter::ALL {
+            for (m, x) in v
+                .sim
+                .solver
+                .model_mut()
+                .values_mut(p)
+                .iter_mut()
+                .enumerate()
+            {
+                *x = 1000.0 + (m % 1499) as f32;
+            }
+        }
+        let model = v.sim.solver.model().clone();
+        for (plane, index) in [("xz", 10), ("xy", 3), ("yz", 7)] {
+            let u = v.underlay(plane, index).unwrap();
+            for (p, values) in [
+                (Parameter::Vp, &u.vp),
+                (Parameter::Vs, &u.vs),
+                (Parameter::Rho, &u.rho),
+            ] {
+                let [lo, hi] = [1000.0, 2500.0];
+                let slice = Slice {
+                    width: u.width,
+                    height: u.height,
+                    values: values.clone(),
+                };
+                let frame = colour_model(&slice, lo, hi);
+                let (rgba, width, height) =
+                    picture(&model.grid, model.values(p), plane, index, |u| {
+                        image::sequential_rgba(u, lo, hi)
+                    })
+                    .unwrap();
+                assert_eq!(
+                    (frame.width, frame.height),
+                    (width, height),
+                    "{plane} {p:?}"
+                );
+                assert_eq!(frame.rgba, rgba, "{plane} {p:?}");
+                assert_eq!((frame.low, frame.clip), (lo, hi));
+            }
+        }
     }
 }

@@ -9,7 +9,7 @@
 // the page turns (box.js), drawn with depth so each hides what is behind it, and the particle
 // speed |v| in the volume, marched through ray by ray in front of the slices.
 
-import { colourSection, colourMaps, lut } from "./config.js";
+import { colourModel, colourSection, colourMaps, lut } from "./config.js";
 import { edges, sliceCorners, toWorld } from "./box.js";
 
 const VERTEX = `#version 300 es
@@ -32,6 +32,7 @@ uniform highp sampler2D shade;
 uniform highp sampler2D lut;
 uniform vec2 size;
 uniform float clip;
+uniform float centre;
 uniform float underlay;
 uniform bool sqrtScale;
 in vec2 uv;
@@ -52,7 +53,8 @@ float bilinear(highp sampler2D t, vec2 p) {
 
 void main() {
   vec2 p = uv * (size - 1.0);
-  float c = bilinear(values, p) / clip;
+  // A wavefield's centre is 0, a model's its range's middle (model-view.js).
+  float c = (bilinear(values, p) - centre) / clip;
   if (sqrtScale) c = sign(c) * sqrt(abs(c));
   if (isnan(c)) c = 0.0;
   c = clamp(c, -1.0, 1.0);
@@ -217,7 +219,7 @@ export class GlRenderer {
     gl.useProgram(program);
     this.program = program;
     this.uniform = Object.fromEntries(
-      ["values", "shade", "lut", "size", "clip", "underlay", "sqrtScale"].map((n) => [n, gl.getUniformLocation(program, n)]),
+      ["values", "shade", "lut", "size", "clip", "centre", "underlay", "sqrtScale"].map((n) => [n, gl.getUniformLocation(program, n)]),
     );
     const vao = gl.createVertexArray();
     gl.bindVertexArray(vao);
@@ -256,8 +258,9 @@ export class GlRenderer {
     gl.texImage2D(gl.TEXTURE_2D, 0, gl.R32F, width, height, 0, gl.RED, gl.FLOAT, values);
   }
 
-  /// `picture` ({values, width, height, shade?, clip, map, scale}) at `pixels` [width, height]
-  /// device pixels: this renderer's canvas, to copy from at once.
+  /// `picture` ({values, width, height, shade?, clip, centre?, map, scale}) at `pixels`
+  /// [width, height] device pixels: this renderer's canvas, to copy from at once. A model
+  /// (model-view.js's modelPicture) has map "model", its range's middle as `centre`.
   draw(picture, [pw, ph]) {
     const { values, width, height, clip, map } = picture;
     if (this.lost || this.gl.isContextLost()) throw new Error("the WebGL2 context was lost");
@@ -279,6 +282,7 @@ export class GlRenderer {
     }
     gl.uniform2f(this.uniform.size, width, height);
     gl.uniform1f(this.uniform.clip, clip > 0 ? clip : 1);
+    gl.uniform1f(this.uniform.centre, picture.centre ?? 0);
     gl.uniform1f(this.uniform.underlay, picture.shade ? underlayOf(map) : 0);
     gl.uniform1i(this.uniform.sqrtScale, picture.scale === "linear" ? 0 : 1);
     gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
@@ -311,7 +315,7 @@ export class GlBox {
     this.lines = link(gl, VERTEX_BOX, FRAGMENT_LINE, ["position", "corner"]);
     this.volume = link(gl, VERTEX_VOLUME, FRAGMENT_VOLUME, ["corner"]);
     const names = [
-      ...["values", "shade", "lut", "size", "clip", "underlay", "sqrtScale", "right", "up", "toward", "frame", "reach", "ink"],
+      ...["values", "shade", "lut", "size", "clip", "centre", "underlay", "sqrtScale", "right", "up", "toward", "frame", "reach", "ink"],
       ...["speed", "halves", "texScale", "texOffset", "cuts", "stopAtSlices", "lift", "density", "stepLength"],
     ];
     this.uniform = new Map(
@@ -370,10 +374,11 @@ export class GlBox {
 
   /// The view `scene` at `pixels` [width, height] device pixels: {project (box.js's projection,
   /// in the canvas's CSS pixels), dpr, at (grid metres the slices go through), slices {yz, xz,
-  /// xy: {values, width, height, shade?}} or null, clip, volume (protocol.js's Volume with the
-  /// grid's `spacing` and its `clip` at the page's gain) or null, map, scale, ink and outline
-  /// ([r, g, b, a], 0 to 1: the box's edges and the slices')}. This renderer's canvas, to copy
-  /// from at once.
+  /// xy: {values, width, height, shade?}} or null, clip, centre? (a model's, as a section's),
+  /// volume (protocol.js's Volume with the grid's `spacing` and its `clip` at the page's gain)
+  /// or null, map, scale, ink and outline ([r, g, b, a], 0 to 1: the box's edges and the
+  /// slices'), and lines ([[p, q], …] in grid metres, the interfaces on the slices) drawn in
+  /// `lineInk`}. This renderer's canvas, to copy from at once.
   draw(scene, [pw, ph]) {
     if (this.lost || this.gl.isContextLost()) throw new Error("the WebGL2 context was lost");
     const gl = this.gl;
@@ -432,6 +437,8 @@ export class GlBox {
       edges(extents).map((e) => e.ends),
       scene.ink,
     );
+    // Over the slices they lie on, hidden by those in front (the slices are pushed back).
+    if (scene.slices && scene.lines?.length) segments(scene.lines, scene.lineInk ?? scene.outline);
     if (scene.slices) {
       segments(
         SLICES.flatMap((name) => {
@@ -462,6 +469,7 @@ export class GlBox {
     gl.uniform1i(u.shade, 1);
     gl.uniform1i(u.lut, 2);
     gl.uniform1f(u.clip, clip > 0 ? clip : 1);
+    gl.uniform1f(u.centre, scene.centre ?? 0);
     gl.uniform1i(u.sqrtScale, scene.scale === "linear" ? 0 : 1);
     gl.enable(gl.POLYGON_OFFSET_FILL);
     gl.polygonOffset(1, 1);
@@ -545,7 +553,11 @@ export class CpuRenderer {
 
   draw(picture) {
     const { values, width, height, clip, map } = picture;
-    const frame = colourSection(values, width, height, picture.shade ?? null, clip, map);
+    const centre = picture.centre ?? 0;
+    const frame =
+      map === "model"
+        ? colourModel(values, width, height, centre - clip, centre + clip)
+        : colourSection(values, width, height, picture.shade ?? null, clip, map);
     const [w, h] = [frame.width, frame.height];
     const rgba = new Uint8ClampedArray(frame.rgba.buffer, frame.rgba.byteOffset, frame.rgba.length);
     if (this.canvas.width !== w || this.canvas.height !== h) [this.canvas.width, this.canvas.height] = [w, h];

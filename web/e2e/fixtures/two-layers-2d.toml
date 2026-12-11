@@ -1,0 +1,38 @@
+# The model view's 2D run (web/e2e/model.test.mjs): two layers meeting at 200 m depth, on a
+# node, so band-limited; absorbing layers at the sides and bottom, a free surface on top.
+
+[grid]
+points = [61, 1, 41]
+spacing = 10.0
+
+[time]
+duration = 0.1
+
+[boundary]
+pml_width = 8
+free_surface = true
+
+[[model.layer]]
+top = 0.0
+vp = 2000.0
+vs = 1000.0
+rho = 2000.0
+
+[[model.layer]]
+top = 200.0
+vp = 3500.0
+vs = 2000.0
+rho = 2400.0
+
+[[source]]
+position = [300.0, 0.0, 100.0]
+explosion = 1e12
+wavelet = { kind = "ricker", frequency = 20.0 }
+
+[receivers]
+components = ["vz"]
+
+[[receivers.line]]
+from = [100.0, 0.0, 0.0]
+to = [500.0, 0.0, 0.0]
+count = 5
