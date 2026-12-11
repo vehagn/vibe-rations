@@ -490,7 +490,12 @@ const on = {
       if (id !== state.asked) return;
       state.asked = null;
     }
-    if (state.compute === "server" && state.running && !running) refreshRuns();
+    // Stopped on the server: the list says so, and the Plan tab is timed by the run's speed
+    // once it has finished, which the server lists among its runs' speeds before it says so.
+    if (state.compute === "server" && state.running && !running) {
+      refreshRuns();
+      askServerInfo().then(refreshPlan);
+    }
     state.running = running;
     // A finished run can be run again: set up afresh, then run. With nothing set up (a set-up
     // under way, or one that failed), there is no run to run again or resume.
@@ -555,6 +560,8 @@ const on = {
   },
   inversion(message) {
     if (message.id) state.inversionId = message.id;
+    // Ended on the server, the inversion's speed times the Plan tab's inversions there.
+    if (state.compute === "server" && state.inverting && !message.running) askServerInfo().then(refreshPlan);
     state.inverting = Boolean(message.running);
     fwi.showStatus(message);
     // A run started since has the status line: the browser's inversion, in a worker of its
@@ -1020,10 +1027,22 @@ async function planText(text, { again = false } = {}) {
   showPlanned();
   // On the server, measured against what it has available now.
   if (state.compute === "server") {
-    const info = await serverInfo();
-    if (info) state.serverInfo = info;
+    await askServerInfo();
     if (ticket === plans) showPlanned();
   }
+}
+
+/// `GET /api/info` asked for so far: only the latest answer is kept.
+let infos = 0;
+
+/// Asks the run server again what it says of itself (`state.serverInfo`): the memory it has
+/// available now, and its finished runs' speeds, which time the Plan tab's server profiles.
+/// An answer asked for before another is dropped when it comes after it, as it would take a
+/// run's speed away again; one that fails keeps what the page had.
+async function askServerInfo() {
+  const ticket = ++infos;
+  const info = await serverInfo();
+  if (info && ticket === infos) state.serverInfo = info;
 }
 
 /// The memory line, from the plan: what the run would hold in this browser (as set-up counts

@@ -1857,7 +1857,7 @@ fn start_inversion(
 
 /// Steps an inversion a unit at a time while it is running, waiting while it is paused,
 /// writing its model and history after each unit from the start on, and its speed into
-/// `speeds` once it is done.
+/// `speeds` once it is done, before its status says so.
 fn invert(run: &Run, mut view: InversionView, speeds: &Speeds) {
     loop {
         loop {
@@ -1882,6 +1882,11 @@ fn invert(run: &Run, mut view: InversionView, speeds: &Speeds) {
                 if view.started() {
                     view.write_outputs(&run.dir.join("out"))?;
                 }
+                // Listed before the run reads as done, as a forward run's is: a client that
+                // sees it done and asks `/api/info` finds its speed there.
+                if !more {
+                    speeds.add(&run.dir.join("out"));
+                }
                 Ok(more)
             })
         };
@@ -1899,12 +1904,7 @@ fn invert(run: &Run, mut view: InversionView, speeds: &Speeds) {
             Ok(true) => {}
         }
         run.save(&mut sh);
-        let phase = sh.status.phase;
-        drop(sh);
-        if phase == Phase::Done {
-            speeds.add(&run.dir.join("out"));
-        }
-        if phase.finished() {
+        if sh.status.phase.finished() {
             return;
         }
     }

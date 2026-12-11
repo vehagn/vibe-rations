@@ -379,7 +379,12 @@ doesn't show.
   speed is a guess**: the nearest built-in profile's (an Apple laptop's on macOS on ARM, the
   dev container's on other ARM, else the workstation's; the consumer GPU's, Apple's for a
   card without doubles), the name says "(not timed)" and the time's notes say what it is
-  timed as, in words: a number that looks measured and isn't would be trusted. Names are
+  timed as, in words: a number that looks measured and isn't would be trusted. **The page
+  asks `/api/info` again when a run or inversion it follows there stops** (fixed
+  2026-12-11; `askServerInfo` in app.js, the latest asked kept): it asked only when it
+  planned a configuration, so the Plan tab said "(not timed)" after the server's first run
+  until a reload. The server lists a finished run's speed before its status says done, an
+  inversion's too (it listed it just after), so the answer to that request has it. Names are
   short (`short_cpu`, `short_gpu`: marks, brands, clock and core counts out, Apple's maker
   kept, ARM's numbers whole) and the machine's words are cut (…) to the select by
   measurement (`plan.js`'s `shown`), not by a count of letters: a select's width runs from

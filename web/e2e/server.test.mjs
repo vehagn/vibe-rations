@@ -479,3 +479,47 @@ test("a run server without a GPU offers none, and plans no GPU's memory", SLOW, 
     },
   ),
 );
+
+test("a run or inversion that finishes on the server times the Plan tab's server at once", SLOW, () => {
+  // Runs other tests finished are left out of what the server says, so that the server is
+  // untimed until this test's own run finishes.
+  const since = Math.floor(Date.now() / 1000);
+  const notes = (re) => [...document.querySelectorAll("#plan-time-notes li")].some((li) => new RegExp(re).test(li.textContent));
+  return withPage(
+    "server-timed-by-its-runs",
+    {
+      query: "?example=sphere-inversion",
+      prepare: infoWith((info) => ({ speeds: info.speeds.filter((s) => s.finished >= since) })),
+    },
+    async (page) => {
+      await lib.waitReady(page);
+      await page.click("#tab-plan");
+      await lib.waitUntil(page, "the plan", () => !document.querySelector("#plan-facts").hidden);
+      await page.selectOption("#plan-gpu", "none");
+      let shows = await planShows(page);
+      assert.equal(shows.profile, "this-server");
+      assert.match(shows.label, /\(not timed\)$/);
+      // Run to the end, the Plan tab out of sight.
+      await page.click("#tab-run");
+      let mark = await lib.statusMark(page);
+      await page.click("#run");
+      await lib.waitStatus(page, "Done", { since: mark });
+      await page.click("#tab-plan");
+      await lib.waitUntil(page, "the server timed by the run", notes, "^measured on the run server: 1 forward run at order 8, ");
+      shows = await planShows(page);
+      assert.doesNotMatch(shows.label, /\(not timed\)/);
+      // An inversion's time: by the forward run, until an inversion has finished there.
+      await page.selectOption("#plan-mode", "invert");
+      await lib.waitUntil(page, "the inversion timed by the run", notes, "^measured on the run server: 1 finished run at order 8 \\(none an inversion yet\\), ");
+      // One iteration (a gradient alone would show the gradient, asked for before there is one).
+      await page.click("#tab-fwi");
+      await page.fill('[data-inversion="iterations"]', "1");
+      await page.press('[data-inversion="iterations"]', "Tab");
+      mark = await lib.statusMark(page);
+      await page.click("#fwi-run");
+      await lib.waitStatus(page, "Inversion done", { since: mark, timeout: 120_000 });
+      await page.click("#tab-plan");
+      await lib.waitUntil(page, "the inversion timed by the inversion", notes, "^measured on the run server: 1 inversion at order 8, ");
+    },
+  );
+});
