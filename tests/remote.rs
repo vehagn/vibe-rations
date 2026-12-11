@@ -772,8 +772,9 @@ fn run_dirs(data: &Path) -> usize {
 /// text/plain body, with no preflight) to the server, blind, and a page on a name pointed at
 /// 127.0.0.1 (DNS rebinding) is the server's own origin to the browser and reads every answer.
 /// So the server answers only requests addressed to a name it is reached by (Host: localhost
-/// and its subdomains, loopback addresses, host.docker.internal; compared as RFC 3986 compares
-/// hosts, at any port), refuses a Host it can't read or two of them (400, as RFC 9112 says),
+/// and its subdomains, loopback addresses; compared as RFC 3986 compares hosts, at any port;
+/// host.docker.internal only when allowed, as a name some DNS answers for), refuses a Host it
+/// can't read or two of them (400, as RFC 9112 says),
 /// and of requests that change something answers only those from its own page or from no
 /// page (Origin). Before, it answered all of them: the GETs with a foreign Host (200, the
 /// list and the page), and every POST, a run created for each.
@@ -807,6 +808,7 @@ fn requests_for_other_names_or_from_other_sites_are_refused() {
         format!("127.0.0.1.evil.example:{port}"),
         format!("evillocalhost:{port}"),
         format!("host.docker.internal.evil.example:{port}"),
+        format!("host.docker.internal:{port}"),
         format!("10.0.0.1:{port}"),
         format!("0.0.0.0:{port}"),
         format!("[::2]:{port}"),
@@ -891,8 +893,6 @@ fn requests_for_other_names_or_from_other_sites_are_refused() {
         format!("[::1]:{port}"),
         "[0:0:0:0:0:0:0:1]".to_string(),
         format!("[::FFFF:127.0.0.1]:{port}"),
-        format!("host.docker.internal:{port}"),
-        "HOST.DOCKER.INTERNAL.:8089".to_string(),
     ] {
         let (code, body) = ask(
             url,
@@ -1007,9 +1007,11 @@ fn requests_for_other_names_or_from_other_sites_are_refused() {
     fs::remove_dir_all(dir).unwrap();
 }
 
-/// A name given to `serve --allow-host` (a proxy's, say) is answered as localhost is, at any
-/// port, in any case, as an address too; another isn't, nor one under it. A port given with
-/// it is refused, since any port is allowed.
+/// A name given to `serve --allow-host` (host.docker.internal, as the solver image gives it,
+/// say) is answered as localhost is, at any port, in any case, as an address too; another
+/// isn't, nor one under it. A port given with it is refused, since any port is allowed. A
+/// page reached by it over https (a proxy's) is still refused its changes: its Origin isn't
+/// the server's own.
 #[test]
 fn names_allowed_by_hand_are_answered() {
     let dir = scratch("allow-host");
@@ -1026,6 +1028,8 @@ fn names_allowed_by_hand_are_answered() {
             "2001:db8::7",
             "--allow-host",
             "[2001:db8::8]",
+            "--allow-host",
+            "host.docker.internal",
         ],
     );
     let url = server.url.as_str();
@@ -1046,6 +1050,7 @@ fn names_allowed_by_hand_are_answered() {
         "[2001:db8::7]",
         "[2001:DB8:0::8]:1",
         "localhost:8089",
+        "HOST.DOCKER.INTERNAL.:8089",
     ] {
         assert_eq!(get(host), 200, "Host {host:?}");
     }
@@ -1067,6 +1072,16 @@ fn names_allowed_by_hand_are_answered() {
         CONFIG,
     );
     assert_eq!(code, 200, "{body}");
+    let (code, body) = ask(
+        url,
+        "POST /api/runs?name=proxied.toml HTTP/1.1",
+        &[
+            "Host: runs.example".to_string(),
+            "Origin: https://runs.example".to_string(),
+        ],
+        CONFIG,
+    );
+    assert_eq!(code, 403, "{body}");
     drop(server);
     for bad in ["runs.example:8088", "http://runs.example", "a b", ""] {
         let out = Command::new(BIN)

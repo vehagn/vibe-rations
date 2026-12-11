@@ -1486,14 +1486,17 @@ doesn't show.
   `/api/runs` and a run's configuration. Both show in headers a page can't set (Fetch's
   forbidden request-headers), checked before routing. **Host** (RFC 9110 §7.2) must be a name
   the server is reached by: `localhost` and names under it (which no registrar may grant, RFC
-  6761 §6.3), loopback addresses (`::ffff:127.0.0.1` too), `host.docker.internal` (the dev
-  container's way to a tunnel on its host; like an `--allow-host` name, only as safe as the
-  DNS that answers for it on the user's machine), the host `--listen` names and the address
+  6761 §6.3), loopback addresses (`::ffff:127.0.0.1` too), the host `--listen` names and the address
   bound unless unspecified (0.0.0.0: its clients use some other name, and `serve` then
   says it serves on the loopback address, fixed 2026-12-11: it said 0.0.0.0, which a
   browser or the CLI sends as Host and is refused), and `--allow-host`
-  names (repeatable; for a proxy someday), at any port;
-  compared as RFC 3986 compares hosts (case, one trailing dot, IPv6 by value; IPv4 dotted
+  names (repeatable), at any port. `host.docker.internal`, the dev container's way to a
+  tunnel on its host, is one of those since 2026-12-11, given by the solver image's command
+  (`Containerfile`'s CMD), not by `serve` unasked: like any name, it is only as safe as the
+  DNS that answers for it on the user's machine (a network's resolver may, as `.internal`
+  is no registrar's). `--allow-host` is not for a proxy serving the page over https: its
+  page's changes carry an https Origin, refused. Hosts are
+  compared as RFC 3986 compares them (case, one trailing dot, IPv6 by value; IPv4 dotted
   decimal only, so `2130706433` is a name and refused). 403 otherwise; 400 for a Host that
   isn't RFC 3986's `host [":" port]`, for two, and for none in HTTP/1.1 (RFC 9112 §3.2). A
   request without Host in HTTP/1.0 is answered: browsers always send one, and a program the

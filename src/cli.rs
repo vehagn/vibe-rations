@@ -161,10 +161,13 @@ pub struct ServeArgs {
     /// about it. A running run is never forgotten, and a finished one is kept until deleted.
     #[arg(long, value_name = "SECONDS", default_value = "86400", value_parser = seconds)]
     pub forget_paused: Duration,
-    /// Answer requests addressed to this host name or address too, at any port (a proxy's in
-    /// front of it, say), besides localhost, loopback addresses, host.docker.internal and the
-    /// address it listens on; others are refused, so that no other site's page reaches it
-    /// through a name of its own (DNS rebinding). Give it once for each.
+    /// Answer requests addressed to this host name or address too, at any port, besides
+    /// localhost, loopback addresses and the address it listens on: host.docker.internal, say,
+    /// for the dev container's command line through a tunnel on its host (the solver image
+    /// gives that one). Others are refused, so that no other site's page reaches it through a
+    /// name of its own (DNS rebinding); a name given here is only as safe as the DNS that
+    /// answers for it. Not for a proxy serving the page over https: the changes its page asks
+    /// for are refused (their Origin is not the server's own). Give it once for each.
     #[arg(long, value_name = "NAME", value_parser = Host::allowed)]
     pub allow_host: Vec<Host>,
 }

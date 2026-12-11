@@ -16,8 +16,10 @@
 //! - **Host** (RFC 9110 §7.2) is the name and port the client reached the server by. After a
 //!   rebinding it is the attacker's name, so only names that reach this server are answered:
 //!   localhost and the names under it, which no registrar may grant (RFC 6761 §6.3), loopback
-//!   addresses, `host.docker.internal` (how the dev container reaches a tunnel on its host),
-//!   the address `--listen` names, and the names given with `--allow-host`, at any port.
+//!   addresses, the address `--listen` names, and the names given with `--allow-host`, at any
+//!   port. A name the user's DNS answers for is only as safe as that DNS, so none is allowed
+//!   unasked: not even `host.docker.internal`, how the dev container reaches a tunnel on its
+//!   host, which the solver image allows on its command line.
 //!   A Host that isn't one (RFC 3986's syntax), or two of them, or none in HTTP/1.1, is a bad
 //!   request (400), as RFC 9112 §3.2 has it. HTTP/1.0 had no Host, and a browser always sends
 //!   one, so a request without it comes from a program, which no check here can stop anyway.
@@ -170,8 +172,8 @@ pub struct Asked<'a> {
 /// The names and addresses a server is reached by, and the check of each request against
 /// them ([`Guard::check`]).
 pub struct Guard {
-    /// Those besides localhost's, loopback's and host.docker.internal: the address it
-    /// listens on, and `--allow-host`'s.
+    /// Those besides localhost's and loopback's: the address it listens on, and
+    /// `--allow-host`'s.
     also: Vec<Host>,
 }
 
@@ -195,11 +197,7 @@ impl Guard {
     pub fn reaches(&self, host: &Host) -> bool {
         let here = match host {
             Host::Ip(ip) => ip.is_loopback(),
-            Host::Name(name) => {
-                name == "localhost"
-                    || name.ends_with(".localhost")
-                    || name == "host.docker.internal"
-            }
+            Host::Name(name) => name == "localhost" || name.ends_with(".localhost"),
         };
         here || self.also.contains(host)
     }
@@ -229,9 +227,9 @@ impl Guard {
             return Err((
                 403,
                 "refused: this server answers requests addressed to localhost, a loopback \
-                 address, host.docker.internal or a name given with `serve --allow-host`, so \
-                 that no other site's page can reach it through a name of its own (README, \
-                 \"Remote runs\")",
+                 address or a name given with `serve --allow-host` (host.docker.internal \
+                 too, from the dev container), so that no other site's page can reach it \
+                 through a name of its own (README, \"Remote runs\")",
             ));
         }
         if asked.changes && !asked.origins.is_empty() {
@@ -340,8 +338,9 @@ mod tests {
         }
     }
 
-    /// localhost and under it, loopback, host.docker.internal, what it listens on unless it
-    /// is every interface, and the names given; nothing like them.
+    /// localhost and under it, loopback, what it listens on unless it is every interface,
+    /// and the names given; nothing like them, and no other name unasked, host.docker.internal
+    /// included (its DNS may answer for it), which a guard reaches once given it.
     #[test]
     fn is_reached_by_its_own_names_only() {
         let guard = Guard::new(
@@ -355,13 +354,19 @@ mod tests {
             "127.255.0.9",
             "::1",
             "::ffff:127.0.0.1",
-            "host.docker.internal",
             "192.0.2.1",
             "runs.example",
         ] {
             let host = Host::parse(ours).or_else(|| Host::parse(&format!("[{ours}]")));
             assert!(guard.reaches(&host.unwrap()), "{ours}");
         }
+        let docker = Host::parse("host.docker.internal").unwrap();
+        assert!(!guard.reaches(&docker));
+        let asked = Guard::new(
+            &["0.0.0.0:8088"],
+            vec![Host::allowed("Host.Docker.Internal.").unwrap()],
+        );
+        assert!(asked.reaches(&docker));
         for other in [
             "localhost.example",
             "localhostx",

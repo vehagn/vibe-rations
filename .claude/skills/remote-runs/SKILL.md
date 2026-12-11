@@ -58,8 +58,9 @@ fail the same way; a real browser doesn't.
   Publish the container's port on 127.0.0.1 only. What it does check (`server::guard`, before
   routing) keeps the user's other browser tabs out, not people: it answers only requests
   addressed (Host, RFC 9110 §7.2; RFC 3986's syntax, compared without case or a trailing
-  dot) to `localhost` or a name under it, a loopback address, `host.docker.internal`, the
-  address `--listen` names, or a name given with `serve --allow-host` (repeatable), at any
+  dot) to `localhost` or a name under it, a loopback address, the address `--listen`
+  names, or a name given with `serve --allow-host` (repeatable; the solver image gives
+  `host.docker.internal`, the dev container's way to a tunnel on its host), at any
   port, which stops DNS rebinding, a page on the attacker's name pointed at 127.0.0.1 (Jackson
   et al. 2009); 400 for a Host that isn't one, two, or none in HTTP/1.1 (RFC 9112 §3.2;
   HTTP/1.0 may leave it out, as no browser does), and a target in absolute form is addressed

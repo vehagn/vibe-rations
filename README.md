@@ -803,7 +803,9 @@ vibe-rations remote me@bigbox fetch big-1795190000-1a2b     # its results, once 
 
 The destination can be anything `ssh` accepts, or a URL (`--remote http://localhost:8089`)
 for a tunnel opened another way. In the dev container, which has no SSH keys, open the tunnel on the
-host (`just tunnel me@bigbox`) and use `--remote http://host.docker.internal:8089`.
+host (`just tunnel me@bigbox`) and use `--remote http://host.docker.internal:8089` (the solver
+image's server answers that name; one started otherwise needs `--allow-host
+host.docker.internal`).
 
 **Web page.** The server also serves the page:
 
@@ -915,15 +917,16 @@ Mitchell 2008); or, from a name of its own that its owner then points at 127.0.0
 answer, results and model files included, which the browser takes for the page's own (DNS
 rebinding; Jackson et al. 2009). So the server answers only requests addressed to a name it is
 reached by, as the browser writes it in the request's Host header (RFC 9110): `localhost` and
-names under it, loopback addresses (`127.0.0.1`, `[::1]`), `host.docker.internal` (the dev
-container's way to a tunnel on its host) and the address it listens on, at any port; another
-name gets a 403, and a Host that isn't one, or two of them, a 400 (RFC 9112). And it takes a
+names under it, loopback addresses (`127.0.0.1`, `[::1]`) and the address it listens on, at
+any port; another name gets a 403, and a Host that isn't one, or two of them, a 400 (RFC 9112). And it takes a
 request that changes something (any but GET and HEAD) only from its own page or from a program:
 one whose Origin header, which browsers send with every such request, names another page, or
 `null` (as a page over https or without a referrer sends), gets a 403. The command line, curl
 and the page served by the server itself are answered as before. A name to reach it by besides
-those, a proxy's in front of it someday, is given with `vibe-rations serve --allow-host NAME`
-(once for each). This keeps other pages out, not people: it is no authentication, and anything
+those is given with `vibe-rations serve --allow-host NAME` (once for each), and is only as
+safe as the DNS that answers for it: the solver image gives `host.docker.internal`, the dev
+container's way to a tunnel on its host. Not a proxy serving the page over https: the changes
+its page asks for carry an https Origin, which is not the server's own, and are refused. This keeps other pages out, not people: it is no authentication, and anything
 else that can open a connection to the port can do anything there, so the server still listens
 on localhost only, behind SSH.
 

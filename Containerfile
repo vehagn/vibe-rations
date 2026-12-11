@@ -87,4 +87,7 @@ USER 65534:65534
 VOLUME /data
 EXPOSE 8088
 ENTRYPOINT ["vibe-rations"]
-CMD ["serve", "--listen", "0.0.0.0:8088", "--data", "/data", "--page", "/srv/page"]
+# host.docker.internal: how the dev container's command line reaches this server through a
+# tunnel on its host (`just tunnel`), a name `serve` answers only when given it, as the DNS
+# that answers for it decides whose page it is. A command of your own leaves it out.
+CMD ["serve", "--listen", "0.0.0.0:8088", "--data", "/data", "--page", "/srv/page", "--allow-host", "host.docker.internal"]

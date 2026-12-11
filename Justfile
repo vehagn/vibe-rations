@@ -422,7 +422,8 @@ remote-update host image="ghcr.io/vehagn/vibe-rations:main":
     ssh {{ host }} 'data=vibe-rations; [ -r /etc/vibe-rations.conf ] && . /etc/vibe-rations.conf; {{ engine }} pull {{ image }} && {{ engine }} rm -f vibe-rations && {{ engine }} run -d --name vibe-rations --restart unless-stopped -p 127.0.0.1:8088:8088 -v "$data":/data {{ image }}'
 
 # Forwards a local port to the remote server for the web page (and for the CLI in the dev
-# container, at http://host.docker.internal:<port>). Stop it with Ctrl-C.
+# container, at http://host.docker.internal:<port>, which the solver image's server answers).
+# Stop it with Ctrl-C.
 [doc("On the host: tunnel to a remote solver server; open http://localhost:8089")]
 [group("remote")]
 tunnel host port="8089":
