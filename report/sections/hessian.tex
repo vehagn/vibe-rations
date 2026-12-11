@@ -542,8 +542,8 @@ carry about the top's amount of data, eight shots into 54 receivers against 56.
   \label{fig:hessian:wells}
 \end{figure}
 
-\paragraph{The models.} With the top's amount of data, both well surveys nearly halve its error of
-$\vp$ at \qty{20}{\percent} and take two thirds off its error of $\vs$
+\paragraph{The models.} With the top's amount of data, the well surveys cut its error of $\vp$ at
+\qty{20}{\percent} by over \qty{40}{\percent}, and of $\vs$ by two thirds
 (\cref{tab:hessian:wells}). They put a quarter as much into $\rho$. At \qty{2}{\percent} the
 crosswell survey leaves the least cross-talk of all four, \htp{crosswell}{2_lbfgs_rho_crosstalk}
 against \hde{2_lbfgs_rho_crosstalk} from every side. Every side still recovers both speeds best,
@@ -683,7 +683,8 @@ From the crosswell survey the disk comes out round, with a sharp edge in $\vp$ a
 alike (\cref{fig:hessian:wells-models}). From the top it came out with bands under it
 (\cref{fig:hessian:models}). The crosswell's $\rho$ holds only faint rings about the disk, and no
 streak through it as the top's has.
-% WELLS-MODELS-VSP: the VSP's models, once its data are in.
+From the VSP it comes out round as well, with a faint stripe in $\vp$ along the paths from
+the shots to the well. Its $\rho$ is as faint as the crosswell's.
 
 \paragraph{The coupling.} The crosswell survey all but decouples $\vs$ from $\rho$
 (\cref{tab:hessian:wells-coupling}). Over the four points at the start its Gauss--Newton
@@ -766,12 +767,16 @@ wells, crossed by an X of the paths from shots to receivers. From the top it was
 stack of thin bands along the vertical (\cref{fig:hessian:columns}). Transmitted waves see the
 smooth part of a change, and reflected waves its edges. The crosswell's $\rho$ part is faint,
 where the top's copies its $\vs$ part.
-% WELLS-COLUMNS-VSP: the VSP's column, once its data are in.
+
+From the VSP the spot is smaller, and tilted along the paths from the shots above to the
+well on the left. A fan of those paths runs through it. Its $\rho$ part is a weaker copy of the
+same pattern, the VSP's coupling of $\vs$ and $\rho$ in \cref{tab:hessian:wells-coupling}.
 
 \paragraph{The second-order part.} The full Hessian at the start is indefinite at the disk for
 both well surveys. The crosswell's diagonals of $\vs$ and $\rho$ are negative at all four
 points, at most \htp{crosswell}{20_start_full_vs_diagonal_max} and
-\htp{crosswell}{20_start_full_rho_diagonal_max}, where Gauss--Newton's are positive. Waves
+\htp{crosswell}{20_start_full_rho_diagonal_max}, where Gauss--Newton's are positive. The VSP's turn negative at some of them, down to
+\htpT{vsp}{20_start_full_vs_diagonal_min} for $\vs$. Waves
 that pass through the disk overlap the residual in time all the way across. So the
 second-order part stays large until the model fits, as it did from every side at
 \qty{20}{\percent}.
