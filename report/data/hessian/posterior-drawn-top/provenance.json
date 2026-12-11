@@ -2,21 +2,22 @@
   "experiment": "hessian/posterior-drawn-top",
   "title": "Error bars and cross-talk from the Hessian: a truth from the prior, from the top",
   "tier": "heavy",
-  "commit": "9ddd73e97dafdff2e4d4181f266e78cc9a9bcd83",
-  "commit_date": "2026-12-05T05:34:39+01:00",
+  "commit": "2160e4b0be4d9c1a26a18558053b2ccc26a675a9",
+  "commit_date": "2026-12-08T22:03:52Z",
   "dirty": [],
   "sources": {
-    "src": "31b15eb1ef9df0ae6ad8f2a1042b7ef014d70e04",
-    "Cargo.toml": "4999ecbdc9f0eeb6dcac0f520f43b674fa1638a1",
+    "src": "65dfce8050e2c3e2a2ee1c7d4735f98debd7d6e1",
+    "Cargo.toml": "307e23b4093af45778f8ba69e33869396e5109b1",
     "Cargo.lock": "8ec51d1243e77ce8abcd16b1e3cc085655bd8f4e",
     "rust-toolchain.toml": "16b999867609bbdf6a9de66fae29f9460fc9ec8b",
-    "report/experiments/hessian/posterior-drawn-top.toml": "524f4e2db617cc73469e2adc491d0c8365ee32d4",
-    "tests/hessian_posterior.rs": "98ea7078ebfa91cbcc114f5ea3fe03be770ed71d",
-    "tests/posterior": "b5c3331f0bbc88300d051aff8f07f5cda8183283",
-    "report/experiments/hessian/posterior.py": "c6f15698b9fe6a5137c2d35c71e7dfe18eb72015",
+    "report/experiments/hessian/posterior-drawn-top.py": "b4795ec0159a77ce813c202edbc61e30408d7568",
+    "report/experiments/hessian/posterior-drawn-top.toml": "55cd3d26fb86f23c10785fa7c405f45da5d36c1b",
+    "studies/hessian_posterior.rs": "0253fbe17445f12ebae1313c6e483479c747658e",
+    "studies/posterior": "2056c42a421ee33e8e06e7db3118ad98ac722a3e",
+    "report/experiments/hessian/posterior.py": "e992390a80c39c1d08a4f5e9e4b5b14531d05354",
     "report/reportlib": "33025e56347e91e721448b667d40a67e87b3cabf"
   },
-  "date": "2026-12-05T14:08:14Z",
+  "date": "2026-12-10T02:23:23Z",
   "machine": {
     "label": "noether",
     "cpu": "Intel(R) Core(TM) i7-3770K CPU @ 3.50GHz",
@@ -29,14 +30,18 @@
   "commands": [
     {
       "run": "python3 report/experiments/hessian/posterior.py run report/build/raw/hessian/posterior-drawn-top 0 top_drawn",
-      "seconds": 8991.5
+      "seconds": 8892.2
     },
     {
       "run": "python3 report/experiments/hessian/posterior.py reduce report/build/raw/hessian/posterior-drawn-top report/data/hessian/posterior-drawn-top top_drawn",
-      "seconds": 0.9
+      "seconds": 0.8
+    },
+    {
+      "run": "python3 report/experiments/hessian/posterior-drawn-top.py report/build/raw/hessian/posterior-drawn-top report/data/hessian/posterior-drawn-top",
+      "seconds": 0.1
     }
   ],
-  "seconds": 8992.4,
+  "seconds": 8893.1,
   "files": {
     "corr-top_drawn-1-vp-rho.png": {
       "bytes": 10841,
@@ -167,8 +172,8 @@
       "sha256": "f6e0a7247070b6bcc0227c86a0310340a940f0fb961a1fef80c4d31c27bc6b91"
     },
     "nystrom-top_drawn.csv": {
-      "bytes": 249,
-      "sha256": "acdb5e7747aa890015bbb3d45c57447f7e644cd4b398e5b016c3a2411cdcc80d"
+      "bytes": 254,
+      "sha256": "07580fa26ab735b2f75c637d240f245586042a647ce26b1fe603fe8fd92507c2"
     },
     "spectrum-top_drawn.csv": {
       "bytes": 14891,
@@ -247,8 +252,20 @@
       "sha256": "756dc5a91d20d2eaa33a3658647aace74be4e518413065851ff00ba45eed37c5"
     },
     "values.json": {
-      "bytes": 7554,
-      "sha256": "0fd74840a8a5f25fa8d34bfc3bb4da6d3043f5b55d5064205cf001072190d960"
+      "bytes": 7555,
+      "sha256": "9e8c6c0653f8bdc7f670bfb4a5a9fb81ee621d9e486456cfcbdd26866fb3ffd8"
+    },
+    "z-top_drawn-100-rho.png": {
+      "bytes": 12153,
+      "sha256": "12cecf47211570272c65e21c568fb0bdaaf15c5a5cb5f9ac36cfdff9fa28cb6c"
+    },
+    "z-top_drawn-100-vp.png": {
+      "bytes": 10631,
+      "sha256": "7b58d16622775d8083a7a0591a453ec984c07c1b64e35d0088ff70648415995e"
+    },
+    "z-top_drawn-100-vs.png": {
+      "bytes": 12384,
+      "sha256": "455d802026033e03db217026c6c0c7905f3293ab16968471874a42eb04f70bce"
     }
   }
 }

@@ -1,0 +1,12 @@
+# LOH.1 as examples/loh1.toml sets it up, drawn for the report: the vertical section through
+# the source along the stations' line, to scale, coloured by vs, with the box's extent, its
+# absorbing layers, the source and the stations. It reads the configuration alone and runs
+# no simulation.
+
+title = "LOH.1's model and survey"
+tier = "quick"
+solver = false
+depends = ["examples/loh1.toml", "report/reportlib"]
+
+[[command]]
+run = "python3 report/experiments/benchmarks/loh1-model.py {data}"

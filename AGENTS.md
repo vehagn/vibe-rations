@@ -257,11 +257,11 @@ studies/         the studies: ignored tests that run experiments when asked by n
                  coefficients, stability limits, dispersion curves, defaults, read from the
                  code with no simulation (ignored; the experiment `numerics/stencils`)
 examples/        annotated configurations; the marmousi2 ones need `just marmousi2`'s model
-                 files, and loh1's reference solution comes from `examples/loh1/fetch.sh`
-                 and SW4, a second code to run it, from `examples/loh1/sw4.sh`; loh3 is
-                 LOH.1 with attenuation, its reference from `examples/loh3/fetch.sh`, a
-                 second one from Axitra (`examples/loh1/axitra.sh` builds it), and
-                 `examples/loh3/compare.py` sets a run beside both
+                 files, and loh1's reference solution comes from `examples/loh1/fetch.sh`,
+                 SW4, a second code to run it, from `examples/loh1/sw4.sh`, and Axitra,
+                 a second reference, from `examples/loh1/axitra.sh`; loh3 is LOH.1 with
+                 attenuation, its reference from `examples/loh3/fetch.sh`, a second one
+                 from Axitra too, and `examples/loh3/compare.py` sets a run beside both
 ```
 
 ## Conventions
@@ -662,9 +662,19 @@ doesn't show.
   The reference also holds a signal before any wave can arrive (1.6% of its radial norm), so
   a part of the gap is the reference's: don't read an L2 misfit below about 4% there as
   either code's error. SW4 needs 60-point super-grid layers (its default 30 moved its traces
-  by 1.0–1.7%). The reference file and SW4 are GPL: fetched (and built) into git-ignored
-  `data/loh1`, checked, never committed. The SW4 experiments are `solver = false`, so a
-  change to `src` leaves them current. Envelope
+  by 1.0–1.7%). (6) **A second reference settles the gap** (Axitra, a discrete-wavenumber
+  code, `examples/loh1/axitra.sh`, the experiment `benchmarks/loh1-axitra`; the log's
+  2026-12-08 entry): the organisers' file is about 2 ms late (a quarter of its sampling)
+  and 1.2–1.9% small, with its early signal; SW4 at 25 m lies within 0.7% of Axitra; and
+  the solver's error has a part of first order (most likely the free surface's, not yet
+  isolated), so its limit needs a first-order term (from 50, 33.3 and 25 m it comes within
+  1% at all ten stations, where the second-order limit stalls at 2%). Its horizontal error grows with offset, its vertical
+  one doesn't. Axitra's $z$ is up and its first elementary source is Mxy + Myx with
+  coefficient $+M_0$ (checked against the full-space closed form to 0.07%); build it with
+  `-O2`, not its Makefile's `-Ofast`. `benchmarks/loh1` and `loh1-fine` keep every station
+  (`stations.csv`, `loh1-stations.py`) for it. The reference file, SW4 and Axitra are GPL:
+  fetched (and built) into git-ignored `data/loh1`, checked, never committed. The SW4 and
+  Axitra experiments are `solver = false`, so a change to `src` leaves them current. Envelope
   and phase misfits are computed in `report/experiments/benchmarks/loh1.py` as ObsPy does,
   with the standard library (ObsPy's percentages to 0.01). `examples/loh1.toml`,
   `fetch.sh` and `loh1.py` are what the experiments depend on (the SW4 ones import
