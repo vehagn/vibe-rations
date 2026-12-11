@@ -480,7 +480,13 @@ test("a run server without a GPU offers none, and plans no GPU's memory", SLOW, 
   ),
 );
 
-test("a run or inversion that finishes on the server times the Plan tab's server at once", SLOW, () => {
+test("a run or inversion that finishes on the server times the Plan tab's server at once", SLOW, async () => {
+  // Runs other tests left running are paused: an inversion stepping beside one shares the
+  // CPU, and the server keeps no speed of it ("shared").
+  for (const run of (await api("GET", "api/runs")).body) {
+    // One that finished meanwhile answers 409.
+    if (run.phase === "running") assert.match(String((await api("POST", `api/runs/${run.id}/pause`)).status), /^(200|409)$/);
+  }
   // Runs other tests finished are left out of what the server says, so that the server is
   // untimed until this test's own run finishes.
   const since = Math.floor(Date.now() / 1000);
