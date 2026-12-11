@@ -6946,6 +6946,116 @@ staircase_by_dip`; `STAIRCASE_DIPS` takes any dips, and the default leaves out 2
 run on 7 December, two hours for both contrasts). Marmousi2's test reads traces 4800–9600 of `just marmousi2`'s 1.25 m
 SEG-Y files from `data/marmousi2-central/{vp,vs,density}_central.segy`.
 
+## 2026-12-11 — Transmission against reflection on the disk: VSP and crosswell
+
+**Question.** On the disk of "What the Hessian adds" the Hessian's one clear message was the
+coupling of $v_s$ and $\rho$: 0.59 from every side, 0.83 from the top, where it drove $\rho$'s
+cross-talk. Is that coupling a property of the target or of the survey? Put the same disk
+between wells: what do a VSP and a crosswell survey recover, how do their Hessians couple the
+parameters, and what error bars do they give, against the surface (top) and every-side surveys?
+
+**Method** (`studies/hessian_study/transmission.rs`, `just transmission <case>`; a module of
+`hessian_study`, so that the report's disk experiments stay current). The disk, background,
+grid, sources, scores and inversion of the disk entry, and the posterior of "Error bars and
+cross-talk from the Hessian" (prior smoothed over 80 m, $\sigma$ = 0.1, 384 products, read at
+30–100% noise; target within 200 m of the centre). The wells are the every-side survey's side
+lines, 550 m either side of the disk's centre. *VSP*: the top's 8 shots, receivers down the left
+well (54, every 20 m). *Crosswell*: 8 shots down the left well, receivers down the right (54). So
+both carry the top's amount of data (8 shots, 56 receivers); every side has 32 shots and 220
+receivers. Per survey: L-BFGS for 200 iterations at 20% and 2%, Hessian blocks (Gauss–Newton and
+full at the start, Gauss–Newton at the truth, 20%) at the four points of the disk entry, and the
+posterior at the start and at L-BFGS's model (20%). The top's and every side's inversions and
+posteriors are the report's (`hessian/disk-*`, `hessian/posterior-*`): the study gives them bit
+for bit (the top's L-BFGS and start posterior checked on a two-shot run; its own blocks for both
+match the report's `blocks.csv` to every printed digit). Commit d5a9333, run 10–11 Dec on gauss
+and noether: the blocks on noether's GTX 1080 (6.5–6.7 min a survey, every side 69 min), the
+rest on 3–5 CPU threads beside other jobs (L-BFGS 43–70 min, posteriors 2.1–3.1 h).
+
+**Results.** *L-BFGS after 200 iterations* ($v_p$ error, $v_s$ error, $\rho$ cross-talk; misfit
+left):
+
+| Survey | 20% | 2% |
+|---|---|---|
+| top | 0.680, 0.715, 0.473; $1.5 \times 10^{-3}$ | 0.748, 0.669, 0.152; $5.2 \times 10^{-4}$ |
+| VSP | 0.384, 0.230, 0.116; $3.8 \times 10^{-5}$ | 0.577, 0.271, 0.041; $1.8 \times 10^{-5}$ |
+| crosswell | 0.349, 0.244, 0.122; $1.2 \times 10^{-5}$ | 0.496, 0.280, 0.030; $5.4 \times 10^{-6}$ |
+| every side | 0.233, 0.150, 0.050; $2.4 \times 10^{-6}$ | 0.245, 0.179, 0.035; $4.9 \times 10^{-7}$ |
+
+With the top's amount of data, both well surveys halve its $v_p$ error, take two thirds off its
+$v_s$ error and a factor of four off its $\rho$ cross-talk at 20%; at 2% the crosswell's
+cross-talk is the smallest of all four (0.030). After iteration 100 the well surveys' $v_s$
+errors move by only 0.01–0.04 more, their $v_p$ errors by 0.06–0.18 (crosswell at 20%: 0.45 to
+0.35). The crosswell's cross-talk at 20% grows late, from 0.084 at iteration 50 to 0.122 at 200,
+as $v_p$ improves.
+
+*The Hessian's blocks* (Gauss–Newton at the disk's centre; correlations and $\rho$'s diagonal
+over $v_s$'s):
+
+| Survey | start: $v_s\rho$, $v_p\rho$, $\rho : v_s$ | truth: $v_s\rho$, $v_p\rho$, $\rho : v_s$ |
+|---|---|---|
+| top | 0.84, 0.23, 1.06 | 0.80, 0.16, 0.59 |
+| VSP | 0.58, 0.08, 0.39 | 0.63, 0.10, 0.22 |
+| crosswell | 0.09, −0.005, 0.14 | 0.14, 0.07, 0.09 |
+| every side | 0.59, 0.12, 0.42 | 0.61, 0.11, 0.22 |
+
+The crosswell all but decouples $v_s$ from $\rho$: 0.09–0.24 at the start over the four points
+(the largest 250 m right of the centre, nearer the receivers' well), against 0.52–0.72 from the
+VSP. It also sees $\rho$ least: its diagonal is a tenth of $v_s$'s. That is what transmission
+should give: a change of density with the speeds held scatters little forwards, and what it
+scatters at wide angles the wells don't record. The VSP, which records the disk's scattering
+sideways, couples like every side. In the Gauss–Newton blocks $v_p$–$v_s$ stays small
+everywhere (−0.17 to +0.02). The full
+Hessian at the start is indefinite at the disk for both well surveys: the crosswell's $v_s$ and
+$\rho$ diagonals are negative at all four points (−0.25 to −0.61 and −0.08 to −0.27, against
+Gauss–Newton's +0.15 and +0.02–0.04), the VSP's near zero or negative at the centre and right
+edge. Along the posterior's leading eigenvectors the full curvature at the start is 290 against
+Gauss–Newton's 1520 (crosswell, rank 1), −59 against 237 at rank 3; at L-BFGS's model they agree
+to three digits. Transmitted waves overlap the residual in time all the way across, so the
+second-order part is large until the model fits, as it was from every side at 20%.
+
+*The posterior* (at 30% noise; standard deviation over the prior's at the target, same-node
+correlations; at L-BFGS's model also the disk's error in standard deviations, rms over the
+target):
+
+| Survey | start: std $v_p$, $v_s$, $\rho$; corr $v_p\rho$, $v_s\rho$ | L-BFGS's model: std; error in std $v_p$, $v_s$, $\rho$ |
+|---|---|---|
+| top | 0.47, 0.44, 0.45; −0.60, −0.42 | 0.050, 0.031, 0.100; 15.6, 29.2, 5.9 |
+| VSP | 0.42, 0.094, 0.57; 0.00, −0.14 | 0.21, 0.079, 0.49; 1.9, 3.4, 0.24 |
+| crosswell | 0.30, 0.030, 0.37; 0.00, −0.20 | 0.16, 0.032, 0.33; 2.2, 7.5, 0.36 |
+| every side | 0.020, 0.011, 0.060; 0.01, 0.16 | 0.022, 0.010, 0.059; 10.1, 15.2, 0.84 |
+
+- At the start the well surveys pin $v_s$ (the crosswell's error bar 15 times narrower than the
+  top's) and leave $\rho$ the widest of the three, while the top's three are equal and traded
+  against each other. At 100% noise: VSP 0.55, 0.22, 0.79; crosswell 0.38, 0.074, 0.61.
+- Unlike the top's, the well surveys' $v_s$ and $\rho$ error bars change little between the
+  start and L-BFGS's model ($v_s$ 0.030 and 0.032 for the crosswell, against the top's 0.44 and
+  0.031), and $v_p$'s halves: the waves that cross the target don't depend on the disk sending
+  them back.
+- The disk's remaining error in standard deviations is far smaller from the wells (at 100%:
+  VSP 1.0, 1.4, 0.15; crosswell 1.3, 3.1, 0.20; top 6.6, 12.0, 2.2), but mostly because their
+  bars are wider; the disk's sharp edge still lies outside the 80 m prior, so this tests the
+  bars no better than before.
+- The predicted recovery $R a$ at 30% ranks the surveys as L-BFGS does: $v_p$ error 0.40
+  (every side), 0.54 (crosswell), 0.61 (VSP), 0.70 (top); $\rho$ cross-talk 0.074, 0.20, 0.13,
+  0.61 against L-BFGS's 0.050, 0.122, 0.116, 0.473.
+
+**Decision.** The $v_s$–$\rho$ coupling that the disk's Hessian stated is the survey's, not the
+target's: reflected and sideways-scattered waves tie the two (0.58–0.84), transmission doesn't
+(0.09–0.14). So what the Hessian says about cross-talk depends on the geometry, and it says it
+before any inversion is run, in the blocks and in the posterior's correlations. At 2%, where the
+problem is nearly linear, the crosswell leaves the least $\rho$ cross-talk of the four surveys.
+At 20% its cross-talk grows late, as $v_p$ improves, to the VSP's, which the Gauss–Newton
+coupling doesn't predict; its full Hessian is indefinite at the start. With the same amount of
+data, transmission recovers this disk's $v_p$ 1.3–2 times and its $v_s$ 2.4–3.1 times better
+than the surface survey, and density is what it sees least. Not tried: wells with a free surface
+on top, and a target off the line between the wells.
+
+**Reproduce:** `just transmission <case>` for `{vsp,crosswell}_{20_lbfgs,2_lbfgs,psf,start,final}`
+and `{top,edges}_psf` (`POSTERIOR_DEVICE=cuda` steps them on a GPU; the blocks take minutes
+there, the rest hours on CPUs); `DISK_QUICK=1` runs any of them in a minute with two shots a
+line. Cases `top_*` and `edges_*` other than the blocks repeat the report's
+`hessian/disk-*` and `hessian/posterior-*`.
+
 ## Open questions
 
 - **A test that discriminates the misfits.** The slow start (2026-11-21) left the deep model
