@@ -1,0 +1,19 @@
+# The disk of "What the Hessian adds" seen by a walkaway VSP: the top's eight shots, recorded down
+# a well 550 m to the left of the disk's centre (studies/hessian_study/transmission.rs). L-BFGS
+# at 20% and 2%, the Hessian's blocks and columns at four points, and the linearised posterior
+# at the start and at L-BFGS's model. The five cases side by side.
+
+# The hosts have no cargo, so build in the dev container (`cargo build --release &&
+# cargo test --release --test hessian_study --no-run`) and run this on the host:
+# `PATH=$PWD/target/release:$PATH python3 report/report.py run hessian/transmission-vsp --no-build`.
+
+title = "Transmission against reflection: a walkaway VSP"
+tier = "heavy"
+needs = "three to five hours on ten threads, the five cases side by side"
+depends = ["studies/hessian_study/transmission.rs", "studies/posterior", "report/experiments/hessian/transmission.py", "report/experiments/hessian/posterior.py", "report/reportlib"]
+
+[[command]]
+run = "python3 report/experiments/hessian/transmission.py run {raw} vsp 2"
+
+[[command]]
+run = "python3 report/experiments/hessian/transmission.py reduce {raw} {data} vsp"

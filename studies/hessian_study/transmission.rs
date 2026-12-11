@@ -35,7 +35,9 @@
 //! - `_final`: the same at L-BFGS's model after 200 iterations (20%), with its actual error
 //!   against the error bars.
 //!
-//! Each case writes `out/transmission/<case>/`: `history.jsonl` and models (`_lbfgs`),
+//! Each case writes `out/transmission/<case>/` (`<case>/` under `VIBE_RATIONS_REPORT_RAW`
+//! where that is set, as the report's `hessian/transmission-*` experiments set it):
+//! `history.jsonl` and models (`_lbfgs`),
 //! `blocks.json` (`_psf`), `posterior.json`, `nystrom.jsonl`, `spectrum.csv` and maps on the
 //! interior grid, (nz, nx), NaN off the free nodes (`_start`, `_final`), named as the disk
 //! study and `hessian_posterior` name theirs. `DISK_QUICK=1` shrinks a case to two shots a line,
@@ -370,7 +372,10 @@ fn scores(s: &Setup, r: &[f64], a: &[f64], within: f64) -> serde_json::Value {
 }
 
 fn out_dir(case: &str) -> PathBuf {
-    let dir = PathBuf::from("out/transmission").join(case);
+    let base = std::env::var_os("VIBE_RATIONS_REPORT_RAW")
+        .map(PathBuf::from)
+        .unwrap_or_else(|| PathBuf::from("out/transmission"));
+    let dir = base.join(case);
     fs::create_dir_all(&dir).unwrap();
     dir
 }
