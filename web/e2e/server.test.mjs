@@ -523,3 +523,20 @@ test("a run or inversion that finishes on the server times the Plan tab's server
     },
   );
 });
+
+test("the FWI tab's gradient on the server asks for no picture of it before there is one", SLOW, () =>
+  withPage("server-gradient", { query: "?example=sphere-inversion" }, async (page) => {
+    await lib.waitReady(page);
+    await page.click("#tab-fwi");
+    const mark = await lib.statusMark(page);
+    // While the observed traces are made and the gradient computed, the picture it shows (the
+    // gradient's) has nothing to draw: said in words, not a 400 from the server, which the
+    // harness counts as an error.
+    await page.click("#fwi-gradient");
+    await lib.waitStatus(page, "Inversion done", { since: mark });
+    await lib.waitUntil(page, "a picture of the gradient", () => /^vs: −gradient/.test(document.querySelector("#inversion-title").textContent));
+    // A parameter not inverted has no gradient at all.
+    await page.click('label:has(input[name="fwi-parameter"][value="rho"])');
+    await lib.waitUntil(page, "no gradient for ρ", () => document.querySelector("#fwi-picture-note").textContent === "there is no gradient for rho (yet)");
+  }),
+);

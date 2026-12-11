@@ -77,6 +77,8 @@ export class RemoteSolver {
     // results only, and no pictures), and how the page looks at it.
     this.inversion = null;
     this.inversionLive = true;
+    // Its status as last reported: whether it has a gradient to show.
+    this.inversionStatus = null;
     this.following = false;
     this.inversionView = { parameter: "vs", show: "update", plane: "xz", index: 0, gain: 1, map: "classic" };
     // Run and pause requests, one after the other, so that the server sees them in the
@@ -452,6 +454,7 @@ export class RemoteSolver {
     this.inversion = s.id;
     // Before the page hears of it: it asks for a picture as it does (fwi.js's `attached`).
     this.inversionLive = s.live;
+    this.inversionStatus = s.inversion;
     this.send({ type: "inversionAttached", id: s.id, start, truth, name: s.name });
     await this.reportInversion(s);
     if (s.phase === "running") this.followInversion();
@@ -533,15 +536,25 @@ export class RemoteSolver {
     const running = s.phase === "running";
     this.send({ type: "inversion", id: s.id, status: s.inversion, running });
     this.inversionLive = s.live;
+    this.inversionStatus = s.inversion;
     if (s.live) await this.inversionFrame(s.id);
     else if (this.inversion === s.id) this.send({ type: "inversionFrame", section: null, note: RESULTS_ONLY });
     if (s.phase === "failed" || s.phase === "interrupted") this.fail("invert", s.error ?? s.phase);
     return running;
   }
 
-  /// A picture of inversion `id`, unless another has replaced it meanwhile.
+  /// A picture of inversion `id`, unless another has replaced it meanwhile. The gradient,
+  /// before the inversion has one for the parameter (its traces still being made, or a
+  /// parameter it doesn't invert), isn't asked for: the server would refuse it (400), an
+  /// error in the console every second the inversion is followed; the note says what its
+  /// refusal and the browser's solver say.
   async inversionFrame(id) {
     const v = this.inversionView;
+    const s = this.inversionStatus;
+    if (v.show === "descent" && !(s?.unknowns != null && s.parameters?.includes(v.parameter))) {
+      if (this.inversion === id) this.send({ type: "inversionFrame", section: null, note: `there is no gradient for ${v.parameter} (yet)` });
+      return;
+    }
     const query = new URLSearchParams({ parameter: v.parameter, show: v.show, plane: v.plane, index: v.index, gain: v.gain, map: v.map });
     try {
       const response = await call("GET", run(id, `/model?${query}`));
