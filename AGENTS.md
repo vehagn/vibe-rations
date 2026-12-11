@@ -356,10 +356,15 @@ doesn't show.
   points and warns about; the references are a spike's response, convolved with either.
   `compare.py` borrows the reader and the misfits of `report/experiments/benchmarks/loh1.py`.
   `examples/loh1/axitra.sh`, which builds Axitra, is LOH.1's: the report's experiment
-  `benchmarks/loh1-axitra` runs it too. (10) **Not done:** the web page's form
-  and command builder know nothing of `qp`, `qs` or `[attenuation]` (its plan shows the
-  `loss` line, since it prints `Preview::summary`); no card has run `relax` yet (gauss and
-  noether, after the report's reruns); gradients with $Q$ known, then $Q$ as an unknown.
+  `benchmarks/loh1-axitra` runs it too. (10) **On the cards** (gauss's and noether's GTX
+  1080s, 2026-12-11): through CUDA and through OpenCL LOH.3 writes the files four cloud
+  cores wrote, and a small attenuating run the same bytes there, on gauss's CPU and on
+  noether's; LOH.3 steps at 394–413 Mcells/s against LOH.1's 651–682 on the same grid, so
+  a card pays 1.6–1.7 times an elastic run's time where the CPU pays 2.0; and `relax`
+  takes 40 registers a thread, as `velocity` does, with three mechanisms or five.
+  (11) **Not done:** the web page's form and command builder know nothing of `qp`, `qs` or
+  `[attenuation]` (its plan shows the `loss` line, since it prints `Preview::summary`);
+  gradients with $Q$ known, then $Q$ as an unknown.
 
 - **Threads by the run's size** (decision D13; `threads` in `web/src/lib.rs`,
   `solver::tasks`, `threadsFor` in app.js; the log's "The browser's threads by the run's

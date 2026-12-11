@@ -7189,7 +7189,37 @@ driver (PoCL, on the CPU), the kernels leave the solver's fields, layers' memory
 memory and traces bit for bit in three cases: water over rock under a free surface, a full
 space at order 4, a 2D grid at order 16. With fused multiply-adds they stay within $2.2
 \times 10^{-6}$ of an array's peak, as without $Q$ ($2.6 \times 10^{-6}$). The plan's bytes
-on the device are what a run allocates there. Not yet run on a card.
+on the device are what a run allocates there.
+
+*On two cards* (2026-12-11: the GTX 1080s of gauss and noether, driver 550.163, NVRTC 12.4
+and NVIDIA's OpenCL 3.0; one binary, built in gauss's dev container, on both hosts). The
+library's card tests pass on both through CUDA and through OpenCL: the step in the three
+cases with and without $Q$, bit for bit, and without $Q$ the gradient, the Born run, the
+Hessian's products and the Hessian between nodes as before. With fused multiply-adds a card
+stays within $2.6 \times 10^{-6}$ of an array's peak with $Q$ ($4.2 \times 10^{-6}$
+without). From the command line, a small attenuating run (`examples/explosion.toml` with
+$Q_p = 80$, $Q_s = 40$: 21 files) is the same bytes on four cloud cores, on gauss's CPU, on
+noether's (no AVX2, no FMA) and on both cards by both routes, and LOH.3's 8 files from both
+cards by both routes are those four cloud cores wrote. Elastic runs are still the CPU's
+there: `layered.toml` and LOH.1 on both cards by both routes, and the card runs of the
+report's experiment `verification/gpu` (three forward runs and the tutorial's gradient, 17
+arrays by two routes) give the committed hashes, which main's solver made.
+
+LOH.3 against LOH.1 on the same grid of 6.8 M nodes, in Mcells/s:
+
+| | LOH.1, elastic | LOH.3, three mechanisms | time for a cell update |
+|---|---|---|---|
+| gauss's card, CUDA | 664 | 409 | 1.62 times |
+| gauss's card, OpenCL | 651 | 394 | 1.65 |
+| noether's card, CUDA | 682 | 413 | 1.65 |
+| noether's card, OpenCL | 670 | 400 | 1.68 |
+
+So on a card attenuation costs 1.6–1.7 times the elastic run's time, less than the CPU's
+2.0 (why wasn't looked for), and LOH.3's 10 s take 61 s there against 409 s on four cloud
+cores. `layered.toml` steps at 456–475 Mcells/s, as it did before the change. During LOH.3
+`nvidia-smi` showed 1334 MiB on the card: the plan's 1.24 GiB and the context. NVIDIA's
+assembler gives `relax` 40 registers a thread, with three mechanisms or with five, as
+`velocity` has (`stress` 36), so its blocks launch like theirs.
 
 *LOH.3* [@day2003; @petersson2012] (`examples/loh3.toml`): LOH.1 with $Q_p = 120$, $Q_s =
 40$ in the layer and 155.9, 69.3 in the half-space, the speeds given at 2.5 Hz, three
@@ -7223,10 +7253,9 @@ grid's L2 misfit is below LOH.1's against Axitra (11.4, 9.3 and 8.7%): the waves
 the layer, where the grid errs most, are the ones attenuation takes most of.
 
 **Decision.** Attenuation is in the forward solver, on the CPU and on the GPU's kernels, opt-in
-by giving a model `qp` or `qs`; three mechanisms are the default. Next: a card (gauss and
-noether, after the report's reruns), then the adjoint with memory and gradients with $Q$
-known, from checkpoints only, since a medium that attenuates can't be stepped back
-(the memory would grow as $e^{\omega_l t}$).
+by giving a model `qp` or `qs`; three mechanisms are the default. Next: the adjoint with
+memory and gradients with $Q$ known, from checkpoints only, since a medium that attenuates
+can't be stepped back (the memory would grow as $e^{\omega_l t}$).
 
 **Reproduce:** `cargo test --release --lib attenuation`, `cargo test --release --lib
 attenuat`, `cargo test --release --test physics attenuat` (the closed forms; the misfits are
@@ -7235,8 +7264,14 @@ printed with `--nocapture`); for the OpenCL build, PoCL as AGENTS.md says. LOH.3
 examples/loh3.toml` (409 s and 1.31 GiB on four cloud cores), `python3
 examples/loh3/compare.py out/loh3`; five mechanisms take `mechanisms = 5` in its
 `[attenuation]` (1.61 GiB), and the 33 m grid `points = [361, 421, 151]` with `spacing =
-33.333333333333336` (4.20 GiB; 47 minutes on four cores that the test suite shared). The 1D
-prototype and the design are the project's, not the repository's.
+33.333333333333336` (4.20 GiB; 47 minutes on four cores that the test suite shared). On a
+machine with a card, from its host with both built in the dev container: the library's test
+binary with `VIBE_RATIONS_CUDA_REQUIRED=1 VIBE_RATIONS_OPENCL_REQUIRED=1` and the filters
+`a_gpu_ an_opencl_device_ nvrtc_compiles --test-threads 1 --nocapture`; `vibe-rations run
+examples/loh3.toml --gpu=cuda` and `--gpu=opencl` beside the CPU's run, every file but
+`run.json` compared; the registers from `nvcc -arch=sm_61 --fmad=false -DSTENCIL_L=4
+-DMECHANISMS=3 -Xptxas -v -c src/cuda/kernels.cu`. The 1D prototype and the design are the
+project's, not the repository's.
 
 ## Open questions
 

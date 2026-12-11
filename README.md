@@ -632,8 +632,8 @@ bits. Nothing more is needed to build it: the libraries are looked for on the ma
 run asks, and where one is missing `--gpu` says which.
 
 A model that attenuates steps there as well, the mechanisms' memory on the card with the
-fields, bit for bit like the rest (checked on the kernels compiled for the CPU and through
-an OpenCL driver for the CPU; not yet on a card).
+fields, bit for bit like the rest: on two GTX 1080s LOH.3 writes the CPU's files through
+CUDA and through OpenCL, at 1.6–1.7 times the time of the elastic LOH.1 on the same grid.
 
 `gradient --gpu` and `invert --gpu` take the gradient there too, by either route
 (`--gpu=cuda`, `--gpu=opencl`): the forward run, keeping its checkpoints on the host, the
@@ -991,10 +991,10 @@ stores its $1/Q$ and each mechanism six memory arrays. A medium that attenuates 
 the model's speeds are those at `reference_frequency`, lower frequencies run slower and
 higher ones faster, and the time step follows the unrelaxed speeds. On the free surface
 $\sigma_{zz} = 0$ fixes $\partial_z v_z$ with the memory as it stands. A run with three
-mechanisms takes about twice the time and memory of the elastic one (`plan` says how well $Q$
-is held, and counts the memory); a model without `qp` or `qs` runs as before, bit for bit.
-Forward runs only, on the CPU or a GPU: gradients and inversions refuse a model that
-attenuates, for now.
+mechanisms takes about twice the time and memory of the elastic one, 1.6–1.7 times the time
+on a GPU (`plan` says how well $Q$ is held, and counts the memory); a model without `qp` or
+`qs` runs as before, bit for bit. Forward runs only, on the CPU or a GPU: gradients and
+inversions refuse a model that attenuates, for now.
 
 **Sources and receivers.** Receivers interpolate staggered velocities onto nodes from as
 many values as the stencil spans, fewer near the edges of the grid, with weights optimised
