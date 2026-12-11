@@ -1510,7 +1510,12 @@ doesn't show.
   `seen` and whether it is watched. The answer names neither the Host sent nor the names
   allowed (answers get pasted). It is no authentication: anything that isn't a browser and
   reaches the port does what it likes. A proxy serving the page over https would need its
-  origin accepted besides, and authentication, before `--allow-host` is enough. A raw request
+  origin accepted besides, and authentication, before `--allow-host` is enough. **A run's
+  files and outputs come back as data** (fixed 2026-12-11, `Reply::Data`): bytes (a TOML
+  file as text), `Content-Security-Policy: sandbox`, `Content-Disposition: attachment`. A
+  configuration may name a model file anything, and one named `.html` or `.svg` was served
+  as a page of the server's own origin, where its script could do all the page does; the
+  page fetches what it reads, so nothing of it changed. A raw request
   in a test needs `Host: localhost` (three sent `Host: x`). The page and the CLI share the
   API; `web/www/remote.js` answers the worker's messages so `app.js` drives either solver the
   same way. A run the page set up but

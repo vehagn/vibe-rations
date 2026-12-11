@@ -1568,6 +1568,88 @@ fn files_config() -> String {
     )
 }
 
+/// A run's files come back as data, never as a page of the server's origin: a model file
+/// named `.html` or `.svg` (a configuration may name any) holding a script was served as
+/// text/html or image/svg+xml from the server's own origin, where its script could do what
+/// the page does (start, delete, read every run). Now every file of a run, and every output,
+/// is `application/octet-stream` (a TOML file plain text), sandboxed (CSP) and to be saved.
+#[test]
+fn a_runs_files_are_served_as_data_not_as_pages() {
+    let dir = scratch("passive");
+    let server = Server::start(&dir.join("data"), None);
+    let api = Api::new(&server);
+    let config = files_config()
+        .replace("model/vp.npy", "model/vp.html")
+        .replace("model/vs.npy", "model/vs.svg");
+    let id = api.create("pages.toml", &config);
+    let script = "<script>fetch('/api/runs', {method: 'POST', body: 'x'})</script>";
+    let svg = format!("<svg xmlns=\"http://www.w3.org/2000/svg\">{script}</svg>");
+    for (name, body) in [("model/vp.html", script.to_string()), ("model/vs.svg", svg)] {
+        let (code, s) = api.send("PUT", &format!("runs/{id}/files/{name}"), &body);
+        assert_eq!(code, 200, "{name}: {s}");
+        let mut r = ureq::get(&format!("{}/api/runs/{id}/files/{name}", server.url))
+            .call()
+            .unwrap();
+        let header = |h: &str| r.headers().get(h).map(|v| v.to_str().unwrap().to_string());
+        assert_eq!(
+            header("content-type").as_deref(),
+            Some("application/octet-stream"),
+            "{name}"
+        );
+        assert_eq!(
+            header("content-security-policy").as_deref(),
+            Some("sandbox"),
+            "{name}"
+        );
+        assert_eq!(
+            header("content-disposition").as_deref(),
+            Some("attachment"),
+            "{name}"
+        );
+        assert_eq!(header("x-content-type-options").as_deref(), Some("nosniff"));
+        assert_eq!(r.body_mut().read_to_string().unwrap(), body, "{name}");
+    }
+    // A finished run's outputs likewise, its pictures included.
+    let done = api.create("done.toml", CONFIG);
+    api.post(&done, "start");
+    assert_eq!(
+        server.client().follow(&done, false).unwrap().phase,
+        Phase::Done
+    );
+    let (_, listed) = api.call("GET", &format!("runs/{done}/outputs"));
+    let png = listed
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter_map(|f| f["path"].as_str())
+        .find(|p| p.ends_with(".png"))
+        .unwrap_or_else(|| panic!("no picture in {listed}"))
+        .to_string();
+    for output in ["run.json", png.as_str()] {
+        let r = ureq::get(&format!("{}/api/runs/{done}/outputs/{output}", server.url))
+            .call()
+            .unwrap();
+        let header = |h: &str| r.headers().get(h).map(|v| v.to_str().unwrap().to_string());
+        assert_eq!(
+            header("content-type").as_deref(),
+            Some("application/octet-stream"),
+            "{output}"
+        );
+        assert_eq!(
+            header("content-security-policy").as_deref(),
+            Some("sandbox"),
+            "{output}"
+        );
+        assert_eq!(
+            header("content-disposition").as_deref(),
+            Some("attachment"),
+            "{output}"
+        );
+    }
+    drop(server);
+    fs::remove_dir_all(dir).unwrap();
+}
+
 /// DELETE and `forget` answer at once while a model file of the run is still on its way,
 /// however slowly (a laptop's lid shut, a tunnel hung): the upload holds no lock they wait
 /// for while its body comes. They waited for as long as the client held the connection, the

@@ -898,6 +898,8 @@ enum Reply {
     Json(serde_json::Value),
     Bytes(&'static str, Vec<u8>, Vec<(&'static str, String)>),
     File(File, &'static str),
+    /// A run's file or output: data, never a page of the server's origin ([`data_type`]).
+    Data(File, &'static str),
     /// One of the page's files, with its ETag.
     Page(File, &'static str, String),
     /// The page's file the client has, by its ETag.
@@ -959,6 +961,19 @@ fn handle(server: &Server, mut request: Request) {
         Ok(Reply::Bytes(kind, body, headers)) => respond(request, 200, kind, body, headers),
         Ok(Reply::File(file, kind)) => {
             let response = with_headers(Response::from_file(file), kind, vec![]);
+            request.respond(response)
+        }
+        // Opened by itself (a link, a tab), sandboxed, so that nothing in it runs as the
+        // server's page would, and saved rather than shown.
+        Ok(Reply::Data(file, kind)) => {
+            let response = with_headers(
+                Response::from_file(file),
+                kind,
+                vec![
+                    ("Content-Security-Policy", "sandbox".into()),
+                    ("Content-Disposition", "attachment".into()),
+                ],
+            );
             request.respond(response)
         }
         Ok(Reply::Page(file, kind, tag)) => {
@@ -1145,7 +1160,7 @@ fn route(
             }
             let path = inside(&run.dir, &name)?;
             let file = File::open(&path).map_err(|_| not_found("such file yet"))?;
-            Ok(Reply::File(file, content_type(&path)))
+            Ok(Reply::Data(file, data_type(&path)))
         }
         (Post, ["api", "runs", id, "start"]) => {
             start(server, &*find(server, id)?, flag(query, "paused")).map(|s| json(&s))
@@ -1336,7 +1351,7 @@ fn route(
             let run = find(server, id)?;
             let path = inside(&run.dir.join("out"), &rest.join("/"))?;
             let file = File::open(&path).map_err(|_| not_found("such output"))?;
-            Ok(Reply::File(file, "application/octet-stream"))
+            Ok(Reply::Data(file, "application/octet-stream"))
         }
         (Get, ["api", ..]) | (_, ["api", ..]) => Err(not_found("such API call")),
         // The page asks this first whether it was served by a run server, before any /api/
@@ -2006,6 +2021,17 @@ fn has_tag(request: &Request, tag: &str) -> bool {
         .flat_map(|h| h.value.as_str().split(','))
         .map(|t| t.trim())
         .any(|t| t == "*" || t.strip_prefix("W/").unwrap_or(t) == tag)
+}
+
+/// What a run's file is served as: a client's upload, named as its configuration names it
+/// (`vp.html` as well as `vp.npy`), so never as a page or a picture that runs a script
+/// (HTML, SVG) from the server's origin: a TOML file (an inversion's true model) as text, the
+/// rest as bytes.
+fn data_type(path: &Path) -> &'static str {
+    match path.extension().and_then(|e| e.to_str()) {
+        Some("toml") => "text/plain; charset=utf-8",
+        _ => "application/octet-stream",
+    }
 }
 
 fn content_type(path: &Path) -> &'static str {
