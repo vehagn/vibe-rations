@@ -2412,8 +2412,9 @@ fn on_server(
 
 /// The machine a run server describes (`info`: what `GET /api/info` answers) as profiles to
 /// plan for: its CPU (`this-server`), then its GPUs (`this-server-gpu-N`; a card that CUDA and
-/// OpenCL both list, once), with its cores (or threads), the memory a run may have now
-/// (`available`, else all of it), each GPU's memory and precision, and the speeds of the runs
+/// OpenCL both list, once), with its cores (unknown where it says none, not its threads),
+/// the memory a run may have now (`available`, else all of it), each GPU's memory and
+/// precision, and the speeds of the runs
 /// it finished on that device ([`measured_speed`], of the work `work`: `run`, `gradient` or
 /// `inversion`; 3D runs' only). Where none finished there, the speed is the nearest
 /// built-in profile's,
@@ -2434,7 +2435,9 @@ pub fn server_profiles(info: &Json, work: &str) -> Vec<Measured> {
         .collect();
     let builtin = |id: &str| profile(id).expect("a built-in profile");
     let count = |v: &Json| v.as_u64().filter(|&n| n > 0).map(|n| n as usize);
-    let cores = count(&m["cores"]).or_else(|| count(&m["threads"]));
+    // Its cores where it knows them: its threads are not (twice as many with SMT), and taken
+    // for them they let the steps run twice as many threads as cores without a word.
+    let cores = count(&m["cores"]);
     let ram = info["available"].as_u64().or_else(|| m["memory"].as_u64());
     let nearest = builtin(match (m["os"].as_str(), m["arch"].as_str()) {
         (Some("macos"), Some("aarch64")) => "apple-laptop",
@@ -2668,7 +2671,9 @@ pub fn imported_profile(record: &Json) -> Result<Measured> {
                 kind: "cpu".into(),
                 speed,
                 order: t.order,
-                cores: Some(r.threads),
+                // The threads the run took, not the cores its machine has, which the file
+                // doesn't say: unknown, as no warning about threads past them is sound.
+                cores: None,
                 ram: None,
                 gpu_memory: None,
                 host_speed: None,
@@ -4497,12 +4502,9 @@ dir = "out/test"
                 "{}",
                 cpu.profile.source
             );
-            // Its threads where its cores aren't known, and all its memory where what a run
-            // may have isn't.
-            assert_eq!(
-                (cpu.profile.cores, cpu.profile.ram),
-                (Some(12), Some(64 * GIB))
-            );
+            // No cores where it doesn't know them (its 12 threads are not cores), and all its
+            // memory where what a run may have isn't.
+            assert_eq!((cpu.profile.cores, cpu.profile.ram), (None, Some(64 * GIB)));
             // A card's CPU beside it is guessed too, at the card's order.
             let gtx = &server_profiles(&info, "run")[1];
             assert_eq!(gtx.profile.host_speed, Some(nearest.speed));
@@ -4762,7 +4764,8 @@ dir = "out/test"
         assert_eq!(m.profile.kind, "cpu");
         assert_eq!(m.profile.speed, [run.timed.mcells_per_second; 2]);
         assert_eq!(m.profile.order, 8);
-        assert_eq!(m.profile.cores, Some(4));
+        // Its run's 4 threads say nothing of its machine's cores.
+        assert_eq!(m.profile.cores, None);
         assert_eq!(m.profile.ram, None);
         assert_eq!(m.machine.as_deref(), Some("run.json"));
         assert_eq!(
