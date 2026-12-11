@@ -1,0 +1,63 @@
+{
+  "experiment": "benchmarks/loh1-axitra",
+  "title": "LOH.1 against a second reference (Axitra)",
+  "tier": "quick",
+  "commit": "3cb1030bd2b755358788a00556ef7e0afebf9db4",
+  "commit_date": "2026-12-09T12:29:58+00:00",
+  "dirty": [],
+  "sources": {
+    "report/experiments/benchmarks/loh1-axitra.py": "dd1d0dc5ee1287cff156100ed40f35318d0d2ec4",
+    "report/experiments/benchmarks/loh1-axitra.toml": "d3a60b3076de9de1628ec4c1b0b6979b79bf0fc4",
+    "examples/loh1/axitra.sh": "dfddebcc5bead72eba733d79314b42b002fa3412",
+    "report/data/benchmarks/loh1/traces.csv": "8ab7a9267556ad85f6e598c47a27d1afa814b42d",
+    "report/data/benchmarks/loh1/stations.csv": "16cb715aae204ae3bfd772c24ecf824b820cca6d",
+    "report/data/benchmarks/loh1-fine/traces.csv": "d4ad393fa8eeb12558a4d03562484d7a65e5ccbd",
+    "report/data/benchmarks/loh1-fine/stations.csv": "06f577ec07c3d6f8d35a23c32ccde4df9e54240c",
+    "report/data/benchmarks/loh1-sw4/traces.csv": "96721498f6abd797ce29cf40e1505111c3be87ee",
+    "report/data/benchmarks/loh1-sw4-fine/traces.csv": "1e563005c68f4378ab772fab313b186a42536c48",
+    "report/reportlib": "33025e56347e91e721448b667d40a67e87b3cabf"
+  },
+  "date": "2026-12-09T12:32:06Z",
+  "machine": {
+    "label": "",
+    "cpu": "Intel(R) Xeon(R) Processor @ 2.30GHz",
+    "architecture": "x86_64",
+    "threads": 4,
+    "memory_gib": 15.7,
+    "system": "Linux 6.18.44-fc-v1422"
+  },
+  "toolchain": "rustc 1.99.1 (58cf8f9c3 2026-10-13)",
+  "commands": [
+    {
+      "run": "examples/loh1/axitra.sh",
+      "seconds": 0.0
+    },
+    {
+      "run": "python3 report/experiments/benchmarks/loh1-axitra.py run report/build/raw/benchmarks/loh1-axitra",
+      "seconds": 3.5
+    },
+    {
+      "run": "python3 report/experiments/benchmarks/loh1-axitra.py reduce report/data/benchmarks report/build/raw/benchmarks/loh1-axitra report/data/benchmarks/loh1-axitra",
+      "seconds": 2.1
+    }
+  ],
+  "seconds": 5.6,
+  "files": {
+    "last.csv": {
+      "bytes": 579,
+      "sha256": "6b18663304989bf0873b0a6550d392b99810a2a223b9124424a19704416231b7"
+    },
+    "offsets.csv": {
+      "bytes": 1362,
+      "sha256": "5cbd5cea303140e262bd5e8bf71bd2b83094ca098fac107ce7f3112f33f6eb7c"
+    },
+    "traces.csv": {
+      "bytes": 80829,
+      "sha256": "3c8543666d5d25ee6a83259073db40f8acb18345f7dd3a7d71ed772d1fa2ea48"
+    },
+    "values.json": {
+      "bytes": 4345,
+      "sha256": "80c776ed262a8c92976c616e2cd19cef9f4934b0f104f4ab383f85438f0a2a18"
+    }
+  }
+}

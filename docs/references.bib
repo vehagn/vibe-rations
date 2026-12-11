@@ -1497,6 +1497,27 @@
   note    = {Title, journal, volume, pages, year and DOI checked against the publisher's page (global-sci.org), which did not show the authors: those are as SW4's documentation cites the paper. Read in its preprint: LOH.1 with SW4, the Gaussian of spread 0.06 s and the station at (21, 23, 0) km},
 }
 
+@article{cotton1997,
+  author  = {Cotton, Fabrice and Coutant, Olivier},
+  title   = {Dynamic stress variations due to shear faults in a plane-layered medium},
+  journal = {Geophysical Journal International},
+  year    = {1997},
+  volume  = {128},
+  pages   = {676--688},
+  note    = {Authors, title, journal, volume, pages and year as Axitra's README asks the code to be cited (github.com/coutanto/axitra), the title matched in an index's record; not checked against the article or Crossref, which was not reachable, and no DOI given for that reason. Not read: cited as the paper behind Axitra, which computes LOH.1's second reference (report/experiments/benchmarks/loh1-axitra.py)},
+}
+
+@article{duru2020,
+  author  = {Duru, Kenneth and Rannabauer, Leonhard and Gabriel, Alice-Agnes and Kreiss, Gunilla and Bader, Michael},
+  title   = {A stable discontinuous {Galerkin} method for the perfectly matched layer for elastodynamics in first order form},
+  journal = {Numerische Mathematik},
+  year    = {2020},
+  volume  = {146},
+  pages   = {729--782},
+  doi     = {10.1007/s00211-020-01160-w},
+  note    = {Fields from the article itself (the maintainer's copy). Its section 7.2.3 runs LOH.1 in the form of the SPICE code validation (a moment rate $t\,e^{-t/T}/T^2$ with $T = 0.1$~s, nine receivers on three azimuths, the farthest 10.4~km out) with ExaHyPE's ADER-DG scheme and a PML on every side but the top, and shows the traces against a reference only as figures},
+}
+
 % Marmousi2 in the FWI literature (docs/marmousi2-literature.md, 2026-11-23). Every entry's
 % fields checked against its Crossref record; how deeply each was read is in its note.
 

@@ -11,6 +11,7 @@ import {
   colourMaps,
   defaultTruth,
   describe,
+  editConfig,
   forwardPart,
   lut,
   modelFiles,
@@ -19,6 +20,7 @@ import {
   withPrefix,
   readSettings,
   sizeOf,
+  threadsOf,
   ticks,
   withInversionOf,
 } from "./config.js";
@@ -27,7 +29,8 @@ import { initPlan, measuredSpeed, nameCommands, refreshPlan } from "./plan.js";
 import { files } from "./files.js";
 import * as fwi from "./fwi.js";
 import { renderer } from "./field-view.js";
-import { CAMERA, axisEdges, pick, projection, turned } from "./box.js";
+import { CAMERA, axisEdges, pick, projection, sliceCorners, turned } from "./box.js";
+import { PARAMETERS, interfaces, layerEdges, modelPicture, onSlice, rangeOf, strokeSegments } from "./model-view.js";
 import { AGC_FULL, colours, layout, SCALES, scale, traceLine, wiggles } from "./gather.js";
 import {
   aspectOf,
@@ -38,11 +41,15 @@ import {
   gatherAxes,
   lengthAxis,
   MARKER,
+  atRatio,
+  pixelRatio,
   plot,
   prepare,
   ticks as roundTicks,
 } from "./plot.js";
 import { Replay, budgetFor } from "./replay.js";
+import { Energy, drawEnergy, flagText, formatPeak, growth } from "./energy.js";
+import { measure, render } from "./export.js";
 import {
   $,
   bilinearAt,
@@ -82,6 +89,11 @@ const SLICES = ["yz", "xz", "xy"];
 /// The 3D view's canvas, width over height: taller than most sections, since the box must
 /// fit whichever way it is turned.
 const BOX_ASPECT = 1.2;
+/// What a click does with "Click moves the source" on, on a plane and on the box.
+const MOVE_HINT = {
+  plane: "Click the picture to move the nearest source there; the run is set up again.",
+  box: "Click a slice to move the nearest source there; the run is set up again. Drag still turns the box.",
+};
 /// What the hint under a 3D view says, with slices and with |v| alone.
 const BOX_HINT = {
   slices: "Drag to turn the box (arrow keys too), double-click to set it back; click a slice to move the other two through that point.",
@@ -94,18 +106,43 @@ const TURN_PER_KEY = 5;
 const AUTOPLAY_CELL_STEPS = 5e8;
 const params = new URLSearchParams(location.search);
 const reducedMotion = matchMedia("(prefers-reduced-motion: reduce)");
-/// The pictures follow the page's colour scheme: blue, white and red on a light page; on a
-/// dark one the dark map, whose zero is the panel's colour, nothing near white.
+/// The pictures follow the page's theme: blue, white and red on a light page; on a dark one
+/// the dark map, whose zero is the panel's colour, nothing near white. The theme is the
+/// visitor's choice (#theme, kept under THEME_KEY), else the system's; theme.js sets it before
+/// the page paints, as `data-theme` on the root, which style.css follows.
 const darkScheme = matchMedia("(prefers-color-scheme: dark)");
-const schemeMap = () => (darkScheme.matches ? "dark" : "classic");
+const THEME_KEY = "vibe-rations.theme";
+const schemeMap = () => (document.documentElement.dataset.theme === "dark" ? "dark" : "classic");
+
+/// The theme chosen, "light" or "dark", or null to follow the system's.
+function chosenTheme() {
+  try {
+    const theme = localStorage.getItem(THEME_KEY);
+    return theme === "light" || theme === "dark" ? theme : null;
+  } catch {
+    return null;
+  }
+}
 
 const state = {
   info: null,
   running: false,
   // What the solver sends values of (field, plane, index, gather: protocol.js's View), and how
   // the page colours them (gain, map), which the solver never hears of.
-  // `at` is the node a 3D view's three slices go through (plane "3d").
-  view: { field: "vz", plane: "xz", index: 0, at: [0, 0, 0], show: "slices", gain: 1, gather: null, map: schemeMap() },
+  // `at` is the node a 3D view's three slices go through (plane "3d"). `picture` is what the
+  // section shows (the wavefield, the model or both: model-view.js), `parameter` the model's.
+  view: {
+    field: "vz",
+    plane: "xz",
+    index: 0,
+    at: [0, 0, 0],
+    show: "slices",
+    gain: 1,
+    gather: null,
+    map: schemeMap(),
+    picture: "wavefield",
+    parameter: "vp",
+  },
   // How a 3D view's box is turned (box.js), the page's alone.
   camera: { ...CAMERA },
   // The run's sections so far, {step, time, clip, view, width, height, values} (replay.js),
@@ -115,12 +152,20 @@ const state = {
   scrub: null,
   replayView: null,
   loop: null,
+  // The replay being recorded as a video (export.js), and the key to the section's marks as
+  // drawKey last made it, which an exported picture draws too.
+  recording: false,
+  key: [],
   // The model under the last few planes the run has shown, by "plane index" (protocol.js's
   // Underlay; UNDERLAYS of them: a position dragged through a large grid would otherwise keep
   // megabytes a plane), the gather's traces as last sent, and the largest velocity anywhere.
   underlays: new Map(),
   gather: null,
   peak: 0,
+  // That largest velocity over the run (energy.js), and whether it has grown as only an
+  // unstable run's grows (`growth`'s verdict, kept once it has).
+  energy: new Energy(),
+  unstable: null,
   // How the gather is scaled and drawn (gather.js), the receiver whose trace is plotted under
   // it, if any, and where its picture is on its canvas.
   gatherLook: { scale: "trace", mode: "image", trace: null },
@@ -148,34 +193,66 @@ const state = {
   // Set-ups so far, and the one that plays by itself once the hidden page is seen, if any.
   setups: 0,
   autoplay: null,
+  // The threads the browser's solver runs on (null with the server's), and whether it was
+  // started again for a set-up it hasn't said it is ready for yet (threadsFor).
+  workerThreads: null,
+  respawned: false,
+  // Whether an inversion is under way, as the solver last said, and which of a run and an
+  // inversion was asked for last ("run", "inversion"), which the status line follows.
+  inverting: false,
+  lead: "run",
 };
 
 /// ?debug: the messages the page has posted to its solver, by type, and what colours the
 /// sections ("webgl2" or "cpu"), in window.__vr, for the page's tests (web/e2e).
-const debug = params.has("debug") ? { posted: {}, renderer: () => sections.kind } : null;
+const debug = params.has("debug")
+  ? {
+      posted: {},
+      renderer: () => sections.kind,
+      // Where a plane's picture is on #section, in CSS pixels ({left, top, width, height}).
+      picture: () => (state.sectionBox && state.sectionBox.kind !== "3d" ? { ...state.sectionBox } : null),
+      // And the gather's on #gather.
+      gather: () => (state.gatherBox ? { ...state.gatherBox } : null),
+    }
+  : null;
 if (debug) window.__vr = debug;
 /// What colours the sections: WebGL2 unless ?gl=0 or the browser hasn't got it (field-view.js).
 const sections = renderer({ gl: params.get("gl") !== "0" });
 
-// ?threads=N picks the solver's thread count, e.g. 1 to compare.
-const workerUrl = new URL("./worker.js", import.meta.url);
-const askedThreads = new URLSearchParams(location.search).get("threads");
-if (askedThreads) workerUrl.searchParams.set("threads", askedThreads);
+/// The threads this browser can give the solver: one per core where the page is cross-origin
+/// isolated (threads share memory through SharedArrayBuffer), else one. ?threads=N fixes the
+/// count, e.g. 1 to compare.
+const isolated = self.crossOriginIsolated === true;
+const cores = isolated ? navigator.hardwareConcurrency || 1 : 1;
+const askedThreads = Math.floor(Number(params.get("threads"))) || null;
 let worker;
 
-/// Starts the solver: "browser" (WebAssembly here) or "server" (the one that served the page).
-/// Only the solver started last is listened to.
-function useSolver(kind) {
-  worker?.terminate();
-  const solver = kind === "server" ? new RemoteSolver() : new Worker(workerUrl, { type: "module" });
-  worker = solver;
-  if (debug) {
-    const post = solver.postMessage.bind(solver);
-    solver.postMessage = (message, transfer) => {
-      debug.posted[message.type] = (debug.posted[message.type] ?? 0) + 1;
-      return transfer ? post(message, transfer) : post(message);
-    };
+/// The threads a configuration runs on here (decision D13): as ?threads=N asks, else one for
+/// a run so small that sharing its steps out costs more than it gains, else as many as its
+/// step has tasks for, up to the cores (config.js's threadsOf). The worker is started again
+/// when this changes. A text that doesn't parse keeps the worker's: setting it up says why.
+function threadsFor(text) {
+  if (!isolated) return 1;
+  if (askedThreads) return Math.max(1, askedThreads);
+  if (cores < 2) return 1;
+  try {
+    return threadsOf(text, cores);
+  } catch {
+    return state.workerThreads ?? 1;
   }
+}
+
+/// Starts the solver: "browser" (WebAssembly here, on `threads` threads) or "server" (the one
+/// that served the page). Only the solver started last is listened to.
+function useSolver(kind, threads = state.workerThreads ?? 1) {
+  worker?.terminate();
+  const url = new URL("./worker.js", import.meta.url);
+  url.searchParams.set("threads", threads);
+  const solver = kind === "server" ? new RemoteSolver() : new Worker(url, { type: "module" });
+  worker = solver;
+  counted(solver);
+  // The browser's inversion was this solver's configuration's; the server keeps its own.
+  dropInverter();
   // The visitor's model files, which a worker keeps (started again, it has none).
   if (kind === "browser" && files.openedFiles().length) solver.postMessage({ type: "open", files: files.openedFiles() });
   solver.onmessage = ({ data }) => solver === worker && on[data.type]?.(data);
@@ -190,6 +267,7 @@ function useSolver(kind) {
     for (const id of ASKING) $(id).disabled = false;
   }
   state.compute = kind;
+  state.workerThreads = kind === "server" ? null : threads;
   state.ready = false;
   state.running = false;
   state.runId = state.inversionId = state.listed = null;
@@ -199,6 +277,91 @@ function useSolver(kind) {
   // The memory line measures against this solver's room: the browser's, or the server's.
   if (state.plan) planText(editor().value);
 }
+
+/// ?debug: counts what is posted to `solver`, by type (debug.posted).
+function counted(solver) {
+  if (!debug) return;
+  const post = solver.postMessage.bind(solver);
+  solver.postMessage = (message, transfer) => {
+    debug.posted[message.type] = (debug.posted[message.type] ?? 0) + 1;
+    return transfer ? post(message, transfer) : post(message);
+  };
+}
+
+/// The browser's inversion, in a worker of its own (D13): started for each inversion, on the
+/// threads its start wants, so that a unit of it (a shot, the start, an iteration: seconds to
+/// minutes in which its worker hears nothing) never holds up the run's messages. A set-up
+/// ends it at once, its memory with it. With the server's solver the server keeps both.
+let inverter = null;
+
+function startInverter(start) {
+  dropInverter();
+  const url = new URL("./worker.js", import.meta.url);
+  url.searchParams.set("threads", threadsFor(start));
+  // Told apart from the run's in the browser's tools; the worker doesn't read it.
+  url.searchParams.set("for", "inversion");
+  const solver = new Worker(url, { type: "module" });
+  inverter = solver;
+  counted(solver);
+  solver.onmessage = ({ data }) => solver === inverter && onInverter[data.type]?.(data);
+  solver.onerror = (e) => {
+    e.preventDefault?.();
+    if (solver === inverter) inverterBroke(e.message || "its script didn't load");
+  };
+  return solver;
+}
+
+/// Ends the inversion's worker, if any; `cleared`: and the FWI tab forgets the inversion.
+function dropInverter({ cleared = false } = {}) {
+  inverter?.terminate();
+  inverter = null;
+  state.inverting = false;
+  if (cleared) fwi.showStatus({ status: null, running: false, cleared: true });
+}
+
+/// The inversion's worker broke (WebAssembly that trapped, an exception it didn't catch, or
+/// one that didn't start): the inversion stops, and the next starts another worker.
+function inverterBroke(message) {
+  dropInverter();
+  fwi.showStatus({ status: null, running: false });
+  on.error({ during: "invert", message: message.replace(/^Uncaught (\w*Error: )?/, "") });
+}
+
+/// What the inversion's worker says: about the inversion only. Its `ready` is not the page's,
+/// whose solver is the run's.
+const onInverter = {
+  ready() {},
+  inversion: (m) => on.inversion(m),
+  inversionFrame: (m) => on.inversionFrame(m),
+  modelNpy: (m) => on.modelNpy(m),
+  error({ during, message, fatal }) {
+    if (fatal || during === "init") return inverterBroke(message);
+    on.error({ during, message });
+  },
+};
+
+/// What fwi.js posts its messages to. In the browser an inversion goes to a worker of its
+/// own, and the rest of what concerns it follows it there (to the run's solver while there
+/// is none, which answers that there is no inversion); its memory is estimated by the run's
+/// solver. One runs at a time, as when they shared a worker: an inversion started or resumed
+/// pauses the run, and a run stops the inversion (after its unit: ask). The server's solver
+/// takes all of it.
+const inversionSolver = {
+  // The FWI tab's latest view, which a new worker is given before its inversion.
+  view: null,
+  postMessage(message, transfer) {
+    if (["invert", "resumeInversion", "stopInversion"].includes(message.type)) state.lead = "inversion";
+    if (state.compute !== "browser" || message.type === "estimate") return worker?.postMessage(message, transfer);
+    if (message.type === "inversionView") this.view = message;
+    if ((message.type === "invert" || message.type === "resumeInversion") && state.running) ask("pause");
+    let to = inverter ?? worker;
+    if (message.type === "invert") {
+      to = startInverter(message.start);
+      if (this.view) to.postMessage(this.view);
+    }
+    to?.postMessage(message, transfer);
+  },
+};
 
 /// The solver broke: an exception it didn't catch, or WebAssembly that trapped, after which
 /// nothing in it can be trusted. A new one takes its place and sets up the configuration the
@@ -244,13 +407,17 @@ const on = {
   async ready({ threads, isolated, server }) {
     await examplesLoaded;
     state.ready = true;
-    // This browser's threads, which its speeds are measured on (the Plan tab's profile).
-    if (!server) state.threads = threads;
-    $("#stat-threads").textContent =
-      (threads > 1 ? `${threads}` : isolated ? "1" : "1 (page not isolated)") + (server ? " on the server" : "");
-    setStatus("ready", "Solver ready");
+    // The threads this worker runs on, which its speeds are measured on (the Plan tab's profile).
+    if (!server) state.workerThreads = threads;
+    showThreads(threads, { isolated, server });
     sendLive();
     if (server) refreshRuns();
+    // Started again for a set-up's threads: the set-up went to it already, and says how it went.
+    if (state.respawned) {
+      state.respawned = false;
+      return;
+    }
+    setStatus("ready", "Solver ready");
     // A solver started again sets up what the one before had; switching solvers keeps the
     // configuration being edited; without the list of examples there may be nothing yet.
     const text = state.restarting ? state.loaded ?? editor().value : state.switched ? editor().value : null;
@@ -330,15 +497,18 @@ const on = {
     state.done = Boolean(state.info) && !running && Boolean(done || (state.totalSteps && state.step >= state.totalSteps));
     $("#run").textContent = running ? "Pause" : state.done ? "Run again" : state.info && state.step > 0 ? "Resume" : "Run";
     $("#run").disabled = !state.info;
+    // Paused for an inversion, the run leaves it the status line.
     if (running) setStatus("running", "Running");
-    else if (state.done) setStatus("done", "Done");
-    else if (state.info) setStatus("ready", state.step > 0 ? "Paused" : "Ready to run");
+    else if (state.lead !== "inversion") {
+      if (state.done) setStatus("done", "Done");
+      else if (state.info) setStatus("ready", state.step > 0 ? "Paused" : "Ready to run");
+    }
     syncReplay();
     if (!running) sizeWaiting();
     // Stopped: the speed line no longer says it is paced.
     if (!running) updateProgress(state.progress);
     if (!running && state.speedSeen) {
-      measuredSpeed({ speed: state.speedSeen, order: state.info?.order, threads: state.threads });
+      measuredSpeed({ speed: state.speedSeen, order: state.info?.order, threads: state.workerThreads });
       state.speedSeen = null;
       refreshPlan();
     }
@@ -365,7 +535,11 @@ const on = {
       state.replay.add(of.plane === "3d" ? { ...moment, slices: f.slices ?? null, volume: f.volume ?? null } : { ...moment, ...f.section });
     }
     if (f.gather) state.gather = f.gather;
-    if (f.peak !== undefined) state.peak = f.peak;
+    if (f.peak !== undefined) {
+      state.peak = f.peak;
+      state.energy.add(f.time, f.peak);
+      state.unstable ??= ((v) => (v.growing ? v : null))(growth(state.energy.points, state.info?.sources_until));
+    }
     state.step = f.step;
     // This browser's own speed, unpaced, on a 3D grid, once the run is under way: kept when it
     // stops, for the Plan tab (2D grids run slower, and are timed as such).
@@ -381,16 +555,22 @@ const on = {
   },
   inversion(message) {
     if (message.id) state.inversionId = message.id;
+    state.inverting = Boolean(message.running);
     fwi.showStatus(message);
-    if (message.running) setStatus("running", "Inverting");
-    else if (message.status?.stage === "done") setStatus("done", "Inversion done");
-    else if (message.status) setStatus("ready", "Inversion stopped");
+    // A run started since has the status line: the browser's inversion, in a worker of its
+    // own, stops only after the unit it was in, and says so then.
+    if (state.lead === "inversion") {
+      if (message.running) setStatus("running", "Inverting");
+      else if (message.status?.stage === "done") setStatus("done", "Inversion done");
+      else if (message.status) setStatus("ready", "Inversion stopped");
+    }
     refreshPlan();
   },
   inversionFrame(f) {
     fwi.showFrame(f);
   },
   inversionAttached(message) {
+    state.lead = "inversion";
     state.inversionId = state.listed = message.id;
     refreshRuns();
     setText(message.start);
@@ -459,6 +639,10 @@ const on = {
       if (state.compute === "server") refreshRuns();
     }
     if (during === "run" || during === "invert") setStatus("error", "Stopped");
+    if (during === "run" && /blew up/.test(message)) {
+      state.energy.blewUp = true;
+      drawSpark();
+    }
   },
 };
 
@@ -894,8 +1078,38 @@ function load(toml, { fresh = false } = {}) {
   draw();
   $("#run").disabled = true;
   setStatus("busy", "Setting up");
+  // The browser's inversion was of the configuration before: it goes, as the server's does
+  // when its solver sets another up.
+  state.lead = "run";
+  if (state.compute === "browser") dropInverter({ cleared: true });
+  // A run that wants another number of threads gets a worker of its own (D13). The worker
+  // takes messages before it is ready, so the set-up goes to it at once.
+  const threads = state.compute === "browser" ? threadsFor(toml) : null;
+  if (threads !== null && threads !== state.workerThreads) {
+    useSolver("browser", threads);
+    state.respawned = true;
+    sendLive();
+    // What the one before was asked and hadn't answered, asked again.
+    fwi.estimateFwi();
+  }
   // The run is named after the Plan tab's file, as the command line would name it.
   worker.postMessage({ type: "load", toml, name: `${stem()}.toml` });
+}
+
+/// The threads line: the solver's threads, and the cores it might have had if fewer.
+function showThreads(threads, { isolated, server }) {
+  const out = $("#stat-threads");
+  out.textContent = server
+    ? `${threads} on the server`
+    : !isolated
+      ? "1 (page not isolated)"
+      : threads < cores && !askedThreads
+        ? `${threads} of ${cores}`
+        : `${threads}`;
+  out.title =
+    !server && isolated && threads < cores && !askedThreads
+      ? "A run this small steps faster on fewer threads: handing its parts between threads costs more than they gain"
+      : "";
 }
 
 /// Fills the list of runs on the server, to attach to, showing the one the page is on; and
@@ -1030,6 +1244,11 @@ function setupView(info, { fresh = false } = {}) {
   $("#planes").hidden = flat;
   $("#plane-2d").hidden = !flat;
   if (flat || (state.view.plane === "3d" && !sections.boxes)) setPlane("xz");
+  // What the picture shows stays across runs; a browser that kept the radios' state on a
+  // reload is set back to the page's.
+  $(`input[name="picture"][value="${state.view.picture}"]`).checked = true;
+  $(`input[name="model-parameter"][value="${state.view.parameter}"]`).checked = true;
+  syncPictureControls();
   $("#field-vy .sh").hidden = !flat;
   $("#field-vy").title = flat ? "SH: motion across the plane, zero unless a force along y drives it" : "";
   const source = info.sources[0]?.position ?? [0, 0, 0];
@@ -1082,9 +1301,10 @@ function updatePositionSlider() {
   $("#position-field").hidden = !info || info.points[1] === 1 || box;
   $("#slices-field").hidden = !info || !box;
   // |v| alone has no slices to move.
-  $("#slice-sliders").hidden = state.view.show === "volume";
-  $("#box-hint").hidden = !info || !box;
-  $("#box-hint").textContent = state.view.show === "volume" ? BOX_HINT.volume : BOX_HINT.slices;
+  $("#slice-sliders").hidden = boxShows() === "volume";
+  syncMoveSource();
+  $("#box-hint").hidden = !info || !box || moving();
+  $("#box-hint").textContent = boxShows() === "volume" ? BOX_HINT.volume : BOX_HINT.slices;
   $("#section").tabIndex = box ? 0 : -1;
   if (!info) return;
   const name = (a) => (a === 2 ? "depth" : "xyz"[a]);
@@ -1094,7 +1314,7 @@ function updatePositionSlider() {
       slider.max = info.points[a] - 1;
       state.view.at[a] = Math.min(state.view.at[a], info.points[a] - 1);
       slider.value = state.view.at[a];
-      $(`#at-${"xyz"[a]}-label`).textContent = `${name(a)} ${formatLength(state.view.at[a] * info.spacing[a])}`;
+      sliderSays(slider, `${name(a)} ${formatLength(state.view.at[a] * info.spacing[a])}`);
     }
     return;
   }
@@ -1103,7 +1323,14 @@ function updatePositionSlider() {
   slider.max = info.points[axis] - 1;
   state.view.index = Math.min(state.view.index, info.points[axis] - 1);
   slider.value = state.view.index;
-  $("#position-label").textContent = `${["x", "y", "z"][axis]} = ${formatLength(state.view.index * info.spacing[axis])}`;
+  sliderSays(slider, `${["x", "y", "z"][axis]} = ${formatLength(state.view.index * info.spacing[axis])}`);
+}
+
+/// Shows what a slider's position means beside it (its `-label` output), and says the same to
+/// a screen reader, which would otherwise read a node's number.
+function sliderSays(slider, text) {
+  $(`#${slider.id}-label`).textContent = text;
+  slider.setAttribute("aria-valuetext", text);
 }
 
 /// What the solver sends values of: the section's field, plane and position (or, in 3D, the
@@ -1111,9 +1338,22 @@ function updatePositionSlider() {
 /// run with fewer than two receivers). How they are coloured, and how the box is turned, is
 /// the page's.
 function sendView() {
-  const { field, plane, index, at, show } = state.view;
+  const { field, plane, index, at } = state.view;
   const gather = $("#gather-panel").hidden ? null : state.view.gather;
-  worker.postMessage({ type: "view", view: { field, plane, index, at: [...at], show, gather } });
+  worker.postMessage({ type: "view", view: { field, plane, index, at: [...at], show: boxShows(), gather } });
+}
+
+/// What a 3D view's box shows: as the view says, but slices alone while it shows the model,
+/// which lies on the slices (no |v| in the volume to hide it).
+const boxShows = () => (state.view.picture === "model" ? "slices" : state.view.show);
+
+/// The picture's controls as the view has it: while it shows the model, the model's parameter
+/// in place of the field, and in 3D nothing to choose but where the slices are.
+function syncPictureControls() {
+  const model = state.view.picture === "model";
+  $("#parameter-field").hidden = !model;
+  $("#field-field").hidden = model;
+  $("#box-show-field").hidden = model;
 }
 
 /// Live pictures as the switch says, and none while the page can't be seen: the run goes on,
@@ -1151,6 +1391,25 @@ for (const input of document.querySelectorAll('input[name="plane"]')) {
   });
 }
 
+for (const input of document.querySelectorAll('input[name="picture"]')) {
+  input.addEventListener("change", () => {
+    const shows = boxShows();
+    state.view.picture = input.value;
+    syncPictureControls();
+    updatePositionSlider();
+    // In 3D the model shows on slices, which |v| alone hasn't got: the solver sends them.
+    if (state.view.plane === "3d" && boxShows() !== shows) sendView();
+    drawSection();
+  });
+}
+
+for (const input of document.querySelectorAll('input[name="model-parameter"]')) {
+  input.addEventListener("change", () => {
+    state.view.parameter = input.value;
+    drawSection();
+  });
+}
+
 for (const input of document.querySelectorAll('input[name="show"]')) {
   input.addEventListener("change", () => {
     state.view.show = input.value;
@@ -1175,7 +1434,7 @@ $("#position").addEventListener("input", (e) => {
 
 $("#gain").addEventListener("input", (e) => {
   state.view.gain = 2 ** Number(e.target.value);
-  $("#gain-label").textContent = `×${formatGain(state.view.gain)}`;
+  sliderSays(e.target, `×${formatGain(state.view.gain)}`);
   // The section and the gather are recoloured here; the inversion's pictures are the solver's.
   fwi.lookChanged();
   draw();
@@ -1219,7 +1478,7 @@ for (const input of document.querySelectorAll('input[name="compute"]')) {
     if (!input.checked) return;
     state.running = false;
     setStatus("busy", "Switching the solver");
-    useSolver(input.value);
+    useSolver(input.value, threadsFor(editor().value));
   });
 }
 $("#server-runs").addEventListener("focus", refreshRuns);
@@ -1245,6 +1504,7 @@ $("#server-runs").addEventListener("change", (e) => {
   if (!e.target.value) return void (e.target.value = state.listed ?? "");
   clearPictures();
   setStatus("busy", "Attaching");
+  state.lead = "run";
   worker.postMessage({ type: "attach", id: e.target.value });
 });
 $("#server-run-delete").addEventListener("click", () => {
@@ -1309,6 +1569,9 @@ function ask(type) {
   }
   state.running = type === "run";
   state.asked = (state.requests += 1);
+  if (type === "run") state.lead = "run";
+  // The browser's inversion has a worker of its own: it stops after the unit under way.
+  if (type === "run" && inverter && state.inverting) inverter.postMessage({ type: "stopInversion" });
   worker.postMessage({ type, id: state.asked });
   syncReplay();
   syncRunControls();
@@ -1327,13 +1590,128 @@ document.addEventListener("keydown", (e) => {
     if (!e.repeat && !$("#run").disabled) $("#run").click();
   }
 });
-$("#download-section").addEventListener("click", () => {
+/// A file name for the picture on the screen: what it shows and where.
+function pictureName() {
   const { field, plane, index, at, show } = shown()?.view ?? state.view;
-  const step = shown()?.step ?? state.step;
+  const what = state.view.picture === "model" ? state.view.parameter : field;
   const where = plane === "3d" ? `3d_${at.join("_")}${show === "both" ? "_speed" : ""}` : `${plane}${index}`;
-  const name = plane === "3d" && show === "volume" ? "speed_3d" : `${field}_${where}`;
-  $("#section").toBlob((blob) => download(blob, `${name}_${String(step).padStart(6, "0")}.png`));
+  return plane === "3d" && show === "volume" && state.view.picture !== "model" ? "speed_3d" : `${what}_${where}`;
+}
+
+/// What the section's file holds (export.js's Parts): the picture as the screen shows it, its
+/// canvas drawn at `ratio` pixels per CSS pixel, with its title, time, scales and key.
+function exportParts(ratio) {
+  const style = getComputedStyle(document.documentElement);
+  const css = (name) => style.getPropertyValue(name).trim();
+  const canvas = $("#section");
+  const box = canvas.getBoundingClientRect();
+  const legends = ["#section-legend", "#volume-legend"]
+    .map((id) => $(id))
+    .filter((legend) => !legend.hidden)
+    .map((legend) => ({
+      bar: legend.querySelector(".bar"),
+      // A label a narrow screen hides (style.css) keeps its tick alone, as there.
+      ticks: [...legend.querySelectorAll(".ticks span")].map((span) => ({
+        text: getComputedStyle(span).fontSize === "0px" ? "" : span.textContent,
+        at: parseFloat(span.style.left) / 100,
+      })),
+      caption: legend.querySelector(".caption").textContent,
+    }));
+  return {
+    title: $("#section-title").textContent,
+    time: $("#section-time").textContent,
+    picture: canvas,
+    width: box.width,
+    height: box.height,
+    ratio,
+    legends,
+    key: $("#key").hidden ? [] : (state.key ?? []),
+    look: { font: css("--font"), ink: css("--ink"), muted: css("--muted"), line: css("--line"), panel: css("--panel") },
+  };
+}
+
+/// The picture as a PNG: drawn again at twice the CSS pixels at least (or the screen's, if
+/// more; at most 4096 across), with its title, scales and key around it, then as before.
+$("#download-section").addEventListener("click", () => {
+  const width = $("#section").getBoundingClientRect().width;
+  const ratio = Math.min(Math.max(2, window.devicePixelRatio || 1), 4096 / Math.max(width, 1));
+  const file = atRatio(ratio, () => {
+    drawSection();
+    return render(exportParts(ratio));
+  });
+  drawSection();
+  const step = shown()?.step ?? state.step;
+  file.toBlob((blob) => download(blob, `${pictureName()}_${String(step).padStart(6, "0")}.png`));
 });
+
+/// Whether this browser records a canvas as video, and in what: WebM, VP9 or VP8.
+const VIDEO = (() => {
+  if (typeof MediaRecorder === "undefined" || !HTMLCanvasElement.prototype.captureStream) return null;
+  return ["video/webm;codecs=vp9", "video/webm;codecs=vp8", "video/webm"].find((t) => MediaRecorder.isTypeSupported(t)) ?? null;
+})();
+$("#download-replay").hidden = !VIDEO;
+
+/// Frames a second in the replay's video.
+const FPS = 30;
+
+/// Records the replay as a WebM: through its time evenly, as Loop plays it, each picture with
+/// its title, scales and key as the PNG has them, at the screen's resolution; then back to the
+/// picture that was shown. Given up, saying so, if the replay starts afresh meanwhile.
+async function recordReplay() {
+  const replay = state.replay;
+  if (!VIDEO || state.recording || replay.length < 2) return;
+  stopLoop();
+  const was = state.scrub;
+  const view = state.replayView;
+  state.recording = true;
+  syncReplay();
+  const button = $("#download-replay");
+  button.textContent = "Recording…";
+  try {
+    const ratio = window.devicePixelRatio || 1;
+    const [first, last] = [replay.at(0).time, replay.last.time];
+    const seconds = Math.min(8, Math.max(3, replay.length / 30));
+    const frames = Math.round(seconds * FPS);
+    // Every frame one size, the larger of the first's and the last's: the first may have no
+    // scale yet (nothing to scale), and a later one's caption may wrap.
+    scrubTo(replay.length - 1);
+    const end = measure(exportParts(ratio))[1];
+    scrubTo(0);
+    const height = Math.max(end, measure(exportParts(ratio))[1]);
+    const canvas = render(exportParts(ratio), { height });
+    const stream = canvas.captureStream(0);
+    const track = stream.getVideoTracks()[0];
+    const recorder = new MediaRecorder(stream, { mimeType: VIDEO, videoBitsPerSecond: 8e6 });
+    const chunks = [];
+    recorder.ondataavailable = (e) => e.data.size && chunks.push(e.data);
+    const stopped = new Promise((resolve) => (recorder.onstop = resolve));
+    recorder.start();
+    const t0 = performance.now();
+    // The last picture held a moment, as the loop holds it.
+    for (let k = 0; k <= frames + Math.round(0.6 * FPS); k++) {
+      if (state.replayView !== view || state.running) break;
+      const i = replay.find(first + Math.min(1, k / frames) * (last - first));
+      if (i !== (state.scrub ?? replay.length - 1)) scrubTo(i);
+      render(exportParts(ratio), { height, canvas });
+      track.requestFrame();
+      const wait = t0 + ((k + 1) * 1000) / FPS - performance.now();
+      await new Promise((resolve) => setTimeout(resolve, Math.max(0, wait)));
+    }
+    recorder.stop();
+    await stopped;
+    track.stop();
+    if (state.replayView !== view || state.running) return showError("The replay changed while it was being recorded: record it again once the run is paused or done");
+    download(new Blob(chunks, { type: "video/webm" }), `${pictureName()}_replay.webm`);
+  } catch (e) {
+    showError(`The replay couldn't be recorded: ${e.message ?? e}`);
+  } finally {
+    state.recording = false;
+    button.textContent = "Replay (WebM)";
+    if (state.replayView === view && !state.running && replay.length) scrubTo(was === null ? replay.length - 1 : Math.min(was, replay.length - 1));
+    syncReplay();
+  }
+}
+$("#download-replay").addEventListener("click", recordReplay);
 $("#download-traces").addEventListener("click", () => {
   if (state.view.gather) worker.postMessage({ type: "npy", component: state.view.gather });
 });
@@ -1349,7 +1727,39 @@ new ResizeObserver(() => {
 function draw() {
   drawSection();
   drawGather();
+  drawSpark();
   syncReplay();
+}
+
+/// The run's largest velocity over time under its numbers, a dot at the picture shown, and
+/// what it says of the run's stability (energy.js).
+function drawSpark() {
+  const canvas = $("#energy");
+  const { points, blewUp } = state.energy;
+  const unstable = state.unstable;
+  const style = getComputedStyle(document.documentElement);
+  const colour = (name) => style.getPropertyValue(name).trim();
+  const cursor = shown()?.time ?? points.at(-1)?.time ?? null;
+  drawEnergy(canvas, points, {
+    duration: state.info?.duration ?? 0,
+    until: state.info?.sources_until ?? 0,
+    ink: colour("--muted"),
+    warn: colour("--warn"),
+    shade: colour("--line"),
+    cursor,
+    from: unstable ? unstable.since : blewUp ? (points.at(-1)?.time ?? null) : null,
+  });
+  const now = points.at(-1)?.peak ?? 0;
+  const top = Math.max(0, ...points.map((p) => p.peak));
+  const flag = flagText(unstable, blewUp, now);
+  writeText($("#energy-flag"), flag);
+  canvas.setAttribute(
+    "aria-label",
+    points.length
+      ? `The largest velocity over the run, on a logarithmic scale: ${formatPeak(now)} at ${points.at(-1).time.toFixed(2)} s, ${formatPeak(top)} at most.` +
+          (flag ? ` ${flag}` : "")
+      : "The largest velocity over the run: no run yet",
+  );
 }
 
 function drawSection() {
@@ -1387,18 +1797,53 @@ function drawSection() {
   fitHeight(canvas, aspect);
   const clip = section.clip / view.gain;
   const model = underlayOf(section, view);
-  const picture = { values: section.values, width: section.width, height: section.height, shade: model?.shade, clip, map: view.map, scale: "sqrt" };
+  const parameter = parameterOf(model, view);
+  const picture = (parameter && modelPicture(model, parameter, rangeOf(info, parameter))) ?? {
+    values: section.values,
+    width: section.width,
+    height: section.height,
+    shade: model?.shade,
+    clip,
+    map: view.map,
+    scale: "sqrt",
+  };
+  // The interfaces over the model or the wavefield, and over the model, where the absorbing
+  // layers begin (the wavefield's shade shows them).
+  const lines = view.picture !== "wavefield" && model ? interfaces(model, info) : [];
+  const edges = parameter ? layerEdges(info, view.plane, model.width, model.height) : [];
   const box = plot(canvas, (pixels) => sections.draw(picture, pixels), {
     x: lengthAxis(extents[h], h === "z" ? "depth" : h),
     y: lengthAxis(extents[v], v === "z" ? "depth" : v),
     aspect,
     markers,
+    overlay: (ctx, at) => {
+      const look = outlineLook();
+      strokeSegments(ctx, edges, model ?? {}, at, { ...look, dash: [5, 4] });
+      strokeSegments(ctx, lines, model ?? {}, at, look);
+    },
   });
   state.sectionBox = box && { ...box, along: [h, v], extents: [extents[h], extents[v]] };
-  if (section.clip > 0) drawLegend(view.field, clip, view.map);
-  drawKey(info, markers, view.map);
+  $("#section-legend").hidden = !(parameter || section.clip > 0);
+  if (parameter) drawModelLegend(parameter, rangeOf(info, parameter));
+  else if (section.clip > 0) drawLegend(view.field, clip, view.map);
+  drawKey(info, markers, view.map, { parameter, interfaces: lines.length > 0, edges: edges.length > 0 });
   showReadout();
-  $("#section-title").textContent = sectionTitle(info, view);
+  $("#section-title").textContent = sectionTitle(info, view, parameter);
+}
+
+/// The model's parameter the section shows, if it shows the model and the solver sent it:
+/// the one chosen, or vp where the solver sent no other (an older server). Null otherwise.
+function parameterOf(model, view) {
+  if (view.picture !== "model" || !model) return null;
+  return model[view.parameter] ? view.parameter : "vp";
+}
+
+/// How the model's lines are drawn over a picture: in the page's ink on a halo of its panel's
+/// colour, so they show over any colour of the map or the model.
+function outlineLook() {
+  const style = getComputedStyle(document.documentElement);
+  const css = ([r, g, b, a]) => `rgb(${Math.round(r * 255)} ${Math.round(g * 255)} ${Math.round(b * 255)} / ${a})`;
+  return { ink: css(colourOf(style.getPropertyValue("--ink").trim(), 0.9)), halo: css(colourOf(style.getPropertyValue("--panel").trim(), 0.55)) };
 }
 
 /// The grid's size in metres, [x, y, z], from its first node to its last.
@@ -1420,28 +1865,42 @@ function drawBoxView(canvas, info, view, frame) {
   const viewport = { left: room, top: 8, width: Math.max(1, box.width - 2 * room), height: Math.max(1, box.height - 8 - room) };
   const project = projection(extents, state.camera, viewport);
   const at = view.at.map((n, a) => n * info.spacing[a]);
+  // The model under each slice, if the solver has sent all three; the model itself on them
+  // while the view shows it.
+  const models = frame.slices && SLICES.map((plane, a) => underlayFor(plane, view.at[a], frame.slices[plane]));
+  const parameter = models?.every(Boolean) ? parameterOf(models[0], view) : null;
+  const range = parameter && rangeOf(info, parameter);
   const slices =
     frame.slices &&
     Object.fromEntries(
       SLICES.map((plane, a) => {
         const slice = frame.slices[plane];
-        const model = underlayFor(plane, view.at[a], slice);
+        const model = models[a];
+        if (parameter) return [plane, { ...modelPicture(model, parameter, range), shade: null }];
         return [plane, { values: slice.values, width: slice.width, height: slice.height, shade: model?.shade }];
       }),
     );
-  const volume = frame.volume && { ...frame.volume, spacing: info.spacing, clip: frame.volume.clip / view.gain };
-  const dpr = window.devicePixelRatio || 1;
+  const volume = !parameter && frame.volume && { ...frame.volume, spacing: info.spacing, clip: frame.volume.clip / view.gain };
+  const corners = sliceCorners(at, extents);
+  const lines =
+    view.picture !== "wavefield" && slices
+      ? SLICES.flatMap((plane, a) => (models[a] ? onSlice(interfaces(models[a], info), corners[plane], models[a].width, models[a].height) : []))
+      : [];
+  const dpr = pixelRatio();
   const scene = {
     project,
     dpr,
     at,
     slices,
     volume,
-    clip: (frame.slices?.clip ?? 0) / view.gain,
-    map: view.map,
-    scale: "sqrt",
+    clip: parameter ? (range[1] - range[0]) / 2 : (frame.slices?.clip ?? 0) / view.gain,
+    centre: parameter ? (range[0] + range[1]) / 2 : 0,
+    map: parameter ? "model" : view.map,
+    scale: parameter ? "linear" : "sqrt",
     ink: colourOf(style.getPropertyValue("--muted").trim(), 0.8),
     outline: colourOf(style.getPropertyValue("--ink").trim(), 0.9),
+    lines,
+    lineInk: colourOf(style.getPropertyValue("--ink").trim(), 0.85),
   };
   let image;
   try {
@@ -1469,13 +1928,14 @@ function drawBoxView(canvas, info, view, frame) {
   boxAxes(ctx, project, style, ink, narrow);
   drawMarks(ctx, marks, style);
   state.sectionBox = { kind: "3d", project, at, nodes: [...view.at], slices: Boolean(slices) };
-  $("#section-legend").hidden = !(frame.slices?.clip > 0);
-  if (frame.slices?.clip > 0) drawLegend(view.field, frame.slices.clip / view.gain, view.map);
-  $("#volume-legend").hidden = !(frame.volume?.clip > 0);
-  if (frame.volume?.clip > 0) drawVolumeLegend(volume.clip, view.map);
-  drawKey(info, marks, view.map);
+  $("#section-legend").hidden = !(parameter || frame.slices?.clip > 0);
+  if (parameter) drawModelLegend(parameter, range);
+  else if (frame.slices?.clip > 0) drawLegend(view.field, frame.slices.clip / view.gain, view.map);
+  $("#volume-legend").hidden = !(volume?.clip > 0);
+  if (volume?.clip > 0) drawVolumeLegend(volume.clip, view.map);
+  drawKey(info, marks, view.map, { parameter, interfaces: lines.length > 0, edges: false });
   showReadout();
-  $("#section-title").textContent = sectionTitle(info, view);
+  $("#section-title").textContent = sectionTitle(info, view, parameter);
 }
 
 /// The axes of a 3D view: each along the edge of the box's outline that box.js picks, its
@@ -1600,9 +2060,69 @@ const endDrag = (e) => {
   const drag = pointer.drag;
   if (!drag || drag.id !== e.pointerId) return;
   pointer.drag = null;
-  if (e.type === "pointerup" && drag.moved < CLICK_SLOP) moveSlicesTo(pointer.at);
+  if (e.type === "pointerup" && drag.moved < CLICK_SLOP) (moving() ? moveSourceTo : moveSlicesTo)(pointer.at);
   showReadout();
 };
+// On a plane a click is a click: only the box turns under a drag.
+$("#section").addEventListener("click", () => {
+  if (moving() && state.sectionBox && state.sectionBox.kind !== "3d") moveSourceTo(pointer.at);
+});
+
+/// Whether a click on the picture moves the source: the mode is on, and there is one to move.
+const moving = () => $("#move-source").checked && !$("#move-source").disabled;
+
+/// "Click moves the source": offered once a run with sources is set up; while it is on, the
+/// picture says what a click does, and its cursor is a crosshair.
+function syncMoveSource() {
+  const box = $("#move-source");
+  box.disabled = !state.info?.sources.length;
+  const on = moving();
+  $("#section").dataset.mode = on ? "source" : "";
+  $("#move-hint").hidden = !on;
+  $("#move-hint").textContent = state.view.plane === "3d" ? MOVE_HINT.box : MOVE_HINT.plane;
+  $("#box-hint").hidden = !state.info || state.view.plane !== "3d" || on;
+}
+$("#move-source").addEventListener("change", syncMoveSource);
+
+/// Moves the source nearest the point clicked on the picture (`at`, in the canvas's CSS
+/// pixels) there, on the nearest node clear of the absorbing layers, keeping its coordinate
+/// across a plane; writes it into the configuration (config.js's editConfig, as the form
+/// does) and sets the run up again, as Apply would. A click off the picture does nothing.
+function moveSourceTo(at) {
+  const { info } = state;
+  const box = state.sectionBox;
+  if (!info?.sources.length || !box || !at) return;
+  // The coordinates the click gives, in metres, by axis.
+  const known = new Map();
+  if (box.kind === "3d") {
+    const hit = box.slices && pick(box.project, at, box.at);
+    if (!hit) return;
+    hit.place.forEach((m, a) => known.set(a, m));
+  } else {
+    const [u, v] = [(at[0] - box.left) / box.width, (at[1] - box.top) / box.height];
+    if (!(u >= 0 && u <= 1 && v >= 0 && v <= 1)) return;
+    const axis = { x: 0, y: 1, z: 2 };
+    known.set(axis[box.along[0]], u * box.extents[0]);
+    known.set(axis[box.along[1]], v * box.extents[1]);
+  }
+  const distance = (p) => Math.hypot(...[...known].map(([a, m]) => p[a] - m));
+  const nearest = info.sources.reduce((best, s, i) => (distance(s.position) < distance(info.sources[best].position) ? i : best), 0);
+  const position = info.sources[nearest].position.map((m, a) => {
+    if (!known.has(a)) return m;
+    const [lo, hi] = info.layers?.[a] ?? [0, 0];
+    const node = Math.round(known.get(a) / info.spacing[a]);
+    return Math.min(info.points[a] - 1 - hi, Math.max(lo, node)) * info.spacing[a];
+  });
+  if (position.every((m, a) => m === info.sources[nearest].position[a])) return;
+  let text;
+  try {
+    text = editConfig(editor().value, [{ path: `source.${nearest}.position`, value: position }]);
+  } catch (e) {
+    return showError(`The source couldn't be moved: ${e.message ?? e}`);
+  }
+  setText(text);
+  load(text);
+}
 $("#section").addEventListener("pointerup", endDrag);
 $("#section").addEventListener("pointercancel", endDrag);
 $("#section").addEventListener("dblclick", () => {
@@ -1672,7 +2192,7 @@ function showReadout() {
     `${where(h, x, section.width, box.extents[0])}, ${where(w, y, section.height, box.extents[1])}`,
     `${view.field} = ${withPrefix(value)}${UNITS[view.field]}`,
   ];
-  if (model) lines.push(`vp = ${Math.round(nearestAt(model.vp, model.width, model.height, x, y))} m/s`);
+  lines.push(...modelReadout(model, x, y, view));
   placeReadout(out, lines, [px, py]);
 }
 
@@ -1692,8 +2212,20 @@ function showBoxReadout(out, box) {
   const model = underlayFor(hit.plane, box.nodes[SLICES.indexOf(hit.plane)], slice);
   const [px, py, pz] = hit.place.map((m) => formatLength(Math.max(0, m)));
   const lines = [`x = ${px}, y = ${py}, depth = ${pz}`, `${view.field} = ${withPrefix(value)}${UNITS[view.field]}`];
-  if (model) lines.push(`vp = ${Math.round(nearestAt(model.vp, model.width, model.height, x, y))} m/s`);
+  lines.push(...modelReadout(model, x, y, view));
   placeReadout(out, lines, pointer.at);
+}
+
+/// The readout's lines for the model at the node nearest (x, y) of a section: vp over the
+/// wavefield alone, and with the model or its interfaces shown, vs and ρ too.
+function modelReadout(model, x, y, view) {
+  if (!model) return [];
+  const at = (values) => nearestAt(values, model.width, model.height, x, y);
+  const lines = [`vp = ${Math.round(at(model.vp))} m/s`];
+  if (view.picture === "wavefield") return lines;
+  if (model.vs) lines.push(`vs = ${Math.round(at(model.vs))} m/s`);
+  if (model.rho) lines.push(`ρ = ${Math.round(at(model.rho))} kg/m³`);
+  return lines;
 }
 
 /// Shows `lines` in the readout beside point `at` of the section's canvas: below and right of
@@ -1713,7 +2245,7 @@ function placeReadout(out, lines, [px, py]) {
 
 /// The section's title, in words: the example (unless its configuration was edited), the field
 /// and the plane: "Explosion 2D · vertical velocity (vz) on the x–z plane".
-function sectionTitle(info, view) {
+function sectionTitle(info, view, parameter = null) {
   const flat = info.points[1] === 1;
   const axis = NORMAL_AXIS[view.plane];
   const words = flat && view.field === "vy" ? "SH velocity" : FIELD_WORDS[view.field];
@@ -1725,7 +2257,12 @@ function sectionTitle(info, view) {
       : `on the ${view.plane} plane at ${"xyz"[axis]} = ${length(axis, view.index)}`;
   const speed = "particle speed (|v|) in the volume";
   const show = view.plane === "3d" && !flat ? (view.show ?? "slices") : "slices";
-  const what = show === "volume" ? speed : `${words} (${view.field}) ${where}${show === "both" ? `, and ${speed}` : ""}`;
+  const outlined = view.picture === "both" ? ", interfaces outlined" : "";
+  const what = parameter
+    ? `${PARAMETERS[parameter].words} (${PARAMETERS[parameter].label}) ${where}`
+    : show === "volume"
+      ? speed
+      : `${words} (${view.field}) ${where}${show === "both" ? `, and ${speed}` : ""}${outlined}`;
   const file = state.loadedAs?.example;
   if (file && examples.get(file)?.text === state.loaded) {
     return `${exampleTitle(file).replace(/\s*\b[23]D\b/, "")} ${flat ? "2D" : "3D"} · ${what}`;
@@ -1740,13 +2277,35 @@ function colourMap(name = state.view.map) {
   return state.maps.find((m) => m.name === name);
 }
 
-// The scheme changed (the system went dark, say): the pictures are drawn again in its map, and
-// the axes, scale and key in its colours.
-darkScheme.addEventListener("change", () => {
+/// The pictures stay in view beside the controls (style.css's `.views.stays`) while they fit
+/// in the window; taller (an inversion and a trace under them, a short window), they scroll.
+const views = $("#views");
+const keepViews = () => views.classList.toggle("stays", views.offsetHeight + 32 <= innerHeight);
+new ResizeObserver(keepViews).observe(views);
+addEventListener("resize", keepViews);
+
+/// Puts the page in the theme chosen, or the system's, and draws everything again in it: the
+/// pictures' colours come from the theme's map and the page's colours at each drawing.
+function applyTheme(theme = chosenTheme()) {
+  document.documentElement.dataset.theme = theme ?? (darkScheme.matches ? "dark" : "light");
+  $("#theme").value = theme ?? "";
+  if (state.view.map === schemeMap()) return;
   state.view.map = schemeMap();
   fwi.lookChanged();
   draw();
+}
+// The system went dark, say: a page that follows it goes with it.
+darkScheme.addEventListener("change", () => applyTheme());
+$("#theme").addEventListener("change", (e) => {
+  const theme = e.target.value || null;
+  try {
+    if (theme) localStorage.setItem(THEME_KEY, theme);
+    else localStorage.removeItem(THEME_KEY);
+  } catch {} // not kept for the next visit, but this page has it
+  applyTheme(theme);
 });
+// theme.js set the theme already; the list says which was chosen.
+$("#theme").value = chosenTheme() ?? "";
 
 /// The colour scale: the map's colours, ticks at ±clip, ±clip/4 (half colour, under the
 /// square root) and 0, from Rust's `image::ticks`, and what the colours mean.
@@ -1767,6 +2326,24 @@ function drawLegend(field, clip, mapName) {
     caption.replaceChildren(`${field}: ${MEANING[field]} · `, el("span", { className: "nowrap", textContent: `colour ∝ √|${field}|` }));
   }
   $("#legend-caption").title = "The colour follows the square root of the value, so that weak waves show beside strong ones";
+}
+
+/// The model's colour scale: viridis from the least value of `parameter` anywhere in the model
+/// to its largest (`range`), as an inversion's pictures of a model have it, and what the
+/// lines over it are.
+function drawModelLegend(parameter, [lo, hi]) {
+  const bar = $("#legend-bar");
+  if (bar.dataset.map !== "model") {
+    colourBar(bar, lut("model"));
+    bar.dataset.map = "model";
+  }
+  const { label, unit, words } = PARAMETERS[parameter];
+  $("#legend-ticks").replaceChildren(
+    ...[0, 0.5, 1].map((t) => el("span", { textContent: `${formatSigned(lo + t * (hi - lo))} ${unit}`, style: `left: ${100 * t}%` })),
+  );
+  const caption = $("#legend-caption");
+  writeText(caption, `${label}: ${words}, over the whole model's range`);
+  caption.title = "The model as the solver has it on its nodes; the lines are where it jumps between neighbouring nodes";
 }
 
 /// |v|'s colour scale in a 3D view's volume, `clip` at full colour: the colour map's upper
@@ -1790,8 +2367,10 @@ function drawVolumeLegend(clip, mapName) {
   caption.title = "The volume holds each block of nodes' largest speed; weak speeds are nearly clear, so the waves show through it";
 }
 
-/// What the marks and shades in the section are: those it shows.
-function drawKey(info, markers, mapName) {
+/// What the marks, shades and lines in the section are: those it shows. With the model shown
+/// (`parameter`), no shade under it; `interfaces` and `edges`: whether its interfaces and the
+/// absorbing layers' edges are outlined.
+function drawKey(info, markers, mapName, { parameter = null, interfaces = false, edges = false } = {}) {
   const map = colourMap(mapName);
   const swatch = (rgb) => el("span", { className: "swatch", style: `background: rgb(${rgb.join(" ")})` });
   const svg = (kind) => {
@@ -1806,16 +2385,23 @@ function drawKey(info, markers, mapName) {
     icon.append(path);
     return icon;
   };
+  const line = (dashed) => el("span", { className: `swatch line${dashed ? " dashed" : ""}` });
+  // Each as export.js draws it too: {mark} a source's or receiver's, {swatch} a colour,
+  // {line} an outline, dashed or not.
   const items = [];
-  if (markers.some((m) => m.kind === "source")) items.push([svg("source"), "source"]);
-  if (markers.some((m) => m.kind === "receiver")) items.push([svg("receiver"), "receivers"]);
-  if (info.pml_width > 0) items.push([swatch(map.layers), `${map.faster} band: absorbing layers`]);
-  if (info.vp_range[1] > info.vp_range[0]) items.push([swatch(map.fastest), `${map.faster}: faster rock`]);
-  const text = items.map(([, label]) => label).join("|");
+  if (markers.some((m) => m.kind === "source")) items.push({ mark: "source", label: "source" });
+  if (markers.some((m) => m.kind === "receiver")) items.push({ mark: "receiver", label: "receivers" });
+  if (!parameter && info.pml_width > 0) items.push({ swatch: map.layers, label: `${map.faster} band: absorbing layers` });
+  if (!parameter && info.vp_range[1] > info.vp_range[0]) items.push({ swatch: map.fastest, label: `${map.faster}: faster rock` });
+  if (interfaces) items.push({ line: "solid", label: "interfaces" });
+  if (edges) items.push({ line: "dashed", label: "absorbing layers' edge" });
+  state.key = items;
+  const text = items.map((i) => i.label).join("|");
   const key = $("#key");
   if (key.dataset.text === text) return;
   key.dataset.text = text;
-  key.replaceChildren(...items.map(([mark, label]) => el("li", {}, [mark, label])));
+  const shown = (i) => (i.mark ? svg(i.mark) : i.swatch ? swatch(i.swatch) : line(i.line === "dashed"));
+  key.replaceChildren(...items.map((i) => el("li", {}, [shown(i), i.label])));
 }
 
 /// Where the run's receivers are along their line from its first source (gather.js's layout),
@@ -2037,6 +2623,8 @@ function clearPictures() {
   state.gather = null;
   state.gatherLook.trace = null;
   state.peak = 0;
+  state.energy.clear();
+  state.unstable = null;
 }
 
 /// Back to the newest picture, the loop stopped; the play button comes back over it.
@@ -2051,6 +2639,7 @@ function scrubTo(i) {
   state.scrub = i >= state.replay.length - 1 && !state.loop ? null : i;
   drawSection();
   drawGather();
+  drawSpark();
   updateProgress(state.progress);
   syncReplay();
   syncRunControls();
@@ -2061,6 +2650,7 @@ function syncReplay() {
   const replay = state.replay;
   const show = Boolean(state.info) && !state.running && replay.length > 1 && (state.done || state.step > 0);
   $("#replay").hidden = !show;
+  $("#download-replay").disabled = !show || state.recording;
   if (!show) return;
   const scrub = $("#scrub");
   scrub.max = replay.length - 1;
@@ -2115,6 +2705,7 @@ function stopLoop({ settle = false } = {}) {
 function setInfo(info) {
   state.info = info;
   $("#download-section").disabled = $("#download-traces").disabled = !info;
+  syncMoveSource();
 }
 
 /// The run's grid, model and accuracy; none (null) when nothing is set up.
@@ -2160,7 +2751,7 @@ function updateProgress(progress) {
   state.progress = progress;
   if (!progress) {
     $("#progress").value = $("#run-bar-progress").value = 0;
-    for (const id of ["#stat-time", "#stat-step", "#stat-speed", "#stat-left", "#run-bar-time"]) $(id).textContent = "–";
+    for (const id of ["#stat-time", "#stat-step", "#stat-speed", "#stat-left", "#stat-peak", "#run-bar-time"]) $(id).textContent = "–";
     return;
   }
   const { step, totalSteps, speed, paced } = progress;
@@ -2179,6 +2770,10 @@ function updateProgress(progress) {
   const cells = state.info ? state.info.points.reduce((a, b) => a * b, 1) : 0;
   const left = speed > 0 ? ((totalSteps - step) * cells) / (speed * 1e6) : NaN;
   $("#stat-left").textContent = Number.isFinite(left) && step < totalSteps ? formatDuration(left) : "–";
+  // The largest velocity when the picture shown was, as near as the sparkline has it.
+  const peaks = state.energy.points;
+  const near = peaks.reduce((best, p) => (best && Math.abs(best.time - at.time) <= Math.abs(p.time - at.time) ? best : p), null);
+  $("#stat-peak").textContent = near ? formatPeak(near.peak) : "–";
 }
 
 /// The status line, a live region: the same text again isn't written, or a screen reader may
@@ -2242,7 +2837,8 @@ async function start() {
     // Served by the run server: its solver may be the browser's now, but its plan is for it.
     server: () => Boolean(state.serverInfo),
     serverInfo: () => state.serverInfo,
-    threads: () => state.threads ?? null,
+    // The threads the configuration would run on here, whose speeds time it.
+    threads: () => threadsFor(editor().value),
     truth: () => $("#truth").value,
     // An example's text as served, which the repository's checkout has in examples/.
     exampleText: (file) => examples.get(file)?.text ?? null,
@@ -2251,7 +2847,7 @@ async function start() {
     balance: () => (settings()?.inversion ?? settings()?.inversion_defaults)?.balance ?? true,
   });
   fwi.initFwi({
-    solver: () => worker,
+    solver: () => inversionSolver,
     text: () => editor().value,
     truthDefault: (text = editor().value) => {
       try {
@@ -2289,6 +2885,7 @@ async function start() {
     $('input[name="compute"][value="server"]').checked = true;
     useSolver("server");
   } else {
-    useSolver("browser");
+    // One thread until a configuration asks for more: the first example is a small 2D one.
+    useSolver("browser", askedThreads && isolated ? askedThreads : 1);
   }
 }

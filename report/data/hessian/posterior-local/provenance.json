@@ -2,18 +2,18 @@
   "experiment": "hessian/posterior-local",
   "title": "Local error bars from the Hessian: LOH.1",
   "tier": "heavy",
-  "commit": "9b1a897f3e90b6b743364f7e4927da0dd64a5e1c",
-  "commit_date": "2026-12-05T18:01:46Z",
+  "commit": "f757c6414b58490b34538c65b29fbe253e924cd3",
+  "commit_date": "2026-12-08T21:33:14Z",
   "dirty": [],
   "sources": {
-    "src": "31b15eb1ef9df0ae6ad8f2a1042b7ef014d70e04",
-    "Cargo.toml": "4999ecbdc9f0eeb6dcac0f520f43b674fa1638a1",
+    "src": "65dfce8050e2c3e2a2ee1c7d4735f98debd7d6e1",
+    "Cargo.toml": "307e23b4093af45778f8ba69e33869396e5109b1",
     "Cargo.lock": "8ec51d1243e77ce8abcd16b1e3cc085655bd8f4e",
     "rust-toolchain.toml": "16b999867609bbdf6a9de66fae29f9460fc9ec8b",
-    "report/experiments/hessian/posterior-local.toml": "cd2e765168835c727aa80b8d17d96173491dfc1e",
-    "tests/local_posterior.rs": "bc72a2efff7db55270def64c196b6b20dce299cc",
-    "tests/posterior": "b5c3331f0bbc88300d051aff8f07f5cda8183283",
-    "report/experiments/hessian/local_posterior.py": "6693f115f12cba8bb2fc643d579e6cda739c4300",
+    "report/experiments/hessian/posterior-local.toml": "9275466be2216a10eaa2a49b24a74ca22838a537",
+    "studies/local_posterior.rs": "f7828b7047bd79c593ffb3023682ca289b9647e5",
+    "studies/posterior": "2056c42a421ee33e8e06e7db3118ad98ac722a3e",
+    "report/experiments/hessian/local_posterior.py": "3ff359436ecca865709bbf85ff39c6d7d81a88b0",
     "report/reportlib": "33025e56347e91e721448b667d40a67e87b3cabf",
     "report/data/hessian/posterior-loh1/profile-1.csv": "134a0e2ac5fc1ff38368c3f61718c84b632dc037",
     "report/data/hessian/posterior-loh1/profile-3.csv": "188c99372743bf1ceb4323246b1bacfc3772b855",
@@ -21,7 +21,7 @@
     "report/data/hessian/posterior-loh1/profile-30.csv": "aafcfec1c276bfaf582d734c832f579650dd0d76",
     "report/data/hessian/posterior-loh1/profile-100.csv": "37f5e7c1a2a4fb79fe0d0f64be996aadd71b4aa1"
   },
-  "date": "2026-12-06T07:42:09Z",
+  "date": "2026-12-09T16:51:09Z",
   "machine": {
     "label": "gauss",
     "cpu": "Intel(R) Xeon(R) CPU E5-1650 v3 @ 3.50GHz",
@@ -34,14 +34,14 @@
   "commands": [
     {
       "run": "python3 report/experiments/hessian/local_posterior.py run report/build/raw/hessian/posterior-local 0",
-      "seconds": 48799.1
+      "seconds": 55516.0
     },
     {
       "run": "python3 report/experiments/hessian/local_posterior.py reduce report/build/raw/hessian/posterior-local report/data/hessian/posterior-local",
       "seconds": 0.1
     }
   ],
-  "seconds": 48799.2,
+  "seconds": 55516.1,
   "files": {
     "compare-1.csv": {
       "bytes": 941,
@@ -64,8 +64,8 @@
       "sha256": "90890051ac81100c20777370e6e269bcecbeaf7f773381fab00356040aaa6ff8"
     },
     "values.json": {
-      "bytes": 20175,
-      "sha256": "f0059f0452fc2fdbc1ef175137222ca6ec7fbed66aee1c4cbfc93b796f7ce830"
+      "bytes": 20176,
+      "sha256": "ed6eaaf4b35d0dfaee53f0f73d107c373f101611e7aa17faf930acc4cfc3950c"
     }
   }
 }

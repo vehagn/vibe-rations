@@ -147,6 +147,11 @@ impl CpmlAxis {
             .collect()
     }
 
+    /// How many nodes thick the layers at the axis's start and end are.
+    pub fn widths(&self) -> [usize; 2] {
+        [self.lo, self.hi]
+    }
+
     /// The slab index of node `p` along the axis, or None if it is not in a layer.
     #[inline(always)]
     pub fn slab(&self, p: usize) -> Option<usize> {

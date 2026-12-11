@@ -65,6 +65,8 @@
  * @property {Float32Array} shade 1 over the slowest rock, darker over faster rock and in the
  *   absorbing layers (snapshot.rs).
  * @property {Float32Array} vp m/s.
+ * @property {Float32Array | null} vs m/s (null from a server that doesn't send it).
+ * @property {Float32Array | null} rho kg/m³ (likewise).
  */
 
 /**
@@ -101,7 +103,9 @@
  * @property {number} time Seconds.
  * @property {number} speed Mcells/s over the last few seconds, pictures included.
  * @property {boolean} [paced] Slowed to be watched (scheduler.js's PACE_MS).
- * @property {number} [peak] The largest particle velocity anywhere, m/s (none on a server).
+ * @property {number} [peak] The largest particle velocity anywhere, m/s, which the page plots
+ *   over the run (energy.js); a server's comes with its pictures (`X-Peak`), so none there with
+ *   live pictures off.
  * @property {View} [view] The view the values are of.
  * @property {number} [clip] The section's clip, as `section` has it, or the slices' shared one,
  *   or the volume's when it is shown alone.

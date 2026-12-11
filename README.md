@@ -112,9 +112,10 @@ back through its pictures (the time, step and a line across the gather follow it
 **Loop** plays them round; Run or Resume goes back to the run as it stands. The page keeps
 about 256 MB of sections, every other one once that is full, so the whole run stays covered;
 they are the section's values, so a change of gain or colours recolours them, and another
-field, plane or position starts them afresh. On a dark page (the system's dark mode) the
-pictures are drawn in a dark colour map, blue and red out of the panel's own colour, rather
-than the command line's blue, white and red.
+field, plane or position starts them afresh. On a dark page (the system's dark mode, or
+**Theme** in the header set to dark; it can also hold the page light) the pictures are drawn in
+a dark colour map, blue and red out of the panel's own colour, rather than the command line's
+blue, white and red.
 
 The solver sends the page values, not pictures, and the page colours them: on the GPU through
 WebGL2, at the screen's full resolution, or, without WebGL2 (or with `?gl=0`), through its own
@@ -132,7 +133,16 @@ three sliders move each, and the pointer reads out $x$, $y$, depth and the value
 **Show** adds the particle speed $|v|$ through the whole volume, in front of the slices
 (**Slices + |v|**) or alone (**|v|**): each block of nodes' largest speed, nearly clear where
 it is slow, so the wavefronts show as shells; the gain makes it stronger. Turning the box
-asks the solver for nothing. On a screen wide enough (1200 pixels and more) the gather sits beside the
+asks the solver for nothing. **Picture** shows the wavefield over the model in shades of grey
+(**Wavefield**), the model itself, $v_p$, $v_s$ or $\rho$ in viridis over the whole model's
+range, with the absorbing layers' edges dashed (**Model**), or the wavefield again with the
+model's interfaces outlined (**Both**). The outlines are where the grid has the interfaces,
+between the nodes where the model jumps, steps and all, on a plane or on the 3D view's
+slices. Under the run's numbers a small line plots the largest velocity anywhere on the
+grid over the run, on a logarithmic scale, the sources' time shaded. Once the sources are quiet
+the waves can only spread and fade, so a peak that climbs ten times past the sources' or 30
+times past the quietest since is flagged as a run that looks unstable, in words and in
+another colour, usually long before the solver stops it as blown up. On a screen wide enough (1200 pixels and more) the gather sits beside the
 section, so both are on a laptop's first screen. The list of examples gives each one's
 size ("Explosion 2D · 6.8 k nodes · 1.19 MiB"; the memory of one whose model is in files
 once it has been set up), and an example says what to look for in its run (its `# Look for:`
@@ -153,7 +163,12 @@ The configuration's TOML is the whole story, and four tabs work on it:
 
 - **Run**: run, pause, run again once done, the section (with its colour scale, what red
   and blue mean for the field, and a key to the source, receivers, absorbing layers and
-  faster rock), the gather, the run's grid and accuracy, downloads. A 2D run says so, shows
+  faster rock), the gather, the run's grid and accuracy, downloads: the picture as a PNG
+  drawn at twice the screen's pixels with its title, scale and key; the replay as a WebM
+  video, as Loop plays it (where the browser records canvases: Chrome, Edge, Firefox); and
+  the gather's traces as `.npy`. With **Click moves the source** on, a click on the picture
+  (or on a slice of the 3D view) puts the nearest source there, on the nearest node clear of
+  the absorbing layers, writes it into the TOML and sets the run up again. A 2D run says so, shows
   its $x$–$z$ plane alone (in the FWI tab's pictures too), and marks $v_y$ as SH (still
   unless a force along $y$ drives it).
 - **Settings**: the common settings as controls that write into the TOML, keeping its
@@ -177,7 +192,8 @@ The configuration's TOML is the whole story, and four tabs work on it:
   preconditioner's water level, bounds). **Gradient** computes the misfit and gradient at the
   start, **Invert** runs L-BFGS; the page shows each iteration's misfit, as a table and a chart,
   and the model, its update, the true update and $-\nabla\chi$ for $v_p$, $v_s$ or $\rho$ on any
-  plane. `examples/sphere-inversion.toml` takes about a minute in a browser. A gradient needs
+  plane. In the browser it runs in a worker of its own, so the Run tab answers while it
+  computes. `examples/sphere-inversion.toml` takes about a minute in a browser. A gradient needs
   about 25 times a forward run's memory, and a browser gives WebAssembly 4 GiB, so larger
   inversions belong on a run server (below); for one over the limit, or with its model in
   files (which the browser's inversions can't read), the tab says so at its top, holds
@@ -259,10 +275,14 @@ that dies, files that don't arrive), with screenshots in `web/e2e/out/`. CI runs
 the page or the solver changes.
 
 When the page is cross-origin isolated (the server sends `Cross-Origin-Opener-Policy:
-same-origin` and `Cross-Origin-Embedder-Policy: require-corp`), the solver runs rayon on one
-Web Worker per core; otherwise it runs on one thread. A solver that breaks (WebAssembly that
-traps) is replaced by a new one, which sets up the configuration again. `?threads=N` picks the number, and
-`?example=layered` an example. An example starts on the plane, field and position of its
+same-origin` and `Cross-Origin-Embedder-Policy: require-corp`), the solver runs rayon on Web
+Workers, as many as the run is worth: one for a run under 65,536 nodes, where handing a
+step's parts between threads costs more than they gain (the 2D examples ran 3–10 times slower
+on four threads than on one), else a thread per part of its step (bands of four rows across
+$y$ in 3D, sixteen rows in 2D), at most one per 16,384 nodes and one per core; the solver is
+started again when a configuration wants another number. Otherwise it runs on one thread. A
+solver that breaks (WebAssembly that traps) is replaced by a new one, which sets up the
+configuration again. `?threads=N` fixes the number, and `?example=layered` picks an example. An example starts on the plane, field and position of its
 first snapshot (`layered`: $v_z$ at the surface), the $x$–$z$ plane through the source
 without one. Measured on a 10-core Apple Silicon Mac with the explosion
 example: one thread 51 Mcell/s, ten threads 234 Mcell/s. The 2D examples (`explosion-2d`,
@@ -1281,8 +1301,12 @@ benchmarks section sets these beside published codes' (`just report-run benchmar
 the research log's entry of 2026-11-30). It also runs a second code on the same test, SW4
 (Sjögreen & Petersson 2012; `examples/loh1/sw4.sh` builds it). At their finest grids both
 codes' traces are larger than the reference by about the same, 1.1–1.7% for SW4 and
-0.8–2.2% for this solver, so a part of what remains is the reference's (the log's entry of
-2026-12-02).
+0.8–2.2% for this solver (the log's entry of 2026-12-02). A second reference, computed with
+Axitra (Cotton & Coutant 1997; `examples/loh1/axitra.sh` builds it), shows why: the
+organisers' file is about 2 ms late and 1.2–1.9% small. SW4 converges to Axitra's traces,
+and so does this solver once an error of first order, most likely the free surface's, is
+extrapolated away,
+to within 1% at all ten stations (`benchmarks/loh1-axitra`; the log's entry of 2026-12-08).
 
 ## Towards elastic FWI
 

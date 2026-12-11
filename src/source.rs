@@ -58,6 +58,14 @@ impl Wavelet {
     pub fn max_frequency(&self) -> f64 {
         2.5 * self.dominant_frequency()
     }
+
+    /// The time after which the wavelet stays below 1e-8 of its peak: 1.5 / f0 past its
+    /// centre, where e^-a is e^-(1.5π)², 2.3e-10, and the Ricker's 1 - 2a is 43.
+    pub fn quiet_after(&self) -> f64 {
+        match *self {
+            Wavelet::Ricker { f0, t0 } | Wavelet::Gaussian { f0, t0 } => t0 + 1.5 / f0,
+        }
+    }
 }
 
 /// The moment tensor (xx, yy, zz, xy, xz, yz) of a shear dislocation with the given strike,
@@ -228,6 +236,24 @@ mod tests {
         let w = Wavelet::Ricker { f0: 10.0, t0: 0.12 };
         assert!((w.value(0.12) - 1.0).abs() < 1e-12);
         assert!(integrate(&w, Wavelet::value).abs() < 1e-6);
+    }
+
+    #[test]
+    fn wavelets_are_quiet_after_their_time() {
+        for w in [
+            Wavelet::Ricker { f0: 10.0, t0: 0.12 },
+            Wavelet::Gaussian { f0: 10.0, t0: 0.12 },
+        ] {
+            let peak = w.value(0.12).abs();
+            let t = w.quiet_after();
+            assert!((t - 0.27).abs() < 1e-12);
+            for k in 0..1000 {
+                let at = t + k as f64 * 1e-4;
+                assert!(w.value(at).abs() < 1e-8 * peak, "{w:?} at {at}");
+            }
+            // And not long before.
+            assert!(w.value(0.12 + 1.0 / 10.0).abs() > 1e-5 * peak);
+        }
     }
 
     #[test]

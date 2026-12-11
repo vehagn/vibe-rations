@@ -6946,6 +6946,142 @@ staircase_by_dip`; `STAIRCASE_DIPS` takes any dips, and the default leaves out 2
 run on 7 December, two hours for both contrasts). Marmousi2's test reads traces 4800–9600 of `just marmousi2`'s 1.25 m
 SEG-Y files from `data/marmousi2-central/{vp,vs,density}_central.segy`.
 
+## 2026-12-08 — LOH.1 against a second reference
+
+**Question.** The solver's LOH.1 traces and SW4's both converge to 2–4% (L2) from the
+organisers' frequency–wavenumber reference, 1–2% larger, and the reference holds a signal
+before any wave can arrive (2026-12-02). Is the gap the reference's, and if so what is left
+for each code? The SPICE code validation's LOH.1 reference (used by [@duru2020], who show
+their traces against it only as figures) would be a second one, but its site (SISMOWINE)
+refuses connections from the cloud and SeisSol's LOH.1 example holds receivers and a source
+but no reference traces. So we computed one.
+
+**Method** (`examples/loh1/axitra.sh`, `report/experiments/benchmarks/loh1-axitra.py`,
+`loh1-stations.py`; the report's experiment `benchmarks/loh1-axitra`). Axitra
+[@cotton1997], Coutant's discrete-wavenumber code for point sources in flat layers, at commit
+dffdef9 (4 September 2024, after the release that fixed an amplitude normalisation). It is
+GPL, so it is cloned and built in git-ignored `data/loh1/axitra`, with `-O2` rather than its
+Makefile's `-Ofast`. Its program `axitra` writes the displacement's spectrum for six
+elementary moment sources at complex frequencies $2\pi f - i\pi a/T$; the experiment
+multiplies the first (Mxy + Myx) by $M_0$ and the Gaussian moment rate's spectrum, sums the
+frequencies with an FFT, undoes the damping, and turns $x$, $y$ and $z$ (Axitra's $z$ points
+up) to radial, transverse and vertical, in double precision at the committed traces'
+samples. LOH.1: the layer and half-space with $Q = 10^{10}$, the record $T = 32.8$ s, up to
+25 Hz (the source's spectrum is $10^{-13}$ of its peak at 20 Hz), a period across of 400 km
+and $a = 2$: 1.6 s on 4 cores. `benchmarks/loh1` and `loh1-fine` now also keep every
+station's traces (`stations.csv`, from `loh1-stations.py`), so the solver is compared at 1 to
+10 km, not only at the last station.
+
+**Results: Axitra is right.** In a homogeneous full space it matches Aki & Richards' (4.32)
+for Mxy, differentiated in time with the near-field integral in closed form, to 0.07% of each
+station's largest component at 2.2 and 10.2 km (the sign of its first elementary source is
+$+M_0$ for $M_{xy} = +M_0$; its $z$ is up). With a period across of 600 km, $a = 3$, or a
+48 s record, its LOH.1 traces move by at most 0.1%. The convergence tolerance (`rerr`,
+$10^{-4}$ in `parameter.f90`) was not varied.
+
+**Results: the organisers' reference is late and small** (at 10 km; radial / transverse /
+vertical, as the experiment computes them from the committed 16 ms samples):
+
+- Against Axitra the organisers' traces are 1.88 / 1.51 / 1.19% smaller (least-squares
+  factor) and differ by 5.0 / 3.8 / 3.1% (L2).
+- Most of that is a delay of 1.8 / 2.0 / 1.9 ms, a quarter of the file's 8 ms sampling, and
+  a factor of 0.982 / 0.985 / 0.988: Axitra delayed and scaled by them is within 3.1 / 1.3 /
+  1.3% of it. The radial rest is mostly the signal before the first arrival: before 1.8 s,
+  the earliest arrival, the reference holds 1.56 / 0.51 / 0.31% of its norm, and Axitra
+  0.003 / 0.002 / 0.004%.
+- The raw file alternates in sign sample by sample from its first rows (a ringing at its
+  Nyquist frequency); the convolution with the source removes that, so what remains before
+  the arrival is lower in frequency.
+
+**Results: SW4 lands on Axitra.** With 25 m in the layer and 50 m below, SW4 is within
+0.74 / 0.69 / 0.56% of Axitra (L2), its amplitudes within 0.02%. Its two refined grids
+extrapolated for its scheme's fourth order come within 0.42 / 0.41 / 0.29%. On one 100 m
+grid it is 46 / 45 / 30% off, so its coarse grids are not in their asymptotic range.
+
+**Results: the solver has a first-order part.** Against Axitra at 10 km, 50 m: 11.4 / 9.3 /
+8.7%, 33.3 m: 6.8 / 5.6 / 5.5%, 25 m: 4.8 / 4.0 / 4.0% (L2). Extrapolated from 33.3 and 25 m
+for a second-order error (as `loh1-limit` does): 2.4 / 1.9 / 2.1%. From 50, 33.3 and 25 m for
+first- and second-order errors together: 0.98 / 0.41 / 0.59%, and at most 0.98% at every
+station (fourth order in place of first leaves 1.6–2.7% in the vertical). So a part of the
+error falls only as the spacing does. The free surface is the likely source: Lamb's problem
+converges at 1.1–1.5 with the mirror, and the vertical receivers on the surface read $v_z$
+from about $0.34h$ below. At the nearest station the vertical misfit halves with the spacing
+(6.5% at 50 m, 3.3% at 25 m), and the slope-continued mirror (`slope50`) brings 6.5% to 3.5%
+there while leaving the horizontals as they are.
+
+**Results: by offset** (L2 against Axitra at 25 m, 1 to 10 km): radial 0.37, 0.60, 1.03,
+1.28, 1.59, 2.00, 3.20, 3.44, 4.35, 4.78%; transverse 0.55 to 3.95%; vertical 3.1–5.6% at
+every station, with no trend. The horizontal error grows about linearly with offset, as a
+phase error does; the vertical one is the surface's reading. At 50 m the radial goes from
+1.2 to 11.4%.
+
+**Decisions.** (1) The organisers' LOH.1 file is a delayed and scaled version of the true
+traces, with a signal before the arrival: misfits to it below about 3–5% (L2) measure the
+file, not a code. The report keeps those misfits, beside the misfits to Axitra.
+(2) Extrapolate the solver's LOH.1 traces with a first-order term: a second-order limit
+leaves 2% of first order, most likely the free surface's. (3) Nothing in the solver changes
+here. The likely source is the known kink of the even mirror (`surface_slope`,
+2026-11-23), not yet isolated: the same three grids with `surface_slope` would test it.
+
+**Reproduce.** `examples/loh1/axitra.sh` (needs gfortran; seconds), then `python3
+report/report.py run benchmarks/loh1-axitra` (seconds), which reads the committed traces of
+`benchmarks/loh1`, `loh1-fine` (including `stations.csv`), `loh1-sw4` and `loh1-sw4-fine`.
+
+## 2026-12-09 — The browser's threads by the run's size
+
+**Question.** Decision D13 of the web page's roadmap: should the page choose how many threads
+its solver runs on, and by what? The roadmap proposed one thread for 2D runs and small grids,
+else $\min(\text{cores}, \lceil n_z/16 \rceil)$, written before the updates went in bands
+(2026-11-25): a step's tasks are now $\lceil n_y/4 \rceil$ bands in 3D and
+$\lceil n_z/16 \rceil$ blocks of rows in 2D (`solver::tasks`).
+
+**Method.** The built page in headless Chromium (Playwright) on the cloud container's four
+cores, cross-origin isolated, with `?threads=1`, 2 and 4; each configuration's duration made
+20 s, Live pictures off (chunks of half a second, no pacing), and the speed line read after 7 s
+(Mcells/s over the last 4 s). Order 8, the examples' and the page tests' fixtures, and
+`tiny.toml` and `layered-2d.toml` on larger grids.
+
+| Grid | Nodes | 1 thread | 2 threads | 4 threads |
+|---|---|---|---|---|
+| 2D 61 × 41 (`two-layers-2d`) | 2.5 k | 47 | 5 | 4 |
+| 2D 101 × 67 (`explosion-2d`) | 6.8 k | 53 | 10 | 9 |
+| 2D 161 × 101 (the fixture's `explosion-2d`) | 16 k | 66 | 23 | 20 |
+| 2D 241 × 81 (`layered-2d`) | 20 k | 67 | 27 | 23 |
+| 2D 481 × 161 | 77 k | 45 | 52 | 62 |
+| 2D 961 × 321 | 308 k | 51 | 73 | 110 |
+| 2D 1921 × 641 | 1.23 M | 53 | 97 | 197 |
+| 3D 36 × 32 × 26 (`sphere-inversion`) | 30 k | 28 | 24 | 25 |
+| 3D 41 × 29 × 29 (`golden`) | 34 k | 26 | 22 | 25 |
+| 3D 41 × 41 × 31 (`tiny`) | 52 k | 29 | 27 | 32 |
+| 3D 61 × 61 × 41 | 153 k | 31 | 41 | 53 |
+| 3D 81 × 81 × 51 | 335 k | 26 | 44 | 68 |
+| 3D 101 × 81 × 61 | 499 k | 15 | 39 | 70 |
+| 3D 101 × 101 × 67 (`explosion`) | 683 k | 13 | 32 | 65 |
+| 3D 129 × 129 × 81 (`layered`) | 1.35 M | 8 | 13 | 24 |
+
+**Results.** Sharing a step out costs a fixed amount per band handed between WebAssembly's
+threads, about as much as tens of thousands of nodes' updates: the 2D examples ran 3 to 10
+times slower on four threads than on one, and 3D grids of 30–52 thousand nodes no faster.
+From 77 thousand nodes (2D) and 153 thousand (3D) up, threads won, and a large 2D grid gains
+as much as a 3D one (1.23 M nodes: 3.7 times on four). Thirteen thousand nodes a thread didn't
+pay (`tiny` on four), nineteen thousand did (the 77 k 2D grid on four). The larger 3D grids'
+speeds fall with size on every count (`layered.toml` 8–24 Mcells/s, where a 10-core Mac's
+browser reached 234 on the explosion), likely the shared cloud machine's caches; not traced,
+and the comparison between counts stands. Starting a worker took 330–520 ms, page load
+included, on every count.
+
+**Decision.** A run under 65,536 nodes takes one thread and the single-threaded build,
+2D or 3D; a larger one $\min(\text{cores}, \text{tasks}, \text{nodes} / 16\,384)$
+(`web/src/lib.rs`, `threads`); and the page starts its worker again when a configuration
+wants another number, posting the set-up to it at once. Not "2D on one thread": every 2D
+example is under the line anyway, and a large 2D grid needs the threads. The cap per thread is
+for machines with many more cores than four, where a run just over the line would otherwise be
+spread as thin as the small ones above; it was not measured on one.
+
+**Reproduce.** `cargo build --release`, `bash web/build.sh`, then
+`node web/e2e/speeds.mjs <configs>` (`THREADS=1,2,4`, `SECONDS=7`); the larger grids are
+`web/e2e/fixtures/tiny.toml` and `examples/layered-2d.toml` with `points` changed.
+
 ## 2026-12-09 — A burst of new connections on the run server
 
 **Question.** `vibe-rations serve` sometimes left a file of a page load unanswered until
@@ -7264,13 +7400,12 @@ invert start.toml --out inv-out` and `vibe-rations plan --json start.toml > plan
   point-spread functions of $G$ at nodes a few wavelengths apart (one Born run for many
   nodes) make a preconditioner that beats the illumination, which the diagonal alone did
   not (2026-11-27, "The Hessian").
-- **LOH.1's limit, and the plain damping's default.** The solver's traces converge to a few
-  percent from LOH.1's frequency–wavenumber reference, 1–2% larger (2026-11-30), and SW4's
-  are as much larger (2026-12-02), so a part of it is the reference's. What in the
-  reference: the signal it holds before any wave can arrive (a pulse at the source's peak, a
-  slow radial drift), its 8 ms sampling, its processing? And where does the rest lie, since
-  the two codes' limits are still 2.4% apart? A code of another kind (SPECFEM3D's spectral
-  elements), or the solution recomputed by the frequency–wavenumber method, would say. And
+- **LOH.1's limit, and the plain damping's default.** Settled by a second reference
+  (2026-12-08): the organisers' file is about 2 ms late and 1.2–1.9% small with a signal
+  before the arrival, SW4 converges to Axitra's traces, and the solver does once a
+  first-order term (most likely the free surface's) is allowed for. Still open: why the file is late and
+  small (its spike's definition, or its processing), and whether the solver's first-order
+  part is all the surface's reading or also the mirror's effect on surface waves. And
   the plain damping that
   keeps soft sediments stable changes the traces by 8% there, by reflecting the trapped
   surface waves: should

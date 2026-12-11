@@ -123,7 +123,7 @@ impl SectionValues {
 }
 
 /// The model under a section (`Simulator.underlay`): the shade its picture is drawn over,
-/// and vp, on the same nodes.
+/// and vp, vs and ρ, on the same nodes.
 #[wasm_bindgen]
 pub struct Underlay(std::sync::Arc<view::Underlay>);
 
@@ -147,6 +147,16 @@ impl Underlay {
     /// vp at each node, m/s: a copy, as a Float32Array.
     pub fn vp(&self) -> Vec<f32> {
         self.0.vp.clone()
+    }
+
+    /// vs at each node, m/s: a copy, as a Float32Array.
+    pub fn vs(&self) -> Vec<f32> {
+        self.0.vs.clone()
+    }
+
+    /// ρ at each node, kg/m³: a copy, as a Float32Array.
+    pub fn rho(&self) -> Vec<f32> {
+        self.0.rho.clone()
     }
 }
 
@@ -278,6 +288,12 @@ impl Simulator {
         estimate(config, &files.0)
             .map(|m| with_limit(&m).to_string())
             .map_err(js)
+    }
+
+    /// The threads to run a configuration on in a browser with `cores` of them ([`threads`]);
+    /// an error if it doesn't parse.
+    pub fn threads(config: &str, cores: usize) -> Result<usize, JsError> {
+        threads(config, cores).map_err(js)
     }
 
     /// Sets up a run from a TOML configuration and the model files it names.
@@ -791,6 +807,26 @@ pub fn colour_section(
     Ok(Frame(view::colour_section(&slice, shade, clip, map)))
 }
 
+/// A model's section, `width` × `height` values of one parameter, coloured as an inversion's
+/// pictures colour a model (viridis from `lo` to `hi`) and scaled up for the screen
+/// ([`view::colour_model`]): the CPU's model view where WebGL2 isn't.
+#[wasm_bindgen(js_name = colourModel)]
+pub fn colour_model(
+    values: Vec<f32>,
+    width: usize,
+    height: usize,
+    lo: f32,
+    hi: f32,
+) -> Result<Frame, JsError> {
+    ensure_shape(values.len(), values.len(), width, height).map_err(js)?;
+    let slice = view::Slice {
+        width,
+        height,
+        values,
+    };
+    Ok(Frame(view::colour_model(&slice, lo, hi)))
+}
+
 fn ensure_shape(values: usize, shade: usize, width: usize, height: usize) -> Result<()> {
     ensure!(
         width > 0 && height > 0 && values == width * height,
@@ -829,12 +865,16 @@ pub fn colour_maps() -> String {
 }
 
 /// The 256 colours of the map `name`, from -1 to +1, as RGBA bytes (1024): for drawing its
-/// colour bar, or as a texture.
+/// colour bar, or as a texture. `model` is a model's sequential scale (viridis, as an
+/// inversion's pictures of models have it) from its least value (-1) to its largest (+1).
 #[wasm_bindgen]
 pub fn lut(name: &str) -> Result<Vec<u8>, JsError> {
-    let map = image::Map::parse(name).map_err(js)?;
-    Ok(map
-        .lut()
+    let colours = if name == "model" {
+        image::sequential_lut()
+    } else {
+        image::Map::parse(name).map_err(js)?.lut()
+    };
+    Ok(colours
         .iter()
         .flat_map(|&[r, g, b]| [r, g, b, 255])
         .collect())
@@ -893,6 +933,34 @@ fn fits(m: &Memory, what: &str, instead: &str) -> Result<()> {
         memory::human(BROWSER_LIMIT)
     );
     Ok(())
+}
+
+/// Below this many nodes a run steps faster on one of the browser's threads than shared out
+/// (decision D13). Measured in headless Chromium on 4 cores (AGENTS.md, "Threads by the run's
+/// size"): a step is shared out a band at a time, and a band's hand-over between WebAssembly's
+/// threads costs as much as tens of thousands of nodes' updates, so the 2D examples, 7–35
+/// thousand nodes, ran 3 to 10 times slower on 4 threads than on one, and 3D grids of 30–50
+/// thousand nodes no faster; from 77 thousand (2D) and 150 thousand (3D) up, threads won.
+pub const ONE_THREAD_BELOW: usize = 1 << 16;
+
+/// The fewest nodes worth a thread of their own, so that a machine with many cores doesn't
+/// spread a run just over [`ONE_THREAD_BELOW`] so thin that the hand-overs cost more again.
+pub const NODES_PER_THREAD: usize = 1 << 14;
+
+/// The threads to run `config` on in a browser with `cores`: one for a run under
+/// [`ONE_THREAD_BELOW`] nodes, else as many as its step has tasks for
+/// ([`solver::tasks`](vibe_rations::solver::tasks)), one per [`NODES_PER_THREAD`] at most,
+/// and no more than `cores`.
+pub fn threads(config: &str, cores: usize) -> Result<usize> {
+    let grid = Config::from_toml(config)?.grid.grid()?;
+    let nodes: usize = grid.n.iter().product();
+    if nodes < ONE_THREAD_BELOW {
+        return Ok(1);
+    }
+    Ok(cores
+        .min(vibe_rations::solver::tasks(&grid))
+        .min(nodes / NODES_PER_THREAD)
+        .max(1))
 }
 
 /// The model files `config` names, in the order vp, vs, rho, each once.
@@ -1011,6 +1079,32 @@ mod tests {
         count = 5
     "#;
 
+    /// The model view's colours: the shader's lookup in `lut("model")` (the entry nearest
+    /// (v - lo) / (hi - lo) of 255) is within a unit of rounding of what an inversion's
+    /// picture gives each value, which `colourModel` draws on the CPU.
+    #[test]
+    fn the_models_lookup_is_the_inversions_viridis() {
+        let table = lut("model").ok().unwrap();
+        assert_eq!(table.len(), 1024);
+        let (lo, hi) = (1500.0f32, 4500.0f32);
+        let values: Vec<f32> = (0..=600)
+            .map(|i| lo + (hi - lo) * i as f32 / 600.0)
+            .collect();
+        let mut frame = colour_model(values.clone(), values.len(), 1, lo, hi)
+            .ok()
+            .unwrap();
+        // One row of nodes stays one pixel high and is scaled up along its length only.
+        assert_eq!((frame.width(), frame.height()), (values.len(), 1));
+        let rgba = frame.take_rgba();
+        for (n, v) in values.iter().enumerate() {
+            let i = (((v - lo) / (hi - lo)) * 255.0).round() as usize;
+            for c in 0..3 {
+                let (a, b) = (table[4 * i + c] as i32, rgba[4 * n + c] as i32);
+                assert!((a - b).abs() <= 2, "{v}: channel {c} {a} against {b}");
+            }
+        }
+    }
+
     /// What the page colours itself (a section's values over its model's shade) is what the
     /// solver would have drawn, and the traces are the run's.
     #[test]
@@ -1027,6 +1121,8 @@ mod tests {
             let (w, h, clip) = (values.width(), values.height(), values.clip());
             assert_eq!((underlay.width(), underlay.height()), (w, h));
             assert_eq!(underlay.vp(), vec![2000.0; w * h]);
+            assert_eq!(underlay.vs(), vec![1000.0; w * h]);
+            assert_eq!(underlay.rho(), vec![2000.0; w * h]);
             let shade = underlay.shade();
             let mut coloured = colour_section(values.take_values(), w, h, &shade, clip / 2.0, map)
                 .ok()
@@ -1058,6 +1154,27 @@ mod tests {
     fn sets_up_and_steps() {
         let mut v = setup(CONFIG, &[]).unwrap();
         assert_eq!(v.advance(5, None).unwrap(), 5);
+    }
+
+    #[test]
+    fn small_runs_take_one_thread_and_larger_ones_as_many_as_they_have_tasks_for() {
+        let sized =
+            |points: &str| CONFIG.replace("points = [24, 20, 16]", &format!("points = [{points}]"));
+        // The 2D examples, and 3D grids up to tiny.toml's.
+        for points in ["101, 1, 67", "241, 1, 141", "41, 41, 31", "36, 32, 26"] {
+            assert_eq!(threads(&sized(points), 10).unwrap(), 1, "{points}");
+        }
+        // explosion.toml: 26 bands; tiny.toml's grid made 61 × 61 × 41: 16 bands, 9 threads'
+        // worth of nodes; a 2D grid of 1921 × 641: 41 blocks of 16 rows.
+        assert_eq!(threads(&sized("101, 101, 67"), 4).unwrap(), 4);
+        assert_eq!(threads(&sized("101, 101, 67"), 64).unwrap(), 26);
+        assert_eq!(threads(&sized("61, 61, 41"), 64).unwrap(), 9);
+        assert_eq!(threads(&sized("1921, 1, 641"), 10).unwrap(), 10);
+        assert_eq!(threads(&sized("1921, 1, 641"), 64).unwrap(), 41);
+        // A 2D grid 8 rows deep is one block; one core, one thread.
+        assert_eq!(threads(&sized("65536, 1, 8"), 10).unwrap(), 1);
+        assert_eq!(threads(&sized("101, 101, 67"), 1).unwrap(), 1);
+        assert!(threads("points = oops", 4).is_err());
     }
 
     #[test]

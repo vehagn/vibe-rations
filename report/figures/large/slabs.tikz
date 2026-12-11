@@ -1,0 +1,54 @@
+% A model split into three slabs along x, one a device, seen from above: each slab steps its
+% own nodes and keeps copies of its neighbours' nearest planes, which the neighbours send
+% after each half of the step. Below, one cut up close: the planes a stencil of half-length
+% L = 4 reads across it, as each slab holds them.
+\begin{tikzpicture}[x=1cm, y=1cm, >=Stealth,
+    lab/.style={font=\footnotesize, inner sep=1.5pt},
+    small/.style={font=\scriptsize, inner sep=1pt},
+    layer/.style={pattern=north east lines, pattern color=black!30},
+    halo/.style={fill=vrorange!35},
+    own/.style={fill=vrblue!12},
+    frame/.style={draw=black!70, line width=0.5pt}]
+  % The grid from above: absorbing layers all round, three slabs.
+  \fill[layer] (0,0) rectangle (12,2.4);
+  \fill[own] (0.35,0.35) rectangle (11.65,2.05);
+  % Each slab's copies of its neighbour's planes, drawn just past the cut.
+  \foreach \c in {4,8} {
+    \fill[halo] (\c,0.1) rectangle (\c+0.3,2.3);
+    \fill[halo] (\c-0.3,0.1) rectangle (\c,2.3);
+    \draw[black, line width=0.9pt] (\c,-0.1) -- (\c,2.5);
+  }
+  \draw[frame] (0,0) rectangle (12,2.4);
+  \foreach \x/\n in {2/0, 6/1, 10/2} \node[lab, align=center] at (\x,1.2) {device \n};
+  % The swaps.
+  \foreach \c in {4,8} {
+    \draw[<->, vrorange!85!black, line width=0.8pt] (\c-0.75,2.75) -- (\c+0.75,2.75);
+  }
+  \node[small, align=center, anchor=south] at (6,2.9)
+    {after the velocities' update: $v_x$, $v_y$, $v_z$;
+     after the stresses': $\sigma_{xx}$, $\sigma_{xy}$, $\sigma_{xz}$};
+  \node[small, anchor=north west] at (0,-0.15) {hatched: absorbing layers};
+  \node[small, anchor=north east] at (12,-0.15) {orange: copies of a neighbour's planes};
+  \draw[->, black!60] (0.2,-0.75) -- (1.2,-0.75) node[small, right] {$x$};
+  % One cut up close, as each slab holds it: plane j at x = 0.75 j, the cut between planes -1
+  % and 0. Slab 0 owns the derivative at the cut (j = -1/2), whose stencil reads planes -4 to
+  % 3: four of its own and copies of slab 1's first four. Slab 1's first derivative
+  % (j = 1/2) reads planes -3 to 4: copies of slab 0's last three and five of its own.
+  \begin{scope}[shift={(4.5,-2.2)}]
+    % \row{y}{first}{last}{first copy}{last copy}{derivative at}{label}
+    \newcommand{\row}[7]{%
+      \foreach \j in {#4,...,#5} \fill[halo] (0.75*\j-0.28,#1-0.35) rectangle (0.75*\j+0.28,#1+0.35);
+      \foreach \j in {#2,...,#3} \draw[black!55, line width=0.5pt] (0.75*\j,#1-0.35) -- (0.75*\j,#1+0.35);
+      \foreach \j in {#4,...,#5} \draw[black!55, line width=0.5pt] (0.75*\j,#1-0.35) -- (0.75*\j,#1+0.35);
+      \pgfmathsetmacro{\c}{0.75*#6}
+      \foreach \k in {-4,...,3} \fill[vrblue] ({\c+0.75*(\k+0.5)},#1) circle (2pt);
+      \draw[vrblue, line width=0.7pt] (\c,#1) circle (3.4pt);
+      \node[small, anchor=east] at (-4.1,#1) {#7};}
+    \row{0}{-5}{-1}{0}{3}{-0.5}{slab 0 holds}
+    \row{-1.1}{0}{4}{-3}{-1}{0.5}{slab 1 holds}
+    \draw[black, line width=0.9pt] (-0.375,-1.65) -- (-0.375,0.6) node[small, above] {cut};
+    \node[small, anchor=west, text width=4.4cm, align=left] at (3.6,-0.55)
+      {blue dots: the planes a derivative (ringed) reads at half-length $L = 4$; orange:
+       copies of the other slab's planes, $L$ one way and $L - 1$ the other};
+  \end{scope}
+\end{tikzpicture}

@@ -41,15 +41,32 @@ const threadHelpers = (page) => page.workers().filter((w) => /\/pkg-threads\/.*\
 /// How many cores the browser reports.
 const cores = (page) => page.evaluate(() => navigator.hardwareConcurrency);
 
-test("starts on every core when the page is cross-origin isolated", SLOW, (t) =>
+test("isolated, a small run takes one thread, and a large one a thread per task of its step, up to the cores", SLOW, (t) =>
   withPage("isolated", {}, async (page) => {
     await lib.waitReady(page, { timeout: 10_000 });
     assert.equal(await page.evaluate(() => self.crossOriginIsolated), true);
     const n = await cores(page);
-    assert.equal(await page.textContent("#stat-threads"), String(n));
-    // On one core the page runs the single-threaded build.
+    // The first example, the 2D explosion (6.8 thousand nodes), steps fastest on one thread:
+    // the single-threaded build, no helpers.
+    assert.equal(await page.textContent("#stat-threads"), n > 1 ? `1 of ${n}` : "1");
+    assert.deepEqual(threadHelpers(page), []);
     if (n < 2) return t.skip("one core: the threaded build isn't used");
+    // The 3D explosion, 101 × 101 × 67 nodes: 26 bands of rows, so every core up to 26, on a
+    // worker started again for it, which sets it up without saying it is ready first.
+    let mark = await lib.statusMark(page);
+    await page.selectOption("#example", "explosion.toml");
+    await lib.waitStatus(page, "Ready to run", { since: mark });
+    const want = Math.min(n, 26);
+    assert.equal(await page.textContent("#stat-threads"), want < n ? `${want} of ${n}` : `${want}`);
     assert.ok(threadHelpers(page).length > 0, "no worker runs the threaded build's helper");
+    assert.deepEqual(await page.evaluate((m) => window.__statuses.slice(m), mark), ["Setting up", "Ready to run"]);
+    // Back on one thread for the 2D example, its helpers gone with the worker before.
+    mark = await lib.statusMark(page);
+    await page.selectOption("#example", "explosion-2d.toml");
+    await lib.waitStatus(page, "Ready to run", { since: mark });
+    assert.equal(await page.textContent("#stat-threads"), `1 of ${n}`);
+    for (let i = 0; i < 50 && threadHelpers(page).length; i++) await lib.sleep(100);
+    assert.deepEqual(threadHelpers(page), []);
   }),
 );
 
@@ -184,6 +201,63 @@ test("a dark page draws in the dark map, and follows the scheme as it changes", 
     );
     assert.ok((await lib.meanLuminance(page, "#section")) > 0.65);
     assert.equal(await page.textContent("#status"), "Paused");
+  }),
+);
+
+/// Waits for the section's mean luminance to pass `above` or fall under `below`: a theme's
+/// change redraws it at the next picture.
+async function waitLuminance(page, { above = -1, below = 2 }) {
+  let luminance;
+  for (const end = Date.now() + 10_000; Date.now() < end; await lib.sleep(100)) {
+    luminance = await lib.meanLuminance(page, "#section");
+    if (luminance > above && luminance < below) return;
+  }
+  assert.fail(`the section's mean luminance stayed at ${luminance.toFixed(2)}`);
+}
+
+test("the theme switch puts the page in light or dark whatever the system says, and keeps it", SLOW, () =>
+  withPage("theme", { context: { colorScheme: "light" } }, async (page) => {
+    const theme = () => page.evaluate(() => document.documentElement.dataset.theme);
+    const background = () => page.evaluate(() => getComputedStyle(document.body).backgroundColor);
+    await lib.waitReady(page);
+    assert.equal(await page.inputValue("#theme"), "");
+    assert.equal(await theme(), "light");
+    const light = await background();
+    const mark = await lib.statusMark(page);
+    await page.click("#run");
+    await lib.waitStep(page, 100);
+    await page.click("#run");
+    await lib.waitStatus(page, "Paused", { since: mark });
+    await waitLuminance(page, { above: 0.65 });
+
+    // Dark on a light system: the page's colours and the paused picture's map.
+    await page.selectOption("#theme", "dark");
+    assert.equal(await theme(), "dark");
+    assert.notEqual(await background(), light);
+    await waitLuminance(page, { below: 0.35 });
+    assert.equal((await page.$$eval("#key li", (items) => items.map((i) => i.textContent)))[2], "lighter band: absorbing layers");
+    assert.equal(await page.textContent("#status"), "Paused");
+    // The system's change doesn't undo a choice, and the next visit keeps it, dark from the
+    // start (theme.js, before the page paints).
+    await page.emulateMedia({ colorScheme: "dark" });
+    await page.emulateMedia({ colorScheme: "light" });
+    await lib.sleep(300);
+    assert.equal(await theme(), "dark");
+    await page.reload();
+    assert.equal(await theme(), "dark");
+    await lib.waitReady(page);
+    assert.equal(await page.inputValue("#theme"), "dark");
+
+    // Light on a dark system, then back to the system's.
+    await page.emulateMedia({ colorScheme: "dark" });
+    await page.selectOption("#theme", "light");
+    assert.equal(await theme(), "light");
+    assert.equal(await background(), light);
+    await page.selectOption("#theme", "");
+    assert.equal(await theme(), "dark");
+    assert.equal(await page.evaluate(() => localStorage.getItem("vibe-rations.theme")), null);
+    await page.emulateMedia({ colorScheme: "light" });
+    await lib.waitUntil(page, "the system's light theme", () => document.documentElement.dataset.theme === "light");
   }),
 );
 

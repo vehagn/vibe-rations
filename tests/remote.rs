@@ -2080,7 +2080,13 @@ fn values_come_as_the_runs_own_floats() {
     assert_eq!(shape, [underlay.width, underlay.height]);
     assert_eq!(
         model,
-        [underlay.shade.clone(), underlay.vp.clone()].concat()
+        [
+            underlay.shade.clone(),
+            underlay.vp.clone(),
+            underlay.vs.clone(),
+            underlay.rho.clone()
+        ]
+        .concat()
     );
     let (receivers, samples, recorded, traces) = here.traces("vz").unwrap();
     let (code, _, counts, _, all) = get("gather?component=vz&format=f32");
