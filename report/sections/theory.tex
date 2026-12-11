@@ -1040,77 +1040,7 @@ each node, $\sum_t\lvert\vect v\rvert^2$. It is a rough stand-in for the diagona
 Gauss--Newton Hessian and corrects for the survey lighting the model unevenly
 \citep{shin2001}. Whether the exact Hessian adds information which these approximations
 miss, and at what cost, is an open question. The products of \cref{sec:numerics:hessian}
-are our tool for examining it.
-
-We postulate that we can use the extra information provided by the Hessian to draw better
-conclusions about parameter crosstalk, and give error estimates on the inversion.
-
-\Cref{fig:theory:steps} gives a first look, with one step each from the start of
-\cref{fig:theory:contributions}. The first step of L-BFGS goes down the preconditioned
-gradient, scaled by a line search, and leaves
-\valqty[round-mode=places,round-precision=0]{theory/contributions/step_gradient_misfit_percent}{\percent} of
-the misfit. A truncated Gauss--Newton step of \val{theory/contributions/products} products leaves
-\valqty[round-mode=places,round-precision=1]{theory/contributions/step_gauss_newton_misfit_percent}{\percent},
-and a truncated full Newton step of as many products
-\valqty[round-mode=places,round-precision=1]{theory/contributions/step_full_misfit_percent}{\percent}.
-
-Both Newton steps outline the disc's top and bottom, with changes of up to
-\valqty[round-mode=places,round-precision=1]{theory/contributions/step_percent}{\percent}
-against the disc's
-\valqty[round-mode=places,round-precision=0]{theory/contributions/true_vs_percent}{\percent}.
-Neither recovers its middle, which a survey from above sees poorly. The second-order part changes
-the step little here, as \cref{fig:theory:contributions} suggests. Note that each Newton
-step costs \val{theory/contributions/products} Hessian products more than the step down the gradient.
-\Cref{sec:hessian} compares the three at equal work.
-
-\begin{figure}[htbp]
-  \centering
-  \begin{tikzpicture}
-    \begin{groupplot}[
-        group style={group size=3 by 1, horizontal sep=0.6em,
-          x descriptions at=edge bottom, y descriptions at=edge left},
-        xz section, width=0.35\linewidth,
-        xmin=\val{theory/contributions/x_min}, xmax=\val{theory/contributions/x_max},
-        ymin=\val{theory/contributions/z_min}, ymax=\val{theory/contributions/z_max},
-        xtick={500,1000,1500}, ytick={400,800},
-        tick label style={font=\scriptsize}, label style={font=\footnotesize},
-        title style={font=\footnotesize, align=center},
-        colormap name=viridis,
-        point meta min=-\val{theory/contributions/step_percent},
-        point meta max=\val{theory/contributions/step_percent},
-      ]
-      \newcommand{\steppanel}[2]{%
-        \nextgroupplot[#2]
-        \addplot graphics[xmin=\val{theory/contributions/x_min},
-          xmax=\val{theory/contributions/x_max}, ymin=\val{theory/contributions/z_min},
-          ymax=\val{theory/contributions/z_max}] {\data/theory/contributions/step_#1.png};
-        \draw[white, line width=0.5pt]
-          (axis cs:\val{theory/contributions/disc_x},\val{theory/contributions/disc_z})
-          circle [radius=\val{theory/contributions/disc_radius}];
-      }
-      \steppanel{gradient}{title={Gradient alone (L-BFGS)\\misfit
-        \valqty[round-mode=places,round-precision=0]%
-        {theory/contributions/step_gradient_misfit_percent}{\percent}}}
-      \steppanel{gauss_newton}{title={Gauss--Newton\\misfit
-        \valqty[round-mode=places,round-precision=0]%
-        {theory/contributions/step_gauss_newton_misfit_percent}{\percent}}}
-      \steppanel{full}{title={Full Hessian\\misfit
-        \valqty[round-mode=places,round-precision=0]%
-        {theory/contributions/step_full_misfit_percent}{\percent}},
-        colorbar, colorbar style={width=2mm, y dir=normal, tick label style={font=\scriptsize},
-          ylabel={Change of $\vs$ (\%)}}}
-    \end{groupplot}
-  \end{tikzpicture}
-  \caption{One model update each from the homogeneous start of
-    \cref{fig:theory:contributions}, as the change of $\vs$, on one scale. Left is the first
-    step of L-BFGS, the preconditioned gradient scaled by a line search. Middle and right are
-    truncated Newton steps on the Gauss--Newton and on the full Hessian, of at most
-    \val{theory/contributions/products} conjugate-gradient products each. The titles give the misfit after the
-    step against the start's. The circle is the true disc, where $\vs$ is
-    \valqty[round-mode=places,round-precision=0]{theory/contributions/true_vs_percent}{\percent} lower.
-    \source{theory/contributions}}
-  \label{fig:theory:steps}
-\end{figure}
+are our tool for examining it, and \cref{sec:hessian} takes the question up.
 
 \subsection{Requirements on the numerics}
 \label{sec:theory:asks}
@@ -1141,4 +1071,6 @@ gradient built from it is then not the gradient of the misfit which the optimise
 We therefore take the route of \emph{discretise, then differentiate}. The scheme of
 \cref{sec:numerics} is fixed first, and we derive its adjoint, gradient, and Hessian
 products from the discrete equations. The last three requirements then hold to round-off by
-construction, and all of the approximation is in the first.
+construction, and all of the approximation is in the first. \Cref{sec:verification} measures that
+approximation against analytic solutions, and \cref{sec:inversion-checks} checks the other
+three.

@@ -1,0 +1,45 @@
+{
+  "experiment": "benchmarks/loh1-model",
+  "title": "LOH.1's model and survey",
+  "tier": "quick",
+  "commit": "2160e4b0be4d9c1a26a18558053b2ccc26a675a9",
+  "commit_date": "2026-12-08T22:03:52Z",
+  "dirty": [],
+  "sources": {
+    "report/experiments/benchmarks/loh1-model.py": "82ad207d882683d15bca7096a475c77380b8a329",
+    "report/experiments/benchmarks/loh1-model.toml": "3dec55ca3242a760b1f0ebfb5436273db2ea3561",
+    "examples/loh1.toml": "58648f0863aa1611cc57a78c4194f2f4d4a888ac",
+    "report/reportlib": "33025e56347e91e721448b667d40a67e87b3cabf"
+  },
+  "date": "2026-12-08T22:08:08Z",
+  "machine": {
+    "label": "gauss",
+    "cpu": "Intel(R) Xeon(R) CPU E5-1650 v3 @ 3.50GHz",
+    "architecture": "x86_64",
+    "threads": 12,
+    "memory_gib": 62.7,
+    "system": "Linux 6.12.117+deb13-amd64"
+  },
+  "toolchain": "rustc 1.99.1 (58cf8f9c3 2026-10-13)",
+  "commands": [
+    {
+      "run": "python3 report/experiments/benchmarks/loh1-model.py report/data/benchmarks/loh1-model",
+      "seconds": 0.1
+    }
+  ],
+  "seconds": 0.1,
+  "files": {
+    "loh1_vs.png": {
+      "bytes": 327,
+      "sha256": "e60a0aa24dc24e5626b56f5d3bd4e0f41246c99705a79337dde895f2540a29da"
+    },
+    "stations.csv": {
+      "bytes": 75,
+      "sha256": "293ed057f245c0c2eca229decb35fe1b875018fce9705ad1fea49afaa7661455"
+    },
+    "values.json": {
+      "bytes": 572,
+      "sha256": "f0bd1e067a24d84a031bec543cdbb16755446fb13fce528579480d7d05b1898e"
+    }
+  }
+}

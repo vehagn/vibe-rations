@@ -26,8 +26,12 @@ python3 report/report.py pdf
 report/
   main.tex               the document: \input of the preamble and of each section
   preamble.tex           packages, styles and the shared macros (colours.tex: the palette)
-  sections/<section>.tex abstract, intro, usage, theory, numerics, verification, benchmarks,
-                         hessian, conclusion, reproducibility: one file each, one owner each
+  sections/<section>.tex abstract, intro, theory, numerics, large, verification,
+                         inversion-checks, benchmarks, hessian, error-bars, conclusion,
+                         ai-use, and the appendices usage and reproducibility: one file
+                         each, one owner each
+                         (inversion-checks and error-bars quote experiments of verification
+                         and hessian, the sections they were split from)
   figures/<section>/     hand-made figures: TikZ files and static pictures
   experiments/<section>/<name>.toml   an experiment: its title, tier and commands; what it
                          needs sits beside it under the same name: scripts (<name>.py) and
@@ -36,6 +40,8 @@ report/
                          (CSV, JSON, a little PNG), and provenance.json
   reportlib/             what the scripts share: .npy reader, CSV, values.json and PNG writers
   report.py              the generator: list, run, render, pdf, check
+  checked-changes.toml   changes of the code checked to leave every result as it was, so
+                         data made before one stay current (the appendix says when)
   build/                 git-ignored: raw run outputs (raw/), what LaTeX reads from the
                          generator (gen/), LaTeX's own files (latex/), the PDF
 ```

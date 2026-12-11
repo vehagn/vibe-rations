@@ -1,0 +1,20 @@
+# LOH.1 against a second reference, computed by Axitra (examples/loh1/axitra.sh), a
+# discrete-wavenumber code for flat layers: the organisers' reference, SW4 and this solver
+# measured against it, the solver at all ten stations. It reads the committed traces of
+# benchmarks/loh1, loh1-fine, loh1-sw4 and loh1-sw4-fine, so it goes stale when they change.
+# Axitra runs three cases in a few seconds, and the comparison takes about half a minute.
+
+title = "LOH.1 against a second reference (Axitra)"
+tier = "quick"
+needs = "git, make and gfortran, and the network once for Axitra (about 1 MB, examples/loh1/axitra.sh)"
+solver = false
+depends = ["examples/loh1/axitra.sh", "report/experiments/benchmarks/loh1-axitra.py", "report/data/benchmarks/loh1/traces.csv", "report/data/benchmarks/loh1/stations.csv", "report/data/benchmarks/loh1-fine/traces.csv", "report/data/benchmarks/loh1-fine/stations.csv", "report/data/benchmarks/loh1-sw4/traces.csv", "report/data/benchmarks/loh1-sw4-fine/traces.csv", "report/reportlib"]
+
+[[command]]
+run = "examples/loh1/axitra.sh"
+
+[[command]]
+run = "python3 report/experiments/benchmarks/loh1-axitra.py run {raw}"
+
+[[command]]
+run = "python3 report/experiments/benchmarks/loh1-axitra.py reduce report/data/benchmarks {raw} {data}"

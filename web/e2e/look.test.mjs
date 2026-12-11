@@ -491,6 +491,61 @@ test("on a laptop's screen the gather is on the first screen, beside the section
   }
 });
 
+test("beside a laptop's controls the pictures stay in view as they scroll; a sphere too wide for its row is a card", SLOW, async () => {
+  const sphere = tiny.replace(
+    "[[source]]",
+    "[[model.sphere]]\ncenter = [200.0, 200.0, 180.0]\nradius = 40.0\nvp = 2400.0\nvs = 1380.0\nrho = 2100.0\n\n[[source]]",
+  );
+  const NAMES = ["x (m)", "y (m)", "z (m)", "radius (m)", "vp (m/s)", "vs (m/s)", "ρ (kg/m³)", "none"];
+  for (const viewport of [
+    { width: 1280, height: 900 },
+    { width: 1920, height: 1080 },
+    { width: 390, height: 844 },
+  ]) {
+    await withPage(`sidebar-${viewport.width}`, { viewport }, async (page) => {
+      const at = `at ${viewport.width} × ${viewport.height}`;
+      await lib.waitReady(page);
+      const mark = await lib.statusMark(page);
+      await lib.applyConfig(page, sphere);
+      await lib.waitStatus(page, "Ready to run", { since: mark });
+      await page.evaluate(() => document.querySelector("#spheres").scrollIntoView({ block: "center" }));
+      await lib.sleep(100);
+      // A sphere: its seven numbers in two rows of four cells, each under its name, and wide
+      // enough for four digits (a row of seven in the sidebar left 33 px each: "20" of 200).
+      const cells = await page.$$eval("#spheres tbody td", (tds) =>
+        tds.map((td) => {
+          const input = td.querySelector("input")?.getBoundingClientRect();
+          return { name: getComputedStyle(td, "::before").content.replace(/^"|"$/g, ""), width: input?.width, top: Math.round(td.getBoundingClientRect().top) };
+        }),
+      );
+      assert.deepEqual(
+        cells.map((c) => c.name),
+        NAMES,
+        `the sphere's cells are named ${JSON.stringify(cells.map((c) => c.name))} ${at}`,
+      );
+      for (const c of cells.slice(0, 7)) assert.ok(c.width >= 56, `${c.name}'s field is ${c.width} px wide ${at}`);
+      assert.equal(new Set(cells.map((c) => c.top)).size, 2, `the sphere's cells are on rows ${JSON.stringify(cells.map((c) => c.top))} ${at}`);
+      const views = await page.$eval("#views", (v) => ({ position: getComputedStyle(v).position, top: v.getBoundingClientRect().top }));
+      if (viewport.width < 861) {
+        // A phone has the pictures first and the controls under them: nothing beside them.
+        assert.equal(views.position, "static", at);
+        return;
+      }
+      // The sphere's fields are far down the controls, and the pictures still in view.
+      const section = await page.$eval("#section", (c) => c.getBoundingClientRect().toJSON());
+      assert.ok((await page.evaluate(() => scrollY)) > 300, `the page didn't scroll ${at}`);
+      assert.ok(section.top >= 0 && section.bottom <= viewport.height, `the section is at ${section.top}–${section.bottom} ${at}`);
+      if (viewport.width >= 1600) assert.equal((await box(page, "aside")).width, 400, at);
+      // Taller than the window (an inversion and a trace under them, say), they scroll with
+      // the page, so their foot can be reached.
+      await page.evaluate(() => document.querySelector("#views").append(Object.assign(document.createElement("div"), { id: "tall", style: "height: 2000px" })));
+      await lib.waitUntil(page, "the pictures scrolling", () => getComputedStyle(document.querySelector("#views")).position === "static");
+      await page.evaluate(() => document.querySelector("#tall").remove());
+      await lib.waitUntil(page, "the pictures staying", () => getComputedStyle(document.querySelector("#views")).position === "sticky");
+    });
+  }
+});
+
 test("a 2D run is 2D everywhere: one plane said, not offered, and the inversion's scale ticked", SLOW, () =>
   withPage("2d-everywhere", {}, async (page) => {
     await lib.waitReady(page);

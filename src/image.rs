@@ -149,6 +149,16 @@ fn through(t: f32, a: [u8; 3], b: [u8; 3], c: [u8; 3]) -> [u8; 3] {
     std::array::from_fn(|k| (from[k] as f32 + (to[k] as f32 - from[k] as f32) * f).round() as u8)
 }
 
+/// The sequential scale's 256 colours, entry i that of i / 255: a model's colours for a page
+/// that colours values itself, whose lookup turns (v - lo) / (hi - lo) into round(255 t).
+pub fn sequential_lut() -> &'static [[u8; 3]; 256] {
+    use std::sync::OnceLock;
+    static TABLE: OnceLock<[[u8; 3]; 256]> = OnceLock::new();
+    TABLE.get_or_init(|| {
+        std::array::from_fn(|i| sequential(i as f32 / 255.0).map(|c| (c * 255.0).round() as u8))
+    })
+}
+
 /// Values from `lo` (dark) to `hi` (light), RGBA; beyond them the ends' colours.
 pub fn sequential_rgba(values: &[f32], lo: f32, hi: f32) -> Vec<u8> {
     let span = if hi > lo { hi - lo } else { 1.0 };

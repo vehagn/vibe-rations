@@ -2,19 +2,19 @@
   "experiment": "verification/dispersion",
   "title": "Measured phase velocities against the scheme's dispersion relation",
   "tier": "study",
-  "commit": "9ddd73e97dafdff2e4d4181f266e78cc9a9bcd83",
-  "commit_date": "2026-12-05T05:34:39+01:00",
+  "commit": "851e82ba70c11f6cb01ad3b70ab65d3c79b98faa",
+  "commit_date": "2026-12-08T22:13:57Z",
   "dirty": [],
   "sources": {
-    "src": "31b15eb1ef9df0ae6ad8f2a1042b7ef014d70e04",
-    "Cargo.toml": "4999ecbdc9f0eeb6dcac0f520f43b674fa1638a1",
+    "src": "65dfce8050e2c3e2a2ee1c7d4735f98debd7d6e1",
+    "Cargo.toml": "307e23b4093af45778f8ba69e33869396e5109b1",
     "Cargo.lock": "8ec51d1243e77ce8abcd16b1e3cc085655bd8f4e",
     "rust-toolchain.toml": "16b999867609bbdf6a9de66fae29f9460fc9ec8b",
-    "report/experiments/verification/dispersion.toml": "484291effdbd258b52018e23d0c24695dd75e574",
-    "tests/verification.rs": "795cb1836f6575617c98124a5b997629498b534e",
-    "tests/common": "6fb0a911d5c7ed727a3ad4a295a56863a236464d"
+    "report/experiments/verification/dispersion.toml": "b4967e75bc07d1a77b69cdb90b675e309d3ef6db",
+    "studies/verification.rs": "f33382d3eafc8695e2ce4c89f4105b53348b0d6c",
+    "tests/common": "33a09c644d669345a5c6242af9fa30ed38b4586e"
   },
-  "date": "2026-12-05T05:27:56Z",
+  "date": "2026-12-08T23:40:23Z",
   "machine": {
     "label": "gauss",
     "cpu": "Intel(R) Xeon(R) CPU E5-1650 v3 @ 3.50GHz",
@@ -27,10 +27,10 @@
   "commands": [
     {
       "run": "cargo test --release --test verification dispersion -- --ignored --exact --nocapture --test-threads 1",
-      "seconds": 45.0
+      "seconds": 25.3
     }
   ],
-  "seconds": 45.0,
+  "seconds": 25.3,
   "files": {
     "dispersion-order-2.csv": {
       "bytes": 3729,
