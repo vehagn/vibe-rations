@@ -595,7 +595,8 @@ with four times the shots and receivers.
     \addplot[wells edges] table[x expr=\coordindex, y=target_#1] {\data/hessian/disk-edges/edges_#2_lbfgs.csv};}
   \begin{tikzpicture}
     \begin{groupplot}[
-        group style={group size=3 by 2, horizontal sep=1.1cm, vertical sep=1.6cm},
+        group style={group size=3 by 2, horizontal sep=1.1cm, vertical sep=1.6cm,
+          x descriptions at=edge bottom},
         width=0.34\linewidth, height=0.3\linewidth,
         xmin=0, xmax=200, xtick={0,50,...,200}, ymin=0,
         xlabel={Iteration}, tick label style={font=\scriptsize},
