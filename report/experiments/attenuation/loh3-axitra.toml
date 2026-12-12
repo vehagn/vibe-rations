@@ -1,0 +1,17 @@
+# LOH.3 against a second reference, computed by Axitra (examples/loh1/axitra.sh), a
+# discrete-wavenumber code for flat layers that takes a constant Q as the test defines it:
+# the organisers' reference and this solver's runs measured against it at the station 10 km
+# out. It reads the committed traces of attenuation/loh3 and loh3-fine, so it goes stale
+# when they change. Axitra's run and the comparison take about ten seconds.
+
+title = "LOH.3 against a second reference (Axitra)"
+tier = "quick"
+needs = "git, make and gfortran, and the network once for Axitra (about 1 MB, examples/loh1/axitra.sh)"
+solver = false
+depends = ["examples/loh1/axitra.sh", "examples/loh3/compare.py", "report/experiments/attenuation/loh3-axitra.py", "report/experiments/benchmarks/loh1.py", "report/data/attenuation/loh3/traces.csv", "report/data/attenuation/loh3/grids.csv", "report/data/attenuation/loh3/values.json", "report/data/attenuation/loh3-fine/traces.csv", "report/data/attenuation/loh3-fine/grids.csv", "report/reportlib"]
+
+[[command]]
+run = "examples/loh1/axitra.sh"
+
+[[command]]
+run = "python3 report/experiments/attenuation/loh3-axitra.py report/data/attenuation {data}"

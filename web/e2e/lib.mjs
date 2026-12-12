@@ -220,6 +220,26 @@ export function meanLuminance(page, selector) {
   });
 }
 
+/// The luminance of the lightest hundredth of a canvas's middle, which tells a light map from
+/// a dark one whichever step a run was paused on: a light picture is near white where the
+/// wave crosses zero (0.82 at least over the first example's run), and a dark one's lightest
+/// are its peaks (0.39 at most). The mean doesn't: a light picture's falls from 0.91 to 0.36
+/// as the wave fills it, and is above 0.65 only before step 192 of 927 and from 754, so a
+/// pause that a busy machine lands late failed a check of it.
+export function lightestLuminance(page, selector) {
+  return page.$eval(selector, (canvas) => {
+    const [w, h] = [Math.round(canvas.width / 2), Math.round(canvas.height / 2)];
+    const { data } = canvas.getContext("2d").getImageData(Math.round(w / 2), Math.round(h / 2), w, h);
+    const linear = (c) => ((c /= 255) <= 0.03928 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4);
+    const luminance = new Float32Array(data.length / 4);
+    for (let i = 0; i < data.length; i += 4) {
+      luminance[i / 4] = 0.2126 * linear(data[i]) + 0.7152 * linear(data[i + 1]) + 0.0722 * linear(data[i + 2]);
+    }
+    luminance.sort();
+    return luminance[Math.floor(0.99 * (luminance.length - 1))];
+  });
+}
+
 /// Puts a configuration in the editor (Settings tab) and applies it.
 export async function applyConfig(page, toml) {
   await page.click("#tab-settings");

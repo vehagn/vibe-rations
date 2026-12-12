@@ -107,6 +107,11 @@ path = "studies/reconstruction.rs"
 test = false
 
 [[test]]
+name = "report_attenuation"
+path = "studies/report_attenuation.rs"
+test = false
+
+[[test]]
 name = "report_contributions"
 path = "studies/report_contributions.rs"
 test = false

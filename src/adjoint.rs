@@ -71,6 +71,7 @@ impl Adjoint {
     /// the solver recorded it. For a misfit of un-warped traces (time dispersion removed),
     /// pass them through [`Simulation::recorded_residuals`] first.
     pub fn new(sim: &Simulation, residuals: Vec<Vec<f32>>) -> Result<Self> {
+        sim.solver.refuse_attenuation("the adjoint run")?;
         let r = &sim.receivers;
         ensure!(
             residuals.len() == r.components.len(),

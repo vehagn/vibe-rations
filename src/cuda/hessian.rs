@@ -25,6 +25,7 @@ use crate::solver::State;
 /// for the model change `change`, to first order. `sim` ends as [`super::run`] leaves it,
 /// its traces finished.
 pub fn born<D: Device>(sim: &mut Simulation, change: &Change, device: D) -> Result<Born> {
+    sim.solver.refuse_attenuation("the Born run")?;
     let device = Shared::new(device);
     let material = material_change(sim, change)?;
     let (mut runs, mut receivers) = Scattering::new(&device, sim, &material)?;
@@ -61,6 +62,7 @@ pub fn hessian_product<D: Device>(
     checkpoint_every: Option<usize>,
     device: D,
 ) -> Result<Product> {
+    sim.solver.refuse_attenuation("the Hessian")?;
     ensure!(
         device.doubles(),
         "{} has no double precision, in which a gradient's correlations are summed: it steps \

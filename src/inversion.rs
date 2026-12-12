@@ -763,6 +763,9 @@ impl Inversion {
             cfg.sources.len()
         );
         let stages = check_settings(settings, cfg.sources.len())?;
+        if start.loss.is_some() {
+            return Err(crate::attenuation::refused("an inversion"));
+        }
 
         let (fixed, first) = fixed_operator(cfg, &start)?;
         let dt = first.solver.dt();
