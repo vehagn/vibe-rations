@@ -8,8 +8,8 @@ In a smooth medium the solver reproduces closed-form solutions to within
 \vpct{full-space/explosion_percent_most}, and the identities which an inversion rests on
 hold to round-off. It is least accurate at a free surface and at interfaces. This section
 gathers what follows from the results of
-\cref{sec:verification,sec:inversion-checks,sec:benchmarks,sec:hessian,sec:error-bars}, and
-what limits them. It adds no result of its own.
+\cref{sec:verification,sec:inversion-checks,sec:benchmarks,sec:attenuation,sec:hessian,sec:error-bars},
+and what limits them. It adds no result of its own.
 
 Four things follow for full waveform inversion. The first is that the gradient is that of
 the simulation. The adjoint run is the transpose of the forward run to
@@ -79,9 +79,18 @@ stencil. On the coarsest grid of \cref{sec:verification:interface}, a reflected 
 misfits by \vpct{interface/S_band_limited_reflected_percent}, and the error falls at
 second order.
 
-The comparison with published work is narrower than we would like. LOH.1 is its one test
-with an independent reference, and the solver's traces tend to a limit a few per cent from
-that reference (\cref{sec:benchmarks:loh1}). A second reference, computed with Axitra,
+A medium that attenuates is as exact as the elastic one where a closed form can tell. In
+a full space with $Q$ the solver's misfit stays at
+\valqty[round-mode=figures,round-precision=2,exponent-mode=fixed,fixed-exponent=0]{attenuation/full-space/explosion_percent_most}{\percent}
+(\cref{sec:attenuation:closed-forms}). The two references of LOH.3 differ by
+\valqty[round-mode=places,round-precision=1]{attenuation/loh3-axitra/file_em_mean}{\percent}
+in their envelopes, though. That is more than the solver differs from the nearer one, and we have
+not settled which is right (\cref{sec:attenuation:loh3}). An inversion also cannot use the
+medium yet, since only forward runs attenuate (\cref{sec:attenuation:limits}).
+
+The comparison with published work is narrower than we would like. LOH.1 and LOH.3 are its
+only tests with an independent reference, and the solver's traces for LOH.1 tend to a limit
+a few per cent from that reference (\cref{sec:benchmarks:loh1}). A second reference, computed with Axitra,
 shows that the organisers' reference is \lohax{peer_deficit_mean}\% too small on average,
 and a second code, SW4, converges to it (\cref{sec:benchmarks:loh1-codes}). The solver does
 too once an error of first order, most likely the free surface's, is allowed for, though we
@@ -97,8 +106,8 @@ models only local estimates are affordable.
 Lastly, the checks leave gaps, which \cref{sec:inversion-checks:limits} lists. No closed form
 covers a heterogeneous 3D model. We have measured neither the error of an interface which
 dips nor that of a fluid over a solid. The solver models neither anisotropy nor
-topography, and its attenuation is newer than this report, so the report says nothing
-about them.
+topography, so the report says nothing about them.
 
-What remains follows from these caveats: the free surface, LOH.1's error of first order,
-Marmousi2 on a hard seabed, and the Hessian on more surveys and larger models.
+What remains follows from these caveats. It is the free surface, LOH.1's error of first
+order, gradients in a medium that attenuates, Marmousi2 on a hard seabed, and the Hessian on
+more surveys and larger models.

@@ -44,7 +44,8 @@ grid grows, and how the work spreads over several devices.
 We then measure how right the solver is. \Cref{sec:verification} compares whole simulations
 with closed-form solutions. \Cref{sec:inversion-checks} checks the properties an inversion
 depends on, e.g.\ reciprocity, the gradients, and the same results on a GPU.
-\Cref{sec:benchmarks} places the solver beside published work.
+\Cref{sec:benchmarks} places the solver beside published work. \Cref{sec:attenuation} adds
+a medium which attenuates to the forward runs, and tests it in the same two ways.
 
 Next, we put the solver to use on a question of its own, namely whether the Hessian adds
 information to an inversion, and what. On a disk, steps on the exact Hessian give no better
@@ -68,9 +69,10 @@ lists the commands of every experiment, and marks those made from code that has 
 since. Rebuilding the report after a change to the solver therefore shows what the change
 did to the solver's accuracy, as a difference of numbers.
 
-Note that the report covers an isotropic elastic medium under a flat free surface. The
-solver has neither anisotropy nor topography. It can also step a medium which attenuates,
-in forward runs only, which is newer than this report and not covered by it.
+Note that the solver models an isotropic medium under a flat free surface. It has neither
+anisotropy nor topography. Its medium may attenuate, though in forward runs only
+(\cref{sec:attenuation}). The adjoint run, the gradients, and the Hessian are those of the
+elastic medium.
 
 \Cref{tab:intro:results} gathers the main results, each beside the section which arrives
 at it.
@@ -132,6 +134,25 @@ at it.
       those of a second code, SW4 &
       \lohpct{loh1-codes/h25_excess_mean} and \lohpct{loh1-codes/m25_excess_mean} &
       \ref{sec:benchmarks:loh1-codes}\\
+    \addlinespace
+    \multicolumn{3}{@{}l}{\emph{A medium that attenuates}}\\
+    Misfit of an explosion and of a point force in a full space with $Q_p = 50$ and
+      $Q_s = 25$ &
+      up to \valqty[round-mode=figures,round-precision=2,exponent-mode=fixed,fixed-exponent=0]{attenuation/full-space/explosion_percent_most}{\percent}
+      and
+      \valqty[round-mode=figures,round-precision=2,exponent-mode=fixed,fixed-exponent=0]{attenuation/full-space/force_percent_most}{\percent}
+      & \ref{sec:attenuation:closed-forms}\\
+    Misfits to a second reference of LOH.3, which is LOH.1 with attenuation, on a
+      \qty{50}{m} grid &
+      \valqty[round-mode=places,round-precision=1]{attenuation/loh3-axitra/h50_em_mean}{\percent}
+      and
+      \valqty[round-mode=places,round-precision=1]{attenuation/loh3-axitra/h50_pm_mean}{\percent}
+      & \ref{sec:attenuation:loh3}\\
+    Time of a node's update with three mechanisms, against the elastic update's, on the
+      CPU and on a GPU &
+      \valnum[round-mode=places,round-precision=2]{attenuation/cards/cpu_times} and
+      \valnum[round-mode=places,round-precision=2]{attenuation/cards/cuda_times} times &
+      \ref{sec:attenuation:cost}\\
     \addlinespace
     \multicolumn{3}{@{}l}{\emph{What the Hessian adds}}\\
     Error in $\vs$ on a disk at a contrast of 20\%, seen from every side, after the same
