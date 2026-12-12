@@ -7252,6 +7252,74 @@ LOH.1's against the same code, where the free surface is the likely cause. With 
 grid's L2 misfit is below LOH.1's against Axitra (11.4, 9.3 and 8.7%): the waves trapped in
 the layer, where the grid errs most, are the ones attenuation takes most of.
 
+*In the report* (2026-12-12; its section "A medium that attenuates",
+`report/sections/attenuation.tex`, and the experiments `attenuation/*`). The maintainer
+asked for attenuation in the report, so the checks above became experiments with committed
+data, and four of them measure more than the entry above has.
+
+LOH.3 on five grids (`attenuation/loh3`, `loh3-fine`, `loh3-axitra`), three mechanisms
+unless said, against Axitra at the station 10 km out, in %, radial, transverse and vertical:
+
+| spacing | nodes | L2 | envelope | phase |
+|---|---|---|---|---|
+| 100 m | 0.87 M | 21.43, 13.72, 13.31 | 6.42, 2.66, 3.37 | 3.56, 2.90, 2.43 |
+| 66.7 m | 2.90 M | 12.50, 8.73, 8.42 | 3.50, 1.84, 2.28 | 2.14, 1.86, 1.57 |
+| 50 m | 6.84 M | 8.85, 6.56, 6.28 | 2.45, 1.58, 1.83 | 1.55, 1.40, 1.22 |
+| 50 m, five mechanisms | 6.84 M | 8.00, 5.72, 5.67 | 2.09, 1.15, 1.60 | 1.44, 1.18, 1.00 |
+| 33.3 m | 22.9 M | 5.93, 4.74, 4.44 | 1.70, 1.43, 1.46 | 1.06, 1.01, 0.92 |
+| 25 m | 54.2 M | 4.73, 3.95, 3.64 | 1.45, 1.38, 1.31 | 0.85, 0.84, 0.80 |
+
+The L2 misfit falls as the spacing to the powers 1.09, 0.90 and 0.94, fitted over the five
+grids: first order down to 25 m, as LOH.1's against the same code. The envelope misfit
+doesn't follow: below 50 m it stalls at 1.3–1.5%, and five mechanisms on the 50 m grid
+already have 1.15% for the transverse part, which points at the three-mechanism medium's
+5% in $Q$ rather than at the grid. The organisers' file is 3.80, 4.14 and 4.12% (L2) from
+Axitra's and 0.967, 0.962 and 0.962 of it in amplitude by a least-squares fit. The 33.3 and
+25 m runs took 1075 s and 3268 s on gauss's twelve threads (4.20 and 9.72 GiB), the others
+26 s, 125 s, 355 s and 476 s on four cloud cores.
+
+With the test's own source (`attenuation/loh3-narrow`: a spread of 0.05 s, where the example
+has LOH.1's 0.06 s) and against the organisers' file, as the published numbers are: on a
+100 m grid the envelope misfits are 9.9, 5.9 and 6.4% (mean 7.4) and the phase misfits 4.6,
+3.4 and 3.2% (mean 3.7); on 50 m the means are 5.4 and 1.9%, the envelope's mostly the 4%
+between the two references. The four codes of [@kristekova2006] have 16–32% and 9–24% on
+this test, three of them on 100 m grids; their band and filters couldn't be checked, as for
+LOH.1.
+
+The cost on one machine (`attenuation/cards`: gauss's twelve threads and its GTX 1080,
+LOH.1 and LOH.3 on the same 6.8 M nodes, in Mcells/s while stepping):
+
+| | LOH.1, elastic | LOH.3, three mechanisms | time for a cell update |
+|---|---|---|---|
+| CPU | 166 | 99 | 1.68 times |
+| card, CUDA | 675 | 410 | 1.65 |
+| card, OpenCL | 662 | 395 | 1.68 |
+
+So the CPU's 2.0 times above ($120^3$ nodes on four cloud cores) isn't general: on gauss
+the CPU pays what the card pays. The memory is 2.01 times the elastic run's on the CPU and
+1.95 on the card, and LOH.3 takes 3415 steps where LOH.1 takes 3391, since its time step
+follows the unrelaxed speeds. Every file of the three GPU runs by both routes is the CPU's
+but `run.json` (22 comparisons of 11 arrays, an attenuating explosion among them).
+
+Plane waves by frequency (`attenuation/plane-waves`: $Q_p = 60$, $Q_s = 30$ at 10 Hz, three
+mechanisms over 0.5–50 Hz, two records 400 m apart): from 3 to 26 Hz the $Q$ read off the
+records' spectra is within 0.68% (P) and 0.37% (S) of the stepped mechanisms' and the phase
+speed within 0.008% and 0.004%. Outside that band the ratio of the spectra is the window's
+leakage and round-off (1 Hz read 72 and 26 for the mechanisms' 62 and 30), so the
+experiment keeps 3–26 Hz and says so. The mechanisms themselves hold $Q_p$ within 6.7% and
+$Q_s$ within 5.0% of constant over their band: $Q_p$ mixes two moduli's ripples, each 4.8%.
+
+The full space (`attenuation/full-space`) is the physics tests' survey with its traces
+kept: 0.0043–0.0069% (explosion) and 0.0017–0.0076% (force), 0.016–0.032% and
+0.0073–0.023% with the moduli at the traces' own frequencies, and the elastic solutions
+4.8–10.3% and 7.9–19.1% away. At the highest frequency the wavelet holds, 37.5 Hz, the
+moduli are met 1.06% above the trace's frequency.
+
+The report's other experiments read current through one more checked change
+(`report/checked-changes.toml`): `Cargo.toml` gained the study's test target, and the eleven
+quick solver experiments, rerun, gave the committed files. `src` didn't change for the
+report.
+
 **Decision.** Attenuation is in the forward solver, on the CPU and on the GPU's kernels, opt-in
 by giving a model `qp` or `qs`; three mechanisms are the default. Next: the adjoint with
 memory and gradients with $Q$ known, from checkpoints only, since a medium that attenuates
@@ -7271,7 +7339,12 @@ binary with `VIBE_RATIONS_CUDA_REQUIRED=1 VIBE_RATIONS_OPENCL_REQUIRED=1` and th
 examples/loh3.toml --gpu=cuda` and `--gpu=opencl` beside the CPU's run, every file but
 `run.json` compared; the registers from `nvcc -arch=sm_61 --fmad=false -DSTENCIL_L=4
 -DMECHANISMS=3 -Xptxas -v -c src/cuda/kernels.cu`. The 1D prototype and the design are the
-project's, not the repository's.
+project's, not the repository's. The report's experiments: `python3 report/report.py run
+attenuation/full-space attenuation/plane-waves attenuation/loh3 attenuation/loh3-narrow`
+(25 minutes on four cores), `attenuation/loh3-fine` (73 minutes on gauss's twelve threads,
+9.7 GiB), then `attenuation/loh3-axitra` (seconds; it reads the others' committed traces),
+and on the host of a machine with a card `PATH=$PWD/target/release:$PATH python3
+report/report.py run attenuation/cards --no-build` (10 minutes).
 
 ## Open questions
 

@@ -302,7 +302,8 @@ doesn't show.
 
 - **Attenuation** (`qp`, `qs` in the model, `[attenuation]`; `src/attenuation.rs`,
   `Relaxation` in `src/solver.rs`, `relax` in `src/cuda/kernels.cu`; the log's "Attenuation:
-  a visco-elastic medium", 2026-12-09). A generalised standard linear solid, forward runs
+  a visco-elastic medium", 2026-12-09; the report's section "A medium that attenuates"). A
+  generalised standard linear solid, forward runs
   only, on the CPU and the GPU's kernels; a model without `qp` or `qs` takes the code it
   took, bit for bit, and must keep doing so. What the code doesn't show: (1) **the
   mechanisms' step is the layers' recursion with the trapezoid's coefficients**
@@ -367,7 +368,31 @@ doesn't show.
   noether's; LOH.3 steps at 394–413 Mcells/s against LOH.1's 651–682 on the same grid, so
   a card pays 1.6–1.7 times an elastic run's time where the CPU pays 2.0; and `relax`
   takes 40 registers a thread, as `velocity` does, with three mechanisms or five.
-  (11) **Not done:** the web page's form and command builder know nothing of `qp`, `qs` or
+  (11) **In the report** (its section "A medium that attenuates",
+  `report/sections/attenuation.tex`, and the experiments `attenuation/*`, 2026-12-12).
+  `full-space` and `plane-waves` are quick (`studies/report_attenuation.rs`); `loh3` runs
+  the 100, 66.7 and 50 m grids and five mechanisms (16 minutes on four cores), `loh3-narrow`
+  the test's own source; `loh3-fine` the 33.3 and 25 m grids (9.7 GiB, 73 minutes on
+  gauss's twelve threads); `loh3-axitra` only reads the committed traces of `loh3` and `loh3-fine`
+  (`solver = false`), so it goes stale when either is rerun: run it last; `cards` runs on
+  the host of a machine with a card, as `verification/gpu` does, whose `gpu.py compare` it
+  borrows. What they added to the above: on five grids the L2 misfit to Axitra falls as the
+  spacing to the powers 1.09, 0.90 and 0.94 (21.4, 13.7 and 13.3% at 100 m, 4.7, 4.0 and 3.6%
+  at 25 m), while the envelope's stalls at 1.3–1.5% below 50 m, where five mechanisms on
+  the 50 m grid already have 1.15% for the transverse part: a floor of the three-mechanism
+  medium, not of the grid; with the test's own source (a spread of 0.05 s) on a
+  100 m grid the envelope and phase misfits to the organisers' file are 7.4% and 3.7%,
+  where the four codes of Kristeková et al. (2006) have 16–32% and 9–24%; on gauss the
+  CPU pays 1.68 times an elastic update's time, not the 2.0 of four cloud cores on $120^3$
+  nodes, so there a card pays what the CPU pays, 1.65–1.68; and the plane waves' $Q$,
+  measured from the spectra of two records, is within 0.7% of the mechanisms' from 3 to
+  26 Hz and means nothing outside (the window's leakage and round-off: 1 Hz read 72 for
+  62). **A manifest's title is part of what an experiment is made from**: rewording
+  one makes its data stale. The appendix sets a title on one line, so keep it short, with
+  no long unbreakable word near its end (`loh3`'s first title ran 42 pt into the margin and
+  cost a rerun). And three rows more in the introduction's table of results pushed it past
+  the foot of its page without a warning in the log: look at that page after adding one.
+  (12) **Not done:** the web page's form and command builder know nothing of `qp`, `qs` or
   `[attenuation]` (its plan shows the `loss` line, since it prints `Preview::summary`);
   gradients with $Q$ known, then $Q$ as an unknown.
 

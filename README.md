@@ -1207,7 +1207,9 @@ compares a run with two references for an exactly constant $Q$: the organisers' 
 (`examples/loh3/fetch.sh`) and Axitra's, a discrete-wavenumber code (Cotton & Coutant 1997;
 `examples/loh1/axitra.sh` builds it). Against Axitra the 50 m grid's envelope and phase misfits
 are 1.6–2.5% and 1.2–1.6%, and 1.4–1.7% and 0.9–1.1% at 33 m; the two references themselves
-differ by 4% in amplitude (the log's entry of 2026-12-09).
+differ by 4% in amplitude (the log's entry of 2026-12-09). The report's section "A medium
+that attenuates" has the test on five grids, from 100 to 25 m, beside the closed forms and
+the cost on a GPU (the experiments `attenuation/*`).
 
 ## Towards elastic FWI
 
