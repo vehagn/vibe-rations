@@ -10,8 +10,13 @@ It reads the committed traces of attenuation/loh3 and attenuation/loh3-fine at t
 reference's samples), has examples/loh3/compare.py run Axitra for the same station, source
 and samples, and measures the organisers' reference and every run against Axitra's trace:
 the L2 misfit and the envelope and phase misfits of Kristeková et al. (2006), as
-report/experiments/benchmarks/loh1.py computes them. Axitra gives the speeds a constant-Q
-medium has at 1 Hz, the test at 2.5 Hz; compare.py takes them from one to the other.
+report/experiments/benchmarks/loh1.py computes them, and the factor on Axitra's trace that
+fits each best. Axitra gives the speeds a constant-Q medium has at 1 Hz, the test at 2.5 Hz;
+compare.py takes them from one to the other.
+
+misfits.csv has a line per run, values.json every measure as <run>_<measure>_<part> with
+the organisers' reference as the run `file`, and traces.csv Axitra's traces with the
+organisers' and the 50 m grid's.
 """
 
 import csv
@@ -31,6 +36,12 @@ import reportlib  # noqa: E402
 PARTS = ("r", "t", "v")
 # The runs on grids alone, coarsest first, with three mechanisms: what an order is fitted to.
 GRIDS = ("h100", "h67", "h50", "h33", "h25")
+# The run of examples/loh3.toml as it stands, whose traces the figure draws.
+EXAMPLE = "h50"
+# What a run's line keeps of its grid, from its experiment's grids.csv.
+GRID = ("label", "h", "mechanisms", "ppw", "mcells")
+# The first letters of the columns that hold a measure.
+MEASURED = ("l2_", "em_", "pm_", "sca")
 
 
 def columns(path: Path) -> dict[str, list[float]]:
@@ -58,17 +69,20 @@ def main(source: Path, data: Path) -> None:
     wavelets = loh1.Wavelets(count, dt)
     transforms = {key: wavelets.transform(second[key]) for key in PARTS}
 
+    # The organisers' reference first, which only the values keep, then every run with what
+    # its experiment says of its grid.
     series = {"file": {key: coarse[f"exact_{key}"] for key in PARTS}}
-    spacing = {}
+    grid, spacing = {"file": {}}, {}
     for table, facts in ((coarse, "loh3/grids.csv"), (fine, "loh3-fine/grids.csv")):
         with (source / facts).open() as file:
             for row in csv.DictReader(file):
                 series[row["run"]] = {key: table[f"{row['run']}_{key}"] for key in PARTS}
+                grid[row["run"]] = {column: row[column] for column in GRID}
                 spacing[row["run"]] = float(row["h"])
 
     rows, values = [], {}
     for name, trace in series.items():
-        row = {"run": name, "h": spacing.get(name, 0.0)}
+        row = {"run": name, **grid[name]}
         for key in PARTS:
             em, pm = loh1.envelope_and_phase(wavelets.transform(trace[key]), transforms[key])
             row[f"l2_{key}"] = 100 * loh1.l2(trace[key], second[key])
@@ -77,11 +91,12 @@ def main(source: Path, data: Path) -> None:
             row[f"scale_{key}"] = scale(trace[key], second[key])
         for measure in ("l2", "em", "pm"):
             row[f"{measure}_mean"] = sum(row[f"{measure}_{key}"] for key in PARTS) / 3
-        rows.append(row)
+        if name != "file":
+            rows.append(row)
         for column, value in row.items():
-            if column not in ("run", "h"):
+            if column != "run" and column not in GRID:
                 values[f"{name}_{column}"] = value
-        print(name, {k: round(v, 2) for k, v in row.items() if k not in ("run", "h")}, flush=True)
+        print(name, {k: round(v, 2) for k, v in row.items() if k[:3] in MEASURED}, flush=True)
     header = list(rows[0])
     reportlib.write_csv(data / "misfits.csv", header, ([row[c] for c in header] for row in rows))
 
@@ -97,8 +112,12 @@ def main(source: Path, data: Path) -> None:
         )
     values["grids"] = len(grids)
 
+    # Axitra's traces with the organisers' and the example's grid's beside them, to draw.
     header = ["t"] + [f"axitra_{key}" for key in PARTS]
     table = [times] + [second[key] for key in PARTS]
+    for name in ("file", EXAMPLE):
+        header += [f"{name}_{key}" for key in PARTS]
+        table += [series[name][key] for key in PARTS]
     reportlib.write_csv(data / "traces.csv", header, ([c[i] for c in table] for i in range(count)))
     for key in PARTS:
         values[f"peak_{key}"] = max(abs(x) for x in second[key])
