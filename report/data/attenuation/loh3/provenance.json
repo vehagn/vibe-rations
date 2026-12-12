@@ -1,23 +1,23 @@
 {
   "experiment": "attenuation/loh3",
-  "title": "LOH.3: a layer over a half-space, both attenuating, against its frequency\u2013wavenumber solution",
+  "title": "LOH.3: LOH.1 with attenuation, against its frequency\u2013wavenumber solution",
   "tier": "study",
-  "commit": "655f4b0dd1c58dd461bb898d0ed95a83976a21fa",
-  "commit_date": "2026-12-12T09:41:05+00:00",
+  "commit": "ec4458504fa507d36284f3b0544e054f53d283fa",
+  "commit_date": "2026-12-12T10:38:12+00:00",
   "dirty": [],
   "sources": {
     "src": "e65400d75cfe1ba46df99e16e243faf6fa638222",
-    "Cargo.toml": "307e23b4093af45778f8ba69e33869396e5109b1",
+    "Cargo.toml": "0214e196d68e0351ae9bdfedfce13ba9f0d77012",
     "Cargo.lock": "8ec51d1243e77ce8abcd16b1e3cc085655bd8f4e",
     "rust-toolchain.toml": "16b999867609bbdf6a9de66fae29f9460fc9ec8b",
     "report/experiments/attenuation/loh3.py": "2d87eb0a7cb7682956d8b03c4b27e2b335d109b8",
-    "report/experiments/attenuation/loh3.toml": "ee83ad0e35d53dbcc4cb29becd85511d141f57dc",
+    "report/experiments/attenuation/loh3.toml": "121fe0fad4880c28ee50d1cf2c10fe260a5ff51a",
     "examples/loh3.toml": "677cc0d49c6af22ee0e87c5f824e97e9322e0ff2",
     "examples/loh3/fetch.sh": "d0d43ffd769137b9a74c95b6598605a688948742",
     "report/experiments/benchmarks/loh1.py": "4b75c8878da46a03843d901bdff26f8d8dd9587c",
     "report/reportlib": "33025e56347e91e721448b667d40a67e87b3cabf"
   },
-  "date": "2026-12-12T09:58:25Z",
+  "date": "2026-12-12T11:04:29Z",
   "machine": {
     "label": "",
     "cpu": "Intel(R) Xeon(R) Processor @ 2.30GHz",
@@ -34,30 +34,30 @@
     },
     {
       "run": "python3 report/experiments/attenuation/loh3.py run report/build/raw/attenuation/loh3 h100",
-      "seconds": 26.9
+      "seconds": 25.5
     },
     {
       "run": "python3 report/experiments/attenuation/loh3.py run report/build/raw/attenuation/loh3 h67",
-      "seconds": 119.5
+      "seconds": 125.4
     },
     {
       "run": "python3 report/experiments/attenuation/loh3.py run report/build/raw/attenuation/loh3 h50",
-      "seconds": 371.7
+      "seconds": 355.1
     },
     {
       "run": "python3 report/experiments/attenuation/loh3.py run report/build/raw/attenuation/loh3 m5",
-      "seconds": 449.8
+      "seconds": 476.1
     },
     {
       "run": "python3 report/experiments/attenuation/loh3.py reduce report/build/raw/attenuation/loh3 report/data/attenuation/loh3 h100 h67 h50 m5",
-      "seconds": 6.9
+      "seconds": 7.0
     }
   ],
-  "seconds": 974.8,
+  "seconds": 989.1,
   "files": {
     "grids.csv": {
       "bytes": 735,
-      "sha256": "1bdb8d5858c9c601db57d0b637aba06ef5f35e80fc133311c877e120b2193d2c"
+      "sha256": "d066c22836949c383d83cbdb53932ef9a5b7d4a8c2a5dada0370a974b8eb6681"
     },
     "traces.csv": {
       "bytes": 183253,
@@ -65,7 +65,7 @@
     },
     "values.json": {
       "bytes": 2014,
-      "sha256": "a63e5714821018884ca527f8354fe165f18650377584febc1c9c6e325c1df38a"
+      "sha256": "9938ea60533bfdb93425033c25c5851aeae66520554d5d1d5aff13896b776c7a"
     }
   }
 }
