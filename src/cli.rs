@@ -170,7 +170,8 @@ pub struct InvertArgs {
     /// Step the forward and gradient runs on this machine's GPU, with the same results
     /// bit for bit, through CUDA or OpenCL as `run --gpu` takes them
     /// (`VIBE_RATIONS_SIMD=fma` lets the card fuse products into sums, and then they
-    /// differ). Gradients replay checkpoints, whatever `reconstruct` says.
+    /// differ). Gradients replay checkpoints unless `[inversion] reconstruct = true` is
+    /// written, which rebuilds them from the band there too.
     #[arg(
         long,
         value_enum,
@@ -182,7 +183,8 @@ pub struct InvertArgs {
     pub gpu: Option<Gpu>,
     /// With --gpu: the CPU takes shots too, each worker the next shot whenever it is
     /// free, on a pool of threads that leaves the GPU one. The results are the same bit
-    /// for bit; every gradient run then replays checkpoints.
+    /// for bit; every gradient run then replays checkpoints, or with `reconstruct = true`
+    /// written rebuilds from the band.
     #[arg(long, requires = "gpu")]
     pub cpu: bool,
     /// A shell command that starts `vibe-rations worker` on another machine, such as
@@ -227,7 +229,9 @@ pub struct GradientArgs {
     #[command(flatten)]
     pub strategy: StrategyArgs,
     /// Step it on this machine's GPU, with the same results bit for bit, through CUDA or
-    /// OpenCL as `run --gpu` takes them; it replays checkpoints.
+    /// OpenCL as `run --gpu` takes them: replaying checkpoints, or with --reconstruct
+    /// rebuilding from the band, which keeps one copy of the velocities on the card where a
+    /// replay keeps a segment's. Not with --surface.
     #[arg(
         long,
         value_enum,
@@ -235,7 +239,7 @@ pub struct GradientArgs {
         num_args = 0..=1,
         require_equals = true,
         default_missing_value = "auto",
-        conflicts_with_all = ["reconstruct", "surface"]
+        conflicts_with = "surface"
     )]
     pub gpu: Option<Gpu>,
 }
@@ -322,8 +326,8 @@ pub enum Gpu {
 pub struct StrategyArgs {
     /// Rebuild the forward wavefield backwards from the band around the absorbing layers
     /// instead of replaying it from checkpoints: less memory, one more pass, and exact only up
-    /// to single-precision round-off. With `memory --invert`, as `[inversion] reconstruct =
-    /// true` does.
+    /// to single-precision round-off; on the CPU or, with `gradient --gpu`, on the GPU, with
+    /// the same bits. With `memory --invert`, as `[inversion] reconstruct = true` does.
     #[arg(long, conflicts_with = "surface")]
     pub reconstruct: bool,
     /// Rebuild the forward wavefield inside a closed surface one node wide from the velocities

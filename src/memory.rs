@@ -401,10 +401,26 @@ impl Plan {
     /// (the driver's context, the compiled kernels, its rounding of each allocation) and what
     /// it reports free can't be tested without one.
     pub fn gpu_gradient_bytes(&self, sources: usize) -> u64 {
+        let every = checkpoint_interval(self.steps, None) as u64;
+        self.gpu_gradient_with(sources, every + 1, 0)
+    }
+
+    /// Bytes a gradient run on a GPU that rebuilds the forward wavefield from the band
+    /// (`gradient --gpu --reconstruct`, `[inversion] reconstruct = true` on a GPU) holds on
+    /// the device: as [`Plan::gpu_gradient_bytes`], with one copy of the velocities, the
+    /// one after the step being taken back, where a replay holds a segment's, and the band
+    /// besides, where each of its values is read from and room for one record. The records
+    /// and the checkpoints stay on the host.
+    pub fn gpu_reconstruct_bytes(&self, sources: usize) -> u64 {
+        self.gpu_gradient_with(sources, 1, 12 * self.band().values)
+    }
+
+    /// The bytes of a GPU's gradient run with `slots` copies of the velocities and `band`
+    /// bytes of the band's.
+    fn gpu_gradient_with(&self, sources: usize, slots: u64, band: u64) -> u64 {
         let padded = self.padded_nodes();
         let [_, ny, nz] = self.grid.n.map(|n| n as u64);
         let layers: u64 = self.layer_nodes.iter().map(|&n| n as u64).sum();
-        let every = checkpoint_interval(self.steps, None) as u64;
         let adjoint = 4
             * (17 * padded
                 + self.psi()
@@ -413,9 +429,9 @@ impl Plan {
                 + self.traces as u64 * self.steps as u64
                 + (ny * nz).max(4));
         let correlations =
-            4 * (12 + 3 * (every + 1)) * padded + 8 * 8 * padded + 8 * self.interior_nodes();
+            4 * (12 + 3 * slots) * padded + 8 * 8 * padded + 8 * self.interior_nodes();
         let pressure = 4 * self.pressure_traces as u64 * self.samples as u64;
-        self.gpu_bytes(sources) + adjoint + correlations + pressure
+        self.gpu_bytes(sources) + adjoint + correlations + pressure + band
     }
 
     /// The band a step back reads ([`Band`]), counted.
@@ -653,7 +669,7 @@ fn inversion_memory(cfg: &Config, grid: Grid, timing: &Timing) -> Result<Memory>
         misfit_bytes,
         receiver_side: settings.precondition && settings.receiver_runs > 0,
         hessian_diagonal: settings.precondition && settings.hessian_probes > 0,
-        reconstruct: settings.reconstruct,
+        reconstruct: settings.reconstructs(true),
     };
     Ok(Plan::new(&cfg.shot(0)?, grid, steps)?.inversion_memory(&size))
 }
@@ -804,10 +820,13 @@ pub struct Gradients {
     pub surface: Option<Memory>,
     /// Why `--surface` is refused, where it is: the run's words.
     pub surface_refused: Option<String>,
-    /// `gradient --gpu`: bytes on the GPU ([`Plan::gpu_gradient_bytes`]), which replays
-    /// checkpoints (it takes neither `--reconstruct` nor `--surface`); the checkpoints are the
-    /// host's.
+    /// `gradient --gpu`: bytes on the GPU ([`Plan::gpu_gradient_bytes`]), replaying
+    /// checkpoints; the checkpoints are the host's.
     pub gpu_device: u64,
+    /// `gradient --gpu --reconstruct`: bytes on the GPU ([`Plan::gpu_reconstruct_bytes`]),
+    /// rebuilding from the band; the band's records and the checkpoints are the host's. A GPU
+    /// doesn't rebuild inside a surface.
+    pub gpu_reconstruct_device: u64,
 }
 
 /// An inversion's memory ([`estimate_inversion`]) and size.
@@ -834,9 +853,11 @@ pub struct Inversions {
     /// The inverted parameters at their free nodes.
     pub unknowns: u64,
     /// `invert --gpu`: bytes on the GPU, the most a shot's gradient run holds there
-    /// ([`Plan::gpu_gradient_bytes`] with one source), whatever `reconstruct` says, since a
-    /// card replays checkpoints. Each run (a shot's gradient, its Hessian probes' gradients, a
-    /// line search's forward run, which holds less) opens the card afresh, one at a time.
+    /// ([`Plan::gpu_gradient_bytes`] with one source, replaying checkpoints, unless
+    /// `reconstruct = true` is written: then [`Plan::gpu_reconstruct_bytes`]'s, though the
+    /// Hessian's probes still replay). Each run (a shot's gradient, its Hessian probes'
+    /// gradients, a line search's forward run, which holds less) opens the card afresh, one
+    /// at a time.
     pub gpu_device: u64,
 }
 
@@ -915,6 +936,7 @@ pub fn preview(cfg: &Config, files: Files) -> Result<Preview> {
         surface_refused: surface.as_ref().err().map(|e| format!("{e:#}")),
         surface: surface.ok(),
         gpu_device: plan.gpu_gradient_bytes(cfg.sources.len()),
+        gpu_reconstruct_device: plan.gpu_reconstruct_bytes(cfg.sources.len()),
     };
     // Planned apart: an [inversion] that `invert` would refuse leaves the run, which takes no
     // notice of it, planned, and says why.
@@ -1000,7 +1022,7 @@ fn inversions(
     let with = |reconstruct: bool| {
         let mut c = cfg.clone();
         if let Some(i) = c.inversion.as_mut() {
-            i.reconstruct = reconstruct;
+            i.reconstruct = Some(reconstruct);
         }
         inversion_memory(&c, grid, timing)
     };
@@ -1008,7 +1030,7 @@ fn inversions(
     Ok(Inversions {
         reconstruct: with(true)?,
         checkpoints: with(false)?,
-        reconstructs: settings.reconstruct,
+        reconstructs: settings.reconstructs(true),
         shots: cfg.sources.len(),
         iterations: stages.iter().map(|s| s.iterations).sum(),
         stages: stages.len(),
@@ -1016,7 +1038,18 @@ fn inversions(
         hessian_probes: preconditioned(settings.hessian_probes),
         unknowns: unknowns(cfg, &grid, settings),
         // Every shot runs with the time step they all set, as `inversion_memory` plans it.
-        gpu_device: Plan::new(&cfg.shot(0)?, grid, timing.steps)?.gpu_gradient_bytes(1),
+        gpu_device: {
+            let shot = Plan::new(&cfg.shot(0)?, grid, timing.steps)?;
+            let replay = shot.gpu_gradient_bytes(1);
+            match settings.reconstruct {
+                // The Hessian's probes replay checkpoints, whatever the shots' gradients do.
+                Some(true) if settings.precondition && settings.hessian_probes > 0 => {
+                    replay.max(shot.gpu_reconstruct_bytes(1))
+                }
+                Some(true) => shot.gpu_reconstruct_bytes(1),
+                _ => replay,
+            }
+        },
     })
 }
 
@@ -1163,6 +1196,11 @@ impl Preview {
                 s,
                 "        {:>10}  gradient --gpu: on the GPU, at most",
                 human(g.gpu_device)
+            );
+            let _ = writeln!(
+                s,
+                "        {:>10}  gradient --gpu --reconstruct: on the GPU, at most",
+                human(g.gpu_reconstruct_device)
             );
         } else {
             let _ = writeln!(
@@ -2238,7 +2276,7 @@ mod tests {
             };
             for (m, reconstruct) in [(&inv.reconstruct, true), (&inv.checkpoints, false)] {
                 let mut cfg = cfg.clone();
-                cfg.inversion.as_mut().unwrap().reconstruct = reconstruct;
+                cfg.inversion.as_mut().unwrap().reconstruct = Some(reconstruct);
                 assert_eq!(*m, estimate_inversion(&cfg, here).unwrap());
             }
             assert!(inv.reconstructs);
@@ -2440,6 +2478,7 @@ mod tests {
             "invert (2 shots, 10 iterations)",
             "invert with reconstruct = false",
             "run --gpu",
+            "gradient --gpu --reconstruct",
             "available now",
             "1 snapshot series",
         ] {

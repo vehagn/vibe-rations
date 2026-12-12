@@ -93,7 +93,7 @@ typedef struct Args {
     int skip;           /* inject: leaves out terms whose value is zero, as the adjoint does */
     int mechanisms;     /* relax: the relaxation mechanisms, five at most (MECHANISMS, where
                          * that is defined) */
-    int pad;            /* keeps the four-byte members even */
+    int negate;         /* inject: adds the values' negatives, withdrawing them (a step back) */
     float sign;         /* +1 a step, -1 a step taken back; the mirrors' sign */
     float c[3][8];      /* the stencil's coefficients over the spacing along x, y, z */
     /* What steps the mechanisms (attenuation::Stepping); the last two are cubics in 1/Q,
@@ -515,7 +515,8 @@ KERNEL(mirror)
 /* Adds the sources' terms from..to for step `row`, one after another as the solver does
  * (PointOp::inject): one thread, since terms may share a value. Into the fields, or with
  * which 1 into e (the adjoint strain, as gradient::PressureResiduals::add does); with skip,
- * a term whose value is zero adds nothing, as in Adjoint's injections. */
+ * a term whose value is zero adds nothing, as in Adjoint's injections; with negate, each
+ * value's negative, as Source::withdraw takes a step's sources back. */
 KERNEL(inject)
 {
     if (GID(x) != 0)
@@ -523,7 +524,8 @@ KERNEL(inject)
     TARGETS
     GLOBAL const float *value = ARRAY(values) + a.row * a.sources;
     for (int t = a.from; t < a.to; t++) {
-        const float x = value[ARRAY(term_source)[t]];
+        const float v = value[ARRAY(term_source)[t]];
+        const float x = a.negate ? -v : v;
         if (a.skip && x == 0.0f)
             continue;
         INTO(ARRAY(term_field)[t])[ARRAY(term_index)[t]] += ARRAY(term_weight)[t] * x;
@@ -540,6 +542,19 @@ KERNEL(gather)
     FIELDS
     ARRAY(gathered)[a.row * (a.to - a.from) + t - a.from] =
         FIELD(ARRAY(term_field)[t])[ARRAY(term_index)[t]];
+}
+
+/* Puts back what gather read into its first row from term 0 on: for each term t of
+ * from..to, value t of gathered, into the field and index the term reads. A band's record
+ * (solver::Band::restore_velocity and restore_stress, a step taken back), its velocities'
+ * terms and its stresses' each put back by a launch of their own. */
+KERNEL(place)
+{
+    const int t = a.from + GID(x);
+    if (t >= a.to)
+        return;
+    FIELDS
+    FIELD(ARRAY(term_field)[t])[ARRAY(term_index)[t]] = ARRAY(gathered)[t];
 }
 
 /* The largest particle-velocity component of each row of nodes, or infinity if any is not

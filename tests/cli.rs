@@ -749,30 +749,41 @@ fn invert_writes_the_model_and_its_history() {
     assert!(info["memory_bytes"].as_u64().unwrap() > 0, "{info}");
 
     // Spread over a second worker in another process (`vibe-rations worker`), each taking a
-    // shot: the model the same bit for bit as on one, both replaying checkpoints.
-    fs::write(
-        &guess,
-        survey.replace("vp = 2000.0", "vp = 2080.0")
-            + "\n[inversion]\nobserved = \"observed\"\niterations = 1\nreconstruct = false\n",
-    )
-    .unwrap();
-    let (alone, spread) = (dir.join("alone"), dir.join("spread"));
-    let worker = format!("'{}' worker", env!("CARGO_BIN_EXE_vibe-rations"));
-    for (out, extra) in [(&alone, None), (&spread, Some(worker.as_str()))] {
-        let mut args = vec![
-            "invert",
-            guess.to_str().unwrap(),
-            "--out",
-            out.to_str().unwrap(),
-        ];
-        args.extend(extra.map(|w| ["--worker", w]).into_iter().flatten());
-        let run = vibe(&args);
-        assert!(run.status.success(), "{}", stderr(&run));
-        assert_eq!(stderr(&run).contains("shots spread over"), extra.is_some());
-    }
-    for name in ["vp.npy", "vs.npy", "rho.npy"] {
-        let read = |dir: &Path| fs::read(dir.join(name)).unwrap();
-        assert!(read(&alone) == read(&spread), "{name} differs");
+    // shot: the model the same bit for bit as on one, both replaying checkpoints, and both
+    // rebuilding from the band when told to.
+    for reconstruct in [false, true] {
+        fs::write(
+            &guess,
+            survey.replace("vp = 2000.0", "vp = 2080.0")
+                + &format!(
+                    "\n[inversion]\nobserved = \"observed\"\niterations = 1\n\
+                     reconstruct = {reconstruct}\n"
+                ),
+        )
+        .unwrap();
+        let (alone, spread) = (dir.join("alone"), dir.join("spread"));
+        let worker = format!("'{}' worker", env!("CARGO_BIN_EXE_vibe-rations"));
+        for (out, extra) in [(&alone, None), (&spread, Some(worker.as_str()))] {
+            let mut args = vec![
+                "invert",
+                guess.to_str().unwrap(),
+                "--out",
+                out.to_str().unwrap(),
+            ];
+            args.extend(extra.map(|w| ["--worker", w]).into_iter().flatten());
+            let run = vibe(&args);
+            let err = stderr(&run);
+            assert!(run.status.success(), "{err}");
+            assert_eq!(err.contains("shots spread over"), extra.is_some());
+            if extra.is_some() {
+                let how = if reconstruct { "rebuild" } else { "replay" };
+                assert!(err.contains(&format!("gradient runs {how}")), "{err}");
+            }
+        }
+        for name in ["vp.npy", "vs.npy", "rho.npy"] {
+            let read = |dir: &Path| fs::read(dir.join(name)).unwrap();
+            assert!(read(&alone) == read(&spread), "{name} differs");
+        }
     }
 
     // Two stages: time shifts of low-passed traces, then the L2 misfit of the traces as

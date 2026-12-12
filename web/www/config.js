@@ -142,7 +142,8 @@ export const threadsOf = (text, cores) => wasm.Simulator.threads(text, cores);
 /// points_per_wavelength, min_points_per_wavelength, max_frequency, dominant_frequency,
 /// slowest_wave, vp_max, cell_updates, sources, receivers, components, warnings, memory: {run,
 /// shot, gradient: {checkpoints, reconstruct, surface (null where the run refuses it),
-/// surface_refused (why, or null), gpu_device (gradient --gpu's bytes on the card)}, invert:
+/// surface_refused (why, or null), gpu_device (gradient --gpu's bytes on the card),
+/// gpu_reconstruct_device (gradient --gpu --reconstruct's)}, invert:
 /// null or {reconstruct, checkpoints, reconstructs, shots, iterations, stages, receiver_runs,
 /// hessian_probes, unknowns, gpu_device (invert --gpu's, a shot at a time)}, invert_refused
 /// (why `invert` refuses the [inversion] there is, or null), gpu_device (run --gpu's)}, disk:

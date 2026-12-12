@@ -317,7 +317,7 @@ surface.
 | `[receivers]` | `components` (`vx`, `vy`, `vz`, `p`), `[[receivers.line]]`s and `[[receivers.point]]`s |
 | `[[snapshot]]` | `field`, `plane` (`xy`, `xz`, `yz` or `volume`), `at`, `interval`, `formats` (`png`, `npy`) |
 | `[output]` | `dir`, `record_every` |
-| `[inversion]` | For `invert`: `observed` traces, `parameters` (`vp`, `vs`, `rho`), `iterations`, `misfit` (`l2`, `traveltime`, `phase`), `max_shift`, `filter_order`, `memory`, `initial_step`, `max_step`, `balance`, `fixed_above`, `fixed_below` (hold the model fixed at and below a depth, as layer stripping starts), `precondition`, `water_level`, `receiver_runs`, `hessian_probes` (precondition by the Gauss–Newton Hessian's diagonal from that many random adjoint runs per shot instead of the illumination), `hessian_smoothing` (its Gaussian smoothing, m), `hessian_balance` (normalise it per parameter), `reconstruct` (rebuild the forward wavefields, as `gradient --reconstruct`; on by default, `false` replays checkpoints), bounds `vp_range`, `vs_range`, `rho_range` |
+| `[inversion]` | For `invert`: `observed` traces, `parameters` (`vp`, `vs`, `rho`), `iterations`, `misfit` (`l2`, `traveltime`, `phase`), `max_shift`, `filter_order`, `memory`, `initial_step`, `max_step`, `balance`, `fixed_above`, `fixed_below` (hold the model fixed at and below a depth, as layer stripping starts), `precondition`, `water_level`, `receiver_runs`, `hessian_probes` (precondition by the Gauss–Newton Hessian's diagonal from that many random adjoint runs per shot instead of the illumination), `hessian_smoothing` (its Gaussian smoothing, m), `hessian_balance` (normalise it per parameter), `reconstruct` (rebuild the forward wavefields, as `gradient --reconstruct`; left out, on for an inversion alone on the CPU and off on a GPU or spread over workers; `true` or `false` for every worker), bounds `vp_range`, `vs_range`, `rho_range` |
 | `[inversion.scale]` | Relative factors on the inverted parameters' steps: `vp`, `vs`, `rho` (1 by default; only their ratios matter) |
 | `[[inversion.stage]]` | Frequency continuation: `max_frequency` (low-pass corner, Hz), `iterations`, `misfit` |
 | `[[inversion.mute]]` | A mute or one side of a window, in every stage (`[[inversion.stage.mute]]`: one stage's): `keep` (`before` or `after` the line $t = x/$`velocity`$ + $`delay`, $x$ the horizontal offset), `taper` (s), `weight` on the other side (0 by default), `shape` (`cosine`, or `exponential` damping with `taper` its time constant), `shot` (one shot's only, from 0), `spare` ($[a, b]$, signed offsets in m, negative towards $-x$, where it takes nothing) and `spare_taper` (m beyond them over which it comes in) |
@@ -486,7 +486,8 @@ and Marmousi2's thin slices), or an `[inversion]` that `invert` refuses (the run
 no notice of it). On the GPU the run holds
 its wavefield, material and layers there, and up to 64 MiB of the receivers' readings before
 it fetches them; a gradient there adds the adjoint run, the strains it correlates and the
-checkpoints' few segments it replays, and `invert --gpu` holds one shot's gradient at a time
+checkpoints' few segments it replays (rebuilt from the band, `gradient --gpu --reconstruct`,
+one copy of the velocities and the band's positions instead), and `invert --gpu` holds one shot's gradient at a time
 (`invert --gpu: on the GPU, a shot at a time`). Those are counted byte for byte against the
 GPU's kernels run on the CPU; what a card's driver adds on top can't be tested without one. The traces' and `.npy` snapshots' sizes are exact; PNGs are counted
 uncompressed, which they seldom come near. `--json` prints it all for programs
@@ -638,8 +639,11 @@ CUDA and through OpenCL, at 1.6–1.7 times the time of the elastic LOH.1 on the
 `gradient --gpu` and `invert --gpu` take the gradient there too, by either route
 (`--gpu=cuda`, `--gpu=opencl`): the forward run, keeping its checkpoints on the host, the
 adjoint run, the replay and the correlations, so an inversion's misfits, gradients and models
-are the CPU's bit for bit. They replay checkpoints (`--reconstruct`, `--surface` and the
-receivers' runs of `[inversion]` stay on the CPU). The Hessian goes there too, bit for bit:
+are the CPU's bit for bit. They replay checkpoints, or rebuild the forward wavefield from the
+band as the CPU does (`gradient --gpu --reconstruct`, or `reconstruct = true` written in
+`[inversion]`), the CPU's rebuilt gradient bit for bit, keeping one copy of the velocities on
+the card where a replay keeps a segment's: whole Marmousi2 in 3D at 25 m needs 5.8 GiB there
+against 23.2. `--surface` and the receivers' runs of `[inversion]` stay on the CPU. The Hessian goes there too, bit for bit:
 an inversion's Gauss–Newton diagonal (`hessian_probes`) and its products, and in the library
 the Born run, the Hessian's products and its entries between nodes (`cuda::born`,
 `cuda::hessian_product`, `cuda::hessian_block`; `VIBE_RATIONS_HESSIAN_GPU=cuda just
@@ -1237,7 +1241,7 @@ Planned next, following Fichtner (2011), ch. 7–11:
    replayed from a checkpoint at its start, it halves a gradient's memory on
    `examples/layered.toml` (1.68 against 3.64 GiB) and cuts it by two thirds on a
    $1001 \times 1001 \times 401$ grid, for about 15% more time. It isn't bit-exact, so
-   `gradient` replays checkpoints unless asked; an inversion rebuilds by default
+   `gradient` replays checkpoints unless asked; an inversion alone on the CPU rebuilds by default
    (`[inversion] reconstruct`, since 2026-11-24, when five iterations on
    `examples/marmousi2/central.toml` matched the checkpointed ones to about $10^{-5}$ of the
    update, in 2.44 against 4.41 GiB). The alternative of Mittet (1994) in Aaker et al.'s

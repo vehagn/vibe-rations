@@ -105,8 +105,9 @@ src/
                  `VIBE_RATIONS_SIMD=fma`); the loops' Arithmetic (Separate, Fused)
   cuda.rs        the time step on a GPU (`run --gpu`): a solver's state on a Device, stepped
                  by cuda/kernels.cu (one source for CUDA C and OpenCL C, compiled at run
-                 time); cuda/replay.rs the checkpointed gradient there (`gradient --gpu`,
-                 `invert --gpu`); cuda/hessian.rs the Born run, the Hessian's products and
+                 time); cuda/replay.rs the gradient there, replayed from checkpoints or
+                 rebuilt from the band (`gradient --gpu [--reconstruct]`, `invert --gpu`);
+                 cuda/hessian.rs the Born run, the Hessian's products and
                  its entries between nodes there; cuda/driver.rs finds NVIDIA's driver and NVRTC with the
                  system's loader, cuda/opencl.rs any GPU's OpenCL driver, cuda/host.rs and
                  host.c run
@@ -299,6 +300,32 @@ examples/        annotated configurations; the marmousi2 ones need `just marmous
 
 Decisions and lessons, newest first. Add to them when you learn something the code
 doesn't show.
+
+- **Gradients on a GPU rebuilt from the band** (`gradient --gpu --reconstruct`; `[inversion]
+  reconstruct = true` with `invert --gpu`, `--cpu` or `--worker`; `cuda::gradient_with`,
+  `GpuSolver::step_back`, `rebuild` in `cuda/replay.rs`; the log's "Gradients on a GPU rebuilt
+  from the band", 2026-12-10). The CPU's rebuild on the card, its rebuilt gradient bit for bit.
+  Things that matter: (1) **the same segments as the CPU's** (`reconstruction_segment` from the
+  same sizes): the drift depends on where each segment starts from an exact checkpoint.
+  (2) `GpuSolver::step_back` is `Solver::step_back_with` in its order, the kernels' `sign` -1
+  and `layers` 0, the sources withdrawn by `inject` with `negate` (once the spare `pad` of
+  `Args`), the band put back by the `place` kernel (stresses, then velocities) and saved by
+  `gather`, through a `DeviceBand` of where each value is read from. When `step_back_with`,
+  `Band` or a step's order changes, it must follow
+  (`a_rebuilt_gradient_on_the_kernels_is_the_solvers_bit_for_bit` catches a miss without a
+  GPU; a withdrawal with the wrong sign failed it). (3) The band's records stay on the host
+  with the checkpoints, a record crossing each way a step (29 MiB for whole Marmousi2,
+  synchronous), so the card holds one copy of the velocities where a replay holds a
+  segment's: whole Marmousi2 at 25 m 5.77 GiB against 23.2 (`Plan::gpu_reconstruct_bytes`,
+  `plan --json`'s `memory.gradient.gpu_reconstruct_device`, checked byte for byte against
+  `cuda::Counting`). Not timed on a card yet. (4) **`[inversion] reconstruct` is an
+  `Option`**: left out, an inversion alone on the CPU rebuilds and one on a card or spread
+  over workers replays (`InversionConfig::reconstructs`); `true` or `false` holds for every
+  worker, and the worker protocol (version 3) sends the strategy with each gradient job.
+  (5) The Hessian's products and probes replay checkpoints whatever it says (their symmetry,
+  below), a GPU doesn't rebuild inside a surface, and a model that attenuates is refused, as
+  every gradient is (a step back has no mechanisms' memory to undo). The page's Plan tab
+  still takes a GPU's gradients and inversions as replayed (`web/src/settings.rs`).
 
 - **Attenuation** (`qp`, `qs` in the model, `[attenuation]`; `src/attenuation.rs`,
   `Relaxation` in `src/solver.rs`, `relax` in `src/cuda/kernels.cu`; the log's "Attenuation:
@@ -619,7 +646,8 @@ doesn't show.
   "Shots spread over workers and machines", 2026-11-30). Each worker is a thread that takes
   the next shot when it is free, and the results are folded in shot order, so a spread
   inversion is a single worker's bit for bit, however the shots fall; spread gradients
-  replay checkpoints, as a card does, so every worker's gradient is the same. A worker takes a shot only if the shots left, each planned to the earliest finish
+  replay checkpoints, as a card does, or all rebuild from the band with `reconstruct = true`
+  written, so every worker's gradient is the same. A worker takes a shot only if the shots left, each planned to the earliest finish
   from the workers' last times (`Pace`, per kind: `gradient`, `forward`), give it one, so a
   slow CPU doesn't hold a round up; a pace carries over between kinds by the ratio on a
   worker that has run both, and an untimed CPU is taken as 4 times a device (`CPU_SLOWER`):
@@ -1203,8 +1231,9 @@ doesn't show.
   The drift is single-precision round-off, $10^{-7}$–$10^{-6}$ of the gradient, set by the
   loudest stretch of the field in a segment; the layers and the free surface add nothing
   (rigid walls drift the same), water five times more (not traced). Inside the layers the
-  rebuilt field and gradient mean nothing. **An inversion rebuilds by default** since
-  2026-11-24 (`[inversion] reconstruct`, `false` to replay checkpoints, bit for bit; its plan
+  rebuilt field and gradient mean nothing. **An inversion alone on the CPU rebuilds by
+  default** since 2026-11-24 (`[inversion] reconstruct`, `false` to replay checkpoints, bit for
+  bit; on a card or spread over workers it replays unless `true` is written; its plan
   exact, 2.44 against 4.41 GiB on `examples/marmousi2/central.toml`): five iterations there
   rebuilt and checkpointed reach the same model to about $10^{-5}$ of the update and the same
   misfits to every printed digit, about 16% slower (the log's 2026-11-24 entries).

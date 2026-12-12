@@ -840,8 +840,12 @@ pub struct InversionConfig {
     /// round-off. On by default: on Marmousi2's central part five iterations reach the
     /// checkpointed model to about 10⁻⁵ of the update in 45% less memory and about 16% more
     /// time (the research log, 2026-11-24); `false` replays checkpoints, bit for bit.
-    #[serde(default = "default_true")]
-    pub reconstruct: bool,
+    /// Left out, it is on for an inversion alone on the CPU and off on a GPU or with its
+    /// shots spread over workers (`invert --gpu`, `--cpu`, `--worker`), whose gradients then
+    /// replay checkpoints; `true` or `false` holds for every worker alike, a GPU's rebuild
+    /// being the CPU's bit for bit ([`InversionConfig::reconstructs`]).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub reconstruct: Option<bool>,
     /// Bounds on the inverted values; by default half the smallest (non-zero, for vs) and twice
     /// the largest of the starting model's, and for vp no faster than the time step allows.
     /// λ ≥ 0 too: vs stays below vp/√2, or vp above √2 vs where vs isn't inverted. The
@@ -893,6 +897,13 @@ fn one() -> f64 {
 }
 
 impl InversionConfig {
+    /// Whether its gradient runs rebuild the forward wavefield from the band rather than
+    /// replay it from checkpoints, `alone` saying whether the inversion runs alone on the CPU
+    /// (`reconstruct`, which by default rebuilds only then).
+    pub fn reconstructs(&self, alone: bool) -> bool {
+        self.reconstruct.unwrap_or(alone)
+    }
+
     /// As the page's Gradient asks for it, `iterations = 0` beside stages: the first stage
     /// alone, with no iterations, so the gradient is that stage's, as it measures the misfit.
     /// Anything else as it is.

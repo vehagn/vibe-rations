@@ -362,7 +362,9 @@ test("plan gives a run's plan, allocating nothing, in memory::Preview's shape", 
     assert.deepEqual(p.warnings, []);
     assert.deepEqual(p.components, ["vx", "vz"]);
     assert.deepEqual(Object.keys(p.memory).sort(), ["gpu_device", "gradient", "invert", "invert_refused", "run", "shot"]);
-    assert.deepEqual(Object.keys(p.memory.gradient).sort(), ["checkpoints", "gpu_device", "reconstruct", "surface", "surface_refused"]);
+    assert.deepEqual(Object.keys(p.memory.gradient).sort(), [
+      "checkpoints", "gpu_device", "gpu_reconstruct_device", "reconstruct", "surface", "surface_refused",
+    ]);
     assert.equal(p.memory.gradient.surface_refused, null);
     assert.equal(p.memory.invert_refused, null);
     for (const m of [p.memory.run, p.memory.shot, p.memory.gradient.checkpoints, p.memory.gradient.reconstruct, p.memory.gradient.surface]) {
@@ -375,6 +377,9 @@ test("plan gives a run's plan, allocating nothing, in memory::Preview's shape", 
     assert.ok(p.memory.gpu_device > 17 * 4 * p.nodes.padded);
     // A gradient on the card holds two solvers' wavefields and the strains it correlates.
     assert.ok(p.memory.gradient.gpu_device > 2 * p.memory.gpu_device);
+    // Rebuilt from the band, it holds one copy of the velocities where a replay holds a segment's.
+    const rebuilt = p.memory.gradient.gpu_reconstruct_device;
+    assert.ok(rebuilt > 2 * p.memory.gpu_device && rebuilt < p.memory.gradient.gpu_device, `${rebuilt}`);
     assert.deepEqual(Object.keys(p.disk).sort(), ["gathers", "model", "run_json", "snapshots", "total", "traces"]);
     assert.deepEqual(p.disk.snapshots.map((f) => Object.keys(f).sort()), [["bytes", "count", "field", "format", "index", "plane"]]);
     assert.deepEqual(
