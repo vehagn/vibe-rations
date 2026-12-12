@@ -524,6 +524,10 @@ test("Import run.json… takes a run's speed for a machine of its own, refuses a
     assert.equal(await page.textContent("#plan-time-on"), "on Measured (run.json, 4 threads)");
     assert.match(await page.textContent("#plan-time-work"), / at 35 Mcell\/s,/);
     // Said to a screen reader too: a status there before it changed, as the error is an alert.
+    // The line is emptied and then filled in the next frame (plan.js's say), so a screen
+    // reader takes the same words twice as news: wait for that frame.
+    const spoken = (re) => lib.waitUntil(page, "the words said", (re) => new RegExp(re).test(document.querySelector("#plan-import-said").textContent), re);
+    await spoken("^Imported: ");
     assert.equal(
       await page.locator("#plan-import-said").ariaSnapshot(),
       "- status: \"Imported: 35.5 Mcell/s at order 8, 4 threads, AVX2 loops; from run.json. The plan is timed on it.\"",
@@ -568,6 +572,7 @@ test("Import run.json… takes a run's speed for a machine of its own, refuses a
     // Forgotten: the machine goes, and the place's own is chosen.
     await page.click("#plan-forget-import");
     assert.ok(await page.isHidden("#plan-imported"));
+    await spoken("^Forgotten: ");
     assert.match(await page.textContent("#plan-import-said"), /^Forgotten: the plan is timed on .+ again\.$/);
     assert.ok(!(await options()).includes("measured"));
     assert.notEqual(await page.inputValue("#plan-profile"), "");
