@@ -562,7 +562,8 @@ Through OpenCL the same card names itself as follows, and the lines after it are
 \paragraph{The Hessian.} No command makes a Born run or a product of the Hessian by
 itself, so we show them on the card with tests of the library. Each test makes its result
 on the CPU and on the card, and wants every bit the same. It does so for three small
-models, namely water over rock under a free surface, a full space, and a 2D grid.
+models, namely water over rock under a free surface, a full space, and a 2D grid. The
+tests of the time step take each model twice, as it is and with attenuation.
 
 \Cref{tab:inversion-checks:gpu-tests} lists the \val{verification/gpu/tests} tests which need
 a card, and \val{verification/gpu/tests_passed} of them pass. A test of a product compares
@@ -576,7 +577,8 @@ nodes has no test through OpenCL yet.
 \begin{table}[htb]
 \centering
 \caption{The tests of the library which need a card, run on the GPU. Each compares what
-  it names with the CPU's result, bit for bit, for three small models.
+  it names with the CPU's result, bit for bit, for three small models. The time step's
+  count is six, since its tests take each model with attenuation as well.
   \source{verification/gpu}}
 \label{tab:inversion-checks:gpu-tests}
 \pgfplotstabletypeset[

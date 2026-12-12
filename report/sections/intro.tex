@@ -44,7 +44,8 @@ grid grows, and how the work spreads over several devices.
 We then measure how right the solver is. \Cref{sec:verification} compares whole simulations
 with closed-form solutions. \Cref{sec:inversion-checks} checks the properties an inversion
 depends on, e.g.\ reciprocity, the gradients, and the same results on a GPU.
-\Cref{sec:benchmarks} places the solver beside published work.
+\Cref{sec:benchmarks} places the solver beside published work. \Cref{sec:attenuation} adds
+a medium which attenuates to the forward runs, and tests it in the same two ways.
 
 Next, we put the solver to use on a question of its own, namely whether the Hessian adds
 information to an inversion, and what. On a disk, steps on the exact Hessian give no better
@@ -68,9 +69,10 @@ lists the commands of every experiment, and marks those made from code that has 
 since. Rebuilding the report after a change to the solver therefore shows what the change
 did to the solver's accuracy, as a difference of numbers.
 
-Note that the solver models an isotropic elastic medium under a flat free surface. The
-report does not cover anisotropy, attenuation, or topography, since the solver has none of
-them.
+Note that the solver models an isotropic medium under a flat free surface. It has neither
+anisotropy nor topography. Its medium may attenuate, though in forward runs only
+(\cref{sec:attenuation}). The adjoint run, the gradients, and the Hessian are those of the
+elastic medium.
 
 \Cref{tab:intro:results} gathers the main results, each beside the section which arrives
 at it.
@@ -79,7 +81,8 @@ at it.
   \centering
   \caption{The report's main results. Each value is read from the data of the experiment
     behind the section named beside it. A misfit is relative to the reference. Those to
-    LOH.1 are of the envelope and of the phase, averaged over the three components.}
+    LOH.1 and LOH.3 are of the envelope and of the phase, averaged over the three
+    components.}
   \label{tab:intro:results}
   \begin{tabularx}{\linewidth}{@{}>{\raggedright\arraybackslash}Xll@{}}
     \toprule
@@ -89,6 +92,11 @@ at it.
     Misfit of an explosion and of a point force in a full space &
       up to \vpct{full-space/explosion_percent_most} and
       \vpct{full-space/force_percent_most} & \ref{sec:verification:full-space}\\
+    The same in a medium with $Q_p = 50$ and $Q_s = 25$ &
+      up to \valqty[round-mode=figures,round-precision=2,exponent-mode=fixed,fixed-exponent=0]{attenuation/full-space/explosion_percent_most}{\percent}
+      and
+      \valqty[round-mode=figures,round-precision=2,exponent-mode=fixed,fixed-exponent=0]{attenuation/full-space/force_percent_most}{\percent}
+      & \ref{sec:attenuation:closed-forms}\\
     Observed order in space of stencils of order 2, 4, and 8 &
       \vnum[3]{convergence-2d/S_order_2_far}, \vnum[3]{convergence-2d/S_order_4_far}, and
       \vnum[3]{convergence-2d/S_order_8_far} & \ref{sec:verification:convergence}\\
@@ -132,6 +140,11 @@ at it.
       those of a second code, SW4 &
       \lohpct{loh1-codes/h25_excess_mean} and \lohpct{loh1-codes/m25_excess_mean} &
       \ref{sec:benchmarks:loh1-codes}\\
+    Misfits to a second reference of LOH.3 on a \qty{50}{m} grid &
+      \valqty[round-mode=places,round-precision=1]{attenuation/loh3-axitra/h50_em_mean}{\percent}
+      and
+      \valqty[round-mode=places,round-precision=1]{attenuation/loh3-axitra/h50_pm_mean}{\percent}
+      & \ref{sec:attenuation:loh3}\\
     \addlinespace
     \multicolumn{3}{@{}l}{\emph{What the Hessian adds}}\\
     Error in $\vs$ on a disk at a contrast of 20\%, seen from every side, after the same
@@ -169,6 +182,10 @@ at it.
     Fewer nodes at order \val{numerics/stencils/order} than at order 4 in 3D, for the same
       phase accuracy & \val{numerics/stencils/nodes_4_over_8} times &
       \ref{sec:numerics:dispersion}\\
+    Cost in time of attenuation, on the CPU and on a GPU &
+      \valnum[round-mode=places,round-precision=2]{attenuation/cards/cpu_times} and
+      \valnum[round-mode=places,round-precision=2]{attenuation/cards/cuda_times} times &
+      \ref{sec:attenuation:cost}\\
     Misfit left by the tutorial's inversion after \val{usage/inversion/iterations}
       iterations &
       \valqty[round-mode=places,round-precision=1]{usage/inversion/final_percent}{\percent} &

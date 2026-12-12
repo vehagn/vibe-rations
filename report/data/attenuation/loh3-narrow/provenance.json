@@ -1,0 +1,64 @@
+{
+  "experiment": "attenuation/loh3-narrow",
+  "title": "LOH.3 with the test's own source, to set beside published codes",
+  "tier": "study",
+  "commit": "32972ba9c1e891f28cc49b825c38d1f392062ebe",
+  "commit_date": "2026-12-12T10:02:01+00:00",
+  "dirty": [],
+  "sources": {
+    "src": "e65400d75cfe1ba46df99e16e243faf6fa638222",
+    "Cargo.toml": "0214e196d68e0351ae9bdfedfce13ba9f0d77012",
+    "Cargo.lock": "8ec51d1243e77ce8abcd16b1e3cc085655bd8f4e",
+    "rust-toolchain.toml": "16b999867609bbdf6a9de66fae29f9460fc9ec8b",
+    "report/experiments/attenuation/loh3-narrow.py": "de6596bd87cf0d526ed798c85de11a2f6caaa5c3",
+    "report/experiments/attenuation/loh3-narrow.toml": "7e4571c9419ab84188d1169161ac4e419888d07b",
+    "examples/loh3.toml": "677cc0d49c6af22ee0e87c5f824e97e9322e0ff2",
+    "examples/loh3/fetch.sh": "d0d43ffd769137b9a74c95b6598605a688948742",
+    "report/experiments/attenuation/loh3.py": "2d87eb0a7cb7682956d8b03c4b27e2b335d109b8",
+    "report/experiments/benchmarks/loh1.py": "4b75c8878da46a03843d901bdff26f8d8dd9587c",
+    "report/reportlib": "33025e56347e91e721448b667d40a67e87b3cabf"
+  },
+  "date": "2026-12-12T10:09:10Z",
+  "machine": {
+    "label": "",
+    "cpu": "Intel(R) Xeon(R) Processor @ 2.30GHz",
+    "architecture": "x86_64",
+    "threads": 4,
+    "memory_gib": 15.7,
+    "system": "Linux 6.18.44-fc-v1607"
+  },
+  "toolchain": "rustc 1.99.1 (58cf8f9c3 2026-10-13)",
+  "commands": [
+    {
+      "run": "examples/loh3/fetch.sh",
+      "seconds": 0.0
+    },
+    {
+      "run": "python3 report/experiments/attenuation/loh3-narrow.py run report/build/raw/attenuation/loh3-narrow n100",
+      "seconds": 24.5
+    },
+    {
+      "run": "python3 report/experiments/attenuation/loh3-narrow.py run report/build/raw/attenuation/loh3-narrow n50",
+      "seconds": 374.8
+    },
+    {
+      "run": "python3 report/experiments/attenuation/loh3-narrow.py reduce report/build/raw/attenuation/loh3-narrow report/data/attenuation/loh3-narrow n100 n50",
+      "seconds": 4.2
+    }
+  ],
+  "seconds": 403.5,
+  "files": {
+    "grids.csv": {
+      "bytes": 443,
+      "sha256": "53b787a08df048575b0762f33c760a17a900a0eb66d3581ec8e4b625505dcbaf"
+    },
+    "traces.csv": {
+      "bytes": 112300,
+      "sha256": "dbe3548a2c62188827bc398ee26fe734ecc4a6862b8baa20ce05b5b0f7287528"
+    },
+    "values.json": {
+      "bytes": 1154,
+      "sha256": "0067f082e17d9056d17ea4b671e21944406144e3682a8280eb265c00e5f01854"
+    }
+  }
+}

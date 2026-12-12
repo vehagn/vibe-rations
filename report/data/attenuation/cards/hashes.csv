@@ -1,0 +1,12 @@
+run,file,cpu,cuda,opencl,identical
+explosion,time.npy,692562036a193b3d,692562036a193b3d,692562036a193b3d,yes
+explosion,vx.npy,6e1591505034906a,6e1591505034906a,6e1591505034906a,yes
+explosion,vz.npy,8a0986051d1ea789,8a0986051d1ea789,8a0986051d1ea789,yes
+loh1,time.npy,a5a2123b4856fb16,a5a2123b4856fb16,a5a2123b4856fb16,yes
+loh1,vx.npy,05f17dd7aff9e74e,05f17dd7aff9e74e,05f17dd7aff9e74e,yes
+loh1,vy.npy,fea73e17651b3dc0,fea73e17651b3dc0,fea73e17651b3dc0,yes
+loh1,vz.npy,4c1d081a81eac486,4c1d081a81eac486,4c1d081a81eac486,yes
+loh3,time.npy,f1fc4d6a54c58163,f1fc4d6a54c58163,f1fc4d6a54c58163,yes
+loh3,vx.npy,2e2eb5fced8f1b37,2e2eb5fced8f1b37,2e2eb5fced8f1b37,yes
+loh3,vy.npy,3773c7df0a44f693,3773c7df0a44f693,3773c7df0a44f693,yes
+loh3,vz.npy,f97199ae7b2831e5,f97199ae7b2831e5,f97199ae7b2831e5,yes

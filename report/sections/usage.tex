@@ -229,7 +229,10 @@ key is an error, so a misspelt setting does not pass silently.
     \code{[boundary]} & The width of the absorbing layers and whether the top is a free
       surface.\\
     \code{[[model.layer]]} & A horizontal layer by its top, $\vp$, $\vs$, and $\rho$. A layer
-      with $\vs = 0$ is a fluid.\\
+      with $\vs = 0$ is a fluid. With \code{qp} or \code{qs} it attenuates
+      (\cref{sec:attenuation:medium}).\\
+    \code{[attenuation]} & The number of relaxation mechanisms, the band over which they
+      hold $Q$, and the frequency which the model's speeds belong to.\\
     \code{[[model.sphere]]} & A sphere painted over the layers.\\
     \code{[model.files]} & The model as NumPy arrays of $\vp$, $\vs$, and $\rho$ instead.\\
     \code{[[source]]} & A source by its position, its wavelet, and its mechanism, which is an

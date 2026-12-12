@@ -769,13 +769,14 @@ impl Device for OpenCl {
         self.doubles
     }
 
-    fn prepare(&mut self, half_length: usize) -> Result<()> {
+    fn prepare(&mut self, half_length: usize, mechanisms: usize) -> Result<()> {
         // FP_CONTRACT is OpenCL C's word on fusing; a driver's default is its own.
         let contract = if self.fused { "ON" } else { "OFF" };
         let source = format!("#pragma OPENCL FP_CONTRACT {contract}\n{KERNELS}");
         // Without double precision the source leaves out what needs it.
         let doubles = if self.doubles { " -DDOUBLES=1" } else { "" };
-        let program = self.build(&source, &format!("-DSTENCIL_L={half_length}{doubles}"))?;
+        let options = format!("-DSTENCIL_L={half_length} -DMECHANISMS={mechanisms}{doubles}");
+        let program = self.build(&source, &options)?;
         self.program = program;
         let mut code = 0;
         let mut kernels = [null_mut(); Kernel::ALL.len()];
