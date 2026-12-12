@@ -826,9 +826,16 @@ doesn't show.
   now gives up at the first error or message in `#error`, and a failure lists what the page
   ran into); a check that looks for a prefix passes on the wrong line; a server left
   listening after a failed `before()` keeps `node --test` running for ever (hence one
-  resource at a time, `--test-force-exit`, and the job's timeout); and a recipe that runs
+  resource at a time, `--test-force-exit`, and the job's timeout); a recipe that runs
   node under `sh` leaves the tests and Chromium running when `just` alone is signalled
-  (hence `exec node`).
+  (hence `exec node`); and **a check of a paused picture must hold whichever step the pause
+  falls on**, since a busy runner lands it late (2026-12-12: three tests asked that a light
+  picture's mean luminance be above 0.65, which it is only before step 192 of the first
+  example's 927 and from 754, 0.36 at its lowest, and failed in CI now and then with 0.48
+  to 0.52; they now ask it of the picture's lightest hundredth, `lib.lightestLuminance`,
+  0.82 at least in the light map and 0.39 at most in the dark one over the whole run).
+  Before blaming a runner for such a failure, pause late on purpose: asking for step 300
+  failed all three at once.
 - **The Hessian as a matrix between nodes** (`hessian::hessian_block`,
   `studies/hessian_matrix.rs`, `just hessian-matrix <name>`; the log's "The SEG 2018 poster's
   Hessian matrix", 2026-11-27). $H = G + B + B^T + L$ between chosen nodes from one forward,
