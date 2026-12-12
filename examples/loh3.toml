@@ -1,0 +1,73 @@
+# LOH.3, the layer-over-halfspace test with attenuation of the PEER/SCEC validation of 3D
+# codes (Day et al. 2001): LOH.1's layer, half-space, source and stations (examples/loh1.toml),
+# with quality factors that do not change with frequency, Qp 120 and Qs 40 in the layer and
+# Qp 155.9 and Qs 69.3 in the half-space, the wave speeds being those at 2.5 Hz. A
+# frequency–wavenumber solution for the station 10 km from the epicentre is the reference:
+#
+#   examples/loh3/fetch.sh            the reference solution, into data/loh3/ (117 kB)
+#   just run examples/loh3.toml       about 7 minutes on four cores, 1.4 GiB
+#   python3 examples/loh3/compare.py out/loh3    the misfits at that station
+#
+# Each modulus relaxes through three mechanisms that hold Q within 5% over 0.15–15 Hz, as SW4
+# runs the test (Petersson & Sjögreen 2012). The layer's Qp is the largest its Qs allows,
+# 0.75 (vp/vs)² Qs: there, and nearly so in the half-space, all the loss is in shear.
+#
+# Look for: LOH.1's gather with the later arrivals weaker, the surface waves trapped in the
+# layer most of all, since they travel furthest in the layer's Qs of 40.
+
+[grid]
+points = [241, 281, 101]
+spacing = 50.0  # 4.2 points per shortest S wavelength in the layer, at 2.5 times 3.75 Hz
+
+[time]
+# The test compares 9 s. A second more keeps the end of the record, which removing the time
+# error spreads over the last samples, out of the comparison.
+duration = 10.0
+
+[boundary]
+pml_width = 20
+# As for LOH.1: the plain damping reflects the waves trapped in the layer, and isn't needed.
+pml_sponge = 0.0
+
+[attenuation]
+mechanisms = 3
+band = [0.15, 15.0]        # Hz: where Q is held
+reference_frequency = 2.5  # Hz: the frequency the model's vp and vs are those of
+
+[[model.layer]]
+top = 0.0
+vp = 4000.0
+vs = 2000.0
+rho = 2600.0
+qp = 120.0
+qs = 40.0
+
+[[model.layer]]  # the half-space
+top = 1000.0
+vp = 6000.0
+vs = 3464.0
+rho = 2700.0
+qp = 155.9
+qs = 69.3
+
+[[source]]
+position = [3000.0, 3000.0, 2000.0]
+# Mxy = Myx = 10¹⁸ N·m and nothing else: a vertical strike-slip fault along x (or y).
+moment = { xy = 1e18 }
+# The moment rate is a Gaussian of spread σ = 0.06 s centred at 6σ, as in examples/loh1.toml
+# (the test compares at 0.05 s, which this grid would sample with 3.5 points per shortest
+# wavelength; the reference is a spike's response, convolved with either); `frequency` is
+# 1 / (π σ √2), since this Gaussian is exp(-(π f (t - delay))²).
+wavelet = { kind = "gaussian", frequency = 3.751318, delay = 0.36 }
+
+[receivers]
+components = ["vx", "vy", "vz"]
+
+# Stations 1 to 10: (600, 800) m to (6000, 8000) m from the epicentre, on the surface.
+[[receivers.line]]
+from = [3600.0, 3800.0, 0.0]
+to = [9000.0, 11000.0, 0.0]
+count = 10
+
+[output]
+dir = "out/loh3"

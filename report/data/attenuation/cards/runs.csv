@@ -1,0 +1,4 @@
+run,kind,arrays,bytes,others,numbers,cuda,opencl,identical
+explosion,forward,3,309264,18,0,yes,yes,yes
+loh1,forward,4,420996,4,0,yes,yes,yes
+loh3,forward,4,423972,4,0,yes,yes,yes

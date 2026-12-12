@@ -3,6 +3,7 @@
 
 #![allow(dead_code)]
 
+pub mod attenuating;
 pub mod explosion;
 pub mod lamb;
 pub mod line;

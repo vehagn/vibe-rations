@@ -284,6 +284,7 @@ pub fn gradient_with(
     adjoint_source: impl FnOnce(&Receivers) -> Result<(f64, Vec<Vec<f32>>)>,
     strategy: Strategy,
 ) -> Result<Run> {
+    sim.solver.refuse_attenuation("a gradient")?;
     match strategy {
         Strategy::Checkpoints { every } => {
             let every = checkpoint_interval(sim.steps, every);

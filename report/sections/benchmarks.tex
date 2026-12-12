@@ -10,6 +10,8 @@
 \providecommand{\lohsw}[1]{\valnum[round-mode=places,round-precision=1]{benchmarks/loh1-sw4/#1}}
 \providecommand{\lohswfine}[1]{\valnum[round-mode=places,round-precision=1]{benchmarks/loh1-sw4-fine/#1}}
 \providecommand{\lohcodes}[1]{\valnum[round-mode=places,round-precision=1]{benchmarks/loh1-codes/#1}}
+% LOH.3 with the test's own source, for the table of published misfits.
+\providecommand{\lohq}[1]{\valnum[round-mode=places,round-precision=1]{attenuation/loh3-narrow/#1}}
 % The second reference (Axitra): to one and two decimals, and to one significant figure.
 \providecommand{\lohax}[1]{\valnum[round-mode=places,round-precision=1]{benchmarks/loh1-axitra/#1}}
 \providecommand{\lohaxx}[1]{\valnum[round-mode=places,round-precision=2]{benchmarks/loh1-axitra/#1}}
@@ -31,7 +33,8 @@ layer over a half-space with a published reference solution \citep{day2001}. On 
 \qty{50}{m} grid the solver's envelope and phase misfits to it are \loh{h50_em_mean}\% and
 \loh{h50_pm_mean}\%, averaged over the three components. On the \qty{100}{m} grid of the
 codes that first ran this geometry, its envelope misfit is \loh{narrow100_em_mean}\%. Four
-of those codes have 16--32\% on the variant of the test with attenuation.
+of those codes have 16--32\% on LOH.3, the variant of the test with attenuation, which
+\cref{sec:attenuation:loh3} runs.
 
 A second code, SW4, which we built and ran on LOH.1, agrees with the solver. On their
 finest grids its traces are \lohcodes{m25_excess_mean}\% larger than the reference on
@@ -1036,6 +1039,12 @@ traces against that test's reference only as figures, so the table has no row fo
     UCSB, finite differences & LOH.3 & & & & 20 & & & & 24 \\
     WCC1, finite differences & LOH.3 & & & & 32 & & & & 20 \\
     CMUN, finite elements & LOH.3 & & & & 31 & & & & 9 \\
+    \vr, \qty{100}{m} & LOH.3 & \lohq{n100_em_r} & \lohq{n100_em_t}
+      & \lohq{n100_em_v} & \lohq{n100_em_mean} & \lohq{n100_pm_r} & \lohq{n100_pm_t}
+      & \lohq{n100_pm_v} & \lohq{n100_pm_mean} \\
+    \vr, \qty{50}{m} & LOH.3 & \lohq{n50_em_r} & \lohq{n50_em_t}
+      & \lohq{n50_em_v} & \lohq{n50_em_mean} & \lohq{n50_pm_r} & \lohq{n50_pm_t}
+      & \lohq{n50_pm_v} & \lohq{n50_pm_mean} \\
     \addlinespace
     ADER-DG, order 4 & LOH.1 & 5.8 & 6.3 & 3.0 & 5.0 & 1.7 & 1.2 & 1.4 & 1.4 \\
     ADER-DG, order 5 & LOH.1 & 4.7 & 5.0 & 3.0 & 4.2 & 1.4 & 1.3 & 1.1 & 1.3 \\
@@ -1054,23 +1063,27 @@ traces against that test's reference only as figures, so the table has no row fo
   \end{tabular}
   \caption{Envelope and phase misfits to the reference solution at the station
     \qty{10}{km} from the epicentre. The first four rows are the averages that
-    \citet{kristekova2006} report for LOH.3. The next three are from table~2.1 of
+    \citet{kristekova2006} report for LOH.3, and the two below them are the solver's on
+    that test (\cref{sec:attenuation:loh3}). The next three are from table~2.1 of
     \citet{hermann2011}, with means over the components that we have added. The last
-    three rows are the solver's with the organisers' source spread of \qty{0.05}{s}. The
-    row of order 4 keeps the time error of its scheme, and the last two rows use the
-    default scheme. \source{benchmarks/loh1}}
+    three rows are the solver's on LOH.1. All of the solver's rows have the organisers'
+    source spread of \qty{0.05}{s}. The row of order 4 keeps the time error of its scheme,
+    and the others use the default scheme. \source{benchmarks/loh1}
+    \source{attenuation/loh3-narrow}}
   \label{tab:benchmarks:loh1-published}
 \end{table}
 
-The comparison is not like for like, and we say where. LOH.3 has attenuation, which the
-solver does not model. The first four rows therefore also contain the error of how each
-code handles attenuation. The published numbers may also differ from ours in the frequency
-band of the misfit, in the number of frequencies, and in how the reference was filtered.
-We could not check these.
+The comparison is not like for like everywhere, and we say where. LOH.3 has attenuation
+and LOH.1 has none, so the four codes' rows also contain the error of how each code handles
+attenuation. The solver's rows of LOH.1 do not, and its two rows of LOH.3 meet the four
+codes on their own test. The published numbers may also differ from ours in the
+frequency band of the misfit, in the number of frequencies, and in how the reference was
+filtered. We could not check these.
 
 With these caveats, the solver's mean misfits on the \qty{100}{m} grid are below those of
 the four codes of the exercise. They are \loh{narrow100_em_mean}\% against 16--32\% for
-the envelope, and \loh{narrow100_pm_mean}\% against 9--24\% for the phase. On the
+the envelope, and \loh{narrow100_pm_mean}\% against 9--24\% for the phase. On LOH.3
+itself they are \lohq{n100_em_mean}\% and \lohq{n100_pm_mean}\%. On the
 \qty{50}{m} grid they are at the level of the discontinuous Galerkin method, with
 \loh{narrow50_em_mean}\% against 4.2--5.3\% and \loh{narrow50_pm_mean}\% against
 1.3--1.4\%.
@@ -1394,8 +1407,9 @@ comparison.
 LOH.1 is the one test here with a reference solution that is independent of the solver.
 The solver's misfit to it falls with the spacing, and on the grid of the original exercise
 it is below the misfits published for that exercise. Two caveats belong with this result.
-The published numbers are for the variant of the test with attenuation. The solver's
-traces also tend to a limit a few per cent from the reference.
+The published numbers are for the variant of the test with attenuation, which
+\cref{sec:attenuation:loh3} runs. The solver's traces also tend to a limit a few per cent
+from the reference.
 
 A second reference settles that limit. The organisers' reference is late by about a quarter
 of its sample interval, is \lohax{peer_deficit_mean}\% too small on average, and holds a
@@ -1413,7 +1427,8 @@ Long offsets do not help either, at \qty{1.2}{Hz} with L2. From a start that pre
 L2 fits them a cycle off (\cref{sec:benchmarks:long-offset}).
 
 Three comparisons remain to be made. SW4 is a finite-difference code like ours, and we
-have not run a code of another kind, e.g.\ the spectral elements of SPECFEM3D. We have not
-run the tests of the exercise that need attenuation, which the solver does not model.
+have not run a code of another kind, e.g.\ the spectral elements of SPECFEM3D. Of the
+tests of the exercise that need attenuation, we have run LOH.3 alone
+(\cref{sec:attenuation:loh3}).
 Lastly, the inversion has not been run at the frequencies and on the hard seabed of the
 published Marmousi2 studies.

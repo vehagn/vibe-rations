@@ -760,7 +760,13 @@ pub fn serve(input: impl Read, output: impl Write, compute: Compute, about: &str
                         );
                     }
                     if let Some([vp, vs, rho]) = arrays.take() {
-                        model = Some(Model { grid, vp, vs, rho });
+                        model = Some(Model {
+                            grid,
+                            vp,
+                            vs,
+                            rho,
+                            loss: None,
+                        });
                     }
                     let m = model.as_ref().context("no model was sent")?;
                     ensure!(

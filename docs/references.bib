@@ -1903,3 +1903,137 @@
   doi     = {10.1121/1.383344},
   note    = {Fields and abstract checked against Crossref; abstract only},
 }
+
+% ---------------------------------------------------------------------------------------------
+% Attenuation: visco-elastic media (added 2026-12-09 for `src/attenuation.rs`; the log's
+% "Visco-elastic attenuation"). Crossref was not reachable from where these were added: each
+% entry's `note` says what its fields were checked against and how far the work was read.
+
+@article{emmerich1987,
+  author  = {Emmerich, Helga and Korn, Michael},
+  title   = {Incorporation of attenuation into time-domain computations of seismic wave fields},
+  journal = {Geophysics},
+  year    = {1987},
+  volume  = {52},
+  number  = {9},
+  pages   = {1252--1264},
+  doi     = {10.1190/1.1442386},
+  note    = {Not read. Year, journal, volume, issue and pages as Petersson and Sj{\"o}green (2012) list it; the title as CiNii's record words it; the DOI and the authors' given names are unchecked. Cited for the least-squares fit of the relaxation weights to a constant Q, as Petersson and Sj{\"o}green (2012) and Moczo, Robertsson and Eisner (2007) describe and use it},
+}
+
+@article{kjartansson1979,
+  author  = {Kjartansson, Einar},
+  title   = {Constant {Q}-wave propagation and attenuation},
+  journal = {Journal of Geophysical Research},
+  year    = {1979},
+  volume  = {84},
+  number  = {B9},
+  pages   = {4737--4748},
+  doi     = {10.1029/JB084iB09p04737},
+  note    = {Title, journal, volume, issue, pages and date (10 August 1979) from the article's first page (a copy at sep.stanford.edu); the DOI from EarthRef's record. First page read. Its constant-Q law is the one Axitra (commit dffdef9, reflect0.f90) gives each layer's velocity},
+}
+
+@article{daybradley2001,
+  author  = {Day, Steven M. and Bradley, Christopher R.},
+  title   = {Memory-efficient simulation of anelastic wave propagation},
+  journal = {Bulletin of the Seismological Society of America},
+  year    = {2001},
+  volume  = {91},
+  number  = {3},
+  pages   = {520--531},
+  doi     = {10.1785/0120000103},
+  note    = {Fields from the article's first page (the first author's copy) and SCEC's publication record, which gives the DOI. Read: coarse-grained memory variables, their eightfold saving and their limit of four to five cells per wavelength},
+}
+
+@article{petersson2012,
+  author  = {Petersson, N. Anders and Sj{\"o}green, Bj{\"o}rn},
+  title   = {Stable and efficient modeling of anelastic attenuation in seismic wave propagation},
+  journal = {Communications in Computational Physics},
+  year    = {2012},
+  volume  = {12},
+  number  = {1},
+  pages   = {193--225},
+  doi     = {10.4208/cicp.201010.090611a},
+  note    = {Title, journal, year, volume, issue, pages and DOI from the publisher's record (global-sci.com), which shows no authors: those from the preprint (LLNL-JRNL-460239, OSTI 1183531). Read in the preprint: the standard linear solids, the fit after Emmerich and Korn, three mechanisms being enough, and LOH.3 (its Q, the 2.5 Hz reference, the band 0.15--15 Hz and the errors by number of mechanisms)},
+}
+
+@article{martin2009,
+  author  = {Martin, Roland and Komatitsch, Dimitri},
+  title   = {An unsplit convolutional perfectly matched layer technique improved at grazing incidence for the viscoelastic wave equation},
+  journal = {Geophysical Journal International},
+  year    = {2009},
+  volume  = {179},
+  number  = {1},
+  pages   = {333--344},
+  doi     = {10.1111/j.1365-246X.2009.04278.x},
+  note    = {Fields from the article's own pages (a full-text copy). Read: the CPML's memory on the derivatives, the standard linear solids' on the strains, and its long runs},
+}
+
+@article{fichtner2014,
+  author  = {Fichtner, Andreas and van Driel, Martin},
+  title   = {Models and {Fr{\'e}chet} kernels for frequency-(in)dependent {Q}},
+  journal = {Geophysical Journal International},
+  year    = {2014},
+  volume  = {198},
+  number  = {3},
+  pages   = {1878--1889},
+  doi     = {10.1093/gji/ggu228},
+  note    = {Fields from the article's header (a full-text copy) and RERO's record. Read: Q as a parameter of the equations, the adjoint's reversed rheology, and the Q kernels from the runs an elastic kernel needs},
+}
+
+@article{komatitsch2016,
+  author  = {Komatitsch, Dimitri and Xie, Zhinan and Bozda{\u{g}}, Ebru and Sales de Andrade, Elliott and Peter, Daniel and Liu, Qinya and Tromp, Jeroen},
+  title   = {Anelastic sensitivity kernels with parsimonious storage for adjoint tomography and full waveform inversion},
+  journal = {Geophysical Journal International},
+  year    = {2016},
+  volume  = {206},
+  number  = {3},
+  pages   = {1467--1478},
+  doi     = {10.1093/gji/ggw224},
+  note    = {Authors and title from the preprint (arXiv:1604.05768v2), read; volume, issue and pages from Princeton's publication record; the DOI is unchecked. Read: undoing the decay of an attenuating field is unstable, and recomputing it forward from checkpoints is exact},
+}
+
+@article{yang2016geophysics,
+  author  = {Yang, Pengliang and Brossier, Romain and M{\'e}tivier, Ludovic and Virieux, Jean},
+  title   = {Wavefield reconstruction in attenuating media: A checkpointing-assisted reverse-forward simulation method},
+  journal = {Geophysics},
+  year    = {2016},
+  volume  = {81},
+  number  = {6},
+  pages   = {R349--R362},
+  doi     = {10.1190/geo2016-0082.1},
+  note    = {Fields from a university's publication record; abstract only},
+}
+
+@incollection{moczo2007,
+  author    = {Moczo, Peter and Robertsson, Johan O. A. and Eisner, Leo},
+  title     = {The finite-difference time-domain method for modeling of seismic wave propagation},
+  booktitle = {Advances in Wave Propagation in Heterogeneous Earth},
+  editor    = {Wu, Ru-Shan and Maupin, Val{\'e}rie},
+  series    = {Advances in Geophysics},
+  volume    = {48},
+  pages     = {421--516},
+  publisher = {Elsevier},
+  year      = {2007},
+  doi       = {10.1016/S0065-2687(06)48008-0},
+  note      = {Authors, title, series, volume, pages and DOI from the chapter's first page (an author's copy), where the year is cut off and the book's title doesn't show: those two are unchecked. Read in part: the generalized Maxwell body and the generalized Zener body being one rheology, the anelastic functions, and the complex modulus averaged over a cell at an interface},
+}
+
+@article{kristek2003,
+  author  = {Kristek, Jozef and Moczo, Peter},
+  title   = {Seismic-wave propagation in viscoelastic media with material discontinuities: A {3D} fourth-order staggered-grid finite-difference modeling},
+  journal = {Bulletin of the Seismological Society of America},
+  year    = {2003},
+  volume  = {93},
+  number  = {5},
+  pages   = {2273--2280},
+  note    = {Not read. Year, journal, volume, issue and pages as Petersson and Sj{\"o}green (2012) list it, the title as recalled and unchecked. Cited through Moczo, Robertsson and Eisner (2007), who describe its scheme},
+}
+
+@techreport{day2003,
+  author      = {Day, Steven M. and Bielak, Jacobo and Dreger, Douglas and Graves, Robert and Larsen, Shawn and Olsen, Kim B. and Pitarka, Arben},
+  title       = {Tests of {3D} elastodynamic codes: Final report for {Lifelines Project 1A02}},
+  institution = {Pacific Earthquake Engineering Research Center},
+  year        = {2003},
+  note        = {Not found online. The year, the institution and the task as Petersson and Sj{\"o}green (2012) list it; the authors are taken to be the first project's (day2001) and are unchecked. The test LOH.3 is taken as Petersson and Sj{\"o}green (2012) state it},
+}
