@@ -38,7 +38,9 @@ CASES = {
 # the inclusion's echo spreads over about a quarter of it either way.
 NEAR = 60.0
 # The pictures' colours stop at this fraction of the finer grid's largest entry, so that the
-# lines away from the inclusion show.
+# lines away from the inclusion show. A coarse grid whose largest entry is above the finer
+# grid's (at 32 Hz, 31 times) is drawn over its own largest instead: on the finer grid's
+# scale it was all at the colours' ends.
 CLIP = 0.5
 
 
@@ -141,8 +143,9 @@ for f in (8, 32):
     coarse, fine = blocks[(f, 10.0)], blocks[(f, 5.0)]
     top = max(abs(v) for v in fine.second)
     for h, b in ((10, coarse), (5, fine)):
+        scale = max(top, max(abs(v) for v in b.second))
         reportlib.write_png(
-            data / f"second-{f}hz-h{h}.png", b.rows(), -CLIP * top, CLIP * top, "diverging", 2
+            data / f"second-{f}hz-h{h}.png", b.rows(), -CLIP * scale, CLIP * scale, "diverging", 2
         )
         for key, v in where(b).items():
             values[f"f{f}_h{h}_{key}"] = v

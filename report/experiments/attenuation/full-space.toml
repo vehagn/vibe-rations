@@ -1,0 +1,14 @@
+# An explosion and a point force in a homogeneous full space that attenuates against their
+# closed forms, on the survey of verification/full-space: by the correspondence principle the
+# elastic solutions at each frequency with complex speeds, summed over frequency
+# (tests/common/attenuating.rs), the moduli taken where the scheme steps them. The misfit of
+# every recorded component, the same with the moduli at each trace frequency itself, the
+# distance to the solution without attenuation, and traces to draw
+# (report/sections/attenuation.tex).
+
+title = "An explosion and a point force in a full space that attenuates against their closed forms"
+tier = "quick"
+depends = ["studies/report_attenuation.rs", "tests/common"]
+
+[[command]]
+run = "cargo test --release --test report_attenuation full_space -- --ignored --exact --nocapture --test-threads 1"

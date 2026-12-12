@@ -14,4 +14,4 @@
       99 MiB  forward and adjoint strains: 12 arrays on the padded grid
     4.01 GiB  at most, plus a few MiB
     1.53 GiB  at most with --reconstruct
-      15 GiB  available now
+      61 GiB  available now

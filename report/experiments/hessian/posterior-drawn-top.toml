@@ -1,7 +1,8 @@
 # Error bars tested where the prior is right: the disk's top survey (studies/hessian_posterior.rs,
 # `top_drawn`), but towards a truth drawn from the prior itself, at a standard deviation of
 # 0.04. The linearised posterior at the model L-BFGS reaches after 200 iterations, and the
-# inversion's error in units of its standard deviation.
+# inversion's error in units of its standard deviation (in numbers, and node by node as
+# pictures: posterior-drawn-top.py).
 
 # Where there is cargo: `python3 report/report.py run hessian/posterior-drawn-top`. On a host
 # without it, build in the dev container (`cargo build --release && cargo test --release
@@ -17,3 +18,6 @@ run = "python3 report/experiments/hessian/posterior.py run {raw} 0 top_drawn"
 
 [[command]]
 run = "python3 report/experiments/hessian/posterior.py reduce {raw} {data} top_drawn"
+
+[[command]]
+run = "python3 report/experiments/hessian/posterior-drawn-top.py {raw} {data}"

@@ -1,0 +1,52 @@
+{
+  "experiment": "attenuation/plane-waves",
+  "title": "Measured quality factors and phase speeds of plane waves against the mechanisms'",
+  "tier": "quick",
+  "commit": "32972ba9c1e891f28cc49b825c38d1f392062ebe",
+  "commit_date": "2026-12-12T10:02:01+00:00",
+  "dirty": [],
+  "sources": {
+    "src": "e65400d75cfe1ba46df99e16e243faf6fa638222",
+    "Cargo.toml": "0214e196d68e0351ae9bdfedfce13ba9f0d77012",
+    "Cargo.lock": "8ec51d1243e77ce8abcd16b1e3cc085655bd8f4e",
+    "rust-toolchain.toml": "16b999867609bbdf6a9de66fae29f9460fc9ec8b",
+    "report/experiments/attenuation/plane-waves.toml": "4567ded43c48f66cdfd60ffcc3ac372fb06428ec",
+    "studies/report_attenuation.rs": "51cb558435b76a7800a2bebff4a3493858e3c874",
+    "tests/common": "8d45545b941e6ee852466eda5d81dd5d3c1bc863"
+  },
+  "date": "2026-12-12T10:02:26Z",
+  "machine": {
+    "label": "",
+    "cpu": "Intel(R) Xeon(R) Processor @ 2.30GHz",
+    "architecture": "x86_64",
+    "threads": 4,
+    "memory_gib": 15.7,
+    "system": "Linux 6.18.44-fc-v1607"
+  },
+  "toolchain": "rustc 1.99.1 (58cf8f9c3 2026-10-13)",
+  "commands": [
+    {
+      "run": "cargo test --release --test report_attenuation plane_waves -- --ignored --exact --nocapture --test-threads 1",
+      "seconds": 2.5
+    }
+  ],
+  "seconds": 2.5,
+  "files": {
+    "measured-p.csv": {
+      "bytes": 1302,
+      "sha256": "f953c2989bcf2331a0e2dbad08186bd8b9156463be5bd6e314a29efb68a90aed"
+    },
+    "measured-s.csv": {
+      "bytes": 1298,
+      "sha256": "b9d6e54b3f175d348933682c56595200e43f62d9f83ccbc3c6022569b6efaa37"
+    },
+    "medium.csv": {
+      "bytes": 8485,
+      "sha256": "b79ed53d653c94182732509871f53b1fc1f3258b258b5b427411a6256c292a16"
+    },
+    "values.json": {
+      "bytes": 548,
+      "sha256": "ceb8087c0622f0022ead8607ca559d28728c68ef5d0bf60ceab4c54b0f31ec60"
+    }
+  }
+}

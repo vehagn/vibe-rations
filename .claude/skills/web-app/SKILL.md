@@ -220,7 +220,8 @@ just web-e2e       # those, then the page in headless Chromium (about 1.5 min)
   reduced motion doesn't, the play button over the section
   starting it, nor opened hidden until it is seen; on a Pixel 7 the section's picture spans most of the width and the run bar's
   play button stays in view and plays and pauses; a
-  dark page draws a dark section (mean luminance under 0.35, a light one over 0.65), its text
+  dark page draws a dark section (mean luminance under 0.35; a light one's lightest
+  hundredth over 0.65, since its mean depends on the step the pause falls on), its text
   colours at AA, and draws it again light when the scheme changes; the Theme list makes the
   page dark on a light system and light on a dark one, redraws the paused picture, outlasts a
   reload and the system's changes, and "auto" follows the system again;
@@ -352,7 +353,9 @@ just web-e2e       # those, then the page in headless Chromium (about 1.5 min)
   one the action leads to, not the one already showing), `waitReady` (the first "Ready to run", within 20 s),
   `waitStep`, `waitUntil` (any condition in the page, giving up on its errors), `steps`,
   `shownErrors` (every message `#error` has shown), `meanLuminance` (a canvas's middle
-  half, WCAG's relative luminance), `canvasHash` (every pixel), `canvasColours`
+  half, WCAG's relative luminance), `lightestLuminance` (that half's lightest hundredth,
+  which tells a light map from a dark one at any step of a run), `canvasHash` (every pixel),
+  `canvasColours`
   (distinct colours in a canvas's middle half, away from its antialiased labels: dozens
   for a blank section, about 55, hundreds for a wavefield), `applyConfig`, `screenshot`.
   Every wait gives up at once when the page runs into an error or `#error` shows (unless
@@ -858,7 +861,8 @@ util.js's `writeText` only when their text changes; the status dot's pulse stops
   app.js's `applyTheme` follows the list and the system from then on. A new colour that
   depends on the theme goes under `:root[data-theme="dark"]`. The dark tokens in style.css keep
   WCAG AA's 4.5:1 on `--panel` and `--bg` (`--accent-fill` is a button's red under white
-  text); smoke.test.mjs computes the ratios, and the section's mean luminance, light and dark.
+  text); smoke.test.mjs computes the ratios, and the section's luminance, light (its
+  lightest hundredth) and dark (its mean).
 - **Colour maps:** `Simulator.section(field, plane, index, gain, map)`, `gather(component,
   rows, map)` and `Inverter.picture(…, gain, map)` take `"classic"` (the default when left
   out), `"dark"` or `"grey"` (`image::Map`; `colourMaps()` and `lut(name)` in config.js

@@ -92,6 +92,9 @@ pub struct Plan {
     /// The nodes outside the absorbing layers along x, y and z.
     pub interior: [std::ops::Range<usize>; 3],
     pub free_surface: bool,
+    /// Relaxation mechanisms of each modulus where the model attenuates (crate::attenuation),
+    /// else none.
+    pub mechanisms: usize,
 }
 
 impl Plan {
@@ -123,6 +126,11 @@ impl Plan {
                 lo.min(n)..n.saturating_sub(hi).max(lo.min(n))
             }),
             free_surface: b.free_surface,
+            mechanisms: if cfg.model.attenuates() {
+                cfg.attenuation.mechanisms
+            } else {
+                0
+            },
         })
     }
 
@@ -348,7 +356,9 @@ impl Plan {
     }
 
     /// Bytes a GPU run ([`crate::cuda`]) of `sources` sources holds on the device
-    /// ([`Memories::gpu_device`]).
+    /// ([`Memories::gpu_device`]): where the model attenuates, the mechanisms' memory and 1/Q
+    /// where each modulus acts as well (not the model's own two arrays, which stay on the
+    /// host).
     pub fn gpu_bytes(&self, sources: usize) -> u64 {
         let [_, ny, nz] = self.grid.n.map(|n| n as u64);
         let layers: u64 = self.layer_nodes.iter().map(|&n| n as u64).sum();
@@ -357,11 +367,20 @@ impl Plan {
         } else {
             0
         };
+        // Where the model attenuates, 1/Q where each modulus acts, and the mechanisms'
+        // memory.
+        let losses = if self.mechanisms == 0 {
+            0
+        } else {
+            5 * self.padded_nodes()
+        };
         // The wavefield and the material, the layers' memory, a, b and 1/κ at the nodes and
         // half nodes of each layer, the sponge's factors, the sources' values at every step,
         // and the largest velocity of each row.
         4 * (17 * self.padded_nodes()
+            + losses
             + self.psi()
+            + self.relaxing()
             + 6 * layers
             + self.sponge_factors()
             + sources as u64 * self.steps as u64
@@ -470,9 +489,25 @@ impl Plan {
         self.grid.n.iter().map(|&n| n as u64).product()
     }
 
-    /// Bytes of a checkpoint ([`crate::solver::State`]): the wavefield and the CPML memory.
+    /// Bytes of a checkpoint ([`crate::solver::State`]): the wavefield, the CPML memory and
+    /// the mechanisms'.
     fn checkpoint_bytes(&self) -> u64 {
-        4 * (9 * self.padded_nodes() + self.psi())
+        4 * (9 * self.padded_nodes() + self.psi() + self.relaxing())
+    }
+
+    /// The mechanisms' memory variables where the model attenuates: for each mechanism the
+    /// dilatation, two deviators and three shears, on the grid without its halo.
+    fn relaxing(&self) -> u64 {
+        6 * self.mechanisms as u64 * self.interior_nodes()
+    }
+
+    /// The values 1/Q takes where the model attenuates: of the bulk modulus and of the shear
+    /// modulus at its four positions on the padded grid, and the model's own two.
+    fn losses(&self) -> u64 {
+        if self.mechanisms == 0 {
+            return 0;
+        }
+        5 * self.padded_nodes() + 2 * self.interior_nodes()
     }
 
     fn trace_bytes(&self) -> u64 {
@@ -483,7 +518,7 @@ impl Plan {
     fn forward_parts(&self) -> Vec<Part> {
         let padded = self.padded_nodes();
         let interior = self.interior_nodes();
-        vec![
+        let mut parts = vec![
             part("wavefield: 9 arrays on the padded grid", 4 * 9 * padded),
             part("material: 8 arrays on the padded grid", 4 * 8 * padded),
             part("model: vp, vs and rho", 4 * 3 * interior),
@@ -496,14 +531,34 @@ impl Plan {
                 8 * self.warped_sources as u64 * self.steps as u64,
             ),
             part("traces", self.trace_bytes()),
-        ]
+        ];
+        if self.mechanisms > 0 {
+            // After the layers' memory, as the solver holds them.
+            parts.insert(
+                4,
+                part(
+                    format!(
+                        "attenuation: 1/Q of the moduli (5 arrays on the padded grid, the \
+                         model's 2) and {} mechanism(s)' memory (6 arrays each)",
+                        self.mechanisms
+                    ),
+                    4 * (self.losses() + self.relaxing()),
+                ),
+            );
+        }
+        parts
     }
 
     /// Bytes of a solver (`Solver::memory_bytes`).
     fn solver_bytes(&self) -> u64 {
         let padded = self.padded_nodes();
         let interior = self.interior_nodes();
-        4 * ((9 + 8) * padded + 3 * interior + self.psi() + self.sponge_factors())
+        4 * ((9 + 8) * padded
+            + 3 * interior
+            + self.psi()
+            + self.sponge_factors()
+            + self.losses()
+            + self.relaxing())
     }
 
     /// The CPML memory variables: three per slab node, for velocities and for stresses.
@@ -696,7 +751,9 @@ pub struct Preview {
     /// The sources' highest and dominant frequencies, in Hz.
     pub max_frequency: f64,
     pub dominant_frequency: f64,
-    /// The slowest wave (vs, or vp where vs is 0) and the fastest P wave, in m/s.
+    /// The slowest wave (vs, or vp where vs is 0) and the fastest P wave, in m/s. Where the
+    /// model attenuates the fastest is a wave of infinite frequency, faster than the model's
+    /// own vp: it sets the time step.
     pub slowest_wave: f64,
     pub vp_max: f64,
     /// Interior nodes × steps: a forward run's work, as speeds in Mcell/s count it.
@@ -705,6 +762,10 @@ pub struct Preview {
     pub receivers: usize,
     /// The recorded components: vx, vy, vz, p.
     pub components: Vec<String>,
+    /// How the model attenuates, if it does (crate::attenuation): only `run` on the CPU
+    /// steps it so far, so [`Memories`]' other ways of running it would be refused.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub attenuation: Option<crate::attenuation::Summary>,
     pub warnings: Vec<String>,
     pub memory: Memories,
     pub disk: Disk,
@@ -840,11 +901,15 @@ pub struct SnapshotFiles {
 /// from its layers and spheres, or from its files, read once from `files`.
 pub fn preview(cfg: &Config, files: Files) -> Result<Preview> {
     let grid = Simulation::grid(cfg)?;
-    let [vp_max, slowest] = Model::extremes_in(grid, &cfg.model, files)?;
+    let [vp_max, slowest] = extremes(cfg, grid, files)?;
     let timing = timing(cfg, &grid, vp_max, slowest)?;
     let layout = layout(cfg, &grid, &timing, vp_max)?;
     let plan = Plan::new(cfg, grid, timing.steps)?;
     let run = plan.memory();
+    let attenuation = match cfg.model.attenuates() {
+        true => Some(simulation::mechanisms(cfg)?.summary()),
+        false => None,
+    };
 
     // Each shot has its own time step only with optimised coefficients designed for its own
     // wavelet; shots with the same highest frequency are alike.
@@ -928,6 +993,7 @@ pub fn preview(cfg: &Config, files: Files) -> Result<Preview> {
         sources: cfg.sources.len(),
         receivers: layout.receivers.len(),
         components,
+        attenuation,
         warnings: layout.warnings,
         memory: Memories {
             gpu_device: plan.gpu_bytes(cfg.sources.len()),
@@ -950,6 +1016,9 @@ fn inversions(
     settings: &InversionConfig,
 ) -> Result<Inversions> {
     let stages = crate::inversion::check_settings(settings, cfg.sources.len())?;
+    if cfg.model.attenuates() {
+        return Err(crate::attenuation::refused("an inversion"));
+    }
     let with = |reconstruct: bool| {
         let mut c = cfg.clone();
         if let Some(i) = c.inversion.as_mut() {
@@ -1041,6 +1110,9 @@ impl Preview {
                 None => String::new(),
             }
         );
+        if let Some(a) = &self.attenuation {
+            let _ = writeln!(s, "loss      {}", a.line());
+        }
         let _ = writeln!(
             s,
             "output    {} source(s), {} receiver(s) × {} samples of {}, {} snapshot series",
@@ -1070,11 +1142,15 @@ impl Preview {
             rows.push((m.shot.peak, "run --shots, a shot at a time".into()));
         }
         let g = &m.gradient;
-        rows.extend([
-            (g.checkpoints.peak, "gradient".into()),
-            (g.reconstruct.peak, "gradient --reconstruct".into()),
-        ]);
-        if let Some(surface) = &g.surface {
+        // A model that attenuates is stepped by `run` on the CPU alone so far.
+        let elastic = self.attenuation.is_none();
+        if elastic {
+            rows.extend([
+                (g.checkpoints.peak, "gradient".into()),
+                (g.reconstruct.peak, "gradient --reconstruct".into()),
+            ]);
+        }
+        if let (Some(surface), true) = (&g.surface, elastic) {
             rows.push((surface.peak, "gradient --surface".into()));
         }
         if let Some(i) = &m.invert {
@@ -1104,7 +1180,7 @@ impl Preview {
             let label = if r == 0 { "memory" } else { "" };
             let _ = writeln!(s, "{label:<6}  {:>10}  {what}{over}", human(*bytes));
         }
-        if let Some(why) = &g.surface_refused {
+        if let (Some(why), true) = (&g.surface_refused, elastic) {
             let _ = writeln!(s, "        {:>10}  gradient --surface: refused, {why}", "–");
         }
         if let Some(why) = &m.invert_refused {
@@ -1115,16 +1191,25 @@ impl Preview {
             "        {:>10}  run --gpu: on the GPU, at most",
             human(m.gpu_device)
         );
-        let _ = writeln!(
-            s,
-            "        {:>10}  gradient --gpu: on the GPU, at most",
-            human(g.gpu_device)
-        );
-        let _ = writeln!(
-            s,
-            "        {:>10}  gradient --gpu --reconstruct: on the GPU, at most",
-            human(g.gpu_reconstruct_device)
-        );
+        if elastic {
+            let _ = writeln!(
+                s,
+                "        {:>10}  gradient --gpu: on the GPU, at most",
+                human(g.gpu_device)
+            );
+            let _ = writeln!(
+                s,
+                "        {:>10}  gradient --gpu --reconstruct: on the GPU, at most",
+                human(g.gpu_reconstruct_device)
+            );
+        } else {
+            let _ = writeln!(
+                s,
+                "        {:>10}  gradient, invert: refused, they don't take a model that \
+                 attenuates (qp, qs) yet",
+                "–"
+            );
+        }
         if let Some(i) = &m.invert {
             let _ = writeln!(
                 s,
@@ -1250,6 +1335,10 @@ fn run_json(cfg: &Config, grid: &Grid, timing: &Timing, layout: &Layout, run: &M
         remove_time_dispersion: cfg.scheme.remove_time_dispersion,
         coefficients: cfg.scheme.coefficients,
         band: timing.stencil.band(),
+        attenuation: match cfg.model.attenuates() {
+            true => simulation::mechanisms(cfg).ok().map(|m| m.summary()),
+            false => None,
+        },
         kernels: Kernels::chosen(),
         device: None,
         memory_bytes: usize::try_from(run.peak).unwrap_or(usize::MAX),
@@ -1279,8 +1368,20 @@ fn plan(cfg: &Config, files: Files) -> Result<Plan> {
 /// The grid with its halo, and the run's timing, from the model's extremes.
 fn timed(cfg: &Config, files: Files) -> Result<(Grid, Timing)> {
     let grid = Simulation::grid(cfg)?;
-    let [vp_max, slowest] = Model::extremes_in(grid, &cfg.model, files)?;
+    let [vp_max, slowest] = extremes(cfg, grid, files)?;
     Ok((grid, timing(cfg, &grid, vp_max, slowest)?))
+}
+
+/// The fastest P speed the run steps and the model's slowest wave ([`Model::extremes_in`]),
+/// as setting the run up finds them: where the model attenuates, the fastest is a wave of
+/// infinite frequency.
+fn extremes(cfg: &Config, grid: Grid, files: Files) -> Result<[f64; 2]> {
+    let mechanisms = cfg
+        .model
+        .attenuates()
+        .then(|| simulation::mechanisms(cfg))
+        .transpose()?;
+    Model::extremes_in(grid, &cfg.model, files, mechanisms.as_ref())
 }
 
 /// Nodes an inversion may change (`Inversion::new`): outside the absorbing layers, not above
@@ -1557,6 +1658,135 @@ mod tests {
             .replace("[100.0, 100.0, 60.0]", "[100.0, 0.0, 60.0]")
     }
 
+    /// `text` with a shear Q in its upper layer and both in its lower one.
+    fn lossy(text: &str) -> String {
+        text.replace("vs = 1000.0\n", "vs = 1000.0\n        qs = 30.0\n")
+            .replace(
+                "vs = 2000.0\n",
+                "vs = 2000.0\n        qp = 120.0\n        qs = 60.0\n",
+            )
+    }
+
+    /// A model that attenuates is planned as it is set up, the time step from its unrelaxed
+    /// speeds, and the plan says how Q is fitted and that only `run` takes it: a gradient, the
+    /// Born run, the Hessian and an inversion refuse it, as the plan says they would.
+    #[test]
+    fn a_model_that_attenuates_is_planned_and_only_run_takes_it() {
+        let here = Path::new(".");
+        let elastic = format!("{BASE}\n[inversion]\nobserved = \"o\"\niterations = 2");
+        let text = lossy(&elastic);
+        let cfg = Config::from_toml(&text).unwrap();
+        let p = preview(&cfg, Files::Dir(here)).unwrap();
+        let mut sim = Simulation::new(&cfg, here).unwrap();
+        let i = &sim.info;
+        assert_eq!((p.dt, p.dt_stable, p.steps), (i.dt, i.dt_stable, i.steps));
+        assert_eq!(p.memory.run, i.memory);
+        assert_eq!(p.warnings, i.warnings);
+        // The time step follows a wave of infinite frequency, faster than the model's.
+        let unlossy = preview(&Config::from_toml(&elastic).unwrap(), Files::Dir(here)).unwrap();
+        assert!(p.vp_max > i.vp_range[1] && p.vp_max < 1.05 * i.vp_range[1]);
+        assert!(p.dt < unlossy.dt && p.dt > 0.95 * unlossy.dt);
+        assert!(p.memory.run.peak > unlossy.memory.run.peak);
+
+        let a = p.attenuation.clone().unwrap();
+        assert_eq!(Some(&a), i.attenuation.as_ref());
+        assert_eq!(a.mechanisms, 3);
+        assert_eq!(a.band, [p.max_frequency / 100.0, p.max_frequency]);
+        assert_eq!(a.reference_frequency, p.dominant_frequency);
+        assert_eq!(a.relaxation_frequencies.len(), 3);
+        assert!(a.q_error > 0.01 && a.q_error < a.q_error_at_least && a.q_error_at_least < 0.08);
+        assert_eq!(unlossy.attenuation, None);
+
+        // It reads back from its JSON, and an elastic plan's JSON is what it was.
+        let json = serde_json::to_string(&p).unwrap();
+        assert_eq!(serde_json::from_str::<Preview>(&json).unwrap(), p);
+        assert!(json.contains("\"attenuation\":{\"mechanisms\":3"));
+        assert!(
+            !serde_json::to_string(&unlossy)
+                .unwrap()
+                .contains("attenuation")
+        );
+        assert!(
+            serde_json::to_string(i)
+                .unwrap()
+                .contains("\"attenuation\"")
+        );
+
+        let said = p.summary(None);
+        assert!(
+            said.lines().any(|l| l.starts_with("loss      Q within")),
+            "{said}"
+        );
+        assert!(sim.info.summary().contains("loss      Q within"));
+        assert!(said.contains("gradient, invert: refused"), "{said}");
+        assert!(
+            said.contains("invert: refused, the model attenuates"),
+            "{said}"
+        );
+        // A forward run goes on a GPU too, where it holds the mechanisms' memory as well.
+        assert!(said.contains("run --gpu: on the GPU"), "{said}");
+        assert!(
+            !said.contains("gradient --gpu") && !said.contains("reconstruct"),
+            "{said}"
+        );
+        let more = 4 * (5 * p.nodes.padded + 6 * 3 * p.nodes.interior);
+        assert!(p.memory.gpu_device >= unlossy.memory.gpu_device + more);
+        assert!(unlossy.summary(None).contains("run --gpu: on the GPU"));
+        assert_eq!(p.memory.invert, None);
+
+        let refused = |e: anyhow::Error, what: &str| {
+            let said = format!("{e:#}");
+            let wanted = format!("the model attenuates (qp, qs), which {what} doesn't take yet");
+            assert!(said.contains(&wanted), "{said}");
+        };
+        let nothing = |r: &crate::receiver::Receivers| Ok((0.0, r.traces.clone()));
+        refused(
+            crate::gradient::gradient(&mut sim, nothing, None)
+                .err()
+                .unwrap(),
+            "a gradient",
+        );
+        let strategy = Strategy::Reconstruct { segment: None };
+        let rebuilt = crate::gradient::gradient_with(&mut sim, nothing, strategy);
+        refused(rebuilt.err().unwrap(), "a gradient");
+        let residuals = sim.receivers.traces.clone();
+        refused(
+            crate::adjoint::Adjoint::new(&sim, residuals).err().unwrap(),
+            "the adjoint run",
+        );
+        let n = sim.solver.grid().interior_len();
+        let change = crate::born::Change {
+            rho: vec![1.0; n],
+            lambda: vec![0.0; n],
+            mu: vec![0.0; n],
+        };
+        refused(
+            crate::born::born(&mut sim, &change).err().unwrap(),
+            "the Born run",
+        );
+        let block =
+            crate::hessian::hessian_block(&mut sim, &[n / 2], nothing, |t| Ok(t.to_vec()), None, 1);
+        refused(block.err().unwrap(), "the Hessian");
+        let settings = cfg.inversion.clone().unwrap();
+        let start = sim.solver.model().clone();
+        let observed = cfg
+            .sources
+            .iter()
+            .map(|_| sim.receivers.traces.clone().into());
+        let inversion = crate::inversion::Inversion::new(
+            &cfg,
+            start,
+            observed.collect(),
+            &settings,
+            crate::inversion::Compute::Cpu,
+        );
+        refused(inversion.err().unwrap(), "an inversion");
+        // Nothing stepped: the run is still at rest for `run` to take.
+        assert_eq!(sim.solver.step, 0);
+        sim.run(None, false).unwrap();
+        assert!(sim.receivers.traces.iter().flatten().any(|&v| v != 0.0));
+    }
+
     /// The estimate, made without building anything, counts exactly what a run allocates.
     #[test]
     fn counts_what_a_run_allocates() {
@@ -1571,11 +1801,19 @@ mod tests {
             (BASE.to_string(), volume),
             (planar(), ""),
             (planar(), volume),
+            // Models that attenuate: the 1/Q arrays and each mechanism's memory.
+            (lossy(BASE), ""),
+            (lossy(BASE), "[attenuation]\nmechanisms = 2"),
+            (
+                lossy(&planar()).replace("pml_width = 8", "pml_width = 8\nfree_surface = true"),
+                "[attenuation]\nmechanisms = 5\nband = [0.05, 50.0]",
+            ),
         ] {
             let text = format!("{base}\n{extra}");
             let cfg = Config::from_toml(&text).unwrap();
             let m = estimate(&cfg, Path::new(".")).unwrap();
             let s = sim(&text);
+            assert_eq!(s.solver.relaxation().is_some(), base.contains("qs"));
             let series: usize = s
                 .sources
                 .iter()

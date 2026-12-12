@@ -1,0 +1,23 @@
+{
+  "band_high": 50.0,
+  "band_low": 0.5,
+  "distance": 400.0,
+  "measured_high": 26,
+  "measured_low": 3,
+  "mechanisms": 3,
+  "p_fit_percent": 6.73866,
+  "p_q_percent": 0.676514,
+  "p_record_percent_least": 0.0693551,
+  "p_record_percent_most": 0.0756639,
+  "p_speed_percent": 0.00761092,
+  "qp": 60.0,
+  "qs": 30.0,
+  "reference_frequency": 10.0,
+  "s_fit_percent": 5.00433,
+  "s_q_percent": 0.374779,
+  "s_record_percent_least": 0.0168056,
+  "s_record_percent_most": 0.0281472,
+  "s_speed_percent": 0.00409083,
+  "vp": 2000.0,
+  "vs": 1155.0
+}

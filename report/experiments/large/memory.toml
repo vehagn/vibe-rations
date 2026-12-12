@@ -1,0 +1,12 @@
+# What a run, a gradient and a Hessian need in memory as the grid grows, for the section
+# "Large models" (report/sections/large.tex): the solver's own plan (`vibe-rations plan
+# --json`) of one shot on grids the size of the whole Marmousi2 model at four spacings, and
+# what splitting such a grid into slabs would send across each cut a step. It allocates
+# nothing and runs no simulation.
+
+title = "Memory by grid size, and the halo of a slab, on Marmousi2-sized grids"
+tier = "quick"
+depends = ["report/reportlib"]
+
+[[command]]
+run = "python3 report/experiments/large/memory.py {data} {raw}"

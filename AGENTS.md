@@ -72,6 +72,9 @@ src/
   cli.rs         its arguments (clap's Cli), in the library so the page's commands are
                  checked against the real parser
   adjoint.rs     the adjoint run: residuals back through the forward solver, reversed
+  attenuation.rs a visco-elastic medium's relaxation mechanisms: their frequencies, weights
+                 as a cubic in 1/Q, the unrelaxed moduli, the step's coefficients, the
+                 frequency a step's moduli are those of
   born.rs        the Born run beside the forward one: the traces' change for a model change, J δm
   gradient.rs    misfit gradients for ρ, λ, μ (and vp, vs): checkpointed replay or the field
                  rebuilt backwards from the band or inside a surface (Strategy), correlations
@@ -92,9 +95,11 @@ src/
   memory.rs      a run planned from its configuration alone, without building it (preview):
                  time step, warnings, the memory of each way of running it (on the GPU too),
                  the disk it fills
-  model.rs       vp, vs, rho on the nodes: layers, .npy files (on disk or in memory), spheres
+  model.rs       vp, vs, rho on the nodes, and 1/Q where the model attenuates (qp, qs):
+                 layers, .npy files (on disk or in memory), spheres
   solver.rs      fields, staggered material, the update kernels (bands of rows marching up),
-                 free surface, PointOp
+                 free surface, PointOp; the stress update of a medium that attenuates
+                 (Relaxation) and its mechanisms' memory
   simd.rs        which compiled update loops run: AVX2 chosen at run time, or the plain ones
                  (`VIBE_RATIONS_SIMD=off`), or the fused ones when asked (`run --fma`,
                  `VIBE_RATIONS_SIMD=fma`); the loops' Arithmetic (Separate, Fused)
@@ -187,7 +192,10 @@ tests/           what `cargo test` runs (`just test`): the solver's tests, a bin
                  exact answer; lamb.rs: Pekeris's closed form for a vertical force on the
                  surface of a Poisson solid, and the survey that tests it; line.rs: the 2D line
                  explosion and line force; explosion.rs: an explosion's pressure and a point
-                 scatterer's Born pressure, as the grid spreads a node's change
+                 scatterer's Born pressure, as the grid spreads a node's change;
+                 attenuating.rs: the explosion, the point force and plane waves in a medium
+                 that attenuates, at each frequency with the stepped mechanisms' complex
+                 speeds, and the sums over frequency that make traces of them
 studies/         the studies: ignored tests that run experiments when asked by name, from the
                  root (`cargo test --release --test <study> <case> -- --ignored`, or a `just`
                  recipe), each a test target in Cargo.toml; `cargo test` builds only those
@@ -249,9 +257,17 @@ studies/         the studies: ignored tests that run experiments when asked by n
   report_numerics.rs  what the report's "Numerical method" section quotes about the scheme:
                  coefficients, stability limits, dispersion curves, defaults, read from the
                  code with no simulation (ignored; the experiment `numerics/stencils`)
+  report_attenuation.rs  a full space and plane waves in a medium that attenuates against
+                 their closed forms, as `physics.rs` tests them, with traces, misfits and the
+                 measured Q and phase speed by frequency for the report's section on
+                 attenuation (ignored; the experiments `attenuation/full-space` and
+                 `attenuation/plane-waves`)
 examples/        annotated configurations; the marmousi2 ones need `just marmousi2`'s model
-                 files, and loh1's reference solution comes from `examples/loh1/fetch.sh`
-                 and SW4, a second code to run it, from `examples/loh1/sw4.sh`
+                 files, and loh1's reference solution comes from `examples/loh1/fetch.sh`,
+                 SW4, a second code to run it, from `examples/loh1/sw4.sh`, and Axitra,
+                 a second reference, from `examples/loh1/axitra.sh`; loh3 is LOH.1 with
+                 attenuation, its reference from `examples/loh3/fetch.sh`, a second one
+                 from Axitra too, and `examples/loh3/compare.py` sets a run beside both
 ```
 
 ## Conventions
@@ -307,8 +323,105 @@ doesn't show.
   over workers replays (`InversionConfig::reconstructs`); `true` or `false` holds for every
   worker, and the worker protocol (version 3) sends the strategy with each gradient job.
   (5) The Hessian's products and probes replay checkpoints whatever it says (their symmetry,
-  below), and a GPU doesn't rebuild inside a surface. The page's Plan tab still takes a GPU's
-  gradients and inversions as replayed (`web/src/settings.rs`).
+  below), a GPU doesn't rebuild inside a surface, and a model that attenuates is refused, as
+  every gradient is (a step back has no mechanisms' memory to undo). The page's Plan tab
+  still takes a GPU's gradients and inversions as replayed (`web/src/settings.rs`).
+
+- **Attenuation** (`qp`, `qs` in the model, `[attenuation]`; `src/attenuation.rs`,
+  `Relaxation` in `src/solver.rs`, `relax` in `src/cuda/kernels.cu`; the log's "Attenuation:
+  a visco-elastic medium", 2026-12-09; the report's section "A medium that attenuates"). A
+  generalised standard linear solid, forward runs
+  only, on the CPU and the GPU's kernels; a model without `qp` or `qs` takes the code it
+  took, bit for bit, and must keep doing so. What the code doesn't show: (1) **the
+  mechanisms' step is the layers' recursion with the trapezoid's coefficients**
+  ($b = (2 - \omega \Delta t)/(2 + \omega \Delta t)$, not $e^{-\omega \Delta t}$, and a gain
+  $k$ on the strain rate itself): the stepped modulus is then exactly the mechanisms' at
+  $(2/\Delta t)\tan(\omega \Delta t/2)$ (`attenuation::stepped_frequency`), and with the
+  time error removed a trace's frequency $f$ meets the moduli at $f/\sqrt{1 - (\pi f \Delta
+  t)^2}$. A closed form must take the moduli there (`tests/common/attenuating.rs`,
+  `Medium::of`): at the traces' own frequencies the explosion's misfit is four times
+  larger, which looks like a fault and isn't. The layers' own form (the memory at the
+  step's end) would be first order in $\Delta t$. (2) **Bulk and shear relax apart**, the
+  memory on strain rates after the layers' correction (dilatation, two deviators, three
+  shears: six arrays a mechanism, on the grid without its halo, one mechanism after
+  another). A relaxation then commutes with its modulus, which is what a 1D prototype
+  needed for the adjoint to be the same step run backwards; don't trade it for memory on
+  stresses. (3) **A weight is a cubic in $1/Q$** with one set of coefficients for the model
+  (`Mechanisms::new`, one least squares for every $Q$ from `MIN_Q` = 5 up), so a node stores
+  $1/Q$ of each modulus (five padded arrays: bulk and shear at the nodes, shear at the three
+  shear positions, weighted by compliance as the harmonic mean of $\mu$ is) and nothing per
+  mechanism but memory. One shape scaled by $1/Q$ was 10–13% off in $Q$ at $Q$ of 100–1000.
+  Mechanisms closer than about 3.2 times apart get a negative weight, which amplifies:
+  refused. At a band-limited interface $1/Q$ is the layers' mean weighted by compliance,
+  kept within the layers' own values. (4) The model's speeds are those at
+  `reference_frequency`; **$\Delta t$, `pml_vp_max` and the plan's `vp_max` follow the
+  unrelaxed speeds**, a few percent faster, so a run with $Q$ has a shorter step than the
+  same model without. (5) **It steps forward only**: `update_stress` asserts it, since a
+  step back would grow the memory as $e^{\omega t}$, so gradients with $Q$ will replay
+  checkpoints (a `State` holds the memory) and never rebuild. Until the adjoint with memory
+  is written, the adjoint, gradients, the Born run, the Hessian and inversions refuse such a
+  model on the CPU and on a device (`attenuation::refused`, `Solver::refuse_attenuation`),
+  and the plan says so; remove a refusal only with its test. (6) **On a GPU the stress
+  update is another kernel** (`Kernel::Relax`), so `stress` is the tokens it was; the two
+  share the derivatives and the layers through `DERIVATIVES_OF_VELOCITY`. When
+  `Relaxation::update`, `relax` or `cubic` in `solver.rs` change, `relax` in `kernels.cu`
+  must follow, operation for operation (the CPU's `Separate` arithmetic: every product and
+  sum rounded by itself); `the_kernels_step_a_medium_that_attenuates_as_the_solver_bit_for_bit`
+  catches a miss without a GPU, and through PoCL the OpenCL build's (below). A third is
+  written out in the kernels (`THIRD`), so that no compiler divides. `Args` gained the five
+  arrays of $1/Q$ and the six of memory after `lit`, and `mechanisms`, `qb`, `qa`, `qk`; the
+  layout kernel now sends back `qk[2]`, the last member. (7) Memory: `Plan::relaxing`,
+  `Plan::losses` and, on a device, `gpu_bytes`; the plan stays exact
+  (`counts_what_a_run_allocates`, `a_plan_counts_what_the_device_holds`). Three mechanisms:
+  2.0 times the time and 1.95 times the memory on $120^3$ nodes. (8) Testing it taught two
+  things. A sum over frequencies takes a wavelet from $t = 0$, and the default Ricker starts
+  at $1.9 \times 10^{-5}$ of its peak, which floored the sums' own check at $1.2 \times
+  10^{-5}$: those tests delay it by $1.6/f_0$ or more. And the plane-wave records' 0.08% is
+  the reflection off the layer above the plane of sources, the same without $Q$. (9)
+  **LOH.3** (`examples/loh3.toml`, `examples/loh3/compare.py`): its two references, both for
+  an exactly constant $Q$, differ by 4% in amplitude (the organisers' file is 0.96–0.98 of
+  Axitra's), so read no envelope misfit below that against either as the solver's.
+  Against Axitra the 50 m grid is at 1.6–2.5% (envelope) and 1.2–1.6% (phase), the 33 m
+  grid at 1.4–1.7% and 0.9–1.1%, the L2 misfit falling as the spacing (first order, as
+  LOH.1's); five mechanisms for three take 0.2–0.4 off the envelope's. Axitra gives a constant-$Q$ medium's speeds at 1 Hz (hard-coded), the test at
+  2.5 Hz: `compare.py` takes them down by Kjartansson's $f^\gamma$. The example's moment rate
+  has LOH.1's spread of 0.06 s, not the test's 0.05 s, which the 50 m grid samples with 3.5
+  points and warns about; the references are a spike's response, convolved with either.
+  `compare.py` borrows the reader and the misfits of `report/experiments/benchmarks/loh1.py`.
+  `examples/loh1/axitra.sh`, which builds Axitra, is LOH.1's: the report's experiment
+  `benchmarks/loh1-axitra` runs it too. (10) **On the cards** (gauss's and noether's GTX
+  1080s, 2026-12-11): through CUDA and through OpenCL LOH.3 writes the files four cloud
+  cores wrote, and a small attenuating run the same bytes there, on gauss's CPU and on
+  noether's; LOH.3 steps at 394–413 Mcells/s against LOH.1's 651–682 on the same grid, so
+  a card pays 1.6–1.7 times an elastic run's time where the CPU pays 2.0; and `relax`
+  takes 40 registers a thread, as `velocity` does, with three mechanisms or five.
+  (11) **In the report** (its section "A medium that attenuates",
+  `report/sections/attenuation.tex`, and the experiments `attenuation/*`, 2026-12-12).
+  `full-space` and `plane-waves` are quick (`studies/report_attenuation.rs`); `loh3` runs
+  the 100, 66.7 and 50 m grids and five mechanisms (16 minutes on four cores), `loh3-narrow`
+  the test's own source; `loh3-fine` the 33.3 and 25 m grids (9.7 GiB, 73 minutes on
+  gauss's twelve threads); `loh3-axitra` only reads the committed traces of `loh3` and `loh3-fine`
+  (`solver = false`), so it goes stale when either is rerun: run it last; `cards` runs on
+  the host of a machine with a card, as `verification/gpu` does, whose `gpu.py compare` it
+  borrows. What they added to the above: on five grids the L2 misfit to Axitra falls as the
+  spacing to the powers 1.09, 0.90 and 0.94 (21.4, 13.7 and 13.3% at 100 m, 4.7, 4.0 and 3.6%
+  at 25 m), while the envelope's stalls at 1.3–1.5% below 50 m, where five mechanisms on
+  the 50 m grid already have 1.15% for the transverse part: a floor of the three-mechanism
+  medium, not of the grid; with the test's own source (a spread of 0.05 s) on a
+  100 m grid the envelope and phase misfits to the organisers' file are 7.4% and 3.7%,
+  where the four codes of Kristeková et al. (2006) have 16–32% and 9–24%; on gauss the
+  CPU pays 1.68 times an elastic update's time, not the 2.0 of four cloud cores on $120^3$
+  nodes, so there a card pays what the CPU pays, 1.65–1.68; and the plane waves' $Q$,
+  measured from the spectra of two records, is within 0.7% of the mechanisms' from 3 to
+  26 Hz and means nothing outside (the window's leakage and round-off: 1 Hz read 72 for
+  62). **A manifest's title is part of what an experiment is made from**: rewording
+  one makes its data stale. The appendix sets a title on one line, so keep it short, with
+  no long unbreakable word near its end (`loh3`'s first title ran 42 pt into the margin and
+  cost a rerun). And three rows more in the introduction's table of results pushed it past
+  the foot of its page without a warning in the log: look at that page after adding one.
+  (12) **Not done:** the web page's form and command builder know nothing of `qp`, `qs` or
+  `[attenuation]` (its plan shows the `loss` line, since it prints `Preview::summary`);
+  gradients with $Q$ known, then $Q$ as an unknown.
 
 - **Threads by the run's size** (decision D13; `threads` in `web/src/lib.rs`,
   `solver::tasks`, `threadsFor` in app.js; the log's "The browser's threads by the run's
@@ -612,9 +725,19 @@ doesn't show.
   The reference also holds a signal before any wave can arrive (1.6% of its radial norm), so
   a part of the gap is the reference's: don't read an L2 misfit below about 4% there as
   either code's error. SW4 needs 60-point super-grid layers (its default 30 moved its traces
-  by 1.0–1.7%). The reference file and SW4 are GPL: fetched (and built) into git-ignored
-  `data/loh1`, checked, never committed. The SW4 experiments are `solver = false`, so a
-  change to `src` leaves them current. Envelope
+  by 1.0–1.7%). (6) **A second reference settles the gap** (Axitra, a discrete-wavenumber
+  code, `examples/loh1/axitra.sh`, the experiment `benchmarks/loh1-axitra`; the log's
+  2026-12-08 entry): the organisers' file is about 2 ms late (a quarter of its sampling)
+  and 1.2–1.9% small, with its early signal; SW4 at 25 m lies within 0.7% of Axitra; and
+  the solver's error has a part of first order (most likely the free surface's, not yet
+  isolated), so its limit needs a first-order term (from 50, 33.3 and 25 m it comes within
+  1% at all ten stations, where the second-order limit stalls at 2%). Its horizontal error grows with offset, its vertical
+  one doesn't. Axitra's $z$ is up and its first elementary source is Mxy + Myx with
+  coefficient $+M_0$ (checked against the full-space closed form to 0.07%); build it with
+  `-O2`, not its Makefile's `-Ofast`. `benchmarks/loh1` and `loh1-fine` keep every station
+  (`stations.csv`, `loh1-stations.py`) for it. The reference file, SW4 and Axitra are GPL:
+  fetched (and built) into git-ignored `data/loh1`, checked, never committed. The SW4 and
+  Axitra experiments are `solver = false`, so a change to `src` leaves them current. Envelope
   and phase misfits are computed in `report/experiments/benchmarks/loh1.py` as ObsPy does,
   with the standard library (ObsPy's percentages to 0.01). `examples/loh1.toml`,
   `fetch.sh` and `loh1.py` are what the experiments depend on (the SW4 ones import
@@ -761,9 +884,16 @@ doesn't show.
   now gives up at the first error or message in `#error`, and a failure lists what the page
   ran into); a check that looks for a prefix passes on the wrong line; a server left
   listening after a failed `before()` keeps `node --test` running for ever (hence one
-  resource at a time, `--test-force-exit`, and the job's timeout); and a recipe that runs
+  resource at a time, `--test-force-exit`, and the job's timeout); a recipe that runs
   node under `sh` leaves the tests and Chromium running when `just` alone is signalled
-  (hence `exec node`).
+  (hence `exec node`); and **a check of a paused picture must hold whichever step the pause
+  falls on**, since a busy runner lands it late (2026-12-12: three tests asked that a light
+  picture's mean luminance be above 0.65, which it is only before step 192 of the first
+  example's 927 and from 754, 0.36 at its lowest, and failed in CI now and then with 0.48
+  to 0.52; they now ask it of the picture's lightest hundredth, `lib.lightestLuminance`,
+  0.82 at least in the light map and 0.39 at most in the dark one over the whole run).
+  Before blaming a runner for such a failure, pause late on purpose: asking for step 300
+  failed all three at once.
 - **The Hessian as a matrix between nodes** (`hessian::hessian_block`,
   `studies/hessian_matrix.rs`, `just hessian-matrix <name>`; the log's "The SEG 2018 poster's
   Hessian matrix", 2026-11-27). $H = G + B + B^T + L$ between chosen nodes from one forward,
@@ -1428,7 +1558,15 @@ doesn't show.
   $6.8 \times 10^{-8}$; in 2D $\le 1.2 \times 10^{-7}$); the gradient against the exact
   kernels at 3.5 points per S wavelength (`studies/gradient_accuracy.rs`), the wavefields' part
   0.26% (S) and 0.12% (P) in the Fresnel zone, +0.19% and −0.10% along a smooth change; the 9 s soft-sediment run drains to
-  $\le 3 \times 10^{-6}$ of its peak. In 2D (`_in_2d`, `line_`): the line explosion
+  $\le 3 \times 10^{-6}$ of its peak. With attenuation ($Q_p = 50$, $Q_s = 25$): the
+  explosion 0.004–0.007% and the point force 0.002–0.008% against their closed forms with
+  the stepped mechanisms' speeds (0.016–0.032% for the explosion if the moduli are taken at
+  the traces' own frequencies); plane waves' $Q$ within 0.1% of the mechanisms' and their
+  phase speeds within $4 \times 10^{-5}$ at 5, 10 and 20 Hz, their records within 0.08% (P)
+  and 0.03% (S), which is the reflection off the layer above the plane of sources (0.09% and
+  0.04% without $Q$); a model that
+  loses nothing, sent through the relaxation, within $4.9 \times 10^{-7}$ of the elastic
+  run; the 9 s run with $Q$ drains to $3.2 \times 10^{-7}$. In 2D (`_in_2d`, `line_`): the line explosion
   0.003–0.006% (velocity) and 0.002–0.005% (pressure), the line force 0.0002–0.0005%, both
   over the first half of their runs; reciprocity $\le 5.3 \times 10^{-7}$; the dot-product
   test $\le 6.6 \times 10^{-8}$; gradients against finite differences $\le 3.5 \times 10^{-5}$

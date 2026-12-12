@@ -2,21 +2,21 @@
   "experiment": "hessian/posterior-edges-final",
   "title": "Error bars and cross-talk from the Hessian: every side, at L-BFGS's model",
   "tier": "heavy",
-  "commit": "9ddd73e97dafdff2e4d4181f266e78cc9a9bcd83",
-  "commit_date": "2026-12-05T05:34:39+01:00",
+  "commit": "f757c6414b58490b34538c65b29fbe253e924cd3",
+  "commit_date": "2026-12-08T21:33:14Z",
   "dirty": [],
   "sources": {
-    "src": "31b15eb1ef9df0ae6ad8f2a1042b7ef014d70e04",
-    "Cargo.toml": "4999ecbdc9f0eeb6dcac0f520f43b674fa1638a1",
+    "src": "65dfce8050e2c3e2a2ee1c7d4735f98debd7d6e1",
+    "Cargo.toml": "307e23b4093af45778f8ba69e33869396e5109b1",
     "Cargo.lock": "8ec51d1243e77ce8abcd16b1e3cc085655bd8f4e",
     "rust-toolchain.toml": "16b999867609bbdf6a9de66fae29f9460fc9ec8b",
-    "report/experiments/hessian/posterior-edges-final.toml": "811329c657561a90944f1adbc35169d41ac4cf90",
-    "tests/hessian_posterior.rs": "98ea7078ebfa91cbcc114f5ea3fe03be770ed71d",
-    "tests/posterior": "b5c3331f0bbc88300d051aff8f07f5cda8183283",
-    "report/experiments/hessian/posterior.py": "c6f15698b9fe6a5137c2d35c71e7dfe18eb72015",
+    "report/experiments/hessian/posterior-edges-final.toml": "6995fe179988cb4e5db1c126c5c779dad6931957",
+    "studies/hessian_posterior.rs": "0253fbe17445f12ebae1313c6e483479c747658e",
+    "studies/posterior": "2056c42a421ee33e8e06e7db3118ad98ac722a3e",
+    "report/experiments/hessian/posterior.py": "e992390a80c39c1d08a4f5e9e4b5b14531d05354",
     "report/reportlib": "33025e56347e91e721448b667d40a67e87b3cabf"
   },
-  "date": "2026-12-06T14:45:04Z",
+  "date": "2026-12-10T18:34:46Z",
   "machine": {
     "label": "gauss",
     "cpu": "Intel(R) Xeon(R) CPU E5-1650 v3 @ 3.50GHz",
@@ -29,14 +29,14 @@
   "commands": [
     {
       "run": "python3 report/experiments/hessian/posterior.py run report/build/raw/hessian/posterior-edges-final 0 edges_final",
-      "seconds": 29739.7
+      "seconds": 84514.7
     },
     {
       "run": "python3 report/experiments/hessian/posterior.py reduce report/build/raw/hessian/posterior-edges-final report/data/hessian/posterior-edges-final edges_final",
-      "seconds": 0.7
+      "seconds": 1.4
     }
   ],
-  "seconds": 29740.4,
+  "seconds": 84516.1,
   "files": {
     "corr-edges_final-1-vp-rho.png": {
       "bytes": 8719,
@@ -167,8 +167,8 @@
       "sha256": "b55c0e88a3ce13a62b2593731c47cfc99d9d0d9cb3c1b036f0935cd39c85db43"
     },
     "nystrom-edges_final.csv": {
-      "bytes": 495,
-      "sha256": "e63305b0bcaf5b6612a552c11e57941833d5ca80fdc5f2b8f73a4d41232005e1"
+      "bytes": 497,
+      "sha256": "c9cf17d2b9aaf2213725abbe90d92d1161ad5a3749cc56b3d30dfcaab01639d8"
     },
     "spectrum-edges_final.csv": {
       "bytes": 15610,
@@ -255,8 +255,8 @@
       "sha256": "8dd00ea23ba63b4a8d53989c3040786b8bddfbdbb29bd4195c26d75de57c42af"
     },
     "values.json": {
-      "bytes": 7704,
-      "sha256": "bccf1232022704a277b56f29412bc20ab0a87f9088d19d2a83f9362ef5b52986"
+      "bytes": 7703,
+      "sha256": "950c16b297ef4c8067707ccf56c9cfc4a12ba3bb9289898435dc990533b7ac1d"
     }
   }
 }

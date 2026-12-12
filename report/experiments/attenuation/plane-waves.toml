@@ -1,0 +1,11 @@
+# Plane P and S waves crossing 400 m of a medium that attenuates: the quality factor and the
+# phase speed by frequency, measured from the spectra of two records, against those of the
+# mechanisms as the scheme steps them, and the mechanisms' own over the whole band they hold
+# Q in.
+
+title = "Measured quality factors and phase speeds of plane waves against the mechanisms'"
+tier = "quick"
+depends = ["studies/report_attenuation.rs", "tests/common"]
+
+[[command]]
+run = "cargo test --release --test report_attenuation plane_waves -- --ignored --exact --nocapture --test-threads 1"

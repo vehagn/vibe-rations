@@ -38,11 +38,19 @@ the traces):
 | `the_inversion_gradient_matches_finite_differences` | $\le 3 \times 10^{-5}$ (measured $4.9 \times 10^{-6}$ at $h = 10^{-2}$; round-off scatters it by $10^{-5}$) | the inversion's parametrisation, its sum over shots, the pinned operator, or anything the gradient checks catch; a receiver reading the layers (the test refuses one) |
 | `the_gradient_matches_finite_differences` (and `…_with_walls_and_water`) | $\le 7.4 \times 10^{-5}$ ($\le 9.1 \times 10^{-6}$) extrapolated, down the gradient with $\Delta t$ and the layers held; $v_p$ and $\rho$ $\le 1.2 \times 10^{-5}$ | the material averaging, the free surface's moduli, the update's strain rates, sources or receivers that change how the material enters, the transform's transpose (`Simulation::recorded_residuals`) |
 | `a_long_run_stays_stable_and_drains` | $\le 3 \times 10^{-6}$ | instabilities (see `debug-instability`) |
+| `an_explosion_in_a_space_that_attenuates_matches_its_closed_form`, `a_point_force_in_a_space_that_attenuates_matches_its_closed_form` | 0.004–0.007% and 0.002–0.008% with $Q_p = 50$, $Q_s = 25$ | the mechanisms' step (`Relaxation::update`, `attenuation::Stepping`), the fit, the unrelaxed moduli, the frequency a step's moduli are those of (`stepped_frequency`) |
+| `plane_waves_lose_and_disperse_as_their_quality_factors_say` | $Q$ within 0.1% of the mechanisms', phase speeds within $4 \times 10^{-5}$; records 0.08% (P), 0.03% (S) | the same, by frequency: a wrong weight or relaxation frequency shows in $Q(f)$, a wrong reference frequency in the speeds |
+| `a_long_run_that_attenuates_stays_stable_and_drains` | $3.2 \times 10^{-7}$ | the free surface's condition with memory, a mechanism with a negative weight |
 
 A number that got worse is a regression even if the test passes. Find out why before
 going on. Never loosen a tolerance to get a change through. If a change makes a number
 better, tighten the tolerance and update the baseline in `AGENTS.md`. Record what you
 measured in `docs/research-log.md`.
+
+A change to the attenuated update must also keep the GPU's kernel in step
+(`cargo test --release --lib attenuat`: the kernels against the solver, bit for bit), and a
+model without `qp` or `qs` must write the files it wrote: compare an elastic example's
+outputs before and after, byte for byte.
 
 Changes to the stencils or the time stepping also need `just in accuracy`: compare its table
 with the README's "Accuracy" section. Physics tests that exercise the free surface and

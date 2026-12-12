@@ -86,8 +86,9 @@ impl Device for Host {
         "this CPU, running the GPU's kernels a thread at a time".into()
     }
 
-    fn prepare(&mut self, _half_length: usize) -> Result<()> {
-        // Compiled for any stencil: the kernels read its length from their arguments.
+    fn prepare(&mut self, _half_length: usize, _mechanisms: usize) -> Result<()> {
+        // Compiled for any stencil and any mechanisms: the kernels read how many from their
+        // arguments.
         Ok(())
     }
 

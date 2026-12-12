@@ -66,6 +66,10 @@ pub struct PlaneWave {
     /// Nodes between the lower receiver and the bottom layer: more keeps what the layer sends
     /// back out of a longer record.
     pub margin: usize,
+    /// Both media's quality factors [Qp, Qs], if they attenuate.
+    pub quality: Option<[f64; 2]>,
+    /// Lines of the configuration's `[attenuation]` section.
+    pub attenuation: String,
 }
 
 /// Arrivals of the wavelet: (amplitude, delay).
@@ -137,6 +141,8 @@ impl PlaneWave {
             time: String::new(),
             extra: 0.0,
             margin: 10,
+            quality: None,
+            attenuation: String::new(),
         }
     }
 
@@ -146,6 +152,16 @@ impl PlaneWave {
             Wave::S => 1,
         };
         (self.upper[i], self.lower[i])
+    }
+
+    /// What each unit of area of the plane of sources sends: moment rate for P, force for S,
+    /// times the wavelet.
+    pub fn strength(&self) -> f64 {
+        let h2 = self.spacing * self.spacing;
+        match self.wave {
+            Wave::P => MOMENT / h2,
+            Wave::S => FORCE / h2,
+        }
     }
 
     pub fn wavelet(&self) -> Wavelet {
@@ -199,9 +215,13 @@ impl PlaneWave {
             Wave::P => (format!("explosion = {MOMENT:e}"), "vz"),
             Wave::S => (format!("force = [{FORCE:e}, 0.0, 0.0]"), "vx"),
         };
+        let quality = match self.quality {
+            Some([qp, qs]) => format!("qp = {qp}\nqs = {qs}\n"),
+            None => String::new(),
+        };
         let layer = |top: f64, m: [f64; 3]| {
             format!(
-                "[[model.layer]]\ntop = {top}\nvp = {}\nvs = {}\nrho = {}\n",
+                "[[model.layer]]\ntop = {top}\nvp = {}\nvs = {}\nrho = {}\n{quality}",
                 m[0], m[1], m[2]
             )
         };
@@ -216,6 +236,8 @@ impl PlaneWave {
             [scheme]
             order = {order}
             {scheme}
+            [attenuation]
+            {attenuation}
             [boundary]
             pml_width = {PML}
             free_surface = false
@@ -237,6 +259,7 @@ impl PlaneWave {
             duration = self.duration(),
             time = self.time,
             scheme = self.scheme,
+            attenuation = self.attenuation,
             order = self.order,
             interfaces = match self.interfaces {
                 Interfaces::Nodes => "nodes",
@@ -262,6 +285,11 @@ impl PlaneWave {
                     model.vp[range.clone()].fill(vp as f32);
                     model.vs[range.clone()].fill(vs as f32);
                     model.rho[range].fill(rho as f32);
+                }
+                if let Some([qp, qs]) = self.quality {
+                    model = model
+                        .attenuating(Some(qp), Some(qs))
+                        .expect("quality factors");
                 }
                 Simulation::with_model(&cfg, model).expect("a valid setup")
             }

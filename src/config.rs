@@ -19,6 +19,9 @@ pub struct Config {
     pub boundary: BoundaryConfig,
     #[serde(default)]
     pub scheme: SchemeConfig,
+    /// How a model's Q becomes relaxation mechanisms; a model without `qp` or `qs` ignores it.
+    #[serde(default)]
+    pub attenuation: AttenuationConfig,
     pub model: ModelConfig,
     #[serde(default, rename = "source")]
     pub sources: Vec<SourceConfig>,
@@ -247,6 +250,39 @@ fn default_order() -> usize {
     8
 }
 
+/// How attenuation is modelled where the model has a `qp` or a `qs`: a generalised standard
+/// linear solid whose relaxation mechanisms keep Q nearly constant over a band of frequencies
+/// (`crate::attenuation`). The model's speeds are those of waves at the reference frequency;
+/// lower frequencies run slower and higher ones faster, as they must where waves attenuate.
+#[derive(Debug, Clone, PartialEq, Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct AttenuationConfig {
+    /// Relaxation mechanisms at every node, 1 to 5. Three keep Q within 5% over two decades
+    /// of frequency and 2.4% over one; each costs six arrays the size of the grid.
+    #[serde(default = "default_mechanisms")]
+    pub mechanisms: usize,
+    /// The band Q is held over, in Hz: by default the two decades up to the sources' highest
+    /// frequency. Mechanisms closer than about a factor of three are refused.
+    pub band: Option<[f64; 2]>,
+    /// The frequency the model's speeds are given at, in Hz: by default the sources' dominant
+    /// frequency.
+    pub reference_frequency: Option<f64>,
+}
+
+impl Default for AttenuationConfig {
+    fn default() -> Self {
+        Self {
+            mechanisms: default_mechanisms(),
+            band: None,
+            reference_frequency: None,
+        }
+    }
+}
+
+fn default_mechanisms() -> usize {
+    3
+}
+
 /// The elastic model: horizontal layers or `.npy` files, then optional spheres on top.
 #[derive(Debug, Clone, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
@@ -262,11 +298,33 @@ pub struct ModelConfig {
 }
 
 impl ModelConfig {
-    /// The files it names, vp, vs and rho, if it is read from files.
+    /// The files it names, vp, vs and rho and any of qp and qs, if it is read from files.
     pub fn file_paths(&self) -> impl Iterator<Item = &Path> {
-        self.files
-            .iter()
-            .flat_map(|f| [f.vp.as_path(), f.vs.as_path(), f.rho.as_path()])
+        self.files.iter().flat_map(|f| {
+            [
+                Some(&f.vp),
+                Some(&f.vs),
+                Some(&f.rho),
+                f.qp.as_ref(),
+                f.qs.as_ref(),
+            ]
+            .into_iter()
+            .flatten()
+            .map(PathBuf::as_path)
+        })
+    }
+
+    /// Whether anything in it attenuates: a layer, a sphere or the files give a Q.
+    pub fn attenuates(&self) -> bool {
+        self.layers.iter().any(|l| l.qp.is_some() || l.qs.is_some())
+            || self
+                .spheres
+                .iter()
+                .any(|s| s.qp.is_some() || s.qs.is_some())
+            || self
+                .files
+                .as_ref()
+                .is_some_and(|f| f.qp.is_some() || f.qs.is_some())
     }
 }
 
@@ -288,6 +346,12 @@ pub enum Interfaces {
 }
 
 /// A layer from depth `top` down to the next layer's top. Speeds in m/s, density in kg/m³.
+///
+/// `qp` and `qs` are the quality factors of P and S waves, which make the layer attenuate
+/// (`[attenuation]`); the speeds are then those at its reference frequency. Without `qs`
+/// shear loses nothing, and without `qp` the bulk modulus loses nothing, so P waves lose
+/// only what their shear part does: 1/Qp = 4/3 (vs/vp)² / Qs. A `qp` above 3/4 (vp/vs)² Qs
+/// would need a bulk modulus that amplifies, and is refused.
 #[derive(Debug, Clone, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
 pub struct LayerConfig {
@@ -295,17 +359,23 @@ pub struct LayerConfig {
     pub vp: f64,
     pub vs: f64,
     pub rho: f64,
+    pub qp: Option<f64>,
+    pub qs: Option<f64>,
 }
 
 /// `.npy` arrays of shape (nz, ny, nx), float32 or float64, relative to the configuration.
+/// `qp` and `qs` hold quality factors, as a layer's; infinity where nothing is lost.
 #[derive(Debug, Clone, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
 pub struct ModelFiles {
     pub vp: PathBuf,
     pub vs: PathBuf,
     pub rho: PathBuf,
+    pub qp: Option<PathBuf>,
+    pub qs: Option<PathBuf>,
 }
 
+/// A sphere of other material; `qp` and `qs` as a layer's, and without them it loses nothing.
 #[derive(Debug, Clone, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
 pub struct SphereConfig {
@@ -314,6 +384,8 @@ pub struct SphereConfig {
     pub vp: f64,
     pub vs: f64,
     pub rho: f64,
+    pub qp: Option<f64>,
+    pub qs: Option<f64>,
 }
 
 /// A point source: exactly one of `explosion`, `moment`, `double_couple` and `force`.
@@ -1004,6 +1076,46 @@ mod tests {
         let w = c.sources[0].wavelet.wavelet().unwrap();
         assert!(matches!(w, Wavelet::Ricker { f0, t0 } if f0 == 10.0 && (t0 - 0.12).abs() < 1e-12));
         assert!(matches!(c.sources[0].mechanism().unwrap(), Mechanism::Moment(m) if m[0] == 1.0));
+    }
+
+    #[test]
+    fn quality_factors_and_their_mechanisms_read_and_write_back() {
+        let c = Config::from_toml(MINIMAL).unwrap();
+        assert!(!c.model.attenuates());
+        assert_eq!(c.attenuation, AttenuationConfig::default());
+        assert_eq!((c.attenuation.mechanisms, c.attenuation.band), (3, None));
+        let text = MINIMAL.replace("rho = 2000.0", "rho = 2000.0\nqp = 120.0\nqs = inf")
+            + r#"
+        [[model.sphere]]
+        center = [100.0, 100.0, 100.0]
+        radius = 30.0
+        vp = 1800.0
+        vs = 900.0
+        rho = 1900.0
+        qs = 25.0
+        [attenuation]
+        mechanisms = 4
+        band = [0.1, 20.0]
+        reference_frequency = 1.0
+        "#;
+        let c = Config::from_toml(&text).unwrap();
+        assert!(c.model.attenuates());
+        assert_eq!(c.model.layers[0].qp, Some(120.0));
+        assert_eq!(c.model.layers[0].qs, Some(f64::INFINITY));
+        assert_eq!(
+            (c.model.spheres[0].qp, c.model.spheres[0].qs),
+            (None, Some(25.0))
+        );
+        let a = &c.attenuation;
+        assert_eq!(
+            (a.mechanisms, a.band, a.reference_frequency),
+            (4, Some([0.1, 20.0]), Some(1.0))
+        );
+        // As a worker process gets it.
+        let back = Config::from_toml(&c.to_toml().unwrap()).unwrap();
+        assert_eq!(format!("{back:?}"), format!("{c:?}"));
+        let typo = text.replace("reference_frequency", "reference");
+        assert!(Config::from_toml(&typo).is_err());
     }
 
     #[test]

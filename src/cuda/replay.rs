@@ -73,6 +73,8 @@ fn rebuild<D: Device>(
     device: D,
 ) -> Result<Run> {
     ensure!(sim.solver.step == 0, "the forward run must start at rest");
+    // As on the CPU; a step taken back has no mechanisms' memory to undo either.
+    sim.solver.refuse_attenuation("a gradient")?;
     ensure!(
         device.doubles(),
         "{} has no double precision, in which a gradient's correlations are summed: it steps \
@@ -194,6 +196,7 @@ pub(super) fn replay<D: Device>(
     points: &[usize],
 ) -> Result<Replayed<D>> {
     ensure!(sim.solver.step == 0, "the forward run must start at rest");
+    sim.solver.refuse_attenuation("a gradient")?;
     ensure!(
         device.doubles(),
         "{} has no double precision, in which a gradient's correlations are summed: it steps \

@@ -2,21 +2,21 @@
   "experiment": "hessian/posterior-edges-start",
   "title": "Error bars and cross-talk from the Hessian: every side, at the start",
   "tier": "heavy",
-  "commit": "5ff8891d0f6929e07579ba98e64abd3d79c923f4",
-  "commit_date": "2026-12-05T20:36:38Z",
+  "commit": "f757c6414b58490b34538c65b29fbe253e924cd3",
+  "commit_date": "2026-12-08T21:33:14Z",
   "dirty": [],
   "sources": {
-    "src": "31b15eb1ef9df0ae6ad8f2a1042b7ef014d70e04",
-    "Cargo.toml": "4999ecbdc9f0eeb6dcac0f520f43b674fa1638a1",
+    "src": "65dfce8050e2c3e2a2ee1c7d4735f98debd7d6e1",
+    "Cargo.toml": "307e23b4093af45778f8ba69e33869396e5109b1",
     "Cargo.lock": "8ec51d1243e77ce8abcd16b1e3cc085655bd8f4e",
     "rust-toolchain.toml": "16b999867609bbdf6a9de66fae29f9460fc9ec8b",
-    "report/experiments/hessian/posterior-edges-start.toml": "d68037392f66a11c6050ae0114903435dea2bff8",
-    "tests/hessian_posterior.rs": "98ea7078ebfa91cbcc114f5ea3fe03be770ed71d",
-    "tests/posterior": "b5c3331f0bbc88300d051aff8f07f5cda8183283",
-    "report/experiments/hessian/posterior.py": "c6f15698b9fe6a5137c2d35c71e7dfe18eb72015",
+    "report/experiments/hessian/posterior-edges-start.toml": "c8e85cbf124bcd0b939430bfc1719d79602245e4",
+    "studies/hessian_posterior.rs": "0253fbe17445f12ebae1313c6e483479c747658e",
+    "studies/posterior": "2056c42a421ee33e8e06e7db3118ad98ac722a3e",
+    "report/experiments/hessian/posterior.py": "e992390a80c39c1d08a4f5e9e4b5b14531d05354",
     "report/reportlib": "33025e56347e91e721448b667d40a67e87b3cabf"
   },
-  "date": "2026-12-06T10:50:01Z",
+  "date": "2026-12-09T12:19:47Z",
   "machine": {
     "label": "noether",
     "cpu": "Intel(R) Core(TM) i7-3770K CPU @ 3.50GHz",
@@ -29,14 +29,14 @@
   "commands": [
     {
       "run": "python3 report/experiments/hessian/posterior.py run report/build/raw/hessian/posterior-edges-start 0 edges_start",
-      "seconds": 49299.7
+      "seconds": 52664.9
     },
     {
       "run": "python3 report/experiments/hessian/posterior.py reduce report/build/raw/hessian/posterior-edges-start report/data/hessian/posterior-edges-start edges_start",
-      "seconds": 1.0
+      "seconds": 1.1
     }
   ],
-  "seconds": 49300.7,
+  "seconds": 52666.0,
   "files": {
     "corr-edges_start-1-vp-rho.png": {
       "bytes": 8494,
@@ -155,8 +155,8 @@
       "sha256": "828f01b6d490683335168c3e75f2fc8ccd7836cafb2a537bc22e99fac80487ab"
     },
     "nystrom-edges_start.csv": {
-      "bytes": 498,
-      "sha256": "e051803d700c4819cb83710b701603eb2979f3929a2e6703069f5ab6348ad5af"
+      "bytes": 496,
+      "sha256": "9adc20c71c6c912f48ce7fd893e27c15260c9ed180a1cdf7dcb4fc78f329c3d4"
     },
     "resolved-edges-1-rho.png": {
       "bytes": 12243,
@@ -304,7 +304,7 @@
     },
     "values.json": {
       "bytes": 6542,
-      "sha256": "7e409c4becf5385d78e024051a61fb2f8ba15634dc531bbe210cdb14c78699d5"
+      "sha256": "a18a6b4c3353dcbeab55c1596d18c199b2770e2f43a37c1b5bc98bf67668e04b"
     }
   }
 }

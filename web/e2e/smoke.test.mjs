@@ -109,9 +109,10 @@ test("runs, pauses and draws the wavefield", SLOW, () =>
     assert.match(await page.textContent("#legend-caption"), /^vz: red moves down \(\+z\), blue up · colour ∝ √\|vz\|$/);
     const key = await page.$$eval("#key li", (items) => items.map((i) => i.textContent));
     assert.deepEqual(key, ["source", "receivers", "darker band: absorbing layers"]);
-    // A light page's map: blue, white and red.
-    const luminance = await lib.meanLuminance(page, "#section");
-    assert.ok(luminance > 0.65, `the section's mean luminance is ${luminance.toFixed(2)}`);
+    // A light page's map: blue, white and red. White where the wave crosses zero, whichever
+    // step the pause fell on.
+    const lightest = await lib.lightestLuminance(page, "#section");
+    assert.ok(lightest > 0.65, `the luminance of the section's lightest hundredth is ${lightest.toFixed(2)}`);
   }),
 );
 
@@ -156,29 +157,30 @@ test("a dark page draws in the dark map, and follows the scheme as it changes", 
     for (const [name, ratio] of Object.entries(ratios)) assert.ok(ratio >= 4.5, `${name}: ${ratio.toFixed(2)}`);
     // The system goes light: the paused picture is drawn again in the light map.
     await page.emulateMedia({ colorScheme: "light" });
-    await page.waitForFunction(
-      () => {
-        const canvas = document.querySelector("#section");
-        const { data } = canvas.getContext("2d").getImageData(canvas.width / 4, canvas.height / 4, canvas.width / 2, canvas.height / 2);
-        let sum = 0;
-        for (let i = 0; i < data.length; i += 4) sum += data[i + 1];
-        return sum / (data.length / 4) > 160;
-      },
-      null,
-      { timeout: 10_000 },
-    );
-    assert.ok((await lib.meanLuminance(page, "#section")) > 0.65);
+    await waitLight(page);
     assert.equal(await page.textContent("#status"), "Paused");
   }),
 );
 
-/// Waits for the section's mean luminance to pass `above` or fall under `below`: a theme's
-/// change redraws it at the next picture.
-async function waitLuminance(page, { above = -1, below = 2 }) {
+/// Waits for the section to be drawn in the light map, its lightest hundredth near white: a
+/// theme's change redraws it at the next picture. Not its mean luminance, which is above 0.65
+/// only for a run paused in its first fifth (lib.lightestLuminance).
+async function waitLight(page) {
+  let lightest;
+  for (const end = Date.now() + 10_000; Date.now() < end; await lib.sleep(100)) {
+    lightest = await lib.lightestLuminance(page, "#section");
+    if (lightest > 0.65) return;
+  }
+  assert.fail(`the luminance of the section's lightest hundredth stayed at ${lightest.toFixed(2)}`);
+}
+
+/// Waits for the section to be drawn in the dark map, its mean luminance under 0.35, which a
+/// dark picture's is at every step of a run (0.13 at most over the first example's).
+async function waitDark(page) {
   let luminance;
   for (const end = Date.now() + 10_000; Date.now() < end; await lib.sleep(100)) {
     luminance = await lib.meanLuminance(page, "#section");
-    if (luminance > above && luminance < below) return;
+    if (luminance < 0.35) return;
   }
   assert.fail(`the section's mean luminance stayed at ${luminance.toFixed(2)}`);
 }
@@ -196,13 +198,13 @@ test("the theme switch puts the page in light or dark whatever the system says, 
     await lib.waitStep(page, 100);
     await page.click("#run");
     await lib.waitStatus(page, "Paused", { since: mark });
-    await waitLuminance(page, { above: 0.65 });
+    await waitLight(page);
 
     // Dark on a light system: the page's colours and the paused picture's map.
     await page.selectOption("#theme", "dark");
     assert.equal(await theme(), "dark");
     assert.notEqual(await background(), light);
-    await waitLuminance(page, { below: 0.35 });
+    await waitDark(page);
     assert.equal((await page.$$eval("#key li", (items) => items.map((i) => i.textContent)))[2], "lighter band: absorbing layers");
     assert.equal(await page.textContent("#status"), "Paused");
     // The system's change doesn't undo a choice, and the next visit keeps it, dark from the
