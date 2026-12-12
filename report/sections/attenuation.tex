@@ -514,7 +514,7 @@ The two references do not agree. They differ by \attd{loh3-axitra/file_l2_r}\%,
 \attd{loh3-axitra/file_l2_t}\%, and \attd{loh3-axitra/file_l2_v}\% in the measure
 \eqref{eq:benchmarks:l2}, and by only
 \attd{loh3-axitra/file_pm_t}--\attd{loh3-axitra/file_pm_r}\% in phase. The organisers'
-traces are \attdd{loh3-axitra/file_scale_t}--\attdd{loh3-axitra/file_scale_r} of Axitra's
+traces are \attdd{loh3-axitra/file_scale_v}--\attdd{loh3-axitra/file_scale_r} of Axitra's
 in amplitude.
 
 For LOH.1 the organisers' file was also the smaller one, by \lohax{peer_deficit_mean}\% on
@@ -624,20 +624,23 @@ twice those against Axitra. The two references are themselves
         xmode=log, ymode=log, x dir=reverse, log ticks with fixed point,
         xlabel={$\dx$ (m)}, xtick={25,50,100}, xmin=20, xmax=125,
         % The runs with three mechanisms: the one with five is a row of the table only.
-        three/.style={restrict expr to domain={\thisrow{mechanisms}}{3:3}},
+        % A restriction alone would break the line at the row it drops.
+        three/.style={restrict expr to domain={\thisrow{mechanisms}}{3:3},
+          unbounded coords=discard},
       ]
-      \nextgroupplot[title={$E_2$ (\%)}, ytick={2,5,10,20,40},
-        legend style={at={(0.5,-0.32)}, anchor=north west, legend columns=4}]
+      \nextgroupplot[title={$E_2$ (\%)}, ytick={2,5,10,20,40}]
       \addplot+[mark=*, three] table[x=h, y=l2_r] {\attlohgrids};
       \addplot+[mark=square*, three] table[x=h, y=l2_t] {\attlohgrids};
       \addplot+[mark=triangle*, three] table[x=h, y=l2_v] {\attlohgrids};
       \addplot[black!50, densely dotted, domain=25:100, samples=2] {0.09*x};
-      \legend{radial, transverse, vertical, first order}
-      \nextgroupplot[title={EM (\%)}, ytick={1,2,5,10}]
+      \nextgroupplot[title={EM (\%)}, ytick={1,2,5,10},
+        legend style={at={(0.5,-0.32)}, anchor=north, legend columns=4,
+          /tikz/every even column/.append style={column sep=0.8em}}]
       \addplot+[mark=*, three] table[x=h, y=em_r] {\attlohgrids};
       \addplot+[mark=square*, three] table[x=h, y=em_t] {\attlohgrids};
       \addplot+[mark=triangle*, three] table[x=h, y=em_v] {\attlohgrids};
       \addplot[black!50, densely dotted, domain=25:100, samples=2] {0.025*x};
+      \legend{radial, transverse, vertical, first order}
       \nextgroupplot[title={PM (\%)}, ytick={0.5,1,2,5}]
       \addplot+[mark=*, three] table[x=h, y=pm_r] {\attlohgrids};
       \addplot+[mark=square*, three] table[x=h, y=pm_t] {\attlohgrids};
@@ -659,6 +662,12 @@ envelope misfits fall from \attd{loh3-axitra/h50_em_mean}\% to
 \attd{loh3-axitra/m5_em_mean}\% on average, and the measure \eqref{eq:benchmarks:l2} from
 \attd{loh3-axitra/h50_l2_mean}\% to \attd{loh3-axitra/m5_l2_mean}\%. That much is the
 three-mechanism medium's, and the rest is the grid's.
+
+The transverse envelope shows the medium's part best
+(\cref{fig:attenuation:loh3-convergence}). From the \qty{50}{m} grid to the \qty{25}{m}
+grid it falls only from \attd{loh3-axitra/h50_em_t}\% to \attd{loh3-axitra/h25_em_t}\%
+with three mechanisms. Five mechanisms on the \qty{50}{m} grid already give
+\attd{loh3-axitra/m5_em_t}\%.
 
 \paragraph{Published codes.} \citet{kristekova2006} report the misfits of four codes of
 the validation for this test (\cref{tab:benchmarks:loh1-published}). The test's own source
@@ -710,9 +719,9 @@ On the GPU the factor is \attdd{cards/cuda_times} through CUDA and
 \attd{cards/cuda_over_cpu} times faster than the CPU does.
 
 A run also takes more steps, since its time step follows the unrelaxed speeds. LOH.3 has
-\atti{cards/loh3_steps} steps where LOH.1 has \atti{cards/loh1_steps}. The memory grows by
-\attdd{cards/cpu_memory_times} times on the CPU and \attdd{cards/cuda_memory_times} times on
-the GPU. Each further mechanism adds six arrays on the interior.
+\atti{cards/loh3_steps} steps where LOH.1 has \atti{cards/loh1_steps}. Its memory is
+\attdd{cards/cpu_memory_times} times LOH.1's on the CPU and \attdd{cards/cuda_memory_times}
+times on the GPU. Each further mechanism adds six arrays on the interior.
 
 \begin{table}[htb]
   \centering\small
