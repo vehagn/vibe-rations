@@ -90,3 +90,20 @@ tests that were there (283 lines, nothing removed or changed)."""
 checked = """On 11 Dec 2026 in the cloud container, verification/identities, the one experiment \
 that depends on the file, was run at 577755b: every file was the committed one byte for \
 byte apart from provenance.json."""
+
+[[change]]
+path = "Cargo.toml"
+before = "307e23b4093af45778f8ba69e33869396e5109b1"
+after = "0214e196d68e0351ae9bdfedfce13ba9f0d77012"
+commit = "0d01e19ff199dd0cdc98cc493fd6128fdb10e856"
+what = """PR 39: a test target for the study behind the report's section on attenuation \
+(`[[test]] name = "report_attenuation"`, `path = "studies/report_attenuation.rs"`, `test = \
+false`). Four lines, which name a new file that only the experiments attenuation/full-space \
+and attenuation/plane-waves build. No dependency, feature, or profile changed, and \
+Cargo.lock is as it was."""
+checked = """On 12 Dec 2026 in the cloud container, the eleven quick experiments that run the \
+solver (large/memory, numerics/stencils, reproducibility/determinism, theory/contributions, \
+theory/wavefields, usage/explosion, usage/plane, verification/energy, \
+verification/full-space, verification/line-sources, verification/stability) were run at \
+f7f7069: every file was the committed one byte for byte apart from provenance.json and the \
+line of usage/explosion/memory.txt that gives the machine's free memory."""
