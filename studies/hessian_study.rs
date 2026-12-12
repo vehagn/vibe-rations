@@ -16,6 +16,10 @@
 //!   random residuals: with independent signs z, E[(Jᵀ√W z)²] = diag(JᵀWJ). Checked against the
 //!   exact diagonal at the bump's centre, and set beside the source-side illumination the
 //!   inversion divides by, depth by depth.
+//!
+//! `disk_probe` (`studies/hessian_study/disk_probe.rs`, `just hessian-probe <case>`): truncated
+//! Newton steps after L-BFGS's on the disk of `studies/hessian_disk.rs`, against more L-BFGS
+//! at the same work, to see whether ρ's cross-talk comes apart.
 
 use std::path::Path;
 use std::time::Instant;
@@ -465,3 +469,6 @@ fn gauss_newton_diagonal() {
     vibe_rations::npy::write(&out.join("illumination.npy"), &shape, &v).unwrap();
     println!("{:.0} s", t0.elapsed().as_secs_f64());
 }
+
+#[path = "hessian_study/disk_probe.rs"]
+mod disk_probe;

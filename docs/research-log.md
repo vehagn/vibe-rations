@@ -7346,6 +7346,120 @@ attenuation/full-space attenuation/plane-waves attenuation/loh3 attenuation/loh3
 and on the host of a machine with a card `PATH=$PWD/target/release:$PATH python3
 report/report.py run attenuation/cards --no-build` (10 minutes).
 
+## 2026-12-11 — Newton's steps after L-BFGS's on the disk
+
+**Question.** Can steps on the exact Hessian, taken from where L-BFGS has got to, take the
+parameters apart that L-BFGS leaves tangled? The idea (Vegard's, 2026-12-08): invert with
+L-BFGS first, then fine-tune or probe with the full Hessian, and see whether $\rho$'s cross-talk
+comes apart from $v_s$.
+
+**Method** (`studies/hessian_study/disk_probe.rs`, `just hessian-probe <case>`, 88527a9). The
+disk of the 2026-12-01 entry at 20%, seen from the top (8 shots), where 200 iterations of
+L-BFGS left $\rho$'s cross-talk at 0.47, and from every side (32 shots), where they left it at
+0.050. Each case runs those 200 iterations again (checked against the report's
+`top_20_lbfgs.csv` or `edges_20_lbfgs.csv` at every iteration; all matched), then spends about
+480 gradient runs more in one of three ways: truncated full Newton or truncated Gauss–Newton
+(`Inversion::newton_iterate`: preconditioned conjugate gradients, at most 20 products a step to
+a relative residual of 0.01), or more L-BFGS as the control. Work is counted in gradient runs
+over the shots from the disk's measured costs (a forward run 0.25, a Gauss–Newton product 1.70,
+a full one 2.88). Besides the earlier scores: the cosines of $\rho$'s change with $v_p$'s and
+$v_s$'s errors, which are large where $\rho$ took up what the other missed, and the 3 × 3
+blocks (Gauss–Newton and full) between bumps of the three parameters at four points, at
+L-BFGS's model and at each case's last. The study copies the disk's set-up so that
+`studies/hessian_disk.rs`, which the report's experiments depend on, stays as it was. Run
+niced on one to five threads of gauss and noether beside the report's reruns (8–11 December);
+the top's L-BFGS control ran on both machines and came out the same bit for bit. Gauss–Newton
+from every side was left out once the top showed it takes full Newton's steps.
+
+**Results.** *From the top, at the same work* (misfit relative to the start's):
+
+| After L-BFGS's 200 iterations | Work | Misfit | $v_p$ error | $v_s$ error | $\rho$ cross-talk |
+|---|---|---|---|---|---|
+| (the starting point) | 251 | $1.54 \times 10^{-3}$ | 0.680 | 0.715 | 0.473 |
+| Gauss–Newton, 14 steps | 745 | $8.16 \times 10^{-4}$ | 0.638 | 0.681 | 0.440 |
+| full Newton, 9 steps | 781 | $9.49 \times 10^{-4}$ | 0.651 | 0.692 | 0.449 |
+| L-BFGS, 382 iterations more | 732 | $1.61 \times 10^{-4}$ | 0.518 | 0.560 | 0.333 |
+| Gauss–Newton, 2 steps of 100 products | 594 | $5.46 \times 10^{-4}$ | 0.587 | 0.640 | 0.408 |
+| L-BFGS at the same work | 594 | $2.58 \times 10^{-4}$ | 0.541 | 0.590 | 0.364 |
+
+L-BFGS wins on every score. It reaches Gauss–Newton's final scores at 310–373 gradient runs
+and full Newton's at 292–339: the curvature steps' 490–530 runs bought what L-BFGS gets from
+40–120. Solved harder, with 100 products a step, Gauss–Newton does much better than with 20,
+but L-BFGS still reaches its scores at 425–451 runs: its 343 runs bought what L-BFGS gets
+from 174–199.
+
+*Full Newton is Gauss–Newton here.* Step for step the two agree to three or four digits in the
+misfit and every score (after 9 steps $9.488 \times 10^{-4}$ against $9.495 \times 10^{-4}$, $\rho$
+0.4486 against 0.4486). At L-BFGS's model the full and Gauss–Newton blocks agree to three
+decimals (the largest difference $4 \times 10^{-4}$ of $\sqrt{H_{aa}H_{bb}}$; $1.7 \times
+10^{-3}$ at the last models). The residual is small enough that the second-order part is
+negligible, so a full product only costs 1.7 times as much. No inner solve met negative
+curvature.
+
+*Twenty products are too few.* Every 20-product solve used all 20 and ended with a relative
+residual of 0.70–1.16, alternating step by step. The Rayleigh quotients of the conjugate
+gradients' directions run from 19–31 for the first to 0.6–1.0 for the last ten, still
+falling: 20 products reach the Hessian's strong directions only. The steps are right but
+short: their quadratic model predicts the misfit's fall to three or four digits. With 100
+products the quotients fall to 0.11–0.13 (a spread of 144–173 against 32–53) and are still
+falling at the hundredth: the system is worse conditioned than 20 products show. The first
+100-product step still ended at a residual of 1.05, and its quadratic model promised twice
+the fall that came ($-3.1 \times 10^{-3}$ against $-1.5 \times 10^{-3}$, the step taken whole);
+the second converged to 0.077 and promised $-2.5 \times 10^{-3}$ against $-2.2 \times
+10^{-3}$.
+
+*The coupling doesn't move.* At L-BFGS's model the blocks give $v_s$–$\rho$ correlations of
+0.77–0.84 and $v_p$–$\rho$ of 0.17–0.25 at the four points; after Gauss–Newton with 20 or
+100 products, full Newton or 382 more iterations of L-BFGS they are the same within 0.03 (at
+the start, from the top, 0.83 and 0.23). The coupling belongs to the survey, not to the
+model. $\rho$'s cross-talk falls slowly with every method, and per gradient run more slowly
+with a properly solved Gauss–Newton system than with L-BFGS (0.473 to 0.408 in 343 runs,
+against 0.364 for L-BFGS in the same). What is left lines up with $v_p$'s error (cosine
+−0.23 to −0.27) and is nearly orthogonal to $v_s$'s (−0.07 to +0.01), whichever method.
+
+*From every side* the same holds, closer run:
+
+| After L-BFGS's 200 iterations | Work | Misfit | $v_p$ error | $v_s$ error | $\rho$ cross-talk |
+|---|---|---|---|---|---|
+| (the starting point) | 253 | $2.40 \times 10^{-6}$ | 0.233 | 0.150 | 0.0505 |
+| full Newton, 9 steps | 782 | $9.79 \times 10^{-7}$ | 0.219 | 0.143 | 0.0436 |
+| L-BFGS, 380 iterations more | 733 | $2.20 \times 10^{-7}$ | 0.188 | 0.129 | 0.0435 |
+
+Newton is behind on the misfit (4.4 times L-BFGS's at the end), $v_p$ and $v_s$ all the way;
+L-BFGS reaches its final misfit at 371 runs, $v_p$ at 328 and $v_s$ at 376. On $\rho$ alone
+Newton leads until about 550 runs, by 0.0015 at most (0.0457 against 0.0471 at 429), and then
+the two are level. Here too the full and Gauss–Newton blocks agree to three decimals, every
+solve used all 20 products (residuals 0.45–1.64), the quotients reach 0.009–0.04 (spreads of
+35–236), and no direction had negative curvature. The coupling is weaker than from the top
+and just as fixed: $v_s$–$\rho$ 0.58–0.61 and $v_p$–$\rho$ 0.09–0.12 at L-BFGS's 200th model,
+after Newton and after 580 iterations of L-BFGS (0.59 at the start). L-BFGS's $\rho$ is not
+monotonic: it fell to 0.041 by iteration 100–120, rose to 0.050 by 200, and ends at 0.043.
+What is left lines up with $v_p$'s error, here with the opposite sign to the top's (cosine
++0.28 at 200, +0.36 after Newton, +0.39 after L-BFGS), and less and less with $v_s$'s
+(−0.19 to −0.16 and −0.04).
+
+**Decision.** A negative result, and a clear one: from L-BFGS's model the Hessian's steps
+don't take $\rho$ apart from $v_s$ any better than more L-BFGS does, from the top or from every
+side, and they cost one and a half to thirteen times as much for the same gain. The
+second-order part adds nothing there, since the residual is already small. The Gauss–Newton
+system is too ill-conditioned for a short solve to reach the weak directions where $v_s$ and
+$\rho$ trade off; a long solve reaches further, but each product costs 1.7 gradient runs to
+an L-BFGS iteration's 1.3, and conjugate gradients start afresh every step where L-BFGS keeps
+its pairs. The trade-off itself, $v_s$–$\rho$ at about 0.8 from the top and 0.6 from every
+side, is the survey's: the blocks give the same numbers at the start, at L-BFGS's model and
+after every continuation, so no optimiser removes it. What the Hessian does here is measure
+it (the blocks, and the posterior of 2026-12-02), not undo it. It stays a probe in this work,
+not an optimiser.
+
+**Reproduce:** `just hessian-probe <case>` for `top_20_newton`, `top_20_gn`, `top_20_lbfgs`,
+`edges_20_newton` and `edges_20_lbfgs`, and `PROBE_PRODUCTS=100 PROBE_WORK=300 just
+hessian-probe top_20_gn` for the long solves (in its own directory, as it writes where
+`top_20_gn` does). Here they took 8–17 hours each from the top and 45 hours for Newton from
+every side, on one or two niced threads of a busy gauss or noether, and 7 hours for the edges'
+control on five; a top case should take one to two hours on an idle gauss. With
+`PROBE_CHECK=report/data/hessian/disk-top/top_20_lbfgs.csv` (or `disk-edges/edges_20_lbfgs.csv`)
+each checks its first 200 iterations against the report's.
+
 ## Open questions
 
 - **A test that discriminates the misfits.** The slow start (2026-11-21) left the deep model
