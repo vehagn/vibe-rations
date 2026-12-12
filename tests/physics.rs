@@ -676,7 +676,28 @@ fn a_long_run_stays_stable_and_drains() {
     }
 }
 
+/// The same where every layer attenuates, the soft sediments most (Qs 15): the mechanisms'
+/// memory beside the layers', the sponge and the free surface's condition solved with it.
+/// Measured, what is left after 9.4 s relative to the peak, order 8: 3.2e-7 (9.6e-7 without
+/// attenuation).
+#[test]
+fn a_long_run_that_attenuates_stays_stable_and_drains() {
+    long_run_in(
+        8,
+        [
+            "qp = 500.0",
+            "qp = 40.0\nqs = 15.0",
+            "qp = 200.0\nqs = 100.0",
+        ],
+    );
+}
+
 fn long_run(order: usize) {
+    long_run_in(order, [""; 3]);
+}
+
+/// The long run with `quality` added to its water, its sediments and its rock.
+fn long_run_in(order: usize, [water, sediments, rock]: [&str; 3]) {
     let mut sim = setup(&format!(
         r#"
         [grid]
@@ -693,16 +714,19 @@ fn long_run(order: usize) {
         vp = 1500.0
         vs = 0.0
         rho = 1000.0
+        {water}
         [[model.layer]]
         top = 20.0
         vp = 2000.0
         vs = 600.0
         rho = 1900.0
+        {sediments}
         [[model.layer]]
         top = 100.0
         vp = 4000.0
         vs = 2300.0
         rho = 2600.0
+        {rock}
         [[source]]
         position = [240.0, 240.0, 200.0]
         moment = {{ xx = 1e13, yy = -5e12, xy = 3e12, xz = 4e12 }}
@@ -2965,5 +2989,264 @@ fn hessian_products_side_by_side_in_2d() {
              {side_by_side_s:.2} s; the same bit for bit: {same}"
         );
         assert!(same);
+    }
+}
+
+/// The quality factors of the tests in a full space that attenuates. In the tests' solid Qp
+/// may be at most 0.75 (vp/vs)² Qs = 56, where the bulk modulus loses nothing.
+const QP: f64 = 50.0;
+const QS: f64 = 25.0;
+
+/// [`homogeneous`]'s full space with those quality factors, Q fitted over 0.5–50 Hz and the
+/// speeds those at `reference` Hz.
+fn attenuating_space(duration: f64, reference: f64, rest: &str) -> String {
+    let rest = format!(
+        "qp = {QP}\nqs = {QS}\n{rest}\n[attenuation]\nband = [0.5, 50.0]\n\
+         reference_frequency = {reference}"
+    );
+    homogeneous([81, 81, 81], 12, false, duration, &rest)
+}
+
+/// The sums over frequency that the tests below compare runs with (`common::attenuating`)
+/// give the time-domain closed forms where nothing is lost: the explosion's radial velocity
+/// and Stokes's solution for a point force, near field included. No simulation.
+#[test]
+fn the_sums_over_frequency_give_the_elastic_closed_forms() {
+    use vibe_rations::attenuation::Mechanisms;
+    let mechanisms = Mechanisms::new(3, [0.5, 50.0], 10.0).unwrap();
+    let medium = attenuating::Medium::new(mechanisms, 1e-3, [VP, VS, RHO], [f64::INFINITY; 2]);
+    // The wavelet starts late enough to start from nothing (5e-10 of its peak): the sums
+    // take it from t = 0 on, as a run does, and the closed forms from for ever.
+    let w = Wavelet::Ricker { f0: 10.0, t0: 0.16 };
+    let times: Vec<f64> = (0..440).map(|n| (n as f64 + 0.5) * 1e-3).collect();
+    let summed = attenuating::synthesise(&w, &times, 70.0, |f| medium.explosion(250.0, f));
+    let exact: Vec<f64> = times
+        .iter()
+        .map(|&t| explosion_velocity(&w, 1.0, 250.0, t))
+        .collect();
+    let e = misfit(&summed, &exact);
+    println!("sums over frequency, explosion: misfit {e:.2e}");
+    assert!(e < 1e-8, "{e}");
+    for d in [
+        [200.0, 0.0, 0.0],
+        [0.0, 200.0, 0.0],
+        [140.0, 140.0, 0.0],
+        [90.0, -120.0, 150.0],
+    ] {
+        for i in 0..3 {
+            let exact: Vec<f64> = times
+                .iter()
+                .map(|&t| force_velocity(&w, 1.0, d, t)[i])
+                .collect();
+            if exact.iter().all(|v| v.abs() < 1e-22) {
+                continue;
+            }
+            let summed = attenuating::synthesise(&w, &times, 70.0, |f| medium.force(d, f)[i]);
+            let e = misfit(&summed, &exact);
+            println!("sums over frequency, force, component {i} at {d:?}: misfit {e:.2e}");
+            assert!(e < 1e-6, "{e} at {d:?}");
+        }
+    }
+}
+
+/// An explosion in a full space that attenuates (Qp 50, Qs 25, the speeds those at 15 Hz)
+/// against the closed form with the moduli the scheme steps with (`common::attenuating`).
+/// Measured: 0.004–0.007%, as without attenuation; the elastic solution is 4.8–10.3% off, and
+/// the same medium with its moduli at each trace frequency itself, not the one the scheme
+/// steps them at, 0.016–0.032%.
+#[test]
+fn an_explosion_in_a_space_that_attenuates_matches_its_closed_form() {
+    let source = [400.0, 400.0, 400.0];
+    let receivers = [
+        [550.0, 400.0, 400.0],
+        [400.0, 400.0, 650.0],
+        [500.0, 500.0, 500.0],
+        [400.0, 300.0, 400.0],
+    ];
+    let points: String = receivers
+        .iter()
+        .map(|p| format!("[[receivers.point]]\nposition = {p:?}\n"))
+        .collect();
+    let sim = simulate(&attenuating_space(
+        0.3,
+        15.0,
+        &format!(
+            r#"
+            [[source]]
+            position = {source:?}
+            explosion = 1e13
+            wavelet = {{ kind = "ricker", frequency = 15.0 }}
+            [receivers]
+            components = ["vx", "vy", "vz"]
+            {points}
+            "#
+        ),
+    ));
+    let w = Wavelet::Ricker {
+        f0: 15.0,
+        t0: 1.2 / 15.0,
+    };
+    let medium = attenuating::Medium::of(&sim, [VP, VS, RHO], [QP, QS]);
+    let unstepped = medium.exactly_stepped();
+    let times = sim.sample_times();
+    for (r, &p) in receivers.iter().enumerate() {
+        let d = sub(p, source);
+        let dist = norm(d);
+        let [vx, vy, vz] = [Component::Vx, Component::Vy, Component::Vz].map(|c| trace(&sim, c, r));
+        let radial: Vec<f64> = (0..times.len())
+            .map(|m| (vx[m] * d[0] + vy[m] * d[1] + vz[m] * d[2]) / dist)
+            .collect();
+        let sum = |m: &attenuating::Medium| {
+            attenuating::synthesise(&w, &times, 100.0, |f| m.explosion(dist, f).scale(1e13))
+        };
+        let elastic: Vec<f64> = times
+            .iter()
+            .map(|&t| explosion_velocity(&w, 1e13, dist, t))
+            .collect();
+        let e = misfit(&radial, &sum(&medium));
+        let lost = misfit(&radial, &elastic);
+        println!(
+            "explosion with Q, r = {dist:.1} m: misfit {:.3}% (from the elastic solution {:.1}%, \
+             with the moduli not stepped {:.3}%)",
+            100.0 * e,
+            100.0 * lost,
+            100.0 * misfit(&radial, &sum(&unstepped))
+        );
+        assert!(e < 2e-4, "misfit {e} at {p:?}");
+        assert!(lost > 0.03, "{lost}: nothing attenuates at {p:?}");
+    }
+}
+
+/// A point force in the same space (the speeds those at 10 Hz) against Stokes's solution
+/// with complex speeds, near field included: along the force, across it and in between.
+/// Measured: 0.002–0.008%; the elastic solution is 7.9–19.1% off.
+#[test]
+fn a_point_force_in_a_space_that_attenuates_matches_its_closed_form() {
+    let source = [400.0, 400.0, 400.0];
+    let receivers = [[200.0, 0.0, 0.0], [0.0, 200.0, 0.0], [140.0, 140.0, 0.0]]
+        .map(|d: [f64; 3]| std::array::from_fn::<f64, 3, _>(|a| source[a] + d[a]));
+    let points: String = receivers
+        .iter()
+        .map(|p| format!("[[receivers.point]]\nposition = {p:?}\n"))
+        .collect();
+    let sim = simulate(&attenuating_space(
+        0.4,
+        10.0,
+        &format!(
+            r#"
+            [[source]]
+            position = {source:?}
+            force = [1e9, 0.0, 0.0]
+            wavelet = {{ kind = "ricker", frequency = 10.0 }}
+            [receivers]
+            components = ["vx", "vy", "vz"]
+            {points}
+            "#
+        ),
+    ));
+    let w = Wavelet::Ricker { f0: 10.0, t0: 0.12 };
+    let medium = attenuating::Medium::of(&sim, [VP, VS, RHO], [QP, QS]);
+    let times = sim.sample_times();
+    for (r, &p) in receivers.iter().enumerate() {
+        let d = sub(p, source);
+        for (i, c) in [Component::Vx, Component::Vy].into_iter().enumerate() {
+            let elastic: Vec<f64> = times
+                .iter()
+                .map(|&t| force_velocity(&w, 1e9, d, t)[i])
+                .collect();
+            if elastic.iter().all(|v| v.abs() < 1e-12) {
+                continue;
+            }
+            let exact =
+                attenuating::synthesise(&w, &times, 70.0, |f| medium.force(d, f)[i].scale(1e9));
+            let recorded = trace(&sim, c, r);
+            let e = misfit(&recorded, &exact);
+            let lost = misfit(&recorded, &elastic);
+            println!(
+                "force with Q, {} at offset {d:?}: misfit {:.3}% (from the elastic solution \
+                 {:.1}%)",
+                c.name(),
+                100.0 * e,
+                100.0 * lost
+            );
+            assert!(e < 2e-4, "misfit {e} in {} at {d:?}", c.name());
+            assert!(lost > 0.03, "{lost}: nothing attenuates");
+        }
+    }
+}
+
+/// Plane P and S waves crossing 400 m of a medium with Qp 60 and Qs 30, the speeds those at
+/// 10 Hz (`common::plane`): each record against the closed form with the scheme's moduli,
+/// and from the two records' spectra the quality factor and the phase speed by frequency,
+/// against the mechanisms' own and against what the configuration asks for, a constant Q
+/// that three mechanisms hold within 5% over two decades.
+///
+/// Measured: the records within 0.07–0.08% (P) and 0.02–0.03% (S), which is what the layer
+/// above the plane of sources sends back, the same without attenuation (0.08–0.09% and
+/// 0.02–0.04%); Q within 0.1% of the mechanisms' (P 57.9, 61.3 and 61.3 at 5, 10 and 20 Hz
+/// where 60 is asked for, S 28.7, 30.6 and 30.7 for 30), and the phase speed within 4e-5 of
+/// theirs (P 1992.1, 2000.0 and 2006.3 m/s, S 1145.8, 1155.0 and 1162.3 m/s).
+#[test]
+fn plane_waves_lose_and_disperse_as_their_quality_factors_say() {
+    use common::plane::{PlaneWave, UPPER, Wave};
+    use vibe_rations::attenuation::Mechanisms;
+    let quality = [60.0, 30.0];
+    for (i, wave) in [Wave::P, Wave::S].into_iter().enumerate() {
+        let mut plane = PlaneWave::new(wave, 10.0, 10.0, UPPER, UPPER, [10, 20, 20], 0.0);
+        plane.quality = Some(quality);
+        plane.attenuation = "band = [0.5, 50.0]\nreference_frequency = 10.0".into();
+        plane.extra = 0.15;
+        plane.margin = 20;
+        let traces = plane.run(None);
+        let mechanisms = Mechanisms::new(3, [0.5, 50.0], 10.0).unwrap();
+        let medium = attenuating::Medium::new(mechanisms, traces.dt, UPPER, quality);
+        let w = plane.wavelet();
+        let (near, far) = (plane.above - plane.source, plane.below - plane.source);
+        for (what, recorded, z) in [("near", &traces.above, near), ("far", &traces.below, far)] {
+            let exact = attenuating::synthesise(&w, &traces.times, 70.0, |f| {
+                medium.plane(i == 1, z, f).scale(plane.strength())
+            });
+            let e = misfit(recorded, &exact);
+            println!(
+                "plane {wave:?} wave with Q, {what} ({z} m): misfit {:.3}%",
+                100.0 * e
+            );
+            assert!(e < 1.5e-3, "{wave:?} {what}: {e}");
+        }
+        for f in [5.0, 10.0, 20.0] {
+            let s = attenuating::slowness(
+                &traces.above,
+                &traces.below,
+                &traces.times,
+                far - near,
+                f,
+                UPPER[i],
+            );
+            let [q, speed] = attenuating::quality_and_speed(s);
+            let stepped = medium.speeds(f)[i];
+            let [q_stepped, speed_stepped] = attenuating::quality_and_speed(stepped.recip());
+            println!(
+                "plane {wave:?} wave at {f} Hz: Q {q:.2} (the mechanisms' {q_stepped:.2}, asked \
+                 {}), phase speed {speed:.2} m/s (the mechanisms' {speed_stepped:.2})",
+                quality[i]
+            );
+            assert!(
+                (q / q_stepped - 1.0).abs() < 5e-3,
+                "{wave:?} {f} Hz: Q {q} {q_stepped}"
+            );
+            assert!(
+                (q / quality[i] - 1.0).abs() < 0.06,
+                "{wave:?} {f} Hz: Q {q}"
+            );
+            assert!(
+                (speed / speed_stepped - 1.0).abs() < 1.5e-4,
+                "{wave:?} {f} Hz: {speed}"
+            );
+        }
+        // At the reference frequency the phase speed is the model's; below it slower, above
+        // it faster, as a medium that loses must be.
+        let speed = |f: f64| attenuating::quality_and_speed(medium.speeds(f)[i].recip())[1];
+        assert!((speed(10.0) / UPPER[i] - 1.0).abs() < 2e-4);
+        assert!(speed(5.0) < speed(10.0) && speed(10.0) < speed(20.0));
     }
 }

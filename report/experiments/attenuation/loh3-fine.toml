@@ -1,0 +1,19 @@
+# LOH.3 on the two finer grids, 33.3 and 25 m: loh3.toml's experiment carried on, kept apart
+# because the two take hours on four cores (10.3 GiB at 25 m).
+
+title = "LOH.3 on finer grids"
+tier = "heavy"
+needs = "the network once, for the reference solution; 10.3 GiB of memory and about two hours on twelve cores"
+depends = ["examples/loh3.toml", "examples/loh3/fetch.sh", "report/experiments/attenuation/loh3.py", "report/experiments/benchmarks/loh1.py", "report/reportlib"]
+
+[[command]]
+run = "examples/loh3/fetch.sh"
+
+[[command]]
+run = "python3 report/experiments/attenuation/loh3.py run {raw} h33"
+
+[[command]]
+run = "python3 report/experiments/attenuation/loh3.py run {raw} h25"
+
+[[command]]
+run = "python3 report/experiments/attenuation/loh3.py reduce {raw} {data} h33 h25"

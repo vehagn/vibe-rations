@@ -1,4 +1,5 @@
-//! Elastic models on the grid's nodes: P- and S-wave speed and density.
+//! Elastic models on the grid's nodes: P- and S-wave speed and density, and what each wave
+//! loses where the medium attenuates.
 
 use std::path::Path;
 
@@ -7,6 +8,7 @@ use std::sync::OnceLock;
 
 use anyhow::{Context, Result, bail, ensure};
 
+use crate::attenuation::{MIN_Q, Mechanisms};
 use crate::config::{Interfaces, LayerConfig, ModelConfig, ModelFiles, Parameter};
 use crate::grid::Grid;
 use crate::maths;
@@ -66,6 +68,36 @@ fn kernel_integral(a: f64) -> f64 {
     (kernel(0.0) + kernel(a) + inner) * h / 3.0
 }
 
+/// [1/Qp, 1/Qs] of a medium with the speeds `vp` and `vs` and the quality factors `qp` and
+/// `qs`, as a layer gives them ([`LayerConfig`]): without `qs` shear loses nothing (and in a
+/// fluid there is none), without `qp` the bulk modulus loses nothing. An error names `what`.
+fn losses(vp: f64, vs: f64, qp: Option<f64>, qs: Option<f64>, what: &str) -> Result<[f64; 2]> {
+    let loss = |q: Option<f64>, name: &str| -> Result<f64> {
+        let Some(q) = q else { return Ok(0.0) };
+        ensure!(
+            q >= MIN_Q,
+            "{what} has {name} = {q}: a quality factor is {MIN_Q} or more (inf where nothing \
+             is lost)"
+        );
+        Ok(1.0 / q)
+    };
+    let s = if vs > 0.0 { loss(qs, "qs")? } else { 0.0 };
+    // What P waves lose through their shear part alone.
+    let shear_part = 4.0 / 3.0 * (vs * vs) / (vp * vp) * s;
+    let p = match qp {
+        Some(_) => loss(qp, "qp")?,
+        None => shear_part,
+    };
+    ensure!(
+        p >= shear_part * (1.0 - 1e-6),
+        "{what} has qp = {:.4}, more than 3/4 (vp/vs)² qs = {:.4}: its bulk modulus would \
+         have to amplify",
+        1.0 / p,
+        1.0 / shear_part
+    );
+    Ok([p, s])
+}
+
 /// Whether the interface between `above` and `below` takes the band-limited step: unless
 /// the largest ratio of the compliances it averages (P, and S between two solids) would let
 /// the step's overshoot stiffen a modulus by more than [`MAX_STIFFENING`].
@@ -92,6 +124,8 @@ struct Layers {
     /// Whether the interface at each layer's top (from the second) takes the band-limited
     /// step ([`band_limits`]).
     sinc: Vec<bool>,
+    /// Each layer's [1/Qp, 1/Qs] ([`losses`]).
+    losses: Vec<[f64; 2]>,
 }
 
 impl Layers {
@@ -106,11 +140,16 @@ impl Layers {
             .windows(2)
             .map(|pair| band_limits(&pair[0], &pair[1]))
             .collect();
+        let losses = layers
+            .iter()
+            .map(|l| losses(l.vp, l.vs, l.qp, l.qs, &format!("the layer at {} m", l.top)))
+            .collect::<Result<_>>()?;
         Ok(Self {
             layers,
             h: grid.h[2],
             nodes: cfg.interfaces == Interfaces::Nodes,
             sinc,
+            losses,
         })
     }
 
@@ -141,23 +180,7 @@ impl Layers {
             let l = &layers[self.lies_in(z)];
             return [l.vp, l.vs, l.rho];
         }
-        // The step at layer j's top, j ≥ 1; the first layer reaches up forever.
-        let step = |j: usize| -> f64 {
-            if j == 0 {
-                return 1.0;
-            }
-            if j == layers.len() {
-                return 0.0;
-            }
-            let u = (z - layers[j].top) / h;
-            if self.sinc[j - 1] {
-                band_limited_step(u)
-            } else {
-                // The cell's share below the interface: a node on it is half each.
-                (u + 0.5).clamp(0.0, 1.0)
-            }
-        };
-        let weights: Vec<f64> = (0..layers.len()).map(|j| step(j) - step(j + 1)).collect();
+        let weights = self.weights(z);
         let sum = |f: &dyn Fn(&LayerConfig) -> f64, solid_only: bool| -> f64 {
             layers
                 .iter()
@@ -179,6 +202,65 @@ impl Layers {
             (mu / rho).sqrt()
         };
         [(p_modulus / rho).sqrt(), vs, rho]
+    }
+
+    /// Each layer's weight at depth `z`, band-limited: the difference of the steps at its top
+    /// and its bottom.
+    fn weights(&self, z: f64) -> Vec<f64> {
+        let (layers, h) = (&self.layers, self.h);
+        // The step at layer j's top, j ≥ 1; the first layer reaches up forever.
+        let step = |j: usize| -> f64 {
+            if j == 0 {
+                return 1.0;
+            }
+            if j == layers.len() {
+                return 0.0;
+            }
+            let u = (z - layers[j].top) / h;
+            if self.sinc[j - 1] {
+                band_limited_step(u)
+            } else {
+                // The cell's share below the interface: a node on it is half each.
+                (u + 0.5).clamp(0.0, 1.0)
+            }
+        };
+        (0..layers.len()).map(|j| step(j) - step(j + 1)).collect()
+    }
+
+    /// [1/Qp, 1/Qs] at the depth of nodes k: the layer's it lies in, or band-limited each
+    /// compliance's own weighted mean, since a compliance's imaginary part averages as the
+    /// compliance does: 1/Qp weighted by the layers' shares of the P compliance, 1/Qs by the
+    /// solids' shares of the S compliance. Kept within the layers' own values, which the
+    /// step's overshoot would leave beside an interface.
+    fn loss_at(&self, k: usize) -> [f64; 2] {
+        let z = k as f64 * self.h;
+        let within = self.lies_in(z);
+        if self.nodes {
+            return self.losses[within];
+        }
+        let weights = self.weights(z);
+        let mean = |which: usize, solid_only: bool| -> f64 {
+            let (mut lost, mut all) = (0.0, 0.0);
+            let (mut least, mut most) = (f64::INFINITY, 0.0f64);
+            for ((l, w), loss) in self.layers.iter().zip(&weights).zip(&self.losses) {
+                if solid_only && l.vs == 0.0 {
+                    continue;
+                }
+                let v = if which == 0 { l.vp } else { l.vs };
+                let compliance = w / (l.rho * v * v);
+                lost += compliance * loss[which];
+                all += compliance;
+                least = least.min(loss[which]);
+                most = most.max(loss[which]);
+            }
+            (lost / all).clamp(least, most)
+        };
+        let s = if self.layers[within].vs == 0.0 {
+            0.0
+        } else {
+            mean(1, true)
+        };
+        [mean(0, false), s]
     }
 
     /// Depths of nodes, of the `nz`, that between them take every value the layers do: each
@@ -203,13 +285,6 @@ impl Layers {
         }
         ks
     }
-}
-
-/// [vp, vs, ρ] at each depth of nodes, k = 0 to nz - 1, of the layers `cfg` describes
-/// ([`Layers::at`]).
-fn layer_profile(grid: Grid, cfg: &ModelConfig) -> Result<Vec<[f64; 3]>> {
-    let layers = Layers::new(grid, cfg)?;
-    Ok((0..grid.n[2]).map(|k| layers.at(k)).collect())
 }
 
 /// Where a configuration's `[model.files]` come from: the disk, relative to a directory, or
@@ -290,28 +365,68 @@ fn model_files(cfg: &ModelConfig) -> Result<Option<&ModelFiles>> {
     }
 }
 
-/// Hands `take` each node's (vp, vs) from the files' arrays, read a piece at a time; an error
-/// if they differ in shape.
+/// Hands `take` each node's (vp, vs, 1/Qp, 1/Qs) from the files' arrays, read a piece at a
+/// time; an error if they differ in shape. `open` opens a file's array.
 fn scan<R: std::io::Read>(
-    mut vp: npy::Stream<R>,
-    mut vs: npy::Stream<R>,
+    open: impl Fn(&Path) -> Result<npy::Stream<R>>,
     names: &ModelFiles,
-    take: &mut impl FnMut(f64, f64),
+    take: &mut impl FnMut(f64, f64, f64, f64),
 ) -> Result<()> {
-    ensure!(
-        vp.shape == vs.shape,
-        "{} and {} differ in shape",
-        names.vp.display(),
-        names.vs.display()
-    );
-    let (mut a, mut b) = (Vec::new(), Vec::new());
+    let (mut vp, mut vs) = (open(&names.vp)?, open(&names.vs)?);
+    let shape = vp.shape.clone();
+    let same = |a: &npy::Stream<R>, name: &Path| -> Result<()> {
+        ensure!(
+            shape == a.shape,
+            "{} and {} differ in shape",
+            names.vp.display(),
+            name.display()
+        );
+        Ok(())
+    };
+    same(&vs, &names.vs)?;
+    let quality = |name: &Option<std::path::PathBuf>| -> Result<Option<npy::Stream<R>>> {
+        let Some(name) = name else { return Ok(None) };
+        let stream = open(name)?;
+        same(&stream, name)?;
+        Ok(Some(stream))
+    };
+    let (mut qp, mut qs) = (quality(&names.qp)?, quality(&names.qs)?);
+    let (mut a, mut b, mut c, mut d) = (Vec::new(), Vec::new(), Vec::new(), Vec::new());
     while vp.next_chunk(&mut a, 1 << 16)? {
         vs.next_chunk(&mut b, 1 << 16)?;
-        for (&p, &s) in a.iter().zip(&b) {
-            take(p as f64, s as f64);
+        if let Some(q) = &mut qp {
+            q.next_chunk(&mut c, 1 << 16)?;
+        }
+        if let Some(q) = &mut qs {
+            q.next_chunk(&mut d, 1 << 16)?;
+        }
+        for (i, (&p, &s)) in a.iter().zip(&b).enumerate() {
+            let [lp, ls] = file_losses(p, s, c.get(i).copied(), d.get(i).copied(), "a node")?;
+            take(p as f64, s as f64, lp as f64, ls as f64);
         }
     }
     Ok(())
+}
+
+/// A node's [1/Qp, 1/Qs] as the model stores them, from the values its files hold
+/// ([`losses`]).
+fn file_losses(vp: f32, vs: f32, qp: Option<f32>, qs: Option<f32>, what: &str) -> Result<[f32; 2]> {
+    if qp.is_none() && qs.is_none() {
+        return Ok([0.0; 2]);
+    }
+    let wide = |q: Option<f32>| q.map(f64::from);
+    let [p, s] = losses(vp as f64, vs as f64, wide(qp), wide(qs), what)?;
+    Ok([p as f32, s as f32])
+}
+
+/// What a model loses: 1/Q of P and S waves at every node, for waves at the reference
+/// frequency of the run's attenuation (`crate::attenuation`).
+#[derive(Clone, Debug, PartialEq)]
+pub struct Loss {
+    /// 1/Qp.
+    pub p: Vec<f32>,
+    /// 1/Qs; 0 in a fluid.
+    pub s: Vec<f32>,
 }
 
 /// Isotropic elastic properties at every interior node, x fastest.
@@ -324,6 +439,9 @@ pub struct Model {
     pub vs: Vec<f32>,
     /// Density, kg/m³.
     pub rho: Vec<f32>,
+    /// What the waves lose, if the model attenuates; the speeds are then those at the
+    /// reference frequency.
+    pub loss: Option<Loss>,
 }
 
 impl Model {
@@ -334,7 +452,22 @@ impl Model {
             vp: vec![vp as f32; n],
             vs: vec![vs as f32; n],
             rho: vec![rho as f32; n],
+            loss: None,
         }
+    }
+
+    /// The same model with the quality factors `qp` and `qs` at every node, as a layer's
+    /// (`LayerConfig`).
+    pub fn attenuating(mut self, qp: Option<f64>, qs: Option<f64>) -> Result<Self> {
+        let n = self.vp.len();
+        let (mut p, mut s) = (Vec::with_capacity(n), Vec::with_capacity(n));
+        for (&vp, &vs) in self.vp.iter().zip(&self.vs) {
+            let [lp, ls] = losses(vp as f64, vs as f64, qp, qs, "the model")?;
+            p.push(lp as f32);
+            s.push(ls as f32);
+        }
+        self.loss = Some(Loss { p, s });
+        Ok(self)
     }
 
     /// Builds the model a configuration describes; `base` is the directory `.npy` paths are
@@ -362,17 +495,52 @@ impl Model {
                     }
                     Ok(all)
                 };
+                let (vp, vs) = (load(&names.vp)?, load(&names.vs)?);
+                let loss = if names.qp.is_some() || names.qs.is_some() {
+                    let quality =
+                        |name: &Option<std::path::PathBuf>| name.as_deref().map(load).transpose();
+                    let (qp, qs) = (quality(&names.qp)?, quality(&names.qs)?);
+                    let at = |q: &Option<Vec<f32>>, n: usize| q.as_ref().map(|q| q[n]);
+                    let (mut p, mut s) =
+                        (Vec::with_capacity(vp.len()), Vec::with_capacity(vp.len()));
+                    for n in 0..vp.len() {
+                        let what = || format!("node {:?}", node_of(grid, n));
+                        let [lp, ls] =
+                            file_losses(vp[n], vs[n], at(&qp, n), at(&qs, n), "the model")
+                                .with_context(|| format!("at {}", what()))?;
+                        p.push(lp);
+                        s.push(ls);
+                    }
+                    Some(Loss { p, s })
+                } else {
+                    None
+                };
                 Self {
                     grid,
-                    vp: load(&names.vp)?,
-                    vs: load(&names.vs)?,
+                    vp,
+                    vs,
                     rho: load(&names.rho)?,
+                    loss,
                 }
             }
         };
+        if model.loss.is_none() && cfg.attenuates() {
+            let n = grid.interior_len();
+            model.loss = Some(Loss {
+                p: vec![0.0; n],
+                s: vec![0.0; n],
+            });
+        }
         for s in &cfg.spheres {
             ensure!(s.radius > 0.0, "a sphere's radius must be positive");
             model.fill_sphere(s.center, s.radius, [s.vp, s.vs, s.rho]);
+            if let Some(loss) = &mut model.loss {
+                let [lp, ls] = losses(s.vp, s.vs, s.qp, s.qs, "a sphere")?;
+                for_sphere(grid, s.center, s.radius, |n| {
+                    loss.p[n] = lp as f32;
+                    loss.s[n] = ls as f32;
+                });
+            }
         }
         model.validate()?;
         Ok(model)
@@ -382,18 +550,29 @@ impl Model {
     /// describes, found without building it, so that a model too large to hold can still be
     /// planned: from the layers that reach a node and the spheres that contain one, or from
     /// the files, read through a piece at a time. A layer that spheres cover entirely still
-    /// counts, so in that rare case the answer is conservative.
+    /// counts, so in that rare case the answer is conservative. A model that attenuates
+    /// is taken as elastic here ([`Model::extremes_in`] takes its mechanisms).
     pub fn extremes(grid: Grid, cfg: &ModelConfig, base: &Path) -> Result<[f64; 2]> {
-        Self::extremes_in(grid, cfg, Files::Dir(base))
+        Self::extremes_in(grid, cfg, Files::Dir(base), None)
     }
 
     /// [`Model::extremes`] with the files from `files`: files on disk are streamed, files in
-    /// memory read whole.
-    pub fn extremes_in(grid: Grid, cfg: &ModelConfig, files: Files) -> Result<[f64; 2]> {
+    /// memory read whole. With `mechanisms`, the fastest P speed is the scheme's, that of a
+    /// wave of infinite frequency where the model attenuates ([`Model::fastest`]); the slowest
+    /// wave is still the model's, at the reference frequency.
+    pub fn extremes_in(
+        grid: Grid,
+        cfg: &ModelConfig,
+        files: Files,
+        mechanisms: Option<&Mechanisms>,
+    ) -> Result<[f64; 2]> {
         let slow = |vp: f64, vs: f64| if vs > 0.0 { vs } else { vp };
         let (mut fast, mut slowest) = (f64::NEG_INFINITY, f64::INFINITY);
-        let mut take = |vp: f64, vs: f64| {
-            fast = fast.max(vp);
+        let mut take = |vp: f64, vs: f64, lp: f64, ls: f64| {
+            fast = fast.max(match mechanisms {
+                Some(m) => m.unrelaxed(vp, vs, lp, ls).vp,
+                None => vp,
+            });
             slowest = slowest.min(slow(vp, vs));
         };
         match model_files(cfg)? {
@@ -402,8 +581,10 @@ impl Model {
                 let layers = Layers::new(grid, cfg)?;
                 for k in layers.distinct(grid.n[2]) {
                     let [vp, vs, _] = layers.at(k);
+                    let [lp, ls] = layers.loss_at(k);
                     // As the model stores them.
-                    take(vp as f32 as f64, vs as f32 as f64);
+                    let narrow = |v: f64| v as f32 as f64;
+                    take(narrow(vp), narrow(vs), narrow(lp), narrow(ls));
                 }
             }
             // A section's values are the grid's, so its extremes are too. Read through a piece
@@ -418,7 +599,7 @@ impl Model {
                         is_section(&s.shape, grid, p)?;
                         Ok(s)
                     };
-                    scan(open(&names.vp)?, open(&names.vs)?, names, &mut take)?;
+                    scan(open, names, &mut take)?;
                 }
                 Files::Memory(_) => {
                     let open = |p: &Path| -> Result<npy::Stream<&[u8]>> {
@@ -427,7 +608,7 @@ impl Model {
                         is_section(&s.shape, grid, p)?;
                         Ok(s)
                     };
-                    scan(open(&names.vp)?, open(&names.vs)?, names, &mut take)?;
+                    scan(open, names, &mut take)?;
                 }
             },
         }
@@ -447,20 +628,62 @@ impl Model {
                 })
                 .sum();
             if r2 <= s.radius * s.radius {
-                take(s.vp, s.vs);
+                if mechanisms.is_some() {
+                    let [lp, ls] = losses(s.vp, s.vs, s.qp, s.qs, "a sphere")?;
+                    // As the model stores them.
+                    let narrow = |v: f64| v as f32 as f64;
+                    take(narrow(s.vp), narrow(s.vs), narrow(lp), narrow(ls));
+                } else {
+                    take(s.vp, s.vs, 0.0, 0.0);
+                }
             }
         }
         Ok([fast, slowest])
     }
 
+    /// The fastest P speed the scheme steps, which bounds its time step: the model's, or with
+    /// `mechanisms` that of a wave of infinite frequency, the unrelaxed moduli's, where the
+    /// model attenuates.
+    pub fn fastest(&self, mechanisms: Option<&Mechanisms>) -> f64 {
+        let (Some(loss), Some(m)) = (&self.loss, mechanisms) else {
+            return self.vp_range()[1];
+        };
+        // Most nodes are their neighbour's medium again: keep the last answer.
+        let mut last = ([0.0f32; 4], 0.0);
+        let mut fast = f64::NEG_INFINITY;
+        for n in 0..self.vp.len() {
+            let node = [self.vp[n], self.vs[n], loss.p[n], loss.s[n]];
+            if node != last.0 {
+                let [vp, vs, lp, ls] = node.map(f64::from);
+                last = (node, m.unrelaxed(vp, vs, lp, ls).vp);
+            }
+            fast = fast.max(last.1);
+        }
+        fast
+    }
+
     fn layered(grid: Grid, cfg: &ModelConfig) -> Result<Self> {
         let mut model = Self::homogeneous(grid, 0.0, 0.0, 0.0);
         let plane = grid.n[0] * grid.n[1];
-        for (k, [vp, vs, rho]) in layer_profile(grid, cfg)?.into_iter().enumerate() {
+        let layers = Layers::new(grid, cfg)?;
+        if cfg.attenuates() {
+            let n = grid.interior_len();
+            model.loss = Some(Loss {
+                p: vec![0.0; n],
+                s: vec![0.0; n],
+            });
+        }
+        for k in 0..grid.n[2] {
+            let [vp, vs, rho] = layers.at(k);
             let range = k * plane..(k + 1) * plane;
             model.vp[range.clone()].fill(vp as f32);
             model.vs[range.clone()].fill(vs as f32);
-            model.rho[range].fill(rho as f32);
+            model.rho[range.clone()].fill(rho as f32);
+            if let Some(loss) = &mut model.loss {
+                let [lp, ls] = layers.loss_at(k);
+                loss.p[range.clone()].fill(lp as f32);
+                loss.s[range].fill(ls as f32);
+            }
         }
         Ok(model)
     }
@@ -468,20 +691,11 @@ impl Model {
     /// Sets [vp, vs, rho] at every node within `radius` of `center`.
     pub fn fill_sphere(&mut self, center: [f64; 3], radius: f64, props: [f64; 3]) {
         let g = self.grid;
-        for k in 0..g.n[2] {
-            for j in 0..g.n[1] {
-                for i in 0..g.n[0] {
-                    let p = g.position([i, j, k]);
-                    let r2: f64 = (0..3).map(|a| (p[a] - center[a]).powi(2)).sum();
-                    if r2 <= radius * radius {
-                        let n = g.interior_idx(i, j, k);
-                        self.vp[n] = props[0] as f32;
-                        self.vs[n] = props[1] as f32;
-                        self.rho[n] = props[2] as f32;
-                    }
-                }
-            }
-        }
+        for_sphere(g, center, radius, |n| {
+            self.vp[n] = props[0] as f32;
+            self.vs[n] = props[1] as f32;
+            self.rho[n] = props[2] as f32;
+        });
     }
 
     /// Checks that every node is physical: positive density and P speed, a non-negative S
@@ -502,11 +716,26 @@ impl Model {
                 && rho > 0.0
                 && 3.0 * vp * vp > 4.0 * vs * vs;
             if !ok {
-                let i = idx % self.grid.n[0];
-                let j = idx / self.grid.n[0] % self.grid.n[1];
-                let k = idx / (self.grid.n[0] * self.grid.n[1]);
+                let [i, j, k] = node_of(self.grid, idx);
                 anyhow::bail!(
                     "unphysical model at node ({i}, {j}, {k}): vp {vp}, vs {vs}, rho {rho}"
+                );
+            }
+        }
+        if let Some(loss) = &self.loss {
+            ensure!(
+                loss.p.len() == n && loss.s.len() == n,
+                "the model's quality factors don't match the grid"
+            );
+            // A little above 1/MIN_Q, for the rounding of one stored as 1/Q.
+            let most = (1.0 / MIN_Q * (1.0 + 1e-6)) as f32;
+            for idx in 0..n {
+                let (p, s) = (loss.p[idx], loss.s[idx]);
+                ensure!(
+                    (0.0..=most).contains(&p) && (0.0..=most).contains(&s),
+                    "unphysical attenuation at node {:?}: 1/Qp {p}, 1/Qs {s} (a quality factor \
+                     is {MIN_Q} or more)",
+                    node_of(self.grid, idx)
                 );
             }
         }
@@ -533,11 +762,13 @@ impl Model {
 
     /// Bytes its arrays hold.
     pub fn memory_bytes(&self) -> usize {
-        4 * (self.vp.len() + self.vs.len() + self.rho.len())
+        let loss = self.loss.as_ref().map_or(0, |l| l.p.len() + l.s.len());
+        4 * (self.vp.len() + self.vs.len() + self.rho.len() + loss)
     }
 
     /// Writes `vp.npy`, `vs.npy` and `rho.npy` into `dir`, shaped (nz, ny, nx), ready for
-    /// `[model.files]`.
+    /// `[model.files]`; and `qp.npy` and `qs.npy` if the model attenuates, infinite where
+    /// nothing is lost.
     pub fn write(&self, dir: &Path) -> Result<()> {
         for p in Parameter::ALL {
             npy::write(
@@ -545,6 +776,12 @@ impl Model {
                 &self.grid.shape(),
                 self.values(p),
             )?;
+        }
+        if let Some(loss) = &self.loss {
+            for (name, loss) in [("qp", &loss.p), ("qs", &loss.s)] {
+                let q: Vec<f32> = loss.iter().map(|l| 1.0 / l).collect();
+                npy::write(&dir.join(format!("{name}.npy")), &self.grid.shape(), &q)?;
+            }
         }
         Ok(())
     }
@@ -571,6 +808,27 @@ impl Model {
     }
 }
 
+/// The node (i, j, k) whose interior index is `idx`.
+fn node_of(grid: Grid, idx: usize) -> [usize; 3] {
+    let [nx, ny, _] = grid.n;
+    [idx % nx, idx / nx % ny, idx / (nx * ny)]
+}
+
+/// Hands `take` the interior index of every node within `radius` of `center`.
+fn for_sphere(g: Grid, center: [f64; 3], radius: f64, mut take: impl FnMut(usize)) {
+    for k in 0..g.n[2] {
+        for j in 0..g.n[1] {
+            for i in 0..g.n[0] {
+                let p = g.position([i, j, k]);
+                let r2: f64 = (0..3).map(|a| (p[a] - center[a]).powi(2)).sum();
+                if r2 <= radius * radius {
+                    take(g.interior_idx(i, j, k));
+                }
+            }
+        }
+    }
+}
+
 fn range(v: &[f32]) -> [f64; 2] {
     let (lo, hi) = v
         .iter()
@@ -591,6 +849,17 @@ mod tests {
             vp,
             vs: vp / 2.0,
             rho: 2000.0,
+            qp: None,
+            qs: None,
+        }
+    }
+
+    /// A layer that attenuates.
+    fn lossy(top: f64, vp: f64, qp: Option<f64>, qs: Option<f64>) -> LayerConfig {
+        LayerConfig {
+            qp,
+            qs,
+            ..layer(top, vp)
         }
     }
 
@@ -692,6 +961,8 @@ mod tests {
             vp: 1500.0,
             vs: 0.0,
             rho: 1000.0,
+            qp: None,
+            qs: None,
         };
         let cases = [
             vec![layer(0.0, 2000.0)],
@@ -707,6 +978,12 @@ mod tests {
                 layer(455.0, 6500.0),
             ],
             vec![fluid.clone(), layer(41.3, 3000.0), layer(800.0, 3500.0)],
+            vec![
+                fluid.clone(),
+                lossy(41.3, 3000.0, Some(80.0), Some(30.0)),
+                lossy(263.0, 3300.0, None, Some(55.0)),
+                layer(800.0, 3500.0),
+            ],
             // Interfaces below the grid, and close together.
             (0..30)
                 .map(|i| layer(i as f64 * 17.3, 2000.0 + 50.0 * i as f64))
@@ -724,11 +1001,12 @@ mod tests {
                         interfaces,
                     };
                     let l = Layers::new(grid, &cfg).unwrap();
-                    let bits = |v: [f64; 3]| v.map(f64::to_bits);
-                    let every: std::collections::BTreeSet<_> =
-                        (0..nz).map(|k| bits(l.at(k))).collect();
+                    // What the layers lose with them.
+                    let bits =
+                        |k: usize| (l.at(k).map(f64::to_bits), l.loss_at(k).map(f64::to_bits));
+                    let every: std::collections::BTreeSet<_> = (0..nz).map(bits).collect();
                     let few: std::collections::BTreeSet<_> =
-                        l.distinct(nz).into_iter().map(|k| bits(l.at(k))).collect();
+                        l.distinct(nz).into_iter().map(bits).collect();
                     assert_eq!(few, every, "{interfaces:?} {nz} {layers:?}");
                 }
             }
@@ -756,6 +1034,8 @@ mod tests {
             vp: 1500.0,
             vs: 0.0,
             rho: 1000.0,
+            qp: None,
+            qs: None,
         };
         // 2.7 times water's P modulus, so the interface takes the sinc step.
         let sediment = LayerConfig {
@@ -763,6 +1043,8 @@ mod tests {
             vp: 1800.0,
             vs: 1000.0,
             rho: 1900.0,
+            qp: None,
+            qs: None,
         };
         let (_, _, m) = band_limited(vec![water, sediment], 15);
         for k in 0..5 {
@@ -791,12 +1073,16 @@ mod tests {
             vp: 1800.0,
             vs: 400.0,
             rho: 1900.0,
+            qp: None,
+            qs: None,
         };
         let rock = LayerConfig {
             top: 103.0,
             vp: 4500.0,
             vs: 2600.0,
             rho: 2600.0,
+            qp: None,
+            qs: None,
         };
         let (_, _, m) = band_limited(vec![sediment.clone(), rock.clone()], 21);
         let [c_rock, d_rock] = compliances([rock.vp, rock.vs, rock.rho]);
@@ -826,6 +1112,8 @@ mod tests {
                 vp: 1500.0,
                 vs: 0.0,
                 rho: 1000.0,
+                qp: None,
+                qs: None,
             }],
             interfaces: Interfaces::Nodes,
         };
@@ -872,6 +1160,8 @@ mod tests {
                 vp: "vp.npy".into(),
                 vs: "vs.npy".into(),
                 rho: "rho.npy".into(),
+                qp: None,
+                qs: None,
             }),
             spheres: vec![],
             interfaces: Interfaces::Nodes,
@@ -905,6 +1195,8 @@ mod tests {
                 vp: "vp.npy".into(),
                 vs: "vs.npy".into(),
                 rho: "rho.npy".into(),
+                qp: None,
+                qs: None,
             }),
             spheres: vec![],
             interfaces: Interfaces::Nodes,
@@ -920,7 +1212,7 @@ mod tests {
         assert_eq!(from_disk.rho, from_memory.rho);
         let extremes = [
             Model::extremes(g, &cfg, &dir).unwrap(),
-            Model::extremes_in(g, &cfg, Files::Memory(&held)).unwrap(),
+            Model::extremes_in(g, &cfg, Files::Memory(&held), None).unwrap(),
         ];
         assert_eq!(extremes, [[3007.0, 1500.0]; 2]);
         // A file the configuration names but memory doesn't hold.
@@ -939,6 +1231,8 @@ mod tests {
             vp: "a".into(),
             vs: "b".into(),
             rho: "c".into(),
+            qp: None,
+            qs: None,
         });
         let none = ModelConfig {
             layers: vec![],
@@ -965,5 +1259,297 @@ mod tests {
             interfaces: Interfaces::Nodes,
         };
         assert!(Model::from_config(g, &deep, Path::new(".")).is_err());
+    }
+
+    /// The mechanisms of LOH.3's runs (Petersson & Sjögreen 2012).
+    fn mechanisms() -> Mechanisms {
+        Mechanisms::new(3, [0.15, 15.0], 2.5).unwrap()
+    }
+
+    #[test]
+    fn layers_lose_what_their_quality_factors_say() {
+        let g = Grid::new([2, 2, 30], [10.0; 3]);
+        let water = LayerConfig {
+            top: 0.0,
+            vp: 1500.0,
+            vs: 0.0,
+            rho: 1000.0,
+            qp: Some(1000.0),
+            // A fluid has no shear to lose.
+            qs: Some(7.0),
+        };
+        let cfg = |interfaces| ModelConfig {
+            layers: vec![
+                water.clone(),
+                lossy(100.0, 2000.0, Some(120.0), Some(40.0)),
+                // Elastic, among layers that attenuate.
+                layer(200.0, 3000.0),
+            ],
+            files: None,
+            spheres: vec![],
+            interfaces,
+        };
+        assert!(cfg(Interfaces::Nodes).attenuates());
+        let loss = |m: &Model, k: usize| {
+            let l = m.loss.as_ref().unwrap();
+            let n = g.interior_idx(1, 1, k);
+            [l.p[n], l.s[n]]
+        };
+        let nodes = Model::from_config(g, &cfg(Interfaces::Nodes), Path::new(".")).unwrap();
+        assert_eq!(loss(&nodes, 9), [1e-3, 0.0]);
+        assert_eq!(loss(&nodes, 10), [(1.0f64 / 120.0) as f32, 0.025]);
+        assert_eq!(loss(&nodes, 19), loss(&nodes, 10));
+        assert_eq!(loss(&nodes, 20), [0.0, 0.0]);
+        // Band-limited, the layers as they are away from the interfaces, and between their
+        // values beside them; the water has no shear loss up to the node the fluid ends at.
+        let smooth = Model::from_config(g, &cfg(Interfaces::BandLimited), Path::new(".")).unwrap();
+        for k in [0, 4, 15, 25, 29] {
+            assert_eq!(loss(&smooth, k), loss(&nodes, k), "node {k}");
+        }
+        for k in 5..10 {
+            assert_eq!(loss(&smooth, k)[1], 0.0);
+        }
+        for k in 16..25 {
+            let [p, s] = loss(&smooth, k);
+            assert!((0.0..=1.0 / 120.0).contains(&p) && (0.0..=0.025).contains(&s));
+        }
+        let [p, s] = loss(&smooth, 20);
+        assert!(p > 1e-3 && p < 8e-3 && s > 5e-3 && s < 0.02, "{p} {s}");
+        // What a run is planned with is what it gets: the fastest wave is one of infinite
+        // frequency in the rock that attenuates, or the elastic rock's.
+        let m = mechanisms();
+        for interfaces in [Interfaces::Nodes, Interfaces::BandLimited] {
+            let model = Model::from_config(g, &cfg(interfaces), Path::new(".")).unwrap();
+            let planned =
+                Model::extremes_in(g, &cfg(interfaces), Files::Dir(Path::new(".")), Some(&m));
+            assert_eq!(
+                planned.unwrap(),
+                [model.fastest(Some(&m)), model.slowest_wave()]
+            );
+            assert!(model.fastest(Some(&m)) >= model.fastest(None));
+        }
+        // An elastic model has nothing to lose, with mechanisms or without.
+        let elastic = Model::homogeneous(g, 3000.0, 1500.0, 2000.0);
+        assert_eq!(elastic.fastest(Some(&m)), 3000.0);
+        assert!(elastic.loss.is_none());
+    }
+
+    #[test]
+    fn a_wave_of_infinite_frequency_is_the_fastest() {
+        let g = Grid::new([3, 3, 3], [10.0; 3]);
+        let m = mechanisms();
+        let model = Model::homogeneous(g, 4000.0, 2000.0, 2600.0)
+            .attenuating(Some(120.0), Some(40.0))
+            .unwrap();
+        model.validate().unwrap();
+        // LOH.3's layer: shear alone relaxes, and 4/3 of its stiffening reaches the P modulus,
+        // to first order in 1/Q (a phase speed is the modulus's real part's only to that).
+        let fast = model.fastest(Some(&m));
+        let stiff = m.stiffening(1.0 / 40.0);
+        let expected = (4000.0f64.powi(2) + 4.0 / 3.0 * 2000.0f64.powi(2) * (stiff - 1.0)).sqrt();
+        assert!((fast / expected - 1.0).abs() < 1e-4, "{fast} {expected}");
+        assert!(fast > 4030.0 && fast < 4040.0, "{fast}");
+        assert_eq!(model.fastest(None), 4000.0);
+        assert_eq!(model.memory_bytes(), 4 * 5 * 27);
+    }
+
+    #[test]
+    fn quality_factors_are_checked() {
+        let g = Grid::new([2, 2, 4], [10.0; 3]);
+        let build = |qp: Option<f64>, qs: Option<f64>| {
+            let cfg = ModelConfig {
+                layers: vec![lossy(0.0, 2000.0, qp, qs)],
+                files: None,
+                spheres: vec![],
+                interfaces: Interfaces::Nodes,
+            };
+            Model::from_config(g, &cfg, Path::new(".")).map(|m| {
+                let l = m.loss.unwrap();
+                [l.p[0] as f64, l.s[0] as f64]
+            })
+        };
+        let near =
+            |a: [f64; 2], b: [f64; 2]| (a[0] - b[0]).abs() < 1e-9 && (a[1] - b[1]).abs() < 1e-9;
+        assert!(near(build(Some(100.0), Some(50.0)).unwrap(), [0.01, 0.02]));
+        // Without qp the bulk modulus loses nothing: 1/Qp = 4/3 (vs/vp)² / Qs, vp = 2 vs.
+        assert!(near(build(None, Some(50.0)).unwrap(), [0.02 / 3.0, 0.02]));
+        // Without qs shear loses nothing; infinity says the same.
+        assert!(near(build(Some(100.0), None).unwrap(), [0.01, 0.0]));
+        assert!(near(
+            build(Some(f64::INFINITY), Some(f64::INFINITY)).unwrap(),
+            [0.0, 0.0]
+        ));
+        // The most P waves may keep: Qp = 3/4 (vp/vs)² Qs = 3 Qs here.
+        assert!(build(Some(150.0), Some(50.0)).is_ok());
+        let e = format!("{:#}", build(Some(151.0), Some(50.0)).unwrap_err());
+        assert!(
+            e.contains("the layer at 0 m") && e.contains("amplify"),
+            "{e}"
+        );
+        for (qp, qs) in [
+            (Some(4.9), None),
+            (None, Some(0.0)),
+            (Some(-3.0), None),
+            (Some(f64::NAN), None),
+        ] {
+            let e = format!("{:#}", build(qp, qs).unwrap_err());
+            assert!(e.contains("5 or more"), "{e}");
+        }
+        assert!(build(Some(15.0), Some(5.0)).is_ok());
+        // A model changed by hand is checked too.
+        let mut model = Model::homogeneous(g, 2000.0, 1000.0, 2000.0)
+            .attenuating(Some(100.0), Some(50.0))
+            .unwrap();
+        model.loss.as_mut().unwrap().s[3] = 0.25;
+        let e = format!("{:#}", model.validate().unwrap_err());
+        assert!(e.contains("[1, 1, 0]") && e.contains("attenuation"), "{e}");
+    }
+
+    #[test]
+    fn spheres_bring_their_own_losses() {
+        let g = Grid::new([11, 11, 11], [1.0; 3]);
+        let sphere = |qp, qs| SphereConfig {
+            center: [5.0, 5.0, 5.0],
+            radius: 2.0,
+            vp: 1800.0,
+            vs: 900.0,
+            rho: 1900.0,
+            qp,
+            qs,
+        };
+        let cfg = |layer: LayerConfig, sphere: SphereConfig| ModelConfig {
+            layers: vec![layer],
+            files: None,
+            spheres: vec![sphere],
+            interfaces: Interfaces::Nodes,
+        };
+        let (inside, outside) = (g.interior_idx(5, 5, 6), g.interior_idx(0, 0, 0));
+        // A sphere that attenuates in an elastic layer.
+        let c = cfg(layer(0.0, 2000.0), sphere(Some(60.0), Some(20.0)));
+        let m = Model::from_config(g, &c, Path::new(".")).unwrap();
+        let l = m.loss.as_ref().unwrap();
+        assert_eq!([l.p[inside], l.s[inside]], [(1.0f64 / 60.0) as f32, 0.05]);
+        assert_eq!([l.p[outside], l.s[outside]], [0.0, 0.0]);
+        let mech = mechanisms();
+        let planned = Model::extremes_in(g, &c, Files::Dir(Path::new(".")), Some(&mech)).unwrap();
+        assert_eq!(planned, [m.fastest(Some(&mech)), m.slowest_wave()]);
+        // An elastic sphere in a layer that attenuates.
+        let c = cfg(
+            lossy(0.0, 2000.0, Some(60.0), Some(20.0)),
+            sphere(None, None),
+        );
+        let m = Model::from_config(g, &c, Path::new(".")).unwrap();
+        let l = m.loss.as_ref().unwrap();
+        assert_eq!([l.p[inside], l.s[inside]], [0.0, 0.0]);
+        assert_eq!(l.s[outside], 0.05);
+        // Neither attenuates: no losses are held.
+        let c = cfg(layer(0.0, 2000.0), sphere(None, None));
+        assert!(
+            Model::from_config(g, &c, Path::new("."))
+                .unwrap()
+                .loss
+                .is_none()
+        );
+        let c = cfg(layer(0.0, 2000.0), sphere(Some(2.0), None));
+        let e = format!(
+            "{:#}",
+            Model::from_config(g, &c, Path::new(".")).unwrap_err()
+        );
+        assert!(e.contains("a sphere"), "{e}");
+    }
+
+    #[test]
+    fn quality_factors_come_from_files_and_go_back() {
+        let dir = std::env::temp_dir().join(format!("vibe-rations-q-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let g = Grid::new([4, 3, 2], [10.0; 3]);
+        let ramp =
+            |base: f32, step: f32| (0..24).map(|n| base + step * n as f32).collect::<Vec<_>>();
+        let mut held = Vec::new();
+        let mut write = |name: &str, shape: &[usize], values: &[f32]| {
+            let path = dir.join(name);
+            npy::write(&path, shape, values).unwrap();
+            held.push((name.to_string(), std::fs::read(&path).unwrap()));
+        };
+        write("vp.npy", &[2, 3, 4], &ramp(3000.0, 1.0));
+        write("vs.npy", &[2, 3, 4], &ramp(1500.0, 1.0));
+        write("rho.npy", &[2, 3, 4], &ramp(2500.0, 1.0));
+        // Q rising with the node, and nothing lost at the last one.
+        let mut qs = ramp(20.0, 2.0);
+        qs[23] = f32::INFINITY;
+        write("qs.npy", &[2, 3, 4], &qs);
+        write("qp.npy", &[2, 3, 4], &ramp(40.0, 4.0));
+        // A section of Q, (nz, nx), beside whole grids of speeds.
+        write(
+            "qs-section.npy",
+            &[2, 4],
+            &[20.0, 30.0, 40.0, 50.0, 60.0, 70.0, 80.0, 90.0],
+        );
+        let cfg = |qp: Option<&str>, qs: Option<&str>| ModelConfig {
+            layers: vec![],
+            files: Some(ModelFiles {
+                vp: "vp.npy".into(),
+                vs: "vs.npy".into(),
+                rho: "rho.npy".into(),
+                qp: qp.map(Into::into),
+                qs: qs.map(Into::into),
+            }),
+            spheres: vec![],
+            interfaces: Interfaces::Nodes,
+        };
+        let both = cfg(Some("qp.npy"), Some("qs.npy"));
+        assert_eq!(both.file_paths().count(), 5);
+        assert!(both.attenuates() && !cfg(None, None).attenuates());
+        let m = Model::from_config(g, &both, &dir).unwrap();
+        let l = m.loss.clone().unwrap();
+        assert_eq!([l.p[0], l.s[0]], [0.025, 0.05]);
+        assert_eq!([l.p[5], l.s[5]], [1.0 / 60.0, 1.0 / 30.0]);
+        assert_eq!(l.s[23], 0.0);
+        // From memory the same, and the plan's fastest wave is the model's, streamed.
+        let mech = mechanisms();
+        let memory = Model::from_files(g, &both, Files::Memory(&held)).unwrap();
+        assert_eq!(memory.loss, m.loss);
+        for files in [Files::Dir(&dir), Files::Memory(&held)] {
+            let planned = Model::extremes_in(g, &both, files, Some(&mech)).unwrap();
+            assert_eq!(planned, [m.fastest(Some(&mech)), m.slowest_wave()]);
+            assert!(planned[0] > 3023.0 + 10.0, "{planned:?}");
+        }
+        // qs alone: the bulk modulus loses nothing.
+        let shear = Model::from_config(g, &cfg(None, Some("qs.npy")), &dir).unwrap();
+        let ls = shear.loss.unwrap();
+        let (vp, vs) = (3000.0f64, 1500.0f64);
+        assert!((ls.p[0] as f64 - 4.0 / 3.0 * (vs / vp).powi(2) / 20.0).abs() < 1e-9);
+        assert_eq!(ls.s, l.s);
+        // A section repeats along y.
+        let section = Model::from_config(g, &cfg(None, Some("qs-section.npy")), &dir).unwrap();
+        let lsec = section.loss.unwrap();
+        for j in 0..3 {
+            assert_eq!(lsec.s[g.interior_idx(2, j, 1)], 1.0 / 80.0);
+        }
+        // Written out, the quality factors read back as the same losses to rounding.
+        let out = dir.join("written");
+        std::fs::create_dir_all(&out).unwrap();
+        m.write(&out).unwrap();
+        let back = Model::from_config(g, &both, &out).unwrap();
+        assert_eq!((back.vp, back.rho), (m.vp.clone(), m.rho.clone()));
+        for (a, b) in back.loss.unwrap().s.iter().zip(&l.s) {
+            assert!((a - b).abs() <= 2.0 * f32::EPSILON * b, "{a} {b}");
+        }
+        // A quality factor no medium has names its node.
+        let mut bad = ramp(40.0, 4.0);
+        bad[6] = 3.0;
+        npy::write(&dir.join("qp.npy"), &[2, 3, 4], &bad).unwrap();
+        let e = format!("{:#}", Model::from_config(g, &both, &dir).unwrap_err());
+        assert!(e.contains("[2, 1, 0]") && e.contains("qp = 3"), "{e}");
+        assert!(Model::extremes_in(g, &both, Files::Dir(&dir), Some(&mech)).is_err());
+        // Files that differ in shape are refused by the plan as by the model.
+        npy::write(&dir.join("qp.npy"), &[2, 4], &[50.0; 8]).unwrap();
+        assert!(Model::from_config(g, &both, &dir).is_ok());
+        let e = format!(
+            "{:#}",
+            Model::extremes_in(g, &both, Files::Dir(&dir), Some(&mech)).unwrap_err()
+        );
+        assert!(e.contains("differ in shape"), "{e}");
+        std::fs::remove_dir_all(dir).unwrap();
     }
 }

@@ -249,12 +249,13 @@ impl Device for Cuda {
         )
     }
 
-    fn prepare(&mut self, half_length: usize) -> Result<()> {
+    fn prepare(&mut self, half_length: usize, mechanisms: usize) -> Result<()> {
         let [major, minor] = self.capability;
         let options = [
             format!("--gpu-architecture=compute_{major}{minor}"),
             format!("--fmad={}", self.fused),
             format!("-DSTENCIL_L={half_length}"),
+            format!("-DMECHANISMS={mechanisms}"),
         ];
         let (ptx, version) = compiled(&options)?;
         self.compiler = version;
