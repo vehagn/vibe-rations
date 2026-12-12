@@ -10,6 +10,7 @@ use anyhow::{Context, Result, bail, ensure};
 use rayon::prelude::*;
 use serde::Serialize;
 
+use crate::attenuation::Mechanisms;
 use crate::config::{Coefficients, Config, Format, default_courant};
 use crate::cpml::{PmlSettings, Stagger, layer_widths};
 use crate::fd::Stencil;
@@ -99,6 +100,9 @@ pub struct RunInfo {
     /// they were designed for.
     pub coefficients: Coefficients,
     pub band: Option<f64>,
+    /// How the model attenuates, if it does (crate::attenuation).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub attenuation: Option<crate::attenuation::Summary>,
     /// The compiled update loops it runs (crate::simd): AVX2 or plain, the same results, or
     /// the fused ones, close to them.
     pub kernels: Kernels,
@@ -147,12 +151,8 @@ pub(crate) struct Timing {
     pub wavelets: Vec<Wavelet>,
 }
 
-/// The most steps a run takes: what 32 bits count, as the browser's build does.
-pub const MAX_STEPS: u64 = u32::MAX as u64;
-
-/// The run's timing on `grid` (with its halo) for a model whose fastest P speed is `vp_max`
-/// and slowest wave `slowest`.
-pub(crate) fn timing(cfg: &Config, grid: &Grid, vp_max: f64, slowest: f64) -> Result<Timing> {
+/// The sources' wavelets, with the largest of their dominant frequencies and of their highest.
+fn wavelets(cfg: &Config) -> Result<(Vec<Wavelet>, f64, f64)> {
     ensure!(
         !cfg.sources.is_empty(),
         "the configuration has no [[source]]"
@@ -170,6 +170,30 @@ pub(crate) fn timing(cfg: &Config, grid: &Grid, vp_max: f64, slowest: f64) -> Re
         .iter()
         .map(|w| w.max_frequency())
         .fold(0.0, f64::max);
+    Ok((wavelets, f_dominant, f_max))
+}
+
+/// The relaxation mechanisms a run of `cfg` steps a model that attenuates with
+/// (`[attenuation]`): by default Q is held over the two decades up to the sources' highest
+/// frequency, and the model's speeds are those at their dominant frequency. They depend on
+/// the configuration alone, not on the model or the time step, so a plan and a run agree.
+pub(crate) fn mechanisms(cfg: &Config) -> Result<Mechanisms> {
+    let (_, f_dominant, f_max) = wavelets(cfg)?;
+    let a = &cfg.attenuation;
+    Mechanisms::new(
+        a.mechanisms,
+        a.band.unwrap_or([f_max / 100.0, f_max]),
+        a.reference_frequency.unwrap_or(f_dominant),
+    )
+}
+
+/// The most steps a run takes: what 32 bits count, as the browser's build does.
+pub const MAX_STEPS: u64 = u32::MAX as u64;
+
+/// The run's timing on `grid` (with its halo) for a model whose fastest P speed is `vp_max`
+/// and slowest wave `slowest`.
+pub(crate) fn timing(cfg: &Config, grid: &Grid, vp_max: f64, slowest: f64) -> Result<Timing> {
+    let (wavelets, f_dominant, f_max) = wavelets(cfg)?;
 
     let h_max = (0..3)
         .filter(|&a| grid.spans(a))
@@ -418,6 +442,8 @@ pub(crate) struct Prepared {
     pub pml_width: usize,
     pub free_surface: bool,
     pub surface_slope: bool,
+    /// The relaxation mechanisms, if the model attenuates.
+    pub mechanisms: Option<Mechanisms>,
     /// Where each source is and its wavelet.
     pub sources: Vec<(Placed, Wavelet)>,
     /// The receivers' grid coordinates.
@@ -434,7 +460,10 @@ pub(crate) struct Prepared {
 impl Prepared {
     pub fn new(cfg: &Config, model: &Model) -> Result<Self> {
         let grid = model.grid;
-        let [_, vp_max] = model.vp_range();
+        // Where the model attenuates, the scheme steps the moduli of waves of infinite
+        // frequency, the fastest, and those bound the time step.
+        let mechanisms = model.loss.is_some().then(|| mechanisms(cfg)).transpose()?;
+        let vp_max = model.fastest(mechanisms.as_ref());
         let timing = timing(cfg, &grid, vp_max, model.slowest_wave())?;
         let Layout {
             sources: placed,
@@ -503,6 +532,7 @@ impl Prepared {
             remove_time_dispersion: cfg.scheme.remove_time_dispersion,
             coefficients: cfg.scheme.coefficients,
             band: stencil.band(),
+            attenuation: mechanisms.as_ref().map(Mechanisms::summary),
             // What a solver starts with (Solver::new).
             kernels: Kernels::chosen(),
             device: None,
@@ -526,6 +556,7 @@ impl Prepared {
             pml_width: w,
             free_surface: b.free_surface,
             surface_slope: b.surface_slope,
+            mechanisms,
             sources: placed.into_iter().zip(wavelets).collect(),
             receivers,
             components,
@@ -541,9 +572,16 @@ impl Prepared {
     }
 
     /// The solver of the whole of `model`.
-    pub fn solver(&self, model: Model) -> Solver {
-        let solver = Solver::new(model, self.dt, self.pml_width, self.free_surface, &self.pml);
-        self.finish_solver(solver)
+    pub fn solver(&self, model: Model) -> Result<Solver> {
+        let solver = Solver::attenuating(
+            model,
+            self.dt,
+            self.pml_width,
+            self.free_surface,
+            &self.pml,
+            self.mechanisms.as_ref(),
+        )?;
+        Ok(self.finish_solver(solver))
     }
 
     /// `solver` with the run's stencil and free surface's reading.
@@ -617,7 +655,7 @@ impl Simulation {
     /// The rest of [`Simulation::new`], for a validated model on the configuration's grid.
     fn set_up(cfg: &Config, model: Model) -> Result<Self> {
         let p = Prepared::new(cfg, &model)?;
-        let solver = p.solver(model);
+        let solver = p.solver(model)?;
         let sources = (0..p.sources.len())
             .map(|s| p.source(&solver, s, p.sources[s].0.point))
             .collect();
@@ -1061,6 +1099,9 @@ impl RunInfo {
                 ""
             }
         );
+        if let Some(a) = &self.attenuation {
+            let _ = writeln!(s, "loss      {}", a.line());
+        }
         let top = if self.free_surface {
             "free surface on top"
         } else {

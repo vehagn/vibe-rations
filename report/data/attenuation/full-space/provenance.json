@@ -1,0 +1,52 @@
+{
+  "experiment": "attenuation/full-space",
+  "title": "An explosion and a point force in a full space that attenuates against their closed forms",
+  "tier": "quick",
+  "commit": "32972ba9c1e891f28cc49b825c38d1f392062ebe",
+  "commit_date": "2026-12-12T10:02:01+00:00",
+  "dirty": [],
+  "sources": {
+    "src": "e65400d75cfe1ba46df99e16e243faf6fa638222",
+    "Cargo.toml": "0214e196d68e0351ae9bdfedfce13ba9f0d77012",
+    "Cargo.lock": "8ec51d1243e77ce8abcd16b1e3cc085655bd8f4e",
+    "rust-toolchain.toml": "16b999867609bbdf6a9de66fae29f9460fc9ec8b",
+    "report/experiments/attenuation/full-space.toml": "e55fb34ceb2cb642e2bfe51ec371884e14ae224a",
+    "studies/report_attenuation.rs": "51cb558435b76a7800a2bebff4a3493858e3c874",
+    "tests/common": "8d45545b941e6ee852466eda5d81dd5d3c1bc863"
+  },
+  "date": "2026-12-12T10:02:24Z",
+  "machine": {
+    "label": "",
+    "cpu": "Intel(R) Xeon(R) Processor @ 2.30GHz",
+    "architecture": "x86_64",
+    "threads": 4,
+    "memory_gib": 15.7,
+    "system": "Linux 6.18.44-fc-v1607"
+  },
+  "toolchain": "rustc 1.99.1 (58cf8f9c3 2026-10-13)",
+  "commands": [
+    {
+      "run": "cargo test --release --test report_attenuation full_space -- --ignored --exact --nocapture --test-threads 1",
+      "seconds": 16.0
+    }
+  ],
+  "seconds": 16.0,
+  "files": {
+    "explosion.csv": {
+      "bytes": 14043,
+      "sha256": "5f0538d3277796680023161353085f59a01e44c714a941d3bf1fe2ab8db36455"
+    },
+    "force.csv": {
+      "bytes": 18309,
+      "sha256": "d05ae9f7d2bed78124f95250ad721d4ab830f9a4c748760c4767e58a86642f52"
+    },
+    "misfits.csv": {
+      "bytes": 749,
+      "sha256": "23bf3c5dba23221006fecd7620f1a5c566b78697fcd66835e32b668feb8ea018"
+    },
+    "values.json": {
+      "bytes": 858,
+      "sha256": "dc437f58fb7f27b5553d345221fce434f9fadead2f5eca91b9d0709cb1aab335"
+    }
+  }
+}

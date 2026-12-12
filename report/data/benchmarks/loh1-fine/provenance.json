@@ -2,28 +2,29 @@
   "experiment": "benchmarks/loh1-fine",
   "title": "LOH.1 on finer grids",
   "tier": "heavy",
-  "commit": "20c419679d5c9c5678c33c524e2e519049dd109a",
-  "commit_date": "2026-12-05T19:33:19+00:00",
+  "commit": "851e82ba70c11f6cb01ad3b70ab65d3c79b98faa",
+  "commit_date": "2026-12-08T22:13:57Z",
   "dirty": [],
   "sources": {
-    "src": "31b15eb1ef9df0ae6ad8f2a1042b7ef014d70e04",
-    "Cargo.toml": "4999ecbdc9f0eeb6dcac0f520f43b674fa1638a1",
+    "src": "65dfce8050e2c3e2a2ee1c7d4735f98debd7d6e1",
+    "Cargo.toml": "307e23b4093af45778f8ba69e33869396e5109b1",
     "Cargo.lock": "8ec51d1243e77ce8abcd16b1e3cc085655bd8f4e",
     "rust-toolchain.toml": "16b999867609bbdf6a9de66fae29f9460fc9ec8b",
-    "report/experiments/benchmarks/loh1-fine.toml": "5ec05cf958248c35d8cefaeef601179686ecd920",
+    "report/experiments/benchmarks/loh1-fine.toml": "94de7d32e59984cded9588a1031b6151feffbf59",
     "examples/loh1.toml": "58648f0863aa1611cc57a78c4194f2f4d4a888ac",
     "examples/loh1/fetch.sh": "d0611783a17e5535204a883ffbf8d2ebda3a821f",
     "report/experiments/benchmarks/loh1.py": "4b75c8878da46a03843d901bdff26f8d8dd9587c",
+    "report/experiments/benchmarks/loh1-stations.py": "92c293f3c9f0b41ee59b867f5a1ec3a3dcd06ddf",
     "report/reportlib": "33025e56347e91e721448b667d40a67e87b3cabf"
   },
-  "date": "2026-12-05T20:36:37Z",
+  "date": "2026-12-09T01:36:18Z",
   "machine": {
-    "label": "",
-    "cpu": "Intel(R) Xeon(R) Processor @ 2.10GHz",
+    "label": "gauss",
+    "cpu": "Intel(R) Xeon(R) CPU E5-1650 v3 @ 3.50GHz",
     "architecture": "x86_64",
-    "threads": 4,
-    "memory_gib": 15.7,
-    "system": "Linux 6.18.44-fc-v1252"
+    "threads": 12,
+    "memory_gib": 62.7,
+    "system": "Linux 6.12.117+deb13-amd64"
   },
   "toolchain": "rustc 1.99.1 (58cf8f9c3 2026-10-13)",
   "commands": [
@@ -33,22 +34,30 @@
     },
     {
       "run": "python3 report/experiments/benchmarks/loh1.py run report/build/raw/benchmarks/loh1-fine h33",
-      "seconds": 941.9
+      "seconds": 776.8
     },
     {
       "run": "python3 report/experiments/benchmarks/loh1.py run report/build/raw/benchmarks/loh1-fine h25",
-      "seconds": 2844.3
+      "seconds": 2323.9
     },
     {
       "run": "python3 report/experiments/benchmarks/loh1.py reduce report/build/raw/benchmarks/loh1-fine report/data/benchmarks/loh1-fine h33 h25",
-      "seconds": 6.8
+      "seconds": 8.9
+    },
+    {
+      "run": "python3 report/experiments/benchmarks/loh1-stations.py report/build/raw/benchmarks/loh1-fine report/data/benchmarks/loh1-fine h33 h25",
+      "seconds": 0.1
     }
   ],
-  "seconds": 3793.0,
+  "seconds": 3109.7,
   "files": {
     "grids.csv": {
       "bytes": 403,
-      "sha256": "0c9830e94e13d643b54f004cca3bc6f3eef767b0e62a5834d0eec4b4d669a2f5"
+      "sha256": "7ab486357090a0e0ece742e5b219e8279e937325806ba25dd8cf13aac8dfff68"
+    },
+    "stations.csv": {
+      "bytes": 364273,
+      "sha256": "b34e3548d4fea506447c5ff478d7a3a39fb8af6047ea323cd00a4db058edc3f0"
     },
     "traces.csv": {
       "bytes": 55516,
@@ -56,7 +65,7 @@
     },
     "values.json": {
       "bytes": 1028,
-      "sha256": "707f3a9803978d74eb762f8862c51a06eaaaf65d59e64fcf1aaf7507c77fb70e"
+      "sha256": "01eca7db0b945730c855afd5818c95d96477131cedb0e064f132a9bea92fb2a4"
     }
   }
 }

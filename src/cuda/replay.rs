@@ -62,6 +62,7 @@ pub(super) fn replay<D: Device>(
     points: &[usize],
 ) -> Result<Replayed<D>> {
     ensure!(sim.solver.step == 0, "the forward run must start at rest");
+    sim.solver.refuse_attenuation("a gradient")?;
     ensure!(
         device.doubles(),
         "{} has no double precision, in which a gradient's correlations are summed: it steps \

@@ -2,7 +2,7 @@
 \section{Using \vr}
 \label{sec:usage}
 
-This section is a tutorial for \vr. It takes you from a fresh clone of the repository to a
+This appendix is a tutorial for \vr. It takes you from a fresh clone of the repository to a
 seismogram, a picture of the wavefield, a gradient, and a small inversion. That inversion
 brings the misfit to
 \valqty[round-mode=places,round-precision=1]{usage/inversion/final_percent}{\percent} of its
@@ -229,7 +229,10 @@ key is an error, so a misspelt setting does not pass silently.
     \code{[boundary]} & The width of the absorbing layers and whether the top is a free
       surface.\\
     \code{[[model.layer]]} & A horizontal layer by its top, $\vp$, $\vs$, and $\rho$. A layer
-      with $\vs = 0$ is a fluid.\\
+      with $\vs = 0$ is a fluid. With \code{qp} or \code{qs} it attenuates
+      (\cref{sec:attenuation:medium}).\\
+    \code{[attenuation]} & The number of relaxation mechanisms, the band over which they
+      hold $Q$, and the frequency which the model's speeds belong to.\\
     \code{[[model.sphere]]} & A sphere painted over the layers.\\
     \code{[model.files]} & The model as NumPy arrays of $\vp$, $\vs$, and $\rho$ instead.\\
     \code{[[source]]} & A source by its position, its wavelet, and its mechanism, which is an
@@ -302,13 +305,13 @@ model.
 \label{sec:usage:gradient}
 
 The gradient of a misfit says how the fit between simulated and observed traces changes when
-the model changes at a node (\cref{sec:theory:adjoint}). In this section's example, the
+the model changes at a node (\cref{sec:theory:adjoint}). In our example, the
 gradient with respect to $\vs$ is negative in a sphere which the starting model lacks,
 though it is largest next to the sources. We first set up a true and a starting model, before
 we make observed traces and compute the gradient.
 
 To compute a gradient we need observed traces, a model to start from, and one survey for
-both. Two configurations kept beside this section's experiment provide them. The true model
+both. Two configurations kept beside the tutorial's experiment provide them. The true model
 in
 \file{report/experiments/usage/inversion/truth.toml} is a half-space with a sphere
 \valqty{usage/inversion/sphere_diameter}{m} across, in which $\vp$ and $\vs$ are
@@ -609,7 +612,7 @@ runs \code{out/mac/vibe-rations} with all of its cores.
 On a machine with an NVIDIA GPU, \code{vibe-rations run <config> --gpu} takes every time
 step on the card. With the same flag, \code{gradient} and \code{invert} compute their
 gradients there too. The results are the CPU's byte for byte
-(\cref{sec:verification:gpu}).
+(\cref{sec:inversion-checks:gpu}).
 
 A card which is not NVIDIA's can run the same kernels through OpenCL, with
 \code{--gpu=opencl}. Such a card need not keep the CPU's arithmetic. The run therefore

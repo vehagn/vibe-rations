@@ -1,0 +1,623 @@
+% Owned by the verification thread. The tables' column styles (vr power and the rest) are
+% defined at the top of verification.tex, which comes first.
+\section{What an inversion relies on}
+\label{sec:inversion-checks}
+
+The identities which full waveform inversion rests on hold to the round-off of single
+precision. The adjoint run is the transpose of the forward run to
+\vsci{identities/dot_product}, and reciprocity holds to \vsci{identities/reciprocity}. The
+gradient differs from the exact kernels of the wave equation by
+\vpct{kernels/S_coarse_fields_percent} for $\vs$, at
+\vnum{kernels/coarse_points_per_wavelength} points per shortest S wavelength. On a GPU, a
+run, a gradient, and an inversion give the same bytes as on the CPU through CUDA and OpenCL
+alike, and the Hessian the same bits.
+\Cref{tab:inversion-checks:summary} collects the results.
+
+\begin{table}[htb]
+\centering\small
+\caption{The checks of this section at a glance. The differences are relative. Every
+  number is read from the data of the experiment behind the subsection named in the last
+  column.}
+\label{tab:inversion-checks:summary}
+\begin{tabularx}{\linewidth}{@{}>{\raggedright\arraybackslash}Xl>{\raggedright\arraybackslash}p{4.4cm}l@{}}
+\toprule
+Check & Measure & Result & In \\
+\midrule
+\multicolumn{4}{@{}l}{\emph{Identities, to round-off}} \\
+Reciprocity & Difference & at most \vsci{identities/reciprocity} &
+  \ref{sec:inversion-checks:reciprocity} \\
+The adjoint run as a transpose & Difference & at most \vsci{identities/dot_product} &
+  \ref{sec:inversion-checks:adjoint} \\
+The gradient against finite differences & Difference & at most \vsci{identities/gradient} &
+  \ref{sec:inversion-checks:adjoint} \\
+The Born run against finite differences & Difference & at most \vsci{identities/born} &
+  \ref{sec:inversion-checks:adjoint} \\
+The Hessian product against finite differences & Difference &
+  at most \vsci{identities/hessian} &
+  \ref{sec:inversion-checks:adjoint} \\
+\addlinespace
+\multicolumn{4}{@{}l}{\emph{Against the wave equation}} \\
+The gradient against exact kernels of $\vs$ and $\vp$ & Difference &
+  \vpct{kernels/S_coarse_fields_percent} and \vpct{kernels/P_coarse_fields_percent} &
+  \ref{sec:inversion-checks:kernels} \\
+\addlinespace
+\multicolumn{4}{@{}l}{\emph{Identical}} \\
+A GPU against the CPU, \val{verification/gpu/arrays} arrays, by CUDA and OpenCL & Bytes &
+  \val{verification/gpu/identical} &
+  \ref{sec:inversion-checks:gpu} \\
+The step, the gradient, and the Hessian in the library's tests on a GPU & Bits &
+  \val{verification/gpu/tests_passed} of \val{verification/gpu/tests} pass &
+  \ref{sec:inversion-checks:gpu} \\
+\bottomrule
+\end{tabularx}
+\end{table}
+
+An inversion relies on the two exact classes of \cref{tab:numerics:exact}. Its gradient
+must be the derivative of the misfit it evaluates, and its result must not depend on the
+machine it ran on. It also relies on that derivative being close to the wave equation's,
+which the exact kernels test.
+
+We first check reciprocity, and then the adjoint
+run, the gradient, the Born run, and the Hessian against finite differences. Next, we
+compare the gradient with the exact kernels of the wave equation. Lastly, we compare a GPU
+with the CPU, and list what the checks of this section and of \cref{sec:verification} do
+not cover.
+
+\subsection{Reciprocity}
+\label{sec:inversion-checks:reciprocity}
+
+Swapping a source and a receiver changes a trace by at most \vsci{identities/reciprocity}
+of its peak, which is the round-off of single precision.
+
+Take a force along $j$ at a point $A$, and record the $i$ component of its field at a
+point $B$. Now swap the two, with a force along $i$ at $B$ recorded as the $j$ component
+at $A$. \emph{Reciprocity} states that both give the same trace
+(\cref{sec:theory:symmetry}).
+
+The solver obeys it for a reason of its own. Its sources are
+the transpose of its receivers by \eqref{eq:numerics:transpose}, and its difference
+operators are transposes of each other by \eqref{eq:numerics:skew}. Reciprocity is
+therefore an identity of the discrete scheme. It should hold to round-off on any grid,
+coarse or fine, and in any model.
+
+This makes it a sharp test. The traces may be far from the true ones, but the two must
+agree with each other. A source spread differently from how a receiver reads
+breaks it, and so does a boundary which is not self-adjoint. Before the sources on the
+surface plane were given the weight of half a cell (\cref{sec:numerics:freesurface}), the
+test failed by exactly a factor of two.
+
+The model has two layers with a sphere in them under a free surface, so that the material
+averaging and the mirror take part. One of the points lies on the surface. For every pair
+of points and every pair of components we run both ways and compare the traces.
+\Cref{tab:inversion-checks:reciprocity} gives the largest difference by model.
+
+The last row of the table treats the surface with the slope of
+\cref{sec:verification:lamb} instead of the even mirror. The slope is linear in the fields
+and does not depend on the model, so reciprocity should survive it, and it does.
+
+\begin{table}[htb]
+\centering
+\caption{Reciprocity: the largest difference between a trace and the trace with the source
+  and the receiver swapped, relative to the peak, over all pairs of points and components.
+  \source{verification/identities}}
+\label{tab:inversion-checks:reciprocity}
+\pgfplotstabletypeset[
+  columns={dimensions,order,surface,pairs,difference},
+  columns/dimensions/.style={vr dimensions},
+  columns/order/.style={int detect, column name={Order}},
+  columns/surface/.style={vr text, column name={Surface}},
+  columns/pairs/.style={int detect, column name={Pairs}},
+  columns/difference/.style={vr power, column name={\multicolumn{1}{c}{Largest difference}}},
+]{\data/verification/identities/reciprocity.csv}
+\end{table}
+
+\subsection{The adjoint, the gradient, and the Hessian}
+\label{sec:inversion-checks:adjoint}
+
+The adjoint run is the transpose of the forward run to \vsci{identities/dot_product}. The
+gradient agrees with finite differences of the misfit to \vsci{identities/gradient}. The
+Born run agrees with differences of the traces to \vsci{identities/born}, and the Hessian
+product with differences of the gradient to \vsci{identities/hessian}.
+
+These are the identities which
+\cref{sec:numerics:adjoint,sec:numerics:gradient,sec:numerics:hessian} derive. The first
+holds no finite difference and is exact to round-off. The other three can only be as sharp
+as the differences they are compared with, as \cref{sec:numerics:exact} notes.
+
+\paragraph{The dot-product test.} Let $\tens F$ be the forward run as a linear map from a
+source time function $w$ to the traces $\tens F w$. The adjoint run maps residuals $\tilde
+d$ at the receivers back to the source. If it is the transpose of $\tens F$, then
+\begin{equation}
+  \langle \tens F w,\, \tilde d\,\rangle = \langle w,\, \tens F\T \tilde d\,\rangle
+  \label{eq:inversion-checks:dot}
+\end{equation}
+for any $w$ and any $\tilde d$. We draw both at random and compare the two sides.
+
+\Cref{tab:inversion-checks:dot} lists the relative difference of the two sides. The cases
+cover orders 4 and 8, rigid walls and absorbing layers, a free surface and none, and
+points on and between the nodes, in 3D and in 2D. In the cases marked 2 the traces are
+recorded at every second step only. The largest difference is
+\vsci{identities/dot_product}.
+
+Note that the receivers must lie clear of the absorbing layers, along with every value
+that their interpolation reads. The layers are the one part of the scheme which is not
+self-adjoint, and the solver warns about receivers next to them.
+
+\begin{table}[htb]
+\centering\small
+\caption{The dot-product test \eqref{eq:inversion-checks:dot}: the relative difference of its
+  two sides, by case. \source{verification/identities}}
+\label{tab:inversion-checks:dot}
+\pgfplotstabletypeset[
+  columns={dimensions,order,walls,surface,signal,every,positions,steps,difference},
+  columns/dimensions/.style={vr dimensions},
+  columns/order/.style={int detect, column name={Order}},
+  columns/walls/.style={vr text, column name={Sides}},
+  columns/surface/.style={vr text, column name={Surface}},
+  columns/signal/.style={vr text, column name={Residuals}},
+  columns/every/.style={int detect, column name={Every}},
+  columns/positions/.style={vr text, column name={Points}},
+  columns/steps/.style={int detect, column name={Steps}},
+  columns/difference/.style={vr power, column name={\multicolumn{1}{c}{Difference}}},
+]{\data/verification/identities/dot-product.csv}
+\end{table}
+
+\paragraph{The gradient.} The gradient $\vect g$ of \cref{sec:numerics:gradient} is that
+of the discrete misfit $\chi$. Along any change $\delta\vect m$ of the model it should
+therefore agree with the central difference
+\begin{equation}
+  \vect g\T\delta\vect m \approx
+    \frac{\chi(\vect m + \epsilon\,\delta\vect m) - \chi(\vect m - \epsilon\,\delta\vect m)}
+         {2\epsilon} .
+  \label{eq:inversion-checks:fd}
+\end{equation}
+In single precision the right-hand side is itself inexact. Its error is proportional to
+$\epsilon^2$ for a large step, and round-off takes over for a small one. We therefore take
+the difference at $\epsilon$ and at $\epsilon/2$ and extrapolate the two to $\epsilon = 0$.
+
+Two more precautions matter. The time step and the damping of the layers follow the
+fastest speed of the model, so we hold both fixed while the model changes. We also change
+the model along the signs of the gradient itself. Along random signs the predicted change
+cancels, and the check then sits on round-off.
+
+\Cref{tab:inversion-checks:gradient} lists the error of $\vect g\T\delta\vect m$ for changes
+of $\vp$, $\vs$, and $\rho$ in turn. Its last column is the error of the plain difference
+at $\epsilon/2$, which shows what the extrapolation removes.
+
+\begin{table}[htb]
+\centering\small
+\caption{The gradient against extrapolated central differences of the misfit
+  \eqref{eq:inversion-checks:fd}, as a relative error for each parameter. The forward field
+  of the adjoint run is either replayed from checkpoints or rebuilt backwards in time. The
+  last column is the error of the plain difference, before the extrapolation.
+  \source{verification/identities}}
+\label{tab:inversion-checks:gradient}
+\pgfplotstabletypeset[
+  columns={dimensions,case,wavefield,vp,vs,rho,plain},
+  columns/dimensions/.style={vr dimensions},
+  columns/case/.style={vr text, column name={Case}},
+  columns/wavefield/.style={vr text, column name={Forward field}},
+  columns/vp/.style={vr power, column name={\multicolumn{1}{c}{$\vp$}}},
+  columns/vs/.style={vr power, column name={\multicolumn{1}{c}{$\vs$}}},
+  columns/rho/.style={vr power, column name={\multicolumn{1}{c}{$\rho$}}},
+  columns/plain/.style={vr power, column name={\multicolumn{1}{c}{Plain}}},
+]{\data/verification/identities/gradient.csv}
+\end{table}
+
+\paragraph{The rebuilt wavefield.} An inversion does not store the forward field. It
+rebuilds it backwards in time while the adjoint run proceeds
+(\cref{sec:numerics:reverse}). The rebuilt field retraces the run to
+\vsci{identities/rebuilt_wavefield} of the peak of each array. Its gradient differs from
+the replayed one by at most \vsci{identities/rebuilt_gradient}. The rows marked rebuilt in
+\cref{tab:inversion-checks:gradient} show that it passes the check with the same numbers.
+
+\paragraph{The Born run and the Hessian.} The Born run of \cref{sec:numerics:hessian}
+gives the change of the traces for a change of the model. It should agree with central
+differences of the traces, and the gradient should be its transpose.
+\Cref{tab:inversion-checks:born} lists both. The transpose holds to
+\vsci{identities/born_transpose}, which is round-off again.
+
+The product of the Hessian with a change of the model should agree with central
+differences of the gradient. \Cref{tab:inversion-checks:hessian} lists the error, which is at
+most \vsci{identities/hessian}. Its last column is how far the Gauss--Newton product is
+from the full one. That distance is hundreds of times the error in every row, so the test
+does resolve the second-order terms.
+
+The solver can also build the Hessian between chosen nodes entry by entry
+(\code{hessian_block}). Those entries agree with the products to
+\vsci{identities/hessian_block}.
+
+\begin{table}[htb]
+\centering\small
+\caption{The Born run against extrapolated central differences of the traces, as a
+  relative error for each parameter, and the gradient as its transpose.
+  \source{verification/identities}}
+\label{tab:inversion-checks:born}
+\pgfplotstabletypeset[
+  columns={dimensions,case,vp,vs,rho,transpose},
+  columns/dimensions/.style={vr dimensions},
+  columns/case/.style={vr text, column name={Case}},
+  columns/vp/.style={vr power, column name={\multicolumn{1}{c}{$\vp$}}},
+  columns/vs/.style={vr power, column name={\multicolumn{1}{c}{$\vs$}}},
+  columns/rho/.style={vr power, column name={\multicolumn{1}{c}{$\rho$}}},
+  columns/transpose/.style={vr power, column name={\multicolumn{1}{c}{Transpose}}},
+]{\data/verification/identities/born.csv}
+\end{table}
+
+\begin{table}[htb]
+\centering\small
+\caption{The product of the Hessian against extrapolated central differences of the
+  gradient, as a relative error for each parameter. The last column is the relative
+  distance between the Gauss--Newton product and the full one.
+  \source{verification/identities}}
+\label{tab:inversion-checks:hessian}
+\pgfplotstabletypeset[
+  columns={dimensions,case,vp,vs,rho,gauss-newton},
+  columns/dimensions/.style={vr dimensions},
+  columns/case/.style={vr text, column name={Case}},
+  columns/vp/.style={vr power, column name={\multicolumn{1}{c}{$\vp$}}},
+  columns/vs/.style={vr power, column name={\multicolumn{1}{c}{$\vs$}}},
+  columns/rho/.style={vr power, column name={\multicolumn{1}{c}{$\rho$}}},
+  columns/gauss-newton/.style={vr power, column name={\multicolumn{1}{c}{Gauss--Newton apart}}},
+]{\data/verification/identities/hessian.csv}
+\end{table}
+
+\subsection{The gradient against exact kernels}
+\label{sec:inversion-checks:kernels}
+
+With \vnum{kernels/coarse_points_per_wavelength} points per shortest S wavelength, the
+gradient of the solver differs from the exact kernel by
+\vpct{kernels/S_coarse_fields_percent} for $\vs$ and by
+\vpct{kernels/P_coarse_fields_percent} for $\vp$. This holds once both sample the model
+alike. Node by node, the gradient for $\vs$ differs by
+\vpct{kernels/S_coarse_total_percent}. That difference is how the grid samples the model,
+and not an error of the wavefields.
+
+The checks of \cref{sec:inversion-checks:adjoint} show that the gradient is the derivative of
+the discrete misfit. They do not show how far that derivative is from the kernels
+\eqref{eq:theory:kernels} of the wave equation itself. This is the question here.
+
+\paragraph{The exact kernels.} In a homogeneous full space the field of a point force is
+Stokes's solution \eqref{eq:verification:stokes}. The adjoint field is the field of a
+force at the receiver with the residual as its time function, so it is Stokes's solution
+as well. The kernels \eqref{eq:theory:kernels} are then correlations in time of two closed
+forms. The file \file{tests/common/stokes.rs} holds the fields with their gradients, and
+takes the correlations by quadrature.
+
+\paragraph{The survey.} A force with a Ricker wavelet of $f_0 = \qty{10}{Hz}$ is recorded
+\valqty{verification/kernels/distance}{m} away, which is \vnum[3]{kernels/wavelengths}
+shortest S wavelengths. For the kernel of $\vs$ the force and the recorded component point
+across the path, and for the kernel of $\vp$ they point along it. The observed trace
+comes from a medium whose speeds are \qty{2}{\percent} higher. The residual is then
+mostly a shift of a tenth of a period, which is the kind an inversion sees.
+
+We compare on a plane through the source and the receiver, inside the first Fresnel zone.
+This is where the path by way of a point is less than half a dominant S wavelength longer
+than the direct one. The kernels are singular at the source and at the receiver, so we leave out
+half a dominant wavelength around each.
+
+\paragraph{What we should see.} The gradient $g$ at a node and the kernel $K$ there are
+related by \eqref{eq:numerics:scale}. Two errors separate them. The first is the error of
+the wavefields, which the rest of this section measures.
+
+The second comes from where the scheme keeps the model. It does not use the density and
+the moduli of a node at the node only. It averages them onto the staggered positions
+around the node by \eqref{eq:numerics:averaging}, so a change at a node acts half a cell
+away as well.
+
+The gradient at a node is therefore the kernel averaged over those positions. It should
+differ from the kernel at the node by a term of second order in $h$.
+The speed $\vp$ enters through $\lambda$ alone, which the scheme uses at the node only. For
+$\vp$ there should therefore be no such term.
+
+The second error is not a fault of the solver, and we can take it out of the comparison.
+We correlate the exact fields at the positions where the solver correlates its own. This
+gives the exact kernel \emph{as the grid samples the model}. What separates the gradient
+from it is the error of the wavefields alone.
+
+\paragraph{What we see.} \Cref{tab:inversion-checks:kernels} lists both differences by grid
+spacing. \Cref{fig:inversion-checks:kernels} shows the kernels across the path on the coarsest
+grid, and \cref{fig:inversion-checks:kernels-plane} shows the kernel of $\vs$ on the whole
+plane there.
+
+Node by node, the difference for $\vs$ falls from \vpct{kernels/S_coarse_total_percent} to
+\vpct{kernels/S_fine_total_percent} as the grid is refined, at an order of
+\vnum[3]{kernels/S_total_order}. Sampled alike, it is
+\vpct{kernels/S_coarse_fields_percent} on the coarsest grid and
+\vpct{kernels/S_fine_fields_percent} on the finest. For $\vp$ the two differences are the
+same number on every grid, as they should be.
+
+On the plane the kernel of the solver and the exact kernel look alike. Node by node, their
+difference is largest close to the source and the receiver, where the kernel varies most
+from one node to the next. Sampled alike, what remains is a band along the path, with the
+sign of the kernel. On the line between the source and the receiver, the kernel of the
+solver is \vpct{kernels/plane_path_excess_least_percent} to
+\vpct{kernels/plane_path_excess_most_percent} stronger than the exact one. Over the first
+Fresnel zone this is the \vpct{kernels/S_coarse_fields_percent} of
+\cref{tab:inversion-checks:kernels}.
+
+On the coarsest grid the trace of the S wave misfits by
+\vpct{kernels/S_coarse_trace_percent}. The wavefields therefore put less error into this
+gradient than into the trace. For the P wave the two are about equal, at
+\vpct{kernels/P_coarse_fields_percent} and \vpct{kernels/P_coarse_trace_percent}. This
+holds for the default scheme only. The research log records that the gradient is about as
+wrong as the recorded residual when the time error is kept, or at order 4.
+
+On the finest grids neither the trace nor the gradient sampled alike falls further. For
+the S wave they stay at \vpct{kernels/S_fine_trace_percent} and
+\vpct{kernels/S_fine_fields_percent}. Round-off, the layers of 12 nodes, and the
+quadrature of the exact kernels can each leave a floor of this size. We have not separated
+them.
+
+The last two columns of the table are for a smooth change of the model. It is a Gaussian
+with a standard deviation of \qty{60}{m}, centred at the middle of the path. The columns
+give the error of the derivative of the misfit along that change, which is the number a
+line search uses. On the coarsest grid it is \vpct{kernels/S_coarse_along_percent} for
+$\vs$ and \vpct{kernels/P_coarse_along_percent} for $\vp$.
+
+Note that the sampling matters for any comparison of gradients. Take a gradient for $\vs$
+and a kernel from theory, or from a code which keeps its model elsewhere. On a coarse grid
+the two differ by several per cent even when both are right. They must sample the model
+alike before they are compared.
+
+\begin{table}[htb]
+\centering\small
+\caption{The gradient of the solver against the exact kernels, in the first Fresnel zone,
+  by grid spacing. The S rows are for the kernel of $\vs$, and the P rows for that of
+  $\vp$. The points are per shortest S wavelength. The differences are relative, against the exact
+  kernel at the nodes and against the exact kernel sampled as the grid samples the model.
+  The last two columns are the same for the derivative along a smooth change. The scheme
+  uses $\vp$ at the nodes only, so its two kernel columns agree.
+  \source{verification/kernels}}
+\label{tab:inversion-checks:kernels}
+\pgfplotstabletypeset[
+  columns={wave,h,ppw,trace,total,fields,along,along-fields},
+  every head row/.style={
+    before row={\toprule & & & & \multicolumn{2}{c}{Kernel (\%)} &
+      \multicolumn{2}{c}{Along a change (\%)} \\
+      \cmidrule(lr){5-6}\cmidrule(lr){7-8}},
+    after row=\midrule},
+  every row no 7/.style={before row=\midrule},
+  columns/wave/.style={vr text, column name={Wave}},
+  columns/h/.style={vr fixed=0, column name={$h$ (m)}},
+  columns/ppw/.style={vr fixed=1, column name={Points}},
+  columns/trace/.style={vr percent=3, column name={Trace (\%)}},
+  columns/total/.style={vr percent=3, column name={At the nodes}},
+  columns/fields/.style={vr percent=3, column name={Sampled alike}},
+  columns/along/.style={vr percent=3, column name={At the nodes}},
+  columns/along-fields/.style={vr percent=3, column name={Sampled alike}},
+]{\data/verification/kernels/kernels.csv}
+\end{table}
+
+\begin{figure}[htb]
+  \centering
+  \begin{tikzpicture}
+    \begin{groupplot}[
+        group style={group size=2 by 1, horizontal sep=1.2em, y descriptions at=edge left},
+        width=0.53\linewidth, height=0.42\linewidth,
+        xmin=-360, xmax=360, xlabel={Distance from the path (m)},
+        ylabel={Kernel / peak},
+        legend style={font=\footnotesize, legend columns=2},
+      ]
+      \nextgroupplot[title={$K_{\vs}$, S wave},
+        legend to name=fig:inversion-checks:kernels:legend]
+      \addplot[solver] table[x=y, y=solver] {\data/verification/kernels/kernels-across-S.csv};
+      \addplot[reference] table[x=y, y=exact] {\data/verification/kernels/kernels-across-S.csv};
+      \addplot[difference] table[x=y, y expr=10*(\thisrow{solver}-\thisrow{exact})]
+        {\data/verification/kernels/kernels-across-S.csv};
+      \addplot[vraqua!85!black, densely dotted, thick]
+        table[x=y, y expr=10*(\thisrow{solver}-\thisrow{sampled})]
+        {\data/verification/kernels/kernels-across-S.csv};
+      \legend{Solver, Exact at the nodes, Their difference $\times\,10$,
+        {Solver less exact, sampled alike, $\times\,10$}}
+      \nextgroupplot[title={$K_{\vp}$, P wave}]
+      \addplot[solver] table[x=y, y=solver] {\data/verification/kernels/kernels-across-P.csv};
+      \addplot[reference] table[x=y, y=exact] {\data/verification/kernels/kernels-across-P.csv};
+      \addplot[difference] table[x=y, y expr=10*(\thisrow{solver}-\thisrow{exact})]
+        {\data/verification/kernels/kernels-across-P.csv};
+      \addplot[vraqua!85!black, densely dotted, thick]
+        table[x=y, y expr=10*(\thisrow{solver}-\thisrow{sampled})]
+        {\data/verification/kernels/kernels-across-P.csv};
+    \end{groupplot}
+  \end{tikzpicture}
+
+  \smallskip
+  \pgfplotslegendfromname{fig:inversion-checks:kernels:legend}
+  \caption{The kernels across the path from the source to the receiver, at its midpoint,
+    on the coarsest grid. Ten times enlarged, the difference from the exact kernel at the
+    nodes is plain to see for $\vs$. The difference from the exact kernel sampled alike is
+    barely visible. For $\vp$ the two exact kernels are the same.
+    \source{verification/kernels}}
+  \label{fig:inversion-checks:kernels}
+\end{figure}
+
+\begin{figure}[htb]
+  \centering
+  \begin{tikzpicture}
+    \begin{groupplot}[
+        group style={group size=2 by 2, horizontal sep=0.8em, vertical sep=2.6em,
+          x descriptions at=edge bottom, y descriptions at=edge left},
+        axis equal image, enlargelimits=false, axis on top, grid=none,
+        width=0.53\linewidth,
+        xmin=-\val{verification/kernels/plane_half_length},
+        xmax=\val{verification/kernels/plane_half_length},
+        ymin=-\val{verification/kernels/plane_half_width},
+        ymax=\val{verification/kernels/plane_half_width},
+        xtick={-600,-300,0,300,600}, ytick={-300,0,300},
+        xlabel={Along the path (m)}, ylabel={Across (m)},
+        tick label style={font=\scriptsize}, label style={font=\footnotesize},
+        title style={font=\footnotesize},
+      ]
+      \newcommand{\kernelpanel}[2]{%
+        \nextgroupplot[title={#2}]
+        \addplot graphics[xmin=-\val{verification/kernels/plane_half_length},
+          xmax=\val{verification/kernels/plane_half_length},
+          ymin=-\val{verification/kernels/plane_half_width},
+          ymax=\val{verification/kernels/plane_half_width}]
+          {\data/verification/kernels/plane-S-#1.png};
+        \draw[black, densely dashed, line width=0.4pt]
+          (axis cs:\val{verification/kernels/source_offset},0)
+          circle [radius=\val{verification/kernels/left_out_radius}];
+        \draw[black, densely dashed, line width=0.4pt]
+          (axis cs:\val{verification/kernels/receiver_offset},0)
+          circle [radius=\val{verification/kernels/left_out_radius}];
+        \node[star, star points=5, fill=black, inner sep=1.1pt] at
+          (axis cs:\val{verification/kernels/source_offset},0) {};
+        \node[regular polygon, regular polygon sides=3, fill=black, inner sep=1.1pt] at
+          (axis cs:\val{verification/kernels/receiver_offset},0) {};
+      }
+      \kernelpanel{solver}{Solver}
+      \kernelpanel{exact}{Exact at the nodes}
+      \kernelpanel{difference}{Their difference
+        $\times\,\val{verification/kernels/plane_difference_factor}$}
+      \kernelpanel{difference-sampled}{Solver less exact, sampled alike,
+        $\times\,\val{verification/kernels/plane_sampled_factor}$}
+    \end{groupplot}
+  \end{tikzpicture}
+
+  \smallskip
+  \begin{tikzpicture}
+    \begin{axis}[hide axis, scale only axis, width=0.5\linewidth, height=1em,
+        colormap name=vrdiverging, point meta min=-1, point meta max=1,
+        colorbar horizontal,
+        colorbar style={width=0.5\linewidth, height=0.6em, xtick={-1,-0.5,0,0.5,1},
+          tick label style={font=\scriptsize}, xlabel={Kernel / peak},
+          xlabel style={font=\footnotesize}}]
+      \addplot[draw=none] coordinates {(0,0)};
+    \end{axis}
+  \end{tikzpicture}
+  \caption{The solver's gradient against the exact kernel of $\vs$, on the coarsest grid's
+    \valqty{verification/kernels/coarse_spacing}{m} nodes. The plane runs through the source
+    (star) and the receiver (triangle). Top, the solver's kernel and the exact one at the same
+    nodes. Bottom left, their difference, enlarged
+    \val{verification/kernels/plane_difference_factor} times. Bottom right, the solver's
+    kernel less the exact one as the grid samples the model, enlarged
+    \val{verification/kernels/plane_sampled_factor} times: the wavefields' error alone. All
+    four panels share one colour scale, and between the nodes they are interpolated by
+    cubics. Inside the dashed circles the kernels are singular, and nothing is drawn or
+    compared.
+    \source{verification/kernels}}
+  \label{fig:inversion-checks:kernels-plane}
+\end{figure}
+
+\subsection{The same results on a GPU}
+\label{sec:inversion-checks:gpu}
+
+On an NVIDIA GPU the solver gives the same bytes as on the CPU, through CUDA and through
+OpenCL alike. We make \val{verification/gpu/runs} runs on the CPU and through each of the
+two. Each set writes \val{verification/gpu/arrays} arrays,
+\valqty[round-mode=places,round-precision=1]{verification/gpu/megabytes}{MB} in all, and
+the three sets are \val{verification/gpu/identical}. The Born run and the Hessian have
+the CPU's bits on the card as well. We show this with the
+\val{verification/gpu/hessian_tests} tests of the library which make them there.
+
+\Cref{sec:numerics:backends} explains why this can hold. The kernels do the operations of
+each node in the order of the CPU's loops, and they are compiled without fused
+multiply-adds. One source serves CUDA and OpenCL. The tests of the repository check the
+kernels without a GPU, by running them on the CPU (\cref{tab:numerics:exact}). This
+experiment checks them on a card.
+
+\paragraph{Whole runs.} The runs are three forward runs, a gradient, and an inversion. The
+forward runs are the explosion of \cref{sec:usage:explosion}, the layered example, and the
+2D run of \cref{sec:usage:plane}. The gradient and the inversion are those of
+\cref{sec:usage:gradient,sec:usage:inversion}. Both replay the forward field from
+checkpoints, since that is what the GPU does.
+
+The inversion is the hardest of the five. It takes
+\val{verification/gpu/inversion_iterations} iterations, and each starts from the model of
+the one before. A difference in the last bit of any gradient would therefore spread to
+everything after it. \Cref{tab:inversion-checks:gpu} shows that the models are identical at
+the end, along with the misfit, the step, and the number of trials of every iteration.
+
+Through CUDA the inversion on the card prints the following lines. The first of them names
+the card, and the CPU's run records the same misfits. Their last digits differ from those
+of \cref{sec:usage:inversion}, where the inversion rebuilds the forward field instead of
+replaying it.
+\lstinputlisting[style=output,basicstyle=\ttfamily\scriptsize,firstline=11,lastline=17]%
+  {\data/verification/gpu/invert_gpu.txt}
+Through OpenCL the same card names itself as follows, and the lines after it are the same.
+\lstinputlisting[style=output,basicstyle=\ttfamily\scriptsize,firstline=11,lastline=11]%
+  {\data/verification/gpu/invert_opencl.txt}
+
+\begin{table}[htb]
+\centering
+\caption{Runs on the CPU and on a GPU, compared byte for byte. The arrays are the traces,
+  the gradients, and the models which a run writes. The numbers are a gradient's misfit
+  and an inversion's misfit, step, trials, and largest change at each iteration. The last
+  two columns say whether all of them are the CPU's, through CUDA and through OpenCL.
+  \source{verification/gpu}}
+\label{tab:inversion-checks:gpu}
+\pgfplotstabletypeset[
+  columns={run,kind,arrays,bytes,numbers,cuda,opencl},
+  columns/run/.style={vr text, column name={Run}},
+  columns/kind/.style={vr text, column name={Kind}},
+  columns/arrays/.style={int detect, column name={Arrays}},
+  columns/bytes/.style={int detect, column name={Bytes}},
+  columns/numbers/.style={int detect, column name={Numbers}},
+  columns/cuda/.style={vr text, column name={CUDA}},
+  columns/opencl/.style={vr text, column name={OpenCL}},
+]{\data/verification/gpu/runs.csv}
+\end{table}
+
+\paragraph{The Hessian.} No command makes a Born run or a product of the Hessian by
+itself, so we show them on the card with tests of the library. Each test makes its result
+on the CPU and on the card, and wants every bit the same. It does so for three small
+models, namely water over rock under a free surface, a full space, and a 2D grid. The
+tests of the time step take each model twice, as it is and with attenuation.
+
+\Cref{tab:inversion-checks:gpu-tests} lists the \val{verification/gpu/tests} tests which need
+a card, and \val{verification/gpu/tests_passed} of them pass. A test of a product compares
+the Born traces, the product, and both of its terms. The test of the Hessian between nodes
+compares every entry of its matrices.
+
+Such a test passes idly on a machine without a card. Here it counts as failed when it
+finds no card, or a card which does not keep the CPU's arithmetic. The Hessian between
+nodes has no test through OpenCL yet.
+
+\begin{table}[htb]
+\centering
+\caption{The tests of the library which need a card, run on the GPU. Each compares what
+  it names with the CPU's result, bit for bit, for three small models. The time step's
+  count is six, since its tests take each model with attenuation as well.
+  \source{verification/gpu}}
+\label{tab:inversion-checks:gpu-tests}
+\pgfplotstabletypeset[
+  columns={backend,compares,cases,passed},
+  columns/backend/.style={vr text, string replace={cuda}{CUDA},
+    string replace={opencl}{OpenCL}, column name={Through}},
+  columns/compares/.style={vr text, column name={Compares with the CPU's}},
+  columns/cases/.style={int detect, column name={Models}},
+  columns/passed/.style={vr text, column name={Passed}},
+]{\data/verification/gpu/tests.csv}
+\end{table}
+
+Note that this is a claim about one processor and one card. Between machines the results
+agree closely but not always bit for bit, and \cref{sec:reproducibility:exact} says what
+holds there.
+
+\subsection{What the checks do not cover}
+\label{sec:inversion-checks:limits}
+
+The checks above leave gaps, which we list here.
+
+The closed forms are for homogeneous media, for one planar interface at normal incidence,
+and for a homogeneous half-space. There is no closed form for a heterogeneous 3D model.
+\Cref{sec:benchmarks} therefore compares the solver with published results for layered and
+complex models instead.
+
+An interface which dips or curves is sampled as a staircase, and we have not measured that
+error. Neither have we compared a fluid over a solid with a closed form. The water in the
+long run of \cref{sec:verification:energy} and in the gradient checks shows that such
+models are stable. It also shows that their gradients are exact, though not that their
+waves are accurate.
+
+The absorbing layers are measured in one geometry. At grazing incidence they return more,
+as the floors of \cref{sec:verification:convergence} show.
+
+The comparisons with finite differences bound the error of the gradient, the Born run, and
+the Hessian from above. Their true error may be much smaller, and the dot-product test
+suggests that it is.
+
+Lastly, everything here is in single precision. Round-off sets a floor of about
+\num{1e-7} for the identities and of about \num{1e-6} for a whole run, and no test can
+see below it.

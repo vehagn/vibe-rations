@@ -91,6 +91,14 @@ is marked in red wherever the experiment is used and in
 \cref{tab:reproducibility:experiments}, and \code{report/report.py check} fails on it. The
 working order is therefore to commit the code, run the experiment, and commit its data.
 
+A change to the code that cannot move any result, e.g.\ one to the memory plans or to the
+tests alone, would still make every experiment stale. Such a change may be recorded in
+\file{report/checked-changes.toml}, with the code's hashes before and after it, the commit
+that made it, and how it was checked. Experiments made before it then stay current, and
+their entries in \cref{sec:reproducibility:experiments} name the change. We record one
+only when every quick experiment rerun after it gives the same files, apart from their
+provenance and from any listing which the change set out to alter.
+
 Experiments are sorted by cost into three tiers, so keeping the report current does not
 mean rerunning everything after every change. A \code{quick} experiment takes up to a
 couple of minutes and a \code{study} up to an hour. A \code{heavy} one takes longer, or

@@ -1,0 +1,56 @@
+# What attenuation costs, and whether a GPU steps it as the CPU does: LOH.1 and LOH.3, the
+# same grid without attenuation and with it, and examples/explosion.toml with quality
+# factors, each run on the CPU, through CUDA (`--gpu=cuda`) and through OpenCL
+# (`--gpu=opencl`). cards.py keeps each run's speed as the solver reports it;
+# verification/gpu.py compares every file the GPU's runs wrote with the CPU's, byte for
+# byte. The dev container sees no GPU, so build there (`cargo build --release`) and run
+# this on the host:
+# `PATH=$PWD/target/release:$PATH python3 report/report.py run attenuation/cards --no-build`.
+
+title = "Runs that attenuate on an NVIDIA GPU, through CUDA and OpenCL, against the CPU's, bit for bit, and their speeds"
+tier = "heavy"
+needs = "an NVIDIA GPU with its driver, NVRTC and OpenCL; the solver built beforehand (--no-build); 1.4 GiB of memory"
+depends = [
+  "examples/explosion.toml",
+  "examples/loh1.toml",
+  "examples/loh3.toml",
+  "report/experiments/attenuation/cards.py",
+  "report/experiments/verification/gpu.py",
+  "report/reportlib",
+]
+
+[[command]]
+run = "python3 report/experiments/attenuation/cards.py configs {raw}"
+
+[[command]]
+run = "python3 report/experiments/attenuation/cards.py run {raw} explosion {raw}/explosion.toml cpu"
+
+[[command]]
+run = "python3 report/experiments/attenuation/cards.py run {raw} explosion {raw}/explosion.toml cuda"
+
+[[command]]
+run = "python3 report/experiments/attenuation/cards.py run {raw} explosion {raw}/explosion.toml opencl"
+
+[[command]]
+run = "python3 report/experiments/attenuation/cards.py run {raw} loh1 examples/loh1.toml cpu"
+
+[[command]]
+run = "python3 report/experiments/attenuation/cards.py run {raw} loh1 examples/loh1.toml cuda"
+
+[[command]]
+run = "python3 report/experiments/attenuation/cards.py run {raw} loh1 examples/loh1.toml opencl"
+
+[[command]]
+run = "python3 report/experiments/attenuation/cards.py run {raw} loh3 examples/loh3.toml cpu"
+
+[[command]]
+run = "python3 report/experiments/attenuation/cards.py run {raw} loh3 examples/loh3.toml cuda"
+
+[[command]]
+run = "python3 report/experiments/attenuation/cards.py run {raw} loh3 examples/loh3.toml opencl"
+
+[[command]]
+run = "python3 report/experiments/verification/gpu.py compare {raw} {data}"
+
+[[command]]
+run = "python3 report/experiments/attenuation/cards.py speeds {raw} {data}"

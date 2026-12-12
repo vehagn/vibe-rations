@@ -1,0 +1,22 @@
+# LOH.3 with the test's own moment rate, a Gaussian of spread 0.05 s (examples/loh3.toml has
+# LOH.1's 0.06 s, which its 50 m grid samples better), on the 100 m grid of the codes that
+# published misfits for this test and on the example's 50 m grid, against the organisers'
+# reference: the report's table of published misfits sets these two runs beside those codes'.
+# About eight minutes on four cores.
+
+title = "LOH.3 with the test's own source, to set beside published codes"
+tier = "study"
+needs = "the network once, for the reference solution (117 kB, examples/loh3/fetch.sh)"
+depends = ["examples/loh3.toml", "examples/loh3/fetch.sh", "report/experiments/attenuation/loh3.py", "report/experiments/attenuation/loh3-narrow.py", "report/experiments/benchmarks/loh1.py", "report/reportlib"]
+
+[[command]]
+run = "examples/loh3/fetch.sh"
+
+[[command]]
+run = "python3 report/experiments/attenuation/loh3-narrow.py run {raw} n100"
+
+[[command]]
+run = "python3 report/experiments/attenuation/loh3-narrow.py run {raw} n50"
+
+[[command]]
+run = "python3 report/experiments/attenuation/loh3-narrow.py reduce {raw} {data} n100 n50"

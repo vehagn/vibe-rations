@@ -2,45 +2,45 @@
   "experiment": "numerics/stencils",
   "title": "The stencils' coefficients, stability and dispersion, and the scheme's defaults",
   "tier": "quick",
-  "commit": "01584b3ff169937af4a72125f10258c082cdf18a",
-  "commit_date": "2026-12-04T20:30:03+00:00",
+  "commit": "f757c6414b58490b34538c65b29fbe253e924cd3",
+  "commit_date": "2026-12-08T21:33:14Z",
   "dirty": [],
   "sources": {
-    "src": "31b15eb1ef9df0ae6ad8f2a1042b7ef014d70e04",
-    "Cargo.toml": "4999ecbdc9f0eeb6dcac0f520f43b674fa1638a1",
+    "src": "65dfce8050e2c3e2a2ee1c7d4735f98debd7d6e1",
+    "Cargo.toml": "307e23b4093af45778f8ba69e33869396e5109b1",
     "Cargo.lock": "8ec51d1243e77ce8abcd16b1e3cc085655bd8f4e",
     "rust-toolchain.toml": "16b999867609bbdf6a9de66fae29f9460fc9ec8b",
-    "report/experiments/numerics/stencils.toml": "afb3456ad7608694f2cfd36b8e109a4b6fb1634c",
-    "tests/report_numerics.rs": "bcc85a369c959e4cb5fcb5c12efcd8c80a30d2c2",
+    "report/experiments/numerics/stencils.toml": "c3b3b26165d8035a5ed0d544e8ae8ea2eaf806bf",
+    "studies/report_numerics.rs": "bcc85a369c959e4cb5fcb5c12efcd8c80a30d2c2",
     "examples/layered.toml": "0c98fb1ff05768bcb5ae8032876447f13fe6dfbb"
   },
-  "date": "2026-12-04T20:31:43Z",
+  "date": "2026-12-08T21:41:11Z",
   "machine": {
-    "label": "",
-    "cpu": "Intel(R) Xeon(R) Processor @ 2.30GHz",
+    "label": "gauss",
+    "cpu": "Intel(R) Xeon(R) CPU E5-1650 v3 @ 3.50GHz",
     "architecture": "x86_64",
-    "threads": 4,
-    "memory_gib": 15.7,
-    "system": "Linux 6.18.44-fc-v1252"
+    "threads": 12,
+    "memory_gib": 62.7,
+    "system": "Linux 6.12.117+deb13-amd64"
   },
   "toolchain": "rustc 1.99.1 (58cf8f9c3 2026-10-13)",
   "commands": [
     {
       "run": "cargo test --release --test report_numerics stencils -- --ignored --exact",
-      "seconds": 8.9
+      "seconds": 12.0
     },
     {
       "run": "vibe-rations check examples/layered.toml",
-      "seconds": 0.1,
+      "seconds": 0.2,
       "output": "check.txt"
     },
     {
       "run": "vibe-rations memory examples/layered.toml --gradient | grep -v 'available now'",
-      "seconds": 0.0,
+      "seconds": 0.1,
       "output": "memory.txt"
     }
   ],
-  "seconds": 9.0,
+  "seconds": 12.3,
   "files": {
     "check.txt": {
       "bytes": 615,

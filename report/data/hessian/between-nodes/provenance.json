@@ -2,65 +2,65 @@
   "experiment": "hessian/between-nodes",
   "title": "The Hessian between the nodes of a column under a source",
   "tier": "study",
-  "commit": "3d15c79ec952d658d39b118c2fbfe2984d3300f9",
-  "commit_date": "2026-12-07T06:47:17+00:00",
+  "commit": "851e82ba70c11f6cb01ad3b70ab65d3c79b98faa",
+  "commit_date": "2026-12-08T22:13:57Z",
   "dirty": [],
   "sources": {
-    "src": "31b15eb1ef9df0ae6ad8f2a1042b7ef014d70e04",
-    "Cargo.toml": "4999ecbdc9f0eeb6dcac0f520f43b674fa1638a1",
+    "src": "65dfce8050e2c3e2a2ee1c7d4735f98debd7d6e1",
+    "Cargo.toml": "307e23b4093af45778f8ba69e33869396e5109b1",
     "Cargo.lock": "8ec51d1243e77ce8abcd16b1e3cc085655bd8f4e",
     "rust-toolchain.toml": "16b999867609bbdf6a9de66fae29f9460fc9ec8b",
-    "report/experiments/hessian/between-nodes.py": "63269f5eb230c97ac0152ac00bb5f64b2be0f547",
-    "report/experiments/hessian/between-nodes.toml": "83ea4e762dfcf0d036bb66cc65eae26694982aee",
-    "tests/hessian_matrix.rs": "59e9f230efb6eab76b06b77a9c5a6ce46177bbb6",
-    "tests/common": "6fb0a911d5c7ed727a3ad4a295a56863a236464d",
+    "report/experiments/hessian/between-nodes.py": "bab63627cba72947ae86a96334f66089022de0ec",
+    "report/experiments/hessian/between-nodes.toml": "70004a8839ab87b882ce068f3b4f198fa6040ed0",
+    "studies/hessian_matrix.rs": "21a6c31cc548a45ba5b7ebef0ac15b629cfd919b",
+    "tests/common": "33a09c644d669345a5c6242af9fa30ed38b4586e",
     "report/reportlib": "33025e56347e91e721448b667d40a67e87b3cabf"
   },
-  "date": "2026-12-07T07:23:00Z",
+  "date": "2026-12-08T22:57:09Z",
   "machine": {
-    "label": "",
-    "cpu": "Intel(R) Xeon(R) Processor @ 2.10GHz",
+    "label": "gauss",
+    "cpu": "Intel(R) Xeon(R) CPU E5-1650 v3 @ 3.50GHz",
     "architecture": "x86_64",
-    "threads": 4,
-    "memory_gib": 15.7,
-    "system": "Linux 6.18.44-fc-v1252"
+    "threads": 12,
+    "memory_gib": 62.7,
+    "system": "Linux 6.12.117+deb13-amd64"
   },
   "toolchain": "rustc 1.99.1 (58cf8f9c3 2026-10-13)",
   "commands": [
     {
       "run": "cargo test --release --test hessian_matrix column_2d_long -- --ignored --exact --nocapture",
-      "seconds": 46.4
+      "seconds": 39.8
     },
     {
       "run": "cargo test --release --test hessian_matrix column_2d_floor -- --ignored --exact --nocapture",
-      "seconds": 91.9
+      "seconds": 75.5
     },
     {
       "run": "cargo test --release --test hessian_matrix column_2d_towards -- --ignored --exact --nocapture",
-      "seconds": 36.4
+      "seconds": 17.1
     },
     {
       "run": "cargo test --release --test hessian_matrix column_2d_floor_towards -- --ignored --exact --nocapture",
-      "seconds": 66.5
+      "seconds": 36.8
     },
     {
       "run": "cargo test --release --test hessian_matrix trials_spacing -- --ignored --exact --nocapture",
-      "seconds": 136.3
+      "seconds": 140.5
     },
     {
       "run": "cargo test --release --test hessian_matrix trials_report -- --ignored --exact --nocapture",
-      "seconds": 1262.4
+      "seconds": 1240.3
     },
     {
       "run": "cargo test --release --test hessian_matrix coarse -- --ignored --exact --nocapture",
-      "seconds": 501.8
+      "seconds": 435.4
     },
     {
       "run": "python3 report/experiments/hessian/between-nodes.py report/build/raw/hessian/between-nodes report/data/hessian/between-nodes",
-      "seconds": 1.1
+      "seconds": 1.2
     }
   ],
-  "seconds": 2142.8,
+  "seconds": 1986.6,
   "files": {
     "floor-diagonal.csv": {
       "bytes": 2003,

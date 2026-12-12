@@ -134,7 +134,8 @@ impl Split {
             .map(|(s, (&start, &end))| {
                 // The material at its last plane averages with the next slab's first.
                 let window = model.window(start..(end + 1).min(nx));
-                let material = Material::of_first(&window, p.dt, end - start);
+                let material =
+                    Material::of_first(&window, p.dt, end - start, p.mechanisms.as_ref())?;
                 let own = if end < nx {
                     window.window(0..end - start)
                 } else {
@@ -156,13 +157,13 @@ impl Split {
                         p.source(&solver, i, [x - start as f64, y, z])
                     })
                     .collect();
-                Slab {
+                Ok(Slab {
                     start,
                     solver,
                     sources,
-                }
+                })
             })
-            .collect::<Vec<_>>();
+            .collect::<Result<Vec<_>>>()?;
         drop(model);
 
         let sampling = Sampling {

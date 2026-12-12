@@ -2,41 +2,41 @@
   "experiment": "hessian/posterior-gullfaks",
   "title": "Local error bars from the Hessian: Gullfaks",
   "tier": "heavy",
-  "commit": "9a9fd5c5554d2946fe199829394615e8bf5abf16",
-  "commit_date": "2026-12-05T18:29:44Z",
+  "commit": "851e82ba70c11f6cb01ad3b70ab65d3c79b98faa",
+  "commit_date": "2026-12-08T22:13:57Z",
   "dirty": [],
   "sources": {
-    "src": "31b15eb1ef9df0ae6ad8f2a1042b7ef014d70e04",
-    "Cargo.toml": "4999ecbdc9f0eeb6dcac0f520f43b674fa1638a1",
+    "src": "65dfce8050e2c3e2a2ee1c7d4735f98debd7d6e1",
+    "Cargo.toml": "307e23b4093af45778f8ba69e33869396e5109b1",
     "Cargo.lock": "8ec51d1243e77ce8abcd16b1e3cc085655bd8f4e",
     "rust-toolchain.toml": "16b999867609bbdf6a9de66fae29f9460fc9ec8b",
-    "report/experiments/hessian/posterior-gullfaks.toml": "a576e27f49a0f9ee373e47c5751c686bf9aae81c",
-    "tests/section_posterior.rs": "556137f7276a4ea389765654dcebddc5cbd2936e",
-    "tests/posterior": "b5c3331f0bbc88300d051aff8f07f5cda8183283",
-    "report/experiments/hessian/section_posterior.py": "579ba43765d43516c5377c940f02892def49108e",
+    "report/experiments/hessian/posterior-gullfaks.toml": "ca1d17e95a33b24cbb055707338924a8dc5fba8d",
+    "studies/section_posterior.rs": "2263f98e9dc696efd46557fa2065231aa64a81d7",
+    "studies/posterior": "2056c42a421ee33e8e06e7db3118ad98ac722a3e",
+    "report/experiments/hessian/section_posterior.py": "d6eee5fca734a883eeec93f768796406b42ed2a2",
     "report/reportlib": "33025e56347e91e721448b667d40a67e87b3cabf"
   },
-  "date": "2026-12-07T02:52:13Z",
+  "date": "2026-12-10T12:49:07Z",
   "machine": {
-    "label": "M1 Max",
-    "cpu": "Apple M1 Max",
-    "architecture": "arm64",
-    "threads": 10,
-    "memory_gib": 32.0,
-    "system": "Darwin 27.2.0"
+    "label": "gauss",
+    "cpu": "Intel(R) Xeon(R) CPU E5-1650 v3 @ 3.50GHz",
+    "architecture": "x86_64",
+    "threads": 12,
+    "memory_gib": 62.7,
+    "system": "Linux 6.12.117+deb13-amd64"
   },
   "toolchain": "rustc 1.99.1 (58cf8f9c3 2026-10-13)",
   "commands": [
     {
       "run": "python3 report/experiments/hessian/section_posterior.py run report/build/raw/hessian/posterior-gullfaks gullfaks 0",
-      "seconds": 59222.6
+      "seconds": 126768.1
     },
     {
       "run": "python3 report/experiments/hessian/section_posterior.py reduce report/build/raw/hessian/posterior-gullfaks report/data/hessian/posterior-gullfaks gullfaks",
-      "seconds": 0.7
+      "seconds": 0.9
     }
   ],
-  "seconds": 59223.3,
+  "seconds": 126769.0,
   "files": {
     "corr-1500-0-vp-rho.png": {
       "bytes": 1404,
@@ -219,8 +219,8 @@
       "sha256": "519c0911fc96ebfb9cb0f2e86b4cef0653d436cd844596bb93204bbbf2b4497d"
     },
     "values.json": {
-      "bytes": 23483,
-      "sha256": "63486f7ba15f5ca85322718ef434ac43fb56e1c07f5290fb878ce4f962dab7f4"
+      "bytes": 23486,
+      "sha256": "b29b3b8edf612a1ff16e78759ad4ef83f09f727d3b97e68cd0f96b11e74af106"
     }
   }
 }

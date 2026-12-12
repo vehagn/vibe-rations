@@ -2,20 +2,20 @@
   "experiment": "hessian/disk-top",
   "title": "What the Hessian adds: a disk with shots on the top alone",
   "tier": "heavy",
-  "commit": "9ddd73e97dafdff2e4d4181f266e78cc9a9bcd83",
-  "commit_date": "2026-12-05T05:34:39+01:00",
+  "commit": "2160e4b0be4d9c1a26a18558053b2ccc26a675a9",
+  "commit_date": "2026-12-08T22:03:52Z",
   "dirty": [],
   "sources": {
-    "src": "31b15eb1ef9df0ae6ad8f2a1042b7ef014d70e04",
-    "Cargo.toml": "4999ecbdc9f0eeb6dcac0f520f43b674fa1638a1",
+    "src": "65dfce8050e2c3e2a2ee1c7d4735f98debd7d6e1",
+    "Cargo.toml": "307e23b4093af45778f8ba69e33869396e5109b1",
     "Cargo.lock": "8ec51d1243e77ce8abcd16b1e3cc085655bd8f4e",
     "rust-toolchain.toml": "16b999867609bbdf6a9de66fae29f9460fc9ec8b",
-    "report/experiments/hessian/disk-top.toml": "e1bdcdb8d18219264ad6094ea7a3ff5af0f15fad",
-    "tests/hessian_disk.rs": "713a1f9fee067ffdaad7e382b6948052c72c3814",
-    "report/experiments/hessian/disk.py": "89acfd9dcefbdcf92ae90dc317b3a8f4aec795aa",
+    "report/experiments/hessian/disk-top.toml": "d1e6a593f7b7b1d694c90cf0570189c69f78007a",
+    "studies/hessian_disk.rs": "beaa69f0842b68a4601b86e50348c285f10568db",
+    "report/experiments/hessian/disk.py": "a737bd20923748943f0f7fa4349ca2fcb5f40649",
     "report/reportlib": "33025e56347e91e721448b667d40a67e87b3cabf"
   },
-  "date": "2026-12-05T11:38:22Z",
+  "date": "2026-12-09T23:55:09Z",
   "machine": {
     "label": "noether",
     "cpu": "Intel(R) Core(TM) i7-3770K CPU @ 3.50GHz",
@@ -28,18 +28,18 @@
   "commands": [
     {
       "run": "python3 report/experiments/hessian/disk.py run report/build/raw/hessian/disk-top top 1",
-      "seconds": 24883.1
+      "seconds": 24790.7
     },
     {
       "run": "python3 report/experiments/hessian/disk.py reduce report/build/raw/hessian/disk-top report/data/hessian/disk-top top",
       "seconds": 1.7
     }
   ],
-  "seconds": 24884.8,
+  "seconds": 24792.4,
   "files": {
     "adaptive.csv": {
-      "bytes": 607,
-      "sha256": "a3e32735ceb27b5f02310595f5826cfa0a60c6609cd18d2b8a2523b43e1faf90"
+      "bytes": 606,
+      "sha256": "e4b3da46f4b10a13bd1d05d2476d620c630b8dddbaf8d990d8dc879f0fdbc696"
     },
     "blocks.csv": {
       "bytes": 1756,
@@ -263,7 +263,7 @@
     },
     "equal-work.csv": {
       "bytes": 540,
-      "sha256": "d854194e847285bb4245de1829b766ecee85009e5c78ad334a8426b343bc71da"
+      "sha256": "e2fdcf4f127c64355edfc521cbec0b509ba55a65ed5df627ca285a3535efbbd6"
     },
     "model-top_20_gn-rho.png": {
       "bytes": 8783,
@@ -386,48 +386,48 @@
       "sha256": "45c15de92bd8318ac9a72b8988d8090fe8ab0f939816c06edaf99176c54cdfce"
     },
     "top_20_gn.csv": {
-      "bytes": 1469,
-      "sha256": "45579cacd97526946e4074c793e99cda4c04ee331f805503035395cd110d5229"
+      "bytes": 1473,
+      "sha256": "74e8fc44b60bddd06e0a98f9f9e19a8553612309f36217571ec55141b7e4e5a2"
     },
     "top_20_gn5.csv": {
       "bytes": 2760,
-      "sha256": "a8edb78d663c77560f9267555d95d8fd2b8117f9a61f5557d7b5ff0f3522c98e"
+      "sha256": "1bab763404514d2c7bda32f9acea66a964a37a5aff0ed977ca336f81f35e7f1c"
     },
     "top_20_lbfgs.csv": {
-      "bytes": 21654,
-      "sha256": "6fbd8437ad4e860ce9d24cd4a910aced23ef00e79e55414f4c1c83fe0c25a8ed"
+      "bytes": 21655,
+      "sha256": "48262a7dd883ff741f7ee42361f63f326029c07b05d6818da87631c1200ad2b1"
     },
     "top_20_newton.csv": {
       "bytes": 1481,
-      "sha256": "fd8395a723a9dc577abe31fa23faee022043adde0a5bd13e47514c284c22b8a1"
+      "sha256": "99b644adc6253fd989208b97111f836f246d127eb63ad88e1c41a518e8c0d02e"
     },
     "top_20_newton5.csv": {
-      "bytes": 2761,
-      "sha256": "389f50fc92ec15f981f3a24738c3633a4ebf0f418796b04ca661a2508df7ed9c"
+      "bytes": 2759,
+      "sha256": "e2e1404b00e4064113b3ed47eeca08ad50fcddf6fb386950f5b5ae7d0ae514db"
     },
     "top_2_gn.csv": {
-      "bytes": 1502,
-      "sha256": "367f207c4d3251e3874932bcf585c3c2c3c3dd92c74bec44e0ba4de3abd3a6c0"
+      "bytes": 1500,
+      "sha256": "9bacce9494acf65aef06eab0c918f9ffcb0f17a4d6aff28fd6b3efd89a5b33ed"
     },
     "top_2_gn5.csv": {
-      "bytes": 2805,
-      "sha256": "8256b1c9c97c60f4758d818c8994478468ed0497a7d265878dffe9044e8ff015"
+      "bytes": 2806,
+      "sha256": "c76e28fc05c758934872d8519bc5e61388226f9a43fe2ef07c86efb01954dcb0"
     },
     "top_2_lbfgs.csv": {
-      "bytes": 21826,
-      "sha256": "dd2e1f80e9b1616105278504f055c842e72ec2f34ab728e572fa8ee9f0d98afa"
+      "bytes": 21823,
+      "sha256": "e082c35393c85f1dd2ef299ffcb35cae5aba73f5fc78e635f5a36e0ddcce1aad"
     },
     "top_2_newton.csv": {
-      "bytes": 1495,
-      "sha256": "448e661fb845630bbeec3e602063bfc93181a9f659f3a09319aa5f451fb43806"
+      "bytes": 1496,
+      "sha256": "522b714996f546a23ec7f09114415e1e3cafd660c5c6bc8dc833fa4288d3d640"
     },
     "top_2_newton5.csv": {
-      "bytes": 2797,
-      "sha256": "8fe75813b89ed8cd13a5c9b9cd46d872d415fa6d3cfcc6b309e45ed2bdfa8a89"
+      "bytes": 2794,
+      "sha256": "34bc741f440da72886d8fc7a7e27ff1338b4bd326a182421fc637f26655c838f"
     },
     "values.json": {
-      "bytes": 6617,
-      "sha256": "a2691b75fe89bf458ffa8e362137d06749019096966f8d76be83906ec1ffdf61"
+      "bytes": 6614,
+      "sha256": "b2d4db2af47dc24cc63dbdb83734aa30ceedea3f7e50b13cf8fbfd861c352b88"
     }
   }
 }

@@ -1,0 +1,64 @@
+% Which step each run is at as the work goes on, for a gradient of N steps (here N = 8 units)
+% that replays checkpoints (four segments of k steps) and one that rebuilds the forward field
+% from the band (two segments of K steps). Up is a forward run, down the adjoint run. Work is
+% counted in steps of one solver, so a step back beside the adjoint costs two. The replay
+% keeps a checkpoint at every segment's start and replays the last segment too; the rebuild
+% records the last segment's band on the way forward (src/replay.rs, src/gradient.rs). The
+% wide pale line marks what is kept: a segment's velocities, or a segment's band.
+\begin{tikzpicture}[x=0.36cm, y=0.3cm, >=Stealth,
+    lab/.style={font=\footnotesize, inner sep=1.5pt},
+    small/.style={font=\scriptsize, inner sep=1pt},
+    fwd/.style={vrblue, line width=1.1pt},
+    rep/.style={vrblue, line width=0.8pt},
+    back/.style={vrblue, line width=0.8pt, densely dashed},
+    adj/.style={vrorange, line width=1.1pt},
+    kept/.style={vrblue!22, line width=5pt, line cap=round},
+    cp/.style={rectangle, fill=vrblue, inner sep=1.6pt},
+    axis/.style={black!45, line width=0.4pt}]
+  % Axes of one panel: \axes{y offset}{title}.
+  \newcommand{\axes}[2]{%
+    \draw[axis, ->] (0,#1) -- (33.5,#1) node[small, right] {work};
+    \draw[axis, ->] (0,#1) -- (0,#1+9.2);
+    \node[small, rotate=90, anchor=south] at (-1.3,#1+4) {step};
+    \foreach \n/\l in {0/0, 8/N} \draw[axis] (-0.25,#1+\n) -- (0.25,#1+\n)
+      node[small, left=3pt] {$\l$};
+    \node[lab, anchor=west] at (0.8,#1+10.1) {#2};}
+  % (a) Checkpoints every k = N/4 steps: the forward run, then each segment replayed, its
+  % velocities kept, and read backwards by the adjoint run.
+  \axes{12.5}{(a) replayed from checkpoints}
+  \begin{scope}[shift={(0,12.5)}]
+    \foreach \i/\s in {0/6, 1/4, 2/2, 3/0} {
+      \pgfmathsetmacro{\x}{8 + 4*\i}
+      \draw[kept] (\x,\s) -- (\x+2,\s+2);
+    }
+    \draw[fwd] (0,0) -- (8,8);
+    \foreach \s in {0,2,4,6} \node[cp] at (\s,\s) {};
+    \foreach \i/\s in {0/6, 1/4, 2/2, 3/0} {
+      \pgfmathsetmacro{\x}{8 + 4*\i}
+      \draw[rep] (\x,\s) -- (\x+2,\s+2);
+      \draw[adj] (\x+2,\s+2) -- (\x+4,\s);
+    }
+    \node[small, vrblue!80!black, anchor=north west] at (4.6,3.4) {forward run};
+    \node[small, vrorange!80!black, anchor=west] at (24.4,0.9) {adjoint run};
+    \draw[axis] (24,-0.25) -- (24,0.25) node[small, below=5pt] {$3N$};
+  \end{scope}
+  % (b) The band, in segments of K = N/2 steps: the forward run records the last segment's
+  % band on its way and keeps a checkpoint at the start of every other; each segment is
+  % stepped back beside the adjoint run, at twice the work, the others after a replay from
+  % their checkpoint that records their band.
+  \axes{0}{(b) rebuilt from the band}
+  \draw[kept] (4,4) -- (8,8);
+  \draw[kept] (16,0) -- (20,4);
+  \draw[fwd] (0,0) -- (8,8);
+  \node[cp] at (0,0) {};
+  \draw[back] (8,8.4) -- (16,4.4);
+  \draw[adj] (8,8) -- (16,4);
+  \draw[rep] (16,0) -- (20,4);
+  \draw[back] (20,4.4) -- (28,0.4);
+  \draw[adj] (20,4) -- (28,0);
+  \node[small, vrblue!80!black, anchor=north west] at (4.6,3.4) {forward run};
+  \node[small, vrblue!80!black, anchor=south west] at (12.3,6.6) {stepped back};
+  \node[small, vrorange!80!black, anchor=north east] at (11.8,5.9) {adjoint run};
+  \draw[axis] (24,-0.25) -- (24,0.25) node[small, below=5pt] {$3N$};
+  \draw[axis] (28,-0.25) -- (28,0.25) node[small, below=5pt] {$4N - K$};
+\end{tikzpicture}

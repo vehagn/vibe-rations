@@ -1,0 +1,56 @@
+{
+  "experiment": "attenuation/loh3-axitra",
+  "title": "LOH.3 against a second reference (Axitra)",
+  "tier": "quick",
+  "commit": "70504f00e6a40976dfdcff987ffa848ffb950c48",
+  "commit_date": "2026-12-12T11:07:30+00:00",
+  "dirty": [],
+  "sources": {
+    "report/experiments/attenuation/loh3-axitra.py": "6319b816c6aa6fdd31b689e2424195c162c6093a",
+    "report/experiments/attenuation/loh3-axitra.toml": "9c77feeb87faf140a1b26985eafa4e42ee13e4a4",
+    "examples/loh1/axitra.sh": "dfddebcc5bead72eba733d79314b42b002fa3412",
+    "examples/loh3/compare.py": "91e7dcfcbb128f91059169e7ae5ff1fe9c0bac41",
+    "report/experiments/benchmarks/loh1.py": "4b75c8878da46a03843d901bdff26f8d8dd9587c",
+    "report/data/attenuation/loh3/traces.csv": "142ee21cc01882ed1dbd93f4c2076ef6de3ca750",
+    "report/data/attenuation/loh3/grids.csv": "f840335e183aabcb85eabaf4b384ac429705b89b",
+    "report/data/attenuation/loh3/values.json": "ffbe5cc0fe9b4978fb182711fdf2e99d1ed8c7a5",
+    "report/data/attenuation/loh3-fine/traces.csv": "c22482ade5e7db01d487ce6bcb60e6b19d75eb26",
+    "report/data/attenuation/loh3-fine/grids.csv": "f2dcacf2e26dfcd14cd2723ac349eb0a8e0e7285",
+    "report/reportlib": "33025e56347e91e721448b667d40a67e87b3cabf"
+  },
+  "date": "2026-12-12T11:07:54Z",
+  "machine": {
+    "label": "",
+    "cpu": "Intel(R) Xeon(R) Processor @ 2.30GHz",
+    "architecture": "x86_64",
+    "threads": 4,
+    "memory_gib": 15.7,
+    "system": "Linux 6.18.44-fc-v1607"
+  },
+  "toolchain": "rustc 1.99.1 (58cf8f9c3 2026-10-13)",
+  "commands": [
+    {
+      "run": "examples/loh1/axitra.sh",
+      "seconds": 0.0
+    },
+    {
+      "run": "python3 report/experiments/attenuation/loh3-axitra.py report/data/attenuation report/data/attenuation/loh3-axitra",
+      "seconds": 11.2
+    }
+  ],
+  "seconds": 11.2,
+  "files": {
+    "misfits.csv": {
+      "bytes": 1075,
+      "sha256": "7d3e68eee2c8b27c210263be724cb6b98eec16b24adf839ca8130522c6cc41d4"
+    },
+    "traces.csv": {
+      "bytes": 112764,
+      "sha256": "a27bd02ccf967cea391ba5deb923a8bc19391768d6111d426a4b1fe718df4494"
+    },
+    "values.json": {
+      "bytes": 2880,
+      "sha256": "0bc96ba283aa71eecb034ec16d068a55f17dc2e3a051deeb05365727ef723a12"
+    }
+  }
+}

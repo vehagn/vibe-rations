@@ -27,6 +27,15 @@ For a realistic model, `[model.files]` takes `.npy` arrays, (nz, ny, nx) or a se
 `examples/marmousi2-50m.toml`, `examples/marmousi2-central.toml` and `examples/marmousi2/`
 use Marmousi2 (after `just marmousi2`).
 
+**Attenuation.** Give a layer, a sphere or the model files `qp` and `qs` and the run is
+visco-elastic (`examples/loh3.toml`): `[attenuation]` sets the `mechanisms` (three by
+default, which hold $Q$ within 5% over two decades), the `band` and the
+`reference_frequency` the model's speeds are those of (by default the sources' dominant
+one). `plan` prints how well $Q$ is held (`loss`) and counts the memory, about twice an
+elastic run's, as is the time. $Q$ below 5 is refused, and so is a `qp` too high for its
+`qs` (the bulk modulus would gain energy: $Q_p \le \tfrac34 (v_p/v_s)^2 Q_s$). Forward runs
+only, on the CPU or with `--gpu`.
+
 Positions are metres from the first node; z points down; with `free_surface = true`
 (default) z = 0 is the surface.
 
