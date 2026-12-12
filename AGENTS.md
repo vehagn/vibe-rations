@@ -256,6 +256,11 @@ studies/         the studies: ignored tests that run experiments when asked by n
   report_numerics.rs  what the report's "Numerical method" section quotes about the scheme:
                  coefficients, stability limits, dispersion curves, defaults, read from the
                  code with no simulation (ignored; the experiment `numerics/stencils`)
+  report_attenuation.rs  a full space and plane waves in a medium that attenuates against
+                 their closed forms, as `physics.rs` tests them, with traces, misfits and the
+                 measured Q and phase speed by frequency for the report's section on
+                 attenuation (ignored; the experiments `attenuation/full-space` and
+                 `attenuation/plane-waves`)
 examples/        annotated configurations; the marmousi2 ones need `just marmousi2`'s model
                  files, and loh1's reference solution comes from `examples/loh1/fetch.sh`,
                  SW4, a second code to run it, from `examples/loh1/sw4.sh`, and Axitra,
