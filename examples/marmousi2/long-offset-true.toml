@@ -1,0 +1,70 @@
+# The true model of the long-offset survey (long-offset.toml), for its observed traces:
+#
+#   vibe-rations run --shots --gpu examples/marmousi2/long-offset-true.toml
+#
+# The whole section, 17 km by 3.5 km, but only 41 nodes along y as the 6 km parts have it
+# (central-true.toml), so that a shot costs about 2.8 times a part's nodes, not 14 times
+# (whole-true.toml). Nine shots every 2 km and receivers along the whole seafloor, as
+# whole-true.toml, recorded for 7 s rather than 3.5 s: long enough for P waves turning at the
+# model's 3.1 km to reach the seafloor about 7 km out (3.6 s), and S waves turning at 2.5 km
+# about 5 km out (6.8 s), which a 3.5 s record and a 4.5 km spread never see.
+[grid]
+points = [681, 41, 141]
+spacing = 25.0
+[time]
+duration = 7.0
+dt = 0.002
+[boundary]
+pml_width = 16
+pml_vp_max = 4700.0
+[scheme]
+order = 8
+optimised_for = 4.2
+[model.files]
+vp = "25m/vp.npy"
+vs = "25m/vs.npy"
+rho = "25m/rho.npy"
+[[source]]
+position = [500.0, 500.0, 50.0]
+explosion = 1e12
+wavelet = { kind = "ricker", frequency = 1.2 }
+[[source]]
+position = [2500.0, 500.0, 50.0]
+explosion = 1e12
+wavelet = { kind = "ricker", frequency = 1.2 }
+[[source]]
+position = [4500.0, 500.0, 50.0]
+explosion = 1e12
+wavelet = { kind = "ricker", frequency = 1.2 }
+[[source]]
+position = [6500.0, 500.0, 50.0]
+explosion = 1e12
+wavelet = { kind = "ricker", frequency = 1.2 }
+[[source]]
+position = [8500.0, 500.0, 50.0]
+explosion = 1e12
+wavelet = { kind = "ricker", frequency = 1.2 }
+[[source]]
+position = [10500.0, 500.0, 50.0]
+explosion = 1e12
+wavelet = { kind = "ricker", frequency = 1.2 }
+[[source]]
+position = [12500.0, 500.0, 50.0]
+explosion = 1e12
+wavelet = { kind = "ricker", frequency = 1.2 }
+[[source]]
+position = [14500.0, 500.0, 50.0]
+explosion = 1e12
+wavelet = { kind = "ricker", frequency = 1.2 }
+[[source]]
+position = [16500.0, 500.0, 50.0]
+explosion = 1e12
+wavelet = { kind = "ricker", frequency = 1.2 }
+[receivers]
+components = ["vx", "vz"]
+[[receivers.line]]  # on the seafloor's first solid nodes
+from = [500.0, 500.0, 475.0]
+to = [16500.0, 500.0, 475.0]
+count = 641
+[output]
+dir = "out/marmousi2/long-offset-observed"
