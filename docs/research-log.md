@@ -7346,6 +7346,96 @@ attenuation/full-space attenuation/plane-waves attenuation/loh3 attenuation/loh3
 and on the host of a machine with a card `PATH=$PWD/target/release:$PATH python3
 report/report.py run attenuation/cards --no-build` (10 minutes).
 
+## 2026-12-10 — Splitting a run into slabs
+
+**Question.** Can one run be split over several GPUs or machines, each holding a part of the
+grid, and give the same results? The scope written the same day proposed slabs along $x$, each
+a solver of its own, with the halos across the cuts swapped between the half steps. Before any
+network or GPU code: does such a split, in one process on the CPU, leave every number of a
+forward run unchanged, and what must a slab carry for that?
+
+**Method.** `src/slabs.rs` and `run --slabs N`. Each slab is a solver over its nodes along $x$
+alone (`Solver::slab`), padded by the whole grid's halo, $L$ nodes, with its window of the model
+(`Model::window`) and the material made from that window and the next slab's first plane
+(`Material::of_first`). The layers along $x$ go to the outer slabs; along $y$ and $z$, and the
+sponge, every slab has the whole's at its nodes. The slabs step as rayon tasks; after the
+velocities' half step $v_x$, $v_y$ and $v_z$ are swapped across each cut, $L$ planes each way,
+and after the stresses' half $\sigma_{xx}$, $\sigma_{xy}$ and $\sigma_{xz}$: the fields each
+update differentiates along $x$. Receivers read with the whole grid's interpolation weights
+(`Sampling`, the point-weight functions moved out of the solver), each term from the slab that
+holds its value, summed in the same order (`PointOp::weigh`). Sources must lie $L$ nodes from a
+cut, where a slab's weights are the whole's; even cuts move as little as keeps them clear.
+Unit tests compare every slab with the undivided run after every step, all nine fields at its
+nodes, the stresses' halos and the layers' memory, and the traces at the end, bit for bit: a 3D
+grid of 48 × 20 × 22 with a free surface and its sponge, layers elsewhere, a model with its own
+$v_p$, $v_s$, $\rho$ at every node and a tenth of the nodes fluid, an explosion and a force on the
+surface in different slabs, receivers of $v_x$, $v_y$, $v_z$ and $p$ on two lines across every
+cut, on the nodes and between them; cut at nodes 20 and 26, at 6, 10, 38 and 42 (outer slabs
+the layers alone, one slab as wide as the halo), and not at all; and a 2D grid of 60 × 22 at
+order 12 (a halo of 6) with `surface_slope`, cut at 22, 40 and 46. Then `run --slabs` against
+`run` on four examples, file by file.
+
+**Results.** Every slab's state is the undivided run's after every step, and every trace,
+gather, time and receiver file is the same byte for byte:
+
+| Example | Grid | Slabs (cuts at nodes) | Files the same |
+|---|---|---|---|
+| `explosion-2d` | 101 × 67 | 2 (46), 3 (33, 67) | all |
+| `explosion` | 101 × 101 × 67 | 2 (46), 4 (25, 46, 75) | all |
+| `layered-2d` | 241 × 81 | 2 (116), 5 (48, 96, 144, 192) | all |
+| `layered` | 129 × 129 × 81 | 3 (43, 86) | all |
+| `loh3`, 2 s | 241 × 281 × 101 | 3 (80, 160) | all |
+
+`run.json` differs only in `slabs`, in `snapshots` (none written yet) and a warning saying so.
+Three deliberate mistakes each fail the tests at the first or second step: the material made
+without the next slab's plane, $\sigma_{xz}$'s swap replaced by $\sigma_{yz}$'s, and one halo
+plane fewer swapped. What a slab must carry:
+
+1. The next slab's first plane of the model, once, for the material's means at its last
+   plane ($\rho$'s arithmetic, $\mu$'s harmonic).
+2. All $L$ halo planes on the side a field's stencil reaches furthest: per field $2L - 1$
+   planes in all, $L$ one way and $L - 1$ the other. The prototype swaps $L$ each way, one
+   plane more than needed per field: 96 bytes per cut node each way a step at order 8,
+   against 84.
+3. The order inside a step: the sponge damps all nine fields at the end of the stresses' half,
+   velocities included, so the velocities' halo, swapped before it, is stale until the next
+   swap. Only the stress update reads it, after that swap, so nothing reads a stale value; a
+   split over machines must keep the swaps where they are.
+4. Interpolation shortens near an end of the grid, so a slab's own weights near a cut are not
+   the whole's. Receivers there read with the whole's weights, term by term; sources stay
+   $L$ nodes away. Every example has a receiver on every node along $x$, so receivers across
+   the cuts were needed from the start.
+5. Attenuation (merged into `main` on 12 Dec, after this entry was first written) adds
+   nothing to swap: each node's relaxation mechanisms are stepped from its own strain rates,
+   so their memory stays in its slab, and the shear moduli's relaxation between nodes takes
+   the next slab's first plane through the same `Material::of_first`. A unit test with $Q$
+   different at every node (the fluid nodes' bulk modulus losing alone) and every mechanism's
+   memory compared after every step, and LOH.3 cut 2 s long into three, are the undivided
+   runs' bit for bit.
+
+In one process the split is slower. On `layered.toml` without snapshots and 1 s long, the
+undivided run took 13.4 s on four threads and three slabs 19.1 s; on one thread 50.2 and
+70.1 s. The swaps took 1.25 s of the 19.1, the receivers 0.02 s. The rest is most likely the
+rows: $x$ is the fastest axis, so a slab's rows are a third as long (43 nodes, not 129), each
+with 8 halo values, and the per-row work and the padding are paid three times as often. Not
+traced further. LOH.3's three slabs, rows of 80 nodes, took 147 s against 123 s (20% more,
+four threads, with its attenuation).
+
+**Decision.** The split is exact, so the next phases can build on it: gradients and the
+Hessian's products on slabs (the adjoint is the same step, so the same swaps), snapshots
+gathered from the slabs with the whole grid's weights, sources across a cut (the receivers'
+treatment, transposed), the swaps over a network or between GPUs (pack the planes, send, unpack:
+96 bytes per cut node each way a step), and the memory plan of a split run. In 3D a cut along
+$y$ would keep the rows whole; a 2D section can only be cut along $x$ or $z$. `run --slabs` is a
+prototype; nothing else changes.
+
+**Reproduce.** `cargo test --release --lib slabs` and `cargo test --release --test cli
+run_in_slabs`; then `vibe-rations run examples/layered.toml --out a` and
+`vibe-rations run examples/layered.toml --slabs 3 --out b`, and `cmp` each file but the
+snapshots. The timings: the same with `layered.toml`'s snapshots removed and `duration = 1.0`,
+`--threads 4` and `--threads 1`. LOH.3: `examples/loh3.toml` with `duration = 2.0`, whole
+and `--slabs 3`.
+
 ## Open questions
 
 - **A test that discriminates the misfits.** The slow start (2026-11-21) left the deep model

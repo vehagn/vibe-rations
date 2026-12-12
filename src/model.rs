@@ -766,6 +766,34 @@ impl Model {
         4 * (self.vp.len() + self.vs.len() + self.rho.len() + loss)
     }
 
+    /// The model on the nodes `xs` along x alone, on a grid of those nodes with the same
+    /// spacing and halo: a slab's window of it (crate::slabs).
+    pub fn window(&self, xs: std::ops::Range<usize>) -> Self {
+        let g = self.grid;
+        assert!(
+            xs.end <= g.n[0] && !xs.is_empty(),
+            "the window is off the model"
+        );
+        let take = |v: &[f32]| -> Vec<f32> {
+            v.chunks(g.n[0])
+                .flat_map(|row| row[xs.clone()].iter().copied())
+                .collect()
+        };
+        Self {
+            grid: Grid {
+                n: [xs.len(), g.n[1], g.n[2]],
+                ..g
+            },
+            vp: take(&self.vp),
+            vs: take(&self.vs),
+            rho: take(&self.rho),
+            loss: self.loss.as_ref().map(|loss| Loss {
+                p: take(&loss.p),
+                s: take(&loss.s),
+            }),
+        }
+    }
+
     /// Writes `vp.npy`, `vs.npy` and `rho.npy` into `dir`, shaped (nz, ny, nx), ready for
     /// `[model.files]`; and `qp.npy` and `qs.npy` if the model attenuates, infinite where
     /// nothing is lost.

@@ -1317,6 +1317,7 @@ fn run_json(cfg: &Config, grid: &Grid, timing: &Timing, layout: &Layout, run: &M
         sample_interval: cfg.output.record_every as f64 * timing.dt,
         samples: layout.samples,
         snapshots: cfg.snapshots.len(),
+        slabs: None,
         warnings: layout.warnings.clone(),
     };
     serde_json::to_string_pretty(&info).map_or(0, |t| t.len() as u64 + 1)

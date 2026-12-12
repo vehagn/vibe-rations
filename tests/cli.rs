@@ -383,6 +383,80 @@ fn files(dir: &Path) -> Vec<PathBuf> {
     found
 }
 
+/// With --slabs the grid is split along x into slabs, each stepped by a solver of its own, and
+/// the run writes what `run` writes, byte for byte, but its snapshots, which it doesn't write
+/// yet, and a run.json that says how it was split. The receivers lie across both cuts.
+#[test]
+fn run_in_slabs_writes_what_run_writes() {
+    let dir = scratch("slabs");
+    let config = dir.join("wide.toml");
+    let wide = TINY
+        .replace("points = [24, 24, 20]", "points = [40, 20, 20]")
+        .replace("pml_width = 8", "pml_width = 6")
+        .replace(
+            "position = [120.0, 120.0, 60.0]",
+            "position = [100.0, 95.0, 60.0]",
+        )
+        .replace("from = [90.0, 120.0, 0.0]", "from = [70.0, 95.0, 0.0]")
+        .replace("to = [150.0, 120.0, 0.0]", "to = [330.0, 95.0, 0.0]")
+        .replace("count = 4", "count = 27");
+    fs::write(&config, wide).unwrap();
+    let run = |out: &Path, more: &[&str]| {
+        let mut args = vec![
+            "run",
+            config.to_str().unwrap(),
+            "--out",
+            out.to_str().unwrap(),
+            "--quiet",
+        ];
+        args.extend(more);
+        vibe(&args)
+    };
+    let (whole, split) = (dir.join("whole"), dir.join("split"));
+    let ran = run(&whole, &[]);
+    assert!(ran.status.success(), "{}", stderr(&ran));
+    let ran = run(&split, &["--slabs", "3"]);
+    let err = stderr(&ran);
+    assert!(ran.status.success(), "{err}");
+    // Three even slabs would cut at nodes 13 and 26; the first cut moves to keep the source,
+    // at node 10, four nodes clear of it.
+    assert!(err.contains("slab 0: nodes 0..15 along x"), "{err}");
+    assert!(err.contains("slab 2: nodes 26..40 along x"), "{err}");
+    assert!(err.contains("writes no snapshots yet"), "{err}");
+    let expected: Vec<PathBuf> = files(&whole)
+        .into_iter()
+        .filter(|f| !f.starts_with("snapshots"))
+        .collect();
+    assert_eq!(files(&split), expected);
+    for file in expected {
+        let (a, b) = (
+            fs::read(whole.join(&file)).unwrap(),
+            fs::read(split.join(&file)).unwrap(),
+        );
+        if file.ends_with("run.json") {
+            let mut a: serde_json::Value = serde_json::from_slice(&a).unwrap();
+            let b: serde_json::Value = serde_json::from_slice(&b).unwrap();
+            assert!(a.get("slabs").is_none());
+            assert_eq!(b["slabs"], serde_json::json!([[0, 15], [15, 11], [26, 14]]));
+            assert_eq!(b["snapshots"], 0);
+            for key in ["slabs", "snapshots", "warnings"] {
+                a[key] = b[key].clone();
+            }
+            assert_eq!(a, b);
+        } else {
+            assert!(a == b, "{} differs", file.display());
+        }
+    }
+    let ran = run(&dir.join("refused"), &["--slabs", "9"]);
+    assert!(!ran.status.success());
+    assert!(
+        stderr(&ran).contains("no place for cut"),
+        "{}",
+        stderr(&ran)
+    );
+    fs::remove_dir_all(dir).unwrap();
+}
+
 /// With --gpu the run steps on a GPU, through CUDA or OpenCL, and writes what `run` writes,
 /// byte for byte; where there is no GPU, or nothing to compile its kernels, it says what is
 /// missing. --gpu=opencl and --gpu=cuda ask for one of the two.

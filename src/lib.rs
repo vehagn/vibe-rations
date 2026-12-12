@@ -37,6 +37,7 @@ pub mod server;
 pub mod shots;
 pub mod simd;
 pub mod simulation;
+pub mod slabs;
 pub mod snapshot;
 pub mod solver;
 pub mod source;
