@@ -1,0 +1,28 @@
+# LOH.3 (examples/loh3.toml), LOH.1 with attenuation, against the frequency–wavenumber
+# solution its organisers distributed, on three grids and with five mechanisms for three.
+# loh3.py writes each variant's configuration from the example, runs it with `vibe-rations
+# run`, and reduces the station 10 km from the epicentre to misfits and curves, with the
+# measures of benchmarks/loh1. About 40 minutes on four cores, a third of it on twelve.
+
+title = "LOH.3: a layer over a half-space, both attenuating, against its frequency–wavenumber solution"
+tier = "study"
+needs = "the network once, for the reference solution (117 kB, examples/loh3/fetch.sh)"
+depends = ["examples/loh3.toml", "examples/loh3/fetch.sh", "report/experiments/attenuation/loh3.py", "report/experiments/benchmarks/loh1.py", "report/reportlib"]
+
+[[command]]
+run = "examples/loh3/fetch.sh"
+
+[[command]]
+run = "python3 report/experiments/attenuation/loh3.py run {raw} h100"
+
+[[command]]
+run = "python3 report/experiments/attenuation/loh3.py run {raw} h67"
+
+[[command]]
+run = "python3 report/experiments/attenuation/loh3.py run {raw} h50"
+
+[[command]]
+run = "python3 report/experiments/attenuation/loh3.py run {raw} m5"
+
+[[command]]
+run = "python3 report/experiments/attenuation/loh3.py reduce {raw} {data} h100 h67 h50 m5"
