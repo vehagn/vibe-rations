@@ -7384,6 +7384,7 @@ gather, time and receiver file is the same byte for byte:
 | `explosion` | 101 × 101 × 67 | 2 (46), 4 (25, 46, 75) | all |
 | `layered-2d` | 241 × 81 | 2 (116), 5 (48, 96, 144, 192) | all |
 | `layered` | 129 × 129 × 81 | 3 (43, 86) | all |
+| `loh3`, 2 s | 241 × 281 × 101 | 3 (80, 160) | all |
 
 `run.json` differs only in `slabs`, in `snapshots` (none written yet) and a warning saying so.
 Three deliberate mistakes each fail the tests at the first or second step: the material made
@@ -7404,13 +7405,21 @@ plane fewer swapped. What a slab must carry:
    the whole's. Receivers there read with the whole's weights, term by term; sources stay
    $L$ nodes away. Every example has a receiver on every node along $x$, so receivers across
    the cuts were needed from the start.
+5. Attenuation (merged into `main` on 12 Dec, after this entry was first written) adds
+   nothing to swap: each node's relaxation mechanisms are stepped from its own strain rates,
+   so their memory stays in its slab, and the shear moduli's relaxation between nodes takes
+   the next slab's first plane through the same `Material::of_first`. A unit test with $Q$
+   different at every node (the fluid nodes' bulk modulus losing alone) and every mechanism's
+   memory compared after every step, and LOH.3 cut 2 s long into three, are the undivided
+   runs' bit for bit.
 
 In one process the split is slower. On `layered.toml` without snapshots and 1 s long, the
 undivided run took 13.4 s on four threads and three slabs 19.1 s; on one thread 50.2 and
 70.1 s. The swaps took 1.25 s of the 19.1, the receivers 0.02 s. The rest is most likely the
 rows: $x$ is the fastest axis, so a slab's rows are a third as long (43 nodes, not 129), each
 with 8 halo values, and the per-row work and the padding are paid three times as often. Not
-traced further.
+traced further. LOH.3's three slabs, rows of 80 nodes, took 147 s against 123 s (20% more,
+four threads, with its attenuation).
 
 **Decision.** The split is exact, so the next phases can build on it: gradients and the
 Hessian's products on slabs (the adjoint is the same step, so the same swaps), snapshots
@@ -7424,7 +7433,8 @@ prototype; nothing else changes.
 run_in_slabs`; then `vibe-rations run examples/layered.toml --out a` and
 `vibe-rations run examples/layered.toml --slabs 3 --out b`, and `cmp` each file but the
 snapshots. The timings: the same with `layered.toml`'s snapshots removed and `duration = 1.0`,
-`--threads 4` and `--threads 1`.
+`--threads 4` and `--threads 1`. LOH.3: `examples/loh3.toml` with `duration = 2.0`, whole
+and `--slabs 3`.
 
 ## Open questions
 

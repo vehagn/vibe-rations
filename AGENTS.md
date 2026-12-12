@@ -318,7 +318,10 @@ doesn't show.
   Interpolation shortens near a grid's end, so near a cut a slab's own weights aren't the
   whole's: receivers read with the whole grid's (`Sampling`, which holds the point-weight
   functions the solver delegates to), each term from its slab (`PointOp::weigh`); sources
-  must lie L nodes from a cut, and the cuts move to keep them so. Not yet: snapshots,
+  must lie L nodes from a cut, and the cuts move to keep them so. (5) Attenuation's
+  mechanisms are stepped node by node, so their memory needs no swap; their shear relaxation
+  between nodes takes the next plane in `Material::of_first` with the moduli (LOH.3 in three
+  slabs bit for bit). Not yet: snapshots,
   sources across a cut, gradients, the GPU, a memory plan, other machines. In one process it
   is slower (three slabs of `layered.toml` 43% on four threads, 39% on one; the swaps 6%),
   most likely the shorter rows, x being the fastest axis.

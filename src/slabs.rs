@@ -536,6 +536,27 @@ mod tests {
         rough(Model::from_files(grid, &cfg.model, Files::Dir(Path::new("."))).unwrap())
     }
 
+    /// [`model`] attenuating, by a different Q at every node: Qs from 20 to 60, and a bulk
+    /// modulus that loses something too, the fluid nodes' alone.
+    fn lossy(cfg: &Config) -> Model {
+        let mut model = model(cfg);
+        let n = model.grid.interior_len();
+        let (mut p, mut s) = (vec![0.0; n], vec![0.0; n]);
+        for i in 0..n {
+            let (vp, vs) = (model.vp[i], model.vs[i]);
+            s[i] = if vs > 0.0 {
+                1.0 / (20.0 + 40.0 * noise(i, 5))
+            } else {
+                0.0
+            };
+            // What the shear part loses, and more: the bulk modulus mustn't amplify.
+            p[i] = 4.0 / 3.0 * (vs / vp).powi(2) * s[i] + 0.005 + 0.01 * noise(i, 6);
+        }
+        model.loss = Some(crate::model::Loss { p, s });
+        model.validate().unwrap();
+        model
+    }
+
     /// Whether `slab`'s values of every field are `whole`'s at the same nodes, bit for bit,
     /// and across the halo along x too for the stresses, swapped last. The velocities' halos
     /// were swapped before the sponge damped the velocities, and are read only after the
@@ -591,12 +612,41 @@ mod tests {
         })
     }
 
+    /// Whether `slab`'s memory of the relaxation mechanisms is `whole`'s at the same nodes,
+    /// bit for bit: each strain rate's holds every mechanism's values at the interior nodes,
+    /// one mechanism after another.
+    fn mechanisms_match(whole: &Solver, slab: &Slab) -> bool {
+        let (g, w) = (slab.solver.grid(), whole.grid());
+        let (a, b) = (slab.solver.relaxing(), whole.relaxing());
+        let (len, wlen) = (g.interior_len(), w.interior_len());
+        let mechanisms = a[0].len() / len;
+        assert_eq!(b[0].len(), mechanisms * wlen);
+        a.iter().zip(b).all(|(a, b)| {
+            (0..mechanisms).all(|l| {
+                (0..g.n[2]).all(|k| {
+                    (0..g.n[1]).all(|j| {
+                        (0..g.n[0]).all(|i| {
+                            let x = a[l * len + g.interior_idx(i, j, k)];
+                            let y = b[l * wlen + w.interior_idx(i + slab.start, j, k)];
+                            x.to_bits() == y.to_bits()
+                        })
+                    })
+                })
+            })
+        })
+    }
+
     /// Runs `text` whole and split at `cuts`, checking every slab against the whole after
     /// every step, and the traces at the end, bit for bit.
     fn steps_as_the_whole(text: &str, cuts: &[usize]) {
+        steps_as_the_whole_of(text, cuts, model);
+    }
+
+    /// [`steps_as_the_whole`] with the model `make` makes of the configuration.
+    fn steps_as_the_whole_of(text: &str, cuts: &[usize], make: fn(&Config) -> Model) {
         let cfg = Config::from_toml(text).unwrap();
-        let mut whole = Simulation::with_model(&cfg, model(&cfg)).unwrap();
-        let mut split = Split::set_up(&cfg, model(&cfg), Cuts::At(cuts.to_vec())).unwrap();
+        let mut whole = Simulation::with_model(&cfg, make(&cfg)).unwrap();
+        let mut split = Split::set_up(&cfg, make(&cfg), Cuts::At(cuts.to_vec())).unwrap();
         assert_eq!(split.slabs().len(), cuts.len() + 1);
         assert!(split.steps > 50 && split.steps == whole.steps);
         while whole.remaining() > 0 {
@@ -612,6 +662,11 @@ mod tests {
                 assert!(
                     layers_match(&whole.solver, slab),
                     "the layers' memory of slab {:?} differs after step {n}",
+                    slab.nodes()
+                );
+                assert!(
+                    mechanisms_match(&whole.solver, slab),
+                    "the mechanisms' memory of slab {:?} differs after step {n}",
                     slab.nodes()
                 );
             }
@@ -637,6 +692,19 @@ mod tests {
         steps_as_the_whole(RUN, &[20, 26]);
         steps_as_the_whole(RUN, &[6, 10, 38, 42]);
         steps_as_the_whole(RUN, &[]);
+    }
+
+    /// Where the model attenuates, each node's mechanisms are stepped from its own strain
+    /// rates alone, so their memory needs no swap; the relaxation of the shear moduli between
+    /// nodes takes the next slab's first plane, as the moduli do.
+    #[test]
+    fn a_split_run_that_attenuates_steps_as_the_whole_bit_for_bit() {
+        let cfg = Config::from_toml(RUN).unwrap();
+        let whole = Simulation::with_model(&cfg, lossy(&cfg)).unwrap();
+        assert!(whole.solver.relaxation().is_some());
+        assert!(whole.info.attenuation.is_some());
+        steps_as_the_whole_of(RUN, &[20, 26], lossy);
+        steps_as_the_whole_of(RUN, &[6, 10, 38, 42], lossy);
     }
 
     #[test]
