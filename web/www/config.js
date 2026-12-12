@@ -169,6 +169,26 @@ export const browserMemory = (plan) => JSON.parse(wasm.browserMemory(JSON.string
 /// browser-1, browser, devcontainer, apple-laptop, workstation, gpu, apple-gpu.
 export const profiles = () => JSON.parse(wasm.profiles());
 
+/// The run server's machine as profiles to time runs on, from what it says of itself (`info`,
+/// GET /api/info's answer), timed by the runs it finished of the work planned (`work`: "run",
+/// "gradient" or "inversion"): its CPU (id this-server) and each GPU (this-server-gpu-N, a card
+/// listed by CUDA and OpenCL once), each a profile as profiles() gives them with `machine` (its
+/// model, short, which `name` holds), `runs` (how many its speed rests on: 0 for a guess),
+/// `guess` (the profile it was guessed from) and `drivers` (a GPU's: "cuda", "opencl").
+/// Empty for a server that says nothing of its machine.
+export const serverProfiles = (info, work) => JSON.parse(wasm.serverProfiles(JSON.stringify(info), work));
+
+/// The speed a run's file records (`text`, the file named `name`: run.json, gradient.json or
+/// inversion.json): {kind, device, mcells_per_second, order, finished, threads, kernels, from},
+/// for the page to keep. Throws, saying why in words, for one that records no speed a run could
+/// have (an older version's, 0 Mcell/s, not JSON).
+export const importedSpeed = (name, text) => JSON.parse(wasm.importedSpeed(name, text));
+
+/// The machine an imported speed (importedSpeed's) stands for: a profile, `measured`, as
+/// profiles() gives them, with `machine` (the file's name, which `name` holds), `drivers` (a
+/// GPU's) and `taken` (what was taken from what, in words). Throws for one that is no run's.
+export const importedProfile = (record) => JSON.parse(wasm.importedProfile(JSON.stringify(record)));
+
 /// How long a way of running the planned run takes on a machine: {low, high} in seconds, `text`
 /// for people ("20–25 min", "about 3 s", "50 min – 1 h 10 min": s, min and h, never "180
 /// min"), cell_updates and equivalents (the work in forward runs) as [least, most], `speed`

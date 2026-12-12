@@ -83,6 +83,15 @@
               </div>
             </div>
             <label id="server-runs-field" class="field" hidden>Runs <select id="server-runs"></select></label>
+            <!-- The run the list shows, once it has ended: what is left of it, and Delete. -->
+            <div id="server-run" class="server-run" hidden>
+              <p id="server-run-note" class="hint" hidden>Results only: the server no longer holds its wavefield, so there is nothing to draw.</p>
+              <details>
+                <summary id="server-run-summary">Outputs</summary>
+                <ul id="server-run-files" class="server-files"></ul>
+              </details>
+              <button id="server-run-delete" type="button">Delete this run…</button>
+            </div>
             <div class="row">
               <button id="run" class="primary" disabled>Run</button>
               <span class="key-hint" aria-hidden="true">or <kbd>Space</kbd></span>
@@ -441,6 +450,20 @@
               <label class="field wide">Timed on
                 <select id="plan-profile"></select>
               </label>
+              <!-- A run's own speed, from the file it wrote, as a machine to time on. -->
+              <div class="plan-import wide">
+                <button id="plan-import-button" type="button" aria-describedby="plan-import-hint">Import run.json…</button>
+                <span id="plan-import-hint" class="hint">a run's speed, from its run.json, gradient.json or inversion.json</span>
+                <input id="plan-import" type="file" accept=".json,application/json" aria-label="A run's run.json, gradient.json or inversion.json" hidden>
+              </div>
+              <p id="plan-imported" class="hint opened wide" hidden>
+                <span id="plan-imported-text"></span>
+                <button id="plan-forget-import" type="button">Forget it</button>
+              </p>
+              <p id="plan-import-error" class="hint warn wide" role="alert" hidden></p>
+              <!-- What an import or Forget did, read out: a status present before it changes,
+                   which #plan-imported, hidden until then, can't be. -->
+              <p id="plan-import-said" class="unseen" role="status"></p>
             </div>
             <details class="plan-flags">
               <summary>File and flags</summary>

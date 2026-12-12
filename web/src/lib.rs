@@ -624,6 +624,41 @@ pub fn profiles() -> String {
     serde_json::to_string(&settings::profiles()).expect("profiles serialise")
 }
 
+/// The machine of the run server that served the page as profiles, as JSON `[Measured]`
+/// ([`settings::server_profiles`]: each a profile with `machine`, `runs`, `guess` and
+/// `drivers` besides), from what `GET /api/info` answered (`info`, JSON), timed by the runs it
+/// finished of the work planned (`work`: `run`, `gradient` or `inversion`).
+#[wasm_bindgen(js_name = serverProfiles)]
+pub fn server_profiles(info: &str, work: &str) -> Result<String, JsError> {
+    let info: serde_json::Value = serde_json::from_str(info)
+        .context("the server's answer must be JSON")
+        .map_err(js)?;
+    Ok(serde_json::to_string(&settings::server_profiles(&info, work)).expect("profiles serialise"))
+}
+
+/// The speed a run's file records, as JSON ([`settings::Imported`]: `{kind, device,
+/// mcells_per_second, order, finished, threads, kernels, from}`), for the page to keep: `text`
+/// is the file (`run.json`, `gradient.json` or `inversion.json`) and `name` its name. Throws,
+/// saying why in words, for one that records no speed a run could have.
+#[wasm_bindgen(js_name = importedSpeed)]
+pub fn imported_speed(name: &str, text: &str) -> Result<String, JsError> {
+    let imported = settings::imported_speed(name, text).map_err(js)?;
+    Ok(serde_json::to_string(&imported).expect("a speed serialises"))
+}
+
+/// The profile an imported speed (`record`, JSON: what [`imported_speed`] gave) stands for,
+/// as JSON ([`settings::imported_profile`]: a profile, `measured`, with `machine`, `runs`,
+/// `guess`, `drivers` and `taken`, what was taken from what in words). Throws for a record
+/// that is no run's speed.
+#[wasm_bindgen(js_name = importedProfile)]
+pub fn imported_profile(record: &str) -> Result<String, JsError> {
+    let record: serde_json::Value = serde_json::from_str(record)
+        .context("an imported speed must be JSON")
+        .map_err(js)?;
+    let measured = settings::imported_profile(&record).map_err(js)?;
+    Ok(serde_json::to_string(&measured).expect("a profile serialises"))
+}
+
 /// How long a run takes, as JSON ([`settings::TimeEstimate`]: `{low, high, text, cell_updates,
 /// equivalents, speed, profile, notes}`), from its `plan` (JSON, [`plan`]'s), the `mode` (JSON:
 /// `"run"`, or `{kind, strategy, reconstruct}`) and the `profile`: an id from [`profiles`], or a

@@ -41,9 +41,14 @@ const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 
 const json = async (method, path, body) => (await call(method, path, body)).json();
 const run = (id, rest = "") => `/api/runs/${encodeURIComponent(id)}${rest}`;
-/// Deletes a run, without waiting: nothing follows from the answer, which is read all the
-/// same, so the browser doesn't drop the request on its way.
-const remove = (id) => json("DELETE", run(id)).catch(() => {});
+/// Asks the server to forget run `id`, which it does only if nobody ever started it: a run
+/// started since, by anyone, it keeps (409). Without waiting, and with fetch's keepalive, so
+/// that the request goes even as the page does; nothing follows from the answer, which is
+/// read all the same, so the browser doesn't drop the request on its way.
+const forgetRun = (id) =>
+  fetch(run(id, "/forget"), { method: "POST", keepalive: true })
+    .then((response) => response.text())
+    .catch(() => {});
 
 /// @implements {import("./protocol.js").Solver}
 export class RemoteSolver {
@@ -51,8 +56,14 @@ export class RemoteSolver {
     this.onmessage = null;
     this.onerror = null;
     this.id = null;
-    // Whether this page created the run and never ran it: such a run is deleted when replaced.
+    // Whether this page set the run up and nobody has started it since: the server is asked to
+    // forget such a run when the page replaces it or goes (`forget`, `leave`).
     this.unstarted = false;
+    // The latest Run asked for and not yet answered ({run, …}): the server may start that run
+    // any moment, so it is not the page's to forget meanwhile (`forgettable`).
+    this.starting = null;
+    // Whether the run attached has its results only: the server no longer holds its wavefield.
+    this.resultsOnly = false;
     this.polling = false;
     this.stopped = false;
     // What the section and gather show (protocol.js's View): the page colours them.
@@ -62,8 +73,12 @@ export class RemoteSolver {
     this.underlaysSent = { run: null, keys: new Set() };
     this.kept = null;
     this.live = true;
-    // The inversion this page follows, and how it looks at it.
+    // The inversion this page follows, whether the server holds it (`live`: else it has its
+    // results only, and no pictures), and how the page looks at it.
     this.inversion = null;
+    this.inversionLive = true;
+    // Its status as last reported: whether it has a gradient to show.
+    this.inversionStatus = null;
     this.following = false;
     this.inversionView = { parameter: "vs", show: "update", plane: "xz", index: 0, gain: 1, map: "classic" };
     // Run and pause requests, one after the other, so that the server sees them in the
@@ -106,10 +121,13 @@ export class RemoteSolver {
       resumeInversion: this.resumeInversion,
       inversionView: this.setInversionView,
       modelNpy: this.modelNpy,
+      delete: this.delete,
     }[message.type];
     if (message.type === "run" || message.type === "pause") {
       // For the run there is when the page asks: a load meanwhile replaces it.
       const request = { ...message, run: this.id };
+      // From the press on, even while it waits its turn: the visitor started the run.
+      if (message.type === "run") this.starting = request;
       this.controls = this.controls.then(() => handler.call(this, request));
     } else {
       handler?.call(this, message);
@@ -169,11 +187,38 @@ export class RemoteSolver {
     }
   }
 
-  /// Deletes the run this page set up if it never ran, so trying configurations leaves nothing.
-  forget() {
-    if (this.id && this.unstarted) remove(this.id);
+  /// Whether the server may be asked to forget the run this page is on: the page set it up,
+  /// nobody has started it, and no Run of it is on its way. A forget sent after a Run can reach
+  /// the server first (another connection, a Run retried or waiting its turn) and delete the
+  /// run the visitor started; if that Run never arrives, the server forgets the run in its time.
+  forgettable() {
+    return Boolean(this.id && this.unstarted && this.starting?.run !== this.id);
+  }
+
+  /// Has the server forget the run this page set up if it never ran, so trying configurations
+  /// leaves nothing; the server keeps it if anyone has started it meanwhile. It asks once the
+  /// pictures of the run already on their way are in, which would find it gone (404s), or, as
+  /// the page goes (`now`), at once.
+  forget(now = false) {
+    if (this.forgettable()) {
+      const id = this.id;
+      if (now) forgetRun(id);
+      else this.frames.then(() => forgetRun(id));
+    }
     this.id = null;
-    this.unstarted = false;
+    this.unstarted = this.resultsOnly = false;
+  }
+
+  /// The page is going (pagehide): the server is asked to forget the run this page set up and
+  /// never started, and nothing else. A started run, running or paused, outlives the page: a
+  /// long run on another machine is what the server is for, and the solver goes on following
+  /// it, for a page the browser brings back (its back-forward cache). Whether it asked: a page
+  /// brought back then has no run, and sets its configuration up again (app.js).
+  leave() {
+    if (!this.forgettable()) return false;
+    // Inside the event: a request sent later may not be sent at all.
+    this.forget(true);
+    return true;
   }
 
   async load({ toml, name }) {
@@ -187,7 +232,7 @@ export class RemoteSolver {
     const replaced = () => mine !== this.loads;
     try {
       const created = await json("POST", `/api/runs?name=${encodeURIComponent(name ?? "page.toml")}`, toml);
-      if (replaced()) return remove(created.id);
+      if (replaced()) return forgetRun(created.id);
       this.id = created.id;
       this.unstarted = true;
       // The model files it names, as the browser's solver takes them (files.js: the
@@ -218,9 +263,12 @@ export class RemoteSolver {
       this.changes += 1;
       this.underlaysSent = { run: null, keys: new Set() };
       this.id = id;
+      // A run whose wavefield the server no longer holds (finished, then let go for memory or
+      // by a restart) has its results only: its progress, its files, nothing to draw.
+      this.resultsOnly = !s.live;
       const toml = await (await call("GET", run(id, "/config"))).text();
       if (this.id !== id) return;
-      this.send({ type: "loaded", info: s.info, id, toml, name: s.name });
+      this.send({ type: "loaded", info: s.info, id, toml, name: s.name, live: s.live });
       await this.report(s, { run: id });
       if (s.phase === "running") this.poll();
     } catch (e) {
@@ -228,10 +276,38 @@ export class RemoteSolver {
     }
   }
 
+  /// Deletes run `id` on the server, results and all (the visitor asked, and confirmed),
+  /// answering `deleted`. The run this page follows, or its inversion, is let go first, so that
+  /// nothing asks after it; one the server no longer has (404) is as good as deleted.
+  async delete({ id }) {
+    if (this.id === id) {
+      this.id = null;
+      this.unstarted = this.resultsOnly = false;
+    }
+    if (this.inversion === id) this.inversion = null;
+    try {
+      // Once the pictures of it already on their way are in, which would find it gone.
+      await this.frames;
+      await json("DELETE", run(id));
+    } catch (e) {
+      if (e.status !== 404) return this.fail("delete", e);
+    }
+    this.send({ type: "deleted", id });
+  }
+
   // `id` comes back on the state that answers, as from worker.js; `run` is the run there was
   // when the page asked. Through a lost connection the request waits and tries again: the
   // page shows "Reconnecting…" meanwhile, and the answer once the server has it.
-  async resume({ id, run: of }) {
+  async resume(request) {
+    try {
+      await this.resuming(request);
+    } finally {
+      // Answered, or never sent: the server's word decides from now on.
+      if (this.starting === request) this.starting = null;
+    }
+  }
+
+  async resuming({ id, run: of }) {
     const replaced = () => this.stopped || this.id !== of;
     if (!of || replaced()) return this.send({ type: "state", running: false, id });
     try {
@@ -243,11 +319,27 @@ export class RemoteSolver {
     } catch (e) {
       // A run replaced meanwhile isn't running.
       if (replaced()) return this.send({ type: "state", running: false, id });
-      // Not paused (409): someone else ran it, or it has ended. Say how it is.
-      if (e.status === 409) return this.answer(id, of);
+      // The run this page set up and never started is gone (404): the server forgot it, as
+      // nobody had asked about it for an hour (decision D7).
+      if (e.status === 404 && this.unstarted) return this.remake(id, of, { forget: false });
+      // A run already running answers as one resumed (the server takes a resume twice
+      // alike: another client's, or ours sent again through a dropped connection), so a
+      // 409 says it has ended: done, failed or interrupted. Say how it is.
+      if (e.status === 409) return this.answer(id, of, { resume: true });
       this.send({ type: "state", running: false, id });
       this.fail("run", e);
     }
+  }
+
+  /// Lets go of run `of`, never started, which can't be run: the server forgot it, or a restart
+  /// interrupted it. Run request `id` is answered with `forgotten`: the page sets its
+  /// configuration up again and runs that. The server is asked to forget it too (`forget`), once
+  /// the pictures of it on their way are in, if this page set it up: it has nothing to keep.
+  remake(id, of, { forget }) {
+    if (forget) this.frames.then(() => forgetRun(of));
+    this.id = null;
+    this.unstarted = this.resultsOnly = false;
+    this.send({ type: "state", running: false, id, forgotten: true });
   }
 
   async pause({ id, run: of }) {
@@ -258,16 +350,22 @@ export class RemoteSolver {
       this.send({ type: "state", running: false, id });
     } catch (e) {
       if (replaced()) return this.send({ type: "state", running: false, id });
-      // Not running (409): say how it is.
+      // Neither running nor paused (409: it has ended; a paused run answers as one paused),
+      // or no answer: say how it is.
       await this.answer(id, of);
     }
   }
 
-  /// Answers run or pause request `id` with the state of run `of` on the server.
-  async answer(id, of) {
+  /// Answers run or pause request `id` with the state of run `of` on the server; a Run
+  /// (`resume`) of a run a restart interrupted before anyone started it, as one the server
+  /// forgot (`remake`): the visitor asked to run a configuration, not to hear that a run of it
+  /// which never ran has stopped. Attached from the list, another page's (which the list calls
+  /// "not started"), it is set up again all the same, as this page's, and left to that page to
+  /// forget, or to the server in its time.
+  async answer(id, of, { resume = false } = {}) {
     try {
       const s = await this.retrying(() => json("GET", run(of)), () => !this.stopped && this.id === of);
-      this.unstarted &&= s.phase === "paused" && s.step === 0;
+      if (resume && this.id === of && interruptedUnstarted(s)) return this.remake(id, of, { forget: this.unstarted });
       await this.report(s, { request: id, run: of });
       if (s.phase === "running") this.poll();
     } catch (e) {
@@ -290,19 +388,35 @@ export class RemoteSolver {
   async redraw() {
     const id = this.id;
     if (!id || this.polling) return;
+    const current = () => !this.stopped && this.id === id;
     try {
-      await this.frame(await json("GET", run(id)), () => !this.stopped && this.id === id);
+      const s = await json("GET", run(id));
+      // Let go while its status was on its way (the page went, or set another run up): the
+      // frame would ask for pictures of a run forgotten, or, of `this.id` by then, of none.
+      if (current()) await this.frame(s, current, id);
     } catch (e) {
       // The connection went while a poll has begun following the run (it was resumed): the
       // poll says it is reconnecting, and its next picture draws the view.
       if (transient(e) && this.polling) return;
+      // The run this page set up and never started, forgotten by the server: nothing to draw
+      // of it, and Run sets it up again.
+      if (e.status === 404 && this.unstarted) return;
       if (!this.stopped && this.id === id) this.fail("view", e);
     }
   }
 
   async npy({ component }) {
+    const id = this.id;
+    const written = () => call("GET", run(id, `/outputs/${component}.npy`));
     try {
-      const response = await call("GET", run(this.id, `/traces/${component}.npy`));
+      // A run's traces as they are, or, once its wavefield is gone (results only, or let go
+      // since: 409), as it wrote them when it ended.
+      const response = this.resultsOnly
+        ? await written()
+        : await call("GET", run(id, `/traces/${component}.npy`)).catch((e) => {
+            if (e.status === 409) return written();
+            throw e;
+          });
       this.send({ type: "npy", component, bytes: new Uint8Array(await response.arrayBuffer()) });
     } catch (e) {
       this.fail("download", e);
@@ -338,6 +452,9 @@ export class RemoteSolver {
     const start = await (await call("GET", run(s.id, "/config"))).text();
     const truth = await (await call("GET", run(s.id, "/files/truth.toml"))).text();
     this.inversion = s.id;
+    // Before the page hears of it: it asks for a picture as it does (fwi.js's `attached`).
+    this.inversionLive = s.live;
+    this.inversionStatus = s.inversion;
     this.send({ type: "inversionAttached", id: s.id, start, truth, name: s.name });
     await this.reportInversion(s);
     if (s.phase === "running") this.followInversion();
@@ -362,7 +479,7 @@ export class RemoteSolver {
 
   async setInversionView({ view }) {
     this.inversionView = { ...this.inversionView, ...view };
-    if (this.inversion && !this.following) await this.inversionFrame(this.inversion);
+    if (this.inversion && !this.following && this.inversionLive) await this.inversionFrame(this.inversion);
   }
 
   async modelNpy({ parameter }) {
@@ -412,18 +529,32 @@ export class RemoteSolver {
     }
   }
 
-  /// Sends an inversion's status and picture; whether it is still running.
+  /// Sends an inversion's status and picture; whether it is still running. One the server no
+  /// longer holds (after a restart) has its results only: a note, and no picture asked for,
+  /// which would be a 409.
   async reportInversion(s) {
     const running = s.phase === "running";
     this.send({ type: "inversion", id: s.id, status: s.inversion, running });
-    await this.inversionFrame(s.id);
+    this.inversionLive = s.live;
+    this.inversionStatus = s.inversion;
+    if (s.live) await this.inversionFrame(s.id);
+    else if (this.inversion === s.id) this.send({ type: "inversionFrame", section: null, note: RESULTS_ONLY });
     if (s.phase === "failed" || s.phase === "interrupted") this.fail("invert", s.error ?? s.phase);
     return running;
   }
 
-  /// A picture of inversion `id`, unless another has replaced it meanwhile.
+  /// A picture of inversion `id`, unless another has replaced it meanwhile. The gradient,
+  /// before the inversion has one for the parameter (its traces still being made, or a
+  /// parameter it doesn't invert), isn't asked for: the server would refuse it (400), an
+  /// error in the console every second the inversion is followed; the note says what its
+  /// refusal and the browser's solver say.
   async inversionFrame(id) {
     const v = this.inversionView;
+    const s = this.inversionStatus;
+    if (v.show === "descent" && !(s?.unknowns != null && s.parameters?.includes(v.parameter))) {
+      if (this.inversion === id) this.send({ type: "inversionFrame", section: null, note: `there is no gradient for ${v.parameter} (yet)` });
+      return;
+    }
     const query = new URLSearchParams({ parameter: v.parameter, show: v.show, plane: v.plane, index: v.index, gain: v.gain, map: v.map });
     try {
       const response = await call("GET", run(id, `/model?${query}`));
@@ -473,11 +604,18 @@ export class RemoteSolver {
   async report(s, { request, run: of = this.id, mark } = {}) {
     const current = () => (mark === undefined ? !this.stopped && this.id === of : this.fresh(of, mark));
     if (!current()) return true;
-    if (s.live || !this.live) await this.frame(s, current, of);
+    // Started by anyone (another page, the command line), the run is no longer this page's to
+    // forget.
+    this.unstarted &&= !s.started;
+    // Its progress at least: with nothing to draw (live pictures off, or a run whose wavefield
+    // the server no longer holds), nothing else.
+    await this.frame(s, current, of);
     if (!current()) return true;
     const running = s.phase === "running";
     this.send({ type: "state", running, done: s.phase === "done", ...(request === undefined ? {} : { id: request }) });
-    if (s.phase === "failed" || s.phase === "interrupted") this.fail("run", s.error ?? s.phase);
+    // One a restart interrupted before anyone started it never ran, so nothing stopped: it
+    // reads as not started, as the list says, and Run sets it up again (`answer`).
+    if (s.phase === "failed" || (s.phase === "interrupted" && s.started)) this.fail("run", s.error ?? s.phase);
     return running;
   }
 
@@ -486,8 +624,10 @@ export class RemoteSolver {
   /// last frame didn't show and the gather's traces (protocol.js's Frame), of run `of`, while
   /// `current()`: checked after every request,
   /// so a frame of a run replaced meanwhile, or of a status since out of date, isn't sent. The
-  /// requests go one at a time: a burst of new connections can stall tiny_http (AGENTS.md),
-  /// and so do frames, each after the one before.
+  /// requests go one at a time, chosen while a burst of new connections could stall
+  /// `vibe-rations serve`, before its pool was fixed (AGENTS.md, "Remote runs"); asking at once
+  /// would gain little, as the server draws them one at a time under the run's lock, and a
+  /// frame of a run replaced stops after one request. So do frames, each after the one before.
   frame(s, current, of = this.id) {
     const turn = this.frames.then(() => this.drawFrame(s, current, of));
     this.frames = turn.catch(() => {});
@@ -496,7 +636,7 @@ export class RemoteSolver {
 
   async drawFrame(s, current, of) {
     const progress = { type: "frame", step: s.step, totalSteps: s.total_steps, time: s.time, speed: s.speed };
-    if (!this.live) return current() && this.send({ ...progress, section: null, slices: null, volume: null, underlays: [], gather: null });
+    if (!this.live || !s.live) return current() && this.send({ ...progress, section: null, slices: null, volume: null, underlays: [], gather: null });
     const { field, plane, index, at, show, gather: component } = this.view;
     const v = { field, plane, index, at: [...at], show, gather: component };
     const sections = [];
@@ -568,6 +708,10 @@ export class RemoteSolver {
   }
 }
 
+/// The note for an inversion the server no longer holds.
+const RESULTS_ONLY =
+  "Results only: the server no longer holds this inversion, so there is nothing to draw. Model (.npy) takes its model as it last wrote it.";
+
 /// A response's body as little-endian 32-bit floats.
 /// A volume of |v| from a server at most this many blocks, 80³: half a MiB a frame, which
 /// may come through a tunnel.
@@ -587,18 +731,85 @@ async function bitmap(response) {
   return { width: image.width, height: image.height, bitmap: image };
 }
 
-/// The server that served this page, if it is `vibe-rations serve`: { threads, available, … }.
-export async function findServer() {
+/// Whether `vibe-rations serve` served this page, as `mode.json` beside it says: the page's build
+/// writes `{"server": false}` for a static host, and the run server answers `{"server": true}`
+/// itself. Any other answer (none, an error, something else) is a static host, and nothing is
+/// said of it: only a run server is asked anything under /api/, which a static host would
+/// answer 404, an error in the console on every visit. Beside the page, like its other files,
+/// so a static host may serve it under a path of its own; the run server serves it at /.
+/// Revalidated whatever the host says: one address may serve the static page one day and a
+/// run server the next (localhost:8088, `just serve` and the solver's image).
+export async function served(get = fetch) {
   try {
-    const response = await fetch("/api/info");
+    const response = await get("mode.json", { cache: "no-cache" });
+    if (!response.ok) return false;
+    return (await response.json())?.server === true;
+  } catch {
+    return false;
+  }
+}
+
+/// What the run server says of itself and its machine (GET /api/info): { threads, available,
+/// machine, gpus, speeds, … }; null if it doesn't answer.
+export async function serverInfo(get = fetch) {
+  try {
+    const response = await get("/api/info");
     return response.ok ? await response.json() : null;
   } catch {
     return null;
   }
 }
 
+/// The server that served this page, if it is `vibe-rations serve`: what it says of itself
+/// (serverInfo), or null for a static host, which is asked nothing more than `mode.json`.
+export async function findServer(get = fetch) {
+  return (await served(get)) ? serverInfo(get) : null;
+}
+
 /// The runs on that server, newest first.
 export const listRuns = () => json("GET", "/api/runs");
+
+/// The files run `id` has written, [{path, bytes}], and where each is fetched from.
+export const listOutputs = (id) => json("GET", run(id, "/outputs"));
+export const outputUrl = (id, path) => run(id, `/outputs/${path.split("/").map(encodeURIComponent).join("/")}`);
+
+/// The phases a run goes no further from: what it has then is what it keeps.
+export const ENDED = new Set(["done", "failed", "interrupted"]);
+
+/// Whether run `s` (a status) was interrupted by a restart of the server before anyone started
+/// it: it never ran, has no results or files, and can't be run, so the page treats it as a
+/// configuration not started (`runLabel`), which Run sets up again.
+const interruptedUnstarted = (s) => s.phase === "interrupted" && !s.started;
+
+/// Run `r` (a status) in words, for the list of the server's runs: its name, "FWI" if an
+/// inversion (the tab's name), how far it is, and "results only" once the server no longer holds
+/// the wavefield of a run done or failed (an interrupted run never holds it, which its word
+/// says; one interrupted before anyone started it has no results, and is "not started" as
+/// before). The name is cut short (…) where the words would be wider than `room` by `width` (a
+/// canvas's measureText in the list's font), so that the rest stays in view. The words beside
+/// a name cut to three letters fit the narrowest list, a laptop's sidebar, 248 px in DejaVu
+/// Sans: with "inversion", and "results only" after "interrupted", some didn't (303 px).
+export function runLabel(r, room = Infinity, width = (text) => text.length) {
+  const share = `${r.total_steps ? Math.floor((100 * r.step) / r.total_steps) : 0}%`;
+  const phase =
+    {
+      running: `running, ${share}`,
+      // Set up to be shown and never run, or run and paused.
+      paused: r.started ? `paused, ${share}` : "not started",
+      created: "being set up",
+      // Stopped by a restart of the server: a run never started has nothing to show for it,
+      // results or files, and is as it was.
+      interrupted: r.started ? "interrupted" : "not started",
+    }[r.phase] ?? r.phase;
+  const resultsOnly = (r.phase === "done" || r.phase === "failed") && !r.live;
+  const rest = [r.kind === "inversion" ? "FWI" : null, phase, resultsOnly ? "results only" : null]
+    .filter(Boolean)
+    .join(" · ");
+  const whole = r.name.replace(/\.toml$/, "");
+  let label = `${whole} · ${rest}`;
+  for (let keep = whole.length - 1; keep >= 3 && width(label) > room; keep--) label = `${whole.slice(0, keep)}… · ${rest}`;
+  return label;
+}
 
 /// An Underlay from the server's `/underlay` answer, `all` its floats: the shade, then vp, vs
 /// and ρ, each width × height; a server from before vs and ρ were sent answers the first two,

@@ -205,10 +205,23 @@ The configuration's TOML is the whole story, and four tabs work on it:
   each place it could run: this browser (a forward run, as the page sets it up), the page's
   run server, the machine chosen, and the GPU chosen with what the way chosen holds on it
   (a forward run's wavefield, a gradient's forward and adjoint runs, an inversion's gradient
-  a shot at a time); red where it doesn't fit), **Time** (a range on the machine chosen:
+  a shot at a time; on the run server that served the page, its own card, and none where it
+  has none); red where it doesn't fit), **Time** (a range on the machine chosen:
   a workstation CPU, the dev container, an Apple-silicon laptop, a consumer GPU through CUDA
-  or OpenCL, an Apple-silicon laptop's GPU through OpenCL, or this browser at the speed its
-  own 3D runs reached, kept per thread count; a gradient on a GPU taking 5.0–6.1 of its
+  or OpenCL, an Apple-silicon laptop's GPU through OpenCL, this browser at the speed its
+  own 3D runs reached, kept per thread count, or, on a page a run server served, that
+  server's own CPU and each of its GPUs, named short ("Run server, Xeon E5-1650 v3",
+  "Run server, GTX 1080"), with its threads and memory, at the speeds its 3D runs of the
+  way chosen reached at their order (a 2D run's, its rows too short to keep threads busy,
+  times nothing), the slowest to the fastest of the latest (`GET /api/info`,
+  "Remote runs" below; a gradient's from forward runs until one has finished), or, before
+  any has, "not timed" and timed as the nearest profile is, which the time says in words;
+  or a machine measured elsewhere: **Import run.json…** takes the speed a run's `run.json`,
+  `gradient.json` or `inversion.json` records, at its order, on its threads and loops or
+  its GPU, as a machine of its own, "Measured (run.json, 4 threads)", chosen at once and
+  kept in the browser until **Forget it**; a file that isn't a run's (one cut short),
+  records no speed (an older version's, 0 Mcell/s) or is a 2D run's is refused, saying why;
+  a gradient on a GPU taking 5.0–6.1 of its
   forward runs' time, as the research log measured, and `invert --gpu --cpu` giving the CPU
   its share of the shots at its measured 4 times slower) and **Disk** (what
   the way chosen writes: a forward run's files, once or per shot, with a gradient's three
@@ -218,7 +231,8 @@ The configuration's TOML is the whole story, and four tabs work on it:
   (this computer, a Mac natively under `caffeinate -i`, the dev container, a run server,
   over SSH in `tmux`) and the GPU (none, any, NVIDIA's through CUDA, any through OpenCL:
   `--gpu`, `--gpu=cuda`, `--gpu=opencl`, on forward runs, gradients and inversions alike,
-  and for an inversion the CPU taking shots beside it, `invert --gpu --cpu`), and it lists
+  and for an inversion the CPU taking shots beside it, `invert --gpu --cpu`; on the run
+  server that served the page, only those its drivers list), and it lists
   the steps, grouped prepare, plan, run, follow and fetch, each with a Copy button and its
   warnings (more memory than the machine or the GPU has, a gradient rebuilt backwards
   stepping on the CPU since the GPU replays checkpoints, a Mac's GPU taking forward runs
@@ -278,11 +292,14 @@ updates: seconds even on one thread.
 An example may take its model from `.npy` files (`[model.files]`): `web/build.sh` copies them
 next to it, and the page fetches them, so the browser, which has no files, gets them as the
 command line would. An example whose files aren't there is left out of the build: the
-Marmousi2 ones until `just in marmousi2` has made theirs. Served by `vibe-rations serve`, the
-page uploads them to the server with the configuration.
+Marmousi2 ones until `just in marmousi2` has made theirs, which both images' builds make for
+themselves ("Marmousi2"). Served by `vibe-rations serve`, the page uploads them to the server
+with the configuration.
 
 **Hosting.** `web/Containerfile` builds a 4 MB image: static-web-server, non-root, read-only
-root filesystem, with the headers above (`web/sws.toml`). GitHub Actions publish it to
+root filesystem, with the headers above (`web/sws.toml`). Every file is revalidated on each
+load (`no-cache`), `mode.json` too, so the page asks again whether a run server served it:
+one address can serve the static page one day and a run server the next. GitHub Actions publish it to
 `ghcr.io/vehagn/vibe-rations-web` for amd64 and arm64 (`.github/workflows/publish.yaml`):
 tagged `latest`, `main` and `sha-<commit>` on every push to `main`, and `v<version>` for a
 release (see "Getting started"). `deploy/kubernetes/` has a Kustomization with a
@@ -354,7 +371,16 @@ In the output directory:
   "Numerics"); snapshots are not.
 - `receivers.csv`: the receivers' positions
 - `*_gather.png`: one column per receiver, each trace scaled to its own peak
-- `run.json`: the run's settings, time step, accuracy figures and warnings
+- `run.json`: the run's settings, time step, accuracy figures and warnings, and how fast it
+  went: `setup_seconds` (setting it up: the model read, the material, the layers),
+  `wall_seconds` (stepping, from the first step to the last, snapshots included, as the
+  progress line times it), `cell_updates` (the grid's nodes, `points`, times the steps),
+  `forward_runs` (1), `mcells_per_second` (the cell updates of `forward_runs` runs a second
+  of `wall_seconds`, in millions: the progress line's last figure, and what the Plan tab's
+  machine profiles hold, at the run's `order`), `threads`, `kernels` and `finished`
+  (seconds since 1970). A run on the server records its stepping alone, not its pauses, and
+  the server lists its speed among its machine's ("Remote runs", "The machine"); the page's
+  Plan tab imports it to time runs by (**Import run.json…**, "Web app")
 - `snapshots/`: sections as PNG (blue negative, red positive, colour $\propto \sqrt{|u|}$,
   over the model in grey with the absorbing layers darker) or `.npy`
 
@@ -372,8 +398,28 @@ the L2 misfit, `--balance` weighting each component by its observed energy, and 
   files; approximate inside the absorbing layers
 - `gradient.json`: the misfit, the component weights, the checkpoint interval, the most
   memory the run held (with the observed traces: what `memory --gradient` works out
-  beforehand), and how many receivers sit next to the layers (which makes the gradient
-  approximate: move them further in, as many nodes as the stencil reaches, four at order 8)
+  beforehand), how many receivers sit next to the layers (which makes the gradient
+  approximate: move them further in, as many nodes as the stencil reaches, four at order 8),
+  and how fast it went, as `run.json` says it (below)
+
+**Speeds of gradients and inversions.** `gradient.json` and `inversion.json` record their
+speed as a forward run's, so that it reads as a machine's speed does in the Plan tab: the
+work counted in forward runs as the planner counts it (`forward_runs`), a forward run's cell
+updates (`cell_updates`), their time (`wall_seconds`), and `mcells_per_second` = `forward_runs`
+× `cell_updates` / `wall_seconds`, in millions, at `order`, with `setup_seconds`, `points`,
+`threads`, `kernels`, `device` (none on the CPU) and `finished` beside them. A gradient counts
+as the middle of the planner's range for it: 4.75 forward runs on a CPU (4.5–5.0), 5.55 on a
+GPU (5.0–6.1), times 1.16 rebuilt from the band (`--reconstruct`) or 1.25 inside a surface;
+its time is the whole gradient, from the first forward step to the gradient made, a GPU's
+opening included (as the planner's figures were measured), not the set-up or the outputs.
+An inversion counts its runs as they happen: a forward run for each shot of each line-search
+trial and for each of the receivers' runs (`receiver_runs`), a gradient for each shot at
+each stage's start and after each step, and for each probe (`hessian_probes`); its time is
+its runs' own, each run's set-up included, not its pauses on a server nor the observed
+traces it makes there. A machine profile at the speed recorded puts the planner's range for
+the same run evenly around the time it took: the planner adds a run's and a gradient's
+set-up besides, and an inversion timed by inversions' speeds has its runs' set-up in the
+speed already, so it adds none then.
 
 The misfit is of the traces as `run` writes them, free of leapfrog's time error by default;
 the gradient takes it back through the transform's transpose. Give the observed and the
@@ -390,7 +436,8 @@ just gradient guess.toml out/observed --balance --out out/gradient
 traces are in `<observed>/shot-NNN/` as `run --shots` writes them (or `<observed>/` itself for
 one source). After every iteration it writes the model, `vp.npy`, `vs.npy` and `rho.npy`
 (shape (nz, ny, nx), ready for `[model.files]`), and `inversion.json`: the settings and each
-iteration's misfit, step and largest change, and the most memory it has held. The time step,
+iteration's misfit, step and largest change, the most memory it has held, and how fast its
+runs went so far ("Speeds of gradients and inversions", above). The time step,
 the layers' damping and the optimised coefficients' band (`optimised_for`) are held at the
 starting model's, so give the observed run the same `[time] dt` (and `pml_vp_max`, and
 `optimised_for` too if the observed traces should come from the same operator); `invert`
@@ -742,6 +789,7 @@ would:
 ```bash
 vibe-rations run examples/layered.toml --remote me@bigbox
 vibe-rations remote me@bigbox list
+vibe-rations remote me@bigbox info       # its machine, GPUs and recent speeds
 vibe-rations remote me@bigbox attach layered-1795184607-3f2a
 vibe-rations remote me@bigbox cancel layered-1795184607-3f2a
 ```
@@ -760,7 +808,9 @@ vibe-rations remote me@bigbox fetch big-1795190000-1a2b     # its results, once 
 
 The destination can be anything `ssh` accepts, or a URL (`--remote http://localhost:8089`)
 for a tunnel opened another way. In the dev container, which has no SSH keys, open the tunnel on the
-host (`just tunnel me@bigbox`) and use `--remote http://host.docker.internal:8089`.
+host (`just tunnel me@bigbox`) and use `--remote http://host.docker.internal:8089` (the solver
+image's server answers that name; one started otherwise needs `--allow-host
+host.docker.internal`).
 
 **Web page.** The server also serves the page:
 
@@ -768,14 +818,37 @@ host (`just tunnel me@bigbox`) and use `--remote http://host.docker.internal:808
 just tunnel me@bigbox     # ssh -N -L 8089:127.0.0.1:8088 me@bigbox
 ```
 
-and open http://localhost:8089. **Compute** chooses between the server and this browser;
-**Runs** lists the server's runs to attach to, including ones started from the command line.
-With the server chosen, the FWI tab's inversions run there too, each a run of its own that
+and open http://localhost:8089. The page knows a run server served it from `mode.json`,
+which the server answers itself (`{"server": true}`, never kept), whatever its page's files
+hold; a static host serves the `{"server": false}` the page's build writes, and the page asks
+it nothing more. The page and the server are built together (the solver's image), so they
+agree. It is the hosted page, built the same way, with the same examples, Marmousi2's
+included: the image's build fetches Marmousi2 (467 MB, which a build cache keeps) and makes
+their model files as the page's image does, and fails if it can't. **Compute** chooses
+between the server and this browser;
+**Runs** lists the server's runs to attach to, including ones started from the command line,
+each in a few words: its name, "FWI" for an inversion, and where it is ("not started",
+"running, 40%", "paused, 40%", "done", "failed", "interrupted" by a restart, or still "not
+started" if a restart interrupted it before it started, as it has no results), with "results
+only" for a run done or failed whose wavefield the server no longer holds (after a restart,
+or once it made room for another run);
+a name too long for the list is cut short. The list shows the run the page is on. Attached to
+a finished run, the page shows its numbers, its pictures while the server still holds them,
+and its output files to download (the traces too); **Delete this run…** deletes it from the
+server, results and all, once you confirm. With the server chosen, the FWI tab's inversions run there too, each a run of its own that
 outlasts the page; attaching to one brings back its start, true model, misfits and pictures,
 and `vibe-rations remote … attach|fetch` fetch its model and `inversion.json` like `invert`'s.
 A run started from the page, named after the Plan tab's file, keeps going when the page is
-closed; when the connection drops, the page says "Reconnecting…" and picks the run up again
-once the server answers. The memory line shows what the run needs there, planned on the
+closed, and so does one started and then paused; the run the page sets up to show a
+configuration, never started, goes with the page: closing it, or setting another
+configuration up, has the server forget that run (and only if nobody has started it); a page
+the browser brings back (its back-forward cache) sets it up again, and so does Run once the
+server has forgotten it after an hour without a word about it, or once a restart of the
+server has interrupted it (it is then forgotten), which then runs it. Run does the same on
+another page's run that a restart interrupted before it started, attached from the list,
+leaving that run to its page. When
+the connection drops, the page says "Reconnecting…" and picks the run up again once the
+server answers. The memory line shows what the run needs there, planned on the
 page (model files included), against what the server has available. Turning **Live pictures** off leaves progress only: the page asks
 for the run's status every 2 s instead of a section and a gather five times a second, which
 matters over a slow link; in the browser, the solver stops drawing. A page in a tab that
@@ -797,10 +870,76 @@ live pictures off or closed. A headless run draws no pictures and steps in chunk
 4.9-million-node run took 18.7–19.6 s headless and 21.3–22.1 s watched with pictures five
 times a second: about 12% less time, and next to nothing over the network.
 
+**Runs nobody asks about** are forgotten, which is deleting them, counted from the last
+request about each (its status, pictures, files, a pause…; the list of runs doesn't count):
+a run never started (created, or set up paused and never resumed, as the page sets one up
+to show it) after an hour, and a run started and then paused after a day. A running run is
+never forgotten, and a finished one (done or failed) is kept until deleted, so a long run
+outlasts the page or the command line that started it. `vibe-rations serve
+--forget-unstarted SECONDS --forget-paused SECONDS` sets the two times. They are counted on
+the server's monotonic clock, so a step of the system clock (NTP correcting it, a virtual
+machine restored) forgets nothing. The time a run was last asked about is kept with it, so
+a restart doesn't start it again (one in the future counts as just now); a run the restart
+interrupts is forgotten as a run never started if it never was, and kept as a failed run is
+if it was. Each run's status says whether it `started` and when it was last asked about
+(`seen`, in seconds since 1970). A client that set a run up and leaves without starting it
+can forget it at once: `POST /api/runs/ID/forget` deletes a run never started, as `DELETE`
+does, and answers 409 for a started one, which it keeps. The page sends it as it goes
+(`pagehide`, with fetch's `keepalive`) for the run it set up and never started.
+
+**The machine.** `GET /api/info` describes the server's machine, for planning runs for it:
+besides the version, the solver's threads and the memory available to a run, `machine` has
+its CPU as the system names it (`/proc/cpuinfo`'s model name, or on ARM the board's or the
+CPU's implementer and part; macOS's `machdep.cpu.brand_string`), its physical cores where
+the system says, its logical threads, its memory in all (`MemTotal`, `hw.memsize`) and the
+update loops a run steps with (`kernels`: `avx2`, `plain` or `fma`). `gpus` lists its GPUs,
+each with its driver (`kind`: `cuda` or `opencl`, a card both offer listed under each), name,
+memory, memory free where the driver tells it (CUDA's, with when it was asked, `checked`)
+and whether it computes in double precision (`doubles`), which a gradient on a GPU needs.
+The drivers are asked once, in the background as the server starts, since loading one can
+take seconds, each in a process of its own (`vibe-rations gpus`, hidden), so that a broken
+driver that crashes ends that process and not the server, and one that hangs keeps the
+other from being asked no more: until they have answered, `gpu_search.finished` is false, and then
+`gpu_search` says what each found (`gpus`, `no_driver`, `no_gpu`, or `failed`, the server's
+log saying why). CUDA's free memory is asked again, in the background, when a request finds
+it more than a minute old: asking takes a context on each card, too much for every request,
+and a context held would keep its memory from runs. `speeds` lists how fast the runs it
+finished went, newest first, at most five of each kind (`run` or `inversion`) on each
+device (`cpu`, or a GPU as `cuda: NAME`), of 2D runs and of 3D ones: each with what its `run.json` or
+`inversion.json` recorded (`mcells_per_second`, a forward run's Mcell/s as the Plan tab's
+machine profiles hold it, with `wall_seconds`, `forward_runs` and `cell_updates`, of which it
+is made), its `order`, `points`, `threads`, `kernels` and when it `finished`. They are kept
+in the data directory (`speeds.json`), so they outlast a restart and the runs, deleted or
+not; a server that lost the file finds them again in its finished runs' outputs. `vibe-rations
+remote me@bigbox info` says all of it in words. Nothing in the answer names the machine,
+anyone on it, or a path.
+
+**Other sites' pages.** A page open in your browser can send requests to the server through
+your tunnel too: a POST of plain text, say, which the browser sends anywhere without asking
+the server first (the Fetch standard's "simple" requests), so that the page can create, start
+or forget runs without seeing the answer (cross-site request forgery; Barth, Jackson and
+Mitchell 2008); or, from a name of its own that its owner then points at 127.0.0.1, read every
+answer, results and model files included, which the browser takes for the page's own (DNS
+rebinding; Jackson et al. 2009). So the server answers only requests addressed to a name it is
+reached by, as the browser writes it in the request's Host header (RFC 9110): `localhost` and
+names under it, loopback addresses (`127.0.0.1`, `[::1]`) and the address it listens on, at
+any port; another name gets a 403, and a Host that isn't one, or two of them, a 400 (RFC 9112). And it takes a
+request that changes something (any but GET and HEAD) only from its own page or from a program:
+one whose Origin header, which browsers send with every such request, names another page, or
+`null` (as a page over https or without a referrer sends), gets a 403. The command line, curl
+and the page served by the server itself are answered as before. A name to reach it by besides
+those is given with `vibe-rations serve --allow-host NAME` (once for each), and is only as
+safe as the DNS that answers for it: the solver image gives `host.docker.internal`, the dev
+container's way to a tunnel on its host. Not a proxy serving the page over https: the changes
+its page asks for carry an https Origin, which is not the server's own, and are refused. This keeps other pages out, not people: it is no authentication, and anything
+else that can open a connection to the port can do anything there, so the server still listens
+on localhost only, behind SSH.
+
 **The API** is plain HTTP and JSON (listed in `src/server.rs`): create a run from a
-configuration, upload its model files, start, pause, resume or delete it, read its status,
-draw sections and gathers as PNG (in a colour map, `?map=classic`, `dark` or `grey`) or send
-their values as raw little-endian 32-bit floats for a client to colour (`?format=f32`, the
+configuration, upload its model files, start, pause, resume, forget or delete it (pausing a
+paused run, or resuming a running one, answers its status and changes nothing), read its
+status, draw sections and gathers as PNG (in a colour map, `?map=classic`, `dark` or `grey`)
+or send their values as raw little-endian 32-bit floats for a client to colour (`?format=f32`, the
 shape in `X-Width` and `X-Height` or `X-Receivers`, `X-Samples` and `X-Recorded`; a gather's
 from sample `from` on, so a client following the run fetches only what is new; the model
 under a section from `/underlay`), and fetch its traces and outputs. An inversion is a run
@@ -809,7 +948,10 @@ observed traces, the start, an iteration), pauses between units, and draws its m
 update and gradient as PNG. Each run keeps its
 configuration, model files, status and outputs in a directory of its own under the server's
 `--data`; after a restart, finished runs' results are still there, and runs that were in
-progress are marked interrupted.
+progress are marked interrupted, at about the step they had reached (a running run's is
+saved every 5 s). A status written by a server from before runs were
+forgotten reads as started if the run finished, was running, or took a step, and as last
+asked about when the new server loads it, so an upgrade forgets nothing at once.
 
 ## Marmousi2
 
@@ -824,7 +966,8 @@ just in marmousi2                                 # once
 just in run examples/marmousi2/marmousi2.toml     # about a minute
 ```
 
-Three of them run in the web page too, which the image build includes them in:
+Three of them run in the web page too, and both images' pages have them (the hosted page's
+and the solver's, whose builds fetch and convert Marmousi2 themselves):
 `examples/marmousi2-50m.toml`, the whole section decimated to 50 m (1 M nodes, 15 s on ten
 threads of an M1 Max), `examples/marmousi2-central.toml`, its central 6 km at 25 m (21 s),
 and `examples/marmousi2-2d.toml`, the same part in 2D (34 k nodes, a few seconds on the

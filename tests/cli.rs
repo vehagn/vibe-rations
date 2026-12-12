@@ -362,7 +362,51 @@ fn run_writes_traces_gathers_snapshots_and_settings() {
         serde_json::from_str(&fs::read_to_string(out_dir.join("run.json")).unwrap()).unwrap();
     assert_eq!(info["receivers"], 4);
     assert_eq!(info["points"], serde_json::json!([24, 24, 20]));
+    // How fast it went: one forward run of every node at every step.
+    let steps = info["steps"].as_u64().unwrap();
+    records_its_speed(&info, 24 * 24 * 20 * steps, 1.0);
+    assert_eq!(info["order"], 8);
+    assert_eq!(
+        info["kernels"],
+        vibe_rations::simd::Kernels::chosen().name()
+    );
     fs::remove_dir_all(dir).unwrap();
+}
+
+/// What `run.json` measures, which differs from run to run.
+const MEASURED: [&str; 4] = [
+    "setup_seconds",
+    "wall_seconds",
+    "mcells_per_second",
+    "finished",
+];
+
+/// That `info` (run.json, gradient.json or inversion.json) records its speed for `runs`
+/// forward runs of `cells` cell updates each: measured, and consistent with its time.
+fn records_its_speed(info: &serde_json::Value, cells: u64, runs: f64) {
+    for measured in MEASURED {
+        assert!(info[measured].as_f64().unwrap() > 0.0, "{measured}: {info}");
+    }
+    assert_eq!(info["cell_updates"], cells, "{info}");
+    assert_eq!(info["forward_runs"], runs, "{info}");
+    assert!(info["threads"].as_u64().unwrap() >= 1, "{info}");
+    let wall = info["wall_seconds"].as_f64().unwrap();
+    let speed = info["mcells_per_second"].as_f64().unwrap();
+    let expected = runs * cells as f64 / wall / 1e6;
+    assert!((speed - expected).abs() <= 1e-9 * expected, "{info}");
+    // Recorded as it was written, within the last hour.
+    let now = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap()
+        .as_secs();
+    let finished = info["finished"].as_u64().unwrap();
+    assert!(finished <= now && finished + 3600 > now, "{info}");
+}
+
+/// The steps of the run whose run.json is at `path`.
+fn steps_of(path: &Path) -> u64 {
+    let info: serde_json::Value = serde_json::from_slice(&fs::read(path).unwrap()).unwrap();
+    info["steps"].as_u64().unwrap()
 }
 
 /// Every file under `dir`, by its path from there.
@@ -414,10 +458,14 @@ fn run_on_a_gpu_writes_what_run_writes_or_says_what_is_missing() {
                 fs::read(gpu.join(&file)).unwrap(),
             );
             if file.ends_with("run.json") {
-                // The same but for the device that stepped it.
+                // The same but for the device that stepped it and the times measured.
                 let mut a: serde_json::Value = serde_json::from_slice(&a).unwrap();
-                let b: serde_json::Value = serde_json::from_slice(&b).unwrap();
+                let mut b: serde_json::Value = serde_json::from_slice(&b).unwrap();
                 assert!(a.get("device").is_none());
+                for measured in MEASURED {
+                    assert!(b[measured].as_f64().unwrap() > 0.0, "{measured}: {b}");
+                    a[measured] = b[measured].take();
+                }
                 a["device"] = b["device"].clone();
                 let device = b["device"].as_str().unwrap();
                 assert!(device.contains("CUDA") || device.contains("OpenCL"), "{b}");
@@ -585,6 +633,9 @@ fn run_fires_shots_one_at_a_time() {
         let sources = info["sources"].as_array().unwrap();
         assert_eq!(sources.len(), 1, "{shot}");
         assert_eq!(sources[0]["position"], serde_json::json!(at), "{shot}");
+        // Each shot is a run of its own, and so is its speed.
+        let steps = info["steps"].as_u64().unwrap();
+        records_its_speed(&info, 24 * 24 * 20 * steps, 1.0);
     }
     assert!(!out_dir.join("shot-002").exists());
     fs::remove_dir_all(dir).unwrap();
@@ -641,6 +692,18 @@ fn gradient_writes_one_array_per_parameter() {
     // TINY's receivers are clear of the layers.
     assert_eq!(info["receivers_next_to_layers"], 0, "vz is read along z");
     assert!(info["strategy"]["checkpoints"]["every"].is_u64(), "{info}");
+    // How fast it went, counted in forward runs as the planner counts a gradient.
+    let checkpoints = vibe_rations::gradient::Strategy::default();
+    let cells = 24 * 24 * 20 * steps_of(&grad.join("run.json"));
+    let runs = vibe_rations::speed::gradient_runs(false, &checkpoints);
+    records_its_speed(&info, cells, runs);
+    assert!(info["setup_seconds"].as_f64().unwrap() > 0.0, "{info}");
+    assert_eq!(info["order"], 8, "{info}");
+    assert_eq!(info["points"], serde_json::json!([24, 24, 20]), "{info}");
+    assert!(
+        info["kernels"].is_string() && info["device"].is_null(),
+        "{info}"
+    );
     // Rebuilding the forward wavefield backwards instead: the same misfit.
     let rebuilt = dir.join("rebuilt");
     let out = vibe(&[
@@ -661,6 +724,8 @@ fn gradient_writes_one_array_per_parameter() {
         serde_json::from_str(&fs::read_to_string(rebuilt.join("gradient.json")).unwrap()).unwrap();
     assert_eq!(again["misfit"], info["misfit"]);
     assert_eq!(again["strategy"]["reconstruct"]["segment"], 7, "{again}");
+    // Which the planner times at REBUILT times a gradient that replays checkpoints.
+    records_its_speed(&again, cells, runs * vibe_rations::speed::REBUILT);
     // The observed traces must be there, sampled as the receivers record.
     fs::write(&guess, TINY.replace("vp = 2000.0", "vp = 2100.0")).unwrap();
     let out = args(&observed);
@@ -747,6 +812,17 @@ fn invert_writes_the_model_and_its_history() {
     );
     assert!(now < start, "{now} vs {start}");
     assert!(info["memory_bytes"].as_u64().unwrap() > 0, "{info}");
+    // How fast its runs went, in forward runs: the line search's trials, a forward run per
+    // shot each, and a gradient per shot at the start and after the step, rebuilding the
+    // forward wavefield (the default).
+    let trials = iterations[0]["trials"].as_u64().unwrap() as f64;
+    let rebuilt = vibe_rations::gradient::Strategy::Reconstruct { segment: None };
+    let gradient = vibe_rations::speed::gradient_runs(false, &rebuilt);
+    let cells = 24 * 24 * 20 * steps_of(&observed.join("shot-000/run.json"));
+    records_its_speed(&info, cells, 2.0 * trials + 4.0 * gradient);
+    assert!(info["setup_seconds"].as_f64().unwrap() > 0.0, "{info}");
+    assert_eq!(info["order"], 8, "{info}");
+    assert_eq!(info["points"], serde_json::json!([24, 24, 20]), "{info}");
 
     // Spread over a second worker in another process (`vibe-rations worker`), each taking a
     // shot: the model the same bit for bit as on one, both replaying checkpoints.

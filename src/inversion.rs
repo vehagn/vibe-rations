@@ -21,8 +21,9 @@
 
 use std::collections::VecDeque;
 use std::path::Path;
-use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::{Arc, Mutex, PoisonError};
+use std::time::Instant;
 
 use anyhow::{Context, Result, bail, ensure};
 use serde::Serialize;
@@ -37,8 +38,10 @@ use crate::misfit::{Measure, Misfit};
 use crate::model::Model;
 use crate::npy;
 use crate::shots::{Pace, ShotGradient, Worker, spread};
+use crate::simd::Kernels;
 use crate::simulation::{Simulation, stable_dt, timing};
 use crate::solver::Solver;
+use crate::speed::{self, Speed};
 
 /// The limited-memory BFGS approximation of the inverse Hessian: the last few changes of the
 /// unknowns (s) and of the gradient (y).
@@ -603,6 +606,27 @@ pub struct Inversion {
     generation: AtomicU64,
     /// How long each worker took over its last shot, to share the next ones by.
     pace: Pace,
+    /// Its runs so far and the time they took, for its speed (`inversion.json`).
+    work: Mutex<Work>,
+    /// What its speed is read with: the seconds it took to set up before its first runs, a
+    /// forward run's cell updates, and its runs' stencil order, grid and update loops.
+    setup_seconds: Option<f64>,
+    cell_updates: u64,
+    order: usize,
+    points: [usize; 3],
+    kernels: Kernels,
+}
+
+/// An inversion's runs so far, and the seconds they took, each run's set-up included (none
+/// without a clock, WebAssembly): its own runs', not the time between them, which a run
+/// server's inversion may spend paused.
+#[derive(Default)]
+struct Work {
+    forward: usize,
+    gradients: usize,
+    seconds: Option<f64>,
+    /// Other work stepped on the CPU meanwhile ([`Inversion::shared_cpu`]).
+    shared: bool,
 }
 
 /// What [`Inversion::new`] refuses in an `[inversion]` section alone, for a configuration of
@@ -724,6 +748,7 @@ impl Inversion {
         settings: &InversionConfig,
         placement: impl Into<Placement>,
     ) -> Result<Self> {
+        let clock = speed::clock();
         let Placement { compute, others } = placement.into();
         // Open the device once first, so that a machine without one fails before the work.
         let device = match compute {
@@ -757,6 +782,8 @@ impl Inversion {
         // Bounds; vp also below what the time step allows with this operator (with a margin
         // for rounding).
         let vp_limit = 0.999 * stable_dt(&start.grid, 1.0, first.solver.stencil()) / dt;
+        let cell_updates = first.solver.grid().interior_len() as u64 * first.steps as u64;
+        let (order, points, kernels) = (first.info.order, first.info.points, first.info.kernels);
         // Its memory would only add to the first gradient run's.
         drop(first);
         let bounds = bounds(settings, &start, &free, vp_limit)?;
@@ -799,7 +826,14 @@ impl Inversion {
             others,
             generation: AtomicU64::new(0),
             pace: Pace::default(),
+            work: Mutex::new(Work::default()),
+            setup_seconds: None,
+            cell_updates,
+            order,
+            points,
+            kernels,
         };
+        inversion.setup_seconds = speed::since(clock);
         inversion.start_stage()?;
         Ok(inversion)
     }
@@ -981,6 +1015,7 @@ impl Inversion {
 
     /// The misfit of `model`, summed over the shots: a forward run each.
     pub fn misfit_of(&self, model: &Model) -> Result<f64> {
+        let clock = speed::clock();
         let here = Worker::Here(self.compute);
         let generation = self.generation.fetch_add(1, Ordering::Relaxed);
         let mut total = 0.0;
@@ -999,7 +1034,40 @@ impl Inversion {
                 Ok(())
             },
         )?;
+        self.worked(clock, self.shots.len(), 0);
         Ok(total)
+    }
+
+    /// Counts `forward` forward runs and `gradients` gradient runs done since `clock`.
+    fn worked(&self, clock: Option<Instant>, forward: usize, gradients: usize) {
+        let mut work = self.work.lock().unwrap_or_else(PoisonError::into_inner);
+        work.forward += forward;
+        work.gradients += gradients;
+        if let Some(seconds) = speed::since(clock) {
+            *work.seconds.get_or_insert(0.0) += seconds;
+        }
+    }
+
+    /// How fast its runs went so far, once there is a clock to say: their time and their
+    /// work in forward runs, a gradient counted as [`speed::gradient_runs`] says for where
+    /// the inversion's own runs step. Spread over workers, it is all of theirs together.
+    pub fn speed(&self) -> Option<Speed> {
+        let work = self.work.lock().unwrap_or_else(PoisonError::into_inner);
+        let gradient = speed::gradient_runs(self.device.is_some(), &self.strategy());
+        let runs = work.forward as f64 + work.gradients as f64 * gradient;
+        Some(Speed {
+            shared: work.shared,
+            ..Speed::new(work.seconds?, self.cell_updates, runs)
+        })
+    }
+
+    /// Says that other work stepped on the machine's CPU while its runs were timed (a run
+    /// server's other runs), so that its speed says so ([`Speed::shared`]).
+    pub fn shared_cpu(&self) {
+        self.work
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .shared = true;
     }
 
     /// The shots spread over workers since this was last asked: which took which, and how
@@ -1021,6 +1089,7 @@ impl Inversion {
 
     /// [`Inversion::evaluate`], while the caller holds `extra` bytes besides the inversion.
     fn evaluate_holding(&self, model: &Model, extra: usize) -> Result<Evaluation> {
+        let clock = speed::clock();
         let n = model.grid.interior_len();
         let mut total = 0.0;
         let mut sum = [vec![0.0; n], vec![0.0; n], vec![0.0; n]];
@@ -1055,6 +1124,7 @@ impl Inversion {
                 Ok(())
             },
         )?;
+        self.worked(clock, 0, self.shots.len());
         let mut g = Vec::with_capacity(self.x.len());
         for (p, nodes) in &self.free {
             // The sums are of vp, vs and ρ, in the order of `Parameter::ALL`.
@@ -1314,6 +1384,7 @@ impl Inversion {
         probes: usize,
         draw: &mut dyn FnMut() -> f64,
     ) -> Result<(Vec<f64>, usize)> {
+        let clock = speed::clock();
         let n = model.grid.interior_len();
         let mut diagonal = vec![0.0; self.x.len()];
         // Besides the inversion: the diagonal and one probe's sums over the shots.
@@ -1347,6 +1418,7 @@ impl Inversion {
                 offset += nodes.len();
             }
         }
+        self.worked(clock, 0, probes * self.shots.len());
         let sigma = self.settings.hessian_smoothing;
         if sigma > 0.0 {
             // The values, the region's indicator and a row's worth of scratch, on the grid.
@@ -1405,6 +1477,7 @@ impl Inversion {
         sign: &mut dyn FnMut(usize, usize, usize) -> f64,
     ) -> Result<(Vec<f64>, usize)> {
         use crate::receiver::Component;
+        let clock = speed::clock();
         let shot = &self.shots[0];
         let wavelet = shot.config.sources[0].wavelet.wavelet()?;
         let mut weights: Vec<Vec<f64>> = Vec::new();
@@ -1461,6 +1534,7 @@ impl Inversion {
             }
         }
         energy.iter_mut().for_each(|e| *e /= runs.max(1) as f64);
+        self.worked(clock, runs.max(1), 0);
         Ok((energy, peak))
     }
 
@@ -1667,8 +1741,9 @@ impl Inversion {
 
     /// What `invert` writes after each iteration, into `out`: the model as it stands
     /// ([`Model::write`]) and `inversion.json`, with the settings, every stage begun and the
-    /// misfit it started from, every iteration, the most memory held so far, and why the
-    /// inversion stopped early (`stopped`), if it did.
+    /// misfit it started from, every iteration, the most memory held so far, why the
+    /// inversion stopped early (`stopped`), if it did, and how fast its runs went so far
+    /// ([`Inversion::speed`]).
     pub fn write_outputs(&self, out: &Path, stopped: Option<&str>) -> Result<()> {
         std::fs::create_dir_all(out).with_context(|| format!("creating {}", out.display()))?;
         self.model.write(out)?;
@@ -1685,7 +1760,7 @@ impl Inversion {
                 })
             })
             .collect();
-        let summary = serde_json::json!({
+        let mut summary = serde_json::json!({
             "settings": self.settings,
             "unknowns": self.unknowns(),
             "starting_misfit": self.stage_misfits[0],
@@ -1694,7 +1769,14 @@ impl Inversion {
             "memory_bytes": self.memory_bytes,
             "device": self.device,
             "stopped": stopped,
+            "points": self.points,
+            "order": self.order,
+            "kernels": self.kernels,
+            "setup_seconds": self.setup_seconds,
         });
+        if let Some(speed) = self.speed() {
+            speed::merge(&mut summary, &speed);
+        }
         std::fs::write(
             out.join("inversion.json"),
             serde_json::to_string_pretty(&summary)? + "\n",
@@ -2513,6 +2595,29 @@ mod tests {
             &settings,
             Compute::Cpu,
         )
+    }
+
+    /// An inversion counts its runs in forward runs as the planner does, a gradient as
+    /// `speed::gradient_runs`: the preconditioner's runs at the start (the receivers' forward
+    /// runs, or a gradient run per probe and shot), the start's gradient per shot, and each
+    /// forward run of the line search.
+    #[test]
+    fn counts_its_runs_in_forward_runs() {
+        let cfg = survey(SOLID, "receiver_runs = 3\nparameters = [\"vs\"]");
+        let inv = setup(&cfg).unwrap();
+        let gradient = speed::gradient_runs(false, &inv.strategy());
+        assert_eq!(inv.strategy(), Strategy::Reconstruct { segment: None });
+        let s = inv.speed().unwrap();
+        assert_eq!(s.forward_runs, 3.0 + gradient);
+        assert_eq!(s.cell_updates, 16 * 16 * 14 * 30);
+        assert!(s.wall_seconds > 0.0 && inv.setup_seconds.unwrap() > 0.0);
+        inv.misfit_of(&inv.model.clone()).unwrap();
+        let more = inv.speed().unwrap();
+        assert_eq!(more.forward_runs, 4.0 + gradient);
+        assert!(more.wall_seconds > s.wall_seconds);
+        let probed = setup(&survey(SOLID, "hessian_probes = 2\nreconstruct = false")).unwrap();
+        let gradient = speed::gradient_runs(false, &Strategy::default());
+        assert_eq!(probed.speed().unwrap().forward_runs, 3.0 * gradient);
     }
 
     /// vs stays zero in a water layer; the time step and the layers are fixed at the start's;

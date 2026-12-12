@@ -5,8 +5,10 @@
 use anyhow::{Result, ensure};
 use clap::{Parser, Subcommand, ValueEnum};
 use std::path::PathBuf;
+use std::time::Duration;
 
 use crate::gradient::Strategy;
+use crate::server::guard::Host;
 
 /// 3D elastic seismic wave simulator.
 #[derive(Parser)]
@@ -62,6 +64,29 @@ pub enum Command {
     Extrude(ExtrudeArgs),
     /// Work out the memory a simulation needs, part by part, without setting it up.
     Memory(MemoryArgs),
+    /// Ask a GPU driver for its GPUs and print what it said as a line of JSON: `serve` asks
+    /// each driver in such a process of its own, which a driver's fault ends rather than the
+    /// server (crate::machine::in_processes).
+    #[command(hide = true)]
+    Gpus(GpusArgs),
+}
+
+/// The arguments of [`Command::Gpus`].
+#[derive(clap::Args)]
+pub struct GpusArgs {
+    /// The driver to ask.
+    #[arg(value_enum)]
+    pub driver: GpuDriver,
+    /// CUDA's free memory too, from a context on each card.
+    #[arg(long)]
+    pub free: bool,
+}
+
+/// A GPU driver, as `gpus` takes it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, ValueEnum)]
+pub enum GpuDriver {
+    Cuda,
+    Opencl,
 }
 
 /// The arguments of [`Command::Run`].
@@ -128,6 +153,34 @@ pub struct ServeArgs {
     /// Print every request and its answer.
     #[arg(long)]
     pub log: bool,
+    /// Forget a run that was never started (created, or set up paused and never resumed) this
+    /// many seconds after the last request about it.
+    #[arg(long, value_name = "SECONDS", default_value = "3600", value_parser = seconds)]
+    pub forget_unstarted: Duration,
+    /// Forget a run that was started and is paused this many seconds after the last request
+    /// about it. A running run is never forgotten, and a finished one is kept until deleted.
+    #[arg(long, value_name = "SECONDS", default_value = "86400", value_parser = seconds)]
+    pub forget_paused: Duration,
+    /// Answer requests addressed to this host name or address too, at any port, besides
+    /// localhost, loopback addresses and the address it listens on: host.docker.internal, say,
+    /// for the dev container's command line through a tunnel on its host (the solver image
+    /// gives that one). Others are refused, so that no other site's page reaches it through a
+    /// name of its own (DNS rebinding); a name given here is only as safe as the DNS that
+    /// answers for it. Not for a proxy serving the page over https: the changes its page asks
+    /// for are refused (their Origin is not the server's own). Give it once for each.
+    #[arg(long, value_name = "NAME", value_parser = Host::allowed)]
+    pub allow_host: Vec<Host>,
+}
+
+/// A time in seconds, more than none (fractions too: the tests' times are short).
+fn seconds(text: &str) -> Result<Duration, String> {
+    let s: f64 = text
+        .parse()
+        .map_err(|_| format!("{text} isn't a number of seconds"))?;
+    Duration::try_from_secs_f64(s)
+        .ok()
+        .filter(|d| !d.is_zero())
+        .ok_or_else(|| format!("{text} isn't a time: give more than 0 seconds"))
 }
 
 /// The arguments of [`Command::Remote`].
@@ -366,7 +419,7 @@ impl StrategyArgs {
 
 #[derive(Subcommand)]
 pub enum RemoteAction {
-    /// The server: version, threads, memory available.
+    /// The server's machine: its CPU, memory and GPUs, and how fast its recent runs went.
     Info,
     /// Every run on the server, newest first.
     List,
@@ -394,4 +447,30 @@ pub enum RemoteAction {
         /// The run's id, as `list` shows it.
         id: String,
     },
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// `serve`'s times: seconds, fractions too, more than none; the defaults an hour and a day.
+    #[test]
+    fn reads_times_in_seconds() {
+        assert_eq!(seconds("3600"), Ok(Duration::from_secs(3600)));
+        assert_eq!(seconds("1.5"), Ok(Duration::from_millis(1500)));
+        for bad in ["0", "-1", "nan", "inf", "an hour", ""] {
+            assert!(seconds(bad).is_err(), "{bad}");
+        }
+        let cli = Cli::try_parse_from(["vibe-rations", "serve"]).unwrap();
+        let Command::Serve(args) = cli.command else {
+            panic!("serve parses as serve");
+        };
+        assert_eq!(args.forget_unstarted, Duration::from_secs(3600));
+        assert_eq!(args.forget_paused, Duration::from_secs(86_400));
+        let cli = Cli::try_parse_from(["vibe-rations", "serve", "--forget-paused", "2.5"]).unwrap();
+        let Command::Serve(args) = cli.command else {
+            panic!("serve parses as serve");
+        };
+        assert_eq!(args.forget_paused, Duration::from_millis(2500));
+    }
 }

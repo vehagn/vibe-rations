@@ -38,6 +38,7 @@ use anyhow::{Context, Result, bail, ensure};
 use crate::attenuation::{MAX_MECHANISMS, TERMS};
 use crate::cpml::Stagger;
 use crate::grid::Grid;
+use crate::machine::Listing;
 use crate::receiver::Receivers;
 use crate::simulation::{Simulation, human_time};
 use crate::solver::{Field, PointOp, Solver, State};
@@ -54,6 +55,16 @@ pub use hessian::{born, hessian_block, hessian_product};
 pub use host::Host;
 pub use opencl::{OPENCL_DEVICE_VARIABLE, OPENCL_OPTIONS_VARIABLE, OPENCL_VARIABLE, OpenCl};
 pub use replay::gradient;
+
+/// The NVIDIA GPUs the CUDA driver offers, each with its memory free if asked.
+pub fn cuda_gpus(free: bool) -> Listing {
+    driver::gpus(free)
+}
+
+/// The GPUs the OpenCL drivers offer.
+pub fn opencl_gpus() -> Listing {
+    opencl::gpus()
+}
 
 /// The kernels' source: CUDA C and OpenCL C at once, in what they share with C.
 pub const KERNELS: &str = include_str!("cuda/kernels.cu");
@@ -1110,6 +1121,9 @@ pub fn run<D: Device>(
             }
         }
     }
+    // The last step's check above waited for the card, so this is the stepping's time, as
+    // the progress line's.
+    sim.record_speed(gpu.step - first, start.elapsed().as_secs_f64());
     gpu.fetch(&mut sim.receivers)?;
     gpu.download(&mut sim.solver)?;
     sim.finish();

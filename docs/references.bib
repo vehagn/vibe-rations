@@ -1905,6 +1905,100 @@
 }
 
 % ---------------------------------------------------------------------------------------------
+% The run server's guard against other sites' pages (src/server/guard.rs, 2026-12-10): which
+% requests `vibe-rations serve` answers. The RFCs read in their documents (rfc-editor.org),
+% their numbers, dates and DOIs checked against Crossref; the papers against Crossref and
+% the authors' copies.
+
+@techreport{rfc9110,
+  author      = {Fielding, Roy T. and Nottingham, Mark and Reschke, Julian},
+  title       = {{HTTP} Semantics},
+  institution = {RFC Editor},
+  type        = {Request for Comments},
+  number      = {9110},
+  year        = {2022},
+  month       = jun,
+  doi         = {10.17487/RFC9110},
+  note        = {STD 97; the authors are its editors. Title, date and DOI checked against Crossref (which names no authors), the editors against the document. Read: section 7.2, Host},
+}
+
+@techreport{rfc9112,
+  author      = {Fielding, Roy T. and Nottingham, Mark and Reschke, Julian},
+  title       = {{HTTP/1.1}},
+  institution = {RFC Editor},
+  type        = {Request for Comments},
+  number      = {9112},
+  year        = {2022},
+  month       = jun,
+  doi         = {10.17487/RFC9112},
+  note        = {STD 99; the authors are its editors. Title, date and DOI checked against Crossref (which names no authors), the editors against the document. Read: section 3.2, the request target and the 400 for a missing, repeated or invalid Host, and 3.2.2, the absolute form},
+}
+
+@techreport{rfc3986,
+  author      = {Berners-Lee, Tim and Fielding, Roy T. and Masinter, Larry},
+  title       = {Uniform Resource Identifier ({URI}): Generic Syntax},
+  institution = {RFC Editor},
+  type        = {Request for Comments},
+  number      = {3986},
+  year        = {2005},
+  month       = jan,
+  doi         = {10.17487/RFC3986},
+  note        = {STD 66. Fields checked against Crossref and the document. Read: section 3.2, the authority, its host (case-insensitive; IP-literal, IPv4address, reg-name) and port},
+}
+
+@techreport{rfc6761,
+  author      = {Cheshire, Stuart and Krochmal, Marc},
+  title       = {Special-Use Domain Names},
+  institution = {RFC Editor},
+  type        = {Request for Comments},
+  number      = {6761},
+  year        = {2013},
+  month       = feb,
+  doi         = {10.17487/RFC6761},
+  note        = {Fields checked against Crossref and the document. Read: section 6.3, localhost and the names under it, which resolve to loopback and which registrars must not grant},
+}
+
+@misc{fetch,
+  author       = {van Kesteren, Anne},
+  title        = {Fetch Standard},
+  howpublished = {WHATWG Living Standard, \url{https://fetch.spec.whatwg.org/}},
+  year         = {2026},
+  note         = {Read as last updated 8 December 2026 (commit snapshot 17f00b77be897b31ca802152c33daf115a4c7cff): the CORS-safelisted method and request-headers (a request sent without a preflight), the forbidden request-headers (Host, Origin: a page can't set them), and when a request carries Origin (every request whose method is neither GET nor HEAD, as null when suppressed). A living standard has no DOI; the editor as the document names him},
+}
+
+@article{jackson2009,
+  author  = {Jackson, Collin and Barth, Adam and Bortz, Andrew and Shao, Weidong and Boneh, Dan},
+  title   = {Protecting browsers from {DNS} rebinding attacks},
+  journal = {ACM Transactions on the Web},
+  year    = {2009},
+  volume  = {3},
+  number  = {1},
+  pages   = {1--26},
+  doi     = {10.1145/1462148.1462150},
+  note    = {Fields and abstract checked against Crossref. The journal version of the authors' CCS 2007 paper, whose copy was read: DNS rebinding, and the server's defence of refusing requests with an unexpected Host},
+}
+
+@inproceedings{barth2008,
+  author    = {Barth, Adam and Jackson, Collin and Mitchell, John C.},
+  title     = {Robust defenses for cross-site request forgery},
+  booktitle = {Proceedings of the 15th ACM Conference on Computer and Communications Security (CCS '08)},
+  publisher = {ACM},
+  year      = {2008},
+  pages     = {75--88},
+  doi       = {10.1145/1455770.1455782},
+  note      = {Fields checked against Crossref (which has no abstract); read in the authors' copy: the Origin header proposed, servers refusing a state-modifying request whose Origin is another site's or null, and a check of Host for servers that rely on the network alone},
+}
+
+@misc{wcag22,
+  author       = {Campbell, Alastair and Adams, Chuck and Bradley Montgomery, Rachael and Cooper, Michael and Kirkpatrick, Andrew},
+  title        = {Web Content Accessibility Guidelines ({WCAG}) 2.2},
+  howpublished = {W3C Recommendation, \url{https://www.w3.org/TR/2024/REC-WCAG22-20241212/}},
+  year         = {2024},
+  month        = dec,
+  note         = {Checked against the document (12 December 2024, the latest published version on 10 December 2026); the authors are its editors. A standard has no DOI. Read: success criteria 1.4.3 Contrast (Minimum), 4.5:1 for text; 1.4.11 Non-text Contrast, 3:1; 2.4.11 Focus Not Obscured (Minimum); 2.5.5 Target Size (Enhanced), 44 by 44 CSS pixels; 2.5.8 Target Size (Minimum), 24 by 24. The page's comments and tests cite these by number},
+}
+
+% ---------------------------------------------------------------------------------------------
 % Attenuation: visco-elastic media (added 2026-12-09 for `src/attenuation.rs`; the log's
 % "Visco-elastic attenuation"). Crossref was not reachable from where these were added: each
 % entry's `note` says what its fields were checked against and how far the work was read.

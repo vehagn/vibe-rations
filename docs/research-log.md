@@ -7082,6 +7082,63 @@ spread as thin as the small ones above; it was not measured on one.
 `node web/e2e/speeds.mjs <configs>` (`THREADS=1,2,4`, `SECONDS=7`); the larger grids are
 `web/e2e/fixtures/tiny.toml` and `examples/layered-2d.toml` with `points` changed.
 
+## 2026-12-09 — A burst of new connections on the run server
+
+**Question.** `vibe-rations serve` sometimes left a file of a page load unanswered until
+another connection closed: a stalled `page.goto` in `web/e2e/server.test.mjs`, and about one
+first load in four on a fresh server (12 of 40 in the M3 review, 2026-12-02). That review
+logged tiny_http 0.12.0's pool and found the cause: it runs each connection on a thread for
+as long as the connection stays open, wakes an idle thread for each new one, and counts a
+thread woken but not yet run as idle, so `TaskPool::spawn`, which queued a connection
+whenever the count was above 0, could queue one with a wake-up that reached nobody. Does
+starting a thread whenever `waiting_tasks <= queue.len()` (each queued connection has
+claimed one of the threads counted) end it, and is vendoring the crate the smallest way to
+get it?
+
+**Method.** (1) The alternatives, read from their published crates: tiny_http 0.12.0 is the
+latest release; tiny_http_dh 0.12.4, a fork, has the same test in its `dispatch`, with a cap
+of 64 threads and a queue of 256 that refuses connections beyond it, among changes to some
+twenty files; teeny-http 0.12.2 keeps upstream's test; tiny_http_fork 0.12.18 rewrote its
+pools (not read further). (2) A regression test,
+`tests/remote.rs`'s `a_burst_of_new_connections_is_answered_at_once`: a fresh server (four
+idle threads), 16 connections opened from one thread as fast as it can, then a GET of
+`/api/info` on each, all answered within 2 s; 60 servers a run. (3) First page loads as
+`server.test.mjs` makes them, with nothing warming the server: a fresh `serve --listen
+127.0.0.1:0`, a fresh headless Chromium, `page.goto(url + "?example=explosion")` given
+15 s, then "Ready to run"; 40 loads with upstream's pool and 40 with the fix, alternating,
+on four idle cores of a cloud container.
+
+**Results.**
+
+| | upstream's pool | fixed |
+|---|---|---|
+| bursts of 16 with connections unanswered after 2 s | 47 and 52 of 60 (1–12 of 16 each) | 0 of 600 |
+| slowest burst answered | — | 16 ms alone; 22–55 ms in the whole `remote` suite; 94 ms beside eight busy loops on four cores |
+| first page loads stalled | 8 of 40 | 0 of 40 |
+| `server.test.mjs` runs failed, without its warm-up | 3 of 6 (4 of 54 pages) | 0 of 9 |
+
+The test's 600 bursts are ten runs: three alone, three beside the busy loops, four in the
+whole `remote` suite, whose other tests run simulations meanwhile. The slowest bursts of
+those four weren't recorded; eight runs of the suite since, in review and after its fixes,
+gave 22.3, 33.7, 36.6, 38.4, 40.4, 43.0, 52.1 and 54.7 ms, and seven more of the test alone
+4.5–9.2 ms. A stalled load never
+recovered within its 15 s, nor a page of `server.test.mjs` within `page.goto`'s 60 s. That
+test had warmed the server's pool before each page since 2026-12-02, opening 16 connections
+one at a time, each once the one before was answered; the last line ran it without that.
+
+**Decision.** Vendor tiny_http 0.12.0 (`vendor/tiny_http`, through `[patch.crates-io]`)
+with that one line changed: the fork fixes it too, but its cap and refusing queue change
+behaviour this fix doesn't need. `just lint` fails if `Cargo.lock` takes tiny_http from a
+registry, since a `[patch]` that stops matching is dropped with only a warning.
+`server.test.mjs` loads its pages cold, as a visitor does, without the warm-up.
+
+**Reproduce.** `cargo test --release --test remote a_burst_of_new_connections -- --nocapture`;
+for upstream's pool, put `== 0` back in `vendor/tiny_http/src/util/task_pool.rs`'s
+`TaskPool::spawn` (a run then takes 1–2 minutes, two seconds for each burst that stalls).
+For page loads, the loads of method (3) against `target/release/vibe-rations` built each way,
+and `node --test --test-force-exit web/e2e/server.test.mjs` with `VIBE_RATIONS_BIN` naming
+either build.
+
 ## 2026-12-09 — Attenuation: a visco-elastic medium
 
 **Question.** The earth attenuates, the codes LOH.1 is compared with are tested on LOH.3,
@@ -7345,6 +7402,130 @@ attenuation/full-space attenuation/plane-waves attenuation/loh3 attenuation/loh3
 9.7 GiB), then `attenuation/loh3-axitra` (seconds; it reads the others' committed traces),
 and on the host of a machine with a card `PATH=$PWD/target/release:$PATH python3
 report/report.py run attenuation/cards --no-build` (10 minutes).
+
+## 2026-12-10 — How often a running run's status is saved
+
+**Question.** After a restart, `vibe-rations serve` marks a run that was running interrupted
+at the step its `status.json` last had, which was where it was started or resumed, or where
+the sweep found it after a request (once a minute with the default times): restarted within
+a minute of its start, a run that had reached steps 433–716, its snapshots written that far,
+read step 0. Saving at every chunk's end would be ten writes a second while the run is
+watched. How large is the file, what does a save cost, and how often should a running run's
+be written?
+
+**Method.** (1) The size of `status.json` for runs set up paused (so that its `info`, with
+each receiver's position, is filled in) from `examples/explosion.toml` (71 receivers),
+`examples/layered.toml` (97) and `examples/layered-2d.toml` (209), and from the explosion
+with its receiver line's `count` raised to 2001, on a release build of `serve`. (2) The time
+of each save (`serde_json::to_string_pretty`, then `fs::write`), printed by a build with a
+timer around `Run::save`, for the explosion and its 2001-receiver form run for 16 s each,
+headless (2 s chunks), saving every 5 s. Four idle cores of a cloud container, the data
+directory on ext4.
+
+**Results.**
+
+| run | receivers | `status.json` | a save | a day at one save each 5 s |
+|---|---|---|---|---|
+| explosion | 71 | 6.7 kB | 0.6–1.2 ms | 116 MB |
+| layered | 97 | 8.5 kB | | 147 MB |
+| layered-2d | 209 | 14.5 kB | | 250 MB |
+| explosion, longer line | 2001 | 130 kB | 0.9–1.2 ms | 2.2 GB |
+
+The file grows by about 60 bytes a receiver. Each save holds the run's status lock, which
+status requests take, for about a millisecond. With 2 s chunks and saves due every 5 s, a
+save came every third chunk, at steps 470 and 1235 of the explosion (6 s apart).
+
+**Decision.** Save a running run's status at the end of a chunk once its step has moved and
+5 s have passed since the save before (`server::SAVE_EVERY`). A run interrupted can't go on
+(there are no checkpoints yet), so its step only says how far it got; 5 s and a chunk behind
+its snapshots says that well enough, and a shorter time would buy seconds of it for more
+writes. `tests/remote.rs`'s `a_running_run_is_found_near_where_it_got_to_after_a_restart`
+kills a server (SIGKILL) more than 5 s after a running run reached a step and finds the run
+at that step or later after a restart (it found step 0 before, against 29 seen).
+
+**Reproduce.** Sizes: `vibe-rations serve --data D`, `POST /api/runs?name=N` with each
+configuration, `POST /api/runs/ID/start?paused=true`, then the size of `D/ID/status.json`.
+Times: put a timer and an `eprintln!` around `Run::save`'s serialising and writing, run a
+configuration with `duration` raised to 20 s, started, for 16 s, and read the server's log.
+
+## 2026-12-10 — A 2D run's speed as a machine's
+
+**Question.** A run server lists its finished runs' speeds (`GET /api/info`), and the Plan
+tab times runs on its machine by them, as it times them by a speed imported from a run's
+`run.json`. The page's first examples are 2D. Does a 2D run's speed say how fast the same
+machine runs 3D ones?
+
+**Method.** `examples/explosion-2d.toml` (101 × 1 × 67 nodes) and `examples/explosion.toml`
+(101 × 101 × 67), three runs each, alternating, with a release build of `vibe-rations run`
+on a cloud container's four idle cores (four threads, AVX2 loops); the speed each `run.json`
+records (`mcells_per_second`, its stepping only). A review of the page measured the same on
+a run server and on another machine.
+
+**Results.**
+
+| run | grid | Mcell/s | stepping |
+|---|---|---|---|
+| explosion-2d | 101 × 1 × 67 | 12.3, 12.9, 14.0 | 0.45–0.51 s |
+| explosion | 101 × 101 × 67 | 67.9, 70.4, 74.7 | 4.88–5.38 s |
+
+The 2D run steps five to six times slower a cell, its rows too short to keep the threads
+busy. A profile at 12.3–14.0 Mcell/s times explosion.toml's 365 M cell updates at 26–30 s
+against the 4.9–5.4 s it steps in. The review saw the same: after explosion-2d ran on a run
+server (13.2 Mcell/s), the Plan tab timed explosion.toml there at "about 28 s", which
+stepped in 5.16 s (70.7 Mcell/s); elsewhere 7.64 against 36.9 Mcell/s, "about 48 s" against
+9.9 s, and an imported 2D `run.json` (11.9) "about 31 s" against 7.0 s (51.8).
+
+**Decision.** A machine's speed is its 3D runs' (`Timed::is_3d` in `web/src/settings.rs`),
+as a built-in profile's is and as the browser's own already was (app.js keeps only 3D
+runs'): a run server's 2D runs time nothing, and a 2D run's file is refused at import,
+saying why. A 2D plan is timed by 3D speeds as `estimate_time` caps them (`SPEED_2D`). The
+server keeps its 2D runs' speeds apart from its 3D runs' (`machine::KEPT` of each), so that
+the page's 2D examples can't push the 3D ones out. Not changed here: `SPEED_2D`'s 30–70
+Mcell/s were measured on 101 × 101 and 201 × 201 nodes, and explosion-2d's 6.8 k nodes ran
+at 12–14, so the stepping of a 2D plan that small is timed 0.2–0.4 s short.
+
+**Reproduce.** `vibe-rations run examples/explosion-2d.toml --out e2d` and `vibe-rations run
+examples/explosion.toml --out e3d`, three times each, then `mcells_per_second` and
+`wall_seconds` in each `run.json`.
+
+## 2026-12-10 — An inversion's speed and its runs' set-up
+
+**Question.** `inversion.json` records its runs' speed (`mcells_per_second`), and the Plan
+tab times an inversion on a run server by the speeds of the inversions it finished. The
+inversion times its runs whole, each one's set-up with its stepping, while `run.json` and
+`gradient.json` leave set-up out, and `estimate_time` adds each run's set-up besides (0.2 s
+and 0.18 µs a node, `SET_UP`). Does a profile at an inversion's recorded speed time the same
+inversion as it went?
+
+**Method.** The review's sphere inversion: `examples/sphere-inversion.toml` with `dt =
+1.2e-3`, `pml_vp_max = 2800.0`, Taylor coefficients and no snapshots (36 × 32 × 26 nodes, 2
+shots, 5 iterations, rebuilt), its observed traces from the same with a sphere of 2700 m/s
+at (175, 155, 140) m, radius 40 m. `vibe-rations invert`, timed from outside, on a cloud
+container's four idle cores; then `estimate_time` (through a small program over the web
+crate) for its plan (`vibe-rations plan --json`) on a CPU profile at the speed its
+`inversion.json` recorded, before and after the change below.
+
+**Results.** The inversion took 14.92 s, of which `inversion.json` recorded 14.88 s over
+76.12 forward runs: 38.3 Mcell/s. The planner counts 72.64–79.6 forward runs, whose middle is
+76.12, and set 22 runs up. With set-up added it said 18.72–20.08 s, the inversion 25% under
+its low end; the middle, 19.40 s, is 14.88 s and 22 × 0.2054 s. Without it, 14.20–15.56 s,
+whose middle is 14.88 s. The review measured the same (15.14 s against 18.93–20.31 s), and
+under load (23.29 s against 26.74–28.87 s).
+
+**Decision.** A profile whose speed was measured on inversions (`Profile::set_up_in_speed`:
+a run server's inversions, an imported `inversion.json`) times an inversion with no set-up
+added, its notes saying so. Not the other way, an inversion timing only its runs' stepping:
+`SET_UP` for an inversion's runs, which read and write no files, also stands for their
+stepping slower on a grid as small as the sphere's than the built-in profiles' larger grids
+do, and a speed measured on the inversion has that in it already. A run's and a gradient's
+speed still leave set-up out, which the planner adds. A test in `web/src/settings.rs` holds
+the middle of the range to the time recorded
+(`an_inversions_speed_times_an_inversion_without_its_set_up_again`).
+
+**Reproduce.** `vibe-rations run --shots truth.toml --out observed`, then `time vibe-rations
+invert start.toml --out inv-out` and `vibe-rations plan --json start.toml > plan.json`; then
+`settings::estimate_time` on that plan, `{"kind": "invert"}`, and a CPU profile at
+`inv-out/inversion.json`'s `mcells_per_second` (with `set_up_in_speed` true, and without).
 
 ## Open questions
 
