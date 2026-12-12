@@ -1,0 +1,771 @@
+% A medium that attenuates: the rheology and how the solver steps it, the checks against
+% closed forms, the test LOH.3 against two references, what the medium costs on the CPU and
+% on a GPU, and what is not there yet. Numbers come from the experiments of
+% report/experiments/attenuation/ and, where a number was measured once, from the research
+% log's entry of 2026-12-09.
+
+% A value of attenuation/<experiment>/<key> to #1 significant figures (two unless given),
+% plain and in per cent; to one decimal and to two; and as it stands.
+\providecommand{\att}[2][2]{\valnum[round-mode=figures,round-precision=#1,
+  exponent-mode=fixed,fixed-exponent=0]{attenuation/#2}}
+\providecommand{\attpct}[2][2]{\valqty[round-mode=figures,round-precision=#1,
+  exponent-mode=fixed,fixed-exponent=0]{attenuation/#2}{\percent}}
+\providecommand{\attd}[1]{\valnum[round-mode=places,round-precision=1]{attenuation/#1}}
+\providecommand{\attdd}[1]{\valnum[round-mode=places,round-precision=2]{attenuation/#1}}
+\providecommand{\atti}[1]{\valnum{attenuation/#1}}
+% A misfit of LOH.1 against Axitra to one decimal, as the benchmarks section has it.
+\providecommand{\lohax}[1]{\valnum[round-mode=places,round-precision=1]{benchmarks/loh1-axitra/#1}}
+% Columns of this section's tables: a fraction in per cent with #1 decimals, a number with
+% #1 decimals, and text.
+\pgfplotstableset{
+  att percent/.style={multiply by=100, fixed, fixed zerofill, precision=#1},
+  att fixed/.style={fixed, fixed zerofill, precision=#1},
+  att text/.style={string type, column type=l},
+}
+% Which experiments' data are there: without them their figures and tables are left out.
+\newif\ifattclosed
+\IfFileExists{\data/attenuation/full-space/misfits.csv}{\attclosedtrue}{\attclosedfalse}
+\newif\ifattplane
+\IfFileExists{\data/attenuation/plane-waves/medium.csv}{\attplanetrue}{\attplanefalse}
+\newif\ifattloh
+\IfFileExists{\data/attenuation/loh3-axitra/misfits.csv}{\attlohtrue}{\attlohfalse}
+\newif\ifattcards
+\IfFileExists{\data/attenuation/cards/speeds.csv}{\attcardstrue}{\attcardsfalse}
+
+\section{A medium that attenuates}
+\label{sec:attenuation}
+
+Rock takes energy from a wave that passes through it, and the elastic medium of
+\cref{sec:theory} does not. This section adds that loss to the solver's forward runs, as a
+quality factor $Q$ for P waves and one for S waves at every node. In a full space with
+$Q_p = \atti{full-space/qp}$ and $Q_s = \atti{full-space/qs}$, the solver matches the
+closed forms to within \attpct{full-space/explosion_percent_most} for an explosion and
+\attpct{full-space/force_percent_most} for a point force. That is the accuracy of the
+elastic runs of \cref{sec:verification:full-space}.
+
+LOH.3 is the layer over a half-space of \cref{sec:benchmarks:loh1} with attenuation. On its
+\qty{50}{m} grid the envelope misfits are
+\attd{loh3-axitra/h50_em_t}--\attd{loh3-axitra/h50_em_r}\% and the phase misfits
+\attd{loh3-axitra/h50_pm_v}--\attd{loh3-axitra/h50_pm_r}\%, to a reference which we computed
+with Axitra. The medium costs a run \attdd{cards/cpu_times} times the time on the CPU and
+\attdd{cards/cuda_times} times on a GPU, where the results are the CPU's bit for bit.
+
+We first describe the medium and how the solver steps it. Next, we compare runs with closed
+forms and with the two references of LOH.3. Lastly, we measure what the medium costs, and
+list what is not there yet. Note that only forward runs attenuate. Gradients, Hessian
+products, and inversions refuse a model with a quality factor, and
+\cref{sec:attenuation:limits} says why.
+
+\subsection{The medium}
+\label{sec:attenuation:medium}
+
+The medium is a generalised standard linear solid, in which each modulus relaxes through a
+few mechanisms. Three mechanisms hold $Q_s$ within \attpct{plane-waves/s_fit_percent} and
+$Q_p$ within \attpct{plane-waves/p_fit_percent} of the wanted values over two decades of
+frequency (\cref{fig:attenuation:medium}).
+
+\paragraph{A complex modulus.} For a field which varies as $e^{\mathrm i\omega t}$, a
+linear medium that attenuates obeys Hooke's law \eqref{eq:theory:hooke} with complex
+moduli. A modulus $M(\omega)$ with a positive imaginary part takes energy from the wave.
+Its quality factor is
+\begin{equation}
+  \frac{1}{Q(\omega)} = \frac{\operatorname{Im} M(\omega)}{\operatorname{Re} M(\omega)} .
+  \label{eq:attenuation:q}
+\end{equation}
+A plane wave then loses the fraction $2\pi/Q$ of its energy per cycle when $Q$ is large.
+
+Tests such as LOH.3 define their media by a $Q$ which does not change with frequency.
+\citet{kjartansson1979} gives the medium whose $Q$ is exactly constant. Its stress depends
+on the whole history of the strain, though, which a time-stepping scheme cannot keep.
+
+\paragraph{Mechanisms.} A scheme in time needs a medium with a short memory. We use a
+spring in parallel with $L$ branches, each a spring and a dashpot in series
+(\cref{fig:attenuation:body}). \citet{moczo2007} call it the generalised Maxwell body. They
+show that it is the same rheology as the generalised Zener body, which is another name for
+the generalised standard linear solid.
+
+Its modulus is
+\begin{equation}
+  M(\omega) = M_U\left[1 - \sum_{l=1}^{L} Y_l\,
+    \frac{\omega_l}{\omega_l + \mathrm i\omega}\right] ,
+  \label{eq:attenuation:modulus}
+\end{equation}
+where $M_U$ is the \emph{unrelaxed} modulus, which a wave of infinite frequency meets. Each
+branch is a \emph{mechanism} with a relaxation frequency $\omega_l$ and a weight $Y_l$.
+
+\begin{figure}[htb]
+  \centering
+  \begin{tikzpicture}[line width=0.7pt, line cap=round, line join=round,
+      spring/.pic={\draw (0,0) -- (0.3,0) -- ++(0.075,0.16) -- ++(0.15,-0.32)
+        -- ++(0.15,0.32) -- ++(0.15,-0.32) -- ++(0.15,0.32) -- ++(0.15,-0.32)
+        -- ++(0.075,0.16) -- (1.5,0);},
+      dashpot/.pic={\draw (0,0) -- (0.7,0) (0.7,-0.13) -- (0.7,0.13);
+        \draw (0.5,0.2) -- (0.95,0.2) -- (0.95,-0.2) -- (0.5,-0.2);
+        \draw (0.95,0) -- (1.5,0);}]
+    % The two bars that the branches join, and the stress on the right one.
+    \draw[line width=1.4pt] (0,0.45) -- (0,-3.45) (5.2,0.45) -- (5.2,-3.45);
+    \draw[-{Latex[length=2mm]}] (5.2,-1.5) -- (6.1,-1.5) node[right] {$\sigma$};
+    \fill[pattern=north east lines, pattern color=black!60] (-0.25,0.45) rectangle (0,-3.45);
+    % The lone spring.
+    \draw (0,0) -- (1.85,0) (3.35,0) -- (5.2,0);
+    \pic at (1.85,0) {spring};
+    \node[above=5pt, font=\small] at (2.6,0) {$M_U\,\bigl(1 - \sum_l Y_l\bigr)$};
+    % The first and the last branch, and dots for those between.
+    \foreach \y/\l in {-1.2/1, -3.0/L} {
+      \draw (0,\y) -- (0.7,\y) (4.5,\y) -- (5.2,\y);
+      \pic at (0.7,\y) {spring};
+      \draw (2.2,\y) -- (3.0,\y);
+      \pic at (3.0,\y) {dashpot};
+      \node[above=5pt, font=\small] at (1.45,\y) {$Y_{\l}\,M_U$};
+      \node[above=6pt, font=\small] at (3.8,\y) {$Y_{\l}\,M_U/\omega_{\l}$};
+    }
+    \node at (2.6,-2.0) {$\vdots$};
+  \end{tikzpicture}
+  \caption{The medium of \eqref{eq:attenuation:modulus} as springs and dashpots, with a
+    branch per mechanism. The labels are the stiffness of a spring and the viscosity of a
+    dashpot. A fast strain has no time to move the dashpots, so all springs add up to
+    $M_U$. Under a slow strain the dashpots give way, and only the lone spring holds.}
+  \label{fig:attenuation:body}
+\end{figure}
+
+In time, \eqref{eq:attenuation:modulus} is one more variable per mechanism. With $\dot e$ a
+strain rate, the stress which it drives follows
+\begin{equation}
+  \dot\sigma = M_U\Bigl(\dot e + \sum_{l} \zeta_l\Bigr) , \qquad
+  \dot\zeta_l = -\omega_l\,\zeta_l - Y_l\,\omega_l\,\dot e ,
+  \label{eq:attenuation:memory}
+\end{equation}
+where $\zeta_l$ is the \emph{memory variable} of mechanism $l$. With all weights zero,
+\eqref{eq:attenuation:memory} is the elastic law.
+
+\paragraph{The weights.} We spread the relaxation frequencies evenly in their logarithm
+over the band of the run, with one at each end. The weights follow from asking that
+\eqref{eq:attenuation:q} gives the wanted $Q$, which is linear in them, as
+\begin{equation}
+  \sum_{l} Y_l\,\frac{\omega_l\,\omega + \omega_l^2\,Q^{-1}}{\omega_l^2 + \omega^2}
+    = Q^{-1} .
+  \label{eq:attenuation:fit}
+\end{equation}
+We solve \eqref{eq:attenuation:fit} by least squares at $2L - 1$ frequencies across the
+band. \citet{petersson2012} describe this fit, which they take from \citet{emmerich1987},
+and find three mechanisms enough for two decades. By default a run has three mechanisms
+over the two decades below the highest frequency of its sources.
+
+A model has a $Q$ at every node, so the weights must follow $Q$ cheaply. We fit each weight
+as a cubic in $Q^{-1}$ without a constant term, with one set of coefficients for the whole
+model and for every $Q$ from 5 up. A node then stores its $Q^{-1}$ and nothing else per
+mechanism but the memory. One shape of weights scaled by $Q^{-1}$ would be simpler. It is
+10--13\% off in $Q$ for $Q$ of 100--1000, though, as the research log records in its entry
+of 2026-12-09.
+
+\paragraph{Two moduli.} An isotropic medium has two moduli. We let the bulk modulus
+$\kappa$ and the shear modulus $\mu$ relax apart, each with its own $Q$ and its own memory.
+A model gives $Q_p$ and $Q_s$, as the tests do. The shear modulus takes $Q_s$. Since the P
+modulus is $\kappa + \tfrac43\mu$, the bulk modulus takes
+\begin{equation}
+  \frac{1}{Q_\kappa} = \frac{\vp^2/Q_p - \tfrac43\,\vs^2/Q_s}{\vp^2 - \tfrac43\,\vs^2} .
+  \label{eq:attenuation:bulk}
+\end{equation}
+
+A bulk modulus must not amplify. $Q_p$ may therefore be at most $\tfrac34(\vp/\vs)^2\,Q_s$,
+and the solver refuses a model which asks for more.
+
+\paragraph{Speeds.} A medium that attenuates also disperses. The modulus
+\eqref{eq:attenuation:modulus} stiffens with frequency, so high frequencies travel faster
+(\cref{fig:attenuation:medium}). The speeds of a model must therefore belong to a
+frequency. We take them as the phase speeds at a \emph{reference frequency}, by default the
+dominant frequency of the sources, and compute the unrelaxed moduli from them.
+
+Note that the time step follows the unrelaxed speeds, which are a few per cent above the
+model's. A run with $Q$ therefore takes more steps than the same model without.
+
+\paragraph{In a configuration.} A model attenuates as soon as a layer, a sphere, or a model
+file gives it a \code{qp} or a \code{qs}. The table \code{[attenuation]} is optional. The
+following lines are those of \file{examples/loh3.toml}.
+\begin{lstlisting}[style=toml]
+[attenuation]
+mechanisms = 3
+band = [0.15, 15.0]        # Hz: where Q is held
+reference_frequency = 2.5  # Hz: the frequency the model's vp and vs are those of
+
+[[model.layer]]
+top = 0.0
+vp = 4000.0
+vs = 2000.0
+rho = 2600.0
+qp = 120.0
+qs = 40.0
+\end{lstlisting}
+The command \code{vibe-rations plan} prints the mechanisms, their band, and how well they
+hold $Q$, before anything runs.
+
+\ifattplane
+\begin{figure}[htb]
+  \centering
+  \begin{tikzpicture}
+    \begin{groupplot}[
+        group style={group size=2 by 1, horizontal sep=1.6cm},
+        width=0.5\linewidth, height=0.42\linewidth,
+        xmode=log, xmin=0.5, xmax=50, log ticks with fixed point,
+        xtick={0.5,1,2,5,10,20,50}, xlabel={Frequency (Hz)},
+      ]
+      \nextgroupplot[ylabel={$Q$}, ymin=20, ymax=70,
+        legend style={at={(1.1,1.05)}, anchor=south, legend columns=4,
+          /tikz/every even column/.append style={column sep=0.8em}}]
+      \addplot[vrblue, solid] table[x=f, y=qp] {\data/attenuation/plane-waves/medium.csv};
+      \addplot[vrorange, solid] table[x=f, y=qs] {\data/attenuation/plane-waves/medium.csv};
+      \addplot[black, only marks, mark=o, mark size=1.3pt] table[x=f, y=q]
+        {\data/attenuation/plane-waves/measured-p.csv};
+      \addplot[black!50, densely dotted, domain=0.5:50, samples=2]
+        {\val{attenuation/plane-waves/qp}};
+      \addplot[black, only marks, mark=o, mark size=1.3pt, forget plot] table[x=f, y=q]
+        {\data/attenuation/plane-waves/measured-s.csv};
+      \addplot[black!50, densely dotted, domain=0.5:50, samples=2, forget plot]
+        {\val{attenuation/plane-waves/qs}};
+      \legend{P waves, S waves, measured in a run, a constant $Q$}
+      \nextgroupplot[ylabel={Phase speed, change (\unit{\percent})}, ymin=-4, ymax=2.5]
+      \addplot[vrblue, solid] table[x=f, y=vp] {\data/attenuation/plane-waves/medium.csv};
+      \addplot[vrorange, solid] table[x=f, y=vs] {\data/attenuation/plane-waves/medium.csv};
+      \addplot[black, only marks, mark=o, mark size=1.3pt] table[x=f, y=speed]
+        {\data/attenuation/plane-waves/measured-p.csv};
+      \addplot[black, only marks, mark=o, mark size=1.3pt] table[x=f, y=speed]
+        {\data/attenuation/plane-waves/measured-s.csv};
+      % Kjartansson's law for a constant Q: c ∝ f^γ with γ = atan(1/Q)/π (pgf's atan is in
+      % degrees), from the reference frequency.
+      \addplot[black!50, densely dotted, domain=0.5:50, samples=40]
+        {100*((x/\val{attenuation/plane-waves/reference_frequency})^(atan(1/\val{attenuation/plane-waves/qp})/180) - 1)};
+      \addplot[black!50, densely dotted, domain=0.5:50, samples=40]
+        {100*((x/\val{attenuation/plane-waves/reference_frequency})^(atan(1/\val{attenuation/plane-waves/qs})/180) - 1)};
+    \end{groupplot}
+  \end{tikzpicture}
+  \caption{What three mechanisms make of $Q_p = \atti{plane-waves/qp}$ and
+    $Q_s = \atti{plane-waves/qs}$ over \valqty{attenuation/plane-waves/band_low}{Hz} to
+    \valqty{attenuation/plane-waves/band_high}{Hz}, with the speeds given at
+    \valqty{attenuation/plane-waves/reference_frequency}{Hz}. Left, the quality factors.
+    Right, the phase speeds as their change from the model's. The lines are the medium as
+    the solver steps it, the circles are measured from plane waves in a run
+    (\cref{sec:attenuation:closed-forms}), and the dotted lines are a medium whose $Q$ is
+    exactly constant \citep{kjartansson1979}. \source{attenuation/plane-waves}}
+  \label{fig:attenuation:medium}
+\end{figure}
+\else
+\pending{the figure of the medium's $Q$ and phase speeds, which needs the data of the
+  experiment \code{attenuation/plane-waves}}
+\fi
+
+\subsection{The step}
+\label{sec:attenuation:step}
+
+The memory variables step with the recursion of the absorbing layers,
+\eqref{eq:numerics:cpml}, with other coefficients. With these coefficients the stepped
+medium is exactly \eqref{eq:attenuation:modulus} at a known and slightly shifted frequency,
+so the step adds no error of its own to the medium.
+
+\paragraph{The recursion.} The stress update
+\eqref{eq:numerics:sxx}--\eqref{eq:numerics:sxy} multiplies strain rates by moduli. In a
+medium that attenuates, each strain rate $d$ first passes through
+\begin{equation}
+  \psi_l \leftarrow b_l\,\psi_l + a_l\,d , \qquad
+  d \leftarrow k\,d + \sum_{l} \psi_l ,
+  \label{eq:attenuation:step}
+\end{equation}
+once per step, and the unrelaxed modulus multiplies the result. The coefficients are
+\begin{equation}
+  b_l = \frac{2 - \omega_l\dt}{2 + \omega_l\dt} , \qquad
+  a_l = -\frac{(1 - b_l)(1 + b_l)}{2\,b_l}\,Y_l , \qquad
+  k = 1 + \sum_{l} \frac{1 - b_l}{2\,b_l}\,Y_l .
+  \label{eq:attenuation:coefficients}
+\end{equation}
+They follow from integrating \eqref{eq:attenuation:memory} over a step with the trapezoid
+rule, with the strain rate held over the step. The update needs the mean of $\zeta_l$ over
+the step, and $\psi_l = \zeta_l\,(1 + b_l)/(2\,b_l)$ carries it.
+
+The first half of \eqref{eq:attenuation:step} is the first half of
+\eqref{eq:numerics:cpml}. An absorbing layer keeps one $\psi$ per derivative normal to its
+boundary. A medium that attenuates keeps $L$ per strain rate at every node.
+\citet{martin2009} step both kinds of memory side by side in one scheme, as we do.
+
+\paragraph{The stepped medium.} The coefficients differ from the layers' for a reason. The
+layers take $b = e^{-(d/\kappa + \alpha)\dt}$ and the memory at the end of the step, which
+is first order in $\dt$. In a 1D prototype this form attenuated 2--6\% too little, as the
+research log records. With \eqref{eq:attenuation:coefficients}, a strain rate
+$e^{\mathrm i\omega t}$ meets exactly the modulus \eqref{eq:attenuation:modulus} at the
+frequency
+\begin{equation}
+  \hat\omega = \frac{2}{\dt}\tan\frac{\omega\dt}{2} .
+  \label{eq:attenuation:warp}
+\end{equation}
+The step therefore does not approximate the medium. It only meets the medium at a warped
+frequency, as the leapfrog scheme meets everything else (\cref{sec:numerics:tdt}).
+
+The time dispersion transform removes the scheme's own warp from the traces. A trace's
+frequency $f$ then meets the moduli at $f/\sqrt{1 - (\pi f\dt)^2}$. In the runs of
+\cref{sec:attenuation:closed-forms} this is
+\attpct{full-space/stepped_shift_percent} above $f$ at the highest frequency of the
+source. The shift is small where $Q$ is flat, though a closed form must take it into
+account, as we show below.
+
+\paragraph{What a node keeps.} The three shear stresses take their strain rates through
+the relaxation of the shear modulus. The normal stresses split theirs in two. The bulk
+modulus relaxes the dilatation, and the shear modulus relaxes two deviators. The third
+deviator is minus the sum of the other two, and so is its memory. That is six arrays
+of memory per mechanism, kept on the interior of the grid.
+
+A node also stores $Q^{-1}$ of each modulus where its stresses lie, which is five arrays
+more. Between nodes and at an interface, $Q^{-1}$ is averaged with the compliances as
+weights, as the harmonic mean of \eqref{eq:numerics:averaging} averages $\mu$.
+
+\paragraph{The free surface.} The surface plane keeps $\sigma_{zz} = 0$. Without loss this
+fixes $\partial_z v_z$ there, which gives the moduli of plane stress
+\eqref{eq:numerics:planestress}. With loss the memory enters the condition. The solver then
+takes the one value of $\partial_z v_z$ which leaves $\sigma_{zz}$ unchanged over the step,
+given the memory as it stands. Without loss this is the elastic value.
+
+\paragraph{The elastic path.} A model without a quality factor takes the elastic update,
+holds no array more, and writes the same bytes as before the medium was added. On a GPU
+the relaxing update is a kernel of its own for the same reason
+(\cref{sec:numerics:backends}). It does each node's operations in the order of the CPU's
+loop, so the two agree bit for bit (\cref{sec:attenuation:cost}).
+
+\subsection{Against closed forms}
+\label{sec:attenuation:closed-forms}
+
+In a full space that attenuates, the solver's traces differ from the closed forms by
+\att{full-space/explosion_percent_least}--\attpct{full-space/explosion_percent_most}
+for an explosion and by
+\att{full-space/force_percent_least}--\attpct{full-space/force_percent_most} for a
+point force. The same traces are
+\att{full-space/explosion_elastic_percent_least}--\attpct{full-space/force_elastic_percent_most}
+from the elastic closed forms, so the test would notice a medium that lost too little or
+too much.
+
+\paragraph{The closed forms.} The equations are linear, so each frequency can be treated by
+itself. At one frequency the medium is the elastic one with the complex moduli
+\eqref{eq:attenuation:modulus}. The closed forms \eqref{eq:verification:explosion} and
+\eqref{eq:verification:stokes} therefore hold at each frequency with the complex speeds
+$\sqrt{M/\rho}$, and a sum over the frequencies of the wavelet gives the trace.
+
+We take the moduli as the solver steps them, at the frequency which
+\eqref{eq:attenuation:warp} and the time dispersion transform leave. The forms are in
+\file{tests/common/attenuating.rs}. The tests of \file{tests/physics.rs} which gate every
+commit use them too.
+
+\ifattclosed
+\paragraph{The runs.} The survey is that of \cref{sec:verification:full-space}, i.e.\ a
+grid of $81^3$ nodes at \qty{10}{m} with an explosion at \qty{15}{Hz} and a point force at
+\qty{10}{Hz}. The medium has $Q_p = \atti{full-space/qp}$ and
+$Q_s = \atti{full-space/qs}$. Each modulus has \atti{full-space/mechanisms} mechanisms over
+\valqty{attenuation/full-space/band_low}{Hz} to
+\valqty{attenuation/full-space/band_high}{Hz}, and the speeds of the model are those at the
+peak frequency of each source. The commands are
+\commands{attenuation/full-space}
+
+\paragraph{What we see.} \Cref{fig:attenuation:full-space} shows two of the traces, and
+\cref{tab:attenuation:full-space} lists three misfits at every receiver. The first is to
+the closed form with the stepped medium. It is at the level of the elastic runs, which
+have \vpct{full-space/explosion_percent_most} and \vpct{full-space/force_percent_most} at
+most (\cref{tab:verification:full-space}).
+
+The second misfit takes the moduli at each trace frequency itself, without the shift of
+\eqref{eq:attenuation:warp}. For the explosion it is
+\att{full-space/explosion_unstepped_percent_least}--\attpct{full-space/explosion_unstepped_percent_most},
+several times the first. The warp of the step is therefore measurable, and the medium
+which the solver steps is the one in closed form.
+
+The third misfit is to the elastic closed form. It shows how far the medium moves these
+traces over \qtyrange{100}{250}{m}, which is by
+\att{full-space/explosion_elastic_percent_least}--\attpct{full-space/force_elastic_percent_most}.
+
+\begin{figure}[htb]
+  \centering
+  \begin{tikzpicture}
+    \begin{groupplot}[
+        group style={group size=1 by 2, vertical sep=0.9em, x descriptions at=edge bottom},
+        height=0.32\linewidth, xmin=0, xmax=0.4, ymin=-1.15, ymax=1.15,
+        xlabel={$t$ (s)}, ylabel={Velocity / elastic peak},
+        legend style={legend columns=4, at={(0.5,1.05)}, anchor=south,
+          /tikz/every even column/.append style={column sep=0.8em}},
+      ]
+      \nextgroupplot
+      \addplot[black!45, solid, line width=0.6pt] table[x=t, y=elastic]
+        {\data/attenuation/full-space/explosion.csv};
+      \addplot[solver] table[x=t, y=solver] {\data/attenuation/full-space/explosion.csv};
+      \addplot[reference] table[x=t, y=exact] {\data/attenuation/full-space/explosion.csv};
+      \addplot[difference] table[x=t, y expr=5000*\thisrow{difference}]
+        {\data/attenuation/full-space/explosion.csv};
+      \legend{Elastic closed form, Solver, Closed form with $Q$,
+        Difference $\times\,\num{5000}$}
+      \node[anchor=north east, font=\small] at (rel axis cs:0.99,0.97)
+        {Explosion, $v_r$ at \valqty{attenuation/full-space/explosion_distance}{m}};
+      \nextgroupplot
+      \addplot[black!45, solid, line width=0.6pt] table[x=t, y=elastic]
+        {\data/attenuation/full-space/force.csv};
+      \addplot[solver] table[x=t, y=solver] {\data/attenuation/full-space/force.csv};
+      \addplot[reference] table[x=t, y=exact] {\data/attenuation/full-space/force.csv};
+      \addplot[difference] table[x=t, y expr=5000*\thisrow{difference}]
+        {\data/attenuation/full-space/force.csv};
+      \node[anchor=north east, font=\small] at (rel axis cs:0.99,0.97)
+        {Force, $v_x$ across it at \valqty{attenuation/full-space/force_distance}{m}};
+    \end{groupplot}
+  \end{tikzpicture}
+  \caption{An explosion and a point force in a full space with
+    $Q_p = \atti{full-space/qp}$ and $Q_s = \atti{full-space/qs}$. The grey line is the
+    elastic closed form of \cref{fig:verification:full-space}. The solver's trace lies on
+    the closed form with $Q$, and the difference is to that form. Across the force the
+    trace holds the near field and the S wave, which loses the most. The explosion's run ends at
+    \qty{0.3}{s}. \source{attenuation/full-space}}
+  \label{fig:attenuation:full-space}
+\end{figure}
+
+\begin{table}[htb]
+\centering
+\caption{The misfit \eqref{eq:verification:misfit} at every receiver of the two runs in a
+  full space that attenuates: to the closed form with the medium as the solver steps it,
+  to the same form with the moduli at each trace frequency itself, and to the elastic
+  closed form. \source{attenuation/full-space}}
+\label{tab:attenuation:full-space}
+\pgfplotstabletypeset[
+  columns={source,component,distance,misfit,unstepped,elastic},
+  columns/source/.style={att text, column name={Source}},
+  columns/component/.style={att text, column name={Component}},
+  columns/distance/.style={att fixed=1, column name={$r$ (m)}},
+  columns/misfit/.style={att percent=4, column name={Stepped (\%)}},
+  columns/unstepped/.style={att percent=4, column name={Not shifted (\%)}},
+  columns/elastic/.style={att percent=1, column name={Elastic (\%)}},
+]{\data/attenuation/full-space/misfits.csv}
+\end{table}
+\else
+\pending{the runs in a full space, which need the data of the experiment
+  \code{attenuation/full-space}}
+\fi
+
+\ifattplane
+\paragraph{Plane waves.} The traces above test the medium through two sources. A plane
+wave tests the medium itself, since two records of it give $Q$ and the phase speed at each
+frequency. We send plane P and S waves with $f_0 = \qty{10}{Hz}$ through a medium with
+$Q_p = \atti{plane-waves/qp}$ and $Q_s = \atti{plane-waves/qs}$, and record them on two
+planes \valqty{attenuation/plane-waves/distance}{m} apart. The ratio of the two spectra
+gives the decay and the phase delay between the planes.
+
+The circles of \cref{fig:attenuation:medium} are these measurements, from
+\valqty{attenuation/plane-waves/measured_low}{Hz} to
+\valqty{attenuation/plane-waves/measured_high}{Hz}. Below that range a record holds less
+than two cycles, and above it the wavelet has little energy. The measured $Q$ lies within
+\attpct{plane-waves/p_q_percent} of the mechanisms' own for P waves and within
+\attpct{plane-waves/s_q_percent} for S waves. The phase speeds lie within
+\attpct{plane-waves/p_speed_percent} and \attpct{plane-waves/s_speed_percent}.
+
+The records themselves differ from their closed forms by at most
+\attpct{plane-waves/p_record_percent_most} for P waves and
+\attpct{plane-waves/s_record_percent_most} for S waves. The research log finds the same
+size without attenuation, where it is the reflection of the absorbing layer above the
+sources.
+\else
+\pending{the plane waves' measured $Q$ and phase speed, which need the data of the
+  experiment \code{attenuation/plane-waves}}
+\fi
+
+\subsection{LOH.3}
+\label{sec:attenuation:loh3}
+
+LOH.3 is LOH.1 with attenuation. On the \qty{50}{m} grid of \file{examples/loh3.toml} the
+solver matches a reference computed with Axitra with envelope misfits of
+\attd{loh3-axitra/h50_em_r}\%, \attd{loh3-axitra/h50_em_t}\%, and
+\attd{loh3-axitra/h50_em_v}\%, and phase misfits of \attd{loh3-axitra/h50_pm_r}\%,
+\attd{loh3-axitra/h50_pm_t}\%, and \attd{loh3-axitra/h50_pm_v}\%. The misfit
+\eqref{eq:benchmarks:l2} falls as the spacing to the power
+\attd{loh3-axitra/order_l2_mean}. The organisers' reference lies
+\attd{loh3-axitra/file_l2_r}--\attd{loh3-axitra/file_l2_t}\% from Axitra's, so a smaller
+misfit to either says little about the solver.
+
+\paragraph{The test.} LOH.3 comes from the same validation exercise as LOH.1, and we take
+it as \citet{petersson2012} state it. The layer, the half-space, the source, and the stations are
+those of \cref{sec:benchmarks:loh1}. The layer has $Q_p = 120$ and $Q_s = 40$, and the
+half-space has $Q_p = 155.9$ and $Q_s = 69.3$, none of which changes with frequency. The
+speeds of \cref{tab:benchmarks:models} are those at \qty{2.5}{Hz}.
+
+We give each modulus three mechanisms over
+\valqty{attenuation/loh3/band_low}{Hz} to \valqty{attenuation/loh3/band_high}{Hz}, as
+\citet{petersson2012} run the test. They hold the $Q$ of each modulus within
+\attpct{loh3/q_error_percent} over that band. Note that the layer's $Q_p$ is the largest
+which its $Q_s$ allows by \eqref{eq:attenuation:bulk}, so all loss in the layer is in
+shear.
+
+The moment rate is the Gaussian \eqref{eq:benchmarks:gaussian} with the spread
+\valqty{attenuation/loh3/spread}{s} of our LOH.1 runs, and the measures are those of
+\cref{sec:benchmarks:loh1} over \valqty{attenuation/loh3/window}{s}. The following commands
+fetch the organisers' reference, run the example, and compare it with both references.
+\begin{lstlisting}[style=shell]
+examples/loh3/fetch.sh                     # the reference, into data/loh3 (117 kB)
+examples/loh1/axitra.sh                    # Axitra, into data/loh1/axitra (needs gfortran)
+just in run examples/loh3.toml             # the test on the 50 m grid
+python3 examples/loh3/compare.py out/loh3  # its misfits to both references
+\end{lstlisting}
+
+\ifattloh
+\paragraph{Two references.} The organisers distributed a frequency--wavenumber solution
+for the last station, as for LOH.1, and we fetch it from the SW4 repository in the same
+way. We compute a second reference with Axitra \citep{cotton1997}, the code which gave
+LOH.1 its second reference in \cref{sec:benchmarks:loh1-codes}. Axitra takes a $Q$ which is
+constant in the sense of \citet{kjartansson1979}, with the speeds at \qty{1}{Hz}. We move
+the test's speeds from \qty{2.5}{Hz} to \qty{1}{Hz} with the same law.
+
+The two references do not agree. They differ by \attd{loh3-axitra/file_l2_r}\%,
+\attd{loh3-axitra/file_l2_t}\%, and \attd{loh3-axitra/file_l2_v}\% in the measure
+\eqref{eq:benchmarks:l2}, and by only
+\attd{loh3-axitra/file_pm_t}--\attd{loh3-axitra/file_pm_r}\% in phase. The organisers'
+traces are \attdd{loh3-axitra/file_scale_t}--\attdd{loh3-axitra/file_scale_r} of Axitra's
+in amplitude.
+
+For LOH.1 the organisers' file was also the smaller one, by \lohax{peer_deficit_mean}\% on
+average. We have not settled which of the two is right here. The solver's envelope sides
+with Axitra, as we show next.
+
+\paragraph{Results.} \Cref{fig:attenuation:loh3-traces} shows the traces on the
+\qty{50}{m} grid. Next to LOH.1 on the same grid, the late arrivals are much weaker. These
+are the surface waves trapped in the layer, which travel furthest in its $Q_s$ of 40. The
+run takes \valqty[round-mode=places,round-precision=0]{attenuation/loh3/h50_seconds}{s} and
+\valqty[round-mode=places,round-precision=1]{attenuation/loh3/h50_gib}{GiB}.
+
+\pgfplotstableread{\data/attenuation/loh3-axitra/traces.csv}\attlohtraces
+\begin{figure}[htb]
+  \centering
+  \begin{tikzpicture}
+    \begin{groupplot}[
+        group style={group size=1 by 3, vertical sep=0.7em, x descriptions at=edge bottom},
+        width=0.95\linewidth, height=0.3\linewidth,
+        xmin=0, xmax=9, xlabel={Time (s)},
+      ]
+      \newcommand{\attlohpanel}[3]{%
+        \nextgroupplot[ylabel={#2 (m/s)}, #3]
+        \addplot[black!35, solid, line width=0.6pt] table[x=t, y=h50_#1]
+          {\data/benchmarks/loh1/traces.csv};
+        \addplot[solver] table[x=t, y=h50_#1] {\attlohtraces};
+        \addplot[reference] table[x=t, y=axitra_#1] {\attlohtraces};
+        \addplot[difference] table[x=t, y expr=\thisrow{h50_#1}-\thisrow{axitra_#1}]
+          {\attlohtraces};
+      }
+      \attlohpanel{r}{Radial}{legend columns=4,
+        legend style={at={(0.5,1.04)}, anchor=south,
+          /tikz/every even column/.append style={column sep=0.8em}}}
+      \legend{LOH.1 at \qty{50}{m}, \vr{} at \qty{50}{m}, Axitra, difference}
+      \attlohpanel{t}{Transverse}{}
+      \attlohpanel{v}{Vertical}{}
+    \end{groupplot}
+  \end{tikzpicture}
+  \caption{The velocity at the station \qty{10}{km} from the epicentre of LOH.3, with the
+    solver on the \qty{50}{m} grid, Axitra's reference, and their difference. The grey
+    line is the solver's trace for LOH.1 on the same grid, i.e.\ the same model without
+    attenuation. The vertical axis points down. \source{attenuation/loh3-axitra}
+    \source{attenuation/loh3} \source{benchmarks/loh1}}
+  \label{fig:attenuation:loh3-traces}
+\end{figure}
+
+\Cref{tab:attenuation:loh3-grids} and \cref{fig:attenuation:loh3-convergence} repeat the
+comparison on five grids. The measure \eqref{eq:benchmarks:l2} falls with the spacing at
+the orders \attd{loh3-axitra/order_l2_r}, \attd{loh3-axitra/order_l2_t}, and
+\attd{loh3-axitra/order_l2_v} for the three parts, fitted over
+\atti{loh3-axitra/grids} grids. This is the first order which LOH.1 shows against the same
+code, where the free surface is the likely cause (\cref{sec:benchmarks:loh1-codes}).
+
+On the \qty{50}{m} grid the misfit is
+\attd{loh3-axitra/h50_l2_r}\%, \attd{loh3-axitra/h50_l2_t}\%, and
+\attd{loh3-axitra/h50_l2_v}\%. This is below LOH.1's against Axitra on the same grid,
+which is \lohax{h50_l2_r}\%, \lohax{h50_l2_t}\%, and \lohax{h50_l2_v}\%. The waves trapped
+in the layer are where the grid errs most, and they are the ones which attenuation takes
+most of.
+
+Against the organisers' file the same run has envelope misfits of
+\attd{loh3/h50_em_r}\%, \attd{loh3/h50_em_t}\%, and \attd{loh3/h50_em_v}\%, more than
+twice those against Axitra. The two references are themselves
+\attd{loh3-axitra/file_em_r}--\attd{loh3-axitra/file_em_t}\% apart in this measure.
+
+\pgfplotstableread{\data/attenuation/loh3-axitra/misfits.csv}\attlohgrids
+\begin{table}[htb]
+  \centering\small
+  \setlength{\tabcolsep}{4.5pt}
+  \pgfplotstabletypeset[
+    columns={h,mechanisms,ppw,mcells,l2_r,l2_t,l2_v,em_r,em_t,em_v,pm_r,pm_t,pm_v},
+    every head row/.style={
+      before row={\toprule
+        & & & & \multicolumn{3}{c}{$E_2$ (\%)} & \multicolumn{3}{c}{EM (\%)}
+        & \multicolumn{3}{c}{PM (\%)} \\
+        \cmidrule(lr){5-7}\cmidrule(lr){8-10}\cmidrule(lr){11-13}},
+      after row=\midrule},
+    columns/h/.style={column name={$\dx$ (m)}, att fixed=1},
+    columns/mechanisms/.style={column name={$L$}},
+    columns/ppw/.style={column name={Points}, att fixed=1},
+    columns/mcells/.style={column name={Nodes ($10^6$)}, att fixed=1},
+    columns/l2_r/.style={column name={rad.}, att fixed=1},
+    columns/l2_t/.style={column name={tra.}, att fixed=1},
+    columns/l2_v/.style={column name={ver.}, att fixed=1},
+    columns/em_r/.style={column name={rad.}, att fixed=1},
+    columns/em_t/.style={column name={tra.}, att fixed=1},
+    columns/em_v/.style={column name={ver.}, att fixed=1},
+    columns/pm_r/.style={column name={rad.}, att fixed=1},
+    columns/pm_t/.style={column name={tra.}, att fixed=1},
+    columns/pm_v/.style={column name={ver.}, att fixed=1},
+  ]{\attlohgrids}
+  \caption{LOH.3 on five grids, and on the \qty{50}{m} grid with five mechanisms for
+    three, with the misfits of the radial, transverse, and vertical velocity at the last
+    station to Axitra's reference over \valqty{attenuation/loh3/window}{s}. $L$ is the
+    number of mechanisms, and \emph{Points} the number of nodes per shortest S wavelength.
+    \source{attenuation/loh3-axitra} \source{attenuation/loh3}
+    \source{attenuation/loh3-fine}}
+  \label{tab:attenuation:loh3-grids}
+\end{table}
+
+\begin{figure}[htb]
+  \centering
+  \begin{tikzpicture}
+    \begin{groupplot}[
+        group style={group size=3 by 1, horizontal sep=3.4em},
+        width=0.355\linewidth, height=0.36\linewidth,
+        xmode=log, ymode=log, x dir=reverse, log ticks with fixed point,
+        xlabel={$\dx$ (m)}, xtick={25,50,100}, xmin=20, xmax=125,
+        % The runs with three mechanisms: the one with five is a row of the table only.
+        three/.style={restrict expr to domain={\thisrow{mechanisms}}{3:3}},
+      ]
+      \nextgroupplot[title={$E_2$ (\%)}, ytick={2,5,10,20,40},
+        legend style={at={(0.5,-0.32)}, anchor=north west, legend columns=4}]
+      \addplot+[mark=*, three] table[x=h, y=l2_r] {\attlohgrids};
+      \addplot+[mark=square*, three] table[x=h, y=l2_t] {\attlohgrids};
+      \addplot+[mark=triangle*, three] table[x=h, y=l2_v] {\attlohgrids};
+      \addplot[black!50, densely dotted, domain=25:100, samples=2] {0.09*x};
+      \legend{radial, transverse, vertical, first order}
+      \nextgroupplot[title={EM (\%)}, ytick={1,2,5,10}]
+      \addplot+[mark=*, three] table[x=h, y=em_r] {\attlohgrids};
+      \addplot+[mark=square*, three] table[x=h, y=em_t] {\attlohgrids};
+      \addplot+[mark=triangle*, three] table[x=h, y=em_v] {\attlohgrids};
+      \addplot[black!50, densely dotted, domain=25:100, samples=2] {0.025*x};
+      \nextgroupplot[title={PM (\%)}, ytick={0.5,1,2,5}]
+      \addplot+[mark=*, three] table[x=h, y=pm_r] {\attlohgrids};
+      \addplot+[mark=square*, three] table[x=h, y=pm_t] {\attlohgrids};
+      \addplot+[mark=triangle*, three] table[x=h, y=pm_v] {\attlohgrids};
+      \addplot[black!50, densely dotted, domain=25:100, samples=2] {0.015*x};
+    \end{groupplot}
+  \end{tikzpicture}
+  \caption{The misfits of \cref{tab:attenuation:loh3-grids} with three mechanisms against
+    the grid spacing, with a line of first order for the eye.
+    \source{attenuation/loh3-axitra} \source{attenuation/loh3}
+    \source{attenuation/loh3-fine}}
+  \label{fig:attenuation:loh3-convergence}
+\end{figure}
+
+\paragraph{Mechanisms.} Both references have an exactly constant $Q$, and the solver holds
+each modulus's only within \attpct{loh3/q_error_percent}. A part of each misfit is therefore the
+medium's and not the grid's. With five mechanisms for three, the \qty{50}{m} grid's
+envelope misfits fall from \attd{loh3-axitra/h50_em_mean}\% to
+\attd{loh3-axitra/m5_em_mean}\% on average, and the measure \eqref{eq:benchmarks:l2} from
+\attd{loh3-axitra/h50_l2_mean}\% to \attd{loh3-axitra/m5_l2_mean}\%. That much is the
+three-mechanism medium's, and the rest is the grid's.
+
+\paragraph{Published codes.} \citet{kristekova2006} report the misfits of four codes of
+the validation for this test (\cref{tab:benchmarks:loh1-published}). The test's own source
+has a spread of \qty{0.05}{s}, and three of the four codes ran on \qty{100}{m} grids. With
+that spread on a \qty{100}{m} grid, the solver's misfits to the organisers' reference
+average \attd{loh3-narrow/n100_em_mean}\% for the envelope and
+\attd{loh3-narrow/n100_pm_mean}\% for the phase. The four codes have 16--32\% and
+9--24\%.
+
+On the \qty{50}{m} grid the solver has \attd{loh3-narrow/n50_em_mean}\% and
+\attd{loh3-narrow/n50_pm_mean}\%, of which the envelope's is mostly the distance between
+the two references. The caveats of \cref{sec:benchmarks:loh1-codes} apply here too, since
+we could not check the band and the filters of the published numbers.
+\source{attenuation/loh3-narrow}
+\else
+\pending{the comparison with LOH.3's two references, which needs the data of the
+  experiments \code{attenuation/loh3}, \code{attenuation/loh3-fine} and
+  \code{attenuation/loh3-axitra}}
+\fi
+
+\subsection{On a GPU, and what the medium costs}
+\label{sec:attenuation:cost}
+
+\ifattcards
+With three mechanisms a node's update takes \attdd{cards/cpu_times} times the elastic
+update's time on the CPU and \attdd{cards/cuda_times} times on a GPU, and a run holds
+about twice the memory. A GPU steps the medium to the CPU's bits, through CUDA and through
+OpenCL.
+
+\paragraph{The runs.} The experiment steps three models by three routes on one machine,
+namely its CPU, its GPU through CUDA, and the same GPU through OpenCL. The models are
+LOH.1 and LOH.3 on the \qty{50}{m} grid, which differ only in the attenuation, and the
+tutorial's explosion with $Q_p = 80$ and $Q_s = 40$. The machine is the one that
+\cref{sec:reproducibility:experiments} names, and its GPU is a GTX~1080.
+
+\paragraph{The same bits.} Every file of a GPU run is the CPU run's, byte for byte, but
+for the summary, which names the device and the time taken. That is
+\atti{cards/arrays} arrays of traces over the \atti{cards/runs} models, and the pictures
+beside them, each by both routes. The elastic LOH.1 is among them, as it was before the
+medium was added. The tests of
+\cref{sec:inversion-checks:gpu} compare whole states after a step, the memory variables
+included, for three small models.
+
+\paragraph{The cost.} \Cref{tab:attenuation:cards} lists the speeds. LOH.3 steps at
+\atti{cards/loh3_cpu_speed} million node updates a second on the CPU where LOH.1 steps at
+\atti{cards/loh1_cpu_speed}, which is \attdd{cards/cpu_times} times the time per update.
+On the GPU the factor is \attdd{cards/cuda_times} through CUDA and
+\attdd{cards/opencl_times} through OpenCL. The GPU steps LOH.3
+\attd{cards/cuda_over_cpu} times faster than the CPU does.
+
+A run also takes more steps, since its time step follows the unrelaxed speeds. LOH.3 has
+\atti{cards/loh3_steps} steps where LOH.1 has \atti{cards/loh1_steps}. The memory grows by
+\attdd{cards/cpu_memory_times} times on the CPU and \attdd{cards/cuda_memory_times} times on
+the GPU. Each further mechanism adds six arrays on the interior.
+
+\begin{table}[htb]
+  \centering\small
+  \pgfplotstabletypeset[
+    columns={run,route,mechanisms,mnodes,steps,mcells_per_second,seconds,gib},
+    columns/run/.style={att text, column name={Model},
+      string replace={explosion}{Explosion with $Q$},
+      string replace={loh1}{LOH.1}, string replace={loh3}{LOH.3}},
+    columns/route/.style={att text, column name={Route},
+      string replace={cpu}{CPU}, string replace={cuda}{GPU, CUDA},
+      string replace={opencl}{GPU, OpenCL}},
+    columns/mechanisms/.style={column name={$L$}},
+    columns/mnodes/.style={column name={Nodes ($10^6$)}, att fixed=2},
+    columns/steps/.style={column name={Steps}, fixed, 1000 sep={\,},
+      min exponent for 1000 sep=4},
+    columns/mcells_per_second/.style={column name={Speed}, fixed},
+    columns/seconds/.style={column name={Time (s)}, att fixed=1},
+    columns/gib/.style={column name={Memory (GiB)}, att fixed=2},
+    every row no 2/.style={after row=\addlinespace},
+    every row no 5/.style={after row=\addlinespace},
+  ]{\data/attenuation/cards/speeds.csv}
+  \caption{Three models stepped by the CPU and by a GPU through CUDA and through OpenCL.
+    $L$ is the number of mechanisms, with 0 for an elastic model. \emph{Speed} is in
+    million node updates a second while stepping, without the set-up, and \emph{Time} is
+    the whole command's. \emph{Memory} is what the plan counts for the run, on the host
+    for the CPU and on the device for the GPU. \source{attenuation/cards}}
+  \label{tab:attenuation:cards}
+\end{table}
+\else
+\pending{the runs on a GPU and the medium's cost, which need the data of the experiment
+  \code{attenuation/cards}, run on the host of a machine with a GPU}
+\fi
+
+\subsection{What is not there}
+\label{sec:attenuation:limits}
+
+Only forward runs attenuate. The adjoint run, gradients, the Born run, the Hessian's
+products, and inversions refuse a model with a quality factor, on the CPU and on a GPU.
+A refusal is safer than a gradient of the elastic medium under another name.
+
+An adjoint run needs the forward field in reverse order. \Cref{sec:numerics:reverse}
+rebuilds it by stepping the forward run backwards, which a medium that attenuates does not
+allow. A step back would grow the memory as $e^{\omega_l t}$, and \citet{komatitsch2016}
+show that undoing the decay is unstable. A gradient with $Q$ must therefore replay the
+forward run from checkpoints, with the memory variables in each checkpoint.
+
+The step is prepared for this. Each relaxation acts on a strain rate before its modulus
+multiplies it, so the two commute. In a 1D prototype this made the adjoint the same step
+run backwards to round-off, as the research log records. The 3D adjoint with memory and
+its tests are not written yet.
+
+Three more things are missing. The quality factors are known and fixed, and inverting for
+$Q$ itself would need its own kernels \citep{fichtner2014}. The web page's form does not
+offer the quality factors either. Lastly, no run of this section has water, a sphere, or a
+model file with a quality factor. The gate tests those in smaller ways, namely in the
+model's unit tests and in a long run of water over soft sediments which must drain.
