@@ -11,4 +11,7 @@
 //! Square roots and integer powers stay the standard library's: exactly rounded, or the same
 //! sequence of products, everywhere.
 
-pub use libm::{asin, cos, exp, hypot, log as ln, log10, pow as powf, sin, sincos as sin_cos, tan};
+pub use libm::{
+    asin, cos, exp, hypot, log as ln, log1p as ln_1p, log10, pow as powf, sin, sincos as sin_cos,
+    tan,
+};

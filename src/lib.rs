@@ -17,6 +17,7 @@ pub mod cpml;
 #[cfg(unix)]
 pub mod cuda;
 pub mod fd;
+pub mod fft;
 pub mod gradient;
 pub mod grid;
 pub mod hessian;
