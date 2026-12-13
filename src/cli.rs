@@ -111,6 +111,13 @@ pub struct RunArgs {
     /// bit for bit.
     #[arg(long, conflicts_with = "remote")]
     pub fma: bool,
+    /// Split the grid along x into this many slabs, each stepped by a solver of its own
+    /// over its nodes alone, their halos swapped between the half steps: the same traces bit
+    /// for bit. A prototype of splitting a model over GPUs or machines, here threads on the
+    /// CPU: sources must lie the stencil's half-length from a cut, so the cuts move to keep
+    /// them clear, and no snapshots are written.
+    #[arg(long, value_name = "N", conflicts_with_all = ["remote", "shots", "gpu", "fma"])]
+    pub slabs: Option<usize>,
 }
 
 /// The arguments of [`Command::Serve`].

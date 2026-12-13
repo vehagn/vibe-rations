@@ -16,6 +16,7 @@ use vibe_rations::npy;
 use vibe_rations::receiver::Receivers;
 use vibe_rations::shots::Worker;
 use vibe_rations::simulation::{self, Simulation};
+use vibe_rations::slabs::Split;
 use vibe_rations::{memory, remote, section, server};
 
 fn main() -> ExitCode {
@@ -37,6 +38,7 @@ fn run() -> Result<()> {
     }
     match cli.command {
         Command::Run(args) if args.remote.is_some() => run_remote(args),
+        Command::Run(args) if args.slabs.is_some() => run_split(args),
         Command::Run(args) => run_here(args),
         Command::Plan(args) => plan(args),
         Command::Check(args) => check(args),
@@ -132,6 +134,52 @@ fn run_here(args: RunArgs) -> Result<()> {
     } else {
         run(&mut sim, &out)?;
     }
+    eprintln!("wrote {}", out.display());
+    Ok(())
+}
+
+/// Runs a simulation here on the CPU, split along x into slabs stepped side by side.
+fn run_split(args: RunArgs) -> Result<()> {
+    let RunArgs {
+        config,
+        out,
+        quiet,
+        slabs,
+        ..
+    } = args;
+    let count = slabs.expect("a split run");
+    let cfg = Config::load(&config)?;
+    // The undivided run's plan: the slabs hold about as much, and their halos a little more.
+    let m = memory_of(&cfg, &config, Kind::Run)?;
+    if let Some(free) = memory::available() {
+        let [need, available] = memory::human_pair(m.peak, free);
+        ensure!(
+            m.peak <= free,
+            "{} needs {need} but only {available} is available:\n{}",
+            config.display(),
+            m.table()
+        );
+    }
+    let mut split = Split::new(&cfg, base(&config), count)
+        .with_context(|| format!("setting up {} in {count} slabs", config.display()))?;
+    eprintln!("{}", split.info.summary());
+    for w in &split.info.warnings {
+        eprintln!("warning: {w}");
+    }
+    for (s, slab) in split.slabs().iter().enumerate() {
+        let nodes = slab.nodes();
+        eprintln!(
+            "slab {s}: nodes {}..{} along x ({} m to {} m), {}",
+            nodes.start,
+            nodes.end,
+            nodes.start as f64 * split.info.spacing[0],
+            (nodes.end - 1) as f64 * split.info.spacing[0],
+            memory::human(slab.memory_bytes() as u64)
+        );
+    }
+    let out = out.unwrap_or_else(|| cfg.output.dir.clone());
+    split.run(!quiet)?;
+    split.write_outputs(&out)?;
     eprintln!("wrote {}", out.display());
     Ok(())
 }
