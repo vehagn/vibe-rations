@@ -1,0 +1,80 @@
+# Elastic FWI of the whole Marmousi2 section with every offset, to 16 km: the long-offset
+# survey. Its start is the section smoothed over 250 m, as whole.toml's, with the true
+# density; plain L2 of vx and vz, the top 500 m fixed, 20 iterations. Its two controls
+# differ only in which offsets the misfit keeps: long-offset-near.toml the first 4.5 km (the
+# 6 km parts' longest offset), long-offset-far.toml beyond it. The same traces, grid, shots
+# and record in all three (long-offset-true.toml has the survey's reasons).
+#
+#   vibe-rations run --shots --gpu examples/marmousi2/long-offset-true.toml
+#   vibe-rations invert --gpu examples/marmousi2/long-offset.toml --out out/marmousi2/long-offset
+#   just marmousi2-study long_offset_by_region
+#
+# The study reads the result and any it<n>/ copies kept beside it.
+[grid]
+points = [681, 41, 141]
+spacing = 25.0
+[time]
+duration = 7.0
+dt = 0.002
+[boundary]
+pml_width = 16
+pml_vp_max = 4700.0
+[scheme]
+order = 8
+optimised_for = 4.2
+[model.files]
+vp = "25m-smooth/vp.npy"
+vs = "25m-smooth/vs.npy"
+rho = "25m/rho.npy"  # as it is: only vp and vs are inverted
+[[source]]
+position = [500.0, 500.0, 50.0]
+explosion = 1e12
+wavelet = { kind = "ricker", frequency = 1.2 }
+[[source]]
+position = [2500.0, 500.0, 50.0]
+explosion = 1e12
+wavelet = { kind = "ricker", frequency = 1.2 }
+[[source]]
+position = [4500.0, 500.0, 50.0]
+explosion = 1e12
+wavelet = { kind = "ricker", frequency = 1.2 }
+[[source]]
+position = [6500.0, 500.0, 50.0]
+explosion = 1e12
+wavelet = { kind = "ricker", frequency = 1.2 }
+[[source]]
+position = [8500.0, 500.0, 50.0]
+explosion = 1e12
+wavelet = { kind = "ricker", frequency = 1.2 }
+[[source]]
+position = [10500.0, 500.0, 50.0]
+explosion = 1e12
+wavelet = { kind = "ricker", frequency = 1.2 }
+[[source]]
+position = [12500.0, 500.0, 50.0]
+explosion = 1e12
+wavelet = { kind = "ricker", frequency = 1.2 }
+[[source]]
+position = [14500.0, 500.0, 50.0]
+explosion = 1e12
+wavelet = { kind = "ricker", frequency = 1.2 }
+[[source]]
+position = [16500.0, 500.0, 50.0]
+explosion = 1e12
+wavelet = { kind = "ricker", frequency = 1.2 }
+[receivers]
+components = ["vx", "vz"]
+[[receivers.line]]  # on the seafloor's first solid nodes
+from = [500.0, 500.0, 475.0]
+to = [16500.0, 500.0, 475.0]
+count = 641
+[output]
+dir = "out/marmousi2/long-offset"
+[inversion]
+observed = "../../out/marmousi2/long-offset-observed"  # relative to this file
+parameters = ["vp", "vs"]
+iterations = 20
+fixed_above = 500.0  # the water, and the seafloor's first solid nodes, where the receivers are
+# Replayed from checkpoints, as on a GPU, so the CPU, the cards and workers on other machines
+# all give the same models bit for bit.
+reconstruct = false

@@ -50,6 +50,11 @@ L-BFGS never states. Its columns tie $\vs$ to $\rho$ at a correlation of
 \valnum[round-mode=places,round-precision=2]{hessian/disk-edges/2_start_gn_vs_rho} from every
 side (\cref{sec:hessian:columns}).
 
+That coupling belongs to the survey. Between two wells it falls to
+\valnum[round-mode=places,round-precision=2]{hessian/transmission-crosswell/20_start_gn_vs_rho},
+and their error bars can be read one parameter at a time
+(\cref{sec:hessian:transmission,sec:error-bars:wells}).
+
 Between the nodes of a column under a source, the Hessian is its Gauss--Newton part to about
 \valqty[round-mode=figures,round-precision=1]{hessian/between-nodes/plain_second_over_gauss_newton_pct}{\percent}
 when the boundaries absorb (\cref{sec:hessian:between-nodes}). Its second-order part sits on
@@ -94,8 +99,10 @@ a few per cent from that reference (\cref{sec:benchmarks:loh1}). A second refere
 shows that the organisers' reference is \lohax{peer_deficit_mean}\% too small on average,
 and a second code, SW4, converges to it (\cref{sec:benchmarks:loh1-codes}). The solver does
 too once an error of first order, most likely the free surface's, is allowed for, though we
-have not isolated that error. The solver's elastic inversions of Marmousi2 do not
-yet match the published ones either (\cref{sec:benchmarks:inversion}).
+have not isolated that error.
+
+The solver's elastic inversions of Marmousi2 do not yet match the published ones either
+(\cref{sec:benchmarks:inversion}). Offsets to \qty{16}{km} do not change that at \qty{1.2}{Hz} with L2 (\cref{sec:benchmarks:long-offset}).
 
 The Hessian's verdict rests on one small target in a homogeneous start, in 2D, with
 boundaries which absorb. A free surface, a 3D target, or a layered model may change it

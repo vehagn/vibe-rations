@@ -39,6 +39,9 @@
 //!   says how much of the centre's wrong-way vs update comes from the start's error there.
 //! - `whole_by_region`: the whole-section inversion's result (`examples/marmousi2/whole.toml`)
 //!   in 1 km windows along x, next to how far its start's seafloor vs is from the truth's.
+//! - `long_offset_by_region`: the long-offset survey's inversions
+//!   (`examples/marmousi2/long-offset*.toml`, run by `invert`: every offset to 16 km, the first
+//!   4.5 km, beyond 4.5 km, from a 7 s record) by depth band in the section's three parts.
 //! - `l2`, `frequency_stages`, `time_shifts_then_l2`, `phase_then_l2`,
 //!   `stages_with_receivers_side`, and `muted_l2`, `muted_stages`, `down_weighted_l2` and
 //!   `down_weighted_stages` with the seafloor's slow waves muted or down-weighted: inversions
@@ -1364,6 +1367,135 @@ fn whole_by_region() {
                 format!("{:.0}–{:.0}", band[0], band[1]),
                 share(&m.vp, &start.vp, &truth.vp, *ep_total),
                 share(&m.vs, &start.vs, &truth.vs, *es_total),
+            );
+        }
+    }
+}
+
+/// The long-offset survey's inversions (`examples/marmousi2/long-offset.toml`, every offset to
+/// 16 km; `long-offset-near.toml`, the first 4.5 km; `long-offset-far.toml`, beyond 4.5 km;
+/// and from a start smoothed over 1 km, `long-offset-1km-near.toml` against
+/// `long-offset-1km-far-first.toml`, the far offsets alone and then all; the same traces, grid
+/// and 7 s record), read from `out/marmousi2/<config's name>` and any `it<n>/` copies of the
+/// model kept inside it (the inversion overwrites its model after every iteration): the misfit
+/// left after each iteration, then by depth band the error ratio (against the variant's own
+/// start) and cosine with the true update over the whole section and over its western
+/// (0–6 km), central (6–12 km) and eastern (12–17 km) parts, within `ACROSS` nodes of the
+/// receivers' plane as for the parts. Do the long offsets move the model below 1.5 km, where
+/// nothing moved from a 4.5 km spread and a 3.5 s record?
+#[test]
+#[ignore = "a study: `just marmousi2-study long_offset_by_region` (seconds, after the long-offset inversions)"]
+fn long_offset_by_region() {
+    let base = PathBuf::from("examples/marmousi2");
+    let config =
+        |name: &str| Config::from_toml(&std::fs::read_to_string(base.join(name)).unwrap()).unwrap();
+    let case = Case {
+        start: config("long-offset.toml"),
+        truth: config("long-offset-true.toml"),
+        base: base.clone(),
+        bands: vec![
+            [500.0, 750.0],
+            [750.0, 1000.0],
+            [1000.0, 1500.0],
+            [1500.0, 2500.0],
+            [2500.0, 3125.0],
+        ],
+    };
+    let (start, truth) = (case.model(&case.start), case.model(&case.truth));
+    let g = start.grid;
+    let bands = case.banded(&start);
+    let regions = [
+        ("whole", 0.0, 17000.0),
+        ("west", 0.0, 6000.0),
+        ("central", 6000.0, 12000.0),
+        ("east", 12000.0, 17000.0),
+    ];
+    let table = |label: &str, m: &Model, start: &Model| {
+        println!("{label}: by depth (m), vp and vs: error ratio, cosine with the true update");
+        for (region, lo, hi) in regions {
+            let within = |n: &usize| {
+                let x = (n % g.n[0]) as f64 * g.h[0];
+                x >= lo && x < hi
+            };
+            let cells: Vec<String> = case
+                .bands
+                .iter()
+                .zip(&bands)
+                .map(|(band, nodes)| {
+                    let inside: Vec<usize> = nodes.iter().copied().filter(within).collect();
+                    let (ep, cp) = compare(&m.vp, &start.vp, &truth.vp, &inside);
+                    let (es, cs) = compare(&m.vs, &start.vs, &truth.vs, &inside);
+                    format!(
+                        "{:.0}–{:.0}: vp {ep:.3} {cp:+.2}, vs {es:.3} {cs:+.2}",
+                        band[0], band[1]
+                    )
+                })
+                .collect();
+            println!("  {region:>8}  {}", cells.join(" | "));
+        }
+    };
+    for variant in [
+        "long-offset-near",
+        "long-offset",
+        "long-offset-far",
+        "long-offset-1km-near",
+        "long-offset-1km-far-first",
+    ] {
+        let dir = PathBuf::from("out/marmousi2").join(variant);
+        let Ok(text) = std::fs::read_to_string(dir.join("inversion.json")) else {
+            println!(
+                "no {}: run `invert examples/marmousi2/{variant}.toml --out {}` first",
+                dir.display(),
+                dir.display()
+            );
+            continue;
+        };
+        let summary: serde_json::Value = serde_json::from_str(&text).unwrap();
+        let first = summary["starting_misfit"].as_f64().unwrap();
+        let misfits: Vec<String> = summary["iterations"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|it| format!("{:.1}%", 100.0 * it["misfit"].as_f64().unwrap() / first))
+            .collect();
+        println!(
+            "{variant}: misfit {first:.4e} at the start, then after each iteration {}",
+            misfits.join(" ")
+        );
+        let own = case.model(&config(&format!("{variant}.toml")));
+        let read = |d: &Path| -> Option<Model> {
+            if !d.join("vp.npy").is_file() {
+                return None;
+            }
+            let mut m = own.clone();
+            m.vp = vibe_rations::npy::read(&d.join("vp.npy")).unwrap().1;
+            m.vs = vibe_rations::npy::read(&d.join("vs.npy")).unwrap().1;
+            assert_eq!(
+                m.vp.len(),
+                own.vp.len(),
+                "{} isn't the survey's grid",
+                d.display()
+            );
+            Some(m)
+        };
+        let mut kept: Vec<usize> = std::fs::read_dir(&dir)
+            .unwrap()
+            .filter_map(|e| {
+                let name = e.unwrap().file_name().into_string().ok()?;
+                name.strip_prefix("it")?.parse().ok()
+            })
+            .collect();
+        kept.sort();
+        for i in kept {
+            if let Some(m) = read(&dir.join(format!("it{i}"))) {
+                table(&format!("{variant}, iteration {i}"), &m, &own);
+            }
+        }
+        if let Some(m) = read(&dir) {
+            table(
+                &format!("{variant}, as it ends ({} iterations)", misfits.len()),
+                &m,
+                &own,
             );
         }
     }
