@@ -131,6 +131,14 @@ hessian-posterior name:
 loh1-posterior name:
     cargo test --release --test loh1_posterior -- --ignored --nocapture --exact {{ name }}
 
+# Transmission against reflection on the same disk, into out/transmission (`just transmission
+# crosswell_20_lbfgs`): surveys `top`, `vsp`, `crosswell` and `edges`, each with the cases
+# `_20_lbfgs`, `_2_lbfgs`, `_psf`, `_start` and `_final` (the test's header has the settings).
+# Minutes to hours each; `POSTERIOR_DEVICE=cuda` puts them on the GPU.
+[group("check")]
+transmission name:
+    cargo test --release --test hessian_study -- --ignored --nocapture --exact transmission::{{ name }}
+
 # Local error bars on LOH.1's section: a posterior over a window and a halo against the whole
 # section's, into out/local-posterior (`just local-posterior local_1500`). An hour or two each.
 [group("check")]

@@ -27,6 +27,12 @@ use vibe_rations::inversion::{Compute, Inversion, Observed};
 use vibe_rations::model::Model;
 use vibe_rations::simulation::Simulation;
 
+/// Transmission against reflection on `hessian_disk`'s disk: surface, VSP and crosswell
+/// surveys, inverted and set beside their Hessians' blocks and posteriors
+/// (`studies/hessian_study/transmission.rs`, `just transmission <case>`).
+#[path = "hessian_study/transmission.rs"]
+mod transmission;
+
 /// Where the bumps sit: the centre of `inversion_study`'s sphere, 85 m below the sources.
 const CENTRE: [f64; 3] = [175.0, 155.0, 115.0];
 
