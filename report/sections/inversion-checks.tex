@@ -568,7 +568,8 @@ tests of the time step take each model twice, as it is and with attenuation.
 \Cref{tab:inversion-checks:gpu-tests} lists the \val{verification/gpu/tests} tests which need
 a card, and \val{verification/gpu/tests_passed} of them pass. A test of a product compares
 the Born traces, the product, and both of its terms. The test of the Hessian between nodes
-compares every entry of its matrices.
+compares every entry of its matrices. A test of a gradient rebuilt from the band
+(\cref{sec:numerics:reverse}) rebuilds the forward field in segments of seven steps.
 
 Such a test passes idly on a machine without a card. Here it counts as failed when it
 finds no card, or a card which does not keep the CPU's arithmetic. The Hessian between
