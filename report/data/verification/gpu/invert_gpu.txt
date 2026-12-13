@@ -8,6 +8,7 @@ kernels   avx2
 memory    213 MiB at most; `vibe-rations memory` itemises it
 inversion 4.17 GiB at most, with a gradient run per shot and L-BFGS's memory; `vibe-rations memory --invert` itemises it
 the starting misfit and gradient, 2 shot(s)
+the gradient runs replay checkpoints (reconstruct = true rebuilds them from the band) on every worker
 device    NVIDIA GeForce GTX 1080 (CUDA, compute capability 6.1; the CPU's arithmetic)
 422730 unknowns; misfit 1.174942e-4
 iteration   1: misfit 4.391022e-5 (37.4% of the stage's start), step 1.00 after 1 trial(s), largest change 2.0%
