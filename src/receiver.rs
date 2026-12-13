@@ -3,7 +3,7 @@
 use anyhow::{Context, Result};
 use serde::{Deserialize, Serialize};
 
-use crate::solver::{Field, PointOp, Solver};
+use crate::solver::{Field, PointOp, Sampling, Solver};
 
 /// A quantity to record.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize, Serialize)]
@@ -71,13 +71,24 @@ impl Receivers {
         components: Vec<Component>,
         samples: usize,
     ) -> Self {
+        Self::on(solver.sampling(), points, components, samples)
+    }
+
+    /// Receivers whose operators read the grid `sampling` describes: a solver's, or a whole
+    /// grid's that slabs of it hold (crate::slabs).
+    pub fn on(
+        sampling: Sampling,
+        points: Vec<[f64; 3]>,
+        components: Vec<Component>,
+        samples: usize,
+    ) -> Self {
         let traces = components
             .iter()
             .map(|_| vec![0.0; points.len() * samples])
             .collect();
         let ops = components
             .iter()
-            .map(|&c| points.iter().map(|&p| solver.receiver_op(c, p)).collect())
+            .map(|&c| points.iter().map(|&p| sampling.receiver_op(c, p)).collect())
             .collect();
         Self {
             points,

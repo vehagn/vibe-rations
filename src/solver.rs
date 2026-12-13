@@ -57,7 +57,7 @@ use crate::simd::Fused;
 use crate::simd::{Arithmetic, Kernels, Separate};
 
 /// How many values below a free surface estimate a field's slope there, one-sidedly
-/// ([`Solver::continue_with_slope`]): fifth order. Four points misread a vertically incident P
+/// ([`Sampling::continue_with_slope`]): fifth order. Four points misread a vertically incident P
 /// wave, whose even profile curves sharply, by 2.3% at kh = 0.6; six by 0.06%.
 const SLOPE_POINTS: usize = 6;
 
@@ -246,8 +246,30 @@ impl Material {
     /// that attenuates, the unrelaxed moduli and their relaxation. An error if the time step
     /// is too long for the mechanisms.
     pub fn new(model: &Model, dt: f64, mechanisms: Option<&Mechanisms>) -> anyhow::Result<Self> {
-        let g = model.grid;
-        let [nx, ny, nz] = g.n;
+        Self::of_first(model, dt, model.grid.n[0], mechanisms)
+    }
+
+    /// The material of the first `nx` nodes along x of `model`, on the grid of those nodes
+    /// alone: a slab's of a grid split along x (crate::slabs), given its window of the model
+    /// and the next slab's first plane, `model` holding `nx + 1` nodes along x, or its window
+    /// alone if it is the last. The means at its last plane then take the neighbours the
+    /// whole grid's would, so its material is the whole's there bit for bit.
+    pub fn of_first(
+        model: &Model,
+        dt: f64,
+        nx: usize,
+        mechanisms: Option<&Mechanisms>,
+    ) -> anyhow::Result<Self> {
+        let whole = model.grid;
+        assert!(
+            nx <= whole.n[0] && nx + 1 >= whole.n[0],
+            "a slab's material needs its window and at most one plane more"
+        );
+        let g = Grid {
+            n: [nx, whole.n[1], whole.n[2]],
+            ..whole
+        };
+        let [mx, ny, nz] = whole.n;
         let len = g.padded_len();
         let relaxing = model.loss.as_ref().zip(mechanisms);
         let mut m = Self {
@@ -296,9 +318,9 @@ impl Material {
             }
             mu * stiffened.get().1
         };
-        // Neighbours past the last node take its values.
+        // Neighbours past the model's last node take its values.
         let at = |i: usize, j: usize, k: usize| {
-            g.interior_idx(i.min(nx - 1), j.min(ny - 1), k.min(nz - 1))
+            whole.interior_idx(i.min(mx - 1), j.min(ny - 1), k.min(nz - 1))
         };
         // A node's medium as the scheme steps it, the last one kept likewise.
         let mut unrelaxed = ([0.0f32; 4], None);
@@ -306,7 +328,7 @@ impl Material {
             for j in 0..ny {
                 for i in 0..nx {
                     let p = g.idx(i, j, k);
-                    let n = g.interior_idx(i, j, k);
+                    let n = whole.interior_idx(i, j, k);
                     let r = rho(n);
                     let (l2m, node_mu) = match relaxing {
                         None => {
@@ -480,7 +502,7 @@ pub struct Solver {
     /// Factors along x, y and z for the plain damping inside the side layers, if any.
     sponge: Option<[Vec<f32>; 3]>,
     /// Whether point operators continue evenly mirrored fields above a free surface with their
-    /// slope ([`Solver::continue_with_slope`]); off, they read them as mirrored.
+    /// slope ([`Sampling::continue_with_slope`]); off, they read them as mirrored.
     surface_slope: bool,
     /// Steps taken.
     pub step: usize,
@@ -569,9 +591,52 @@ impl Solver {
         pml: &PmlSettings,
         mechanisms: Option<&Mechanisms>,
     ) -> anyhow::Result<Self> {
+        let material = Material::new(&model, dt, mechanisms)?;
+        let widths = layer_widths(&model.grid, pml_width, free_surface);
+        Ok(Self::with_layers(
+            model,
+            material,
+            dt,
+            widths,
+            pml_width,
+            free_surface,
+            pml,
+        ))
+    }
+
+    /// A solver at rest for one slab of a grid split along x (crate::slabs): `model` its
+    /// window of the whole model, `material` the whole's material there
+    /// ([`Material::of_first`]), and `ends` whether it holds the whole grid's first and last
+    /// planes along x, and with them the layers there. Its layers along y and z and its
+    /// sponge are the whole's at its nodes, bit for bit: a layer's profile depends only on
+    /// the depth into it.
+    pub fn slab(
+        model: Model,
+        material: Material,
+        dt: f64,
+        pml_width: usize,
+        free_surface: bool,
+        pml: &PmlSettings,
+        ends: [bool; 2],
+    ) -> Self {
+        let mut widths = layer_widths(&model.grid, pml_width, free_surface);
+        let (lo, hi) = widths[0];
+        widths[0] = (if ends[0] { lo } else { 0 }, if ends[1] { hi } else { 0 });
+        Self::with_layers(model, material, dt, widths, pml_width, free_surface, pml)
+    }
+
+    /// [`Solver::new`] with the layers `widths` along each axis, `pml_width` the whole grid's.
+    fn with_layers(
+        model: Model,
+        material: Material,
+        dt: f64,
+        widths: [(usize, usize); 3],
+        pml_width: usize,
+        free_surface: bool,
+        pml: &PmlSettings,
+    ) -> Self {
         let g = model.grid;
         let [nx, ny, nz] = g.n;
-        let widths = layer_widths(&g, pml_width, free_surface);
         let cpml: [CpmlAxis; 3] = std::array::from_fn(|a| {
             let (lo, hi) = widths[a];
             CpmlAxis::new(g.n[a], lo, hi, g.h[a], dt, pml)
@@ -589,12 +654,11 @@ impl Solver {
             nz * cpml[1].width() * 3 * nx,
             cpml[2].width() * ny * 3 * nx,
         ];
-        let material = Material::new(&model, dt, mechanisms)?;
         let relaxing = material
             .relaxation
             .as_ref()
             .map_or(0, |r| r.mechanisms.count() * g.interior_len());
-        Ok(Self {
+        Self {
             grid: g,
             dt,
             free_surface,
@@ -611,7 +675,7 @@ impl Solver {
             step: 0,
             kernels: Kernels::chosen(),
             blocks: blocks(&g, block_size(&g)),
-        })
+        }
     }
 
     /// How the model relaxes, if it attenuates.
@@ -644,7 +708,7 @@ impl Solver {
     }
 
     /// Reads and spreads fields mirrored evenly above a free surface continued with their
-    /// slope there ([`Solver::continue_with_slope`]). Set it before making sources and
+    /// slope there ([`Sampling::continue_with_slope`]). Set it before making sources and
     /// receivers: their weights come from it.
     pub fn with_surface_slope(mut self, on: bool) -> Self {
         self.surface_slope = on;
@@ -774,12 +838,25 @@ impl Solver {
         force: impl FnOnce(&mut Fields, f64),
         moment: impl FnOnce(&mut Fields, f64),
     ) {
+        self.step_velocity_with(force);
+        self.step_stress_with(moment);
+    }
+
+    /// The first half of [`Solver::step_with`]: the velocities, with `force`. Slabs of a split
+    /// grid swap their velocities' halos between the halves (crate::slabs).
+    pub fn step_velocity_with(&mut self, force: impl FnOnce(&mut Fields, f64)) {
         let t = self.step as f64 * self.dt;
         self.update_velocity(1.0, true);
         force(&mut self.fields, t);
         if self.free_surface {
             self.mirror_velocity();
         }
+    }
+
+    /// The second half of [`Solver::step_with`]: the stresses, with `moment`, the sponge and
+    /// the mirror; it counts the step.
+    pub fn step_stress_with(&mut self, moment: impl FnOnce(&mut Fields, f64)) {
+        let t = self.step as f64 * self.dt;
         self.update_stress(1.0, true);
         moment(&mut self.fields, t + 0.5 * self.dt);
         self.damp_layers();
@@ -1110,7 +1187,22 @@ impl Solver {
             mirror_plane(&mut f.syz, len, s - m, s + m - 1, -1.0);
         }
     }
+}
 
+/// What reading the wavefield at points and spreading onto it from them depend on: the grid,
+/// the stencil and the free surface. A [`Solver`]'s ([`Solver::sampling`]), or a whole grid's
+/// for the slabs of a split one, none of which holds it (crate::slabs).
+#[derive(Clone, Copy, Debug)]
+pub struct Sampling<'a> {
+    pub grid: Grid,
+    pub stencil: &'a Stencil,
+    pub free_surface: bool,
+    /// Whether evenly mirrored fields are continued with their slope above a free surface
+    /// ([`Sampling::continue_with_slope`]); off, they are read as mirrored.
+    pub surface_slope: bool,
+}
+
+impl Sampling<'_> {
     /// Weights on the interior indices along `axis` that interpolate a quantity stored half a
     /// node forward of each node (at m + ½ for index m) onto node `at`: the stencil's own
     /// interpolation from the 2L values around the node, L its half-length (for Taylor
@@ -1146,7 +1238,7 @@ impl Solver {
     /// as weights on the interior indices: one above a free surface (m < 0) folds onto its
     /// mirror image with sign `parity` (a node's index -m mirrors m; a value half a node down,
     /// at index m, position m + ½, mirrors index -1 - m), and evenly mirrored fields are
-    /// continued with their slope ([`Solver::continue_with_slope`]). Zero weights are left out.
+    /// continued with their slope ([`Sampling::continue_with_slope`]). Zero weights are left out.
     fn fold(
         &self,
         axis: usize,
@@ -1208,7 +1300,7 @@ impl Solver {
 
     /// Weights on the interior indices along `axis` that interpolate a quantity stored at
     /// m + `shift` (0 or ½) for index m onto grid coordinate `x`: the value itself where `x`
-    /// is one of its positions, [`Solver::stagger_weights`] onto a node, and otherwise the
+    /// is one of its positions, [`Sampling::stagger_weights`] onto a node, and otherwise the
     /// stencil's interpolation from the 2L values around `x` ([`Stencil::interpolation_at`]):
     /// Lagrange's from 2L values moved inwards near an end, and along z with a free surface
     /// the mirror images above it, with sign `parity`.
@@ -1247,7 +1339,7 @@ impl Solver {
     }
 
     /// Padded indices and weights that interpolate `field` onto `point`: the product of
-    /// [`Solver::axis_weights`] along the three axes, x outermost.
+    /// [`Sampling::axis_weights`] along the three axes, x outermost.
     pub fn field_weights(&self, field: Field, point: impl AsPoint) -> Vec<(usize, f32)> {
         let p = point.point();
         let (shift, parity) = field.lattice();
@@ -1283,6 +1375,38 @@ impl Solver {
                 })
                 .collect(),
         }
+    }
+}
+
+impl Solver {
+    /// How it reads the wavefield at points and spreads onto it from them ([`Sampling`]).
+    pub fn sampling(&self) -> Sampling<'_> {
+        Sampling {
+            grid: self.grid,
+            stencil: &self.stencil,
+            free_surface: self.free_surface,
+            surface_slope: self.surface_slope,
+        }
+    }
+
+    /// [`Sampling::stagger_weights`] on its grid.
+    pub fn stagger_weights(&self, axis: usize, at: usize, parity: f32) -> Vec<(usize, f32)> {
+        self.sampling().stagger_weights(axis, at, parity)
+    }
+
+    /// [`Sampling::axis_weights`] on its grid.
+    pub fn axis_weights(&self, axis: usize, x: f64, shift: f64, parity: f32) -> Vec<(usize, f32)> {
+        self.sampling().axis_weights(axis, x, shift, parity)
+    }
+
+    /// [`Sampling::field_weights`] on its grid.
+    pub fn field_weights(&self, field: Field, point: impl AsPoint) -> Vec<(usize, f32)> {
+        self.sampling().field_weights(field, point)
+    }
+
+    /// [`Sampling::receiver_op`] on its grid.
+    pub fn receiver_op(&self, c: Component, point: impl AsPoint) -> PointOp {
+        self.sampling().receiver_op(c, point)
     }
 
     /// How a residual in component `c` at `node` enters the adjoint wavefield: the transpose of

@@ -27,8 +27,10 @@ opens a shell there instead.
 | `just drift` | How far the rebuilt forward wavefield drifts, from the band (`gradient --reconstruct`) and inside a surface (`--surface`) | ~20 min |
 | `just gradient-accuracy [name]` | The solver's gradients against the exact kernels of a homogeneous full space | ~40 min |
 | `just hessian-disk <name>` | What the Hessian adds on a 2D disk: L-BFGS against truncated Gauss–Newton and Newton, Hessian columns, shots on all sides or the top, into `out/hessian-disk` | minutes to hours a case |
+| `just hessian-probe <name>` | Newton's steps after 200 of L-BFGS's on the same disk, against more L-BFGS at the same work: does ρ's cross-talk come apart? Into `out/hessian-probe` | hours a case |
 | `just hessian-posterior <name>` | Error bars and cross-talk on the same disk from a low-rank Hessian: the linearised posterior at the start and at L-BFGS's model, into `out/hessian-posterior` | hours a case |
 | `just hessian-matrix <name>` | One case of the Hessian matrix along a column (the SEG 2018 poster's survey and its trials), into `out/hessian-matrix` | seconds to minutes (3D: 46 min) |
+| `just transmission <name>` | Transmission against reflection on the same disk: surface, VSP and crosswell surveys, inverted, with their Hessians' blocks and posteriors, into `out/transmission` | minutes to hours a case |
 | `just lint` | The pinned versions agreeing across files, the rustfmt check, and clippy with `-D warnings` | |
 | `just ci` | `lint` then `test`: what must pass before every commit | |
 | `just fmt` | Format the code | |
@@ -68,7 +70,7 @@ Task guides in `.claude/skills/*/SKILL.md`; any agent can read them:
 
 ```
 src/
-  main.rs        the CLI: run [--remote | --shots | --gpu[=cuda|opencl]] [--fma] | plan | check | memory | gradient [--gpu] | invert [--gpu [--cpu]] [--worker CMD] | worker [--gpu] | extrude | serve | remote
+  main.rs        the CLI: run [--remote | --shots | --gpu[=cuda|opencl] | --slabs N] [--fma] | plan | check | memory | gradient [--gpu] | invert [--gpu [--cpu]] [--worker CMD] | worker [--gpu] | extrude | serve | remote
   cli.rs         its arguments (clap's Cli), in the library so the page's commands are
                  checked against the real parser
   adjoint.rs     the adjoint run: residuals back through the forward solver, reversed
@@ -131,6 +133,8 @@ src/
                  the server share it)
   snapshot.rs    sections and volumes during a run
   simulation.rs  a run set up from a configuration; outputs
+  slabs.rs       a run split along x into slabs, a solver each, their halos swapped between
+                 the half steps (`run --slabs`; a prototype of splitting a model over machines)
   image.rs, npy.rs
 web/
   src/lib.rs     wasm-bindgen wrappers (Simulator, Inverter) over View and InversionView
@@ -210,8 +214,9 @@ studies/         the studies: ignored tests that run experiments when asked by n
                  shares and band-limited, against finer grids (ignored; `just staircase`)
   inversion_study.rs  misfits, stages and preconditioning on small surveys (ignored; `just study`)
   marmousi2_study.rs  inverting Marmousi2's central and western parts: misfits, mutes, the
-                 slow-wave phase check, layer stripping, the true top (ignored; `just
-                 marmousi2-study <name>`; needs `just marmousi2`)
+                 slow-wave phase check, layer stripping, the true top, and the whole section's
+                 long-offset survey (`examples/marmousi2/long-offset*.toml`) scored by part
+                 (ignored; `just marmousi2-study <name>`; needs `just marmousi2`)
   reconstruction.rs  the rebuilt wavefield's drift, from the band and inside a surface
                  (ignored; `just drift`)
   gradient_accuracy.rs  gradients against the exact kernels (studies ignored; `just
@@ -223,7 +228,11 @@ studies/         the studies: ignored tests that run experiments when asked by n
                  against the von Neumann relation, the stability limit, energy in a closed
                  box, the layers by width (ignored; `just verification [name]`)
   hessian_study.rs  the Hessian probed on the sphere survey: point-spread functions from
-                 differences of the gradient, the Gauss–Newton diagonal from random probes (ignored)
+                 differences of the gradient, the Gauss–Newton diagonal from random probes
+                 (ignored); and `hessian_study/disk_probe.rs`, truncated Newton after 200
+                 iterations of L-BFGS on `hessian_disk`'s disk against more L-BFGS at the same
+                 work (ignored; `just hessian-probe <name>`), kept out of `hessian_disk.rs` so
+                 the report's disk experiments stay current
   hessian_matrix.rs  the Hessian matrix along a column under the source, after the SEG 2018
                  poster: exact blocks against closed forms, the misfit's own curvature, and
                  trials of what is numerical (ignored; `just hessian-matrix <name>`); the
@@ -231,7 +240,10 @@ studies/         the studies: ignored tests that run experiments when asked by n
                  writing where `VIBE_RATIONS_REPORT_RAW` points
   hessian_disk.rs  what the Hessian adds on a disk: L-BFGS against truncated Gauss–Newton and
                  full Newton (`Inversion::newton_iterate`), Hessian columns and parameter
-                 coupling, shots on all four sides or the top alone (ignored; `just hessian-disk`)
+                 coupling, shots on all four sides or the top alone (ignored; `just hessian-disk`);
+                 `hessian_study/transmission.rs` (a module of `hessian_study`, so that the
+                 report's disk experiments stay current) puts the same disk between wells:
+                 surface, VSP and crosswell surveys (ignored; `just transmission <name>`)
   hessian_posterior.rs  error bars and cross-talk on the same disk: the linearised posterior
                  from a randomised low-rank Gauss–Newton Hessian (Nyström) under a smooth
                  prior, at the start and at L-BFGS's model (ignored; `just hessian-posterior`);
@@ -333,6 +345,30 @@ doesn't show.
   below), a GPU doesn't rebuild inside a surface, and a model that attenuates is refused, as
   every gradient is (a step back has no mechanisms' memory to undo). The page's Plan tab
   still takes a GPU's gradients and inversions as replayed (`web/src/settings.rs`).
+
+- **A run split into slabs** (`src/slabs.rs`, `run --slabs N`; the log's "Splitting a run
+  into slabs", 2026-12-10). The first step to splitting one model over GPUs or machines: slabs
+  along x, each a `Solver::slab` over its nodes alone, stepped as threads of one process, the
+  undivided run's state after every step and its traces bit for bit (unit tests in
+  `slabs.rs`, `run_in_slabs_writes_what_run_writes`). What keeps it so: (1) after the
+  velocities' half `step_velocity_with` the slabs swap vx, vy, vz, after the stresses'
+  `step_stress_with` σxx, σxy, σxz, L planes each way: the fields each update differentiates
+  along x. **When an update gains an x-derivative of another field, or a pass between the
+  halves reads across a cut, the swaps must follow**; the tests catch a miss at the first
+  step. (2) The sponge damps the velocities after their swap, so their halo is stale until the
+  next one, which comes before anything reads it. (3) A slab's material comes from its window
+  and the next slab's first plane (`Material::of_first`); the layers' profiles and the
+  sponge's factors depend only on the depth into a layer, so a slab's are the whole's. (4)
+  Interpolation shortens near a grid's end, so near a cut a slab's own weights aren't the
+  whole's: receivers read with the whole grid's (`Sampling`, which holds the point-weight
+  functions the solver delegates to), each term from its slab (`PointOp::weigh`); sources
+  must lie L nodes from a cut, and the cuts move to keep them so. (5) Attenuation's
+  mechanisms are stepped node by node, so their memory needs no swap; their shear relaxation
+  between nodes takes the next plane in `Material::of_first` with the moduli (LOH.3 in three
+  slabs bit for bit). Not yet: snapshots,
+  sources across a cut, gradients, the GPU, a memory plan, other machines. In one process it
+  is slower (three slabs of `layered.toml` 43% on four threads, 39% on one; the swaps 6%),
+  most likely the shorter rows, x being the fastest axis.
 
 - **Attenuation** (`qp`, `qs` in the model, `[attenuation]`; `src/attenuation.rs`,
   `Relaxation` in `src/solver.rs`, `relax` in `src/cuda/kernels.cu`; the log's "Attenuation:

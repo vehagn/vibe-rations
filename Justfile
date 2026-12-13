@@ -116,6 +116,13 @@ hessian-matrix name:
 hessian-disk name:
     cargo test --release --test hessian_disk -- --ignored --nocapture --exact {{ name }}
 
+# Truncated Newton after 200 iterations of L-BFGS on the same disk, against more L-BFGS at the
+# same work, into out/hessian-probe (`just hessian-probe top_20_newton`; the cases are
+# `{top,edges}_20_{lbfgs,newton,gn}`, the test's header has the settings). Hours each.
+[group("check")]
+hessian-probe name:
+    cargo test --release --test hessian_study -- --ignored --nocapture --exact disk_probe::{{ name }}
+
 # Error bars and cross-talk from the Hessian on the same disk, into out/hessian-posterior
 # (`just hessian-posterior edges_start`): the cases are `edges_start`, `edges_final`,
 # `top_start` and `top_final`, and `edges_drawn` and `top_drawn` for a truth drawn from the
@@ -130,6 +137,14 @@ hessian-posterior name:
 [group("check")]
 loh1-posterior name:
     cargo test --release --test loh1_posterior -- --ignored --nocapture --exact {{ name }}
+
+# Transmission against reflection on the same disk, into out/transmission (`just transmission
+# crosswell_20_lbfgs`): surveys `top`, `vsp`, `crosswell` and `edges`, each with the cases
+# `_20_lbfgs`, `_2_lbfgs`, `_psf`, `_start` and `_final` (the test's header has the settings).
+# Minutes to hours each; `POSTERIOR_DEVICE=cuda` puts them on the GPU.
+[group("check")]
+transmission name:
+    cargo test --release --test hessian_study -- --ignored --nocapture --exact transmission::{{ name }}
 
 # Local error bars on LOH.1's section: a posterior over a window and a halo against the whole
 # section's, into out/local-posterior (`just local-posterior local_1500`). An hour or two each.
