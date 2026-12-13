@@ -33,6 +33,6 @@ install -d "$DATA/bin"
 step "numpy and matplotlib for figures, in out/venv (the dev container's Python)"
 install -d -o 1000 -g 1000 out
 "${compose[@]}" exec -T dev sh -c 'python3 -m venv out/venv && out/venv/bin/pip install -q numpy matplotlib'
-step "the solver image built here once, for its caches (toolchains, Debian base)"
+step "the solver image built here once, for its caches (toolchains, Debian base, Marmousi2)"
 docker build -q -f Containerfile -t vibe-rations-solver:local .
 step done

@@ -4,7 +4,7 @@
 // of truth: the settings form (form.js) and the inversion (fwi.js) edit it through config.js,
 // and the Plan tab (plan.js) plans it and shows how to run it without the page.
 
-import { RemoteSolver, findServer, listRuns } from "./remote.js";
+import { ENDED, RemoteSolver, findServer, listOutputs, listRuns, outputUrl, runLabel, serverInfo } from "./remote.js";
 import {
   ready as configReady,
   browserMemory,
@@ -182,9 +182,11 @@ const state = {
   loading: null,
   loadedAs: null,
   loadingAs: null,
-  // The run on the server, and the inversion there, for the commands.
+  // The run on the server, and the inversion there, for the commands; and the one of them the
+  // list of the server's runs shows, the one set up or attached last.
   runId: null,
   inversionId: null,
+  listed: null,
   // Run and pause requests so far, and the one whose answer is awaited, if any.
   requests: 0,
   asked: null,
@@ -268,9 +270,10 @@ function useSolver(kind, threads = state.workerThreads ?? 1) {
   state.workerThreads = kind === "server" ? null : threads;
   state.ready = false;
   state.running = false;
-  state.runId = state.inversionId = null;
+  state.runId = state.inversionId = state.listed = null;
   state.asked = null;
   $("#server-runs-field").hidden = kind !== "server";
+  $("#server-run").hidden = true;
   // The memory line measures against this solver's room: the browser's, or the server's.
   if (state.plan) planText(editor().value);
 }
@@ -434,7 +437,7 @@ const on = {
     state.loaded = toml ?? state.loading ?? state.loaded;
     state.loadedAs = (toml === undefined && state.loadingAs) || shownAs();
     state.loading = state.loadingAs = null;
-    state.runId = id ?? null;
+    state.runId = state.listed = id ?? null;
     if (state.compute === "server") refreshRuns();
     setInfo(info);
     if (state.restarting) {
@@ -469,13 +472,30 @@ const on = {
       else ask("run");
     }
   },
-  state({ running, done, id }) {
+  state({ running, done, id, forgotten }) {
+    // Asked to run a run the solver has let go, never started and gone from the server or
+    // interrupted (remote.js's `remake`): the configuration is set up again, as Run again
+    // does, and run if Run is still the latest request (`ask` set `running` so). Even with a
+    // later request on its way: the solver has no run now, so this answer is the page's one
+    // word of it, and Pause pressed before Run's answer left Run doing nothing until a reload.
+    if (forgotten) {
+      const run = state.running;
+      if (id === state.asked) state.asked = null;
+      load(state.loaded ?? editor().value);
+      state.runAfterLoad = run;
+      return;
+    }
     // While a run or pause is on its way, states sent before it was handled are out of date.
     if (state.asked !== null) {
       if (id !== state.asked) return;
       state.asked = null;
     }
-    if (state.compute === "server" && state.running && !running) refreshRuns();
+    // Stopped on the server: the list says so, and the Plan tab is timed by the run's speed
+    // once it has finished, which the server lists among its runs' speeds before it says so.
+    if (state.compute === "server" && state.running && !running) {
+      refreshRuns();
+      askServerInfo().then(refreshPlan);
+    }
     state.running = running;
     // A finished run can be run again: set up afresh, then run. With nothing set up (a set-up
     // under way, or one that failed), there is no run to run again or resume.
@@ -540,6 +560,8 @@ const on = {
   },
   inversion(message) {
     if (message.id) state.inversionId = message.id;
+    // Ended on the server, the inversion's speed times the Plan tab's inversions there.
+    if (state.compute === "server" && state.inverting && !message.running) askServerInfo().then(refreshPlan);
     state.inverting = Boolean(message.running);
     fwi.showStatus(message);
     // A run started since has the status line: the browser's inversion, in a worker of its
@@ -556,7 +578,8 @@ const on = {
   },
   inversionAttached(message) {
     state.lead = "inversion";
-    state.inversionId = message.id;
+    state.inversionId = state.listed = message.id;
+    refreshRuns();
     setText(message.start);
     let truth = message.truth;
     try {
@@ -567,6 +590,24 @@ const on = {
   },
   modelNpy(message) {
     fwi.savedModel(message);
+  },
+  /// A run deleted from the server (its list's Delete). The one on the screen gone, the
+  /// configuration it was of is set up afresh, as a run of its own. Its Delete, about to be
+  /// hidden with what is under the list, gives the focus to the list rather than to the page,
+  /// where a keyboard's place is lost (and Space runs the run set up afresh).
+  deleted({ id }) {
+    if ($("#server-run").contains(document.activeElement)) $("#server-runs").focus();
+    if (id === state.inversionId) {
+      state.inversionId = null;
+      fwi.showStatus({ status: null, running: false, cleared: true });
+    }
+    if (id === state.listed) state.listed = null;
+    if (id === state.runId) {
+      state.runId = null;
+      load(state.loaded ?? editor().value);
+    }
+    refreshRuns();
+    refreshPlan();
   },
   /// The server didn't answer (remote.js): it tries again until it does, and the state or
   /// inversion it then sends puts the status back.
@@ -587,6 +628,7 @@ const on = {
       invert: "The inversion stopped",
       view: "The picture failed",
       download: "The download failed",
+      delete: "The run wasn't deleted",
     }[during];
     showError(what ? `${what}: ${message}` : message);
     if (during === "load") {
@@ -600,6 +642,8 @@ const on = {
       }
       markEdited();
       setStatus("error", "Configuration error");
+      // A run that couldn't be attached isn't the one the list shows.
+      if (state.compute === "server") refreshRuns();
     }
     if (during === "run" || during === "invert") setStatus("error", "Stopped");
     if (during === "run" && /blew up/.test(message)) {
@@ -983,10 +1027,22 @@ async function planText(text, { again = false } = {}) {
   showPlanned();
   // On the server, measured against what it has available now.
   if (state.compute === "server") {
-    const info = await findServer();
-    if (info) state.serverInfo = info;
+    await askServerInfo();
     if (ticket === plans) showPlanned();
   }
+}
+
+/// `GET /api/info` asked for so far: only the latest answer is kept.
+let infos = 0;
+
+/// Asks the run server again what it says of itself (`state.serverInfo`): the memory it has
+/// available now, and its finished runs' speeds, which time the Plan tab's server profiles.
+/// An answer asked for before another is dropped when it comes after it, as it would take a
+/// run's speed away again; one that fails keeps what the page had.
+async function askServerInfo() {
+  const ticket = ++infos;
+  const info = await serverInfo();
+  if (info && ticket === infos) state.serverInfo = info;
 }
 
 /// The memory line, from the plan: what the run would hold in this browser (as set-up counts
@@ -1075,28 +1131,80 @@ function showThreads(threads, { isolated, server }) {
       : "";
 }
 
-/// Fills the list of runs on the server, to attach to.
+/// Fills the list of runs on the server, to attach to, showing the one the page is on; and
+/// what is under it.
+let listings = 0;
+let runsListed = [];
 async function refreshRuns() {
   const select = $("#server-runs");
+  const ticket = ++listings;
   try {
-    const runs = await listRuns();
-    const progress = (r) => (r.total_steps ? ` ${Math.round((100 * r.step) / r.total_steps)}%` : "");
-    select.replaceChildren(
-      el("option", { value: "", textContent: `${runs.length} run(s) on the server…` }),
-      ...runs
-        .filter((r) => r.info)
-        .map((r) =>
-          el("option", {
-            value: r.id,
-            textContent:
-              `${r.name.replace(/\.toml$/, "")}${r.kind === "inversion" ? " · inversion" : ""} · ${r.phase}` +
-              `${r.phase === "done" ? "" : progress(r)}${r.live ? "" : " (results only)"}`,
-            disabled: !r.live,
-          }),
-        ),
-    );
+    // Those set up: one still taking its model files has nothing to show yet.
+    const runs = (await listRuns()).filter((r) => r.info);
+    if (ticket !== listings) return;
+    runsListed = runs;
+    const count = runs.length ? `${runs.length} run${runs.length === 1 ? "" : "s"} on the server` : "No runs on the server";
+    select.replaceChildren(el("option", { value: "", textContent: count }), ...runs.map((r) => el("option", { value: r.id })));
+    labelRuns();
+    const shown = runs.find((r) => r.id === state.listed) ?? null;
+    select.value = shown?.id ?? "";
+    showServerRun(shown);
   } catch (e) {
     showError(`Listing the server's runs: ${e.message}`);
+  }
+}
+
+/// Words for each run in the list (remote.js's `runLabel`) that fit it as it is drawn now: in
+/// its font, in what the closed select shows of its text, its width less its padding and 20 px
+/// of Chromium's own (the text starts 4 px further in, and the arrow keeps 16: measured from
+/// pixels, 36 px in all with its padding), and 4 px to spare; while it isn't drawn (another
+/// tab), the room of the sidebar's on a laptop (288 px wide), the narrowest it is drawn.
+function labelRuns() {
+  const select = $("#server-runs");
+  const style = getComputedStyle(select);
+  const ctx = document.createElement("canvas").getContext("2d");
+  ctx.font = style.font;
+  const padding = parseFloat(style.paddingLeft) + parseFloat(style.paddingRight);
+  const room = (select.clientWidth || 288) - padding - 24;
+  const width = (text) => ctx.measureText(text).width;
+  for (const r of runsListed) {
+    const option = [...select.options].find((o) => o.value === r.id);
+    if (option) option.textContent = runLabel(r, room, width);
+  }
+}
+
+/// Under the list, the run it shows once that has ended: whether it has its results only (the
+/// server let its wavefield go, for memory or by a restart), its files to download, and Delete.
+/// Not one a restart interrupted before anyone started it: it has no results and no files, and
+/// the server forgets it in its time, as it does one set up and never started.
+async function showServerRun(r) {
+  const box = $("#server-run");
+  box.hidden = !r || !ENDED.has(r.phase) || !r.started;
+  if (box.hidden) return void (box.dataset.key = "");
+  Object.assign(box.dataset, { id: r.id, name: r.name.replace(/\.toml$/, "") });
+  $("#server-run-note").hidden = r.live;
+  // Its outputs, listed again only when what they can be has changed.
+  const key = `${r.id} ${r.phase}`;
+  if (box.dataset.key === key) return;
+  box.dataset.key = key;
+  $("#server-run-summary").textContent = "Outputs";
+  $("#server-run-files").replaceChildren();
+  try {
+    const outputs = await listOutputs(r.id);
+    if (box.dataset.key !== key) return;
+    const bytes = outputs.reduce((sum, f) => sum + f.bytes, 0);
+    $("#server-run-summary").textContent = `Outputs: ${outputs.length} file${outputs.length === 1 ? "" : "s"}, ${formatBytes(bytes)}`;
+    $("#server-run-files").replaceChildren(
+      ...outputs.map((f) =>
+        el("li", {}, [
+          el("a", { href: outputUrl(r.id, f.path), download: f.path.split("/").at(-1), textContent: f.path }),
+          el("span", { className: "hint", textContent: formatBytes(f.bytes) }),
+        ]),
+      ),
+    );
+  } catch (e) {
+    box.dataset.key = "";
+    showError(`Listing the run's outputs: ${e.message}`);
   }
 }
 
@@ -1393,18 +1501,36 @@ for (const input of document.querySelectorAll('input[name="compute"]')) {
   });
 }
 $("#server-runs").addEventListener("focus", refreshRuns);
+// Drawn wider or narrower (a phone turned, the tab shown), its words are fitted again.
+new ResizeObserver(labelRuns).observe($("#server-runs"));
 $("#live").addEventListener("change", sendLive);
 document.addEventListener("visibilitychange", () => {
   sendLive();
   playWhenSeen();
 });
+// Going, the page has the server forget the run it set up and never started; a started one,
+// running or paused, carries on without it (remote.js's `leave`; the browser's solver has none).
+let left = false;
+addEventListener("pagehide", () => (left = worker?.leave?.() ?? false));
+// Brought back from the browser's back-forward cache, the page sets up again the run that went
+// as it left.
+addEventListener("pageshow", (e) => {
+  if (e.persisted && left) load(state.loaded ?? editor().value);
+  left = false;
+});
 $("#server-runs").addEventListener("change", (e) => {
-  if (!e.target.value) return;
+  // The count says how many there are; the list goes on showing the run the page is on.
+  if (!e.target.value) return void (e.target.value = state.listed ?? "");
   clearPictures();
   setStatus("busy", "Attaching");
   state.lead = "run";
   worker.postMessage({ type: "attach", id: e.target.value });
-  e.target.value = "";
+});
+$("#server-run-delete").addEventListener("click", () => {
+  const { id, name } = $("#server-run").dataset;
+  if (id && confirm(`Delete the run “${name}” and all its results from the server? This can't be undone.`)) {
+    worker.postMessage({ type: "delete", id });
+  }
 });
 // The memory estimate, the form and the commands follow the configuration as it is typed.
 editor().addEventListener("input", () => edited({ wait: 300 }));

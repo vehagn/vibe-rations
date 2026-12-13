@@ -11,6 +11,7 @@ use std::ptr::null_mut;
 use anyhow::{Context, Result, anyhow, bail, ensure};
 
 use super::{Args, Device, KERNELS, Kernel};
+use crate::machine::{Listed, Listing};
 
 unsafe extern "C" {
     fn dlopen(filename: *const c_char, flags: c_int) -> *mut c_void;
@@ -72,9 +73,11 @@ struct Api {
     init: unsafe extern "C" fn(c_uint) -> c_int,
     error_name: unsafe extern "C" fn(c_int, *mut *const c_char) -> c_int,
     error_string: unsafe extern "C" fn(c_int, *mut *const c_char) -> c_int,
+    device_count: unsafe extern "C" fn(*mut c_int) -> c_int,
     device_get: unsafe extern "C" fn(*mut c_int, c_int) -> c_int,
     device_name: unsafe extern "C" fn(*mut c_char, c_int, c_int) -> c_int,
     device_attribute: unsafe extern "C" fn(*mut c_int, c_int, c_int) -> c_int,
+    total_memory: unsafe extern "C" fn(*mut usize, c_int) -> c_int,
     context_create: unsafe extern "C" fn(*mut *mut c_void, c_uint, c_int) -> c_int,
     context_destroy: unsafe extern "C" fn(*mut c_void) -> c_int,
     synchronize: unsafe extern "C" fn() -> c_int,
@@ -108,9 +111,11 @@ impl Api {
                 init: l.function("cuInit")?,
                 error_name: l.function("cuGetErrorName")?,
                 error_string: l.function("cuGetErrorString")?,
+                device_count: l.function("cuDeviceGetCount")?,
                 device_get: l.function("cuDeviceGet")?,
                 device_name: l.function("cuDeviceGetName")?,
                 device_attribute: l.function("cuDeviceGetAttribute")?,
+                total_memory: l.function("cuDeviceTotalMem_v2")?,
                 context_create: l.function("cuCtxCreate_v2")?,
                 context_destroy: l.function("cuCtxDestroy_v2")?,
                 synchronize: l.function("cuCtxSynchronize")?,
@@ -151,6 +156,87 @@ const CAPABILITY: [c_int; 2] = [75, 76];
 /// spinning, so a run takes no core from whatever else the machine is doing.
 const BLOCKING_SYNC: c_uint = 4;
 
+/// CUDA_ERROR_NO_DEVICE: `cuInit`'s answer where the driver is installed and no GPU is.
+const NO_DEVICE: c_int = 100;
+
+/// The driver's library names, as the loader finds them.
+const DRIVER: [&str; 2] = ["libcuda.so.1", "libcuda.so"];
+
+/// The NVIDIA GPUs the driver offers, each with its memory free if `free`. The driver tells
+/// that only inside a context, so a brief one is made on each: a fraction of a second, and
+/// some of the card's memory while it lasts, so that the figure is what a run's own context
+/// would find.
+pub fn gpus(free: bool) -> Listing {
+    let Ok(library) = Library::open(&DRIVER) else {
+        return Listing::NoDriver;
+    };
+    match listed(&library, free) {
+        Ok(gpus) => Listing::Gpus(gpus),
+        Err(e) => Listing::Failed(e),
+    }
+}
+
+fn listed(library: &Library, free: bool) -> Result<Vec<Listed>> {
+    let api = Api::load(library)?;
+    let mut gpus = Vec::new();
+    // SAFETY: the driver's calls as cuda.h declares them, with room for what they write.
+    unsafe {
+        let code = (api.init)(0);
+        if code == NO_DEVICE {
+            return Ok(gpus);
+        }
+        api.check(code, "cuInit")?;
+        let mut count = 0;
+        api.check((api.device_count)(&mut count), "cuDeviceGetCount")?;
+        for ordinal in 0..count {
+            let mut device = 0;
+            api.check((api.device_get)(&mut device, ordinal), "cuDeviceGet")?;
+            let mut name = [0 as c_char; 128];
+            api.check(
+                (api.device_name)(name.as_mut_ptr(), name.len() as c_int, device),
+                "cuDeviceGetName",
+            )?;
+            let mut memory = 0;
+            api.check((api.total_memory)(&mut memory, device), "cuDeviceTotalMem")?;
+            gpus.push(Listed {
+                // The driver wrote a NUL-terminated name into the buffer.
+                name: CStr::from_ptr(name.as_ptr()).to_string_lossy().into_owned(),
+                memory: memory as u64,
+                // A card too busy for another context is listed all the same.
+                free: if free {
+                    free_on(&api, device).ok()
+                } else {
+                    None
+                },
+                // Every card CUDA 12 runs on has had them since compute capability 1.3.
+                doubles: true,
+            });
+        }
+    }
+    Ok(gpus)
+}
+
+/// The memory free on `device`, asked inside a context made for it and destroyed after.
+///
+/// # Safety
+///
+/// `api` is the driver's, initialised, and `device` one it gave.
+unsafe fn free_on(api: &Api, device: c_int) -> Result<u64> {
+    let mut context = null_mut();
+    let (mut free, mut total) = (0, 0);
+    // SAFETY: as the caller vouches; the context is the calling thread's until destroyed.
+    unsafe {
+        api.check(
+            (api.context_create)(&mut context, BLOCKING_SYNC, device),
+            "cuCtxCreate",
+        )?;
+        let code = (api.memory_info)(&mut free, &mut total);
+        (api.context_destroy)(context);
+        api.check(code, "cuMemGetInfo")?;
+    }
+    Ok(free as u64)
+}
+
 /// The first NVIDIA GPU of this machine, with a context of its own.
 pub struct Cuda {
     api: Api,
@@ -165,8 +251,8 @@ pub struct Cuda {
 impl Cuda {
     /// Opens the driver and makes a context on the first GPU; an error says what is missing.
     pub fn open() -> Result<Self> {
-        let library = Library::open(&["libcuda.so.1", "libcuda.so"])
-            .context("no NVIDIA driver here (libcuda.so.1 comes with it)")?;
+        let library =
+            Library::open(&DRIVER).context("no NVIDIA driver here (libcuda.so.1 comes with it)")?;
         let api = Api::load(&library)?;
         let mut device = 0;
         let mut name = [0 as c_char; 128];

@@ -49,6 +49,7 @@ jobs:
               - "src/**"
               - "examples/**"
               - "Cargo.*"
+              - "vendor/**"
               - "rust-toolchain.toml"
               - ".cargo/**"
               - "Justfile"
@@ -93,7 +94,8 @@ jobs:
       - run: web/build.sh
         env:
           WASM_THREADS_TARGET_DIR: ${{ runner.temp }}/wasm-threads
-      # The run server, for web/e2e/server.test.mjs: the page served by `vibe-rations serve`.
+      # The run server, for web/e2e/server.test.mjs and runs.test.mjs (the page served by
+      # `vibe-rations serve`), and the command line views.test.mjs's golden test runs.
       - run: cargo build --release --locked --bin vibe-rations
       - run: just web-e2e
       - if: always()

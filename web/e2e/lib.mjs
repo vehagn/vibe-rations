@@ -91,9 +91,9 @@ export async function openPage(
 }
 
 /// Errors the page runs into, as they happen: uncaught exceptions, console errors (the
-/// workers' too) and failed requests, except those `allow` (a RegExp) matches. A static
-/// server has no /api/info, which the page asks for to find out whether `vibe-rations serve`
-/// served it; that 404 is expected.
+/// workers' too) and failed requests, except those `allow` (a RegExp) matches. None is
+/// expected: the page finds out whether `vibe-rations serve` served it from mode.json, which
+/// a static host has too, and asks nothing under /api/ of one.
 export function pageErrors(page, allow = null) {
   const errors = [];
   let fail;
@@ -105,18 +105,16 @@ export function pageErrors(page, allow = null) {
     errors.push(error);
     fail(new Error(`the page ran into an error: ${error}`));
   };
-  const expected = (url) => new URL(url).pathname === "/api/info";
   const consoleError = (where) => (message) => {
     if (message.type() !== "error") return;
     const { url } = message.location();
-    if (url && expected(url) && /404/.test(message.text())) return;
     add(`${where} console: ${message.text()}${url ? ` (${url})` : ""}`);
   };
   page.on("pageerror", (e) => add(`pageerror: ${e.message}`));
   page.on("console", consoleError("page"));
   page.on("worker", (worker) => worker.on("console", consoleError(`worker ${worker.url()}`)));
   page.on("response", (r) => {
-    if (r.status() >= 400 && !(r.status() === 404 && expected(r.url()))) add(`HTTP ${r.status()} ${r.url()}`);
+    if (r.status() >= 400) add(`HTTP ${r.status()} ${r.url()}`);
   });
   page.on("requestfailed", (r) => add(`request failed: ${r.method()} ${r.url()} ${r.failure()?.errorText}`));
   return errors;

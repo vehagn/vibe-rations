@@ -8,6 +8,7 @@
 import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import { after, before, test } from "node:test";
+import { fileURLToPath } from "node:url";
 import * as lib from "./lib.mjs";
 
 const { chromium } = lib.playwright();
@@ -449,6 +450,147 @@ test("speeds stored in any other shape, or out of range, are as good as none: pl
   }),
 );
 
+/// A run's file in fixtures/speeds: as the solver wrote it for tiny.toml (run.json,
+/// gradient.json), as versions before speeds were recorded wrote it (old/), or cut short
+/// (broken/).
+const speedFile = (path) => fileURLToPath(new URL(`fixtures/speeds/${path}`, import.meta.url));
+
+/// The file dialogs `page` opens, in turn (`next()`), caught from before it loads: one listened
+/// for just before the key that opens it was missed once (1 of 41 tests run beside
+/// look.test.mjs waited a minute for it), most likely as Playwright turns the dialogs'
+/// interception on in the browser while the key is on its way.
+function fileDialogs(page) {
+  const opened = [];
+  let waiting = null;
+  page.on("filechooser", (chooser) => {
+    if (waiting) waiting(chooser);
+    else opened.push(chooser);
+    waiting = null;
+  });
+  return { next: () => (opened.length ? Promise.resolve(opened.shift()) : new Promise((resolve) => (waiting = resolve))) };
+}
+
+/// Chooses `path` in Import run.json…'s dialog (one of `dialogs`), opened from the keyboard,
+/// and waits until the page has read it (it reads a file asynchronously): what it says of an
+/// import has changed.
+async function importFile(page, dialogs, path) {
+  const said = () => {
+    const error = document.querySelector("#plan-import-error");
+    return JSON.stringify([error.hidden, error.textContent, document.querySelector("#plan-imported-text").textContent]);
+  };
+  const before = await page.evaluate(said);
+  await page.focus("#plan-import-button");
+  const [chooser] = await Promise.all([dialogs.next(), page.keyboard.press("Enter")]);
+  await chooser.setFiles(speedFile(path));
+  await lib.waitUntil(page, `${path} read`, ([said, before]) => new Function(`return (${said})()`)() !== before, [said.toString(), before]);
+}
+
+test("Import run.json… takes a run's speed for a machine of its own, refuses an old or broken file in words, and forgets it", SLOW, () => {
+  let dialogs;
+  return withPage("plan-import", { prepare: (page) => (dialogs = fileDialogs(page)) }, async (page) => {
+    await lib.waitReady(page);
+    let mark = await lib.statusMark(page);
+    await lib.applyConfig(page, tiny);
+    await lib.waitStatus(page, "Ready to run", { since: mark });
+    await page.click("#tab-plan");
+    await lib.waitUntil(page, "the plan", () => !document.querySelector("#plan-facts").hidden);
+    // Reached from the machine's choice by Tab, a 44 px target, saying what it takes.
+    await page.focus("#plan-profile");
+    await page.keyboard.press("Tab");
+    assert.equal(await page.evaluate(() => document.activeElement.id), "plan-import-button");
+    const box = await page.locator("#plan-import-button").boundingBox();
+    assert.ok(box.width >= 44 && box.height >= 44, JSON.stringify(box));
+    assert.equal(await page.getAttribute("#plan-import", "accept"), ".json,application/json");
+    assert.match(await page.textContent("#plan-import-hint"), /run\.json, gradient\.json or inversion\.json/);
+    const options = () => page.$$eval("#plan-profile option", (all) => all.map((o) => o.value));
+    // Older and broken files: refused, saying why, nothing kept.
+    await importFile(page, dialogs, "old/run.json");
+    assert.equal(
+      await page.textContent("#plan-import-error"),
+      "Not imported: run.json records no speed: a version of vibe-rations from before runs recorded theirs wrote it, or its run stopped before any of it was timed; run it again with this version",
+    );
+    await importFile(page, dialogs, "broken/run.json");
+    assert.match(await page.textContent("#plan-import-error"), /^Not imported: run\.json isn't JSON, as a run's run\.json, gradient\.json or inversion\.json is: EOF while parsing/);
+    assert.ok(await page.isVisible("#plan-import-error"));
+    assert.ok(!(await options()).includes("measured"));
+    assert.ok(await page.isHidden("#plan-imported"));
+    assert.equal(await page.evaluate(() => localStorage.getItem("vibe-rations.imported")), null);
+    // A run's: its speed times the run, as a machine of its own, chosen.
+    await importFile(page, dialogs, "run.json");
+    assert.ok(await page.isHidden("#plan-import-error"));
+    assert.equal(await page.inputValue("#plan-profile"), "measured");
+    assert.equal(await page.textContent("#plan-profile option[value='measured']"), "Measured (run.json, 4 threads)");
+    assert.equal(await page.textContent("#plan-imported-text"), "Imported: 35.5 Mcell/s at order 8, 4 threads, AVX2 loops; from run.json");
+    assert.equal(await page.textContent("#plan-time-on"), "on Measured (run.json, 4 threads)");
+    assert.match(await page.textContent("#plan-time-work"), / at 35 Mcell\/s,/);
+    // Said to a screen reader too: a status there before it changed, as the error is an alert.
+    // The line is emptied and then filled in the next frame (plan.js's say), so a screen
+    // reader takes the same words twice as news: wait for that frame.
+    const spoken = (re) => lib.waitUntil(page, "the words said", (re) => new RegExp(re).test(document.querySelector("#plan-import-said").textContent), re);
+    await spoken("^Imported: ");
+    assert.equal(
+      await page.locator("#plan-import-said").ariaSnapshot(),
+      "- status: \"Imported: 35.5 Mcell/s at order 8, 4 threads, AVX2 loops; from run.json. The plan is timed on it.\"",
+    );
+    assert.ok(
+      (await page.$$eval("#plan-time-notes li", (all) => all.map((li) => li.textContent))).includes(
+        "measured where run.json was written: 35.5 Mcell/s at order 8, 4 threads, AVX2 loops",
+      ),
+    );
+    // Bundled with it.
+    const download = page.waitForEvent("download");
+    await page.click("#download-bundle");
+    assert.match((await download).suggestedFilename(), /\.zip$/);
+    assert.ok(await page.isHidden("#bundle-error"), await page.textContent("#bundle-error"));
+    // Kept for the next visit, chosen still.
+    await page.reload();
+    await lib.waitStatus(page, "Ready to run", { since: 0 });
+    await page.click("#tab-plan");
+    assert.equal(await page.inputValue("#plan-profile"), "measured");
+    assert.equal(await page.textContent("#plan-imported-text"), "Imported: 35.5 Mcell/s at order 8, 4 threads, AVX2 loops; from run.json");
+    // A gradient's replaces it; its name fits a phone's select.
+    await importFile(page, dialogs, "gradient.json");
+    assert.equal(await page.textContent("#plan-imported-text"), "Imported: 44.5 Mcell/s at order 8, 4 threads, AVX2 loops; from gradient.json");
+    assert.deepEqual((await options()).filter((id) => id === "measured"), ["measured"]);
+    await page.setViewportSize({ width: 360, height: 800 });
+    await lib.waitUntil(page, "the phone's select", () => document.querySelector("#plan-profile").clientWidth < 320);
+    const [text, room] = await page.$eval("#plan-profile", (select) => {
+      const ctx = document.createElement("canvas").getContext("2d");
+      ctx.font = getComputedStyle(select).font;
+      return [ctx.measureText(select.selectedOptions[0].text).width, select.clientWidth - 36];
+    });
+    assert.ok(text <= room, `${text} px of words in ${room} px`);
+    // A run slower than 0.5 Mcell/s (a large grid on a small machine) is timed at its figure,
+    // not at 0.
+    const imported = JSON.parse(await page.evaluate(() => localStorage.getItem("vibe-rations.imported")));
+    await page.evaluate((v) => localStorage.setItem("vibe-rations.imported", JSON.stringify(v)), { ...imported, mcells_per_second: 0.314 });
+    await page.reload();
+    await lib.waitStatus(page, "Ready to run", { since: 0 });
+    await page.click("#tab-plan");
+    assert.equal(await page.inputValue("#plan-profile"), "measured");
+    assert.match(await page.textContent("#plan-time-work"), / at 0\.31 Mcell\/s,/);
+    // Forgotten: the machine goes, and the place's own is chosen.
+    await page.click("#plan-forget-import");
+    assert.ok(await page.isHidden("#plan-imported"));
+    await spoken("^Forgotten: ");
+    assert.match(await page.textContent("#plan-import-said"), /^Forgotten: the plan is timed on .+ again\.$/);
+    assert.ok(!(await options()).includes("measured"));
+    assert.notEqual(await page.inputValue("#plan-profile"), "");
+    assert.equal(await page.evaluate(() => localStorage.getItem("vibe-rations.imported")), null);
+    assert.equal(await page.evaluate(() => document.activeElement.id), "plan-import-button");
+    // What the key holds that is no run's speed is as good as nothing imported.
+    const kept = JSON.parse(await readFile(speedFile("run.json"), "utf8"));
+    for (const bad of [{ ...kept, mcells_per_second: 0 }, { ...kept, order: 5 }, { from: "run.json" }, "oops"]) {
+      await page.evaluate((v) => localStorage.setItem("vibe-rations.imported", typeof v === "string" ? v : JSON.stringify(v)), bad);
+      await page.reload();
+      await lib.waitStatus(page, "Ready to run", { since: 0 });
+      await page.click("#tab-plan");
+      assert.ok(!(await options()).includes("measured"), JSON.stringify(bad));
+      assert.ok(await page.isHidden("#plan-imported"), JSON.stringify(bad));
+    }
+  });
+});
+
 test("the choices made are kept for the next visit", SLOW, () =>
   withPage("plan-kept", {}, async (page) => {
     await lib.waitReady(page);
@@ -522,7 +664,7 @@ for (const scheme of ["light", "dark"]) {
         const clipped = await page.$eval(`#${id}`, (select) => {
           const ctx = document.createElement("canvas").getContext("2d");
           ctx.font = getComputedStyle(select).font;
-          const room = select.clientWidth - 28;
+          const room = select.clientWidth - 36;
           return [...select.options].map((o) => [o.text, ctx.measureText(o.text).width]).filter(([, w]) => w > room).map(([t, w]) => `${t}: ${w.toFixed(0)} px in ${room}`);
         });
         assert.deepEqual(clipped, [], `#${id}`);
@@ -660,7 +802,7 @@ test("the Disk card and what comes back follow the way chosen; the memory bars s
       const [text, room] = await page.$eval("#plan-profile", (select) => {
         const ctx = document.createElement("canvas").getContext("2d");
         ctx.font = getComputedStyle(select).font;
-        return [ctx.measureText(select.selectedOptions[0].text).width, select.clientWidth - 28];
+        return [ctx.measureText(select.selectedOptions[0].text).width, select.clientWidth - 36];
       });
       assert.ok(text <= room, `${id}: ${text} px of words in ${room} px`);
     }

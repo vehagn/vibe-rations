@@ -4,6 +4,9 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { RemoteSolver, backoff, transient, underlayOf } from "../www/remote.js";
+// What later changes added, looked up when a test runs, so a page without them fails those
+// tests alone.
+import * as remote from "../www/remote.js";
 
 test("a lost connection is worth trying again; the server's own answers are not", () => {
   // fetch's failure for want of a connection, and a tunnel's or proxy's gateway errors.
@@ -59,12 +62,47 @@ test("following a run says it is reconnecting, backs off, and goes on once answe
   solver.terminate();
 });
 
+test("the page asks a run server, and only a run server, of itself", async () => {
+  // Each answer `mode.json` may get, from a static host, a run server or neither.
+  const hosts = {
+    static: () => new Response('{"server": false}\n'),
+    server: () => new Response('{"server":true}\n'),
+    missing: () => new Response("404\n", { status: 404 }),
+    unreachable: () => {
+      throw new TypeError("Failed to fetch");
+    },
+    "not JSON": () => new Response("<!doctype html><title>Not here</title>"),
+    "JSON, not an object": () => new Response("null"),
+    "a server, said as a string": () => new Response('{"server": "true"}'),
+    "an error": () => new Response('{"server": true}', { status: 500 }),
+  };
+  for (const [host, mode] of Object.entries(hosts)) {
+    const asked = [];
+    const get = async (url, options = {}) => {
+      asked.push([url, options.cache]);
+      return url === "mode.json" ? mode() : new Response(JSON.stringify({ threads: 4 }));
+    };
+    const found = await remote.findServer(get);
+    if (host === "server") {
+      assert.deepEqual(found, { threads: 4 });
+      assert.deepEqual(asked, [["mode.json", "no-cache"], ["/api/info", undefined]]);
+    } else {
+      // Asked nothing under /api/, which a static host answers 404.
+      assert.equal(found, null, host);
+      assert.deepEqual(asked, [["mode.json", "no-cache"]], host);
+    }
+  }
+  // A run server that doesn't answer what it is: none to plan for, and no error.
+  const down = async (url) => (url === "mode.json" ? new Response('{"server": true}') : new Response("", { status: 502 }));
+  assert.equal(await remote.findServer(down), null);
+});
+
 /// A fake `vibe-rations serve` behind fetch, with one run, "r1": its status answers at once,
 /// the pictures whenever `hold` lets them (`release()`), and `down` makes requests fail as a
 /// lost connection does. `close()` stops the solvers that follow it and restores fetch and
 /// createImageBitmap.
 function fakeServer() {
-  const run = { id: "r1", phase: "paused", step: 9, total_steps: 534, time: 0, speed: 0, live: true };
+  const run = { id: "r1", phase: "paused", step: 9, total_steps: 534, time: 0, speed: 0, live: true, started: true };
   // `peak`: the largest velocity the pictures say the run has (X-Peak), none from an older server.
   const fake = { run, log: [], urls: [], held: [], hold: false, down: null, solvers: [], peak: "0.25" };
   const answer = (body, status = 200) =>
@@ -80,13 +118,15 @@ function fakeServer() {
     if (fake.down?.(method, url.pathname)) throw new TypeError("Failed to fetch");
     if (url.pathname === "/api/info") return answer({ threads: 4 });
     if (url.pathname === "/api/runs/r1") return answer({ ...run });
+    // As the server does: a run already as asked answers its status; one ended, a 409.
     if (method === "POST" && url.pathname === "/api/runs/r1/resume") {
-      if (run.phase !== "paused") return answer({ error: "not paused" }, 409);
+      if (run.phase !== "paused" && run.phase !== "running") return answer({ error: `the run is ${run.phase}, not paused` }, 409);
       run.phase = "running";
+      run.started = true;
       return answer({ ...run });
     }
     if (method === "POST" && url.pathname === "/api/runs/r1/pause") {
-      if (run.phase !== "running") return answer({ error: "not running" }, 409);
+      if (run.phase !== "running" && run.phase !== "paused") return answer({ error: `the run is ${run.phase}, not running` }, 409);
       run.phase = "paused";
       return answer({ ...run });
     }
@@ -206,6 +246,77 @@ test("a pause asked for while the connection is down waits for it, and then paus
   }
 });
 
+test("Run and Pause asked twice are answered alike, as the server takes them twice, with no error", async () => {
+  const fake = fakeServer();
+  try {
+    const { solver, sent, states } = following(fake);
+    solver.live = false;
+    // Two quick presses, or one sent again through a dropped connection: both reach the server.
+    solver.postMessage({ type: "run", id: 1 });
+    solver.postMessage({ type: "run", id: 2 });
+    await until(() => states().some((m) => m.id === 2));
+    assert.deepEqual(
+      states().filter((m) => m.id !== undefined),
+      [
+        { type: "state", running: true, id: 1 },
+        { type: "state", running: true, id: 2 },
+      ],
+    );
+    solver.postMessage({ type: "pause", id: 3 });
+    solver.postMessage({ type: "pause", id: 4 });
+    await until(() => states().some((m) => m.id === 4));
+    assert.deepEqual(
+      states().filter((m) => m.id > 2),
+      [
+        { type: "state", running: false, id: 3 },
+        { type: "state", running: false, id: 4 },
+      ],
+    );
+    assert.equal(fake.run.phase, "paused");
+    assert.deepEqual(
+      fake.log.filter((r) => r.startsWith("POST")),
+      ["POST /api/runs/r1/resume", "POST /api/runs/r1/resume", "POST /api/runs/r1/pause", "POST /api/runs/r1/pause"],
+    );
+    assert.deepEqual(sent.filter((m) => m.type === "error"), []);
+  } finally {
+    fake.close();
+  }
+});
+
+test("Run on a run that has ended (409) says it is done, with no error", async () => {
+  const fake = fakeServer();
+  try {
+    fake.run.phase = "done";
+    fake.run.step = fake.run.total_steps;
+    const { solver, sent, states } = following(fake);
+    solver.live = false;
+    solver.postMessage({ type: "run", id: 7 });
+    await until(() => states().some((m) => m.id === 7));
+    assert.deepEqual(states().at(-1), { type: "state", running: false, done: true, id: 7 });
+    assert.deepEqual(sent.filter((m) => m.type === "error"), []);
+    assert.ok(!solver.polling, "it follows a run that has ended");
+  } finally {
+    fake.close();
+  }
+});
+
+test("a run the page set up is no longer its to forget once a status says anyone started it", async () => {
+  const fake = fakeServer();
+  try {
+    const { solver } = following(fake);
+    solver.live = false;
+    // Set up by this page, paused at step 0, then run from the command line.
+    solver.unstarted = true;
+    Object.assign(fake.run, { phase: "running", step: 40, started: true });
+    solver.poll();
+    await until(() => !solver.unstarted);
+    fake.run.phase = "done";
+    await until(() => !solver.polling);
+  } finally {
+    fake.close();
+  }
+});
+
 test("a picture lost with the connection while a poll follows the run is the poll's to draw", async () => {
   const fake = fakeServer();
   try {
@@ -271,7 +382,8 @@ test("a 3D view's frame has its three slices on one scale, asked for one at a ti
     fake.urls.length = 0;
     fake.hold = true;
     const frame = solver.frame(fake.run, () => true, "r1");
-    // One section at a time: a burst of new connections can stall the server.
+    // One section at a time (chosen while a burst of new connections could stall the server;
+    // it draws them one at a time anyway, under the run's lock).
     for (let i = 0; i < 3; i++) {
       await until(() => fake.held.length === 1);
       await new Promise((resolve) => setTimeout(resolve, 20));
@@ -355,6 +467,597 @@ test("a 3D view's frame from a server has |v| in the volume when it shows it, an
     assert.equal(f.slices, null);
     assert.equal(f.clip, 3);
     assert.equal(f.view.show, "volume");
+  } finally {
+    fake.close();
+  }
+});
+
+/// A fake `vibe-rations serve` behind fetch that keeps runs as the server does: created, set
+/// up (paused, or running), resumed and paused (twice alike), forgotten only if never started,
+/// and deleted. `requests` has each request's method, path and fetch options; `solver()` makes
+/// a server's solver and collects what it sends; `close()` stops them and restores fetch.
+function runsServer() {
+  const runs = new Map();
+  let made = 0;
+  // `hold`, while set, keeps pictures waiting on the server; `missed`, those that then found
+  // their run gone. `holdRuns`, while set, keeps Run (resume) requests on their way, before
+  // they reach the server; `holdStatus`, a run's status on its way back, answered as it was.
+  const fake = { runs, requests: [], solvers: [], hold: null, missed: [], holdRuns: null, holdStatus: null };
+  const saved = globalThis.fetch;
+  const answer = (body, status = 200) => new Response(JSON.stringify(body), { status });
+  globalThis.fetch = async (path, options = {}) => {
+    const method = options.method ?? "GET";
+    const url = new URL(path, "http://server/");
+    fake.requests.push({ method, path: url.pathname, options });
+    if (url.pathname === "/api/info") return answer({ threads: 4 });
+    if (url.pathname === "/api/runs") {
+      if (method === "GET") return answer([...runs.values()]);
+      const id = `run${++made}`;
+      const name = url.searchParams.get("name");
+      runs.set(id, { id, name, kind: "forward", phase: "created", step: 0, total_steps: 100, time: 0, speed: 0, needs: [], info: null, live: false, started: false });
+      return answer(runs.get(id));
+    }
+    if (method === "POST" && url.pathname.endsWith("/resume")) await fake.holdRuns;
+    const [, , , id, ...rest] = url.pathname.split("/");
+    const r = runs.get(decodeURIComponent(id));
+    if (!r) return answer({ error: "no such run" }, 404);
+    const action = rest.join("/");
+    if (method === "GET" && action === "") {
+      const status = { ...r };
+      await fake.holdStatus;
+      return answer(status);
+    }
+    if (method === "POST" && action === "start") {
+      const paused = url.searchParams.get("paused") === "true";
+      Object.assign(r, { phase: paused ? "paused" : "running", live: true, info: { steps: r.total_steps }, started: r.started || !paused });
+      return answer(r);
+    }
+    if (method === "POST" && (action === "resume" || action === "pause")) {
+      const [from, to] = action === "resume" ? ["paused", "running"] : ["running", "paused"];
+      if (r.phase !== from && r.phase !== to) return answer({ error: `the run is ${r.phase}, not ${from}` }, 409);
+      Object.assign(r, { phase: to, started: r.started || to === "running" });
+      return answer(r);
+    }
+    if (method === "POST" && action === "forget") {
+      if (r.started) return answer({ error: `the run has been started, so it is kept (${r.phase}); DELETE deletes it` }, 409);
+      runs.delete(r.id);
+      return answer({ deleted: r.id });
+    }
+    if (method === "DELETE" && action === "") {
+      runs.delete(r.id);
+      return answer({ deleted: r.id });
+    }
+    if (action === "config") return new Response("# its configuration");
+    if (action === "files/truth.toml") return new Response("# its truth");
+    if (action === "outputs") return answer([{ path: "vz.npy", bytes: 3 }]);
+    if (action === "outputs/vz.npy") return new Response(new Uint8Array([1, 2, 3]));
+    // What only a wavefield in memory gives: the traces as they are, and pictures.
+    if (/^(traces\/|section|underlay|gather|volume|model)/.test(action)) {
+      await fake.hold;
+      if (!runs.has(r.id)) {
+        fake.missed.push(url.pathname);
+        return answer({ error: "no such run" }, 404);
+      }
+      if (!r.live) return answer({ error: "this run's wavefield is no longer in memory; its outputs can still be fetched" }, 409);
+      return new Response(new Float32Array(4).buffer, { headers: { "X-Width": "2", "X-Height": "2", "X-Clip": "1" } });
+    }
+    return answer({ error: "no such API call" }, 404);
+  };
+  fake.solver = () => {
+    const solver = new RemoteSolver();
+    const sent = [];
+    solver.onmessage = ({ data }) => sent.push(data);
+    // Progress only: these tests are about runs, not pictures.
+    solver.live = false;
+    fake.solvers.push(solver);
+    return { solver, sent, states: () => sent.filter((m) => m.type === "state") };
+  };
+  fake.asked = (method, path) => fake.requests.filter((r) => r.method === method && r.path === path);
+  fake.close = () => {
+    for (const solver of fake.solvers) solver.terminate();
+    globalThis.fetch = saved;
+  };
+  return fake;
+}
+
+/// Sets `toml` up on `solver`, as the page does, and waits until it is: the run's id.
+async function setUp(solver, sent, name = "page.toml") {
+  const loads = sent.filter((m) => m.type === "loaded").length;
+  solver.postMessage({ type: "load", toml: "# a configuration", name });
+  await until(() => sent.filter((m) => m.type === "loaded").length > loads);
+  return sent.filter((m) => m.type === "loaded").at(-1).id;
+}
+
+test("going, the page has the server forget the run it set up and never started, sent to outlive it", async () => {
+  const fake = runsServer();
+  try {
+    const { solver, sent } = fake.solver();
+    const id = await setUp(solver, sent);
+    assert.equal(fake.runs.get(id).phase, "paused");
+    assert.equal(solver.leave(), true);
+    await until(() => !fake.runs.has(id));
+    const [forget] = fake.asked("POST", `/api/runs/${id}/forget`);
+    assert.equal(forget.options.keepalive, true, "a request without keepalive may die with the page");
+    assert.deepEqual(fake.asked("DELETE", `/api/runs/${id}`), []);
+    assert.deepEqual(sent.filter((m) => m.type === "error"), []);
+  } finally {
+    fake.close();
+  }
+});
+
+test("a run the page let go as it went is not asked about again when the page sets another up", async () => {
+  const fake = runsServer();
+  try {
+    const { solver, sent } = fake.solver();
+    const id = await setUp(solver, sent);
+    assert.equal(solver.leave(), true);
+    // Brought back from the back-forward cache, the page sets its configuration up again.
+    const again = await setUp(solver, sent);
+    assert.notEqual(again, id);
+    assert.equal(fake.asked("POST", `/api/runs/${id}/forget`).length, 1, "the run gone is forgotten once, without a 404");
+    assert.ok(fake.runs.has(again));
+    assert.deepEqual(sent.filter((m) => m.type === "error"), []);
+  } finally {
+    fake.close();
+  }
+});
+
+test("Run on the run the page set up, once the server has forgotten it, has the page set it up again", async () => {
+  const fake = runsServer();
+  try {
+    const { solver, sent, states } = fake.solver();
+    const id = await setUp(solver, sent);
+    // Nobody asked about it for an hour: the server forgot it.
+    fake.runs.delete(id);
+    solver.postMessage({ type: "view", view: { plane: "xz" } });
+    solver.postMessage({ type: "run", id: 1 });
+    await until(() => states().some((m) => m.id === 1));
+    assert.deepEqual(states().find((m) => m.id === 1), { type: "state", running: false, id: 1, forgotten: true });
+    assert.deepEqual(sent.filter((m) => m.type === "error"), [], "neither the picture nor Run is an error");
+    // Let go: set up again, the run before isn't asked to be forgotten.
+    await setUp(solver, sent);
+    assert.deepEqual(fake.asked("POST", `/api/runs/${id}/forget`), []);
+  } finally {
+    fake.close();
+  }
+});
+
+test("Run on the run the page set up, interrupted by a restart before anyone started it, has the page set it up again", async () => {
+  const fake = runsServer();
+  try {
+    const { solver, sent, states } = fake.solver();
+    const id = await setUp(solver, sent);
+    // The server stopped and started again: the run, never started, is interrupted.
+    Object.assign(fake.runs.get(id), { phase: "interrupted", live: false, error: "the server stopped during the run" });
+    solver.postMessage({ type: "run", id: 1 });
+    await until(() => states().some((m) => m.id === 1));
+    assert.deepEqual(states().find((m) => m.id === 1), { type: "state", running: false, id: 1, forgotten: true });
+    assert.deepEqual(sent.filter((m) => m.type === "error"), [], "Run is no error");
+    // It can't be run, and has nothing to keep: the server is asked to forget it.
+    await until(() => !fake.runs.has(id));
+    // Let go: set up again, the run before isn't asked about again.
+    await setUp(solver, sent);
+    assert.equal(fake.asked("POST", `/api/runs/${id}/forget`).length, 1);
+    assert.deepEqual(sent.filter((m) => m.type === "error"), []);
+  } finally {
+    fake.close();
+  }
+});
+
+test("Run, then Pause before Run's answer, on the run set up again: Run answered `forgotten`, Pause as on no run", async () => {
+  const fake = runsServer();
+  try {
+    const { solver, sent, states } = fake.solver();
+    const id = await setUp(solver, sent);
+    Object.assign(fake.runs.get(id), { phase: "interrupted", live: false, error: "the server stopped during the run" });
+    solver.postMessage({ type: "run", id: 1 });
+    solver.postMessage({ type: "pause", id: 2 });
+    await until(() => states().some((m) => m.id === 2));
+    // The page sets the configuration up again on the first, though the second is the latest
+    // request (app.js), and runs it only if that is a Run: the solver has no run left.
+    assert.deepEqual(
+      states().filter((m) => m.id !== undefined),
+      [
+        { type: "state", running: false, id: 1, forgotten: true },
+        { type: "state", running: false, id: 2 },
+      ],
+    );
+    assert.equal(solver.id, null);
+    assert.deepEqual(fake.asked("POST", `/api/runs/${id}/pause`), [], "the run let go is asked nothing more");
+    assert.deepEqual(sent.filter((m) => m.type === "error"), []);
+  } finally {
+    fake.close();
+  }
+});
+
+test("another page's run, interrupted before anyone started it, attaches as not started, and Run sets it up again here, leaving it be", async () => {
+  const fake = runsServer();
+  try {
+    const { solver, sent, states } = fake.solver();
+    fake.runs.set("theirs", {
+      ...{ id: "theirs", name: "explosion.toml", kind: "forward", phase: "interrupted", step: 0, total_steps: 100, time: 0, speed: 0 },
+      ...{ needs: [], info: { steps: 100 }, live: false, started: false, error: "the server stopped during the run" },
+    });
+    solver.postMessage({ type: "attach", id: "theirs" });
+    await until(() => states().length);
+    // It never ran, so nothing stopped: as the list says, "not started".
+    assert.deepEqual(states(), [{ type: "state", running: false, done: false }]);
+    assert.deepEqual(sent.filter((m) => m.type === "error"), []);
+    solver.postMessage({ type: "run", id: 1 });
+    await until(() => states().some((m) => m.id === 1));
+    assert.deepEqual(states().find((m) => m.id === 1), { type: "state", running: false, id: 1, forgotten: true });
+    assert.deepEqual(sent.filter((m) => m.type === "error"), []);
+    // Set up again as this page's run; the other page's is that page's to forget, or the
+    // server's in its time.
+    await setUp(solver, sent);
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    assert.deepEqual(fake.asked("POST", "/api/runs/theirs/forget"), []);
+    assert.ok(fake.runs.has("theirs"));
+  } finally {
+    fake.close();
+  }
+});
+
+test("Run on a run started, then interrupted by a restart, says it stopped, and keeps it", async () => {
+  const fake = runsServer();
+  try {
+    const { solver, sent, states } = fake.solver();
+    const id = await setUp(solver, sent);
+    solver.postMessage({ type: "run", id: 1 });
+    solver.postMessage({ type: "pause", id: 2 });
+    await until(() => states().some((m) => m.id === 2));
+    // Its results so far are on the server: not the page's to set up again or forget.
+    Object.assign(fake.runs.get(id), { phase: "interrupted", live: false, error: "the server stopped during the run" });
+    solver.postMessage({ type: "run", id: 3 });
+    await until(() => sent.some((m) => m.type === "error"));
+    assert.deepEqual(
+      sent.filter((m) => m.type === "error").map((m) => [m.during, m.message]),
+      [["run", "the server stopped during the run"]],
+    );
+    assert.ok(!states().some((m) => m.forgotten));
+    assert.equal(solver.leave(), false);
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    assert.deepEqual(fake.asked("POST", `/api/runs/${id}/forget`), []);
+    assert.ok(fake.runs.has(id));
+  } finally {
+    fake.close();
+  }
+});
+
+test("Run on the run the page set up, started unseen by another client, then interrupted, says it stopped, and keeps it", async () => {
+  const fake = runsServer();
+  try {
+    const { solver, sent, states } = fake.solver();
+    const id = await setUp(solver, sent);
+    // Run by another client, which the page didn't see (it polls no paused run), then
+    // interrupted by a restart: its results so far are on the server, not the page's to
+    // set up again or forget.
+    Object.assign(fake.runs.get(id), { phase: "interrupted", started: true, step: 40, live: false, error: "the server stopped during the run" });
+    solver.postMessage({ type: "run", id: 1 });
+    await until(() => sent.some((m) => m.type === "error"));
+    assert.deepEqual(
+      sent.filter((m) => m.type === "error").map((m) => [m.during, m.message]),
+      [["run", "the server stopped during the run"]],
+    );
+    assert.ok(!states().some((m) => m.forgotten));
+    assert.equal(solver.leave(), false);
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    assert.deepEqual(fake.asked("POST", `/api/runs/${id}/forget`), []);
+  } finally {
+    fake.close();
+  }
+});
+
+test("Pause on the run the page set up, interrupted before anyone started it, is answered with its state, and keeps it", async () => {
+  const fake = runsServer();
+  try {
+    const { solver, sent, states } = fake.solver();
+    const id = await setUp(solver, sent);
+    Object.assign(fake.runs.get(id), { phase: "interrupted", live: false, error: "the server stopped during the run" });
+    // Pause asks to run nothing: the run stays the page's, ready to run, until Run.
+    solver.postMessage({ type: "pause", id: 1 });
+    await until(() => states().some((m) => m.id === 1));
+    assert.deepEqual(states().find((m) => m.id === 1), { type: "state", running: false, done: false, id: 1 });
+    assert.equal(solver.id, id);
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    assert.deepEqual(fake.asked("POST", `/api/runs/${id}/forget`), []);
+    assert.deepEqual(sent.filter((m) => m.type === "error"), []);
+  } finally {
+    fake.close();
+  }
+});
+
+test("Run on the run interrupted, its status on its way as the page sets another up, leaves the new one be", async () => {
+  const fake = runsServer();
+  try {
+    const { solver, sent, states } = fake.solver();
+    const id = await setUp(solver, sent);
+    Object.assign(fake.runs.get(id), { phase: "interrupted", live: false, error: "the server stopped during the run" });
+    let release;
+    fake.holdStatus = new Promise((resolve) => (release = resolve));
+    solver.postMessage({ type: "run", id: 1 });
+    await until(() => fake.asked("GET", `/api/runs/${id}`).length);
+    const again = await setUp(solver, sent);
+    release();
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    // The status speaks of a run the page let go: the one it set up since is its run.
+    assert.equal(solver.id, again);
+    assert.ok(!states().some((m) => m.forgotten));
+    assert.ok(fake.runs.has(again));
+    assert.deepEqual(sent.filter((m) => m.type === "error"), []);
+  } finally {
+    fake.close();
+  }
+});
+
+test("Run on a run started, gone from the server, says so", async () => {
+  const fake = runsServer();
+  try {
+    const { solver, sent, states } = fake.solver();
+    const id = await setUp(solver, sent);
+    solver.postMessage({ type: "run", id: 1 });
+    await until(() => states().some((m) => m.id === 1));
+    solver.postMessage({ type: "pause", id: 2 });
+    await until(() => states().some((m) => m.id === 2));
+    // Deleted by another client: not the page's to set up again.
+    fake.runs.delete(id);
+    solver.postMessage({ type: "run", id: 3 });
+    await until(() => sent.some((m) => m.type === "error"));
+    assert.equal(sent.find((m) => m.type === "error").during, "run");
+    assert.ok(!states().some((m) => m.forgotten));
+  } finally {
+    fake.close();
+  }
+});
+
+test("a run the page sets another up in place of is forgotten once the pictures of it on their way are in", async () => {
+  const fake = runsServer();
+  try {
+    const { solver, sent } = fake.solver();
+    const id = await setUp(solver, sent);
+    let release;
+    fake.hold = new Promise((resolve) => (release = resolve));
+    solver.live = true;
+    solver.postMessage({ type: "view", view: { plane: "xz" } });
+    await until(() => fake.requests.some((r) => r.path === `/api/runs/${id}/section`));
+    await setUp(solver, sent);
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    assert.deepEqual(fake.asked("POST", `/api/runs/${id}/forget`), [], "not while a picture of it is on its way");
+    release();
+    await until(() => !fake.runs.has(id));
+    assert.deepEqual(fake.missed, [], "a picture found its run gone");
+    assert.deepEqual(sent.filter((m) => m.type === "error"), []);
+  } finally {
+    fake.close();
+  }
+});
+
+test("a view whose status was on its way as the page let its run go asks nothing of it, nor of no run", async () => {
+  const fake = runsServer();
+  try {
+    const { solver, sent } = fake.solver();
+    const id = await setUp(solver, sent);
+    solver.live = true;
+    let release;
+    fake.holdStatus = new Promise((resolve) => (release = resolve));
+    // The page asks for its view as the run is ready, and goes before the status is back.
+    solver.postMessage({ type: "view", view: { plane: "xz" } });
+    await until(() => fake.asked("GET", `/api/runs/${id}`).length === 1);
+    assert.equal(solver.leave(), true);
+    release();
+    await until(() => !fake.runs.has(id));
+    await solver.frames;
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    assert.deepEqual(
+      fake.requests.filter((r) => /\/(section|underlay|gather|volume)$/.test(r.path)).map((r) => r.path),
+      [],
+      "a picture asked for of a run let go, or of none (/api/runs/null/…)",
+    );
+    assert.deepEqual(sent.filter((m) => m.type === "error"), []);
+  } finally {
+    fake.close();
+  }
+});
+
+test("a run started, running or paused, outlives the page", async () => {
+  const fake = runsServer();
+  try {
+    const { solver, sent, states } = fake.solver();
+    const id = await setUp(solver, sent);
+    solver.postMessage({ type: "run", id: 1 });
+    await until(() => states().some((m) => m.id === 1));
+    assert.equal(solver.leave(), false);
+    solver.postMessage({ type: "pause", id: 2 });
+    await until(() => states().some((m) => m.id === 2));
+    assert.equal(fake.runs.get(id).phase, "paused");
+    assert.equal(solver.leave(), false);
+    // Nothing asked of it but to run and pause.
+    await new Promise((resolve) => setTimeout(resolve, 50));
+    assert.deepEqual(
+      fake.requests.filter((r) => r.path.startsWith(`/api/runs/${id}/`) && r.method !== "GET").map((r) => r.path.split("/").at(-1)),
+      ["start", "resume", "pause"],
+    );
+    assert.ok(fake.runs.has(id));
+  } finally {
+    fake.close();
+  }
+});
+
+test("a run whose Run is on its way is not forgotten as the page goes: the visitor started it", async () => {
+  const fake = runsServer();
+  try {
+    const { solver, sent, states } = fake.solver();
+    const id = await setUp(solver, sent);
+    let release;
+    fake.holdRuns = new Promise((resolve) => (release = resolve));
+    solver.postMessage({ type: "run", id: 1 });
+    await until(() => fake.asked("POST", `/api/runs/${id}/resume`).length === 1);
+    // A forget sent now could reach the server before the Run, which would then find no run.
+    assert.equal(solver.leave(), false);
+    release();
+    await until(() => states().some((m) => m.id === 1));
+    assert.deepEqual(states().find((m) => m.id === 1), { type: "state", running: true, id: 1 });
+    assert.equal(fake.runs.get(id)?.phase, "running");
+    assert.deepEqual(fake.asked("POST", `/api/runs/${id}/forget`), []);
+  } finally {
+    fake.close();
+  }
+});
+
+test("a run whose Run is on its way is not forgotten when the page sets another up", async () => {
+  const fake = runsServer();
+  try {
+    const { solver, sent } = fake.solver();
+    const id = await setUp(solver, sent);
+    let release;
+    fake.holdRuns = new Promise((resolve) => (release = resolve));
+    solver.postMessage({ type: "run", id: 1 });
+    await until(() => fake.asked("POST", `/api/runs/${id}/resume`).length === 1);
+    const next = await setUp(solver, sent);
+    release();
+    await until(() => fake.runs.get(id)?.phase === "running");
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    assert.deepEqual(fake.asked("POST", `/api/runs/${id}/forget`), []);
+    // The next one is the page's to forget again.
+    assert.equal(solver.leave(), true);
+    await until(() => !fake.runs.has(next));
+    assert.deepEqual(sent.filter((m) => m.type === "error"), []);
+  } finally {
+    fake.close();
+  }
+});
+
+test("a run the page set up and anyone started since is kept when the page sets another up", async () => {
+  const fake = runsServer();
+  try {
+    const { solver, sent } = fake.solver();
+    // Never started: replaced, it goes.
+    const first = await setUp(solver, sent);
+    const second = await setUp(solver, sent);
+    await until(() => !fake.runs.has(first));
+    // Started by another client (the command line, another page), which the page hasn't seen:
+    // the server keeps it.
+    Object.assign(fake.runs.get(second), { phase: "running", started: true });
+    await setUp(solver, sent);
+    await until(() => fake.asked("POST", `/api/runs/${second}/forget`).length === 1);
+    await new Promise((resolve) => setTimeout(resolve, 50));
+    assert.equal(fake.runs.get(second)?.phase, "running");
+    assert.deepEqual(
+      fake.requests.filter((r) => r.method === "DELETE"),
+      [],
+    );
+  } finally {
+    fake.close();
+  }
+});
+
+test("a run in words: its name, kind, how far it is, results only; the name cut short to fit", () => {
+  const run = { name: "explosion.toml", kind: "forward", phase: "paused", step: 0, total_steps: 534, live: true, started: false, info: {} };
+  const label = (changes, ...fit) => remote.runLabel({ ...run, ...changes }, ...fit);
+  assert.equal(label({}), "explosion · not started");
+  assert.equal(label({ phase: "running", step: 267, started: true }), "explosion · running, 50%");
+  // Not 100% before it is done.
+  assert.equal(label({ phase: "paused", step: 533, started: true }), "explosion · paused, 99%");
+  assert.equal(label({ phase: "done", step: 534, started: true }), "explosion · done");
+  assert.equal(label({ phase: "done", step: 534, started: true, live: false }), "explosion · done · results only");
+  assert.equal(label({ phase: "failed", step: 12, started: true, live: false }), "explosion · failed · results only");
+  // Never live after a restart, which it says.
+  assert.equal(label({ phase: "interrupted", step: 12, started: true, live: false }), "explosion · interrupted");
+  // Interrupted before anyone started it, it has no results at all: as it was.
+  assert.equal(label({ phase: "interrupted", live: false }), "explosion · not started");
+  assert.equal(label({ name: "sphere.toml", kind: "inversion", phase: "running", step: 3, total_steps: 12, started: true }), "sphere · FWI · running, 25%");
+  // Too wide: the name goes, a letter at a time, and the rest stays in view.
+  const width = (text) => text.length;
+  const room = "explosion · done · results only".length - 3;
+  const cut = label({ phase: "done", step: 534, started: true, live: false }, room, width);
+  assert.equal(cut, "explo… · done · results only");
+  assert.ok(width(cut) <= room);
+  // At least three letters of it, however narrow.
+  assert.equal(label({}, 5, width), "exp… · not started");
+});
+
+test("a run attached whose wavefield the server let go is its results only: progress, no pictures asked for", async () => {
+  const fake = runsServer();
+  try {
+    const { solver, sent } = fake.solver();
+    solver.live = true;
+    fake.runs.set("old", {
+      ...{ id: "old", name: "tiny.toml", kind: "forward", phase: "done", step: 162, total_steps: 162, time: 0.4, speed: 0 },
+      ...{ needs: [], info: { steps: 162 }, live: false, started: true },
+    });
+    solver.postMessage({ type: "attach", id: "old" });
+    await until(() => sent.some((m) => m.type === "state"));
+    const loaded = sent.find((m) => m.type === "loaded");
+    assert.deepEqual([loaded.id, loaded.name, loaded.live, loaded.toml], ["old", "tiny.toml", false, "# its configuration"]);
+    const frame = sent.find((m) => m.type === "frame");
+    assert.deepEqual([frame.step, frame.totalSteps, frame.section, frame.gather], [162, 162, null, null]);
+    assert.deepEqual(sent.find((m) => m.type === "state"), { type: "state", running: false, done: true });
+    // A view changed: its progress again, and still nothing asked that needs the wavefield.
+    solver.postMessage({ type: "view", view: { field: "vx", gather: "vz" } });
+    await until(() => sent.filter((m) => m.type === "frame").length === 2);
+    // Its traces, from what it wrote as it ended.
+    solver.postMessage({ type: "npy", component: "vz" });
+    await until(() => sent.some((m) => m.type === "npy"));
+    assert.deepEqual([...sent.find((m) => m.type === "npy").bytes], [1, 2, 3]);
+    assert.deepEqual(
+      fake.requests.filter((r) => /\/(section|underlay|gather|volume)$/.test(r.path)),
+      [],
+    );
+    assert.deepEqual(sent.filter((m) => m.type === "error"), []);
+  } finally {
+    fake.close();
+  }
+});
+
+test("an inversion attached whose pictures the server let go is its results only: a note, no picture asked for", async () => {
+  const fake = runsServer();
+  try {
+    const { solver, sent } = fake.solver();
+    // As the page does, which asks for a picture as it hears of the inversion (fwi.js).
+    solver.onmessage = ({ data }) => {
+      sent.push(data);
+      if (data.type === "inversionAttached") solver.postMessage({ type: "inversionView", view: { parameter: "vs" } });
+    };
+    fake.runs.set("fwi", { id: "fwi", name: "sphere.toml", kind: "inversion", phase: "done", step: 12, total_steps: 12, live: false, started: true, info: {}, inversion: { stage: "done", unknowns: 10 } });
+    solver.postMessage({ type: "attach", id: "fwi" });
+    await until(() => sent.some((m) => m.type === "inversionFrame"));
+    assert.deepEqual(sent.find((m) => m.type === "inversionAttached"), { type: "inversionAttached", id: "fwi", start: "# its configuration", truth: "# its truth", name: "sphere.toml" });
+    assert.match(sent.find((m) => m.type === "inversionFrame").note, /^Results only: /);
+    // Looked at another way: still nothing asked of the server.
+    solver.postMessage({ type: "inversionView", view: { parameter: "vp" } });
+    await new Promise((resolve) => setTimeout(resolve, 50));
+    assert.deepEqual(fake.requests.filter((r) => r.path.endsWith("/model")), []);
+    assert.deepEqual(sent.filter((m) => m.type === "error"), []);
+  } finally {
+    fake.close();
+  }
+});
+
+test("deleting the run the page is on lets it go first, deletes it, and says so", async () => {
+  const fake = runsServer();
+  try {
+    const { solver, sent } = fake.solver();
+    const id = await setUp(solver, sent);
+    solver.postMessage({ type: "run", id: 1 });
+    solver.postMessage({ type: "pause", id: 2 });
+    await until(() => sent.some((m) => m.type === "state" && m.id === 2));
+    solver.postMessage({ type: "delete", id });
+    await until(() => sent.some((m) => m.type === "deleted"));
+    assert.deepEqual(sent.find((m) => m.type === "deleted"), { type: "deleted", id });
+    assert.ok(!fake.runs.has(id));
+    assert.equal(fake.asked("DELETE", `/api/runs/${id}`).length, 1);
+    // Nothing asks after it: not a view change, not the page going.
+    const before = fake.requests.length;
+    solver.postMessage({ type: "view", view: { field: "vx" } });
+    assert.equal(solver.leave(), false);
+    await new Promise((resolve) => setTimeout(resolve, 50));
+    assert.deepEqual(fake.requests.slice(before), []);
+    // One gone already (another client deleted it, or the server forgot it) is as good as deleted.
+    fake.runs.set("gone", { id: "gone" });
+    fake.runs.delete("gone");
+    solver.postMessage({ type: "delete", id: "gone" });
+    await until(() => sent.some((m) => m.type === "deleted" && m.id === "gone"));
+    assert.deepEqual(sent.filter((m) => m.type === "error"), []);
   } finally {
     fake.close();
   }

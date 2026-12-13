@@ -1,0 +1,108 @@
+{
+  "points": [
+    41,
+    41,
+    31
+  ],
+  "spacing": [
+    10.0,
+    10.0,
+    10.0
+  ],
+  "extent": [
+    400.0,
+    400.0,
+    300.0
+  ],
+  "vp_range": [
+    2000.0,
+    2000.0
+  ],
+  "vs_range": [
+    1150.0,
+    1150.0
+  ],
+  "rho_range": [
+    2000.0,
+    2000.0
+  ],
+  "dt": 0.001859500357127746,
+  "dt_stable": 0.002187647478973819,
+  "steps": 162,
+  "duration": 0.30123905785469485,
+  "max_frequency": 30.0,
+  "slowest_wave": 1150.0,
+  "points_per_wavelength": 3.8333333333333335,
+  "pml_width": 8,
+  "free_surface": true,
+  "order": 8,
+  "remove_time_dispersion": true,
+  "coefficients": "optimised",
+  "band": 1.5248185874188676,
+  "kernels": "avx2",
+  "setup_seconds": 0.0044475,
+  "wall_seconds": 0.238129123,
+  "cell_updates": 8441982,
+  "forward_runs": 1.0,
+  "mcells_per_second": 35.45127909449362,
+  "threads": 4,
+  "finished": 1796917462,
+  "memory_bytes": 8325812,
+  "memory": {
+    "parts": [
+      {
+        "what": "wavefield: 9 arrays on the padded grid",
+        "bytes": 3371004,
+        "transient": false
+      },
+      {
+        "what": "material: 8 arrays on the padded grid",
+        "bytes": 2996448,
+        "transient": false
+      },
+      {
+        "what": "model: vp, vs and rho",
+        "bytes": 625332,
+        "transient": false
+      },
+      {
+        "what": "absorbing layers' memory",
+        "bytes": 1299332,
+        "transient": false
+      },
+      {
+        "what": "sources' pre-warped time series",
+        "bytes": 1296,
+        "transient": false
+      },
+      {
+        "what": "traces",
+        "bytes": 32400,
+        "transient": false
+      }
+    ],
+    "resident": 8325812,
+    "peak": 8325812
+  },
+  "sources": [
+    {
+      "position": [
+        200.0,
+        200.0,
+        100.0
+      ],
+      "mechanism": "moment tensor [1000000000000.0, 1000000000000.0, 1000000000000.0, 0.0, 0.0, 0.0]",
+      "dominant_frequency": 12.0
+    }
+  ],
+  "receivers": 25,
+  "components": [
+    "vx",
+    "vz"
+  ],
+  "first_sample_time": 0.000929750178563873,
+  "sample_interval": 0.001859500357127746,
+  "samples": 162,
+  "snapshots": 0,
+  "warnings": []
+}

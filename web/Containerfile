@@ -8,7 +8,8 @@
 
 # Marmousi2's model files for its examples (README, "Marmousi2"): the 467 MB download in a
 # layer of its own that only the checksums change, so a build cache keeps it, then sections a
-# few hundred kilobytes each made with the solver's `extrude`.
+# few hundred kilobytes each made with the solver's `extrude`. The solver's image
+# (Containerfile) has the same stage for its page; keep the two alike.
 FROM --platform=$BUILDPLATFORM docker.io/library/rust:1.99.1-trixie AS marmousi2
 SHELL ["/bin/bash", "-euo", "pipefail", "-c"]
 WORKDIR /src

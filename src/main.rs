@@ -1,12 +1,13 @@
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
+use std::time::Instant;
 
 use anyhow::{Context, Result, ensure};
 use clap::Parser;
 
 use vibe_rations::cli::{
-    CheckArgs, Cli, Command, ExtrudeArgs, Gpu, GradientArgs, InvertArgs, MemoryArgs, PlanArgs,
-    RemoteAction, RemoteArgs, RunArgs, ServeArgs, WorkerArgs,
+    CheckArgs, Cli, Command, ExtrudeArgs, Gpu, GpuDriver, GpusArgs, GradientArgs, InvertArgs,
+    MemoryArgs, PlanArgs, RemoteAction, RemoteArgs, RunArgs, ServeArgs, WorkerArgs,
 };
 use vibe_rations::config::{Config, shot_dir};
 use vibe_rations::gradient::{Strategy, balancing_weights, gradient_with, l2_misfit};
@@ -17,7 +18,8 @@ use vibe_rations::receiver::Receivers;
 use vibe_rations::shots::Worker;
 use vibe_rations::simulation::{self, Simulation};
 use vibe_rations::slabs::Split;
-use vibe_rations::{memory, remote, section, server};
+use vibe_rations::speed::{self, Speed};
+use vibe_rations::{machine, memory, remote, section, server};
 
 fn main() -> ExitCode {
     match run() {
@@ -49,7 +51,45 @@ fn run() -> Result<()> {
         Command::Worker(args) => worker(args),
         Command::Invert(args) => invert(args),
         Command::Gradient(args) => gradient(args),
+        Command::Gpus(args) => gpus(args),
     }
+}
+
+/// Asks a GPU driver for its GPUs and prints what it said, for a server that asked in this
+/// process rather than its own (machine::in_processes).
+fn gpus(args: GpusArgs) -> Result<()> {
+    // A driver hung here outlives no server: once the one that asked has gone (this process
+    // handed to another parent), so does this. One hung as it is loaded holds the loader's
+    // lock, which a thread's start and `exit`'s handlers take, so the watch is under way
+    // before the driver is loaded and ends the process with `_exit`, which takes none.
+    #[cfg(unix)]
+    {
+        unsafe extern "C" {
+            fn _exit(status: std::ffi::c_int) -> !;
+        }
+        let parent = std::os::unix::process::parent_id();
+        let (started, watching) = std::sync::mpsc::channel();
+        std::thread::spawn(move || {
+            let _ = started.send(());
+            loop {
+                std::thread::sleep(std::time::Duration::from_secs(1));
+                if std::os::unix::process::parent_id() != parent {
+                    // SAFETY: ends the process at once, as a fault would.
+                    unsafe { _exit(1) }
+                }
+            }
+        });
+        let _ = watching.recv();
+    }
+    let driver = match args.driver {
+        GpuDriver::Cuda => machine::Driver::Cuda,
+        GpuDriver::Opencl => machine::Driver::Opencl,
+    };
+    println!(
+        "{}",
+        machine::listing_line(machine::list_gpus(driver, args.free))
+    );
+    Ok(())
 }
 
 /// Runs a simulation on a machine running `vibe-rations serve` and fetches its results.
@@ -216,12 +256,20 @@ fn serve(args: ServeArgs) -> Result<()> {
         data,
         page,
         log,
+        forget_unstarted,
+        forget_paused,
+        allow_host,
     } = args;
     server::serve(server::Options {
         listen,
         data,
         page,
         log,
+        forget: server::Forget {
+            unstarted: forget_unstarted,
+            paused: forget_paused,
+        },
+        allow: allow_host,
     })?;
     Ok(())
 }
@@ -245,7 +293,10 @@ fn remote(args: RemoteArgs) -> Result<()> {
     }
     let r = remote::connect(&target, port)?;
     match action {
-        RemoteAction::Info => println!("{}", serde_json::to_string_pretty(&r.info()?)?),
+        RemoteAction::Info => print!(
+            "{}",
+            remote::describe(&serde_json::from_value(r.info()?)?, machine::now())
+        ),
         RemoteAction::List => {
             for s in r.runs()? {
                 let done = if s.total_steps > 0 {
@@ -639,11 +690,16 @@ fn gradient(args: GradientArgs) -> Result<()> {
         }
     );
     let adjoint_source = |r: &Receivers| l2_misfit(&r.traces, &data, &weights);
-    let run = if let Some(how) = gpu {
-        gradient_on_gpu(&mut sim, adjoint_source, strategy, how)?
+    // The whole gradient, a GPU's opening too: the planner's forward runs a gradient takes
+    // were measured so, from shots each opening the card afresh.
+    let clock = Instant::now();
+    let (run, device) = if let Some(how) = gpu {
+        let (run, device) = gradient_on_gpu(&mut sim, adjoint_source, strategy, how)?;
+        (run, Some(device))
     } else {
-        gradient_with(&mut sim, adjoint_source, strategy)?
+        (gradient_with(&mut sim, adjoint_source, strategy)?, None)
     };
+    let seconds = clock.elapsed().as_secs_f64();
     sim.write_outputs(&out)?;
     let shape = sim.solver.grid().shape();
     let [vp, vs, rho] = run.gradient.velocities(sim.solver.model());
@@ -653,14 +709,23 @@ fn gradient(args: GradientArgs) -> Result<()> {
     }
     // What the run held at its peak, with the observed traces: what the plan counts.
     let held = run.memory_bytes + 4 * data.iter().map(Vec::len).sum::<usize>();
-    let summary = serde_json::json!({
+    let info = &sim.info;
+    let cells = sim.solver.grid().interior_len() as u64 * sim.steps as u64;
+    let runs = speed::gradient_runs(device.is_some(), &run.strategy);
+    let mut summary = serde_json::json!({
         "misfit": run.misfit,
         "weights": weights,
         "checkpoint_every": run.checkpoint_every,
         "strategy": run.strategy,
         "memory_bytes": held,
         "receivers_next_to_layers": next_to_layers,
+        "points": info.points,
+        "order": info.order,
+        "kernels": info.kernels,
+        "device": device,
+        "setup_seconds": info.setup_seconds,
     });
+    speed::merge(&mut summary, &Speed::new(seconds, cells, runs));
     std::fs::write(
         out.join("gradient.json"),
         serde_json::to_string_pretty(&summary)? + "\n",
@@ -808,17 +873,21 @@ fn run_on_gpu(_: &mut Simulation, _: &Path, _: Gpu, _: bool, _: bool) -> Result<
 }
 
 /// The gradient of `sim` on this machine's GPU (`gradient --gpu`), reached as `how` says,
-/// getting the forward wavefield back as `strategy` says.
+/// getting the forward wavefield back as `strategy` says, and the GPU's name.
 #[cfg(unix)]
 fn gradient_on_gpu(
     sim: &mut Simulation,
     adjoint_source: impl FnOnce(&Receivers) -> Result<(f64, Vec<Vec<f32>>)>,
     strategy: Strategy,
     how: Gpu,
-) -> Result<vibe_rations::gradient::Run> {
+) -> Result<(vibe_rations::gradient::Run, String)> {
     let device = open_gpu(how, fuses(false))?;
-    eprintln!("device    {}", device.name());
-    vibe_rations::cuda::gradient_with(sim, adjoint_source, strategy, device)
+    let name = device.name();
+    eprintln!("device    {name}");
+    Ok((
+        vibe_rations::cuda::gradient_with(sim, adjoint_source, strategy, device)?,
+        name,
+    ))
 }
 
 #[cfg(not(unix))]
@@ -827,7 +896,7 @@ fn gradient_on_gpu(
     _: impl FnOnce(&Receivers) -> Result<(f64, Vec<Vec<f32>>)>,
     _: Strategy,
     _: Gpu,
-) -> Result<vibe_rations::gradient::Run> {
+) -> Result<(vibe_rations::gradient::Run, String)> {
     anyhow::bail!(NOT_HERE)
 }
 

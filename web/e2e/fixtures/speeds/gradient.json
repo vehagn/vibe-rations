@@ -1,0 +1,30 @@
+{
+  "cell_updates": 8441982,
+  "checkpoint_every": 23,
+  "device": null,
+  "finished": 1796917476,
+  "forward_runs": 4.75,
+  "kernels": "avx2",
+  "mcells_per_second": 44.45429884629001,
+  "memory_bytes": 91914288,
+  "misfit": 0.0,
+  "order": 8,
+  "points": [
+    41,
+    41,
+    31
+  ],
+  "receivers_next_to_layers": 6,
+  "setup_seconds": 0.004503057,
+  "strategy": {
+    "checkpoints": {
+      "every": 23
+    }
+  },
+  "threads": 4,
+  "wall_seconds": 0.902036823,
+  "weights": [
+    1.0,
+    1.0
+  ]
+}

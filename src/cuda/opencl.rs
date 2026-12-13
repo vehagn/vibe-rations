@@ -19,6 +19,7 @@ use anyhow::{Context, Result, anyhow, bail, ensure};
 
 use super::driver::Library;
 use super::{Args, Device, KERNELS, Kernel};
+use crate::machine::{Listed, Listing};
 
 /// The environment variable that names the OpenCL library, where the loader wouldn't find it.
 pub const OPENCL_VARIABLE: &str = "VIBE_RATIONS_OPENCL";
@@ -267,6 +268,68 @@ struct Found {
     gpu: bool,
 }
 
+/// The OpenCL library: the one [`OPENCL_VARIABLE`] names, or the system's.
+fn library() -> Result<Library> {
+    let names = match std::env::var(OPENCL_VARIABLE) {
+        Ok(path) if !path.trim().is_empty() => vec![path],
+        _ => [
+            "libOpenCL.so.1",
+            "libOpenCL.so",
+            "/System/Library/Frameworks/OpenCL.framework/OpenCL",
+        ]
+        .map(String::from)
+        .to_vec(),
+    };
+    Library::open(&names).with_context(|| {
+        format!(
+            "no OpenCL here (libOpenCL.so.1 comes with a GPU's driver or the system's \
+             ocl-icd; {OPENCL_VARIABLE} can name it)"
+        )
+    })
+}
+
+/// [`found`], one thread at a time: ocl-icd, the library on most Linux systems, answers that
+/// it has no platforms while another thread's first call is still finding them.
+fn listed(api: &Api) -> Result<Vec<Found>> {
+    static LISTING: Mutex<()> = Mutex::new(());
+    let _one = LISTING.lock().unwrap_or_else(|e| e.into_inner());
+    found(api)
+}
+
+/// The GPUs the OpenCL drivers here offer, with their memory; a CPU's driver's devices are
+/// left out. OpenCL has no way to ask how much memory is free.
+pub fn gpus() -> Listing {
+    let Ok(library) = library() else {
+        return Listing::NoDriver;
+    };
+    let gpus = || -> Result<Option<Vec<Listed>>> {
+        let api = Api::load(&library)?;
+        let all = listed(&api)?;
+        // The library finds the drivers: with none registered (ocl-icd alone) it has no
+        // device of any kind.
+        if all.is_empty() {
+            return Ok(None);
+        }
+        let mut gpus = Vec::new();
+        for f in all.into_iter().filter(|f| f.gpu) {
+            gpus.push(Listed {
+                memory: numbers(api.device_info, f.device, CL_DEVICE_GLOBAL_MEM_SIZE)?[0],
+                // No capabilities at all is how a device says it has no double precision.
+                doubles: numbers(api.device_info, f.device, CL_DEVICE_DOUBLE_FP_CONFIG)
+                    .is_ok_and(|config| config.first().is_some_and(|&c| c != 0)),
+                name: f.name,
+                free: None,
+            });
+        }
+        Ok(Some(gpus))
+    };
+    match gpus() {
+        Ok(Some(gpus)) => Listing::Gpus(gpus),
+        Ok(None) => Listing::NoDriver,
+        Err(e) => Listing::Failed(e),
+    }
+}
+
 /// Every device of every platform, in the library's order.
 fn found(api: &Api) -> Result<Vec<Found>> {
     let mut all = Vec::new();
@@ -381,30 +444,9 @@ impl OpenCl {
     }
 
     fn pick(any: bool) -> Result<Self> {
-        let names = match std::env::var(OPENCL_VARIABLE) {
-            Ok(path) if !path.trim().is_empty() => vec![path],
-            _ => [
-                "libOpenCL.so.1",
-                "libOpenCL.so",
-                "/System/Library/Frameworks/OpenCL.framework/OpenCL",
-            ]
-            .map(String::from)
-            .to_vec(),
-        };
-        let library = Library::open(&names).with_context(|| {
-            format!(
-                "no OpenCL here (libOpenCL.so.1 comes with a GPU's driver or the system's \
-                 ocl-icd; {OPENCL_VARIABLE} can name it)"
-            )
-        })?;
+        let library = library()?;
         let api = Api::load(&library)?;
-        // One thread at a time: ocl-icd, the library on most Linux systems, answers that it
-        // has no platforms while another thread's first call is still finding them.
-        static LISTING: Mutex<()> = Mutex::new(());
-        let all = {
-            let _one = LISTING.lock().unwrap_or_else(|e| e.into_inner());
-            found(&api)?
-        };
+        let all = listed(&api)?;
         let list = || {
             let names: Vec<String> = all
                 .iter()

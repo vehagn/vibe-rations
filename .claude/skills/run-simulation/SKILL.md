@@ -100,9 +100,32 @@ In `[output] dir`:
 | `vx.npy` … `p.npy` | float32, shape (receivers, samples) |
 | `time.npy` | sample times; the first is dt/2 (velocities lag stresses by half a step) |
 | `receivers.csv` | receiver positions, in metres |
-| `run.json` | dt, steps, accuracy figures, warnings |
+| `run.json` | dt, steps, accuracy figures, warnings; how fast it went: `setup_seconds`, `wall_seconds` (stepping only), `cell_updates` (nodes × steps), `mcells_per_second` (their ratio, in millions: a machine profile's speed at `order`), `threads`, `kernels` |
+| `gradient.json`, `inversion.json` | the same speed fields, the work counted in forward runs (`forward_runs`; see below) |
 | `*_gather.png` | a column per receiver, time down, each trace scaled to its own peak |
 | `snapshots/<field>_<plane><index>_<step>.png` | blue negative, red positive, colour $\propto \sqrt{|u|}$; grey shows the model, darker in the layers |
+
+**Recorded speeds** are in the terms of the Plan tab's machine profiles (`Profile`,
+`estimate_time` in `web/src/settings.rs`): a forward run's Mcell/s at `order`,
+`mcells_per_second` = `forward_runs` × `cell_updates` / `wall_seconds` / 10⁶, where
+`cell_updates` is one forward run's nodes × steps. `wall_seconds` leaves out set-up
+(`setup_seconds`, beside it) and writing outputs: a run's is its stepping, as the progress
+line times it (the server's: its chunks, not its pauses); a gradient's the whole gradient
+(a GPU's opening included). `forward_runs` is 1 for a run; a gradient counts as the middle
+of the planner's range (`speed::gradient_runs`: 4.75 on a CPU, 5.55 on a GPU, ×1.16 rebuilt,
+×1.25 inside a surface); an inversion counts its runs as they happen (forward runs for
+line-search trials and receivers' runs, gradients for each shot at each stage's start and
+step, and for probes), its time its runs' own, their set-ups included. A profile at the
+speed recorded puts `estimate_time`'s range for the same run evenly around the time taken:
+for a run or a gradient the planner adds set-up besides, and for an inversion timed by
+inversions' speeds it adds none (`Profile::set_up_in_speed`), as it is in the speed. Adding
+it timed a sphere inversion that took 14.9 s at 18.7–20.1 s (the research log, "An
+inversion's speed and its runs' set-up").
+A run server lists the speeds of the runs it finished (`GET /api/info`'s `speeds`,
+`vibe-rations remote HOST info`; `machine::Ran`), a few of each kind on each device. The
+page's Plan tab takes one from the file itself (**Import run.json…**,
+`settings::imported_speed`, which reads it with the same `Ran::parse`) as a machine of its
+own to time runs on; a file from before speeds were recorded is refused, saying so.
 
 Look at the PNGs with your image-reading tool, a mid-run snapshot and the last one at
 least. Check that waves leave through the darker layers without coming back, and that the

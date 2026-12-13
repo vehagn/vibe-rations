@@ -12,6 +12,14 @@ no WebAssembly, so Node tests it. The page (`app.js`) draws them with axes and h
 controls. Served by `vibe-rations serve` instead (the `remote-runs` skill), the
 page can also use that server's solver through `remote.js`, which answers the same messages;
 the values come from `src/view.rs` either way, and the page colours them (`field-view.js`).
+remote.js asks the server that served the page only, by relative URLs: the server refuses a
+change whose Origin is another page's, and any request addressed to a name it isn't
+reached by (`server::guard`, the `remote-runs` skill), so the page can't drive a server from
+elsewhere. It knows a run server served it from `mode.json` beside it (`served`): the run
+server answers `{"server": true}` itself, and a static host serves the `{"server": false}`
+that `web/build.sh` writes; anything else is a static host too. Only then does it ask
+`/api/info`, so a static page's console has no 404. The page and the server that serves it
+are built together (the solver's image), so neither needs to read the other's older ways.
 
 The configuration's text (`#editor`) is the source of truth. The **Settings** tab's form
 reads it and writes into it through `web/src/settings.rs` (`toml_edit`, so comments and
@@ -48,10 +56,10 @@ web/www/             index.html, app.js (wiring), worker.js (loads the WebAssemb
 web/build.sh         → web/dist: pkg/ (1 thread), pkg-threads/ (rayon on workers), page, examples
 web/sws.toml         static-web-server: COOP/COEP headers, no-cache, /health
 web/e2e/             serve.mjs (sws.toml's headers on node:http), lib.mjs, smoke.test.mjs,
-                     look.test.mjs, robust.test.mjs, server.test.mjs, views.test.mjs,
-                     box.test.mjs, model.test.mjs, energy.test.mjs, export.test.mjs,
-                     move.test.mjs and a11y.test.mjs (Playwright), speeds.mjs (speeds by thread count, a
-                     script, not a test),
+                     look.test.mjs, robust.test.mjs, server.test.mjs, runs.test.mjs,
+                     views.test.mjs, box.test.mjs, model.test.mjs, energy.test.mjs,
+                     export.test.mjs, move.test.mjs and a11y.test.mjs (Playwright), speeds.mjs
+                     (speeds by thread count, a script, not a test),
                      fixtures/, out/ (screenshots, ignored)
 web/test/            Node unit tests: util.js, plot.js's axes, scheduler.js with fake solvers,
                      remote.js's retries, replay.js's budget, gather.js's layout and scaling,
@@ -83,7 +91,18 @@ name is taken then). Don't `navigate` to it instead: on an origin it didn't open
 solver…". Check:
 
 - served by `just serve`, the Compute switch and the Runs list are hidden (they belong to
-  `vibe-rations serve`);
+  `vibe-rations serve`); served by it, the Runs list labels each run in words
+  (`remote.js`'s `runLabel`: name, "FWI", "not started" (also for a run a restart
+  interrupted before it started, which has no results), "running, 40%", "done", and
+  "results only" for a run done or failed the server no longer holds live, words that fit
+  the narrowest list beside a name of three letters), names cut short by
+  measurement to fit the select (on a 360 px phone too, and again when it is resized), shows
+  the run the page is on, and a finished run attached (one started: a run never started has
+  no results; one a restart interrupted before anyone started it attaches ready to run, with
+  no error, and Run sets it up again as this page's) shows `#server-run`: a note when it is
+  results only, its output files as links (`GET …/outputs/PATH`) and **Delete this run…**,
+  which asks first (`confirm`) and then sends `delete`, and leaves the focus on the list
+  (hidden with the panel, its button would leave it on the page);
 - the status line says "Solver ready" and **Threads** shows "1 of N" for the first example
   (a small run takes one thread: below) and the core count for a large 3D one ("1 (page not
   isolated)" when it isn't cross-origin isolated; a plain number with `?threads=N`);
@@ -176,7 +195,10 @@ just web-e2e       # those, then the page in headless Chromium (about 1.5 min)
   `withInversionOf`, `to2d`, `to3d`, `truthAcross`, `ticks`, `colourMaps`, `lut`, `describe`, `sizeOf`,
   `plan` (memory::Preview's keys, a grid past 32 bits of nodes, model files from bytes),
   `profiles` and `estimateTime` (their keys, `doubles`, `apple-gpu`, a time in s, min or h,
-  a GPU inversion's notes and `--cpu`'s), `commands` (steps, --gpu over SSH,
+  a GPU inversion's notes and `--cpu`'s), `serverProfiles` (a server's CPU and card,
+  timed by its runs or a guess, none from a server that says nothing of its machine),
+  `importedSpeed` and `importedProfile` (the fixtures' files, refusals in words),
+  `commands` (steps, --gpu over SSH,
   `invert --gpu=opencl`), `bundle` (its pieces, the model files left to the page; a zip's names, a
   model file missing),
   `Simulator.estimateMemory` (and `browserMemory`, the same from a plan) and a stepped `Simulator` (its sections and gathers in each
@@ -226,8 +248,10 @@ just web-e2e       # those, then the page in headless Chromium (about 1.5 min)
   page dark on a light system and light on a dark one, redraws the paused picture, outlasts a
   reload and the system's changes, and "auto" follows the system again;
   every example in `examples/index.json` sets up. Any page error,
-  console error or failed request fails a test, except the 404 for `/api/info` (no run
-  server served the page).
+  console error or failed request fails a test, none excepted unless a test allows it (it
+  excepted the 404 for `/api/info`, which the page asked a static host before it read
+  `mode.json`); a static host is asked `mode.json` and nothing under /api/, and any answer
+  but a run server's (another page, `null`, a 404) is a static host's, with nothing said.
 - `web/e2e/look.test.mjs` measures how the page looks rather than eyeing it: the replay's
   controls under the picture's scale and key, in no colour of the data's; the play button
   over the picture before the first step and off it (no opaque pixel under it) once paused,
@@ -291,7 +315,14 @@ just web-e2e       # those, then the page in headless Chromium (about 1.5 min)
   the example's steps name `examples/<file>`, here the file, and edited it is the file with
   where to put it said; a 3D run with live pictures off keeps this browser's speed (`vibe-rations.speed.<threads>`)
   for its profile, and what that key holds in another shape or out of range is as good as
-  none (the page starts, plans and bundles, and measures); the choices outlast a reload; on a phone, light and dark, the tab fits
+  none (the page starts, plans and bundles, and measures); Import run.json…, reached by
+  Tab from Timed on and opened by Enter (its file dialogs caught from before the page
+  loads: one listened for just before the key was missed once), refuses
+  `fixtures/speeds/old/run.json` (no speed) and `broken/run.json` (cut short) in words and
+  keeps nothing, takes `run.json` (the solver's, for tiny.toml) as "Measured (run.json, 4
+  threads)", chosen, timing the run at its 35 Mcell/s, bundled, kept over a reload, then
+  `gradient.json` in its place, its name fitting a phone's select, and Forget it drops it;
+  a kept record that is no run's speed is as good as none; the choices outlast a reload; on a phone, light and dark, the tab fits
   the width and its words keep 4.5:1 against what is behind them; Marmousi2 2D typed over
   the 2D explosion, its model files 3 s late, shows the plan before dimmed and "planning"
   until they come; the Disk card's total,
@@ -337,16 +368,66 @@ just web-e2e       # those, then the page in headless Chromium (about 1.5 min)
   the server, the run named after the Plan tab's file (planned for that server by default);
   Marmousi2 2D (model files) gets
   its memory line, planned on the page, against the server's; Run on a run another client already
-  set running (the server's 409) follows it instead of reporting an error; a run whose
+  set running (the server answers its status, or a 409 once it is done) follows it instead of
+  reporting an error; a run whose
   requests fail for a while (`page.route` aborts them) shows "Reconnecting…" and still ends
   Done; a Pause pressed meanwhile pauses it once the server answers; and a configuration
   applied while a status of the run before is on its way (`page.route` delays it) is set
   up paused, its progress its own; a dark page asks for values (`format=f32`, no `map`),
   the model under the section once, the traces after the first time only from where they
-  were, and draws them dark. These
+  were, and draws them dark; with `/api/info` answered with a machine, GPUs and speeds it
+  hasn't got (`infoWith`), the Plan tab times the server's CPU by its runs at the newest's
+  order and its cards as the consumer GPU, "not timed", a long CPU's name cut to the
+  1000 px window's 288 px select, each driver's choice picking its card and the GPU bar
+  that card's memory, and a gradient by forward runs until one has finished; a server with
+  no GPU disables the three GPU choices, saying why, and has no GPU bar. These
   open the 3D explosion (`?example=explosion`): the 2D one is over at once on a server, which
-  keeps no pace. `remote.test.mjs` checks what is retried, the backoff and,
-  against a fake server behind `fetch`, statuses that arrive out of date.
+  keeps no pace.
+- `web/e2e/runs.test.mjs` (`target/release/vibe-rations` or `VIBE_RATIONS_BIN`; skipped,
+  saying so, without it) follows the page's runs on a `vibe-rations serve` of its own over
+  their lives (decision D7): a page closed (`page.close()`, which fires `pagehide`;
+  `context.close()` doesn't) with the run it set up never started leaves no run on the
+  server, and one closed with its run started, running or paused, leaves it as it was; one
+  told it was hidden and brought back (`PageTransitionEvent`s with `persisted`: Playwright's
+  headless Chromium keeps no page in its back-forward cache, going back loads it afresh)
+  sets a run up again, which goes as the page does; and Run, on a server that forgets a run
+  never started after a second (`--forget-unstarted 1`), sets it up again and runs it, as it
+  does once a restart of the server (stopped and started again on the same port, once the
+  page's requests are in) has interrupted the run before it started, which reads "not
+  started" with nothing under the list, and is forgotten; Run then Pause, pressed before
+  Run's answer (its 409 held on its way), set it up again, ready to run; and a second page
+  attaches it ready to run, with no error, and Run there sets it up again and runs it,
+  leaving the first page's run on the server. Its
+  Runs list on a phone (360 px) labels every run within what the closed select shows of
+  its text (its width less 36 px, measured in the page; again at 1280 px after a resize,
+  where `runLabel` also fits every kind, phase and hold of a run with a long name, in the
+  page's font and DejaVu Sans), shows the page's own run and then one it attaches
+  to, which lists its outputs; a run finished before a restart (results only, a second
+  server) attaches, while the model under the page's own run is held on its way (that run
+  is forgotten once it is in, so no 404), with its step count and no pictures asked for,
+  downloads its traces and files as the server has them (the same bytes), and is deleted
+  only once the dialog is accepted (dismissed, it stays; accepted from the keyboard, the
+  focus goes to the list), after which the page sets its configuration up again.
+  `remote.test.mjs` checks what is retried, the backoff and,
+  against a fake server behind `fetch` (which takes a resume or pause twice, as the server
+  does), statuses that arrive out of date, Run and Pause asked twice, Run on a run that has
+  ended, and a status saying anyone started the run the page set up; and against one that
+  keeps runs as the server does (`runsServer`), what is forgotten: the run the page set up
+  and never started when it goes (`leave`, with keepalive) or sets another up (once the
+  pictures of it on their way are in), and not a run started, by the page or by anyone else,
+  nor one whose Run is on its way (the server may take it first);
+  a run let go as the page went not asked about again, nor pictured from a status of it on
+  its way then; Run on its run once the server has
+  forgotten it answered `forgotten`, and so once a restart interrupted it before it started,
+  the server asked to forget it, a Pause queued behind that Run answered as on no run, and
+  another page's so interrupted attached with no error and set up again on Run, unasked to
+  be forgotten, but not on Pause (its state, the run kept), nor from a status on its way as
+  the page set another up (the new run kept); on a started run gone, or interrupted, an
+  error, the page's own too when another client started it unseen (kept, not forgotten);
+  the list's labels (`runLabel`, cut to a width);
+  a run attached results only (progress-only frames, traces from its outputs, no pictures
+  asked for), and an inversion so (a note, no `model` asked for, nor when its view changes);
+  and `delete` letting the page's run go before it is deleted.
 - `lib.mjs` has the helpers: `openPage`, `pageErrors`, `statusMark`, `waitStatus` (every
   status the page shows is logged, so wait for one that follows an action with
   `since: await statusMark(page)`; the page writes a status only when it changes, so wait for
@@ -405,10 +486,39 @@ util.js's `writeText` only when their text changes; the status dot's pulse stops
   worker started again; remote.js takes none, it puts the page's on the server), `load`, `run`, `pause`, `view`, `live`, `npy`,
   `estimate` (the page sends it with `kind: "inversion"`, for an inversion's; a run's memory
   comes from its plan), `invert`, `stopInversion`,
-  `resumeInversion`, `inversionView`, `modelNpy` in (`attach` for the server); `ready`,
-  `loaded`, `state`, `frame`, `estimate`, `npy`, `inversion`, `inversionFrame`, `modelNpy`,
-  `error` out (`inversionAttached` and `reconnecting` from the server). worker.js and
-  remote.js answer the same.
+  `resumeInversion`, `inversionView`, `modelNpy` in (`attach` and `delete` for the
+  server); `ready`, `loaded`, `state`, `frame`, `estimate`, `npy`, `inversion`,
+  `inversionFrame`, `modelNpy`, `error` out (`inversionAttached`, `deleted` and
+  `reconnecting` from the server). worker.js and remote.js answer the same. A run attached
+  on the server comes `loaded` with `live`: false when the server no longer holds its
+  wavefield, and then its frames are progress only and `npy` reads its written outputs
+  (`vx.npy`) rather than the traces, which the server would refuse (409). `delete` lets the
+  run go first if the page is on it (no status of it may land after), then deletes it; the
+  page sets its configuration up afresh when it was the page's run. remote.js has `leave()` besides, which app.js calls on
+  `pagehide`: it has the server forget the run the page set up and never started (`POST
+  …/forget`, with fetch's `keepalive`, so it goes as the page does) and nothing else, so a
+  started run, running or paused, outlives the tab (decision D7). Nor a run whose Run is on
+  its way (`starting`, from the press to the answer): the forget, on another connection, can
+  reach the server first and delete the run the visitor started. It must send at once,
+  inside the event, hence a method and not a message; it lets the run go, and says whether
+  it asked, so that a page brought back from the back-forward cache (`pageshow`, `persisted`)
+  sets its configuration up again. Replacing such a run (a load) sends the same request, once
+  the pictures of it on their way are in, and the server keeps a run anyone has started since
+  (409). A view whose status was on its way as the run was let go draws nothing of it
+  (`redraw` frames the run it asked about, if it is still the page's): framed as `this.id`
+  read then, it asked for `/api/runs/null/…`, a 404 that failed `runs.test.mjs` once in the
+  whole suite. Run on that run once the server has forgotten it (a 404: an hour without a word
+  about it) is answered by a `state` with `forgotten`, and the page sets the configuration
+  up again and runs it, as Run again does; a picture asked of it meanwhile is no error. So
+  is Run on it once a restart of the server has interrupted it (a 409, and a status with
+  `started` false: `answer`, `remake`), which the server is then asked to forget, as it has
+  nothing to keep; a run started and then interrupted still answers with its error. Another
+  page's, attached from the list, attaches with no error (`report`) and is set up again alike,
+  but not forgotten: it is that page's to forget, or the server's in its time. The page
+  takes `forgotten` whatever request came after it, and runs the run set up again only if
+  Run is still the latest (`ask` sets `state.running` so): dropped as out of date behind a
+  Pause pressed before Run's answer, it left Run doing nothing until a reload, as the solver
+  had no run left (`run: null` on every request after).
   `web/www/protocol.js` types them all (JSDoc, decision D10: no TypeScript compiler); a new
   message goes there, here and in the README in the same change.
   A `frame` has `step`, `totalSteps`, `time`, `speed`, `paced`, `peak` (the largest velocity
@@ -444,8 +554,13 @@ util.js's `writeText` only when their text changes; the status dot's pulse stops
   `during: "init"` (or a worker that dies before `ready`, or the page's own WebAssembly not
   loading) shows "Could not start" instead, and disables what would ask for a set-up.
 - **remote.js doesn't cry wolf:** it sends run and pause to the server one after the other,
-  in the page's order; a 409 (the run already running, paused or ended, by another client
-  or by itself) is answered with the run's state on the server, not an error; and following
+  in the page's order; the server takes a resume of a running run, or a pause of a paused
+  one, as done (200, its status: another client's, or ours sent again through a dropped
+  connection), and a 409 (the run has ended: done, failed or interrupted) is answered with
+  the run's state on the server, not an error of its own (a run that failed, or was
+  interrupted after it started, says so); Run's 409 on a run a restart interrupted before
+  anyone started it, the page's own or another page's attached, sets it up again and runs it
+  instead (`remake`); and following
   a run or an inversion goes on through a lost connection (fetch's `TypeError`, or 502–504
   from a gateway): it sends `reconnecting` (the page shows "Reconnecting…") and tries again
   after 0.5 s, doubling to every 10 s, until the server answers; any answer of the server's
@@ -677,7 +792,7 @@ util.js's `writeText` only when their text changes; the status dot's pulse stops
   worker) gets the model files it names, the visitor's or fetched beside the examples once
   each (by name; only names relative to the configuration and inside its directory, each
   segment percent-encoded: `modelUrl`, so a configuration reaches no other path or host),
-  one at a time (a burst can stall `vibe-rations serve`), and remembers a 404. `files` are `[name, Uint8Array]` pairs of the model files `modelFiles(text)`
+  one at a time (chosen while a burst could stall `vibe-rations serve`), and remembers a 404. `files` are `[name, Uint8Array]` pairs of the model files `modelFiles(text)`
   names, as the solver takes them; a missing one throws, naming it. Up to a tenth of a second
   for a stencil design; the model files are copied into wasm once and kept there while the
   same ones (the same arrays by the same names) are planned (`held`), and read a piece at a
@@ -704,8 +819,39 @@ util.js's `writeText` only when their text changes; the status dot's pulse stops
   has. "This browser" is a profile of its own: the speeds a 3D run here reached unpaced,
   the latest five per thread count in localStorage (`measuredSpeed`, at the run's stop;
   `storedSpeeds` keeps only {speed in 0.1–10⁵ Mcell/s, order 2–16 and even}),
-  or, not measured yet, the README's browser on one thread or ten. On a wide screen the
-  sidebar widens to 440 px while the tab is open.
+  or, not measured yet, the README's browser on one thread or ten. On a page a run server
+  served, its machine is offered too (`serverMachines`, config.js's `serverProfiles`,
+  `settings::server_profiles` over `GET /api/info`): `this-server`, its CPU, and
+  `this-server-gpu-N`, each GPU once by name with the drivers that list it, named short
+  (`short_cpu`, `short_gpu`: "Run server, Xeon E5-1650 v3"), with its threads, memory and
+  card's memory, at the speeds of its 3D runs of the work chosen (`work()`: run, gradient,
+  inversion; any kind on the device when none of that work has finished) at the newest's
+  order, the slowest to the fastest (`Timed::is_3d`: a 2D run's would time 3D runs several
+  times too long, and a 2D plan is timed by 3D speeds as `estimate_time` caps them); with none on the device, "(not timed)" and the nearest
+  built-in profile's speed (an Apple laptop's on a Mac, the dev container's on other ARM,
+  else the workstation's; the consumer GPU's, or Apple's without doubles), which its
+  `source` says in the time's notes. There the GPU choices its drivers don't list are
+  disabled, saying why (`offerGpus`, once `gpu_search.finished`), a GPU chosen picks the
+  card the driver lists (`placeProfile`: `--gpu` takes CUDA's first), the GPU bar is that
+  card's (none where it has none), and the machine bar isn't shown twice beside the
+  server's. A name is cut (…) inside the machine's words (`machine`) to the select's width
+  less 40 px, measured in its font, again on resize (`shown`, a `ResizeObserver`), whole in
+  the option's title. **Import run.json…** (`#plan-import-button`, 44 px, opening the
+  hidden `#plan-import`; `importRun`) reads a run's `run.json`, `gradient.json` or
+  `inversion.json` (told by their fields; config.js's `importedSpeed`,
+  `settings::imported_speed`, which reads it with the server's own `machine::Ran::parse`)
+  and keeps its speed in localStorage (`vibe-rations.imported`, one at a time) as a machine
+  of its own, `measured` (`importedProfile`, `settings::imported_profile`: a CPU on its
+  threads, or a GPU with the consumer GPU's or Apple's CPU beside it; "Measured (run.json,
+  4 threads)"), chosen at once; `#plan-imported` says what was taken from what (`taken`:
+  "35.5 Mcell/s at order 8, 4 threads, AVX2 loops; from run.json") with Forget it, and
+  `#plan-import-error` why a file was refused, in words (not JSON, no fields, none of the
+  three files', no speed: an older version's, 0 or less, out of 0.1–10⁵ Mcell/s, an odd
+  order, no threads, a 2D run's). What the key holds that `believable` or `importedProfile` refuses is
+  as good as nothing imported. A profile of its own, not the chosen machine's speed
+  changed: a built-in profile's name and source cite the runs its figures came from, and
+  a file names no machine. On a wide screen the sidebar widens to 440 px while the tab is
+  open.
 - **The commands** (`commands(input)` in config.js; `settings::commands`): steps `{group,
   what, command, warning?, script}` grouped prepare, plan, run, follow, fetch, for a mode
   (run, shots, gradient by strategy, invert with `cpu`) and a target (here, mac,
@@ -788,8 +934,8 @@ util.js's `writeText` only when their text changes; the status dot's pulse stops
   (30.3–31.5 s) as the log timed them.
 - **The list of examples** reads `exampleTitle(file) · formatCount(nodes) nodes · memory`
   (util.js; `sizeOf` in config.js, `size` in `web/src/lib.rs`): the texts are fetched one at a
-  time after the first set-up (not in the page load's burst, which a busy `vibe-rations
-  serve` can stall), sized while no run plays (sizing may design a stencil: up to a tenth of
+  time after the first set-up (not in the page load's burst, which could stall `vibe-rations
+  serve` before its pool was fixed), sized while no run plays (sizing may design a stencil: up to a tenth of
   a second on the page's thread), all at once when the list is opened; a model in files
   (whose speeds set the time step) gets its memory from the memory line once set up, the first
   one too (its text is the list's from `loadExample` on, so the estimate that comes before
@@ -889,7 +1035,9 @@ util.js's `writeText` only when their text changes; the status dot's pulse stops
   `..`) are copied next to it by `build.sh` and fetched by the worker (`modelFiles` in
   `worker.js`, `ModelFiles` in `web/src/lib.rs`); one whose files are missing is left out of
   the build. Prefer sections, (nz, nx), to whole grids: they are ny times smaller to fetch.
-  The image's `marmousi2` stage fetches and converts Marmousi2 for its two examples.
+  Both images' `marmousi2` stages (web/Containerfile's and the solver's `Containerfile`,
+  the same instructions) fetch and convert Marmousi2 for its three examples, and a fetch
+  that fails fails the build.
 
 ## Threads
 
