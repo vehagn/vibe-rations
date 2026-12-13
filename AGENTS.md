@@ -318,7 +318,14 @@ doesn't show.
   synchronous), so the card holds one copy of the velocities where a replay holds a
   segment's: whole Marmousi2 at 25 m 5.77 GiB against 23.2 (`Plan::gpu_reconstruct_bytes`,
   `plan --json`'s `memory.gradient.gpu_reconstruct_device`, checked byte for byte against
-  `cuda::Counting`). Not timed on a card yet. (4) **`[inversion] reconstruct` is an
+  `cuda::Counting`). **On the cards** (gauss's and noether's GTX 1080s, 2026-12-13): the
+  tests pass through CUDA and OpenCL; Marmousi2's central gradient rebuilt on gauss's CPU,
+  through CUDA and through OpenCL is the same files; the rebuild takes 1.22 times the
+  replay's time (33.8 against 27.8 s) for 0.30 times its card memory, and whole Marmousi2's
+  took 5 min 20 s with 6.0 GiB on the card, which holds about 137 MiB over the plan (the
+  driver's context). A replay too large for the card once ran its forward pass for a minute
+  before the correlations refused it; `room_after_forward` now refuses it before it steps
+  and names the rebuild (`a_gradient_too_large_for_the_card_is_refused_before_it_steps`). (4) **`[inversion] reconstruct` is an
   `Option`**: left out, an inversion alone on the CPU rebuilds and one on a card or spread
   over workers replays (`InversionConfig::reconstructs`); `true` or `false` holds for every
   worker, and the worker protocol (version 3) sends the strategy with each gradient job.

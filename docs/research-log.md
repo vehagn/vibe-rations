@@ -7394,20 +7394,48 @@ The memory plan counts what the card holds byte for byte (`Plan::gpu_reconstruct
 |---|---|---|---|
 | Marmousi2 whole, 25 m | 23.2 GiB | 5.77 GiB | 6.0 + 6.2 GiB |
 
-So whole Marmousi2's gradients and inversions fit one GTX 1080, which they didn't. Not
-measured on a card yet: the record's two copies a step cross PCIe synchronously, about
-5 ms each for whole Marmousi2 against a step of about 35 ms on a GTX 1080, so expect the
-rebuild to cost more than the CPU's 16%; pinned, asynchronous copies would hide most of it.
+So whole Marmousi2's gradients and inversions fit one GTX 1080, which they didn't.
+
+*On the cards* (gauss's and noether's GTX 1080s, 2026-12-13, at 05ade01). Both rebuild tests
+pass through CUDA and OpenCL on both machines, bit for bit, every case on a device with the
+CPU's arithmetic, and so do the ten other card tests. On Marmousi2's central part
+(`central.toml` against `central-true.toml`'s traces, on gauss) the gradients rebuilt on
+gauss's CPU, through CUDA and through OpenCL are the same files, and the replay's differ by
+the drift, as on the CPU:
+
+| Central part, gauss | Wall | Card, at its peak | Planned for the card |
+|---|---|---|---|
+| CPU, rebuilt | 115.2 s | – | – |
+| CUDA, rebuilt | 33.8 s | 749 MiB | 610 MiB |
+| OpenCL, rebuilt | 32.6 s | 749 MiB | 610 MiB |
+| CUDA, replayed | 27.8 s | 2,483 MiB | 2,112 MiB |
+
+So on the card the rebuild takes 1.22 times the replay's time for 0.30 times its memory,
+and 3.4 times less time than the CPU's rebuild. The card holds 137 MiB over the plan
+rebuilt and 371 MiB replayed: the driver's context and its rounding of allocations, which
+the plan can't count. Whole Marmousi2 (`whole.toml`, nine explosions, 1,750 steps) rebuilt
+through CUDA took 5 min 20 s, 5.9 times its forward run's 54.4 s, with 6,047 MiB on the card at
+its peak (planned 5,910) and 16.0 GiB on the host. The replay plans 23.2 GiB; it ran its
+forward pass for a minute, then the correlations found 4.73 GiB free where they needed
+20.13. Since then a gradient checks before its forward run steps that the adjoint run's
+fields and the correlations fit beside it, and a replay's refusal names the rebuild.
 
 **Decision.** An option, not a default, on a card and on workers (the maintainer, 2026-12-10:
 the Hessian is the main goal, the rebuild a feature): replay stays exact and the default
-there, and the Hessian's runs stay on it. Timings on gauss's and noether's cards follow when
-the report's reruns free them.
+there, and the Hessian's runs stay on it. Where a replay doesn't fit a card, as whole
+Marmousi2's doesn't, the rebuild does, at about a fifth more time than a replay would take.
 
 **Reproduce.** `cargo test --release --lib cuda::tests::a_rebuilt_gradient` (no card needed);
-on a card `VIBE_RATIONS_CUDA_REQUIRED=1` with `a_gpu_rebuilds_the_solvers_gradient_bit_for_bit`
-and `an_opencl_device_rebuilds_the_solvers_gradient_bit_for_bit`; `vibe-rations plan
-examples/marmousi2/whole.toml` (or a layered stand-in on its grid) for the memory.
+on a card `VIBE_RATIONS_CUDA_REQUIRED=1 VIBE_RATIONS_OPENCL_REQUIRED=1` with
+`a_gpu_rebuilds_the_solvers_gradient_bit_for_bit` and
+`an_opencl_device_rebuilds_the_solvers_gradient_bit_for_bit`, run on the host from the lib's
+test binary (`cargo test --release --lib --no-run`). After `just marmousi2`: `vibe-rations run
+examples/marmousi2/central-true.toml --gpu=cuda --out out/rebuild/central-true`, then
+`vibe-rations gradient examples/marmousi2/central.toml --observed out/rebuild/central-true`
+with `--reconstruct`, `--gpu=cuda --reconstruct`, `--gpu=opencl --reconstruct` and
+`--gpu=cuda`; the same with `whole-true.toml` and `whole.toml`. The card's memory came from
+`nvidia-smi --query-gpu=memory.used -lms 200`; `vibe-rations plan <config> --json` gives
+`memory.gradient.gpu_device` and `gpu_reconstruct_device`.
 
 ## Open questions
 

@@ -643,7 +643,8 @@ are the CPU's bit for bit. They replay checkpoints, or rebuild the forward wavef
 band as the CPU does (`gradient --gpu --reconstruct`, or `reconstruct = true` written in
 `[inversion]`), the CPU's rebuilt gradient bit for bit, keeping one copy of the velocities on
 the card where a replay keeps a segment's: whole Marmousi2 in 3D at 25 m needs 5.8 GiB there
-against 23.2. `--surface` and the receivers' runs of `[inversion]` stay on the CPU. The Hessian goes there too, bit for bit:
+against 23.2, and its gradient took 5 min 20 s on a GTX 1080, which can't hold the replay; on
+Marmousi2's central part the rebuild takes 1.22 times the replay's time. `--surface` and the receivers' runs of `[inversion]` stay on the CPU. The Hessian goes there too, bit for bit:
 an inversion's Gauss–Newton diagonal (`hessian_probes`) and its products, and in the library
 the Born run, the Hessian's products and its entries between nodes (`cuda::born`,
 `cuda::hessian_product`, `cuda::hessian_block`; `VIBE_RATIONS_HESSIAN_GPU=cuda just
