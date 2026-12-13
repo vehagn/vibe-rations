@@ -45,8 +45,9 @@ same work. At a contrast of 20\% seen from every side, L-BFGS recovers $\vs$ to 
 \valnum[round-mode=places,round-precision=2]{hessian/disk-edges/20_lbfgs_vs_error_at_budget},
 and truncated Gauss--Newton to
 \valnum[round-mode=places,round-precision=2]{hessian/disk-edges/20_gn_vs_error_at_budget}
-(\cref{sec:hessian:models}). What the Hessian adds is the coupling of the parameters, which
-L-BFGS never states. Its columns tie $\vs$ to $\rho$ at a correlation of
+(\cref{sec:hessian:models}). Nor do its steps help after 200 iterations of L-BFGS, from the
+top or from every side (\cref{sec:hessian:after-lbfgs}). What the Hessian adds is the
+coupling of the parameters, which L-BFGS never states. Its columns tie $\vs$ to $\rho$ at a correlation of
 \valnum[round-mode=places,round-precision=2]{hessian/disk-edges/2_start_gn_vs_rho} from every
 side (\cref{sec:hessian:columns}).
 
