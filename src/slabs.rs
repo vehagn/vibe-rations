@@ -35,6 +35,7 @@ use crate::receiver::Receivers;
 use crate::simulation::{self, Prepared, RunInfo, Simulation, human_time};
 use crate::solver::{Field, Material, Sampling, Solver};
 use crate::source::Source;
+use crate::speed::{self, Speed};
 
 /// The fields the stress update differentiates along x: swapped after the velocities' half.
 const VELOCITIES: [Field; 3] = [Field::Vx, Field::Vy, Field::Vz];
@@ -92,8 +93,11 @@ impl Split {
     /// with cuts moved as little as keeps the sources clear of them ([`Split::with_cuts`]);
     /// `base` is the directory relative paths in the configuration start from.
     pub fn new(cfg: &Config, base: &Path, count: usize) -> Result<Self> {
+        let clock = speed::clock();
         let model = Model::from_files(Simulation::grid(cfg)?, &cfg.model, Files::Dir(base))?;
-        Self::set_up(cfg, model, Cuts::Count(count))
+        let mut split = Self::set_up(cfg, model, Cuts::Count(count))?;
+        split.info.setup_seconds = speed::since(clock);
+        Ok(split)
     }
 
     /// Sets up the run `cfg` describes, split at `cuts`, the first node along x of each slab
@@ -101,8 +105,11 @@ impl Split {
     /// along x whole in the first and last, and every source at least the halo's width from
     /// a cut.
     pub fn with_cuts(cfg: &Config, base: &Path, cuts: &[usize]) -> Result<Self> {
+        let clock = speed::clock();
         let model = Model::from_files(Simulation::grid(cfg)?, &cfg.model, Files::Dir(base))?;
-        Self::set_up(cfg, model, Cuts::At(cuts.to_vec()))
+        let mut split = Self::set_up(cfg, model, Cuts::At(cuts.to_vec()))?;
+        split.info.setup_seconds = speed::since(clock);
+        Ok(split)
     }
 
     fn set_up(cfg: &Config, model: Model, cuts: Cuts) -> Result<Self> {
@@ -294,8 +301,9 @@ impl Split {
     }
 
     /// Runs every step, reporting progress on stderr if `progress`, and un-warps the traces
-    /// as [`Simulation::run`] does.
+    /// and records its speed as [`Simulation::run`] does.
     pub fn run(&mut self, progress: bool) -> Result<()> {
+        let clock = speed::clock();
         let start = progress.then(Instant::now);
         let mut last_report = start;
         let cells = self.grid.interior_len() as f64;
@@ -329,6 +337,11 @@ impl Split {
                     );
                 }
             }
+        }
+        // Timed to the last step, as a whole run is, over the whole grid's interior.
+        if let Some(seconds) = speed::since(clock) {
+            let updates = self.grid.interior_len() as u64 * self.steps as u64;
+            self.info.speed = Some(Speed::new(seconds, updates, 1.0));
         }
         self.finish();
         Ok(())

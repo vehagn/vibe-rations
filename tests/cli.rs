@@ -483,7 +483,11 @@ fn run_in_slabs_writes_what_run_writes() {
             assert!(a.get("slabs").is_none());
             assert_eq!(b["slabs"], serde_json::json!([[0, 15], [15, 11], [26, 14]]));
             assert_eq!(b["snapshots"], 0);
-            for key in ["slabs", "snapshots", "warnings"] {
+            records_its_speed(&b, 40 * 20 * 20 * b["steps"].as_u64().unwrap(), 1.0);
+            for key in ["slabs", "snapshots", "warnings"]
+                .into_iter()
+                .chain(MEASURED)
+            {
                 a[key] = b[key].clone();
             }
             assert_eq!(a, b);
