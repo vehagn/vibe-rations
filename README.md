@@ -334,7 +334,7 @@ surface.
 | `[receivers]` | `components` (`vx`, `vy`, `vz`, `p`), `[[receivers.line]]`s and `[[receivers.point]]`s |
 | `[[snapshot]]` | `field`, `plane` (`xy`, `xz`, `yz` or `volume`), `at`, `interval`, `formats` (`png`, `npy`) |
 | `[output]` | `dir`, `record_every` |
-| `[inversion]` | For `invert`: `observed` traces, `parameters` (`vp`, `vs`, `rho`), `iterations`, `misfit` (`l2`, `traveltime`, `phase`), `max_shift`, `filter_order`, `memory`, `initial_step`, `max_step`, `balance`, `fixed_above`, `fixed_below` (hold the model fixed at and below a depth, as layer stripping starts), `precondition`, `water_level`, `receiver_runs`, `hessian_probes` (precondition by the Gauss–Newton Hessian's diagonal from that many random adjoint runs per shot instead of the illumination), `hessian_smoothing` (its Gaussian smoothing, m), `hessian_balance` (normalise it per parameter), `reconstruct` (rebuild the forward wavefields, as `gradient --reconstruct`; left out, on for an inversion alone on the CPU and off on a GPU or spread over workers; `true` or `false` for every worker), bounds `vp_range`, `vs_range`, `rho_range` |
+| `[inversion]` | For `invert`: `observed` traces, `parameters` (`vp`, `vs`, `rho`), `iterations`, `misfit` (`l2`, `traveltime`, `phase`, `envelope`, `wasserstein`, `awi`), `max_shift`, `filter_order`, `memory`, `initial_step`, `max_step`, `balance`, `fixed_above`, `fixed_below` (hold the model fixed at and below a depth, as layer stripping starts), `precondition`, `water_level`, `receiver_runs`, `hessian_probes` (precondition by the Gauss–Newton Hessian's diagonal from that many random adjoint runs per shot instead of the illumination), `hessian_smoothing` (its Gaussian smoothing, m), `hessian_balance` (normalise it per parameter), `reconstruct` (rebuild the forward wavefields, as `gradient --reconstruct`; left out, on for an inversion alone on the CPU and off on a GPU or spread over workers; `true` or `false` for every worker), bounds `vp_range`, `vs_range`, `rho_range` |
 | `[inversion.scale]` | Relative factors on the inverted parameters' steps: `vp`, `vs`, `rho` (1 by default; only their ratios matter) |
 | `[[inversion.stage]]` | Frequency continuation: `max_frequency` (low-pass corner, Hz), `iterations`, `misfit` |
 | `[[inversion.mute]]` | A mute or one side of a window, in every stage (`[[inversion.stage.mute]]`: one stage's): `keep` (`before` or `after` the line $t = x/$`velocity`$ + $`delay`, $x$ the horizontal offset), `taper` (s), `weight` on the other side (0 by default), `shape` (`cosine`, or `exponential` damping with `taper` its time constant), `shot` (one shot's only, from 0), `spare` ($[a, b]$, signed offsets in m, negative towards $-x$, where it takes nothing) and `spare_taper` (m beyond them over which it comes in) |
@@ -455,7 +455,13 @@ time shift (Luo & Schuster 1991), up to `max_shift` seconds; `phase` compares th
 phases in a time–frequency (Gabor) transform (Fichtner et al. 2008), regularised where the
 synthetic is faint. Both measure every trace alike, whatever its amplitude, except that they
 leave out traces quieter than $10^{-4}$ of the loudest of their kind (velocity or pressure),
-whose shift or phase would be noise. Each is an exact
+whose shift or phase would be noise. Three more are meant to be robust against cycle
+skipping: `envelope` compares the traces' envelopes (Bozdağ et al. 2011; Wu et al. 2014),
+weighted as `l2` weighs the traces; `wasserstein` is the quadratic Wasserstein distance along
+time, trace by trace, between the positive and negative parts of each trace made positive and
+of unit mass (Engquist & Froese 2014); `awi` finds each trace's Wiener filter from the
+synthetic to the observed, of lags up to `max_shift` (a quarter of the record by default),
+and measures its energy away from zero lag (Warner & Guasch 2016). Each is an exact
 function of the samples, so the gradient stays exact. Frequency continuation (Bunks et al.
 1995) runs stages in turn, each low-pass filtering observed and synthetic traces at its
 `max_frequency` (a zero-phase Butterworth of `filter_order`, 4 by default) and starting

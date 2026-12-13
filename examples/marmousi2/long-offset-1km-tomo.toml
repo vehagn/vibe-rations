@@ -1,7 +1,7 @@
 # A better start: long-offset.toml's survey and misfit, 20 iterations of L2 on every offset,
 # from the start smoothed over 1 km (long-offset-1km.toml's) corrected by first-arrival
-# traveltime tomography: each trace's first break in the observed traces against the same
-# pick in that start's own traces, fitted by rays through an eikonal solver
+# traveltime tomography: each trace's first-arrival peak in the observed traces against the
+# same pick in that start's own traces, fitted by rays through an eikonal solver
 # (studies/marmousi2_study.rs, `tomography_start`, which writes 25m-tomo1000/: vp from the
 # tomography, vs at the start's vp/vs). Diving waves' traveltimes are what the far offsets
 # skip cycles on from the 1 km start; Sheng et al. (2006) start their early-arrival
