@@ -202,11 +202,19 @@ fn gradient(plane: Plane, t: &[f64], p: [f64; 2]) -> [f64; 2] {
     ]
 }
 
-/// The time at which a receiver's motion first reaches `fraction` of its largest: the
-/// envelope of its components together (each component's analytic signal), linearly
-/// interpolated between samples, in seconds from the record's start. None for a silent
-/// trace.
-pub fn first_break(components: &[&[f32]], interval: f64, fraction: f64, fft: &Fft) -> Option<f64> {
+/// The time at which a receiver's motion first reaches `fraction` of its largest, or
+/// `margin` times the largest it reached in its first `quiet` samples (before any wave can
+/// arrive: the numerical noise), whichever is higher: the envelope of its components together
+/// (each component's analytic signal), linearly interpolated between samples, in seconds from
+/// the record's start. None for a silent trace.
+pub fn first_break(
+    components: &[&[f32]],
+    interval: f64,
+    fraction: f64,
+    quiet: usize,
+    margin: f64,
+    fft: &Fft,
+) -> Option<f64> {
     let n = components[0].len();
     let mut energy = vec![0.0; n];
     for c in components {
@@ -221,7 +229,11 @@ pub fn first_break(components: &[&[f32]], interval: f64, fraction: f64, fft: &Ff
     if peak == 0.0 {
         return None;
     }
-    let level = fraction * peak;
+    let noise = envelope[..quiet.min(n)].iter().cloned().fold(0.0, f64::max);
+    let level = (fraction * peak).max(margin * noise);
+    if level >= peak {
+        return None;
+    }
     let i = envelope.iter().position(|&e| e >= level)?;
     if i == 0 {
         return Some(0.0);
@@ -597,9 +609,16 @@ mod tests {
             .chain(trace.iter().copied())
             .take(2000)
             .collect();
-        let a = first_break(&[&trace], interval, 1e-2, &fft).unwrap();
-        let b = first_break(&[&delayed], interval, 1e-2, &fft).unwrap();
+        let a = first_break(&[&trace], interval, 1e-2, 100, 30.0, &fft).unwrap();
+        let b = first_break(&[&delayed], interval, 1e-2, 100, 30.0, &fft).unwrap();
         assert!(a > 1.2 && a < 1.5, "{a}");
         assert!((b - a - 0.1).abs() < 1e-6, "{a} {b}");
+        // Noise in the quiet start raises the level the pick is made at.
+        let mut noisy = trace.clone();
+        noisy[10] = 0.005;
+        let c = first_break(&[&noisy], interval, 1e-2, 100, 30.0, &fft).unwrap();
+        assert!(c > a + 0.02 && c < 1.5, "{a} {c}");
+        // A level above the peak picks nothing.
+        assert_eq!(first_break(&[&trace], interval, 1.5, 100, 0.0, &fft), None);
     }
 }

@@ -1563,11 +1563,19 @@ fn long_offset_by_region() {
 /// Where `tomography_start` reads the 1 km start's own traces: `vibe-rations run --shots
 /// --out out/marmousi2/long-offset-1km-shots examples/marmousi2/long-offset-1km.toml`.
 const START_SHOTS: &str = "out/marmousi2/long-offset-1km-shots";
-/// The fraction of a receiver's largest motion (the envelope of vx and vz together) at which
-/// its first break is picked, in the observed traces and the start's alike. Chosen before
-/// looking: below the first arrival's peak at every offset where the late seafloor waves are
-/// a hundred times larger, above the numerical precursors.
-const PICK_FRACTION: f64 = 1e-2;
+/// Where `tomography_check` reads the tomography's start's own traces, made likewise from
+/// `long-offset-1km-tomo.toml`.
+const TOMOGRAPHY_SHOTS: &str = "out/marmousi2/long-offset-1km-tomo-shots";
+/// A receiver's first break is where the envelope of vx and vz together first reaches this
+/// fraction of its largest, or `NOISE_MARGIN` times the numerical noise of its first
+/// `QUIET_SECONDS`, whichever is higher, in the observed traces and a start's alike. Low, so
+/// that the pick stays on the first arrival where later ones (the seafloor's slow waves) are
+/// a thousand times louder: the data are free of noise.
+const PICK_FRACTION: f64 = 1e-3;
+const NOISE_MARGIN: f64 = 30.0;
+/// No wave reaches a receiver this early: the water's direct wave takes 0.28 s to the
+/// nearest, and the wavelet, delayed 1 s, is at 1e-3 of its peak 0.86 s before it.
+const QUIET_SECONDS: f64 = 0.1;
 /// Picks kept: |Δt| under this, s (beyond it, the first breaks are not of the same arrival).
 const LARGEST_SHIFT: f64 = 0.8;
 /// Picks kept: within this of the median of the 15 receivers around (an outlier's own), s.
@@ -1576,90 +1584,47 @@ const FROM_THE_MEDIAN: f64 = 0.1;
 const REFINE: usize = 2;
 /// The slowness update's Gaussian smoothing, standard deviations along x and z (m).
 const TOMOGRAPHY_SMOOTHING: [f64; 2] = [500.0, 250.0];
-/// Gauss–Newton steps, each of so many CGLS iterations.
-const TOMOGRAPHY_STEPS: usize = 6;
+/// Gauss–Newton steps, each of so many CGLS iterations, none changing a node's slowness by
+/// more than `LARGEST_STEP`.
+const TOMOGRAPHY_STEPS: usize = 20;
 const CG_ITERATIONS: usize = 20;
+const LARGEST_STEP: f64 = 0.25;
+/// Half the 1.2 Hz Ricker's dominant period: a first arrival further off than this is fitted
+/// a cycle off by L2.
+const HALF_PERIOD: f64 = 0.42;
 
-/// A start for the long-offset survey from first-arrival traveltime tomography
-/// (`tomography.rs`), from the start smoothed over 1 km, written to
-/// `examples/marmousi2/25m-tomo1000/` as sections for `long-offset-1km-tomo.toml`.
-///
-/// The data are each trace's first break in the observed traces less the same pick in the
-/// start's own (`START_SHOTS`), Δt, so that the wavelet's onset cancels; their targets are the
-/// start's eikonal times plus Δt, so that the eikonal solver's error cancels too. Only vp is
-/// inverted, below `fixed_above` and outside the absorbing layers; vs follows at the start's
-/// vp/vs, and ρ stays the truth's, as in the inversions. The truth's own eikonal times say how
-/// good the picks are (Δt against t_true - t_start, by offset), which is no part of the
-/// inversion; and its error tables say how far the start moved, as `long_offset_by_region`
-/// scores the inversions.
-#[test]
-#[ignore = "a study: `just marmousi2-study tomography_start` (minutes, after `run --shots` of the 1 km start)"]
-fn tomography_start() {
+/// For every shot and receiver of `cfg`, the first break in the observed traces less that in
+/// `synthetic`'s (`run --shots` of a start): None where either pick fails, where |Δt| is
+/// `LARGEST_SHIFT` or more, or where it is `FROM_THE_MEDIAN` or more from its neighbours'.
+fn first_break_shifts(cfg: &Config, observed: &Path, synthetic: &Path) -> Vec<Vec<Option<f64>>> {
     use rayon::prelude::*;
-    use tomography::{Plane, Rays, Shot, Smoothing, first_break, shoot, step};
+    use tomography::first_break;
     use vibe_rations::config::shot_dir;
     use vibe_rations::fft::Fft;
-
-    let base = PathBuf::from("examples/marmousi2");
-    let cfg =
-        Config::from_toml(&std::fs::read_to_string(base.join("long-offset-1km.toml")).unwrap())
-            .unwrap();
-    let shots = PathBuf::from(START_SHOTS);
-    if !shots.join(shot_dir(0)).is_dir() {
-        println!(
-            "no {}: run `vibe-rations run --shots --out {START_SHOTS} \
-             examples/marmousi2/long-offset-1km.toml` first",
-            shots.display()
-        );
-        return;
-    }
-    let case = long_offset_case(&base);
-    let (start, truth) = (case.model(&cfg), case.model(&case.truth));
-    let g = start.grid;
-    let [nx, ny, nz] = g.n;
-    let plane = Plane { nx, nz, h: g.h[0] };
-    let iy = ny / 2;
-    let section = |v: &[f32]| -> Vec<f64> {
-        let mut out = Vec::with_capacity(nx * nz);
-        for iz in 0..nz {
-            for ix in 0..nx {
-                out.push(v[(iz * ny + iy) * nx + ix] as f64);
-            }
-        }
-        out
-    };
-    let (vp0, vs0, vp_true) = (section(&start.vp), section(&start.vs), section(&truth.vp));
-    let sources: Vec<[f64; 2]> = cfg
-        .sources
-        .iter()
-        .map(|s| [s.position[0], s.position[2]])
-        .collect();
-    let receivers: Vec<[f64; 2]> = cfg
-        .receivers
-        .positions()
-        .unwrap()
-        .iter()
-        .map(|p| [p[0], p[2]])
-        .collect();
-    let inversion = cfg.inversion.as_ref().unwrap();
-    let observed = base.join(&inversion.observed);
-
-    // Δt for every shot and receiver: None where either pick fails or the checks drop it.
-    let shifts: Vec<Vec<Option<f64>>> = (0..sources.len())
+    let receivers = cfg.receivers.positions().unwrap().len();
+    (0..cfg.sources.len())
         .map(|s| {
-            let load = |dir: &Path| Observed::load(&cfg, &dir.join(shot_dir(s))).unwrap();
-            let (o, y) = (load(&observed), load(&shots));
+            let load = |dir: &Path| Observed::load(cfg, &dir.join(shot_dir(s))).unwrap();
+            let (o, y) = (load(observed), load(synthetic));
             let samples = o.shapes.as_ref().unwrap()[0][1];
             let interval = match &o.times {
                 Some(t) => (t[1] - t[0]) as f64,
                 None => cfg.time.dt.unwrap(),
             };
+            let quiet = (QUIET_SECONDS / interval) as usize;
             let fft = Fft::at_least(2 * samples);
             let pick = |d: &Observed, r: usize| {
                 let c = |k: usize| &d.traces[k][r * samples..(r + 1) * samples];
-                first_break(&[c(0), c(1)], interval, PICK_FRACTION, &fft)
+                first_break(
+                    &[c(0), c(1)],
+                    interval,
+                    PICK_FRACTION,
+                    quiet,
+                    NOISE_MARGIN,
+                    &fft,
+                )
             };
-            let raw: Vec<Option<f64>> = (0..receivers.len())
+            let raw: Vec<Option<f64>> = (0..receivers)
                 .into_par_iter()
                 .map(|r| Some(pick(&o, r)? - pick(&y, r)?))
                 .map(|d| d.filter(|d| d.abs() < LARGEST_SHIFT))
@@ -1678,7 +1643,130 @@ fn tomography_start() {
                 })
                 .collect()
         })
+        .collect()
+}
+
+/// The long-offset survey's shots and receivers as (x, z) in a section, in metres.
+fn section_survey(cfg: &Config) -> (Vec<[f64; 2]>, Vec<[f64; 2]>) {
+    let sources = cfg
+        .sources
+        .iter()
+        .map(|s| [s.position[0], s.position[2]])
         .collect();
+    let receivers = cfg
+        .receivers
+        .positions()
+        .unwrap()
+        .iter()
+        .map(|p| [p[0], p[2]])
+        .collect();
+    (sources, receivers)
+}
+
+/// Prints, by offset (bins of 2 km, the last 12–16 km), the mean and rms of `value` and how
+/// many it has of all, and how many are `HALF_PERIOD` or more.
+fn by_offset(
+    label: &str,
+    sources: &[[f64; 2]],
+    receivers: &[[f64; 2]],
+    value: &dyn Fn(usize, usize) -> Option<f64>,
+) {
+    let bins = [
+        0.0, 2000.0, 4000.0, 6000.0, 8000.0, 10000.0, 12000.0, 16001.0,
+    ];
+    let mut cells = Vec::new();
+    for w in bins.windows(2) {
+        let (mut sum, mut squares, mut count, mut all, mut skipped) = (0.0, 0.0, 0, 0, 0);
+        for (s, source) in sources.iter().enumerate() {
+            for (r, receiver) in receivers.iter().enumerate() {
+                let offset = (receiver[0] - source[0]).abs();
+                if offset >= w[0] && offset < w[1] {
+                    all += 1;
+                    if let Some(v) = value(s, r) {
+                        sum += v;
+                        squares += v * v;
+                        count += 1;
+                        if v.abs() >= HALF_PERIOD {
+                            skipped += 1;
+                        }
+                    }
+                }
+            }
+        }
+        let n = count.max(1) as f64;
+        cells.push(format!(
+            "{:.0}–{:.0} km {:+.3} {:.3} ({count}/{all}, {skipped} ≥ T/2)",
+            w[0] / 1000.0,
+            w[1].min(16000.0) / 1000.0,
+            sum / n,
+            (squares / n).sqrt()
+        ));
+    }
+    println!(
+        "{label}, by offset: mean, rms (s; kept/all): {}",
+        cells.join(" | ")
+    );
+}
+
+/// A start for the long-offset survey from first-arrival traveltime tomography
+/// (`tomography.rs`), from the start smoothed over 1 km, written to
+/// `examples/marmousi2/25m-tomo1000/` as sections for `long-offset-1km-tomo.toml`.
+///
+/// The data are each trace's first break in the observed traces less the same pick in the
+/// start's own (`START_SHOTS`), Δt, so that the wavelet's onset cancels; their targets are
+/// the start's times along its rays plus Δt. Only vp is inverted, below `fixed_above` and
+/// outside the absorbing layers; vs follows at the start's vp/vs, and ρ stays the truth's, as
+/// in the inversions. Two models the inversion never sees say how good the picks are: the
+/// truth, whose 25 m layers give the eikonal first arrivals along thin fast layers that a
+/// 1.2 Hz wave barely carries, and the truth smoothed over 250 m (the other start), nearer
+/// what the data see. The error tables say how far the start moved, as
+/// `long_offset_by_region` scores the inversions. `tomography_check` then says, from the
+/// data alone, how far the new start's first arrivals are from the observed.
+///
+/// First version (2026-12-13, picks at 1e-2 of the envelope's peak, six steps of at most 10%):
+/// the rms Δt from 0.336 to 0.155 s, vp's error in the 500–1000 m under the seafloor to 0.37
+/// of the 1 km start's, 0.92 at 1–1.5 km, 1.05 at 1.5–2.5 km; its picks beyond 4 km were
+/// 0.21–0.42 s (rms) from the truth's eikonal, with a fifth to half dropped by the median.
+#[test]
+#[ignore = "a study: `just marmousi2-study tomography_start` (minutes, after `run --shots` of the 1 km start)"]
+fn tomography_start() {
+    use rayon::prelude::*;
+    use tomography::{Plane, Rays, Shot, Smoothing, shoot, step};
+    use vibe_rations::config::shot_dir;
+
+    let base = PathBuf::from("examples/marmousi2");
+    let cfg =
+        Config::from_toml(&std::fs::read_to_string(base.join("long-offset-1km.toml")).unwrap())
+            .unwrap();
+    let shots = PathBuf::from(START_SHOTS);
+    if !shots.join(shot_dir(0)).is_dir() {
+        println!(
+            "no {}: run `vibe-rations run --shots --out {START_SHOTS} \
+             examples/marmousi2/long-offset-1km.toml` first",
+            shots.display()
+        );
+        return;
+    }
+    let case = long_offset_case(&base);
+    let start = case.model(&cfg);
+    let (smooth, truth) = (case.model(&case.start), case.model(&case.truth));
+    let g = start.grid;
+    let [nx, ny, nz] = g.n;
+    let plane = Plane { nx, nz, h: g.h[0] };
+    let iy = ny / 2;
+    let section = |v: &[f32]| -> Vec<f64> {
+        let mut out = Vec::with_capacity(nx * nz);
+        for iz in 0..nz {
+            for ix in 0..nx {
+                out.push(v[(iz * ny + iy) * nx + ix] as f64);
+            }
+        }
+        out
+    };
+    let (vp0, vs0) = (section(&start.vp), section(&start.vs));
+    let (sources, receivers) = section_survey(&cfg);
+    let inversion = cfg.inversion.as_ref().unwrap();
+    let shifts = first_break_shifts(&cfg, &base.join(&inversion.observed), &shots);
 
     let slowness = |v: &[f64]| v.iter().map(|v| 1.0 / v).collect::<Vec<_>>();
     let shoot_all = |s: &[f64]| -> Vec<Shot> {
@@ -1689,44 +1777,23 @@ fn tomography_start() {
     };
     let s0 = slowness(&vp0);
     let at_start = shoot_all(&s0);
-    let at_truth = shoot_all(&slowness(&vp_true));
-    let offset = |s: usize, r: usize| (receivers[r][0] - sources[s][0]).abs();
-    let bins = [
-        0.0, 2000.0, 4000.0, 6000.0, 8000.0, 10000.0, 12000.0, 16001.0,
-    ];
-    let by_offset = |label: &str, value: &dyn Fn(usize, usize) -> Option<f64>| {
-        let mut cells = Vec::new();
-        for w in bins.windows(2) {
-            let (mut sum, mut count, mut all) = (0.0, 0, 0);
-            for s in 0..sources.len() {
-                for r in 0..receivers.len() {
-                    if offset(s, r) >= w[0] && offset(s, r) < w[1] {
-                        all += 1;
-                        if let Some(v) = value(s, r) {
-                            sum += v * v;
-                            count += 1;
-                        }
-                    }
-                }
-            }
-            cells.push(format!(
-                "{:.0}–{:.0} km {:.3} ({count}/{all})",
-                w[0] / 1000.0,
-                w[1].min(16000.0) / 1000.0,
-                (sum / count.max(1) as f64).sqrt()
-            ));
-        }
-        println!(
-            "{label}: rms by offset (s; kept of all): {}",
-            cells.join(" | ")
-        );
+    let at_truth = shoot_all(&slowness(&section(&truth.vp)));
+    let at_smooth = shoot_all(&slowness(&section(&smooth.vp)));
+    let show = |label: &str, value: &dyn Fn(usize, usize) -> Option<f64>| {
+        by_offset(label, &sources, &receivers, value)
     };
-    by_offset("t_true - t_start, the start's error", &|s, r| {
+    show("t_true - t_start", &|s, r| {
         Some(at_truth[s].0[r] - at_start[s].0[r])
     });
-    by_offset("Δt, the picks' shift", &|s, r| shifts[s][r]);
-    by_offset("Δt - (t_true - t_start), the picks' error", &|s, r| {
+    show("t_250m - t_start", &|s, r| {
+        Some(at_smooth[s].0[r] - at_start[s].0[r])
+    });
+    show("Δt, the picks", &|s, r| shifts[s][r]);
+    show("Δt - (t_true - t_start)", &|s, r| {
         Some(shifts[s][r]? - (at_truth[s].0[r] - at_start[s].0[r]))
+    });
+    show("Δt - (t_250m - t_start)", &|s, r| {
+        Some(shifts[s][r]? - (at_smooth[s].0[r] - at_start[s].0[r]))
     });
 
     let targets: Vec<Vec<Option<f64>>> = (0..sources.len())
@@ -1778,9 +1845,9 @@ fn tomography_start() {
             .zip(&s)
             .map(|(d, s)| (d / s).abs())
             .fold(0.0, f64::max);
-        let cap = (0.1 / largest).min(1.0);
+        let cap = (LARGEST_STEP / largest).min(1.0);
         let mut accepted = false;
-        for scale in [1.0, 0.5, 0.25] {
+        for scale in [1.0, 0.5, 0.25, 0.125] {
             let mut trial: Vec<f64> = s
                 .iter()
                 .zip(&ds)
@@ -1801,13 +1868,15 @@ fn tomography_start() {
         }
     }
     let tomo = shoot_all(&s);
-    by_offset("t_tomography - t_start", &|sh, rc| {
+    show("t_tomography - t_start", &|sh, rc| {
         Some(tomo[sh].0[rc] - at_start[sh].0[rc])
     });
-    by_offset(
-        "t_true - t_tomography, the tomography's error",
-        &|sh, rc| Some(at_truth[sh].0[rc] - tomo[sh].0[rc]),
-    );
+    show("t_true - t_tomography", &|sh, rc| {
+        Some(at_truth[sh].0[rc] - tomo[sh].0[rc])
+    });
+    show("t_250m - t_tomography", &|sh, rc| {
+        Some(at_smooth[sh].0[rc] - tomo[sh].0[rc])
+    });
 
     let vp: Vec<f64> = s.iter().map(|s| 1.0 / s).collect();
     let vs: Vec<f64> = vs0
@@ -1843,6 +1912,41 @@ fn tomography_start() {
         &start,
         &truth,
     );
+}
+
+/// How far the 1 km start's and the tomography's start's first arrivals are from the
+/// observed, from the data alone: the first-break shifts `tomography_start` fits, by offset,
+/// with how many reach half the wavelet's period (fitted a cycle off by L2), for each start
+/// whose own traces are there (`START_SHOTS`, `TOMOGRAPHY_SHOTS`; `run --shots` of
+/// `long-offset-1km.toml` and `long-offset-1km-tomo.toml`). And the 250 m start's, from
+/// `out/marmousi2/long-offset-shots` if there.
+#[test]
+#[ignore = "a study: `just marmousi2-study tomography_check` (a minute, after `run --shots` of the starts)"]
+fn tomography_check() {
+    let base = PathBuf::from("examples/marmousi2");
+    let cfg =
+        Config::from_toml(&std::fs::read_to_string(base.join("long-offset-1km.toml")).unwrap())
+            .unwrap();
+    let observed = base.join(&cfg.inversion.as_ref().unwrap().observed);
+    let (sources, receivers) = section_survey(&cfg);
+    for (label, dir) in [
+        ("the 250 m start", "out/marmousi2/long-offset-shots"),
+        ("the 1 km start", START_SHOTS),
+        ("the tomography's start", TOMOGRAPHY_SHOTS),
+    ] {
+        let dir = PathBuf::from(dir);
+        if !dir.join(vibe_rations::config::shot_dir(0)).is_dir() {
+            println!("no {}: {label} not checked", dir.display());
+            continue;
+        }
+        let shifts = first_break_shifts(&cfg, &observed, &dir);
+        by_offset(
+            &format!("Δt against {label}"),
+            &sources,
+            &receivers,
+            &|s, r| shifts[s][r],
+        );
+    }
 }
 
 /// The slow waves' mute lines `slow_waves_mute` works out for each part, at once.
