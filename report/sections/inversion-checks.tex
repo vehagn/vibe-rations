@@ -533,10 +533,10 @@ Through CUDA the inversion on the card prints the following lines. The first of 
 the card, and the CPU's run records the same misfits. Their last digits differ from those
 of \cref{sec:usage:inversion}, where the inversion rebuilds the forward field instead of
 replaying it.
-\lstinputlisting[style=output,basicstyle=\ttfamily\scriptsize,firstline=11,lastline=17]%
+\lstinputlisting[style=output,basicstyle=\ttfamily\scriptsize,firstline=12,lastline=18]%
   {\data/verification/gpu/invert_gpu.txt}
 Through OpenCL the same card names itself as follows, and the lines after it are the same.
-\lstinputlisting[style=output,basicstyle=\ttfamily\scriptsize,firstline=11,lastline=11]%
+\lstinputlisting[style=output,basicstyle=\ttfamily\scriptsize,firstline=12,lastline=12]%
   {\data/verification/gpu/invert_opencl.txt}
 
 \begin{table}[htb]
@@ -568,7 +568,8 @@ tests of the time step take each model twice, as it is and with attenuation.
 \Cref{tab:inversion-checks:gpu-tests} lists the \val{verification/gpu/tests} tests which need
 a card, and \val{verification/gpu/tests_passed} of them pass. A test of a product compares
 the Born traces, the product, and both of its terms. The test of the Hessian between nodes
-compares every entry of its matrices.
+compares every entry of its matrices. A test of a gradient rebuilt from the band
+(\cref{sec:numerics:reverse}) rebuilds the forward field in segments of seven steps.
 
 Such a test passes idly on a machine without a card. Here it counts as failed when it
 finds no card, or a card which does not keep the CPU's arithmetic. The Hessian between

@@ -107,3 +107,53 @@ theory/wavefields, usage/explosion, usage/plane, verification/energy, \
 verification/full-space, verification/line-sources, verification/stability) were run at \
 f7f7069: every file was the committed one byte for byte apart from provenance.json and the \
 line of usage/explosion/memory.txt that gives the machine's free memory."""
+
+
+[[change]]
+path = "src"
+before = "e65400d75cfe1ba46df99e16e243faf6fa638222"
+after = "b87f8c0a688641f57486ac73ef3b643fa5fc30da"
+commit = "502e957aa36dfdc1b0c6b5345f17d6d14fddc665"
+what = """PRs 41, 40 and 44, merged one at a time on 13 Dec 2026 after PRs 45 and 43, which \
+change no code. PR 41: `run --slabs`, a forward run split along x into slabs on one CPU \
+(src/slabs.rs, new), with the solver, the material, the receivers and the run's set-up \
+opened up so that a slab can be a solver of its own. PR 40: gradients rebuilt from the band \
+on a GPU as an option (`gradient --gpu --reconstruct`, `[inversion] reconstruct` now \
+optional): a kernel `place`, a negation in `inject`, `GpuSolver::step_back`, the replay's \
+rebuild, the plan's `gpu_reconstruct_device`, and a gradient too large for the card refused \
+before it steps. PR 44: the run server's lifetimes, machine and speeds (src/machine.rs, \
+src/server/guard.rs and src/speed.rs, new), and the set-up time and speed written beside \
+what run.json, gradient.json and inversion.json held. Unless asked for the slabs or the \
+GPU's rebuild, a run, a gradient, a Hessian product and an inversion take the code they \
+took."""
+checked = """On 13 Dec 2026 in the cloud container, the fourteen quick experiments that depend on \
+src (large/memory, numerics/stencils, reproducibility/determinism, theory/contributions, \
+theory/wavefields, usage/explosion, usage/plane, verification/energy, \
+verification/full-space, verification/line-sources, verification/stability, \
+attenuation/full-space, attenuation/plane-waves, benchmarks/loh1-limit) were run at \
+23a431a: every file was the committed one byte for byte apart from provenance.json, the \
+line of usage/explosion/memory.txt that gives the machine's free memory, and \
+large/memory's new values for the rebuilt gradient on a card, which were committed. \
+verification/gpu and attenuation/cards, which run on a card, were rerun on a GTX 1080 at \
+e99e050 instead, since verification/gpu now counts PR 40's two card tests."""
+
+[[change]]
+path = "Cargo.toml"
+before = "0214e196d68e0351ae9bdfedfce13ba9f0d77012"
+after = "e90b0e4e767bc810a2e1aee3511e07f0f75b7878"
+commit = "502e957aa36dfdc1b0c6b5345f17d6d14fddc665"
+what = """PR 44: tiny_http, the run server's HTTP library, taken from vendor/tiny_http with its \
+fixes (`[patch.crates-io]`), and vendor/ left out of the workspace. Only `serve` and its \
+tests use tiny_http. No other dependency, feature or profile changed."""
+checked = """With the src entry of the same commit: the same fourteen quick experiments, the same \
+day, the same result."""
+
+[[change]]
+path = "Cargo.lock"
+before = "8ec51d1243e77ce8abcd16b1e3cc085655bd8f4e"
+after = "0da67ac5f153e540ff116571c63a17ad7487ddfa"
+commit = "502e957aa36dfdc1b0c6b5345f17d6d14fddc665"
+what = """PR 44: tiny_http's source and checksum lines gone, as it now comes from vendor/ (the \
+same version, 0.12.0). Nothing else changed."""
+checked = """With the src entry of the same commit: the same fourteen quick experiments, the same \
+day, the same result."""

@@ -60,6 +60,16 @@ CARD_TESTS = [
         "a gradient",
     ),
     (
+        "cuda::tests::a_gpu_rebuilds_the_solvers_gradient_bit_for_bit",
+        "cuda",
+        "a gradient rebuilt from the band",
+    ),
+    (
+        "cuda::tests::an_opencl_device_rebuilds_the_solvers_gradient_bit_for_bit",
+        "opencl",
+        "a gradient rebuilt from the band",
+    ),
+    (
         "cuda::tests::a_gpu_makes_the_solvers_hessian_bit_for_bit",
         "cuda",
         "the Born run and a Hessian product",

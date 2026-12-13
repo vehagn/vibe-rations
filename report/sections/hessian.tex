@@ -10,7 +10,7 @@
   {\hessiandiskfalse}
 
 On a disk in a homogeneous solid, steps on the exact Hessian give no better model than
-L-BFGS does for the same work. Seen from all four sides at a contrast of 20\%, L-BFGS
+L-BFGS does for the same work, even after 200 iterations of L-BFGS. Seen from all four sides at a contrast of 20\%, L-BFGS
 recovers $\vs$ to an error of \hde{20_lbfgs_vs_error_at_budget}, against
 \hde{20_gn_vs_error_at_budget} for truncated Gauss--Newton and
 \hde{20_newton_vs_error_at_budget} for truncated full Newton. Seen from the top alone the gap
@@ -35,9 +35,9 @@ Hessian's columns say about resolution and about the coupling of $\vp$, $\vs$, a
 We first take one step with each method on the survey of \cref{sec:theory:hessian}. Next,
 we describe the disk, the two surveys, and the three methods, and compare the models that
 the methods reach for the same work. We also check that the verdict holds when the Newton
-steps solve their equations less exactly. Lastly, we read the Hessian's columns at the
-disk, put the same disk between wells, and take the Hessian between the nodes of a column
-under a source. There we sort what
+steps solve their equations less exactly. Lastly, we read the Hessian's columns, try
+Newton's steps after L-BFGS's, put the disk between wells, and take the Hessian between the
+nodes of a column under a source. There we sort what
 belongs to the survey from what belongs to the grid and the boundaries.
 \ifhessiandisk\else
 The experiments' data are not in this build, so their figures are left out.
@@ -461,6 +461,70 @@ every side the full Hessian's diagonal of $\vs$ at the centre is negative,
 so is that of $\rho$. The full Hessian is indefinite there, which is what turned full
 Newton's first steps. From the top the two Hessians differ less, since reflections carry a
 smaller second-order part than waves passing through the disk.
+
+\subsection{Newton's steps after L-BFGS's}
+\label{sec:hessian:after-lbfgs}
+
+Steps on the Hessian do no better from where L-BFGS has got to than from the start. One
+might invert with L-BFGS first and let the Hessian fine-tune, to take $\rho$ apart from
+$\vs$ where L-BFGS left them tangled. We tested that on the disk at 20\%. After 200
+iterations of L-BFGS we spent about 480 gradient runs more on truncated Gauss--Newton,
+truncated full Newton, or more L-BFGS. Each Newton step took at most 20 products, to a
+relative residual of 0.01.
+
+\begin{table}[htb]
+  \centering\small
+  \begin{tabular}{@{}llccccc@{}}
+    \toprule
+    Survey & Continuation & Work & Misfit & $\vp$ error & $\vs$ error & $\rho$ cross-talk \\
+    \midrule
+    All edges & none, L-BFGS's 200th model & 253 & \num{2.40e-6} & 0.233 & 0.150 & 0.0505 \\
+    & full Newton, 9 steps & 782 & \num{9.79e-7} & 0.219 & 0.143 & 0.0436 \\
+    & L-BFGS, 380 iterations more & 733 & \num{2.20e-7} & 0.188 & 0.129 & 0.0435 \\
+    \midrule
+    Top alone & none, L-BFGS's 200th model & 251 & \num{1.54e-3} & 0.680 & 0.715 & 0.473 \\
+    & Gauss--Newton, 14 steps & 745 & \num{8.16e-4} & 0.638 & 0.681 & 0.440 \\
+    & full Newton, 9 steps & 781 & \num{9.49e-4} & 0.651 & 0.692 & 0.449 \\
+    & L-BFGS, 382 iterations more & 732 & \num{1.61e-4} & 0.518 & 0.560 & 0.333 \\
+    \addlinespace
+    & Gauss--Newton, 2 longer steps & 594 & \num{5.46e-4} & 0.587 & 0.640 & 0.408 \\
+    & L-BFGS at the same work & 594 & \num{2.58e-4} & 0.541 & 0.590 & 0.364 \\
+    \bottomrule
+  \end{tabular}
+  \caption{The disk at 20\% after L-BFGS's 200 iterations, continued by Newton's steps or by
+    more L-BFGS. Work is in the units of \cref{tab:hessian:equal}, the misfit is relative to
+    the start's, and the scores are those of \cref{tab:hessian:equal}. The two longer
+    Gauss--Newton steps took 100 products each. Gauss--Newton from
+    every side was left out once the top showed that it takes full Newton's steps. From the
+    research log's entry of 2026-12-11, which \code{just in hessian-probe <name>} reproduces
+    with the names \code{edges_20_newton}, \code{edges_20_lbfgs}, \code{top_20_gn},
+    \code{top_20_newton}, and \code{top_20_lbfgs}.}
+  \label{tab:hessian:after-lbfgs}
+\end{table}
+
+\Cref{tab:hessian:after-lbfgs} shows L-BFGS ahead on every score, from the top and from
+every side. From the top it reaches the Newton steps' final scores at 292--373 gradient
+runs. Their 490--530 runs bought what L-BFGS gets from 40--120. Solved to 100 products a
+step, Gauss--Newton does much better, but L-BFGS at the same work is still ahead. From every
+side Newton leads on $\rho$ alone until about 550 runs, by 0.0015 at most, and then the two
+are level.
+
+Full Newton is Gauss--Newton here. Step for step from the top, the two agree to three or
+four digits in the misfit and in every score. At L-BFGS's model their $3 \times 3$ blocks
+agree to three decimals, from either survey. The residual is so small by then that the
+second-order part is negligible, and a full product only costs 1.7 times as much. No inner solve met negative curvature.
+
+Twenty products are too few for these equations. From the top every solve used all 20 and
+ended at a relative residual of 0.70--1.16. The Rayleigh quotients of the conjugate
+gradients' directions were still falling at the twentieth, so the steps reach only the
+Hessian's strong directions. With 100 products their spread grows from 32--53 to 144--173,
+and they still fall at the hundredth.
+
+The coupling does not move. At L-BFGS's model the blocks at four points give $\vs$--$\rho$
+correlations of 0.77--0.84 from the top and 0.58--0.61 from every side. After every
+continuation they are the same within 0.03, as at the start in \cref{tab:hessian:coupling}.
+The trade-off belongs to the survey, so no optimiser removes it. The Hessian measures it, in
+its columns and in the posterior of \cref{sec:error-bars}, but does not undo it.
 
 \subsection{Wells instead of the surface}
 \label{sec:hessian:transmission}

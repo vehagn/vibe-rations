@@ -1015,7 +1015,7 @@ doesn't show.
   twelve stale, 75 minutes to rerun on 4 cores: change it in one commit, then `just
   report-run --stale`. (8) `verification/gpu` runs on the host of a machine with a card
   (`gpu.py`: the files of five runs through CUDA and OpenCL against the CPU's, and the
-  library's seven tests which need a card, the Hessian's among them). A card's test passes
+  library's nine tests which need a card, the Hessian's among them). A card's test passes
   idly without a card, so `gpu.py tests` counts one only if it names a device with the CPU's
   arithmetic and skips nothing. **Run as another user than the checkout's owner** (root on
   gauss), git refuses the repository and `report.py run` stops with git's message before it

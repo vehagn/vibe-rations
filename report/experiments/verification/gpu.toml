@@ -2,7 +2,8 @@
 # OpenCL (`--gpu=opencl`), compared byte for byte: three forward runs, and the tutorial's
 # gradient and inversion with the forward field replayed from checkpoints, as a GPU does it.
 # Then the library's tests that need a card, which hold what the command line doesn't reach:
-# the Born run, the Hessian's products and the Hessian between nodes. The dev container sees
+# the Born run, the Hessian's products and the Hessian between nodes, and a gradient rebuilt
+# from the band. The dev container sees
 # no GPU, so build there (`cargo build --release && cargo test --release --lib --no-run`) and
 # run this on the host:
 # `PATH=$PWD/target/release:$PATH python3 report/report.py run verification/gpu --no-build`.

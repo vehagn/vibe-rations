@@ -22,6 +22,8 @@ Marmousi2 model at \qty{25}{m}, a run needs \lm{run_25}~GiB. Its gradient needs
 \lm{replayed_25}~GiB when it replays checkpoints and \lm{rebuilt_25}~GiB when it rebuilds
 the forward field from the band. On a GPU the replayed gradient needs \lm{card_gradient_25}~GiB,
 about three times the memory of the cards we have.
+\iflm{card_rebuilt_25}{Rebuilt from the band there, it needs \lm{card_rebuilt_25}~GiB and fits
+one of them.}{}
 
 In this section we first show where the memory of a gradient goes as the grid grows. We
 then compare the three ways of getting the forward field back, which trade memory against
@@ -207,9 +209,9 @@ At eighth order its gradient is off by up to \num{4e-3} of its largest value
 
 \paragraph{Where each is used.} \Cref{tab:large:ways} lists what each kind of run does
 today. The rule is that an inversion on one CPU rebuilds, and everything that must give the
-same bits wherever it runs replays. A gradient on a GPU replays too, so the replayed
-segment of \lm{part_checkpoints_segment}~GiB sits on the card. This is why a gradient on
-the whole Marmousi2 model at \qty{25}{m} does not fit a GTX 1080.
+same bits wherever it runs replays. A gradient on a GPU replays too unless asked to rebuild,
+so the replayed segment of \lm{part_checkpoints_segment}~GiB sits on the card. This is why a
+replayed gradient on the whole Marmousi2 model at \qty{25}{m} does not fit a GTX 1080.
 
 \begin{table}[htb]
   \centering\small
@@ -224,8 +226,8 @@ the whole Marmousi2 model at \qty{25}{m} does not fit a GTX 1080.
       & exact by default \\
     \code{invert} on a CPU & rebuilt (\code{reconstruct = false} replays) & less than half the
       memory, the same models to $10^{-5}$ of the update \\
-    \code{gradient --gpu}, \code{invert --gpu} & replayed & the replay came first on the GPU,
-      and a rebuild there is being written \\
+    \code{gradient --gpu}, \code{invert --gpu} & replayed; \code{--reconstruct} or
+      \code{reconstruct = true} rebuilds & the replay came first on the GPU and stays exact \\
     shots on several workers & replayed & every worker's gradient is then the same bits \\
     Hessian products & replayed, always & the rebuilt field's drift makes them asymmetric \\
     Hessian entries between nodes & replayed, keeping the chosen nodes & one gradient run,
@@ -234,14 +236,20 @@ the whole Marmousi2 model at \qty{25}{m} does not fit a GTX 1080.
   \end{tabularx}
 \end{table}
 
-A rebuild on the GPU is in review as an option for gradients and inversions. The replay
-stays the default there, and Hessian products are left as they are.
+A rebuild on the GPU is an option for gradients and inversions, with the CPU's rebuilt
+bits. The replay stays the default there, and Hessian products are left as they are.
 \iflm{card_rebuilt_25}{It keeps the checkpoints and the band on the host. On the card it
 needs \lm{card_rebuilt_25}~GiB at \qty{25}{m}, which fits a GTX 1080
 (\cref{fig:large:memory}).}{%
 % TODO: result. The memory of a rebuilt gradient on a card at 25 m, once the GPU's rebuild
 % is merged and `plan` counts it (memory.gradient.gpu_reconstruct_device).
 \pending{The memory of a rebuilt gradient on a GPU, once the solver plans it.}}
+
+On a GTX 1080 the rebuilt gradient of Marmousi2's central part is the CPU's rebuilt one bit
+for bit, through CUDA and through OpenCL. It took 1.22 times the replay's time, for 0.30
+times its memory on the card. The whole model's gradient rebuilt on one card in 5~min
+\qty{20}{s}, with \qty{6.0}{GiB} there, where a replay needs \qty{23.2}{GiB}. The research
+log records these runs in its entry of 2026-12-10.
 
 \subsection{Spreading the shots}
 \label{sec:large:shots}
@@ -344,12 +352,18 @@ plane. A receiver near a cut reads with the whole grid's interpolation weights, 
 term comes from the slab that holds it. A source must sit $L$ nodes from a cut, and the
 cuts move to keep it so.
 
-The prototype (\code{run --slabs}, in review) splits a forward run on one CPU, each slab a
+The prototype (\code{run --slabs}) splits a forward run on one CPU, each slab a
 solver of its own and a thread. Every file it writes matched the undivided run's bit for
 bit. We tried four examples in 2D and 3D, with and without a free surface, cut into two to
 five slabs. Unit tests also compare every field and the layers' memory after every step.
 They use a rough 3D model with fluid nodes, an explosion and a force, and a 2D model at
 order 12 with \code{surface_slope}.
+
+A medium that attenuates (\cref{sec:attenuation}) splits bit for bit too, with nothing more
+to swap. Each node's mechanisms step from its own strain rates, so their memory stays in its
+slab. The shear moduli's relaxation between nodes takes the next slab's first plane, as the
+moduli do. LOH.3 cut into three slabs wrote the whole run's files over \qty{2}{s} of its
+record, in \qty{147}{s} against \qty{123}{s} on four threads.
 
 In one process the split was slower. On \file{examples/layered.toml} the undivided run took
 \qty{13.4}{s} on four threads and three slabs \qty{19.1}{s}, of which the swaps took
