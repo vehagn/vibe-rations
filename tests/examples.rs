@@ -89,7 +89,7 @@ fn plans_as_it_sets_up(path: &Path, cfg: &Config, sim: &Simulation, dir: &Path) 
     if let Some(inv) = &p.memory.invert {
         for (m, reconstruct) in [(&inv.reconstruct, true), (&inv.checkpoints, false)] {
             let mut cfg = cfg.clone();
-            cfg.inversion.as_mut().unwrap().reconstruct = reconstruct;
+            cfg.inversion.as_mut().unwrap().reconstruct = Some(reconstruct);
             assert_eq!(*m, memory::estimate_inversion(&cfg, dir).unwrap(), "{name}");
         }
     }
