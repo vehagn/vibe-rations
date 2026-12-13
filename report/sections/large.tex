@@ -22,6 +22,8 @@ Marmousi2 model at \qty{25}{m}, a run needs \lm{run_25}~GiB. Its gradient needs
 \lm{replayed_25}~GiB when it replays checkpoints and \lm{rebuilt_25}~GiB when it rebuilds
 the forward field from the band. On a GPU the replayed gradient needs \lm{card_gradient_25}~GiB,
 about three times the memory of the cards we have.
+\iflm{card_rebuilt_25}{Rebuilt from the band there, it needs \lm{card_rebuilt_25}~GiB and fits
+one of them.}{}
 
 In this section we first show where the memory of a gradient goes as the grid grows. We
 then compare the three ways of getting the forward field back, which trade memory against
@@ -207,9 +209,9 @@ At eighth order its gradient is off by up to \num{4e-3} of its largest value
 
 \paragraph{Where each is used.} \Cref{tab:large:ways} lists what each kind of run does
 today. The rule is that an inversion on one CPU rebuilds, and everything that must give the
-same bits wherever it runs replays. A gradient on a GPU replays too, so the replayed
-segment of \lm{part_checkpoints_segment}~GiB sits on the card. This is why a gradient on
-the whole Marmousi2 model at \qty{25}{m} does not fit a GTX 1080.
+same bits wherever it runs replays. A gradient on a GPU replays too unless asked to rebuild,
+so the replayed segment of \lm{part_checkpoints_segment}~GiB sits on the card. This is why a
+replayed gradient on the whole Marmousi2 model at \qty{25}{m} does not fit a GTX 1080.
 
 \begin{table}[htb]
   \centering\small
@@ -242,6 +244,12 @@ needs \lm{card_rebuilt_25}~GiB at \qty{25}{m}, which fits a GTX 1080
 % TODO: result. The memory of a rebuilt gradient on a card at 25 m, once the GPU's rebuild
 % is merged and `plan` counts it (memory.gradient.gpu_reconstruct_device).
 \pending{The memory of a rebuilt gradient on a GPU, once the solver plans it.}}
+
+On a GTX 1080 the rebuilt gradient of Marmousi2's central part is the CPU's rebuilt one bit
+for bit, through CUDA and through OpenCL. It took 1.22 times the replay's time, for 0.30
+times its memory on the card. The whole model's gradient rebuilt on one card in 5~min
+\qty{20}{s}, with \qty{6.0}{GiB} there, where a replay needs \qty{23.2}{GiB}. The research
+log records these runs in its entry of 2026-12-10.
 
 \subsection{Spreading the shots}
 \label{sec:large:shots}
