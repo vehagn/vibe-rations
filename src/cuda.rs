@@ -1266,11 +1266,13 @@ pub(crate) fn unplanned_gradient_bytes(sim: &Simulation) -> (usize, usize) {
 }
 
 /// A device that adds the bytes allocated on it to `bytes`, for the tests that hold the
-/// memory plan to what a run puts on the device (nothing is freed but with the device).
+/// memory plan to what a run puts on the device (nothing is freed but with the device); with
+/// a `capacity`, it has that many bytes and tells what is left of them as free.
 #[cfg(test)]
 pub(crate) struct Counting<D> {
     pub(crate) device: D,
     pub(crate) bytes: std::sync::Arc<std::sync::atomic::AtomicUsize>,
+    pub(crate) capacity: Option<usize>,
 }
 
 #[cfg(test)]
@@ -1292,7 +1294,12 @@ impl<D: Device> Device for Counting<D> {
     }
 
     fn free_bytes(&mut self) -> Result<Option<usize>> {
-        self.device.free_bytes()
+        match self.capacity {
+            Some(c) => Ok(Some(c.saturating_sub(
+                self.bytes.load(std::sync::atomic::Ordering::Relaxed),
+            ))),
+            None => self.device.free_bytes(),
+        }
     }
 
     fn alloc(&mut self, bytes: usize) -> Result<u64> {
@@ -1853,6 +1860,7 @@ mod tests {
                 let device = Counting {
                     device: Host::build().unwrap(),
                     bytes: bytes.clone(),
+                    capacity: None,
                 };
                 let mut sim = simulation(text);
                 gradient_with(&mut sim, no_data, strategy, device).unwrap();
@@ -1864,6 +1872,58 @@ mod tests {
                 );
             }
         }
+    }
+
+    /// A gradient that can't fit on the card is refused before its forward run steps, and a
+    /// replay's refusal names the rebuild; one that just fits isn't refused.
+    #[test]
+    fn a_gradient_too_large_for_the_card_is_refused_before_it_steps() {
+        use crate::gradient::{Strategy, checkpoint_interval};
+        use std::sync::{Arc, atomic::AtomicUsize, atomic::Ordering};
+        let (_, text) = CASES[0];
+        let counting = |capacity| {
+            let bytes = Arc::new(AtomicUsize::new(0));
+            let device = Counting {
+                device: Host::build().unwrap(),
+                bytes: bytes.clone(),
+                capacity,
+            };
+            (device, bytes)
+        };
+        for strategy in [Strategy::default(), Strategy::Reconstruct { segment: None }] {
+            // Exactly what it holds: it runs.
+            let (device, bytes) = counting(None);
+            gradient_with(&mut simulation(text), no_data, strategy, device).unwrap();
+            let held = bytes.load(Ordering::Relaxed);
+            let (device, _) = counting(Some(held));
+            gradient_with(&mut simulation(text), no_data, strategy, device).unwrap();
+        }
+        // A byte short of the adjoint's fields and the correlations beside the forward run,
+        // which is what a replay holds when it would start stepping.
+        let sim = simulation(text);
+        let (device, bytes) = counting(None);
+        let mut forward = GpuSolver::new(device, &sim.solver).unwrap();
+        forward
+            .attach(&sim.sources, sim.steps, &sim.receivers)
+            .unwrap();
+        let g = sim.solver.grid();
+        let every = checkpoint_interval(sim.steps, None);
+        let (len, interior) = (g.padded_len(), g.interior_len());
+        let need = 4 * (17 + 12 + 3 * (every + 1)) * len + 64 * len + 8 * interior;
+        let short = bytes.load(Ordering::Relaxed) + need - 1;
+        let (device, bytes) = counting(Some(short));
+        let mut sim = simulation(text);
+        let said = match gradient_with(&mut sim, no_data, Strategy::default(), device) {
+            Ok(_) => panic!("a replay that can't fit ran"),
+            Err(e) => format!("{e:#}"),
+        };
+        assert!(
+            said.contains("beside the forward run") && said.contains("--reconstruct"),
+            "{said}"
+        );
+        // Refused with the forward run set up and nothing more: no adjoint run, no step.
+        assert_eq!(sim.solver.step, 0);
+        assert!(bytes.load(Ordering::Relaxed) < short - need / 2);
     }
 
     /// The L2 misfit of the traces against no data: residuals the traces themselves, so

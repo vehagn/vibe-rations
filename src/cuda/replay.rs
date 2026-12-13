@@ -60,6 +60,40 @@ pub fn gradient_with<D: Device>(
     }
 }
 
+/// What a replayed gradient's refusal suggests instead.
+const REBUILD_NEEDS_LESS: &str = "; rebuilding the forward wavefield from the band needs less \
+     (`gradient --reconstruct`, `[inversion] reconstruct = true`)";
+
+/// The bytes [`Correlations`] puts on the device: the strains and `slots` copies of the
+/// forward velocities, the sums and the illumination.
+fn correlations_bytes(slots: usize, len: usize, interior: usize) -> usize {
+    4 * (12 + 3 * slots) * len + 64 * len + 8 * interior
+}
+
+/// Refuses a gradient whose adjoint run and correlations can't fit beside the forward run
+/// before that run steps, not after it: on whole Marmousi2 a replay that couldn't fit ran its
+/// forward pass for a minute first. The adjoint's fields alone are counted, a bound below its
+/// need, so this never refuses what would fit; [`Correlations::new`] checks the rest.
+fn room_after_forward<D: Device>(
+    device: &Shared<D>,
+    slots: usize,
+    len: usize,
+    interior: usize,
+    instead: &str,
+) -> Result<()> {
+    let need = 4 * 17 * len + correlations_bytes(slots, len, interior);
+    if let Some(free) = device.clone().free_bytes()? {
+        ensure!(
+            need <= free,
+            "the gradient needs at least {:.2} GiB more on the GPU beside the forward run, which \
+             leaves {:.2} GiB free{instead}",
+            need as f64 / (1u64 << 30) as f64,
+            free as f64 / (1u64 << 30) as f64
+        );
+    }
+    Ok(())
+}
+
 /// The rebuild from the band on `device`, in the CPU's segments and order
 /// ([`crate::gradient::gradient_with`] with [`Strategy::Reconstruct`]), so with its bits:
 /// forward with a checkpoint at the start of every segment but the last, whose band is saved
@@ -100,6 +134,7 @@ fn rebuild<D: Device>(
     let mut forward = GpuSolver::new(device.clone(), &sim.solver)?;
     forward.attach(&sim.sources, steps, &sim.receivers)?;
     let on_device = forward.band(&band)?;
+    room_after_forward(&device, 1, len, g.interior_len(), "")?;
     let mut records = vec![0.0f32; every * blen];
     let mut checkpoints: Vec<State> = Vec::with_capacity(segments);
     for n in 0..steps {
@@ -211,6 +246,8 @@ pub(super) fn replay<D: Device>(
 
     let mut forward = GpuSolver::new(device.clone(), &sim.solver)?;
     forward.attach(&sim.sources, steps, &sim.receivers)?;
+    let slots = every + 1;
+    room_after_forward(&device, slots, len, g.interior_len(), REBUILD_NEEDS_LESS)?;
     let checkpoints = replay::run_forward(sim, &mut forward, every)?;
     forward.fetch(&mut sim.receivers)?;
     forward.download(&mut sim.solver)?;
@@ -220,7 +257,6 @@ pub(super) fn replay<D: Device>(
     let pressure = PressureResiduals::new(sim, &residuals);
     // The adjoint run, from the state Adjoint::new starts it in.
     let back = adjoint_run(&device, &Adjoint::new(sim, residuals)?, steps)?;
-    let slots = every + 1;
     let mut c = Correlations::new(device, back, pressure, steps, slots, len, g.interior_len())?;
     c.add_pressure(steps)?;
     c.keeper = Keeper::new(&mut c.device, points, steps)?;
@@ -470,12 +506,12 @@ impl<D: Device> Correlations<D> {
         len: usize,
         interior: usize,
     ) -> Result<Self> {
-        let need = 4 * (12 + 3 * slots) * len + 64 * len + 8 * interior;
+        let need = correlations_bytes(slots, len, interior);
         if let Some(free) = device.free_bytes()? {
             ensure!(
                 need <= free,
                 "the gradient's correlations need {:.2} GiB more on the GPU, which has {:.2} \
-                 GiB free; a shorter checkpoint interval needs less",
+                 GiB free",
                 need as f64 / (1u64 << 30) as f64,
                 free as f64 / (1u64 << 30) as f64
             );

@@ -582,7 +582,14 @@ fn gradient(args: GradientArgs) -> Result<()> {
     } else {
         vec![1.0; data.len()]
     };
-    eprintln!("running forward, then the adjoint back with the forward run replayed");
+    eprintln!(
+        "running forward, then the adjoint back with the forward run {}",
+        match strategy {
+            Strategy::Checkpoints { .. } => "replayed",
+            Strategy::Reconstruct { .. } => "rebuilt from the band",
+            Strategy::Surface { .. } => "rebuilt inside the surface",
+        }
+    );
     let adjoint_source = |r: &Receivers| l2_misfit(&r.traces, &data, &weights);
     let run = if let Some(how) = gpu {
         gradient_on_gpu(&mut sim, adjoint_source, strategy, how)?

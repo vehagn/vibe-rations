@@ -2741,7 +2741,11 @@ mod tests {
             let bytes = Arc::new(AtomicUsize::new(0));
             RUNS.lock().unwrap().push(bytes.clone());
             let device = crate::cuda::Host::build()?;
-            Ok(Box::new(crate::cuda::Counting { device, bytes }))
+            Ok(Box::new(crate::cuda::Counting {
+                device,
+                bytes,
+                capacity: None,
+            }))
         }
         let layers = |vs: &str| {
             format!(
