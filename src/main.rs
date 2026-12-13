@@ -17,6 +17,7 @@ use vibe_rations::npy;
 use vibe_rations::receiver::Receivers;
 use vibe_rations::shots::Worker;
 use vibe_rations::simulation::{self, Simulation};
+use vibe_rations::slabs::Split;
 use vibe_rations::speed::{self, Speed};
 use vibe_rations::{machine, memory, remote, section, server};
 
@@ -39,6 +40,7 @@ fn run() -> Result<()> {
     }
     match cli.command {
         Command::Run(args) if args.remote.is_some() => run_remote(args),
+        Command::Run(args) if args.slabs.is_some() => run_split(args),
         Command::Run(args) => run_here(args),
         Command::Plan(args) => plan(args),
         Command::Check(args) => check(args),
@@ -172,6 +174,52 @@ fn run_here(args: RunArgs) -> Result<()> {
     } else {
         run(&mut sim, &out)?;
     }
+    eprintln!("wrote {}", out.display());
+    Ok(())
+}
+
+/// Runs a simulation here on the CPU, split along x into slabs stepped side by side.
+fn run_split(args: RunArgs) -> Result<()> {
+    let RunArgs {
+        config,
+        out,
+        quiet,
+        slabs,
+        ..
+    } = args;
+    let count = slabs.expect("a split run");
+    let cfg = Config::load(&config)?;
+    // The undivided run's plan: the slabs hold about as much, and their halos a little more.
+    let m = memory_of(&cfg, &config, Kind::Run)?;
+    if let Some(free) = memory::available() {
+        let [need, available] = memory::human_pair(m.peak, free);
+        ensure!(
+            m.peak <= free,
+            "{} needs {need} but only {available} is available:\n{}",
+            config.display(),
+            m.table()
+        );
+    }
+    let mut split = Split::new(&cfg, base(&config), count)
+        .with_context(|| format!("setting up {} in {count} slabs", config.display()))?;
+    eprintln!("{}", split.info.summary());
+    for w in &split.info.warnings {
+        eprintln!("warning: {w}");
+    }
+    for (s, slab) in split.slabs().iter().enumerate() {
+        let nodes = slab.nodes();
+        eprintln!(
+            "slab {s}: nodes {}..{} along x ({} m to {} m), {}",
+            nodes.start,
+            nodes.end,
+            nodes.start as f64 * split.info.spacing[0],
+            (nodes.end - 1) as f64 * split.info.spacing[0],
+            memory::human(slab.memory_bytes() as u64)
+        );
+    }
+    let out = out.unwrap_or_else(|| cfg.output.dir.clone());
+    split.run(!quiet)?;
+    split.write_outputs(&out)?;
     eprintln!("wrote {}", out.display());
     Ok(())
 }
@@ -320,7 +368,9 @@ fn memory(args: MemoryArgs) -> Result<()> {
             .inversion
             .as_mut()
             .context("the configuration has no [inversion] section")?;
-        inversion.reconstruct |= strategy.reconstruct;
+        if strategy.reconstruct {
+            inversion.reconstruct = Some(true);
+        }
     }
     let kind = match (gradient, invert) {
         (true, _) => Kind::Gradient(strategy.strategy()?),
@@ -346,11 +396,9 @@ fn memory(args: MemoryArgs) -> Result<()> {
         )),
         Kind::Invert => {
             let inversion = cfg.inversion.as_mut().expect("checked above");
-            inversion.reconstruct = !inversion.reconstruct;
-            Some((
-                Kind::Invert,
-                format!("with reconstruct = {}", inversion.reconstruct),
-            ))
+            let other = !inversion.reconstructs(true);
+            inversion.reconstruct = Some(other);
+            Some((Kind::Invert, format!("with reconstruct = {other}")))
         }
     };
     if let Some((kind, flag)) = other {
@@ -501,10 +549,22 @@ fn placement(
     cpu: bool,
     workers: &[String],
 ) -> Result<Placement> {
+    let alone = gpu.is_none() && !cpu && workers.is_empty();
+    let rebuilds = cfg
+        .inversion
+        .as_ref()
+        .is_some_and(|i| i.reconstructs(alone));
+    if !alone {
+        eprintln!(
+            "the gradient runs {} on every worker",
+            if rebuilds {
+                "rebuild the forward wavefield from the band"
+            } else {
+                "replay checkpoints (reconstruct = true rebuilds them from the band)"
+            }
+        );
+    }
     let compute = if let Some(how) = gpu {
-        if cfg.inversion.as_ref().is_some_and(|i| i.reconstruct) {
-            eprintln!("on the GPU the gradient runs replay checkpoints instead of rebuilding");
-        }
         gpu_compute(how)?
     } else {
         Compute::Cpu
@@ -512,8 +572,12 @@ fn placement(
     let mut others = Vec::new();
     if cpu {
         // The CPU's gradient runs are held beside the GPU's.
-        let checkpoints = Kind::Gradient(Strategy::Checkpoints { every: None });
-        let both = peak + memory_of(cfg, config, checkpoints)?.peak;
+        let strategy = if rebuilds {
+            Strategy::Reconstruct { segment: None }
+        } else {
+            Strategy::Checkpoints { every: None }
+        };
+        let both = peak + memory_of(cfg, config, Kind::Gradient(strategy))?.peak;
         if let Some(free) = memory::available() {
             ensure!(
                 both <= free,
@@ -617,13 +681,20 @@ fn gradient(args: GradientArgs) -> Result<()> {
     } else {
         vec![1.0; data.len()]
     };
-    eprintln!("running forward, then the adjoint back with the forward run replayed");
+    eprintln!(
+        "running forward, then the adjoint back with the forward run {}",
+        match strategy {
+            Strategy::Checkpoints { .. } => "replayed",
+            Strategy::Reconstruct { .. } => "rebuilt from the band",
+            Strategy::Surface { .. } => "rebuilt inside the surface",
+        }
+    );
     let adjoint_source = |r: &Receivers| l2_misfit(&r.traces, &data, &weights);
     // The whole gradient, a GPU's opening too: the planner's forward runs a gradient takes
     // were measured so, from shots each opening the card afresh.
     let clock = Instant::now();
     let (run, device) = if let Some(how) = gpu {
-        let (run, device) = gradient_on_gpu(&mut sim, adjoint_source, how)?;
+        let (run, device) = gradient_on_gpu(&mut sim, adjoint_source, strategy, how)?;
         (run, Some(device))
     } else {
         (gradient_with(&mut sim, adjoint_source, strategy)?, None)
@@ -802,18 +873,19 @@ fn run_on_gpu(_: &mut Simulation, _: &Path, _: Gpu, _: bool, _: bool) -> Result<
 }
 
 /// The gradient of `sim` on this machine's GPU (`gradient --gpu`), reached as `how` says,
-/// and the GPU's name.
+/// getting the forward wavefield back as `strategy` says, and the GPU's name.
 #[cfg(unix)]
 fn gradient_on_gpu(
     sim: &mut Simulation,
     adjoint_source: impl FnOnce(&Receivers) -> Result<(f64, Vec<Vec<f32>>)>,
+    strategy: Strategy,
     how: Gpu,
 ) -> Result<(vibe_rations::gradient::Run, String)> {
     let device = open_gpu(how, fuses(false))?;
     let name = device.name();
     eprintln!("device    {name}");
     Ok((
-        vibe_rations::cuda::gradient(sim, adjoint_source, None, device)?,
+        vibe_rations::cuda::gradient_with(sim, adjoint_source, strategy, device)?,
         name,
     ))
 }
@@ -822,6 +894,7 @@ fn gradient_on_gpu(
 fn gradient_on_gpu(
     _: &mut Simulation,
     _: impl FnOnce(&Receivers) -> Result<(f64, Vec<Vec<f32>>)>,
+    _: Strategy,
     _: Gpu,
 ) -> Result<(vibe_rations::gradient::Run, String)> {
     anyhow::bail!(NOT_HERE)

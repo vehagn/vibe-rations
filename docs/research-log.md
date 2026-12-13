@@ -7527,6 +7527,502 @@ invert start.toml --out inv-out` and `vibe-rations plan --json start.toml > plan
 `settings::estimate_time` on that plan, `{"kind": "invert"}`, and a CPU profile at
 `inv-out/inversion.json`'s `mcells_per_second` (with `set_up_in_speed` true, and without).
 
+## 2026-12-10 — Gradients on a GPU rebuilt from the band
+
+**Question.** A gradient on a GPU replays checkpoints, and the segment of velocities it keeps on
+the card sets how large a model fits: whole Marmousi2 in 3D at 25 m (21.5 M padded nodes,
+1,750 steps) needs 23.2 GiB there, 17.7 GiB of it 74 copies of the velocities, against a GTX
+1080's 8. The CPU's inversions have rebuilt the forward wavefield backwards from the band
+around the layers since 2026-11-24 (45% less memory, about 16% more time). Can a card rebuild
+it too, with the CPU's rebuilt bits, and what does that leave on the card?
+
+**Design** (`gradient --gpu --reconstruct`; `[inversion] reconstruct = true` with `invert
+--gpu`, `--cpu` or `--worker`; `cuda::gradient_with`, `GpuSolver::step_back`).
+
+- *A step back on the card* is `Solver::step_back_with`'s, in its order: the moment tensors
+  withdrawn, the stress update with the kernels' sign $-1$ and the layers off, the band's
+  stresses put back, the mirror; then the forces, the velocity update, the band's velocities,
+  the mirror. The kernels already took a sign and a switch for the layers (for the adjoint),
+  and multiplying by $\pm 1$ is exact. A source is withdrawn by `inject` adding its value's
+  negative (`negate`, the spare four bytes of the kernels' arguments), as `Source::withdraw`
+  does on the CPU.
+- *The band.* Where each of a record's values is read from goes to the card once
+  (`GpuSolver::band`); `gather` saves a record and a new kernel, `place`, puts one back. The
+  records stay on the host with the checkpoints, one crossing each way a step (7.6 M values,
+  29 MiB, for whole Marmousi2), so the card holds a single copy of the velocities, those after
+  the step being taken back, where a replay holds a segment's.
+- *Segments.* The same lengths as the CPU's (`reconstruction_segment` from the same sizes):
+  the drift depends on where each segment starts from an exact checkpoint, so other lengths
+  would give other bits.
+- *Where it applies.* `[inversion] reconstruct` became optional: left out, an inversion alone
+  on the CPU rebuilds and one on a card or spread over workers replays, as before; `true` or
+  `false` holds for every worker, and the worker protocol (version 3) carries it. The
+  Hessian's products and probes replay checkpoints whatever it says, since rebuilt products
+  were $1.4 \times 10^{-5}$ asymmetric against $1.5 \times 10^{-6}$ replayed (2026-11-27).
+
+**Results.** On the kernels run by the CPU (`cuda::Host`), the rebuilt gradient, the
+illumination, the misfit, the traces and the state rebuilt before the first step are the
+CPU's rebuilt ones bit for bit, for water over rock under a free surface, a full space at
+order 4 and a 2D grid at order 16, in one segment, in segments of 7 steps and in those that
+need least memory (`a_rebuilt_gradient_on_the_kernels_is_the_solvers_bit_for_bit`; a step
+back that left the sources' sign alone failed it). So is an inversion on the kernels with
+`reconstruct = true` against one alone on the CPU (two iterations, the gradients and models),
+and one spread over a worker process against one alone, rebuilding or replaying (`tests/cli.rs`).
+The memory plan counts what the card holds byte for byte (`Plan::gpu_reconstruct_bytes`,
+`memory.gradient.gpu_reconstruct_device` in `plan --json`):
+
+| Model | Gradient on a GPU, replayed | Rebuilt | Host, rebuilt (checkpoints + band) |
+|---|---|---|---|
+| Marmousi2 whole, 25 m | 23.2 GiB | 5.77 GiB | 6.0 + 6.2 GiB |
+
+So whole Marmousi2's gradients and inversions fit one GTX 1080, which they didn't.
+
+*On the cards* (gauss's and noether's GTX 1080s, 2026-12-13, at 05ade01). Both rebuild tests
+pass through CUDA and OpenCL on both machines, bit for bit, every case on a device with the
+CPU's arithmetic, and so do the ten other card tests. On Marmousi2's central part
+(`central.toml` against `central-true.toml`'s traces, on gauss) the gradients rebuilt on
+gauss's CPU, through CUDA and through OpenCL are the same files, and the replay's differ by
+the drift, as on the CPU:
+
+| Central part, gauss | Wall | Card, at its peak | Planned for the card |
+|---|---|---|---|
+| CPU, rebuilt | 115.2 s | – | – |
+| CUDA, rebuilt | 33.8 s | 749 MiB | 610 MiB |
+| OpenCL, rebuilt | 32.6 s | 749 MiB | 610 MiB |
+| CUDA, replayed | 27.8 s | 2,483 MiB | 2,112 MiB |
+
+So on the card the rebuild takes 1.22 times the replay's time for 0.30 times its memory,
+and 3.4 times less time than the CPU's rebuild. The card holds 137 MiB over the plan
+rebuilt and 371 MiB replayed: the driver's context and its rounding of allocations, which
+the plan can't count. Whole Marmousi2 (`whole.toml`, nine explosions, 1,750 steps) rebuilt
+through CUDA took 5 min 20 s, 5.9 times its forward run's 54.4 s, with 6,047 MiB on the card at
+its peak (planned 5,910) and 16.0 GiB on the host. The replay plans 23.2 GiB; it ran its
+forward pass for a minute, then the correlations found 4.73 GiB free where they needed
+20.13. Since then a gradient checks before its forward run steps that the adjoint run's
+fields and the correlations fit beside it, and a replay's refusal names the rebuild.
+
+**Decision.** An option, not a default, on a card and on workers (the maintainer, 2026-12-10:
+the Hessian is the main goal, the rebuild a feature): replay stays exact and the default
+there, and the Hessian's runs stay on it. Where a replay doesn't fit a card, as whole
+Marmousi2's doesn't, the rebuild does, at about a fifth more time than a replay would take.
+
+**Reproduce.** `cargo test --release --lib cuda::tests::a_rebuilt_gradient` (no card needed);
+on a card `VIBE_RATIONS_CUDA_REQUIRED=1 VIBE_RATIONS_OPENCL_REQUIRED=1` with
+`a_gpu_rebuilds_the_solvers_gradient_bit_for_bit` and
+`an_opencl_device_rebuilds_the_solvers_gradient_bit_for_bit`, run on the host from the lib's
+test binary (`cargo test --release --lib --no-run`). After `just marmousi2`: `vibe-rations run
+examples/marmousi2/central-true.toml --gpu=cuda --out out/rebuild/central-true`, then
+`vibe-rations gradient examples/marmousi2/central.toml --observed out/rebuild/central-true`
+with `--reconstruct`, `--gpu=cuda --reconstruct`, `--gpu=opencl --reconstruct` and
+`--gpu=cuda`; the same with `whole-true.toml` and `whole.toml`. The card's memory came from
+`nvidia-smi --query-gpu=memory.used -lms 200`; `vibe-rations plan <config> --json` gives
+`memory.gradient.gpu_device` and `gpu_reconstruct_device`.
+
+## 2026-12-10 — Splitting a run into slabs
+
+**Question.** Can one run be split over several GPUs or machines, each holding a part of the
+grid, and give the same results? The scope written the same day proposed slabs along $x$, each
+a solver of its own, with the halos across the cuts swapped between the half steps. Before any
+network or GPU code: does such a split, in one process on the CPU, leave every number of a
+forward run unchanged, and what must a slab carry for that?
+
+**Method.** `src/slabs.rs` and `run --slabs N`. Each slab is a solver over its nodes along $x$
+alone (`Solver::slab`), padded by the whole grid's halo, $L$ nodes, with its window of the model
+(`Model::window`) and the material made from that window and the next slab's first plane
+(`Material::of_first`). The layers along $x$ go to the outer slabs; along $y$ and $z$, and the
+sponge, every slab has the whole's at its nodes. The slabs step as rayon tasks; after the
+velocities' half step $v_x$, $v_y$ and $v_z$ are swapped across each cut, $L$ planes each way,
+and after the stresses' half $\sigma_{xx}$, $\sigma_{xy}$ and $\sigma_{xz}$: the fields each
+update differentiates along $x$. Receivers read with the whole grid's interpolation weights
+(`Sampling`, the point-weight functions moved out of the solver), each term from the slab that
+holds its value, summed in the same order (`PointOp::weigh`). Sources must lie $L$ nodes from a
+cut, where a slab's weights are the whole's; even cuts move as little as keeps them clear.
+Unit tests compare every slab with the undivided run after every step, all nine fields at its
+nodes, the stresses' halos and the layers' memory, and the traces at the end, bit for bit: a 3D
+grid of 48 × 20 × 22 with a free surface and its sponge, layers elsewhere, a model with its own
+$v_p$, $v_s$, $\rho$ at every node and a tenth of the nodes fluid, an explosion and a force on the
+surface in different slabs, receivers of $v_x$, $v_y$, $v_z$ and $p$ on two lines across every
+cut, on the nodes and between them; cut at nodes 20 and 26, at 6, 10, 38 and 42 (outer slabs
+the layers alone, one slab as wide as the halo), and not at all; and a 2D grid of 60 × 22 at
+order 12 (a halo of 6) with `surface_slope`, cut at 22, 40 and 46. Then `run --slabs` against
+`run` on four examples, file by file.
+
+**Results.** Every slab's state is the undivided run's after every step, and every trace,
+gather, time and receiver file is the same byte for byte:
+
+| Example | Grid | Slabs (cuts at nodes) | Files the same |
+|---|---|---|---|
+| `explosion-2d` | 101 × 67 | 2 (46), 3 (33, 67) | all |
+| `explosion` | 101 × 101 × 67 | 2 (46), 4 (25, 46, 75) | all |
+| `layered-2d` | 241 × 81 | 2 (116), 5 (48, 96, 144, 192) | all |
+| `layered` | 129 × 129 × 81 | 3 (43, 86) | all |
+| `loh3`, 2 s | 241 × 281 × 101 | 3 (80, 160) | all |
+
+`run.json` differs only in `slabs`, in `snapshots` (none written yet) and a warning saying so.
+Three deliberate mistakes each fail the tests at the first or second step: the material made
+without the next slab's plane, $\sigma_{xz}$'s swap replaced by $\sigma_{yz}$'s, and one halo
+plane fewer swapped. What a slab must carry:
+
+1. The next slab's first plane of the model, once, for the material's means at its last
+   plane ($\rho$'s arithmetic, $\mu$'s harmonic).
+2. All $L$ halo planes on the side a field's stencil reaches furthest: per field $2L - 1$
+   planes in all, $L$ one way and $L - 1$ the other. The prototype swaps $L$ each way, one
+   plane more than needed per field: 96 bytes per cut node each way a step at order 8,
+   against 84.
+3. The order inside a step: the sponge damps all nine fields at the end of the stresses' half,
+   velocities included, so the velocities' halo, swapped before it, is stale until the next
+   swap. Only the stress update reads it, after that swap, so nothing reads a stale value; a
+   split over machines must keep the swaps where they are.
+4. Interpolation shortens near an end of the grid, so a slab's own weights near a cut are not
+   the whole's. Receivers there read with the whole's weights, term by term; sources stay
+   $L$ nodes away. Every example has a receiver on every node along $x$, so receivers across
+   the cuts were needed from the start.
+5. Attenuation (merged into `main` on 12 Dec, after this entry was first written) adds
+   nothing to swap: each node's relaxation mechanisms are stepped from its own strain rates,
+   so their memory stays in its slab, and the shear moduli's relaxation between nodes takes
+   the next slab's first plane through the same `Material::of_first`. A unit test with $Q$
+   different at every node (the fluid nodes' bulk modulus losing alone) and every mechanism's
+   memory compared after every step, and LOH.3 cut 2 s long into three, are the undivided
+   runs' bit for bit.
+
+In one process the split is slower. On `layered.toml` without snapshots and 1 s long, the
+undivided run took 13.4 s on four threads and three slabs 19.1 s; on one thread 50.2 and
+70.1 s. The swaps took 1.25 s of the 19.1, the receivers 0.02 s. The rest is most likely the
+rows: $x$ is the fastest axis, so a slab's rows are a third as long (43 nodes, not 129), each
+with 8 halo values, and the per-row work and the padding are paid three times as often. Not
+traced further. LOH.3's three slabs, rows of 80 nodes, took 147 s against 123 s (20% more,
+four threads, with its attenuation).
+
+**Decision.** The split is exact, so the next phases can build on it: gradients and the
+Hessian's products on slabs (the adjoint is the same step, so the same swaps), snapshots
+gathered from the slabs with the whole grid's weights, sources across a cut (the receivers'
+treatment, transposed), the swaps over a network or between GPUs (pack the planes, send, unpack:
+96 bytes per cut node each way a step), and the memory plan of a split run. In 3D a cut along
+$y$ would keep the rows whole; a 2D section can only be cut along $x$ or $z$. `run --slabs` is a
+prototype; nothing else changes.
+
+**Reproduce.** `cargo test --release --lib slabs` and `cargo test --release --test cli
+run_in_slabs`; then `vibe-rations run examples/layered.toml --out a` and
+`vibe-rations run examples/layered.toml --slabs 3 --out b`, and `cmp` each file but the
+snapshots. The timings: the same with `layered.toml`'s snapshots removed and `duration = 1.0`,
+`--threads 4` and `--threads 1`. LOH.3: `examples/loh3.toml` with `duration = 2.0`, whole
+and `--slabs 3`.
+
+## 2026-12-11 — Transmission against reflection on the disk: VSP and crosswell
+
+**Question.** On the disk of "What the Hessian adds" the Hessian's one clear message was the
+coupling of $v_s$ and $\rho$: 0.59 from every side, 0.83 from the top, where it drove $\rho$'s
+cross-talk. Is that coupling a property of the target or of the survey? Put the same disk
+between wells: what do a VSP and a crosswell survey recover, how do their Hessians couple the
+parameters, and what error bars do they give, against the surface (top) and every-side surveys?
+
+**Method** (`studies/hessian_study/transmission.rs`, `just transmission <case>`; a module of
+`hessian_study`, so that the report's disk experiments stay current). The disk, background,
+grid, sources, scores and inversion of the disk entry, and the posterior of "Error bars and
+cross-talk from the Hessian" (prior smoothed over 80 m, $\sigma$ = 0.1, 384 products, read at
+30–100% noise; target within 200 m of the centre). The wells are the every-side survey's side
+lines, 550 m either side of the disk's centre. *VSP*: the top's 8 shots, receivers down the left
+well (54, every 20 m). *Crosswell*: 8 shots down the left well, receivers down the right (54). So
+both carry the top's amount of data (8 shots, 56 receivers); every side has 32 shots and 220
+receivers. Per survey: L-BFGS for 200 iterations at 20% and 2%, Hessian blocks (Gauss–Newton and
+full at the start, Gauss–Newton at the truth, 20%) at the four points of the disk entry, and the
+posterior at the start and at L-BFGS's model (20%). The top's and every side's inversions and
+posteriors are the report's (`hessian/disk-*`, `hessian/posterior-*`): the study gives them bit
+for bit (the top's L-BFGS and start posterior checked on a two-shot run; its own blocks for both
+match the report's `blocks.csv` to every printed digit). Commit d5a9333, run 10–11 Dec on gauss
+and noether: the blocks on noether's GTX 1080 (6.5–6.7 min a survey, every side 69 min), the
+rest on 3–5 CPU threads beside other jobs (L-BFGS 43–70 min, posteriors 2.1–3.1 h).
+
+**Results.** *L-BFGS after 200 iterations* ($v_p$ error, $v_s$ error, $\rho$ cross-talk; misfit
+left):
+
+| Survey | 20% | 2% |
+|---|---|---|
+| top | 0.680, 0.715, 0.473; $1.5 \times 10^{-3}$ | 0.748, 0.669, 0.152; $5.2 \times 10^{-4}$ |
+| VSP | 0.384, 0.230, 0.116; $3.8 \times 10^{-5}$ | 0.577, 0.271, 0.041; $1.8 \times 10^{-5}$ |
+| crosswell | 0.349, 0.244, 0.122; $1.2 \times 10^{-5}$ | 0.496, 0.280, 0.030; $5.4 \times 10^{-6}$ |
+| every side | 0.233, 0.150, 0.050; $2.4 \times 10^{-6}$ | 0.245, 0.179, 0.035; $4.9 \times 10^{-7}$ |
+
+With the top's amount of data, both well surveys halve its $v_p$ error, take two thirds off its
+$v_s$ error and a factor of four off its $\rho$ cross-talk at 20%; at 2% the crosswell's
+cross-talk is the smallest of all four (0.030). After iteration 100 the well surveys' $v_s$
+errors move by only 0.01–0.04 more, their $v_p$ errors by 0.06–0.18 (crosswell at 20%: 0.45 to
+0.35). The crosswell's cross-talk at 20% grows late, from 0.084 at iteration 50 to 0.122 at 200,
+as $v_p$ improves.
+
+*The Hessian's blocks* (Gauss–Newton at the disk's centre; correlations and $\rho$'s diagonal
+over $v_s$'s):
+
+| Survey | start: $v_s\rho$, $v_p\rho$, $\rho : v_s$ | truth: $v_s\rho$, $v_p\rho$, $\rho : v_s$ |
+|---|---|---|
+| top | 0.84, 0.23, 1.06 | 0.80, 0.16, 0.59 |
+| VSP | 0.58, 0.08, 0.39 | 0.63, 0.10, 0.22 |
+| crosswell | 0.09, −0.005, 0.14 | 0.14, 0.07, 0.09 |
+| every side | 0.59, 0.12, 0.42 | 0.61, 0.11, 0.22 |
+
+The crosswell all but decouples $v_s$ from $\rho$: 0.09–0.24 at the start over the four points
+(the largest 250 m right of the centre, nearer the receivers' well), against 0.52–0.72 from the
+VSP. It also sees $\rho$ least: its diagonal is a tenth of $v_s$'s. That is what transmission
+should give: a change of density with the speeds held scatters little forwards, and what it
+scatters at wide angles the wells don't record. The VSP, which records the disk's scattering
+sideways, couples like every side. In the Gauss–Newton blocks $v_p$–$v_s$ stays small
+everywhere (−0.17 to +0.02). The full
+Hessian at the start is indefinite at the disk for both well surveys: the crosswell's $v_s$ and
+$\rho$ diagonals are negative at all four points (−0.25 to −0.61 and −0.08 to −0.27, against
+Gauss–Newton's +0.15 and +0.02–0.04), the VSP's near zero or negative at the centre and right
+edge. Along the posterior's leading eigenvectors the full curvature at the start is 290 against
+Gauss–Newton's 1520 (crosswell, rank 1), −59 against 237 at rank 3; at L-BFGS's model they agree
+to three digits. Transmitted waves overlap the residual in time all the way across, so the
+second-order part is large until the model fits, as it was from every side at 20%.
+
+*The posterior* (at 30% noise; standard deviation over the prior's at the target, same-node
+correlations; at L-BFGS's model also the disk's error in standard deviations, rms over the
+target):
+
+| Survey | start: std $v_p$, $v_s$, $\rho$; corr $v_p\rho$, $v_s\rho$ | L-BFGS's model: std; error in std $v_p$, $v_s$, $\rho$ |
+|---|---|---|
+| top | 0.47, 0.44, 0.45; −0.60, −0.42 | 0.050, 0.031, 0.100; 15.6, 29.2, 5.9 |
+| VSP | 0.42, 0.094, 0.57; 0.00, −0.14 | 0.21, 0.079, 0.49; 1.9, 3.4, 0.24 |
+| crosswell | 0.30, 0.030, 0.37; 0.00, −0.20 | 0.16, 0.032, 0.33; 2.2, 7.5, 0.36 |
+| every side | 0.020, 0.011, 0.060; 0.01, 0.16 | 0.022, 0.010, 0.059; 10.1, 15.2, 0.84 |
+
+- At the start the well surveys pin $v_s$ (the crosswell's error bar 15 times narrower than the
+  top's) and leave $\rho$ the widest of the three, while the top's three are equal and traded
+  against each other. At 100% noise: VSP 0.55, 0.22, 0.79; crosswell 0.38, 0.074, 0.61.
+- Unlike the top's, the well surveys' $v_s$ and $\rho$ error bars change little between the
+  start and L-BFGS's model ($v_s$ 0.030 and 0.032 for the crosswell, against the top's 0.44 and
+  0.031), and $v_p$'s halves: the waves that cross the target don't depend on the disk sending
+  them back.
+- The disk's remaining error in standard deviations is far smaller from the wells (at 100%:
+  VSP 1.0, 1.4, 0.15; crosswell 1.3, 3.1, 0.20; top 6.6, 12.0, 2.2), but mostly because their
+  bars are wider; the disk's sharp edge still lies outside the 80 m prior, so this tests the
+  bars no better than before.
+- The predicted recovery $R a$ at 30% ranks the surveys as L-BFGS does: $v_p$ error 0.40
+  (every side), 0.54 (crosswell), 0.61 (VSP), 0.70 (top); $\rho$ cross-talk 0.074, 0.20, 0.13,
+  0.61 against L-BFGS's 0.050, 0.122, 0.116, 0.473.
+
+**Decision.** The $v_s$–$\rho$ coupling that the disk's Hessian stated is the survey's, not the
+target's: reflected and sideways-scattered waves tie the two (0.58–0.84), transmission doesn't
+(0.09–0.14). So what the Hessian says about cross-talk depends on the geometry, and it says it
+before any inversion is run, in the blocks and in the posterior's correlations. At 2%, where the
+problem is nearly linear, the crosswell leaves the least $\rho$ cross-talk of the four surveys.
+At 20% its cross-talk grows late, as $v_p$ improves, to the VSP's, which the Gauss–Newton
+coupling doesn't predict; its full Hessian is indefinite at the start. With the same amount of
+data, transmission recovers this disk's $v_p$ 1.3–2 times and its $v_s$ 2.4–3.1 times better
+than the surface survey, and density is what it sees least. Not tried: wells with a free surface
+on top, and a target off the line between the wells.
+
+**Reproduce:** `just transmission <case>` for `{vsp,crosswell}_{20_lbfgs,2_lbfgs,psf,start,final}`
+and `{top,edges}_psf` (`POSTERIOR_DEVICE=cuda` steps them on a GPU; the blocks take minutes
+there, the rest hours on CPUs); `DISK_QUICK=1` runs any of them in a minute with two shots a
+line. Cases `top_*` and `edges_*` other than the blocks repeat the report's
+`hessian/disk-*` and `hessian/posterior-*`.
+
+## 2026-12-11 — Marmousi2: long offsets over the whole section
+
+**Question.** Every Marmousi2 inversion so far recorded offsets of up to 4.5 km for 3.5 s, and
+from the start smoothed over 250 m the central part's $v_s$ update pointed away from the truth
+below 750 m. Diving waves at long offsets carry the long wavelengths a smooth start lacks
+[@virieux2009]. Does a survey that records to 16 km for 7 s change that? Or, as checks before
+the runs suggested, does the 250 m start already hold those long wavelengths, so that long
+offsets matter only from a cruder start?
+
+**Method** (`examples/marmousi2/long-offset{-true,,-near,-far,-1km-near,-1km-far-first}.toml`,
+`studies/marmousi2_study.rs` `long_offset_by_region`). The whole 17 km section at 25 m (681 ×
+41 × 141 nodes, 2.5D as `whole.toml`), nine explosions every 2 km at 50 m, 641 receivers every
+25 m from 0.5 to 16.5 km on the seafloor's first solid nodes (475 m), $v_x$ and $v_z$, 7 s at
+2 ms. Twenty L-BFGS iterations of plain L2 for $v_p$ and $v_s$, the top 500 m fixed, density
+the truth's, checkpoints replayed (`reconstruct = false`). Variants differ only in the mute or
+the start:
+
+- *all* (`long-offset`): every offset, from the 250 m start;
+- *near*: the first 4.5 km, the 6 km parts' longest offset (a mute after the line
+  $t = (|x| - 4500)/50$ m/s, so whole traces by offset, tapered over 350 m);
+- *far*: only what lies beyond about 4.9 km (the same line, kept before it);
+- *1 km near*: the first 4.5 km from a start smoothed over 1 km (`25m-smooth1000`, `extrude
+  --smooth 1000`; not in `convert.sh`, which two report experiments depend on);
+- *1 km far first*: from that start, ten iterations far only, then ten with every offset.
+
+Checks made before the runs (cloud, 9 Dec): ray paths on the true section turn at 475–650 m up
+to 4 km offset, at about 2.2 km from 6 km and at 3 km at 16 km, so no wave in a 3.5 s record
+turns below about 1.5 km; offsets beyond 5 km hold about 1% of the balanced L2 misfit and the
+250 m start predicts their first arrivals within 0.01–0.09 s, where the 1 km start lags
+0.17–0.43 s. The truth was made on noether's GTX 1080 (`run --shots --gpu`, 5 min); every
+inversion ran from gauss's GTX 1080 with noether's GTX 1080 as `--worker` (7877 of 8192 MiB on
+each card; a gradient 148–154 s a shot on either; about 15 min an iteration, 5.3 h a run).
+noether can't drive `invert --gpu` itself: its host check takes the CPU plan's 16.4 GiB peak
+against noether's 15.6 GiB, where the GPU path holds about 9 GiB (a fix for `src/main.rs`).
+Scored by depth band against each variant's own start, over the whole section and its
+western (0–6 km), central (6–12 km) and eastern (12–17 km) parts, after 5, 10, 15 and 20
+iterations.
+
+**Results.** Misfit left after 20 iterations (each of its own misfit): all 62.9%, near 61.4%,
+far 66.9%, 1 km near 80.4%. 1 km far first: 87.9% of the far misfit after its ten far iterations,
+then 92.8% of every offset's misfit after the ten with every offset (5.375 to 4.987).
+
+Error ratio and cosine over the whole section after 20 iterations:
+
+| variant | | 500–750 m | 750–1000 | 1000–1500 | 1500–2500 | 2500–3125 |
+|---|---|---|---|---|---|---|
+| all | $v_p$ | 0.919 +0.40 | 1.001 +0.13 | 1.021 −0.09 | 1.014 −0.19 | 1.011 −0.20 |
+| | $v_s$ | 1.036 +0.11 | 1.114 −0.19 | 1.147 −0.24 | 1.133 −0.45 | 1.089 −0.33 |
+| near | $v_p$ | 0.921 +0.40 | 1.004 +0.13 | 1.023 −0.09 | 1.015 −0.19 | 1.012 −0.20 |
+| | $v_s$ | 1.038 +0.11 | 1.121 −0.19 | 1.158 −0.24 | 1.142 −0.44 | 1.095 −0.32 |
+| far | $v_p$ | 0.986 +0.25 | 1.045 +0.15 | 1.006 +0.10 | 1.009 −0.01 | 1.034 −0.06 |
+| | $v_s$ | 1.007 +0.10 | 1.029 −0.25 | 1.015 −0.04 | 1.014 −0.12 | 1.016 −0.07 |
+| 1 km near | $v_p$ | 0.910 +0.46 | 0.943 +0.57 | 0.994 +0.14 | 1.001 −0.01 | 0.998 +0.14 |
+| | $v_s$ | 0.930 +0.42 | 1.002 +0.06 | 1.003 +0.04 | 1.009 −0.03 | 1.000 +0.03 |
+| 1 km far first, it 10 | $v_p$ | 1.062 −0.41 | 1.054 −0.78 | 1.056 −0.77 | 1.015 −0.22 | 1.066 −0.47 |
+| | $v_s$ | 1.042 −0.49 | 0.980 +0.54 | 1.014 −0.25 | 1.009 −0.12 | 0.996 +0.10 |
+| 1 km far first | $v_p$ | 1.032 −0.13 | 1.037 −0.67 | 1.055 −0.75 | 1.015 −0.22 | 1.065 −0.47 |
+| | $v_s$ | 1.016 −0.13 | 0.978 +0.41 | 1.014 −0.21 | 1.010 −0.12 | 0.996 +0.10 |
+
+- From the 250 m start, near and all end within 0.01 of each other in every band and part:
+  the far offsets change nothing. $v_p$ improves only at 500–750 m (central 0.839), and $v_s$
+  moves away from the truth below 750 m in every part, as on the 6 km parts with plain L2.
+- Far alone moves both speeds by 5% or less over the whole section, but makes the west's
+  $v_p$ worse just under the seafloor (1.449 at 500–750 m, 1.257 at 750–1000 m).
+- The 1 km pair is scored against its own start, smoothed over 1 km. With the near offsets alone
+  $v_p$ improves down to 1 km and $v_s$ down to 750 m, with positive cosines in every part (west $v_p$ 0.857 and
+  0.915 at 500–750 and 750–1000 m; the west's $v_s$ at 750–1000 m is the one exception, 1.034
+  −0.31), and nothing below 1 km moves by more than 1%. The misfit falls more slowly than from
+  the 250 m start (80.4% against 61.4%) and is still falling 0.8–0.9% an iteration at 20.
+- Far first from the same start turns $v_p$'s update away from the truth at every depth after
+  ten iterations, in every part (cosines −0.22 to −0.78 over the whole section, errors up
+  1.5–6.6%). Ten iterations with every offset then lower every offset's misfit by only 7.2% and
+  leave $v_p$ worse than the start in every band over the whole section (1.015–1.065); only the
+  east's top band ends better (0.986). $v_s$ moves little either way
+  (0.978–1.016). The far arrivals' lag (0.17–0.43 s, see the checks) reaches half the 1.2 Hz
+  wavelet's period of 0.83 s, so L2 most likely fits them to the wrong cycle.
+
+**Decision.** At 1.2 Hz with L2, long offsets don't pay on this section: from the 250 m start
+they add nothing that the near offsets don't, and from the 1 km start they are fitted a cycle
+off and spoil the near offsets' work. The Marmousi2 studies keep the 4.5 km survey of the 6 km
+parts. Using long offsets would need lower frequencies or a misfit of time shifts, run first;
+neither has been tried. The `invert --gpu` host check (CPU plan's peak) is still to fix. In the
+report: `sec:benchmarks:long-offset`.
+
+**Reproduce:** `vibe-rations run --shots --gpu examples/marmousi2/long-offset-true.toml`, then
+`vibe-rations invert --gpu <variant>.toml --out out/marmousi2/<variant>` for each (keep
+`it5/`, `it10/`, `it15/` copies beside the result for the scores by iteration), then `just
+marmousi2-study long_offset_by_region`. The 1 km start: `vibe-rations extrude <segy> --input-spacing
+1.25 --speed-scale 1000 --rho-scale 1000 --spacing 25 --smooth 1000` into
+`examples/marmousi2/25m-smooth1000`.
+
+## 2026-12-11 — Newton's steps after L-BFGS's on the disk
+
+**Question.** Can steps on the exact Hessian, taken from where L-BFGS has got to, take the
+parameters apart that L-BFGS leaves tangled? The idea (Vegard's, 2026-12-08): invert with
+L-BFGS first, then fine-tune or probe with the full Hessian, and see whether $\rho$'s cross-talk
+comes apart from $v_s$.
+
+**Method** (`studies/hessian_study/disk_probe.rs`, `just hessian-probe <case>`, 88527a9). The
+disk of the 2026-12-01 entry at 20%, seen from the top (8 shots), where 200 iterations of
+L-BFGS left $\rho$'s cross-talk at 0.47, and from every side (32 shots), where they left it at
+0.050. Each case runs those 200 iterations again (checked against the report's
+`top_20_lbfgs.csv` or `edges_20_lbfgs.csv` at every iteration; all matched), then spends about
+480 gradient runs more in one of three ways: truncated full Newton or truncated Gauss–Newton
+(`Inversion::newton_iterate`: preconditioned conjugate gradients, at most 20 products a step to
+a relative residual of 0.01), or more L-BFGS as the control. Work is counted in gradient runs
+over the shots from the disk's measured costs (a forward run 0.25, a Gauss–Newton product 1.70,
+a full one 2.88). Besides the earlier scores: the cosines of $\rho$'s change with $v_p$'s and
+$v_s$'s errors, which are large where $\rho$ took up what the other missed, and the 3 × 3
+blocks (Gauss–Newton and full) between bumps of the three parameters at four points, at
+L-BFGS's model and at each case's last. The study copies the disk's set-up so that
+`studies/hessian_disk.rs`, which the report's experiments depend on, stays as it was. Run
+niced on one to five threads of gauss and noether beside the report's reruns (8–11 December);
+the top's L-BFGS control ran on both machines and came out the same bit for bit. Gauss–Newton
+from every side was left out once the top showed it takes full Newton's steps.
+
+**Results.** *From the top, at the same work* (misfit relative to the start's):
+
+| After L-BFGS's 200 iterations | Work | Misfit | $v_p$ error | $v_s$ error | $\rho$ cross-talk |
+|---|---|---|---|---|---|
+| (the starting point) | 251 | $1.54 \times 10^{-3}$ | 0.680 | 0.715 | 0.473 |
+| Gauss–Newton, 14 steps | 745 | $8.16 \times 10^{-4}$ | 0.638 | 0.681 | 0.440 |
+| full Newton, 9 steps | 781 | $9.49 \times 10^{-4}$ | 0.651 | 0.692 | 0.449 |
+| L-BFGS, 382 iterations more | 732 | $1.61 \times 10^{-4}$ | 0.518 | 0.560 | 0.333 |
+| Gauss–Newton, 2 steps of 100 products | 594 | $5.46 \times 10^{-4}$ | 0.587 | 0.640 | 0.408 |
+| L-BFGS at the same work | 594 | $2.58 \times 10^{-4}$ | 0.541 | 0.590 | 0.364 |
+
+L-BFGS wins on every score. It reaches Gauss–Newton's final scores at 310–373 gradient runs
+and full Newton's at 292–339: the curvature steps' 490–530 runs bought what L-BFGS gets from
+40–120. Solved harder, with 100 products a step, Gauss–Newton does much better than with 20,
+but L-BFGS still reaches its scores at 425–451 runs: its 343 runs bought what L-BFGS gets
+from 174–199.
+
+*Full Newton is Gauss–Newton here.* Step for step the two agree to three or four digits in the
+misfit and every score (after 9 steps $9.488 \times 10^{-4}$ against $9.495 \times 10^{-4}$, $\rho$
+0.4486 against 0.4486). At L-BFGS's model the full and Gauss–Newton blocks agree to three
+decimals (the largest difference $4 \times 10^{-4}$ of $\sqrt{H_{aa}H_{bb}}$; $1.7 \times
+10^{-3}$ at the last models). The residual is small enough that the second-order part is
+negligible, so a full product only costs 1.7 times as much. No inner solve met negative
+curvature.
+
+*Twenty products are too few.* Every 20-product solve used all 20 and ended with a relative
+residual of 0.70–1.16, alternating step by step. The Rayleigh quotients of the conjugate
+gradients' directions run from 19–31 for the first to 0.6–1.0 for the last ten, still
+falling: 20 products reach the Hessian's strong directions only. The steps are right but
+short: their quadratic model predicts the misfit's fall to three or four digits. With 100
+products the quotients fall to 0.11–0.13 (a spread of 144–173 against 32–53) and are still
+falling at the hundredth: the system is worse conditioned than 20 products show. The first
+100-product step still ended at a residual of 1.05, and its quadratic model promised twice
+the fall that came ($-3.1 \times 10^{-3}$ against $-1.5 \times 10^{-3}$, the step taken whole);
+the second converged to 0.077 and promised $-2.5 \times 10^{-3}$ against $-2.2 \times
+10^{-3}$.
+
+*The coupling doesn't move.* At L-BFGS's model the blocks give $v_s$–$\rho$ correlations of
+0.77–0.84 and $v_p$–$\rho$ of 0.17–0.25 at the four points; after Gauss–Newton with 20 or
+100 products, full Newton or 382 more iterations of L-BFGS they are the same within 0.03 (at
+the start, from the top, 0.83 and 0.23). The coupling belongs to the survey, not to the
+model. $\rho$'s cross-talk falls slowly with every method, and per gradient run more slowly
+with a properly solved Gauss–Newton system than with L-BFGS (0.473 to 0.408 in 343 runs,
+against 0.364 for L-BFGS in the same). What is left lines up with $v_p$'s error (cosine
+−0.23 to −0.27) and is nearly orthogonal to $v_s$'s (−0.07 to +0.01), whichever method.
+
+*From every side* the same holds, closer run:
+
+| After L-BFGS's 200 iterations | Work | Misfit | $v_p$ error | $v_s$ error | $\rho$ cross-talk |
+|---|---|---|---|---|---|
+| (the starting point) | 253 | $2.40 \times 10^{-6}$ | 0.233 | 0.150 | 0.0505 |
+| full Newton, 9 steps | 782 | $9.79 \times 10^{-7}$ | 0.219 | 0.143 | 0.0436 |
+| L-BFGS, 380 iterations more | 733 | $2.20 \times 10^{-7}$ | 0.188 | 0.129 | 0.0435 |
+
+Newton is behind on the misfit (4.4 times L-BFGS's at the end), $v_p$ and $v_s$ all the way;
+L-BFGS reaches its final misfit at 371 runs, $v_p$ at 328 and $v_s$ at 376. On $\rho$ alone
+Newton leads until about 550 runs, by 0.0015 at most (0.0457 against 0.0471 at 429), and then
+the two are level. Here too the full and Gauss–Newton blocks agree to three decimals, every
+solve used all 20 products (residuals 0.45–1.64), the quotients reach 0.009–0.04 (spreads of
+35–236), and no direction had negative curvature. The coupling is weaker than from the top
+and just as fixed: $v_s$–$\rho$ 0.58–0.61 and $v_p$–$\rho$ 0.09–0.12 at L-BFGS's 200th model,
+after Newton and after 580 iterations of L-BFGS (0.59 at the start). L-BFGS's $\rho$ is not
+monotonic: it fell to 0.041 by iteration 100–120, rose to 0.050 by 200, and ends at 0.043.
+What is left lines up with $v_p$'s error, here with the opposite sign to the top's (cosine
++0.28 at 200, +0.36 after Newton, +0.39 after L-BFGS), and less and less with $v_s$'s
+(−0.19 to −0.16 and −0.04).
+
+**Decision.** A negative result, and a clear one: from L-BFGS's model the Hessian's steps
+don't take $\rho$ apart from $v_s$ any better than more L-BFGS does, from the top or from every
+side, and they cost one and a half to thirteen times as much for the same gain. The
+second-order part adds nothing there, since the residual is already small. The Gauss–Newton
+system is too ill-conditioned for a short solve to reach the weak directions where $v_s$ and
+$\rho$ trade off; a long solve reaches further, but each product costs 1.7 gradient runs to
+an L-BFGS iteration's 1.3, and conjugate gradients start afresh every step where L-BFGS keeps
+its pairs. The trade-off itself, $v_s$–$\rho$ at about 0.8 from the top and 0.6 from every
+side, is the survey's: the blocks give the same numbers at the start, at L-BFGS's model and
+after every continuation, so no optimiser removes it. What the Hessian does here is measure
+it (the blocks, and the posterior of 2026-12-02), not undo it. It stays a probe in this work,
+not an optimiser.
+
+**Reproduce:** `just hessian-probe <case>` for `top_20_newton`, `top_20_gn`, `top_20_lbfgs`,
+`edges_20_newton` and `edges_20_lbfgs`, and `PROBE_PRODUCTS=100 PROBE_WORK=300 just
+hessian-probe top_20_gn` for the long solves (in its own directory, as it writes where
+`top_20_gn` does). Here they took 8–17 hours each from the top and 45 hours for Newton from
+every side, on one or two niced threads of a busy gauss or noether, and 7 hours for the edges'
+control on five; a top case should take one to two hours on an idle gauss. With
+`PROBE_CHECK=report/data/hessian/disk-top/top_20_lbfgs.csv` (or `disk-edges/edges_20_lbfgs.csv`)
+each checks its first 200 iterations against the report's.
+
 ## Open questions
 
 - **A test that discriminates the misfits.** The slow start (2026-11-21) left the deep model

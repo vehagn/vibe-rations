@@ -1176,7 +1176,7 @@ fn gauss_newton_products_against_born() {
     let j = jacobian(&s, None);
     println!("J in {:.0} s", t.elapsed().as_secs_f64());
     let mut settings = s.cfg.inversion.clone().unwrap();
-    settings.reconstruct = false;
+    settings.reconstruct = Some(false);
     let observed = s.record(&s.start);
     let inv = Inversion::new(
         &s.cfg,

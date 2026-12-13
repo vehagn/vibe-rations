@@ -63,7 +63,8 @@ impl Worker {
     }
 
     /// The gradient run of `config` in `model`, the adjoint source made from its traces by
-    /// `adjoint_source`. Another process replays checkpoints whatever `strategy` says.
+    /// `adjoint_source`, getting the forward wavefield back as `strategy` says (replaying
+    /// checkpoints or rebuilding from the band; a GPU and another process do either).
     pub fn gradient(
         &self,
         config: &Config,
@@ -76,7 +77,9 @@ impl Worker {
             Worker::Here(compute) => {
                 gradient_here(*compute, config, model, adjoint_source, strategy)
             }
-            Worker::Process(remote) => remote.gradient(config, model, generation, adjoint_source),
+            Worker::Process(remote) => {
+                remote.gradient(config, model, generation, adjoint_source, strategy)
+            }
         }
     }
 
@@ -124,7 +127,9 @@ fn gradient_here(
     let run = match compute {
         Compute::Cpu => gradient_with(&mut sim, adjoint_source, strategy)?,
         #[cfg(unix)]
-        Compute::Device(open) => crate::cuda::gradient(&mut sim, adjoint_source, None, open()?)?,
+        Compute::Device(open) => {
+            crate::cuda::gradient_with(&mut sim, adjoint_source, strategy, open()?)?
+        }
     };
     Ok(ShotGradient {
         misfit: run.misfit,
@@ -416,7 +421,8 @@ mod tag {
     pub const MODEL: u8 = b'M';
     /// Inversion → worker: a forward run of the configuration that follows.
     pub const FORWARD: u8 = b'F';
-    /// Inversion → worker: a gradient run of the configuration that follows.
+    /// Inversion → worker: a gradient run of the configuration that follows, the forward
+    /// wavefield got back as the two numbers after it say ([`super::put_strategy`]).
     pub const GRADIENT: u8 = b'G';
     /// Worker → inversion: a forward run's traces.
     pub const TRACES: u8 = b'T';
@@ -433,7 +439,33 @@ mod tag {
 }
 
 /// Changes with the messages, so that a worker built from other code refuses to start.
-const PROTOCOL: u64 = 2;
+const PROTOCOL: u64 = 3;
+
+/// Sends how a gradient run gets the forward wavefield back: 0 to replay checkpoints, 1 to
+/// rebuild from the band, then the interval or segment asked for, 0 for the default.
+fn put_strategy<R: Read, W: Write>(wire: &mut Wire<R, W>, strategy: Strategy) -> Result<()> {
+    let (kind, steps) = match strategy {
+        Strategy::Checkpoints { every } => (0, every),
+        Strategy::Reconstruct { segment } => (1, segment),
+        Strategy::Surface { .. } => bail!("a worker doesn't rebuild inside a surface"),
+    };
+    wire.put_u64(kind)?;
+    wire.put_u64(steps.map_or(0, |n| n as u64))
+}
+
+/// Reads what [`put_strategy`] sent.
+fn strategy<R: Read, W: Write>(wire: &mut Wire<R, W>) -> Result<Strategy> {
+    let kind = wire.u64()?;
+    let steps = match wire.u64()? {
+        0 => None,
+        n => Some(usize::try_from(n)?),
+    };
+    Ok(match kind {
+        0 => Strategy::Checkpoints { every: steps },
+        1 => Strategy::Reconstruct { segment: steps },
+        k => bail!("{k} isn't a way to get a forward wavefield back"),
+    })
+}
 
 struct Wire<R: Read, W: Write> {
     input: R,
@@ -624,11 +656,13 @@ impl Remote {
         model: &Model,
         generation: u64,
         adjoint_source: impl FnOnce(&[Vec<f32>]) -> Result<Residuals>,
+        strategy: Strategy,
     ) -> Result<ShotGradient> {
         self.talk(|c| {
             c.send_model(model, generation)?;
             c.wire.put_tag(tag::GRADIENT)?;
             c.wire.put_text(&config.to_toml()?)?;
+            put_strategy(&mut c.wire, strategy)?;
             c.wire.flush()?;
             if let Err(e) = c.wire.expect(tag::TRACES)? {
                 return Ok(Err(e));
@@ -749,6 +783,10 @@ pub fn serve(input: impl Read, output: impl Write, compute: Compute, about: &str
             tag::MODEL => arrays = Some([wire.f32s()?, wire.f32s()?, wire.f32s()?]),
             tag::FORWARD | tag::GRADIENT => {
                 let text = wire.text()?;
+                let how = match t {
+                    tag::GRADIENT => strategy(&mut wire)?,
+                    _ => Strategy::default(),
+                };
                 let set_up = Config::from_toml(&text).and_then(|config| {
                     let grid = Simulation::grid(&config)?;
                     if let Some([vp, ..]) = &arrays {
@@ -808,8 +846,7 @@ pub fn serve(input: impl Read, output: impl Write, compute: Compute, about: &str
                         }
                     }
                 };
-                let run =
-                    gradient_here(compute, &config, model, adjoint_source, Strategy::default());
+                let run = gradient_here(compute, &config, model, adjoint_source, how);
                 ensure!(!cut, "the inversion sent something out of turn");
                 match run {
                     Ok(run) => {

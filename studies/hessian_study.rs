@@ -16,6 +16,10 @@
 //!   random residuals: with independent signs z, E[(Jᵀ√W z)²] = diag(JᵀWJ). Checked against the
 //!   exact diagonal at the bump's centre, and set beside the source-side illumination the
 //!   inversion divides by, depth by depth.
+//!
+//! `disk_probe` (`studies/hessian_study/disk_probe.rs`, `just hessian-probe <case>`): truncated
+//! Newton steps after L-BFGS's on the disk of `studies/hessian_disk.rs`, against more L-BFGS
+//! at the same work, to see whether ρ's cross-talk comes apart.
 
 use std::path::Path;
 use std::time::Instant;
@@ -26,6 +30,12 @@ use vibe_rations::grid::Grid;
 use vibe_rations::inversion::{Compute, Inversion, Observed};
 use vibe_rations::model::Model;
 use vibe_rations::simulation::Simulation;
+
+/// Transmission against reflection on `hessian_disk`'s disk: surface, VSP and crosswell
+/// surveys, inverted and set beside their Hessians' blocks and posteriors
+/// (`studies/hessian_study/transmission.rs`, `just transmission <case>`).
+#[path = "hessian_study/transmission.rs"]
+mod transmission;
 
 /// Where the bumps sit: the centre of `inversion_study`'s sphere, 85 m below the sources.
 const CENTRE: [f64; 3] = [175.0, 155.0, 115.0];
@@ -465,3 +475,6 @@ fn gauss_newton_diagonal() {
     vibe_rations::npy::write(&out.join("illumination.npy"), &shape, &v).unwrap();
     println!("{:.0} s", t0.elapsed().as_secs_f64());
 }
+
+#[path = "hessian_study/disk_probe.rs"]
+mod disk_probe;

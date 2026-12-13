@@ -27,8 +27,10 @@ opens a shell there instead.
 | `just drift` | How far the rebuilt forward wavefield drifts, from the band (`gradient --reconstruct`) and inside a surface (`--surface`) | ~20 min |
 | `just gradient-accuracy [name]` | The solver's gradients against the exact kernels of a homogeneous full space | ~40 min |
 | `just hessian-disk <name>` | What the Hessian adds on a 2D disk: L-BFGS against truncated Gauss–Newton and Newton, Hessian columns, shots on all sides or the top, into `out/hessian-disk` | minutes to hours a case |
+| `just hessian-probe <name>` | Newton's steps after 200 of L-BFGS's on the same disk, against more L-BFGS at the same work: does ρ's cross-talk come apart? Into `out/hessian-probe` | hours a case |
 | `just hessian-posterior <name>` | Error bars and cross-talk on the same disk from a low-rank Hessian: the linearised posterior at the start and at L-BFGS's model, into `out/hessian-posterior` | hours a case |
 | `just hessian-matrix <name>` | One case of the Hessian matrix along a column (the SEG 2018 poster's survey and its trials), into `out/hessian-matrix` | seconds to minutes (3D: 46 min) |
+| `just transmission <name>` | Transmission against reflection on the same disk: surface, VSP and crosswell surveys, inverted, with their Hessians' blocks and posteriors, into `out/transmission` | minutes to hours a case |
 | `just lint` | The pinned versions agreeing across files, the rustfmt check, and clippy with `-D warnings` | |
 | `just ci` | `lint` then `test`: what must pass before every commit | |
 | `just fmt` | Format the code | |
@@ -68,7 +70,7 @@ Task guides in `.claude/skills/*/SKILL.md`; any agent can read them:
 
 ```
 src/
-  main.rs        the CLI: run [--remote | --shots | --gpu[=cuda|opencl]] [--fma] | plan | check | memory | gradient [--gpu] | invert [--gpu [--cpu]] [--worker CMD] | worker [--gpu] | extrude | serve | remote; gpus (hidden: how serve asks a driver)
+  main.rs        the CLI: run [--remote | --shots | --gpu[=cuda|opencl] | --slabs N] [--fma] | plan | check | memory | gradient [--gpu] | invert [--gpu [--cpu]] [--worker CMD] | worker [--gpu] | extrude | serve | remote; gpus (hidden: how serve asks a driver)
   cli.rs         its arguments (clap's Cli), in the library so the page's commands are
                  checked against the real parser
   adjoint.rs     the adjoint run: residuals back through the forward solver, reversed
@@ -105,8 +107,9 @@ src/
                  `VIBE_RATIONS_SIMD=fma`); the loops' Arithmetic (Separate, Fused)
   cuda.rs        the time step on a GPU (`run --gpu`): a solver's state on a Device, stepped
                  by cuda/kernels.cu (one source for CUDA C and OpenCL C, compiled at run
-                 time); cuda/replay.rs the checkpointed gradient there (`gradient --gpu`,
-                 `invert --gpu`); cuda/hessian.rs the Born run, the Hessian's products and
+                 time); cuda/replay.rs the gradient there, replayed from checkpoints or
+                 rebuilt from the band (`gradient --gpu [--reconstruct]`, `invert --gpu`);
+                 cuda/hessian.rs the Born run, the Hessian's products and
                  its entries between nodes there; cuda/driver.rs finds NVIDIA's driver and NVRTC with the
                  system's loader, cuda/opencl.rs any GPU's OpenCL driver, cuda/host.rs and
                  host.c run
@@ -141,6 +144,8 @@ src/
                  the server share it)
   snapshot.rs    sections and volumes during a run
   simulation.rs  a run set up from a configuration; outputs
+  slabs.rs       a run split along x into slabs, a solver each, their halos swapped between
+                 the half steps (`run --slabs`; a prototype of splitting a model over machines)
   speed.rs       how fast a run went (Speed: its stepping's time and Mcell/s, as a machine
                  profile counts them), which run.json, gradient.json and inversion.json
                  record (a gradient as gradient_runs forward runs); no clock in
@@ -236,8 +241,9 @@ studies/         the studies: ignored tests that run experiments when asked by n
                  shares and band-limited, against finer grids (ignored; `just staircase`)
   inversion_study.rs  misfits, stages and preconditioning on small surveys (ignored; `just study`)
   marmousi2_study.rs  inverting Marmousi2's central and western parts: misfits, mutes, the
-                 slow-wave phase check, layer stripping, the true top (ignored; `just
-                 marmousi2-study <name>`; needs `just marmousi2`)
+                 slow-wave phase check, layer stripping, the true top, and the whole section's
+                 long-offset survey (`examples/marmousi2/long-offset*.toml`) scored by part
+                 (ignored; `just marmousi2-study <name>`; needs `just marmousi2`)
   reconstruction.rs  the rebuilt wavefield's drift, from the band and inside a surface
                  (ignored; `just drift`)
   gradient_accuracy.rs  gradients against the exact kernels (studies ignored; `just
@@ -249,7 +255,11 @@ studies/         the studies: ignored tests that run experiments when asked by n
                  against the von Neumann relation, the stability limit, energy in a closed
                  box, the layers by width (ignored; `just verification [name]`)
   hessian_study.rs  the Hessian probed on the sphere survey: point-spread functions from
-                 differences of the gradient, the Gauss–Newton diagonal from random probes (ignored)
+                 differences of the gradient, the Gauss–Newton diagonal from random probes
+                 (ignored); and `hessian_study/disk_probe.rs`, truncated Newton after 200
+                 iterations of L-BFGS on `hessian_disk`'s disk against more L-BFGS at the same
+                 work (ignored; `just hessian-probe <name>`), kept out of `hessian_disk.rs` so
+                 the report's disk experiments stay current
   hessian_matrix.rs  the Hessian matrix along a column under the source, after the SEG 2018
                  poster: exact blocks against closed forms, the misfit's own curvature, and
                  trials of what is numerical (ignored; `just hessian-matrix <name>`); the
@@ -257,7 +267,10 @@ studies/         the studies: ignored tests that run experiments when asked by n
                  writing where `VIBE_RATIONS_REPORT_RAW` points
   hessian_disk.rs  what the Hessian adds on a disk: L-BFGS against truncated Gauss–Newton and
                  full Newton (`Inversion::newton_iterate`), Hessian columns and parameter
-                 coupling, shots on all four sides or the top alone (ignored; `just hessian-disk`)
+                 coupling, shots on all four sides or the top alone (ignored; `just hessian-disk`);
+                 `hessian_study/transmission.rs` (a module of `hessian_study`, so that the
+                 report's disk experiments stay current) puts the same disk between wells:
+                 surface, VSP and crosswell surveys (ignored; `just transmission <name>`)
   hessian_posterior.rs  error bars and cross-talk on the same disk: the linearised posterior
                  from a randomised low-rank Gauss–Newton Hessian (Nyström) under a smooth
                  prior, at the start and at L-BFGS's model (ignored; `just hessian-posterior`);
@@ -330,6 +343,63 @@ vendor/tiny_http/  the server's HTTP library, its pool's lost wake-ups fixed and
 
 Decisions and lessons, newest first. Add to them when you learn something the code
 doesn't show.
+
+- **Gradients on a GPU rebuilt from the band** (`gradient --gpu --reconstruct`; `[inversion]
+  reconstruct = true` with `invert --gpu`, `--cpu` or `--worker`; `cuda::gradient_with`,
+  `GpuSolver::step_back`, `rebuild` in `cuda/replay.rs`; the log's "Gradients on a GPU rebuilt
+  from the band", 2026-12-10). The CPU's rebuild on the card, its rebuilt gradient bit for bit.
+  Things that matter: (1) **the same segments as the CPU's** (`reconstruction_segment` from the
+  same sizes): the drift depends on where each segment starts from an exact checkpoint.
+  (2) `GpuSolver::step_back` is `Solver::step_back_with` in its order, the kernels' `sign` -1
+  and `layers` 0, the sources withdrawn by `inject` with `negate` (once the spare `pad` of
+  `Args`), the band put back by the `place` kernel (stresses, then velocities) and saved by
+  `gather`, through a `DeviceBand` of where each value is read from. When `step_back_with`,
+  `Band` or a step's order changes, it must follow
+  (`a_rebuilt_gradient_on_the_kernels_is_the_solvers_bit_for_bit` catches a miss without a
+  GPU; a withdrawal with the wrong sign failed it). (3) The band's records stay on the host
+  with the checkpoints, a record crossing each way a step (29 MiB for whole Marmousi2,
+  synchronous), so the card holds one copy of the velocities where a replay holds a
+  segment's: whole Marmousi2 at 25 m 5.77 GiB against 23.2 (`Plan::gpu_reconstruct_bytes`,
+  `plan --json`'s `memory.gradient.gpu_reconstruct_device`, checked byte for byte against
+  `cuda::Counting`). **On the cards** (gauss's and noether's GTX 1080s, 2026-12-13): the
+  tests pass through CUDA and OpenCL; Marmousi2's central gradient rebuilt on gauss's CPU,
+  through CUDA and through OpenCL is the same files; the rebuild takes 1.22 times the
+  replay's time (33.8 against 27.8 s) for 0.30 times its card memory, and whole Marmousi2's
+  took 5 min 20 s with 6.0 GiB on the card, which holds about 137 MiB over the plan (the
+  driver's context). A replay too large for the card once ran its forward pass for a minute
+  before the correlations refused it; `room_after_forward` now refuses it before it steps
+  and names the rebuild (`a_gradient_too_large_for_the_card_is_refused_before_it_steps`). (4) **`[inversion] reconstruct` is an
+  `Option`**: left out, an inversion alone on the CPU rebuilds and one on a card or spread
+  over workers replays (`InversionConfig::reconstructs`); `true` or `false` holds for every
+  worker, and the worker protocol (version 3) sends the strategy with each gradient job.
+  (5) The Hessian's products and probes replay checkpoints whatever it says (their symmetry,
+  below), a GPU doesn't rebuild inside a surface, and a model that attenuates is refused, as
+  every gradient is (a step back has no mechanisms' memory to undo). The page's Plan tab
+  still takes a GPU's gradients and inversions as replayed (`web/src/settings.rs`).
+
+- **A run split into slabs** (`src/slabs.rs`, `run --slabs N`; the log's "Splitting a run
+  into slabs", 2026-12-10). The first step to splitting one model over GPUs or machines: slabs
+  along x, each a `Solver::slab` over its nodes alone, stepped as threads of one process, the
+  undivided run's state after every step and its traces bit for bit (unit tests in
+  `slabs.rs`, `run_in_slabs_writes_what_run_writes`). What keeps it so: (1) after the
+  velocities' half `step_velocity_with` the slabs swap vx, vy, vz, after the stresses'
+  `step_stress_with` σxx, σxy, σxz, L planes each way: the fields each update differentiates
+  along x. **When an update gains an x-derivative of another field, or a pass between the
+  halves reads across a cut, the swaps must follow**; the tests catch a miss at the first
+  step. (2) The sponge damps the velocities after their swap, so their halo is stale until the
+  next one, which comes before anything reads it. (3) A slab's material comes from its window
+  and the next slab's first plane (`Material::of_first`); the layers' profiles and the
+  sponge's factors depend only on the depth into a layer, so a slab's are the whole's. (4)
+  Interpolation shortens near a grid's end, so near a cut a slab's own weights aren't the
+  whole's: receivers read with the whole grid's (`Sampling`, which holds the point-weight
+  functions the solver delegates to), each term from its slab (`PointOp::weigh`); sources
+  must lie L nodes from a cut, and the cuts move to keep them so. (5) Attenuation's
+  mechanisms are stepped node by node, so their memory needs no swap; their shear relaxation
+  between nodes takes the next plane in `Material::of_first` with the moduli (LOH.3 in three
+  slabs bit for bit). Not yet: snapshots,
+  sources across a cut, gradients, the GPU, a memory plan, other machines. In one process it
+  is slower (three slabs of `layered.toml` 43% on four threads, 39% on one; the swaps 6%),
+  most likely the shorter rows, x being the fastest axis.
 
 - **The solver image's page has Marmousi2's examples** (M6 B2, 2026-12-10; the
   `remote-runs` skill). The root `Containerfile` has web/Containerfile's `marmousi2` stage,
@@ -892,7 +962,8 @@ doesn't show.
   "Shots spread over workers and machines", 2026-11-30). Each worker is a thread that takes
   the next shot when it is free, and the results are folded in shot order, so a spread
   inversion is a single worker's bit for bit, however the shots fall; spread gradients
-  replay checkpoints, as a card does, so every worker's gradient is the same. A worker takes a shot only if the shots left, each planned to the earliest finish
+  replay checkpoints, as a card does, or all rebuild from the band with `reconstruct = true`
+  written, so every worker's gradient is the same. A worker takes a shot only if the shots left, each planned to the earliest finish
   from the workers' last times (`Pace`, per kind: `gradient`, `forward`), give it one, so a
   slow CPU doesn't hold a round up; a pace carries over between kinds by the ratio on a
   worker that has run both, and an untimed CPU is taken as 4 times a device (`CPU_SLOWER`):
@@ -1477,8 +1548,9 @@ doesn't show.
   The drift is single-precision round-off, $10^{-7}$–$10^{-6}$ of the gradient, set by the
   loudest stretch of the field in a segment; the layers and the free surface add nothing
   (rigid walls drift the same), water five times more (not traced). Inside the layers the
-  rebuilt field and gradient mean nothing. **An inversion rebuilds by default** since
-  2026-11-24 (`[inversion] reconstruct`, `false` to replay checkpoints, bit for bit; its plan
+  rebuilt field and gradient mean nothing. **An inversion alone on the CPU rebuilds by
+  default** since 2026-11-24 (`[inversion] reconstruct`, `false` to replay checkpoints, bit for
+  bit; on a card or spread over workers it replays unless `true` is written; its plan
   exact, 2.44 against 4.41 GiB on `examples/marmousi2/central.toml`): five iterations there
   rebuilt and checkpointed reach the same model to about $10^{-5}$ of the update and the same
   misfits to every printed digit, about 16% slower (the log's 2026-11-24 entries).

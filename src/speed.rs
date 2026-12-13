@@ -50,8 +50,9 @@ pub const REBUILT: f64 = 1.16;
 pub const INSIDE_A_SURFACE: f64 = 1.25;
 
 /// What a gradient run counts as in forward runs when it records its speed: the middle of
-/// the planner's range for where it ran, [`GPU_GRADIENT_RUNS`] on a GPU (which replays
-/// checkpoints whatever it is asked), [`GRADIENT_RUNS`] on a CPU times what rebuilding the
+/// the planner's range for where it ran, [`GPU_GRADIENT_RUNS`] on a GPU (measured replaying
+/// checkpoints; a gradient a card rebuilds from the band, `gradient --gpu --reconstruct`, is
+/// not timed yet and counts the same), [`GRADIENT_RUNS`] on a CPU times what rebuilding the
 /// forward wavefield costs. A profile at the speed so recorded puts the planner's range for
 /// the same run evenly around the time it took.
 pub fn gradient_runs(on_gpu: bool, strategy: &Strategy) -> f64 {

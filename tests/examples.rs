@@ -89,7 +89,7 @@ fn plans_as_it_sets_up(path: &Path, cfg: &Config, sim: &Simulation, dir: &Path) 
     if let Some(inv) = &p.memory.invert {
         for (m, reconstruct) in [(&inv.reconstruct, true), (&inv.checkpoints, false)] {
             let mut cfg = cfg.clone();
-            cfg.inversion.as_mut().unwrap().reconstruct = reconstruct;
+            cfg.inversion.as_mut().unwrap().reconstruct = Some(reconstruct);
             assert_eq!(*m, memory::estimate_inversion(&cfg, dir).unwrap(), "{name}");
         }
     }
@@ -151,7 +151,7 @@ fn every_example_says_what_to_look_for() {
 #[test]
 fn the_marmousi2_examples_parse_and_set_up_once_made() {
     let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("examples/marmousi2");
-    assert_eq!(check(&dir).0, 5);
+    assert_eq!(check(&dir).0, 11);
 }
 
 /// Marmousi2's 2D section run on well past its 4 s drains and stays drained (ignored: about
