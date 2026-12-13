@@ -41,7 +41,11 @@
 //!   in 1 km windows along x, next to how far its start's seafloor vs is from the truth's.
 //! - `long_offset_by_region`: the long-offset survey's inversions
 //!   (`examples/marmousi2/long-offset*.toml`, run by `invert`: every offset to 16 km, the first
-//!   4.5 km, beyond 4.5 km, from a 7 s record) by depth band in the section's three parts.
+//!   4.5 km, beyond 4.5 km, from a 7 s record, and the remedies for cycle skipping from both
+//!   starts) by depth band in the section's three parts.
+//! - `tomography_start`: a start for the long-offset survey from first-arrival traveltime
+//!   tomography on the 1 km start (`marmousi2_study/tomography.rs`), for
+//!   `long-offset-1km-tomo.toml`.
 //! - `l2`, `frequency_stages`, `time_shifts_then_l2`, `phase_then_l2`,
 //!   `stages_with_receivers_side`, and `muted_l2`, `muted_stages`, `down_weighted_l2` and
 //!   `down_weighted_stages` with the seafloor's slow waves muted or down-weighted: inversions
@@ -59,6 +63,9 @@ use vibe_rations::misfit::{mute_weight, offsets};
 use vibe_rations::model::Model;
 use vibe_rations::receiver::Receivers;
 use vibe_rations::simulation::Simulation;
+
+#[path = "marmousi2_study/tomography.rs"]
+mod tomography;
 
 /// A survey to study: the start (with `[inversion]`) and the truth, their files under `base`.
 struct Case {
@@ -1372,27 +1379,15 @@ fn whole_by_region() {
     }
 }
 
-/// The long-offset survey's inversions (`examples/marmousi2/long-offset.toml`, every offset to
-/// 16 km; `long-offset-near.toml`, the first 4.5 km; `long-offset-far.toml`, beyond 4.5 km;
-/// and from a start smoothed over 1 km, `long-offset-1km-near.toml` against
-/// `long-offset-1km-far-first.toml`, the far offsets alone and then all; the same traces, grid
-/// and 7 s record), read from `out/marmousi2/<config's name>` and any `it<n>/` copies of the
-/// model kept inside it (the inversion overwrites its model after every iteration): the misfit
-/// left after each iteration, then by depth band the error ratio (against the variant's own
-/// start) and cosine with the true update over the whole section and over its western
-/// (0–6 km), central (6–12 km) and eastern (12–17 km) parts, within `ACROSS` nodes of the
-/// receivers' plane as for the parts. Do the long offsets move the model below 1.5 km, where
-/// nothing moved from a 4.5 km spread and a 3.5 s record?
-#[test]
-#[ignore = "a study: `just marmousi2-study long_offset_by_region` (seconds, after the long-offset inversions)"]
-fn long_offset_by_region() {
-    let base = PathBuf::from("examples/marmousi2");
+/// The long-offset survey: its start smoothed over 250 m and its truth, with the depth bands
+/// it is scored by.
+fn long_offset_case(base: &Path) -> Case {
     let config =
         |name: &str| Config::from_toml(&std::fs::read_to_string(base.join(name)).unwrap()).unwrap();
-    let case = Case {
+    Case {
         start: config("long-offset.toml"),
         truth: config("long-offset-true.toml"),
-        base: base.clone(),
+        base: base.to_path_buf(),
         bands: vec![
             [500.0, 750.0],
             [750.0, 1000.0],
@@ -1400,48 +1395,99 @@ fn long_offset_by_region() {
             [1500.0, 2500.0],
             [2500.0, 3125.0],
         ],
-    };
-    let (start, truth) = (case.model(&case.start), case.model(&case.truth));
-    let g = start.grid;
-    let bands = case.banded(&start);
+    }
+}
+
+/// By depth band, the error ratio of `m` against `reference` and the cosine of `m -
+/// reference` with the true update, over the whole section and over its western (0–6 km),
+/// central (6–12 km) and eastern (12–17 km) parts, within `ACROSS` nodes of the receivers'
+/// plane.
+fn region_table(case: &Case, label: &str, m: &Model, reference: &Model, truth: &Model) {
+    let g = reference.grid;
+    let bands = case.banded(reference);
     let regions = [
         ("whole", 0.0, 17000.0),
         ("west", 0.0, 6000.0),
         ("central", 6000.0, 12000.0),
         ("east", 12000.0, 17000.0),
     ];
-    let table = |label: &str, m: &Model, start: &Model| {
-        println!("{label}: by depth (m), vp and vs: error ratio, cosine with the true update");
-        for (region, lo, hi) in regions {
-            let within = |n: &usize| {
-                let x = (n % g.n[0]) as f64 * g.h[0];
-                x >= lo && x < hi
-            };
-            let cells: Vec<String> = case
-                .bands
-                .iter()
-                .zip(&bands)
-                .map(|(band, nodes)| {
-                    let inside: Vec<usize> = nodes.iter().copied().filter(within).collect();
-                    let (ep, cp) = compare(&m.vp, &start.vp, &truth.vp, &inside);
-                    let (es, cs) = compare(&m.vs, &start.vs, &truth.vs, &inside);
-                    format!(
-                        "{:.0}–{:.0}: vp {ep:.3} {cp:+.2}, vs {es:.3} {cs:+.2}",
-                        band[0], band[1]
-                    )
-                })
-                .collect();
-            println!("  {region:>8}  {}", cells.join(" | "));
-        }
-    };
-    for variant in [
+    println!("{label}: by depth (m), vp and vs: error ratio, cosine with the true update");
+    for (region, lo, hi) in regions {
+        let within = |n: &usize| {
+            let x = (n % g.n[0]) as f64 * g.h[0];
+            x >= lo && x < hi
+        };
+        let cells: Vec<String> = case
+            .bands
+            .iter()
+            .zip(&bands)
+            .map(|(band, nodes)| {
+                let inside: Vec<usize> = nodes.iter().copied().filter(within).collect();
+                let (ep, cp) = compare(&m.vp, &reference.vp, &truth.vp, &inside);
+                let (es, cs) = compare(&m.vs, &reference.vs, &truth.vs, &inside);
+                format!(
+                    "{:.0}–{:.0}: vp {ep:.3} {cp:+.2}, vs {es:.3} {cs:+.2}",
+                    band[0], band[1]
+                )
+            })
+            .collect();
+        println!("  {region:>8}  {}", cells.join(" | "));
+    }
+}
+
+/// The long-offset survey's inversions, all on the same traces, grid and 7 s record:
+/// `examples/marmousi2/long-offset.toml`, every offset to 16 km; `long-offset-near.toml`, the
+/// first 4.5 km; `long-offset-far.toml`, beyond 4.5 km; and from a start smoothed over 1 km,
+/// `long-offset-1km.toml` (every offset), `long-offset-1km-near.toml` and
+/// `long-offset-1km-far-first.toml` (the far offsets alone and then all). Then the remedies
+/// for cycle skipping, from both starts, 20 iterations each: `-grow` (offsets grown from
+/// 4.5 to 9 km to all), `-early` (the early arrivals first), `-shift` (traveltimes first),
+/// `-low` (a 0.6 Hz low-pass first), `-envelope`, `-wasserstein`, `-awi` (each misfit for
+/// 10 iterations, then L2), and `long-offset-1km-tomo.toml`, L2 from the 1 km start with
+/// first-arrival traveltime tomography (`tomography_start`).
+///
+/// Each is read from `out/marmousi2/<config's name>` and any `it<n>/` copies of the model
+/// kept inside it (the inversion overwrites its model after every iteration): the misfit left
+/// after each iteration (each stage's own misfit, relative to the first's at the start), then
+/// `region_table` against the variant's own start, except the tomography's, which is scored
+/// against the 1 km start it came from (its start is scored too), so that it compares with
+/// the other 1 km variants. Do the long offsets move the model below 1.5 km, where nothing
+/// moved from a 4.5 km spread and a 3.5 s record, and which remedy lets them?
+#[test]
+#[ignore = "a study: `just marmousi2-study long_offset_by_region` (seconds, after the long-offset inversions)"]
+fn long_offset_by_region() {
+    let base = PathBuf::from("examples/marmousi2");
+    let config =
+        |name: &str| Config::from_toml(&std::fs::read_to_string(base.join(name)).unwrap()).unwrap();
+    let case = long_offset_case(&base);
+    let truth = case.model(&case.truth);
+    let mut variants: Vec<String> = [
         "long-offset-near",
         "long-offset",
         "long-offset-far",
         "long-offset-1km-near",
         "long-offset-1km-far-first",
-    ] {
-        let dir = PathBuf::from("out/marmousi2").join(variant);
+        "long-offset-1km",
+    ]
+    .map(String::from)
+    .to_vec();
+    for start in ["long-offset-1km", "long-offset"] {
+        for remedy in [
+            "grow",
+            "early",
+            "shift",
+            "low",
+            "envelope",
+            "wasserstein",
+            "awi",
+        ] {
+            variants.push(format!("{start}-{remedy}"));
+        }
+    }
+    variants.push("long-offset-1km-tomo".into());
+    let one_km = case.model(&config("long-offset-1km.toml"));
+    for variant in variants {
+        let dir = PathBuf::from("out/marmousi2").join(&variant);
         let Ok(text) = std::fs::read_to_string(dir.join("inversion.json")) else {
             println!(
                 "no {}: run `invert examples/marmousi2/{variant}.toml --out {}` first",
@@ -1463,6 +1509,18 @@ fn long_offset_by_region() {
             misfits.join(" ")
         );
         let own = case.model(&config(&format!("{variant}.toml")));
+        let (reference, against) = if variant == "long-offset-1km-tomo" {
+            region_table(
+                &case,
+                &format!("{variant}, its start"),
+                &own,
+                &one_km,
+                &truth,
+            );
+            (&one_km, ", against the 1 km start")
+        } else {
+            (&own, "")
+        };
         let read = |d: &Path| -> Option<Model> {
             if !d.join("vp.npy").is_file() {
                 return None;
@@ -1488,17 +1546,303 @@ fn long_offset_by_region() {
         kept.sort();
         for i in kept {
             if let Some(m) = read(&dir.join(format!("it{i}"))) {
-                table(&format!("{variant}, iteration {i}"), &m, &own);
+                let label = format!("{variant}, iteration {i}{against}");
+                region_table(&case, &label, &m, reference, &truth);
             }
         }
         if let Some(m) = read(&dir) {
-            table(
-                &format!("{variant}, as it ends ({} iterations)", misfits.len()),
-                &m,
-                &own,
+            let label = format!(
+                "{variant}, as it ends ({} iterations){against}",
+                misfits.len()
             );
+            region_table(&case, &label, &m, reference, &truth);
         }
     }
+}
+
+/// Where `tomography_start` reads the 1 km start's own traces: `vibe-rations run --shots
+/// --out out/marmousi2/long-offset-1km-shots examples/marmousi2/long-offset-1km.toml`.
+const START_SHOTS: &str = "out/marmousi2/long-offset-1km-shots";
+/// The fraction of a receiver's largest motion (the envelope of vx and vz together) at which
+/// its first break is picked, in the observed traces and the start's alike. Chosen before
+/// looking: below the first arrival's peak at every offset where the late seafloor waves are
+/// a hundred times larger, above the numerical precursors.
+const PICK_FRACTION: f64 = 1e-2;
+/// Picks kept: |Δt| under this, s (beyond it, the first breaks are not of the same arrival).
+const LARGEST_SHIFT: f64 = 0.8;
+/// Picks kept: within this of the median of the 15 receivers around (an outlier's own), s.
+const FROM_THE_MEDIAN: f64 = 0.1;
+/// The eikonal's grid: the model's, refined this many times.
+const REFINE: usize = 2;
+/// The slowness update's Gaussian smoothing, standard deviations along x and z (m).
+const TOMOGRAPHY_SMOOTHING: [f64; 2] = [500.0, 250.0];
+/// Gauss–Newton steps, each of so many CGLS iterations.
+const TOMOGRAPHY_STEPS: usize = 6;
+const CG_ITERATIONS: usize = 20;
+
+/// A start for the long-offset survey from first-arrival traveltime tomography
+/// (`tomography.rs`), from the start smoothed over 1 km, written to
+/// `examples/marmousi2/25m-tomo1000/` as sections for `long-offset-1km-tomo.toml`.
+///
+/// The data are each trace's first break in the observed traces less the same pick in the
+/// start's own (`START_SHOTS`), Δt, so that the wavelet's onset cancels; their targets are the
+/// start's eikonal times plus Δt, so that the eikonal solver's error cancels too. Only vp is
+/// inverted, below `fixed_above` and outside the absorbing layers; vs follows at the start's
+/// vp/vs, and ρ stays the truth's, as in the inversions. The truth's own eikonal times say how
+/// good the picks are (Δt against t_true - t_start, by offset), which is no part of the
+/// inversion; and its error tables say how far the start moved, as `long_offset_by_region`
+/// scores the inversions.
+#[test]
+#[ignore = "a study: `just marmousi2-study tomography_start` (minutes, after `run --shots` of the 1 km start)"]
+fn tomography_start() {
+    use rayon::prelude::*;
+    use tomography::{Plane, Rays, Shot, Smoothing, first_break, shoot, step};
+    use vibe_rations::config::shot_dir;
+    use vibe_rations::fft::Fft;
+
+    let base = PathBuf::from("examples/marmousi2");
+    let cfg =
+        Config::from_toml(&std::fs::read_to_string(base.join("long-offset-1km.toml")).unwrap())
+            .unwrap();
+    let shots = PathBuf::from(START_SHOTS);
+    if !shots.join(shot_dir(0)).is_dir() {
+        println!(
+            "no {}: run `vibe-rations run --shots --out {START_SHOTS} \
+             examples/marmousi2/long-offset-1km.toml` first",
+            shots.display()
+        );
+        return;
+    }
+    let case = long_offset_case(&base);
+    let (start, truth) = (case.model(&cfg), case.model(&case.truth));
+    let g = start.grid;
+    let [nx, ny, nz] = g.n;
+    let plane = Plane { nx, nz, h: g.h[0] };
+    let iy = ny / 2;
+    let section = |v: &[f32]| -> Vec<f64> {
+        let mut out = Vec::with_capacity(nx * nz);
+        for iz in 0..nz {
+            for ix in 0..nx {
+                out.push(v[(iz * ny + iy) * nx + ix] as f64);
+            }
+        }
+        out
+    };
+    let (vp0, vs0, vp_true) = (section(&start.vp), section(&start.vs), section(&truth.vp));
+    let sources: Vec<[f64; 2]> = cfg
+        .sources
+        .iter()
+        .map(|s| [s.position[0], s.position[2]])
+        .collect();
+    let receivers: Vec<[f64; 2]> = cfg
+        .receivers
+        .positions()
+        .unwrap()
+        .iter()
+        .map(|p| [p[0], p[2]])
+        .collect();
+    let inversion = cfg.inversion.as_ref().unwrap();
+    let observed = base.join(&inversion.observed);
+
+    // Δt for every shot and receiver: None where either pick fails or the checks drop it.
+    let shifts: Vec<Vec<Option<f64>>> = (0..sources.len())
+        .map(|s| {
+            let load = |dir: &Path| Observed::load(&cfg, &dir.join(shot_dir(s))).unwrap();
+            let (o, y) = (load(&observed), load(&shots));
+            let samples = o.shapes.as_ref().unwrap()[0][1];
+            let interval = match &o.times {
+                Some(t) => (t[1] - t[0]) as f64,
+                None => cfg.time.dt.unwrap(),
+            };
+            let fft = Fft::at_least(2 * samples);
+            let pick = |d: &Observed, r: usize| {
+                let c = |k: usize| &d.traces[k][r * samples..(r + 1) * samples];
+                first_break(&[c(0), c(1)], interval, PICK_FRACTION, &fft)
+            };
+            let raw: Vec<Option<f64>> = (0..receivers.len())
+                .into_par_iter()
+                .map(|r| Some(pick(&o, r)? - pick(&y, r)?))
+                .map(|d| d.filter(|d| d.abs() < LARGEST_SHIFT))
+                .collect();
+            (0..raw.len())
+                .map(|r| {
+                    let d = raw[r]?;
+                    let mut around: Vec<f64> = raw[r.saturating_sub(7)..(r + 8).min(raw.len())]
+                        .iter()
+                        .flatten()
+                        .copied()
+                        .collect();
+                    around.sort_by(f64::total_cmp);
+                    let median = around[around.len() / 2];
+                    ((d - median).abs() < FROM_THE_MEDIAN).then_some(d)
+                })
+                .collect()
+        })
+        .collect();
+
+    let slowness = |v: &[f64]| v.iter().map(|v| 1.0 / v).collect::<Vec<_>>();
+    let shoot_all = |s: &[f64]| -> Vec<Shot> {
+        sources
+            .par_iter()
+            .map(|&src| shoot(plane, s, REFINE, src, &receivers))
+            .collect()
+    };
+    let s0 = slowness(&vp0);
+    let at_start = shoot_all(&s0);
+    let at_truth = shoot_all(&slowness(&vp_true));
+    let offset = |s: usize, r: usize| (receivers[r][0] - sources[s][0]).abs();
+    let bins = [
+        0.0, 2000.0, 4000.0, 6000.0, 8000.0, 10000.0, 12000.0, 16001.0,
+    ];
+    let by_offset = |label: &str, value: &dyn Fn(usize, usize) -> Option<f64>| {
+        let mut cells = Vec::new();
+        for w in bins.windows(2) {
+            let (mut sum, mut count, mut all) = (0.0, 0, 0);
+            for s in 0..sources.len() {
+                for r in 0..receivers.len() {
+                    if offset(s, r) >= w[0] && offset(s, r) < w[1] {
+                        all += 1;
+                        if let Some(v) = value(s, r) {
+                            sum += v * v;
+                            count += 1;
+                        }
+                    }
+                }
+            }
+            cells.push(format!(
+                "{:.0}–{:.0} km {:.3} ({count}/{all})",
+                w[0] / 1000.0,
+                w[1].min(16000.0) / 1000.0,
+                (sum / count.max(1) as f64).sqrt()
+            ));
+        }
+        println!(
+            "{label}: rms by offset (s; kept of all): {}",
+            cells.join(" | ")
+        );
+    };
+    by_offset("t_true - t_start, the start's error", &|s, r| {
+        Some(at_truth[s].0[r] - at_start[s].0[r])
+    });
+    by_offset("Δt, the picks' shift", &|s, r| shifts[s][r]);
+    by_offset("Δt - (t_true - t_start), the picks' error", &|s, r| {
+        Some(shifts[s][r]? - (at_truth[s].0[r] - at_start[s].0[r]))
+    });
+
+    let targets: Vec<Vec<Option<f64>>> = (0..sources.len())
+        .map(|s| {
+            (0..receivers.len())
+                .map(|r| Some(at_start[s].0[r] + shifts[s][r]?))
+                .collect()
+        })
+        .collect();
+    let residuals = |shot: &[Shot]| {
+        let mut rows = Vec::new();
+        let mut r = Vec::new();
+        for (s, (times, rays)) in shot.iter().enumerate() {
+            for (k, (t, row)) in times.iter().zip(rays).enumerate() {
+                if let Some(target) = targets[s][k] {
+                    r.push(target - t);
+                    rows.push(row.clone());
+                }
+            }
+        }
+        let rms = (r.iter().map(|r| r * r).sum::<f64>() / r.len() as f64).sqrt();
+        (rms, Rays(rows), r)
+    };
+
+    let pml = cfg.boundary.pml_width;
+    let top = inversion.fixed_above.unwrap_or(0.0);
+    let free: Vec<bool> = (0..plane.len())
+        .map(|n| {
+            let (ix, iz) = (n % nx, n / nx);
+            iz as f64 * plane.h >= top && iz + pml < nz && ix >= pml && ix + pml < nx
+        })
+        .collect();
+    let smoothing = Smoothing::new(plane, free.clone(), TOMOGRAPHY_SMOOTHING);
+    let (fastest, slowest) = (cfg.boundary.pml_vp_max.unwrap(), 1500.0);
+    let clip = |s: &mut [f64]| {
+        for (s, &f) in s.iter_mut().zip(&free) {
+            if f {
+                *s = s.clamp(1.0 / fastest, 1.0 / slowest);
+            }
+        }
+    };
+    let mut s = s0.clone();
+    let (mut rms, mut rays, mut r) = residuals(&at_start);
+    println!("the start: rms {rms:.4} s over {} picks", r.len());
+    for k in 0..TOMOGRAPHY_STEPS {
+        let ds = step(&rays, &smoothing, &r, 0.0, CG_ITERATIONS);
+        let largest = ds
+            .iter()
+            .zip(&s)
+            .map(|(d, s)| (d / s).abs())
+            .fold(0.0, f64::max);
+        let cap = (0.1 / largest).min(1.0);
+        let mut accepted = false;
+        for scale in [1.0, 0.5, 0.25] {
+            let mut trial: Vec<f64> = s
+                .iter()
+                .zip(&ds)
+                .map(|(s, d)| s + cap * scale * d)
+                .collect();
+            clip(&mut trial);
+            let (trial_rms, trial_rays, trial_r) = residuals(&shoot_all(&trial));
+            println!("step {k}, scale {:.3}: rms {trial_rms:.4} s", cap * scale);
+            if trial_rms < rms {
+                (s, rms, rays, r) = (trial, trial_rms, trial_rays, trial_r);
+                accepted = true;
+                break;
+            }
+        }
+        if !accepted {
+            println!("step {k} found no decrease: stopping");
+            break;
+        }
+    }
+    let tomo = shoot_all(&s);
+    by_offset("t_tomography - t_start", &|sh, rc| {
+        Some(tomo[sh].0[rc] - at_start[sh].0[rc])
+    });
+    by_offset(
+        "t_true - t_tomography, the tomography's error",
+        &|sh, rc| Some(at_truth[sh].0[rc] - tomo[sh].0[rc]),
+    );
+
+    let vp: Vec<f64> = s.iter().map(|s| 1.0 / s).collect();
+    let vs: Vec<f64> = vs0
+        .iter()
+        .zip(vp.iter().zip(&vp0))
+        .map(|(vs, (vp, vp0))| vs * vp / vp0)
+        .collect();
+    let dir = base.join("25m-tomo1000");
+    std::fs::create_dir_all(&dir).unwrap();
+    for (name, v) in [("vp", &vp), ("vs", &vs)] {
+        let v: Vec<f32> = v.iter().map(|&v| v as f32).collect();
+        vibe_rations::npy::write(&dir.join(format!("{name}.npy")), &[nz, nx], &v).unwrap();
+    }
+    println!("wrote {}", dir.display());
+    let extruded = |section: &[f64]| -> Vec<f32> {
+        let mut out = vec![0.0f32; nx * ny * nz];
+        for iz in 0..nz {
+            for iy in 0..ny {
+                for ix in 0..nx {
+                    out[(iz * ny + iy) * nx + ix] = section[iz * nx + ix] as f32;
+                }
+            }
+        }
+        out
+    };
+    let mut m = start.clone();
+    m.vp = extruded(&vp);
+    m.vs = extruded(&vs);
+    region_table(
+        &case,
+        "the tomography's start, against the 1 km start",
+        &m,
+        &start,
+        &truth,
+    );
 }
 
 /// The slow waves' mute lines `slow_waves_mute` works out for each part, at once.
