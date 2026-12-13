@@ -202,19 +202,32 @@ fn gradient(plane: Plane, t: &[f64], p: [f64; 2]) -> [f64; 2] {
     ]
 }
 
-/// The time at which a receiver's motion first reaches `fraction` of its largest, or
-/// `margin` times the largest it reached in its first `quiet` samples (before any wave can
-/// arrive: the numerical noise), whichever is higher: the envelope of its components together
-/// (each component's analytic signal), linearly interpolated between samples, in seconds from
-/// the record's start. None for a silent trace.
-pub fn first_break(
+/// A receiver's first arrival: where the envelope of its components together (each
+/// component's analytic signal) first reaches the level, and its first peak after that, in
+/// seconds from the record's start.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Arrival {
+    pub onset: f64,
+    pub peak: f64,
+}
+
+/// A receiver's first arrival, its level `fraction` of the envelope's largest, or `margin`
+/// times the largest it reached in its first `quiet` samples (before any wave can arrive: the
+/// numerical noise), whichever is higher. The peak is the first sample from the onset on that
+/// is the envelope's largest within `width` samples either side (so a ripple on the rise isn't
+/// one). The onset is interpolated linearly between samples, the peak by a parabola through
+/// that sample and its neighbours. An onset shifts with the arrival's share of the trace's
+/// largest (a weaker arrival crosses the level later in its rise), its peak doesn't. None for
+/// a silent trace, or one whose envelope never falls back after the onset.
+pub fn first_arrival(
     components: &[&[f32]],
     interval: f64,
     fraction: f64,
     quiet: usize,
     margin: f64,
+    width: usize,
     fft: &Fft,
-) -> Option<f64> {
+) -> Option<Arrival> {
     let n = components[0].len();
     let mut energy = vec![0.0; n];
     for c in components {
@@ -225,21 +238,32 @@ pub fn first_break(
         }
     }
     let envelope: Vec<f64> = energy.iter().map(|e| e.sqrt()).collect();
-    let peak = envelope.iter().cloned().fold(0.0, f64::max);
-    if peak == 0.0 {
+    let largest = envelope.iter().cloned().fold(0.0, f64::max);
+    if largest == 0.0 {
         return None;
     }
     let noise = envelope[..quiet.min(n)].iter().cloned().fold(0.0, f64::max);
-    let level = (fraction * peak).max(margin * noise);
-    if level >= peak {
+    let level = (fraction * largest).max(margin * noise);
+    if level >= largest {
         return None;
     }
     let i = envelope.iter().position(|&e| e >= level)?;
-    if i == 0 {
-        return Some(0.0);
-    }
-    let (a, b) = (envelope[i - 1], envelope[i]);
-    Some((i as f64 - 1.0 + (level - a) / (b - a)) * interval)
+    let onset = if i == 0 {
+        0.0
+    } else {
+        let (a, b) = (envelope[i - 1], envelope[i]);
+        (i as f64 - 1.0 + (level - a) / (b - a)) * interval
+    };
+    let top = (i.max(1)..n - 1).find(|&k| {
+        let window = &envelope[k.saturating_sub(width)..(k + width + 1).min(n)];
+        envelope[k] > envelope[k + 1] && window.iter().all(|&e| e <= envelope[k])
+    })?;
+    let (a, b, c) = (envelope[top - 1], envelope[top], envelope[top + 1]);
+    let shift = 0.5 * (a - c) / (a - 2.0 * b + c);
+    Some(Arrival {
+        onset,
+        peak: (top as f64 + shift) * interval,
+    })
 }
 
 /// A separable Gaussian smoothing of a plane's values, of standard deviations `sigma` (x, z)
@@ -595,7 +619,7 @@ mod tests {
     }
 
     #[test]
-    fn a_first_break_is_where_the_envelope_rises() {
+    fn a_first_arrival_is_where_the_envelope_rises_and_peaks() {
         let interval = 0.002;
         let fft = Fft::at_least(2 * 2000);
         let trace: Vec<f32> = (0..2000)
@@ -609,16 +633,48 @@ mod tests {
             .chain(trace.iter().copied())
             .take(2000)
             .collect();
-        let a = first_break(&[&trace], interval, 1e-2, 100, 30.0, &fft).unwrap();
-        let b = first_break(&[&delayed], interval, 1e-2, 100, 30.0, &fft).unwrap();
-        assert!(a > 1.2 && a < 1.5, "{a}");
-        assert!((b - a - 0.1).abs() < 1e-6, "{a} {b}");
+        let pick =
+            |t: &[f32], fraction: f64| first_arrival(&[t], interval, fraction, 100, 30.0, 10, &fft);
+        let a = pick(&trace, 1e-2).unwrap();
+        let b = pick(&delayed, 1e-2).unwrap();
+        assert!(a.onset > 1.2 && a.onset < 1.5, "{a:?}");
+        assert!((b.onset - a.onset - 0.1).abs() < 1e-6, "{a:?} {b:?}");
+        assert!((b.peak - a.peak - 0.1).abs() < 1e-6, "{a:?} {b:?}");
+        // The envelope of a Ricker peaks at its centre.
+        assert!((a.peak - 1.5).abs() < 2e-3, "{a:?}");
+        // A weaker arrival before a louder one: its onset at a level of the louder's moves
+        // with its share (63 ms from 1 to 0.2), its peak hardly (2.7 ms). Not at all were
+        // it not for the louder's Hilbert transform, whose tail falls only as 1/t²: 0.8 s
+        // after the weaker, the louder moved its peak 9 ms.
+        let pair = |share: f32| -> Vec<f32> {
+            let loud: Vec<f32> = std::iter::repeat_n(0.0, 600)
+                .chain(trace.iter().copied())
+                .take(2000)
+                .collect();
+            trace
+                .iter()
+                .zip(&loud)
+                .map(|(t, l)| share * t + 50.0 * l)
+                .collect()
+        };
+        let (weak, weaker) = (
+            pick(&pair(1.0), 1e-3).unwrap(),
+            pick(&pair(0.2), 1e-3).unwrap(),
+        );
+        assert!(weaker.onset > weak.onset + 0.02, "{weak:?} {weaker:?}");
+        assert!(
+            (weaker.peak - weak.peak).abs() < 4e-3,
+            "{weak:?} {weaker:?}"
+        );
         // Noise in the quiet start raises the level the pick is made at.
         let mut noisy = trace.clone();
         noisy[10] = 0.005;
-        let c = first_break(&[&noisy], interval, 1e-2, 100, 30.0, &fft).unwrap();
-        assert!(c > a + 0.02 && c < 1.5, "{a} {c}");
-        // A level above the peak picks nothing.
-        assert_eq!(first_break(&[&trace], interval, 1.5, 100, 0.0, &fft), None);
+        let c = pick(&noisy, 1e-2).unwrap();
+        assert!(c.onset > a.onset + 0.02 && c.onset < 1.5, "{a:?} {c:?}");
+        // A level above the largest picks nothing.
+        assert_eq!(
+            first_arrival(&[&trace], interval, 1.5, 100, 0.0, 10, &fft),
+            None
+        );
     }
 }
