@@ -783,6 +783,59 @@ fn the_adjoint_run_is_the_transpose_of_the_forward_run() {
     }
 }
 
+/// The same in a medium that attenuates, each layer and the sphere with quality factors of
+/// its own (Qs from 15 to 80, the bulk modulus's Q from 120 to 240): the adjoint of a step whose
+/// moduli relax is that step again, on the residuals, its mechanisms' memory starting at rest
+/// as the forward run's did. That needs the bulk and shear moduli to relax apart, so that a
+/// relaxation commutes with its modulus, and a pressure residual to enter as a strain that
+/// the relaxations take ([`vibe_rations::solver::Solver::adjoint_strain_op`]): as a stress
+/// alone, an unrelaxed modulus's, these came out at 2.7e-4 to 3.0e-3. On the free surface
+/// σzz stays zero through the mechanisms' memory in both runs, and the pair still transposes.
+/// Measured 3.2e-9 to 7.7e-8, as without attenuation.
+#[test]
+fn the_adjoint_run_is_the_transpose_of_the_forward_run_in_a_medium_that_attenuates() {
+    for order in [4, 8] {
+        for (walls, free_surface, signal, every) in [
+            ("rigid", false, "white", 1),
+            ("rigid", true, "white", 1),
+            ("cpml", true, "band-limited", 2),
+            ("cpml", false, "white", 1),
+        ] {
+            let e = dot_product_of(
+                order,
+                walls,
+                free_surface,
+                signal,
+                every,
+                [0.0; 3],
+                false,
+                false,
+                Some(LOSSY),
+            );
+            assert!(e < 1.5e-7, "order {order}, {walls}, {signal}: {e}");
+        }
+    }
+    for (walls, signal, every) in [("rigid", "white", 1), ("cpml", "band-limited", 2)] {
+        let shift = [3.7, -2.4, 4.1];
+        let e = dot_product_of(
+            8,
+            walls,
+            true,
+            signal,
+            every,
+            shift,
+            false,
+            false,
+            Some(LOSSY),
+        );
+        assert!(e < 1.5e-7, "between nodes, {walls}, {signal}: {e}");
+    }
+}
+
+/// Qp and Qs of the upper layer, the lower layer and the sphere of [`dot_product_of`]'s
+/// model where it attenuates: the bulk and the shear modulus lose differently everywhere.
+const LOSSY: [[f64; 2]; 3] = [[60.0, 30.0], [120.0, 80.0], [40.0, 15.0]];
+
 /// The same with the source and every receiver between nodes, the shallow ones 4.1 m below
 /// the free surface, between it and the first node: the operators that interpolate along all
 /// three axes and across the mirror images, pressure's included, are transposes too.
@@ -869,6 +922,41 @@ fn dot_product_in(
     surface_slope: bool,
     two_d: bool,
 ) -> f64 {
+    dot_product_of(
+        order,
+        walls,
+        free_surface,
+        signal,
+        every,
+        shift,
+        surface_slope,
+        two_d,
+        None,
+    )
+}
+
+/// [`dot_product_in`] in a medium that attenuates if `quality` gives Qp and Qs of the upper
+/// layer, the lower layer and the sphere.
+#[allow(clippy::too_many_arguments)]
+fn dot_product_of(
+    order: usize,
+    walls: &str,
+    free_surface: bool,
+    signal: &str,
+    every: usize,
+    shift: [f64; 3],
+    surface_slope: bool,
+    two_d: bool,
+    quality: Option<[[f64; 2]; 3]>,
+) -> f64 {
+    let q: [String; 3] = std::array::from_fn(|i| match quality {
+        Some(q) => format!("qp = {:?}\nqs = {:?}", q[i][0], q[i][1]),
+        None => String::new(),
+    });
+    let attenuation = match quality {
+        Some(_) => "[attenuation]\nband = [0.5, 50.0]\nreference_frequency = 12.0",
+        None => "",
+    };
     let pml = if walls == "rigid" { 0 } else { 10 };
     // Without a free surface the top 100 m are an absorbing layer, and the shallow receivers
     // sit where their interpolation (four nodes up at order 8) stays out of it.
@@ -915,17 +1003,20 @@ fn dot_product_in(
         vp = 2200.0
         vs = 1100.0
         rho = 2000.0
+        {}
         [[model.layer]]
         top = 105.0
         vp = 3500.0
         vs = 2000.0
         rho = 2400.0
+        {}
         [[model.sphere]]
         center = [300.0, 250.0, 150.0]
         radius = 40.0
         vp = 1800.0
         vs = 900.0
         rho = 1900.0
+        {}
         [[source]]
         position = {source:?}
         force = {force:?}
@@ -933,9 +1024,12 @@ fn dot_product_in(
         [receivers]
         components = ["vx", "vy", "vz", "p"]
         {receivers}
-        "#
+        {attenuation}
+        "#,
+        q[0], q[1], q[2]
     );
     let mut sim = setup(&if two_d { planar(&config) } else { config });
+    assert_eq!(sim.solver.relaxation().is_some(), quality.is_some());
     // A receiver reading damped values would make the test measure the layers instead.
     assert_eq!(
         sim.receivers_next_to_layers(),
@@ -1009,11 +1103,16 @@ fn dot_product_in(
     let backward: f64 = w.iter().zip(&back).map(|(a, b)| a * b).sum();
     let e = (forward - backward).abs() / forward;
     let dims = if two_d { "2D, " } else { "" };
+    let lossy = if quality.is_some() { "with Q, " } else { "" };
     println!(
-        "dot product, {dims}order {order}, {walls} walls, free surface {free_surface}, {signal}, \
-         every {every}, shifted {shift:?}: ⟨Fw, d̃⟩ {forward:.6e}, ⟨w, Fᵀd̃⟩ {backward:.6e}, \
-         difference {e:.1e}"
+        "dot product, {dims}{lossy}order {order}, {walls} walls, free surface {free_surface}, \
+         {signal}, every {every}, shifted {shift:?}: ⟨Fw, d̃⟩ {forward:.6e}, \
+         ⟨w, Fᵀd̃⟩ {backward:.6e}, difference {e:.1e}"
     );
+    // The report's table is of the elastic runs.
+    if quality.is_some() {
+        return e;
+    }
     record().row(
         "dot-product",
         &[

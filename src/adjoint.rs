@@ -31,6 +31,17 @@
 //! respect to a force f⁽ⁿ⁾ at a node is the adjoint velocity read there by the receiver's
 //! operator after adjoint step m.
 //!
+//! In a medium that attenuates (`crate::attenuation`) the stresses' update is
+//! σ⁽ⁿ⁺¹⁾ = σ⁽ⁿ⁾ + M R(D′ v⁽ⁿ⁺½⁾), R each modulus's relaxation: a filter over the strain rates
+//! so far, the same at every step. The bulk and the shear modulus relax apart, so each R
+//! commutes with its modulus, and the transpose is again the same step taken backwards, its
+//! mechanisms' memory starting at rest and filtering the adjoint run's own strain rates:
+//! λσ = -W ε̃ with ε̃ the adjoint strain before the relaxations, and σ̃ = M R(ε̃). A pressure
+//! residual is a change of ε̃, so there it enters as a strain that the relaxations take
+//! (`Solver::add_strain`) and not as a stress, and the gradient reads R(ε̃), which the run
+//! keeps as it steps ([`Relaxed`]). On a free surface both runs fix ∂z vz so that σzz stays
+//! zero through the memory, and the pair still transposes (`tests/physics.rs`).
+//!
 //! The absorbing layers are not self-adjoint in themselves: the CPML's memory variables and the
 //! sponge transpose into something else. Seen from outside them, they nearly are: with the
 //! source and receivers clear of the layers, the dot-product test in `tests/physics.rs` holds
@@ -43,7 +54,7 @@ use anyhow::{Result, bail, ensure};
 
 use crate::receiver::Component;
 use crate::simulation::Simulation;
-use crate::solver::{Fields, PointOp, Solver};
+use crate::solver::{Fields, PointOp, Relaxed, Solver, StrainOp};
 
 /// A run of the adjoint wavefield for a forward [`Simulation`]'s receivers.
 pub struct Adjoint {
@@ -56,7 +67,14 @@ pub struct Adjoint {
     components: Vec<Component>,
     /// How each residual enters: component-major, like the receivers' traces.
     ops: Vec<Vec<PointOp>>,
+    /// How each pressure residual enters a medium that attenuates, as a strain the
+    /// relaxations take ([`Solver::add_strain`]); empty in an elastic one, where `ops` has
+    /// them as stresses.
+    strains: Vec<StrainOp>,
     residuals: Vec<Vec<f32>>,
+    /// What the gradient needs of the relaxations in a medium that attenuates, if kept
+    /// ([`Adjoint::keeping`]).
+    pub relaxed: Option<Relaxed>,
 }
 
 impl Adjoint {
@@ -71,7 +89,16 @@ impl Adjoint {
     /// the solver recorded it. For a misfit of un-warped traces (time dispersion removed),
     /// pass them through [`Simulation::recorded_residuals`] first.
     pub fn new(sim: &Simulation, residuals: Vec<Vec<f32>>) -> Result<Self> {
-        sim.solver.refuse_attenuation("the adjoint run")?;
+        Self::set_up(sim, residuals, false)
+    }
+
+    /// [`Adjoint::new`] in a medium that attenuates, keeping what a gradient needs of the
+    /// relaxations ([`Relaxed`], in [`Adjoint::relaxed`]) from the run's start on.
+    pub fn keeping(sim: &Simulation, residuals: Vec<Vec<f32>>) -> Result<Self> {
+        Self::set_up(sim, residuals, true)
+    }
+
+    fn set_up(sim: &Simulation, residuals: Vec<Vec<f32>>, keep: bool) -> Result<Self> {
         let r = &sim.receivers;
         ensure!(
             residuals.len() == r.components.len(),
@@ -91,11 +118,33 @@ impl Adjoint {
             );
         }
         let solver = sim.solver.at_rest();
+        let relaxes = solver.relaxation().is_some();
+        ensure!(
+            relaxes || !keep,
+            "only a medium that attenuates keeps its relaxed strain"
+        );
+        // In a medium that attenuates a pressure residual is a strain, not a stress.
         let ops = r
             .components
             .iter()
-            .map(|&c| r.points.iter().map(|&p| solver.adjoint_op(c, p)).collect())
+            .map(|&c| {
+                let points = r.points.iter();
+                if relaxes && c == Component::P {
+                    points.map(|_| PointOp::default()).collect()
+                } else {
+                    points.map(|&p| solver.adjoint_op(c, p)).collect()
+                }
+            })
             .collect();
+        let strains = if relaxes && r.components.contains(&Component::P) {
+            r.points
+                .iter()
+                .map(|&p| solver.adjoint_strain_op(p))
+                .collect()
+        } else {
+            Vec::new()
+        };
+        let relaxed = keep.then(|| Relaxed::zeros(solver.grid().padded_len()));
         let mut adjoint = Self {
             solver,
             steps: sim.steps,
@@ -103,13 +152,16 @@ impl Adjoint {
             samples: r.samples,
             components: r.components.clone(),
             ops,
+            strains,
             residuals,
+            relaxed,
         };
         // Stresses recorded after the last forward step have nothing after them to pass
         // through: they are where the adjoint run starts.
         if let Some(last) = adjoint.steps.checked_sub(1) {
-            let (solver, at) = adjoint.parts();
+            let (solver, at, relaxed) = adjoint.parts();
             at.inject(&mut solver.fields, last, true);
+            at.strain(solver, relaxed, last);
             if solver.free_surface() {
                 solver.mirror_stress();
             }
@@ -143,21 +195,44 @@ impl Adjoint {
         velocity: impl FnOnce(&mut Fields),
         stress: impl FnOnce(&mut Fields),
     ) {
+        self.step_velocity_adding(velocity);
+        self.step_stress_adding(stress);
+    }
+
+    /// The first half of [`Adjoint::step_adding`]: the velocities, with their residuals.
+    /// A gradient in a medium that attenuates correlates between the halves, when the
+    /// velocities are the step's and what is kept of the strain ([`Relaxed`]) still the
+    /// step before's.
+    pub(crate) fn step_velocity_adding(&mut self, velocity: impl FnOnce(&mut Fields)) {
         assert!(self.remaining() > 0, "the adjoint run is over");
         let n = self.steps - 1 - self.solver.step;
-        let (solver, at) = self.parts();
-        solver.step_with(
-            |f, _| {
-                at.inject(f, n, false);
-                velocity(f);
-            },
-            |f, _| {
+        let (solver, at, _) = self.parts();
+        solver.step_velocity_with(|f, _| {
+            at.inject(f, n, false);
+            velocity(f);
+        });
+    }
+
+    /// The second half of [`Adjoint::step_adding`]: the stresses, with the pressure
+    /// residuals; it counts the step.
+    pub(crate) fn step_stress_adding(&mut self, stress: impl FnOnce(&mut Fields)) {
+        let n = self.steps - 1 - self.solver.step;
+        let (solver, at, relaxed) = self.parts();
+        if solver.relaxation().is_none() {
+            return solver.step_stress_with(|f, _| {
                 if let Some(earlier) = n.checked_sub(1) {
                     at.inject(f, earlier, true);
                 }
                 stress(f);
-            },
-        );
+            });
+        }
+        solver.step_stress_keeping(relaxed, None, |solver, relaxed| {
+            if let Some(earlier) = n.checked_sub(1) {
+                at.inject(&mut solver.fields, earlier, true);
+                at.strain(solver, relaxed, earlier);
+            }
+            stress(&mut solver.fields);
+        });
     }
 
     /// What the run injects, as a GPU takes it (crate::cuda): the operators of the velocity
@@ -213,15 +288,18 @@ impl Adjoint {
         }
     }
 
-    /// The solver, and the residuals borrowed apart from it.
-    fn parts(&mut self) -> (&mut Solver, Samples<'_>) {
+    /// The solver, the residuals borrowed apart from it, and what is kept of the
+    /// relaxations.
+    fn parts(&mut self) -> (&mut Solver, Samples<'_>, Option<&mut Relaxed>) {
         let Self {
             solver,
             record_every,
             samples,
             components,
             ops,
+            strains,
             residuals,
+            relaxed,
             ..
         } = self;
         let at = Samples {
@@ -229,9 +307,10 @@ impl Adjoint {
             samples: *samples,
             components,
             ops,
+            strains,
             residuals,
         };
-        (solver, at)
+        (solver, at, relaxed.as_mut())
     }
 
     /// Takes every remaining step, calling `after` with the forward step the wavefield then
@@ -258,6 +337,7 @@ struct Samples<'a> {
     samples: usize,
     components: &'a [Component],
     ops: &'a [Vec<PointOp>],
+    strains: &'a [StrainOp],
     residuals: &'a [Vec<f32>],
 }
 
@@ -280,6 +360,29 @@ impl Samples<'_> {
                 let value = res[r * self.samples + s];
                 if value != 0.0 {
                     op.inject(fields, value);
+                }
+            }
+        }
+    }
+
+    /// Adds the pressure residuals of the samples recorded after forward step `n`, if it
+    /// recorded any, to a medium that attenuates, as strains ([`Solver::add_strain`]).
+    fn strain(&self, solver: &mut Solver, mut relaxed: Option<&mut Relaxed>, n: usize) {
+        if self.strains.is_empty() || !n.is_multiple_of(self.record_every) {
+            return;
+        }
+        let s = n / self.record_every;
+        if s >= self.samples {
+            return;
+        }
+        for (&c, res) in self.components.iter().zip(self.residuals) {
+            if c != Component::P {
+                continue;
+            }
+            for (r, op) in self.strains.iter().enumerate() {
+                let value = res[r * self.samples + s];
+                if value != 0.0 {
+                    solver.add_strain(op, value, relaxed.as_deref_mut());
                 }
             }
         }
@@ -327,6 +430,62 @@ mod tests {
     fn zeros(sim: &Simulation) -> Vec<Vec<f32>> {
         let r = &sim.receivers;
         vec![vec![0.0; r.points.len() * r.samples]; r.components.len()]
+    }
+
+    /// In a medium that attenuates, what the adjoint run keeps of its strain is what its
+    /// stresses come from: each stress is its modulus times the strain as the relaxations
+    /// left it, the pressure residuals' strains included, on the free surface too, where
+    /// σzz = κ Θ − 2μ (X + Y) = 0. The two are summed apart, a step at a time, so they agree
+    /// to round-off only: 2.2e-6 of the largest stress here, at the node a pressure residual
+    /// enters at every step.
+    #[test]
+    fn what_is_kept_of_the_strain_is_what_the_stresses_come_from() {
+        let text = BASE
+            .replace("duration = 0.02", "duration = 0.1")
+            .replace("rho = 2000.0", "rho = 2000.0\nqp = 60.0\nqs = 25.0")
+            + "[attenuation]\nband = [1.0, 60.0]\n";
+        let sim = setup(&text);
+        assert!(sim.solver.relaxation().is_some() && sim.solver.free_surface());
+        // Residuals in every component at every sample, of the same size once through their
+        // operators: pressure is about 10⁶ times velocity.
+        let mut residuals = zeros(&sim);
+        for (c, res) in residuals.iter_mut().enumerate() {
+            for (i, r) in res.iter_mut().enumerate() {
+                let scale = if c == 2 { 1e-6 } else { 1.0 };
+                *r = scale * (((7 * i + 3 * c) % 11) as f32 - 5.0);
+            }
+        }
+        assert!(Adjoint::keeping(&setup(BASE), zeros(&sim)).is_err());
+        let mut adjoint = Adjoint::keeping(&sim, residuals).unwrap();
+        adjoint.run(|_, _| {}).unwrap();
+        let (s, kept) = (&adjoint.solver, adjoint.relaxed.as_ref().unwrap());
+        let (g, m, f) = (s.grid(), s.material(), &s.fields);
+        let [nx, ny, nz] = g.n;
+        let peak = |v: &[f32]| v.iter().fold(0.0f32, |a, x| a.max(x.abs()));
+        let scale = peak(&f.sxx).max(peak(&f.sxy));
+        assert!(scale > 0.0 && kept.loss.iter().all(|l| peak(l) > 0.0));
+        let mut worst = 0.0f32;
+        for k in 0..nz {
+            for j in 0..ny {
+                for i in 0..nx {
+                    let p = g.idx(i, j, k);
+                    let two_mu = m.l2m[p] - m.lam[p];
+                    let kappa = two_mu / 3.0 + m.lam[p];
+                    let [t, x, y, xy, xz, yz] = std::array::from_fn(|c| kept.strain[c][p]);
+                    for (stress, made) in [
+                        (f.sxx[p], kappa * t + two_mu * x),
+                        (f.syy[p], kappa * t + two_mu * y),
+                        (f.szz[p], kappa * t - two_mu * (x + y)),
+                        (f.sxy[p], m.mxy[p] * xy),
+                        (f.sxz[p], m.mxz[p] * xz),
+                        (f.syz[p], m.myz[p] * yz),
+                    ] {
+                        worst = worst.max((stress - made).abs() / scale);
+                    }
+                }
+            }
+        }
+        assert!(worst < 1e-5, "{worst}");
     }
 
     #[test]

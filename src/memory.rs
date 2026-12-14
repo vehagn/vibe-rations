@@ -1762,11 +1762,9 @@ mod tests {
         let strategy = Strategy::Reconstruct { segment: None };
         let rebuilt = crate::gradient::gradient_with(&mut sim, nothing, strategy);
         refused(rebuilt.err().unwrap(), "a gradient");
+        // The adjoint run itself takes it: the same step, on the residuals.
         let residuals = sim.receivers.traces.clone();
-        refused(
-            crate::adjoint::Adjoint::new(&sim, residuals).err().unwrap(),
-            "the adjoint run",
-        );
+        assert!(crate::adjoint::Adjoint::new(&sim, residuals).is_ok());
         let n = sim.solver.grid().interior_len();
         let change = crate::born::Change {
             rho: vec![1.0; n],
