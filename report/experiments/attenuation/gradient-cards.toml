@@ -1,0 +1,51 @@
+# What a gradient costs where the medium attenuates, and whether a GPU makes it as the CPU
+# does: the tutorial's gradient (report/experiments/usage/inversion/) as it is and with
+# quality factors in both of its models, each made on the CPU, through CUDA (`--gpu=cuda`)
+# and through OpenCL (`--gpu=opencl`), the forward field replayed from checkpoints in all
+# six. gradient-cards.py keeps each gradient's time and memory; verification/gpu.py
+# compares every file the GPU's runs wrote with the CPU's, byte for byte. The dev container
+# sees no GPU, so build there (`cargo build --release`) and run this on the host:
+# `PATH=$PWD/target/release:$PATH python3 report/report.py run attenuation/gradient-cards --no-build`.
+
+title = "A gradient with attenuation on an NVIDIA GPU against the CPU's, bit for bit, and its cost"
+tier = "heavy"
+needs = "an NVIDIA GPU with its driver, NVRTC and OpenCL; the solver built beforehand (--no-build); 6 GiB of memory"
+depends = [
+  "report/experiments/attenuation/gradient-cards.py",
+  "report/experiments/usage/inversion",
+  "report/experiments/verification/gpu.py",
+  "report/reportlib",
+]
+
+[[command]]
+run = "python3 report/experiments/attenuation/gradient-cards.py configs {raw}"
+
+[[command]]
+run = "vibe-rations run {raw}/elastic-truth.toml --out {raw}/elastic-observed --quiet"
+
+[[command]]
+run = "vibe-rations run {raw}/attenuating-truth.toml --out {raw}/attenuating-observed --quiet"
+
+[[command]]
+run = "vibe-rations gradient {raw}/elastic-start.toml --observed {raw}/elastic-observed --out {raw}/elastic-cpu"
+
+[[command]]
+run = "vibe-rations gradient {raw}/elastic-start.toml --observed {raw}/elastic-observed --out {raw}/elastic-cuda --gpu=cuda"
+
+[[command]]
+run = "vibe-rations gradient {raw}/elastic-start.toml --observed {raw}/elastic-observed --out {raw}/elastic-opencl --gpu=opencl"
+
+[[command]]
+run = "vibe-rations gradient {raw}/attenuating-start.toml --observed {raw}/attenuating-observed --out {raw}/attenuating-cpu"
+
+[[command]]
+run = "vibe-rations gradient {raw}/attenuating-start.toml --observed {raw}/attenuating-observed --out {raw}/attenuating-cuda --gpu=cuda"
+
+[[command]]
+run = "vibe-rations gradient {raw}/attenuating-start.toml --observed {raw}/attenuating-observed --out {raw}/attenuating-opencl --gpu=opencl"
+
+[[command]]
+run = "python3 report/experiments/verification/gpu.py compare {raw} {data}"
+
+[[command]]
+run = "python3 report/experiments/attenuation/gradient-cards.py costs {raw} {data}"
