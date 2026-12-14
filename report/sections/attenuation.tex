@@ -830,9 +830,12 @@ gradient's sums themselves change with the model, through $1/Q$ of the relaxatio
 the adjoint strain went through.
 
 \paragraph{On a GPU.} The kernels of \cref{sec:inversion-checks:gpu} take the medium for
-each of these, and give the CPU's results bit for bit where a CPU runs them. We have run
-them that way as C on the host and through OpenCL on a CPU's driver. The GPUs themselves
-have not run them yet.
+each of these, and a GPU gives the CPU's results bit for bit, through CUDA and through
+OpenCL. \Cref{tab:inversion-checks:gpu-tests} lists the tests which show it. Those of the
+gradient and of the Hessian take the three small models with attenuation, and a full space
+which holds a sphere with quality factors of its own. Layers alone leave one term untested,
+since the four nodes round a shear position in a horizontal plane share a depth and so
+a $1/Q$.
 
 \paragraph{What a gradient costs.}
 \ifattgradcards
@@ -894,8 +897,8 @@ a medium that attenuates does not allow. A step back would grow the memory as
 $e^{\omega_l t}$, and \citet{komatitsch2016} show that undoing the decay is unstable. The
 rebuilt gradients therefore refuse a model with a quality factor.
 
-Four more things are missing. No inversion in this report uses the medium, and we have not
-measured what a gradient with $Q$ costs beside an elastic one. The GPUs have not run the
-gradients or the Hessian with $Q$. The web page's form does not offer the quality factors.
-Lastly, no forward run of this section has water, a sphere, or a model file with a quality
-factor, though the checks of \cref{tab:attenuation:derivatives} have the first two.
+Three more things are missing. No inversion in this report uses the medium, and we have
+not timed a product of the Hessian in it. The web page's form does not offer the quality
+factors. Lastly, no forward run of this section has water, a sphere, or a model file with
+a quality factor, though the checks of \cref{tab:attenuation:derivatives} have the first
+two.
