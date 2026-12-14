@@ -8145,8 +8145,30 @@ all three. Nineteen deliberate faults in the new kernels and in what the host ma
 their rows each fail a test now. The memory plan counts what a gradient and an inversion
 with $Q$ hold on a device byte for byte.
 
-*Not measured yet:* the cards themselves (gauss's and noether's GTX 1080s), and what a
-gradient with $Q$ costs in time beside an elastic one.
+*On the cards* (gauss's and noether's GTX 1080s, the same evening, at `1dd2a4d`, in a gap
+of the card queue): the library's fourteen card tests pass on both, through CUDA and
+through OpenCL. Ten of them want the CPU's bits, the gradient's, the Hessian product's and
+the Hessian between nodes' on seven models each, the three with quality factors and the
+sphere among them (`verification/gpu`, ten of ten). The tutorial's gradient
+(858 steps, 1.78 M nodes), made as it is and with $Q_p = 80$ and $Q_s = 40$ in both of its
+models, is the same seven files from gauss's CPU, through CUDA and through OpenCL, and
+costs (`attenuation/gradient-cards`):
+
+| | elastic | three mechanisms | times, in time and memory |
+|---|---|---|---|
+| CPU, twelve threads | 70.7 s, 4.01 GiB | 102.6 s, 5.71 GiB | 1.45, 1.42 |
+| card, CUDA | 17.1 s, 1.93 GiB | 29.3 s, 3.28 GiB | 1.71, 1.70 |
+| card, OpenCL | 15.0 s, 1.93 GiB | 27.6 s, 3.28 GiB | 1.84, 1.70 |
+
+The times are whole gradients', a card's opening included; the CPU's memory is what the run
+held on the host, a card's what the plan counts on the device. The checkpoints lie 88 steps
+apart with $Q$ against 51, as $\lceil\sqrt{(3 + 2L)N}\rceil$ has it, so a run holds fewer
+checkpoints, each about three times the size, and a longer segment. The card makes a
+gradient with $Q$ 3.5–3.7 times faster than the twelve threads, and the elastic one 4.1–4.7
+times. On the CPU the gradient pays less for $Q$ than the forward run does (1.45 against
+1.66 times the same evening, `attenuation/cards`), on the card a little more (1.71–1.84
+against 1.64–1.67); why the CPU's gradient pays less wasn't traced. *Not measured:* a product of the Hessian
+with $Q$ beside an elastic one.
 
 **Decision.** A model that attenuates is taken by every route but the rebuilt ones, with
 $Q$ held. $Q$ as an unknown is the next step and needs no new wavefield: its kernel is the
@@ -8158,7 +8180,11 @@ forward run's), `cargo test --release --lib attenuate` and `cargo test --release
 `OCL_ICD_VENDORS=<dir> VIBE_RATIONS_OPENCL_REQUIRED=1 cargo test --release --lib cuda`.
 From the command line: `vibe-rations gradient` and `invert` on a configuration with `qp` or
 `qs` (`tests/cli.rs`, `gradient_takes_a_model_that_attenuates`,
-`invert_takes_a_model_that_attenuates`), with `--gpu` on a card.
+`invert_takes_a_model_that_attenuates`), with `--gpu` on a card. On the host of a machine
+with a card, the tests which need one (`VIBE_RATIONS_CUDA_REQUIRED=1
+VIBE_RATIONS_OPENCL_REQUIRED=1` and the lib's test binary with `cuda`), and
+`PATH=$PWD/target/release:$PATH python3 report/report.py run verification/gpu
+attenuation/gradient-cards --no-build` (30 and 5 minutes).
 
 ## Open questions
 
@@ -8314,5 +8340,6 @@ From the command line: `vibe-rations gradient` and `invert` on a configuration w
   the chain rule for $v_p$ and $v_s$. Open: unknowns for $1/Q_p$ and $1/Q_s$ with their
   bounds and scaling, the Born run and the Hessian for them, and how $Q$ trades off against
   the speeds on these surveys, which visco-acoustic inversions found to need a strategy of
-  its own [@kamei2013]. Not measured either: what a gradient with $Q$ costs in time and
-  memory beside an elastic one.
+  its own [@kamei2013]. With $Q$ held a gradient costs 1.45 times an elastic one's time on
+  gauss's CPU and 1.7–1.8 times on its card (2026-12-14); a product of the Hessian hasn't
+  been timed.

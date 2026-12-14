@@ -415,9 +415,24 @@ doesn't show.
   attenuation has a subsection on these, whose numbers are the physics tests' own: each
   check with $Q$ leaves the elastic tables alone and records its worst as a value of
   `verification/identities` ending in `_with_q`, so that experiment is the one to rerun
-  after a change here. (11) **Not done:** the cards themselves; $Q$ as an unknown, whose
-  kernel is the five sums for $1/Q$ the gradient already makes (`Losses`); what a gradient
-  with $Q$ costs beside an elastic one.
+  after a change here. `verification/gpu`'s card tests take the cases with $Q$, and
+  `attenuation/gradient-cards` makes the tutorial's gradient as it is and with $Q_p = 80$,
+  $Q_s = 40$ by the CPU, CUDA and OpenCL; both run on the host of a machine with a card,
+  and the second borrows the first's `gpu.py compare`, which now wants every GPU run,
+  a gradient's too, to name the device that stepped it (`stepped_by`). (11) **On the
+  cards** (gauss's and noether's GTX 1080s, 2026-12-14): the library's fourteen card tests
+  pass on both, through CUDA and through OpenCL, the cases with $Q$ and the sphere among
+  them; the tutorial's gradient with $Q$ is the same seven files from gauss's CPU and by
+  both routes; with three mechanisms it takes 1.45 times the elastic gradient's time on
+  the CPU (102.6 against 70.7 s) and 1.71–1.84 times on the card (29.3 against 17.1 s
+  through CUDA, 27.6 against 15.0 s through OpenCL, a card's opening included), with 1.42
+  times the memory on the host and 1.70 times on the device (3.28 against 1.93 GiB), its
+  checkpoints 88 steps apart against 51. So the card makes a gradient with $Q$ 3.5–3.7
+  times faster than gauss's twelve threads, an elastic one 4.1–4.7 times. The CPU's
+  gradient pays less for $Q$ than its forward run does (1.66 that evening); why wasn't
+  traced. (12) **Not done:** $Q$ as an unknown, whose kernel is the five sums for $1/Q$
+  the gradient already makes (`Losses`); what a product of the Hessian with $Q$ costs
+  beside an elastic one.
 
 - **Gradients on a GPU rebuilt from the band** (`gradient --gpu --reconstruct`; `[inversion]
   reconstruct = true` with `invert --gpu`, `--cpu` or `--worker`; `cuda::gradient_with`,

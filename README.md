@@ -683,9 +683,10 @@ A model that attenuates steps there as well, the mechanisms' memory on the card 
 fields, bit for bit like the rest: on two GTX 1080s LOH.3 writes the CPU's files through
 CUDA and through OpenCL, at 1.6–1.7 times the time of the elastic LOH.1 on the same grid.
 Its gradients, inversions, Born run and Hessian go through the kernels too (below), with
-what the adjoint run's relaxations keep on the device beside the fields. Run by a CPU, as
-the host's C or through PoCL's OpenCL, they give the solver's bits; the cards themselves
-have not run those yet.
+what the adjoint run's relaxations keep on the device beside the fields, and they are the
+CPU's bit for bit as well: both cards pass the library's tests of them by either route, and
+the tutorial's gradient with $Q_p = 80$ and $Q_s = 40$ comes out as the CPU's files, in
+1.7–1.8 times the elastic gradient's time on the card and 1.45 times on the CPU.
 
 `gradient --gpu` and `invert --gpu` take the gradient there too, by either route
 (`--gpu=cuda`, `--gpu=opencl`): the forward run, keeping its checkpoints on the host, the
