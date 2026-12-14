@@ -600,7 +600,8 @@ pub fn refused(what: &str) -> anyhow::Error {
 pub fn not_rebuilt() -> anyhow::Error {
     anyhow!(
         "the model attenuates (qp, qs), and a step in such a medium can't be taken back: its \
-         gradient replays checkpoints (leave out --reconstruct and --surface)"
+         gradients replay checkpoints (leave out --reconstruct, --surface and reconstruct = \
+         true)"
     )
 }
 

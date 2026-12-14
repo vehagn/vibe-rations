@@ -144,8 +144,9 @@ export const threadsOf = (text, cores) => wasm.Simulator.threads(text, cores);
 /// shot, gradient: {checkpoints, reconstruct and surface (each null where the run refuses it),
 /// surface_refused (why, or null), gpu_device (gradient --gpu's bytes on the card),
 /// gpu_reconstruct_device (gradient --gpu --reconstruct's)}, invert:
-/// null or {reconstruct, checkpoints, reconstructs, shots, iterations, stages, receiver_runs,
-/// hessian_probes, unknowns, gpu_device (invert --gpu's, a shot at a time)}, invert_refused
+/// null or {reconstruct (null where the model attenuates), checkpoints, reconstructs, shots,
+/// iterations, stages, receiver_runs, hessian_probes, unknowns, gpu_device (invert --gpu's, a
+/// shot at a time)}, invert_refused
 /// (why `invert` refuses the [inversion] there is, or null), gpu_device (run --gpu's)}, disk:
 /// {traces, gathers, snapshots: [{field, plane, index, format, count, bytes}], run_json, model,
 /// total}}; each memory is {parts, resident, peak} in bytes. `files` holds the model files it

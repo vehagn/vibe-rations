@@ -1845,6 +1845,38 @@ mod tests {
         std::fs::remove_dir_all(dir).unwrap();
     }
 
+    /// A model that attenuates is inverted on synthetic data as any other. The operator the
+    /// two runs share takes the time step of the fastest wave the scheme steps, the one of
+    /// infinite frequency, as a run of the faster model does; the misfit falls; and the memory
+    /// planned is what it holds, the pictures' models with their 1/Qp and 1/Qs.
+    #[test]
+    fn inverts_a_model_that_attenuates() {
+        let base = Path::new(".");
+        // Two iterations, so that the second's gradient is taken with L-BFGS's pair held.
+        let (mut start, mut truth) = inversion_pair(2);
+        for cfg in [&mut start, &mut truth] {
+            (cfg.model.layers[0].qp, cfg.model.layers[0].qs) = (Some(80.0), Some(40.0));
+            (cfg.time.dt, cfg.boundary.pml_vp_max) = (None, None);
+        }
+        let sphere = &mut truth.model.spheres[0];
+        (sphere.qp, sphere.qs) = (Some(60.0), Some(30.0));
+        let op = crate::inversion::shared_operator(&start, &truth, base).unwrap();
+        let alone = Simulation::new(&truth.shot(0).unwrap(), base).unwrap();
+        assert_eq!(op.dt, alone.solver.dt(), "the faster model's own time step");
+        assert!(op.pml_vp_max > 2600.0, "{}", op.pml_vp_max);
+        for cfg in [&mut start, &mut truth] {
+            (cfg.time.dt, cfg.time.courant) = (Some(op.dt), None);
+            cfg.boundary.pml_vp_max = Some(op.pml_vp_max);
+        }
+        let mut v = InversionView::new(&start, &truth, base).unwrap();
+        while v.advance().unwrap() {}
+        let status = v.status();
+        let misfit = |key: &str| status[key].as_f64().unwrap();
+        assert!(misfit("misfit") < misfit("starting_misfit"), "{status}");
+        let planned = crate::memory::estimate_synthetic_inversion(&start, base).unwrap();
+        assert_eq!(v.memory_bytes() as u64, planned.peak);
+    }
+
     /// Observed traces sampled at other times than the synthetics are refused at the start.
     #[test]
     fn refuses_a_truth_sampled_otherwise() {

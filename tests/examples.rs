@@ -87,7 +87,13 @@ fn plans_as_it_sets_up(path: &Path, cfg: &Config, sim: &Simulation, dir: &Path) 
     }
     assert_eq!(p.memory.invert.is_some(), cfg.inversion.is_some(), "{name}");
     if let Some(inv) = &p.memory.invert {
-        for (m, reconstruct) in [(&inv.reconstruct, true), (&inv.checkpoints, false)] {
+        // Rebuilt, where the model is rebuilt at all (not one that attenuates), and replayed.
+        let ways = [
+            (inv.reconstruct.as_ref(), true),
+            (Some(&inv.checkpoints), false),
+        ];
+        for (m, reconstruct) in ways {
+            let Some(m) = m else { continue };
             let mut cfg = cfg.clone();
             cfg.inversion.as_mut().unwrap().reconstruct = Some(reconstruct);
             assert_eq!(*m, memory::estimate_inversion(&cfg, dir).unwrap(), "{name}");

@@ -34,8 +34,9 @@ use crate::gradient::{Strategy, gradient_with, illuminate};
 use crate::grid::Grid;
 use crate::hessian::hessian_product;
 use crate::maths;
+use crate::memory::extremes;
 use crate::misfit::{Measure, Misfit};
-use crate::model::Model;
+use crate::model::{Files, Model};
 use crate::npy;
 use crate::shots::{Pace, ShotGradient, Worker, spread};
 use crate::simd::Kernels;
@@ -455,15 +456,17 @@ pub struct Operator {
 /// The operator for both `start` and `truth` (configurations on one grid that differ in their
 /// models): what `start` pins, and otherwise the time step and layers the faster of the two
 /// models needs and the band the slower one does. Worked out from the models' extremes,
-/// without setting either run up.
+/// without setting either run up; where a model attenuates its fastest wave is the one the
+/// scheme steps, of infinite frequency, as a run of it takes its time step.
 pub fn shared_operator(start: &Config, truth: &Config, base: &Path) -> Result<Operator> {
     let grid = Simulation::grid(start)?;
     ensure!(
         Simulation::grid(truth)? == grid,
         "the true model must be on the start's grid"
     );
-    let [vp_s, slow_s] = Model::extremes(grid, &start.model, base)?;
-    let [vp_t, slow_t] = Model::extremes(grid, &truth.model, base).context("in the true model")?;
+    let files = || Files::Dir(base);
+    let [vp_s, slow_s] = extremes(start, grid, files())?;
+    let [vp_t, slow_t] = extremes(truth, grid, files()).context("in the true model")?;
     let (vp_max, slowest) = (vp_s.max(vp_t), slow_s.min(slow_t));
     let mut fixed = start.clone();
     if start.scheme.coefficients == Coefficients::Optimised && start.scheme.optimised_for.is_none()
@@ -763,8 +766,15 @@ impl Inversion {
             cfg.sources.len()
         );
         let stages = check_settings(settings, cfg.sources.len())?;
+        // A model that attenuates: its gradients replay checkpoints, as a step there can't
+        // be taken back, and a GPU's kernels don't take them yet.
         if start.loss.is_some() {
-            return Err(crate::attenuation::refused("an inversion"));
+            if settings.reconstruct == Some(true) {
+                return Err(crate::attenuation::not_rebuilt());
+            }
+            if device.is_some() {
+                return Err(crate::attenuation::refused("an inversion on a GPU"));
+            }
         }
 
         let (fixed, first) = fixed_operator(cfg, &start)?;
@@ -780,8 +790,12 @@ impl Inversion {
         let free = free_nodes(settings, &start, &first.solver)?;
 
         // Bounds; vp also below what the time step allows with this operator (with a margin
-        // for rounding).
-        let vp_limit = 0.999 * stable_dt(&start.grid, 1.0, first.solver.stencil()) / dt;
+        // for rounding). Where the model attenuates the scheme steps waves of infinite
+        // frequency, a little faster than the model's vp, and the bound is as much lower.
+        let mechanisms = first.solver.relaxation().map(|r| &r.mechanisms);
+        let vp_limit = 0.999 * stable_dt(&start.grid, 1.0, first.solver.stencil())
+            / dt
+            / start.stiffening(mechanisms);
         let cell_updates = first.solver.grid().interior_len() as u64 * first.steps as u64;
         let (order, points, kernels) = (first.info.order, first.info.points, first.info.kernels);
         // Its memory would only add to the first gradient run's.
@@ -1141,11 +1155,11 @@ impl Inversion {
 
     /// How a gradient run gets each shot's forward wavefield back (`[inversion] reconstruct`:
     /// left out, rebuilt from the band alone on the CPU and replayed from checkpoints on a
-    /// device or spread over workers). Every worker takes the same, so their gradients are
-    /// alike bit for bit.
+    /// device or spread over workers; always replayed in a model that attenuates). Every
+    /// worker takes the same, so their gradients are alike bit for bit.
     pub fn strategy(&self) -> Strategy {
         let alone = self.device.is_none() && self.others.is_empty();
-        if self.settings.reconstructs(alone) {
+        if self.start.loss.is_none() && self.settings.reconstructs(alone) {
             Strategy::Reconstruct { segment: None }
         } else {
             Strategy::default()
@@ -1798,14 +1812,22 @@ fn fixed_operator(cfg: &Config, start: &Model) -> Result<(Config, Simulation)> {
         let unpinned = Simulation::with_model(cfg, start.clone())?;
         fixed.scheme.optimised_for = Some(unpinned.info.points_per_wavelength.max(2.0 / 0.9));
     }
+    // Where the model attenuates, the mechanisms too: left to each shot they would follow
+    // its own wavelet, and with them what the model's speeds mean.
+    if start.loss.is_some() {
+        fixed.pin_attenuation()?;
+    }
     let first = Simulation::with_model(&fixed, start.clone())?;
     let dt = first.solver.dt();
     fixed.time.dt = Some(dt);
     fixed.time.courant = None;
+    // The fastest wave the scheme steps: the model's, or where it attenuates that of infinite
+    // frequency, as a run of the start damps its layers.
+    let mechanisms = first.solver.relaxation().map(|r| &r.mechanisms);
     fixed.boundary.pml_vp_max = Some(
         cfg.boundary
             .pml_vp_max
-            .unwrap_or_else(|| start.vp_range()[1]),
+            .unwrap_or_else(|| start.fastest(mechanisms)),
     );
     Ok((fixed, first))
 }
@@ -2987,6 +3009,95 @@ mod tests {
             .forward(&shot, &model, 0)
             .unwrap();
         assert_eq!(traces, here);
+    }
+
+    /// A model that attenuates is inverted with Qp and Qs held: its gradient runs replay
+    /// checkpoints whatever else runs beside them (a step there can't be taken back, so
+    /// `reconstruct = true` is refused in words), the misfit falls, and spread over the CPU
+    /// and a worker answering through pipes, which is sent what the model loses with its
+    /// speeds, it is the inversion on one bit for bit. A GPU doesn't take its gradients yet.
+    #[cfg(unix)]
+    #[test]
+    fn a_model_that_attenuates_is_inverted_replayed_and_over_workers_bit_for_bit() {
+        use crate::shots::{Remote, serve};
+        let layers = |vs: &str| {
+            format!(
+                "[[model.layer]]\ntop = 0.0\nvp = 1500.0\nvs = 0.0\nrho = 1000.0\nqp = 300.0\n\
+                 [[model.layer]]\ntop = 30.0\nvp = 2000.0\nvs = {vs}\nrho = 2000.0\n\
+                 qp = 50.0\nqs = 35.0\n\
+                 [[source]]\nposition = [60.0, 70.0, 60.0]\nexplosion = 1e12\n\
+                 wavelet = {{ kind = \"ricker\", frequency = 25.0 }}\n\
+                 [[source]]\nposition = [100.0, 90.0, 70.0]\nexplosion = 1e12\n\
+                 wavelet = {{ kind = \"ricker\", frequency = 18.0 }}"
+            )
+        };
+        let truth = survey(&layers("1350.0"), "");
+        let observed = || (0..3).map(|s| recorded(&truth.shot(s).unwrap())).collect();
+        let piped = || {
+            let (from_worker, to_inversion) = std::io::pipe().unwrap();
+            let (from_inversion, to_worker) = std::io::pipe().unwrap();
+            std::thread::spawn(move || {
+                serve(from_inversion, to_inversion, Compute::Cpu, "a thread").unwrap()
+            });
+            let remote = Remote::over("a thread", Box::new(from_worker), Box::new(to_worker));
+            remote.unwrap()
+        };
+        let set_up = |compute: Compute, others: Vec<Worker>, extra: &str| {
+            let cfg = survey(
+                &layers("1300.0"),
+                &format!("parameters = [\"vp\", \"vs\"]\n{extra}"),
+            );
+            let settings = cfg.inversion.clone().unwrap();
+            Inversion::new(
+                &cfg,
+                start(&cfg),
+                observed(),
+                &settings,
+                Placement { compute, others },
+            )
+        };
+        let run = |others: Vec<Worker>| {
+            let mut inv = set_up(Compute::Cpu, others, "").unwrap();
+            assert_eq!(inv.strategy(), Strategy::Checkpoints { every: None });
+            // Every shot steps the survey's medium, whatever its own wavelet.
+            let (band, reference) = inv.shots[0].config.attenuation_band().unwrap();
+            assert!(band[1] > 60.0 && reference == 25.0, "{band:?}, {reference}");
+            for shot in &inv.shots {
+                assert_eq!(shot.config.attenuation_band().unwrap(), (band, reference));
+            }
+            assert!(inv.model.loss.is_some());
+            let mut misfits = vec![inv.misfit()];
+            for _ in 0..2 {
+                misfits.push(inv.iterate().unwrap().expect("a step").misfit);
+            }
+            // What the model loses is held, not inverted.
+            assert_eq!(inv.model.loss, inv.start.loss);
+            let bits = |v: &[f32]| v.iter().map(|x| x.to_bits()).collect::<Vec<_>>();
+            let g: Vec<u64> = inv.g.iter().map(|x| x.to_bits()).collect();
+            (misfits, g, bits(&inv.model.vp), bits(&inv.model.vs))
+        };
+        let alone = run(Vec::new());
+        assert!(
+            alone.0[2] < alone.0[1] && alone.0[1] < alone.0[0],
+            "{:?}",
+            alone.0
+        );
+        let cpu = Worker::Here(Compute::Cpu);
+        let spread = run(vec![Worker::Process(Box::new(piped())), cpu]);
+        assert_eq!(spread, alone);
+
+        let refused = |inversion: Result<Inversion>| format!("{:#}", inversion.err().unwrap());
+        let rebuilt = refused(set_up(Compute::Cpu, Vec::new(), "reconstruct = true"));
+        assert!(rebuilt.contains("can't be taken back"), "{rebuilt}");
+        assert!(rebuilt.contains("reconstruct = true"), "{rebuilt}");
+        fn host() -> Result<Box<dyn crate::cuda::Device>> {
+            Ok(Box::new(crate::cuda::Host::build()?))
+        }
+        let on_gpu = refused(set_up(Compute::Device(host), Vec::new(), ""));
+        assert!(
+            on_gpu.contains("an inversion on a GPU doesn't take yet"),
+            "{on_gpu}"
+        );
     }
 
     /// With `reconstruct` (the default) the gradient runs rebuild each forward wavefield

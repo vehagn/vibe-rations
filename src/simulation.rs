@@ -188,13 +188,8 @@ fn wavelets(cfg: &Config) -> Result<(Vec<Wavelet>, f64, f64)> {
 /// frequency, and the model's speeds are those at their dominant frequency. They depend on
 /// the configuration alone, not on the model or the time step, so a plan and a run agree.
 pub(crate) fn mechanisms(cfg: &Config) -> Result<Mechanisms> {
-    let (_, f_dominant, f_max) = wavelets(cfg)?;
-    let a = &cfg.attenuation;
-    Mechanisms::new(
-        a.mechanisms,
-        a.band.unwrap_or([f_max / 100.0, f_max]),
-        a.reference_frequency.unwrap_or(f_dominant),
-    )
+    let (band, reference_frequency) = cfg.attenuation_band()?;
+    Mechanisms::new(cfg.attenuation.mechanisms, band, reference_frequency)
 }
 
 /// The most steps a run takes: what 32 bits count, as the browser's build does.

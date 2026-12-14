@@ -187,10 +187,12 @@ impl Plan {
         } else {
             self.gradient_parts(None, observed)
         };
+        // Each model holds 1/Qp and 1/Qs too where it attenuates.
+        let arrays = if self.mechanisms > 0 { 5 } else { 3 };
         parts.extend([
             part(
                 "models: as it stands, the start, and the one stepped to",
-                3 * 4 * 3 * interior,
+                3 * 4 * arrays * interior,
             ),
             part(
                 "the gradient and illumination summed over the shots",
@@ -698,6 +700,12 @@ fn inversion_memory(cfg: &Config, grid: Grid, timing: &Timing) -> Result<Memory>
         misfit_bytes = misfit_bytes
             .max(Misfit::held_bytes(&measure, receivers, components, samples, interval)? as u64);
     }
+    // A model that attenuates is never rebuilt backwards: asked to, the inversion refuses,
+    // and so does its plan.
+    let lossy = cfg.model.attenuates();
+    if lossy && settings.reconstruct == Some(true) {
+        return Err(crate::attenuation::not_rebuilt());
+    }
     let size = InversionSize {
         shots: cfg.sources.len(),
         unknowns: unknowns(cfg, &grid, settings),
@@ -710,7 +718,7 @@ fn inversion_memory(cfg: &Config, grid: Grid, timing: &Timing) -> Result<Memory>
         misfit_bytes,
         receiver_side: settings.precondition && settings.receiver_runs > 0,
         hessian_diagonal: settings.precondition && settings.hessian_probes > 0,
-        reconstruct: settings.reconstructs(true),
+        reconstruct: settings.reconstructs(true) && !lossy,
     };
     Ok(Plan::new(&cfg.shot(0)?, grid, steps)?.inversion_memory(&size))
 }
@@ -733,15 +741,17 @@ pub fn estimate_synthetic_inversion(cfg: &Config, base: &Path) -> Result<Memory>
     let m = estimate_inversion(cfg, base)?;
     let interior: u64 = cfg.grid.points.iter().map(|&n| n as u64).product();
     let parameters = cfg.inversion.as_ref().map_or(0, |i| i.parameters.len()) as u64;
+    // vp, vs and ρ, and 1/Qp and 1/Qs with them where the model attenuates.
+    let model = 4 * if cfg.model.attenuates() { 5 } else { 3 };
     let mut parts = m.parts;
     parts.extend([
         part(
             "pictures: the starting and the true model",
-            2 * 12 * interior,
+            2 * model * interior,
         ),
         part(
             "pictures: the model as it stands and its gradient",
-            (12 + 4 * parameters) * interior,
+            (model + 4 * parameters) * interior,
         ),
     ]);
     Ok(Memory::of(parts))
@@ -877,8 +887,9 @@ pub struct Gradients {
 /// An inversion's memory ([`estimate_inversion`]) and size.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct Inversions {
-    /// Its gradient runs rebuild the forward wavefield (`reconstruct = true`, the default).
-    pub reconstruct: Memory,
+    /// Its gradient runs rebuild the forward wavefield (`reconstruct = true`, the default);
+    /// none where the model attenuates, which nothing rebuilds.
+    pub reconstruct: Option<Memory>,
     /// They replay it from checkpoints (`reconstruct = false`).
     pub checkpoints: Memory,
     /// Whether `[inversion] reconstruct` is on: which of the two it needs.
@@ -1068,8 +1079,11 @@ fn inversions(
     settings: &InversionConfig,
 ) -> Result<Inversions> {
     let stages = crate::inversion::check_settings(settings, cfg.sources.len())?;
-    if cfg.model.attenuates() {
-        return Err(crate::attenuation::refused("an inversion"));
+    // A model that attenuates replays checkpoints: a step there can't be taken back, which
+    // the inversion says of `reconstruct = true` as the plan does.
+    let lossy = cfg.model.attenuates();
+    if lossy && settings.reconstruct == Some(true) {
+        return Err(crate::attenuation::not_rebuilt());
     }
     let with = |reconstruct: bool| {
         let mut c = cfg.clone();
@@ -1080,9 +1094,9 @@ fn inversions(
     };
     let preconditioned = |runs: usize| if settings.precondition { runs } else { 0 };
     Ok(Inversions {
-        reconstruct: with(true)?,
+        reconstruct: if lossy { None } else { Some(with(true)?) },
         checkpoints: with(false)?,
-        reconstructs: settings.reconstructs(true),
+        reconstructs: settings.reconstructs(true) && !lossy,
         shots: cfg.sources.len(),
         iterations: stages.iter().map(|s| s.iterations).sum(),
         stages: stages.len(),
@@ -1205,10 +1219,9 @@ impl Preview {
             rows.push((surface.peak, "gradient --surface".into()));
         }
         if let Some(i) = &m.invert {
-            let (now, other) = if i.reconstructs {
-                (&i.reconstruct, &i.checkpoints)
-            } else {
-                (&i.checkpoints, &i.reconstruct)
+            let (now, other) = match &i.reconstruct {
+                Some(rebuilt) if i.reconstructs => (rebuilt, Some(&i.checkpoints)),
+                rebuilt => (&i.checkpoints, rebuilt.as_ref()),
             };
             rows.push((
                 now.peak,
@@ -1218,10 +1231,12 @@ impl Preview {
                     counted(i.iterations, "iteration", "iterations")
                 ),
             ));
-            rows.push((
-                other.peak,
-                format!("invert with reconstruct = {}", !i.reconstructs),
-            ));
+            if let Some(other) = other {
+                rows.push((
+                    other.peak,
+                    format!("invert with reconstruct = {}", !i.reconstructs),
+                ));
+            }
         }
         for (r, (bytes, what)) in rows.iter().enumerate() {
             let over = match available {
@@ -1262,12 +1277,12 @@ impl Preview {
             );
             let _ = writeln!(
                 s,
-                "        {:>10}  gradient --gpu, invert: refused, they don't take a model that \
-                 attenuates yet",
+                "        {:>10}  gradient --gpu, invert --gpu: refused, a GPU doesn't take the \
+                 gradient of a model that attenuates yet",
                 "–"
             );
         }
-        if let Some(i) = &m.invert {
+        if let (Some(i), true) = (&m.invert, elastic) {
             let _ = writeln!(
                 s,
                 "        {:>10}  invert --gpu: on the GPU, a shot at a time, at most",
@@ -1444,7 +1459,7 @@ fn timed(cfg: &Config, files: Files) -> Result<(Grid, Timing)> {
 /// The fastest P speed the run steps and the model's slowest wave ([`Model::extremes_in`]),
 /// as setting the run up finds them: where the model attenuates, the fastest is a wave of
 /// infinite frequency.
-fn extremes(cfg: &Config, grid: Grid, files: Files) -> Result<[f64; 2]> {
+pub(crate) fn extremes(cfg: &Config, grid: Grid, files: Files) -> Result<[f64; 2]> {
     let mechanisms = cfg
         .model
         .attenuates()
@@ -1738,8 +1753,8 @@ mod tests {
 
     /// A model that attenuates is planned as it is set up, the time step from its unrelaxed
     /// speeds, and the plan says how Q is fitted and what takes it: `run`, and a gradient
-    /// that replays checkpoints; one rebuilt backwards, the Born run, the Hessian and an
-    /// inversion refuse it, as the plan says they would.
+    /// and an inversion that replay checkpoints; rebuilt backwards they refuse it, as the
+    /// plan says they would, and so do the Born run and the Hessian.
     #[test]
     fn a_model_that_attenuates_is_planned_and_what_takes_it_is_said() {
         let here = Path::new(".");
@@ -1807,21 +1822,34 @@ mod tests {
             said.contains("gradient --reconstruct, --surface: refused, a step in a model"),
             "{said}"
         );
-        assert!(said.contains("gradient --gpu, invert: refused"), "{said}");
+        assert!(
+            said.contains("gradient --gpu, invert --gpu: refused"),
+            "{said}"
+        );
+        // An inversion is planned too, its gradients replayed, with no other way beside it.
+        assert!(row(&said, "invert (2 shots, 2 iterations)"), "{said}");
+        assert!(!said.contains("invert with reconstruct"), "{said}");
+        assert!(unlossy.summary(None).contains("invert with reconstruct"));
+        let invert = p.memory.invert.as_ref().unwrap();
+        assert!(!invert.reconstructs && invert.reconstruct.is_none());
         let g = &p.memory.gradient;
         assert!(g.reconstruct.is_none() && g.surface.is_none());
         assert!(g.surface_refused.as_ref().unwrap().contains("taken back"));
-        assert!(
-            said.contains("invert: refused, the model attenuates"),
-            "{said}"
-        );
+        assert!(invert.checkpoints.peak > p.memory.gradient.checkpoints.peak);
+        // Asked to rebuild, it is refused as the inversion refuses it.
+        let rebuilding = text.replace("iterations = 2", "iterations = 2\nreconstruct = true");
+        let asked = Config::from_toml(&rebuilding).unwrap();
+        let refused = preview(&asked, Files::Dir(here)).unwrap();
+        let why = refused.memory.invert_refused.clone().unwrap();
+        assert!(why.contains("can't be taken back"), "{why}");
+        assert_eq!(refused.memory.invert, None);
         // A forward run goes on a GPU too, where it holds the mechanisms' memory as well.
         assert!(said.contains("run --gpu: on the GPU"), "{said}");
         assert!(!said.contains("gradient --gpu: on the GPU"), "{said}");
+        assert!(!said.contains("invert --gpu: on the GPU"), "{said}");
         let more = 4 * (5 * p.nodes.padded + 6 * 3 * p.nodes.interior);
         assert!(p.memory.gpu_device >= unlossy.memory.gpu_device + more);
         assert!(unlossy.summary(None).contains("run --gpu: on the GPU"));
-        assert_eq!(p.memory.invert, None);
 
         let refused = |e: anyhow::Error, what: &str| {
             let said = format!("{e:#}");
@@ -1865,20 +1893,21 @@ mod tests {
         let block =
             crate::hessian::hessian_block(&mut sim, &[n / 2], nothing, |t| Ok(t.to_vec()), None, 1);
         refused(block.err().unwrap(), "the Hessian");
-        let settings = cfg.inversion.clone().unwrap();
+        // An inversion asked to rebuild says what the plan said.
+        let settings = asked.inversion.clone().unwrap();
         let start = sim.solver.model().clone();
         let observed = cfg
             .sources
             .iter()
             .map(|_| sim.receivers.traces.clone().into());
         let inversion = crate::inversion::Inversion::new(
-            &cfg,
+            &asked,
             start,
             observed.collect(),
             &settings,
             crate::inversion::Compute::Cpu,
         );
-        refused(inversion.err().unwrap(), "an inversion");
+        assert_eq!(format!("{:#}", inversion.err().unwrap()), why);
         // Nothing stepped: the run is still at rest for `run` to take, or a gradient
         // replayed from checkpoints.
         assert_eq!(sim.solver.step, 0);
@@ -2088,7 +2117,8 @@ mod tests {
 
     /// An inversion's plan counts what it holds at its peak, a gradient run after a step with
     /// L-BFGS's memory full, from its configuration alone: two shots recording velocity and
-    /// pressure, the top held fixed, the gradient preconditioned.
+    /// pressure, the top held fixed, the gradient preconditioned; and in a model that
+    /// attenuates, whose gradients replay checkpoints that hold the mechanisms' memory.
     #[test]
     fn counts_what_an_inversion_allocates() {
         use crate::inversion::{Compute, Inversion, Observed};
@@ -2137,14 +2167,26 @@ mod tests {
                 "#
             )
         };
-        let truth = Config::from_toml(&model(1350.0, "")).unwrap();
-        let observed: Vec<Observed> = (0..2)
-            .map(|s| {
-                let mut sim = Simulation::new(&truth.shot(s).unwrap(), Path::new(".")).unwrap();
-                sim.run(None, false).unwrap();
-                sim.receivers.traces.into()
-            })
-            .collect();
+        // The same with Qp and Qs in the layer and the sphere.
+        let lossy = |text: String| {
+            let quality = "rho = 2000.0\nqp = 70.0\nqs = 40.0\n";
+            text.replace("rho = 2000.0\n", quality)
+        };
+        let observed_of = |truth: &str| -> Vec<Observed> {
+            let truth = Config::from_toml(truth).unwrap();
+            (0..2)
+                .map(|s| {
+                    let shot = truth.shot(s).unwrap();
+                    let mut sim = Simulation::new(&shot, Path::new(".")).unwrap();
+                    sim.run(None, false).unwrap();
+                    sim.receivers.traces.into()
+                })
+                .collect()
+        };
+        let observed = [
+            observed_of(&model(1350.0, "")),
+            observed_of(&lossy(model(1350.0, ""))),
+        ];
         // As recorded; with a stage that filters (and so keeps filtered copies); with the
         // receivers' side of the illumination and a scale; with the phase misfit's kernels,
         // largest in its unfiltered stage; with a mute (a muted copy and the offsets); and
@@ -2159,10 +2201,22 @@ mod tests {
         let replayed = "reconstruct = false";
         let shallow = "fixed_below = 120.0";
         let hessian = "hessian_probes = 1\nhessian_smoothing = 15.0";
-        for stages in [
-            "", filtering, receivers, phase, muted, replayed, shallow, hessian,
+        for (stages, q) in [
+            ("", false),
+            (filtering, false),
+            (receivers, false),
+            (phase, false),
+            (muted, false),
+            (replayed, false),
+            (shallow, false),
+            (hessian, false),
+            ("", true),
+            (receivers, true),
         ] {
-            let cfg = Config::from_toml(&model(1200.0, stages)).unwrap();
+            let text = model(1200.0, stages);
+            let text = if q { lossy(text) } else { text };
+            let observed = &observed[usize::from(q)];
+            let cfg = Config::from_toml(&text).unwrap();
             let m = estimate_inversion(&cfg, Path::new(".")).unwrap();
             let settings = cfg.inversion.clone().unwrap();
             let start =
@@ -2185,9 +2239,11 @@ mod tests {
             assert_eq!(
                 m.peak,
                 inversion.memory_bytes() as u64,
-                "{stages}\n{}",
+                "{stages}, Q {q}\n{}",
                 m.table()
             );
+            let replays = matches!(inversion.strategy(), Strategy::Checkpoints { .. });
+            assert_eq!(replays, q || stages == replayed, "{stages}, Q {q}");
         }
     }
 
@@ -2384,7 +2440,8 @@ mod tests {
                 assert!(cfg.inversion.is_none());
                 continue;
             };
-            for (m, reconstruct) in [(&inv.reconstruct, true), (&inv.checkpoints, false)] {
+            let rebuilt = inv.reconstruct.as_ref().unwrap();
+            for (m, reconstruct) in [(rebuilt, true), (&inv.checkpoints, false)] {
                 let mut cfg = cfg.clone();
                 cfg.inversion.as_mut().unwrap().reconstruct = Some(reconstruct);
                 assert_eq!(*m, estimate_inversion(&cfg, here).unwrap());
@@ -2417,7 +2474,7 @@ mod tests {
             assert_eq!((inv.receiver_runs, inv.hessian_probes), (0, 0));
             assert_eq!(
                 inv.unknowns * 8,
-                inv.reconstruct.parts.last().unwrap().bytes
+                inv.reconstruct.unwrap().parts.last().unwrap().bytes
             );
         }
     }

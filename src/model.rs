@@ -662,6 +662,26 @@ impl Model {
         fast
     }
 
+    /// The most the fastest wave the scheme steps at a node, of infinite frequency, outruns
+    /// the model's vp there with `mechanisms`: 1 where nothing attenuates. An inversion's
+    /// bound on vp, which the time step sets for the scheme's speeds, is that much lower.
+    pub fn stiffening(&self, mechanisms: Option<&Mechanisms>) -> f64 {
+        let (Some(loss), Some(m)) = (&self.loss, mechanisms) else {
+            return 1.0;
+        };
+        let mut last = ([0.0f32; 4], 1.0);
+        let mut most = 1.0f64;
+        for n in 0..self.vp.len() {
+            let node = [self.vp[n], self.vs[n], loss.p[n], loss.s[n]];
+            if node != last.0 {
+                let [vp, vs, lp, ls] = node.map(f64::from);
+                last = (node, m.unrelaxed(vp, vs, lp, ls).vp / vp);
+            }
+            most = most.max(last.1);
+        }
+        most
+    }
+
     fn layered(grid: Grid, cfg: &ModelConfig) -> Result<Self> {
         let mut model = Self::homogeneous(grid, 0.0, 0.0, 0.0);
         let plane = grid.n[0] * grid.n[1];

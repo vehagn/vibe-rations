@@ -2392,6 +2392,19 @@ fn the_inversion_gradient_matches_finite_differences() {
     assert!(e < 3e-5, "{e}");
 }
 
+/// The same in a model that attenuates, Qp and Qs of their own in each layer and the sphere,
+/// held while vs, ρ and vp change: the inversion's gradient is still the derivative of its
+/// misfit, each shot stepping the same medium and replaying checkpoints.
+///
+/// Measured: 1.1e-5 at h = 1e-2 (8.5e-6 at 5e-3, 7.7e-5 at 2e-2, the extrapolation's h⁴
+/// error as without Q).
+#[test]
+fn the_inversion_gradient_matches_finite_differences_in_a_medium_that_attenuates() {
+    let quality = [[90.0, 45.0], [140.0, 70.0], [60.0, 30.0]];
+    let e = inversion_gradient_check_with("inversion gradient with Q", "", 1e-2, false, &quality);
+    assert!(e < 3e-5, "{e}");
+}
+
 /// The other misfits' gradients, through the same inversion and check: the L2 misfit of
 /// low-pass filtered traces (a frequency-continuation stage), the cross-correlation time shifts
 /// of filtered traces, and the time–frequency phase misfit.
@@ -2476,7 +2489,20 @@ fn inversion_gradient_check(label: &str, settings: &str, h: f64) -> f64 {
 
 /// [`inversion_gradient_check`], in 2D if `two_d` ([`planar`]).
 fn inversion_gradient_check_in(label: &str, settings: &str, h: f64, two_d: bool) -> f64 {
-    let (inversion, start) = inversion_survey(settings, two_d);
+    inversion_gradient_check_with(label, settings, h, two_d, &[])
+}
+
+/// [`inversion_gradient_check_in`] with Qp and Qs for each layer and the sphere, if
+/// `quality` gives them ([`lossy`]).
+fn inversion_gradient_check_with(
+    label: &str,
+    settings: &str,
+    h: f64,
+    two_d: bool,
+    quality: &[[f64; 2]],
+) -> f64 {
+    let (inversion, start) = inversion_survey_with(settings, two_d, quality);
+    assert_eq!(start.loss.is_some(), !quality.is_empty(), "{label}");
     let g = inversion.evaluate(&start).unwrap().gradient;
     // Down the gradient, scaled to a largest change of 1: the change it predicts can't cancel
     // between unknowns, as along a random direction, where single-precision round-off in the
@@ -2499,6 +2525,10 @@ fn inversion_gradient_check_in(label: &str, settings: &str, h: f64, two_d: bool)
         e(fine),
         e(extrapolated)
     );
+    // The report's table is of the elastic checks.
+    if !quality.is_empty() {
+        return e(extrapolated);
+    }
     record().row(
         "inversion-gradient",
         &[
@@ -2519,6 +2549,19 @@ fn inversion_gradient_check_in(label: &str, settings: &str, h: f64, two_d: bool)
 fn inversion_survey(
     settings: &str,
     two_d: bool,
+) -> (
+    vibe_rations::inversion::Inversion,
+    vibe_rations::model::Model,
+) {
+    inversion_survey_with(settings, two_d, &[])
+}
+
+/// [`inversion_survey`] in a model that attenuates, if `quality` gives Qp and Qs for its two
+/// layers and its sphere ([`lossy`]); the true model loses the same.
+fn inversion_survey_with(
+    settings: &str,
+    two_d: bool,
+    quality: &[[f64; 2]],
 ) -> (
     vibe_rations::inversion::Inversion,
     vibe_rations::model::Model,
@@ -2590,7 +2633,12 @@ fn inversion_survey(
             {settings}
             "#
         );
-        if two_d { planar(&text) } else { text }
+        let text = if two_d { planar(&text) } else { text };
+        if quality.is_empty() {
+            text
+        } else {
+            lossy(&text, quality, "")
+        }
     };
     let base = std::path::Path::new(".");
     let truth = Config::from_toml(&model(1050.0)).unwrap();

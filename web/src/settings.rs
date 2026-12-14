@@ -2804,7 +2804,7 @@ impl Mode {
             Mode::Invert { reconstruct, .. } => {
                 let i = m.invert.as_ref()?;
                 if reconstruct.unwrap_or(i.reconstructs) {
-                    i.reconstruct.peak
+                    i.reconstruct.as_ref()?.peak
                 } else {
                     i.checkpoints.peak
                 }
@@ -5965,7 +5965,7 @@ dir = "out/test"
         assert!(!warning(gradient, mac).unwrap().contains("on the GPU"));
         // With the CPU beside the GPU, its gradients are held beside the inversion's, as
         // `invert --cpu` checks.
-        let both = invert.reconstruct.peak + p.memory.gradient.checkpoints.peak;
+        let both = invert.reconstruct.as_ref().unwrap().peak + p.memory.gradient.checkpoints.peak;
         let ram = json!({ "kind": "ssh", "gpu": "auto", "ram": both - 1 });
         let beside = json!({ "kind": "invert", "cpu": true });
         let w = warning(beside.clone(), ram.clone()).unwrap();

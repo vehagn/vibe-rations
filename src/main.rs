@@ -396,6 +396,7 @@ fn memory(args: MemoryArgs) -> Result<()> {
             Kind::Gradient(Strategy::Reconstruct { segment: None }),
             "with --reconstruct instead".to_string(),
         )),
+        Kind::Invert if cfg.model.attenuates() => None,
         Kind::Invert => {
             let inversion = cfg.inversion.as_mut().expect("checked above");
             let other = !inversion.reconstructs(true);
@@ -552,15 +553,20 @@ fn placement(
     workers: &[String],
 ) -> Result<Placement> {
     let alone = gpu.is_none() && !cpu && workers.is_empty();
-    let rebuilds = cfg
-        .inversion
-        .as_ref()
-        .is_some_and(|i| i.reconstructs(alone));
+    // Never in a model that attenuates, where a step can't be taken back.
+    let lossy = cfg.model.attenuates();
+    let rebuilds = !lossy
+        && cfg
+            .inversion
+            .as_ref()
+            .is_some_and(|i| i.reconstructs(alone));
     if !alone {
         eprintln!(
             "the gradient runs {} on every worker",
             if rebuilds {
                 "rebuild the forward wavefield from the band"
+            } else if lossy {
+                "replay checkpoints"
             } else {
                 "replay checkpoints (reconstruct = true rebuilds them from the band)"
             }

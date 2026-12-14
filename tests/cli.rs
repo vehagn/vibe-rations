@@ -888,6 +888,104 @@ fn gradient_takes_a_model_that_attenuates() {
     fs::remove_dir_all(dir).unwrap();
 }
 
+/// An inversion in a model that attenuates, Qp and Qs held: an iteration lowers the misfit,
+/// its gradients replaying checkpoints, alone as with a second worker in another process,
+/// which is sent what the model loses and gives the same model bit for bit; told to rebuild
+/// the forward wavefield it is refused, by `memory` too.
+#[test]
+fn invert_takes_a_model_that_attenuates() {
+    let dir = scratch("invert-q");
+    let survey = TINY
+        .replace("duration = 0.05", "duration = 0.05\ndt = 6e-4")
+        .replace("pml_width = 8", "pml_width = 8\npml_vp_max = 2500.0")
+        .replace("rho = 2000.0", "rho = 2000.0\nqp = 80.0\nqs = 40.0")
+        .replace(
+            "[receivers]",
+            "[[source]]\nposition = [150.0, 110.0, 60.0]\nforce = [0.0, 0.0, 1e9]\n\
+             wavelet = { kind = \"ricker\", frequency = 14.0 }\n[receivers]",
+        );
+    let truth = dir.join("truth.toml");
+    fs::write(&truth, &survey).unwrap();
+    let observed = dir.join("observed");
+    let out = vibe(&[
+        "run",
+        truth.to_str().unwrap(),
+        "--out",
+        observed.to_str().unwrap(),
+        "--quiet",
+        "--shots",
+    ]);
+    assert!(out.status.success(), "{}", stderr(&out));
+    let guess = dir.join("guess.toml");
+    let inversion = |more: &str| {
+        survey.replace("vp = 2000.0", "vp = 2080.0")
+            + &format!("\n[inversion]\nobserved = \"observed\"\niterations = 1\n{more}\n")
+    };
+    fs::write(&guess, inversion("")).unwrap();
+    let (alone, spread) = (dir.join("alone"), dir.join("spread"));
+    let worker = format!("'{}' worker", env!("CARGO_BIN_EXE_vibe-rations"));
+    for (out, extra) in [(&alone, None), (&spread, Some(worker.as_str()))] {
+        let mut args = vec![
+            "invert",
+            guess.to_str().unwrap(),
+            "--out",
+            out.to_str().unwrap(),
+        ];
+        args.extend(extra.map(|w| ["--worker", w]).into_iter().flatten());
+        let run = vibe(&args);
+        let err = stderr(&run);
+        assert!(run.status.success(), "{err}");
+        assert!(err.contains("iteration   1"), "{err}");
+        if extra.is_some() {
+            assert!(
+                err.contains("gradient runs replay checkpoints on every worker"),
+                "{err}"
+            );
+        }
+    }
+    for name in ["vp.npy", "vs.npy", "rho.npy"] {
+        let read = |dir: &Path| fs::read(dir.join(name)).unwrap();
+        assert!(read(&alone) == read(&spread), "{name} differs");
+    }
+    let info: serde_json::Value =
+        serde_json::from_str(&fs::read_to_string(alone.join("inversion.json")).unwrap()).unwrap();
+    let iterations = info["iterations"].as_array().unwrap();
+    let (start, now) = (
+        info["starting_misfit"].as_f64().unwrap(),
+        iterations[0]["misfit"].as_f64().unwrap(),
+    );
+    assert!(now < start, "{now} vs {start}");
+    // Counted as replays: two trials' forward runs a shot, and a gradient a shot at the
+    // start and after the step.
+    let trials = iterations[0]["trials"].as_u64().unwrap() as f64;
+    let replayed = vibe_rations::gradient::Strategy::default();
+    let gradient = vibe_rations::speed::gradient_runs(false, &replayed);
+    let cells = 24 * 24 * 20 * steps_of(&observed.join("shot-000/run.json"));
+    records_its_speed(&info, cells, 2.0 * trials + 4.0 * gradient);
+
+    let plan = vibe(&["memory", "--invert", guess.to_str().unwrap()]);
+    let text = String::from_utf8_lossy(&plan.stdout).into_owned();
+    assert!(plan.status.success(), "{}", stderr(&plan));
+    assert!(text.contains("the mechanisms'"), "{text}");
+    assert!(!text.contains("reconstruct"), "{text}");
+    fs::write(&guess, inversion("reconstruct = true")).unwrap();
+    for command in [
+        vec![
+            "invert",
+            guess.to_str().unwrap(),
+            "--out",
+            alone.to_str().unwrap(),
+        ],
+        vec!["memory", "--invert", guess.to_str().unwrap()],
+    ] {
+        let out = vibe(&command);
+        assert!(!out.status.success(), "{command:?}");
+        let err = stderr(&out);
+        assert!(err.contains("can't be taken back"), "{command:?}: {err}");
+    }
+    fs::remove_dir_all(dir).unwrap();
+}
+
 /// An inversion of two shots another model recorded, one iteration: the model and the
 /// history come out, and a configuration without [inversion] is refused.
 #[test]
