@@ -533,6 +533,27 @@ impl MaterialChange {
         ]
     }
 
+    /// In a medium that attenuates, what the stress update's share of the change is made
+    /// of, as a GPU takes it (`moved` in `cuda/kernels.cu`): nine values a padded node, the
+    /// changes of lam, of l2m and of the three shear moduli, then of 1/Q of the bulk
+    /// modulus at the node and of the shear modulus at the three shear positions.
+    #[cfg(unix)]
+    pub(crate) fn relaxed_arrays(&self) -> Option<Vec<f32>> {
+        let loss = self.loss.as_ref()?;
+        let [xy, xz, yz] = &self.shear;
+        let [lost_xy, lost_xz, lost_yz] = &loss.shear;
+        let arrays = [
+            &self.lam, &self.l2m, xy, xz, yz, &loss.bulk, lost_xy, lost_xz, lost_yz,
+        ];
+        let mut of_nodes = vec![0.0f32; 9 * self.lam.len()];
+        for (c, values) in arrays.into_iter().enumerate() {
+            for (node, &v) in of_nodes.as_chunks_mut::<9>().0.iter_mut().zip(values) {
+                node[c] = v;
+            }
+        }
+        Some(of_nodes)
+    }
+
     pub(crate) fn memory_bytes(&self) -> usize {
         let loss = self
             .loss

@@ -2719,50 +2719,55 @@ mod tests {
 
     /// The Hessian's products, Gauss–Newton's and the full one's at a residual, and the
     /// Gauss–Newton diagonal's probes on a device are the CPU's bit for bit, with checkpoints
-    /// replayed on both.
+    /// replayed on both, in a model that attenuates too.
     #[cfg(unix)]
     #[test]
     fn the_hessians_products_and_probes_on_the_kernels_are_the_cpus_bit_for_bit() {
-        let cfg = survey(
-            &format!("{SOLID}\n[scheme]\norder = 4"),
-            "parameters = [\"vp\", \"vs\", \"rho\"]\nfixed_above = 20.0\nreconstruct = false",
-        );
-        let mut model = start(&cfg);
-        model.vs.iter_mut().for_each(|v| *v *= 0.95);
-        model.rho.iter_mut().for_each(|v| *v *= 0.97);
-        fn host() -> Result<Box<dyn crate::cuda::Device>> {
-            Ok(Box::new(crate::cuda::Host::build()?))
+        for quality in ["", "\nqp = 50.0\nqs = 30.0"] {
+            let cfg = survey(
+                &format!("{SOLID}{quality}\n[scheme]\norder = 4"),
+                "parameters = [\"vp\", \"vs\", \"rho\"]\nfixed_above = 20.0\nreconstruct = false",
+            );
+            let mut model = start(&cfg);
+            model.vs.iter_mut().for_each(|v| *v *= 0.95);
+            model.rho.iter_mut().for_each(|v| *v *= 0.97);
+            fn host() -> Result<Box<dyn crate::cuda::Device>> {
+                Ok(Box::new(crate::cuda::Host::build()?))
+            }
+            let settings = cfg.inversion.clone().unwrap();
+            let on = |compute| {
+                Inversion::new(
+                    &cfg,
+                    model.clone(),
+                    vec![recorded(&cfg)],
+                    &settings,
+                    compute,
+                )
+                .unwrap()
+            };
+            let (cpu, device) = (on(Compute::Cpu), on(Compute::Device(host)));
+            let mut rng = 5u64;
+            let u: Vec<f64> = (0..cpu.unknowns())
+                .map(|_| (splitmix64(&mut rng) >> 11) as f64 / (1u64 << 53) as f64)
+                .collect();
+            let bits = |v: Vec<f64>| v.into_iter().map(f64::to_bits).collect::<Vec<_>>();
+            let gauss_newton =
+                |inv: &Inversion| bits(inv.gauss_newton_product(&inv.model, &u).unwrap());
+            let full = |inv: &Inversion| bits(inv.hessian_product(&inv.model, &u).unwrap());
+            let diagonal =
+                |inv: &Inversion| bits(inv.gauss_newton_diagonal(&inv.model, 2, 3).unwrap().0);
+            assert!(
+                gauss_newton(&cpu) == gauss_newton(&device),
+                "Gauss–Newton's products{quality}"
+            );
+            let product = full(&cpu);
+            assert!(product != gauss_newton(&cpu), "no residual to compare with");
+            assert!(product == full(&device), "the full products{quality}");
+            assert!(
+                diagonal(&cpu) == diagonal(&device),
+                "the probes' diagonal{quality}"
+            );
         }
-        let settings = cfg.inversion.clone().unwrap();
-        let on = |compute| {
-            Inversion::new(
-                &cfg,
-                model.clone(),
-                vec![recorded(&cfg)],
-                &settings,
-                compute,
-            )
-            .unwrap()
-        };
-        let (cpu, device) = (on(Compute::Cpu), on(Compute::Device(host)));
-        let mut rng = 5u64;
-        let u: Vec<f64> = (0..cpu.unknowns())
-            .map(|_| (splitmix64(&mut rng) >> 11) as f64 / (1u64 << 53) as f64)
-            .collect();
-        let bits = |v: Vec<f64>| v.into_iter().map(f64::to_bits).collect::<Vec<_>>();
-        let gauss_newton =
-            |inv: &Inversion| bits(inv.gauss_newton_product(&inv.model, &u).unwrap());
-        let full = |inv: &Inversion| bits(inv.hessian_product(&inv.model, &u).unwrap());
-        let diagonal =
-            |inv: &Inversion| bits(inv.gauss_newton_diagonal(&inv.model, 2, 3).unwrap().0);
-        assert!(
-            gauss_newton(&cpu) == gauss_newton(&device),
-            "Gauss–Newton's products"
-        );
-        let product = full(&cpu);
-        assert!(product != gauss_newton(&cpu), "no residual to compare with");
-        assert!(product == full(&device), "the full products");
-        assert!(diagonal(&cpu) == diagonal(&device), "the probes' diagonal");
     }
 
     /// On a device the inversion takes the CPU's steps bit for bit: the misfits, the

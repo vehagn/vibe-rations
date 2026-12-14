@@ -80,7 +80,7 @@ fn correlations_bytes(slots: usize, len: usize, interior: usize, relaxing: Optio
 
 /// What [`correlations_bytes`] takes of `sim`'s medium: the nodes of its free surface's
 /// plane if it attenuates.
-fn relaxing(sim: &Simulation) -> Option<usize> {
+pub(super) fn relaxing(sim: &Simulation) -> Option<usize> {
     let [nx, ny, _] = sim.solver.grid().n;
     let surface = if sim.solver.free_surface() {
         nx * ny

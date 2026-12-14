@@ -679,8 +679,7 @@ impl Summary {
     }
 }
 
-/// The error of something that doesn't step a model that attenuates yet (`what`: "a
-/// gradient", "a GPU"): so far only the forward run on the CPU does.
+/// The error of something that doesn't take a model that attenuates yet (`what`).
 pub fn refused(what: &str) -> anyhow::Error {
     anyhow!("the model attenuates (qp, qs), which {what} doesn't take yet")
 }

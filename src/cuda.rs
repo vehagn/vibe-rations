@@ -28,8 +28,11 @@
 //! memory on the device with the fields. A gradient there replays checkpoints, as on the
 //! CPU: its adjoint run keeps what its relaxations make of its strain ([`Kernel::Keep`]),
 //! takes the pressure residuals as strains ([`Kernel::Impulse`]) and is correlated with the
-//! forward run's strain rates ([`Kernel::CorrelateRelaxed`]). The Born run and the Hessian
-//! don't take such a model on a device yet.
+//! forward run's strain rates ([`Kernel::CorrelateRelaxed`]). The Born run there scatters
+//! what the forward step's relaxations kept ([`Kernel::ScatterRelaxed`]), and a Hessian
+//! product's changed adjoint run adds the share of 1/Q's change to what it keeps
+//! ([`Kernel::LossChange`]). The Hessian between nodes doesn't take such a model on a device
+//! yet.
 
 use std::cell::RefCell;
 use std::ops::Range;
@@ -100,10 +103,13 @@ pub enum Kernel {
     Keep,
     Impulse,
     CorrelateRelaxed,
+    ScatterRelaxed,
+    LossChange,
+    Accumulate,
 }
 
 impl Kernel {
-    pub const ALL: [Kernel; 20] = [
+    pub const ALL: [Kernel; 23] = [
         Kernel::Velocity,
         Kernel::Stress,
         Kernel::Damp,
@@ -124,6 +130,9 @@ impl Kernel {
         Kernel::Keep,
         Kernel::Impulse,
         Kernel::CorrelateRelaxed,
+        Kernel::ScatterRelaxed,
+        Kernel::LossChange,
+        Kernel::Accumulate,
     ];
 
     /// Whether it sums in double precision, and so exists only on a device that has it.
@@ -157,6 +166,9 @@ impl Kernel {
             Kernel::Keep => "keep",
             Kernel::Impulse => "impulse",
             Kernel::CorrelateRelaxed => "correlate_relaxed",
+            Kernel::ScatterRelaxed => "scatter_relaxed",
+            Kernel::LossChange => "loss_change",
+            Kernel::Accumulate => "accumulate",
         }
     }
 }
@@ -191,6 +203,8 @@ pub struct Args {
     kept: u64,
     noted: u64,
     lost: u64,
+    stepped: u64,
+    moved: u64,
     volume: f64,
     n: [i32; 3],
     halo: [i32; 3],
@@ -221,7 +235,7 @@ pub struct Args {
 
 impl Args {
     /// The addresses it starts with.
-    pub(crate) const ADDRESSES: usize = 69;
+    pub(crate) const ADDRESSES: usize = 71;
 
     /// The arrays' addresses, in the structure's order: what an OpenCL kernel takes as its
     /// parameters after the structure.
@@ -238,7 +252,7 @@ impl Args {
             self.peak,
         ];
         let sums = [self.sums, self.lit];
-        let relaxed = [self.kept, self.noted, self.lost];
+        let relaxed = [self.kept, self.noted, self.lost, self.stepped, self.moved];
         let mut all = (self.f.iter())
             .chain(&self.m)
             .chain(&self.psi_v)
@@ -462,6 +476,19 @@ impl Plain for [f32; 9] {}
 
 /// Threads per block of the short kernels that run along one index.
 const LINE: u32 = 256;
+
+/// What a run keeps of its relaxations as the kernels take it (`kept` in `cuda/kernels.cu`):
+/// twelve values a padded node, of `len`, the strain's six and then the loss's.
+fn interleaved(relaxed: &Relaxed, len: usize) -> Result<Vec<f32>> {
+    let mut of_nodes = vec![0.0f32; 12 * len];
+    for (c, values) in relaxed.strain.iter().chain(&relaxed.loss).enumerate() {
+        ensure!(values.len() == len, "what is kept is on the padded grid");
+        for (node, &v) in of_nodes.as_chunks_mut::<12>().0.iter_mut().zip(values) {
+            node[c] = v;
+        }
+    }
+    Ok(of_nodes)
+}
 
 /// Bytes of receivers' readings kept on the device before they are fetched.
 const GATHERED_BYTES: usize = crate::memory::GPU_RECEIVER_BUFFER as usize;
@@ -944,17 +971,26 @@ impl<D: Device> GpuSolver<D> {
             self.relaxing,
             "only a medium that attenuates keeps its relaxed strain"
         );
-        let len = self.grid.padded_len();
-        let mut of_nodes = vec![0.0f32; 12 * len];
-        for (c, values) in relaxed.strain.iter().chain(&relaxed.loss).enumerate() {
-            ensure!(values.len() == len, "what is kept is on the padded grid");
-            for (node, &v) in of_nodes.as_chunks_mut::<12>().0.iter_mut().zip(values) {
-                node[c] = v;
-            }
-        }
+        let of_nodes = interleaved(relaxed, self.grid.padded_len())?;
         self.args.kept = self.put(&of_nodes)?;
         self.args.keep = 1;
         Ok(())
+    }
+
+    /// From here on what is kept is each step's alone, written over the step's before
+    /// ([`Relaxed::clear`] before each step): what a Born run scatters of the forward run,
+    /// and an adjoint run's change of the adjoint run. Where it is kept, from zeros unless
+    /// [`GpuSolver::keep`] put something there.
+    fn keep_each_step(&mut self) -> Result<u64> {
+        ensure!(
+            self.relaxing,
+            "only a medium that attenuates keeps its relaxed strain"
+        );
+        if self.args.kept == 0 {
+            self.args.kept = self.put(&vec![0.0f32; 12 * self.grid.padded_len()])?;
+        }
+        self.args.keep = 2;
+        Ok(self.args.kept)
     }
 
     /// From here on, writes ∂z vz as each step's free surface fixes it into `plane` on the
@@ -1621,6 +1657,39 @@ mod tests {
         out
     }
 
+    /// The three cases with quality factors, and a full space holding a sphere of its own.
+    /// Layers alone leave 1/Q the same at the four nodes around a shear position in a
+    /// horizontal plane, so only at the sphere's edge does 1/Q there change with the moduli.
+    fn attenuating_cases() -> Vec<(String, String)> {
+        const SPHERE: &str = r#"
+            [[model.sphere]]
+            center = [140.0, 140.0, 110.0]
+            radius = 35.0
+            vp = 2600.0
+            vs = 1400.0
+            rho = 2300.0
+            qp = 40.0
+            qs = 20.0
+        "#;
+        let mut cases: Vec<_> = CASES
+            .iter()
+            .map(|&(name, text)| (format!("{name}, attenuating"), attenuating(text)))
+            .collect();
+        cases.push((
+            "a sphere of its own Q in a full space".to_string(),
+            format!("{}{SPHERE}", attenuating(FULL_SPACE)),
+        ));
+        cases
+    }
+
+    /// Every case, without attenuation and with.
+    fn every_case() -> Vec<(String, String)> {
+        let elastic = CASES
+            .iter()
+            .map(|&(name, text)| (name.to_string(), text.to_string()));
+        elastic.chain(attenuating_cases()).collect()
+    }
+
     /// Every bit of what a run leaves: the fields, the layers' memory, the mechanisms' and
     /// the traces.
     fn bits(sim: &Simulation) -> Vec<(String, Vec<u32>)> {
@@ -1882,9 +1951,11 @@ mod tests {
         }
     }
 
-    /// The Born run and the Hessian on a device refuse a model that attenuates before
+    /// The Hessian between nodes on a device refuses a model that attenuates before
     /// anything steps, for now, and a rebuilt gradient for good, as on the CPU; a replayed
-    /// gradient is taken ([`a_gradient_on_the_kernels_is_the_solvers_bit_for_bit_in_media_that_attenuate`]).
+    /// gradient, the Born run and the Hessian's products are taken
+    /// ([`a_gradient_on_the_kernels_is_the_solvers_bit_for_bit_in_media_that_attenuate`],
+    /// [`the_hessian_on_the_kernels_is_the_solvers_bit_for_bit_in_media_that_attenuate`]).
     #[test]
     fn what_the_kernels_dont_take_of_a_medium_that_attenuates_is_refused() {
         let text = attenuating(FULL_SPACE);
@@ -1904,25 +1975,7 @@ mod tests {
                 .unwrap(),
         );
         let g = sim.solver.grid();
-        let change = some_change(&sim);
-        refused(
-            born(&mut sim, &change, Host::build().unwrap())
-                .err()
-                .unwrap(),
-        );
         let curvature = |r: &[Vec<f32>]| Ok(r.to_vec());
-        refused(
-            hessian_product(
-                &mut sim,
-                &change,
-                no_data,
-                curvature,
-                None,
-                Host::build().unwrap(),
-            )
-            .err()
-            .unwrap(),
-        );
         refused(
             hessian_block(
                 &mut sim,
@@ -2132,8 +2185,8 @@ mod tests {
     /// rest.
     #[test]
     fn a_gradient_on_the_kernels_is_the_solvers_bit_for_bit_in_media_that_attenuate() {
-        for (name, text) in CASES {
-            gradients_alike(name, &attenuating(text), Host::build().unwrap());
+        for (name, text) in attenuating_cases() {
+            gradients_alike(&name, &text, Host::build().unwrap());
         }
     }
 
@@ -2141,12 +2194,10 @@ mod tests {
     /// without.
     #[test]
     fn a_gpu_makes_the_solvers_gradient_bit_for_bit() {
-        for (name, text) in CASES {
-            for text in [text.to_string(), attenuating(text)] {
-                let Some(device) = gpu() else { return };
-                eprintln!("{name} on {}", device.name());
-                gradients_alike(name, &text, device);
-            }
+        for (name, text) in every_case() {
+            let Some(device) = gpu() else { return };
+            eprintln!("{name} on {}", device.name());
+            gradients_alike(&name, &text, device);
         }
     }
 
@@ -2154,15 +2205,13 @@ mod tests {
     /// need.
     #[test]
     fn an_opencl_device_makes_the_solvers_gradient_bit_for_bit() {
-        for (name, text) in CASES {
-            for text in [text.to_string(), attenuating(text)] {
-                let Some(device) = opencl() else { return };
-                if !device.doubles() || !device.exact() {
-                    return eprintln!("{} can't make the solver's bits, skipped", device.name());
-                }
-                eprintln!("{name} on {}", device.name());
-                gradients_alike(name, &text, device);
+        for (name, text) in every_case() {
+            let Some(device) = opencl() else { return };
+            if !device.doubles() || !device.exact() {
+                return eprintln!("{} can't make the solver's bits, skipped", device.name());
             }
+            eprintln!("{name} on {}", device.name());
+            gradients_alike(&name, &text, device);
         }
     }
 
@@ -2378,28 +2427,40 @@ mod tests {
         }
     }
 
-    /// A GPU, where there is one, makes the CPU's Hessian products too.
+    /// And where the model attenuates: the Born run scatters what the forward step's
+    /// relaxations kept, each adjoint run keeps its own, the changed one with the share of
+    /// 1/Q's change, and under the free surface both replayed runs note the strain its
+    /// condition fixed.
+    #[test]
+    fn the_hessian_on_the_kernels_is_the_solvers_bit_for_bit_in_media_that_attenuate() {
+        for (name, text) in attenuating_cases() {
+            hessians_alike(&name, &text, || Host::build().unwrap());
+        }
+    }
+
+    /// A GPU, where there is one, makes the CPU's Hessian products too, with attenuation
+    /// and without.
     #[test]
     fn a_gpu_makes_the_solvers_hessian_bit_for_bit() {
-        for (name, text) in CASES {
+        for (name, text) in every_case() {
             let Some(device) = gpu() else { return };
             eprintln!("{name} on {}", device.name());
             drop(device);
-            hessians_alike(name, text, || gpu().unwrap());
+            hessians_alike(&name, &text, || gpu().unwrap());
         }
     }
 
     /// And so does an OpenCL device with double precision.
     #[test]
     fn an_opencl_device_makes_the_solvers_hessian_bit_for_bit() {
-        for (name, text) in CASES {
+        for (name, text) in every_case() {
             let Some(device) = opencl() else { return };
             if !device.doubles() || !device.exact() {
                 return eprintln!("{} can't make the solver's bits, skipped", device.name());
             }
             eprintln!("{name} on {}", device.name());
             drop(device);
-            hessians_alike(name, text, || opencl().unwrap());
+            hessians_alike(&name, &text, || opencl().unwrap());
         }
     }
 
@@ -2460,11 +2521,11 @@ mod tests {
 
     #[test]
     fn the_arguments_are_laid_out_as_the_kernels_declare_them() {
-        // 69 addresses, a double and 80 four-byte members, with no padding: cuda/kernels.cu.
-        assert_eq!(size_of::<Args>(), 70 * 8 + 80 * 4);
+        // 71 addresses, a double and 80 four-byte members, with no padding: cuda/kernels.cu.
+        assert_eq!(size_of::<Args>(), 72 * 8 + 80 * 4);
         assert_eq!(align_of::<Args>(), 8);
         assert_eq!(std::mem::offset_of!(Args, volume), 8 * Args::ADDRESSES);
-        assert_eq!(std::mem::offset_of!(Args, n), 560);
+        assert_eq!(std::mem::offset_of!(Args, n), 576);
         // Where the arrays are a kernel's parameters, OpenCL promises room for 1024 bytes of
         // them all and no more (CL_DEVICE_MAX_PARAMETER_SIZE's least).
         assert!(size_of::<Args>() <= 1024);
@@ -2475,15 +2536,16 @@ mod tests {
         (args.before[0], args.after[0], args.sums, args.lit) = (48, 51, 54, 55);
         (args.loss[0], args.psi_q[0], args.psi_q[5]) = (56, 61, 66);
         (args.kept, args.noted, args.lost) = (67, 68, 69);
+        (args.stepped, args.moved) = (70, 71);
         (args.volume, args.n[0], args.qk[2]) = (0.375, 7, 0.625);
         let at = args.addresses();
         assert_eq!(
             [
-                0, 9, 17, 20, 23, 31, 32, 35, 41, 47, 50, 53, 54, 55, 60, 65, 66, 67, 68
+                0, 9, 17, 20, 23, 31, 32, 35, 41, 47, 50, 53, 54, 55, 60, 65, 66, 67, 68, 69, 70
             ]
             .map(|k| at[k]),
             [
-                1, 10, 18, 21, 24, 32, 33, 36, 42, 48, 51, 54, 55, 56, 61, 66, 67, 68, 69
+                1, 10, 18, 21, 24, 32, 33, 36, 42, 48, 51, 54, 55, 56, 61, 66, 67, 68, 69, 70, 71
             ]
         );
         let numbers = args.numbers();
@@ -2493,8 +2555,8 @@ mod tests {
         assert_eq!(numbers[numbers.len() - 4..], 0.625f32.to_ne_bytes());
         // The stencil's coefficients, then the mechanisms' 23 numbers.
         assert_eq!(std::mem::offset_of!(Args, c), size_of::<Args>() - 96 - 92);
-        assert_eq!(std::mem::offset_of!(Args, mechanisms), 560 + 28 * 4);
-        assert_eq!(std::mem::offset_of!(Args, note), 560 + 31 * 4);
+        assert_eq!(std::mem::offset_of!(Args, mechanisms), 576 + 28 * 4);
+        assert_eq!(std::mem::offset_of!(Args, note), 576 + 31 * 4);
         assert_eq!(std::mem::offset_of!(Args, qb), size_of::<Args>() - 92);
         for (k, kernel) in Kernel::ALL.into_iter().enumerate() {
             assert_eq!(kernel as usize, k);

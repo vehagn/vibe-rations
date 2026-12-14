@@ -748,8 +748,8 @@ impl Solver {
         self.relaxation().map_or(0, |r| r.mechanisms.count())
     }
 
-    /// An error saying `what` doesn't take attenuation, if the model attenuates: the Born
-    /// run and the Hessian on a GPU's kernels step elastic media only so far.
+    /// An error saying `what` doesn't take attenuation, if the model attenuates: the
+    /// Hessian between nodes on a GPU's kernels takes elastic media only so far.
     pub fn refuse_attenuation(&self, what: &str) -> anyhow::Result<()> {
         match self.relaxation() {
             Some(_) => Err(crate::attenuation::refused(what)),

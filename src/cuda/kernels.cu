@@ -82,6 +82,13 @@ typedef struct Args {
     float *noted;       /* dz vz as the free surface fixed it, a value a node of its plane */
     double *lost;       /* the correlations' sums for 1/Q, five a padded node
                          * (gradient::Losses) */
+    /* A Born run's and a Hessian's there (cuda/hessian.rs): */
+    float *stepped;     /* what another run's relaxations made of its last step's strain alone,
+                         * laid out as kept */
+    float *moved;       /* the model change's share in the stress update, nine a padded node:
+                         * the change of lam, of l2m and of the three shear moduli, as the
+                         * material's sit, then of 1/Q of the bulk modulus at the node and of
+                         * the shear modulus where sxy, sxz and syz are */
 #endif
     Wide volume;        /* a cell's volume */
     int n[3];           /* interior nodes */
@@ -165,7 +172,8 @@ typedef struct Args {
     GLOBAL float *loss4, \
     GLOBAL float *psi_q0, GLOBAL float *psi_q1, GLOBAL float *psi_q2, GLOBAL float *psi_q3, \
     GLOBAL float *psi_q4, GLOBAL float *psi_q5, \
-    GLOBAL float *kept_, GLOBAL float *noted_, GLOBAL Wide *lost_
+    GLOBAL float *kept_, GLOBAL float *noted_, GLOBAL Wide *lost_, \
+    GLOBAL float *stepped_, GLOBAL float *moved_
 #define KERNEL(name) __kernel void name(Args a, ARRAYS)
 #define F(q) f##q
 #define M(q) m##q
@@ -1047,6 +1055,115 @@ KERNEL(scatter_stress)
     F(6)[t] += M(5)[t] * E(3)[t];
     F(7)[t] += M(6)[t] * E(4)[t];
     F(8)[t] += M(7)[t] * E(5)[t];
+}
+
+/* The Born run's sources with the stresses in a medium that attenuates
+ * (born::MaterialChange::add_relaxed_stress): the moduli's change times what the other run's
+ * relaxations made of its step's strain rates, and the moduli times their 1/Q's change times
+ * that's derivative with respect to 1/Q (moved, stepped). The normal stresses take them as
+ * the update does, the bulk modulus's with the dilatation and twice the shear modulus's with
+ * the deviators. On the free surface szz stays as it is: what it would have gained is taken
+ * up by the ezz that cancels it, through the node's relaxations at once (Solver::hold_surface),
+ * which a run that keeps its relaxed strain keeps and one that notes dz vz there adds to it. */
+KERNEL(scatter_relaxed)
+{
+    NODE
+    GLOBAL const float *d = ARRAY(moved) + (LONG)9 * r;
+    GLOBAL const float *of = ARRAY(stepped) + (LONG)12 * r;
+    const float lam = M(3)[r], l2m = M(4)[r];
+    const float two_mu = l2m - lam;
+    const float kappa = two_mu * THIRD + lam;
+    const float d_two_mu = d[1] - d[0];
+    const float d_kappa = d_two_mu * THIRD + d[0];
+    const float pressure = d_kappa * of[0] + kappa * (d[5] * of[6]);
+    const float x = d_two_mu * of[1], y = d_two_mu * of[2];
+    F(3)[r] += x + pressure;
+    F(4)[r] += y + pressure;
+    F(6)[r] += d[2] * of[3] + M(5)[r] * (d[6] * of[9]);
+    F(7)[r] += d[3] * of[4] + M(6)[r] * (d[7] * of[10]);
+    F(8)[r] += d[4] * of[5] + M(7)[r] * (d[8] * of[11]);
+    const float pull = pressure - (x + y);
+    if (!(a.free_surface && k == 0)) {
+        F(5)[r] += pull;
+        return;
+    }
+    if (pull == 0.0f)
+        return;
+    const float sb = LOSS(0)[r], ss = LOSS(1)[r];
+    const int len = a.n[0] * a.n[1] * a.n[2];
+    const int at = (k * a.n[1] + j) * a.n[0] + i;
+    AtOnce o;
+    at_once(lam, l2m, sb, ss, &a, &o);
+    const float zz = held(&o, pull, 0.0f);
+    take_strain(F(3) + r, F(4) + r, F(5) + r, PSI_Q(0) + at, PSI_Q(1) + at, PSI_Q(2) + at,
+                ARRAY(kept) + (a.keep ? (LONG)12 * r : 0), len, sb, ss, 0.0f, 0.0f, zz, 1, &o,
+                &a);
+    if (a.note)
+        ARRAY(noted)[j * a.n[0] + i] += zz;
+}
+
+/* The second derivative with respect to 1/Q of a cubic c in it, at s. */
+INLINE float curve(const float *c, float s)
+{
+    return (6.0f * c[2]) * s + 2.0f * c[1];
+}
+
+/* What the second derivative with respect to 1/Q of a relaxation makes of a step's strain
+ * rate (born::curved_loss): from what the relaxation itself made of it, `relaxed`, and the
+ * mechanisms' memory of that strain at the node as the step left it, psi; s is the modulus's
+ * 1/Q there. */
+INLINE float curved_loss(GLOBAL const float *psi, int len, float s, float relaxed,
+                         const Args *a)
+{
+    float memory = 0.0f, curved = 0.0f;
+    for (int m = 0; m < MECHANISMS_OF(a); m++) {
+        const float of = psi[m * len];
+        memory += of;
+        const float weight = cubic(a->qa + 3 * m, s);
+        if (weight != 0.0f)
+            curved += curve(a->qa + 3 * m, s) / weight * of;
+    }
+    const float e = (relaxed - memory) / (1.0f + cubic(a->qk, s));
+    return curve(a->qk, s) * e + curved;
+}
+
+/* For the change of an adjoint run in a medium that attenuates
+ * (born::MaterialChange::add_loss_change): adds to what that run keeps of its relaxations
+ * (kept) the share the change of 1/Q (moved) has in what the adjoint run's step kept
+ * (stepped): the relaxations' sum gains the change times its derivative with respect to 1/Q,
+ * and that derivative the change times the second, from the adjoint run's memory, which
+ * psi_q names here. The bulk modulus's at the node and the shear modulus's where sxy, sxz
+ * and syz are; a node's own shear modulus keeps its 1/Q. */
+#define LOSS_CHANGE(q, c, s, psi) \
+    if (d[q] != 0.0f) { \
+        total[c] += d[q] * step[6 + c]; \
+        total[6 + c] += d[q] * curved_loss(psi + at, len, s[r], step[c], &a); \
+    }
+KERNEL(loss_change)
+{
+    NODE
+    const int len = a.n[0] * a.n[1] * a.n[2];
+    const int at = (k * a.n[1] + j) * a.n[0] + i;
+    GLOBAL const float *d = ARRAY(moved) + (LONG)9 * r + 5;
+    GLOBAL const float *step = ARRAY(stepped) + (LONG)12 * r;
+    GLOBAL float *total = ARRAY(kept) + (LONG)12 * r;
+    LOSS_CHANGE(0, 0, LOSS(0), PSI_Q(0))
+    LOSS_CHANGE(1, 3, LOSS(2), PSI_Q(3))
+    LOSS_CHANGE(2, 4, LOSS(3), PSI_Q(4))
+    LOSS_CHANGE(3, 5, LOSS(4), PSI_Q(5))
+}
+
+/* Adds what a run's relaxations made of its last step alone (stepped) to their sum over its
+ * steps (kept), Relaxed::add: a thread a padded node. */
+KERNEL(accumulate)
+{
+    const LONG t = GID64(x);
+    if (t >= (LONG)a.padded[0] * a.padded[1] * a.padded[2])
+        return;
+    GLOBAL float *total = ARRAY(kept) + 12 * t;
+    GLOBAL const float *step = ARRAY(stepped) + 12 * t;
+    for (int c = 0; c < 12; c++)
+        total[c] += step[c];
 }
 
 /* Tells whether the structure arrived as it was sent: its size and its last members. */
