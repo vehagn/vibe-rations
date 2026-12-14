@@ -679,11 +679,6 @@ impl Summary {
     }
 }
 
-/// The error of something that doesn't take a model that attenuates yet (`what`).
-pub fn refused(what: &str) -> anyhow::Error {
-    anyhow!("the model attenuates (qp, qs), which {what} doesn't take yet")
-}
-
 /// The error of a gradient asked to rebuild the forward wavefield backwards in a model that
 /// attenuates: what a mechanism forgot in a step can't be had back.
 pub fn not_rebuilt() -> anyhow::Error {

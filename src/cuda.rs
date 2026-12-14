@@ -31,8 +31,11 @@
 //! forward run's strain rates ([`Kernel::CorrelateRelaxed`]). The Born run there scatters
 //! what the forward step's relaxations kept ([`Kernel::ScatterRelaxed`]), and a Hessian
 //! product's changed adjoint run adds the share of 1/Q's change to what it keeps
-//! ([`Kernel::LossChange`]). The Hessian between nodes doesn't take such a model on a device
-//! yet.
+//! ([`Kernel::LossChange`]). For the Hessian between nodes the gradient run keeps both
+//! runs' relaxed strains at the positions around the nodes, and each column's Born run
+//! scatters and correlates them there ([`Kernel::ScatterRelaxedAt`],
+//! [`Kernel::CorrelateRelaxedAt`]). Only a gradient rebuilt backwards is refused: a step in
+//! such a medium can't be taken back.
 
 use std::cell::RefCell;
 use std::ops::Range;
@@ -106,10 +109,12 @@ pub enum Kernel {
     ScatterRelaxed,
     LossChange,
     Accumulate,
+    ScatterRelaxedAt,
+    CorrelateRelaxedAt,
 }
 
 impl Kernel {
-    pub const ALL: [Kernel; 23] = [
+    pub const ALL: [Kernel; 25] = [
         Kernel::Velocity,
         Kernel::Stress,
         Kernel::Damp,
@@ -133,13 +138,18 @@ impl Kernel {
         Kernel::ScatterRelaxed,
         Kernel::LossChange,
         Kernel::Accumulate,
+        Kernel::ScatterRelaxedAt,
+        Kernel::CorrelateRelaxedAt,
     ];
 
     /// Whether it sums in double precision, and so exists only on a device that has it.
     pub fn needs_doubles(self) -> bool {
         matches!(
             self,
-            Kernel::Correlate | Kernel::CorrelateAt | Kernel::CorrelateRelaxed
+            Kernel::Correlate
+                | Kernel::CorrelateAt
+                | Kernel::CorrelateRelaxed
+                | Kernel::CorrelateRelaxedAt
         )
     }
 
@@ -169,6 +179,8 @@ impl Kernel {
             Kernel::ScatterRelaxed => "scatter_relaxed",
             Kernel::LossChange => "loss_change",
             Kernel::Accumulate => "accumulate",
+            Kernel::ScatterRelaxedAt => "scatter_relaxed_at",
+            Kernel::CorrelateRelaxedAt => "correlate_relaxed_at",
         }
     }
 }
@@ -473,6 +485,8 @@ impl Plain for f64 {}
 impl Plain for [f64; 8] {}
 impl Plain for [f64; 5] {}
 impl Plain for [f32; 9] {}
+impl Plain for [f32; 6] {}
+impl Plain for [f32; 4] {}
 
 /// Threads per block of the short kernels that run along one index.
 const LINE: u32 = 256;
@@ -1659,12 +1673,14 @@ mod tests {
 
     /// The three cases with quality factors, and a full space holding a sphere of its own.
     /// Layers alone leave 1/Q the same at the four nodes around a shear position in a
-    /// horizontal plane, so only at the sphere's edge does 1/Q there change with the moduli.
+    /// horizontal plane, so only at the sphere's edge does 1/Q there change with the moduli;
+    /// the edge runs between the nodes in the middle of the grid, which the Hessian between
+    /// nodes is tested on.
     fn attenuating_cases() -> Vec<(String, String)> {
         const SPHERE: &str = r#"
             [[model.sphere]]
-            center = [140.0, 140.0, 110.0]
-            radius = 35.0
+            center = [150.0, 150.0, 110.0]
+            radius = 30.0
             vp = 2600.0
             vs = 1400.0
             rho = 2300.0
@@ -1951,42 +1967,22 @@ mod tests {
         }
     }
 
-    /// The Hessian between nodes on a device refuses a model that attenuates before
-    /// anything steps, for now, and a rebuilt gradient for good, as on the CPU; a replayed
-    /// gradient, the Born run and the Hessian's products are taken
+    /// A gradient rebuilt backwards on a device refuses a model that attenuates before
+    /// anything steps, as on the CPU: a step there can't be taken back. All else is taken,
+    /// replaying checkpoints: a gradient, the Born run, the Hessian's products and its
+    /// entries between nodes
     /// ([`a_gradient_on_the_kernels_is_the_solvers_bit_for_bit_in_media_that_attenuate`],
-    /// [`the_hessian_on_the_kernels_is_the_solvers_bit_for_bit_in_media_that_attenuate`]).
+    /// [`the_hessian_on_the_kernels_is_the_solvers_bit_for_bit_in_media_that_attenuate`],
+    /// [`the_hessian_between_nodes_on_the_kernels_is_the_solvers_bit_for_bit_in_media_that_attenuate`]).
     #[test]
-    fn what_the_kernels_dont_take_of_a_medium_that_attenuates_is_refused() {
-        let text = attenuating(FULL_SPACE);
-        let refused = |e: anyhow::Error| {
-            let said = format!("{e:#}");
-            assert!(
-                said.contains("attenuates")
-                    && (said.contains("yet") || said.contains("can't be taken back")),
-                "{said}"
-            );
-        };
-        let mut sim = simulation(&text);
+    fn a_gradient_in_a_medium_that_attenuates_is_not_rebuilt_on_the_kernels() {
+        let mut sim = simulation(&attenuating(FULL_SPACE));
         let rebuilt = crate::gradient::Strategy::Reconstruct { segment: None };
-        refused(
-            gradient_with(&mut sim, no_data, rebuilt, Host::build().unwrap())
-                .err()
-                .unwrap(),
-        );
-        let g = sim.solver.grid();
-        let curvature = |r: &[Vec<f32>]| Ok(r.to_vec());
-        refused(
-            hessian_block(
-                &mut sim,
-                &[g.interior_len() / 2],
-                no_data,
-                curvature,
-                None,
-                Host::build().unwrap(),
-            )
-            .err()
-            .unwrap(),
+        let refused = gradient_with(&mut sim, no_data, rebuilt, Host::build().unwrap());
+        let said = format!("{:#}", refused.err().unwrap());
+        assert!(
+            said.contains("attenuates") && said.contains("can't be taken back"),
+            "{said}"
         );
         assert_eq!(sim.solver.step, 0);
     }
@@ -2407,14 +2403,43 @@ mod tests {
         }
     }
 
-    /// A GPU, where there is one, makes the CPU's Hessian between nodes too.
+    /// And where the model attenuates: the gradient run keeps at the positions what each
+    /// forward step's relaxations made of its strain rates and what the adjoint run's had
+    /// made of its strain, each with its derivative with respect to 1/Q, the Born runs
+    /// scatter and correlate those, and what the gradient's sums gain as 1/Q changes comes
+    /// from the rows kept. The 2D grid's solid top holds the surface there, and the
+    /// sphere's edge runs between the nodes in the middle of its grid.
+    #[test]
+    fn the_hessian_between_nodes_on_the_kernels_is_the_solvers_bit_for_bit_in_media_that_attenuate()
+    {
+        for (name, text) in attenuating_cases() {
+            blocks_alike(&name, &text, || Host::build().unwrap());
+        }
+    }
+
+    /// A GPU, where there is one, makes the CPU's Hessian between nodes too, with
+    /// attenuation and without.
     #[test]
     fn a_gpu_makes_the_solvers_hessian_between_nodes_bit_for_bit() {
-        for (name, text) in CASES {
+        for (name, text) in every_case() {
             let Some(device) = gpu() else { return };
             eprintln!("{name} on {}", device.name());
             drop(device);
-            blocks_alike(name, text, || gpu().unwrap());
+            blocks_alike(&name, &text, || gpu().unwrap());
+        }
+    }
+
+    /// And so does an OpenCL device with double precision.
+    #[test]
+    fn an_opencl_device_makes_the_solvers_hessian_between_nodes_bit_for_bit() {
+        for (name, text) in every_case() {
+            let Some(device) = opencl() else { return };
+            if !device.doubles() || !device.exact() {
+                return eprintln!("{} can't make the solver's bits, skipped", device.name());
+            }
+            eprintln!("{name} on {}", device.name());
+            drop(device);
+            blocks_alike(&name, &text, || opencl().unwrap());
         }
     }
 

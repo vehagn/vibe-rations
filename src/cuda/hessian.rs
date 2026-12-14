@@ -23,7 +23,7 @@ use super::replay::{Replayed, add_pressure, adjoint_run, pressure_terms, relaxin
 use super::{Args, Device, GpuSolver, Kernel, LINE, Shared, bytes, bytes_mut, interleaved};
 use crate::born::{Born, Change, MaterialChange, unwarped};
 use crate::gradient::{Losses, PressureResiduals, Sums, checkpoint_interval};
-use crate::hessian::{Adjoints, Block, Column, Product, column_change, positions_of};
+use crate::hessian::{Adjoints, Block, Changed, Column, Product, column_change, positions_of};
 use crate::receiver::Receivers;
 use crate::replay::{self, Adjoint, ProductCorrelate, Term};
 use crate::simulation::Simulation;
@@ -526,6 +526,13 @@ impl<D: Device> ProductCorrelate for ProductCorrelations<D> {
 /// checkpoints as [`super::gradient`] does, keeping the values at the positions around the
 /// nodes on the device; then the Born runs step there one after another, from rest, on the
 /// forward run's arrays.
+///
+/// In a medium that attenuates the gradient run keeps there what the CPU's keeps
+/// ([`crate::gradient::Lossy`]): what each forward step's relaxations made of its strain
+/// rates, which a column's Born run scatters with the change of the moduli and of their 1/Q
+/// ([`Kernel::ScatterRelaxedAt`]), and what the adjoint run's had made of its strain, which
+/// the Born run is correlated with ([`Kernel::CorrelateRelaxedAt`]), under a free surface
+/// with the ∂z vz its own steps note.
 pub fn hessian_block<D: Device>(
     sim: &mut Simulation,
     nodes: &[usize],
@@ -542,21 +549,34 @@ pub fn hessian_block<D: Device>(
     let Replayed {
         run,
         sums,
+        losses,
         forward: mut born,
         kept: [forward_kept, adjoint_kept],
         kept_at: [forward_at, adjoint_at],
+        lossy,
     } = replay(sim, adjoint_source, checkpoint_every, device, &points)?;
-    // The forward run's arrays take the Born runs, without its sources.
+    // The forward run's arrays take the Born runs, without its sources and keeping nothing
+    // of what their relaxations make.
     (born.forces, born.moments) = (0..0, 0..0);
+    born.args.keep = 0;
     let mut arrays = Arrays::new(born.device.clone(), len);
     let index: Vec<i32> = points.iter().map(|&p| p as i32).collect();
     // The forward run's rows as the Born runs take them: the velocities' change.
     arrays.device.upload(forward_at, bytes(&forward_kept))?;
-    let held = 4 * 9 * (forward_kept.len() + adjoint_kept.len());
+    let held = 4 * 9 * (forward_kept.len() + adjoint_kept.len())
+        + lossy.as_ref().map_or(0, |(l, _)| {
+            4 * 4 * (l.kept[0].len() + l.kept[1].len()) + 32 * l.curved.len()
+        });
     drop((forward_kept, adjoint_kept));
     let change_at = arrays.zeros(4 * 8 * np)?;
     let before = arrays.zeros(4 * 3 * np)?;
     let born_sums_at = arrays.zeros(64 * np)?;
+    // In a medium that attenuates under a free surface a Born run notes ∂z vz there, as its
+    // steps' condition and the scattering fix it, for its correlations.
+    if lossy.is_some() && sim.solver.free_surface() {
+        let plane = arrays.zeros(4 * g.n[0] * g.n[1])?;
+        born.note(plane);
+    }
     let base = Args {
         term_index: arrays.put(bytes(&index))?,
         values: forward_at,
@@ -568,6 +588,20 @@ pub fn hessian_block<D: Device>(
         volume: g.cell_volume(),
         ..born.args
     };
+    // In a medium that attenuates the stresses' scattering and the correlations read the
+    // material itself, the change with that of 1/Q (twelve a position), both runs' rows of
+    // four, and the sums for 1/Q (five a position).
+    let relaxed = match &lossy {
+        Some((_, [forward_lost, adjoint_lost])) => Some(Args {
+            m: born.args.m,
+            moved: arrays.zeros(4 * 12 * np)?,
+            stepped: *forward_lost,
+            kept: *adjoint_lost,
+            lost: arrays.zeros(40 * np)?,
+            ..base
+        }),
+        None => None,
+    };
 
     let forward = &sim.solver;
     let blank = forward.blank_state();
@@ -575,26 +609,52 @@ pub fn hessian_block<D: Device>(
     let mut columns = Vec::with_capacity(side);
     for column in 0..side {
         let (scale, change) = column_change(forward, nodes, column);
-        let Some(material) = MaterialChange::new(forward, &change).at(&points) else {
-            bail!("a node's change moves the material beyond the positions kept");
+        let whole = MaterialChange::new(forward, &change);
+        let beyond = "a node's change moves the material beyond the positions kept";
+        let Some(material) = whole.at(&points) else {
+            bail!(beyond);
         };
+        let loss = match &lossy {
+            Some(_) => match whole.loss_at(&points) {
+                Some(loss) => loss,
+                None => bail!(beyond),
+            },
+            None => Vec::new(),
+        };
+        drop(whole);
         let d = &mut arrays.device;
         d.upload(change_at, bytes(&material.concat()))?;
         d.upload(before, &vec![0u8; 4 * 3 * np])?;
         d.upload(born_sums_at, &vec![0u8; 64 * np])?;
+        if let Some(r) = &relaxed {
+            let moved: Vec<f32> = (material.iter().zip(&loss))
+                .flat_map(|(m, l)| m.iter().chain(l).copied())
+                .collect();
+            d.upload(r.moved, bytes(&moved))?;
+            d.upload(r.lost, &vec![0u8; 40 * np])?;
+        }
         born.upload_state(&blank)?;
         let r = &sim.receivers;
         let mut receivers =
             Receivers::new(forward, r.points.clone(), r.components.clone(), r.samples);
         for n in 0..steps {
-            born.step_with(
-                |b| b.at_points(Kernel::ScatterAt, &base, n, 0),
-                |b| b.at_points(Kernel::ScatterAt, &base, n, 1),
-            )?;
+            match &relaxed {
+                Some(r) => {
+                    born.step_velocity_with(|b| b.at_points(Kernel::ScatterAt, &base, n, 0))?;
+                    born.step_stress_with(|b| b.at_points(Kernel::ScatterRelaxedAt, r, n, 0))?;
+                }
+                None => born.step_with(
+                    |b| b.at_points(Kernel::ScatterAt, &base, n, 0),
+                    |b| b.at_points(Kernel::ScatterAt, &base, n, 1),
+                )?,
+            }
             if n.is_multiple_of(sim.record_every) {
                 born.record(&mut receivers)?;
             }
-            born.at_points(Kernel::CorrelateAt, &base, n, 0)?;
+            match &relaxed {
+                Some(r) => born.at_points(Kernel::CorrelateRelaxedAt, r, n, 0)?,
+                None => born.at_points(Kernel::CorrelateAt, &base, n, 0)?,
+            }
         }
         ensure!(
             born.peak_velocity()?.is_finite(),
@@ -610,15 +670,40 @@ pub fn hessian_block<D: Device>(
             born_sums[p] = sum;
         }
         let traces = unwarped(sim, &receivers);
-        columns.push(Column::new(
-            forward, nodes, &sums, &change, scale, &born_sums, traces,
+        let (Some((lossy, _)), Some(r)) = (&lossy, &relaxed) else {
+            columns.push(Column::new(
+                forward, nodes, &sums, &change, scale, &born_sums, traces,
+            ));
+            continue;
+        };
+        let mut at_points = vec![[0.0f64; 5]; np];
+        arrays.device.download(r.lost, bytes_mut(&mut at_points))?;
+        let mut born_losses: Losses = vec![[0.0; 5]; len];
+        for (&p, lost) in points.iter().zip(at_points) {
+            born_losses[p] = lost;
+        }
+        columns.push(Column::relaxed(
+            forward,
+            nodes,
+            [&sums, &born_sums],
+            [&losses, &born_losses],
+            Changed {
+                change: &change,
+                points: &points,
+                loss: &loss,
+                curved: &lossy.curved,
+            },
+            scale,
+            traces,
         ));
     }
 
     let (mut block, traces) = Block::assemble(nodes, run.gradient, run.misfit, columns, curvature)?;
     // On the host besides the gradient run: the sums, the values kept, a column's sums and
-    // every column's traces, twice while they are assembled, and the matrices.
-    let second = sim.memory_bytes() + 2 * 64 * len + held + 2 * traces + 3 * 8 * side * side;
+    // every column's traces, twice while they are assembled, and the matrices; in a medium
+    // that attenuates the sums for 1/Q with each.
+    let sums = 2 * (64 * len + 40 * losses.len());
+    let second = sim.memory_bytes() + sums + held + 2 * traces + 3 * 8 * side * side;
     block.memory_bytes = run.memory_bytes.max(second);
     Ok(block)
 }

@@ -842,9 +842,9 @@ pub struct Preview {
     pub receivers: usize,
     /// The recorded components: vx, vy, vz, p.
     pub components: Vec<String>,
-    /// How the model attenuates, if it does (crate::attenuation): `run` steps it, on the CPU
-    /// or a GPU, and a gradient on the CPU replays checkpoints; [`Memories`]' other ways of
-    /// running it would be refused so far.
+    /// How the model attenuates, if it does (crate::attenuation): a run, a gradient and an
+    /// inversion take it on the CPU or a GPU, the gradients replaying checkpoints; a step
+    /// there can't be taken back, so [`Memories`] then has no rebuilt gradient or inversion.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub attenuation: Option<crate::attenuation::Summary>,
     pub warnings: Vec<String>,

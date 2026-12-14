@@ -744,12 +744,12 @@ struct KeptLossy {
 
 /// The four strains whose moduli's 1/Q follow the model, among [`Relaxed`]'s six: the
 /// dilatation and the three shears.
-const LOSSY: [usize; 4] = [0, 3, 4, 5];
+pub(crate) const LOSSY: [usize; 4] = [0, 3, 4, 5];
 
 /// What the second derivative with respect to 1/Q of the relaxation of `adjoint`'s strain
 /// `c` (of [`Relaxed`]'s six) makes of its last step's strain rate at the padded position
 /// `p`, `at` among the interior nodes: `relaxed` is what the relaxation itself made of it.
-fn curved_loss_at(adjoint: &Solver, c: usize, p: usize, at: usize, relaxed: f32) -> f32 {
+pub(crate) fn curved_loss_at(adjoint: &Solver, c: usize, p: usize, at: usize, relaxed: f32) -> f32 {
     let relaxation = adjoint.relaxation().expect("a medium that attenuates");
     let s = match c {
         0 => &relaxation.bulk,
@@ -1167,7 +1167,7 @@ impl PressureResiduals {
 }
 
 /// The cell weight W of `field` on interior plane `k`.
-fn weight(s: &Solver, field: Field, k: usize) -> f64 {
+pub(crate) fn weight(s: &Solver, field: Field, k: usize) -> f64 {
     s.grid().cell_volume() * s.cell_share(field, k) as f64
 }
 

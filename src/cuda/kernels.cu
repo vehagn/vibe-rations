@@ -966,6 +966,52 @@ KERNEL(correlate_relaxed)
     energy = energy + x2 * x2;
     ARRAY(lit)[((LONG)k * a.n[1] + j) * a.n[0] + i] += energy;
 }
+
+/* The same at a few positions, for a Born run of hessian::hessian_block's column
+ * (gradient::correlate_relaxed_at), as correlate_at has correlate's: gathered holds, nine a
+ * position, the adjoint velocities and what the adjoint run's relaxations had made of its
+ * strain, and kept that's derivative with respect to 1/Q for the dilatation and the three
+ * shears, four a position; into sums, eight a position, and lost, five a position (the
+ * deviators' stays as it is). On a free surface dz vz is the one the Born step noted. */
+KERNEL(correlate_relaxed_at)
+{
+    const int t = GID(x);
+    if (t >= a.to)
+        return;
+    const int p = ARRAY(term_index)[t];
+    const int k = p / (a.padded[0] * a.padded[1]) - a.halo[2];
+    const int surface = a.free_surface && k == 0;
+    float e[6], change[3];
+    strain_rates(F(0), F(1), F(2), p, k, &a, e);
+    if (surface && a.note) {
+        const int i = p % a.padded[0] - a.halo[0];
+        const int j = p / a.padded[0] % a.padded[1] - a.halo[1];
+        e[2] = ARRAY(noted)[j * a.n[0] + i];
+    }
+    GLOBAL float *before = BEFORE(0) + 3 * t;
+    const float now[3] = {F(0)[p], F(1)[p], F(2)[p]};
+    for (int q = 0; q < 3; q++) {
+        change[q] = now[q] - before[q];
+        before[q] = now[q];
+    }
+    GLOBAL const float *adjoint = ARRAY(gathered) + ((LONG)a.row * a.to + t) * 9;
+    GLOBAL const float *lossy = ARRAY(kept) + ((LONG)a.row * a.to + t) * 4;
+    GLOBAL Wide *sum = ARRAY(sums) + (LONG)8 * t;
+    GLOBAL Wide *lost = ARRAY(lost) + (LONG)5 * t;
+    const double w_normal = a.volume * (surface ? 0.5 : 1.0);
+    const double w_shear[3] = {w_normal, a.volume, a.volume};
+    const double exx = e[0], eyy = e[1], ezz = e[2];
+    const double theta = exx + eyy + ezz;
+    sum[3] += -w_normal * ((double)adjoint[4] * (exx - ezz) + (double)adjoint[5] * (eyy - ezz));
+    sum[4] += -w_normal * (double)adjoint[3] * theta;
+    lost[0] += -w_normal * (double)lossy[0] * theta;
+    for (int c = 0; c < 3; c++) {
+        sum[5 + c] += -w_shear[c] * (double)adjoint[6 + c] * (double)e[3 + c];
+        lost[2 + c] += -w_shear[c] * (double)lossy[1 + c] * (double)e[3 + c];
+    }
+    for (int c = 0; c < 3; c++)
+        sum[c] += (double)adjoint[c] * (double)change[c];
+}
 #endif
 
 /* The Born run of hessian::hessian_block's column at a few positions (born::add_velocity_at
@@ -1057,14 +1103,31 @@ KERNEL(scatter_stress)
     F(8)[t] += M(7)[t] * E(5)[t];
 }
 
+/* Solver::hold_surface at the free surface's node r, (i, j) of its plane, whose moduli are
+ * lam and l2m: szz stays as it is, and what it would have gained, pull, is taken up by the
+ * ezz that cancels it, through the node's relaxations at once; a run that keeps its relaxed
+ * strain keeps that, and one that notes dz vz there adds it. */
+#define HOLD_SURFACE(r, i, j, lam, l2m, pull) \
+    if ((pull) != 0.0f) { \
+        const float sb = LOSS(0)[r], ss = LOSS(1)[r]; \
+        const int len = a.n[0] * a.n[1] * a.n[2]; \
+        const int at = (j) * a.n[0] + (i); \
+        AtOnce o; \
+        at_once(lam, l2m, sb, ss, &a, &o); \
+        const float zz = held(&o, pull, 0.0f); \
+        take_strain(F(3) + (r), F(4) + (r), F(5) + (r), PSI_Q(0) + at, PSI_Q(1) + at, \
+                    PSI_Q(2) + at, ARRAY(kept) + (a.keep ? (LONG)12 * (r) : 0), len, sb, ss, \
+                    0.0f, 0.0f, zz, 1, &o, &a); \
+        if (a.note) \
+            ARRAY(noted)[at] += zz; \
+    }
+
 /* The Born run's sources with the stresses in a medium that attenuates
  * (born::MaterialChange::add_relaxed_stress): the moduli's change times what the other run's
  * relaxations made of its step's strain rates, and the moduli times their 1/Q's change times
  * that's derivative with respect to 1/Q (moved, stepped). The normal stresses take them as
  * the update does, the bulk modulus's with the dilatation and twice the shear modulus's with
- * the deviators. On the free surface szz stays as it is: what it would have gained is taken
- * up by the ezz that cancels it, through the node's relaxations at once (Solver::hold_surface),
- * which a run that keeps its relaxed strain keeps and one that notes dz vz there adds to it. */
+ * the deviators. On the free surface szz stays as it is (HOLD_SURFACE). */
 KERNEL(scatter_relaxed)
 {
     NODE
@@ -1087,19 +1150,45 @@ KERNEL(scatter_relaxed)
         F(5)[r] += pull;
         return;
     }
-    if (pull == 0.0f)
+    HOLD_SURFACE(r, i, j, lam, l2m, pull)
+}
+
+/* The same at a few positions, for a Born run of hessian::hessian_block's column
+ * (born::add_relaxed_stress_at): at padded position term_index[t] (t below `to`), the change
+ * there in moved (twelve a position: scatter_at's eight, then the change of 1/Q of the bulk
+ * modulus and of the three shear moduli) times what the forward run kept for step `row`: in
+ * values its nine a position, the strain rates as its relaxations made them, and in stepped
+ * that's derivative with respect to 1/Q for the dilatation and the three shears, four a
+ * position. A thread a position. */
+KERNEL(scatter_relaxed_at)
+{
+    const int t = GID(x);
+    if (t >= a.to)
         return;
-    const float sb = LOSS(0)[r], ss = LOSS(1)[r];
-    const int len = a.n[0] * a.n[1] * a.n[2];
-    const int at = (k * a.n[1] + j) * a.n[0] + i;
-    AtOnce o;
-    at_once(lam, l2m, sb, ss, &a, &o);
-    const float zz = held(&o, pull, 0.0f);
-    take_strain(F(3) + r, F(4) + r, F(5) + r, PSI_Q(0) + at, PSI_Q(1) + at, PSI_Q(2) + at,
-                ARRAY(kept) + (a.keep ? (LONG)12 * r : 0), len, sb, ss, 0.0f, 0.0f, zz, 1, &o,
-                &a);
-    if (a.note)
-        ARRAY(noted)[j * a.n[0] + i] += zz;
+    const int p = ARRAY(term_index)[t];
+    GLOBAL const float *d = ARRAY(moved) + 12 * t;
+    GLOBAL const float *u = ARRAY(values) + ((LONG)a.row * a.to + t) * 9;
+    GLOBAL const float *lost = ARRAY(stepped) + ((LONG)a.row * a.to + t) * 4;
+    const float lam = M(3)[p], l2m = M(4)[p];
+    const float two_mu = l2m - lam;
+    const float kappa = two_mu * THIRD + lam;
+    const float d_two_mu = d[3] - d[4];
+    const float d_kappa = d_two_mu * THIRD + d[4];
+    const float pressure = d_kappa * u[3] + kappa * (d[8] * lost[0]);
+    const float x = d_two_mu * u[4], y = d_two_mu * u[5];
+    F(3)[p] += x + pressure;
+    F(4)[p] += y + pressure;
+    F(6)[p] += d[5] * u[6] + M(5)[p] * (d[9] * lost[1]);
+    F(7)[p] += d[6] * u[7] + M(6)[p] * (d[10] * lost[2]);
+    F(8)[p] += d[7] * u[8] + M(7)[p] * (d[11] * lost[3]);
+    const float pull = pressure - (x + y);
+    if (!(a.free_surface && p / (a.padded[0] * a.padded[1]) == a.halo[2])) {
+        F(5)[p] += pull;
+        return;
+    }
+    const int i = p % a.padded[0] - a.halo[0];
+    const int j = p / a.padded[0] % a.padded[1] - a.halo[1];
+    HOLD_SURFACE(p, i, j, lam, l2m, pull)
 }
 
 /* The second derivative with respect to 1/Q of a cubic c in it, at s. */
