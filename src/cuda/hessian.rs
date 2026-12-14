@@ -82,7 +82,7 @@ pub fn hessian_product<D: Device>(
     let fixed =
         2 * runs.forward.memory_bytes() + 4 * 24 * len + 3 * 64 * len + 8 * g.interior_len();
     let slot = 4 * 6 * len;
-    let mut every = checkpoint_interval(steps, checkpoint_every);
+    let mut every = checkpoint_interval(steps, checkpoint_every, sim.solver.mechanisms());
     if let Some(free) = device.clone().free_bytes()? {
         let room = free.saturating_sub(fixed) / slot;
         let fits = room.saturating_sub(1);

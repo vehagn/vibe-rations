@@ -379,9 +379,11 @@ fn memory(args: MemoryArgs) -> Result<()> {
     };
     let m = memory_of(&cfg, &config, kind)?;
     println!("{}", m.table());
-    // The other way to get the forward fields back, for comparison.
+    // The other way to get the forward fields back, for comparison; a model that attenuates
+    // has the one.
     let other = match kind {
         Kind::Run => None,
+        Kind::Gradient(_) if cfg.model.attenuates() => None,
         Kind::Gradient(Strategy::Checkpoints { .. }) => Some((
             Kind::Gradient(Strategy::Reconstruct { segment: None }),
             "with --reconstruct".to_string(),

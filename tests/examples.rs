@@ -62,7 +62,7 @@ fn plans_as_it_sets_up(path: &Path, cfg: &Config, sim: &Simulation, dir: &Path) 
     for (m, strategy) in [
         (Some(&g.checkpoints), Strategy::Checkpoints { every: None }),
         (
-            Some(&g.reconstruct),
+            g.reconstruct.as_ref(),
             Strategy::Reconstruct { segment: None },
         ),
         (

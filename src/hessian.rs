@@ -160,7 +160,7 @@ pub fn hessian_product_watched(
     watch: impl FnMut(Wavefield, usize, &Solver),
 ) -> Result<Product> {
     let steps = sim.steps;
-    let every = checkpoint_interval(steps, checkpoint_every);
+    let every = checkpoint_interval(steps, checkpoint_every, sim.solver.mechanisms());
     let mut runs = Beside {
         scattering: Scattering::new(sim, change)?,
         watch,
@@ -805,7 +805,7 @@ pub fn hessian_block(
 ) -> Result<Block> {
     sim.solver.refuse_attenuation("the Hessian")?;
     let steps = sim.steps;
-    let every = checkpoint_interval(steps, checkpoint_every);
+    let every = checkpoint_interval(steps, checkpoint_every, sim.solver.mechanisms());
     let g = sim.solver.grid();
     let len = g.padded_len();
     let interior = g.interior_len();

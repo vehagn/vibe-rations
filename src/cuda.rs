@@ -1747,14 +1747,16 @@ mod tests {
     }
 
     /// A gradient, replayed or rebuilt, the Born run and the Hessian on a device refuse a
-    /// model that attenuates, as they do on the CPU, before anything steps.
+    /// model that attenuates before anything steps: the replayed gradient, which the CPU
+    /// takes, and the Born run and the Hessian for now, the rebuilt one for good.
     #[test]
     fn only_forward_runs_take_a_medium_that_attenuates() {
         let text = attenuating(FULL_SPACE);
         let refused = |e: anyhow::Error| {
             let said = format!("{e:#}");
             assert!(
-                said.contains("attenuates") && said.contains("yet"),
+                said.contains("attenuates")
+                    && (said.contains("yet") || said.contains("can't be taken back")),
                 "{said}"
             );
         };
@@ -1921,7 +1923,7 @@ mod tests {
             .attach(&sim.sources, sim.steps, &sim.receivers)
             .unwrap();
         let g = sim.solver.grid();
-        let every = checkpoint_interval(sim.steps, None);
+        let every = checkpoint_interval(sim.steps, None, 0);
         let (len, interior) = (g.padded_len(), g.interior_len());
         let need = 4 * (17 + 12 + 3 * (every + 1)) * len + 64 * len + 8 * interior;
         let short = bytes.load(Ordering::Relaxed) + need - 1;

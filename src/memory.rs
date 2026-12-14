@@ -155,7 +155,12 @@ impl Plan {
     /// replayed: on top of the forward run (which writes no snapshots then), the adjoint's
     /// solver and residuals, every checkpoint, one segment's velocities, the correlation sums,
     /// the illumination and the two strains. All but the sums and the illumination are freed
-    /// before the gradient is put together.
+    /// before the gradient is put together. In a medium that attenuates a checkpoint holds
+    /// the mechanisms' memory too, so they lie further apart
+    /// ([`checkpoint_interval`]); the adjoint run keeps twelve arrays where the strain was
+    /// six (what its relaxations made of the strain, and that's derivative with respect to
+    /// 1/Q), there are five sums more a node for 1/Q, and under a free surface a plane
+    /// beside each of a segment's steps.
     pub fn gradient_memory(&self, checkpoint_every: Option<usize>) -> Memory {
         let observed = part("observed traces", self.trace_bytes());
         Memory::of(self.gradient_parts(checkpoint_every, observed))
@@ -231,7 +236,7 @@ impl Plan {
     /// A gradient run's parts, with `observed` traces.
     fn gradient_parts(&self, checkpoint_every: Option<usize>, observed: Part) -> Vec<Part> {
         let padded = self.padded_nodes();
-        let every = checkpoint_interval(self.steps, checkpoint_every);
+        let every = checkpoint_interval(self.steps, checkpoint_every, self.mechanisms);
         let checkpoints = self.steps.div_ceil(every);
         // The segment holds the velocities before its first step and after each of the others.
         let segment = if self.steps == 0 { 0 } else { every + 1 };
@@ -240,7 +245,12 @@ impl Plan {
             part(
                 format!(
                     "checkpoints: {checkpoints}, every {every} steps, of the wavefield and \
-                     layers' memory"
+                     layers' memory{}",
+                    if self.mechanisms > 0 {
+                        " and the mechanisms'"
+                    } else {
+                        ""
+                    }
                 ),
                 checkpoints as u64 * self.checkpoint_bytes(),
             ),
@@ -249,6 +259,14 @@ impl Plan {
                 segment as u64 * 4 * 3 * padded,
             ),
         ]);
+        if self.mechanisms > 0 && self.free_surface {
+            // One beside each of the segment's steps, and the one the correlations read.
+            let [nx, ny, _] = self.grid.n.map(|n| n as u64);
+            parts.push(part(
+                "∂z vz on the free surface as each of the segment's steps left it",
+                (every as u64 + 1) * 4 * nx * ny,
+            ));
+        }
         parts.extend(self.correlation_parts());
         parts
     }
@@ -347,8 +365,12 @@ impl Plan {
     }
 
     /// The memory of a gradient run that gets the forward wavefield back as `strategy` says;
-    /// refused where the run would refuse it (a surface that doesn't fit).
+    /// refused where the run would refuse it (a surface that doesn't fit; a rebuild in a
+    /// medium that attenuates).
     pub fn strategy_memory(&self, strategy: Strategy) -> Result<Memory> {
+        if self.mechanisms > 0 && !matches!(strategy, Strategy::Checkpoints { .. }) {
+            return Err(crate::attenuation::not_rebuilt());
+        }
         Ok(match strategy {
             Strategy::Checkpoints { every } => self.gradient_memory(every),
             Strategy::Reconstruct { segment } => self.reconstruction_memory(segment),
@@ -402,7 +424,7 @@ impl Plan {
     /// (the driver's context, the compiled kernels, its rounding of each allocation) and what
     /// it reports free can't be tested without one.
     pub fn gpu_gradient_bytes(&self, sources: usize) -> u64 {
-        let every = checkpoint_interval(self.steps, None) as u64;
+        let every = checkpoint_interval(self.steps, None, self.mechanisms) as u64;
         self.gpu_gradient_with(sources, every + 1, 0)
     }
 
@@ -459,20 +481,38 @@ impl Plan {
     fn correlation_parts(&self) -> [Part; 3] {
         let padded = self.padded_nodes();
         let interior = self.interior_nodes();
-        [
-            part(
-                "correlation sums: 8 per padded node, in double precision",
-                8 * 8 * padded,
-            ),
-            part(
-                "illumination: Σ|v|² per node, in double precision",
-                8 * interior,
-            ),
-            part(
-                "forward and adjoint strains: 12 arrays on the padded grid",
-                4 * 12 * padded,
-            ),
-        ]
+        // In a medium that attenuates: five sums more for 1/Q where each modulus acts, and
+        // of the adjoint run what its relaxations made of the strain and that's derivative
+        // with respect to 1/Q (crate::solver::Relaxed) where the adjoint strain was.
+        let (sums, strains) = if self.mechanisms > 0 {
+            (
+                part(
+                    "correlation sums: 8 per padded node and 5 for 1/Q, in double precision",
+                    8 * 13 * padded,
+                ),
+                part(
+                    "the forward strain and what the adjoint's relaxations keep: 18 arrays \
+                     on the padded grid",
+                    4 * 18 * padded,
+                ),
+            )
+        } else {
+            (
+                part(
+                    "correlation sums: 8 per padded node, in double precision",
+                    8 * 8 * padded,
+                ),
+                part(
+                    "forward and adjoint strains: 12 arrays on the padded grid",
+                    4 * 12 * padded,
+                ),
+            )
+        };
+        let illumination = part(
+            "illumination: Σ|v|² per node, in double precision",
+            8 * interior,
+        );
+        [sums, illumination, strains]
     }
 
     /// Values in an array on the padded grid, counted in 64 bits so that a 32-bit build (the
@@ -763,8 +803,9 @@ pub struct Preview {
     pub receivers: usize,
     /// The recorded components: vx, vy, vz, p.
     pub components: Vec<String>,
-    /// How the model attenuates, if it does (crate::attenuation): only `run` on the CPU
-    /// steps it so far, so [`Memories`]' other ways of running it would be refused.
+    /// How the model attenuates, if it does (crate::attenuation): `run` steps it, on the CPU
+    /// or a GPU, and a gradient on the CPU replays checkpoints; [`Memories`]' other ways of
+    /// running it would be refused so far.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub attenuation: Option<crate::attenuation::Summary>,
     pub warnings: Vec<String>,
@@ -810,14 +851,17 @@ pub struct Memories {
 }
 
 /// A gradient run's memory ([`Plan::strategy_memory`]), with the defaults `gradient` takes.
+/// Where the model attenuates only `checkpoints` is a run that would be taken: a step there
+/// isn't taken back, and a GPU doesn't take its gradient yet.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct Gradients {
     /// Replayed from checkpoints (the default).
     pub checkpoints: Memory,
-    /// Rebuilt backwards from the band around the layers (`--reconstruct`).
-    pub reconstruct: Memory,
+    /// Rebuilt backwards from the band around the layers (`--reconstruct`); none where the
+    /// model attenuates, which the run refuses in `surface_refused`'s words.
+    pub reconstruct: Option<Memory>,
     /// Rebuilt inside a surface (`--surface`), approximately; none where the surface doesn't
-    /// fit inside the layers (every 2D grid), which the run refuses.
+    /// fit inside the layers (every 2D grid) or the model attenuates, which the run refuses.
     pub surface: Option<Memory>,
     /// Why `--surface` is refused, where it is: the run's words.
     pub surface_refused: Option<String>,
@@ -930,10 +974,17 @@ pub fn preview(cfg: &Config, files: Files) -> Result<Preview> {
         }
     }
 
-    let surface = plan.surface_memory(None, None);
+    // As a gradient run would take or refuse each: where the model attenuates, nothing
+    // rebuilds the forward wavefield.
+    let surface = plan.strategy_memory(Strategy::Surface {
+        segment: None,
+        inset: None,
+    });
     let gradient = Gradients {
         checkpoints: plan.gradient_memory(None),
-        reconstruct: plan.reconstruction_memory(None),
+        reconstruct: plan
+            .strategy_memory(Strategy::Reconstruct { segment: None })
+            .ok(),
         surface_refused: surface.as_ref().err().map(|e| format!("{e:#}")),
         surface: surface.ok(),
         gpu_device: plan.gpu_gradient_bytes(cfg.sources.len()),
@@ -1143,13 +1194,12 @@ impl Preview {
             rows.push((m.shot.peak, "run --shots, a shot at a time".into()));
         }
         let g = &m.gradient;
-        // A model that attenuates is stepped by `run` on the CPU alone so far.
+        // A model that attenuates: its gradient replays checkpoints on the CPU, as a step
+        // there can't be taken back, and nothing else takes it yet but `run`.
         let elastic = self.attenuation.is_none();
-        if elastic {
-            rows.extend([
-                (g.checkpoints.peak, "gradient".into()),
-                (g.reconstruct.peak, "gradient --reconstruct".into()),
-            ]);
+        rows.push((g.checkpoints.peak, "gradient".into()));
+        if let Some(rebuilt) = &g.reconstruct {
+            rows.push((rebuilt.peak, "gradient --reconstruct".into()));
         }
         if let (Some(surface), true) = (&g.surface, elastic) {
             rows.push((surface.peak, "gradient --surface".into()));
@@ -1206,8 +1256,14 @@ impl Preview {
         } else {
             let _ = writeln!(
                 s,
-                "        {:>10}  gradient, invert: refused, they don't take a model that \
-                 attenuates (qp, qs) yet",
+                "        {:>10}  gradient --reconstruct, --surface: refused, a step in a model \
+                 that attenuates (qp, qs) can't be taken back",
+                "–"
+            );
+            let _ = writeln!(
+                s,
+                "        {:>10}  gradient --gpu, invert: refused, they don't take a model that \
+                 attenuates yet",
                 "–"
             );
         }
@@ -1681,10 +1737,11 @@ mod tests {
     }
 
     /// A model that attenuates is planned as it is set up, the time step from its unrelaxed
-    /// speeds, and the plan says how Q is fitted and that only `run` takes it: a gradient, the
-    /// Born run, the Hessian and an inversion refuse it, as the plan says they would.
+    /// speeds, and the plan says how Q is fitted and what takes it: `run`, and a gradient
+    /// that replays checkpoints; one rebuilt backwards, the Born run, the Hessian and an
+    /// inversion refuse it, as the plan says they would.
     #[test]
-    fn a_model_that_attenuates_is_planned_and_only_run_takes_it() {
+    fn a_model_that_attenuates_is_planned_and_what_takes_it_is_said() {
         let here = Path::new(".");
         let elastic = format!("{BASE}\n[inversion]\nobserved = \"o\"\niterations = 2");
         let text = lossy(&elastic);
@@ -1731,17 +1788,36 @@ mod tests {
             "{said}"
         );
         assert!(sim.info.summary().contains("loss      Q within"));
-        assert!(said.contains("gradient, invert: refused"), "{said}");
+        // A gradient is planned, replaying checkpoints further apart than an elastic run's
+        // (each holds the mechanisms' memory), and no other way.
+        let row = |said: &str, what: &str| said.lines().any(|l| l.ends_with(what));
+        assert!(row(&said, "  gradient"), "{said}");
+        assert!(!row(&said, "  gradient --reconstruct"), "{said}");
+        assert!(row(&unlossy.summary(None), "  gradient --reconstruct"));
+        let every = |p: &Preview| {
+            let parts = &p.memory.gradient.checkpoints.parts;
+            let checkpoints = parts.iter().find(|p| p.what.starts_with("checkpoints: "));
+            checkpoints.unwrap().what.clone()
+        };
+        let steps = p.steps as f64;
+        let wanted = |arrays: f64| format!(", every {} steps", (arrays * steps).sqrt().ceil());
+        assert!(every(&p).contains(&wanted(9.0)), "{}", every(&p));
+        assert!(every(&unlossy).contains(&wanted(3.0)));
+        assert!(
+            said.contains("gradient --reconstruct, --surface: refused, a step in a model"),
+            "{said}"
+        );
+        assert!(said.contains("gradient --gpu, invert: refused"), "{said}");
+        let g = &p.memory.gradient;
+        assert!(g.reconstruct.is_none() && g.surface.is_none());
+        assert!(g.surface_refused.as_ref().unwrap().contains("taken back"));
         assert!(
             said.contains("invert: refused, the model attenuates"),
             "{said}"
         );
         // A forward run goes on a GPU too, where it holds the mechanisms' memory as well.
         assert!(said.contains("run --gpu: on the GPU"), "{said}");
-        assert!(
-            !said.contains("gradient --gpu") && !said.contains("reconstruct"),
-            "{said}"
-        );
+        assert!(!said.contains("gradient --gpu: on the GPU"), "{said}");
         let more = 4 * (5 * p.nodes.padded + 6 * 3 * p.nodes.interior);
         assert!(p.memory.gpu_device >= unlossy.memory.gpu_device + more);
         assert!(unlossy.summary(None).contains("run --gpu: on the GPU"));
@@ -1753,15 +1829,26 @@ mod tests {
             assert!(said.contains(&wanted), "{said}");
         };
         let nothing = |r: &crate::receiver::Receivers| Ok((0.0, r.traces.clone()));
-        refused(
-            crate::gradient::gradient(&mut sim, nothing, None)
-                .err()
-                .unwrap(),
-            "a gradient",
+        // A step in such a medium isn't taken back, so no gradient rebuilds its forward run,
+        // and the plan refuses it in the run's words.
+        let plan = Plan::new(&cfg, sim.solver.grid(), sim.steps).unwrap();
+        for strategy in [
+            Strategy::Reconstruct { segment: None },
+            Strategy::Surface {
+                segment: None,
+                inset: None,
+            },
+        ] {
+            let rebuilt = crate::gradient::gradient_with(&mut sim, nothing, strategy);
+            let said = format!("{:#}", rebuilt.err().unwrap());
+            assert!(said.contains("can't be taken back"), "{said}");
+            let planned = plan.strategy_memory(strategy).err().unwrap();
+            assert_eq!(format!("{planned:#}"), said);
+        }
+        assert!(
+            plan.strategy_memory(Strategy::Checkpoints { every: None })
+                .is_ok()
         );
-        let strategy = Strategy::Reconstruct { segment: None };
-        let rebuilt = crate::gradient::gradient_with(&mut sim, nothing, strategy);
-        refused(rebuilt.err().unwrap(), "a gradient");
         // The adjoint run itself takes it: the same step, on the residuals.
         let residuals = sim.receivers.traces.clone();
         assert!(crate::adjoint::Adjoint::new(&sim, residuals).is_ok());
@@ -1792,10 +1879,13 @@ mod tests {
             crate::inversion::Compute::Cpu,
         );
         refused(inversion.err().unwrap(), "an inversion");
-        // Nothing stepped: the run is still at rest for `run` to take.
+        // Nothing stepped: the run is still at rest for `run` to take, or a gradient
+        // replayed from checkpoints.
         assert_eq!(sim.solver.step, 0);
-        sim.run(None, false).unwrap();
+        let run = crate::gradient::gradient(&mut sim, nothing, None).unwrap();
         assert!(sim.receivers.traces.iter().flatten().any(|&v| v != 0.0));
+        assert!(run.gradient.mu.iter().any(|&g| g != 0.0));
+        assert_eq!(run.checkpoint_every, (9.0 * steps).sqrt().ceil() as usize);
     }
 
     /// The estimate, made without building anything, counts exactly what a run allocates.
@@ -1847,10 +1937,12 @@ mod tests {
 
     /// A gradient run's plan counts what `gradient` holds at its peak, with the observed
     /// traces: with and without pressure, the transform, a free surface (and its sponge), and
-    /// with the default interval and one that leaves a short last segment.
+    /// with the default interval and one that leaves a short last segment; and in media that
+    /// attenuate, with three mechanisms and five, with and without a free surface, in 2D too.
     #[test]
     fn counts_what_a_gradient_run_allocates() {
         let free_surface = BASE.replace("pml_width = 8", "pml_width = 8\nfree_surface = true");
+        let walls = BASE.replace("pml_width = 8", "pml_width = 8\nfree_surface = false");
         let velocity_only = BASE.replace(r#"["vx", "vz", "p"]"#, r#"["vx", "vz"]"#);
         for (text, every) in [
             (BASE.to_string(), None),
@@ -1858,9 +1950,16 @@ mod tests {
                 format!("{BASE}\n[scheme]\nremove_time_dispersion = false\norder = 4"),
                 None,
             ),
-            (free_surface, Some(7)),
+            (free_surface.clone(), Some(7)),
             (velocity_only, Some(1000)),
             (planar(), None),
+            (lossy(BASE), None),
+            (lossy(&free_surface), Some(7)),
+            (
+                format!("{}\n[attenuation]\nmechanisms = 5", lossy(&walls)),
+                None,
+            ),
+            (lossy(&planar()), Some(1000)),
         ] {
             let cfg = Config::from_toml(&text).unwrap();
             let m = estimate_gradient(&cfg, Path::new("."), every).unwrap();
@@ -2264,7 +2363,7 @@ mod tests {
             for (m, strategy) in [
                 (Some(&g.checkpoints), Strategy::Checkpoints { every: None }),
                 (
-                    Some(&g.reconstruct),
+                    g.reconstruct.as_ref(),
                     Strategy::Reconstruct { segment: None },
                 ),
                 (

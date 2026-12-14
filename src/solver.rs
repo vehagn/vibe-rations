@@ -722,8 +722,13 @@ impl Solver {
         self.material.relaxation.as_ref()
     }
 
-    /// An error saying `what` doesn't take attenuation, if the model attenuates: gradients,
-    /// the Born run and the GPU's kernels step elastic media only so far.
+    /// The relaxation mechanisms of each modulus: none unless the model attenuates.
+    pub fn mechanisms(&self) -> usize {
+        self.relaxation().map_or(0, |r| r.mechanisms.count())
+    }
+
+    /// An error saying `what` doesn't take attenuation, if the model attenuates: the Born
+    /// run, the Hessian and a gradient on a GPU's kernels step elastic media only so far.
     pub fn refuse_attenuation(&self, what: &str) -> anyhow::Result<()> {
         match self.relaxation() {
             Some(_) => Err(crate::attenuation::refused(what)),
@@ -924,6 +929,23 @@ impl Solver {
             self.mirror_stress();
         }
         self.step += 1;
+    }
+
+    /// [`Solver::step_with`] in a medium that attenuates, noting in `surface`, a value a
+    /// node of the surface's plane, ∂z vz as the free surface fixed it in this step: the
+    /// strain rate that a gradient's correlations need there, which the velocities alone
+    /// don't give ([`Solver::strain_rate`] leaves it zero). The same step, bit for bit.
+    pub(crate) fn step_noting(
+        &mut self,
+        force: impl FnOnce(&mut Fields, f64),
+        moment: impl FnOnce(&mut Fields, f64),
+        surface: &mut [f32],
+    ) {
+        self.step_velocity_with(force);
+        let t = self.step as f64 * self.dt;
+        self.step_stress_keeping(None, Some(surface), |s, _| {
+            moment(&mut s.fields, t + 0.5 * s.dt)
+        });
     }
 
     /// Advances one step without sources.

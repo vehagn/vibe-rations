@@ -2799,7 +2799,7 @@ impl Mode {
             Mode::Run => m.run.peak,
             Mode::Shots => m.shot.peak,
             Mode::Gradient(Rebuild::Checkpoints) => m.gradient.checkpoints.peak,
-            Mode::Gradient(Rebuild::Reconstruct) => m.gradient.reconstruct.peak,
+            Mode::Gradient(Rebuild::Reconstruct) => m.gradient.reconstruct.as_ref()?.peak,
             Mode::Gradient(Rebuild::Surface) => m.gradient.surface.as_ref()?.peak,
             Mode::Invert { reconstruct, .. } => {
                 let i = m.invert.as_ref()?;

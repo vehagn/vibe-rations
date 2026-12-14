@@ -107,8 +107,10 @@ fn rebuild<D: Device>(
     device: D,
 ) -> Result<Run> {
     ensure!(sim.solver.step == 0, "the forward run must start at rest");
-    // As on the CPU; a step taken back has no mechanisms' memory to undo either.
-    sim.solver.refuse_attenuation("a gradient")?;
+    // A step in a medium that attenuates isn't taken back, on the CPU either.
+    if sim.solver.relaxation().is_some() {
+        return Err(crate::attenuation::not_rebuilt());
+    }
     ensure!(
         device.doubles(),
         "{} has no double precision, in which a gradient's correlations are summed: it steps \
@@ -231,7 +233,9 @@ pub(super) fn replay<D: Device>(
     points: &[usize],
 ) -> Result<Replayed<D>> {
     ensure!(sim.solver.step == 0, "the forward run must start at rest");
-    sim.solver.refuse_attenuation("a gradient")?;
+    // The CPU's replay takes it; the kernels' doesn't keep what the relaxations make of the
+    // adjoint strain yet.
+    sim.solver.refuse_attenuation("a gradient on a GPU")?;
     ensure!(
         device.doubles(),
         "{} has no double precision, in which a gradient's correlations are summed: it steps \
@@ -239,7 +243,7 @@ pub(super) fn replay<D: Device>(
         device.name()
     );
     let steps = sim.steps;
-    let every = checkpoint_interval(steps, checkpoint_every);
+    let every = checkpoint_interval(steps, checkpoint_every, sim.solver.mechanisms());
     let device = Shared::new(device);
     let g = sim.solver.grid();
     let len = g.padded_len();

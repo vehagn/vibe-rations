@@ -817,6 +817,77 @@ fn gradient_writes_one_array_per_parameter() {
     fs::remove_dir_all(dir).unwrap();
 }
 
+/// A model that attenuates has its gradient too, replayed from checkpoints that lie further
+/// apart (each holds the mechanisms' memory); rebuilt backwards it is refused, by `memory`
+/// as by `gradient`, since a step in such a medium can't be taken back.
+#[test]
+fn gradient_takes_a_model_that_attenuates() {
+    let dir = scratch("gradient-q");
+    let lossy = TINY
+        .replace("duration = 0.05", "duration = 0.05\ndt = 6e-4")
+        .replace("rho = 2000.0", "rho = 2000.0\nqp = 80.0\nqs = 40.0");
+    let truth = dir.join("truth.toml");
+    fs::write(&truth, &lossy).unwrap();
+    let observed = dir.join("observed");
+    let out = vibe(&[
+        "run",
+        truth.to_str().unwrap(),
+        "--out",
+        observed.to_str().unwrap(),
+        "--quiet",
+    ]);
+    assert!(out.status.success(), "{}", stderr(&out));
+    let guess = dir.join("guess.toml");
+    fs::write(&guess, lossy.replace("vp = 2000.0", "vp = 2100.0")).unwrap();
+    let grad = dir.join("grad");
+    let gradient = |more: &[&str]| {
+        let mut args = vec![
+            "gradient",
+            guess.to_str().unwrap(),
+            "--observed",
+            observed.to_str().unwrap(),
+            "--out",
+            grad.to_str().unwrap(),
+        ];
+        args.extend(more);
+        vibe(&args)
+    };
+    let out = gradient(&[]);
+    assert!(out.status.success(), "{}", stderr(&out));
+    for name in ["vp", "vs", "rho"] {
+        let bytes = fs::read(grad.join(format!("grad_{name}.npy"))).unwrap();
+        assert!(bytes.len() > 4 * 24 * 24 * 20, "grad_{name}.npy");
+    }
+    let info: serde_json::Value =
+        serde_json::from_str(&fs::read_to_string(grad.join("gradient.json")).unwrap()).unwrap();
+    assert!(info["misfit"].as_f64().unwrap() > 0.0, "{info}");
+    // Three mechanisms: a checkpoint every ⌈√(9N)⌉ steps where an elastic run's are ⌈√(3N)⌉
+    // apart.
+    let steps = steps_of(&grad.join("run.json")) as f64;
+    assert_eq!(
+        info["strategy"]["checkpoints"]["every"],
+        (9.0 * steps).sqrt().ceil() as u64,
+        "{info}"
+    );
+    for flag in ["--reconstruct", "--surface"] {
+        let out = gradient(&[flag]);
+        assert!(!out.status.success(), "{flag}");
+        let err = stderr(&out);
+        assert!(err.contains("can't be taken back"), "{flag}: {err}");
+        let out = vibe(&["memory", guess.to_str().unwrap(), "--gradient", flag]);
+        assert!(!out.status.success(), "{flag}");
+        let err = stderr(&out);
+        assert!(err.contains("can't be taken back"), "{flag}: {err}");
+    }
+    let out = vibe(&["memory", guess.to_str().unwrap(), "--gradient"]);
+    assert!(out.status.success(), "{}", stderr(&out));
+    let said = String::from_utf8_lossy(&out.stdout).into_owned();
+    assert!(said.contains("the mechanisms'"), "{said}");
+    assert!(said.contains("5 for 1/Q"), "{said}");
+    assert!(!said.contains("--reconstruct"), "{said}");
+    fs::remove_dir_all(dir).unwrap();
+}
+
 /// An inversion of two shots another model recorded, one iteration: the model and the
 /// history come out, and a configuration without [inversion] is refused.
 #[test]

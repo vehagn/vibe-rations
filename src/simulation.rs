@@ -824,6 +824,13 @@ impl Simulation {
         self.solver.step_with(force, moment);
     }
 
+    /// [`Simulation::step`] in a medium that attenuates, noting ∂z vz on the free surface
+    /// ([`Solver::step_noting`]).
+    pub(crate) fn step_noting(&mut self, surface: &mut [f32]) {
+        let [force, moment] = acting(&self.sources, self.solver.step, Source::inject);
+        self.solver.step_noting(force, moment, surface);
+    }
+
     /// Advances one step and records the receivers if this step is one to record.
     pub fn advance(&mut self) {
         let n = self.solver.step;

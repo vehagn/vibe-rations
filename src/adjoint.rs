@@ -78,9 +78,11 @@ pub struct Adjoint {
 }
 
 impl Adjoint {
-    /// Bytes its solver and residuals hold.
+    /// Bytes its solver and residuals hold, and what it keeps of the relaxations.
     pub fn memory_bytes(&self) -> usize {
-        self.solver.memory_bytes() + 4 * self.residuals.iter().map(Vec::len).sum::<usize>()
+        self.solver.memory_bytes()
+            + 4 * self.residuals.iter().map(Vec::len).sum::<usize>()
+            + self.relaxed.as_ref().map_or(0, Relaxed::memory_bytes)
     }
 
     /// Sets up the adjoint run for `sim`'s receivers, at rest, with `residuals` in the layout
@@ -175,6 +177,11 @@ impl Adjoint {
     pub fn forward_step(&self) -> Option<usize> {
         let m = self.solver.step.checked_sub(1)?;
         self.steps.checked_sub(m + 1)
+    }
+
+    /// The forward step the next step back pairs with, if one is left to take.
+    pub(crate) fn pairing(&self) -> Option<usize> {
+        self.steps.checked_sub(self.solver.step + 1)
     }
 
     /// Steps still to take.

@@ -141,7 +141,7 @@ export const threadsOf = (text, cores) => wasm.Simulator.threads(text, cores);
 /// remove_time_dispersion, dt, dt_stable, courant, steps, duration, samples, sample_interval,
 /// points_per_wavelength, min_points_per_wavelength, max_frequency, dominant_frequency,
 /// slowest_wave, vp_max, cell_updates, sources, receivers, components, warnings, memory: {run,
-/// shot, gradient: {checkpoints, reconstruct, surface (null where the run refuses it),
+/// shot, gradient: {checkpoints, reconstruct and surface (each null where the run refuses it),
 /// surface_refused (why, or null), gpu_device (gradient --gpu's bytes on the card),
 /// gpu_reconstruct_device (gradient --gpu --reconstruct's)}, invert:
 /// null or {reconstruct, checkpoints, reconstructs, shots, iterations, stages, receiver_runs,

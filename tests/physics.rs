@@ -1225,6 +1225,74 @@ fn the_gradient_matches_finite_differences_with_walls_and_water() {
     gradient_check("walls and water", 0, &walls_and_water, Strategy::default());
 }
 
+/// The same in media that attenuate, the quality factors held while vp, vs and ρ are
+/// perturbed: the first check's model with Qp and Qs of its own in each layer and the sphere
+/// (the bulk and the shear modulus losing differently everywhere, and differently either
+/// side of every interface), at orders 4 and 8, on and between nodes; and the walls and
+/// water, the water losing a little and the rock under it a lot.
+///
+/// Measured, extrapolated: order 4 vp 6.6e-6, vs 6.9e-5, ρ 9.5e-6; order 8 vp 1.2e-6, vs
+/// 4.3e-5, ρ 8.3e-6; between nodes vp 1.1e-6, vs 4.9e-5, ρ 6.3e-6; walls and water vp
+/// 1.6e-5, vs 3.8e-6, ρ 7.1e-6: what the checks without Q give. Each part of the gradient
+/// that a medium without Q hasn't got was left out once (2026-12-14), and the check failed
+/// each time: without the bulk modulus's change of 1/Q with the speeds (Qp is held, so the
+/// bulk modulus's own Q follows vp and vs) vp was 1.2e-2 off at order 4; without the shear
+/// positions' (their 1/Q is a mean weighted by compliance) the first model still passed
+/// and the walls and water's vs was 4.4e-4 off; with the moduli taken as the model's (no
+/// stiffening to the unrelaxed ones, no change of 1/Q) vp was 1.4e-2 off; and with the
+/// forward run's ∂z vz on the free surface taken from the strain rates, not from what the
+/// stress update's constraint made of it, 9.9e-2.
+#[test]
+fn the_gradient_matches_finite_differences_in_media_that_attenuate() {
+    let band = "band = [0.5, 50.0]\nreference_frequency = 14.0";
+    for order in [4, 8] {
+        gradient_check(
+            &format!("with Q, order {order}"),
+            8,
+            &|sphere| lossy(&gradient_model(order, sphere), &LOSSY, band),
+            Strategy::default(),
+        );
+    }
+    gradient_check(
+        "with Q, between nodes, order 8",
+        8,
+        &|sphere| {
+            let model = lossy(&gradient_model(8, sphere), &LOSSY, band);
+            shifted(&model, [-3.7, -2.4, 4.1])
+        },
+        Strategy::default(),
+    );
+    let water = [[400.0, 0.0], [50.0, 20.0], [150.0, 90.0], [35.0, 15.0]];
+    gradient_check(
+        "with Q, walls and water",
+        0,
+        &|sphere| lossy(&walls_and_water(sphere), &water, "band = [0.4, 40.0]"),
+        Strategy::default(),
+    );
+}
+
+/// `config` with Qp and Qs (`quality`, in order) for each of its layers and spheres, Qs left
+/// out where it is given as zero (a fluid), and `attenuation` as its `[attenuation]` table.
+fn lossy(config: &str, quality: &[[f64; 2]], attenuation: &str) -> String {
+    let mut of = quality.iter();
+    let mut out = String::new();
+    for line in config.lines() {
+        out.push_str(line);
+        out.push('\n');
+        if line.trim_start().starts_with("rho = ") {
+            let [qp, qs] = of
+                .next()
+                .expect("a pair of quality factors for each medium");
+            out.push_str(&format!("qp = {qp:?}\n"));
+            if *qs > 0.0 {
+                out.push_str(&format!("qs = {qs:?}\n"));
+            }
+        }
+    }
+    assert!(of.next().is_none(), "more quality factors than media");
+    out + "[attenuation]\n" + attenuation + "\n"
+}
+
 /// The same checks with the forward wavefield rebuilt backwards from the band around the
 /// layers instead of replayed (`Strategy::Reconstruct`, default segments).
 ///
@@ -1574,6 +1642,10 @@ fn gradient_check(
         0,
         "receivers next to the layers"
     );
+    assert_eq!(
+        sim.solver.relaxation().is_some(),
+        label.starts_with("with Q")
+    );
     let run = gradient_with(&mut sim, |r| misfit(&r.traces), strategy).unwrap();
     let [g_vp, g_vs, g_rho] = run.gradient.velocities(&model);
 
@@ -1647,6 +1719,10 @@ fn gradient_check(
             "{name}, {label}: {}",
             e(extrapolated)
         );
+    }
+    // The report's table is of the elastic checks.
+    if label.starts_with("with Q") {
+        return;
     }
     let (dimensions, rebuilt, model) = case(label);
     let plain = measured.iter().fold(0.0f64, |m, e| m.max(e[1]));
