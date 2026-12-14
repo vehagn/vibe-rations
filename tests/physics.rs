@@ -2209,6 +2209,36 @@ fn the_hessian_between_nodes_is_the_products() {
     );
 }
 
+/// The same in media that attenuate, the quality factors held
+/// ([`the_hessian_product_is_the_gradients_derivative_in_media_that_attenuate`]'s models
+/// and the nodes above): a column's Born run scatters what the forward steps' relaxations
+/// made of their strain rates, kept at the positions as the steps are replayed, and is
+/// correlated with what the adjoint run's had made of its strain; and what the gradient's
+/// sums gain as 1/Q of a modulus changes with the model comes from the sums for 1/Q and
+/// from the strain rates summed against the relaxations' second derivative there, where a
+/// product's changed adjoint run keeps it.
+///
+/// Measured as above: order 8, the Hessian 1.0e-7 and the term 2.1e-8; walls and water
+/// 6.8e-8 and 4.4e-8, as without Q. The block's own asymmetry 2.5e-9 and 1.4e-9;
+/// Gauss–Newton is 0.77 and 2.4 of the Hessian apart. What each of the two new terms is
+/// worth, left out, is measured where every node weighs alike, in the library's
+/// `the_block_in_a_medium_that_attenuates_is_the_products`.
+#[test]
+fn the_hessian_between_nodes_is_the_products_in_media_that_attenuate() {
+    let band = "band = [0.5, 50.0]\nreference_frequency = 14.0";
+    hessian_block_check(
+        "with Q, order 8",
+        &[[20, 18, 12], [21, 18, 12], [21, 19, 12], [30, 24, 20]],
+        &|sphere| lossy(&gradient_model(8, sphere), &LOSSY, band),
+    );
+    let water = [[400.0, 0.0], [50.0, 20.0], [150.0, 90.0], [35.0, 15.0]];
+    hessian_block_check(
+        "with Q, walls and water",
+        &[[15, 14, 9], [15, 15, 10], [12, 16, 0], [20, 12, 2]],
+        &|sphere| lossy(&walls_and_water(sphere), &water, "band = [0.4, 40.0]"),
+    );
+}
+
 fn hessian_block_check(label: &str, at: &[[usize; 3]], config: &dyn Fn([f64; 3]) -> String) {
     use vibe_rations::born::Change;
     use vibe_rations::config::Config;
@@ -2250,6 +2280,11 @@ fn hessian_block_check(label: &str, at: &[[usize; 3]], config: &dyn Fn([f64; 3])
     let n = nodes.len();
     let side = 3 * n;
     let mut sim = Simulation::with_model(&cfg, model.clone()).unwrap();
+    assert_eq!(
+        sim.solver.relaxation().is_some(),
+        label.starts_with("with Q"),
+        "{label}"
+    );
     let block = hessian_block(&mut sim, &nodes, |r| misfit(&r.traces), curvature, None, 2).unwrap();
     let hessian = block.velocities(&model);
     let scattered = block.in_velocities(&model, &block.scattered);
@@ -2298,20 +2333,23 @@ fn hessian_block_check(label: &str, at: &[[usize; 3]], config: &dyn Fn([f64; 3])
          Gauss–Newton {:.1e} of the Hessian apart",
         apart(&gauss_newton, &hessian)
     );
-    let (dimensions, _, model) = case(label);
-    record().row(
-        "hessian-block",
-        &[
-            ("dimensions", dimensions.into()),
-            ("case", model.into()),
-            ("nodes", n.into()),
-            ("products", whole.into()),
-            ("term", term.into()),
-            ("asymmetry", asymmetry.into()),
-            ("gauss-newton", apart(&gauss_newton, &hessian).into()),
-        ],
-    );
-    record().worst("hessian_block", whole.max(term));
+    // The report's table is of the elastic cases.
+    if !label.starts_with("with Q") {
+        let (dimensions, _, model) = case(label);
+        record().row(
+            "hessian-block",
+            &[
+                ("dimensions", dimensions.into()),
+                ("case", model.into()),
+                ("nodes", n.into()),
+                ("products", whole.into()),
+                ("term", term.into()),
+                ("asymmetry", asymmetry.into()),
+                ("gauss-newton", apart(&gauss_newton, &hessian).into()),
+            ],
+        );
+        record().worst("hessian_block", whole.max(term));
+    }
     assert!(whole < 2e-6, "{label}: {whole}");
     assert!(term < 2e-6, "{label}: {term}");
     assert!(asymmetry < 2e-6, "{label}: {asymmetry}");

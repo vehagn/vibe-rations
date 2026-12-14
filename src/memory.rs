@@ -1753,8 +1753,8 @@ mod tests {
 
     /// A model that attenuates is planned as it is set up, the time step from its unrelaxed
     /// speeds, and the plan says how Q is fitted and what takes it: `run`, and a gradient
-    /// and an inversion that replay checkpoints, and the Born run; rebuilt backwards they
-    /// refuse it, as the plan says they would, and so does the Hessian between nodes.
+    /// and an inversion that replay checkpoints, the Born run and the Hessian between nodes;
+    /// rebuilt backwards they refuse it, as the plan says they would.
     #[test]
     fn a_model_that_attenuates_is_planned_and_what_takes_it_is_said() {
         let here = Path::new(".");
@@ -1851,11 +1851,6 @@ mod tests {
         assert!(p.memory.gpu_device >= unlossy.memory.gpu_device + more);
         assert!(unlossy.summary(None).contains("run --gpu: on the GPU"));
 
-        let refused = |e: anyhow::Error, what: &str| {
-            let said = format!("{e:#}");
-            let wanted = format!("the model attenuates (qp, qs), which {what} doesn't take yet");
-            assert!(said.contains(&wanted), "{said}");
-        };
         let nothing = |r: &crate::receiver::Receivers| Ok((0.0, r.traces.clone()));
         // A step in such a medium isn't taken back, so no gradient rebuilds its forward run,
         // and the plan refuses it in the run's words.
@@ -1889,9 +1884,18 @@ mod tests {
         // The Born run takes it too, the change of 1/Q that the model's change makes with it.
         let mut beside = Simulation::new(&cfg, here).unwrap();
         assert!(crate::born::born(&mut beside, &change).is_ok());
-        let block =
-            crate::hessian::hessian_block(&mut sim, &[n / 2], nothing, |t| Ok(t.to_vec()), None, 1);
-        refused(block.err().unwrap(), "the Hessian");
+        // And so does the Hessian between nodes, whose Born runs scatter what the gradient
+        // run kept at the positions.
+        let mut beside = Simulation::new(&cfg, here).unwrap();
+        let block = crate::hessian::hessian_block(
+            &mut beside,
+            &[n / 2],
+            nothing,
+            |t| Ok(t.to_vec()),
+            None,
+            1,
+        );
+        assert!(block.is_ok());
         // An inversion asked to rebuild says what the plan said.
         let settings = asked.inversion.clone().unwrap();
         let start = sim.solver.model().clone();
