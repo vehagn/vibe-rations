@@ -1977,6 +1977,33 @@ fn the_hessian_product_is_the_gradients_derivative() {
     hessian_check("walls and water", 0, &walls_and_water);
 }
 
+/// The same in media that attenuate, the quality factors held
+/// ([`the_born_run_is_the_derivative_and_the_gradient_its_transpose_in_media_that_attenuate`]'s
+/// models): both adjoint runs keep what their relaxations make of their strains, and the
+/// change of the model changes 1/Q of the bulk modulus and of the shear modulus between
+/// nodes with the unrelaxed moduli, in the wavefields and in the chain rule to the nodes.
+///
+/// Measured as above: order 8 1.2e-5, 2.8e-6, 1.6e-5, with the Gauss–Newton product 3.1e-2,
+/// 1.1e-2, 1.0e-2 apart; walls and water 7.5e-6, 3.8e-6, 3.1e-5, and 1.7e-2, 2.2e-2, 2.3e-2
+/// apart. What each term is worth, left out (order 8, then walls and water): the share of
+/// the change of 1/Q in what the changed adjoint run keeps, 1.5e-4, 4.5e-5, 1.6e-5 and
+/// 9.6e-5, 1.0e-4, 3.1e-5; the second derivatives of the unrelaxed bulk modulus and its 1/Q
+/// at the nodes, 1.4e-4, 4.5e-5, 1.6e-5 and 9.8e-5, 1.0e-4, 3.1e-5; the whole change of the
+/// chain rule's factors, 1.4e-4, 4.2e-4, 2.4e-3; the strain a free surface takes up of the
+/// changed run's sources, 2.5e-3 (vp). So the bound here is 8e-5, not the elastic check's
+/// 5e-4, which would let the first two pass.
+#[test]
+fn the_hessian_product_is_the_gradients_derivative_in_media_that_attenuate() {
+    let band = "band = [0.5, 50.0]\nreference_frequency = 14.0";
+    hessian_check("with Q, order 8", 8, &|sphere| {
+        lossy(&gradient_model(8, sphere), &LOSSY, band)
+    });
+    let water = [[400.0, 0.0], [50.0, 20.0], [150.0, 90.0], [35.0, 15.0]];
+    hessian_check("with Q, walls and water", 0, &|sphere| {
+        lossy(&walls_and_water(sphere), &water, "band = [0.4, 40.0]")
+    });
+}
+
 /// [`the_hessian_product_is_the_gradients_derivative`] in the model `config` makes, every node
 /// outside layers `pml` nodes thick changed.
 fn hessian_check(label: &str, pml: usize, config: &dyn Fn([f64; 3]) -> String) {
@@ -2018,6 +2045,12 @@ fn hessian_check(label: &str, pml: usize, config: &dyn Fn([f64; 3]) -> String) {
         run.gradient.velocities(&m)
     };
 
+    let relaxes = Simulation::with_model(&cfg, model.clone())
+        .unwrap()
+        .solver
+        .relaxation()
+        .is_some();
+    assert_eq!(relaxes, label.starts_with("with Q"), "{label}");
     let g = model.grid;
     let [nx, ny, nz] = g.n;
     let mut mask = vec![0.0f64; g.interior_len()];
@@ -2106,12 +2139,18 @@ fn hessian_check(label: &str, pml: usize, config: &dyn Fn([f64; 3]) -> String) {
             error(&gauss_newton)
         );
         measured.push([error(&extrapolated), error(&gauss_newton)]);
+        // With Q the terms that 1/Q's change adds are each about 1e-4 of the product.
+        let bound = if relaxes { 8e-5 } else { 5e-4 };
         assert!(
-            error(&extrapolated) < 5e-4,
+            error(&extrapolated) < bound,
             "{label}, {name}: {}",
             error(&extrapolated)
         );
         assert!(error(&gauss_newton) > 5e-3, "{label}, {name}");
+    }
+    // The report's table is of the elastic cases.
+    if label.starts_with("with Q") {
+        return;
     }
     let (dimensions, _, model) = case(label);
     // How far the Gauss–Newton product is from the full one, the nearest parameter's.

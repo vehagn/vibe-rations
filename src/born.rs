@@ -383,6 +383,61 @@ impl MaterialChange {
         }
     }
 
+    /// For the change of an adjoint run in a medium that attenuates (`crate::hessian`):
+    /// adds to `total`, what that run keeps of its relaxations, the share that the change
+    /// of 1/Q has in what the adjoint run `adjoint` keeps. The relaxations' sum gains δs
+    /// times its derivative with respect to 1/Q, which `step` holds for the adjoint step
+    /// just taken, and that derivative δs times the second, ∂²R/∂s² e = k″(s) e + Σ
+    /// (a″(s)/a(s)) ψ, worked out here from the step's relaxed strain, R e = (1 + k(s)) e +
+    /// Σ ψ, and the mechanisms' memory ψ as the step left it. Where a modulus's 1/Q is held
+    /// (the shear modulus's at a node) there is nothing to add.
+    pub(crate) fn add_loss_change(&self, adjoint: &Solver, step: &Relaxed, total: &mut Relaxed) {
+        let loss = self.loss.as_ref().expect("a medium that attenuates");
+        let relaxation = adjoint.relaxation().expect("a medium that attenuates");
+        let stepping = &relaxation.stepping;
+        let memory = adjoint.relaxing();
+        let g = adjoint.grid();
+        let [nx, ny, nz] = g.n;
+        let len = g.interior_len();
+        let cubic = crate::attenuation::Stepping::cubic;
+        let curve = |c: &[f32; 3], s: f32| 6.0 * c[2] * s + 2.0 * c[1];
+        // Which of the six strains, the change of its modulus's 1/Q and that 1/Q.
+        let of = [
+            (0, &loss.bulk, &relaxation.bulk),
+            (3, &loss.shear[0], &relaxation.sxy),
+            (4, &loss.shear[1], &relaxation.sxz),
+            (5, &loss.shear[2], &relaxation.syz),
+        ];
+        for (c, change, s) in of {
+            let (sum, lost) = (&mut total.strain[c], &mut total.loss[c]);
+            for k in 0..nz {
+                for j in 0..ny {
+                    let (row, at) = (g.idx(0, j, k), g.interior_idx(0, j, k));
+                    for i in 0..nx {
+                        let (p, at) = (row + i, at + i);
+                        let ds = change[p];
+                        if ds == 0.0 {
+                            continue;
+                        }
+                        sum[p] += ds * step.loss[c][p];
+                        let s = s[p];
+                        let (mut held, mut curved) = (0.0f32, 0.0f32);
+                        for (l, a) in stepping.a.iter().enumerate() {
+                            let psi = memory[c][l * len + at];
+                            held += psi;
+                            let weight = cubic(a, s);
+                            if weight != 0.0 {
+                                curved += curve(a, s) / weight * psi;
+                            }
+                        }
+                        let e = (step.strain[c][p] - held) / (1.0 + cubic(&stepping.k, s));
+                        lost[p] += ds * (curve(&stepping.k, s) * e + curved);
+                    }
+                }
+            }
+        }
+    }
+
     /// Adds (δB/B) (v⁽ⁿ⁺½⁾ - v⁽ⁿ⁻½⁾) to the Born run's velocities.
     pub(crate) fn add_velocity(&self, f: &mut Fields, before: &[Vec<f32>; 3], after: [&[f32]; 3]) {
         let [vx, vy, vz] = [&mut f.vx, &mut f.vy, &mut f.vz];
@@ -613,13 +668,31 @@ impl Scattering {
     /// and the step is one to record ([`Simulation::advance`]); without, as
     /// [`Simulation::step`] replays.
     pub(crate) fn advance(&mut self, sim: &mut Simulation, record: bool) {
+        self.advance_noting(sim, record, None);
+    }
+
+    /// [`Scattering::advance`], noting in `surfaces` ∂z vz as the free surface fixed it in
+    /// this step, the forward run's and the Born run's, a value a node of the surface's
+    /// plane each ([`Solver::step_noting`]): what a Hessian's correlations need there in a
+    /// medium that attenuates, which alone has them noted. The Born run's holds what the
+    /// surface took up of its sources too ([`Solver::hold_surface`]).
+    pub(crate) fn advance_noting(
+        &mut self,
+        sim: &mut Simulation,
+        record: bool,
+        surfaces: Option<[&mut [f32]; 2]>,
+    ) {
         let n = sim.solver.step;
         for (b, v) in self.before.iter_mut().zip(sim.solver.fields.velocities()) {
             b.copy_from_slice(v);
         }
         if let Some(relaxed) = &mut self.relaxed {
+            let [forward, born] = match surfaces {
+                Some([forward, born]) => [Some(forward), Some(born)],
+                None => [None, None],
+            };
             relaxed.clear();
-            sim.step_keeping(relaxed, None);
+            sim.step_keeping(relaxed, forward);
             if record && n.is_multiple_of(sim.record_every) {
                 sim.receivers.record(&sim.solver);
             }
@@ -627,8 +700,8 @@ impl Scattering {
             let (material, before) = (&self.material, &self.before);
             self.solver
                 .step_velocity_with(|f, _| material.add_velocity(f, before, after));
-            self.solver.step_stress_keeping(None, None, |s, _, _| {
-                material.add_relaxed_stress(s, relaxed, None, None)
+            self.solver.step_stress_keeping(None, born, |s, _, noted| {
+                material.add_relaxed_stress(s, relaxed, None, noted)
             });
         } else {
             if record {
@@ -690,4 +763,146 @@ pub fn born(sim: &mut Simulation, change: &Change) -> Result<Born> {
         traces: scattering.traces(sim)?,
         memory_bytes: scattering.memory_bytes(),
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::config::Config;
+
+    /// A small model of two layers that attenuate, every 1/Q `scale` times its own.
+    fn layered(scale: f64) -> Simulation {
+        let q = |q: f64| q / scale;
+        let cfg = Config::from_toml(&format!(
+            r#"
+            [grid]
+            points = [18, 16, 16]
+            spacing = 10.0
+            [time]
+            duration = 0.02
+            dt = 1e-3
+            [boundary]
+            pml_width = 3
+            pml_vp_max = 2700.0
+            free_surface = false
+            [attenuation]
+            band = [1.0, 100.0]
+            reference_frequency = 25.0
+            [[model.layer]]
+            top = 0.0
+            vp = 2000.0
+            vs = 1100.0
+            rho = 2000.0
+            qp = {}
+            qs = {}
+            [[model.layer]]
+            top = 80.0
+            vp = 2600.0
+            vs = 1500.0
+            rho = 2300.0
+            qp = {}
+            qs = {}
+            [[source]]
+            position = [90.0, 80.0, 60.0]
+            force = [0.0, 0.0, 1e9]
+            wavelet = {{ kind = "ricker", frequency = 40.0 }}
+            [receivers]
+            components = ["vz"]
+            [[receivers.point]]
+            position = [60.0, 80.0, 50.0]
+            "#,
+            q(40.0),
+            q(20.0),
+            q(90.0),
+            q(45.0)
+        ))
+        .unwrap();
+        Simulation::new(&cfg, std::path::Path::new(".")).unwrap()
+    }
+
+    /// What a run's relaxations keep of its strain rates changes with their 1/Q as
+    /// [`MaterialChange::add_loss_change`] adds it, the second derivative included: three
+    /// solvers, every 1/Q of the model 0.8, 1 and 1.2 times its own, are given the same
+    /// velocities step after step, so that only the relaxations differ; the difference of
+    /// what the outer two keep over the steps (the sum R e and its derivative ∂R/∂s e) is
+    /// what the change adds from the middle one's steps, for the difference of 1/Q where
+    /// each modulus acts. Central differences, so to the third order of the fifth that 1/Q
+    /// moves. Measured, the largest over the bulk modulus's and the three shear positions':
+    /// the sum 7.1e-5 of its change, its derivative 4.7e-5. A Hessian's product can't show
+    /// the second derivative's share, which is of second order in the change of 1/Q:
+    /// leaving it out moved the product's check against differences of the gradient by
+    /// under 1e-6, and its symmetry not at all.
+    #[test]
+    fn what_the_relaxations_keep_changes_with_their_loss_as_the_change_adds() {
+        let mut runs = [0.8, 1.0, 1.2].map(layered);
+        let g = runs[1].solver.grid();
+        let len = g.padded_len();
+        let lost = |i: usize| runs[i].solver.relaxation().unwrap().clone();
+        let (below, above) = (lost(0), lost(2));
+        let apart =
+            |a: &[f32], b: &[f32]| -> Vec<f32> { a.iter().zip(b).map(|(a, b)| a - b).collect() };
+        let zeros = || vec![0.0f32; len];
+        let change = MaterialChange {
+            b: std::array::from_fn(|_| zeros()),
+            l2m: zeros(),
+            lam: zeros(),
+            shear: std::array::from_fn(|_| zeros()),
+            loss: Some(LossChange {
+                bulk: apart(&above.bulk, &below.bulk),
+                shear: [
+                    apart(&above.sxy, &below.sxy),
+                    apart(&above.sxz, &below.sxz),
+                    apart(&above.syz, &below.syz),
+                ],
+            }),
+        };
+        assert!(change.loss.as_ref().unwrap().bulk.iter().any(|&d| d > 0.0));
+        let mut kept: [Relaxed; 3] = std::array::from_fn(|_| Relaxed::zeros(len));
+        let mut total = Relaxed::zeros(len);
+        for step in 0..12 {
+            for (run, kept) in runs.iter_mut().zip(&mut kept) {
+                let f = &mut run.solver.fields;
+                for (c, v) in [&mut f.vx, &mut f.vy, &mut f.vz].into_iter().enumerate() {
+                    for (p, v) in v.iter_mut().enumerate() {
+                        let phase = 0.37 * p as f32 + 1.3 * step as f32 + 2.1 * c as f32;
+                        *v = phase.sin() + 0.5 * (0.011 * p as f32 * (step + 1) as f32).cos();
+                    }
+                }
+                run.solver
+                    .step_stress_keeping(Some(kept), None, |_, _, _| {});
+            }
+            // The middle run's step alone, as an adjoint run of a product keeps it.
+            let [_, middle, _] = &mut kept;
+            change.add_loss_change(&runs[1].solver, middle, &mut total);
+            middle.clear();
+        }
+        let [below, _, above] = &kept;
+        let mut worst = [0.0f64; 2];
+        for c in [0, 3, 4, 5] {
+            let pairs = [
+                (&above.strain[c], &below.strain[c], &total.strain[c]),
+                (&above.loss[c], &below.loss[c], &total.loss[c]),
+            ];
+            for (worst, (above, below, added)) in worst.iter_mut().zip(pairs) {
+                let (mut diff, mut size) = (0.0f64, 0.0f64);
+                for k in 0..g.n[2] {
+                    for j in 0..g.n[1] {
+                        for i in 0..g.n[0] {
+                            let p = g.idx(i, j, k);
+                            let d = (above[p] - below[p]) as f64;
+                            diff += (d - added[p] as f64).powi(2);
+                            size += d * d;
+                        }
+                    }
+                }
+                assert!(size > 0.0, "{c}: nothing changed");
+                *worst = worst.max((diff / size).sqrt());
+            }
+        }
+        println!(
+            "the relaxations' sum {:.1e} of its change, its derivative {:.1e}",
+            worst[0], worst[1]
+        );
+        assert!(worst[0] < 5e-4 && worst[1] < 5e-4, "{worst:?}");
+    }
 }

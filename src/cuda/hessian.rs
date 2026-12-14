@@ -119,6 +119,7 @@ pub fn hessian_product<D: Device>(
         changed,
         adjoint_strain,
         changed_adjoint_strain,
+        ..
     } = Adjoints::new(sim, &material, misfit, residuals, changes)?;
     drop(born_receivers);
 
@@ -187,6 +188,7 @@ pub fn hessian_product<D: Device>(
         &sim.solver,
         change,
         [a, b, c],
+        None,
         misfit,
         memory_bytes,
     ))

@@ -3517,6 +3517,78 @@ mod tests {
         assert!(second_order > 1e-3, "{second_order}");
     }
 
+    /// [`full_hessian_products_are_symmetric_and_gauss_newton_at_zero_residual`] in a model
+    /// that attenuates, Qp and Qs held and differing between two layers: both products
+    /// take it, each shot's runs keeping what their relaxations make of the strains. At
+    /// zero residual the full product is the Gauss–Newton one, to round-off; with a
+    /// residual it is symmetric and apart from it. Measured: the same bit for bit at zero
+    /// residual, where the Gauss–Newton products' u·Hv and v·Hu agree to 1.2·10⁻⁷; with the
+    /// residual, to 1.8·10⁻⁷, Hu 7.7·10⁻² from the Gauss–Newton product. The symmetry is
+    /// what tells the terms of 1/Q's change apart: without its share in what the changed
+    /// adjoint run keeps, or without the second derivatives of the unrelaxed bulk modulus
+    /// and its 1/Q in the chain rule, either alone, 5.5·10⁻⁵.
+    #[test]
+    fn hessian_products_are_symmetric_in_a_model_that_attenuates() {
+        let layers = "[[model.layer]]\ntop = 0.0\nvp = 2000.0\nvs = 1300.0\nrho = 2000.0\n\
+                      qp = 50.0\nqs = 35.0\n\
+                      [[model.layer]]\ntop = 70.0\nvp = 2300.0\nvs = 1400.0\nrho = 2100.0\n\
+                      qp = 90.0\nqs = 60.0";
+        let cfg = survey(
+            &format!("{layers}\n[scheme]\norder = 4"),
+            "parameters = [\"vp\", \"vs\", \"rho\"]\nfixed_above = 20.0",
+        );
+        let inv = setup(&cfg).unwrap();
+        assert!(inv.model.loss.is_some());
+        let mut rng = 13u64;
+        let mut random = |n: usize| -> Vec<f64> {
+            (0..n)
+                .map(|_| (splitmix64(&mut rng) >> 11) as f64 / (1u64 << 53) as f64)
+                .collect()
+        };
+        let (u, v) = (random(inv.unknowns()), random(inv.unknowns()));
+        let dot = |a: &[f64], b: &[f64]| a.iter().zip(b).map(|(a, b)| a * b).sum::<f64>();
+        let norm = |a: &[f64]| dot(a, a).sqrt();
+        let apart = |a: &[f64], b: &[f64]| {
+            let d: Vec<f64> = a.iter().zip(b).map(|(a, b)| a - b).collect();
+            norm(&d) / norm(b)
+        };
+        let full = inv.hessian_product(&inv.model, &u).unwrap();
+        let gauss_newton = inv.gauss_newton_product(&inv.model, &u).unwrap();
+        let at_zero = apart(&full, &gauss_newton);
+        let other = inv.gauss_newton_product(&inv.model, &v).unwrap();
+        let (a, b) = (dot(&u, &other), dot(&v, &gauss_newton));
+        let scale = (dot(&u, &gauss_newton) * dot(&v, &other)).sqrt();
+        println!(
+            "with Q, zero residual: full against Gauss–Newton {at_zero:.1e}; Gauss–Newton's \
+             asymmetry {:.1e}",
+            (a - b).abs() / scale
+        );
+        assert!(at_zero < 1e-12, "{at_zero}");
+        assert!((a - b).abs() / scale < 1e-6, "{a} against {b}");
+
+        let mut model = start(&cfg);
+        model.vs.iter_mut().for_each(|v| *v *= 0.95);
+        model.rho.iter_mut().for_each(|v| *v *= 0.97);
+        let settings = cfg.inversion.clone().unwrap();
+        let inv =
+            Inversion::new(&cfg, model, vec![recorded(&cfg)], &settings, Compute::Cpu).unwrap();
+        let (hu, hv) = (
+            inv.hessian_product(&inv.model, &u).unwrap(),
+            inv.hessian_product(&inv.model, &v).unwrap(),
+        );
+        let (a, b) = (dot(&u, &hv), dot(&v, &hu));
+        let (uu, vv) = (dot(&u, &hu), dot(&v, &hv));
+        let asymmetry = (a - b).abs() / (uu.abs() * vv.abs()).sqrt();
+        let gauss_newton = inv.gauss_newton_product(&inv.model, &u).unwrap();
+        let second_order = apart(&hu, &gauss_newton);
+        println!(
+            "with Q and a residual: u·Hv {a:.6e}, v·Hu {b:.6e}, asymmetry {asymmetry:.1e}; \
+             full against Gauss–Newton {second_order:.1e}"
+        );
+        assert!(asymmetry < 1e-6, "{a} against {b}: {asymmetry}");
+        assert!(second_order > 1e-3, "{second_order}");
+    }
+
     /// The estimate divides each parameter by its own diagonal, so their preconditioners
     /// differ (the illumination's are the same); the same seed gives the same, and the
     /// receivers' side, which the diagonal holds, can't be asked for as well.

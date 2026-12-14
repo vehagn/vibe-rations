@@ -1754,7 +1754,7 @@ mod tests {
     /// A model that attenuates is planned as it is set up, the time step from its unrelaxed
     /// speeds, and the plan says how Q is fitted and what takes it: `run`, and a gradient
     /// and an inversion that replay checkpoints, and the Born run; rebuilt backwards they
-    /// refuse it, as the plan says they would, and so does the Hessian.
+    /// refuse it, as the plan says they would, and so does the Hessian between nodes.
     #[test]
     fn a_model_that_attenuates_is_planned_and_what_takes_it_is_said() {
         let here = Path::new(".");

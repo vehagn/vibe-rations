@@ -166,6 +166,16 @@ pub struct Sensitivity {
     pub bulk_loss: [f64; 2],
 }
 
+/// How [`Sensitivity`] itself changes with the model's speeds: the second derivatives of the
+/// unrelaxed bulk modulus over density and of the bulk modulus's 1/Q with respect to vp² and
+/// vs² (each [vp² vp², vp² vs², vs² vs²]), which a Hessian's product with Q known needs
+/// ([`Mechanisms::curvature`]). The shear modulus's stiffening is constant.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Curvature {
+    pub bulk: [f64; 3],
+    pub bulk_loss: [f64; 3],
+}
+
 /// The coefficients of a step: ψ_l ← b_l ψ_l + a_l(s) d and R(d) = (1 + k(s)) d + Σ_l ψ_l,
 /// where a node whose modulus has 1/Q = s takes a_l(s) = a[l][0] s + a[l][1] s² + a[l][2] s³
 /// and k(s) likewise.
@@ -381,6 +391,19 @@ impl Mechanisms {
         Complex::new(re, im)
     }
 
+    /// [`Self::modulus`]'s second derivative with respect to `loss`.
+    pub fn modulus_curve(&self, loss: f64, frequency: f64) -> Complex {
+        let w = 2.0 * PI * frequency;
+        let (mut re, mut im) = (0.0, 0.0);
+        for (&o, p) in self.omega.iter().zip(&self.weights) {
+            let y = 6.0 * p[2] * loss + 2.0 * p[1];
+            let d = o * o + w * w;
+            re -= y * o * o / d;
+            im += y * o * w / d;
+        }
+        Complex::new(re, im)
+    }
+
     /// The Q a modulus whose 1/Q should be `loss` has at `frequency` (Hz).
     pub fn quality(&self, loss: f64, frequency: f64) -> f64 {
         let m = self.modulus(loss, frequency);
@@ -498,6 +521,73 @@ impl Mechanisms {
         Sensitivity {
             bulk: [(slow - b * bulk_loss[0]) / a, (-b * bulk_loss[1] - c) / a],
             shear: stiffening,
+            bulk_loss,
+        }
+    }
+
+    /// How [`Self::sensitivity`] changes with vp² and vs², the node's 1/Q held: the second
+    /// derivatives of the unrelaxed bulk modulus κ and of its 1/Q, s.
+    ///
+    /// With a = vp², b = vs² and z = κ m_κ(s) + 4/3 b σ m_μ (σ the shear modulus's
+    /// stiffening), κ solves Re z^(-1/2) = a^(-1/2), so Re(z^(-3/2) z_a) = a^(-3/2) and
+    /// Re(z^(-3/2) z_b) = 0 for the total derivatives z_a = m_κ κ_a + κ m_κ′ s_a and z_b =
+    /// m_κ κ_b + κ m_κ′ s_b + 4/3 σ m_μ. Differentiating those once more gives κ's second
+    /// derivatives from the first: Re(z^(-3/2) z_xy) = 3/2 Re(z^(-5/2) z_x z_y), less
+    /// 3/2 a^(-5/2) for x = y = a, with z_xy = m_κ κ_xy + m_κ′ (s_x κ_y + s_y κ_x) +
+    /// κ (m_κ″ s_x s_y + m_κ′ s_xy).
+    pub fn curvature(&self, vp: f64, vs: f64, loss_p: f64, loss_s: f64) -> Curvature {
+        let u = self.unrelaxed(vp, vs, loss_p, loss_s);
+        if u.bulk == 0.0 && u.shear == 0.0 {
+            return Curvature {
+                bulk: [0.0; 3],
+                bulk_loss: [0.0; 3],
+            };
+        }
+        let first = self.sensitivity(vp, vs, loss_p, loss_s);
+        let (a, third) = (vp * vp, 4.0 / 3.0);
+        let s = third * vs * vs;
+        // s = (a lp − 4/3 b ls) / (a − 4/3 b), where it is not held at zero.
+        let bulk_loss = if u.bulk > 0.0 {
+            let d = (a - s) * (a - s) * (a - s);
+            let apart = u.shear - loss_p;
+            [
+                -2.0 * s * apart / d,
+                third * apart * (a + s) / d,
+                -2.0 * third * third * a * apart / d,
+            ]
+        } else {
+            [0.0; 3]
+        };
+        let stiffening = self.stiffening(u.shear);
+        let kappa = u.vp * u.vp - third * u.vs * u.vs;
+        let of_shear = self.modulus(u.shear, self.reference);
+        let (m, slope, curve) = (
+            self.modulus(u.bulk, self.reference),
+            self.modulus_slope(u.bulk, self.reference),
+            self.modulus_curve(u.bulk, self.reference),
+        );
+        let z = m.scale(kappa) + of_shear.scale(third * u.vs * u.vs);
+        let root = z.sqrt().recip();
+        let cube = root * root * root;
+        let fifth = cube * root * root;
+        // κ's and s's first derivatives by a and b, and z's total ones.
+        let (k, l) = (first.bulk, first.bulk_loss);
+        let z_by = [
+            m.scale(k[0]) + slope.scale(kappa * l[0]),
+            m.scale(k[1]) + slope.scale(kappa * l[1]) + of_shear.scale(third * stiffening),
+        ];
+        let held = (cube * m).re;
+        let second = |x: usize, y: usize, ls: f64, flat: f64| {
+            let rest = slope.scale(l[x] * k[y] + l[y] * k[x])
+                + (curve.scale(l[x] * l[y]) + slope.scale(ls)).scale(kappa);
+            (1.5 * (fifth * z_by[x] * z_by[y]).re - flat - (cube * rest).re) / held
+        };
+        Curvature {
+            bulk: [
+                second(0, 0, bulk_loss[0], 1.5 / (a * a * vp)),
+                second(0, 1, bulk_loss[1], 0.0),
+                second(1, 1, bulk_loss[2], 0.0),
+            ],
             bulk_loss,
         }
     }
@@ -803,6 +893,55 @@ mod tests {
             m.sensitivity(2500.0, 1400.0, 0.0, 0.0).bulk,
             [1.0, -4.0 / 3.0]
         );
+    }
+
+    /// [`Mechanisms::curvature`] against central differences of [`Mechanisms::sensitivity`]
+    /// in vp² and vs², in the cases of the test above; the mixed derivative from either.
+    #[test]
+    fn the_sensitivity_changes_with_the_speeds_as_its_curvature_says() {
+        let m = Mechanisms::new(3, [0.5, 50.0], 12.0).unwrap();
+        let of = |p: f64, s: f64, lp: f64, ls: f64| m.sensitivity(p.sqrt(), s.sqrt(), lp, ls);
+        for (vp, vs, lp, ls) in [
+            (2200.0f64, 1100.0f64, 1.0 / 60.0, 1.0 / 30.0),
+            (3500.0, 2000.0, 1.0 / 120.0, 1.0 / 80.0),
+            (1800.0, 900.0, 1.0 / 40.0, 1.0 / 15.0),
+            (2000.0, 1000.0, 1.0 / 25.0, 1.0 / 25.0),
+            (2000.0, 1000.0, 1.0 / 200.0, 1.0 / 20.0),
+            (2500.0, 1400.0, 0.0, 0.0),
+        ] {
+            let (p, s) = (vp * vp, vs * vs);
+            let got = m.curvature(vp, vs, lp, ls);
+            let h = 1e-5;
+            let (up, down) = (of(p * (1.0 + h), s, lp, ls), of(p * (1.0 - h), s, lp, ls));
+            let by_p = |f: &dyn Fn(&Sensitivity) -> f64| (f(&up) - f(&down)) / (2.0 * h * p);
+            let (up, down) = (of(p, s * (1.0 + h), lp, ls), of(p, s * (1.0 - h), lp, ls));
+            let by_s = |f: &dyn Fn(&Sensitivity) -> f64| (f(&up) - f(&down)) / (2.0 * h * s);
+            let case = format!("vp {vp}, vs {vs}, 1/Q {lp} and {ls}: {got:?}");
+            // The moduli's are of the size of 1/speed², the 1/Q's of 1/Q over speed⁴.
+            let close = |a: f64, b: f64, scale: f64| (a - b).abs() <= 1e-6 * scale;
+            let (modulus, loss) = (1.0 / s, lp.max(ls) / (s * s));
+            for (got, fd) in [
+                (got.bulk[0], by_p(&|f| f.bulk[0])),
+                (got.bulk[1], by_p(&|f| f.bulk[1])),
+                (got.bulk[1], by_s(&|f| f.bulk[0])),
+                (got.bulk[2], by_s(&|f| f.bulk[1])),
+            ] {
+                assert!(close(got, fd, modulus), "{case}: {got} against {fd}");
+            }
+            for (got, fd) in [
+                (got.bulk_loss[0], by_p(&|f| f.bulk_loss[0])),
+                (got.bulk_loss[1], by_p(&|f| f.bulk_loss[1])),
+                (got.bulk_loss[1], by_s(&|f| f.bulk_loss[0])),
+                (got.bulk_loss[2], by_s(&|f| f.bulk_loss[1])),
+            ] {
+                assert!(close(got, fd, loss), "{case}: {got} against {fd}");
+            }
+            assert!(by_s(&|f| f.shear).abs() < 1e-12 && by_p(&|f| f.shear).abs() < 1e-12);
+        }
+        // Where the two waves lose differently the unrelaxed bulk modulus does curve.
+        let lossy = m.curvature(2200.0, 1100.0, 1.0 / 60.0, 1.0 / 30.0);
+        assert!(lossy.bulk.iter().all(|c| c.abs() > 1e-12), "{lossy:?}");
+        assert_eq!(m.curvature(2500.0, 1400.0, 0.0, 0.0).bulk, [0.0; 3]);
     }
 
     #[test]

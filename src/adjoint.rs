@@ -242,6 +242,24 @@ impl Adjoint {
         });
     }
 
+    /// [`Adjoint::step_stress_adding`] in a medium that attenuates, `scatter` given the
+    /// solver and what the run keeps of its relaxations after the residuals have entered:
+    /// what a change of the model scatters there changes both (`crate::hessian`).
+    pub(crate) fn step_stress_scattering(
+        &mut self,
+        scatter: impl FnOnce(&mut Solver, Option<&mut Relaxed>),
+    ) {
+        let n = self.steps - 1 - self.solver.step;
+        let (solver, at, relaxed) = self.parts();
+        solver.step_stress_keeping(relaxed, None, |solver, mut relaxed, _| {
+            if let Some(earlier) = n.checked_sub(1) {
+                at.inject(&mut solver.fields, earlier, true);
+                at.strain(solver, relaxed.as_deref_mut(), earlier);
+            }
+            scatter(solver, relaxed);
+        });
+    }
+
     /// What the run injects, as a GPU takes it (crate::cuda): the operators of the velocity
     /// residuals, which enter with the velocities, then those of the pressure residuals, which
     /// enter with the stresses, each in the order [`Adjoint::step`] adds them; and for each
@@ -290,6 +308,16 @@ impl Adjoint {
     pub(crate) fn add_to_start(&mut self, add: impl FnOnce(&mut Fields)) {
         assert_eq!(self.solver.step, 0, "the adjoint run has started");
         add(&mut self.solver.fields);
+        if self.solver.free_surface() {
+            self.solver.mirror_stress();
+        }
+    }
+
+    /// [`Adjoint::add_to_start`] in a medium that attenuates, `add` given the solver and
+    /// what the run keeps of its relaxations ([`Adjoint::step_stress_scattering`]).
+    pub(crate) fn scatter_to_start(&mut self, add: impl FnOnce(&mut Solver, Option<&mut Relaxed>)) {
+        assert_eq!(self.solver.step, 0, "the adjoint run has started");
+        add(&mut self.solver, self.relaxed.as_mut());
         if self.solver.free_surface() {
             self.solver.mirror_stress();
         }

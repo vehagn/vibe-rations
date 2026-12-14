@@ -285,6 +285,14 @@ impl Relaxed {
             values.par_iter_mut().for_each(|v| *v = 0.0);
         }
     }
+
+    /// Adds `step`, a step's kept alone, to these sums over the steps.
+    pub fn add(&mut self, step: &Relaxed) {
+        let sums = self.strain.iter_mut().chain(&mut self.loss);
+        for (sum, of) in sums.zip(step.strain.iter().chain(&step.loss)) {
+            sum.par_iter_mut().zip(of).for_each(|(sum, &v)| *sum += v);
+        }
+    }
 }
 
 impl Material {
