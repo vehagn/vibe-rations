@@ -159,6 +159,7 @@ pub fn hessian_product_watched(
     checkpoint_every: Option<usize>,
     watch: impl FnMut(Wavefield, usize, &Solver),
 ) -> Result<Product> {
+    sim.solver.refuse_attenuation("the Hessian")?;
     let steps = sim.steps;
     let every = checkpoint_interval(steps, checkpoint_every, sim.solver.mechanisms());
     let mut runs = Beside {

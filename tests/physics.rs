@@ -1768,6 +1768,28 @@ fn the_born_run_is_the_derivative_and_the_gradient_its_transpose() {
     born_check("walls and water", 0, &walls_and_water);
 }
 
+/// The same in media that attenuate, the quality factors held: the gradient checks' lossy
+/// models ([`the_gradient_matches_finite_differences_in_media_that_attenuate`]), where a
+/// change of the model changes the unrelaxed moduli and, with them, 1/Q of the bulk modulus
+/// and of the shear modulus between nodes.
+///
+/// Measured as above (vp, vs, ρ): order 4 2.9e-5, 8.5e-6, 7.1e-5; order 8 3.2e-5, 8.7e-6,
+/// 9.3e-5; walls and water 5.2e-5, 2.0e-5, 1.1e-4. The transposes: order 4 1.2e-8, 1.0e-8,
+/// 6.0e-9; order 8 4.6e-9, 2.5e-9, 1.4e-8; walls and water 2.7e-8, 1.6e-8, 2.2e-8.
+#[test]
+fn the_born_run_is_the_derivative_and_the_gradient_its_transpose_in_media_that_attenuate() {
+    let band = "band = [0.5, 50.0]\nreference_frequency = 14.0";
+    for order in [4, 8] {
+        born_check(&format!("with Q, order {order}"), 8, &|sphere| {
+            lossy(&gradient_model(order, sphere), &LOSSY, band)
+        });
+    }
+    let water = [[400.0, 0.0], [50.0, 20.0], [150.0, 90.0], [35.0, 15.0]];
+    born_check("with Q, walls and water", 0, &|sphere| {
+        lossy(&walls_and_water(sphere), &water, "band = [0.4, 40.0]")
+    });
+}
+
 /// [`the_born_run_is_the_derivative_and_the_gradient_its_transpose`] in the model `config`
 /// makes, every node outside layers `pml` nodes thick changed.
 fn born_check(label: &str, pml: usize, config: &dyn Fn([f64; 3]) -> String) {
@@ -1817,6 +1839,10 @@ fn born_check(label: &str, pml: usize, config: &dyn Fn([f64; 3]) -> String) {
         speeds[p] = u.iter().zip(&start).map(|(u, &m)| u * m as f64).collect();
         let change = Change::from_velocities(&model, speeds.each_ref().map(Vec::as_slice));
         let mut sim = Simulation::with_model(&cfg, model.clone()).unwrap();
+        assert_eq!(
+            sim.solver.relaxation().is_some(),
+            label.starts_with("with Q")
+        );
         let jv = born(&mut sim, &change).unwrap().traces;
 
         let perturbed = |h: f64| {
@@ -1912,6 +1938,10 @@ fn born_check(label: &str, pml: usize, config: &dyn Fn([f64; 3]) -> String) {
             error(&extrapolated)
         );
         assert!(transpose < 1e-6, "{label}, {name}: {transpose}");
+    }
+    // The report's table is of the elastic checks.
+    if label.starts_with("with Q") {
+        return;
     }
     let (dimensions, _, model) = case(label);
     let transpose = measured.iter().fold(0.0f64, |m, e| m.max(e[1]));

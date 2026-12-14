@@ -233,7 +233,7 @@ impl Adjoint {
                 stress(f);
             });
         }
-        solver.step_stress_keeping(relaxed, None, |solver, relaxed| {
+        solver.step_stress_keeping(relaxed, None, |solver, relaxed, _| {
             if let Some(earlier) = n.checked_sub(1) {
                 at.inject(&mut solver.fields, earlier, true);
                 at.strain(solver, relaxed, earlier);

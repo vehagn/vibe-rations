@@ -278,6 +278,13 @@ impl Relaxed {
             .map(Vec::len)
             .sum::<usize>()
     }
+
+    /// Back to zeros, so that the next step's are kept alone.
+    pub fn clear(&mut self) {
+        for values in self.strain.iter_mut().chain(&mut self.loss) {
+            values.par_iter_mut().for_each(|v| *v = 0.0);
+        }
+    }
 }
 
 impl Material {
@@ -577,6 +584,12 @@ impl Solver {
     #[cfg(test)]
     pub(crate) fn model_mut(&mut self) -> &mut Model {
         &mut self.model
+    }
+
+    /// The material and the fields at once, the fields to change: what scatters off a
+    /// change of the material reads the one while it adds to the other (crate::born).
+    pub(crate) fn material_and_fields(&mut self) -> (&Material, &mut Fields) {
+        (&self.material, &mut self.fields)
     }
 
     /// The material the updates apply: the model at the staggered positions, times dt.
@@ -913,17 +926,18 @@ impl Solver {
     /// [`Solver::step_stress_with`] in a medium that attenuates, for the two runs of a
     /// gradient: an adjoint run keeps in `kept` what the relaxations made of its strain
     /// rates ([`Relaxed`]), and a forward run notes in `surface`, a value a node of the
-    /// surface's plane, ∂z vz as its free surface fixed it. `moment` is given the solver
-    /// and `kept`, since what enters as a strain there changes the mechanisms' memory and
-    /// what is kept too ([`Solver::add_strain`]).
+    /// surface's plane, ∂z vz as its free surface fixed it. `moment` is given the solver,
+    /// `kept` and `surface`, since what enters as a strain there changes the mechanisms'
+    /// memory and what is kept too ([`Solver::add_strain`]), and what a free surface takes
+    /// up of it the strain noted ([`Solver::hold_surface`]).
     pub(crate) fn step_stress_keeping(
         &mut self,
         mut kept: Option<&mut Relaxed>,
-        surface: Option<&mut [f32]>,
-        moment: impl FnOnce(&mut Self, Option<&mut Relaxed>),
+        mut surface: Option<&mut [f32]>,
+        moment: impl FnOnce(&mut Self, Option<&mut Relaxed>, Option<&mut [f32]>),
     ) {
-        self.update_stress_keeping(1.0, true, kept.as_deref_mut(), surface);
-        moment(self, kept);
+        self.update_stress_keeping(1.0, true, kept.as_deref_mut(), surface.as_deref_mut());
+        moment(self, kept, surface);
         self.damp_layers();
         if self.free_surface {
             self.mirror_stress();
@@ -943,7 +957,7 @@ impl Solver {
     ) {
         self.step_velocity_with(force);
         let t = self.step as f64 * self.dt;
-        self.step_stress_keeping(None, Some(surface), |s, _| {
+        self.step_stress_keeping(None, Some(surface), |s, _, _| {
             moment(&mut s.fields, t + 0.5 * s.dt)
         });
     }
@@ -1646,7 +1660,65 @@ impl Solver {
     /// mechanisms relax (3e-4 to 3e-3 in the dot-product test).
     pub(crate) fn add_strain(&mut self, op: &StrainOp, value: f32, mut kept: Option<&mut Relaxed>) {
         let g = self.grid;
-        let (plane, len) = (g.plane_len(), g.interior_len());
+        let plane = g.plane_len();
+        for &(p, at, w) in &op.nodes {
+            let surface = self.free_surface && p / plane == g.halos()[2];
+            let at_once = self.at_once(p);
+            let x = [w[0] * value, w[1] * value, w[2] * value];
+            let zz = if surface {
+                at_once.held(0.0, x[0] + x[1])
+            } else {
+                x[2]
+            };
+            self.take_strain(
+                p,
+                at,
+                [x[0], x[1], zz],
+                surface,
+                &at_once,
+                kept.as_deref_mut(),
+            );
+        }
+    }
+
+    /// On a free surface in a medium that attenuates, takes up what σzz there would have
+    /// gained, `pull` (a value a node of the surface's plane), as the stress update's
+    /// condition takes up its own: by the ∂z vz that cancels it through the relaxations,
+    /// which changes σxx, σyy and the mechanisms' memory and leaves σzz as it is. `kept`, if
+    /// any, gains what the update would have kept of that strain, and `noted` the strain.
+    ///
+    /// A run scattered by a change of the model enters so on the surface
+    /// (crate::born::MaterialChange): the change's share of σzz can't stand there, and what
+    /// gives way is the strain the surface is free to take.
+    pub(crate) fn hold_surface(
+        &mut self,
+        pull: &[f32],
+        mut kept: Option<&mut Relaxed>,
+        mut noted: Option<&mut [f32]>,
+    ) {
+        assert!(self.free_surface, "only a free surface gives way");
+        let g = self.grid;
+        let [nx, ny, _] = g.n;
+        assert_eq!(pull.len(), nx * ny, "a value a surface node");
+        for j in 0..ny {
+            for i in 0..nx {
+                let (p, at) = (g.idx(i, j, 0), g.interior_idx(i, j, 0));
+                let pull = pull[j * nx + i];
+                if pull == 0.0 {
+                    continue;
+                }
+                let at_once = self.at_once(p);
+                let zz = at_once.held(pull, 0.0);
+                self.take_strain(p, at, [0.0, 0.0, zz], true, &at_once, kept.as_deref_mut());
+                if let Some(noted) = noted.as_deref_mut() {
+                    noted[j * nx + i] += zz;
+                }
+            }
+        }
+    }
+
+    /// What the relaxations at the padded node `p` make of a strain at once.
+    fn at_once(&self, p: usize) -> AtOnce {
         let m = &self.material;
         let relaxation = m
             .relaxation
@@ -1655,61 +1727,85 @@ impl Solver {
         let step = &relaxation.stepping;
         let cubic = Stepping::cubic;
         let slope = |c: &[f32; TERMS], s: f32| (3.0 * c[2] * s + 2.0 * c[1]) * s + c[0];
-        for &(p, at, w) in &op.nodes {
-            let surface = self.free_surface && p / plane == g.halos()[2];
-            let (sb, ss) = (relaxation.bulk[p], relaxation.shear[p]);
-            let two_mu = m.l2m[p] - m.lam[p];
-            let kappa = two_mu * THIRD + m.lam[p];
-            // What each relaxation makes of a unit strain at once, and its derivative with
-            // respect to 1/Q.
-            let (mut of_bulk, mut of_shear) = (1.0 + cubic(&step.k, sb), 1.0 + cubic(&step.k, ss));
-            let (mut lost_bulk, mut lost_shear) = (slope(&step.k, sb), slope(&step.k, ss));
-            for a in &step.a {
-                let (ab, a_s) = (cubic(a, sb), cubic(a, ss));
-                of_bulk += ab;
-                of_shear += a_s;
-                if ab != 0.0 {
-                    lost_bulk += slope(a, sb);
-                }
-                if a_s != 0.0 {
-                    lost_shear += slope(a, ss);
-                }
+        let (sb, ss) = (relaxation.bulk[p], relaxation.shear[p]);
+        let two_mu = m.l2m[p] - m.lam[p];
+        let kappa = two_mu * THIRD + m.lam[p];
+        let (mut of_bulk, mut of_shear) = (1.0 + cubic(&step.k, sb), 1.0 + cubic(&step.k, ss));
+        let (mut lost_bulk, mut lost_shear) = (slope(&step.k, sb), slope(&step.k, ss));
+        for a in &step.a {
+            let (ab, a_s) = (cubic(a, sb), cubic(a, ss));
+            of_bulk += ab;
+            of_shear += a_s;
+            if ab != 0.0 {
+                lost_bulk += slope(a, sb);
             }
-            let x = [w[0] * value, w[1] * value, w[2] * value];
-            let across = x[0] + x[1];
-            let zz = if surface {
-                let (stiff, rigid) = (kappa * of_bulk, two_mu * of_shear);
-                let pull = (stiff - rigid * THIRD) * across;
-                let hold = stiff + 2.0 * THIRD * rigid;
-                if hold > 0.0 { -pull / hold } else { 0.0 }
-            } else {
-                x[2]
-            };
-            let theta = across + zz;
-            let third = theta * THIRD;
-            let (dx, dy) = (x[0] - third, x[1] - third);
-            for (l, a) in step.a.iter().enumerate() {
-                let (ab, a_s) = (cubic(a, sb), cubic(a, ss));
-                self.psi_q[0][l * len + at] += ab * theta;
-                self.psi_q[1][l * len + at] += a_s * dx;
-                self.psi_q[2][l * len + at] += a_s * dy;
+            if a_s != 0.0 {
+                lost_shear += slope(a, ss);
             }
-            let (rt, rx, ry) = (of_bulk * theta, of_shear * dx, of_shear * dy);
-            let pressure = kappa * rt;
-            let f = &mut self.fields;
-            f.sxx[p] += two_mu * rx + pressure;
-            f.syy[p] += two_mu * ry + pressure;
-            if !surface {
-                f.szz[p] += pressure - two_mu * (rx + ry);
-            }
-            if let Some(kept) = kept.as_deref_mut() {
-                kept.strain[0][p] += rt;
-                kept.strain[1][p] += rx;
-                kept.strain[2][p] += ry;
-                kept.loss[0][p] += lost_bulk * theta;
-                kept.loss[1][p] += lost_shear * dx;
-                kept.loss[2][p] += lost_shear * dy;
-            }
+        }
+        AtOnce {
+            kappa,
+            two_mu,
+            of_bulk,
+            of_shear,
+            lost_bulk,
+            lost_shear,
+        }
+    }
+
+    /// Takes the strains `x` (εxx, εyy, εzz) at the padded node `p`, `at` among the interior
+    /// nodes, through the relaxations at once ([`Solver::add_strain`]); on the free
+    /// surface (`surface`) σzz is left as it is.
+    fn take_strain(
+        &mut self,
+        p: usize,
+        at: usize,
+        x: [f32; 3],
+        surface: bool,
+        at_once: &AtOnce,
+        kept: Option<&mut Relaxed>,
+    ) {
+        let len = self.grid.interior_len();
+        let relaxation = self
+            .material
+            .relaxation
+            .as_ref()
+            .expect("a strain enters a medium that attenuates");
+        let step = &relaxation.stepping;
+        let cubic = Stepping::cubic;
+        let (sb, ss) = (relaxation.bulk[p], relaxation.shear[p]);
+        let &AtOnce {
+            kappa,
+            two_mu,
+            of_bulk,
+            of_shear,
+            lost_bulk,
+            lost_shear,
+        } = at_once;
+        let theta = (x[0] + x[1]) + x[2];
+        let third = theta * THIRD;
+        let (dx, dy) = (x[0] - third, x[1] - third);
+        for (l, a) in step.a.iter().enumerate() {
+            let (ab, a_s) = (cubic(a, sb), cubic(a, ss));
+            self.psi_q[0][l * len + at] += ab * theta;
+            self.psi_q[1][l * len + at] += a_s * dx;
+            self.psi_q[2][l * len + at] += a_s * dy;
+        }
+        let (rt, rx, ry) = (of_bulk * theta, of_shear * dx, of_shear * dy);
+        let pressure = kappa * rt;
+        let f = &mut self.fields;
+        f.sxx[p] += two_mu * rx + pressure;
+        f.syy[p] += two_mu * ry + pressure;
+        if !surface {
+            f.szz[p] += pressure - two_mu * (rx + ry);
+        }
+        if let Some(kept) = kept {
+            kept.strain[0][p] += rt;
+            kept.strain[1][p] += rx;
+            kept.strain[2][p] += ry;
+            kept.loss[0][p] += lost_bulk * theta;
+            kept.loss[1][p] += lost_shear * dx;
+            kept.loss[2][p] += lost_shear * dy;
         }
     }
 
@@ -1735,6 +1831,29 @@ impl Solver {
                     .reduce(|| 0.0, f32::max)
             })
             .fold(0.0, f32::max)
+    }
+}
+
+/// What the relaxations at a node make of a strain at once ([`Solver::add_strain`]): the
+/// unrelaxed bulk modulus and twice the shear modulus (times dt), what each one's relaxation
+/// makes of a unit strain, 1 + k(s) + Σ a(s), and that's derivative with respect to 1/Q.
+struct AtOnce {
+    kappa: f32,
+    two_mu: f32,
+    of_bulk: f32,
+    of_shear: f32,
+    lost_bulk: f32,
+    lost_shear: f32,
+}
+
+impl AtOnce {
+    /// The εzz a free surface takes so that σzz stays as it is, for strains across it whose
+    /// sum is `across` and a change `pull` that σzz would have gained besides.
+    fn held(&self, pull: f32, across: f32) -> f32 {
+        let (stiff, rigid) = (self.kappa * self.of_bulk, self.two_mu * self.of_shear);
+        let pull = (stiff - rigid * THIRD) * across + pull;
+        let hold = stiff + 2.0 * THIRD * rigid;
+        if hold > 0.0 { -pull / hold } else { 0.0 }
     }
 }
 

@@ -826,6 +826,26 @@ impl Simulation {
         self.solver.step_noting(force, moment, surface);
     }
 
+    /// [`Simulation::step`] in a medium that attenuates, keeping in `kept` what the stress
+    /// update's relaxations made of this step's strain rates, and that's derivative with
+    /// respect to 1/Q ([`crate::solver::Relaxed`], which the step adds to: zeros give the
+    /// step's own), and noting in `surface`, if given, ∂z vz on the free surface
+    /// ([`Solver::step_noting`]). The same step, bit for bit; a Born run scatters off what
+    /// is kept.
+    pub(crate) fn step_keeping(
+        &mut self,
+        kept: &mut crate::solver::Relaxed,
+        surface: Option<&mut [f32]>,
+    ) {
+        let [force, moment] = acting(&self.sources, self.solver.step, Source::inject);
+        self.solver.step_velocity_with(force);
+        // The moments' time as `Solver::step_stress_with` works it out, to the bit.
+        let dt = self.solver.dt();
+        let t = self.solver.step as f64 * dt + 0.5 * dt;
+        self.solver
+            .step_stress_keeping(Some(kept), surface, |s, _, _| moment(&mut s.fields, t));
+    }
+
     /// Advances one step and records the receivers if this step is one to record.
     pub fn advance(&mut self) {
         let n = self.solver.step;
