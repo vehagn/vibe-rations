@@ -1109,8 +1109,10 @@ fn dot_product_of(
          {signal}, every {every}, shifted {shift:?}: ⟨Fw, d̃⟩ {forward:.6e}, \
          ⟨w, Fᵀd̃⟩ {backward:.6e}, difference {e:.1e}"
     );
-    // The report's table is of the elastic runs.
+    // The report's table is of the elastic runs; its section on attenuation quotes the
+    // worst with Q.
     if quality.is_some() {
+        record().worst("dot_product_with_q", e);
         return e;
     }
     record().row(
@@ -1720,8 +1722,13 @@ fn gradient_check(
             e(extrapolated)
         );
     }
-    // The report's table is of the elastic checks.
+    // The report's table is of the elastic checks; its section on attenuation quotes the
+    // worst with Q.
     if label.starts_with("with Q") {
+        record().worst(
+            "gradient_with_q",
+            measured.iter().fold(0.0f64, |m, e| m.max(e[2])),
+        );
         return;
     }
     let (dimensions, rebuilt, model) = case(label);
@@ -1939,12 +1946,18 @@ fn born_check(label: &str, pml: usize, config: &dyn Fn([f64; 3]) -> String) {
         );
         assert!(transpose < 1e-6, "{label}, {name}: {transpose}");
     }
-    // The report's table is of the elastic checks.
+    let transpose = measured.iter().fold(0.0f64, |m, e| m.max(e[1]));
+    // The report's table is of the elastic checks; its section on attenuation quotes the
+    // worst with Q.
     if label.starts_with("with Q") {
+        record().worst(
+            "born_with_q",
+            measured.iter().fold(0.0f64, |m, e| m.max(e[0])),
+        );
+        record().worst("born_transpose_with_q", transpose);
         return;
     }
     let (dimensions, _, model) = case(label);
-    let transpose = measured.iter().fold(0.0f64, |m, e| m.max(e[1]));
     record().row(
         "born",
         &[
@@ -2148,8 +2161,13 @@ fn hessian_check(label: &str, pml: usize, config: &dyn Fn([f64; 3]) -> String) {
         );
         assert!(error(&gauss_newton) > 5e-3, "{label}, {name}");
     }
-    // The report's table is of the elastic cases.
+    // The report's table is of the elastic cases; its section on attenuation quotes the
+    // worst with Q.
     if label.starts_with("with Q") {
+        record().worst(
+            "hessian_with_q",
+            measured.iter().fold(0.0f64, |m, e| m.max(e[0])),
+        );
         return;
     }
     let (dimensions, _, model) = case(label);
@@ -2349,6 +2367,8 @@ fn hessian_block_check(label: &str, at: &[[usize; 3]], config: &dyn Fn([f64; 3])
             ],
         );
         record().worst("hessian_block", whole.max(term));
+    } else {
+        record().worst("hessian_block_with_q", whole.max(term));
     }
     assert!(whole < 2e-6, "{label}: {whole}");
     assert!(term < 2e-6, "{label}: {term}");
@@ -2632,8 +2652,9 @@ fn inversion_gradient_check_with(
         e(fine),
         e(extrapolated)
     );
-    // The report's table is of the elastic checks.
+    // The report's table is of the elastic checks; its section on attenuation quotes this.
     if !quality.is_empty() {
+        record().value("inversion_gradient_with_q", e(extrapolated));
         return e(extrapolated);
     }
     record().row(
