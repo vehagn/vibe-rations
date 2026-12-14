@@ -766,15 +766,10 @@ impl Inversion {
             cfg.sources.len()
         );
         let stages = check_settings(settings, cfg.sources.len())?;
-        // A model that attenuates: its gradients replay checkpoints, as a step there can't
-        // be taken back, and a GPU's kernels don't take them yet.
-        if start.loss.is_some() {
-            if settings.reconstruct == Some(true) {
-                return Err(crate::attenuation::not_rebuilt());
-            }
-            if device.is_some() {
-                return Err(crate::attenuation::refused("an inversion on a GPU"));
-            }
+        // A model that attenuates: its gradients replay checkpoints, on the CPU and on a
+        // device, as a step there can't be taken back.
+        if start.loss.is_some() && settings.reconstruct == Some(true) {
+            return Err(crate::attenuation::not_rebuilt());
         }
 
         let (fixed, first) = fixed_operator(cfg, &start)?;
@@ -2874,47 +2869,57 @@ mod tests {
                 capacity: None,
             }))
         }
-        let layers = |vs: &str| {
-            format!(
-                "[[model.layer]]\ntop = 0.0\nvp = 1500.0\nvs = 0.0\nrho = 1000.0\n\
-                 [[model.layer]]\ntop = 30.0\nvp = 2000.0\nvs = {vs}\nrho = 2000.0\n\
-                 [[source]]\nposition = [60.0, 70.0, 60.0]\nexplosion = 1e12\n\
-                 wavelet = {{ kind = \"ricker\", frequency = 25.0 }}"
-            )
-        };
-        let truth = survey(&layers("1350.0"), "");
-        let observed = (0..2).map(|s| recorded(&truth.shot(s).unwrap())).collect();
-        let cfg = survey(&layers("1300.0"), "parameters = [\"vp\", \"vs\"]");
-        let settings = cfg.inversion.clone().unwrap();
-        let compute = Compute::Device(counted);
-        let mut inv = Inversion::new(&cfg, start(&cfg), observed, &settings, compute).unwrap();
-        inv.iterate().unwrap().expect("a step");
-        let planned = crate::memory::preview(&cfg, crate::model::Files::Dir(Path::new(".")))
-            .unwrap()
-            .memory
-            .invert
-            .unwrap()
-            .gpu_device;
-        let unplanned: Vec<_> = (0..2)
-            .map(|s| {
-                let shot = truth.shot(s).unwrap();
-                let sim = Simulation::with_model(&shot, inv.model.clone()).unwrap();
-                crate::cuda::unplanned_gradient_bytes(&sim)
-            })
-            .collect();
-        assert_eq!(unplanned[0], unplanned[1], "the shots' operators differ");
-        let (weights, readings) = unplanned[0];
-        let runs: Vec<usize> = RUNS
-            .lock()
-            .unwrap()
-            .iter()
-            .map(|b| b.load(Ordering::Relaxed))
-            .collect();
-        // The device opened to name it, the start's two gradients, a trial and two more.
-        assert!(runs.len() >= 6, "{runs:?}");
-        let most = runs.iter().max().unwrap();
-        let receivers = crate::memory::GPU_RECEIVER_BUFFER as usize;
-        assert_eq!(most - weights - readings + receivers, planned as usize);
+        // Without attenuation and with it, where the adjoint run keeps its relaxed strain
+        // on the device besides.
+        for (qp, qs) in [("", ""), ("qp = 300.0\n", "qp = 50.0\nqs = 35.0\n")] {
+            let layers = |vs: &str| {
+                format!(
+                    "[[model.layer]]\ntop = 0.0\nvp = 1500.0\nvs = 0.0\nrho = 1000.0\n{qp}\
+                     [[model.layer]]\ntop = 30.0\nvp = 2000.0\nvs = {vs}\nrho = 2000.0\n{qs}\
+                     [[source]]\nposition = [60.0, 70.0, 60.0]\nexplosion = 1e12\n\
+                     wavelet = {{ kind = \"ricker\", frequency = 25.0 }}"
+                )
+            };
+            RUNS.lock().unwrap().clear();
+            let truth = survey(&layers("1350.0"), "");
+            let observed = (0..2).map(|s| recorded(&truth.shot(s).unwrap())).collect();
+            let cfg = survey(&layers("1300.0"), "parameters = [\"vp\", \"vs\"]");
+            let settings = cfg.inversion.clone().unwrap();
+            let compute = Compute::Device(counted);
+            let mut inv = Inversion::new(&cfg, start(&cfg), observed, &settings, compute).unwrap();
+            inv.iterate().unwrap().expect("a step");
+            let planned = crate::memory::preview(&cfg, crate::model::Files::Dir(Path::new(".")))
+                .unwrap()
+                .memory
+                .invert
+                .unwrap()
+                .gpu_device;
+            let unplanned: Vec<_> = inv
+                .shots
+                .iter()
+                .map(|shot| {
+                    let sim = Simulation::with_model(&shot.config, inv.model.clone()).unwrap();
+                    crate::cuda::unplanned_gradient_bytes(&sim)
+                })
+                .collect();
+            assert_eq!(unplanned[0], unplanned[1], "the shots' operators differ");
+            let (weights, readings) = unplanned[0];
+            let runs: Vec<usize> = RUNS
+                .lock()
+                .unwrap()
+                .iter()
+                .map(|b| b.load(Ordering::Relaxed))
+                .collect();
+            // The device opened to name it, the start's two gradients, a trial and two more.
+            assert!(runs.len() >= 6, "{runs:?}");
+            let most = runs.iter().max().unwrap();
+            let receivers = crate::memory::GPU_RECEIVER_BUFFER as usize;
+            assert_eq!(
+                most - weights - readings + receivers,
+                planned as usize,
+                "{qs:?}"
+            );
+        }
     }
 
     /// Shots spread over workers give the inversion on one bit for bit, whichever worker
@@ -3015,7 +3020,8 @@ mod tests {
     /// checkpoints whatever else runs beside them (a step there can't be taken back, so
     /// `reconstruct = true` is refused in words), the misfit falls, and spread over the CPU
     /// and a worker answering through pipes, which is sent what the model loses with its
-    /// speeds, it is the inversion on one bit for bit. A GPU doesn't take its gradients yet.
+    /// speeds, it is the inversion on one bit for bit; and so it is on the GPU's kernels,
+    /// run here by this CPU, alone or beside the CPU.
     #[cfg(unix)]
     #[test]
     fn a_model_that_attenuates_is_inverted_replayed_and_over_workers_bit_for_bit() {
@@ -3056,8 +3062,8 @@ mod tests {
                 Placement { compute, others },
             )
         };
-        let run = |others: Vec<Worker>| {
-            let mut inv = set_up(Compute::Cpu, others, "").unwrap();
+        let run = |compute: Compute, others: Vec<Worker>| {
+            let mut inv = set_up(compute, others, "").unwrap();
             assert_eq!(inv.strategy(), Strategy::Checkpoints { every: None });
             // Every shot steps the survey's medium, whatever its own wavelet.
             let (band, reference) = inv.shots[0].config.attenuation_band().unwrap();
@@ -3076,28 +3082,30 @@ mod tests {
             let g: Vec<u64> = inv.g.iter().map(|x| x.to_bits()).collect();
             (misfits, g, bits(&inv.model.vp), bits(&inv.model.vs))
         };
-        let alone = run(Vec::new());
+        let alone = run(Compute::Cpu, Vec::new());
         assert!(
             alone.0[2] < alone.0[1] && alone.0[1] < alone.0[0],
             "{:?}",
             alone.0
         );
-        let cpu = Worker::Here(Compute::Cpu);
-        let spread = run(vec![Worker::Process(Box::new(piped())), cpu]);
+        let cpu = || Worker::Here(Compute::Cpu);
+        let spread = run(
+            Compute::Cpu,
+            vec![Worker::Process(Box::new(piped())), cpu()],
+        );
         assert_eq!(spread, alone);
-
-        let refused = |inversion: Result<Inversion>| format!("{:#}", inversion.err().unwrap());
-        let rebuilt = refused(set_up(Compute::Cpu, Vec::new(), "reconstruct = true"));
-        assert!(rebuilt.contains("can't be taken back"), "{rebuilt}");
-        assert!(rebuilt.contains("reconstruct = true"), "{rebuilt}");
         fn host() -> Result<Box<dyn crate::cuda::Device>> {
             Ok(Box::new(crate::cuda::Host::build()?))
         }
-        let on_gpu = refused(set_up(Compute::Device(host), Vec::new(), ""));
-        assert!(
-            on_gpu.contains("an inversion on a GPU doesn't take yet"),
-            "{on_gpu}"
-        );
+        assert_eq!(run(Compute::Device(host), Vec::new()), alone);
+        assert_eq!(run(Compute::Device(host), vec![cpu()]), alone);
+
+        let refused = |inversion: Result<Inversion>| format!("{:#}", inversion.err().unwrap());
+        for compute in [Compute::Cpu, Compute::Device(host)] {
+            let rebuilt = refused(set_up(compute, Vec::new(), "reconstruct = true"));
+            assert!(rebuilt.contains("can't be taken back"), "{rebuilt}");
+            assert!(rebuilt.contains("reconstruct = true"), "{rebuilt}");
+        }
     }
 
     /// With `reconstruct` (the default) the gradient runs rebuild each forward wavefield

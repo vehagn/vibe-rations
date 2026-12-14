@@ -421,7 +421,13 @@ impl Plan {
     /// checkpoint every [`checkpoint_interval`] steps (one copy more than the steps, as on the
     /// CPU), the correlation sums and the illumination in double precision, and the pressure
     /// residuals where pressure is recorded. The checkpoints stay on the host. Not the
-    /// operators' weights, as for a forward run. The tests count it byte for byte against
+    /// operators' weights, as for a forward run. Where the model attenuates the adjoint run
+    /// holds the mechanisms' memory and 1/Q as the forward run does, and what its
+    /// relaxations make of its strain in the adjoint strain's place, twelve values a node
+    /// for six; the sums for 1/Q come with the correlations' (five a node, in double
+    /// precision); under a free surface each of the segment's steps keeps ∂z vz on its
+    /// plane; and the pressure residuals are the adjoint run's own, entering as strains. The
+    /// tests count it byte for byte against
     /// the GPU's kernels run by the CPU ([`crate::cuda::Host`]); what a real card adds on top
     /// (the driver's context, the compiled kernels, its rounding of each allocation) and what
     /// it reports free can't be tested without one.
@@ -444,18 +450,41 @@ impl Plan {
     /// bytes of the band's.
     fn gpu_gradient_with(&self, sources: usize, slots: u64, band: u64) -> u64 {
         let padded = self.padded_nodes();
-        let [_, ny, nz] = self.grid.n.map(|n| n as u64);
         let layers: u64 = self.layer_nodes.iter().map(|&n| n as u64).sum();
+        let [nx, ny, nz] = self.grid.n.map(|n| n as u64);
+        let relaxes = self.mechanisms > 0;
+        // Where the model attenuates: 1/Q where each modulus acts, the mechanisms' memory,
+        // and what the adjoint run keeps of its relaxed strain and that's derivative.
+        let relaxed = if relaxes {
+            (5 + 12) * padded + self.relaxing()
+        } else {
+            0
+        };
         let adjoint = 4
             * (17 * padded
+                + relaxed
                 + self.psi()
                 + 6 * layers
                 + self.sponge_factors()
                 + self.traces as u64 * self.steps as u64
                 + (ny * nz).max(4));
-        let correlations =
-            4 * (12 + 3 * slots) * padded + 8 * 8 * padded + 8 * self.interior_nodes();
-        let pressure = 4 * self.pressure_traces as u64 * self.samples as u64;
+        // The forward strain rates, and the adjoint strain unless the adjoint run keeps it;
+        // the velocities' slots; the sums, with those for 1/Q; the illumination; and ∂z vz
+        // on a free surface for each slot but the first.
+        let (strains, sums) = if relaxes { (6, 8 + 5) } else { (12, 8) };
+        let surface = if relaxes && self.free_surface {
+            nx * ny * (slots - 1)
+        } else {
+            0
+        };
+        let correlations = 4 * ((strains + 3 * slots) * padded + surface)
+            + 8 * sums * padded
+            + 8 * self.interior_nodes();
+        let pressure = if relaxes {
+            0
+        } else {
+            4 * self.pressure_traces as u64 * self.samples as u64
+        };
         self.gpu_bytes(sources) + adjoint + correlations + pressure + band
     }
 
@@ -861,8 +890,8 @@ pub struct Memories {
 }
 
 /// A gradient run's memory ([`Plan::strategy_memory`]), with the defaults `gradient` takes.
-/// Where the model attenuates only `checkpoints` is a run that would be taken: a step there
-/// isn't taken back, and a GPU doesn't take its gradient yet.
+/// Where the model attenuates only the replays, `checkpoints` and `gpu_device`, are runs
+/// that would be taken: a step there isn't taken back.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct Gradients {
     /// Replayed from checkpoints (the default).
@@ -880,7 +909,8 @@ pub struct Gradients {
     pub gpu_device: u64,
     /// `gradient --gpu --reconstruct`: bytes on the GPU ([`Plan::gpu_reconstruct_bytes`]),
     /// rebuilding from the band; the band's records and the checkpoints are the host's. A GPU
-    /// doesn't rebuild inside a surface.
+    /// doesn't rebuild inside a surface, and where the model attenuates this is the figure
+    /// of a run that is refused.
     pub gpu_reconstruct_device: u64,
 }
 
@@ -1257,12 +1287,12 @@ impl Preview {
             "        {:>10}  run --gpu: on the GPU, at most",
             human(m.gpu_device)
         );
+        let _ = writeln!(
+            s,
+            "        {:>10}  gradient --gpu: on the GPU, at most",
+            human(g.gpu_device)
+        );
         if elastic {
-            let _ = writeln!(
-                s,
-                "        {:>10}  gradient --gpu: on the GPU, at most",
-                human(g.gpu_device)
-            );
             let _ = writeln!(
                 s,
                 "        {:>10}  gradient --gpu --reconstruct: on the GPU, at most",
@@ -1275,14 +1305,8 @@ impl Preview {
                  that attenuates (qp, qs) can't be taken back",
                 "–"
             );
-            let _ = writeln!(
-                s,
-                "        {:>10}  gradient --gpu, invert --gpu: refused, a GPU doesn't take the \
-                 gradient of a model that attenuates yet",
-                "–"
-            );
         }
-        if let (Some(i), true) = (&m.invert, elastic) {
+        if let Some(i) = &m.invert {
             let _ = writeln!(
                 s,
                 "        {:>10}  invert --gpu: on the GPU, a shot at a time, at most",
@@ -1822,10 +1846,6 @@ mod tests {
             said.contains("gradient --reconstruct, --surface: refused, a step in a model"),
             "{said}"
         );
-        assert!(
-            said.contains("gradient --gpu, invert --gpu: refused"),
-            "{said}"
-        );
         // An inversion is planned too, its gradients replayed, with no other way beside it.
         assert!(row(&said, "invert (2 shots, 2 iterations)"), "{said}");
         assert!(!said.contains("invert with reconstruct"), "{said}");
@@ -1843,13 +1863,19 @@ mod tests {
         let why = refused.memory.invert_refused.clone().unwrap();
         assert!(why.contains("can't be taken back"), "{why}");
         assert_eq!(refused.memory.invert, None);
-        // A forward run goes on a GPU too, where it holds the mechanisms' memory as well.
+        // A forward run goes on a GPU too, where it holds the mechanisms' memory as well;
+        // and so do a gradient and an inversion, replaying checkpoints there as here.
         assert!(said.contains("run --gpu: on the GPU"), "{said}");
-        assert!(!said.contains("gradient --gpu: on the GPU"), "{said}");
-        assert!(!said.contains("invert --gpu: on the GPU"), "{said}");
+        assert!(said.contains("gradient --gpu: on the GPU"), "{said}");
+        assert!(!said.contains("gradient --gpu --reconstruct"), "{said}");
+        assert!(said.contains("invert --gpu: on the GPU"), "{said}");
         let more = 4 * (5 * p.nodes.padded + 6 * 3 * p.nodes.interior);
         assert!(p.memory.gpu_device >= unlossy.memory.gpu_device + more);
         assert!(unlossy.summary(None).contains("run --gpu: on the GPU"));
+        // The adjoint run holds as much more again, and what it keeps of its relaxed strain
+        // in the adjoint strain's place; the sums for 1/Q come with the rest.
+        let on_gpu = |p: &Preview| p.memory.gradient.gpu_device - p.memory.gpu_device;
+        assert!(on_gpu(&p) > on_gpu(&unlossy) + more + 4 * 6 * p.nodes.padded);
 
         let nothing = |r: &crate::receiver::Receivers| Ok((0.0, r.traces.clone()));
         // A step in such a medium isn't taken back, so no gradient rebuilds its forward run,

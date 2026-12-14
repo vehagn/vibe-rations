@@ -303,6 +303,14 @@ impl Adjoint {
         (ops, values)
     }
 
+    /// How each receiver's pressure residual enters a medium that attenuates, as a strain
+    /// ([`Solver::add_strain`]): beside the pressure residuals' columns of
+    /// [`Adjoint::injections`], whose operators are then empty. None in an elastic medium.
+    #[cfg(unix)]
+    pub(crate) fn strains(&self) -> &[StrainOp] {
+        &self.strains
+    }
+
     /// Adds to the stresses the run starts from, before its first step, and mirrors them
     /// again across a free surface.
     pub(crate) fn add_to_start(&mut self, add: impl FnOnce(&mut Fields)) {

@@ -749,7 +749,7 @@ impl Solver {
     }
 
     /// An error saying `what` doesn't take attenuation, if the model attenuates: the Born
-    /// run, the Hessian and a gradient on a GPU's kernels step elastic media only so far.
+    /// run and the Hessian on a GPU's kernels step elastic media only so far.
     pub fn refuse_attenuation(&self, what: &str) -> anyhow::Result<()> {
         match self.relaxation() {
             Some(_) => Err(crate::attenuation::refused(what)),

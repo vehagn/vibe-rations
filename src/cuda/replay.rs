@@ -17,13 +17,13 @@ use anyhow::{Result, bail, ensure};
 use super::{Args, Device, GpuSolver, Kernel, LINE, Shared, bytes, bytes_mut};
 use crate::adjoint::Adjoint;
 use crate::gradient::{
-    PressureResiduals, Run, Strategy, Sums, checkpoint_interval, reconstruction_segment,
-    residuals_of, to_nodes,
+    Losses, PressureResiduals, Run, Strategy, Sums, checkpoint_interval, reconstruction_segment,
+    relaxed_to_nodes, residuals_of, to_nodes,
 };
 use crate::receiver::Receivers;
 use crate::replay::{self, Correlate};
 use crate::simulation::Simulation;
-use crate::solver::{PointOp, State};
+use crate::solver::{PointOp, State, StrainOp};
 
 /// [`crate::gradient::gradient`] on `device`: runs `sim` (fresh, at step 0) forward with a
 /// checkpoint every `checkpoint_every` steps (by default [`checkpoint_interval`]'s), hands the
@@ -65,9 +65,29 @@ const REBUILD_NEEDS_LESS: &str = "; rebuilding the forward wavefield from the ba
      (`gradient --reconstruct`, `[inversion] reconstruct = true`)";
 
 /// The bytes [`Correlations`] puts on the device: the strains and `slots` copies of the
-/// forward velocities, the sums and the illumination.
-fn correlations_bytes(slots: usize, len: usize, interior: usize) -> usize {
-    4 * (12 + 3 * slots) * len + 64 * len + 8 * interior
+/// forward velocities, the sums and the illumination. In a medium that attenuates
+/// (`relaxing`, with the nodes of the free surface's plane, none without one) the adjoint
+/// strain is the adjoint run's own to keep, and there are the sums for 1/Q and, beside each
+/// slot but the first, ∂z vz on the surface as the step that filled it fixed it.
+fn correlations_bytes(slots: usize, len: usize, interior: usize, relaxing: Option<usize>) -> usize {
+    match relaxing {
+        Some(surface) => {
+            4 * (6 + 3 * slots) * len + (64 + 40) * len + 8 * interior + 4 * surface * (slots - 1)
+        }
+        None => 4 * (12 + 3 * slots) * len + 64 * len + 8 * interior,
+    }
+}
+
+/// What [`correlations_bytes`] takes of `sim`'s medium: the nodes of its free surface's
+/// plane if it attenuates.
+fn relaxing(sim: &Simulation) -> Option<usize> {
+    let [nx, ny, _] = sim.solver.grid().n;
+    let surface = if sim.solver.free_surface() {
+        nx * ny
+    } else {
+        0
+    };
+    sim.solver.relaxation().map(|_| surface)
 }
 
 /// Refuses a gradient whose adjoint run and correlations can't fit beside the forward run
@@ -79,9 +99,10 @@ fn room_after_forward<D: Device>(
     slots: usize,
     len: usize,
     interior: usize,
+    relaxing: Option<usize>,
     instead: &str,
 ) -> Result<()> {
-    let need = 4 * 17 * len + correlations_bytes(slots, len, interior);
+    let need = 4 * 17 * len + correlations_bytes(slots, len, interior, relaxing);
     if let Some(free) = device.clone().free_bytes()? {
         ensure!(
             need <= free,
@@ -136,7 +157,7 @@ fn rebuild<D: Device>(
     let mut forward = GpuSolver::new(device.clone(), &sim.solver)?;
     forward.attach(&sim.sources, steps, &sim.receivers)?;
     let on_device = forward.band(&band)?;
-    room_after_forward(&device, 1, len, g.interior_len(), "")?;
+    room_after_forward(&device, 1, len, g.interior_len(), None, "")?;
     let mut records = vec![0.0f32; every * blen];
     let mut checkpoints: Vec<State> = Vec::with_capacity(segments);
     for n in 0..steps {
@@ -158,7 +179,7 @@ fn rebuild<D: Device>(
     let pressure = PressureResiduals::new(sim, &residuals);
     let back = adjoint_run(&device, &Adjoint::new(sim, residuals)?, steps)?;
     // One slot: the velocities after the step being taken back.
-    let mut c = Correlations::new(device, back, pressure, steps, 1, len, g.interior_len())?;
+    let mut c = Correlations::new(device, back, pressure, steps, 1, None)?;
     c.add_pressure(steps)?;
     let after = c.segment[0];
     for s in (0..segments).rev() {
@@ -186,7 +207,7 @@ fn rebuild<D: Device>(
     }
     // As on the CPU, the solver holds the state rebuilt before the first step.
     forward.download(&mut sim.solver)?;
-    let (sums, illumination) = c.finish()?;
+    let (sums, _, illumination) = c.finish()?;
     // On the host: the run, the checkpoints, the band's records and runs, and the sums.
     let held: usize = checkpoints.iter().map(State::memory_bytes).sum();
     let memory_bytes = sim.memory_bytes()
@@ -233,9 +254,13 @@ pub(super) fn replay<D: Device>(
     points: &[usize],
 ) -> Result<Replayed<D>> {
     ensure!(sim.solver.step == 0, "the forward run must start at rest");
-    // The CPU's replay takes it; the kernels' doesn't keep what the relaxations make of the
-    // adjoint strain yet.
-    sim.solver.refuse_attenuation("a gradient on a GPU")?;
+    // The CPU keeps more at the positions in a medium that attenuates; the kernels don't
+    // yet.
+    if !points.is_empty() {
+        sim.solver
+            .refuse_attenuation("the Hessian between nodes on a GPU")?;
+    }
+    let relaxing = relaxing(sim);
     ensure!(
         device.doubles(),
         "{} has no double precision, in which a gradient's correlations are summed: it steps \
@@ -251,7 +276,11 @@ pub(super) fn replay<D: Device>(
     let mut forward = GpuSolver::new(device.clone(), &sim.solver)?;
     forward.attach(&sim.sources, steps, &sim.receivers)?;
     let slots = every + 1;
-    room_after_forward(&device, slots, len, g.interior_len(), REBUILD_NEEDS_LESS)?;
+    let instead = match relaxing {
+        Some(_) => "",
+        None => REBUILD_NEEDS_LESS,
+    };
+    room_after_forward(&device, slots, len, g.interior_len(), relaxing, instead)?;
     let checkpoints = replay::run_forward(sim, &mut forward, every)?;
     forward.fetch(&mut sim.receivers)?;
     forward.download(&mut sim.solver)?;
@@ -259,9 +288,16 @@ pub(super) fn replay<D: Device>(
     // to the samples the solver recorded.
     let (misfit, residuals) = residuals_of(sim, adjoint_source)?;
     let pressure = PressureResiduals::new(sim, &residuals);
-    // The adjoint run, from the state Adjoint::new starts it in.
-    let back = adjoint_run(&device, &Adjoint::new(sim, residuals)?, steps)?;
-    let mut c = Correlations::new(device, back, pressure, steps, slots, len, g.interior_len())?;
+    // The adjoint run, from the state Adjoint::new starts it in. In a medium that attenuates
+    // it keeps what its relaxations make of its strain, the last pressure residuals' share
+    // in it from the start, as on the CPU.
+    let adjoint = match relaxing {
+        Some(_) => Adjoint::keeping(sim, residuals)?,
+        None => Adjoint::new(sim, residuals)?,
+    };
+    let back = adjoint_run(&device, &adjoint, steps)?;
+    drop(adjoint);
+    let mut c = Correlations::new(device, back, pressure, steps, slots, relaxing)?;
     c.add_pressure(steps)?;
     c.keeper = Keeper::new(&mut c.device, points, steps)?;
     let mut segments = Segments { forward, c };
@@ -293,12 +329,16 @@ pub(super) fn replay<D: Device>(
         }
         None => [Vec::new(), Vec::new()],
     };
-    let (sums, illumination) = c.finish()?;
+    let (sums, losses, illumination) = c.finish()?;
     // On the host: the run, the checkpoints and the sums.
     let held: usize = checkpoints.iter().map(State::memory_bytes).sum();
-    let memory_bytes = sim.memory_bytes() + held + 64 * len + 8 * illumination.len();
+    let memory_bytes =
+        sim.memory_bytes() + held + 64 * len + 40 * losses.len() + 8 * illumination.len();
     let run = Run {
-        gradient: to_nodes(&sim.solver, &sums),
+        gradient: match relaxing {
+            Some(_) => relaxed_to_nodes(&sim.solver, &sums, &losses),
+            None => to_nodes(&sim.solver, &sums),
+        },
         misfit,
         checkpoint_every: every,
         memory_bytes,
@@ -443,11 +483,17 @@ impl<D: Device> replay::Back for Segments<D> {
     }
 
     fn replay(&mut self, _: &mut Simulation, slot: usize) -> Result<()> {
+        // In a medium that attenuates under a free surface the step notes ∂z vz there, in the
+        // plane beside the slot: the same step, bit for bit.
+        self.forward
+            .note(self.c.planes.get(slot - 1).copied().unwrap_or(0));
         self.forward.step()?;
+        self.forward.note(0);
         self.c.keep_slot(&self.forward, slot)
     }
 
     fn step_back(&mut self, _: &Simulation, n: usize, before: usize) -> Result<()> {
+        self.c.noted = self.c.planes.get(before).copied().unwrap_or(0);
         let (before, after) = (self.c.segment[before], self.c.segment[before + 1]);
         replay::gradient_step(&mut self.c, &self.forward, n, before, after)
     }
@@ -472,6 +518,16 @@ pub(super) fn adjoint_run<D: Device>(
     let stress: Vec<(&PointOp, usize)> = stress.into_iter().zip(velocity.len()..).collect();
     back.attach_ops([&velocity, &stress], columns, &values, steps, &[], 0)?;
     back.args.skip = 1;
+    // In a medium that attenuates the pressure residuals enter as strains, each receiver's
+    // with the value of its column, where the stress operator is then empty; and a run that
+    // keeps what its relaxations make keeps it there from its start on.
+    let strains: Vec<(&StrainOp, usize)> = adjoint.strains().iter().zip(velocity.len()..).collect();
+    if !strains.is_empty() {
+        back.attach_strains(&strains)?;
+    }
+    if let Some(relaxed) = &adjoint.relaxed {
+        back.keep(relaxed)?;
+    }
     Ok(back)
 }
 
@@ -486,9 +542,19 @@ struct Correlations<D: Device> {
     /// Slots for the forward velocities: a replayed segment's before its first step and
     /// after each of its steps, or a rebuilt step's after it.
     segment: Vec<[u64; 3]>,
-    /// The forward strain rate and the adjoint strain.
+    /// The forward strain rate and the adjoint strain; the adjoint strain is nowhere in a
+    /// medium that attenuates, where the adjoint run keeps it as its relaxations leave it
+    /// ([`GpuSolver::keep`]).
     strain: [u64; 6],
     adjoint_strain: [u64; 6],
+    /// Whether the medium attenuates.
+    relaxing: bool,
+    /// In a medium that attenuates under a free surface, ∂z vz on the surface as each
+    /// replayed step fixed it: a plane beside each slot but the first. Else none.
+    planes: Vec<u64>,
+    /// The plane of the forward step being correlated, which the way back sets before each
+    /// step; 0 for none.
+    noted: u64,
     /// The pressure residuals, and their terms and values (by sample) on the device, if
     /// pressure was recorded.
     pressure: PressureResiduals,
@@ -501,16 +567,18 @@ struct Correlations<D: Device> {
 }
 
 impl<D: Device> Correlations<D> {
+    /// `back` the adjoint run; in a medium that attenuates (`relaxing`, with the nodes of
+    /// the free surface's plane) one that keeps its relaxed strain.
     fn new(
         mut device: Shared<D>,
         back: GpuSolver<Shared<D>>,
         pressure: PressureResiduals,
         steps: usize,
         slots: usize,
-        len: usize,
-        interior: usize,
+        relaxing: Option<usize>,
     ) -> Result<Self> {
-        let need = correlations_bytes(slots, len, interior);
+        let (len, interior) = (back.grid.padded_len(), back.grid.interior_len());
+        let need = correlations_bytes(slots, len, interior, relaxing);
         if let Some(free) = device.free_bytes()? {
             ensure!(
                 need <= free,
@@ -520,6 +588,10 @@ impl<D: Device> Correlations<D> {
                 free as f64 / (1u64 << 30) as f64
             );
         }
+        ensure!(
+            relaxing.is_some() == (back.args.keep != 0),
+            "an adjoint run keeps its relaxed strain where the medium attenuates, and only there"
+        );
         let zeros = |device: &mut Shared<D>, bytes: usize| -> Result<u64> {
             let at = device.alloc(bytes)?;
             device.upload(at, &vec![0u8; bytes])?;
@@ -533,6 +605,9 @@ impl<D: Device> Correlations<D> {
             segment: Vec::with_capacity(slots),
             strain,
             adjoint_strain: strain,
+            relaxing: relaxing.is_some(),
+            planes: Vec::new(),
+            noted: 0,
             pressure,
             pressure_args: None,
             keeper: None,
@@ -544,25 +619,39 @@ impl<D: Device> Correlations<D> {
         for a in &mut c.strain {
             *a = c.device.alloc(4 * len)?;
         }
-        for a in &mut c.adjoint_strain {
-            *a = zeros(&mut c.device, 4 * len)?;
+        if relaxing.is_none() {
+            for a in &mut c.adjoint_strain {
+                *a = zeros(&mut c.device, 4 * len)?;
+            }
         }
         for _ in 0..slots {
             let slot = [(); 3].map(|_| c.device.alloc(4 * len));
             let [x, y, z] = slot;
             c.segment.push([x?, y?, z?]);
         }
+        if let Some(surface) = relaxing.filter(|&surface| surface > 0) {
+            for _ in 1..slots {
+                c.planes.push(c.device.alloc(4 * surface)?);
+            }
+        }
         args.sums = zeros(&mut c.device, 64 * len)?;
         args.lit = zeros(&mut c.device, 8 * interior)?;
+        if relaxing.is_some() {
+            args.lost = zeros(&mut c.device, 40 * len)?;
+        }
         args.volume = c.back.grid.cell_volume();
         args.ea = c.adjoint_strain;
         c.args = args;
 
-        let base = Args {
-            e: c.adjoint_strain,
-            ..c.args
-        };
-        c.pressure_args = pressure_terms(&mut c.device, &c.pressure, base)?;
+        // In a medium that attenuates the pressure residuals are the adjoint run's own to
+        // take, as strains ([`adjoint_run`]).
+        if relaxing.is_none() {
+            let base = Args {
+                e: c.adjoint_strain,
+                ..c.args
+            };
+            c.pressure_args = pressure_terms(&mut c.device, &c.pressure, base)?;
+        }
         Ok(c)
     }
 
@@ -576,14 +665,20 @@ impl<D: Device> Correlations<D> {
         self.device.launch(Kernel::Copy, grid, [LINE, 1, 1], &args)
     }
 
-    /// The sums and the illumination.
-    fn finish(mut self) -> Result<(Sums, Vec<f64>)> {
+    /// The sums, those for 1/Q in a medium that attenuates (else none), and the
+    /// illumination.
+    fn finish(mut self) -> Result<(Sums, Losses, Vec<f64>)> {
         let mut sums: Sums = vec![[0.0; 8]; self.len];
         self.device.download(self.args.sums, bytes_mut(&mut sums))?;
+        let mut losses: Losses = vec![[0.0; 5]; if self.relaxing { self.len } else { 0 }];
+        if self.relaxing {
+            self.device
+                .download(self.args.lost, bytes_mut(&mut losses))?;
+        }
         let mut illumination = vec![0.0f64; self.interior];
         self.device
             .download(self.args.lit, bytes_mut(&mut illumination))?;
-        Ok((sums, illumination))
+        Ok((sums, losses, illumination))
     }
 }
 
@@ -592,10 +687,14 @@ impl<D: Device> Correlate for Correlations<D> {
     type Velocities<'a> = [u64; 3];
 
     fn strain_rate(&mut self, forward: &GpuSolver<Shared<D>>, after: [u64; 3]) -> Result<()> {
+        // ∂z vz on a free surface as the forward step fixed it through its memory, where
+        // the medium attenuates.
         let args = Args {
             v: after,
             e: self.strain,
             which: 0,
+            noted: self.noted,
+            note: (self.noted != 0) as i32,
             ..self.args
         };
         sweep(&mut self.device, forward, Kernel::Strain, &args)
@@ -604,6 +703,20 @@ impl<D: Device> Correlate for Correlations<D> {
     fn adjoint_step(&mut self) -> Result<Option<usize>> {
         self.back.step()?;
         Ok(self.steps.checked_sub(self.back.step))
+    }
+
+    fn relaxes(&self) -> bool {
+        self.relaxing
+    }
+
+    fn adjoint_velocities(&mut self) -> Result<Option<usize>> {
+        let n = self.steps.checked_sub(self.back.step + 1);
+        self.back.step_velocity_with(|_| Ok(()))?;
+        Ok(n)
+    }
+
+    fn adjoint_stresses(&mut self) -> Result<()> {
+        self.back.step_stress_with(|_| Ok(()))
     }
 
     fn correlate(
@@ -619,7 +732,12 @@ impl<D: Device> Correlate for Correlations<D> {
             after,
             ..self.args
         };
-        sweep(&mut self.device, &self.back, Kernel::Correlate, &args)
+        // In a medium that attenuates, against what the adjoint run has kept.
+        let kernel = match self.relaxing {
+            true => Kernel::CorrelateRelaxed,
+            false => Kernel::Correlate,
+        };
+        sweep(&mut self.device, &self.back, kernel, &args)
     }
 
     fn keep(&mut self, n: usize, _: [u64; 3], after: [u64; 3]) -> Result<()> {

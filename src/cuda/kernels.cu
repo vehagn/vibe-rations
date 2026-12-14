@@ -42,7 +42,9 @@ typedef double Wide;
 /* Everything a kernel reads, passed by value. Eight-byte members first, then an even number
  * of four-byte ones, so that it has no padding: Args in src/cuda.rs mirrors it. An OpenCL
  * kernel may take no addresses in a structure, so there the arrays are its parameters after
- * the structure, in this order (ARRAYS below), and the structure starts at volume. */
+ * the structure, in this order (ARRAYS below), and the structure starts at volume. OpenCL
+ * promises room for 1024 bytes of a kernel's parameters and no more (the structure's numbers
+ * and eight bytes an array): what can share an array does, as kept's twelve values a node. */
 typedef struct Args {
 #ifndef __OPENCL_VERSION__
     float *f[9];        /* vx vy vz sxx syy szz sxy sxz syz */
@@ -72,6 +74,14 @@ typedef struct Args {
     float *psi_q[6];    /* the mechanisms' memory of the dilatation, the xx and yy deviators and
                          * the xy, xz and yz shears: each holds every mechanism's interior
                          * nodes, one mechanism after another */
+    /* A gradient's in such a medium: */
+    float *kept;        /* what the relaxations have made of a run's strain, twelve a padded
+                         * node (solver.rs's Relaxed): of the dilatation, the xx and yy
+                         * deviators and the three shears, then each one's derivative with
+                         * respect to 1/Q */
+    float *noted;       /* dz vz as the free surface fixed it, a value a node of its plane */
+    double *lost;       /* the correlations' sums for 1/Q, five a padded node
+                         * (gradient::Losses) */
 #endif
     Wide volume;        /* a cell's volume */
     int n[3];           /* interior nodes */
@@ -94,6 +104,10 @@ typedef struct Args {
     int mechanisms;     /* relax: the relaxation mechanisms, five at most (MECHANISMS, where
                          * that is defined) */
     int negate;         /* inject: adds the values' negatives, withdrawing them (a step back) */
+    int keep;           /* keep, impulse: 1 adds what the relaxations make to kept, 2 writes
+                         * it there, a step's alone; 0 keeps nothing */
+    int note;           /* keep: writes dz vz on the free surface into noted; strain: reads it
+                         * from there */
     float sign;         /* +1 a step, -1 a step taken back; the mirrors' sign */
     float c[3][8];      /* the stencil's coefficients over the spacing along x, y, z */
     /* What steps the mechanisms (attenuation::Stepping); the last two are cubics in 1/Q,
@@ -150,7 +164,8 @@ typedef struct Args {
     GLOBAL float *loss0, GLOBAL float *loss1, GLOBAL float *loss2, GLOBAL float *loss3, \
     GLOBAL float *loss4, \
     GLOBAL float *psi_q0, GLOBAL float *psi_q1, GLOBAL float *psi_q2, GLOBAL float *psi_q3, \
-    GLOBAL float *psi_q4, GLOBAL float *psi_q5
+    GLOBAL float *psi_q4, GLOBAL float *psi_q5, \
+    GLOBAL float *kept_, GLOBAL float *noted_, GLOBAL Wide *lost_
 #define KERNEL(name) __kernel void name(Args a, ARRAYS)
 #define F(q) f##q
 #define M(q) m##q
@@ -413,60 +428,226 @@ INLINE float relaxed(float e, float s, GLOBAL float *psi, int len, const Args *a
     return out;
 }
 
-/* Adds the stress increment of a medium that attenuates (Relaxation::update): the moduli are
- * the unrelaxed ones, the shear stresses take their strain rates through the shear modulus's
- * relaxation, and the normal ones the dilatation through the bulk modulus's and the deviators
- * through the shear modulus's. Forward only, with the layers. */
+/* c0 + 2 c1 s + 3 c2 s^2: cubic's derivative with respect to s (solver.rs's slope). */
+INLINE float slope(const float *c, float s)
+{
+    return ((3.0f * c[2]) * s + 2.0f * c[1]) * s + c[0];
+}
+
+/* relaxed, keeping for a gradient what it makes (solver.rs's relax with `keep`): kept[0], the
+ * strain's sum, gains what the modulus multiplies, and kept[6] that's derivative with respect
+ * to s, k'(s) e and each mechanism's memory times a'(s)/a(s), a memory being a(s) times what a
+ * unit coefficient would have left; where a(s) is zero its share is left out. With keep 2
+ * both are this step's alone, as if they had been zero. */
+INLINE float relaxed_keeping(float e, float s, GLOBAL float *psi, int len, const Args *a,
+                             GLOBAL float *kept)
+{
+    const int alone = a->keep == 2;
+    float out = cubic(a->qk, s) * e + e;
+    float lost = slope(a->qk, s) * e + (alone ? 0.0f : kept[6]);
+    for (int m = 0; m < MECHANISMS_OF(a); m++) {
+        const float weight = cubic(a->qa + 3 * m, s);
+        const float memory = a->qb[m] * psi[m * len] + weight * e;
+        psi[m * len] = memory;
+        out += memory;
+        const float gain = weight != 0.0f ? slope(a->qa + 3 * m, s) / weight : 0.0f;
+        lost = gain * memory + lost;
+    }
+    kept[6] = lost;
+    kept[0] = (alone ? 0.0f : kept[0]) + out;
+    return out;
+}
+
+/* The stress increment of a medium that attenuates at the thread's node
+ * (Relaxation::update): the moduli are the unrelaxed ones, the shear stresses take their
+ * strain rates through the shear modulus's relaxation, and the normal ones the dilatation
+ * through the bulk modulus's and the deviators through the shear modulus's. Forward only,
+ * with the layers. R(e, s, psi, c) is strain rate c of kept's six through its relaxation, and
+ * NOTED(d) takes dz vz as the free surface fixes it. */
+#define RELAXATION(R, NOTED) \
+    NODE \
+    STRIDES \
+    DERIVATIVES_OF_VELOCITY \
+    /* The node's memory of the first mechanism in each array, and how far on the next \
+     * mechanism's is. */ \
+    const int len = a.n[0] * a.n[1] * a.n[2]; \
+    const int at = (k * a.n[1] + j) * a.n[0] + i; \
+    F(6)[r] = M(5)[r] * R(d3 + d4, LOSS(2)[r], PSI_Q(3) + at, 3) + F(6)[r]; \
+    F(7)[r] = M(6)[r] * R(d5 + d6, LOSS(3)[r], PSI_Q(4) + at, 4) + F(7)[r]; \
+    F(8)[r] = M(7)[r] * R(d7 + d8, LOSS(4)[r], PSI_Q(5) + at, 5) + F(8)[r]; \
+    \
+    const float bulk = LOSS(0)[r], shear = LOSS(1)[r]; \
+    const float two_mu = M(4)[r] - M(3)[r]; \
+    const float kappa = two_mu * THIRD + M(3)[r]; \
+    if (surface) { \
+        /* szz stays zero: with the memory as it stands, the one dz vz that leaves it so. What \
+         * each relaxation makes of a unit strain rate this step, and what its memory adds \
+         * whatever the strain rate. */ \
+        float of_bulk = 1.0f + cubic(a.qk, bulk); \
+        float of_shear = 1.0f + cubic(a.qk, shear); \
+        float kept = 0.0f, kept_zz = 0.0f; \
+        GLOBAL const float *qt = PSI_Q(0) + at, *qx = PSI_Q(1) + at, *qy = PSI_Q(2) + at; \
+        for (int m = 0; m < MECHANISMS; m++) { \
+            of_bulk += cubic(a.qa + 3 * m, bulk); \
+            of_shear += cubic(a.qa + 3 * m, shear); \
+            kept += a.qb[m] * qt[m * len]; \
+            kept_zz -= a.qb[m] * (qx[m * len] + qy[m * len]); \
+        } \
+        const float stiff = kappa * of_bulk, rigid = two_mu * of_shear; \
+        const float across = d0 + d1; \
+        const float pull = (stiff - rigid * THIRD) * across + kappa * kept + two_mu * kept_zz; \
+        const float hold = stiff + 2.0f * THIRD * rigid; \
+        d2 = hold > 0.0f ? -pull / hold : 0.0f; \
+        NOTED(d2) \
+    } \
+    const float theta = (d0 + d1) + d2; \
+    const float third = theta * THIRD; \
+    d0 -= third; \
+    d1 -= third; \
+    const float of_theta = R(theta, bulk, PSI_Q(0) + at, 0); \
+    const float of_xx = R(d0, shear, PSI_Q(1) + at, 1); \
+    const float of_yy = R(d1, shear, PSI_Q(2) + at, 2); \
+    const float pressure = kappa * of_theta; \
+    F(3)[r] += two_mu * of_xx + pressure; \
+    F(4)[r] += two_mu * of_yy + pressure; \
+    if (surface) \
+        F(5)[r] = 0.0f; \
+    else \
+        F(5)[r] += pressure - two_mu * (of_xx + of_yy);
+
+/* Adds the stress increment of a medium that attenuates (Relaxation::update). */
+#define RELAXED_ALONE(e, s, psi, c) relaxed(e, s, psi, len, &a)
+#define NOTED_NOWHERE(d)
 KERNEL(relax)
 {
-    NODE
-    STRIDES
-    DERIVATIVES_OF_VELOCITY
-    /* The node's memory of the first mechanism in each array, and how far on the next
-     * mechanism's is. */
-    const int len = a.n[0] * a.n[1] * a.n[2];
-    const int at = (k * a.n[1] + j) * a.n[0] + i;
-    F(6)[r] = M(5)[r] * relaxed(d3 + d4, LOSS(2)[r], PSI_Q(3) + at, len, &a) + F(6)[r];
-    F(7)[r] = M(6)[r] * relaxed(d5 + d6, LOSS(3)[r], PSI_Q(4) + at, len, &a) + F(7)[r];
-    F(8)[r] = M(7)[r] * relaxed(d7 + d8, LOSS(4)[r], PSI_Q(5) + at, len, &a) + F(8)[r];
+    RELAXATION(RELAXED_ALONE, NOTED_NOWHERE)
+}
 
-    const float bulk = LOSS(0)[r], shear = LOSS(1)[r];
-    const float two_mu = M(4)[r] - M(3)[r];
-    const float kappa = two_mu * THIRD + M(3)[r];
-    if (surface) {
-        /* szz stays zero: with the memory as it stands, the one dz vz that leaves it so. What
-         * each relaxation makes of a unit strain rate this step, and what its memory adds
-         * whatever the strain rate. */
-        float of_bulk = 1.0f + cubic(a.qk, bulk);
-        float of_shear = 1.0f + cubic(a.qk, shear);
-        float kept = 0.0f, kept_zz = 0.0f;
-        GLOBAL const float *qt = PSI_Q(0) + at, *qx = PSI_Q(1) + at, *qy = PSI_Q(2) + at;
-        for (int m = 0; m < MECHANISMS; m++) {
-            of_bulk += cubic(a.qa + 3 * m, bulk);
-            of_shear += cubic(a.qa + 3 * m, shear);
-            kept += a.qb[m] * qt[m * len];
-            kept_zz -= a.qb[m] * (qx[m * len] + qy[m * len]);
-        }
-        const float stiff = kappa * of_bulk, rigid = two_mu * of_shear;
-        const float across = d0 + d1;
-        const float pull = (stiff - rigid * THIRD) * across + kappa * kept + two_mu * kept_zz;
-        const float hold = stiff + 2.0f * THIRD * rigid;
-        d2 = hold > 0.0f ? -pull / hold : 0.0f;
+/* The same increment for the two runs of a gradient (Solver::step_stress_keeping): with keep,
+ * an adjoint run's, keeping what the relaxations make of its strain rates; with note, a
+ * forward run's, noting dz vz as its free surface fixed it. The stresses and the memory are
+ * relax's bit for bit. */
+#define RELAXED_KEPT(e, s, psi, c) \
+    (a.keep ? relaxed_keeping(e, s, psi, len, &a, ARRAY(kept) + (LONG)12 * r + c) \
+            : relaxed(e, s, psi, len, &a))
+#define NOTED_THERE(d) \
+    if (a.note) \
+        ARRAY(noted)[j * a.n[0] + i] = d;
+KERNEL(keep)
+{
+    RELAXATION(RELAXED_KEPT, NOTED_THERE)
+}
+
+/* What the relaxations at a node make of a strain at once (solver.rs's AtOnce): the unrelaxed
+ * bulk modulus and twice the shear modulus, times dt; what each one's relaxation makes of a
+ * unit strain, 1 + k(s) + the sum of a(s); and that's derivative with respect to 1/Q. */
+typedef struct AtOnce {
+    float kappa, two_mu;
+    float of_bulk, of_shear;
+    float lost_bulk, lost_shear;
+} AtOnce;
+
+/* Those of a node whose moduli (times dt) are lam and l2m and whose 1/Q are sb, of the bulk
+ * modulus, and ss, of the shear modulus (Solver::at_once). */
+INLINE void at_once(float lam, float l2m, float sb, float ss, const Args *a, AtOnce *o)
+{
+    const float two_mu = l2m - lam;
+    float of_bulk = 1.0f + cubic(a->qk, sb), of_shear = 1.0f + cubic(a->qk, ss);
+    float lost_bulk = slope(a->qk, sb), lost_shear = slope(a->qk, ss);
+    for (int m = 0; m < MECHANISMS_OF(a); m++) {
+        const float in_bulk = cubic(a->qa + 3 * m, sb), in_shear = cubic(a->qa + 3 * m, ss);
+        of_bulk += in_bulk;
+        of_shear += in_shear;
+        if (in_bulk != 0.0f)
+            lost_bulk += slope(a->qa + 3 * m, sb);
+        if (in_shear != 0.0f)
+            lost_shear += slope(a->qa + 3 * m, ss);
     }
-    const float theta = (d0 + d1) + d2;
+    o->two_mu = two_mu;
+    o->kappa = two_mu * THIRD + lam;
+    o->of_bulk = of_bulk;
+    o->of_shear = of_shear;
+    o->lost_bulk = lost_bulk;
+    o->lost_shear = lost_shear;
+}
+
+/* The ezz a free surface takes so that szz stays as it is, for strains across it whose sum is
+ * `across` and a change `pull` that szz would have gained besides (AtOnce::held). */
+INLINE float held(const AtOnce *o, float pull, float across)
+{
+    const float stiff = o->kappa * o->of_bulk, rigid = o->two_mu * o->of_shear;
+    const float whole = (stiff - rigid * THIRD) * across + pull;
+    const float hold = stiff + 2.0f * THIRD * rigid;
+    return hold > 0.0f ? -whole / hold : 0.0f;
+}
+
+/* Takes the strains x0, x1 and x2 (exx, eyy, ezz) at a node through its relaxations at once
+ * (Solver::take_strain): sxx, syy, szz, the first mechanism's memory qt, qx, qy and kept are
+ * the node's own; on the free surface szz is left as it is. With keep, kept gains what the
+ * stress update would have kept of them. */
+INLINE void take_strain(GLOBAL float *sxx, GLOBAL float *syy, GLOBAL float *szz,
+                        GLOBAL float *qt, GLOBAL float *qx, GLOBAL float *qy, GLOBAL float *kept,
+                        int len, float sb, float ss, float x0, float x1, float x2, int surface,
+                        const AtOnce *o, const Args *a)
+{
+    const float theta = (x0 + x1) + x2;
     const float third = theta * THIRD;
-    d0 -= third;
-    d1 -= third;
-    const float of_theta = relaxed(theta, bulk, PSI_Q(0) + at, len, &a);
-    const float of_xx = relaxed(d0, shear, PSI_Q(1) + at, len, &a);
-    const float of_yy = relaxed(d1, shear, PSI_Q(2) + at, len, &a);
-    const float pressure = kappa * of_theta;
-    F(3)[r] += two_mu * of_xx + pressure;
-    F(4)[r] += two_mu * of_yy + pressure;
-    if (surface)
-        F(5)[r] = 0.0f;
-    else
-        F(5)[r] += pressure - two_mu * (of_xx + of_yy);
+    const float dx = x0 - third, dy = x1 - third;
+    for (int m = 0; m < MECHANISMS_OF(a); m++) {
+        const float in_bulk = cubic(a->qa + 3 * m, sb), in_shear = cubic(a->qa + 3 * m, ss);
+        qt[m * len] += in_bulk * theta;
+        qx[m * len] += in_shear * dx;
+        qy[m * len] += in_shear * dy;
+    }
+    const float rt = o->of_bulk * theta, rx = o->of_shear * dx, ry = o->of_shear * dy;
+    const float pressure = o->kappa * rt;
+    *sxx += o->two_mu * rx + pressure;
+    *syy += o->two_mu * ry + pressure;
+    if (!surface)
+        *szz += pressure - o->two_mu * (rx + ry);
+    if (a->keep) {
+        kept[0] += rt;
+        kept[1] += rx;
+        kept[2] += ry;
+        kept[6] += o->lost_bulk * theta;
+        kept[7] += o->lost_shear * dx;
+        kept[8] += o->lost_shear * dy;
+    }
+}
+
+/* Adds strains to a run in a medium that attenuates, as if its last stress update's strain
+ * rates had held them (Solver::add_strain): terms from..to, one after another in one thread
+ * as inject's, each a node (term_index) with a weight for exx, eyy and ezz (three a term in
+ * term_weight) times the value of its source in row `row`; a term whose value is zero adds
+ * nothing. A pressure residual enters an adjoint run so (Adjoint's Samples::strain). On the
+ * free surface ezz is not the term's but the one that leaves szz as it is. */
+KERNEL(impulse)
+{
+    if (GID(x) != 0)
+        return;
+    const int len = a.n[0] * a.n[1] * a.n[2];
+    const int plane = a.padded[0] * a.padded[1];
+    GLOBAL const float *value = ARRAY(values) + a.row * a.sources;
+    for (int t = a.from; t < a.to; t++) {
+        const float v = value[ARRAY(term_source)[t]];
+        if (v == 0.0f)
+            continue;
+        const int p = ARRAY(term_index)[t];
+        const int k = p / plane - a.halo[2];
+        const int j = p / a.padded[0] % a.padded[1] - a.halo[1];
+        const int i = p % a.padded[0] - a.halo[0];
+        const int at = (k * a.n[1] + j) * a.n[0] + i;
+        const int surface = a.free_surface && k == 0;
+        const float sb = LOSS(0)[p], ss = LOSS(1)[p];
+        AtOnce o;
+        at_once(M(3)[p], M(4)[p], sb, ss, &a, &o);
+        GLOBAL const float *w = ARRAY(term_weight) + 3 * t;
+        const float x0 = w[0] * v, x1 = w[1] * v, x2 = w[2] * v;
+        const float zz = surface ? held(&o, 0.0f, x0 + x1) : x2;
+        take_strain(F(3) + p, F(4) + p, F(5) + p, PSI_Q(0) + at, PSI_Q(1) + at, PSI_Q(2) + at,
+                    ARRAY(kept) + (a.keep ? (LONG)12 * p : 0), len, sb, ss, x0, x1, zz, surface,
+                    &o, &a);
+    }
 }
 
 /* Damps every field inside the side layers by the sponge's factors (Solver::damp_layers). */
@@ -613,12 +794,15 @@ INLINE void strain_rates(GLOBAL const float *vx, GLOBAL const float *vy, GLOBAL 
 }
 
 /* The strain rates of the velocities v (Solver::strain_rate), written into e, or with
- * which 1 added to it (Solver::add_strain_rate). */
+ * which 1 added to it (Solver::add_strain_rate). With note, dz vz on the free surface is the
+ * one noted there, which a step in a medium that attenuates fixed through its memory. */
 KERNEL(strain)
 {
     NODE
     float d[6];
     strain_rates(V(0), V(1), V(2), r, k, &a, d);
+    if (a.note && a.free_surface && k == 0)
+        d[2] = ARRAY(noted)[j * a.n[0] + i];
     if (a.which) {
         E(0)[r] += d[0];
         E(1)[r] += d[1];
@@ -732,6 +916,47 @@ KERNEL(correlate_at)
         ea[q] = kept[3 + q];
     correlate_terms(ARRAY(sums) + (LONG)8 * t, a.volume, a.free_surface && k == 0, ea, e, v,
                     change);
+}
+
+/* correlate in a medium that attenuates (gradient::correlate_relaxed): kept is what the
+ * adjoint run's relaxations have made of its strain, and its derivative with respect to each
+ * 1/Q, and e the forward step's plain strain rates, dz vz on a free surface the one the step
+ * fixed there. The normal strains come apart as the update takes them: the dilatations for
+ * the bulk modulus (sums' fifth), the deviators for twice the shear modulus (its fourth), the
+ * same on a free surface. The derivatives' terms go into lost: the bulk modulus's, the
+ * deviators', the three shears'. */
+KERNEL(correlate_relaxed)
+{
+    NODE
+    const int surface = a.free_surface && k == 0;
+    const double w_normal = a.volume * (surface ? 0.5 : 1.0);
+    const double w_xy = w_normal, w_xz = a.volume, w_yz = a.volume;
+    const double exx = E(0)[r], eyy = E(1)[r], ezz = E(2)[r];
+    const double exy = E(3)[r], exz = E(4)[r], eyz = E(5)[r];
+    const double theta = exx + eyy + ezz;
+    GLOBAL const float *kept = ARRAY(kept) + (LONG)12 * r;
+    GLOBAL Wide *sum = ARRAY(sums) + (LONG)8 * r;
+    GLOBAL Wide *lost = ARRAY(lost) + (LONG)5 * r;
+    sum[3] += -w_normal * ((double)kept[1] * (exx - ezz) + (double)kept[2] * (eyy - ezz));
+    sum[4] += -w_normal * (double)kept[0] * theta;
+    sum[5] += -w_xy * (double)kept[3] * exy;
+    sum[6] += -w_xz * (double)kept[4] * exz;
+    sum[7] += -w_yz * (double)kept[5] * eyz;
+    lost[0] += -w_normal * (double)kept[6] * theta;
+    lost[1] += -w_normal * ((double)kept[7] * (exx - ezz) + (double)kept[8] * (eyy - ezz));
+    lost[2] += -w_xy * (double)kept[9] * exy;
+    lost[3] += -w_xz * (double)kept[10] * exz;
+    lost[4] += -w_yz * (double)kept[11] * eyz;
+    sum[0] += (double)F(0)[r] * (double)(AFTER(0)[r] - BEFORE(0)[r]);
+    sum[1] += (double)F(1)[r] * (double)(AFTER(1)[r] - BEFORE(1)[r]);
+    sum[2] += (double)F(2)[r] * (double)(AFTER(2)[r] - BEFORE(2)[r]);
+    const double x0 = AFTER(0)[r];
+    double energy = x0 * x0;
+    const double x1 = AFTER(1)[r];
+    energy = energy + x1 * x1;
+    const double x2 = AFTER(2)[r];
+    energy = energy + x2 * x2;
+    ARRAY(lit)[((LONG)k * a.n[1] + j) * a.n[0] + i] += energy;
 }
 #endif
 
