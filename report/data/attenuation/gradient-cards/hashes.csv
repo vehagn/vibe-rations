@@ -1,0 +1,15 @@
+run,file,cpu,cuda,opencl,identical
+attenuating,grad_rho.npy,a3cfb45bcab23177,a3cfb45bcab23177,a3cfb45bcab23177,yes
+attenuating,grad_vp.npy,50e08298830d16c0,50e08298830d16c0,50e08298830d16c0,yes
+attenuating,grad_vs.npy,75de03696c1a1ccf,75de03696c1a1ccf,75de03696c1a1ccf,yes
+attenuating,time.npy,90bf90ede87110d9,90bf90ede87110d9,90bf90ede87110d9,yes
+attenuating,vx.npy,59032bc611b263c2,59032bc611b263c2,59032bc611b263c2,yes
+attenuating,vy.npy,e6ad09b3f8961047,e6ad09b3f8961047,e6ad09b3f8961047,yes
+attenuating,vz.npy,20901481b3f9d9e3,20901481b3f9d9e3,20901481b3f9d9e3,yes
+elastic,grad_rho.npy,d0ef4f520fa09adf,d0ef4f520fa09adf,d0ef4f520fa09adf,yes
+elastic,grad_vp.npy,f84973e7b9a97997,f84973e7b9a97997,f84973e7b9a97997,yes
+elastic,grad_vs.npy,353b0fbcca28d258,353b0fbcca28d258,353b0fbcca28d258,yes
+elastic,time.npy,90bf90ede87110d9,90bf90ede87110d9,90bf90ede87110d9,yes
+elastic,vx.npy,b722d6d8162082de,b722d6d8162082de,b722d6d8162082de,yes
+elastic,vy.npy,bd16768ab6aa3ac9,bd16768ab6aa3ac9,bd16768ab6aa3ac9,yes
+elastic,vz.npy,d4a90175a3fa79e9,d4a90175a3fa79e9,d4a90175a3fa79e9,yes

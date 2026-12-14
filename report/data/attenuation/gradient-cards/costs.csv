@@ -1,0 +1,7 @@
+run,route,mechanisms,checkpoint_every,seconds,gib
+elastic,cpu,0,51,70.6778,4.00886
+elastic,cuda,0,51,17.1216,1.93239
+elastic,opencl,0,51,15.0012,1.93239
+attenuating,cpu,3,88,102.604,5.71183
+attenuating,cuda,3,88,29.259,3.27931
+attenuating,opencl,3,88,27.5874,3.27931
