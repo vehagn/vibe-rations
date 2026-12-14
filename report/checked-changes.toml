@@ -157,3 +157,31 @@ what = """PR 44: tiny_http's source and checksum lines gone, as it now comes fro
 same version, 0.12.0). Nothing else changed."""
 checked = """With the src entry of the same commit: the same fourteen quick experiments, the same \
 day, the same result."""
+
+[[change]]
+path = "src"
+before = "b87f8c0a688641f57486ac73ef3b643fa5fc30da"
+after = "2dd6ff1c02f0bbae3892d1dbb3107bf6712bd609"
+commit = "1dd2a4da90486011a033ec65adc7a1cfa9093adc"
+what = """Gradients and the Hessian in a medium that attenuates: the adjoint run, the gradients, an \
+inversion, the Born run, the Hessian's products and the Hessian between nodes take a model \
+with `qp` or `qs`, on the CPU and through the GPU's kernels (eight kernels more, the worker \
+protocol's version 4, the plans of those runs with Q). A model without quality factors takes \
+the branches it took, in the order it took them: the steps back with Q are branches of \
+their own in src/replay.rs, and a kernel that gained a case for Q takes it only where the \
+run has a mechanism. Where Q is set, a survey's shots now share one band and reference \
+frequency, which changes `run --shots` for shots with different wavelets in such a model \
+alone."""
+checked = """On 14 Dec 2026 in the cloud container, the fourteen quick experiments that run the \
+solver (large/memory, numerics/stencils, reproducibility/determinism, theory/contributions, \
+theory/wavefields, usage/explosion, usage/plane, verification/energy, \
+verification/full-space, verification/line-sources, verification/stability, \
+attenuation/full-space, attenuation/plane-waves, benchmarks/loh1-limit) were run at \
+1dd2a4d: every file was the committed one byte for byte apart from provenance.json and the \
+line of usage/explosion/memory.txt that gives the machine's free memory. \
+verification/identities, whose tests changed, was rerun at d47757b and committed: its \
+tables and its elastic values were the committed ones byte for byte. The whole test suite \
+passed at ea0bb5b, the last commit that changed src; its device tests compare the elastic \
+gradient, inversion and Hessian on the kernels with the CPU's, bit for bit. \
+verification/gpu and attenuation/cards, which run on a card, are rerun on a GTX 1080 \
+instead, since the card tests now take models that attenuate."""
