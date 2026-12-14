@@ -1563,19 +1563,78 @@ fn long_offset_by_region() {
 /// Where `tomography_start` reads the 1 km start's own traces: `vibe-rations run --shots
 /// --out out/marmousi2/long-offset-1km-shots examples/marmousi2/long-offset-1km.toml`.
 const START_SHOTS: &str = "out/marmousi2/long-offset-1km-shots";
-/// A receiver's first arrival sets in where the envelope of vx and vz together first reaches
-/// this fraction of its largest, or `NOISE_MARGIN` times the numerical noise of its first
-/// `QUIET_SECONDS`, whichever is higher, in the observed traces and a start's alike. Low, so
-/// that the pick stays on the first arrival where later ones (the seafloor's slow waves) are
-/// a thousand times louder: the data are free of noise. The time compared is the envelope's
-/// first peak after that, not the onset: an onset moves with the arrival's amplitude (a
-/// weaker first arrival in the observed traces crosses the level later in its rise), which
-/// biased the onsets' Δt by +0.06 to +0.29 s against the 250 m start's eikonal times.
-const PICK_FRACTION: f64 = 1e-3;
-const NOISE_MARGIN: f64 = 30.0;
-/// The first arrival's peak is the envelope's largest within this either side, s (a quarter of
-/// the wavelet's period: a ripple on the rise is no peak).
+/// How a receiver's first arrival is picked, in the observed traces and a start's alike:
+/// where the envelope of vx and vz together first reaches `fraction` of its largest, or
+/// `margin` times the numerical noise of its first `QUIET_SECONDS`, whichever is higher; and
+/// whether the times compared are those onsets or the envelope's first peak after each (the
+/// largest within `PEAK_WIDTH` either side).
+#[derive(Clone, Copy, Debug)]
+struct Picks {
+    fraction: f64,
+    margin: f64,
+    peaks: bool,
+}
+
+/// The picks `tomography_check` compares every start by, the third version's: low, so that
+/// the pick stays on the first arrival where later ones (the seafloor's slow waves) are a
+/// thousand times louder (the data are free of noise), and peaks, since an onset moves with
+/// the arrival's amplitude (a weaker first arrival in the observed traces crosses the level
+/// later in its rise), which biased the second version's Δt by +0.06 to +0.29 s against the
+/// 250 m start's eikonal times.
+const CHECK_PICKS: Picks = Picks {
+    fraction: 1e-3,
+    margin: 30.0,
+    peaks: true,
+};
+/// A peak is the envelope's largest within this either side, s (a quarter of the wavelet's
+/// period: a ripple on the rise is no peak).
 const PEAK_WIDTH: f64 = 0.2;
+
+/// One version of the tomography: its picks, and at most `steps` Gauss–Newton steps, none
+/// changing a node's slowness by more than `largest_step`, each tried at that and at up to
+/// `halvings` halvings of it.
+#[derive(Clone, Copy, Debug)]
+struct Tomography {
+    picks: Picks,
+    steps: usize,
+    largest_step: f64,
+    halvings: i32,
+}
+
+/// The versions tried on 2026-12-13, in order (`TOMOGRAPHY_VERSION=1`, `2` or `3`): onsets at
+/// 1e-2 of the envelope's largest in six steps of at most 10%; onsets at 1e-3 or above the
+/// noise in twenty of at most 25%; the same picks' peaks likewise. `tomography_check` chose the
+/// first (`CHOSEN`), from the data alone, before any inversion ran from it.
+const TOMOGRAPHIES: [Tomography; 3] = [
+    Tomography {
+        picks: Picks {
+            fraction: 1e-2,
+            margin: 0.0,
+            peaks: false,
+        },
+        steps: 6,
+        largest_step: 0.1,
+        halvings: 2,
+    },
+    Tomography {
+        picks: Picks {
+            fraction: 1e-3,
+            margin: 30.0,
+            peaks: false,
+        },
+        steps: 20,
+        largest_step: 0.25,
+        halvings: 3,
+    },
+    Tomography {
+        picks: CHECK_PICKS,
+        steps: 20,
+        largest_step: 0.25,
+        halvings: 3,
+    },
+];
+/// The version `long-offset-1km-tomo.toml` starts from (1 to 3).
+const CHOSEN: usize = 1;
 /// No wave reaches a receiver this early: the water's direct wave takes 0.28 s to the
 /// nearest, and the wavelet, delayed 1 s, is at 1e-3 of its peak 0.86 s before it.
 const QUIET_SECONDS: f64 = 0.1;
@@ -1587,19 +1646,22 @@ const FROM_THE_MEDIAN: f64 = 0.1;
 const REFINE: usize = 2;
 /// The slowness update's Gaussian smoothing, standard deviations along x and z (m).
 const TOMOGRAPHY_SMOOTHING: [f64; 2] = [500.0, 250.0];
-/// Gauss–Newton steps, each of so many CGLS iterations, none changing a node's slowness by
-/// more than `LARGEST_STEP`.
-const TOMOGRAPHY_STEPS: usize = 20;
+/// CGLS iterations in each Gauss–Newton step.
 const CG_ITERATIONS: usize = 20;
-const LARGEST_STEP: f64 = 0.25;
 /// Half the 1.2 Hz Ricker's dominant period: a first arrival further off than this is fitted
 /// a cycle off by L2.
 const HALF_PERIOD: f64 = 0.42;
 
-/// For every shot and receiver of `cfg`, the first arrival's peak in the observed traces less
-/// that in `synthetic`'s (`run --shots` of a start): None where either pick fails, where |Δt| is
-/// `LARGEST_SHIFT` or more, or where it is `FROM_THE_MEDIAN` or more from its neighbours'.
-fn first_break_shifts(cfg: &Config, observed: &Path, synthetic: &Path) -> Vec<Vec<Option<f64>>> {
+/// For every shot and receiver of `cfg`, the first arrival's time in the observed traces less
+/// that in `synthetic`'s (`run --shots` of a start), as `picks` picks them: None where either
+/// pick fails, where |Δt| is `LARGEST_SHIFT` or more, or where it is `FROM_THE_MEDIAN` or more
+/// from its neighbours'.
+fn first_break_shifts(
+    cfg: &Config,
+    observed: &Path,
+    synthetic: &Path,
+    picks: Picks,
+) -> Vec<Vec<Option<f64>>> {
     use rayon::prelude::*;
     use tomography::first_arrival;
     use vibe_rations::config::shot_dir;
@@ -1619,19 +1681,24 @@ fn first_break_shifts(cfg: &Config, observed: &Path, synthetic: &Path) -> Vec<Ve
             let fft = Fft::at_least(2 * samples);
             let pick = |d: &Observed, r: usize| {
                 let c = |k: usize| &d.traces[k][r * samples..(r + 1) * samples];
-                first_arrival(
+                let arrival = first_arrival(
                     &[c(0), c(1)],
                     interval,
-                    PICK_FRACTION,
+                    picks.fraction,
                     quiet,
-                    NOISE_MARGIN,
+                    picks.margin,
                     width,
                     &fft,
-                )
+                )?;
+                if picks.peaks {
+                    arrival.peak
+                } else {
+                    Some(arrival.onset)
+                }
             };
             let raw: Vec<Option<f64>> = (0..receivers)
                 .into_par_iter()
-                .map(|r| Some(pick(&o, r)?.peak - pick(&y, r)?.peak))
+                .map(|r| Some(pick(&o, r)? - pick(&y, r)?))
                 .map(|d| d.filter(|d| d.abs() < LARGEST_SHIFT))
                 .collect();
             (0..raw.len())
@@ -1732,15 +1799,17 @@ fn by_offset(
 /// `long_offset_by_region` scores the inversions. `tomography_check` then says, from the
 /// data alone, how far the new start's first arrivals are from the observed.
 ///
-/// First version (2026-12-13, picks at 1e-2 of the envelope's peak, six steps of at most 10%):
-/// the rms Δt from 0.336 to 0.155 s, vp's error in the 500–1000 m under the seafloor to 0.37
-/// of the 1 km start's, 0.92 at 1–1.5 km, 1.05 at 1.5–2.5 km; its picks beyond 4 km were
-/// 0.21–0.42 s (rms) from the truth's eikonal, with a fifth to half dropped by the median.
-/// Second (picks at 1e-3 or above the noise, twenty steps of at most 25%): the rms Δt from
-/// 0.413 to 0.206 s in ten steps, vp's error under the seafloor 0.53 and 0.77, 1.02 at
-/// 1–1.5 km, 1.30 at 1.5–2.5 km; its onsets lagged both oracles by +0.06 to +0.29 s, an
-/// onset's bias towards weaker arrivals, so the third compares the envelope's first peaks.
-/// Which version starts the inversion is `tomography_check`'s choice, from the data alone.
+/// `TOMOGRAPHY_VERSION` picks one of `TOMOGRAPHIES` (`CHOSEN` by default); each writes the same
+/// directory. On gauss (2026-12-13), against the 1 km start, by depth under the seafloor's
+/// 500–750, 750–1000, 1000–1500 and 1500–2500 m, vp's error ratio over the whole section:
+/// the first (the rms Δt from 0.336 to 0.155 s in six steps) 0.37, 0.39, 0.92, 1.05; the
+/// second (0.413 to 0.206 s in ten) 0.53, 0.77, 1.02, 1.30; the third (0.261 to 0.129 s in
+/// eleven) 0.69, 0.59, 0.65, 1.10. `tomography_check`, by the third's picks, found the
+/// first arrivals of 794 traces of 5,769 half a period or more off from the 1 km start, 181
+/// from the first version, 868 from the second and 435 from the third (rms 0.261, 0.182,
+/// 0.268 and 0.218 s), and 53 from the 250 m start: so the first starts the inversion. The
+/// third fits its own picks best and the data's waveforms worse: its rays' times moved by
+/// +0.38 s at 6–8 km offset, its traces' first peaks by about 0.6 s.
 #[test]
 #[ignore = "a study: `just marmousi2-study tomography_start` (minutes, after `run --shots` of the 1 km start)"]
 fn tomography_start() {
@@ -1780,7 +1849,17 @@ fn tomography_start() {
     let (vp0, vs0) = (section(&start.vp), section(&start.vs));
     let (sources, receivers) = section_survey(&cfg);
     let inversion = cfg.inversion.as_ref().unwrap();
-    let shifts = first_break_shifts(&cfg, &base.join(&inversion.observed), &shots);
+    let version: usize = std::env::var("TOMOGRAPHY_VERSION")
+        .map(|v| v.parse().unwrap())
+        .unwrap_or(CHOSEN);
+    let settings = TOMOGRAPHIES[version - 1];
+    println!("version {version}: {settings:?}");
+    let shifts = first_break_shifts(
+        &cfg,
+        &base.join(&inversion.observed),
+        &shots,
+        settings.picks,
+    );
 
     let slowness = |v: &[f64]| v.iter().map(|v| 1.0 / v).collect::<Vec<_>>();
     let shoot_all = |s: &[f64]| -> Vec<Shot> {
@@ -1852,16 +1931,16 @@ fn tomography_start() {
     let mut s = s0.clone();
     let (mut rms, mut rays, mut r) = residuals(&at_start);
     println!("the start: rms {rms:.4} s over {} picks", r.len());
-    for k in 0..TOMOGRAPHY_STEPS {
+    for k in 0..settings.steps {
         let ds = step(&rays, &smoothing, &r, 0.0, CG_ITERATIONS);
         let largest = ds
             .iter()
             .zip(&s)
             .map(|(d, s)| (d / s).abs())
             .fold(0.0, f64::max);
-        let cap = (LARGEST_STEP / largest).min(1.0);
+        let cap = (settings.largest_step / largest).min(1.0);
         let mut accepted = false;
-        for scale in [1.0, 0.5, 0.25, 0.125] {
+        for scale in (0..=settings.halvings).map(|h| 0.5f64.powi(h)) {
             let mut trial: Vec<f64> = s
                 .iter()
                 .zip(&ds)
@@ -1957,7 +2036,7 @@ fn tomography_check() {
         println!("no out/marmousi2/*-shots: nothing checked");
     }
     for dir in dirs {
-        let shifts = first_break_shifts(&cfg, &observed, &dir);
+        let shifts = first_break_shifts(&cfg, &observed, &dir, CHECK_PICKS);
         by_offset(
             &format!("Δt against {}", dir.display()),
             &sources,
