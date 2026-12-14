@@ -1,8 +1,9 @@
 % A medium that attenuates: the rheology and how the solver steps it, the checks against
 % closed forms, the test LOH.3 against two references, what the medium costs on the CPU and
-% on a GPU, and what is not there yet. Numbers come from the experiments of
-% report/experiments/attenuation/ and, where a number was measured once, from the research
-% log's entry of 2026-12-09.
+% on a GPU, its gradients and Hessian, and what is not there yet. Numbers come from the
+% experiments of report/experiments/attenuation/, from verification/identities for the
+% checks with Q (its keys that end in _with_q) and, where a number was measured once, from
+% the research log's entries of 2026-12-09 and 2026-12-14.
 
 % A value of attenuation/<experiment>/<key> to #1 significant figures (two unless given),
 % plain and in per cent; to one decimal and to two; and as it stands.
@@ -31,12 +32,14 @@
 \IfFileExists{\data/attenuation/loh3-axitra/misfits.csv}{\attlohtrue}{\attlohfalse}
 \newif\ifattcards
 \IfFileExists{\data/attenuation/cards/speeds.csv}{\attcardstrue}{\attcardsfalse}
+\newif\ifattgradcards
+\IfFileExists{\data/attenuation/gradient-cards/costs.csv}{\attgradcardstrue}{\attgradcardsfalse}
 
 \section{A medium that attenuates}
 \label{sec:attenuation}
 
 Rock takes energy from a wave that passes through it, and the elastic medium of
-\cref{sec:theory} does not. This section adds that loss to the solver's forward runs, as a
+\cref{sec:theory} does not. This section adds that loss to the solver, as a
 quality factor $Q$ for P waves and one for S waves at every node. In a full space with
 $Q_p = \atti{full-space/qp}$ and $Q_s = \atti{full-space/qs}$, the solver matches the
 closed forms to within \attpct{full-space/explosion_percent_most} for an explosion and
@@ -50,11 +53,15 @@ LOH.3 is the layer over a half-space of \cref{sec:benchmarks:loh1} with attenuat
 with Axitra. The medium costs a run \attdd{cards/cpu_times} times the time on the CPU and
 \attdd{cards/cuda_times} times on a GPU, where the results are the CPU's bit for bit.
 
+An inversion can use the medium too. With the quality factors held, the gradient agrees
+with finite differences to \vsci{identities/gradient_with_q}, and the Hessian product to
+\vsci{identities/hessian_with_q}. Without attenuation the same checks give
+\vsci{identities/gradient} and \vsci{identities/hessian}.
+
 We first describe the medium and how the solver steps it. Next, we compare runs with closed
-forms and with the two references of LOH.3. Lastly, we measure what the medium costs, and
-list what is not there yet. Note that only forward runs attenuate. Gradients, Hessian
-products, and inversions refuse a model with a quality factor, and
-\cref{sec:attenuation:limits} says why.
+forms and with the two references of LOH.3. We then measure what the medium costs, and
+repeat the checks of \cref{sec:inversion-checks} for its gradients and its Hessian. Lastly,
+we list what is not there yet.
 
 \subsection{The medium}
 \label{sec:attenuation:medium}
@@ -755,26 +762,140 @@ times on the GPU. Each further mechanism adds six arrays on the interior.
   \code{attenuation/cards}, run on the host of a machine with a GPU}
 \fi
 
+\subsection{Gradients and the Hessian}
+\label{sec:attenuation:gradients}
+
+The adjoint run, the gradients, the Born run, and the Hessian take a medium that
+attenuates, and each passes its elastic check about as closely.
+\Cref{tab:attenuation:derivatives} sets the checks of \cref{sec:inversion-checks:adjoint}
+beside the same checks in models whose layers and sphere each have a $Q_p$ and a $Q_s$ of
+their own. The quality factors are held, and the unknowns are still $\vp$, $\vs$, and $\rho$
+at the reference frequency.
+
+\begin{table}[htb]
+\centering\small
+\caption{The checks of \cref{sec:inversion-checks:adjoint} with and without attenuation.
+  Each number is the largest relative difference over the check's cases, of which the
+  elastic checks have more. \source{verification/identities}}
+\label{tab:attenuation:derivatives}
+\begin{tabular}{@{}lll@{}}
+\toprule
+Check & With $Q$ & Without \\
+\midrule
+The adjoint run as a transpose & \vsci{identities/dot_product_with_q} &
+  \vsci{identities/dot_product} \\
+The gradient against finite differences & \vsci{identities/gradient_with_q} &
+  \vsci{identities/gradient} \\
+The Born run against finite differences & \vsci{identities/born_with_q} &
+  \vsci{identities/born} \\
+The gradient as the Born run's transpose & \vsci{identities/born_transpose_with_q} &
+  \vsci{identities/born_transpose} \\
+The Hessian product against finite differences & \vsci{identities/hessian_with_q} &
+  \vsci{identities/hessian} \\
+The Hessian between nodes against the products & \vsci{identities/hessian_block_with_q} &
+  \vsci{identities/hessian_block} \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\paragraph{The adjoint run.} The adjoint of a step whose moduli relax is the same step,
+taken on the residuals with its memory variables at rest. This holds because a relaxation
+acts on a strain rate before its modulus multiplies it, so the two commute
+(\cref{sec:attenuation:step}). A pressure residual must then enter as a strain which the
+relaxations take. Entered as a stress, it passes the unrelaxed modulus alone, and the
+dot-product test fails, as the research log records.
+
+\paragraph{The gradient.} The filter moves to the adjoint side. A forward strain rate
+through a relaxation, summed against the adjoint strain, equals the plain strain rate
+summed against what the adjoint run's own relaxations have made of its strain. The adjoint
+run keeps that as it steps. The way back therefore needs none of the forward run's memory
+variables, and the forward field is replayed from checkpoints, which hold them.
+\citet{fichtner2014} give the continuous form of such an adjoint and its kernels.
+
+The chain rule has more in it than the elastic one. The model's speeds are those at the
+reference frequency, whereas the step multiplies by the unrelaxed moduli. With $Q_p$ held,
+the bulk modulus's own quality factor follows $\vp$ and $\vs$, so the unrelaxed bulk modulus
+and its $1/Q$ both move with the model. Under a free surface, $\sigma_{zz} = 0$ fixes
+$\partial_z v_z$ through the memory variables, so the forward step notes the value it used
+for the gradient to read.
+
+An inversion steps every shot in one medium, with the band and the reference frequency of
+the whole survey. Its gradient with $Q$ agrees with finite differences to
+\vsci{identities/inversion_gradient_with_q}.
+
+\paragraph{The Born run and the Hessian.} The Born run scatters what the forward step's
+relaxations made of its strain rates, with a second source where $1/Q$ moves with the
+model. The Hessian between nodes gains a term which has no elastic counterpart. The
+gradient's sums themselves change with the model, through $1/Q$ of the relaxations which
+the adjoint strain went through.
+
+\paragraph{On a GPU.} The kernels of \cref{sec:inversion-checks:gpu} take the medium for
+each of these, and give the CPU's results bit for bit where a CPU runs them. We have run
+them that way as C on the host and through OpenCL on a CPU's driver. The GPUs themselves
+have not run them yet.
+
+\paragraph{What a gradient costs.}
+\ifattgradcards
+A gradient with three mechanisms takes \attdd{gradient-cards/cpu_times} times the elastic
+gradient's time on the CPU, and \attdd{gradient-cards/cuda_times} times on a GPU.
+\Cref{tab:attenuation:gradient-cards} lists the tutorial's gradient of
+\cref{sec:usage:gradient}, made as it is and with $Q_p = 80$ and $Q_s = 40$ in both of its
+models. The observed traces of each gradient come from its own true model.
+
+The files which the three routes write are \val{attenuation/gradient-cards/identical} for
+each gradient, byte for byte. That is \atti{gradient-cards/arrays} arrays, namely the
+traces and the gradient for $\vp$, $\vs$, and $\rho$ of both. The GPU makes the gradient
+with $Q$ \attd{gradient-cards/cuda_over_cpu} times faster than the CPU does.
+
+The memory is \attdd{gradient-cards/cpu_memory_times} times the elastic gradient's on the
+CPU and \attdd{gradient-cards/cuda_memory_times} times on the GPU. A checkpoint holds the
+memory variables as well, so the checkpoints lie further apart. They are
+\atti{gradient-cards/attenuating_checkpoint_every} steps apart with $Q$ and
+\atti{gradient-cards/elastic_checkpoint_every} without.
+
+\begin{table}[htb]
+  \centering\small
+  \pgfplotstabletypeset[
+    columns={run,route,mechanisms,checkpoint_every,seconds,gib},
+    columns/run/.style={att text, column name={Gradient},
+      string replace={elastic}{Elastic}, string replace={attenuating}{With $Q$}},
+    columns/route/.style={att text, column name={Route},
+      string replace={cpu}{CPU}, string replace={cuda}{GPU, CUDA},
+      string replace={opencl}{GPU, OpenCL}},
+    columns/mechanisms/.style={column name={$L$}},
+    columns/checkpoint_every/.style={column name={Checkpoints}},
+    columns/seconds/.style={column name={Time (s)}, att fixed=1},
+    columns/gib/.style={column name={Memory (GiB)}, att fixed=2},
+    every row no 2/.style={after row=\addlinespace},
+  ]{\data/attenuation/gradient-cards/costs.csv}
+  \caption{The tutorial's gradient without attenuation and with it, made by the CPU and by
+    a GPU through CUDA and through OpenCL. $L$ is the number of mechanisms, and
+    \emph{Checkpoints} the number of steps between two of them. \emph{Time} is the whole
+    gradient's, with a GPU's opening. \emph{Memory} is what the run held on the host for
+    the CPU, and what the plan counts on the device for the GPU.
+    \source{attenuation/gradient-cards}}
+  \label{tab:attenuation:gradient-cards}
+\end{table}
+\else
+\pending{what a gradient with $Q$ costs on the CPU and on a GPU, which needs the data of
+  the experiment \code{attenuation/gradient-cards}, run on a machine with a GPU}
+\fi
+
 \subsection{What is not there}
 \label{sec:attenuation:limits}
 
-Only forward runs attenuate. The adjoint run, gradients, the Born run, the Hessian's
-products, and inversions refuse a model with a quality factor, on the CPU and on a GPU.
-A refusal is safer than a gradient of the elastic medium under another name.
+The quality factors are known and held. Inverting for $Q$ itself needs unknowns for $1/Q_p$
+and $1/Q_s$, with their bounds and scaling. The gradient already makes the sums which
+their kernels need \citep{fichtner2014}, though nothing uses them as a gradient yet.
 
-An adjoint run needs the forward field in reverse order. \Cref{sec:numerics:reverse}
-rebuilds it by stepping the forward run backwards, which a medium that attenuates does not
-allow. A step back would grow the memory as $e^{\omega_l t}$, and \citet{komatitsch2016}
-show that undoing the decay is unstable. A gradient with $Q$ must therefore replay the
-forward run from checkpoints, with the memory variables in each checkpoint.
+A gradient with $Q$ replays the forward run from checkpoints only.
+\Cref{sec:numerics:reverse} rebuilds the forward field by stepping the run backwards, which
+a medium that attenuates does not allow. A step back would grow the memory as
+$e^{\omega_l t}$, and \citet{komatitsch2016} show that undoing the decay is unstable. The
+rebuilt gradients therefore refuse a model with a quality factor.
 
-The step is prepared for this. Each relaxation acts on a strain rate before its modulus
-multiplies it, so the two commute. In a 1D prototype this made the adjoint the same step
-run backwards to round-off, as the research log records. The 3D adjoint with memory and
-its tests are not written yet.
-
-Three more things are missing. The quality factors are known and fixed, and inverting for
-$Q$ itself would need its own kernels \citep{fichtner2014}. The web page's form does not
-offer the quality factors either. Lastly, no run of this section has water, a sphere, or a
-model file with a quality factor. The gate tests those in smaller ways, namely in the
-model's unit tests and in a long run of water over soft sediments which must drain.
+Four more things are missing. No inversion in this report uses the medium, and we have not
+measured what a gradient with $Q$ costs beside an elastic one. The GPUs have not run the
+gradients or the Hessian with $Q$. The web page's form does not offer the quality factors.
+Lastly, no forward run of this section has water, a sphere, or a model file with a quality
+factor, though the checks of \cref{tab:attenuation:derivatives} have the first two.

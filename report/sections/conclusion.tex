@@ -91,8 +91,11 @@ a full space with $Q$ the solver's misfit stays at
 (\cref{sec:attenuation:closed-forms}). The two references of LOH.3 differ by
 \valqty[round-mode=places,round-precision=1]{attenuation/loh3-axitra/file_em_mean}{\percent}
 in their envelopes, though. That is more than the solver differs from the nearer one, and we have
-not settled which is right (\cref{sec:attenuation:loh3}). An inversion also cannot use the
-medium yet, since only forward runs attenuate (\cref{sec:attenuation:limits}).
+not settled which is right (\cref{sec:attenuation:loh3}).
+
+With the quality factors held, the gradients and the Hessian of that medium pass the
+elastic checks (\cref{sec:attenuation:gradients}). No inversion in this report uses the
+medium yet, though, and $Q$ itself is not an unknown (\cref{sec:attenuation:limits}).
 
 The comparison with published work is narrower than we would like. LOH.1 and LOH.3 are its
 only tests with an independent reference, and the solver's traces for LOH.1 tend to a limit
@@ -117,5 +120,5 @@ dips nor that of a fluid over a solid. The solver models neither anisotropy nor
 topography, so the report says nothing about them.
 
 What remains follows from these caveats. It is the free surface, LOH.1's error of first
-order, gradients in a medium that attenuates, Marmousi2 on a hard seabed, and the Hessian on
+order, $Q$ as an unknown, Marmousi2 on a hard seabed, and the Hessian on
 more surveys and larger models.
