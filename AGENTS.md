@@ -73,13 +73,19 @@ src/
   main.rs        the CLI: run [--remote | --shots | --gpu[=cuda|opencl] | --slabs N] [--fma] | plan | check | memory | gradient [--gpu] | invert [--gpu [--cpu]] [--worker CMD] | worker [--gpu] | extrude | serve | remote; gpus (hidden: how serve asks a driver)
   cli.rs         its arguments (clap's Cli), in the library so the page's commands are
                  checked against the real parser
-  adjoint.rs     the adjoint run: residuals back through the forward solver, reversed
+  adjoint.rs     the adjoint run: residuals back through the forward solver, reversed; in a
+                 medium that attenuates it keeps what its relaxations make of its strain
+                 (`Adjoint::keeping`)
   attenuation.rs a visco-elastic medium's relaxation mechanisms: their frequencies, weights
                  as a cubic in 1/Q, the unrelaxed moduli, the step's coefficients, the
-                 frequency a step's moduli are those of
-  born.rs        the Born run beside the forward one: the traces' change for a model change, J δm
+                 frequency a step's moduli are those of; how the unrelaxed moduli and 1/Q
+                 move with the model's (`sensitivity`, `curvature`)
+  born.rs        the Born run beside the forward one: the traces' change for a model change,
+                 J δm; with Q, from what the forward step's relaxations made
   gradient.rs    misfit gradients for ρ, λ, μ (and vp, vs): checkpointed replay or the field
-                 rebuilt backwards from the band or inside a surface (Strategy), correlations
+                 rebuilt backwards from the band or inside a surface (Strategy), correlations;
+                 with Q, against the adjoint run's relaxed strain, with sums for 1/Q and the
+                 chain rule through the unrelaxed moduli (`relaxed_to_nodes`)
   inversion.rs   preconditioned L-BFGS over shots: relative unknowns, bounds, line search, stages;
                  truncated Newton steps on Hessian products (`newton_iterate`)
   shots.rs       an inversion's shots spread over workers (the CPU, a GPU, `vibe-rations worker`
@@ -344,6 +350,75 @@ vendor/tiny_http/  the server's HTTP library, its pool's lost wake-ups fixed and
 Decisions and lessons, newest first. Add to them when you learn something the code
 doesn't show.
 
+- **Gradients and the Hessian with attenuation** (`Adjoint::keeping`, `correlate_relaxed`,
+  `relaxed_to_nodes`, `MaterialChange::add_relaxed_stress`, `Column::relaxed`; on a GPU the
+  kernels `keep`, `impulse`, `correlate_relaxed`, `scatter_relaxed`, `loss_change`,
+  `accumulate`, `scatter_relaxed_at`, `correlate_relaxed_at`; the log's "Gradients and the
+  Hessian in a medium that attenuates", 2026-12-14). The adjoint, gradients, inversions, the
+  Born run, the Hessian's products and its entries between nodes take a model with `qp` or
+  `qs`, the quality factors held, on the CPU and on a device with the CPU's bits; each is
+  as exact as its elastic twin (the baselines below). What the code doesn't show: (1) **the
+  filter is on the adjoint side.** A forward strain rate through a relaxation, summed
+  against the adjoint strain, is the plain strain rate summed against what the adjoint
+  run's own relaxations have made of its strain, which its stress update keeps (`Relaxed`:
+  twelve arrays, the six strains through $R$ and through $\partial R/\partial s$, $s =
+  1/Q$). So the way back needs no memory of the forward run, and the adjoint step is taken
+  in two halves round the correlations (the `relaxes` branches of `replay::gradient_step`
+  and `product_step`); the elastic branches must stay the order they were, bit for bit.
+  (2) **A pressure residual enters as a strain the relaxations take** (`Solver::add_strain`,
+  the kernel `impulse`): as a stress alone it goes through the unrelaxed modulus only, and
+  the dot-product test came out at $3 \times 10^{-4}$ to $3 \times 10^{-3}$. (3) **Under a
+  free surface the forward run's $\partial_z v_z$ is the one its step noted**
+  (`Simulation::step_noting`, a plane beside each replayed velocity; `noted` on a device),
+  since $\sigma_{zz} = 0$ fixes it through the memory: taken from the velocities the
+  gradient was 10% off. A Born run's sources there are held the same way
+  (`Solver::hold_surface`). (4) **The chain rule has more in it** (`relaxed_to_nodes`,
+  `Mechanisms::sensitivity` and `curvature`, in double precision): the model's moduli are
+  those at the reference frequency, and with $Q_p$ held the bulk modulus's own $Q$ follows
+  $v_p$ and $v_s$, so $\kappa_U$ and its $1/Q$ both move; between nodes a shear modulus's
+  $1/Q$ is a mean weighted by compliance, which moves with a node's $\mu$ wherever the
+  four nodes lose differently. **Layers alone never exercise that last term in a
+  horizontal plane** (the four nodes round an xy position share a depth): a kernel without
+  it passed every layered case, so the device tests have a sphere of its own $Q$
+  (`attenuating_cases` in `cuda.rs`) whose edge runs between the nodes the block is tested
+  on. A new test model with $Q$ needs $Q$ to change sideways. (5) **Checkpoints only**
+  (the note below, point 5): a checkpoint holds six arrays more a mechanism, so the default
+  interval is $\lceil\sqrt{(3 + 2L)N}\rceil$ (`checkpoint_interval`), and the memory plan
+  stays exact with $Q$, on the CPU and on a device (`counts_what_a_gradient_run_allocates`,
+  `a_plan_counts_what_a_gradient_holds_on_the_device`). (6) **Every shot of an inversion
+  steps one medium**: the band $Q$ is held over and the reference frequency are the whole
+  survey's (`Config::attenuation_band`, pinned by `Config::shot`), whatever a shot's own
+  wavelet, which also changes `run --shots` for shots with different wavelets. A worker is
+  sent $1/Q$ with the model (protocol version 4), and the $v_p$ bound follows the unrelaxed
+  speed. (7) **The Hessian between nodes has a term with no elastic counterpart**: the
+  gradient's sums themselves change with the model, through $1/Q$ of the relaxations the
+  adjoint strain went through (`Lossy::curved`, `Column::relaxed`; left out, the block is
+  $5.6 \times 10^{-3}$ off). An unscaled block is dominated by a node next to a receiver
+  and by $\rho$: scale by the Gauss–Newton diagonal to test it. The products' check with
+  $Q$ is bounded at $8 \times 10^{-5}$, since two of its terms are worth $1.5 \times
+  10^{-4}$ and would pass the elastic check's $5 \times 10^{-4}$. (8) **On a GPU the
+  arguments are nearly full**: OpenCL promises a kernel 1024 bytes of them and `Args` is
+  896, so what a run's relaxations keep is one array of twelve values a padded node
+  (`kept`), another run's step is `stepped`, and a model change's share `moved`; think
+  before adding an address. When `Relaxation::update`, `Solver::add_strain`, `at_once`,
+  `take_strain`, `hold_surface`, `gradient::correlate_relaxed` and `correlate_relaxed_at`,
+  `born::add_relaxed_stress`, `add_relaxed_stress_at`, `add_loss_change` or `curved_loss`
+  change, the kernels must follow, operation for operation, and so must `curved` in
+  `cuda/replay.rs`, which makes `Lossy::curved` on the host from the rows a device kept as
+  `Correlator::keep` and `adjoint_stresses` make it on the CPU. The tests
+  `…_bit_for_bit_in_media_that_attenuate` in `cuda.rs` catch a miss without a GPU, and
+  through PoCL the OpenCL build's; nineteen deliberate faults each failed one. (9) **Run
+  the elastic twin of every test with $Q$ before committing**, and the whole suite with
+  `--no-fail-fast`: a change for $Q$ once made every elastic product panic (an index into
+  planes that only a medium with $Q$ notes), which the tests with $Q$ couldn't see, and
+  cargo stops at the first failing binary otherwise. (10) **In the report** the section on
+  attenuation has a subsection on these, whose numbers are the physics tests' own: each
+  check with $Q$ leaves the elastic tables alone and records its worst as a value of
+  `verification/identities` ending in `_with_q`, so that experiment is the one to rerun
+  after a change here. (11) **Not done:** the cards themselves; $Q$ as an unknown, whose
+  kernel is the five sums for $1/Q$ the gradient already makes (`Losses`); what a gradient
+  with $Q$ costs beside an elastic one.
+
 - **Gradients on a GPU rebuilt from the band** (`gradient --gpu --reconstruct`; `[inversion]
   reconstruct = true` with `invert --gpu`, `--cpu` or `--worker`; `cuda::gradient_with`,
   `GpuSolver::step_back`, `rebuild` in `cuda/replay.rs`; the log's "Gradients on a GPU rebuilt
@@ -373,8 +448,8 @@ doesn't show.
   over workers replays (`InversionConfig::reconstructs`); `true` or `false` holds for every
   worker, and the worker protocol (version 3) sends the strategy with each gradient job.
   (5) The Hessian's products and probes replay checkpoints whatever it says (their symmetry,
-  below), a GPU doesn't rebuild inside a surface, and a model that attenuates is refused, as
-  every gradient is (a step back has no mechanisms' memory to undo). The page's Plan tab
+  below), a GPU doesn't rebuild inside a surface, and a model that attenuates is refused by
+  the rebuild alone (a step back has no mechanisms' memory to undo; its gradients replay). The page's Plan tab
   still takes a GPU's gradients and inversions as replayed (`web/src/settings.rs`).
 
 - **A run split into slabs** (`src/slabs.rs`, `run --slabs N`; the log's "Splitting a run
@@ -646,8 +721,9 @@ doesn't show.
 - **Attenuation** (`qp`, `qs` in the model, `[attenuation]`; `src/attenuation.rs`,
   `Relaxation` in `src/solver.rs`, `relax` in `src/cuda/kernels.cu`; the log's "Attenuation:
   a visco-elastic medium", 2026-12-09; the report's section "A medium that attenuates"). A
-  generalised standard linear solid, forward runs
-  only, on the CPU and the GPU's kernels; a model without `qp` or `qs` takes the code it
+  generalised standard linear solid, on the CPU and the GPU's kernels (this note is the
+  forward run's; gradients and the Hessian with $Q$ have the note "Gradients and the Hessian
+  with attenuation"); a model without `qp` or `qs` takes the code it
   took, bit for bit, and must keep doing so. What the code doesn't show: (1) **the
   mechanisms' step is the layers' recursion with the trapezoid's coefficients**
   ($b = (2 - \omega \Delta t)/(2 + \omega \Delta t)$, not $e^{-\omega \Delta t}$, and a gain
@@ -673,11 +749,10 @@ doesn't show.
   `reference_frequency`; **$\Delta t$, `pml_vp_max` and the plan's `vp_max` follow the
   unrelaxed speeds**, a few percent faster, so a run with $Q$ has a shorter step than the
   same model without. (5) **It steps forward only**: `update_stress` asserts it, since a
-  step back would grow the memory as $e^{\omega t}$, so gradients with $Q$ will replay
-  checkpoints (a `State` holds the memory) and never rebuild. Until the adjoint with memory
-  is written, the adjoint, gradients, the Born run, the Hessian and inversions refuse such a
-  model on the CPU and on a device (`attenuation::refused`, `Solver::refuse_attenuation`),
-  and the plan says so; remove a refusal only with its test. (6) **On a GPU the stress
+  step back would grow the memory as $e^{\omega t}$, so gradients with $Q$ replay
+  checkpoints (a `State` holds the memory) and never rebuild: `--reconstruct`, `--surface`
+  and `reconstruct = true` are refused in words (`attenuation::not_rebuilt`), on the CPU and
+  on a device, and the plan leaves the rebuilt ways out. (6) **On a GPU the stress
   update is another kernel** (`Kernel::Relax`), so `stress` is the tokens it was; the two
   share the derivatives and the layers through `DERIVATIVES_OF_VELOCITY`. When
   `Relaxation::update`, `relax` or `cubic` in `solver.rs` change, `relax` in `kernels.cu`
@@ -737,7 +812,7 @@ doesn't show.
   the foot of its page without a warning in the log: look at that page after adding one.
   (12) **Not done:** the web page's form and command builder know nothing of `qp`, `qs` or
   `[attenuation]` (its plan shows the `loss` line, since it prints `Preview::summary`);
-  gradients with $Q$ known, then $Q$ as an unknown.
+  $Q$ as an unknown (gradients with $Q$ known are the note above).
 
 - **Threads by the run's size** (decision D13; `threads` in `web/src/lib.rs`,
   `solver::tasks`, `threadsFor` in app.js; the log's "The browser's threads by the run's
@@ -1968,7 +2043,14 @@ doesn't show.
   and 0.03% (S), which is the reflection off the layer above the plane of sources (0.09% and
   0.04% without $Q$); a model that
   loses nothing, sent through the relaxation, within $4.9 \times 10^{-7}$ of the elastic
-  run; the 9 s run with $Q$ drains to $3.2 \times 10^{-7}$. In 2D (`_in_2d`, `line_`): the line explosion
+  run; the 9 s run with $Q$ drains to $3.2 \times 10^{-7}$; and with a $Q_p$ and a $Q_s$ of
+  their own in every layer and the sphere (`_attenuate`), the dot-product test
+  $\le 7.7 \times 10^{-8}$, gradients against finite differences $\le 1.6 \times 10^{-5}$
+  ($v_p$), $6.9 \times 10^{-5}$ ($v_s$) and $9.5 \times 10^{-6}$ ($\rho$), the inversion's
+  gradient $1.1 \times 10^{-5}$, the Born run $\le 1.1 \times 10^{-4}$ and the gradient its
+  transpose to $\le 2.7 \times 10^{-8}$, the Hessian's product $\le 3.1 \times 10^{-5}$
+  (bounded at $8 \times 10^{-5}$) and the Hessian between nodes within
+  $1.0 \times 10^{-7}$ of the products. In 2D (`_in_2d`, `line_`): the line explosion
   0.003–0.006% (velocity) and 0.002–0.005% (pressure), the line force 0.0002–0.0005%, both
   over the first half of their runs; reciprocity $\le 5.3 \times 10^{-7}$; the dot-product
   test $\le 6.6 \times 10^{-8}$; gradients against finite differences $\le 3.5 \times 10^{-5}$

@@ -8023,6 +8023,143 @@ control on five; a top case should take one to two hours on an idle gauss. With
 `PROBE_CHECK=report/data/hessian/disk-top/top_20_lbfgs.csv` (or `disk-edges/edges_20_lbfgs.csv`)
 each checks its first 200 iterations against the report's.
 
+## 2026-12-14 — Gradients and the Hessian in a medium that attenuates
+
+**Question.** Attenuation stepped forward only (2026-12-09): the adjoint, gradients,
+inversions, the Born run and the Hessian refused a model with `qp` or `qs`. Can each take
+such a model exactly, the quality factors held while $v_p$, $v_s$ and $\rho$ change, on the
+CPU and on a GPU's kernels with the CPU's bits, and what does a medium with memory add to
+each?
+
+**Design.** Everything follows from the choice made for the forward run, that bulk and
+shear relax apart, each mechanism remembering a strain rate: a relaxation $R$ then commutes
+with its modulus, and the stress update is $\sigma \mathrel{+}= M_U\, R(e)$ with $R$ linear
+in the strain rates' history. The continuous theory is in Fichtner and van Driel
+[@fichtner2014]: the adjoint medium's rheology is the forward one's reversed in time, and
+the kernels, $Q$'s too, come from the runs an elastic kernel needs. What follows is the
+discrete form for this step, exact to round-off.
+
+- *The adjoint* (`Adjoint::keeping`) is the forward step again on the residuals, its
+  mechanisms' memory starting at rest. A pressure residual has to enter as a strain the
+  relaxations take (`Solver::add_strain`, an impulse through the memory at once): entered
+  as a stress alone it went through the unrelaxed modulus only, and the dot-product test
+  came out at $2.7 \times 10^{-4}$ to $3.0 \times 10^{-3}$.
+- *The gradient.* The filter moves to the adjoint side: a forward strain rate through $R$,
+  summed against the adjoint strain, is the plain strain rate summed against what the
+  adjoint run's own relaxations have made of its strain, which its stress update keeps
+  (`Relaxed`, twelve arrays: the six strains through $R$ and through $\partial R / \partial
+  s$, with $s = 1/Q$). So the forward run's memory is not needed on the way back. The
+  adjoint step is taken in two halves round the correlations (`gradient_step`), and the
+  sums are for the unrelaxed bulk modulus and twice the unrelaxed shear modulus, with five
+  more for $1/Q$ where each modulus acts (`correlate_relaxed`, `Losses`).
+- *The chain rule* (`relaxed_to_nodes`). The model's $\lambda$, $\mu$ are those of waves at
+  the reference frequency. $\mu_U$ is $\mu$ times a stiffening that depends on $1/Q_s$
+  alone, but with $Q_p$ held the bulk modulus's own $Q$ follows $v_p$ and $v_s$, so
+  $\kappa_U$ and its $1/Q$ both move with the model (`Mechanisms::sensitivity`, an implicit
+  derivative in double precision). Between nodes the shear modulus is the harmonic mean of
+  four nodes' and its $1/Q$ their mean weighted by compliance, which moves with a node's
+  $\mu$ wherever the four lose differently.
+- *The free surface.* $\sigma_{zz} = 0$ fixes $\partial_z v_z$ there through the memory as
+  it stands, so the velocities alone don't give the strain rate the stress update used: the
+  forward step notes it, a plane a step, kept beside each replayed velocity
+  (`Simulation::step_noting`).
+- *Checkpoints only.* A step can't be taken back (the memory would grow as $e^{\omega
+  t}$ [@komatitsch2016]), so gradients replay, and `--reconstruct`, `--surface` and
+  `reconstruct = true` are refused in words. A checkpoint holds six arrays more a mechanism,
+  so the default interval is $\lceil\sqrt{(3 + 2L) N}\rceil$, 1.73 times the elastic one
+  with three mechanisms.
+- *An inversion* holds $Q_p$ and $Q_s$ and replays, alone, on a card or over workers
+  (protocol version 4 sends $1/Q$ with the model). Every shot steps one medium: the band
+  $Q$ is held over and the reference frequency are the whole survey's
+  (`Config::attenuation_band`), whatever a shot's own wavelet. The $v_p$ bound follows the
+  unrelaxed speed.
+- *The Born run* scatters what the forward step's relaxations made of its strain rates:
+  $\delta M_U\, R(e) + M_U\, \delta s\, \partial_s R(e)$, the second where $1/Q$ moves with
+  the model (`MaterialChange::add_relaxed_stress`). On a free surface the share $\sigma_{zz}$
+  would gain is taken up by the $e_{zz}$ that cancels it, through the node's relaxations
+  (`Solver::hold_surface`).
+- *The Hessian's products* keep each adjoint step's relaxed strain alone, which the changed
+  adjoint run scatters, and sum it for the correlations. The changed run's kept strain
+  gains $\delta s\, \partial_s R$ and $\delta s\, \partial_s^2 R$ of the adjoint step
+  (`add_loss_change`), and the change of the chain rule's factors needs the second
+  derivatives of $\kappa_U$ and its $1/Q$ (`Mechanisms::curvature`).
+- *Between nodes* (`hessian_block`) the gradient run keeps at the positions what the
+  forward steps' relaxations made, and the adjoint run's. One term has no elastic
+  counterpart: the gradient's sums themselves change with the model, through $1/Q$ of the
+  relaxations the adjoint strain went through. A modulus's sum gains $\delta s$ times its
+  sum for $1/Q$, and that one $\delta s$ times the strain rates summed against $\partial_s^2
+  R$ of the adjoint strain (`Lossy::curved`, `Column::relaxed`).
+- *On a GPU* the same, operation for operation. What a run's relaxations keep is one array
+  of twelve values a padded node, since OpenCL promises a kernel only 1024 bytes of
+  arguments and the arguments are 896 with it. Eight kernels more: `keep` (the update that
+  keeps, sharing `relax`'s body), `impulse`, `correlate_relaxed`, `scatter_relaxed`,
+  `loss_change`, `accumulate`, and for the Hessian between nodes `scatter_relaxed_at` and
+  `correlate_relaxed_at`, whose gradient run reads its rows at the positions through the
+  receivers' kernel; the sum against $\partial_s^2 R$ is then made on the host from those
+  rows, in the CPU's order.
+
+**Results.** Against the checks the elastic code passes, with $Q_p$ and $Q_s$ of their own
+in every layer and the sphere ($Q_s$ 15–80):
+
+| Check | With $Q$ | Without |
+|---|---|---|
+| Dot-product test of the adjoint | $3.2 \times 10^{-9}$ to $7.7 \times 10^{-8}$ | $\le 8.3 \times 10^{-8}$ |
+| Gradient against extrapolated differences, $v_p$ / $v_s$ / $\rho$ | $\le 1.6 \times 10^{-5}$ / $6.9 \times 10^{-5}$ / $9.5 \times 10^{-6}$ | $\le 1.2 \times 10^{-5}$ / $7.4 \times 10^{-5}$ / $1.2 \times 10^{-5}$ |
+| An inversion's gradient | $1.1 \times 10^{-5}$ | $4.9 \times 10^{-6}$ |
+| Born run against differences of the traces | $\le 1.1 \times 10^{-4}$ | $\le 1.6 \times 10^{-4}$ |
+| The gradient as the Born run's transpose | $\le 2.7 \times 10^{-8}$ | $\le 1.6 \times 10^{-7}$ |
+| Hessian's product against differences of the gradient | $\le 3.1 \times 10^{-5}$ | $\le 6.3 \times 10^{-5}$ |
+| Hessian between nodes against the products | $\le 1.0 \times 10^{-7}$ | $\le 2.1 \times 10^{-7}$ |
+
+So nothing is lost to the memory: each is as exact as its elastic twin. Each term a medium
+without $Q$ hasn't got was left out once, and its check failed:
+
+| Left out | Check | Error |
+|---|---|---|
+| The bulk modulus's $1/Q$ following the speeds | gradient, $v_p$ | $1.2 \times 10^{-2}$ |
+| The shear positions' $1/Q$ following $\mu$ | gradient, $v_s$ (walls and water) | $4.4 \times 10^{-4}$ |
+| The stiffening to the unrelaxed moduli | gradient, $v_p$ | $1.4 \times 10^{-2}$ |
+| The noted $\partial_z v_z$ on the free surface | gradient | $9.9 \times 10^{-2}$ |
+| $\delta s$'s share in what the changed adjoint run keeps | product | $1.5 \times 10^{-4}$ |
+| The second derivatives of $\kappa_U$ and its $1/Q$ | product | $1.4 \times 10^{-4}$ |
+| The change of the chain rule's factors | product | $2.4 \times 10^{-3}$ |
+| The strain a free surface takes up of the changed run's sources | product, $v_p$ | $2.5 \times 10^{-3}$ |
+| What the gradient's sums gain as $1/Q$ changes | block | $5.6 \times 10^{-3}$ |
+| $\partial_s^2 R$ in that gain | block | $2.0 \times 10^{-4}$ |
+
+The products' bound with $Q$ is therefore $8 \times 10^{-5}$, not the elastic check's $5
+\times 10^{-4}$, which two of these would pass. With $Q$ the Gauss–Newton product is 1–3%
+from the full one on these surveys, as without. An unscaled block is dominated by a node
+next to a receiver and by $\rho$, so the library's block test scales by the Gauss–Newton
+diagonal, where every node weighs alike.
+
+*On the kernels*, run by the CPU (`cuda::Host`) and through PoCL's OpenCL, the gradient,
+an inversion alone or beside the CPU, the Born run, the Hessian's products, an inversion's
+Gauss–Newton and full products and its probes, and the Hessian between nodes are the CPU's
+bit for bit, in the three cases with quality factors (water over rock under a free surface
+with pressure receivers, a full space at order 4, a 2D grid at order 16) and a fourth with
+a sphere of its own $Q$. The fourth is there because the layered cases can't see one term:
+layers leave $1/Q$ the same at the four nodes around a shear position in a horizontal
+plane, so its change with the moduli is zero there, and a kernel without that term passed
+all three. Nineteen deliberate faults in the new kernels and in what the host makes of
+their rows each fail a test now. The memory plan counts what a gradient and an inversion
+with $Q$ hold on a device byte for byte.
+
+*Not measured yet:* the cards themselves (gauss's and noether's GTX 1080s), and what a
+gradient with $Q$ costs in time beside an elastic one.
+
+**Decision.** A model that attenuates is taken by every route but the rebuilt ones, with
+$Q$ held. $Q$ as an unknown is the next step and needs no new wavefield: its kernel is the
+five sums for $1/Q$ the gradient already makes.
+
+**Reproduce.** `cargo test --release --test physics attenuate` (the table's checks, with the
+forward run's), `cargo test --release --lib attenuate` and `cargo test --release --lib cuda`
+(no card needed). Through OpenCL without a GPU: PoCL as in AGENTS.md's note on OpenCL, then
+`OCL_ICD_VENDORS=<dir> VIBE_RATIONS_OPENCL_REQUIRED=1 cargo test --release --lib cuda`.
+From the command line: `vibe-rations gradient` and `invert` on a configuration with `qp` or
+`qs` (`tests/cli.rs`, `gradient_takes_a_model_that_attenuates`,
+`invert_takes_a_model_that_attenuates`), with `--gpu` on a card.
+
 ## Open questions
 
 - **A test that discriminates the misfits.** The slow start (2026-11-21) left the deep model
@@ -8171,3 +8308,11 @@ each checks its first 200 iterations against the report's.
   surface waves: should
   `pml_sponge` follow the near-surface's $v_p/v_s$ instead of being on whenever there is a
   free surface, and how small can it be where it is needed?
+- **$Q$ as an unknown.** With $Q_p$ and $Q_s$ held, the gradient, the Born run and the
+  Hessian are exact in a medium that attenuates (2026-12-14). The gradient already sums
+  what a kernel for $1/Q$ needs, five sums a node, and `relaxed_to_nodes` spends them on
+  the chain rule for $v_p$ and $v_s$. Open: unknowns for $1/Q_p$ and $1/Q_s$ with their
+  bounds and scaling, the Born run and the Hessian for them, and how $Q$ trades off against
+  the speeds on these surveys, which visco-acoustic inversions found to need a strategy of
+  its own [@kamei2013]. Not measured either: what a gradient with $Q$ costs in time and
+  memory beside an elastic one.

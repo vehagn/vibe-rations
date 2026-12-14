@@ -41,16 +41,18 @@ the traces):
 | `an_explosion_in_a_space_that_attenuates_matches_its_closed_form`, `a_point_force_in_a_space_that_attenuates_matches_its_closed_form` | 0.004–0.007% and 0.002–0.008% with $Q_p = 50$, $Q_s = 25$ | the mechanisms' step (`Relaxation::update`, `attenuation::Stepping`), the fit, the unrelaxed moduli, the frequency a step's moduli are those of (`stepped_frequency`) |
 | `plane_waves_lose_and_disperse_as_their_quality_factors_say` | $Q$ within 0.1% of the mechanisms', phase speeds within $4 \times 10^{-5}$; records 0.08% (P), 0.03% (S) | the same, by frequency: a wrong weight or relaxation frequency shows in $Q(f)$, a wrong reference frequency in the speeds |
 | `a_long_run_that_attenuates_stays_stable_and_drains` | $3.2 \times 10^{-7}$ | the free surface's condition with memory, a mechanism with a negative weight |
+| `…_in_a_medium_that_attenuates`, `…_in_media_that_attenuate`: the adjoint's dot-product test, the gradient and the inversion's gradient against finite differences, the Born run, the Hessian's product and the Hessian between nodes, with a $Q_p$ and a $Q_s$ of their own in every layer and the sphere | $\le 7.7 \times 10^{-8}$; $\le 6.9 \times 10^{-5}$ ($v_p$, $\rho$ $\le 1.6 \times 10^{-5}$) and $1.1 \times 10^{-5}$; $\le 1.1 \times 10^{-4}$; $\le 3.1 \times 10^{-5}$; $\le 1.0 \times 10^{-7}$ | what a medium with memory adds: a pressure residual's strain impulse, the adjoint run's kept strain and the sums for $1/Q$, the chain rule through the unrelaxed moduli, the noted $\partial_z v_z$ under a free surface, the change of $1/Q$ in the Born and second adjoint runs (AGENTS.md, "Gradients and the Hessian with attenuation") |
 
 A number that got worse is a regression even if the test passes. Find out why before
 going on. Never loosen a tolerance to get a change through. If a change makes a number
 better, tighten the tolerance and update the baseline in `AGENTS.md`. Record what you
 measured in `docs/research-log.md`.
 
-A change to the attenuated update must also keep the GPU's kernel in step
-(`cargo test --release --lib attenuat`: the kernels against the solver, bit for bit), and a
-model without `qp` or `qs` must write the files it wrote: compare an elastic example's
-outputs before and after, byte for byte.
+A change to the attenuated update, or to what gradients, the Born run and the Hessian do
+with $Q$, must also keep the GPU's kernels in step (`cargo test --release --lib attenuat`:
+the kernels against the solver, bit for bit), and a model without `qp` or `qs` must write
+the files it wrote: compare an elastic example's outputs before and after, byte for byte.
+Run the elastic twin of every test with $Q$ too, and the whole suite with `--no-fail-fast`.
 
 Changes to the stencils or the time stepping also need `just in accuracy`: compare its table
 with the README's "Accuracy" section. Physics tests that exercise the free surface and
