@@ -8363,6 +8363,18 @@ $1.9 \times 10^{-5}$, $3.9 \times 10^{-5}$, $2.8 \times 10^{-5}$ and $2.3 \times
 were $1.6 \times 10^{-5}$–$2.8 \times 10^{-5}$ off; against the continuous Born integral's,
 1.3–3.5% (elastic 1.3–3.3%), the grid's sampling of the model again.
 
+*The same survey without loss, like for like* (`attenuating::lossless::`, added the same
+day for the report). The elastic numbers in brackets above are those of the study of
+2026-11-24, whose runs have their own time step, a wavelet at $1.2/f_0$ and 0.75 s of
+record. Stepped instead by the operator of the medium that attenuates (its $\Delta t$, the
+wavelet at $1.6/f_0$, 0.79 s), the medium without loss gives the same numbers to the digits
+shown: the start's traces 0.02% from Stokes's solution; the odd part 0.29% from Born's and
+the even part 5.06% of $\lVert\delta d\rVert$ at +3%; Gauss–Newton undamped 0.76% on the
+odd part, 15.3% on the solver's data and 14.6% with $J_\text{point}$, 46.4% at +10%; the
+gradient 0.01% from $-J^\mathsf T\delta d$; L-BFGS on the hats 8.6% with 0.05% of the
+misfit left, every node free 47% with 0.59%; the products $1.6$–$2.8 \times 10^{-5}$. So
+the comparison doesn't rest on the two studies' different records.
+
 **Decision.** No change to the solver. With $Q$ held at its true values, an inversion in a
 medium that attenuates stands against theory as the elastic one does: its gradient is Born's
 sensitivity of the visco-elastic medium to $10^{-4}$, its Gauss–Newton products are
@@ -8382,10 +8394,14 @@ forms is where its kernels can be checked first: the same sums over frequency gi
 data for a change of $1/Q$.
 
 **Reproduce:** `cargo test --release --test analytic_inversion attenuating:: -- --ignored
---nocapture --test-threads 1` on four cloud cores: `scattering_and_one_step` (8 minutes),
-`iterations_against_one_step` (24 minutes), `an_elastic_model_of_data_that_attenuate`
-(17 minutes) and `products_against_born` (8 minutes); the three checks, in
-`just test`.
+--skip lossless --nocapture --test-threads 1` on four cloud cores:
+`scattering_and_one_step` (8 minutes), `iterations_against_one_step` (24 minutes),
+`an_elastic_model_of_data_that_attenuate` (17 minutes) and `products_against_born`
+(8 minutes); the medium without loss on the same operator, `attenuating::lossless::` in
+place of `attenuating::` and no `--skip` (33 minutes); the three checks, in `just test`.
+The report's experiments `attenuation/born-inversion` and
+`attenuation/born-inversion-elastic` are those two commands, and its subsection "An
+inversion against Born's solution" (in "A medium that attenuates") reads their numbers.
 
 ## Open questions
 

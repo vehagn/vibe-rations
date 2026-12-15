@@ -1154,7 +1154,8 @@ research log's "Gradients and the Hessian in a medium that attenuates"). In a fu
 the gradient is Born's sensitivity of the visco-elastic medium, built a frequency at a time
 from Stokes's solution with complex speeds, to 0.01%, and an inversion follows that
 theory's Gauss–Newton solution as the elastic one does (the log's "An inversion in a medium
-that attenuates, against Born's solution"). The adjoint run is
+that attenuates, against Born's solution"; the report's section on attenuation sets the two
+side by side). The adjoint run is
 the forward step again, and a relaxation commutes with its modulus, so the filter moves to
 the adjoint side: the forward run's plain strain rates are summed against what the adjoint
 run's own relaxations have made of its strain, and the way back needs none of the forward

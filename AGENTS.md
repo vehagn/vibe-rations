@@ -294,8 +294,11 @@ studies/         the studies: ignored tests that run experiments when asked by n
                  J from Stokes's solution, checked against the kernels; studies ignored;
                  `analytic_inversion/attenuating.rs`, a module of it, is the same survey in
                  a medium that attenuates, its quality factors held: J from the Green's
-                 tensor at complex speeds, a frequency at a time (ignored; `cargo test
-                 --release --test analytic_inversion attenuating:: -- --ignored`)
+                 tensor at complex speeds, a frequency at a time, and in `lossless` the
+                 medium without loss on the same operator (ignored; `cargo test --release
+                 --test analytic_inversion attenuating:: -- --ignored --skip lossless`; the
+                 report's experiments `attenuation/born-inversion` and
+                 `born-inversion-elastic`)
   report_wavefields.rs  the four wavefields of one Hessian product in 2D (forward, Born,
                  adjoint, second adjoint split into its Gauss–Newton and second-order parts),
                  for the report's theory section (ignored; the experiment `theory/wavefields`)
@@ -451,6 +454,16 @@ doesn't show.
   +7% in $v_s$, where `Mechanisms::unrelaxed` holds it at zero, a kink in what the model
   depends on (the study takes 40 and 25). A sum over frequencies takes a wavelet from
   $t = 0$ (the forward note's point 8), so the study's wavelet is centred at $1.6/f_0$.
+  **In the report** it is the subsection "An inversion against Born's solution" of the
+  section on attenuation, from two experiments: `attenuation/born-inversion` (the four
+  studies with $Q$, 66 minutes on four cores) and `attenuation/born-inversion-elastic`
+  (`attenuating::lossless::`: the medium without loss stepped by the same operator, with
+  the same wavelet and record, so that the loss is all that differs; 33 minutes). The
+  study's three bodies write through a `Record` whose prefix keeps the surveys' keys
+  apart (`mismatch_` for the model without loss), and the pictures' `.npy` planes go to
+  `VIBE_RATIONS_REPORT_RAW`. Both experiments depend on `studies/analytic_inversion.rs`,
+  its module and `tests/common`, so a change to the elastic study's file makes an hour
+  and a half of data stale: change it on purpose, in one commit, then rerun both.
   (13) **Not done:** $Q$ as an unknown, whose kernel is the five sums for $1/Q$
   the gradient already makes (`Losses`); what a product of the Hessian with $Q$ costs
   beside an elastic one.
