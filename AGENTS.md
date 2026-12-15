@@ -291,7 +291,11 @@ studies/         the studies: ignored tests that run experiments when asked by n
                  section-posterior <case>`)
   posterior/     what those share: the prior, the Nyström approximation, the solves
   analytic_inversion.rs  the inversion against Born's Gauss–Newton solution in a full space:
-                 J from Stokes's solution, checked against the kernels; studies ignored
+                 J from Stokes's solution, checked against the kernels; studies ignored;
+                 `analytic_inversion/attenuating.rs`, a module of it, is the same survey in
+                 a medium that attenuates, its quality factors held: J from the Green's
+                 tensor at complex speeds, a frequency at a time (ignored; `cargo test
+                 --release --test analytic_inversion attenuating:: -- --ignored`)
   report_wavefields.rs  the four wavefields of one Hessian product in 2D (forward, Born,
                  adjoint, second adjoint split into its Gauss–Newton and second-order parts),
                  for the report's theory section (ignored; the experiment `theory/wavefields`)
@@ -430,7 +434,24 @@ doesn't show.
   checkpoints 88 steps apart against 51. So the card makes a gradient with $Q$ 3.5–3.7
   times faster than gauss's twelve threads, an elastic one 4.1–4.7 times. The CPU's
   gradient pays less for $Q$ than its forward run does (1.66 that evening); why wasn't
-  traced. (12) **Not done:** $Q$ as an unknown, whose kernel is the five sums for $1/Q$
+  traced. (12) **Against theory** (`studies/analytic_inversion/attenuating.rs`; the log's
+  "An inversion in a medium that attenuates, against Born's solution", 2026-12-15): in a
+  full space with $Q_p = 40$ and $Q_s = 25$ the solver's gradient is Born's sensitivity of
+  the visco-elastic medium to 0.01%, that sensitivity built a frequency at a time from
+  Stokes's solution with complex speeds and the moduli's change by differences, with none
+  of the adjoint's machinery; the Gauss–Newton products are $J^T J$'s to
+  $1.9$–$3.9 \times 10^{-5}$; and an inversion follows the analytic Gauss–Newton solution
+  as the elastic one does (on 125 unknowns 8.1% from the truth after eight iterations,
+  elastic 8.6%). The loss leaves $J^T J$ 0.2–0.3 of its elastic eigenvalues. The same data
+  inverted by a model without loss have a residual thirty times the target's signal,
+  theory's answer to it is a model 61 times the truth's size, and with every node free the
+  misfit still falls by 97%: a misfit that falls proves nothing where the operator lacks
+  the loss. **Don't give a test medium $Q_p = 2 Q_s$ where $v_s$ will change**: with
+  $v_p/v_s = \sqrt 3$ the bulk modulus's $1/Q$ is then 0.004 and would be negative from
+  +7% in $v_s$, where `Mechanisms::unrelaxed` holds it at zero, a kink in what the model
+  depends on (the study takes 40 and 25). A sum over frequencies takes a wavelet from
+  $t = 0$ (the forward note's point 8), so the study's wavelet is centred at $1.6/f_0$.
+  (13) **Not done:** $Q$ as an unknown, whose kernel is the five sums for $1/Q$
   the gradient already makes (`Losses`); what a product of the Hessian with $Q$ costs
   beside an elastic one.
 

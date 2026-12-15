@@ -1150,7 +1150,11 @@ on a GPU (`plan` says how well $Q$ is held, and counts the memory); a model with
 
 Gradients, inversions, the Born run and the Hessian take such a model too, its quality
 factors held while $v_p$, $v_s$ and $\rho$ change, each as exact as its elastic twin (the
-research log's "Gradients and the Hessian in a medium that attenuates"). The adjoint run is
+research log's "Gradients and the Hessian in a medium that attenuates"). In a full space
+the gradient is Born's sensitivity of the visco-elastic medium, built a frequency at a time
+from Stokes's solution with complex speeds, to 0.01%, and an inversion follows that
+theory's Gauss–Newton solution as the elastic one does (the log's "An inversion in a medium
+that attenuates, against Born's solution"). The adjoint run is
 the forward step again, and a relaxation commutes with its modulus, so the filter moves to
 the adjoint side: the forward run's plain strain rates are summed against what the adjoint
 run's own relaxations have made of its strain, and the way back needs none of the forward

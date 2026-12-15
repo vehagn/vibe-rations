@@ -8186,6 +8186,207 @@ VIBE_RATIONS_OPENCL_REQUIRED=1` and the lib's test binary with `cuda`), and
 `PATH=$PWD/target/release:$PATH python3 report/report.py run verification/gpu
 attenuation/gradient-cards --no-build` (30 and 5 minutes).
 
+## 2026-12-15 — An inversion in a medium that attenuates, against Born's solution
+
+**Question.** With $Q_p$ and $Q_s$ held, the gradient, the Born run and the Hessian pass
+their checks in a medium that attenuates (2026-12-14), but those checks set the solver
+against itself: differences of its own runs. Does an inversion there follow theory? Its
+linearisation about a homogeneous full space has a closed form with attenuation too. Is the
+solver's gradient that theory's sensitivity, does its model follow the analytic Gauss–Newton
+solution as the elastic inversion's did (2026-11-24, "The inversion against Born's
+Gauss–Newton solution"), and what does the loss do to what the data determine? And what
+does theory make of the same data inverted by a model that loses nothing?
+
+**Method** (`studies/analytic_inversion/attenuating.rs`, a module of the elastic study,
+whose three bodies it calls with its own survey and Jacobian). The survey of 2026-11-24 (77³
+nodes at 15 m, three forces, eleven three-component receivers, 125 trilinear hats of $v_s$
+around a Gaussian of +3% or +10%) in a full space with $Q_p = 40$ and $Q_s = 25$, three
+mechanisms over 0.5–50 Hz, the speeds those at the wavelet's 10 Hz. The wavelet is centred
+at $1.6/f_0$ = 0.16 s (a sum over frequencies takes it from $t = 0$, where it is then
+$5 \times 10^{-10}$ of its peak) and 0.79 s are recorded, 433 samples of 1.82 ms. $\Delta t$,
+the coefficients' band and the layers' speed are pinned at those of the start that
+attenuates, and the same operator steps the medium without loss where the two are compared.
+$Q_p$ is not $2 Q_s$: the bulk modulus's $1/Q$, $(v_p^2/Q_p - \tfrac43 v_s^2/Q_s) / (v_p^2 -
+\tfrac43 v_s^2)$, would be 0.004 at the start and negative from +7% in $v_s$, where the
+solver holds it at zero (no passive medium amplifies) and the model's dependence on $v_s$
+has a kink that no linearisation follows. At 40 and 25 it is 0.013 and stays positive to
++19%.
+
+*The theory.* By the correspondence principle the response at a frequency is the elastic
+one with that frequency's complex moduli [@aki2002], so Born's approximation holds a
+frequency at a time [@tarantola1988]: the Green's tensor is Stokes's solution with complex
+speeds,
+
+$$G_{ij} = \frac{1}{4\pi\rho\omega^2}\left[k_\beta^2\, g_\beta\, \delta_{ij} +
+\partial_i\partial_j (g_\beta - g_\alpha)\right], \qquad g_c = \frac{e^{-i\omega r/c}}{r},$$
+
+and a node's change scatters as a point moment $m_{ij} = h^3\,[\delta\lambda(\omega)\,
+\theta\,\delta_{ij} + \delta\mu(\omega)(\partial_i u_j + \partial_j u_i)]$ of the forward
+field, whose velocity at a receiver is $i\omega \sum_{ij} \partial_j G_{ni}\, m_{ij}$. The
+model's speeds are those at the reference frequency and the quality factors are held, so a
+relative change of $v_s$ at a node gives $\delta\mu(\omega) = 2\mu(\omega)$, and the bulk
+modulus moves through its unrelaxed value and through its own $1/Q$, which follows both
+speeds: both by central differences of `Mechanisms::unrelaxed` in double precision, not by
+the chain rule that the solver's gradient uses. The moduli are those the scheme steps with
+(`common::attenuating`: a trace's frequency $f$ meets them at $f/\sqrt{1 - (\pi f \Delta
+t)^2}$), and each term is put where the staggered grid puts it ($\lambda$ and $\mu$'s
+normal part at the nodes, a quarter of a node's $\delta\mu$ at each shear position around
+it), as in the elastic study. Each hat's column of $J$ is summed over the 4913 nodes and
+16 524 shear positions as spectra at 190 frequencies up to 60 Hz and taken to the samples'
+times once; $J^\mathsf T$ of a residual comes at each place from the residual's spectra,
+exactly. $J$ takes 5 s on four cores, where convolving Stokes's solution in time took a
+minute on six.
+
+*Checks without the solver* (in `just test`, under a second). The Green's tensor at complex
+speeds against the point force's velocity of `common::attenuating`, written from Stokes's
+solution another way: $1.0 \times 10^{-14}$; its gradient against differences of the tensor:
+$2.5 \times 10^{-8}$. Born's response summed over frequency with real speeds against the
+elastic study's, which convolves Stokes's solution in time, for a node (as the grid takes
+it and as a point scatterer) and the twelve shear positions around it at the eleven
+receivers: $3.3 \times 10^{-9}$. A node's $v_s$ moves the moduli as the solver's chain rule
+has it (`Mechanisms::sensitivity`): $\delta\lambda$ to $3.9 \times 10^{-11}$, $\delta\mu$
+against $2\mu$ to $2.5 \times 10^{-11}$; they are 8.9% from the elastic amounts.
+
+The studies then run the elastic study's code: Born data against the solver's differences
+at $\pm\varepsilon$, Gauss–Newton by damping, the solver's gradient against $J^\mathsf
+T\delta d$, L-BFGS on the 125 hats and the inversion with every node free, 8 iterations
+each at +3%, and the Gauss–Newton products. For the last question the data of the medium
+that attenuates (the truth at +3%) are given to the same inversions in the medium without
+loss, beside Gauss–Newton with the elastic $J$ on the closed forms' residual: the direct
+waves' loss (Stokes's solution with complex speeds less the same with real ones) plus
+Born's scattered waves with $Q$.
+
+**Results.** *The start's traces* are 0.01% from Stokes's solution with the medium's complex
+speeds (0.02% without loss, on the same operator), and 30.7% from the solution without loss,
+with 72.6% of its norm. *What the loss does to the scattered waves:* Born's data for the
+truth have 53.2% of the norm of those without loss and are 49.3% from them (cosine 0.977,
+so not a scaling alone); $J^\mathsf T J$'s eigenvalues are 0.29 (the largest), 0.31 (the
+median) and 0.21 (the smallest) of the elastic ones, its condition $5.3 \times 10^3$
+against $3.8 \times 10^3$. The data determine the same unknowns, each about half as
+strongly.
+
+*Born against the solver's data differences* (the elastic study's numbers of 2026-11-24 in
+brackets):
+
+| Peak change | $\lVert\delta d\rVert$ / traces' | Born against the solver's | cosine | odd part against Born | even part / $\lVert\delta d\rVert$ | $J_\text{point}$ against $J_\text{grid}$ |
+|---|---|---|---|---|---|---|
+| +3% | 1.33% (1.81%) | 4.36% (4.91%) | 0.99934 | 0.21% (0.29%) | 4.49% (5.06%) | 0.85% (0.83%) |
+| +10% | 4.21% (5.67%) | 14.5% (16.3%) | 0.99319 | 2.09% (2.57%) | 15.7% (17.9%) | 0.85% |
+
+*Gauss–Newton* (error ratio, cosine; $\chi/\chi_0$ left in the solver's runs):
+
+| Data, $J$ | $\mu$ = 0 | $10^{-4}$ | $10^{-3}$ | $10^{-2}$ | $\chi/\chi_0$ at 0 |
+|---|---|---|---|---|---|
+| Born, +3% or +10% | 0.00% | 0.23% | 1.77% | 9.6% (0.9962) | — |
+| solver's, odd part, +3% | 0.66% (0.99998) | 0.69% | 2.01% | 9.8% | — |
+| solver's, +3% | 14.0% (0.99034) | 13.2% | 10.7% | 9.2% (0.99693) | 0.15% |
+| solver's, +3%, $J_\text{point}$ | 13.3% (0.99110) | 12.7% | 10.5% | 9.8% | 0.15% |
+| solver's, odd part, +10% | 6.6% (0.99793) | 6.3% | 6.1% | 11.8% | — |
+| solver's, +10% | 42.8% (0.91794) | 40.4% | 33.6% | 19.1% (0.98236) | 1.50% |
+
+Row by row these are the elastic table's (0.76%, 15.3%, 14.6%, 7.6% and 46.4% undamped),
+each a little smaller: the solver's own error in the scattered waves is 0.21% of them and
+costs 0.66% of a Gauss–Newton model, and the nonlinearity costs the rest.
+
+*The gradient and the first step.* The solver's gradient at the start against
+$-J^\mathsf T\delta d$ at the support's 4913 nodes: 0.01%, cosine 1.00000, on the hats the
+same, as without loss. So the gradient with the relaxations on the adjoint side, the loss
+sums and the chain rule through the unrelaxed moduli is Born's sensitivity of the
+visco-elastic medium, derived a frequency at a time with none of that. 72% of its norm lies
+in the support (67% preconditioned; the preconditioner ranges from 255 to 660 there). The
+inversion's first step against $J^\mathsf T\delta d$ in the support: cosine 0.98610; against
+the preconditioned $J^\mathsf T\delta d$, 1.00000.
+
+*Inversions with $Q$ held* (as the table of 2026-11-24):
+
+| Iteration | On the hats: $\chi/\chi_0$ | error | cosine | against GN | Inversion: $\chi/\chi_0$ | error | cosine | whole grid |
+|---|---|---|---|---|---|---|---|---|
+| 1 | 97.4% | 87.7% | 0.900 | 91.3% | 24.4% | 71.0% | 0.868 | 81.7% |
+| 2 | 3.19% | 35.3% | 0.937 | 40.8% | 7.06% | 60.7% | 0.885 | 76.9% |
+| 3 | 1.54% | 31.0% | 0.955 | 36.6% | 4.09% | 57.7% | 0.894 | 75.2% |
+| 4 | 0.57% | 25.5% | 0.969 | 31.5% | 3.05% | 55.6% | 0.903 | 73.8% |
+| 5 | 0.38% | 22.3% | 0.976 | 28.8% | 1.85% | 50.5% | 0.924 | 70.3% |
+| 6 | 0.21% | 17.2% | 0.986 | 24.5% | 1.71% | 46.6% | 0.939 | 67.9% |
+| 7 | 0.08% | 11.9% | 0.993 | 20.3% | 1.21% | 47.2% | 0.938 | 67.7% |
+| 8 | 0.05% | 8.1% | 0.997 | 17.2% | 1.00% | 46.4% | 0.941 | 66.8% |
+
+Every line search took the full step at its first try. On the hats L-BFGS passes the
+Gauss–Newton solution (14.0%) by the seventh iteration and reaches 8.1% with 0.05% of the
+misfit left, where the elastic one reached 8.6% and 0.05%; with every node free the support
+is 46% wrong with 1.0% of the misfit left (elastic: 47% and 0.59%). The inversion with $Q$
+behaves as the elastic one, iteration by iteration.
+
+*The same data and a model without loss.* The elastic start's residual against the data of
+the medium that attenuates is 30.8% of its traces' norm: the direct waves' loss alone is
+30.7%, and Born's scattered waves of the target 0.99%, thirty-one times smaller. The closed
+forms' residual is 0.14% from the solver's. Gauss–Newton with the elastic $J$ on it (error
+ratio and cosine against the truth; the loss's share alone, as its norm over the truth's and
+its largest change of $v_s$):
+
+| $\mu$ | closed forms' residual | solver's | the two models apart | the loss alone | largest change |
+|---|---|---|---|---|---|
+| 0 | 6089% (0.118) | 6090% (0.118) | 0.11% | 6102% | 212% |
+| $10^{-4}$ | 5824% (0.122) | 5825% (0.122) | 0.11% | 5836% | 202% |
+| $10^{-3}$ | 4524% (0.151) | 4525% (0.151) | 0.12% | 4533% | 150% |
+| $10^{-2}$ | 2114% (0.265) | 2114% (0.265) | 0.16% | 2124% | 56% |
+
+Theory's answer to these data through an elastic operator is a model 61 times the truth's
+size (21 times at the heaviest damping), all of it the loss's share, with changes of $v_s$
+of up to 212%, and the target is lost in it. The solver's data give the same model to
+0.11%. The elastic inversions on the solver's data, whose gradient is still the elastic
+$-J^\mathsf T\delta d$ (0.05%, cosine 1.00000) with 9.9% of its norm in the support, where
+72% lay with $Q$ held:
+
+| Iteration | On the hats: $\chi/\chi_0$ | error | cosine | Inversion: $\chi/\chi_0$ | error | cosine | whole grid |
+|---|---|---|---|---|---|---|---|
+| 1 | 97.9% | 71.5% | 0.778 | 92.1% | 96.1% | 0.586 | 112% |
+| 2 | 92.2% | 455% | 0.597 | 52.7% | 81.3% | 0.586 | 442% |
+| 3 | 87.8% | 863% | 0.498 | 27.0% | 119% | 0.555 | 859% |
+| 4 | 82.8% | 1344% | 0.435 | 14.2% | 190% | 0.521 | 1239% |
+| 5 | 78.2% | 1831% | 0.399 | 6.77% | 303% | 0.464 | 1723% |
+| 6 | 74.9% | 2234% | 0.378 | 4.89% | 373% | 0.428 | 1985% |
+| 7 | 73.6% | 2406% | 0.374 | 4.01% | 454% | 0.377 | 2279% |
+| 8 | 72.9% | 2483% | 0.370 | 3.24% | 469% | 0.360 | 2336% |
+
+On the hats the misfit stalls at 73% (the last two line searches took 2 and 3 trials) with
+the model 25 times the truth's size, on its way to Gauss–Newton's. With every node free the
+misfit falls to 3.2%, by changes over the whole grid of 23 times the truth's norm, and the
+support ends 4.7 times as wrong as the start. The elastic model explains the loss, not the
+target, and the better it fits, the further it is from the truth.
+
+*The Hessian's Gauss–Newton products with $Q$* (`products_against_born`, as "Against
+Stokes's full space" of 2026-11-27): the inversion's product of the hats' nodal values,
+taken back to the hats ($P^\mathsf T H P c$), against $J^\mathsf T J c$ with $J$ sampling the
+model as the grid does, for the truth's Gaussian, the centre's hat and two random sets:
+$1.9 \times 10^{-5}$, $3.9 \times 10^{-5}$, $2.8 \times 10^{-5}$ and $2.3 \times 10^{-5}$
+(the quadratic forms to $8 \times 10^{-6}$–$3.9 \times 10^{-5}$), where the elastic products
+were $1.6 \times 10^{-5}$–$2.8 \times 10^{-5}$ off; against the continuous Born integral's,
+1.3–3.5% (elastic 1.3–3.3%), the grid's sampling of the model again.
+
+**Decision.** No change to the solver. With $Q$ held at its true values, an inversion in a
+medium that attenuates stands against theory as the elastic one does: its gradient is Born's
+sensitivity of the visco-elastic medium to $10^{-4}$, its Gauss–Newton products are
+$J^\mathsf T J$'s to a few $10^{-5}$, the solver's error in the scattered waves is 0.2% of
+them, and iterating recovers the target as well (8.1% against 8.6% on the hats). The two
+derivations share only the medium's definition, the mechanisms' moduli, which the forward
+run's closed forms test (2026-12-09). The loss about halves what the data say of each
+unknown, so the same noise would cost about twice the model error; no noise was added here.
+Leaving the loss out of the operator is not an approximation on such data: the residual an
+elastic model must explain is thirty times the target's signal, theory's answer to it is a
+model 61 times the truth's size, and the inversion with every node free fits those data to
+3% by changes that have nothing to do with the target. So data that attenuate need $Q$ in
+the operator, known or inverted for [@kamei2013]. An inversion that also estimated its
+source's amplitude or wavelet would take up a part of the direct waves' loss; that wasn't
+tried. $Q$ as an unknown stays the open question below, and this survey with its closed
+forms is where its kernels can be checked first: the same sums over frequency give Born's
+data for a change of $1/Q$.
+
+**Reproduce:** `cargo test --release --test analytic_inversion attenuating:: -- --ignored
+--nocapture --test-threads 1` on four cloud cores: `scattering_and_one_step` (8 minutes),
+`iterations_against_one_step` (24 minutes), `an_elastic_model_of_data_that_attenuate`
+(17 minutes) and `products_against_born` (8 minutes); the three checks, in
+`just test`.
+
 ## Open questions
 
 - **A test that discriminates the misfits.** The slow start (2026-11-21) left the deep model
@@ -8342,4 +8543,7 @@ attenuation/gradient-cards --no-build` (30 and 5 minutes).
   the speeds on these surveys, which visco-acoustic inversions found to need a strategy of
   its own [@kamei2013]. With $Q$ held a gradient costs 1.45 times an elastic one's time on
   gauss's CPU and 1.7–1.8 times on its card (2026-12-14); a product of the Hessian hasn't
-  been timed.
+  been timed. In a full space an inversion with $Q$ held follows Born's solution as the
+  elastic one does, and the same data inverted without loss in the operator give a model
+  tens of times the truth's size (2026-12-15); the sums over frequency of that study would
+  give the closed forms for a change of $1/Q$ too.
