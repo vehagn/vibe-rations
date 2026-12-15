@@ -1,0 +1,11 @@
+# The survey of attenuation/born-inversion without loss, stepped by the same operator (the
+# time step, the wavelet and the record of the medium that attenuates) and set against the
+# same sums over frequency with real speeds: what the report sets the inversion with Q
+# beside (report/sections/attenuation.tex, "An inversion against Born's solution").
+
+title = "The same inversion in the medium without loss"
+tier = "study"
+depends = ["studies/analytic_inversion.rs", "studies/analytic_inversion", "tests/common"]
+
+[[command]]
+run = "cargo test --release --test analytic_inversion attenuating::lossless:: -- --ignored --nocapture --test-threads 1"
