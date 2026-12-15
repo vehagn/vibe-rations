@@ -246,9 +246,10 @@ studies/         the studies: ignored tests that run experiments when asked by n
   marmousi2_study.rs  inverting Marmousi2's central and western parts: misfits, mutes, the
                  slow-wave phase check, layer stripping, the true top, and the whole section's
                  long-offset survey (`examples/marmousi2/long-offset*.toml`) and its remedies
-                 for cycle skipping scored by part, and a start from first-arrival traveltime
-                 tomography (`marmousi2_study/tomography.rs`: fast-sweeping eikonal, rays,
-                 smoothed Gauss–Newton) (ignored; `just marmousi2-study <name>`; needs `just
+                 for cycle skipping scored by part, the same cut to 2D to screen them
+                 (`long_offset_2d`), and a start from first-arrival traveltime tomography
+                 (`marmousi2_study/tomography.rs`: fast-sweeping eikonal, rays, smoothed
+                 Gauss–Newton) (ignored; `just marmousi2-study <name>`; needs `just
                  marmousi2`)
   reconstruction.rs  the rebuilt wavefield's drift, from the band and inside a surface
                  (ignored; `just drift`)

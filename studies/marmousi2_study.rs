@@ -43,6 +43,9 @@
 //!   (`examples/marmousi2/long-offset*.toml`, run by `invert`: every offset to 16 km, the first
 //!   4.5 km, beyond 4.5 km, from a 7 s record, and the remedies for cycle skipping from both
 //!   starts) by depth band in the section's three parts.
+//! - `long_offset_2d`: the same inversions cut to 2D (`LONG_OFFSET_2D` names them), on the
+//!   CPU in this process, about a seventieth of the cost: to screen remedies before running
+//!   them in 3D, once 2D ranks the ones already run as 3D did.
 //! - `tomography_start`: a start for the long-offset survey from first-arrival traveltime
 //!   tomography on the 1 km start (`marmousi2_study/tomography.rs`), for
 //!   `long-offset-1km-tomo.toml`.
@@ -56,7 +59,7 @@
 use std::path::{Path, PathBuf};
 use std::time::Instant;
 
-use vibe_rations::config::{Config, MuteConfig};
+use vibe_rations::config::{Config, MuteConfig, WaveletConfig};
 use vibe_rations::gradient::{Strategy, balancing_weights, gradient_with, l2_misfit};
 use vibe_rations::inversion::{Compute, Inversion, Observed};
 use vibe_rations::misfit::{mute_weight, offsets};
@@ -155,12 +158,14 @@ impl Case {
         let line = g
             .nearest_node(self.start.receivers.positions().unwrap()[0])
             .unwrap()[1];
+        // A 2D grid has no layers across y: its one plane is the receivers'.
+        let across = if g.is_2d() { 0..1 } else { w..ny - w };
         let mut nodes = Vec::new();
         for k in top..nz - w {
             if (k as f64) * g.h[2] < fixed {
                 continue;
             }
-            for j in (w..ny - w).filter(|j| j.abs_diff(line) <= ACROSS) {
+            for j in across.clone().filter(|j| j.abs_diff(line) <= ACROSS) {
                 for i in w..nx - w {
                     let n = g.interior_idx(i, j, k);
                     if start.vs[n] > 0.0 {
@@ -1557,6 +1562,169 @@ fn long_offset_by_region() {
             );
             region_table(&case, &label, &m, reference, &truth);
         }
+    }
+}
+
+/// `cfg`, a configuration of the long-offset survey, cut to 2D: one node across y, and every
+/// source and receiver moved onto the plane y = 0. A 2D grid reads the section's files as
+/// they are, so its model is the section under the 3D survey's line, and every arrival takes
+/// the time it takes there; amplitudes and waveforms differ (a line source spreads as
+/// 1/√r and its pulse has a tail), and so does the time-dispersion transform's error at
+/// the record's end (README, "2D runs"), the same in the observed and modelled traces. With `frequency`, every source's Ricker peaks there
+/// instead.
+fn long_offset_in_2d(mut cfg: Config, frequency: Option<f64>) -> Config {
+    cfg.grid.points[1] = 1;
+    for s in &mut cfg.sources {
+        s.position[1] = 0.0;
+        if let Some(f) = frequency {
+            s.wavelet = WaveletConfig::Ricker {
+                frequency: f,
+                delay: None,
+            };
+        }
+    }
+    for line in &mut cfg.receivers.lines {
+        line.from[1] = 0.0;
+        line.to[1] = 0.0;
+    }
+    for point in &mut cfg.receivers.points {
+        point.position[1] = 0.0;
+    }
+    cfg
+}
+
+/// The long-offset survey's inversions in 2D (`long_offset_in_2d`), on the CPU in this
+/// process: each variant named in `LONG_OFFSET_2D` (comma-separated configuration names
+/// under `examples/marmousi2`, e.g. `long-offset-1km,long-offset-1km-shift`), against
+/// observed traces of the 2D truth recorded first, with the stages, misfits and mutes its
+/// file gives. A 2D run costs about a seventieth of the 3D survey's, so remedies can be
+/// screened here and only the promising ones run in 3D; that needs 2D to rank the variants
+/// already run in 3D as 3D did, which running those first checks.
+///
+/// Prints the CLI's lines for every iteration and `region_table` every five, against the
+/// variant's start (the tomography's against the 1 km start), and writes each variant's
+/// outputs to `out/marmousi2/2d/<name>` as `invert` does, with `it<n>/` copies every five
+/// iterations. `LONG_OFFSET_2D_FREQUENCY` (Hz) gives every source, the truth's included, a
+/// Ricker of that peak frequency, and the outputs a `-<f>hz` suffix: what L2 does with
+/// observed data that hold lower frequencies, rather than a filter of the 1.2 Hz traces.
+#[test]
+#[ignore = "a study: `LONG_OFFSET_2D=<names> just marmousi2-study long_offset_2d` (about an hour a variant on six cores)"]
+fn long_offset_2d() {
+    let base = PathBuf::from("examples/marmousi2");
+    let frequency: Option<f64> = std::env::var("LONG_OFFSET_2D_FREQUENCY").ok().map(|f| {
+        f.parse()
+            .expect("LONG_OFFSET_2D_FREQUENCY: a frequency in Hz")
+    });
+    let variants: Vec<String> = std::env::var("LONG_OFFSET_2D")
+        .expect("LONG_OFFSET_2D: the configurations to invert, e.g. long-offset-1km")
+        .split(',')
+        .map(|v| v.trim().trim_end_matches(".toml").to_string())
+        .filter(|v| !v.is_empty())
+        .collect();
+    let read = |name: &str| {
+        let text = std::fs::read_to_string(base.join(format!("{name}.toml")))
+            .unwrap_or_else(|e| panic!("examples/marmousi2/{name}.toml: {e}"));
+        long_offset_in_2d(Config::from_toml(&text).unwrap(), frequency)
+    };
+    let suffix = frequency.map_or(String::new(), |f| format!("-{f}hz"));
+    let one_km_cfg = read("long-offset-1km");
+    let mut case = Case {
+        start: one_km_cfg.clone(),
+        truth: read("long-offset-true"),
+        bands: long_offset_case(&base).bands,
+        base: base.clone(),
+    };
+    let t = Instant::now();
+    let observed = case.record();
+    println!(
+        "the 2D truth's {} shots{} recorded in {:.0} s",
+        observed.len(),
+        frequency.map_or(String::new(), |f| format!(" at {f} Hz")),
+        t.elapsed().as_secs_f64()
+    );
+    let truth = case.model(&case.truth);
+    let one_km = case.model(&one_km_cfg);
+    for variant in variants {
+        let t = Instant::now();
+        let cfg = read(&variant);
+        case.start = cfg.clone();
+        let start = case.model(&cfg);
+        let (reference, against) = if variant.ends_with("-tomo") {
+            region_table(
+                &case,
+                &format!("{variant}, its start"),
+                &start,
+                &one_km,
+                &truth,
+            );
+            (&one_km, ", against the 1 km start")
+        } else {
+            (&start, "")
+        };
+        let settings = cfg.inversion.clone().expect("an [inversion] section");
+        let mut inv = Inversion::new(
+            &cfg,
+            start.clone(),
+            observed.clone(),
+            &settings,
+            Compute::Cpu,
+        )
+        .unwrap();
+        let name = format!("{variant}{suffix}");
+        let out = PathBuf::from("out/marmousi2/2d").join(&name);
+        println!(
+            "{name} in 2D: {} unknowns; misfit {:.6e}",
+            inv.unknowns(),
+            inv.misfit()
+        );
+        inv.write_outputs(&out, None).unwrap();
+        let stages = inv.stages().to_vec();
+        let mut iterations = 0;
+        for (s, stage) in stages.iter().enumerate() {
+            if s > 0 {
+                inv.begin_stage(s).unwrap();
+                inv.write_outputs(&out, None).unwrap();
+            }
+            let first = inv.misfit();
+            println!(
+                "stage {}: {} misfit{}, {} iteration(s); misfit {first:.6e}",
+                s + 1,
+                stage.misfit.unwrap_or_default().name(),
+                stage
+                    .max_frequency
+                    .map_or(String::new(), |f| format!(" below {f} Hz")),
+                stage.iterations
+            );
+            for _ in 0..stage.iterations {
+                let Some(it) = inv.iterate().unwrap() else {
+                    println!("no step lowers the misfit further; ending the stage");
+                    break;
+                };
+                iterations += 1;
+                println!(
+                    "iteration {:>3}: misfit {:.6e} ({:.1}% of the stage's start), step {:.2} \
+                     after {} trial(s), largest change {:.1}%, {:.0} s",
+                    it.iteration,
+                    it.misfit,
+                    100.0 * it.misfit / first,
+                    it.step,
+                    it.trials,
+                    100.0 * it.largest_change,
+                    t.elapsed().as_secs_f64()
+                );
+                inv.write_outputs(&out, None).unwrap();
+                if iterations % 5 == 0 {
+                    write_model(&out.join(format!("it{iterations}")), inv.model());
+                    let label = format!("{name} in 2D, iteration {iterations}{against}");
+                    region_table(&case, &label, inv.model(), reference, &truth);
+                }
+            }
+        }
+        if iterations % 5 != 0 {
+            let label = format!("{name} in 2D, as it ends ({iterations} iterations){against}");
+            region_table(&case, &label, inv.model(), reference, &truth);
+        }
+        println!("{name} in 2D: {:.0} s", t.elapsed().as_secs_f64());
     }
 }
 
