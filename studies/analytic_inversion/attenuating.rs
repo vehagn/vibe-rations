@@ -1,6 +1,7 @@
 //! The analytic inversion in a medium that attenuates: `cargo test --release --test
-//! analytic_inversion attenuating:: -- --ignored --nocapture --test-threads 1` (a study's name
-//! after `attenuating::` runs that one alone).
+//! analytic_inversion attenuating:: -- --ignored --skip lossless --nocapture --test-threads 1`
+//! (a study's name after `attenuating::` runs that one alone), which is the report's
+//! experiment `attenuation/born-inversion`.
 //!
 //! The survey is the elastic study's (`super`), in a full space with Qp = 40 and Qs = 25
 //! whose speeds are those at the wavelet's 10 Hz, and the unknowns are still the relative
@@ -32,6 +33,12 @@
 //! - `an_elastic_model_of_data_that_attenuate`: the same data inverted by a medium without
 //!   loss, against what Gauss–Newton with the elastic J makes of them.
 //! - `products_against_born`: its `gauss_newton_products_against_born` with Q.
+//!
+//! `lossless::` holds the first, second and fourth again for the same survey without loss,
+//! stepped by the same operator and set against the same sums over frequency with real
+//! speeds: what the report sets the medium that attenuates beside (its experiment
+//! `attenuation/born-inversion-elastic`), with the wavelet, the record and the time step the
+//! same.
 
 // The tensors' sums are written with their indices, as the formulas are.
 #![allow(clippy::needless_range_loop)]
@@ -44,10 +51,10 @@ use rayon::prelude::*;
 use super::common::attenuating::{self as closed, spectrum};
 use super::common::*;
 use super::{
-    BN, DAMPING, EPS, F0, FORCE, H, HALF, ITERATIONS, Jacobian, K, Kind, PML, Place, REACH, Survey,
-    apply, centre, cosine, flatten, hats, iterations, model_of, nodal, norm2, normal_eigen, pc,
-    places, products, receivers, relative, scattering, score, sources, transpose_apply,
-    truth_coefficients,
+    BN, COARSE, DAMPING, EPS, F0, FORCE, H, HALF, ITERATIONS, Jacobian, K, Kind, PML, Place, REACH,
+    Record, SIGMA, Survey, apply, centre, cosine, flatten, hats, iterations, model_of, nodal,
+    norm2, normal_eigen, pc, places, products, receivers, relative, scattering, score, sources,
+    transpose_apply, truth_coefficients,
 };
 use vibe_rations::attenuation::{Complex, Mechanisms};
 use vibe_rations::config::Config;
@@ -690,6 +697,8 @@ fn scattering_and_one_step() {
     let twin = twin(0);
     let (space, without) = (twin.lossy_space(), twin.elastic_space());
     let s = &twin.lossy;
+    let rec = Record::new("");
+    survey_facts(&twin, &space, rec);
     println!(
         "Qp {QP}, Qs {QS}: {} mechanisms over {BAND:?} Hz, the speeds those at {F0} Hz; dt \
          {:.4} ms, {} tones to {F_MAX} Hz",
@@ -714,6 +723,9 @@ fn scattering_and_one_step() {
                 pc(relative(&run, &lost)),
                 pc(norm2(&run) / norm2(&lost))
             );
+            rec.percent("start", relative(&run, &exact));
+            rec.percent("start_lost", relative(&run, &lost));
+            rec.percent("start_norm", norm2(&run) / norm2(&lost));
         }
     }
     // What the loss does to the scattered waves and to what the data determine.
@@ -746,7 +758,64 @@ fn scattering_and_one_step() {
         eigen.values[0] / eigen.values[K - 1],
         eigen0.values[0] / eigen0.values[K - 1]
     );
-    scattering(s, &|s, d| jacobian(s, &space, d));
+    rec.percent("born_norm", norm2(&born) / norm2(&born0));
+    rec.percent("born_apart", relative(&born, &born0));
+    rec.value("born_cosine", cosine(&born, &born0));
+    // JᵀJ's eigenvalues with Q and without, each over the largest without, and their ratio.
+    let index: Vec<f64> = (1..=K).map(|k| k as f64).collect();
+    let scaled = |v: &[f64]| -> Vec<f64> { v.iter().map(|l| l / eigen0.values[0]).collect() };
+    let ratio: Vec<f64> = eigen
+        .values
+        .iter()
+        .zip(&eigen0.values)
+        .map(|(a, b)| a / b)
+        .collect();
+    rec.curves(
+        "eigenvalues",
+        &[
+            ("index", &index),
+            ("with_q", &scaled(&eigen.values)),
+            ("without", &scaled(&eigen0.values)),
+            ("ratio", &ratio),
+        ],
+    );
+    for r in &ratio {
+        rec.range("eigen_ratio", *r);
+    }
+    rec.value("eigen_ratio_largest", ratio[0]);
+    rec.value("eigen_ratio_median", ratio[K / 2]);
+    rec.value("condition_without", eigen0.values[0] / eigen0.values[K - 1]);
+    scattering(s, &|s, d| jacobian(s, &space, d), rec);
+}
+
+/// What the report says of the survey, from the code: the grid, the medium, the record and
+/// the sums over frequency.
+fn survey_facts(twin: &Twin, space: &Space, rec: Record) {
+    let g = twin.lossy.start.grid;
+    rec.value("nodes", g.n[0]);
+    rec.value("spacing", H);
+    rec.value("layers", PML);
+    rec.value("sources", sources().len());
+    rec.value("receivers", receivers().len());
+    rec.value("unknowns", K);
+    rec.value("lattice", COARSE);
+    rec.value("sigma", SIGMA);
+    rec.value("change_percent", 100.0 * EPS);
+    rec.value("iterations", ITERATIONS);
+    rec.value("qp", QP);
+    rec.value("qs", QS);
+    rec.value("mechanisms", twin.mechanisms.count());
+    rec.value("band_low", BAND[0]);
+    rec.value("band_high", BAND[1]);
+    rec.value("frequency", F0);
+    rec.value("delay", DELAY);
+    rec.value("record", RECORD);
+    rec.value("dt_ms", 1e3 * twin.dt);
+    rec.value("tones", space.tones.len());
+    rec.value("highest_tone", F_MAX);
+    // The bulk modulus's 1/Q at the start, which Qp = 2 Qs would bring to a third of this.
+    let (a, b) = (VP * VP, 4.0 / 3.0 * VS * VS);
+    rec.value("bulk_loss", (a / QP - b / QS) / (a - b));
 }
 
 /// The elastic study's `lbfgs_against_gauss_newton` in the medium that attenuates, its
@@ -756,7 +825,12 @@ fn scattering_and_one_step() {
 fn iterations_against_one_step() {
     let twin = twin(ITERATIONS);
     let space = twin.lossy_space();
-    iterations(&twin.lossy, &|s, d| jacobian(s, &space, d), None);
+    iterations(
+        &twin.lossy,
+        &|s, d| jacobian(s, &space, d),
+        None,
+        Record::new(""),
+    );
 }
 
 /// The data of the medium that attenuates, inverted by a medium that loses nothing: what
@@ -786,6 +860,13 @@ fn an_elastic_model_of_data_that_attenuate() {
         .map(|(a, b)| a - b)
         .collect();
     let expected: Vec<f64> = lost.iter().zip(&born).map(|(a, b)| a + b).collect();
+    // The report's names for this case start with `mismatch_`.
+    let rec = Record::new("mismatch_");
+    rec.percent("residual", norm2(&delta) / norm2(&start));
+    rec.percent("direct", norm2(&lost) / norm2(&start));
+    rec.percent("scattered", norm2(&born) / norm2(&start));
+    rec.value("direct_over_scattered", norm2(&lost) / norm2(&born));
+    rec.percent("closed", relative(&expected, &delta));
     println!(
         "The residual of the elastic start: {} of its traces' norm; the direct waves' loss \
          alone {}, Born's scattered waves {}; the closed forms' residual against the \
@@ -815,12 +896,31 @@ fn an_elastic_model_of_data_that_attenuate() {
             pc(norm2(&nodal(&phantom)) / norm2(&truth_nodal)),
             pc(peak(&phantom))
         );
+        let apart = relative(&nodal(&theory), &nodal(&solver));
+        rec.row(
+            "gauss_newton",
+            &[
+                ("damping", mu.into()),
+                ("theory", e.into()),
+                ("theory_cosine", cos.into()),
+                ("solver", e_solver.into()),
+                ("solver_cosine", cos_solver.into()),
+                ("apart", apart.into()),
+                ("largest", peak(&theory).into()),
+            ],
+        );
+        rec.range("step_times", e);
+        rec.report.worst("mismatch_apart_percent", 100.0 * apart);
+        if mu == 0.0 {
+            rec.percent("largest", peak(&theory));
+        }
     }
     println!();
     iterations(
         &twin.elastic,
         &|s, d| jacobian(s, &without, d),
         Some(observed),
+        rec,
     );
 }
 
@@ -830,5 +930,55 @@ fn an_elastic_model_of_data_that_attenuate() {
 fn products_against_born() {
     let twin = twin(1);
     let space = twin.lossy_space();
-    products(&twin.lossy, &|s, d| jacobian(s, &space, d));
+    products(&twin.lossy, &|s, d| jacobian(s, &space, d), Record::new(""));
+}
+
+/// The same survey without loss, stepped by the operator of the medium that attenuates: what
+/// the report sets that medium beside. The Jacobian is the same sums over frequency with real
+/// speeds, which `the_sums_over_frequency_give_borns_response_in_time` ties to the elastic
+/// study's.
+mod lossless {
+    use super::*;
+
+    #[test]
+    #[ignore = "a study, not a check: run with `cargo test --release --test analytic_inversion -- --ignored`"]
+    fn scattering_and_one_step() {
+        let twin = twin(0);
+        let space = twin.elastic_space();
+        let s = &twin.elastic;
+        let rec = Record::new("");
+        let run = flatten(&s.record(&s.start));
+        let exact = direct(s, &space);
+        println!(
+            "the start's traces without loss: {} from Stokes's solution",
+            pc(relative(&run, &exact))
+        );
+        rec.percent("start", relative(&run, &exact));
+        scattering(s, &|s, d| jacobian(s, &space, d), rec);
+    }
+
+    #[test]
+    #[ignore = "a study, not a check: run with `cargo test --release --test analytic_inversion -- --ignored`"]
+    fn iterations_against_one_step() {
+        let twin = twin(ITERATIONS);
+        let space = twin.elastic_space();
+        iterations(
+            &twin.elastic,
+            &|s, d| jacobian(s, &space, d),
+            None,
+            Record::new(""),
+        );
+    }
+
+    #[test]
+    #[ignore]
+    fn products_against_born() {
+        let twin = twin(1);
+        let space = twin.elastic_space();
+        products(
+            &twin.elastic,
+            &|s, d| jacobian(s, &space, d),
+            Record::new(""),
+        );
+    }
 }
