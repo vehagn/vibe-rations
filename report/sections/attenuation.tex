@@ -1,9 +1,10 @@
 % A medium that attenuates: the rheology and how the solver steps it, the checks against
 % closed forms, the test LOH.3 against two references, what the medium costs on the CPU and
-% on a GPU, its gradients and Hessian, and what is not there yet. Numbers come from the
-% experiments of report/experiments/attenuation/, from verification/identities for the
-% checks with Q (its keys that end in _with_q) and, where a number was measured once, from
-% the research log's entries of 2026-12-09 and 2026-12-14.
+% on a GPU, its gradients and Hessian, an inversion against Born's solution, and what is not
+% there yet. Numbers come from the experiments of report/experiments/attenuation/, from
+% verification/identities for the checks with Q (its keys that end in _with_q) and, where a
+% number was measured once, from the research log's entries of 2026-12-09, 2026-12-14 and
+% 2026-12-15.
 
 % A value of attenuation/<experiment>/<key> to #1 significant figures (two unless given),
 % plain and in per cent; to one decimal and to two; and as it stands.
@@ -14,6 +15,13 @@
 \providecommand{\attd}[1]{\valnum[round-mode=places,round-precision=1]{attenuation/#1}}
 \providecommand{\attdd}[1]{\valnum[round-mode=places,round-precision=2]{attenuation/#1}}
 \providecommand{\atti}[1]{\valnum{attenuation/#1}}
+% The same as a power of ten, to two significant figures.
+\providecommand{\attsci}[1]{\valnum[round-mode=figures,round-precision=2,
+  exponent-mode=scientific]{attenuation/#1}}
+% The inversion against Born's solution: a value in per cent of the experiment with Q (\bq)
+% and of the same survey without loss (\be), to #1 significant figures (two unless given).
+\providecommand{\bq}[2][2]{\attpct[#1]{born-inversion/#2_percent}}
+\providecommand{\be}[2][2]{\attpct[#1]{born-inversion-elastic/#2_percent}}
 % A misfit of LOH.1 against Axitra to one decimal, as the benchmarks section has it.
 \providecommand{\lohax}[1]{\valnum[round-mode=places,round-precision=1]{benchmarks/loh1-axitra/#1}}
 % Columns of this section's tables: a fraction in per cent with #1 decimals, a number with
@@ -34,6 +42,10 @@
 \IfFileExists{\data/attenuation/cards/speeds.csv}{\attcardstrue}{\attcardsfalse}
 \newif\ifattgradcards
 \IfFileExists{\data/attenuation/gradient-cards/costs.csv}{\attgradcardstrue}{\attgradcardsfalse}
+\newif\ifattborn
+\IfFileExists{\data/attenuation/born-inversion/mismatch.png}{%
+  \IfFileExists{\data/attenuation/born-inversion-elastic/iterations.csv}%
+    {\attborntrue}{\attbornfalse}}{\attbornfalse}
 
 \section{A medium that attenuates}
 \label{sec:attenuation}
@@ -58,10 +70,16 @@ with finite differences to \vsci{identities/gradient_with_q}, and the Hessian pr
 \vsci{identities/hessian_with_q}. Without attenuation the same checks give
 \vsci{identities/gradient} and \vsci{identities/hessian}.
 
+An inversion in the medium also follows theory. In a full space, with the quality factors
+held, it ends \bq{hats_error} from the true model after
+\atti{born-inversion/iterations} iterations. The same survey without loss ends
+\be{hats_error} from it (\cref{sec:attenuation:inversion}).
+
 We first describe the medium and how the solver steps it. Next, we compare runs with closed
 forms and with the two references of LOH.3. We then measure what the medium costs, and
-repeat the checks of \cref{sec:inversion-checks} for its gradients and its Hessian. Lastly,
-we list what is not there yet.
+repeat the checks of \cref{sec:inversion-checks} for its gradients and its Hessian. After
+that, we set an inversion against Born's solution of the same problem. Lastly, we list what
+is not there yet.
 
 \subsection{The medium}
 \label{sec:attenuation:medium}
@@ -884,12 +902,324 @@ memory variables as well, so the checkpoints lie further apart. They are
   the experiment \code{attenuation/gradient-cards}, run on a machine with a GPU}
 \fi
 
+\subsection{An inversion against Born's solution}
+\label{sec:attenuation:inversion}
+
+\ifattborn
+With the quality factors held, an inversion in a medium that attenuates follows theory as
+closely as an elastic one does. In a full space with
+$Q_p = \atti{born-inversion/qp}$ and $Q_s = \atti{born-inversion/qs}$, the solver's
+gradient differs from Born's sensitivity of that medium by \bq{gradient}. L-BFGS on
+\atti{born-inversion/unknowns} unknowns ends \bq{hats_error} from the true model, and
+\be{hats_error} from it in the same survey without loss.
+
+The same data inverted by a model without loss are another matter. The misfit falls to
+\bq{mismatch_free_misfit} of its start, while the target ends
+\att{born-inversion/mismatch_free_error_times} times as wrong as it began.
+
+\paragraph{The theory.} The checks of \cref{tab:attenuation:derivatives} set the solver
+against differences of its own runs. Here the reference is a closed form, which shares
+none of the adjoint run's code. An inversion has no closed form, but its linearisation
+about a homogeneous full space has one \citep{tarantola1988}.
+
+By the correspondence principle, the response at one frequency is the elastic one with
+that frequency's complex moduli \citep{aki2002}. The Green's tensor is therefore Stokes's
+solution \eqref{eq:verification:stokes} with complex speeds,
+\begin{equation}
+  G_{ij} = \frac{1}{4\pi\rho\,\omega^2}\left[k_\beta^2\,g_\beta\,\delta_{ij}
+    + \partial_i\partial_j\,(g_\beta - g_\alpha)\right] ,
+  \qquad g_c = \frac{e^{-i\omega r/c}}{r} ,
+  \label{eq:attenuation:green}
+\end{equation}
+where $\alpha$ and $\beta$ are the complex speeds of P and S waves, and
+$k_\beta = \omega/\beta$. A change of the model at a node then scatters the forward
+displacement $\vect u$ as a point moment
+\begin{equation}
+  m_{ij} = \dx^3\left[\delta\lambda(\omega)\,\partial_k u_k\,\delta_{ij}
+    + \delta\mu(\omega)\,(\partial_i u_j + \partial_j u_i)\right] ,
+  \label{eq:attenuation:moment}
+\end{equation}
+which is the Born field of \eqref{eq:theory:born} at one frequency.
+
+The unknowns are relative changes of $\vs$, with $\vp$, $Q_p$, and $Q_s$ held. The shear
+modulus then changes by $\delta\mu(\omega) = 2\mu(\omega)$ per unit of change. The bulk
+modulus moves through its unrelaxed value and through its own $1/Q$ of
+\eqref{eq:attenuation:bulk}, which follows both speeds. We take both by differences of the
+moduli in double precision, not by the chain rule of the solver's gradient.
+
+Each unknown is a trilinear hat on a lattice of
+\valqty{attenuation/born-inversion/lattice}{m}. Its column of the Jacobian $\tens J$ sums
+\eqref{eq:attenuation:moment} through \eqref{eq:attenuation:green} over the nodes and
+shear positions where the grid puts the model's terms. The sum is taken as spectra at
+\atti{born-inversion/tones} frequencies and brought to the samples' times once. The moduli
+are those which the solver steps, as in \cref{sec:attenuation:closed-forms}. The code is in
+\file{studies/analytic_inversion/attenuating.rs}.
+
+\paragraph{The survey.} The grid has $\atti{born-inversion/nodes}^3$ nodes at
+\valqty{attenuation/born-inversion/spacing}{m}. The sources are
+\atti{born-inversion/sources} point forces at
+\valqty{attenuation/born-inversion/frequency}{Hz}, \qty{300}{m} from the target, and
+\atti{born-inversion/receivers} three-component receivers surround it. The target is a
+Gaussian of $+\atti{born-inversion/change_percent}$\% in $\vs$ with
+$\sigma = \valqty{attenuation/born-inversion/sigma}{m}$. It is sampled on the lattice, so
+the hats represent it exactly.
+The medium has \atti{born-inversion/mechanisms} mechanisms over
+\valqty{attenuation/born-inversion/band_low}{Hz} to
+\valqty{attenuation/born-inversion/band_high}{Hz}, and the model's speeds are those at the
+wavelet's frequency.
+
+$Q_p$ is not $2\,Q_s$ here, as it is in \cref{sec:attenuation:closed-forms}. By
+\eqref{eq:attenuation:bulk}
+the bulk modulus's $1/Q$ reaches zero where $\vs$ has grown by the factor
+$\tfrac32\sqrt{Q_s/Q_p}$, since $\vp/\vs = \sqrt3$. That is $+6\%$ for $Q_p = 2\,Q_s$,
+within reach of an inversion. The solver holds $1/Q_\kappa$ at zero beyond it, a kink
+which no linearisation follows. With the quality factors of this survey $1/Q_\kappa$ is
+\att{born-inversion/bulk_loss} and the kink lies at $+19\%$.
+
+The reference is the same survey without loss. Its runs take the time step, the wavelet,
+and the record of the medium that attenuates, so the loss is all that differs. The commands
+with $Q$ are
+\commands{attenuation/born-inversion}
+
+\paragraph{What we see.} \Cref{tab:attenuation:born} sets the solver against the theory,
+with the loss and without. Every row with $Q$ is at the level of its elastic twin.
+
+\begin{table}[htb]
+\centering\small
+\caption{The solver against Born's solution in a full space, with $Q_p =
+  \atti{born-inversion/qp}$ and $Q_s = \atti{born-inversion/qs}$ held and in the same
+  survey without loss. The first four rows are relative differences. The last four are the
+  model's error over the target's size, for a target of
+  $+\atti{born-inversion/change_percent}$\%. \source{attenuation/born-inversion}
+  \source{attenuation/born-inversion-elastic}}
+\label{tab:attenuation:born}
+\begin{tabular}{@{}lll@{}}
+\toprule
+ & With $Q$ & Without loss \\
+\midrule
+The start's traces against the closed form & \bq{start} & \be{start} \\
+The scattered waves' linear part against Born's & \bq{e3_linear} & \be{e3_linear} \\
+The gradient against $-\tens J\T\delta\vect d$ & \bq{gradient} & \be{gradient} \\
+The Gauss--Newton products against $\tens J\T\tens J$, at worst &
+  \attsci{born-inversion/products_most} & \attsci{born-inversion-elastic/products_most} \\
+\addlinespace
+One Gauss--Newton step, the linear part's data & \bq{e3_odd_step} & \be{e3_odd_step} \\
+One Gauss--Newton step, the solver's data & \bq{e3_solver_step} & \be{e3_solver_step} \\
+L-BFGS on the \atti{born-inversion/unknowns} unknowns,
+  \atti{born-inversion/iterations} iterations & \bq{hats_error} & \be{hats_error} \\
+Every node free, \atti{born-inversion/iterations} iterations, in the target's support &
+  \bq{free_error} & \be{free_error} \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+The gradient at the start is $-\tens J\T\delta\vect d$ to \bq{gradient}, where
+$\delta\vect d$ is the true model's traces less the start's. The solver makes that
+gradient with relaxations on the adjoint side, sums for the loss, and a longer chain rule
+(\cref{sec:attenuation:gradients}). $\tens J$ has none of them, so the two derivations
+share only the medium's definition.
+
+The scattered waves have a part which is odd in the model's change and an even part. The
+odd part is linear up to third order, and it differs from Born's data by
+\bq{e3_linear}. That is the solver's own error in the scattered waves. The even part is
+the nonlinearity, at \bq{e3_even} of the scattered waves for this target.
+
+One Gauss--Newton step on the solver's data ends \bq{e3_solver_step} from the true model.
+On the odd part alone it ends \bq{e3_odd_step} away, so the nonlinearity costs the step
+most of its error, and the solver's own error little. L-BFGS on the same unknowns passes
+that step within the \atti{born-inversion/iterations} iterations of
+\cref{fig:attenuation:born-iterations}. It ends \bq{hats_error} from the true model with
+\bq{hats_misfit} of the misfit left.
+
+With every node of the grid free, the inversion of \cref{sec:usage:inversion} is
+\bq{free_error} wrong in the target's support after the same iterations. Without loss it
+is \be{free_error} wrong. \Cref{fig:attenuation:born-models} shows its model.
+
+\begin{figure}[htb]
+  \centering
+  \begin{tikzpicture}
+    \begin{groupplot}[
+        group style={group size=2 by 1, horizontal sep=1.9cm},
+        width=0.45\linewidth, height=0.42\linewidth,
+        ymode=log, xmin=0, xmax=\val{attenuation/born-inversion/iterations},
+        xtick distance=2, xlabel={Iteration},
+        legend style={legend columns=3, at={(1.17,1.06)}, anchor=south, font=\footnotesize,
+          /tikz/every even column/.append style={column sep=0.8em}},
+      ]
+      \nextgroupplot[ylabel={Misfit / misfit at the start}]
+      \addplot[solver] table[x=iteration, y=hats_misfit]
+        {\data/attenuation/born-inversion/iterations.csv};
+      \addplot[black!45, solid, line width=0.6pt] table[x=iteration, y=hats_misfit]
+        {\data/attenuation/born-inversion-elastic/iterations.csv};
+      \addplot[vrblue, densely dashed] table[x=iteration, y=free_misfit]
+        {\data/attenuation/born-inversion/iterations.csv};
+      \addplot[vrorange, solid] table[x=iteration, y=hats_misfit]
+        {\data/attenuation/born-inversion/mismatch_iterations.csv};
+      \addplot[vrorange, densely dashed] table[x=iteration, y=free_misfit]
+        {\data/attenuation/born-inversion/mismatch_iterations.csv};
+      \legend{With $Q$: unknowns, Without loss: unknowns, With $Q$: every node,
+        Model without loss: unknowns, Model without loss: every node}
+      \nextgroupplot[ylabel={Model error / target's size}]
+      \addplot[solver] table[x=iteration, y=hats_error]
+        {\data/attenuation/born-inversion/iterations.csv};
+      \addplot[black!45, solid, line width=0.6pt] table[x=iteration, y=hats_error]
+        {\data/attenuation/born-inversion-elastic/iterations.csv};
+      \addplot[vrblue, densely dashed] table[x=iteration, y=free_error]
+        {\data/attenuation/born-inversion/iterations.csv};
+      \addplot[vrorange, solid] table[x=iteration, y=hats_error]
+        {\data/attenuation/born-inversion/mismatch_iterations.csv};
+      \addplot[vrorange, densely dashed] table[x=iteration, y=free_error]
+        {\data/attenuation/born-inversion/mismatch_iterations.csv};
+      \addplot[black, densely dotted, line width=0.6pt, domain=0:8, samples=2]
+        {\val{attenuation/born-inversion/e3_solver_step_percent}/100};
+    \end{groupplot}
+  \end{tikzpicture}
+  \caption{The misfit and the model's error in the target's support by iteration. Blue is
+    the inversion with $Q$ held, on the \atti{born-inversion/unknowns} unknowns and with
+    every node free, and grey the same survey without loss. Orange is the data of the
+    medium that attenuates inverted by a model without loss. The dotted line is one
+    Gauss--Newton step with $Q$. \source{attenuation/born-inversion}
+    \source{attenuation/born-inversion-elastic}}
+  \label{fig:attenuation:born-iterations}
+\end{figure}
+
+\paragraph{What the loss does to the data.} The loss leaves the data less to say about
+each unknown, though it hides none. Born's data for the target have \bq{born_norm} of the
+norm of those without loss. The eigenvalues of $\tens J\T\tens J$ are
+\att{born-inversion/eigen_ratio_least}--\att{born-inversion/eigen_ratio_most} of the
+elastic ones, as \cref{fig:attenuation:born-eigenvalues} shows. The condition number is
+\attsci{born-inversion/condition} with $Q$ and \attsci{born-inversion/condition_without}
+without. We added no noise to the data, so we have not measured what that costs a model.
+
+\begin{figure}[htb]
+  \centering
+  \begin{tikzpicture}
+    \begin{semilogyaxis}[
+        height=0.34\linewidth, xmin=1, xmax=\val{attenuation/born-inversion/unknowns},
+        xlabel={Eigenvalue of $\tens J\T\tens J$, largest first},
+        ylabel={$\lambda$ / largest without loss}, legend pos=north east,
+      ]
+      \addplot[black!45, solid, line width=0.6pt] table[x=index, y=without]
+        {\data/attenuation/born-inversion/eigenvalues.csv};
+      \addplot[solver] table[x=index, y=with_q]
+        {\data/attenuation/born-inversion/eigenvalues.csv};
+      \legend{Without loss, With $Q$}
+    \end{semilogyaxis}
+  \end{tikzpicture}
+  \caption{What the data determine: the eigenvalues of $\tens J\T\tens J$ for the
+    \atti{born-inversion/unknowns} unknowns, with $Q$ and in the same survey without loss.
+    \source{attenuation/born-inversion}}
+  \label{fig:attenuation:born-eigenvalues}
+\end{figure}
+
+\paragraph{The same data and a model without loss.} An elastic model cannot explain data
+which attenuate, and what it makes of them has little to do with the target. The start
+without loss leaves a residual of \bq{mismatch_residual} of its traces. The loss of the
+direct waves accounts for \bq{mismatch_direct} alone. The target's scattered waves are
+\bq{mismatch_scattered}, which is \att{born-inversion/mismatch_direct_over_scattered} times
+less.
+
+The theory says what follows. \Cref{tab:attenuation:born-mismatch} takes one Gauss--Newton
+step with the elastic Jacobian on that residual, as closed forms give it and as the solver
+does. Without damping, both give a model \att{born-inversion/mismatch_step_times_most}
+times the target's size, in which $\vs$ changes by up to \bq[3]{mismatch_largest}. The two
+models agree to \bq{mismatch_apart} at every damping.
+
+\begin{table}[htb]
+\centering\small
+\caption{One Gauss--Newton step with the elastic Jacobian on the data of the medium that
+  attenuates, by damping $\mu$ as a fraction of the largest eigenvalue. The residual is
+  the closed forms' (the direct waves' loss and Born's scattered waves with $Q$) or the
+  solver's. \emph{Error} is the model's distance from the target over the target's size.
+  \source{attenuation/born-inversion}}
+\label{tab:attenuation:born-mismatch}
+\pgfplotstabletypeset[
+  columns={damping,theory,theory_cosine,solver,apart,largest},
+  columns/damping/.style={att text, column name={$\mu$},
+    string replace={0.00000e0}{0}, string replace={1.00000e-8}{$10^{-8}$},
+    string replace={1.00000e-6}{$10^{-6}$}, string replace={1.00000e-4}{$10^{-4}$},
+    string replace={1.00000e-3}{$10^{-3}$}, string replace={1.00000e-2}{$10^{-2}$}},
+  columns/theory/.style={att fixed=1, column name={Error, closed forms}},
+  columns/theory_cosine/.style={att fixed=2, column name={Cosine}},
+  columns/solver/.style={att fixed=1, column name={Error, solver}},
+  columns/apart/.style={att percent=2, column name={Apart (\%)}},
+  columns/largest/.style={att percent=0, column name={Largest change (\%)}},
+]{\data/attenuation/born-inversion/mismatch_gauss_newton.csv}
+\end{table}
+
+The iterations go the same way, as the orange curves of
+\cref{fig:attenuation:born-iterations} show. On the
+\atti{born-inversion/unknowns} unknowns the misfit stalls at \bq{mismatch_hats_misfit},
+with the model \att{born-inversion/mismatch_hats_error_times} times the target's size.
+With every node free the misfit falls to \bq{mismatch_free_misfit}. The model's error is
+then \att{born-inversion/mismatch_free_whole_times} times the target's size over the whole
+grid, and \att{born-inversion/mismatch_free_error_times} times in the target's support. On
+the plane of \cref{fig:attenuation:born-models}, its largest changes sit at the receivers.
+
+\begin{figure}[htb]
+  \centering
+  % A model on the plane through the target: \bornpanel{png}{title}{options}. The stars are
+  % the two sources on the plane, the triangles the two receivers on it.
+  \newcommand{\bornpanel}[3]{%
+    \nextgroupplot[title={\strut #2}, #3]
+    \addplot graphics[xmin=-397.5, xmax=397.5, ymin=-397.5, ymax=397.5]
+      {\data/attenuation/born-inversion/#1.png};
+    \addplot[only marks, mark=star, mark size=2.4pt, white, line width=0.7pt]
+      coordinates {(-300,0) (0,-300)};
+    \addplot[only marks, mark=triangle, mark size=2pt, white, line width=0.7pt]
+      coordinates {(300,0) (0,300)};}
+  \begin{tikzpicture}
+    \begin{groupplot}[
+        group style={group size=3 by 1, horizontal sep=1.4cm, y descriptions at=edge left},
+        xz section, width=0.295\linewidth,
+        xmin=-397.5, xmax=397.5, ymin=-397.5, ymax=397.5,
+        xtick={-300,0,300}, ytick={-300,0,300},
+        xlabel={$x - x_0$ (m)}, ylabel={$z - z_0$ (m)},
+        tick label style={font=\scriptsize}, title style={font=\footnotesize},
+        colormap name=viridis,
+        colorbar style={width=2mm, axis equal image=false, y dir=normal,
+          tick label style={font=\scriptsize}, ylabel={$\delta\vs/\vs$ (\%)},
+          ylabel style={font=\scriptsize}},
+      ]
+      \bornpanel{truth}{The target}{}
+      \bornpanel{inversion}{With $Q$ held}{colorbar, colorbar style={ylabel={}},
+        point meta min=-\val{attenuation/born-inversion/picture_percent},
+        point meta max=\val{attenuation/born-inversion/picture_percent}}
+      \bornpanel{mismatch}{Model without loss}{colorbar,
+        point meta min=-\val{attenuation/born-inversion/mismatch_picture_percent},
+        point meta max=\val{attenuation/born-inversion/mismatch_picture_percent}}
+    \end{groupplot}
+  \end{tikzpicture}
+  \caption{The change of $\vs$ on the plane through the target after
+    \atti{born-inversion/iterations} iterations with every node free. The first two panels
+    share a colour scale, and the third has its own, both in per cent. Two of the sources
+    (stars) and two of the receivers (triangles) lie on the plane. The misfit left is
+    \bq{free_misfit} with $Q$ held and \bq{mismatch_free_misfit} for the model without loss.
+    \source{attenuation/born-inversion}}
+  \label{fig:attenuation:born-models}
+\end{figure}
+
+A misfit which falls therefore proves little where the operator lacks the loss. The better
+the elastic model fits these data, the further it lies from the target. Data which
+attenuate need $Q$ in the operator, either known or as an unknown of its own
+\citep{kamei2013}.
+
+An inversion which also estimated its source's wavelet would take up a part of the direct
+waves' loss. We have not tried that.
+\else
+\pending{an inversion with the quality factors held against Born's solution, which needs
+  the data of the experiments \code{attenuation/born-inversion} and
+  \code{attenuation/born-inversion-elastic}}
+\fi
+
 \subsection{What is not there}
 \label{sec:attenuation:limits}
 
 The quality factors are known and held. Inverting for $Q$ itself needs unknowns for $1/Q_p$
 and $1/Q_s$, with their bounds and scaling. The gradient already makes the sums which
-their kernels need \citep{fichtner2014}, though nothing uses them as a gradient yet.
+their kernels need \citep{fichtner2014}, though nothing uses them as a gradient yet. The
+survey of \cref{sec:attenuation:inversion} is where those kernels can be checked first,
+since the same sums over frequency give Born's data for a change of $1/Q$.
 
 A gradient with $Q$ replays the forward run from checkpoints only.
 \Cref{sec:numerics:reverse} rebuilds the forward field by stepping the run backwards, which
@@ -897,8 +1227,9 @@ a medium that attenuates does not allow. A step back would grow the memory as
 $e^{\omega_l t}$, and \citet{komatitsch2016} show that undoing the decay is unstable. The
 rebuilt gradients therefore refuse a model with a quality factor.
 
-Three more things are missing. No inversion in this report uses the medium, and we have
-not timed a product of the Hessian in it. The web page's form does not offer the quality
-factors. Lastly, no forward run of this section has water, a sphere, or a model file with
+Three more things are missing. The inversion of \cref{sec:attenuation:inversion} has a
+weak target in a full space. No inversion of a layered model uses the medium yet, and we
+have not timed a product of the Hessian in it. The web page's form does not offer the
+quality factors. Lastly, no forward run of this section has water, a sphere, or a model file with
 a quality factor, though the checks of \cref{tab:attenuation:derivatives} have the first
 two.
