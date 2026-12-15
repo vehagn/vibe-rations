@@ -46,6 +46,9 @@
 //! - `long_offset_2d`: the same inversions cut to 2D (`LONG_OFFSET_2D` names them), on the
 //!   CPU in this process, about a seventieth of the cost: to screen remedies before running
 //!   them in 3D, once 2D ranks the ones already run as 3D did.
+//! - `long_offset_2d_curvature`: what the Hessian says of each offset group's data at a
+//!   start, in 2D: the full and Gauss–Newton curvature down the gradient and towards the
+//!   truth, whether it flags the groups a cycle off.
 //! - `tomography_start`: a start for the long-offset survey from first-arrival traveltime
 //!   tomography on the 1 km start (`marmousi2_study/tomography.rs`), for
 //!   `long-offset-1km-tomo.toml`.
@@ -1725,6 +1728,117 @@ fn long_offset_2d() {
             region_table(&case, &label, inv.model(), reference, &truth);
         }
         println!("{name} in 2D: {:.0} s", t.elapsed().as_secs_f64());
+    }
+}
+
+/// The long-offset survey's offsets in three groups, as mutes: within 4.5 km (as
+/// `long-offset-near.toml`), 4.5–9 km, and beyond 9 km.
+fn offset_groups() -> Vec<(&'static str, Vec<MuteConfig>)> {
+    let mute = |keep: &str, delay: f64| -> MuteConfig {
+        toml::from_str(&format!(
+            "keep = \"{keep}\"\nvelocity = 50.0\ndelay = {delay}\ntaper = 0.42"
+        ))
+        .unwrap()
+    };
+    vec![
+        ("within 4.5 km", vec![mute("after", -90.0)]),
+        (
+            "4.5-9 km",
+            vec![mute("before", -90.0), mute("after", -180.0)],
+        ),
+        ("beyond 9 km", vec![mute("before", -180.0)]),
+    ]
+}
+
+fn dot(a: &[f64], b: &[f64]) -> f64 {
+    a.iter().zip(b).map(|(x, y)| x * y).sum()
+}
+
+/// What the Hessian says of each offset group's data at a start, in 2D: is the L2 misfit of
+/// those traces curved upwards along the way down its gradient and along the way to the
+/// truth? Where the data are a cycle off, the second-order part of the Hessian, which
+/// correlates the residuals, can outweigh the Gauss–Newton part, and the full curvature turns
+/// negative along the true update (the SEG 2018 poster's survey, the research log of
+/// 2026-11-27): one product along the gradient, which needs no truth, might then tell which
+/// data to leave out until the model has come closer. Each start named in
+/// `LONG_OFFSET_2D_STARTS` (default `long-offset-1km,long-offset-1km-tomo,long-offset`),
+/// with its own `[inversion]` (L2, its stages dropped) and each group's mutes
+/// (`offset_groups`): the misfit, the slope g·d and, for d down the gradient and d towards
+/// the truth (m_true/m₀ - 1 on the free nodes), dᵀGd, dᵀHd and their ratio, each per |d|².
+/// A Gauss–Newton and a full product per direction: about 15 gradients a group.
+#[test]
+#[ignore = "a study: `just marmousi2-study long_offset_2d_curvature` (hours on six cores)"]
+fn long_offset_2d_curvature() {
+    let base = PathBuf::from("examples/marmousi2");
+    let starts: Vec<String> = std::env::var("LONG_OFFSET_2D_STARTS")
+        .unwrap_or("long-offset-1km,long-offset-1km-tomo,long-offset".into())
+        .split(',')
+        .map(|v| v.trim().trim_end_matches(".toml").to_string())
+        .filter(|v| !v.is_empty())
+        .collect();
+    let read = |name: &str| {
+        let text = std::fs::read_to_string(base.join(format!("{name}.toml")))
+            .unwrap_or_else(|e| panic!("examples/marmousi2/{name}.toml: {e}"));
+        long_offset_in_2d(Config::from_toml(&text).unwrap(), None)
+    };
+    let mut case = Case {
+        start: read("long-offset-1km"),
+        truth: read("long-offset-true"),
+        bands: long_offset_case(&base).bands,
+        base: base.clone(),
+    };
+    let t = Instant::now();
+    let observed = case.record();
+    let truth = case.model(&case.truth);
+    println!(
+        "the 2D truth's {} shots recorded in {:.0} s",
+        observed.len(),
+        t.elapsed().as_secs_f64()
+    );
+    for name in starts {
+        let cfg = read(&name);
+        case.start = cfg.clone();
+        let start = case.model(&cfg);
+        for (group, mutes) in offset_groups() {
+            let mut settings = cfg.inversion.clone().expect("an [inversion] section");
+            settings.stages.clear();
+            settings.misfit = Default::default();
+            settings.iterations = Some(1);
+            settings.mutes = mutes;
+            let inv = Inversion::new(
+                &cfg,
+                start.clone(),
+                observed.clone(),
+                &settings,
+                Compute::Cpu,
+            )
+            .unwrap();
+            let g = inv.gradient().to_vec();
+            let mut towards = Vec::with_capacity(g.len());
+            for (p, nodes) in inv.free() {
+                let (m0, m) = (start.values(*p), truth.values(*p));
+                towards.extend(nodes.iter().map(|&n| m[n] as f64 / m0[n] as f64 - 1.0));
+            }
+            let down: Vec<f64> = g.iter().map(|x| -x).collect();
+            println!(
+                "{name} in 2D, offsets {group}: misfit {:.6e}, {:.0} s",
+                inv.misfit(),
+                t.elapsed().as_secs_f64()
+            );
+            for (way, d) in [("down the gradient", down), ("towards the truth", towards)] {
+                let dd = dot(&d, &d);
+                let slope = dot(&g, &d);
+                let gn = dot(&d, &inv.gauss_newton_product(inv.model(), &d).unwrap()) / dd;
+                let full = dot(&d, &inv.hessian_product(inv.model(), &d).unwrap()) / dd;
+                println!(
+                    "  {way:>18}: slope g·d/|d| {:+.4e}, dᵀGd/|d|² {gn:.4e}, dᵀHd/|d|² \
+                     {full:+.4e}, H/G {:+.3}, {:.0} s",
+                    slope / dd.sqrt(),
+                    full / gn,
+                    t.elapsed().as_secs_f64()
+                );
+            }
+        }
     }
 }
 
