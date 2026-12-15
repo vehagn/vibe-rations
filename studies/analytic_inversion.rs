@@ -26,10 +26,17 @@
 //!   against it; L-BFGS on the same 125 unknowns (the library's `Lbfgs` and `line_search`), and
 //!   the `Inversion` as it runs (every node free, preconditioned by the illumination), each
 //!   iteration against the truth and the Gauss–Newton solution.
+//!
+//! `attenuating` (`analytic_inversion/attenuating.rs`) is the same survey in a medium that
+//! attenuates, its quality factors held: the same studies with the Jacobian from the
+//! visco-elastic Green's tensor, a frequency at a time.
 
 // The closed forms and helpers the physics tests share, kept beside them.
 #[path = "../tests/common/mod.rs"]
 mod common;
+
+#[path = "analytic_inversion/attenuating.rs"]
+mod attenuating;
 
 use std::time::Instant;
 
@@ -67,6 +74,14 @@ const BN: usize = 2 * REACH as usize + 1;
 const TABLE_STEP: f64 = 2.5e-4;
 /// Damping, as a fraction of JᵀJ's largest eigenvalue.
 const DAMPING: [f64; 6] = [0.0, 1e-8, 1e-6, 1e-4, 1e-3, 1e-2];
+/// The peak change the inversions look for, and how many iterations they take.
+const EPS: f64 = 0.03;
+const ITERATIONS: usize = 8;
+
+/// How a survey's Jacobian is built, with Jᵀ of some data at the box's nodes when given:
+/// [`jacobian`] from Stokes's solution in time, `attenuating::jacobian` from sums over
+/// frequency.
+type Build<'a> = &'a dyn Fn(&Survey, Option<&[f64]>) -> Jacobian;
 
 fn medium() -> Medium {
     Medium {
@@ -719,8 +734,12 @@ fn pc(x: f64) -> String {
 #[test]
 #[ignore = "a study, not a check: run with `cargo test --release --test analytic_inversion -- --ignored`"]
 fn born_and_gauss_newton() {
+    scattering(&survey(0), &jacobian);
+}
+
+/// [`born_and_gauss_newton`] for the survey `s`, whose Jacobian `build` gives.
+fn scattering(s: &Survey, build: Build) {
     let t = Instant::now();
-    let s = survey(0);
     let base = flatten(&s.record(&s.start));
     println!(
         "{} samples of {} s per trace, {} rows, {K} unknowns; start recorded in {:.0} s",
@@ -730,7 +749,7 @@ fn born_and_gauss_newton() {
         t.elapsed().as_secs_f64()
     );
     let t = Instant::now();
-    let j = jacobian(&s, None);
+    let j = build(s, None);
     println!("J in {:.0} s", t.elapsed().as_secs_f64());
     let t = Instant::now();
     let eigen = normal_eigen(&j.grid, j.rows);
@@ -751,7 +770,7 @@ fn born_and_gauss_newton() {
         let truth = truth_coefficients(eps);
         let truth_nodal = nodal(&truth);
         let diff = |c: &[f64]| -> Vec<f64> {
-            flatten(&s.record(&model_of(&s, c)))
+            flatten(&s.record(&model_of(s, c)))
                 .iter()
                 .zip(&base)
                 .map(|(a, b)| a - b)
@@ -819,7 +838,7 @@ fn born_and_gauss_newton() {
                 let misfit = if name == "Born" || name.contains("odd") {
                     String::from("-")
                 } else {
-                    pc(misfit_of(&s, &model_of(&s, &c), &observed) / chi0)
+                    pc(misfit_of(s, &model_of(s, &c), &observed) / chi0)
                 };
                 println!(
                     "  {:<34} {:>8.0e} | {:>7} {:>+8.5} | {:>9} {:>9}",
@@ -928,19 +947,22 @@ fn the_sensitivities_are_the_exact_kernels() {
 #[test]
 #[ignore = "a study, not a check: run with `cargo test --release --test analytic_inversion -- --ignored`"]
 fn lbfgs_against_gauss_newton() {
-    const EPS: f64 = 0.03;
-    const ITERATIONS: usize = 8;
-    let s = survey(ITERATIONS);
+    iterations(&survey(ITERATIONS), &jacobian, None);
+}
+
+/// [`lbfgs_against_gauss_newton`] for the survey `s`, whose Jacobian `build` gives, against
+/// `observed` traces where given and else the survey's own of the truth.
+fn iterations(s: &Survey, build: Build, observed: Option<Vec<Vec<Vec<f32>>>>) {
     let truth = truth_coefficients(EPS);
     let truth_nodal = nodal(&truth);
     let start_traces = s.record(&s.start);
-    let observed_traces = s.record(&model_of(&s, &truth));
+    let observed_traces = observed.unwrap_or_else(|| s.record(&model_of(s, &truth)));
     let base = flatten(&start_traces);
     let observed = flatten(&observed_traces);
     let delta: Vec<f64> = observed.iter().zip(&base).map(|(a, b)| a - b).collect();
     let chi0 = 0.5 * norm2(&delta).powi(2);
     let t = Instant::now();
-    let j = jacobian(&s, Some(&delta));
+    let j = build(s, Some(&delta));
     println!("J in {:.0} s", t.elapsed().as_secs_f64());
     let eigen = normal_eigen(&j.grid, j.rows);
     let b = transpose_apply(&j.grid, j.rows, &delta);
@@ -1059,14 +1081,14 @@ fn lbfgs_against_gauss_newton() {
             None,
             limits,
             |_| {},
-            |x| inv.misfit_of(&model_of(&s, x)),
+            |x| inv.misfit_of(&model_of(s, x)),
         )
         .unwrap();
         let Some(step) = step else {
             println!("  no step lowers the misfit");
             break;
         };
-        let e = inv.evaluate(&model_of(&s, &step.x)).unwrap();
+        let e = inv.evaluate(&model_of(s, &step.x)).unwrap();
         let g_new = coarse(&e.gradient);
         let sv: Vec<f64> = step.x.iter().zip(&c).map(|(a, b)| a - b).collect();
         let yv: Vec<f64> = g_new.iter().zip(&g).map(|(a, b)| a - b).collect();
@@ -1094,7 +1116,7 @@ fn lbfgs_against_gauss_newton() {
     let t = Instant::now();
     let gn = nodal(&references[3]);
     let whole = |m: &Model| -> f64 {
-        let truth_model = model_of(&s, &truth);
+        let truth_model = model_of(s, &truth);
         let d: f64 =
             m.vs.iter()
                 .zip(&truth_model.vs)
@@ -1171,9 +1193,13 @@ fn lbfgs_against_gauss_newton() {
 #[test]
 #[ignore]
 fn gauss_newton_products_against_born() {
-    let s = survey(1);
+    products(&survey(1), &jacobian);
+}
+
+/// [`gauss_newton_products_against_born`] for the survey `s`, whose Jacobian `build` gives.
+fn products(s: &Survey, build: Build) {
     let t = Instant::now();
-    let j = jacobian(&s, None);
+    let j = build(s, None);
     println!("J in {:.0} s", t.elapsed().as_secs_f64());
     let mut settings = s.cfg.inversion.clone().unwrap();
     settings.reconstruct = Some(false);
