@@ -44,8 +44,9 @@
 //!   4.5 km, beyond 4.5 km, from a 7 s record, and the remedies for cycle skipping from both
 //!   starts) by depth band in the section's three parts.
 //! - `long_offset_2d`: the same inversions cut to 2D (`LONG_OFFSET_2D` names them), on the
-//!   CPU in this process, about a seventieth of the cost: to screen remedies before running
-//!   them in 3D, once 2D ranks the ones already run as 3D did.
+//!   CPU in this process or on a card (`LONG_OFFSET_2D_DEVICE=cuda`, for this and the two
+//!   below), about a seventieth of the cost: to screen remedies before running them in 3D,
+//!   once 2D ranks the ones already run as 3D did.
 //! - `long_offset_2d_curvature`: what the Hessian says of each offset group's data at a
 //!   start, in 2D: the full and Gauss–Newton curvature down the gradient and towards the
 //!   truth, whether it flags the groups a cycle off.
@@ -1598,9 +1599,39 @@ fn long_offset_in_2d(mut cfg: Config, frequency: Option<f64>) -> Config {
     cfg
 }
 
-/// The long-offset survey's inversions in 2D (`long_offset_in_2d`), on the CPU in this
-/// process: each variant named in `LONG_OFFSET_2D` (comma-separated configuration names
-/// under `examples/marmousi2`, e.g. `long-offset-1km,long-offset-1km-shift`), against
+/// Where the 2D studies' inversions run: `LONG_OFFSET_2D_DEVICE=cuda` (or `opencl`, or
+/// `host`, the kernels on this CPU) steps every gradient, line-search trial and Hessian
+/// product on that device, the CPU's bits; left out, this machine's CPU. The observed traces
+/// are recorded on the CPU either way. The dev container sees no card, so run the study's
+/// binary on the host of a machine that has one.
+fn compute_2d() -> Compute {
+    #[cfg(unix)]
+    {
+        use vibe_rations::cuda::{Cuda, Device, Host, OpenCl};
+        fn cuda() -> anyhow::Result<Box<dyn Device>> {
+            Ok(Box::new(Cuda::open()?))
+        }
+        fn opencl() -> anyhow::Result<Box<dyn Device>> {
+            Ok(Box::new(OpenCl::open()?))
+        }
+        fn host() -> anyhow::Result<Box<dyn Device>> {
+            Ok(Box::new(Host::build()?))
+        }
+        match std::env::var("LONG_OFFSET_2D_DEVICE").as_deref() {
+            Ok("cuda") => return Compute::Device(cuda),
+            Ok("opencl") => return Compute::Device(opencl),
+            Ok("host") => return Compute::Device(host),
+            Ok(other) => panic!("LONG_OFFSET_2D_DEVICE={other}: cuda, opencl or host"),
+            Err(_) => {}
+        }
+    }
+    Compute::Cpu
+}
+
+/// The long-offset survey's inversions in 2D (`long_offset_in_2d`), in this process on the
+/// CPU or a card (`compute_2d`): each variant named in `LONG_OFFSET_2D` (comma-separated
+/// configuration names under `examples/marmousi2`, e.g.
+/// `long-offset-1km,long-offset-1km-shift`), against
 /// observed traces of the 2D truth recorded first, with the stages, misfits and mutes its
 /// file gives. A 2D run costs about a seventieth of the 3D survey's, so remedies can be
 /// screened here and only the promising ones run in 3D; that needs 2D to rank the variants
@@ -1613,7 +1644,7 @@ fn long_offset_in_2d(mut cfg: Config, frequency: Option<f64>) -> Config {
 /// Ricker of that peak frequency, and the outputs a `-<f>hz` suffix: what L2 does with
 /// observed data that hold lower frequencies, rather than a filter of the 1.2 Hz traces.
 #[test]
-#[ignore = "a study: `LONG_OFFSET_2D=<names> just marmousi2-study long_offset_2d` (about an hour a variant on six cores)"]
+#[ignore = "a study: `LONG_OFFSET_2D=<names> just marmousi2-study long_offset_2d` (about an hour a variant on six cores; `LONG_OFFSET_2D_DEVICE=cuda` for a card)"]
 fn long_offset_2d() {
     let base = PathBuf::from("examples/marmousi2");
     let frequency: Option<f64> = std::env::var("LONG_OFFSET_2D_FREQUENCY").ok().map(|f| {
@@ -1672,7 +1703,7 @@ fn long_offset_2d() {
             start.clone(),
             observed.clone(),
             &settings,
-            Compute::Cpu,
+            compute_2d(),
         )
         .unwrap();
         let name = format!("{variant}{suffix}");
@@ -1812,7 +1843,7 @@ fn long_offset_2d_curvature() {
                 start.clone(),
                 observed.clone(),
                 &settings,
-                Compute::Cpu,
+                compute_2d(),
             )
             .unwrap();
             let g = inv.gradient().to_vec();
@@ -2050,7 +2081,7 @@ fn long_offset_2d_admitted() {
             model.clone(),
             observed.clone(),
             &stage_settings,
-            Compute::Cpu,
+            compute_2d(),
         )
         .unwrap();
         let first = inv.misfit();
