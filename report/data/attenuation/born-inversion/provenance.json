@@ -1,0 +1,83 @@
+{
+  "experiment": "attenuation/born-inversion",
+  "title": "An inversion with the quality factors held against Born's solution",
+  "tier": "study",
+  "commit": "98374523f8cf2392d829ce9bbba43a7994970a5f",
+  "commit_date": "2026-12-15T10:15:52+00:00",
+  "dirty": [],
+  "sources": {
+    "src": "2dd6ff1c02f0bbae3892d1dbb3107bf6712bd609",
+    "Cargo.toml": "e90b0e4e767bc810a2e1aee3511e07f0f75b7878",
+    "Cargo.lock": "0da67ac5f153e540ff116571c63a17ad7487ddfa",
+    "rust-toolchain.toml": "16b999867609bbdf6a9de66fae29f9460fc9ec8b",
+    "report/experiments/attenuation/born-inversion.py": "985a6c956051d5ca1a406ef49d99c57abfa63073",
+    "report/experiments/attenuation/born-inversion.toml": "80b3875d4e82d42e8bf908c51ce691e8fe7ad923",
+    "studies/analytic_inversion.rs": "e67a99d830775975ea048b66c60c64ad8d293906",
+    "studies/analytic_inversion": "5897f483b887804687e2d7b30f91c8a95b631c48",
+    "tests/common": "8d45545b941e6ee852466eda5d81dd5d3c1bc863",
+    "report/reportlib": "33025e56347e91e721448b667d40a67e87b3cabf"
+  },
+  "date": "2026-12-15T11:55:12Z",
+  "machine": {
+    "label": "",
+    "cpu": "Intel(R) Xeon(R) Processor @ 2.10GHz",
+    "architecture": "x86_64",
+    "threads": 4,
+    "memory_gib": 15.7,
+    "system": "Linux 6.18.44-fc-v1782"
+  },
+  "toolchain": "rustc 1.99.1 (58cf8f9c3 2026-10-13)",
+  "commands": [
+    {
+      "run": "cargo test --release --test analytic_inversion attenuating:: -- --ignored --skip lossless --nocapture --test-threads 1",
+      "seconds": 3982.9
+    },
+    {
+      "run": "python3 report/experiments/attenuation/born-inversion.py report/build/raw/attenuation/born-inversion report/data/attenuation/born-inversion",
+      "seconds": 0.1
+    }
+  ],
+  "seconds": 3983.0,
+  "files": {
+    "eigenvalues.csv": {
+      "bytes": 5401,
+      "sha256": "5a86b57707ffa19ce20d8eb11342508d6b946094d0da93d3f41d619f1790829e"
+    },
+    "gauss_newton.csv": {
+      "bytes": 2716,
+      "sha256": "aee6b8a381f0e24e7a60a2206b7aebbffb43fd81cbc6608dde02cea1751c48c2"
+    },
+    "inversion.png": {
+      "bytes": 2959,
+      "sha256": "2663a55d9563c88fae26abbda72efc359446fc4e31be4794bd371c37476e7889"
+    },
+    "iterations.csv": {
+      "bytes": 647,
+      "sha256": "098a5094fc9f0840fd5dcd89bf284f46a951d089fc37ab44841e5364cd8ea7dd"
+    },
+    "mismatch.png": {
+      "bytes": 5238,
+      "sha256": "d9ee1de9be719835687124581ca742f8c3834a0a6c448559502c23b663abbf8d"
+    },
+    "mismatch_gauss_newton.csv": {
+      "bytes": 508,
+      "sha256": "c17c91c07b41f8229aa83034fcd05821ce12610b779927afdc38cdf5bbda6715"
+    },
+    "mismatch_iterations.csv": {
+      "bytes": 626,
+      "sha256": "48bf9ae6ca85d58568f3b1bea913a5b74fb771c9ab969adda70991824b6b5045"
+    },
+    "products.csv": {
+      "bytes": 156,
+      "sha256": "db3e70ae55295730cd7bad7b96922ca813715a340fac95748e601eeb67b1c5ee"
+    },
+    "truth.png": {
+      "bytes": 1004,
+      "sha256": "e60fbf3b2107c799fe831ba9b0753ec7f1dd76985d48d4f35e401d25419ef9a9"
+    },
+    "values.json": {
+      "bytes": 3623,
+      "sha256": "5db815907cd12959e1e2e035899fad416e45e89dd6c2b7d8f26c987671c8eaa7"
+    }
+  }
+}
