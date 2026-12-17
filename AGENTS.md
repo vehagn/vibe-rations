@@ -386,7 +386,8 @@ doesn't show.
   slowest wave it is meant to carry across the spread**, the Ricker's delay ($1.2/f_0$) and
   tail included: that survey's 7 s hold the diving P wave at every offset but a diving S
   wave only within 2–4 km (11.9 s across 16 km under the soft seabed; the log's "How long
-  the record is", `docs/analysis/long_offset_record.py`), so its long offsets tested P alone.
+  the record is", `docs/analysis/long_offset_record.py`), so its long offsets tested P
+  alone. Rerun in 2D with 14 s, every verdict held and every run ended a little worse.
 
 - **Gradients on a GPU rebuilt from the band** (`gradient --gpu --reconstruct`; `[inversion]
   reconstruct = true` with `invert --gpu`, `--cpu` or `--worker`; `cuda::gradient_with`,

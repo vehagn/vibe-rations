@@ -8288,6 +8288,35 @@ makes their "every offset" partly a nearer-offset run: part of its gain may be t
 the diving S wave end to end needs about 14 s at 1.2 Hz and 16 s at 0.6 Hz, twice the steps;
 `LONG_OFFSET_2D_DURATION` sets the 2D screen's record.
 
+**The same 2D runs with 14 s** (2026-12-17, the maintainer's choice). A 14 s record changes no
+verdict: the S waves the far offsets lacked rescue L2 from neither start, and every run ends a
+little worse. Six variants were run again in 2D with a new 14 s truth (gauss's card, noether's
+card, gauss's CPU; 460, 380 and 300–330 s an iteration, twice the 7 s runs'). Whole section
+after 20 iterations, error ratios at 500–750/750–1000/1000–1500/1500–2500/2500–3125 m, 7 s
+in brackets (the tomography's start scored against the 1 km start, as above):
+
+| Variant (start) | vp, 14 s (7 s) | vs, 14 s (7 s) |
+|---|---|---|
+| every offset (1 km) | 1.170/1.121/1.276/1.203/1.045 (1.299/1.192/1.181/1.214/1.032) | 1.312/0.732/1.193/1.065/1.143 (1.357/0.762/1.177/1.016/1.059) |
+| near offsets (1 km) | 0.725/0.732/0.821/1.079/0.952 (0.581/0.599/0.685/1.022/0.940) | 1.191/0.923/1.110/1.034/1.053 (1.136/0.971/1.117/1.038/1.051) |
+| time shifts, L2 (1 km) | 0.393/0.446/0.548/0.937/0.880 (0.370/0.380/0.483/0.940/0.870) | 0.917/0.985/1.005/1.017/1.024 (0.892/0.985/0.996/1.000/1.012) |
+| tomography, L2 (1 km) | 0.404/0.475/0.571/0.913/0.878 (0.374/0.305/0.409/0.882/0.857) | 0.613/0.697/0.940/1.077/1.039 (0.587/0.685/0.963/1.062/1.041) |
+| every offset (250 m) | 0.858/0.947/0.910/0.987/1.120 (0.815/0.903/0.904/0.973/1.162) | 0.987/1.165/1.194/1.292/1.512 (0.892/1.262/1.291/1.282/1.563) |
+| envelope, L2 (250 m) | 0.849/0.976/0.891/0.942/1.023 (0.779/0.843/0.818/0.825/0.967) | 0.984/1.089/1.033/1.046/1.178 (0.743/0.996/0.903/0.816/1.005) |
+
+L2 on every offset from 1 km still skips a cycle. The two traveltime remedies still lead and
+are now nearly tied. From the tomography's start the L2 now turns vp away at 750–1000 m (from
+the start's 0.387 to 0.475, where with 7 s it went to 0.305), and gains 0.16 less at
+1000–1500 m. Near offsets lose about 0.14 at every depth above 1.5 km. Most likely the longer
+record lets more of the slow seabed waves and later arrivals into them, which turn vs away
+from a start too fast under the seafloor; that is a guess, not tested. The envelope's vs gain
+is gone: its envelope stage still lowers vs's error (0.92–1.00 after it, iteration 10), but
+the L2 after it turns vs away below 750 m (1.03–1.18). That is still less than L2 alone
+(1.17–1.51), as 3D found with 7 s. The misfits fall less (46–66% of the stage's start against
+19–54%), since a longer record holds more late energy to fit. So the 7 s
+record hid no remedy, and the 3D runs need no rerun. Logs: gauss
+`/tmp/vr-screen2d-14s-logs.tgz` (sha256 2fac3b30…).
+
 **Decision.** From the 1 km start two remedies help, and both work on traveltimes: a start
 from first-arrival tomography (vp's error 0.35–0.38 of the 1 km start's above 1 km) and ten
 iterations of time shifts before L2 (the only FWI run that improved vp at every depth). The
@@ -8301,7 +8330,7 @@ offsets admitted by the data (no better than the time shifts alone), which stay 
 studies. The 2D section is a screen for direction, not size: it ranked the 3D runs alike, and
 it was right that AWI ends where L2 does and that the envelope and W₂ trail the time shifts
 from 1 km; but it moved the model five to ten times as far, and it promised a vs gain from the
-envelope that 3D didn't give. After the screen the maintainer trimmed the 3D queue to the
+envelope that 3D didn't give (and a 14 s record took away). After the screen the maintainer trimmed the 3D queue to the
 1 km runs and the 250 m envelope (15 and 16 Dec). Open: L2 in 3D barely moves from any start
 in 20 iterations (from the tomography's start by 0.02), so what limits the 3D steps (the
 41-node width a line of shots updates, the preconditioner, the iterations) is the next
