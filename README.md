@@ -200,7 +200,8 @@ The configuration's TOML is the whole story, and four tabs work on it:
   Invert and Gradient back, and offers to load the sphere-inversion example instead.
 - **Plan**: the configuration as it is edited, planned without setting it up, whatever its
   size (one far beyond a browser too), as `vibe-rations plan` plans it: **Accuracy** (points
-  per shortest wavelength against the minimum for its order and coefficients, the time step
+  per shortest wavelength against the minimum for its order and coefficients, to two
+  decimals where one would round a grid under the minimum up to it, the time step
   as a share of the stable one, the steps, the waves and the grid), **Memory** (a bar for
   each place it could run: this browser (a forward run, as the page sets it up), the page's
   run server, the machine chosen, and the GPU chosen with what the way chosen holds on it

@@ -552,6 +552,14 @@ function offerModes(plan) {
 
 // ---------------------------------------------------------------------------- the facts
 
+/// Points per wavelength to one decimal, unless rounding would make a value under the
+/// minimum read as the minimum (3.46 against 3.5, beside "too coarse"): then cut, not
+/// rounded, to two.
+function pointsWritten(value, least) {
+  const one = value.toFixed(1);
+  return value < least && Number(one) >= least ? (Math.floor(value * 100) / 100).toFixed(2) : one;
+}
+
 /// How well the grid samples the waves, and the time step, the steps and the waves it holds.
 function showAccuracy(p) {
   const ppw = p.points_per_wavelength;
@@ -562,7 +570,7 @@ function showAccuracy(p) {
   badge.dataset.level = level;
   badge.textContent = { short: "too coarse", close: "just enough", ok: "enough" }[level];
   $("#plan-accuracy").dataset.level = level;
-  $("#plan-ppw").textContent = ppw.toFixed(1);
+  $("#plan-ppw").textContent = pointsWritten(ppw, min);
   const [nx, ny, nz] = p.points;
   const rows = [
     ["Needed", `${min.toFixed(1)}, at order ${p.order} with ${p.coefficients === "optimised" ? "optimised" : "Taylor"} coefficients`, "plan-min"],

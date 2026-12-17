@@ -93,6 +93,23 @@ test("a run far too large for the browser is still planned: its time step, steps
   }),
 );
 
+test("a grid under the minimum never reads as the minimum", SLOW, () =>
+  withPage("plan-under-minimum", { query: "?example=explosion-2d" }, async (page) => {
+    await lib.waitReady(page);
+    // 1730 m/s at 2.5 × 16.65 Hz on 12 m: 3.46 points per shortest wavelength, under the 3.5
+    // that order 8 with optimised coefficients needs, which one decimal would show as 3.5.
+    const toml = await page.inputValue("#editor");
+    const faster = toml.replace("frequency = 12.0", "frequency = 16.65");
+    assert.notEqual(faster, toml, "the 2D explosion's wavelet isn't at 12 Hz");
+    await page.click("#tab-settings");
+    await page.fill("#editor", faster);
+    await page.click("#tab-plan");
+    await lib.waitUntil(page, "the plan of 16.65 Hz", () => document.querySelector("#plan-accuracy-level")?.textContent === "too coarse");
+    assert.equal(await page.textContent("#plan-ppw"), "3.46");
+    assert.match(await page.textContent("#plan-min"), /^3\.5, at order 8 with optimised coefficients$/);
+  }),
+);
+
 test("over SSH on a GPU the steps run --gpu in tmux; nothing sends --gpu or --shots to a run server", SLOW, () =>
   withPage("plan-ssh-gpu", { query: "?example=layered" }, async (page) => {
     await lib.waitReady(page);

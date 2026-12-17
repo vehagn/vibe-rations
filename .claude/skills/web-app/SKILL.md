@@ -298,7 +298,9 @@ just web-e2e       # those, then the page in headless Chromium (about 1.5 min)
   it (1.0e-6 to 4.6e-6).
 - `web/e2e/plan.test.mjs` checks the Plan tab: Marmousi2's central part typed 1601 nodes
   across y (4.7 GiB, not applied) turns the memory line red yet shows its dt, steps and
-  points per wavelength; Over SSH with any GPU gives `--gpu` in `tmux new -d` (a saved
+  points per wavelength; the 2D explosion at 16.65 Hz, 3.46 points per wavelength, reads
+  "3.46" beside "too coarse", not the 3.5 it falls short of; Over SSH with any GPU gives
+  `--gpu` in `tmux new -d` (a saved
   `ssh-gpu` place reads so), and no place or mode gives a line with `--remote` and `--gpu`
   or `--shots`; on a GPU a gradient and an inversion step there too (`--gpu=cuda`,
   `invert --gpu --cpu`, the GPU bar's notes, a gradient's amount not a forward run's), a
