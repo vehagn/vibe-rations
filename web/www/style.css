@@ -1202,6 +1202,19 @@ legend {
   grid-template-columns: repeat(2, minmax(0, 1fr));
 }
 
+/* The moment tensor's six values in two columns, the diagonal down the first and the rest
+   down the second: a fault's tensor has values like -8.660254e13, which three columns cut. */
+.trio.tensor {
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  grid-template-rows: repeat(3, auto);
+  grid-auto-flow: column;
+}
+
+/* A size too long for its field shows that it is cut, not a shorter number. */
+input[data-big] {
+  text-overflow: ellipsis;
+}
+
 .trio label,
 .grid2 label {
   display: flex;
@@ -1243,6 +1256,12 @@ legend {
 
 .line select {
   width: 100%;
+}
+
+/* A select whose words need more than 110 px: "Moment tensor" is 106 px in DejaVu Sans, and a
+   closed select shows its width less 36. */
+.line.wide {
+  grid-template-columns: minmax(0, 1fr) 150px;
 }
 
 .line > .hint,

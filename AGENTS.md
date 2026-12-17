@@ -162,7 +162,8 @@ src/
   image.rs, npy.rs
 web/
   src/lib.rs     wasm-bindgen wrappers (Simulator, Inverter) over View and InversionView
-  src/settings.rs the TOML read and edited for the page's form (toml_edit), the commands
+  src/settings.rs the TOML read and edited for the page's form (toml_edit; a source's
+                 mechanism switched whole, the size kept), the commands
                  that run it elsewhere (here, a Mac, the dev container, a run server, SSH
                  and tmux, on the CPU or a GPU through CUDA or OpenCL; checked against
                  cli::Cli), an inversion's start and truth, a
@@ -366,6 +367,32 @@ vendor/tiny_http/  the server's HTTP library, its pool's lost wake-ups fixed and
 
 Decisions and lessons, newest first. Add to them when you learn something the code
 doesn't show.
+
+- **The Settings form reaches what the configuration holds** (M7, its sections, 2026-12-17;
+  the `web-app` skill, "Settings sections"). (1) **A source's mechanism is picked, not
+  typed** (`settings::edit`'s `{path: "source.N", mechanism}`, `set_mechanism` and
+  `mechanism_as`; form.js's `showMechanism`): the one chosen is written in place of the one
+  there (else before the wavelet), and the others go, as a run takes exactly one
+  (`SourceConfig::mechanism`); the comments on the old one's line and above it go with it,
+  since they describe it, and the blank lines above it stay. The size carries over: an
+  explosion's, a force's or a tensor's largest component, a fault's $M_0$. Where the new one
+  can say the same source it does (an explosion or a fault as its moment tensor, an
+  isotropic tensor as an explosion), else a force down, or a vertical strike-slip fault
+  along $x$ (strike 0, dip 90, rake 0: $M_{xy}$ alone, LOH.1's). A fault's tensor is rounded
+  to its largest component's seven figures: `source::double_couple`'s sines and cosines left
+  0.005 beside $8.7\times10^{13}$ (cos 90° is $6\times10^{-17}$), which reads as a value
+  someone set, single precision keeps about seven, and seven fit the field (two columns of
+  the six, 104 px each at 320 px; "-8.660254e13" is 100.5 in DejaVu Sans, three columns
+  showed "-8.6602"). **A force is its three components**, not a direction and a size: the
+  configuration writes three, so a read and an edit are exact, and a direction would need
+  angles and a convention config.rs doesn't have. **Sizes are named with their units, which
+  the wavelet sets** (`SIZES`): a Ricker peaks at 1, so its sizes are peak moment rates
+  (N·m/s) or forces (N); a Gaussian has unit area, so they are final moments (N·m) or
+  impulses (N·s); in 2D, per metre of the line source; the ⓘ's name follows
+  (`renameHelp`). A number outside $10^{-4}$ to $10^{6}$ is written in exponent form, in the
+  TOML and the field (`float`, Rust's `{:e}`, the shortest that reads back and valid TOML),
+  so a size reads "1e10", not "10000000000.0", and one too long for its field ends in "…"
+  rather than looking shorter.
 
 - **The Settings form speaks plainly** (M7, the form's half, 2026-12-17; the `web-app`
   skill, "A field's help"). (1) **Every field has a name in words and an ⓘ help**

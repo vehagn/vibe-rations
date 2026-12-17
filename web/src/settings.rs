@@ -10,13 +10,17 @@ use anyhow::{Context, Result, bail, ensure};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value as Json, json};
 use std::path::Path;
-use toml_edit::{Array, ArrayOfTables, DocumentMut, InlineTable, Item, Table, TableLike, Value};
+use toml_edit::{
+    Array, ArrayOfTables, DocumentMut, InlineTable, Item, Key, Table, TableLike, Value,
+};
 use vibe_rations::config::{
-    Coefficients, Config, Format, InversionConfig, Spacing, WaveletConfig, default_courant,
+    Coefficients, Config, Format, InversionConfig, SourceConfig, Spacing, WaveletConfig,
+    default_courant,
 };
 use vibe_rations::inversion::shared_operator;
 use vibe_rations::machine::Ran;
 use vibe_rations::memory::{Preview, counted};
+use vibe_rations::source::Mechanism;
 use vibe_rations::speed::{GPU_GRADIENT_RUNS, GRADIENT_RUNS, INSIDE_A_SURFACE, REBUILT};
 
 /// What a configuration sets, with every default filled in, as JSON for the form.
@@ -34,23 +38,18 @@ pub fn settings(text: &str) -> Result<Json> {
                 WaveletConfig::Ricker { frequency, delay } => ("ricker", frequency, delay),
                 WaveletConfig::Gaussian { frequency, delay } => ("gaussian", frequency, delay),
             };
-            let mechanism = if s.explosion.is_some() {
-                "explosion"
-            } else if s.moment.is_some() {
-                "moment"
-            } else if s.double_couple.is_some() {
-                "double couple"
-            } else if s.force.is_some() {
-                "force"
-            } else {
-                "none"
-            };
+            let given = mechanisms_given(s);
             json!({
                 "position": s.position,
                 "wavelet": kind,
                 "frequency": frequency,
                 "delay": delay,
-                "mechanism": mechanism,
+                "mechanism": given.first().copied().unwrap_or("none"),
+                "mechanisms": given.len(),
+                "explosion": s.explosion,
+                "force": s.force,
+                "double_couple": s.double_couple,
+                "moment": s.moment,
             })
         })
         .collect();
@@ -140,6 +139,132 @@ fn snapshots_json(c: &Config) -> Vec<Json> {
         .collect()
 }
 
+/// The keys a source's mechanism is given by, in the order a source's table has them in the
+/// examples; `Config` takes exactly one (`SourceConfig::mechanism`).
+const MECHANISMS: [&str; 4] = ["explosion", "force", "double_couple", "moment"];
+
+/// The mechanisms `s` gives, in [`MECHANISMS`]' order: one, or none or several, which a run
+/// refuses.
+fn mechanisms_given(s: &SourceConfig) -> Vec<&'static str> {
+    let given = [
+        s.explosion.is_some(),
+        s.force.is_some(),
+        s.double_couple.is_some(),
+        s.moment.is_some(),
+    ];
+    MECHANISMS
+        .into_iter()
+        .zip(given)
+        .filter_map(|(m, g)| g.then_some(m))
+        .collect()
+}
+
+/// `s`'s mechanism as `to` (a key of [`MECHANISMS`]), as JSON for [`edit`] to write: its own
+/// value if `s` gives it, else the same source where `to` can say it (an explosion as a
+/// moment tensor, an isotropic moment tensor as an explosion, a double couple as its moment
+/// tensor), else the same size, the largest of the values it gives, as a force down or a
+/// vertical strike-slip fault along x (Aki and Richards' strike 0, dip 90, rake 0: Mxy alone).
+fn mechanism_as(s: &SourceConfig, to: &str) -> Result<Json> {
+    let moment = s.mechanism().ok().and_then(|m| match m {
+        Mechanism::Moment(m) => Some(m),
+        Mechanism::Force(_) => None,
+    });
+    let largest = |values: &[f64]| values.iter().fold(0.0_f64, |a, v| a.max(v.abs()));
+    let size = match (s.explosion, s.force, &s.double_couple, moment) {
+        (Some(a), ..) => a.abs(),
+        (_, Some(f), ..) => largest(&f),
+        (_, _, Some(dc), _) => dc.m0.abs(),
+        (.., Some(m)) => largest(&m),
+        _ => 1.0,
+    };
+    Ok(match to {
+        "explosion" => match (s.explosion, moment) {
+            (Some(a), _) => json!(a),
+            (_, Some(m)) if m[0] == m[1] && m[1] == m[2] && m[3..] == [0.0; 3] => json!(m[0]),
+            _ => json!(size),
+        },
+        "force" => json!(s.force.unwrap_or([0.0, 0.0, size])),
+        "double_couple" => match &s.double_couple {
+            Some(dc) => json!(dc),
+            None => json!({ "strike": 0.0, "dip": 90.0, "rake": 0.0, "m0": size }),
+        },
+        "moment" => match (&s.moment, moment) {
+            (Some(m), _) => json!(m),
+            (_, Some(mut m)) => {
+                // A fault's tensor rounded to the largest component's seven figures: the sines
+                // and cosines leave round-off (cos 90° is 6e-17, so 0.005 beside 8.7e13) that
+                // reads as a value someone set, and the solver steps in single precision, which
+                // keeps about seven. Seven also fit the field (-8.660254e13).
+                if s.double_couple.is_some() && largest(&m) > 0.0 {
+                    let e = largest(&m).log10().floor() as i32 - 6;
+                    // k × 10^e, dividing for e < 0 so 0.001 reads as 0.001.
+                    let scale = 10_f64.powi(e.abs());
+                    m = m.map(|v| match e >= 0 {
+                        true => (v / scale).round() * scale + 0.0,
+                        false => (v * scale).round() / scale + 0.0,
+                    });
+                }
+                let [xx, yy, zz, xy, xz, yz] = m;
+                json!({ "xx": xx, "yy": yy, "zz": zz, "xy": xy, "xz": xz, "yz": yz })
+            }
+            _ => json!({ "xx": 0.0, "yy": 0.0, "zz": 0.0, "xy": size, "xz": 0.0, "yz": 0.0 }),
+        },
+        _ => bail!("no mechanism is called {to}; a source takes one of {MECHANISMS:?}"),
+    })
+}
+
+/// Gives source `index` the mechanism `to` ([`mechanism_as`]) and no other, as `Config` needs:
+/// written where the mechanism it had was (else before its wavelet), which goes with the
+/// comments on its line and above it, since they describe it; blank lines above it stay.
+/// Nothing changes if the source has `to` alone.
+fn set_mechanism(doc: &mut DocumentMut, index: usize, to: &str) -> Result<()> {
+    let config = Config::from_toml(&doc.to_string())?;
+    let source = config.sources.get(index).with_context(|| {
+        format!(
+            "there is no source {}; there are {}",
+            index + 1,
+            config.sources.len()
+        )
+    })?;
+    if mechanisms_given(source) == [to] {
+        return Ok(());
+    }
+    let value = to_value(to, &mechanism_as(source, to)?)?;
+    let table = doc
+        .get_mut("source")
+        .and_then(Item::as_array_of_tables_mut)
+        .and_then(|a| a.get_mut(index))
+        .context("sources are written as [[source]] tables")?;
+    let keys: Vec<String> = table.iter().map(|(k, _)| k.to_string()).collect();
+    let old = keys.iter().position(|k| MECHANISMS.contains(&k.as_str()));
+    let at = old
+        .or_else(|| keys.iter().position(|k| k == "wavelet"))
+        .unwrap_or(keys.len());
+    // The blank lines above the old mechanism, up to its first comment.
+    let blank = old
+        .and_then(|i| table.key(&keys[i]))
+        .and_then(|k| k.leaf_decor().prefix())
+        .and_then(|p| p.as_str())
+        .map(|p| p[..p.find('#').unwrap_or(p.len())].to_string())
+        .unwrap_or_default();
+    for m in MECHANISMS {
+        table.remove(m);
+    }
+    table.insert(to, Item::Value(value));
+    if let Some(mut key) = table.key_mut(to) {
+        key.leaf_decor_mut().set_prefix(blank);
+    }
+    let mut order: Vec<&str> = keys
+        .iter()
+        .map(String::as_str)
+        .filter(|k| !MECHANISMS.contains(k))
+        .collect();
+    order.insert(at.min(order.len()), to);
+    let rank = |k: &Key| order.iter().position(|o| *o == k.get());
+    table.sort_values_by(|a, _, b, _| rank(a).cmp(&rank(b)));
+    Ok(())
+}
+
 /// `[inversion]` as `invert` reads it when it says nothing but where the data are.
 fn default_inversion() -> InversionConfig {
     toml::from_str("observed = \"observed\"").expect("the defaults parse")
@@ -182,14 +307,21 @@ const INTEGER_KEYS: [&str; 12] = [
 /// table of the array, and the array with its last table); a path one past the end of an
 /// array of tables appends the table its value describes. Tables and keys that don't exist yet
 /// are added; everything else in the text is left as it was, comments included.
+/// `{path: "source.N", copy: M}` appends a copy of source M; `{path: "source.N", mechanism}`
+/// gives source N that mechanism (explosion, force, double_couple or moment) in place of the
+/// one it had ([`set_mechanism`]).
 pub fn edit(text: &str, edits: &Json) -> Result<String> {
     let mut doc: DocumentMut = text.parse().context("the configuration isn't valid TOML")?;
     let edits = edits.as_array().context("edits must be a list")?;
     for e in edits {
         let path = e["path"].as_str().context("an edit needs a path")?;
-        match e["copy"].as_u64() {
-            Some(from) => copy(doc.as_table_mut(), path, from as usize),
-            None => set(doc.as_table_mut(), path, &e["value"]),
+        match (e["copy"].as_u64(), e["mechanism"].as_str()) {
+            (Some(from), _) => copy(doc.as_table_mut(), path, from as usize),
+            (_, Some(to)) => match path.strip_prefix("source.").map(str::parse::<usize>) {
+                Some(Ok(index)) => set_mechanism(&mut doc, index, to),
+                _ => Err(anyhow::anyhow!("a mechanism is a source's: source.N")),
+            },
+            _ => set(doc.as_table_mut(), path, &e["value"]),
         }
         .with_context(|| format!("setting {path}"))?;
     }
@@ -329,7 +461,7 @@ fn set_element(t: &mut dyn TableLike, key: &str, index: usize, v: &Json) -> Resu
 }
 
 /// The order keys are written in, as the examples have them; others follow, alphabetically.
-const KEY_ORDER: [&str; 16] = [
+const KEY_ORDER: [&str; 26] = [
     "top",
     "center",
     "radius",
@@ -341,6 +473,16 @@ const KEY_ORDER: [&str; 16] = [
     "moment",
     "double_couple",
     "force",
+    "strike",
+    "dip",
+    "rake",
+    "m0",
+    "xx",
+    "yy",
+    "zz",
+    "xy",
+    "xz",
+    "yz",
     "wavelet",
     "kind",
     "frequency",
@@ -376,7 +518,7 @@ fn to_value(key: &str, v: &Json) -> Result<Value> {
                 );
                 Value::from(x as i64)
             } else {
-                Value::from(x)
+                float(x)
             }
         }
         Json::Array(items) => {
@@ -397,6 +539,19 @@ fn to_value(key: &str, v: &Json) -> Result<Value> {
         }
         Json::Null => bail!("null can't be written"),
     })
+}
+
+/// A float as the examples write one: a size of 10¹⁸ N·m as `1e18`, not
+/// `1000000000000000000.0`, and a small one as `2e-6`; Rust's exponent form is the shortest
+/// that reads back as the same number, and TOML's too.
+fn float(x: f64) -> Value {
+    if x != 0.0 && x.is_finite() && !(1e-4..1e6).contains(&x.abs()) {
+        format!("{x:e}")
+            .parse()
+            .expect("Rust's exponent form is a TOML float")
+    } else {
+        Value::from(x)
+    }
 }
 
 /// Where a configuration's commands run: this machine, an Apple-silicon Mac natively (the
@@ -3938,8 +4093,372 @@ dir = "out/test"
         ]));
         assert!(text.contains("frequency = 15.0 }"), "{text}");
         assert!(text.contains("spacing = 12.0\n"), "{text}");
+        // Sizes as the examples write them, in exponent form when large or small.
+        let text = edited(json!([
+            { "path": "source.0.force", "value": [0, -1e18, 2.5e9] },
+            { "path": "time.dt", "value": 0.001 },
+            { "path": "boundary.pml_reflection", "value": 2e-6 },
+            { "path": "grid.spacing", "value": 999999.0 },
+        ]));
+        assert!(text.contains("force = [0.0, -1e18, 2.5e9]\n"), "{text}");
+        assert!(text.contains("dt = 0.001\n"), "{text}");
+        assert!(text.contains("pml_reflection = 2e-6\n"), "{text}");
+        assert!(text.contains("spacing = 999999.0\n"), "{text}");
+        let c = Config::from_toml(&text).unwrap();
+        assert_eq!(c.sources[0].force, Some([0.0, -1e18, 2.5e9]));
+        assert_eq!(c.boundary.pml_reflection, Some(2e-6));
         let e = edit(CONFIG, &json!([{ "path": "scheme.order", "value": 4.5 }]));
         assert!(format!("{:#}", e.unwrap_err()).contains("whole number"));
+    }
+
+    /// Each source's mechanism, as the form shows it: which one, and its values, defaults
+    /// filled in (a moment tensor's components the configuration leaves out are 0).
+    #[test]
+    fn reads_each_mechanism() {
+        let examples: std::collections::HashMap<_, _> = all_examples().into_iter().collect();
+        let source =
+            |name: &str, i: usize| settings(&examples[name]).unwrap()["sources"][i].clone();
+        let s = source("explosion-2d.toml", 0);
+        assert_eq!(
+            (&s["mechanism"], &s["mechanisms"]),
+            (&json!("explosion"), &json!(1))
+        );
+        assert_eq!(s["explosion"], 1e10);
+        assert!(s["force"].is_null() && s["double_couple"].is_null() && s["moment"].is_null());
+        let s = source("sphere-inversion.toml", 1);
+        assert_eq!(
+            (&s["mechanism"], &s["force"]),
+            (&json!("force"), &json!([1e9, 0.0, 0.0]))
+        );
+        let s = source("layered.toml", 0);
+        assert_eq!(s["mechanism"], "double_couple");
+        assert_eq!(
+            s["double_couple"],
+            json!({ "strike": 30.0, "dip": 90.0, "rake": 0.0, "m0": 1e14 })
+        );
+        let s = source("loh1.toml", 0);
+        assert_eq!(s["mechanism"], "moment");
+        assert_eq!(
+            s["moment"],
+            json!({ "xx": 0.0, "yy": 0.0, "zz": 0.0, "xy": 1e18, "xz": 0.0, "yz": 0.0 })
+        );
+        // None, or two, which a run refuses: the form says so.
+        let none = settings(&CONFIG.replace("force = [0.0, 0.0, 1e9]\n", "")).unwrap();
+        assert_eq!(none["sources"][0]["mechanism"], "none");
+        assert_eq!(none["sources"][0]["mechanisms"], 0);
+        let two = CONFIG.replace(
+            "force = [0.0, 0.0, 1e9]",
+            "force = [0.0, 0.0, 1e9]\nexplosion = 2.0",
+        );
+        let two = settings(&two).unwrap();
+        assert_eq!(two["sources"][0]["mechanism"], "explosion");
+        assert_eq!(two["sources"][0]["mechanisms"], 2);
+    }
+
+    /// The comments that describe source `index`'s mechanism in `text`: on its line and on
+    /// the comment lines just above it.
+    fn mechanism_comments(text: &str, index: usize) -> Vec<String> {
+        let lines: Vec<&str> = text.lines().collect();
+        let start = lines
+            .iter()
+            .enumerate()
+            .filter(|(_, l)| l.trim_start().starts_with("[[source]]"))
+            .nth(index)
+            .unwrap()
+            .0;
+        let at = (start + 1..lines.len())
+            .find(|&i| {
+                MECHANISMS
+                    .iter()
+                    .any(|m| lines[i].starts_with(&format!("{m} =")))
+            })
+            .unwrap();
+        let mut found: Vec<String> = comments(lines[at]).into_iter().map(String::from).collect();
+        let mut i = at;
+        while i > 0 && lines[i - 1].trim_start().starts_with('#') {
+            i -= 1;
+            found.push(lines[i].trim_start().to_string());
+        }
+        found
+    }
+
+    /// Every source of every example takes every mechanism through `edit`, as the form's
+    /// picker gives it: exactly that one (a run refuses two), where the one before was,
+    /// before its wavelet; the rest of its table as it was; every other comment kept, those
+    /// on the old mechanism's line and just above it gone with it, since they describe it;
+    /// and the same source wherever the new mechanism can say it.
+    #[test]
+    fn a_source_takes_each_mechanism_in_place_of_its_own() {
+        let mut switched = 0;
+        for (name, text) in all_examples() {
+            let before = Config::from_toml(&text).unwrap();
+            for (i, source) in before.sources.iter().enumerate() {
+                let own = mechanisms_given(source)[0];
+                let gone = mechanism_comments(&text, i);
+                for to in MECHANISMS {
+                    let edits = json!([{ "path": format!("source.{i}"), "mechanism": to }]);
+                    let out = edit(&text, &edits).unwrap_or_else(|e| panic!("{name}: {e:#}"));
+                    let c =
+                        Config::from_toml(&out).unwrap_or_else(|e| panic!("{name}: {e:#}\n{out}"));
+                    let s = &c.sources[i];
+                    let what = format!("{name}, source {i}, {own} to {to}");
+                    assert_eq!(mechanisms_given(s), [to], "{what}");
+                    assert!(s.mechanism().is_ok(), "{what}");
+                    assert_eq!(s.position, source.position, "{what}");
+                    assert_eq!(format!("{:?}", s.wavelet), format!("{:?}", source.wavelet));
+                    // Every other source, and everything else, as it was.
+                    let rest = |c: &Config| {
+                        let mut c = c.clone();
+                        c.sources.remove(i);
+                        format!("{c:?}")
+                    };
+                    assert_eq!(rest(&c), rest(&before), "{what}");
+                    if to == own {
+                        assert_eq!(out, text, "{what}");
+                        continue;
+                    }
+                    for comment in comments(&text) {
+                        if !gone.iter().any(|g| g == comment) {
+                            assert!(out.contains(comment), "{what} lost {comment:?}\n{out}");
+                        }
+                    }
+                    // In the old one's place: the source's keys in their order.
+                    let table = |t: &str| {
+                        let doc: DocumentMut = t.parse().unwrap();
+                        let keys: Vec<String> = doc["source"]
+                            .as_array_of_tables()
+                            .unwrap()
+                            .get(i)
+                            .unwrap()
+                            .iter()
+                            .map(|(k, _)| k.to_string())
+                            .collect();
+                        keys
+                    };
+                    let expected: Vec<String> = table(&text)
+                        .into_iter()
+                        .map(|k| if k == own { to.to_string() } else { k })
+                        .collect();
+                    assert_eq!(table(&out), expected, "{what}");
+                    // The same source where both can say it.
+                    let same = matches!(
+                        (own, to),
+                        ("explosion", "moment") | ("double_couple", "moment")
+                    );
+                    if same {
+                        assert_same_tensor(
+                            &s.mechanism().unwrap(),
+                            &source.mechanism().unwrap(),
+                            &what,
+                        );
+                    }
+                    switched += 1;
+                }
+            }
+        }
+        assert!(switched > 100, "only {switched} switches");
+    }
+
+    /// There and back: the size goes with the source, so an explosion that becomes a force,
+    /// a double couple or a moment tensor comes back the same; a moment tensor given as a
+    /// double couple (LOH.1's Mxy alone: a vertical strike-slip fault along x) comes back
+    /// the same tensor, to round-off; what a mechanism can't say (a force's direction) is
+    /// set to the default the form's help gives.
+    #[test]
+    fn a_mechanism_switched_there_and_back() {
+        let examples: std::collections::HashMap<_, _> = all_examples().into_iter().collect();
+        let switch = |text: &str, i: usize, to: &str| {
+            edit(
+                text,
+                &json!([{ "path": format!("source.{i}"), "mechanism": to }]),
+            )
+            .unwrap()
+        };
+        let explosion = &examples["explosion-2d.toml"];
+        let before = Config::from_toml(explosion).unwrap();
+        for to in ["force", "double_couple", "moment"] {
+            let there = switch(explosion, 0, to);
+            let back = switch(&there, 0, "explosion");
+            let c = Config::from_toml(&back).unwrap();
+            assert_eq!(
+                format!("{c:?}"),
+                format!("{before:?}"),
+                "explosion to {to} and back"
+            );
+            // Only the mechanism's own line changed, its comment gone with it.
+            assert_eq!(
+                back,
+                explosion.replace(
+                    "explosion = 1e10  # peak moment rate per metre of line, N·m/s/m (the Ricker peaks at 1)",
+                    "explosion = 1e10"
+                ),
+                "explosion to {to} and back"
+            );
+        }
+        // An explosion is the moment tensor with it on the diagonal, and that tensor is it.
+        let moment = Config::from_toml(&switch(explosion, 0, "moment")).unwrap();
+        assert_eq!(
+            moment.sources[0]
+                .moment
+                .as_ref()
+                .map(|m| [m.xx, m.yy, m.zz, m.xy, m.xz, m.yz]),
+            Some([1e10, 1e10, 1e10, 0.0, 0.0, 0.0])
+        );
+        // A force down comes back; one along x comes back down, its size kept.
+        let forces = &examples["sphere-inversion.toml"];
+        for (i, back) in [(0, [0.0, 0.0, 1e9]), (1, [0.0, 0.0, 1e9])] {
+            let there = switch(forces, i, "explosion");
+            assert_eq!(
+                Config::from_toml(&there).unwrap().sources[i].explosion,
+                Some(1e9)
+            );
+            let c = Config::from_toml(&switch(&there, i, "force")).unwrap();
+            assert_eq!(c.sources[i].force, Some(back));
+        }
+        // LOH.1's moment tensor as a double couple, and back.
+        let loh1 = &examples["loh1.toml"];
+        let dc = Config::from_toml(&switch(loh1, 0, "double_couple")).unwrap();
+        let d = dc.sources[0].double_couple.as_ref().unwrap();
+        assert_eq!([d.strike, d.dip, d.rake, d.m0], [0.0, 90.0, 0.0, 1e18]);
+        let back =
+            Config::from_toml(&switch(&switch(loh1, 0, "double_couple"), 0, "moment")).unwrap();
+        let (Ok(Mechanism::Moment(m)), Ok(Mechanism::Moment(was))) = (
+            back.sources[0].mechanism(),
+            Config::from_toml(loh1).unwrap().sources[0].mechanism(),
+        ) else {
+            panic!("not moment tensors")
+        };
+        // Exactly: the fault's round-off is rounded away.
+        assert_eq!(m, was);
+        // The strike-slip earthquake's double couple is its moment tensor, to seven figures.
+        let layered = &examples["layered.toml"];
+        let text = switch(layered, 0, "moment");
+        assert!(
+            text.contains(
+                "moment = { xx = -8.660254e13, yy = 8.660254e13, zz = 0.0, xy = 5e13, \
+                 xz = 0.0, yz = 0.0 }"
+            ),
+            "{text}"
+        );
+        let tensor = Config::from_toml(&text).unwrap();
+        assert_same_tensor(
+            &tensor.sources[0].mechanism().unwrap(),
+            &Config::from_toml(layered).unwrap().sources[0]
+                .mechanism()
+                .unwrap(),
+            "layered.toml",
+        );
+    }
+
+    /// Two moment tensors the same to the largest component's seven figures, the grain a
+    /// fault's tensor is rounded to.
+    fn assert_same_tensor(a: &Mechanism, b: &Mechanism, what: &str) {
+        let (Mechanism::Moment(a), Mechanism::Moment(b)) = (a, b) else {
+            panic!("{what}: not moment tensors: {a:?}, {b:?}")
+        };
+        let largest = b.iter().fold(0.0_f64, |m, v| m.max(v.abs()));
+        for (x, y) in a.iter().zip(b) {
+            assert!((x - y).abs() <= 1e-6 * largest, "{what}: {a:?} for {b:?}");
+        }
+    }
+
+    /// A source with no mechanism, or two, which a run refuses, takes the one chosen alone:
+    /// its own value where it gives it, before its wavelet where it gave none.
+    #[test]
+    fn a_source_without_one_mechanism_takes_the_one_chosen() {
+        let none = CONFIG.replace("force = [0.0, 0.0, 1e9]\n", "");
+        let out = edit(
+            &none,
+            &json!([{ "path": "source.0", "mechanism": "explosion" }]),
+        )
+        .unwrap();
+        assert!(
+            out.contains("position = [110.0, 155.0, 30.0]\nexplosion = 1.0\nwavelet ="),
+            "{out}"
+        );
+        let two = CONFIG.replace(
+            "force = [0.0, 0.0, 1e9]",
+            "force = [0.0, 0.0, 1e9]\nexplosion = 2.0",
+        );
+        let out = edit(
+            &two,
+            &json!([{ "path": "source.0", "mechanism": "explosion" }]),
+        )
+        .unwrap();
+        let c = Config::from_toml(&out).unwrap();
+        assert_eq!(
+            (c.sources[0].explosion, c.sources[0].force),
+            (Some(2.0), None)
+        );
+        assert!(
+            out.contains("position = [110.0, 155.0, 30.0]\nexplosion = 2.0\nwavelet ="),
+            "{out}"
+        );
+        let out = edit(&two, &json!([{ "path": "source.0", "mechanism": "force" }])).unwrap();
+        let c = Config::from_toml(&out).unwrap();
+        assert_eq!(
+            (c.sources[0].explosion, c.sources[0].force),
+            (None, Some([0.0, 0.0, 1e9]))
+        );
+        // Refused: a mechanism with no name the configuration knows, or not a source's.
+        for (path, to) in [
+            ("source.0", "implosion"),
+            ("source.3", "force"),
+            ("model.layer.0", "force"),
+        ] {
+            let e = edit(CONFIG, &json!([{ "path": path, "mechanism": to }]));
+            assert!(e.is_err(), "{path}, {to}");
+        }
+    }
+
+    /// Each mechanism's values set through `edit` as the form sets them read back as set, in
+    /// every example with that mechanism, comments kept.
+    #[test]
+    fn edits_each_mechanisms_values() {
+        for (name, text) in all_examples() {
+            let c = Config::from_toml(&text).unwrap();
+            for (i, s) in c.sources.iter().enumerate() {
+                let edits = match mechanisms_given(s)[0] {
+                    "explosion" => {
+                        json!([{ "path": format!("source.{i}.explosion"), "value": 3e11 }])
+                    }
+                    "force" => {
+                        json!([{ "path": format!("source.{i}.force"), "value": [1e8, -2e8, 3e8] }])
+                    }
+                    "double_couple" => json!([
+                        { "path": format!("source.{i}.double_couple.strike"), "value": 45 },
+                        { "path": format!("source.{i}.double_couple.dip"), "value": 60.0 },
+                        { "path": format!("source.{i}.double_couple.rake"), "value": -90.0 },
+                        { "path": format!("source.{i}.double_couple.m0"), "value": 2e15 },
+                    ]),
+                    _ => json!([
+                        { "path": format!("source.{i}.moment.xz"), "value": 5e17 },
+                        { "path": format!("source.{i}.moment.xy"), "value": 2e18 },
+                    ]),
+                };
+                let out = edit(&text, &edits).unwrap_or_else(|e| panic!("{name}: {e:#}"));
+                for comment in comments(&text) {
+                    assert!(out.contains(comment), "{name}: lost {comment:?}");
+                }
+                let read = &settings(&out).unwrap()["sources"][i];
+                match mechanisms_given(s)[0] {
+                    "explosion" => assert_eq!(read["explosion"], 3e11),
+                    "force" => assert_eq!(read["force"], json!([1e8, -2e8, 3e8])),
+                    "double_couple" => assert_eq!(
+                        read["double_couple"],
+                        json!({ "strike": 45.0, "dip": 60.0, "rake": -90.0, "m0": 2e15 })
+                    ),
+                    _ => {
+                        assert_eq!(
+                            (&read["moment"]["xz"], &read["moment"]["xy"]),
+                            (&json!(5e17), &json!(2e18))
+                        );
+                        assert_eq!(read["moment"]["yz"], s.moment.as_ref().unwrap().yz);
+                    }
+                }
+                assert_eq!(read["position"], json!(s.position), "{name}");
+            }
+        }
     }
 
     #[test]

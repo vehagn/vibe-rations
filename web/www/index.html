@@ -324,7 +324,7 @@
                   <button id="source-remove">Remove</button>
                 </div>
               </div>
-              <p id="source-mechanism" class="hint"></p>
+              <p id="source-mechanism" class="hint warn" hidden></p>
               <div class="group" role="group" aria-labelledby="position-name-source" data-help="Where the source is, in metres from the grid's first node, z downwards: anywhere on the grid, between nodes too, but out of the absorbing layers, which would damp its waves.">
                 <span class="name" id="position-name-source">Position (m)</span>
                 <div class="trio">
@@ -333,7 +333,7 @@
                   <label>z, down <input type="number" step="any" data-source="position" data-index="2" aria-label="Source position z, down (m)"></label>
                 </div>
               </div>
-              <div class="line" data-help="The source's signal in time: a Ricker wavelet, a short wiggle that peaks at the frequency below, or a Gaussian pulse of unit area, each centred 1.2 periods after the start unless the configuration gives a delay.">
+              <div class="line" data-help="The source's signal in time, its moment rate or its force: a Ricker wavelet, a short wiggle that peaks at 1 at the frequency below, or a Gaussian pulse of unit area, each centred 1.2 periods after the start unless the configuration gives a delay; so it sets what the size below means.">
                 <label class="name" for="wavelet">Wavelet</label>
                 <select id="wavelet" data-source="wavelet.kind">
                   <option value="ricker">Ricker</option>
@@ -343,6 +343,53 @@
               <div class="line" data-help="The wavelet's frequency, a Ricker wavelet's peak: the grid must sample waves up to 2.5 times it, so a higher one needs a finer spacing (Accuracy, above, follows it).">
                 <label class="name" for="frequency">Frequency (Hz)</label>
                 <input id="frequency" type="number" min="0" step="any" data-source="wavelet.frequency">
+              </div>
+              <!-- The mechanism, and the fields of the one chosen (form.js's showMechanism):
+                   each size's name gives its unit, which follows the wavelet and 2D
+                   (config.rs's SourceConfig). -->
+              <div class="line wide" data-help="How the source pushes: an explosion, the same every way; a force, one way; a double couple, a fault slipping; or a moment tensor's six values, which can say an explosion, a fault and more. A source has exactly one. Another chosen takes its place with the same size, as the same source where it can say it (an explosion or a fault as its moment tensor), else as a force down or a vertical strike-slip fault along x.">
+                <label class="name" for="mechanism">Mechanism</label>
+                <select id="mechanism">
+                  <option value="explosion">Explosion</option>
+                  <option value="force">Force</option>
+                  <option value="double_couple">Double couple</option>
+                  <option value="moment">Moment tensor</option>
+                </select>
+              </div>
+              <div class="line" id="explosion-field" data-mechanism="explosion" data-help="The explosion's size, its moment tensor's three equal diagonal values: with a Ricker wavelet, which peaks at 1, the peak moment rate; with a Gaussian, of unit area, the final moment; in 2D, per metre of the line source along y.">
+                <label class="name" for="explosion" data-size="moment">Peak moment rate (N·m/s)</label>
+                <input id="explosion" type="number" step="any" data-source="explosion" data-big>
+              </div>
+              <div class="group" id="force-field" data-mechanism="force" role="group" aria-labelledby="force-name" data-help="The force along x, y and z (down): with a Ricker wavelet, which peaks at 1, its peak in each; with a Gaussian, of unit area, the impulse; in 2D, per metre of the line source along y, where a force along y drives SH waves (vy) alone.">
+                <span class="name" id="force-name" data-size="force">Peak force (N)</span>
+                <div class="trio">
+                  <label>x <input type="number" step="any" data-source="force" data-index="0" data-big data-label="Force x"></label>
+                  <label>y <input type="number" step="any" data-source="force" data-index="1" data-big data-label="Force y"></label>
+                  <label>z, down <input type="number" step="any" data-source="force" data-index="2" data-big data-label="Force z, down"></label>
+                </div>
+              </div>
+              <div class="group" id="fault-field" data-mechanism="double_couple" role="group" aria-labelledby="fault-name" data-help="The fault, as Aki and Richards give it with x north, y east and z down: its strike, from x towards y; its dip, down from the horizontal; and its rake, the slip's direction in the fault's plane from the strike; in degrees.">
+                <span class="name" id="fault-name">Fault (degrees)</span>
+                <div class="trio">
+                  <label>strike <input type="number" step="any" data-source="double_couple.strike" aria-label="Fault strike (degrees)"></label>
+                  <label>dip <input type="number" step="any" data-source="double_couple.dip" aria-label="Fault dip (degrees)"></label>
+                  <label>rake <input type="number" step="any" data-source="double_couple.rake" aria-label="Fault rake (degrees)"></label>
+                </div>
+              </div>
+              <div class="line" id="m0-field" data-mechanism="double_couple" data-help="The fault's size, its scalar moment M0: with a Ricker wavelet, which peaks at 1, the peak moment rate; with a Gaussian, of unit area, the final moment; in 2D, per metre of the line source along y.">
+                <label class="name" for="m0" data-size="moment" data-prefix="M0, ">M0, peak moment rate (N·m/s)</label>
+                <input id="m0" type="number" step="any" data-source="double_couple.m0" data-big>
+              </div>
+              <div class="group" id="moment-field" data-mechanism="moment" role="group" aria-labelledby="moment-name" data-help="The moment tensor's six values, xy standing for yx too, and so on: with a Ricker wavelet, which peaks at 1, peak moment rates; with a Gaussian, of unit area, final moments; in 2D, per metre of the line source along y. Those the configuration leaves out are 0.">
+                <span class="name" id="moment-name" data-size="tensor">Moment tensor (N·m/s)</span>
+                <div class="trio tensor">
+                  <label>xx <input type="number" step="any" data-source="moment.xx" data-big data-label="Moment tensor xx"></label>
+                  <label>yy <input type="number" step="any" data-source="moment.yy" data-big data-label="Moment tensor yy"></label>
+                  <label>zz <input type="number" step="any" data-source="moment.zz" data-big data-label="Moment tensor zz"></label>
+                  <label>xy <input type="number" step="any" data-source="moment.xy" data-big data-label="Moment tensor xy"></label>
+                  <label>xz <input type="number" step="any" data-source="moment.xz" data-big data-label="Moment tensor xz"></label>
+                  <label>yz <input type="number" step="any" data-source="moment.yz" data-big data-label="Moment tensor yz"></label>
+                </div>
               </div>
             </fieldset>
 

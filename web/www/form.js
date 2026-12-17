@@ -6,7 +6,7 @@
 
 import { accuracy } from "./accuracy.js";
 import { editConfig, readSettings, to2d, to3d } from "./config.js";
-import { addHelp } from "./help.js";
+import { addHelp, renameHelp } from "./help.js";
 import { $, el, formatLength, writeText } from "./util.js";
 
 /// The tables' columns, as each input is named ("Layer 2, vp (m/s)"): a card on a narrow
@@ -14,6 +14,15 @@ import { $, el, formatLength, writeText } from "./util.js";
 /// input's (WCAG 2.5.3, Label in Name), so a voice user can say what they see.
 const LAYER_COLUMNS = ["top (m)", "vp (m/s)", "vs (m/s)", "ρ (kg/m³)"];
 const SPHERE_COLUMNS = ["centre x (m)", "centre y (m)", "centre z (m)", "radius (m)", "vp (m/s)", "vs (m/s)", "ρ (kg/m³)"];
+
+/// What a source's size is, by its wavelet, as config.rs's SourceConfig says: the wavelet is
+/// the moment rate of a moment source (an explosion, a double couple, a moment tensor) and
+/// the force of a force; a Ricker wavelet peaks at 1, so the size is a peak, and a Gaussian
+/// has unit area, so it is the final moment or the impulse. [words, unit] for each.
+const SIZES = {
+  moment: { ricker: ["Peak moment rate", "N·m/s"], gaussian: ["Final moment", "N·m"] },
+  force: { ricker: ["Peak force", "N"], gaussian: ["Impulse", "N·s"] },
+};
 
 let current = null;
 let source = 0;
@@ -57,6 +66,9 @@ export function initForm(h) {
     const dt = number(e.target);
     if (dt != null) apply([{ path: "time.dt", value: dt }, { path: "time.courant", value: null }]);
   });
+  // A mechanism takes the place of the one before, its size kept (settings.rs's
+  // set_mechanism): a source with two is one a run refuses.
+  $("#mechanism").addEventListener("change", (e) => apply([{ path: `source.${source}`, mechanism: e.target.value }]));
   $("#source-pick").addEventListener("change", (e) => {
     source = Number(e.target.value);
     fill();
@@ -221,11 +233,12 @@ function editSource(input) {
   const key = input.dataset.source;
   const path = `source.${source}.${key}`;
   if (input.dataset.index !== undefined) {
-    const position = [...current.sources[source].position];
+    // One coordinate of a position or one component of a force, the others as they are.
+    const array = [...current.sources[source][key]];
     const v = number(input);
     if (v === null) return fill();
-    position[Number(input.dataset.index)] = v;
-    return apply([{ path, value: position }]);
+    array[Number(input.dataset.index)] = v;
+    return apply([{ path, value: array }]);
   }
   const value = input.type === "number" ? number(input) : input.value;
   if (value === null) return fill();
@@ -340,12 +353,8 @@ function fill() {
   $("#source-remove").disabled = s.sources.length < 2;
   const src = s.sources[source];
   if (src) {
-    $("#source-mechanism").textContent = `${src.mechanism[0].toUpperCase()}${src.mechanism.slice(1)}; its amplitude and mechanism are in the configuration.`;
-    for (const input of document.querySelectorAll("[data-source]")) {
-      const key = input.dataset.source;
-      const v = key === "position" ? src.position[Number(input.dataset.index)] : key === "wavelet.kind" ? src.wavelet : src.frequency;
-      setValue(input, v);
-    }
+    showMechanism(src, flat);
+    for (const input of document.querySelectorAll("[data-source]")) setValue(input, sourceValue(src, input));
   }
 
   // Receivers.
@@ -390,6 +399,43 @@ function fill() {
   for (const input of document.querySelectorAll("[data-inversion]")) setValue(input, inv[input.dataset.inversion]);
   staged();
   for (const input of document.querySelectorAll("[data-range]")) setValue(input, inv[input.dataset.range]?.[Number(input.dataset.index)]);
+}
+
+/// The value of source `src` that `input` shows (its data-source, and data-index in an array).
+function sourceValue(src, input) {
+  const key = input.dataset.source;
+  if (key === "wavelet.kind") return src.wavelet;
+  if (key === "wavelet.frequency") return src.frequency;
+  const v = get(src, key);
+  return input.dataset.index === undefined ? v : v?.[Number(input.dataset.index)];
+}
+
+/// Source `src`'s mechanism in the picker, with its fields alone, and each size named with
+/// its unit (SIZES), which follows the wavelet; in 2D a source is a line along y, its size
+/// per metre of it. A source with none, or several, which a run refuses, says so.
+function showMechanism(src, flat) {
+  $("#mechanism").value = src.mechanism;
+  for (const field of document.querySelectorAll("#settings [data-mechanism]")) field.hidden = field.dataset.mechanism !== src.mechanism;
+  const hint = $("#source-mechanism");
+  hint.hidden = src.mechanisms === 1;
+  writeText(
+    hint,
+    src.mechanisms
+      ? `This source gives ${src.mechanisms} mechanisms, and a run takes one: the one chosen below takes their place.`
+      : "This source gives no mechanism, and a run needs one: choose it below.",
+  );
+  const per = flat ? " per\u00a0m" : "";
+  const sizes = { moment: SIZES.moment[src.wavelet], force: SIZES.force[src.wavelet] };
+  for (const name of document.querySelectorAll("#settings [data-size]")) {
+    const size = name.dataset.size;
+    const [what, unit] = sizes[size === "force" ? "force" : "moment"];
+    const words = size === "tensor" ? "Moment tensor" : name.dataset.prefix ? `${name.dataset.prefix}${what.toLowerCase()}` : what;
+    if (writeText(name, `${words} (${unit}${per})`)) renameHelp(name.closest("[data-help]"));
+  }
+  for (const input of document.querySelectorAll("#settings [data-label]")) {
+    const [, unit] = sizes[input.dataset.source === "force" ? "force" : "moment"];
+    input.setAttribute("aria-label", `${input.dataset.label} (${unit}${per})`);
+  }
 }
 
 /// Table rows of number inputs, one per entry, with a remove button where `removable(i)`
@@ -460,5 +506,9 @@ function setValue(input, v) {
   // Leave alone what the visitor is typing.
   if (input === document.activeElement && input.type !== "checkbox") return;
   if (input.type === "checkbox") input.checked = Boolean(v);
-  else input.value = v ?? "";
+  else input.value = "big" in input.dataset && typeof v === "number" ? big(v) : (v ?? "");
 }
+
+/// A size as the configurations write it, 1e10, where 10000000000 would run past what a
+/// field shows (98 px in DejaVu Sans, of 81); a number input takes either.
+const big = (v) => (v !== 0 && (Math.abs(v) >= 1e6 || Math.abs(v) < 1e-4) ? v.toExponential().replace("e+", "e") : String(v));

@@ -138,9 +138,12 @@ solver…". Check:
   enough, just enough or too coarse with the points per shortest wavelength against what the
   order needs, as the Plan tab does, following each edit (dimmed while new model files
   come); each layer's and sphere's fields are a card in the sidebar and on a phone, named
-  "Layer 2, vp (m/s)" and "Remove layer 2", renumbered when one above goes; on a phone
+  "Layer 2, vp (m/s)" and "Remove layer 2", renumbered when one above goes; each
+  Mechanism shows its own fields, sized with the unit the wavelet gives (a Gaussian's
+  "Final moment (N·m)"), and replaces the source's own in the TOML, the size kept (a
+  fault as its tensor, to seven figures); a source with two, or none, says so; on a phone
   (coarse pointer) every control of the Settings and FWI tabs is 44 px across at least, and
-  at 320 px none runs past the panel;
+  at 320 px none runs past the panel, with each mechanism;
 - **FWI:** Gradient, then Invert, on the explosion example with the default true model (a
   sphere): the stage line counts shots, the start and iterations, the history table and the
   misfit chart fill in, and the inversion panel draws the update, the true update, the model
@@ -368,8 +371,13 @@ just web-e2e       # those, then the page in headless Chromium (about 1.5 min)
   and 4, with the time step's error kept or not, its number fitting the field in DejaVu Sans
   at 320 px; the accuracy badge's words and sentence for the 2D explosion (enough), at 20 Hz
   (too coarse, with what to change) and 16 Hz (just enough, the Plan tab the same), at 4.5:1
-  or more in light and dark; on a Pixel 7 (412 px, coarse) every target of both tabs 44 × 44
-  px or more, none overlapping, and at 320 px nothing past either tab's edge.
+  or more in light and dark; the 2D explosion's source made a force, a fault and a moment
+  tensor and back through `#mechanism`, each value edited, the source's text checked at
+  each (the size carried over, the tensor the fault's to seven figures), the units' names
+  and the ⓘ's following a Gaussian, and the run set up (Apply); a source with two
+  mechanisms and one with none saying so and taking the one chosen; on a Pixel 7 (412 px,
+  coarse) every target of both tabs 44 × 44 px or more, none overlapping, and at 320 px
+  nothing past either tab's edge, both with each mechanism.
   `web/test/accuracy.test.mjs` pins the rule's levels at their edges, its words and its
   sentences.
 - `web/e2e/robust.test.mjs` checks the page under what has gone wrong before: six quick
@@ -716,6 +724,21 @@ util.js's `writeText` only when their text changes; the status dot's pulse stops
   "<what> <row>, <column>" and its remove button "Remove <what> <row>", set at every fill. A
   new column needs its name in `LAYER_COLUMNS` or `SPHERE_COLUMNS` and a card's `::before`
   name in style.css that is in it (WCAG 2.5.3; form.test.mjs checks both).
+- **Settings sections** (M7; AGENTS.md's Notes, "The Settings form reaches what the
+  configuration holds"). A field that edits a part of the configuration the form didn't
+  have needs: the value in `settings::settings`'s JSON (defaults filled in, as `Config`
+  reads them); an edit `settings::edit` takes, with native tests that run it over every
+  example it applies to (read back it gives what was set, every comment survives, `Config`
+  parses the result: `values` and `comments` in the tests); a new whole-number key in
+  `INTEGER_KEYS`, and a new key of a table the form writes in `KEY_ORDER`; and the field in
+  index.html with its `data-help` and name. **A source's mechanism**: `#mechanism` posts
+  `{path: "source.N", mechanism}`, which writes that one alone in place of the source's
+  (`set_mechanism`, `mechanism_as`); the fields of each are `data-mechanism` blocks that
+  `showMechanism` shows one of. A size's name is written from `SIZES` by its `data-size`
+  ("moment", "force", "tensor"; `data-prefix` before it) and its inputs' names from
+  `data-label`, both with the unit the wavelet gives and "per m" in 2D; `renameHelp`
+  (help.js) names the ⓘ again when its field's name changes. Inputs with `data-big` show
+  numbers outside $10^{-4}$ to $10^{6}$ in exponent form, as `settings.rs` writes them.
 - **The accuracy rule** (`web/www/accuracy.js`): the Plan tab's card (plan.js) and the
   Settings tab's badge (form.js's `showAccuracy`, from app.js's `state.plan` through the
   `planned` hook, called from `showPlanned` and each `refreshForm`) both call

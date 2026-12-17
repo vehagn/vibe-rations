@@ -174,7 +174,10 @@ The configuration's TOML is the whole story, and four tabs work on it:
 - **Settings**: the common settings as controls that write into the TOML, keeping its
   comments: grid points and spacing, duration, a Courant fraction or a fixed $\Delta t$,
   stencil order, Taylor or optimised coefficients, the time-dispersion transform, absorbing
-  layers, free surface, record interval, each source's position and wavelet, the recorded
+  layers, free surface, record interval, each source's position, wavelet and mechanism (an
+  explosion, a force, a double couple's strike, dip, rake and $M_0$, or a moment tensor's six
+  values, each size named with its unit, which the wavelet sets: a Ricker's peak moment rate
+  or force, a Gaussian's final moment or impulse; per metre in 2D), the recorded
   components, and the model's layers and spheres; a **2D** switch makes the run the $x$–$z$
   plane through the sources, with the time-dispersion transform off (a 2D trace's tail never
   ends: below, "2D runs"), and back (with the nodes across $y$ it had, or as many as the
@@ -187,8 +190,12 @@ The configuration's TOML is the whole story, and four tabs work on it:
   the Plan tab says, in words: whether the grid samples the waves enough, just enough or too
   coarsely, as points per shortest wavelength against what the order and coefficients need.
   Every field of a layer or sphere is named for its row and column ("Layer 2, vp (m/s)",
-  "Remove layer 2"), and in the sidebar or on a phone each is a card. Under a finger the
-  Settings and FWI tabs' controls are 44 px across at least.
+  "Remove layer 2"), and in the sidebar or on a phone each is a card. Another **Mechanism**
+  takes the source's own place in the TOML with the same size, as the same source where it
+  can say it (an explosion or a fault as its moment tensor, to seven figures), else as a
+  force down or a vertical strike-slip fault along $x$; a source with none, or two, which a
+  run refuses, says so. Under a finger the Settings and FWI tabs' controls are 44 px across
+  at least.
   Edits show **Apply**/**Revert** until applied
   (edits to the inversion alone need none, and **Revert** keeps them); the memory line follows
   them, planned on the page's own thread as `vibe-rations plan` plans (model files and all),

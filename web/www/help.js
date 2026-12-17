@@ -47,6 +47,13 @@ export function addHelp(root = document) {
   }
 }
 
+/// Names `field`'s ⓘ again after its name's words changed (a size's unit, which follows the
+/// source's wavelet), so the button says which field's help it is.
+export function renameHelp(field) {
+  const name = field.querySelector(".name");
+  field.querySelector(".help-button")?.setAttribute("aria-label", `About ${words(name)}`);
+}
+
 /// Opens (`open` true) or closes the help `line` its `button` shows.
 function show(button, line, open) {
   line.hidden = !open;

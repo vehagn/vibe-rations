@@ -2,8 +2,9 @@
 // ⓘ help (help.js) opens and closes from the keyboard and describes its field; the layers' and
 // spheres' rows are named for their row and column, and stay so as rows come and go; the
 // accuracy badge says in words how well the grid samples the waves, as the Plan tab does
-// (accuracy.js); the Courant fraction's default is said whole; and under a finger the Settings
-// and FWI tabs' targets are 44 px at least (WCAG 2.5.5).
+// (accuracy.js); the Courant fraction's default is said whole; a source's mechanism is chosen,
+// sized and set up through the form; and under a finger the Settings and FWI tabs' targets are
+// 44 px at least (WCAG 2.5.5).
 
 import assert from "node:assert/strict";
 import { after, before, test } from "node:test";
@@ -230,6 +231,91 @@ test("the Courant fraction's default is said whole, and fits", SLOW, () =>
   }),
 );
 
+/// Types `value` into the field `selector` and leaves it, as a person would, and waits for the
+/// editor's text to change.
+async function edit(page, selector, value) {
+  const before = await page.inputValue("#editor");
+  await page.fill(selector, value);
+  await page.press(selector, "Tab");
+  await lib.waitUntil(page, `${selector} written`, (b) => document.querySelector("#editor").value !== b, before);
+}
+
+/// The configuration's first source, as written.
+const firstSource = async (page) => /^\[\[source\]\]\n((?:.+\n)+)/m.exec(await page.inputValue("#editor"))[1];
+
+test("a source's mechanism is chosen and sized through the form, and set up so", SLOW, () =>
+  withPage("mechanism", { query: "?example=explosion-2d" }, async (page) => {
+    await lib.waitReady(page);
+    await page.click("#tab-settings");
+    const shown = () => page.$$eval("#settings [data-mechanism]", (fields) => fields.filter((f) => !f.hidden).map((f) => f.id));
+    assert.equal(await page.inputValue("#mechanism"), "explosion");
+    assert.equal(await page.inputValue("#explosion"), "1e10");
+    assert.equal(await page.textContent('label[for="explosion"]'), "Peak moment rate (N·m/s per\u00a0m)");
+    assert.ok(await page.isHidden("#source-mechanism"));
+    // Each other mechanism takes the explosion's place, its size kept; the explosion's comment,
+    // which describes it, goes with it, and the rest of the source stays.
+    const wavelet = 'wavelet = { kind = "ricker", frequency = 12.0 }\n';
+    await page.selectOption("#mechanism", "force");
+    assert.equal(await firstSource(page), `position = [600.0, 0.0, 300.0]\nforce = [0.0, 0.0, 1e10]\n${wavelet}`);
+    assert.deepEqual(await shown(), ["force-field"]);
+    assert.equal(await page.textContent("#force-name"), "Peak force (N per\u00a0m)");
+    assert.equal(await page.getAttribute('[data-source="force"][data-index="0"]', "aria-label"), "Force x (N per\u00a0m)");
+    await edit(page, '[data-source="force"][data-index="0"]', "2e9");
+    assert.match(await firstSource(page), /^force = \[2e9, 0\.0, 1e10\]$/m);
+    // A fault, its size the force's largest component; then its strike and moment.
+    await page.selectOption("#mechanism", "double_couple");
+    assert.match(await firstSource(page), /^double_couple = \{ strike = 0\.0, dip = 90\.0, rake = 0\.0, m0 = 1e10 \}$/m);
+    assert.deepEqual(await shown(), ["fault-field", "m0-field"]);
+    await edit(page, '[data-source="double_couple.strike"]', "30");
+    await edit(page, "#m0", "5e9");
+    assert.match(await firstSource(page), /^double_couple = \{ strike = 30\.0, dip = 90\.0, rake = 0\.0, m0 = 5e9 \}$/m);
+    // As a moment tensor it is the same fault (Aki and Richards), to seven figures.
+    await page.selectOption("#mechanism", "moment");
+    const tensor = "moment = { xx = -4.330127e9, yy = 4.330127e9, zz = 0.0, xy = 2.5e9, xz = 0.0, yz = 0.0 }";
+    assert.equal(await firstSource(page), `position = [600.0, 0.0, 300.0]\n${tensor}\n${wavelet}`);
+    assert.deepEqual(await shown(), ["moment-field"]);
+    assert.equal(await page.inputValue('[data-source="moment.xx"]'), "-4.330127e9");
+    await edit(page, '[data-source="moment.xz"]', "1e9");
+    assert.match(await firstSource(page), /^moment = \{ .*xz = 1e9, yz = 0\.0 \}$/m);
+    // A Gaussian's sizes are final moments, and the help says so in its name.
+    await page.selectOption("#wavelet", "gaussian");
+    await lib.waitUntil(page, "the Gaussian's unit", () => document.querySelector("#moment-name").textContent === "Moment tensor (N·m per\u00a0m)");
+    assert.equal(await page.getAttribute("#moment-field .help-button", "aria-label"), "About Moment tensor (N·m per m)");
+    assert.equal(await page.getAttribute('[data-source="moment.xy"]', "aria-label"), "Moment tensor xy (N·m per\u00a0m)");
+    // Back to an explosion, the tensor's largest value its size; and set up so.
+    await page.selectOption("#mechanism", "explosion");
+    assert.match(await firstSource(page), /^explosion = 4\.330127e9$/m);
+    assert.equal(await page.textContent('label[for="explosion"]'), "Final moment (N·m per\u00a0m)");
+    const mark = await lib.statusMark(page);
+    await page.click("#apply");
+    await lib.waitStatus(page, "Ready to run", { since: mark });
+    assert.ok(await page.isHidden("#changes"), "what is set up isn't the text");
+  }),
+);
+
+test("a source with two mechanisms or none, which a run refuses, says so, and takes the one chosen", SLOW, () =>
+  withPage("mechanism-not-one", { query: "?example=explosion-2d" }, async (page) => {
+    await lib.waitReady(page);
+    await page.click("#tab-settings");
+    const toml = await page.inputValue("#editor");
+    const explosion = /^explosion = .*$/m;
+    await page.fill("#editor", toml.replace(explosion, "explosion = 1e10\nforce = [0.0, 0.0, 1e9]"));
+    await page.waitForSelector("#source-mechanism:not([hidden])");
+    assert.equal(await page.textContent("#source-mechanism"), "This source gives 2 mechanisms, and a run takes one: the one chosen below takes their place.");
+    await page.selectOption("#mechanism", "force");
+    assert.match(await firstSource(page), /^position = .*\nforce = \[0\.0, 0\.0, 1e9\]\nwavelet = /);
+    assert.ok(await page.isHidden("#source-mechanism"));
+    await page.fill("#editor", toml.replace(/^explosion = .*\n/m, ""));
+    await page.waitForSelector("#source-mechanism:not([hidden])");
+    assert.equal(await page.textContent("#source-mechanism"), "This source gives no mechanism, and a run needs one: choose it below.");
+    await page.selectOption("#mechanism", "double_couple");
+    assert.match(await firstSource(page), /^position = .*\ndouble_couple = \{ strike = 0\.0, dip = 90\.0, rake = 0\.0, m0 = 1\.0 \}\nwavelet = /);
+    const mark = await lib.statusMark(page);
+    await page.click("#apply");
+    await lib.waitStatus(page, "Ready to run", { since: mark });
+  }),
+);
+
 /// The ratio of two colours' contrast, as WCAG 2.2 defines it.
 function contrast(a, b) {
   const luminance = (c) => {
@@ -298,6 +384,15 @@ for (const colorScheme of ["light", "dark"]) {
 /// The targets a finger takes in `panel`, visible, as boxes: buttons, selects and fields, the
 /// labels of check boxes and radio buttons (a tap on one is a tap on its box), summaries
 /// and links. A label naming a field (`for`) isn't one: the field is.
+/// The source mechanisms, the example's own (sphere-inversion's force) first.
+const MECHANISMS = ["force", "explosion", "double_couple", "moment"];
+
+/// Chooses the first source's mechanism, and waits for its fields.
+async function showMechanism(page, mechanism) {
+  await page.selectOption("#mechanism", mechanism);
+  await lib.waitUntil(page, `the ${mechanism}'s fields`, (m) => !document.querySelector(`#settings [data-mechanism="${m}"]`).hidden, mechanism);
+}
+
 const targets = (page, panel) =>
   page.$$eval(
     `${panel} :is(button, select, input[type="number"], .check-line, .checks label, .segmented label, summary, a)`,
@@ -327,24 +422,29 @@ test("under a finger the Settings and FWI tabs' targets are 44 px at least, and 
     ]) {
       await page.click(`#tab-${tab}`);
       if (tab === "fwi") await page.click("#fwi summary");
-      const boxes = await targets(page, panel);
-      assert.ok(boxes.length > (tab === "fwi" ? 15 : 60), `${boxes.length} targets on the ${tab} tab`);
-      const small = boxes.filter((b) => b.right - b.left < 44 - 0.01 || b.bottom - b.top < 44 - 0.01);
-      assert.deepEqual(
-        small.map((b) => `${b.what}: ${(b.right - b.left).toFixed(1)} × ${(b.bottom - b.top).toFixed(1)}`),
-        [],
-        `targets under 44 × 44 px on the ${tab} tab`,
-      );
-      const overlapping = [];
-      for (let i = 0; i < boxes.length; i++) {
-        for (let j = i + 1; j < boxes.length; j++) {
-          const [a, b] = [boxes[i], boxes[j]];
-          const w = Math.min(a.right, b.right) - Math.max(a.left, b.left);
-          const h = Math.min(a.bottom, b.bottom) - Math.max(a.top, b.top);
-          if (w > 0.5 && h > 0.5) overlapping.push(`${a.what} and ${b.what}`);
+      // On the Settings tab, with each source mechanism's fields.
+      for (const mechanism of tab === "settings" ? MECHANISMS : [""]) {
+        if (mechanism) await showMechanism(page, mechanism);
+        const where = `the ${tab} tab${mechanism && ` with a ${mechanism}`}`;
+        const boxes = await targets(page, panel);
+        assert.ok(boxes.length > (tab === "fwi" ? 15 : 60), `${boxes.length} targets on ${where}`);
+        const small = boxes.filter((b) => b.right - b.left < 44 - 0.01 || b.bottom - b.top < 44 - 0.01);
+        assert.deepEqual(
+          small.map((b) => `${b.what}: ${(b.right - b.left).toFixed(1)} × ${(b.bottom - b.top).toFixed(1)}`),
+          [],
+          `targets under 44 × 44 px on ${where}`,
+        );
+        const overlapping = [];
+        for (let i = 0; i < boxes.length; i++) {
+          for (let j = i + 1; j < boxes.length; j++) {
+            const [a, b] = [boxes[i], boxes[j]];
+            const w = Math.min(a.right, b.right) - Math.max(a.left, b.left);
+            const h = Math.min(a.bottom, b.bottom) - Math.max(a.top, b.top);
+            if (w > 0.5 && h > 0.5) overlapping.push(`${a.what} and ${b.what}`);
+          }
         }
+        assert.deepEqual(overlapping, [], `overlapping targets on ${where}`);
       }
-      assert.deepEqual(overlapping, [], `overlapping targets on the ${tab} tab`);
     }
   }),
 );
@@ -356,18 +456,22 @@ test("at 320 px under a finger the Settings and FWI tabs fit across", SLOW, () =
     await page.click("#layer-add");
     await page.click("#sphere-add");
     await lib.waitUntil(page, "a sphere", () => document.querySelectorAll("#spheres tbody tr").length === 1);
-    await page.$$eval("#settings .help-button", (bs) => bs.forEach((b) => b.getClientRects().length && b.click()));
     for (const tab of ["settings", "fwi"]) {
       await page.click(`#tab-${tab}`);
-      const past = await page.evaluate((panel) => {
-        const right = document.querySelector(panel).getBoundingClientRect().right;
-        return [...document.querySelectorAll(`${panel} *`)]
-          .filter((e) => e.getClientRects().length && !e.closest("thead, .unseen"))
-          .filter((e) => e.getBoundingClientRect().right > right + 0.5)
-          .map((e) => `${e.tagName.toLowerCase()}#${e.id}.${e.className}`);
-      }, `#panel-${tab}`);
-      assert.deepEqual(past, [], `past the ${tab} tab's edge`);
-      assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), "the page scrolls sideways");
+      // On the Settings tab, with each source mechanism's fields and every help open.
+      for (const mechanism of tab === "settings" ? MECHANISMS : [""]) {
+        if (mechanism) await showMechanism(page, mechanism);
+        await page.$$eval("#settings .help-button", (bs) => bs.forEach((b) => b.getClientRects().length && b.ariaExpanded === "false" && b.click()));
+        const past = await page.evaluate((panel) => {
+          const right = document.querySelector(panel).getBoundingClientRect().right;
+          return [...document.querySelectorAll(`${panel} *`)]
+            .filter((e) => e.getClientRects().length && !e.closest("thead, .unseen"))
+            .filter((e) => e.getBoundingClientRect().right > right + 0.5)
+            .map((e) => `${e.tagName.toLowerCase()}#${e.id}.${e.className}`);
+        }, `#panel-${tab}`);
+        assert.deepEqual(past, [], `past the ${tab} tab's edge${mechanism && ` with a ${mechanism}`}`);
+        assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), "the page scrolls sideways");
+      }
     }
   }),
 );
