@@ -382,7 +382,11 @@ doesn't show.
   traveltimes (`misfit = "traveltime"` first, or a start from first-arrival tomography). The
   same survey cut to 2D (`long_offset_2d`, an hour a variant) ranked those runs as 3D did
   but moved the model five to ten times as far and promised gains 3D didn't give: use a 2D
-  screen to drop variants, not to size what one will do.
+  screen to drop variants, not to size what one will do. (7) **Check a record against the
+  slowest wave it is meant to carry across the spread**, the Ricker's delay ($1.2/f_0$) and
+  tail included: that survey's 7 s hold the diving P wave at every offset but a diving S
+  wave only within 2–4 km (11.9 s across 16 km under the soft seabed; the log's "How long
+  the record is", `docs/analysis/long_offset_record.py`), so its long offsets tested P alone.
 
 - **Gradients on a GPU rebuilt from the band** (`gradient --gpu --reconstruct`; `[inversion]
   reconstruct = true` with `invert --gpu`, `--cpu` or `--worker`; `cuda::gradient_with`,
