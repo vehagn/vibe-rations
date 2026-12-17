@@ -1370,8 +1370,95 @@ them to the wrong cycle.
 
 So on this section long offsets do not pay at this frequency with L2. A start that predicts
 their arrivals already holds what they carry, and one that does not is fitted a cycle off. Lower
-frequencies or a misfit of time shifts would be the way to use them, and we have not tried
-either.
+frequencies or a misfit of time shifts would be the way to use them, which we try next.
+
+\subsection{Remedies for cycle skipping}
+\label{sec:benchmarks:cycle-skipping}
+
+From the start smoothed over \qty{1}{km} only traveltimes let the long offsets help. A start
+from first-arrival tomography and ten iterations of time shifts before L2 both lower the error
+of $\vp$, and the three misfits made for cycle skipping do not
+(\cref{tab:benchmarks:cycle-skipping}).
+
+We ran the usual remedies on the survey of \cref{sec:benchmarks:long-offset}, each for 20
+iterations. Offset continuation inverts the first \qty{4.5}{km}, then \qty{9}{km}, then every
+offset. Early arrivals first keeps, for ten iterations, only what arrives within about a second
+after the first breaks \citep{sheng2006}. Time shifts first fits the cross-correlation lags of
+that window \citep{luo1991}, and low frequencies first fits the traces low-passed at
+\qty{0.6}{Hz} \citep{bunks1995}. Each of these then runs ten iterations of L2 on the whole
+record.
+
+Three misfits are new in the solver, each with its exact derivative. The envelope misfit
+compares the traces' envelopes \citep{bozdag2011,wu2014}. The quadratic Wasserstein
+distance compares each trace's positive and negative parts as masses along time
+\citep{engquist2014}. Adaptive waveform inversion (AWI) fits a filter that matches each
+synthetic trace to the observed one, and penalises its energy away from zero lag
+\citep{warner2016}. Each runs ten iterations, then ten of L2.
+
+The last remedy is a better start. First-arrival traveltime tomography fits the lags of the
+first breaks, picked alike in the observed traces and in the start's own, with rays through a
+fast-sweeping eikonal solver \citep{zhao2005}. Three versions of it were tried, and the data
+alone chose the one that starts the inversion, before any inversion ran from it.
+
+\begin{table}[htb]
+  \centering\small
+  \begin{tabular}{@{}lccccc@{}}
+    \toprule
+    & \multicolumn{5}{c}{Depth band (m)} \\
+    \cmidrule(l){2-6}
+    Run from the \qty{1}{km} start & 500--750 & 750--1000 & 1000--1500 & 1500--2500
+      & 2500--3125 \\
+    \midrule
+    Every offset, L2 & 0.919 & 0.949 & 0.997 & 1.001 & 1.000 \\
+    Near offsets, L2 & 0.910 & 0.943 & 0.994 & 1.001 & 0.998 \\
+    Far offsets first & 1.032 & 1.037 & 1.055 & 1.015 & 1.065 \\
+    Offset continuation & 0.935 & 0.961 & 0.996 & 1.000 & 0.999 \\
+    Early arrivals first & 0.932 & 0.960 & 0.998 & 1.001 & 1.000 \\
+    Low frequencies first & 1.004 & 0.983 & 0.997 & 1.001 & 0.998 \\
+    \addlinespace
+    Envelope, then L2 & 1.007 & 0.978 & 0.990 & 1.002 & 1.002 \\
+    Wasserstein, then L2 & 0.953 & 0.977 & 0.998 & 1.001 & 1.004 \\
+    AWI, then L2 & 0.977 & 1.008 & 1.050 & 1.030 & 0.987 \\
+    \addlinespace
+    Time shifts, then L2 & 0.883 & 0.918 & 0.961 & 0.983 & 0.995 \\
+    Tomography's start, before any FWI & 0.366 & 0.387 & 0.918 & 1.054 & 0.938 \\
+    Tomography's start, then L2 & 0.345 & 0.384 & 0.911 & 1.052 & 0.939 \\
+    \bottomrule
+  \end{tabular}
+  \caption{The error ratio of $\vp$ (\ref{eq:benchmarks:error-ratio}) over the whole section
+    after 20 iterations from the start smoothed over \qty{1}{km}, by depth band. Every row is
+    against that start, the tomography's too. A ratio below 1 is closer to the truth than the
+    start. From the research log's entry of 2026-12-13, which
+    \code{just in marmousi2-study long_offset_by_region} reproduces after the inversions that
+    the files \file{examples/marmousi2/long-offset-1km*.toml} list.}
+  \label{tab:benchmarks:cycle-skipping}
+\end{table}
+
+The time shifts are the only FWI that improves $\vp$ at every depth, with cosines of $+0.72$
+and $+0.77$ with the true update above \qty{1}{km}. The tomography's start does far more on
+its own. It takes the error of $\vp$ above \qty{1}{km} to \numrange{0.37}{0.39} of the
+\qty{1}{km} start's, and 20 iterations of L2 from it change that by about \num{0.02}.
+
+The new misfits barely move the model. After ten iterations of the envelope or the
+Wasserstein misfit no band's error has changed by more than \qty{3}{\percent}, and the L2
+after them ends no better than L2 alone. AWI's ten iterations turn $\vp$ away from the truth below \qty{750}{m}, with cosines of
+$-0.54$ and $-0.59$. The L2 after them leaves $\vp$ there worse than the start.
+
+From the start smoothed over \qty{250}{m} nothing we tried keeps the later arrivals from
+turning $\vs$ away below \qty{750}{m}. The time shifts and the envelope turn it least, to
+error ratios of \numrange{1.05}{1.10} where L2 alone ends at \numrange{1.09}{1.15}.
+
+Each of these runs takes about five hours on both GPUs. So we chose which to run by first
+running the same survey on the section in 2D, at about an hour a run. The 2D runs ranked the 3D ones
+alike, with the time shifts best and the far offsets first worst. They also moved the model
+five to ten times as far, and they promised a gain in $\vs$ from the envelope that 3D did not
+give. So a 2D screen says which way a remedy pushes, not how far.
+
+In 2D the strongest remedy was data that hold lower frequencies. At \qty{1.2}{Hz}, L2 on
+every offset from the \qty{1}{km} start skips a cycle, and the error of $\vp$ at
+\qtyrange{750}{1000}{m} ends at 1.19. With observed traces from a \qty{0.6}{Hz} source it
+ends at 0.46. The \qty{1.2}{Hz} traces low-passed below \qty{0.6}{Hz} did not do that. We
+have not run it in 3D.
 
 \subsection{Wavefield reconstruction}
 \label{sec:benchmarks:reconstruction}

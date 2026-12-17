@@ -8270,8 +8270,8 @@ stage after it from turning vs away (0.973 / 0.911 / 0.978 below 750 m, against 
 **Decision.** From the 1 km start two remedies help, and both work on traveltimes: a start
 from first-arrival tomography (vp's error 0.35–0.38 of the 1 km start's above 1 km) and ten
 iterations of time shifts before L2 (the only FWI run that improved vp at every depth). The
-three new misfits don't help here. In 3D ten iterations of the envelope or W₂ move the
-model by 2–3%, and the L2 after them ends no better than L2 alone; AWI turns vp away below
+three new misfits don't help here. In 3D after ten iterations of the envelope or W₂ no
+band's error has moved by more than 3%, and the L2 after them ends no better than L2 alone; AWI turns vp away below
 750 m. From the 250 m start nothing tried keeps the later arrivals from turning vs away below
 750 m; the time shifts and the envelope turn it least. So the misfits stay in the code
 (exact gradients, tested, the same bits on every machine), but none is recommended for this
