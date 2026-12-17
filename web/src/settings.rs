@@ -157,9 +157,10 @@ fn inversion_json(i: &InversionConfig) -> Json {
     v
 }
 
-/// Keys whose values are whole numbers; every other number is written as a float, so that
-/// `frequency = 12` from the form comes out as `12.0`.
-const INTEGER_KEYS: [&str; 7] = [
+/// Keys whose values are whole numbers, every one the configuration has (config.rs's `usize`
+/// fields); every other number is written as a float, so that `frequency = 12` from the form
+/// comes out as `12.0`. A whole number written as a float doesn't read: `mechanisms = 3.0`.
+const INTEGER_KEYS: [&str; 12] = [
     "points",
     "order",
     "pml_width",
@@ -167,6 +168,11 @@ const INTEGER_KEYS: [&str; 7] = [
     "count",
     "iterations",
     "memory",
+    "mechanisms",
+    "shot",
+    "filter_order",
+    "receiver_runs",
+    "hessian_probes",
 ];
 
 /// The configuration `text` with `edits` applied in turn: a JSON array of `{path, value}`.
@@ -268,11 +274,20 @@ fn set(table: &mut dyn TableLike, path: &str, v: &Json) -> Result<()> {
         return Ok(());
     }
     let mut new = to_value(key, v)?;
-    // Keep the comment after the old value, and its spacing.
-    if let Some(old) = t.get(key).and_then(Item::as_value) {
-        *new.decor_mut() = old.decor().clone();
+    match t.get_mut(key) {
+        // The value replaced where it stands, its key untouched: the key's decor holds the
+        // comment lines above it, which `insert` would format away. The comment after the old
+        // value, and its spacing, go to the new one.
+        Some(old) => {
+            if let Some(value) = old.as_value() {
+                *new.decor_mut() = value.decor().clone();
+            }
+            *old = Item::Value(new);
+        }
+        None => {
+            t.insert(key, Item::Value(new));
+        }
     }
-    t.insert(key, Item::Value(new));
     Ok(())
 }
 
@@ -3772,6 +3787,116 @@ dir = "out/test"
         assert_eq!(text.lines().count(), CONFIG.lines().count());
         let c = Config::from_toml(&text).unwrap();
         assert_eq!(c.grid.points, [40, 32, 26]);
+    }
+
+    /// Every configuration under `examples/`, Marmousi2's studies too, by path from there.
+    fn all_examples() -> Vec<(String, String)> {
+        fn walk(dir: &Path, out: &mut Vec<std::path::PathBuf>) {
+            for e in std::fs::read_dir(dir).unwrap() {
+                let path = e.unwrap().path();
+                if path.is_dir() {
+                    walk(&path, out);
+                } else if path.extension().is_some_and(|x| x == "toml") {
+                    out.push(path);
+                }
+            }
+        }
+        let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../examples");
+        let mut paths = Vec::new();
+        walk(&root, &mut paths);
+        paths.sort();
+        paths
+            .into_iter()
+            .map(|p| {
+                let name = p.strip_prefix(&root).unwrap().display().to_string();
+                (name, std::fs::read_to_string(&p).unwrap())
+            })
+            .collect()
+    }
+
+    /// The comments of `text`: each line's from its `#` on (no example has one in a string).
+    fn comments(text: &str) -> Vec<&str> {
+        text.lines()
+            .filter_map(|l| l.find('#').map(|i| &l[i..]))
+            .collect()
+    }
+
+    /// Every value `text` sets, as `edit` takes it: the path and the value as JSON, an inline
+    /// table's members one by one, as the form sets them.
+    fn values(text: &str) -> Vec<(String, Json)> {
+        fn walk(v: &toml::Value, path: &str, out: &mut Vec<(String, Json)>) {
+            let join = |k: &dyn std::fmt::Display| {
+                if path.is_empty() {
+                    k.to_string()
+                } else {
+                    format!("{path}.{k}")
+                }
+            };
+            match v {
+                toml::Value::Table(t) => t.iter().for_each(|(k, v)| walk(v, &join(k), out)),
+                toml::Value::Array(a) if !a.is_empty() && a.iter().all(toml::Value::is_table) => a
+                    .iter()
+                    .enumerate()
+                    .for_each(|(i, v)| walk(v, &join(&i), out)),
+                v => out.push((path.to_string(), serde_json::to_value(v).unwrap())),
+            }
+        }
+        let mut out = Vec::new();
+        walk(&toml::from_str(text).unwrap(), "", &mut out);
+        out
+    }
+
+    /// Any value of any example set again through `edit`, as the form sets one, leaves the
+    /// configuration as it was, and every comment in its place: those above the key, which
+    /// went once (`insert` formats the key it replaces), and the one after the value.
+    #[test]
+    fn a_value_set_again_leaves_the_configuration_and_its_comments() {
+        let mut set = 0;
+        for (name, text) in all_examples() {
+            let before = format!("{:?}", Config::from_toml(&text).unwrap());
+            for (path, value) in values(&text) {
+                let out = edit(&text, &json!([{ "path": path, "value": value }]))
+                    .unwrap_or_else(|e| panic!("{name}: {path}: {e:#}"));
+                for comment in comments(&text) {
+                    assert!(
+                        out.contains(comment),
+                        "{name}: {path} lost {comment:?}\n{out}"
+                    );
+                }
+                let after =
+                    Config::from_toml(&out).unwrap_or_else(|e| panic!("{name}: {path}: {e:#}"));
+                assert_eq!(format!("{after:?}"), before, "{name}: {path}");
+                assert_eq!(out.lines().count(), text.lines().count(), "{name}: {path}");
+                set += 1;
+            }
+        }
+        assert!(set > 500, "only {set} values");
+    }
+
+    /// The configuration's whole numbers are written whole, wherever they are.
+    #[test]
+    fn whole_numbers_are_written_whole() {
+        let text = format!(
+            "{CONFIG}\n[attenuation]\nmechanisms = 3\n\n[inversion]\nobserved = \"o\"\n\
+             filter_order = 4\nreceiver_runs = 2\nhessian_probes = 2\n\n[[inversion.mute]]\n\
+             keep = \"before\"\ndelay = 0.1\ntaper = 0.05\nshot = 0\n"
+        );
+        let edits = json!([
+            { "path": "attenuation.mechanisms", "value": 4 },
+            { "path": "inversion.filter_order", "value": 6 },
+            { "path": "inversion.receiver_runs", "value": 1 },
+            { "path": "inversion.hessian_probes", "value": 3 },
+            { "path": "inversion.mute.0.shot", "value": 1 },
+        ]);
+        let out = edit(&text, &edits).unwrap();
+        let c = Config::from_toml(&out).unwrap_or_else(|e| panic!("{e:#}\n{out}"));
+        let i = c.inversion.unwrap();
+        assert_eq!(c.attenuation.mechanisms, 4);
+        assert_eq!(
+            (i.filter_order, i.receiver_runs, i.hessian_probes),
+            (6, 1, 3)
+        );
+        assert_eq!(i.mutes[0].shot, Some(1));
     }
 
     #[test]

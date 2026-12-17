@@ -1688,8 +1688,13 @@ doesn't show.
 - **The web page edits, inverts and explains** (2026-11-21). The TOML stays the source of
   truth: the Settings form reads it (`settings::settings`, defaults filled in from `Config`) and
   writes into it (`settings::edit`, `toml_edit`), so comments and layout survive; new keys are
-  typed by name (`INTEGER_KEYS`) and new tables follow their siblings (a table without a
-  position follows the one before it). The page loads the single-threaded `pkg/` on its own
+  typed by name (`INTEGER_KEYS`, every whole number `Config` has: `mechanisms = 3.0` doesn't
+  read) and new tables follow their siblings (a table without a position follows the one
+  before it). A value is replaced where it stands, not inserted again: toml_edit keeps the
+  comment lines above a key in the key's decor, and `insert` formats a key it replaces
+  afresh, which dropped them (2026-12-17: the Duration field took `loh1.toml`'s two lines
+  on the test's 9 s with it; `a_value_set_again_leaves_the_configuration_and_its_comments`
+  sets every value of every example). The page loads the single-threaded `pkg/` on its own
   thread for this, whichever solver runs. The FWI tab inverts synthetic data: the
   configuration is the start, a `[model]` block the truth, and `settings::synthetic` writes both
   with one `dt`, `pml_vp_max` and `optimised_for` (`inversion::shared_operator`: the faster
