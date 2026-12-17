@@ -375,7 +375,14 @@ doesn't show.
   lag, and no gradient. (5) Delayed by up to two periods
   (5 Hz, 0–0.4 s), a Ricker's W₂ and AWI misfits rise all the way where L2 turns over a period
   off (`the_transport_and_matching_filters_skip_no_cycle`); the envelope's isn't tested so, as
-  an envelope only widens the basin by the wavelet's length.
+  an envelope only widens the basin by the wavelet's length. (6) **On the long-offset
+  Marmousi2 survey none of them beat L2** (the log's 2026-12-13 entry): in 3D ten iterations
+  of the envelope or W₂ moved the model by 2–3% and the L2 after them ended no better than L2
+  alone, and AWI's turned vp away below 750 m from the 1 km start; what helped works on
+  traveltimes (`misfit = "traveltime"` first, or a start from first-arrival tomography). The
+  same survey cut to 2D (`long_offset_2d`, an hour a variant) ranked those runs as 3D did
+  but moved the model five to ten times as far and promised gains 3D didn't give: use a 2D
+  screen to drop variants, not to size what one will do.
 
 - **Gradients on a GPU rebuilt from the band** (`gradient --gpu --reconstruct`; `[inversion]
   reconstruct = true` with `invert --gpu`, `--cpu` or `--worker`; `cuda::gradient_with`,

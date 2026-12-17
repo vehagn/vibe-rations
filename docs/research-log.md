@@ -8023,6 +8023,286 @@ control on five; a top case should take one to two hours on an idle gauss. With
 `PROBE_CHECK=report/data/hessian/disk-top/top_20_lbfgs.csv` (or `disk-edges/edges_20_lbfgs.csv`)
 each checks its first 200 iterations against the report's.
 
+## 2026-12-13 — Marmousi2: remedies for cycle skipping at long offsets
+
+**Question.** From the start smoothed over 1 km, the long-offset survey's far offsets turned
+$v_p$'s update away from the truth: their first arrivals lag 0.17–0.43 s, up to half the
+1.2 Hz wavelet's period, and L2 fits them a cycle off (the entry "Marmousi2: long offsets
+over the whole section"). Which of the usual remedies lets the far offsets help from that
+start, and does any of them change what the 250 m start gets?
+
+**Method.** The same survey, grid, record, observed traces, cards and scoring
+(`long_offset_by_region`, now `region_table` over the variants of both starts), every
+variant 20 L-BFGS iterations, as the controls `long-offset-1km` (every offset, plain L2,
+new) and `long-offset-1km-near`:
+
+- *grow* (offset continuation): 7 iterations within 4.5 km, 7 within 9 km, 6 on all;
+- *early* (early arrivals first, after [@sheng2006]): 10 iterations keeping only what
+  arrives before the lines $|x|/1700 + 2.0$ s, $|x|/3000 + 3.05$ s and $|x|/4000 + 3.6$ s
+  (whichever is earliest, tapered over 0.42 s), then 10 on the whole record. Every
+  observed first break lies 0.93 s or more before the window's line;
+- *shift* (traveltimes first, [@luo1991]): 10 iterations of the cross-correlation
+  time shifts within that window, `max_shift = 0.6` s, then 10 of L2;
+- *low* [@bunks1995]: 10 iterations low-passed at 0.6 Hz, then 10 as recorded;
+- *envelope*, *wasserstein*, *awi* (new misfits, `src/misfit.rs`; [@bozdag2011; @wu2014;
+  @engquist2014; @warner2016]): 10 iterations of the misfit on
+  every offset, then 10 of L2; AWI's filters reach 1 s either way;
+- *tomo* (a better start): 20 of L2 from the 1 km start corrected by first-arrival
+  traveltime tomography (`tomography_start`).
+
+The first four and *tomo* use code that was there; the misfits and the tomography are new.
+The misfits' inversion gradients match extrapolated finite differences to 6.1e-6 (envelope,
+$h = 5 \times 10^{-3}$), 1.3e-4 (transport, $h = 5 \times 10^{-4}$: its softplus over 2e-3 of
+the largest sample curves the misfit at that scale) and 6.3e-7 (AWI, $h = 10^{-3}$). On a
+Ricker delayed 0–0.4 s at 5 Hz, W₂ and AWI rise all the way where L2 turns over a period
+off. On the host they cost 0.6 (transport), 1.0 (envelope) and 6.4 ms (AWI, 500 lags) a
+trace of 3501 samples with the derivative, on one cloud core; the traces are spread over the
+threads.
+
+The tomography (`studies/marmousi2_study/tomography.rs`): fast-sweeping eikonal
+[@zhao2005] on the section refined twice, rays traced down the times' gradient, times summed along
+them (within 0.15% of a linear gradient's closed form where the first-order eikonal is
+0.4–1.9% late), Gauss–Newton steps on the slowness below 500 m smoothed over 500 × 250 m and
+solved by CGLS; $v_s$ at the start's $v_p/v_s$. Its data are first breaks picked alike in the
+observed traces and in the 1 km start's own (`run --shots`), so the wavelet's onset cancels.
+Three versions were tried (`TOMOGRAPHIES`, `TOMOGRAPHY_VERSION`): onsets at $10^{-2}$ of the
+envelope's largest, six steps of at most 10%; onsets at $10^{-3}$ or 30 times the noise,
+twenty steps of at most 25%; and the same picks' first envelope peaks. Which one starts the
+inversion was decided before any inversion ran from it, by a rule fixed before the check:
+`tomography_check` picks first-arrival peaks alike in the observed traces and in each start's
+own, and the start with the fewest traces half a period (0.42 s) or more off wins, then the
+lowest rms. All three rebuild from the repository to the same bytes on gauss.
+
+**Results** (vp's error ratio against the 1 km start, the whole section, by depth
+under the seafloor 500–750, 750–1000, 1000–1500, 1500–2500, 2500–3125 m; 20 iterations):
+
+| Run | 500–750 | 750–1000 | 1000–1500 | 1500–2500 | 2500–3125 | misfit left |
+|---|---|---|---|---|---|---|
+| 1 km, near offsets (PR 45) | 0.910 | 0.943 | 0.994 | 1.001 | 0.998 | 80.4% |
+| 1 km, every offset (new control) | 0.919 | 0.949 | 0.997 | 1.001 | 1.000 | 81.5% |
+| 1 km, far first (PR 45) | 1.032 | 1.037 | 1.055 | 1.015 | 1.065 | 25.4%* |
+| 1 km, offset continuation (grow) | 0.935 | 0.961 | 0.996 | 1.000 | 0.999 | 85.9%† |
+| 1 km, early arrivals first (early) | 0.932 | 0.960 | 0.998 | 1.001 | 1.000 | 95.9%‡ |
+| 1 km, time shifts then L2 (shift) | 0.883 | 0.918 | 0.961 | 0.983 | 0.995 | 91.0%§ |
+| 1 km, below 0.6 Hz then L2 (low) | 1.004 | 0.983 | 0.997 | 1.001 | 0.998 | 87.5%¶ |
+| tomography's start, before any FWI | 0.366 | 0.387 | 0.918 | 1.054 | 0.938 | |
+| tomography's start, then L2 (tomo) | 0.345 | 0.384 | 0.911 | 1.052 | 0.939 | 73.6%# |
+| 1 km, envelope then L2 | 1.007 | 0.978 | 0.990 | 1.002 | 1.002 | 93.8%** |
+| 1 km, W₂ then L2 | 0.953 | 0.977 | 0.998 | 1.001 | 1.004 | 89.5%†† |
+| 1 km, AWI then L2 | 0.977 | 1.008 | 1.050 | 1.030 | 0.987 | 89.8%‡‡ |
+
+\* of the far-only stage's start. † of the first stage's start, 4.507 on every offset at
+the end against the control's 4.304. ‡ 4.497 at the end; its windowed first stage left
+86.2%. § of the L2 stage's start, 4.691 at the end; the time-shift stage left 93.6% of its
+own. The time shifts' ten iterations then ten of L2 are the only FWI so far that improve
+vp in every depth band (cosines +0.72, +0.77, +0.46, +0.22, +0.11), though they end with
+more L2 misfit than the control: the control's lower misfit is the near offsets fitted
+harder, not a better model. Early arrivals first end where the control does. ¶ of the L2 stage's start (5.254), 4.596 at
+the end against the control's 4.304; the stage below 0.6 Hz left 95.3% of its own misfit and
+turned vp away under the seafloor (error 1.055 at 500–750 m after it, cosines −0.52 and −0.33
+at 500–1000 m, −0.51 to −0.63 by part), which the ten full-band iterations only undid: lower
+frequencies from the same wavelet don't help here. vs ends near the control's (0.948 against
+0.934 at the top, 0.976 against 1.000 at 750–1000 m; in the west 0.847 against 0.909).
+Every offset with plain L2 turns nothing away from the 1 km start (cosines with the true update +0.44, +0.55, +0.08, −0.04, +0.03): the near
+offsets' misfit dominates and the far offsets add nothing over 20 iterations. The
+tomography's check: 794 of 5,769 traces half a period or more off from the 1 km start, 181
+from the first version (rms 0.182 s), 868 from the second, 435 from the third, 53 from the
+250 m start; so the first version starts `long-offset-1km-tomo`. The third fits its own
+picks best (rms 0.261 to 0.129 s) and the waveforms worse: where its rays' times moved by
+0.38 s (6–8 km), its traces' first peaks moved by about 0.6 s.
+# Of its own start's misfit (3.265, against the 1 km start's 5.282). Twenty iterations of L2
+from the tomography's start (16 Dec, 4 h 58 min on both cards) change its errors by 0.02 at
+500–750 m (vs 0.615 to 0.593) and by under 0.01 deeper, cosines unchanged: in 3D the
+start is the whole gain, and L2 moves little from any start in 20 iterations. The same run in
+2D went on to 0.305 and 0.409 at 750–1500 m.
+** Of the L2 stage's start (5.255), 4.931 at the end against the control's 4.304; the
+envelope stage left 74.6% of its own misfit (16 Dec, 5 h 4 min). After it every band at
+500–1500 m is within 0.03 of the start (vp 1.022 / 0.988 / 0.991, vs 0.981 / 0.970 / 0.984),
+and the L2 stage ends there too: vs 0.963 / 0.970 / 0.984 / 0.972 / 1.022, against the
+control's 0.934 / 1.000 at 500–1000 m, and vp worse than the control's at the top. The 2D
+screen's vs gain at 500–750 m (0.729) doesn't show in 3D; its ranking, the envelope from 1 km
+far behind the time shifts and the tomography, does.
+†† Of the L2 stage's start (5.288), 4.730 at the end against the control's 4.304; the W₂
+stage left 85.4% of its own misfit and changed the model by 2.4% at most (16 Dec, 5 h 7 min),
+every band within 0.03 of the start after it. vs ends 0.951 / 0.987 / 0.989 / 0.976 / 1.022:
+like the envelope, no better than the control (vp 0.919, vs 0.934 at 500–750 m).
+‡‡ Of the L2 stage's start (5.303), 4.760 at the end against the control's 4.304; the AWI
+stage left 87.3% of its own misfit (16–17 Dec, 5 h 7 min). It is the one misfit stage that
+moved vp, and the wrong way: 1.031 and 1.051 at 750–1500 m after it (cosines −0.54 and
+−0.59, −0.36 to −0.69 by part), which the L2 stage undid only above 1 km (1000–1500 m stays
+at 1.050). vs ends 0.971 / 1.016 / 1.012 / 1.058 / 1.049.
+
+
+**From the start smoothed over 250 m** (error ratios against that start, the whole section;
+vp, then vs, at the same depths; 20 iterations):
+
+| Run | vp 500–750 | 750–1000 | 1000–1500 | 1500–2500 | 2500–3125 | vs 500–750 | 750–1000 | 1000–1500 | 1500–2500 | 2500–3125 | misfit left |
+|---|---|---|---|---|---|---|---|---|---|---|---|
+| every offset (PR 45) | 0.919 | 1.001 | 1.021 | 1.014 | 1.011 | 1.036 | 1.114 | 1.147 | 1.133 | 1.089 | 62.9% |
+| near offsets (PR 45) | 0.921 | 1.004 | 1.023 | 1.015 | 1.012 | 1.038 | 1.121 | 1.158 | 1.142 | 1.095 | 61.4% |
+| offset continuation (grow) | 0.922 | 1.005 | 1.024 | 1.016 | 1.013 | 1.040 | 1.128 | 1.167 | 1.147 | 1.100 | 61.4% |
+| early arrivals first (early) | 0.928 | 1.007 | 1.017 | 1.011 | 1.009 | 1.036 | 1.135 | 1.117 | 1.099 | 1.065 | 61.5% |
+| early, after its window stage (it 10) | 0.915 | 0.981 | 0.999 | 1.001 | 1.000 | 1.006 | 1.048 | 1.010 | 1.000 | 1.000 | |
+| time shifts then L2 (shift) | 0.906 | 1.013 | 1.017 | 1.012 | 1.008 | 1.024 | 1.083 | 1.101 | 1.092 | 1.059 | |
+| envelope then L2 | 0.927 | 0.991 | 1.005 | 1.007 | 1.007 | 1.014 | 1.067 | 1.065 | 1.069 | 1.051 | 69.6% |
+| envelope, after its own stage (it 10) | 0.994 | 0.992 | 0.990 | 0.998 | 1.000 | 0.976 | 0.983 | 0.972 | 0.978 | 0.995 | |
+
+Misfit left is the whole record's L2 at the end against the start's 1.887 (the near
+control's of its own offsets; grow's stages
+left 74.4%, 88.6% and 92.4% of their own; early's window stage 50.8% of its windowed
+misfit). From this start neither continuation nor the early window changes where L2 ends.
+But after the early window's ten iterations vs had barely moved below 750 m, and vp was a
+little better than at any finished run's end; the ten iterations on the whole record then
+turned vs away as plain L2 does (cosines −0.20 to −0.44 below 750 m). So it is the later
+arrivals that turn vs here, as in the central 6 km's slow seafloor waves (2026-11-25).
+The time shifts and the envelope (16–17 Dec, 5 h 6 min; its own stage left 86.3% of its
+misfit and changed the model by 2.4% at most) end with vs turned away least, 1.06–1.10 below
+750 m against plain L2's 1.09–1.15, but turned away all the same; the envelope's vs improves
+only in the west's top 1.5 km (0.855 / 0.975 / 0.974). The 2D screen had the envelope run
+improving vs at every depth (0.743 / 0.996 / 0.903 / 0.816 / 1.005); in 3D its own stage did
+that, by 2–3%, and the L2 stage after it took that back. `low` from this start was stopped
+after 9 iterations on 15 Dec when the 250 m runs were trimmed (vp 1.045 at 500–750 m, vs
+0.965 / 1.136 / 1.044 at 500–1500 m).
+
+**The same survey in 2D, to screen remedies** (2026-12-15). Twenty 3D iterations take about
+five hours on both cards, so the variants were run again on the section in 2D
+(`long_offset_2d`: the same files, `points[1] = 1`, the same 9 shots and 641 receivers,
+observed traces from the 2D truth). A 2D variant took 53–55 min on gauss's CPU (10
+threads, 160 s an iteration), 67–77 min on noether's card (175 s) and 79–85 min on
+gauss's card (223 s): 136,290 unknowns are too few to fill a card, and two runs on one card gave
+only 1.08 times one. Every 2D run is the CPU's bits on either card. vp's error ratio, whole
+section, 20 iterations, by the same depth bands; 3D beside it:
+
+| From 1 km | 2D vp | 3D vp |
+|---|---|---|
+| near offsets | 0.581 / 0.599 / 0.685 / 1.022 / 0.940 | 0.910 / 0.943 / 0.994 / 1.001 / 0.998 |
+| every offset (control) | 1.299 / 1.192 / 1.181 / 1.214 / 1.032 | 0.919 / 0.949 / 0.997 / 1.001 / 1.000 |
+| far first | 1.446 / 1.321 / 1.427 / 1.261 / 1.193 | 1.032 / 1.037 / 1.055 / 1.015 / 1.065 |
+| grow | 0.598 / 0.678 / 0.741 / 1.038 / 0.935 | 0.935 / 0.961 / 0.996 / 1.000 / 0.999 |
+| early | 1.011 / 1.035 / 1.042 / 1.134 / 1.019 | 0.932 / 0.960 / 0.998 / 1.001 / 1.000 |
+| shift | 0.370 / 0.380 / 0.483 / 0.940 / 0.870 | 0.883 / 0.918 / 0.961 / 0.983 / 0.995 |
+| low | 1.125 / 0.912 / 0.857 / 1.110 / 1.064 | 1.004 / 0.983 / 0.997 / 1.001 / 0.998 |
+| tomo start, then L2 | 0.374 / 0.305 / 0.409 / 0.882 / 0.857 | 0.345 / 0.384 / 0.911 / 1.052 / 0.939 (start 0.366 / 0.387 / 0.918 / 1.054 / 0.938) |
+
+2D ranks the clear cases as 3D did: the time shifts best, far offsets first worst, near
+offsets better than every offset (Spearman 0.75 over the seven runs at 500–750 m). But 2D
+moves the model five to ten times as far, and plain L2 on every offset cycle-skips there
+(vp 20–30% worse, misfit down to 53.9%), where in 3D it barely moved. Two reasons, neither
+yet separated: a line source's amplitude falls as $1/\sqrt{r}$, not $1/r$, so the far
+offsets weigh about $\sqrt{r}$ more in 2D's misfit; and in 3D one line of shots updates a
+volume 41 nodes across, so the plane under the line moves less. So 2D says which way a
+remedy pushes, not how far.
+
+| From 250 m | 2D vp | 2D vs |
+|---|---|---|
+| every offset (control) | 0.815 / 0.903 / 0.904 / 0.973 / 1.162 | 0.892 / 1.262 / 1.291 / 1.282 / 1.563 |
+| grow | 0.798 / 0.892 / 0.878 / 0.966 / 1.121 | 0.911 / 1.204 / 1.247 / 1.258 / 1.568 |
+| early | 0.807 / 0.827 / 0.862 / 0.920 / 1.075 | 0.858 / 1.152 / 1.167 / 1.134 / 1.372 |
+| shift | 0.790 / 0.922 / 0.869 / 0.957 / 1.044 | 0.936 / 1.044 / 1.054 / 1.090 / 1.251 |
+| envelope, then L2 | 0.779 / 0.843 / 0.818 / 0.825 / 0.967 | 0.743 / 0.996 / 0.903 / 0.816 / 1.005 |
+| W₂, then L2 | 0.801 / 0.898 / 0.836 / 0.851 / 1.030 | 0.823 / 1.030 / 1.007 / 0.901 / 1.083 |
+| AWI, then L2 | 0.802 / 0.899 / 0.856 / 0.946 / 1.125 | 0.922 / 1.158 / 1.195 / 1.217 / 1.486 |
+
+In 3D from 250 m every L2 variant turned vs away below 750 m (1.08–1.17); the time shifts
+least (3D shift: vp 0.906 / 1.013 / 1.017 / 1.012 / 1.008, vs 1.024 / 1.083 / 1.101 /
+1.092 / 1.059). 2D shows the same turn, larger, and the same order among the L2 variants.
+The envelope's ten iterations then ten of L2 are the only run that improves vs at every
+depth, and vp most below 1 km; W₂ comes next. AWI's own stage barely moved the model
+(within 3% at every depth after ten iterations), so its run ends about where ten
+iterations of plain L2 do (vp 0.801 / 0.903 / 0.861 / 0.956 / 1.128). The envelope and W₂ runs from 250 m were
+dropped from the 3D queue on 15 Dec, before this screen.
+
+**The second batch in 2D** (15–16 Dec): the 1 km start's misfits, offsets admitted by the
+data, the Hessian's curvature as a check, and observed data that hold lower frequencies.
+
+| From 1 km | 2D vp | 2D vs |
+|---|---|---|
+| every offset (control) | 1.299 / 1.192 / 1.181 / 1.214 / 1.032 | |
+| envelope, then L2 | 0.954 / 1.087 / 1.008 / 1.164 / 1.033 | 0.729 / 1.002 / 1.052 / 0.998 / 1.116 |
+| W₂, then L2 | 1.003 / 0.956 / 0.962 / 1.197 / 1.105 | 1.047 / 0.915 / 1.062 / 0.994 / 1.112 |
+| AWI, then L2 | 1.299 / 1.149 / 1.114 / 1.229 / 1.069 | 1.363 / 0.806 / 1.134 / 1.009 / 1.061 |
+| shift (above) | 0.370 / 0.380 / 0.483 / 0.940 / 0.870 | 0.892 / 0.985 / 0.996 / 1.000 / 1.012 |
+| offsets admitted by the data | 0.367 / 0.447 / 0.574 / 0.955 / 0.881 | 0.903 / 0.966 / 0.997 / 0.985 / 1.021 |
+
+From 1 km the envelope and W₂ keep L2 from turning vp away, but move it little (5% at most
+at the top); the time shifts and the tomography's start take 60–70% of its error there. AWI's own stage again barely
+moved the model (vp within 4% after ten iterations), and its run ends where plain L2 does:
+in 2D, from either start, these matching filters (`max_shift` 1 s, white noise 1e-3) add
+nothing. Admitting offsets by the data (`long_offset_2d_admitted`: five iterations of time
+shifts, then L2 only on traces whose lag is under a quarter period, twice) admitted 0–5.4 km,
+mostly 2–3 km each side, and ended where the time shifts alone do.
+
+The Hessian's curvature by offset group (`long_offset_2d_curvature`, at each start, groups
+within 4.5 km, 4.5–9 km and beyond 9 km) is not a clean check for cycle skipping. Down the
+gradient, $d^T H d / d^T G d$ is positive in every group (0.04–0.74). Towards the truth it is
+negative in seven of the nine, most at the 250 m start beyond 9 km (−0.94), where the traces
+are within half a period; the misfit rises towards the truth only in two groups (1 km start
+4.5–9 km, tomography beyond 9 km).
+
+Observed data from a 0.6 Hz Ricker (the truth's sources too, `LONG_OFFSET_2D_FREQUENCY=0.6`),
+then 20 iterations on them (L2 unless the row says otherwise); the last row is the 250 m
+start's `low` on the 1.2 Hz data, for comparison:
+
+| 0.6 Hz data | 2D vp | 2D vs |
+|---|---|---|
+| from 250 m, every offset | 0.867 / 0.964 / 0.911 / 0.960 / 1.052 | 0.559 / 0.740 / 0.842 / 0.915 / 1.088 |
+| from 1 km, near offsets | 0.658 / 0.412 / 0.545 / 0.952 / 0.904 | 1.090 / 0.885 / 1.002 / 1.123 / 1.216 |
+| from 1 km, every offset | 0.974 / 0.461 / 0.563 / 0.985 / 1.005 | 1.149 / 0.857 / 1.066 / 1.098 / 1.167 |
+| from 1 km, time shifts, then L2 | 0.478 / 0.482 / 0.542 / 0.957 / 0.950 | 0.947 / 0.918 / 0.934 / 0.996 / 1.072 |
+| 1.2 Hz data filtered below 0.6 Hz, then as recorded, from 250 m (`low`) | 0.802 / 0.845 / 0.834 / 0.879 / 1.070 | 0.750 / 0.973 / 0.911 / 0.978 / 1.245 |
+
+From 250 m, data at 0.6 Hz recover vs above 1.5 km better than any 1.2 Hz run, the
+envelope's included (which stays better deeper), at some cost to vp at the top, which a longer
+wavelength resolves less well. From 1 km they are what plain L2 on every offset needed: at 1.2 Hz
+it cycle-skips (vp 1.192 at 750–1000 m), at 0.6 Hz it takes half the error there (0.461),
+though not at the top, where the west even gets worse (1.874 at 500–750 m). The 1 km start's
+`low`, ten iterations on the 1.2 Hz traces filtered below 0.6 Hz, had done nothing of the
+kind (vp 0.923 at 750–1000 m after them, against 0.538 after ten at 0.6 Hz): noise-free
+traces filtered to a band are not data with their energy there. Why is not separated (a
+guess: the filtered wavelet rings at its steep corner, which a 0.6 Hz Ricker doesn't). The
+time shifts gain nothing from 0.6 Hz (vp worse at every depth, 0.478 against 0.370 at the
+top; vs a little better at 750–1500 m), and the time shifts at 1.2 Hz still beat L2 at 0.6 Hz at every depth for vp. From 250 m, where
+the traces start within half a period, the filtered stage does help: `low` keeps the L2
+stage after it from turning vs away (0.973 / 0.911 / 0.978 below 750 m, against plain L2's
+1.262 / 1.291 / 1.282), close to the envelope's, though its own stage barely moved the model
+(vp within 9%, vs 0.910 / 1.096 / 1.057 / 1.041 / 1.151 after it).
+
+**Decision.** From the 1 km start two remedies help, and both work on traveltimes: a start
+from first-arrival tomography (vp's error 0.35–0.38 of the 1 km start's above 1 km) and ten
+iterations of time shifts before L2 (the only FWI run that improved vp at every depth). The
+three new misfits don't help here. In 3D ten iterations of the envelope or W₂ move the
+model by 2–3%, and the L2 after them ends no better than L2 alone; AWI turns vp away below
+750 m. From the 250 m start nothing tried keeps the later arrivals from turning vs away below
+750 m; the time shifts and the envelope turn it least. So the misfits stay in the code
+(exact gradients, tested, the same bits on every machine), but none is recommended for this
+survey. Neither are the curvature check (its sign doesn't tell the skipped groups apart) and
+offsets admitted by the data (no better than the time shifts alone), which stay as 2D
+studies. The 2D section is a screen for direction, not size: it ranked the 3D runs alike, and
+it was right that AWI ends where L2 does and that the envelope and W₂ trail the time shifts
+from 1 km; but it moved the model five to ten times as far, and it promised a vs gain from the
+envelope that 3D didn't give. After the screen the maintainer trimmed the 3D queue to the
+1 km runs and the 250 m envelope (15 and 16 Dec). Open: L2 in 3D barely moves from any start
+in 20 iterations (from the tomography's start by 0.02), so what limits the 3D steps (the
+41-node width a line of shots updates, the preconditioner, the iterations) is the next
+question; and observed data that hold 0.6 Hz, the screen's strongest remedy (plain L2 from
+1 km went from 1.192 to 0.461 at 750–1000 m), have not been run in 3D.
+
+**Reproduce.** `just marmousi2` for the model files, then the observed traces and the starts
+as the entry "Marmousi2: long offsets over the whole section" says
+(`out/marmousi2/long-offset-observed`, `25m-smooth`, `25m-smooth1000`). The tomography's
+start: `vibe-rations run --shots --out out/marmousi2/long-offset-1km-shots
+examples/marmousi2/long-offset-1km.toml`, then `just marmousi2-study tomography_start`
+(`TOMOGRAPHY_VERSION` 1, 2 or 3; 1 is `CHOSEN`) and `just marmousi2-study tomography_check`.
+Each 3D variant: `vibe-rations invert --gpu examples/marmousi2/<variant>.toml --out
+out/marmousi2/<variant>` (each file's head has its command), here with `--worker "ssh
+noether vibe-rations worker --gpu"` to spread the shots over both GTX 1080s (about 5 h a
+variant), its model copied to `it5/`, `it10/`, `it15/` as it went; then `just
+marmousi2-study long_offset_by_region` scores them all. In 2D: `LONG_OFFSET_2D=<variants>
+just marmousi2-study long_offset_2d` (`LONG_OFFSET_2D_DEVICE=cuda` for a card,
+`LONG_OFFSET_2D_FREQUENCY=0.6` for the 0.6 Hz data), `just marmousi2-study
+long_offset_2d_admitted` and `just marmousi2-study long_offset_2d_curvature`; about an hour
+a variant on six cores or a card.
+
 ## Open questions
 
 - **A test that discriminates the misfits.** The slow start (2026-11-21) left the deep model
