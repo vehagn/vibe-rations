@@ -402,7 +402,13 @@ doesn't show.
   top); it may repeat the example's own, which is still the likeliest start. The last line
   or point can't be removed (a run without receivers records no traces), and a count that
   isn't a whole number from 1 is refused in the field, as `positions` would refuse the
-  configuration and the form could no longer read it.
+  configuration and the form could no longer read it. (3) **A section an edit adds goes
+  where the examples have theirs** (`SECTION_ORDER`, `section_position`): after the last
+  table of the sections before it, so a first `[[snapshot]]` lands before `[output]` and
+  `[inversion]`, and the 2D switch's `[scheme]` after `[time]`. toml_edit writes tables by
+  their document positions, a tie in the order it meets them, and meets a new key last; a
+  table without a position takes the one before it, so before this every new section went
+  to the end, after `[inversion]` and its stages.
 
 - **The Settings form speaks plainly** (M7, the form's half, 2026-12-17; the `web-app`
   skill, "A field's help"). (1) **Every field has a name in words and an ⓘ help**

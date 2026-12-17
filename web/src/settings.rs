@@ -306,7 +306,8 @@ const INTEGER_KEYS: [&str; 12] = [
 /// `source.0.wavelet.frequency`, `model.layer.2.vp`. A `null` value removes the key (or that
 /// table of the array, and the array with its last table); a path one past the end of an
 /// array of tables appends the table its value describes. Tables and keys that don't exist yet
-/// are added; everything else in the text is left as it was, comments included.
+/// are added, a new section where the examples have theirs ([`section_position`]); everything
+/// else in the text is left as it was, comments included.
 /// `{path: "source.N", copy: M}` appends a copy of source M; `{path: "source.N", mechanism}`
 /// gives source N that mechanism (explosion, force, double_couple or moment) in place of the
 /// one it had ([`set_mechanism`]).
@@ -362,7 +363,7 @@ fn set(table: &mut dyn TableLike, path: &str, v: &Json) -> Result<()> {
         );
         if let Some(index) = segments.get(i + 1).and_then(|s| s.parse::<usize>().ok()) {
             if i + 2 == segments.len() {
-                return set_element(t, key, index, v);
+                return set_element(t, key, index, v, i == 0);
             }
             let Some(item) = t.get_mut(key) else {
                 bail!("there is no {key}");
@@ -388,6 +389,9 @@ fn set(table: &mut dyn TableLike, path: &str, v: &Json) -> Result<()> {
                 } else {
                     let mut table = Table::new();
                     table.set_implicit(true);
+                    if i == 0 {
+                        table.set_position(section_position(&*t, key));
+                    }
                     Item::Table(table)
                 };
                 t.insert(key, new);
@@ -424,8 +428,9 @@ fn set(table: &mut dyn TableLike, path: &str, v: &Json) -> Result<()> {
 }
 
 /// Sets entry `index` of the array of tables `key` in `t`: removes it for null, appends it if
-/// it is one past the end.
-fn set_element(t: &mut dyn TableLike, key: &str, index: usize, v: &Json) -> Result<()> {
+/// it is one past the end. The first of an array of the document's own (`root`), such as
+/// `[[snapshot]]`, goes where its section does ([`section_position`]).
+fn set_element(t: &mut dyn TableLike, key: &str, index: usize, v: &Json, root: bool) -> Result<()> {
     if v.is_null() {
         if let Some(array) = t.get_mut(key).and_then(Item::as_array_of_tables_mut) {
             ensure!(index < array.len(), "{key} has no entry {}", index + 1);
@@ -444,6 +449,9 @@ fn set_element(t: &mut dyn TableLike, key: &str, index: usize, v: &Json) -> Resu
         table.insert(k, Item::Value(to_value(k, x)?));
     }
     if t.get(key).is_none() {
+        if root {
+            table.set_position(section_position(&*t, key));
+        }
         t.insert(key, Item::ArrayOfTables(ArrayOfTables::new()));
     }
     let array = t
@@ -458,6 +466,50 @@ fn set_element(t: &mut dyn TableLike, key: &str, index: usize, v: &Json) -> Resu
     );
     array.push(table);
     Ok(())
+}
+
+/// The configuration's sections in the order the examples have them.
+const SECTION_ORDER: [&str; 11] = [
+    "grid",
+    "time",
+    "scheme",
+    "boundary",
+    "attenuation",
+    "model",
+    "source",
+    "receivers",
+    "snapshot",
+    "output",
+    "inversion",
+];
+
+/// Where a new section `key` of the document `root` goes: after the last table of the
+/// sections before it ([`SECTION_ORDER`]), so a first `[[snapshot]]` comes before `[output]`
+/// and `[inversion]`, as in the examples. toml_edit writes the tables by their positions, a
+/// tie in the order it meets them, and meets a new key last; one without a position takes
+/// the one before it, which puts it at the end.
+fn section_position(root: &dyn TableLike, key: &str) -> Option<isize> {
+    fn last(item: &Item, at: &mut Option<isize>) {
+        let mut table = |t: &Table| {
+            *at = (*at).max(t.position());
+            for (_, item) in t.iter() {
+                last(item, at);
+            }
+        };
+        match item {
+            Item::Table(t) => table(t),
+            Item::ArrayOfTables(a) => a.iter().for_each(table),
+            _ => {}
+        }
+    }
+    let rank = SECTION_ORDER.iter().position(|s| *s == key)?;
+    let mut at = None;
+    for (k, item) in root.iter() {
+        if SECTION_ORDER[..rank].contains(&k) {
+            last(item, &mut at);
+        }
+    }
+    at
 }
 
 /// The order keys are written in, as the examples have them; others follow, alphabetically.
@@ -4573,6 +4625,75 @@ dir = "out/test"
         assert!(edited > 20, "only {edited} examples with receivers");
     }
 
+    /// A section an edit adds goes where the examples have theirs ([`SECTION_ORDER`]), after
+    /// the sections before it, not at the end: a first `[[snapshot]]` before `[output]` and
+    /// `[inversion]`, `[attenuation]` after `[boundary]` and `[scheme]`, `[scheme]` after
+    /// `[time]`; and one the document has goes where it is.
+    #[test]
+    fn a_new_section_goes_where_the_examples_have_it() {
+        let examples: std::collections::HashMap<_, _> = all_examples().into_iter().collect();
+        let headers = |text: &str| -> Vec<String> {
+            text.lines()
+                .filter(|l| l.starts_with('['))
+                .map(|l| l[..l.find('#').unwrap_or(l.len())].trim().to_string())
+                .collect()
+        };
+        let snapshot = json!({ "field": "vz", "plane": "xz", "at": 500.0, "interval": 0.5 });
+        let central = edit(
+            &examples["marmousi2/central.toml"],
+            &json!([
+                { "path": "snapshot.0", "value": snapshot },
+                { "path": "attenuation.mechanisms", "value": 3 },
+            ]),
+        )
+        .unwrap();
+        assert_eq!(
+            headers(&central),
+            [
+                "[grid]",
+                "[time]",
+                "[boundary]",
+                "[scheme]",
+                "[attenuation]",
+                "[model.files]",
+                "[[source]]",
+                "[[source]]",
+                "[[source]]",
+                "[[source]]",
+                "[[source]]",
+                "[receivers]",
+                "[[receivers.line]]",
+                "[[snapshot]]",
+                "[output]",
+                "[inversion]",
+            ],
+            "{central}"
+        );
+        Config::from_toml(&central).unwrap();
+        // A document without [scheme] gets it after [time], before [boundary].
+        let loh1 = edit(
+            &examples["loh1.toml"],
+            &json!([{ "path": "scheme.order", "value": 4 }]),
+        )
+        .unwrap();
+        assert_eq!(
+            headers(&loh1)[..4],
+            ["[grid]", "[time]", "[scheme]", "[boundary]"],
+            "{loh1}"
+        );
+        // An array the document has takes a new entry after its own.
+        let layered = edit(
+            &examples["layered.toml"],
+            &json!([{ "path": "snapshot.2", "value": snapshot }]),
+        )
+        .unwrap();
+        assert_eq!(
+            headers(&layered)[headers(&layered).len() - 4..],
+            ["[[snapshot]]", "[[snapshot]]", "[[snapshot]]", "[output]"],
+            "{layered}"
+        );
+    }
+
     #[test]
     fn edits_inline_tables_and_arrays_of_tables() {
         let text = edited(json!([
@@ -7555,7 +7676,12 @@ interval = 0.01
         let flat = to_2d(&text).unwrap();
         assert_eq!(
             flat,
-            format!("{at}\n[scheme]\nremove_time_dispersion = false{NO_TRANSFORM_IN_2D}\n")
+            at.replace(
+                "duration = 0.1\n",
+                &format!(
+                    "duration = 0.1\n\n[scheme]\nremove_time_dispersion = false{NO_TRANSFORM_IN_2D}\n"
+                )
+            )
         );
         assert_eq!(to_3d(&flat, 21).unwrap(), text);
         // Too few nodes for a 3D grid: 8 at least, and here the layers' 4 each side with 9

@@ -740,8 +740,9 @@ util.js's `writeText` only when their text changes; the status dot's pulse stops
   reads them); an edit `settings::edit` takes, with native tests that run it over every
   example it applies to (read back it gives what was set, every comment survives, `Config`
   parses the result: `values` and `comments` in the tests); a new whole-number key in
-  `INTEGER_KEYS`, and a new key of a table the form writes in `KEY_ORDER`; and the field in
-  index.html with its `data-help` and name. **A source's mechanism**: `#mechanism` posts
+  `INTEGER_KEYS`, a new key of a table the form writes in `KEY_ORDER`, and a new section in
+  `SECTION_ORDER` (where a first one goes: `section_position`); and the field in index.html
+  with its `data-help` and name. **A source's mechanism**: `#mechanism` posts
   `{path: "source.N", mechanism}`, which writes that one alone in place of the source's
   (`set_mechanism`, `mechanism_as`); the fields of each are `data-mechanism` blocks that
   `showMechanism` shows one of. A size's name is written from `SIZES` by its `data-size`
