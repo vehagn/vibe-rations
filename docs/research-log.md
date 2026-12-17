@@ -8267,6 +8267,27 @@ stage after it from turning vs away (0.973 / 0.911 / 0.978 below 750 m, against 
 1.262 / 1.291 / 1.282), close to the envelope's, though its own stage barely moved the model
 (vp within 9%, vs 0.910 / 1.096 / 1.057 / 1.041 / 1.151 after it).
 
+**How long the record is** (2026-12-17; the maintainer asked whether 7 s let P and S cross
+the whole section). First-arrival times through the true section (first-order fast sweeping
+on its 25 m nodes, within 0.3% of a homogeneous medium's and 0.2% of a two-layer head wave's),
+from the nine shots to all 641 receivers, counted from the shot; the 1.2 Hz Ricker peaks
+1.0 s later (the default delay, $1.2/f_0$) and lasts about ±0.6 s (its side lobes down to 5%).
+The diving P wave crosses 16 km in 5.52 s, so the record holds it whole at 5725 of the 5769
+shot–receiver pairs, its tail cut only beyond 15.5 km. A diving S wave (converted under the
+shot, S wherever it is in rock) needs 11.9 s to cross 16 km (1.9–3.0 s at 1 km, 5.6–7.7 s at
+4 km, 7.9–9.0 s at 8 km), slowed at both ends by the seabed's 300–350 m/s, so the record holds
+it whole only within 2–4 km (1733 pairs). The fastest wave that is S at a receiver, the water
+wave converted under it, takes offset/1500 m/s + 0.07 s (10.75 s at 16 km) and fits within
+8 km. The observed 3D traces agree: in their last 0.5 s lies 0.3% of the energy within 2 km,
+5–6% at 2–8 km, and 65%, 44%, 22% and 69% in the 2 km bins from 8 to 16 km, where nearly every
+trace is still above 10% of its peak in the last 0.25 s. So the far offsets in every run above
+held the first P arrivals and the start of what follows them, cut by the record's end, and
+almost no S: what they showed is about those, not about S at long offsets. The 0.6 Hz data
+are cut sooner (their Ricker peaks at 2.0 s, so even P is whole only within 8–9 km), which
+makes their "every offset" partly a nearer-offset run: part of its gain may be that. Holding
+the diving S wave end to end needs about 14 s at 1.2 Hz and 16 s at 0.6 Hz, twice the steps;
+`LONG_OFFSET_2D_DURATION` sets the 2D screen's record.
+
 **Decision.** From the 1 km start two remedies help, and both work on traveltimes: a start
 from first-arrival tomography (vp's error 0.35–0.38 of the 1 km start's above 1 km) and ten
 iterations of time shifts before L2 (the only FWI run that improved vp at every depth). The
@@ -8299,9 +8320,12 @@ noether vibe-rations worker --gpu"` to spread the shots over both GTX 1080s (abo
 variant), its model copied to `it5/`, `it10/`, `it15/` as it went; then `just
 marmousi2-study long_offset_by_region` scores them all. In 2D: `LONG_OFFSET_2D=<variants>
 just marmousi2-study long_offset_2d` (`LONG_OFFSET_2D_DEVICE=cuda` for a card,
-`LONG_OFFSET_2D_FREQUENCY=0.6` for the 0.6 Hz data), `just marmousi2-study
+`LONG_OFFSET_2D_FREQUENCY=0.6` for the 0.6 Hz data, `LONG_OFFSET_2D_DURATION=14` for a
+longer record), `just marmousi2-study
 long_offset_2d_admitted` and `just marmousi2-study long_offset_2d_curvature`; about an hour
-a variant on six cores or a card.
+a variant on six cores or a card. The record's length: `docs/analysis/long_offset_record.py
+eikonal examples/marmousi2/25m`, `diving` the same, `data out/marmousi2/long-offset-observed`
+(the standard library's Python, a minute each).
 
 ## Open questions
 
