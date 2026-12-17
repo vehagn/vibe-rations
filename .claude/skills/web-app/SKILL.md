@@ -138,7 +138,9 @@ solver…". Check:
   enough, just enough or too coarse with the points per shortest wavelength against what the
   order needs, as the Plan tab does, following each edit (dimmed while new model files
   come); each layer's and sphere's fields are a card in the sidebar and on a phone, named
-  "Layer 2, vp (m/s)" and "Remove layer 2", renumbered when one above goes;
+  "Layer 2, vp (m/s)" and "Remove layer 2", renumbered when one above goes; on a phone
+  (coarse pointer) every control of the Settings and FWI tabs is 44 px across at least, and
+  at 320 px none runs past the panel;
 - **FWI:** Gradient, then Invert, on the explosion example with the default true model (a
   sphere): the stage line counts shots, the start and iterations, the history table and the
   misfit chart fill in, and the inversion panel draws the update, the true update, the model
@@ -366,8 +368,10 @@ just web-e2e       # those, then the page in headless Chromium (about 1.5 min)
   and 4, with the time step's error kept or not, its number fitting the field in DejaVu Sans
   at 320 px; the accuracy badge's words and sentence for the 2D explosion (enough), at 20 Hz
   (too coarse, with what to change) and 16 Hz (just enough, the Plan tab the same), at 4.5:1
-  or more in light and dark. `web/test/accuracy.test.mjs` pins the rule's levels at their
-  edges, its words and its sentences.
+  or more in light and dark; on a Pixel 7 (412 px, coarse) every target of both tabs 44 × 44
+  px or more, none overlapping, and at 320 px nothing past either tab's edge.
+  `web/test/accuracy.test.mjs` pins the rule's levels at their edges, its words and its
+  sentences.
 - `web/e2e/robust.test.mjs` checks the page under what has gone wrong before: six quick
   presses of Space, configurations applied during a live run, a load dropping an inversion,
   the page's or the solver's WebAssembly not arriving (`route.abort`: "Could not start",
@@ -706,7 +710,8 @@ util.js's `writeText` only when their text changes; the status dot's pulse stops
   whatever already describes them (a table as a whole, not its cells). Keep the field's own
   `aria-describedby` in the HTML, not set later, or it replaces the help's id. The line is
   closed at first and not remembered. In form.js the help buttons stay enabled when the form
-  is disabled.
+  is disabled. Under a finger the button is 44 px (style.css's coarse block for the Settings
+  and FWI tabs).
 - **The tables' rows are named** (form.js's `fillRows`, its `{what, columns}`): each input
   "<what> <row>, <column>" and its remove button "Remove <what> <row>", set at every fill. A
   new column needs its name in `LAYER_COLUMNS` or `SPHERE_COLUMNS` and a card's `::before`

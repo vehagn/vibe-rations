@@ -1,8 +1,9 @@
-// The Settings form speaks plainly and every control is named (M7): each field's ⓘ help
-// (help.js) opens and closes from the keyboard and describes its field; the layers' and
+// The Settings form speaks plainly and every control is reachable and named (M7): each field's
+// ⓘ help (help.js) opens and closes from the keyboard and describes its field; the layers' and
 // spheres' rows are named for their row and column, and stay so as rows come and go; the
 // accuracy badge says in words how well the grid samples the waves, as the Plan tab does
-// (accuracy.js); and the Courant fraction's default is said whole.
+// (accuracy.js); the Courant fraction's default is said whole; and under a finger the Settings
+// and FWI tabs' targets are 44 px at least (WCAG 2.5.5).
 
 import assert from "node:assert/strict";
 import { after, before, test } from "node:test";
@@ -293,3 +294,80 @@ for (const colorScheme of ["light", "dark"]) {
     }),
   );
 }
+
+/// The targets a finger takes in `panel`, visible, as boxes: buttons, selects and fields, the
+/// labels of check boxes and radio buttons (a tap on one is a tap on its box), summaries
+/// and links. A label naming a field (`for`) isn't one: the field is.
+const targets = (page, panel) =>
+  page.$$eval(
+    `${panel} :is(button, select, input[type="number"], .check-line, .checks label, .segmented label, summary, a)`,
+    (es) =>
+      es
+        .filter((e) => e.getClientRects().length && !e.closest("[hidden]"))
+        .map((e) => {
+          const r = e.getBoundingClientRect();
+          const name = e.getAttribute("aria-label") ?? e.id ?? "";
+          return { what: `${e.tagName.toLowerCase()} ${name || e.textContent.trim().slice(0, 30)}`, left: r.left, top: r.top, right: r.right, bottom: r.bottom };
+        }),
+  );
+
+test("under a finger the Settings and FWI tabs' targets are 44 px at least, and none overlap", SLOW, () =>
+  withPage("targets", { query: "?example=sphere-inversion", ...phone(412) }, async (page) => {
+    await lib.waitReady(page);
+    assert.ok(await page.evaluate(() => matchMedia("(pointer: coarse)").matches), "the phone has no coarse pointer");
+    await page.click("#tab-settings");
+    await page.click("#layer-add");
+    await page.click("#sphere-add");
+    await lib.waitUntil(page, "a sphere", () => document.querySelectorAll("#spheres tbody tr").length === 1);
+    // With a help open, and the FWI tab's bounds.
+    await page.$$eval(".line:has(#duration) .help-button", (bs) => bs.forEach((b) => b.click()));
+    for (const [tab, panel] of [
+      ["settings", "#panel-settings"],
+      ["fwi", "#panel-fwi"],
+    ]) {
+      await page.click(`#tab-${tab}`);
+      if (tab === "fwi") await page.click("#fwi summary");
+      const boxes = await targets(page, panel);
+      assert.ok(boxes.length > (tab === "fwi" ? 15 : 60), `${boxes.length} targets on the ${tab} tab`);
+      const small = boxes.filter((b) => b.right - b.left < 44 - 0.01 || b.bottom - b.top < 44 - 0.01);
+      assert.deepEqual(
+        small.map((b) => `${b.what}: ${(b.right - b.left).toFixed(1)} × ${(b.bottom - b.top).toFixed(1)}`),
+        [],
+        `targets under 44 × 44 px on the ${tab} tab`,
+      );
+      const overlapping = [];
+      for (let i = 0; i < boxes.length; i++) {
+        for (let j = i + 1; j < boxes.length; j++) {
+          const [a, b] = [boxes[i], boxes[j]];
+          const w = Math.min(a.right, b.right) - Math.max(a.left, b.left);
+          const h = Math.min(a.bottom, b.bottom) - Math.max(a.top, b.top);
+          if (w > 0.5 && h > 0.5) overlapping.push(`${a.what} and ${b.what}`);
+        }
+      }
+      assert.deepEqual(overlapping, [], `overlapping targets on the ${tab} tab`);
+    }
+  }),
+);
+
+test("at 320 px under a finger the Settings and FWI tabs fit across", SLOW, () =>
+  withPage("narrow", { query: "?example=sphere-inversion", ...phone(320) }, async (page) => {
+    await lib.waitReady(page);
+    await page.click("#tab-settings");
+    await page.click("#layer-add");
+    await page.click("#sphere-add");
+    await lib.waitUntil(page, "a sphere", () => document.querySelectorAll("#spheres tbody tr").length === 1);
+    await page.$$eval("#settings .help-button", (bs) => bs.forEach((b) => b.getClientRects().length && b.click()));
+    for (const tab of ["settings", "fwi"]) {
+      await page.click(`#tab-${tab}`);
+      const past = await page.evaluate((panel) => {
+        const right = document.querySelector(panel).getBoundingClientRect().right;
+        return [...document.querySelectorAll(`${panel} *`)]
+          .filter((e) => e.getClientRects().length && !e.closest("thead, .unseen"))
+          .filter((e) => e.getBoundingClientRect().right > right + 0.5)
+          .map((e) => `${e.tagName.toLowerCase()}#${e.id}.${e.className}`);
+      }, `#panel-${tab}`);
+      assert.deepEqual(past, [], `past the ${tab} tab's edge`);
+      assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), "the page scrolls sideways");
+    }
+  }),
+);

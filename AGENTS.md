@@ -393,13 +393,17 @@ doesn't show.
   and column** ("Layer 2, vp (m/s)", "Remove layer 2"), set again on every fill, since a row
   kept in place holds the next entry once one above it goes; layers are cards under 440 px
   as spheres were, so in the sidebar always, and each card's names (`::before`) are in the
-  inputs' names (WCAG 2.5.3). Every label and option was measured in DejaVu Sans at 320,
-  360, 412 and 1280 px against what its box shows (the tightest, "optimised" in the
-  coefficients' select, 69 of 74 px, as before). `getComputedStyle(control).font` is "" in
-  Chromium for form controls: build the font from its parts, or a measurement takes 10 px
-  sans and passes what is cut. `web/e2e/form.test.mjs` reads a field's description as
-  Chromium computes it through the DevTools protocol (`Accessibility.getPartialAXTree`), as
-  node:test has no Playwright `expect`.
+  inputs' names (WCAG 2.5.3). (5) **Under a finger (`pointer: coarse`) the Settings and FWI
+  tabs' targets are 44 px at least** (WCAG 2.5.5): buttons, selects, fields, the ⓘ, check
+  boxes' and radio buttons' labels, summaries and the link; before, a Pixel 7 had 49 under
+  it on the Settings tab alone. A fine pointer keeps the sizes it had (the ⓘ 24 px, 2.5.8's
+  least). Every label and option was measured in DejaVu Sans at 320, 360, 412 and 1280 px
+  against what its box shows (the tightest, "optimised" in the coefficients' select, 69 of
+  74 px, as before). `getComputedStyle(control).font` is "" in Chromium for form controls:
+  build the font from its parts, or a measurement takes 10 px sans and passes what is cut.
+  `web/e2e/form.test.mjs` reads a field's description as Chromium computes it through the
+  DevTools protocol (`Accessibility.getPartialAXTree`), as node:test has no Playwright
+  `expect`.
 
 - **Gradients and the Hessian with attenuation** (`Adjoint::keeping`, `correlate_relaxed`,
   `relaxed_to_nodes`, `MaterialChange::add_relaxed_stress`, `Column::relaxed`; on a GPU the

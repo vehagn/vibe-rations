@@ -1276,7 +1276,8 @@ legend {
 }
 
 /* The ⓘ: a ring round an "i", drawn rather than the character, which CI's DejaVu Sans
-   hasn't got; a button of 24 px, WCAG 2.5.8's least. Filled while its help shows. */
+   hasn't got; a button of 24 px, WCAG 2.5.8's least, and 44 under a finger (2.5.5, below).
+   Filled while its help shows. */
 .help-button {
   display: inline-grid;
   flex: none;
@@ -1537,6 +1538,64 @@ table.rows button {
 
   #spheres td:last-child {
     align-items: flex-end;
+  }
+}
+
+/* Under a finger, the Settings and FWI tabs' targets are 44 px at least (WCAG 2.5.5, Target
+   Size (Enhanced); 2.5.8's 24 is the floor): buttons, selects and fields, the ⓘ, the summaries
+   and the labels of check boxes and radio buttons, which take a tap for them. */
+@media (pointer: coarse) {
+  #panel-settings button,
+  #panel-fwi button {
+    min-width: 44px;
+    min-height: 44px;
+  }
+
+  #panel-settings select,
+  #panel-fwi select,
+  #panel-settings input[type="number"],
+  #panel-fwi input[type="number"] {
+    min-height: 44px;
+  }
+
+  .help-button {
+    width: 44px;
+    height: 44px;
+  }
+
+  #panel-settings .check-line,
+  #panel-fwi .check-line,
+  #panel-settings .checks label,
+  #panel-fwi .checks label {
+    min-width: 44px;
+    min-height: 44px;
+  }
+
+  #panel-settings .segmented span {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    min-height: 44px;
+  }
+
+  #panel-settings details summary,
+  #panel-fwi details summary {
+    padding: 12px 0;
+  }
+
+  #panel-settings a {
+    display: inline-block;
+    min-height: 44px;
+    padding: 12px 0;
+  }
+
+  table.rows th:last-child,
+  table.rows td:last-child {
+    width: 46px;
+  }
+
+  table.rows button {
+    width: 44px;
   }
 }
 
