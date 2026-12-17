@@ -227,6 +227,8 @@ function get(object, path) {
 
 function editPath(input) {
   const path = input.dataset.path;
+  // An empty text field is the default: its key goes (output.dir's "out").
+  if (input.type === "text" && input.value.trim() === "") return apply([{ path, value: null }]);
   let value =
     input.type === "checkbox" ? input.checked : input.type === "number" || input.dataset.type === "int" ? number(input) : input.value;
   if (value === null) return fill();
@@ -428,6 +430,8 @@ function fill() {
     if (input.dataset.index !== undefined) v = v?.[Number(input.dataset.index)];
     setValue(input, v);
   }
+  // The side layers' damping and the slope are the free surface's (config.rs).
+  for (const id of ["#sponge-field", "#slope-field"]) $(id).hidden = !s.boundary.free_surface;
   const [nx, ny, nz] = s.grid.points;
   const flat = ny === 1;
   $("#two-d").checked = flat;
@@ -493,7 +497,7 @@ function fill() {
 
   // The model.
   $("#model-files").hidden = !s.model.files;
-  for (const id of ["#layers-field", "#spheres-field"]) $(id).hidden = s.model.files;
+  for (const id of ["#layers-field", "#spheres-field", "#interfaces-field"]) $(id).hidden = s.model.files;
   fillRows(
     "#layers",
     s.model.layers,

@@ -146,7 +146,9 @@ solver…". Check:
   with the count in all under them, Add a line and Add a point write theirs after those
   there, the last can't be removed and a count of 0 or 2.5 isn't written; each snapshot is
   a card ("Snapshot 1, at y (m)", the clip in the field's unit), a volume written as .npy
-  alone with no "at", the last format and an interval of 0 refused; on a phone
+  alone with no "at", the last format and an interval of 0 refused; the side layers'
+  damping and the surface's slope shown only with a free surface, Interfaces hidden for a
+  model from files, and Results in emptied back to "out"; on a phone
   (coarse pointer) every control of the Settings and FWI tabs is 44 px across at least, and
   at 320 px none runs past the panel, with each mechanism;
 - **FWI:** Gradient, then Invert, on the explosion example with the default true model (a
@@ -387,7 +389,10 @@ just web-e2e       # those, then the page in headless Chromium (about 1.5 min)
   explosion's snapshot's interval, field, clip, formats, plane and at edited (the comment
   above it kept), the clip emptied, the last format and an interval of 0 refused, one added
   before `[output]` and made a volume (.npy alone, no "at"), the first removed with its
-  comment, and the run set up (with three
+  comment, and the run set up; the 2D explosion's side layers' damping, slope, interfaces
+  and results' directory edited (each at the end of its table, `[model]` before the
+  layers), the directory emptied for its default, the damping and slope hidden without a
+  free surface, and the run set up (with three
   layers, a sphere and the 3D example's two lines and a point, every row's names); on a
   Pixel 7 (412 px, coarse) every target of both tabs 44 × 44 px or more, none overlapping,
   and at 320 px nothing past either tab's edge, both with each mechanism.
@@ -760,7 +765,12 @@ util.js's `writeText` only when their text changes; the status dot's pulse stops
   template; `fillSnapshots` names each control "Snapshot N, <its label>" at every fill),
   edited through one `change` listener on `#snapshots` (`editSnapshot`, by each control's
   `data-key`); a new field goes in the template with a `data-key` and a `<span>` label
-  before it.
+  before it. A plain field needs only its `data-path` (`editPath`): a check box writes
+  true or false, a select its value, a number field its number (emptied, the written one
+  comes back), a text field its text, and an empty text field removes the key, so the
+  configuration's default holds (`output.dir`'s "out", which `settings` then fills in).
+  Fields that mean something only with another (`#sponge-field`, `#slope-field` with the
+  free surface; `#interfaces-field` without model files) are hidden in `fill`.
 - **The accuracy rule** (`web/www/accuracy.js`): the Plan tab's card (plan.js) and the
   Settings tab's badge (form.js's `showAccuracy`, from app.js's `state.plan` through the
   `planned` hook, called from `showPlanned` and each `refreshForm`) both call

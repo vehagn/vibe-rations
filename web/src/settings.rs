@@ -80,6 +80,7 @@ pub fn settings(text: &str) -> Result<Json> {
             "pml_width": c.boundary.pml_width,
             "free_surface": c.boundary.free_surface,
             "pml_sponge": c.boundary.pml_sponge,
+            "surface_slope": c.boundary.surface_slope,
             "pml_vp_max": c.boundary.pml_vp_max,
         },
         "output": { "record_every": c.output.record_every, "dir": c.output.dir },
@@ -93,6 +94,7 @@ pub fn settings(text: &str) -> Result<Json> {
         },
         "model": {
             "files": c.model.files.is_some(),
+            "interfaces": c.model.interfaces,
             "layers": c.model.layers.iter().map(|l| json!({
                 "top": l.top, "vp": l.vp, "vs": l.vs, "rho": l.rho,
             })).collect::<Vec<_>>(),
@@ -4700,6 +4702,64 @@ dir = "out/test"
             ["[[snapshot]]", "[[snapshot]]", "[[snapshot]]", "[output]"],
             "{layered}"
         );
+    }
+
+    /// The results' directory, the free surface's slope and the side layers' sponge, and
+    /// where there are layers their interfaces, set as the form sets them in every example,
+    /// then removed for their defaults: read back each gives what was set, the comments stay
+    /// (but a removed key's own) and `Config` parses; a `[model]` written for the interfaces
+    /// comes before the layers.
+    #[test]
+    fn edits_the_output_the_free_surface_and_the_interfaces() {
+        for (name, text) in all_examples() {
+            let layered = !Config::from_toml(&text).unwrap().model.layers.is_empty();
+            let mut edits = vec![
+                json!({ "path": "output.dir", "value": "out/elsewhere" }),
+                json!({ "path": "boundary.surface_slope", "value": true }),
+                json!({ "path": "boundary.pml_sponge", "value": 0.0 }),
+            ];
+            if layered {
+                edits.push(json!({ "path": "model.interfaces", "value": "nodes" }));
+            }
+            let out = edit(&text, &Json::Array(edits.clone()))
+                .unwrap_or_else(|e| panic!("{name}: {e:#}"));
+            for comment in comments(&text) {
+                assert!(out.contains(comment), "{name}: lost {comment:?}\n{out}");
+            }
+            let s = settings(&out).unwrap_or_else(|e| panic!("{name}: {e:#}\n{out}"));
+            assert_eq!(s["output"]["dir"], "out/elsewhere", "{name}");
+            assert_eq!(s["boundary"]["surface_slope"], true, "{name}");
+            assert_eq!(s["boundary"]["pml_sponge"], 0.0, "{name}");
+            if layered {
+                assert_eq!(s["model"]["interfaces"], "nodes", "{name}");
+                let model = out.find("\n[model]\n").expect("a [model] table");
+                assert!(
+                    model < out.find("[[model.layer]]").unwrap(),
+                    "{name}\n{out}"
+                );
+            }
+            let defaults: Vec<Json> = edits
+                .iter()
+                .map(|e| json!({ "path": e["path"], "value": null }))
+                .collect();
+            let back = edit(&out, &Json::Array(defaults)).unwrap();
+            let s = settings(&back).unwrap_or_else(|e| panic!("{name}: {e:#}\n{back}"));
+            assert_eq!(
+                [
+                    &s["output"]["dir"],
+                    &s["boundary"]["surface_slope"],
+                    &s["boundary"]["pml_sponge"],
+                    &s["model"]["interfaces"]
+                ],
+                [
+                    &json!("out"),
+                    &json!(false),
+                    &json!(0.2),
+                    &json!("band-limited")
+                ],
+                "{name}"
+            );
+        }
     }
 
     /// The snapshots as the form edits them, in every example: one added after those there,

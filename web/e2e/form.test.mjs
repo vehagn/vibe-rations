@@ -438,6 +438,46 @@ test("the snapshots are edited, added and removed through the form, and set up s
   }),
 );
 
+test("the results' directory, the side layers' damping, the slope and the interfaces are edited through the form, and set up so", SLOW, () =>
+  withPage("boundary", { query: "?example=explosion-2d" }, async (page) => {
+    await lib.waitReady(page);
+    await page.click("#tab-settings");
+    const control = (role, name) => page.getByRole(role, { name, exact: true });
+    const section = async (name) => new RegExp(`^\\[${name}\\]\\n((?:\\w.*\\n)+)`, "m").exec(await page.inputValue("#editor"))?.[1];
+    const boundary = "pml_width = 15  # nodes of absorbing layer on the sides and bottom\nfree_surface = true\n";
+    assert.equal(await section("boundary"), boundary);
+    assert.equal(await control("spinbutton", "Side layers' damping").inputValue(), "0.2");
+    assert.ok(!(await control("checkbox", "Continue the surface's fields with their slope").isChecked()));
+    assert.equal(await control("combobox", "Interfaces").inputValue(), "band-limited");
+    assert.equal(await control("textbox", "Results in").inputValue(), "out/explosion-2d");
+    // Each written at the end of its section, the comment beside pml_width kept.
+    await edit(page, "#pml-sponge", "0");
+    await control("checkbox", "Continue the surface's fields with their slope").check();
+    await lib.waitUntil(page, "the slope", () => /^surface_slope = true$/m.test(document.querySelector("#editor").value));
+    assert.equal(await section("boundary"), `${boundary}pml_sponge = 0.0\nsurface_slope = true\n`);
+    await control("combobox", "Interfaces").selectOption("nodes");
+    await lib.waitUntil(page, "the interfaces", () => /^interfaces = "nodes"$/m.test(document.querySelector("#editor").value));
+    assert.match(await page.inputValue("#editor"), /\n\[model\]\ninterfaces = "nodes"\n\n\[\[model\.layer\]\]/);
+    await edit(page, "#output-dir", "out/elsewhere");
+    assert.equal(await section("output"), 'dir = "out/elsewhere"\n');
+    // Emptied, the directory is the default, out, and the field says so; without a free
+    // surface the damping and the slope, which are its, step aside.
+    await edit(page, "#output-dir", "");
+    assert.equal(await section("output"), undefined);
+    assert.equal(await control("textbox", "Results in").inputValue(), "out");
+    await control("checkbox", "Free surface on top (z = 0)").uncheck();
+    await lib.waitUntil(page, "no free surface", () => /^free_surface = false$/m.test(document.querySelector("#editor").value));
+    assert.ok(await page.locator("#sponge-field").isHidden());
+    assert.ok(await page.locator("#slope-field").isHidden());
+    await control("checkbox", "Free surface on top (z = 0)").check();
+    await lib.waitUntil(page, "the damping again", () => !document.querySelector("#sponge-field").hidden);
+    assert.equal(await control("spinbutton", "Side layers' damping").inputValue(), "0");
+    const mark = await lib.statusMark(page);
+    await page.click("#apply");
+    await lib.waitStatus(page, "Ready to run", { since: mark });
+  }),
+);
+
 /// The ratio of two colours' contrast, as WCAG 2.2 defines it.
 function contrast(a, b) {
   const luminance = (c) => {

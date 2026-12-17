@@ -1715,7 +1715,8 @@ table.rows button {
   #panel-settings select,
   #panel-fwi select,
   #panel-settings input[type="number"],
-  #panel-fwi input[type="number"] {
+  #panel-fwi input[type="number"],
+  #panel-settings input:not([type]) {
     min-height: 44px;
   }
 

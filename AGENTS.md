@@ -418,7 +418,19 @@ doesn't show.
   would refuse them: `Simulation`'s layout). The page writes no snapshots, a run server's runs
   and `vibe-rations run` do; the page only opens an example on its first. Add a snapshot is
   a $v_z$ section on the $x$–$z$ plane through the first source, ten over the run. A key the
-  form adds to a table that has others goes at its end, in the order edited.
+  form adds to a table that has others goes at its end, in the order edited. (5) **The
+  side layers' plain damping (`pml_sponge`) and `surface_slope` show only with a free
+  surface**, as config.rs gives them meaning only there; hidden, what the TOML holds stays.
+  Their help is the README's and the notes' numbers (LOH.1's 4.1 to 14.0%, Lamb's 3.3–3.8%
+  to 1.3–2.3%), so it says when to set the damping to 0 and why the slope is off. The
+  damping's name is "Side layers' damping", not "sponge": config.rs's "plain damping".
+  **Interfaces** (`[model] interfaces`) is a select under the layers, hidden for a model
+  from files; set, it writes a `[model]` table before the first `[[model.layer]]`, where
+  toml_edit puts a new parent of an array of tables. **Results in** (`[output] dir`) is a
+  text field; emptied, its key goes and the field shows the default, "out" (an edit with
+  `null`), rather than an empty path being written. It is what `run`, `gradient` and `invert` write into, not a run
+  server's (its runs keep their results with them), and the Plan tab's Results in, given,
+  takes its place as `--out`.
 
 - **The Settings form speaks plainly** (M7, the form's half, 2026-12-17; the `web-app`
   skill, "A field's help"). (1) **Every field has a name in words and an ⓘ help**

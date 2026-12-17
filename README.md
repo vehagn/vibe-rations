@@ -174,13 +174,17 @@ The configuration's TOML is the whole story, and four tabs work on it:
 - **Settings**: the common settings as controls that write into the TOML, keeping its
   comments: grid points and spacing, duration, a Courant fraction or a fixed $\Delta t$,
   stencil order, Taylor or optimised coefficients, the time-dispersion transform, absorbing
-  layers, free surface, record interval, each source's position, wavelet and mechanism (an
+  layers, free surface (and with it the side layers' plain damping, `pml_sponge`, and
+  `surface_slope`), record interval, the results' directory (empty for `out`), each source's
+  position, wavelet and mechanism (an
   explosion, a force, a double couple's strike, dip, rake and $M_0$, or a moment tensor's six
   values, each size named with its unit, which the wavelet sets: a Ricker's peak moment rate
   or force, a Gaussian's final moment or impulse; per metre in 2D), the receivers (what
   they record, their lines and points, and how many there are in all), the snapshots a run
   writes (each a card: field, plane, where along its normal, interval, PNG or `.npy`, and
-  the PNGs' clip, empty for each snapshot's own), and the model's layers and spheres; a **2D** switch makes the run the $x$–$z$
+  the PNGs' clip, empty for each snapshot's own), and the model's layers, how their
+  interfaces meet the nodes (band-limited or at the nodes), and spheres; a **2D** switch
+  makes the run the $x$–$z$
   plane through the sources, with the time-dispersion transform off (a 2D trace's tail never
   ends: below, "2D runs"), and back (with the nodes across $y$ it had, or as many as the
   smaller of $x$ and $z$, at least as many as leave room between the absorbing layers, every
