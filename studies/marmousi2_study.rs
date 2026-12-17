@@ -1577,9 +1577,12 @@ fn long_offset_by_region() {
 /// the time it takes there; amplitudes and waveforms differ (a line source spreads as
 /// 1/√r and its pulse has a tail), and so does the time-dispersion transform's error at
 /// the record's end (README, "2D runs"), the same in the observed and modelled traces. With `frequency`, every source's Ricker peaks there
-/// instead.
-fn long_offset_in_2d(mut cfg: Config, frequency: Option<f64>) -> Config {
+/// instead; with `duration` (s), the record is that long.
+fn long_offset_in_2d(mut cfg: Config, frequency: Option<f64>, duration: Option<f64>) -> Config {
     cfg.grid.points[1] = 1;
+    if let Some(d) = duration {
+        cfg.time.duration = d;
+    }
     for s in &mut cfg.sources {
         s.position[1] = 0.0;
         if let Some(f) = frequency {
@@ -1643,6 +1646,10 @@ fn compute_2d() -> Compute {
 /// iterations. `LONG_OFFSET_2D_FREQUENCY` (Hz) gives every source, the truth's included, a
 /// Ricker of that peak frequency, and the outputs a `-<f>hz` suffix: what L2 does with
 /// observed data that hold lower frequencies, rather than a filter of the 1.2 Hz traces.
+/// `LONG_OFFSET_2D_DURATION` (s) records the truth and runs every variant that long, and
+/// adds a `-<d>s` suffix: the survey's 7 s hold the diving P wave at every offset but a
+/// diving S wave only within 2–4 km, which needs about 12 s to cross 16 km (14 s with the
+/// 1.2 Hz Ricker's 1 s delay and its tail; the log's "How long the long-offset record is").
 #[test]
 #[ignore = "a study: `LONG_OFFSET_2D=<names> just marmousi2-study long_offset_2d` (about an hour a variant on six cores; `LONG_OFFSET_2D_DEVICE=cuda` for a card)"]
 fn long_offset_2d() {
@@ -1650,6 +1657,10 @@ fn long_offset_2d() {
     let frequency: Option<f64> = std::env::var("LONG_OFFSET_2D_FREQUENCY").ok().map(|f| {
         f.parse()
             .expect("LONG_OFFSET_2D_FREQUENCY: a frequency in Hz")
+    });
+    let duration: Option<f64> = std::env::var("LONG_OFFSET_2D_DURATION").ok().map(|d| {
+        d.parse()
+            .expect("LONG_OFFSET_2D_DURATION: a record length in seconds")
     });
     let variants: Vec<String> = std::env::var("LONG_OFFSET_2D")
         .expect("LONG_OFFSET_2D: the configurations to invert, e.g. long-offset-1km")
@@ -1660,9 +1671,10 @@ fn long_offset_2d() {
     let read = |name: &str| {
         let text = std::fs::read_to_string(base.join(format!("{name}.toml")))
             .unwrap_or_else(|e| panic!("examples/marmousi2/{name}.toml: {e}"));
-        long_offset_in_2d(Config::from_toml(&text).unwrap(), frequency)
+        long_offset_in_2d(Config::from_toml(&text).unwrap(), frequency, duration)
     };
-    let suffix = frequency.map_or(String::new(), |f| format!("-{f}hz"));
+    let suffix = frequency.map_or(String::new(), |f| format!("-{f}hz"))
+        + &duration.map_or(String::new(), |d| format!("-{d}s"));
     let one_km_cfg = read("long-offset-1km");
     let mut case = Case {
         start: one_km_cfg.clone(),
@@ -1673,9 +1685,10 @@ fn long_offset_2d() {
     let t = Instant::now();
     let observed = case.record();
     println!(
-        "the 2D truth's {} shots{} recorded in {:.0} s",
+        "the 2D truth's {} shots{}, {} s long, recorded in {:.0} s",
         observed.len(),
         frequency.map_or(String::new(), |f| format!(" at {f} Hz")),
+        case.truth.time.duration,
         t.elapsed().as_secs_f64()
     );
     let truth = case.model(&case.truth);
@@ -1812,7 +1825,7 @@ fn long_offset_2d_curvature() {
     let read = |name: &str| {
         let text = std::fs::read_to_string(base.join(format!("{name}.toml")))
             .unwrap_or_else(|e| panic!("examples/marmousi2/{name}.toml: {e}"));
-        long_offset_in_2d(Config::from_toml(&text).unwrap(), None)
+        long_offset_in_2d(Config::from_toml(&text).unwrap(), None, None)
     };
     let mut case = Case {
         start: read("long-offset-1km"),
@@ -1942,7 +1955,7 @@ fn admission_mutes(admitted: &[[f64; 2]]) -> Vec<MuteConfig> {
 #[test]
 fn admission_stops_where_the_lags_grow() {
     let text = std::fs::read_to_string("examples/marmousi2/long-offset-1km.toml").unwrap();
-    let cfg = long_offset_in_2d(Config::from_toml(&text).unwrap(), None);
+    let cfg = long_offset_in_2d(Config::from_toml(&text).unwrap(), None, None);
     let receivers = cfg.receivers.positions().unwrap();
     let shifts: Vec<Vec<Option<f64>>> = cfg
         .sources
@@ -2004,7 +2017,7 @@ fn long_offset_2d_admitted() {
         .collect();
     let read = |name: &str| {
         let text = std::fs::read_to_string(base.join(format!("{name}.toml"))).unwrap();
-        long_offset_in_2d(Config::from_toml(&text).unwrap(), None)
+        long_offset_in_2d(Config::from_toml(&text).unwrap(), None, None)
     };
     let cfg = read("long-offset-1km-shift");
     let case = Case {
