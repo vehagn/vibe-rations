@@ -183,7 +183,9 @@ The configuration's TOML is the whole story, and four tabs work on it:
   Each field is named in words, with an ⓘ button that shows a line under it saying what it
   does, its default and when to change it (closed at first; a screen reader hears it with
   the field). An empty Courant fraction says under it what it runs at ("Empty: 0.3, the
-  default at order 8 with the time step's error kept").
+  default at order 8 with the time step's error kept"). **Accuracy** at the top says what
+  the Plan tab says, in words: whether the grid samples the waves enough, just enough or too
+  coarsely, as points per shortest wavelength against what the order and coefficients need.
   Edits show **Apply**/**Revert** until applied
   (edits to the inversion alone need none, and **Revert** keeps them); the memory line follows
   them, planned on the page's own thread as `vibe-rations plan` plans (model files and all),

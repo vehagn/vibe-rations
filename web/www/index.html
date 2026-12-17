@@ -219,6 +219,13 @@
             <h2>Settings</h2>
             <p class="hint">These edit the configuration below, which stays the whole story; Apply sets the run up again. Each <span class="help-mark" aria-hidden="true">i</span> button says what its field does.</p>
             <p id="settings-error" class="hint warn" hidden></p>
+            <!-- How well the grid samples the waves, as the Plan tab says it (accuracy.js),
+                 from the plan the page makes of the text as it is edited. -->
+            <p id="settings-accuracy" class="accuracy" role="status" hidden>
+              <span class="accuracy-name">Accuracy</span>
+              <span id="settings-accuracy-level" class="badge"></span>
+              <span id="settings-accuracy-said" class="accuracy-said"></span>
+            </p>
 
             <!-- Each field's name in words, and its help (help.js) from data-help: what it
                  does, its default and when to change it, from config.rs's doc comments and
@@ -233,7 +240,7 @@
                   <label>along z <input type="number" min="8" step="1" data-path="grid.points" data-index="2" aria-label="Nodes along z"></label>
                 </div>
               </div>
-              <div class="group" role="group" aria-labelledby="spacing-name" data-help="The distance between neighbouring nodes, one number when all three are alike, with no default: a finer spacing samples shorter waves (the Plan tab's Accuracy) but takes more nodes for the same region and a shorter time step.">
+              <div class="group" role="group" aria-labelledby="spacing-name" data-help="The distance between neighbouring nodes, one number when all three are alike, with no default: a finer spacing samples shorter waves (Accuracy, above) but takes more nodes for the same region and a shorter time step.">
                 <span class="name" id="spacing-name">Spacing (m)</span>
                 <div class="trio">
                   <label>along x <input type="number" min="0" step="any" data-path="grid.spacing" data-index="0" aria-label="Spacing along x (m)"></label>
@@ -333,7 +340,7 @@
                   <option value="gaussian">Gaussian</option>
                 </select>
               </div>
-              <div class="line" data-help="The wavelet's frequency, a Ricker wavelet's peak: the grid must sample waves up to 2.5 times it, so a higher one needs a finer spacing (the Plan tab's Accuracy says how fine).">
+              <div class="line" data-help="The wavelet's frequency, a Ricker wavelet's peak: the grid must sample waves up to 2.5 times it, so a higher one needs a finer spacing (Accuracy, above, follows it).">
                 <label class="name" for="frequency">Frequency (Hz)</label>
                 <input id="frequency" type="number" min="0" step="any" data-source="wavelet.frequency">
               </div>

@@ -4,6 +4,7 @@
 // the chosen source), data-inversion (a key of [inversion]) and data-range (an [inversion]
 // range).
 
+import { accuracy } from "./accuracy.js";
 import { editConfig, readSettings, to2d, to3d } from "./config.js";
 import { addHelp } from "./help.js";
 import { $, el, formatLength, writeText } from "./util.js";
@@ -14,11 +15,12 @@ let source = 0;
 // none (a 2D example), going 3D takes as many as the smaller of x and z. to3d raises either to
 // what leaves room between the absorbing layers across y.
 let nyBefore = null;
-let hooks = { text: () => "", change: () => {}, info: () => null, plan: () => null, switched: () => {} };
+let hooks = { text: () => "", change: () => {}, info: () => null, plan: () => null, planned: () => null, switched: () => {} };
 
 /// Binds the controls. `text()` is the configuration being edited, `change(text)` takes the
 /// edited text, `info()` is the applied run's info and `plan()` the plan of the text as it
-/// stands (for their time steps), if any, and
+/// stands (for their time steps), if any, `planned()` the latest plan made ({text, plan} or
+/// {text, error}: the text's own, or the one before while its model files come), and
 /// `switched(before, after)` follows the 2D switch's change of the configuration (the FWI
 /// tab's true model goes with it). Every field the page writes with `data-help` gets its ⓘ.
 export function initForm(h) {
@@ -104,7 +106,26 @@ export function refreshForm(text) {
   current = s;
   source = Math.min(source, s.sources.length - 1);
   fill();
+  showAccuracy();
   return s;
+}
+
+/// The Settings tab's accuracy badge: how well the grid samples the waves, by the Plan tab's
+/// rule and in its words (accuracy.js), from the plan the page made of the text as it is
+/// edited, so a keystroke asks the WebAssembly for nothing more. Hidden without a plan (a
+/// text that can't be planned says why in the memory line); the plan of the text before,
+/// shown while this one's model files come, dimmed.
+export function showAccuracy() {
+  const planned = hooks.planned();
+  const box = $("#settings-accuracy");
+  box.hidden = !planned?.plan;
+  if (!planned?.plan) return;
+  const a = accuracy(planned.plan);
+  const badge = $("#settings-accuracy-level");
+  badge.dataset.level = a.level;
+  writeText(badge, a.word);
+  writeText($("#settings-accuracy-said"), a.said);
+  box.dataset.pending = planned.text !== hooks.text();
 }
 
 /// The settings last read.

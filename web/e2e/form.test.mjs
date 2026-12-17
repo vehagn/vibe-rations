@@ -1,5 +1,7 @@
 // The Settings form speaks plainly (M7): each field's ⓘ help (help.js) opens and closes from
-// the keyboard and describes its field; the Courant fraction's default is said whole.
+// the keyboard and describes its field; the accuracy badge says in words how well the grid
+// samples the waves, as the Plan tab does (accuracy.js); the Courant fraction's default is
+// said whole.
 
 import assert from "node:assert/strict";
 import { after, before, test } from "node:test";
@@ -22,6 +24,9 @@ after(async () => {
 });
 
 const withPage = (name, options, check) => lib.withPage(browser, server.url, `form-${name}`, options, check);
+
+/// The chosen source's wavelet frequency.
+const FREQUENCY = '[data-source="wavelet.frequency"]';
 
 /// A phone under a finger (pointer: coarse), at CSS pixels.
 const phone = (width = 412) => ({ viewport: { width, height: 915 }, context: { ...devices["Pixel 7"], viewport: { width, height: 915 }, deviceScaleFactor: 1 } });
@@ -141,3 +146,68 @@ test("the Courant fraction's default is said whole, and fits", SLOW, () =>
     assert.equal(await page.textContent("#courant-default"), "Empty: 0.85, the default at order 4.");
   }),
 );
+
+/// The ratio of two colours' contrast, as WCAG 2.2 defines it.
+function contrast(a, b) {
+  const luminance = (c) => {
+    const [r, g, bl] = c.match(/[\d.]+/g).slice(0, 3).map((v) => {
+      const s = Number(v) / 255;
+      return s <= 0.04045 ? s / 12.92 : ((s + 0.055) / 1.055) ** 2.4;
+    });
+    return 0.2126 * r + 0.7152 * g + 0.0722 * bl;
+  };
+  const [hi, lo] = [luminance(a), luminance(b)].sort((x, y) => y - x);
+  return (hi + 0.05) / (lo + 0.05);
+}
+
+/// `selector`'s text colour and the first background behind it that isn't transparent.
+const colours = (page, selector) =>
+  page.$eval(selector, (e) => {
+    let back = e;
+    while (back && /rgba\(.*, 0\)|transparent/.test(getComputedStyle(back).backgroundColor)) back = back.parentElement;
+    return [getComputedStyle(e).color, getComputedStyle(back ?? document.body).backgroundColor];
+  });
+
+for (const colorScheme of ["light", "dark"]) {
+  test(`the accuracy badge says in words how well the grid samples the waves (${colorScheme})`, SLOW, () =>
+    withPage(`accuracy-${colorScheme}`, { query: "?example=explosion-2d", context: { colorScheme } }, async (page) => {
+      await lib.waitReady(page);
+      await page.click("#tab-settings");
+      const badge = async () => ({
+        word: await page.textContent("#settings-accuracy-level"),
+        said: await page.textContent("#settings-accuracy-said"),
+      });
+      // A fine grid: the example's 12 m, 4.8 points per shortest wavelength.
+      await page.waitForSelector("#settings-accuracy:not([hidden])");
+      assert.deepEqual(await badge(), {
+        word: "enough",
+        said: "4.8 points per shortest wavelength (1730 m/s at 30 Hz), more than the 3.5 that order 8 with optimised coefficients needs.",
+      });
+      for (const selector of ["#settings-accuracy-level", "#settings-accuracy-said"]) {
+        const [ink, back] = await colours(page, selector);
+        assert.ok(contrast(ink, back) >= 4.5, `${selector} is ${ink} on ${back}: ${contrast(ink, back).toFixed(2)}`);
+      }
+      // A higher frequency, the same grid: too coarse, and what to do about it.
+      const frequency = async (f, word) => {
+        await page.fill(FREQUENCY, String(f));
+        await page.press(FREQUENCY, "Tab");
+        await lib.waitUntil(page, word, (w) => document.querySelector("#settings-accuracy-level").textContent === w, word);
+      };
+      await frequency(20, "too coarse");
+      const coarse = await badge();
+      assert.equal(
+        coarse.said,
+        "2.9 points per shortest wavelength (1730 m/s at 50 Hz), fewer than the 3.5 that order 8 with optimised coefficients needs: " +
+          "the waves will be dispersed. A finer spacing, a lower frequency or a higher order samples them.",
+      );
+      assert.equal(await page.getAttribute("#settings-accuracy-level", "data-level"), "short");
+      await frequency(16, "just enough");
+      assert.match((await badge()).said, /^3\.6 points per shortest wavelength .*, within a tenth of the 3\.5/);
+      // The Plan tab says the same.
+      await page.click("#tab-plan");
+      await page.waitForSelector("#plan-accuracy-level");
+      assert.equal(await page.textContent("#plan-accuracy-level"), "just enough");
+      assert.equal(await page.textContent("#plan-ppw"), "3.6");
+    }),
+  );
+}

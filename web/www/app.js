@@ -24,7 +24,7 @@ import {
   ticks,
   withInversionOf,
 } from "./config.js";
-import { initForm, newConfiguration, refreshForm, settings } from "./form.js";
+import { initForm, newConfiguration, refreshForm, settings, showAccuracy } from "./form.js";
 import { initPlan, measuredSpeed, nameCommands, refreshPlan } from "./plan.js";
 import { files } from "./files.js";
 import * as fwi from "./fwi.js";
@@ -1050,6 +1050,8 @@ async function askServerInfo() {
 /// or why it can't be planned.
 function showPlanned() {
   const planned = state.plan;
+  // The Settings tab's accuracy badge follows the plan as the memory line does.
+  showAccuracy();
   $("#memory").dataset.pending = false;
   if (!planned || !planned.text.trim()) return void ($("#memory").hidden = true);
   if (planned.error) {
@@ -2845,6 +2847,7 @@ async function start() {
     change: setText,
     info: () => state.info,
     plan: () => (state.plan?.text === editor().value ? state.plan.plan ?? null : null),
+    planned: () => state.plan,
     switched: fwi.followSwitch,
   });
   initPlan({

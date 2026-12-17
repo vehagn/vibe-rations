@@ -1325,6 +1325,37 @@ legend {
   font-size: 13px;
 }
 
+/* How well the grid samples the waves (form.js's showAccuracy): the badge's word says it;
+   its dot and edges only repeat it in colour (WCAG 1.4.1). */
+.accuracy {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 8px;
+  align-items: center;
+  margin: 8px 0 10px;
+  padding: 6px 10px;
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  font-size: 13px;
+}
+
+.accuracy:has(.badge[data-level="short"]) {
+  border-color: var(--accent);
+}
+
+.accuracy-name {
+  font-weight: 600;
+}
+
+.accuracy-said {
+  flex-basis: 100%;
+}
+
+/* The plan of the text before, while the new one's model files arrive. */
+.accuracy[data-pending="true"] {
+  opacity: 0.45;
+}
+
 /* Words, not symbols, in the time step's choice. */
 .segmented.words span {
   font-family: inherit;

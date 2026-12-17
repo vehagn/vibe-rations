@@ -4,6 +4,7 @@
 // the place chosen, with Copy buttons and the whole as a script. Shown for every
 // configuration, those far too large for a browser too. What it chooses is remembered here.
 
+import { accuracy } from "./accuracy.js";
 import { browserMemory, bundle, commands, estimateTime, importedProfile, importedSpeed, profiles, script, serverProfiles, synthetic, written } from "./config.js";
 import { files } from "./files.js";
 import { $, el, copy, download, formatBytes, formatBytesPair, formatCount } from "./util.js";
@@ -552,28 +553,18 @@ function offerModes(plan) {
 
 // ---------------------------------------------------------------------------- the facts
 
-/// Points per wavelength to one decimal, unless rounding would make a value under the
-/// minimum read as the minimum (3.46 against 3.5, beside "too coarse"): then cut, not
-/// rounded, to two.
-function pointsWritten(value, least) {
-  const one = value.toFixed(1);
-  return value < least && Number(one) >= least ? (Math.floor(value * 100) / 100).toFixed(2) : one;
-}
-
 /// How well the grid samples the waves, and the time step, the steps and the waves it holds.
 function showAccuracy(p) {
-  const ppw = p.points_per_wavelength;
-  const min = p.min_points_per_wavelength;
-  // Under the minimum the waves are dispersed; within a tenth of it, just enough.
-  const level = ppw < min ? "short" : ppw < 1.1 * min ? "close" : "ok";
+  // The Settings tab's badge says the same, by the same rule.
+  const a = accuracy(p);
   const badge = $("#plan-accuracy-level");
-  badge.dataset.level = level;
-  badge.textContent = { short: "too coarse", close: "just enough", ok: "enough" }[level];
-  $("#plan-accuracy").dataset.level = level;
-  $("#plan-ppw").textContent = pointsWritten(ppw, min);
+  badge.dataset.level = a.level;
+  badge.textContent = a.word;
+  $("#plan-accuracy").dataset.level = a.level;
+  $("#plan-ppw").textContent = a.ppw;
   const [nx, ny, nz] = p.points;
   const rows = [
-    ["Needed", `${min.toFixed(1)}, at order ${p.order} with ${p.coefficients === "optimised" ? "optimised" : "Taylor"} coefficients`, "plan-min"],
+    ["Needed", `${a.min}, at ${a.needs}`, "plan-min"],
     ["Time step", `${(p.dt * 1e3).toFixed(3)} ms, ${Math.round((100 * p.dt) / p.dt_stable)}% of the stable step`, "plan-dt"],
     ["Steps", `${p.steps.toLocaleString("en")} to ${p.duration.toFixed(3)} s`, "plan-steps"],
     ["Waves", `up to ${+p.max_frequency.toPrecision(3)} Hz (peak ${+p.dominant_frequency.toPrecision(3)} Hz), the slowest at ${Math.round(p.slowest_wave)} m/s`],

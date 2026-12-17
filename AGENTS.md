@@ -175,7 +175,9 @@ web/
                  remote.js (the server's solver, same messages), protocol.js (those
                  messages' types, JSDoc), config.js (settings.rs on the page's thread),
                  form.js (the Settings tab), help.js (a field's ⓘ help, a disclosure),
-                 plan.js (the Plan tab), fwi.js, plot.js, field-view.js (sections
+                 accuracy.js (how well the grid samples the waves: the Plan and Settings
+                 tabs' one rule), plan.js (the Plan tab), fwi.js, plot.js,
+                 field-view.js (sections
                  coloured from the solver's values, WebGL2 or the CPU; the 3D view's box),
                  box.js (the box's camera, projection, axes and picking), model-view.js
                  (the model under a section as a picture, its interfaces outlined),
@@ -381,13 +383,19 @@ doesn't show.
   alone in it: "0.85 (default)" measured 96 px in DejaVu Sans (CI's font) and "0.3
   (default)" 87, where the 110 px field shows 81 beside its spin buttons (69 in the 96 px
   field it had), and a placeholder goes once typed over; the sentence also says why that
-  default (config.rs's `default_courant`). Every label and option was measured in DejaVu
-  Sans at 320, 360, 412 and 1280 px against what its box shows (the tightest, "optimised" in
-  the coefficients' select, 69 of 74 px, as before). `getComputedStyle(control).font` is ""
-  in Chromium for form controls: build the font from its parts, or a measurement takes 10 px
-  sans and passes what is cut. `web/e2e/form.test.mjs` reads a field's description as
-  Chromium computes it through the DevTools protocol (`Accessibility.getPartialAXTree`), as
-  node:test has no Playwright `expect`.
+  default (config.rs's `default_courant`). (3) **The Settings tab's accuracy badge is the
+  Plan tab's rule** (`web/www/accuracy.js`, one function both use; words, not colour alone,
+  WCAG 1.4.1), from the plan the page already makes of the text as it is edited
+  (`state.plan`, through form.js's `planned` hook), so a keystroke asks the WebAssembly for
+  nothing more; the plan of the text before, shown while new model files come, is dimmed. A
+  grid just under the minimum has two decimals, cut, not rounded, so 3.46 doesn't read as
+  the 3.5 it falls short of. Every label and option was measured in DejaVu Sans at 320, 360,
+  412 and 1280 px against what its box shows (the tightest, "optimised" in the coefficients'
+  select, 69 of 74 px, as before). `getComputedStyle(control).font` is "" in Chromium for
+  form controls: build the font from its parts, or a measurement takes 10 px sans and passes
+  what is cut. `web/e2e/form.test.mjs` reads a field's description as Chromium computes it
+  through the DevTools protocol (`Accessibility.getPartialAXTree`), as node:test has no
+  Playwright `expect`.
 
 - **Gradients and the Hessian with attenuation** (`Adjoint::keeping`, `correlate_relaxed`,
   `relaxed_to_nodes`, `MaterialChange::add_relaxed_stress`, `Column::relaxed`; on a GPU the

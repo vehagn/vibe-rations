@@ -46,7 +46,9 @@ web/www/             index.html, app.js (wiring), worker.js (loads the WebAssemb
                      files.js (model files: the visitor's, or fetched once each),
                      scheduler.js (the worker's loops and handlers), remote.js, config.js
                      (settings on the main thread), form.js (the Settings tab), help.js (a
-                     field's ⓘ help), plan.js (the Plan tab), fwi.js, plot.js,
+                     field's ⓘ help), accuracy.js (how well the grid samples the waves, the
+                     Plan and Settings tabs' one rule), plan.js (the Plan tab),
+                     fwi.js, plot.js,
                      protocol.js (the messages, as JSDoc types), field-view.js (sections
                      coloured on the GPU, or the CPU, and the 3D view's box on the GPU),
                      box.js (the box's geometry: camera, projection, axes, picking),
@@ -66,7 +68,7 @@ web/e2e/             serve.mjs (sws.toml's headers on node:http), lib.mjs, smoke
 web/test/            Node unit tests: util.js, plot.js's axes, scheduler.js with fake solvers,
                      remote.js's retries, replay.js's budget, gather.js's layout and scaling,
                      files.js's cache and the names it fetches, model-view.js, energy.js,
-                     and the wasm's wrappers through
+                     accuracy.js's rule and words, and the wasm's wrappers through
                      web/dist/pkg
 ```
 
@@ -132,7 +134,10 @@ solver…". Check:
   that worked up again, with its example and Command file name (with nothing ever set up
   there is no Revert); every field has a name in words and an ⓘ whose line opens and closes
   under it (Tab reaches it, Enter and Space toggle it, closed after a reload); an empty
-  Courant fraction says its default under it, whole, and why that one;
+  Courant fraction says its default under it, whole, and why that one; the Accuracy box says
+  enough, just enough or too coarse with the points per shortest wavelength against what the
+  order needs, as the Plan tab does, following each edit (dimmed while new model files
+  come);
 - **FWI:** Gradient, then Invert, on the explosion example with the default true model (a
   sphere): the stage line counts shots, the start and iterations, the history table and the
   misfit chart fill in, and the inversion panel draws the update, the true update, the model
@@ -354,7 +359,10 @@ just web-e2e       # those, then the page in headless Chromium (about 1.5 min)
   description, through the DevTools protocol's `Accessibility.getPartialAXTree`), still open
   after an edit, and opening while the form is disabled; the Courant fraction's default in
   words at orders 8 and 4, with the time step's error kept or not, its number fitting the
-  field in DejaVu Sans at 320 px.
+  field in DejaVu Sans at 320 px; the accuracy badge's words and sentence for the 2D
+  explosion (enough), at 20 Hz (too coarse, with what to change) and 16 Hz (just enough, the
+  Plan tab the same), at 4.5:1 or more in light and dark. `web/test/accuracy.test.mjs` pins
+  the rule's levels at their edges, its words and its sentences.
 - `web/e2e/robust.test.mjs` checks the page under what has gone wrong before: six quick
   presses of Space, configurations applied during a live run, a load dropping an inversion,
   the page's or the solver's WebAssembly not arriving (`route.abort`: "Could not start",
@@ -693,6 +701,10 @@ util.js's `writeText` only when their text changes; the status dot's pulse stops
   `aria-describedby` in the HTML, not set later, or it replaces the help's id. The line is
   closed at first and not remembered. In form.js the help buttons stay enabled when the form
   is disabled.
+- **The accuracy rule** (`web/www/accuracy.js`): the Plan tab's card (plan.js) and the
+  Settings tab's badge (form.js's `showAccuracy`, from app.js's `state.plan` through the
+  `planned` hook, called from `showPlanned` and each `refreshForm`) both call
+  `accuracy(plan)`, so change the levels, words or sentence there, once.
 - **Threads by the run's size** (decision D13; `threadsFor` in app.js, config.js's
   `threadsOf`, `Simulator.threads` and `threads` in `web/src/lib.rs`, `solver::tasks`). A
   run under 65,536 nodes (`ONE_THREAD_BELOW`) steps on one thread, the single-threaded
