@@ -1,7 +1,8 @@
-// The Settings form speaks plainly (M7): each field's ⓘ help (help.js) opens and closes from
-// the keyboard and describes its field; the accuracy badge says in words how well the grid
-// samples the waves, as the Plan tab does (accuracy.js); the Courant fraction's default is
-// said whole.
+// The Settings form speaks plainly and every control is named (M7): each field's ⓘ help
+// (help.js) opens and closes from the keyboard and describes its field; the layers' and
+// spheres' rows are named for their row and column, and stay so as rows come and go; the
+// accuracy badge says in words how well the grid samples the waves, as the Plan tab does
+// (accuracy.js); and the Courant fraction's default is said whole.
 
 import assert from "node:assert/strict";
 import { after, before, test } from "node:test";
@@ -31,6 +32,16 @@ const FREQUENCY = '[data-source="wavelet.frequency"]';
 /// A phone under a finger (pointer: coarse), at CSS pixels.
 const phone = (width = 412) => ({ viewport: { width, height: 915 }, context: { ...devices["Pixel 7"], viewport: { width, height: 915 }, deviceScaleFactor: 1 } });
 
+/// The roles a visitor acts on, which need a name.
+const NAMED = /^(\s*)- (button|textbox|checkbox|combobox|spinbutton|radio|switch|link|listbox|searchbox)(?=$|:| \[)/;
+
+/// The lines of `selector`'s accessibility snapshot for controls that have no name.
+const unnamed = async (page, selector) =>
+  (await page.locator(selector).ariaSnapshot())
+    .split("\n")
+    .filter((line) => NAMED.test(line))
+    .map((line) => line.trim());
+
 /// What the browser tells a screen reader `selector` is called and described as (Chromium's
 /// own accessible name and description, through the DevTools protocol).
 async function told(page, selector) {
@@ -45,6 +56,77 @@ async function told(page, selector) {
     await cdp.detach();
   }
 }
+
+/// Each row's inputs' and remove button's names, and its cells' names as a card shows them.
+const rowNames = (page, table) =>
+  page.$$eval(`${table} tbody tr`, (rows) =>
+    rows.map((tr) => ({
+      inputs: [...tr.querySelectorAll("input")].map((i) => i.getAttribute("aria-label")),
+      remove: tr.querySelector("button").getAttribute("aria-label"),
+      shown: [...tr.querySelectorAll("td")].map((td) => getComputedStyle(td, "::before").content.replace(/^"|"$/g, "")),
+      values: [...tr.querySelectorAll("input")].map((i) => i.value),
+    })),
+  );
+
+const LAYER = ["top (m)", "vp (m/s)", "vs (m/s)", "ρ (kg/m³)"];
+const SPHERE = ["centre x (m)", "centre y (m)", "centre z (m)", "radius (m)", "vp (m/s)", "vs (m/s)", "ρ (kg/m³)"];
+
+/// The names `what`'s rows should have, `n` of them.
+const expected = (what, columns, n) =>
+  Array.from({ length: n }, (_, r) => ({
+    inputs: columns.map((c) => `${what} ${r + 1}, ${c}`),
+    remove: `Remove ${what.toLowerCase()} ${r + 1}`,
+  }));
+
+test("every control of the Settings and FWI tabs has a name; the tables' rows keep theirs right", SLOW, () =>
+  withPage("named", { query: "?example=sphere-inversion" }, async (page) => {
+    await lib.waitReady(page);
+    await page.click("#tab-settings");
+    // Two more layers and a sphere, so that the tables have rows to name.
+    await page.click("#layer-add");
+    await lib.waitUntil(page, "a second layer", () => document.querySelectorAll("#layers tbody tr").length === 2);
+    await page.click("#layer-add");
+    await lib.waitUntil(page, "a third layer", () => document.querySelectorAll("#layers tbody tr").length === 3);
+    await page.click("#sphere-add");
+    await lib.waitUntil(page, "a sphere", () => document.querySelectorAll("#spheres tbody tr").length === 1);
+    assert.deepEqual(await unnamed(page, "#panel-settings"), [], "on the Settings tab");
+    const layers = await rowNames(page, "#layers");
+    assert.deepEqual(
+      layers.map(({ inputs, remove }) => ({ inputs, remove })),
+      expected("Layer", LAYER, 3),
+    );
+    const spheres = await rowNames(page, "#spheres");
+    assert.deepEqual(
+      spheres.map(({ inputs, remove }) => ({ inputs, remove })),
+      expected("Sphere", SPHERE, 1),
+    );
+    // In the sidebar each row is a card, each number under a name that is in its input's
+    // (WCAG 2.5.3, Label in Name), so a voice user can say what they see.
+    for (const row of [...layers, ...spheres]) {
+      row.inputs.forEach((name, c) => assert.ok(row.shown[c] && name.includes(row.shown[c]), `"${row.shown[c]}" is not in "${name}"`));
+    }
+    // The snapshot names them so too.
+    const snapshot = await page.locator("#layers").ariaSnapshot();
+    assert.match(snapshot, /- spinbutton "Layer 3, ρ \(kg\/m³\)"/);
+    assert.match(snapshot, /- button "Remove layer 2"/);
+    // Removing the first layer renumbers the rows kept in place: the second layer's numbers
+    // are now in the first row, and so is its name.
+    const second = layers[1].values;
+    await page.getByRole("button", { name: "Remove layer 1", exact: true }).click();
+    await lib.waitUntil(page, "two layers", () => document.querySelectorAll("#layers tbody tr").length === 2);
+    const kept = await rowNames(page, "#layers");
+    assert.deepEqual(
+      kept.map(({ inputs, remove }) => ({ inputs, remove })),
+      expected("Layer", LAYER, 2),
+    );
+    assert.deepEqual(kept[0].values, second);
+    assert.equal(await page.getByRole("spinbutton", { name: "Layer 1, vp (m/s)", exact: true }).inputValue(), second[1]);
+    // The FWI tab's controls, with the bounds open.
+    await page.click("#tab-fwi");
+    await page.click("#fwi summary");
+    assert.deepEqual(await unnamed(page, "#panel-fwi"), [], "on the FWI tab");
+  }),
+);
 
 test("a field's help opens and closes from the keyboard and describes its field", SLOW, () =>
   withPage("help", { query: "?example=explosion-2d" }, async (page) => {

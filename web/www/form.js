@@ -9,6 +9,12 @@ import { editConfig, readSettings, to2d, to3d } from "./config.js";
 import { addHelp } from "./help.js";
 import { $, el, formatLength, writeText } from "./util.js";
 
+/// The tables' columns, as each input is named ("Layer 2, vp (m/s)"): a card on a narrow
+/// screen shows each number under a name (style.css's `::before`s), which must be in the
+/// input's (WCAG 2.5.3, Label in Name), so a voice user can say what they see.
+const LAYER_COLUMNS = ["top (m)", "vp (m/s)", "vs (m/s)", "ρ (kg/m³)"];
+const SPHERE_COLUMNS = ["centre x (m)", "centre y (m)", "centre z (m)", "radius (m)", "vp (m/s)", "vs (m/s)", "ρ (kg/m³)"];
+
 let current = null;
 let source = 0;
 // The nodes across y a configuration had before the 2D switch made it 2D, to go back to; with
@@ -361,6 +367,7 @@ function fill() {
       ["rho", l.rho],
     ].map(([k, v]) => [`model.layer.${i}.${k}`, v]),
     (i) => (s.model.layers.length > 1 ? `model.layer.${i}` : null),
+    { what: "Layer", columns: LAYER_COLUMNS },
   );
   fillRows(
     "#spheres",
@@ -373,6 +380,7 @@ function fill() {
       [`model.sphere.${i}.rho`, sp.rho],
     ],
     (i) => `model.sphere.${i}`,
+    { what: "Sphere", columns: SPHERE_COLUMNS },
   );
   $("#spheres").hidden = s.model.files || !s.model.spheres.length;
 
@@ -387,8 +395,11 @@ function fill() {
 /// Table rows of number inputs, one per entry, with a remove button where `removable(i)`
 /// gives the path to remove. `cells(entry, i)` gives each input's [path, value, index]. Rows
 /// that are already there are updated in place, so the input being typed in, and the focus,
-/// stay put: an edit rewrites the text, which fills the form again.
-function fillRows(table, entries, cells, removable) {
+/// stay put: an edit rewrites the text, which fills the form again. Every input is named for
+/// its row and column ("Layer 2, vp (m/s)", `what` and `columns`) and every remove button
+/// for its row ("Remove layer 2"), again on each fill, as a row kept in place may be another
+/// entry's after one above it goes.
+function fillRows(table, entries, cells, removable, { what, columns }) {
   const body = $(`${table} tbody`);
   const rows = entries.map((entry, i) => ({ entry, cells: cells(entry, i), remove: removable(i) }));
   const fits = (tr, row) => tr.querySelectorAll("input").length === row.cells.length;
@@ -398,8 +409,13 @@ function fillRows(table, entries, cells, removable) {
   rows.forEach((row, i) => {
     const tr = body.rows[i];
     tr.row = row;
-    tr.querySelectorAll("input").forEach((input, c) => setValue(input, row.cells[c][1]));
-    tr.querySelector("button").disabled = !row.remove;
+    tr.querySelectorAll("input").forEach((input, c) => {
+      setValue(input, row.cells[c][1]);
+      input.setAttribute("aria-label", `${what} ${i + 1}, ${columns[c]}`);
+    });
+    const remove = tr.querySelector("button");
+    remove.disabled = !row.remove;
+    remove.setAttribute("aria-label", `Remove ${what.toLowerCase()} ${i + 1}`);
   });
 }
 
@@ -421,7 +437,7 @@ function tableRow(n) {
     });
     return el("td", {}, [input]);
   });
-  const remove = el("button", { textContent: "×", title: "Remove" });
+  const remove = el("button", { type: "button", textContent: "×" });
   remove.addEventListener("click", () => tr.row.remove && apply([{ path: tr.row.remove, value: null }]));
   tr.append(...inputs, el("td", {}, [remove]));
   return tr;

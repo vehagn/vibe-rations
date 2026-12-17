@@ -137,7 +137,8 @@ solver…". Check:
   Courant fraction says its default under it, whole, and why that one; the Accuracy box says
   enough, just enough or too coarse with the points per shortest wavelength against what the
   order needs, as the Plan tab does, following each edit (dimmed while new model files
-  come);
+  come); each layer's and sphere's fields are a card in the sidebar and on a phone, named
+  "Layer 2, vp (m/s)" and "Remove layer 2", renumbered when one above goes;
 - **FWI:** Gradient, then Invert, on the explosion example with the default true model (a
   sphere): the stage line counts shots, the start and iterations, the history table and the
   misfit chart fill in, and the inversion panel draws the update, the true update, the model
@@ -352,17 +353,21 @@ just web-e2e       # those, then the page in headless Chromium (about 1.5 min)
   browser, too much beside the other tests on CI's runners): the threaded page sets up and
   steps a run 7 MB under the limit, and refuses one 3 MB over it. Run it after a change to
   set-up or to `LIMIT`.
-- `web/e2e/form.test.mjs` checks the Settings form (M7, the form's half): every field's ⓘ
-  named "About …", closed at first, reached by Tab after the time step's choice, opened by
-  Enter and closed by Space, and the Courant fraction described by its default and then its
-  help, a check box, a group's field and the layers' table by theirs (Chromium's own
-  description, through the DevTools protocol's `Accessibility.getPartialAXTree`), still open
-  after an edit, and opening while the form is disabled; the Courant fraction's default in
-  words at orders 8 and 4, with the time step's error kept or not, its number fitting the
-  field in DejaVu Sans at 320 px; the accuracy badge's words and sentence for the 2D
-  explosion (enough), at 20 Hz (too coarse, with what to change) and 16 Hz (just enough, the
-  Plan tab the same), at 4.5:1 or more in light and dark. `web/test/accuracy.test.mjs` pins
-  the rule's levels at their edges, its words and its sentences.
+- `web/e2e/form.test.mjs` checks the Settings form (M7, the form's half): every input,
+  select and button of the Settings and FWI tabs named in Playwright's accessibility
+  snapshot, with three layers and a sphere, each table field "Layer N, <column>" and each
+  remove button "Remove layer N", a card's names (`::before`) in its fields' names, and the
+  names and values right after the first layer is removed; every field's ⓘ named "About …",
+  closed at first, reached by Tab after the time step's choice, opened by Enter and closed
+  by Space, and the Courant fraction described by its default and then its help, a check
+  box, a group's field and the layers' table by theirs (Chromium's own description, through
+  the DevTools protocol's `Accessibility.getPartialAXTree`), still open after an edit, and
+  opening while the form is disabled; the Courant fraction's default in words at orders 8
+  and 4, with the time step's error kept or not, its number fitting the field in DejaVu Sans
+  at 320 px; the accuracy badge's words and sentence for the 2D explosion (enough), at 20 Hz
+  (too coarse, with what to change) and 16 Hz (just enough, the Plan tab the same), at 4.5:1
+  or more in light and dark. `web/test/accuracy.test.mjs` pins the rule's levels at their
+  edges, its words and its sentences.
 - `web/e2e/robust.test.mjs` checks the page under what has gone wrong before: six quick
   presses of Space, configurations applied during a live run, a load dropping an inversion,
   the page's or the solver's WebAssembly not arriving (`route.abort`: "Could not start",
@@ -683,8 +688,9 @@ util.js's `writeText` only when their text changes; the status dot's pulse stops
   chart says the table lists it. A slider inside a `<label>` with an `<output>` gets no name
   in Chromium, so each is `aria-labelledby` its name's span and `sliderSays` writes its
   output and its `aria-valuetext` ("y = 160 m", "×2") together. Tabs are the ARIA pattern
-  (arrows, Home, End; `aria-controls` their `panel-*`). The Settings tab's table rows are
-  left to the form's half of M7 (form.js), and the test skips them.
+  (arrows, Home, End; `aria-controls` their `panel-*`), as the WAI-ARIA Authoring
+  Practices' tabs pattern has them. The Settings tab's table rows are named by form.js
+  (`fillRows`, below), and the test checks them with the rest.
 - **A field's help** (M7; `web/www/help.js`, AGENTS.md's Notes, "The Settings form speaks
   plainly"; `e2e/form.test.mjs`). To give any field its ⓘ, write it in the HTML with
   `data-help` on the element that holds it (one sentence: what it does, its default, when to
@@ -701,6 +707,10 @@ util.js's `writeText` only when their text changes; the status dot's pulse stops
   `aria-describedby` in the HTML, not set later, or it replaces the help's id. The line is
   closed at first and not remembered. In form.js the help buttons stay enabled when the form
   is disabled.
+- **The tables' rows are named** (form.js's `fillRows`, its `{what, columns}`): each input
+  "<what> <row>, <column>" and its remove button "Remove <what> <row>", set at every fill. A
+  new column needs its name in `LAYER_COLUMNS` or `SPHERE_COLUMNS` and a card's `::before`
+  name in style.css that is in it (WCAG 2.5.3; form.test.mjs checks both).
 - **The accuracy rule** (`web/www/accuracy.js`): the Plan tab's card (plan.js) and the
   Settings tab's badge (form.js's `showAccuracy`, from app.js's `state.plan` through the
   `planned` hook, called from `showPlanned` and each `refreshForm`) both call

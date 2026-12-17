@@ -1428,17 +1428,24 @@ table.rows button {
 }
 
 /* Too narrow for a sphere's seven numbers in a row (the sidebar, a phone): each sphere is a
-   card of two rows, each number under its name, the header kept for screen readers alone. */
+   card of two rows, each number under its name, the header kept for screen readers alone.
+   A layer's four too, whose numbers a row of four beside the button cut short at 320 px
+   ("300" of 3000): its numbers in a row and the button under the last. Each name shown
+   is in the input's own (form.js's LAYER_COLUMNS, SPHERE_COLUMNS: "x (m)" in "Sphere 1,
+   centre x (m)"), so a voice user can say what they see (WCAG 2.5.3). */
 #model-fields {
   container-type: inline-size;
 }
 
 @container (max-width: 440px) {
+  #layers,
+  #layers tbody,
   #spheres,
   #spheres tbody {
     display: block;
   }
 
+  #layers thead,
   #spheres thead {
     position: absolute;
     width: 1px;
@@ -1448,6 +1455,7 @@ table.rows button {
     white-space: nowrap;
   }
 
+  #layers tr,
   #spheres tr {
     display: grid;
     grid-template-columns: repeat(4, minmax(0, 1fr));
@@ -1455,10 +1463,13 @@ table.rows button {
     padding: 4px 0 6px;
   }
 
+  #layers tr + tr,
   #spheres tr + tr {
     border-top: 1px solid var(--line);
   }
 
+  #layers td,
+  #layers td:last-child,
   #spheres td,
   #spheres td:last-child {
     display: flex;
@@ -1469,9 +1480,31 @@ table.rows button {
     padding: 0;
   }
 
+  #layers td::before,
   #spheres td::before {
     color: var(--muted);
     font-size: 11px;
+  }
+
+  #layers td:nth-child(1)::before {
+    content: "top (m)";
+  }
+
+  #layers td:nth-child(2)::before {
+    content: "vp (m/s)";
+  }
+
+  #layers td:nth-child(3)::before {
+    content: "vs (m/s)";
+  }
+
+  #layers td:nth-child(4)::before {
+    content: "ρ (kg/m³)";
+  }
+
+  #layers td:last-child {
+    grid-column: 4;
+    align-items: flex-end;
   }
 
   #spheres td:nth-child(1)::before {

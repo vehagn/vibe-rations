@@ -389,13 +389,17 @@ doesn't show.
   (`state.plan`, through form.js's `planned` hook), so a keystroke asks the WebAssembly for
   nothing more; the plan of the text before, shown while new model files come, is dimmed. A
   grid just under the minimum has two decimals, cut, not rounded, so 3.46 doesn't read as
-  the 3.5 it falls short of. Every label and option was measured in DejaVu Sans at 320, 360,
-  412 and 1280 px against what its box shows (the tightest, "optimised" in the coefficients'
-  select, 69 of 74 px, as before). `getComputedStyle(control).font` is "" in Chromium for
-  form controls: build the font from its parts, or a measurement takes 10 px sans and passes
-  what is cut. `web/e2e/form.test.mjs` reads a field's description as Chromium computes it
-  through the DevTools protocol (`Accessibility.getPartialAXTree`), as node:test has no
-  Playwright `expect`.
+  the 3.5 it falls short of. (4) **The layers' and spheres' fields are named for their row
+  and column** ("Layer 2, vp (m/s)", "Remove layer 2"), set again on every fill, since a row
+  kept in place holds the next entry once one above it goes; layers are cards under 440 px
+  as spheres were, so in the sidebar always, and each card's names (`::before`) are in the
+  inputs' names (WCAG 2.5.3). Every label and option was measured in DejaVu Sans at 320,
+  360, 412 and 1280 px against what its box shows (the tightest, "optimised" in the
+  coefficients' select, 69 of 74 px, as before). `getComputedStyle(control).font` is "" in
+  Chromium for form controls: build the font from its parts, or a measurement takes 10 px
+  sans and passes what is cut. `web/e2e/form.test.mjs` reads a field's description as
+  Chromium computes it through the DevTools protocol (`Accessibility.getPartialAXTree`), as
+  node:test has no Playwright `expect`.
 
 - **Gradients and the Hessian with attenuation** (`Adjoint::keeping`, `correlate_relaxed`,
   `relaxed_to_nodes`, `MaterialChange::add_relaxed_stress`, `Column::relaxed`; on a GPU the

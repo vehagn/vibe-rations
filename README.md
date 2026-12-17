@@ -186,6 +186,8 @@ The configuration's TOML is the whole story, and four tabs work on it:
   default at order 8 with the time step's error kept"). **Accuracy** at the top says what
   the Plan tab says, in words: whether the grid samples the waves enough, just enough or too
   coarsely, as points per shortest wavelength against what the order and coefficients need.
+  Every field of a layer or sphere is named for its row and column ("Layer 2, vp (m/s)",
+  "Remove layer 2"), and in the sidebar or on a phone each is a card.
   Edits show **Apply**/**Revert** until applied
   (edits to the inversion alone need none, and **Revert** keeps them); the memory line follows
   them, planned on the page's own thread as `vibe-rations plan` plans (model files and all),
