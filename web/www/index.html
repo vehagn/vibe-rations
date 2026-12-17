@@ -260,9 +260,10 @@
                   <label><input type="radio" name="dt-mode" value="dt"><span>In seconds</span></label>
                 </div>
               </div>
-              <div class="line" id="courant-field" data-help="The time step as a fraction of the largest stable one (the Courant number, at most 1), empty for the default, 0.85, or 0.3 above order 4 with the time step's error kept in the traces: lower it only to see how much the time step matters.">
+              <div class="line" id="courant-field" data-help="The time step as a fraction of the largest stable one (the Courant number, at most 1), empty for the default under it, 0.85, or 0.3 above order 4 with the time step's error kept in the traces: lower it only to see how much the time step matters.">
                 <label class="name" for="courant">Fraction of the stable step</label>
-                <input id="courant" type="number" min="0" max="1" step="0.05">
+                <input id="courant" type="number" min="0" max="1" step="0.05" aria-describedby="courant-default">
+                <p id="courant-default" class="hint"></p>
               </div>
               <div class="line" id="dt-field" hidden data-help="The time step in seconds; one longer than the largest stable step is refused (the Plan tab gives it as a share of that step), so fix it only to sample as other traces are sampled.">
                 <label class="name" for="dt">Time step (s)</label>

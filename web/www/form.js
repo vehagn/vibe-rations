@@ -6,7 +6,7 @@
 
 import { editConfig, readSettings, to2d, to3d } from "./config.js";
 import { addHelp } from "./help.js";
-import { $, el, formatLength } from "./util.js";
+import { $, el, formatLength, writeText } from "./util.js";
 
 let current = null;
 let source = 0;
@@ -296,7 +296,12 @@ function fill() {
   document.querySelector(`input[name="dt-mode"][value="${mode}"]`).checked = true;
   $("#dt-field").hidden = mode !== "dt";
   $("#courant-field").hidden = mode !== "courant";
-  $("#courant").placeholder = `${s.time.default_courant} (default)`;
+  // The default in words under the field, whole: "0.85 (default)" in the field was cut short
+  // (96 px in CI's DejaVu Sans, "0.3 (default)" 87, where its 110 px show 81 beside the
+  // arrows), and a placeholder is gone once typed over. The number alone (31 px) stays in
+  // the field, as what an empty one runs at.
+  $("#courant").placeholder = String(s.time.default_courant);
+  writeText($("#courant-default"), courantDefault(s));
   $("#courant").value = s.time.courant ?? "";
   $("#dt").value = s.time.dt ?? "";
 
@@ -399,6 +404,19 @@ function tableRow(n) {
   remove.addEventListener("click", () => tr.row.remove && apply([{ path: tr.row.remove, value: null }]));
   tr.append(...inputs, el("td", {}, [remove]));
   return tr;
+}
+
+/// What an empty Courant fraction runs at, and why that one (config.rs's default_courant):
+/// with the time step's error taken out of the traces, or up to fourth order, a large step
+/// costs no accuracy; longer stencils with the error kept need a small one.
+function courantDefault(s) {
+  const value = s.time.default_courant;
+  const why = s.scheme.remove_time_dispersion
+    ? "with the time step's error taken out of the traces"
+    : s.scheme.order <= 4
+      ? `at order ${s.scheme.order}`
+      : `at order ${s.scheme.order} with the time step's error kept`;
+  return `Empty: ${value}, the default ${why}.`;
 }
 
 function setValue(input, v) {

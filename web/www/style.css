@@ -1245,8 +1245,13 @@ legend {
   width: 100%;
 }
 
+.line > .hint,
 .line > .help {
   grid-column: 1 / -1;
+}
+
+.line > .hint {
+  margin: 0;
 }
 
 .group {

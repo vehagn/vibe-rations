@@ -182,7 +182,8 @@ The configuration's TOML is the whole story, and four tabs work on it:
   $y$ in their middle, and the transform on again), taking the **FWI** tab's true model along.
   Each field is named in words, with an ⓘ button that shows a line under it saying what it
   does, its default and when to change it (closed at first; a screen reader hears it with
-  the field).
+  the field). An empty Courant fraction says under it what it runs at ("Empty: 0.3, the
+  default at order 8 with the time step's error kept").
   Edits show **Apply**/**Revert** until applied
   (edits to the inversion alone need none, and **Revert** keeps them); the memory line follows
   them, planned on the page's own thread as `vibe-rations plan` plans (model files and all),

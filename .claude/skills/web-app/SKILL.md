@@ -131,7 +131,8 @@ solver…". Check:
   scale too), the run's numbers and the downloads, and Revert sets the last configuration
   that worked up again, with its example and Command file name (with nothing ever set up
   there is no Revert); every field has a name in words and an ⓘ whose line opens and closes
-  under it (Tab reaches it, Enter and Space toggle it, closed after a reload);
+  under it (Tab reaches it, Enter and Space toggle it, closed after a reload); an empty
+  Courant fraction says its default under it, whole, and why that one;
 - **FWI:** Gradient, then Invert, on the explosion example with the default true model (a
   sphere): the stage line counts shots, the start and iterations, the history table and the
   misfit chart fill in, and the inversion panel draws the update, the true update, the model
@@ -348,10 +349,12 @@ just web-e2e       # those, then the page in headless Chromium (about 1.5 min)
   set-up or to `LIMIT`.
 - `web/e2e/form.test.mjs` checks the Settings form (M7, the form's half): every field's ⓘ
   named "About …", closed at first, reached by Tab after the time step's choice, opened by
-  Enter and closed by Space, the Courant fraction, a check box, a group's field and the
-  layers' table described by their help (Chromium's own description, through the DevTools
-  protocol's `Accessibility.getPartialAXTree`), still open after an edit, and opening while
-  the form is disabled.
+  Enter and closed by Space, and the Courant fraction described by its default and then its
+  help, a check box, a group's field and the layers' table by theirs (Chromium's own
+  description, through the DevTools protocol's `Accessibility.getPartialAXTree`), still open
+  after an edit, and opening while the form is disabled; the Courant fraction's default in
+  words at orders 8 and 4, with the time step's error kept or not, its number fitting the
+  field in DejaVu Sans at 320 px.
 - `web/e2e/robust.test.mjs` checks the page under what has gone wrong before: six quick
   presses of Space, configurations applied during a live run, a load dropping an inversion,
   the page's or the solver's WebAssembly not arriving (`route.abort`: "Could not start",

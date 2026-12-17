@@ -377,13 +377,17 @@ doesn't show.
   ring, as CI's DejaVu Sans has no U+24D8. **The sentences are the configuration's
   documentation in other words** (config.rs's doc comments, the README): nothing ties them
   to the code, so when a default or a limit changes there, its `data-help` in index.html
-  must follow. Every label and option was measured in DejaVu Sans at 320, 360, 412 and 1280
-  px against what its box shows (the tightest, "optimised" in the coefficients' select, 69
-  of 74 px, as before). `getComputedStyle(control).font` is "" in Chromium for form
-  controls: build the font from its parts, or a measurement takes 10 px sans and passes what
-  is cut. `web/e2e/form.test.mjs` reads a field's description as Chromium computes it
-  through the DevTools protocol (`Accessibility.getPartialAXTree`), as node:test has no
-  Playwright `expect`.
+  must follow. (2) **The Courant fraction's default is said under the field**, the number
+  alone in it: "0.85 (default)" measured 96 px in DejaVu Sans (CI's font) and "0.3
+  (default)" 87, where the 110 px field shows 81 beside its spin buttons (69 in the 96 px
+  field it had), and a placeholder goes once typed over; the sentence also says why that
+  default (config.rs's `default_courant`). Every label and option was measured in DejaVu
+  Sans at 320, 360, 412 and 1280 px against what its box shows (the tightest, "optimised" in
+  the coefficients' select, 69 of 74 px, as before). `getComputedStyle(control).font` is ""
+  in Chromium for form controls: build the font from its parts, or a measurement takes 10 px
+  sans and passes what is cut. `web/e2e/form.test.mjs` reads a field's description as
+  Chromium computes it through the DevTools protocol (`Accessibility.getPartialAXTree`), as
+  node:test has no Playwright `expect`.
 
 - **Gradients and the Hessian with attenuation** (`Adjoint::keeping`, `correlate_relaxed`,
   `relaxed_to_nodes`, `MaterialChange::add_relaxed_stress`, `Column::relaxed`; on a GPU the

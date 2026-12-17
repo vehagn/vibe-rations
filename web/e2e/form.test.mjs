@@ -1,11 +1,11 @@
 // The Settings form speaks plainly (M7): each field's ⓘ help (help.js) opens and closes from
-// the keyboard and describes its field.
+// the keyboard and describes its field; the Courant fraction's default is said whole.
 
 import assert from "node:assert/strict";
 import { after, before, test } from "node:test";
 import * as lib from "./lib.mjs";
 
-const { chromium } = lib.playwright();
+const { chromium, devices } = lib.playwright();
 const SLOW = { timeout: 240_000 };
 
 let browser, server;
@@ -22,6 +22,9 @@ after(async () => {
 });
 
 const withPage = (name, options, check) => lib.withPage(browser, server.url, `form-${name}`, options, check);
+
+/// A phone under a finger (pointer: coarse), at CSS pixels.
+const phone = (width = 412) => ({ viewport: { width, height: 915 }, context: { ...devices["Pixel 7"], viewport: { width, height: 915 }, deviceScaleFactor: 1 } });
 
 /// What the browser tells a screen reader `selector` is called and described as (Chromium's
 /// own accessible name and description, through the DevTools protocol).
@@ -75,10 +78,10 @@ test("a field's help opens and closes from the keyboard and describes its field"
     await page.keyboard.press("Enter");
     await page.keyboard.press("Tab");
     assert.ok(await page.$eval("#courant", (i) => i === document.activeElement), "Tab from the ⓘ doesn't reach the field");
-    // The field is described by its help, shown or not.
+    // The field is described by its default, then its help, shown or not.
     const courant = await told(page, "#courant");
     assert.equal(courant.name, "Fraction of the stable step");
-    assert.equal(courant.description, sentence);
+    assert.equal(courant.description, `Empty: 0.3, the default at order 8 with the time step's error kept. ${sentence}`);
     await page.click(help);
     assert.ok(await page.isHidden(line));
     assert.equal((await told(page, "#courant")).description, courant.description);
@@ -104,5 +107,37 @@ test("a field's help opens and closes from the keyboard and describes its field"
     assert.ok(await page.isDisabled("#duration"));
     await page.click(help);
     assert.equal(await page.getAttribute(help, "aria-expanded"), "true");
+  }),
+);
+
+test("the Courant fraction's default is said whole, and fits", SLOW, () =>
+  withPage("courant", { query: "?example=explosion-2d", ...phone(320) }, async (page) => {
+    await lib.waitReady(page);
+    await page.click("#tab-settings");
+    // What the empty field shows of its placeholder in CI's font, DejaVu Sans at the field's
+    // size, against its width less its padding, border and spin buttons (15 px): all of it.
+    const fits = async () => {
+      const [placeholder, width, room] = await page.$eval("#courant", (input) => {
+        const style = getComputedStyle(input);
+        const context = document.createElement("canvas").getContext("2d");
+        context.font = `${style.fontSize} "DejaVu Sans"`;
+        const room = input.clientWidth - parseFloat(style.paddingLeft) - parseFloat(style.paddingRight) - 15;
+        return [input.placeholder, context.measureText(input.placeholder).width, room];
+      });
+      assert.ok(width <= room, `"${placeholder}" takes ${width.toFixed(1)} px of the ${room} shown`);
+      return placeholder;
+    };
+    assert.equal(await fits(), "0.3");
+    assert.equal(await page.textContent("#courant-default"), "Empty: 0.3, the default at order 8 with the time step's error kept.");
+    // With the time step's error taken out, the default is 0.85.
+    await page.check('[data-path="scheme.remove_time_dispersion"]');
+    await lib.waitUntil(page, "the default to follow", () => document.querySelector("#courant").placeholder.startsWith("0.85"));
+    assert.equal(await fits(), "0.85");
+    assert.equal(await page.textContent("#courant-default"), "Empty: 0.85, the default with the time step's error taken out of the traces.");
+    // And at order 4, whether or not the error is kept.
+    await page.uncheck('[data-path="scheme.remove_time_dispersion"]');
+    await page.selectOption("#order", "4");
+    await lib.waitUntil(page, "order 4", () => /order 4/.test(document.querySelector("#courant-default").textContent));
+    assert.equal(await page.textContent("#courant-default"), "Empty: 0.85, the default at order 4.");
   }),
 );
