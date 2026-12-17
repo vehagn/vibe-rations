@@ -163,7 +163,8 @@ src/
 web/
   src/lib.rs     wasm-bindgen wrappers (Simulator, Inverter) over View and InversionView
   src/settings.rs the TOML read and edited for the page's form (toml_edit; a source's
-                 mechanism switched whole, the size kept), the commands
+                 mechanism switched whole, the size kept; what an [attenuation] left
+                 out takes, as a run takes it), the commands
                  that run it elsewhere (here, a Mac, the dev container, a run server, SSH
                  and tmux, on the CPU or a GPU through CUDA or OpenCL; checked against
                  cli::Cli), an inversion's start and truth, a
@@ -430,7 +431,31 @@ doesn't show.
   text field; emptied, its key goes and the field shows the default, "out" (an edit with
   `null`), rather than an empty path being written. It is what `run`, `gradient` and `invert` write into, not a run
   server's (its runs keep their results with them), and the Plan tab's Results in, given,
-  takes its place as `--out`.
+  takes its place as `--out`. (6) **The layers' and spheres' quality factors are two more
+  columns** (form.js's `qualities`), empty where nothing is lost that way, which removes
+  the key: qs's placeholder is ∞, qp's the $Q_p$ an empty qp runs at, $\tfrac34
+  (v_p/v_s)^2 Q_s$ (model.rs's `losses`), which is also the most a qp may be, so it is cut
+  to a whole number, not rounded (67.7 or 68 for 67.66 would be refused if typed). A quality
+  factor under 5 or a qp past that is not refused in the field: the plan says why in the
+  memory line, in the model's words. JSON has no infinity, so `qs = inf` reads as empty,
+  which means the same for qs (a qp of inf beside a finite qs is refused anyway); a model
+  whose quality factors are all inf still attenuates (`ModelConfig::attenuates`), so its
+  gradients are refused while the form shows nothing lost: rare, left. Add a layer and Add
+  a sphere copy the quality factors of the layer they start from. Nine numbers in a row gave
+  a sphere's each under 64 px in a fieldset of 441, so spheres, and layers with them, are
+  cards up to 600 px. **`[attenuation]` is a fieldset of its own, shown where the model
+  attenuates alone**, as config.rs gives it no meaning otherwise (hidden, what it holds
+  stays): the mechanisms a select of 1 to 5, the band both ends or neither (one alone waits
+  for the other, as an inversion's range does), the reference frequency removed when
+  emptied (`data-optional`). **Its defaults are said in numbers**, as placeholders and in a
+  line under the fields: settings.rs's `attenuation_defaults` repeats the rule of
+  `simulation::mechanisms`, which isn't public (the two decades up to the sources' highest
+  frequency, 2.5 times a wavelet's; the speeds at their dominant frequency), and
+  `the_attenuations_defaults_are_a_runs` checks it against the plan's in every example with
+  layers. **The FWI tab does with such a model what it did**: its memory is estimated, and
+  Gradient and Invert start and stop at the refusal ("The inversion stopped: the model
+  attenuates (qp, qs), which an inversion doesn't take yet"); the layers' help says that
+  gradients and inversions refuse a model that attenuates.
 
 - **The Settings form speaks plainly** (M7, the form's half, 2026-12-17; the `web-app`
   skill, "A field's help"). (1) **Every field has a name in words and an ⓘ help**
@@ -457,8 +482,8 @@ doesn't show.
   the 3.5 it falls short of. (4) **The layers' and spheres' fields are named for their row
   and column** ("Layer 2, vp (m/s)", "Remove layer 2"), set again on every fill, since a row
   kept in place holds the next entry once one above it goes; layers are cards under 440 px
-  as spheres were, so in the sidebar always, and each card's names (`::before`) are in the
-  inputs' names (WCAG 2.5.3). (5) **Under a finger (`pointer: coarse`) the Settings and FWI
+  as spheres were (600 since the quality factors, the note above), so in the sidebar
+  always, and each card's names (`::before`) are in the inputs' names (WCAG 2.5.3). (5) **Under a finger (`pointer: coarse`) the Settings and FWI
   tabs' targets are 44 px at least** (WCAG 2.5.5): buttons, selects, fields, the ⓘ, check
   boxes' and radio buttons' labels, summaries and the link; before, a Pixel 7 had 49 under
   it on the Settings tab alone. A fine pointer keeps the sizes it had (the ⓘ 24 px, 2.5.8's
@@ -1010,9 +1035,11 @@ doesn't show.
   no long unbreakable word near its end (`loh3`'s first title ran 42 pt into the margin and
   cost a rerun). And three rows more in the introduction's table of results pushed it past
   the foot of its page without a warning in the log: look at that page after adding one.
-  (12) **Not done:** the web page's form and command builder know nothing of `qp`, `qs` or
-  `[attenuation]` (its plan shows the `loss` line, since it prints `Preview::summary`);
-  $Q$ as an unknown (gradients with $Q$ known are the note above).
+  (12) **Not done:** the web page's command builder knows nothing of `qp`, `qs` or
+  `[attenuation]` (its plan shows the `loss` line, since it prints `Preview::summary`),
+  though its Settings form edits them since 2026-12-17 (the note "The Settings form reaches
+  what the configuration holds"); $Q$ as an unknown (gradients with $Q$ known are the note
+  above).
 
 - **Threads by the run's size** (decision D13; `threads` in `web/src/lib.rs`,
   `solver::tasks`, `threadsFor` in app.js; the log's "The browser's threads by the run's

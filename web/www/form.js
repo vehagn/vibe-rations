@@ -12,8 +12,8 @@ import { $, el, formatLength, writeText } from "./util.js";
 /// The tables' columns, as each input is named ("Layer 2, vp (m/s)"): a card on a narrow
 /// screen shows each number under a name (style.css's `::before`s), which must be in the
 /// input's (WCAG 2.5.3, Label in Name), so a voice user can say what they see.
-const LAYER_COLUMNS = ["top (m)", "vp (m/s)", "vs (m/s)", "ρ (kg/m³)"];
-const SPHERE_COLUMNS = ["centre x (m)", "centre y (m)", "centre z (m)", "radius (m)", "vp (m/s)", "vs (m/s)", "ρ (kg/m³)"];
+const LAYER_COLUMNS = ["top (m)", "vp (m/s)", "vs (m/s)", "ρ (kg/m³)", "qp", "qs"];
+const SPHERE_COLUMNS = ["centre x (m)", "centre y (m)", "centre z (m)", "radius (m)", "vp (m/s)", "vs (m/s)", "ρ (kg/m³)", "qp", "qs"];
 const LINE_COLUMNS = ["from x (m)", "from y (m)", "from z (m)", "to x (m)", "to y (m)", "to z (m)", "count"];
 const POINT_COLUMNS = ["x (m)", "y (m)", "z (m)"];
 
@@ -55,6 +55,7 @@ export function initForm(h) {
   for (const input of document.querySelectorAll("[data-range]")) {
     input.addEventListener("change", () => editRange(input));
   }
+  for (const input of document.querySelectorAll("[data-band]")) input.addEventListener("change", editBand);
   for (const input of document.querySelectorAll('input[name="dt-mode"]')) {
     input.addEventListener("change", () => switchTimeStep(input.value));
   }
@@ -227,8 +228,9 @@ function get(object, path) {
 
 function editPath(input) {
   const path = input.dataset.path;
-  // An empty text field is the default: its key goes (output.dir's "out").
-  if (input.type === "text" && input.value.trim() === "") return apply([{ path, value: null }]);
+  // An empty text field, or a number one that may be left out (data-optional), is the
+  // default: its key goes (output.dir's "out", the attenuation's reference frequency).
+  if ((input.type === "text" || "optional" in input.dataset) && input.value.trim() === "") return apply([{ path, value: null }]);
   let value =
     input.type === "checkbox" ? input.checked : input.type === "number" || input.dataset.type === "int" ? number(input) : input.value;
   if (value === null) return fill();
@@ -278,6 +280,14 @@ function editRange(input) {
   apply([...inversionSection(), { path: `inversion.${key}`, value }]);
 }
 
+/// The band Q is held over: both ends, or neither for the default; one alone waits for the
+/// other, as an [inversion] range does.
+function editBand() {
+  const pair = [...document.querySelectorAll("[data-band]")].map(number);
+  if (pair.every((v) => v === null)) return apply([{ path: "attenuation.band", value: null }]);
+  if (pair.every((v) => v !== null)) apply([{ path: "attenuation.band", value: pair }]);
+}
+
 function switchTimeStep(mode) {
   const t = current.time;
   if (mode === "dt") {
@@ -294,6 +304,7 @@ function switchTimeStep(mode) {
   }
 }
 
+/// A faster layer halfway from the last one's top to the bottom, with its quality factors.
 function addLayer() {
   const layers = current.model.layers;
   const last = layers[layers.length - 1];
@@ -303,10 +314,13 @@ function addLayer() {
   apply([
     {
       path: `model.layer.${layers.length}`,
-      value: { top, vp: round(props.vp * 1.2), vs: round(props.vs * 1.2), rho: round(props.rho * 1.05) },
+      value: { top, vp: round(props.vp * 1.2), vs: round(props.vs * 1.2), rho: round(props.rho * 1.05), ...losses(props) },
     },
   ]);
 }
+
+/// The quality factors `m` (a layer, a sphere) gives, to write into another; none it leaves out.
+const losses = (m) => Object.fromEntries(["qp", "qs"].filter((q) => m[q] != null).map((q) => [q, m[q]]));
 
 function addSphere() {
   const { points, spacing } = current.grid;
@@ -319,7 +333,7 @@ function addSphere() {
   apply([
     {
       path: `model.sphere.${current.model.spheres.length}`,
-      value: { center, radius, vp: round(at.vp * 1.1), vs: round(at.vs * 1.1), rho: at.rho },
+      value: { center, radius, vp: round(at.vp * 1.1), vs: round(at.vs * 1.1), rho: at.rho, ...losses(at) },
     },
   ]);
 }
@@ -502,11 +516,14 @@ function fill() {
     "#layers",
     s.model.layers,
     (l, i) => [
-      ["top", l.top],
-      ["vp", l.vp],
-      ["vs", l.vs],
-      ["rho", l.rho],
-    ].map(([k, v]) => [`model.layer.${i}.${k}`, v]),
+      ...[
+        ["top", l.top],
+        ["vp", l.vp],
+        ["vs", l.vs],
+        ["rho", l.rho],
+      ].map(([k, v]) => [`model.layer.${i}.${k}`, v]),
+      ...qualities(`model.layer.${i}`, l),
+    ],
     (i) => (s.model.layers.length > 1 ? `model.layer.${i}` : null),
     { what: "Layer", columns: LAYER_COLUMNS },
   );
@@ -519,11 +536,13 @@ function fill() {
       [`model.sphere.${i}.vp`, sp.vp],
       [`model.sphere.${i}.vs`, sp.vs],
       [`model.sphere.${i}.rho`, sp.rho],
+      ...qualities(`model.sphere.${i}`, sp),
     ],
     (i) => `model.sphere.${i}`,
     { what: "Sphere", columns: SPHERE_COLUMNS },
   );
   $("#spheres").hidden = s.model.files || !s.model.spheres.length;
+  fillAttenuation(s);
 
   // [inversion], or what it would be.
   const inv = s.inversion ?? s.inversion_defaults;
@@ -532,6 +551,43 @@ function fill() {
   staged();
   for (const input of document.querySelectorAll("[data-range]")) setValue(input, inv[input.dataset.range]?.[Number(input.dataset.index)]);
 }
+
+/// A layer's or sphere's quality factors as cells of fillRows (`path` the layer's or sphere's),
+/// empty where it gives none, which loses nothing that way: qs's placeholder ∞, and qp's what
+/// an empty qp takes, P waves losing what their shear part does, 3/4 (vp/vs)² qs (model.rs's
+/// `losses`), or ∞ without shear losses. That is also the most a qp may be, so it is cut to
+/// a whole number, within the model's allowance of a millionth, not rounded: 67.7 or 68 for
+/// 67.66 would be refused if typed.
+function qualities(path, m) {
+  const qp = m.qs != null && m.vs > 0 ? String(Math.floor(0.75 * (m.vp / m.vs) ** 2 * m.qs * (1 + 1e-6))) : "∞";
+  return [
+    [`${path}.qp`, m.qp, undefined, "q", qp],
+    [`${path}.qs`, m.qs, undefined, "q", "∞"],
+  ];
+}
+
+/// [attenuation], shown where the model attenuates alone (a model without qp or qs ignores
+/// it, config.rs), with what a band and a reference frequency left out take, as placeholders
+/// and in words under the fields (settings.rs's attenuation_defaults, a run's).
+function fillAttenuation(s) {
+  const a = s.attenuation;
+  $("#attenuation-fields").hidden = !s.model.attenuates;
+  for (const input of document.querySelectorAll("[data-band]")) {
+    const i = Number(input.dataset.band);
+    setValue(input, a.band?.[i]);
+    input.placeholder = a.default_band ? figures(a.default_band[i]) : "";
+  }
+  $("#reference-frequency").placeholder = a.default_reference != null ? figures(a.default_reference) : "";
+  writeText(
+    $("#attenuation-default"),
+    a.default_band
+      ? `Empty: Q held over ${figures(a.default_band[0])}–${figures(a.default_band[1])} Hz, the two decades up to the sources' highest frequency, and the speeds given at ${figures(a.default_reference)} Hz, their dominant frequency.`
+      : "Empty: from the sources' frequencies, once there is a source.",
+  );
+}
+
+/// `v` to three figures, as few digits as say it: 0.3, 67.7, 156.
+const figures = (v) => String(Number(v.toPrecision(3)));
 
 /// The value of source `src` that `input` shows (its data-source, and data-index in an array).
 function sourceValue(src, input) {
@@ -571,9 +627,10 @@ function showMechanism(src, flat) {
 }
 
 /// Table rows of number inputs, one per entry, with a remove button where `removable(i)`
-/// gives the path to remove. `cells(entry, i)` gives each input's [path, value, index, kind]:
-/// with an index, the path is an array's, of which the input is that element; a kind
-/// "count" takes whole numbers from 1. Rows
+/// gives the path to remove. `cells(entry, i)` gives each input's [path, value, index, kind,
+/// placeholder]: with an index, the path is an array's, of which the input is that element;
+/// a kind "count" takes whole numbers from 1, and a kind "q" (a quality factor) may be
+/// emptied, which removes its key. Rows
 /// that are already there are updated in place, so the input being typed in, and the focus,
 /// stay put: an edit rewrites the text, which fills the form again. Every input is named for
 /// its row and column ("Layer 2, vp (m/s)", `what` and `columns`) and every remove button
@@ -592,8 +649,11 @@ function fillRows(table, entries, cells, removable, { what, columns }) {
     tr.querySelectorAll("input").forEach((input, c) => {
       setValue(input, row.cells[c][1]);
       input.setAttribute("aria-label", `${what} ${i + 1}, ${columns[c]}`);
-      // A count is a whole number, 1 at least (config.rs's ReceiversConfig::positions).
+      // A count is a whole number, 1 at least (config.rs's ReceiversConfig::positions); a
+      // quality factor is 5 or more (model.rs), else the plan says why.
       if (row.cells[c][3] === "count") Object.assign(input, { min: 1, step: 1 });
+      if (row.cells[c][3] === "q") input.min = 5;
+      input.placeholder = row.cells[c][4] ?? "";
     });
     const remove = tr.querySelector("button");
     remove.disabled = !row.remove;
@@ -610,6 +670,8 @@ function tableRow(n) {
       const { entry, cells } = tr.row;
       const [path, was, index, kind] = cells[c];
       const value = number(input);
+      // An empty quality factor loses nothing: its key goes.
+      if (kind === "q" && value === null) return apply([{ path, value: null }]);
       // Refused, the field shows what is written again: fill() leaves the focused one alone.
       if (value === null || (kind === "count" && !(Number.isInteger(value) && value >= 1))) {
         input.value = was ?? "";

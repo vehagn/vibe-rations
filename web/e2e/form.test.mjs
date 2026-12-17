@@ -4,8 +4,8 @@
 // accuracy badge says in words how well the grid samples the waves, as the Plan tab does
 // (accuracy.js); the Courant fraction's default is said whole; a source's mechanism is chosen,
 // sized and set up through the form, and the receivers' lines and points and the snapshots
-// edited, added and removed; and under a finger the Settings and FWI tabs' targets are 44 px
-// at least (WCAG 2.5.5).
+// edited, added and removed, and the layers' and spheres' quality factors and the attenuation
+// set; and under a finger the Settings and FWI tabs' targets are 44 px at least (WCAG 2.5.5).
 
 import assert from "node:assert/strict";
 import { after, before, test } from "node:test";
@@ -71,8 +71,8 @@ const rowNames = (page, table) =>
     })),
   );
 
-const LAYER = ["top (m)", "vp (m/s)", "vs (m/s)", "ρ (kg/m³)"];
-const SPHERE = ["centre x (m)", "centre y (m)", "centre z (m)", "radius (m)", "vp (m/s)", "vs (m/s)", "ρ (kg/m³)"];
+const LAYER = ["top (m)", "vp (m/s)", "vs (m/s)", "ρ (kg/m³)", "qp", "qs"];
+const SPHERE = ["centre x (m)", "centre y (m)", "centre z (m)", "radius (m)", "vp (m/s)", "vs (m/s)", "ρ (kg/m³)", "qp", "qs"];
 const LINE = ["from x (m)", "from y (m)", "from z (m)", "to x (m)", "to y (m)", "to z (m)", "count"];
 const POINT = ["x (m)", "y (m)", "z (m)"];
 
@@ -478,6 +478,76 @@ test("the results' directory, the side layers' damping, the slope and the interf
   }),
 );
 
+test("the quality factors and the attenuation are edited through the form, and set up so; the FWI tab refuses such a model, as it did", SLOW, () =>
+  withPage("attenuation", { query: "?example=explosion-2d", expectError: true }, async (page) => {
+    await lib.waitReady(page);
+    await page.click("#tab-settings");
+    const control = (role, name) => page.getByRole(role, { name, exact: true });
+    const text = () => page.inputValue("#editor");
+    const layer = async () => /^\[\[model\.layer\]\]\n((?:\w.*\n)+)/m.exec(await text())[1];
+    const placeholder = (name) => page.getAttribute(`[aria-label="${name}"]`, "placeholder");
+    // Nothing lost: the quality factors empty, infinite, and the attenuation's fields aside.
+    assert.equal(await control("spinbutton", "Layer 1, qs").inputValue(), "");
+    assert.deepEqual([await placeholder("Layer 1, qp"), await placeholder("Layer 1, qs")], ["∞", "∞"]);
+    assert.ok(await page.locator("#attenuation-fields").isHidden());
+    // A qs: the layer attenuates; an empty qp shows what it takes, 3/4 (vp/vs)² qs, 67.66,
+    // cut to the whole number a qp may be, and the attenuation's fields what a band and a
+    // reference frequency left out take.
+    await edit(page, '[aria-label="Layer 1, qs"]', "30");
+    assert.equal(await layer(), "top = 0.0\nvp = 3000.0\nvs = 1730.0\nrho = 2400.0\nqs = 30.0\n");
+    assert.equal(await placeholder("Layer 1, qp"), "67");
+    await page.waitForSelector("#attenuation-fields:not([hidden])");
+    assert.equal(await control("combobox", "Relaxation mechanisms").inputValue(), "3");
+    const defaults = ["Band of constant Q from (Hz)", "Band of constant Q to (Hz)", "Speeds given at (Hz)"];
+    assert.deepEqual(await Promise.all(defaults.map((name) => control("spinbutton", name).getAttribute("placeholder"))), ["0.3", "30", "12"]);
+    const said = "Empty: Q held over 0.3–30 Hz, the two decades up to the sources' highest frequency, and the speeds given at 12 Hz, their dominant frequency.";
+    assert.equal(await page.textContent("#attenuation-default"), said);
+    assert.ok((await told(page, "#reference-frequency")).description.startsWith(`${said} The frequency`));
+    // A qp, and [attenuation] after [boundary], before the model; one end of the band alone
+    // waits for the other.
+    await edit(page, '[aria-label="Layer 1, qp"]', "60");
+    await control("combobox", "Relaxation mechanisms").selectOption("4");
+    await lib.waitUntil(page, "the mechanisms", () => /^mechanisms = 4$/m.test(document.querySelector("#editor").value));
+    await control("spinbutton", "Band of constant Q from (Hz)").fill("0.5");
+    await control("spinbutton", "Band of constant Q from (Hz)").press("Tab");
+    assert.doesNotMatch(await text(), /^band =/m);
+    await edit(page, '[aria-label="Band of constant Q to (Hz)"]', "50");
+    await edit(page, "#reference-frequency", "10");
+    assert.match(await text(), /\nfree_surface = true\n\n\[attenuation\]\nmechanisms = 4\nband = \[0\.5, 50\.0\]\nreference_frequency = 10\.0\n\n\[\[model\.layer\]\]\n/);
+    assert.equal(await layer(), "top = 0.0\nvp = 3000.0\nvs = 1730.0\nrho = 2400.0\nqs = 30.0\nqp = 60.0\n");
+    // Emptied, the reference frequency is the default again.
+    await edit(page, "#reference-frequency", "");
+    assert.doesNotMatch(await text(), /reference_frequency/);
+    assert.equal(await control("spinbutton", "Speeds given at (Hz)").getAttribute("placeholder"), "12");
+    // A sphere takes the rock's quality factors.
+    await page.click("#sphere-add");
+    await lib.waitUntil(page, "a sphere", () => document.querySelectorAll("#spheres tbody tr").length === 1);
+    assert.match(await text(), /\[\[model\.sphere\]\]\n(?:\w.*\n)*rho = 2400\.0\nqp = 60\.0\nqs = 30\.0\n/);
+    assert.equal(await control("spinbutton", "Sphere 1, qp").inputValue(), "60");
+    // Set up so; and the FWI tab takes it as it did: Gradient starts, and stops at the refusal.
+    let mark = await lib.statusMark(page);
+    await page.click("#apply");
+    await lib.waitStatus(page, "Ready to run", { since: mark });
+    await page.click("#tab-fwi");
+    await page.waitForSelector("#fwi-memory:not([hidden])");
+    assert.ok(await page.isHidden("#fwi-instead"));
+    mark = await lib.statusMark(page);
+    await page.click("#fwi-gradient");
+    await lib.waitStatus(page, "Inversion stopped", { since: mark, error: true });
+    assert.deepEqual(await lib.shownErrors(page), ["The inversion stopped: the model attenuates (qp, qs), which an inversion doesn't take yet"]);
+    // Emptied, nothing is lost: the attenuation's fields step aside, what [attenuation] holds
+    // kept, and the run sets up.
+    await page.click("#tab-settings");
+    for (const name of ["Layer 1, qp", "Layer 1, qs", "Sphere 1, qp", "Sphere 1, qs"]) await edit(page, `[aria-label="${name}"]`, "");
+    assert.doesNotMatch(await text(), /^q[ps] =/m);
+    await page.waitForSelector("#attenuation-fields", { state: "hidden" });
+    assert.match(await text(), /^mechanisms = 4\nband = \[0\.5, 50\.0\]$/m);
+    mark = await lib.statusMark(page);
+    await page.click("#apply");
+    await lib.waitStatus(page, "Ready to run", { since: mark, error: true });
+  }),
+);
+
 /// The ratio of two colours' contrast, as WCAG 2.2 defines it.
 function contrast(a, b) {
   const luminance = (c) => {
@@ -576,6 +646,9 @@ test("under a finger the Settings and FWI tabs' targets are 44 px at least, and 
     await page.click("#layer-add");
     await page.click("#sphere-add");
     await lib.waitUntil(page, "a sphere", () => document.querySelectorAll("#spheres tbody tr").length === 1);
+    // With a quality factor, for the attenuation's fields.
+    await edit(page, '[aria-label="Layer 1, qs"]', "40");
+    await page.waitForSelector("#attenuation-fields:not([hidden])");
     // With a help open, and the FWI tab's bounds.
     await page.$$eval(".line:has(#duration) .help-button", (bs) => bs.forEach((b) => b.click()));
     for (const [tab, panel] of [
@@ -618,6 +691,8 @@ test("at 320 px under a finger the Settings and FWI tabs fit across", SLOW, () =
     await page.click("#layer-add");
     await page.click("#sphere-add");
     await lib.waitUntil(page, "a sphere", () => document.querySelectorAll("#spheres tbody tr").length === 1);
+    await edit(page, '[aria-label="Layer 1, qs"]', "40");
+    await page.waitForSelector("#attenuation-fields:not([hidden])");
     for (const tab of ["settings", "fwi"]) {
       await page.click(`#tab-${tab}`);
       // On the Settings tab, with each source mechanism's fields and every help open.

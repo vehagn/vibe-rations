@@ -183,7 +183,14 @@ The configuration's TOML is the whole story, and four tabs work on it:
   they record, their lines and points, and how many there are in all), the snapshots a run
   writes (each a card: field, plane, where along its normal, interval, PNG or `.npy`, and
   the PNGs' clip, empty for each snapshot's own), and the model's layers, how their
-  interfaces meet the nodes (band-limited or at the nodes), and spheres; a **2D** switch
+  interfaces meet the nodes (band-limited or at the nodes), and spheres, each with its
+  quality factors `qp` and `qs` (empty where nothing is lost that way; an empty `qp` shows
+  the $Q_p$ it runs at, $\tfrac34 (v_p/v_s)^2 Q_s$, the most a `qp` may be, cut to a whole
+  number), and, where the
+  model attenuates, `[attenuation]`'s relaxation mechanisms, band of constant $Q$ and the
+  frequency the speeds are given at, each empty for its default, which is said in numbers
+  under them (a model that attenuates runs forward only: the **FWI** tab's Gradient and
+  Invert stop at the refusal, as gradients and inversions do); a **2D** switch
   makes the run the $x$–$z$
   plane through the sources, with the time-dispersion transform off (a 2D trace's tail never
   ends: below, "2D runs"), and back (with the nodes across $y$ it had, or as many as the

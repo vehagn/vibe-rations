@@ -744,7 +744,9 @@ util.js's `writeText` only when their text changes; the status dot's pulse stops
   `POINT_COLUMNS` and a card's `::before` name in style.css that is in it (WCAG 2.5.3;
   form.test.mjs checks both). A cell `[path, value, index]` with an index edits that element
   of the array at `path` (a centre, a line's end, a point), and a fourth element `"count"`
-  takes whole numbers from 1 alone; a value refused shows the written one again.
+  takes whole numbers from 1 alone, `"q"` (a quality factor) may be emptied, which removes
+  its key; a fifth is the input's placeholder; a value refused shows the written one
+  again.
 - **Settings sections** (M7; AGENTS.md's Notes, "The Settings form reaches what the
   configuration holds"). A field that edits a part of the configuration the form didn't
   have needs: the value in `settings::settings`'s JSON (defaults filled in, as `Config`
@@ -769,8 +771,15 @@ util.js's `writeText` only when their text changes; the status dot's pulse stops
   true or false, a select its value, a number field its number (emptied, the written one
   comes back), a text field its text, and an empty text field removes the key, so the
   configuration's default holds (`output.dir`'s "out", which `settings` then fills in).
-  Fields that mean something only with another (`#sponge-field`, `#slope-field` with the
-  free surface; `#interfaces-field` without model files) are hidden in `fill`.
+  A number field with `data-optional` is removed when emptied too (the attenuation's
+  reference frequency). Fields that mean something only with another (`#sponge-field`,
+  `#slope-field` with the free surface; `#interfaces-field` without model files;
+  `#attenuation-fields` where the model attenuates, `settings`'s `model.attenuates`) are
+  hidden in `fill`. **Quality factors** are the layers' and spheres' `qp` and `qs` columns
+  (`qualities`); **`[attenuation]`** is `fillAttenuation`'s, its band's two inputs
+  (`data-band`) written together by `editBand`, its defaults (`settings`'s
+  `attenuation.default_band` and `default_reference`) shown as placeholders and in
+  `#attenuation-default`, which the fields are described by.
 - **The accuracy rule** (`web/www/accuracy.js`): the Plan tab's card (plan.js) and the
   Settings tab's badge (form.js's `showAccuracy`, from app.js's `state.plan` through the
   `planned` hook, called from `showPlanned` and each `refreshForm`) both call
@@ -1100,10 +1109,11 @@ util.js's `writeText` only when their text changes; the status dot's pulse stops
   the pictures stay in view as it scrolls (`.views.stays`, position sticky), set by app.js's
   `keepViews` while `#views` fits in the window; taller, they scroll, or their foot would
   only show at the page's end. **A sphere's row is a card where it can't fit**: the model's
-  fieldset is a container (`container-type: inline-size`), and under 440 px `#spheres`'s
-  rows become grids of four cells, each named by a `::before` (the names are style.css's,
-  by column: change them with the table's columns), the header kept for screen readers. A
-  table of five columns or fewer fits the sidebar as it is.
+  fieldset is a container (`container-type: inline-size`), and up to 600 px `#spheres`'s
+  and `#layers`'s rows become grids of four cells, each named by a `::before` (the names
+  are style.css's, by column: change them with the table's columns), the header kept for
+  screen readers; the receivers' lines and points so under 440 px. A table of five
+  columns or fewer fits the sidebar as it is.
 - **Axes' room:** `plot()` (plot.js) leaves as much room left of a picture as its y labels
   and title take, at least 48 px (`LEAST_LEFT`, so a paused run's play button stays off the
   picture) and at most `MARGIN.left`, which `fitHeight` assumes; so a picture's place on its

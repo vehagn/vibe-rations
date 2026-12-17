@@ -92,19 +92,61 @@ pub fn settings(text: &str) -> Result<Json> {
             "lines": c.receivers.lines,
             "points": c.receivers.points,
         },
+        // A quality factor left out is null, and so is inf (JSON has no infinity): either
+        // way nothing is lost through it.
         "model": {
             "files": c.model.files.is_some(),
+            "attenuates": c.model.attenuates(),
             "interfaces": c.model.interfaces,
             "layers": c.model.layers.iter().map(|l| json!({
-                "top": l.top, "vp": l.vp, "vs": l.vs, "rho": l.rho,
+                "top": l.top, "vp": l.vp, "vs": l.vs, "rho": l.rho, "qp": l.qp, "qs": l.qs,
             })).collect::<Vec<_>>(),
             "spheres": c.model.spheres.iter().map(|s| json!({
                 "center": s.center, "radius": s.radius, "vp": s.vp, "vs": s.vs, "rho": s.rho,
+                "qp": s.qp, "qs": s.qs,
             })).collect::<Vec<_>>(),
         },
+        "attenuation": attenuation_json(&c),
         "inversion": inversion,
         "inversion_defaults": inversion_json(&default_inversion()),
     }))
+}
+
+/// `[attenuation]`, with what a `band` and a `reference_frequency` left out take
+/// (`default_band`, `default_reference`: [`attenuation_defaults`]; null without them).
+fn attenuation_json(c: &Config) -> Json {
+    let a = &c.attenuation;
+    let defaults = attenuation_defaults(c);
+    json!({
+        "mechanisms": a.mechanisms,
+        "band": a.band,
+        "reference_frequency": a.reference_frequency,
+        "default_band": defaults.map(|(band, _)| band),
+        "default_reference": defaults.map(|(_, reference)| reference),
+    })
+}
+
+/// The band and the reference frequency of an `[attenuation]` that gives neither, as a run
+/// takes them (`simulation::mechanisms`, the crate's own): Q held over the two decades up to
+/// the sources' highest frequency, the model's speeds those at their dominant frequency.
+/// None without a source, or with a wavelet a run refuses.
+fn attenuation_defaults(c: &Config) -> Option<([f64; 2], f64)> {
+    let wavelets = c
+        .sources
+        .iter()
+        .map(|s| s.wavelet.wavelet())
+        .collect::<Result<Vec<_>>>()
+        .ok()
+        .filter(|w| !w.is_empty())?;
+    let highest = wavelets
+        .iter()
+        .map(|w| w.max_frequency())
+        .fold(0.0, f64::max);
+    let dominant = wavelets
+        .iter()
+        .map(|w| w.dominant_frequency())
+        .fold(0.0, f64::max);
+    Some(([highest / 100.0, highest], dominant))
 }
 
 /// The `[[snapshot]]`s, as the form and the page's first picture take them: `field`, `plane`
@@ -515,7 +557,7 @@ fn section_position(root: &dyn TableLike, key: &str) -> Option<isize> {
 }
 
 /// The order keys are written in, as the examples have them; others follow, alphabetically.
-const KEY_ORDER: [&str; 35] = [
+const KEY_ORDER: [&str; 37] = [
     "top",
     "center",
     "radius",
@@ -526,6 +568,8 @@ const KEY_ORDER: [&str; 35] = [
     "vp",
     "vs",
     "rho",
+    "qp",
+    "qs",
     "explosion",
     "moment",
     "double_couple",
@@ -4760,6 +4804,197 @@ dir = "out/test"
                 "{name}"
             );
         }
+    }
+
+    /// The keys a quality factor's or `[attenuation]`'s edit sets, whose lines' comments go
+    /// when they are removed.
+    const LOSS_KEYS: [&str; 5] = ["qp", "qs", "mechanisms", "band", "reference_frequency"];
+
+    /// The layers' and spheres' quality factors and `[attenuation]`, set as the form sets them
+    /// in every example with layers or spheres, then removed: read back each gives what was
+    /// set, the comments stay (but those on a removed key's line), `Config` parses, the model
+    /// attenuates and then doesn't, and a new `[attenuation]` goes before the model, as the
+    /// examples have it.
+    #[test]
+    fn edits_the_quality_factors_and_the_attenuation() {
+        let headers = |text: &str| -> Vec<String> {
+            text.lines()
+                .filter(|l| l.starts_with('['))
+                .map(|l| l[..l.find('#').unwrap_or(l.len())].trim().to_string())
+                .collect()
+        };
+        let mut edited = 0;
+        for (name, text) in all_examples() {
+            let c = Config::from_toml(&text).unwrap();
+            let counts = [
+                ("layer", c.model.layers.len()),
+                ("sphere", c.model.spheres.len()),
+            ];
+            if counts.iter().all(|(_, n)| *n == 0) {
+                continue;
+            }
+            let mut edits = vec![];
+            for (what, n) in counts {
+                for i in 0..n {
+                    edits.push(json!({ "path": format!("model.{what}.{i}.qs"), "value": 40.0 }));
+                    edits.push(json!({ "path": format!("model.{what}.{i}.qp"), "value": 90.0 }));
+                }
+            }
+            edits.extend([
+                json!({ "path": "attenuation.mechanisms", "value": 4 }),
+                json!({ "path": "attenuation.band", "value": [0.2, 20.0] }),
+                json!({ "path": "attenuation.reference_frequency", "value": 2.5 }),
+            ]);
+            let out = edit(&text, &Json::Array(edits.clone()))
+                .unwrap_or_else(|e| panic!("{name}: {e:#}"));
+            for comment in comments(&text) {
+                assert!(out.contains(comment), "{name}: lost {comment:?}\n{out}");
+            }
+            let s = settings(&out).unwrap_or_else(|e| panic!("{name}: {e:#}\n{out}"));
+            assert_eq!(s["model"]["attenuates"], true, "{name}");
+            for what in ["layers", "spheres"] {
+                for m in s["model"][what].as_array().unwrap() {
+                    assert_eq!([&m["qp"], &m["qs"]], [&json!(90.0), &json!(40.0)], "{name}");
+                }
+            }
+            let a = &s["attenuation"];
+            assert_eq!(
+                [&a["mechanisms"], &a["band"], &a["reference_frequency"]],
+                [&json!(4), &json!([0.2, 20.0]), &json!(2.5)],
+                "{name}"
+            );
+            // After the grid, the time, the scheme and the boundary, before the rest.
+            let h = headers(&out);
+            let at = h.iter().position(|h| h == "[attenuation]").unwrap();
+            assert!(
+                h[..at]
+                    .iter()
+                    .all(|h| ["[grid]", "[time]", "[scheme]", "[boundary]"].contains(&h.as_str())),
+                "{name}: {h:?}"
+            );
+            assert!(h[at + 1].starts_with("[model") || h[at + 1].starts_with("[[model"));
+            let defaults: Vec<Json> = edits
+                .iter()
+                .map(|e| json!({ "path": e["path"], "value": null }))
+                .collect();
+            let back = edit(&out, &Json::Array(defaults)).unwrap();
+            let s = settings(&back).unwrap_or_else(|e| panic!("{name}: {e:#}\n{back}"));
+            assert_eq!(s["model"]["attenuates"], false, "{name}");
+            for what in ["layers", "spheres"] {
+                for m in s["model"][what].as_array().unwrap() {
+                    assert_eq!([&m["qp"], &m["qs"]], [&Json::Null, &Json::Null], "{name}");
+                }
+            }
+            let a = &s["attenuation"];
+            assert_eq!(
+                [&a["mechanisms"], &a["band"], &a["reference_frequency"]],
+                [&json!(3), &Json::Null, &Json::Null],
+                "{name}"
+            );
+            for line in text.lines() {
+                let removed = LOSS_KEYS.iter().any(|k| {
+                    line.trim_start()
+                        .strip_prefix(k)
+                        .is_some_and(|rest| rest.trim_start().starts_with('='))
+                });
+                if let Some(i) = line.find('#').filter(|_| !removed) {
+                    assert!(
+                        back.contains(&line[i..]),
+                        "{name}: lost {:?}\n{back}",
+                        &line[i..]
+                    );
+                }
+            }
+            edited += 1;
+        }
+        assert!(edited >= 7, "only {edited} examples with layers or spheres");
+    }
+
+    /// What the form shows for a band and a reference frequency left out is what a run takes
+    /// (the plan's, which `simulation::mechanisms` makes), in every example with layers, given
+    /// a qs; and nothing without a source.
+    #[test]
+    fn the_attenuations_defaults_are_a_runs() {
+        let mut compared = 0;
+        for (name, text) in all_examples() {
+            let c = Config::from_toml(&text).unwrap();
+            if c.model.layers.is_empty() {
+                continue;
+            }
+            // A qs alone, so that P waves lose what their shear part does (LOH.3's own qp would
+            // be more than that allows).
+            let mut edits: Vec<Json> = (0..c.model.layers.len())
+                .flat_map(|i| {
+                    [
+                        json!({ "path": format!("model.layer.{i}.qs"), "value": 40.0 }),
+                        json!({ "path": format!("model.layer.{i}.qp"), "value": null }),
+                    ]
+                })
+                .collect();
+            edits.push(json!({ "path": "attenuation.band", "value": null }));
+            edits.push(json!({ "path": "attenuation.reference_frequency", "value": null }));
+            let lossy = edit(&text, &Json::Array(edits)).unwrap();
+            let s = settings(&lossy).unwrap();
+            let plan = planned(&lossy);
+            let a = plan
+                .attenuation
+                .unwrap_or_else(|| panic!("{name}: no attenuation planned"));
+            assert_eq!(s["attenuation"]["default_band"], json!(a.band), "{name}");
+            assert_eq!(
+                s["attenuation"]["default_reference"],
+                json!(a.reference_frequency),
+                "{name}"
+            );
+            compared += 1;
+        }
+        assert!(compared >= 6, "only {compared} examples with layers");
+        let s = settings(&edited(json!([{ "path": "source.0", "value": null }]))).unwrap();
+        assert_eq!(s["attenuation"]["default_band"], Json::Null);
+        assert_eq!(s["attenuation"]["default_reference"], Json::Null);
+    }
+
+    /// LOH.3's quality factors and `[attenuation]` read as the form shows them, with what is
+    /// left out; inf, which JSON can't say, reads as null, as nothing left out loses nothing
+    /// either; and a new layer's quality factors follow its density, as the examples have them.
+    #[test]
+    fn reads_and_writes_the_quality_factors() {
+        let examples: std::collections::HashMap<_, _> = all_examples().into_iter().collect();
+        let s = settings(&examples["loh3.toml"]).unwrap();
+        assert_eq!(s["model"]["attenuates"], true);
+        assert_eq!(
+            [
+                &s["model"]["layers"][1]["qp"],
+                &s["model"]["layers"][1]["qs"]
+            ],
+            [&json!(155.9), &json!(69.3)]
+        );
+        assert_eq!(s["attenuation"]["mechanisms"], 3);
+        assert_eq!(s["attenuation"]["band"], json!([0.15, 15.0]));
+        assert_eq!(s["attenuation"]["reference_frequency"], 2.5);
+        // LOH.3's Gaussian of 3.751318 Hz: Q held up to 2.5 times it, its speeds at it.
+        assert_eq!(s["attenuation"]["default_reference"], 3.751318);
+        assert_eq!(s["attenuation"]["default_band"][1], 2.5 * 3.751318);
+        let s = settings(CONFIG).unwrap();
+        assert_eq!(s["model"]["attenuates"], false);
+        assert_eq!(s["model"]["layers"][0]["qp"], Json::Null);
+        assert_eq!(s["attenuation"]["default_band"], json!([0.3, 30.0]));
+        assert_eq!(s["attenuation"]["default_reference"], 12.0);
+        let s = settings(&CONFIG.replace("rho = 2100.0", "rho = 2100.0\nqs = inf")).unwrap();
+        assert_eq!(s["model"]["layers"][0]["qs"], Json::Null);
+        assert_eq!(s["model"]["attenuates"], true);
+        let layer = json!({ "top": 100.0, "vp": 3000.0, "vs": 1700.0, "rho": 2300.0, "qp": 80.0, "qs": 40.0 });
+        let text = edited(json!([{ "path": "model.layer.1", "value": layer }]));
+        assert!(
+            text.contains(
+                "[[model.layer]]\ntop = 100.0\nvp = 3000.0\nvs = 1700.0\nrho = 2300.0\nqp = 80.0\nqs = 40.0\n"
+            ),
+            "{text}"
+        );
+        let c = Config::from_toml(&text).unwrap();
+        assert_eq!(
+            (c.model.layers[1].qp, c.model.layers[1].qs),
+            (Some(80.0), Some(40.0))
+        );
     }
 
     /// The snapshots as the form edits them, in every example: one added after those there,

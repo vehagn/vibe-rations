@@ -479,10 +479,10 @@
 
             <fieldset id="model-fields">
               <legend>Model</legend>
-              <div class="group" id="layers-field" data-help="Horizontal layers from the top down, each from its top (a depth, the first's at 0 or above) to the next one's, with its P and S speeds and its density; Add a layer puts a faster one halfway from the last one's top to the bottom.">
+              <div class="group" id="layers-field" data-help="Horizontal layers from the top down, each from its top (a depth, the first's at 0 or above) to the next one's, with its P and S speeds, its density and its quality factors qp and qs, which make it attenuate (empty: nothing lost that way), its speeds then those at the frequency under Attenuation. Without qs shear loses nothing; without qp the bulk modulus loses nothing, so P waves lose only what their shear part does, as at qp = 3/4 (vp/vs)² qs, which an empty qp shows and a qp may not pass. A quality factor is 5 or more. A model that attenuates runs forward only: gradients and inversions, the FWI tab's too, refuse it. Add a layer puts a faster one halfway from the last one's top to the bottom, with the last one's quality factors.">
                 <span class="name" id="layers-name">Layers</span>
                 <table class="rows" id="layers" aria-labelledby="layers-name">
-                  <thead><tr><th>top (m)</th><th>vp (m/s)</th><th>vs (m/s)</th><th>ρ (kg/m³)</th><th><span class="unseen">Remove</span></th></tr></thead>
+                  <thead><tr><th>top (m)</th><th>vp (m/s)</th><th>vs (m/s)</th><th>ρ (kg/m³)</th><th>qp</th><th>qs</th><th><span class="unseen">Remove</span></th></tr></thead>
                   <tbody></tbody>
                 </table>
                 <button id="layer-add">Add a layer</button>
@@ -494,15 +494,39 @@
                   <option value="nodes">At the nodes</option>
                 </select>
               </div>
-              <div class="group" id="spheres-field" data-help="Balls of other rock over the layers (discs in the x–z plane in 2D), each its centre and radius with its P and S speeds and its density; Add a sphere puts one in the middle of the grid, a tenth faster than the rock there.">
+              <div class="group" id="spheres-field" data-help="Balls of other rock over the layers (discs in the x–z plane in 2D), each its centre and radius with its P and S speeds, its density and its quality factors, as a layer's (empty: nothing lost that way); Add a sphere puts one in the middle of the grid, a tenth faster than the rock there, with that rock's quality factors.">
                 <span class="name" id="spheres-name">Spheres</span>
                 <table class="rows" id="spheres" aria-labelledby="spheres-name">
-                  <thead><tr><th>x</th><th>y</th><th>z</th><th>r</th><th>vp</th><th>vs</th><th>ρ</th><th><span class="unseen">Remove</span></th></tr></thead>
+                  <thead><tr><th>x</th><th>y</th><th>z</th><th>r</th><th>vp</th><th>vs</th><th>ρ</th><th>qp</th><th>qs</th><th><span class="unseen">Remove</span></th></tr></thead>
                   <tbody></tbody>
                 </table>
                 <button id="sphere-add">Add a sphere</button>
               </div>
               <p id="model-files" class="hint" hidden>The model comes from files, which the page can't edit.</p>
+            </fieldset>
+
+            <!-- Shown where the model attenuates alone (form.js's fill): a model without qp
+                 or qs ignores [attenuation] (config.rs). -->
+            <fieldset id="attenuation-fields" hidden>
+              <legend>Attenuation</legend>
+              <div class="line" data-help="How many relaxation mechanisms at every node hold Q nearly constant over the band below, 1 to 5 (default 3): three keep it within 5% over two decades of frequency and 2.4% over one, and each costs six arrays the size of the grid, so three take about twice an elastic run's memory and up to twice its time. Too many for the band are refused: their frequencies would be closer than about 3.2 times apart, and one would amplify the waves.">
+                <label class="name" for="mechanisms">Relaxation mechanisms</label>
+                <select id="mechanisms" data-path="attenuation.mechanisms" data-type="int">
+                  <option>1</option><option>2</option><option>3</option><option>4</option><option>5</option>
+                </select>
+              </div>
+              <div class="group" id="band-field" role="group" aria-labelledby="band-name" data-help="The frequencies Q is held nearly constant between, both or neither (empty: the two decades up to the sources' highest frequency, 2.5 times a wavelet's frequency, as said below). The mechanisms' frequencies are spread over it, its ends included, so a wider band holds Q less closely with as many, and one too narrow for them is refused: its ends must be about 10 times apart for three, 105 for five. LOH.3 holds Q over 0.15–15 Hz, as SW4 runs the test.">
+                <span class="name" id="band-name">Band of constant Q (Hz)</span>
+                <div class="grid2">
+                  <label>from <input type="number" min="0" step="any" data-band="0" aria-label="Band of constant Q from (Hz)" aria-describedby="attenuation-default"></label>
+                  <label>to <input type="number" min="0" step="any" data-band="1" aria-label="Band of constant Q to (Hz)" aria-describedby="attenuation-default"></label>
+                </div>
+              </div>
+              <div class="line" data-help="The frequency the layers' and spheres' vp and vs are those of: where waves attenuate, lower frequencies run slower and higher ones faster, so a model's speeds belong to a frequency (empty: the sources' dominant frequency, as said below). The time step follows the fastest, a few percent faster than vp, so a run that attenuates steps a little shorter than the same model without. LOH.3's speeds are those at 2.5 Hz.">
+                <label class="name" for="reference-frequency">Speeds given at (Hz)</label>
+                <input id="reference-frequency" type="number" min="0" step="any" data-path="attenuation.reference_frequency" data-optional aria-describedby="attenuation-default">
+              </div>
+              <p id="attenuation-default" class="hint"></p>
             </fieldset>
           </section>
 
