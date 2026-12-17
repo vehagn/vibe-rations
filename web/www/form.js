@@ -14,6 +14,8 @@ import { $, el, formatLength, writeText } from "./util.js";
 /// input's (WCAG 2.5.3, Label in Name), so a voice user can say what they see.
 const LAYER_COLUMNS = ["top (m)", "vp (m/s)", "vs (m/s)", "ρ (kg/m³)"];
 const SPHERE_COLUMNS = ["centre x (m)", "centre y (m)", "centre z (m)", "radius (m)", "vp (m/s)", "vs (m/s)", "ρ (kg/m³)"];
+const LINE_COLUMNS = ["from x (m)", "from y (m)", "from z (m)", "to x (m)", "to y (m)", "to z (m)", "count"];
+const POINT_COLUMNS = ["x (m)", "y (m)", "z (m)"];
 
 /// What a source's size is, by its wavelet, as config.rs's SourceConfig says: the wavelet is
 /// the moment rate of a moment source (an explosion, a double couple, a moment tensor) and
@@ -101,6 +103,8 @@ export function initForm(h) {
   $("#two-d").addEventListener("change", (e) => switchDimensions(e.target.checked));
   $("#layer-add").addEventListener("click", addLayer);
   $("#sphere-add").addEventListener("click", addSphere);
+  $("#line-add").addEventListener("click", addLine);
+  $("#point-add").addEventListener("click", addPoint);
   // Disabled until there is a configuration to show: an edit needs one to write into.
   refreshForm(hooks.text());
 }
@@ -312,6 +316,30 @@ function addSphere() {
   ]);
 }
 
+/// A line of receivers along x on the surface, one per node between the side layers, as
+/// the examples have theirs, through the middle across y (y = 0 in 2D).
+function addLine() {
+  const { points, spacing } = current.grid;
+  const pml = current.boundary.pml_width;
+  let [from, to, count] = [pml * spacing[0], (points[0] - 1 - pml) * spacing[0], points[0] - 2 * pml];
+  // A grid with no node between its side layers: one receiver in the middle.
+  if (count < 1) [from, to, count] = [middle(0), middle(0), 1];
+  const [y, z] = [middle(1), surface()];
+  apply([{ path: `receivers.line.${current.receivers.lines.length}`, value: { from: [round(from), y, z], to: [round(to), y, z], count } }]);
+}
+
+/// A receiver above the middle of the grid, on the surface.
+function addPoint() {
+  apply([{ path: `receivers.point.${current.receivers.points.length}`, value: { position: [middle(0), middle(1), surface()] } }]);
+}
+
+/// The middle of the grid along axis `a`.
+const middle = (a) => round(((current.grid.points[a] - 1) * current.grid.spacing[a]) / 2);
+
+/// The depth of the surface, z = 0, or without a free surface the first node under the
+/// absorbing layer at the top, which would damp what a receiver in it reads.
+const surface = () => (current.boundary.free_surface ? 0 : round(current.boundary.pml_width * current.grid.spacing[2]));
+
 const round = (v) => Math.round(v * 10) / 10;
 
 /// Puts the settings into the controls.
@@ -360,8 +388,29 @@ function fill() {
   // Receivers.
   for (const box of document.querySelectorAll("#components input")) box.checked = s.receivers.components.includes(box.value);
   const r = s.receivers;
-  $("#receiver-count").textContent =
-    `${r.count} receiver(s): ${r.lines} line(s), ${r.points} point(s), set in the configuration.`;
+  // The last line or point stays: a run without receivers records no traces.
+  const last = r.lines.length + r.points.length < 2;
+  fillRows(
+    "#receiver-lines",
+    r.lines,
+    (l, i) => [
+      ...l.from.map((v, a) => [`receivers.line.${i}.from`, v, a]),
+      ...l.to.map((v, a) => [`receivers.line.${i}.to`, v, a]),
+      [`receivers.line.${i}.count`, l.count, undefined, "count"],
+    ],
+    (i) => (last ? null : `receivers.line.${i}`),
+    { what: "Line", columns: LINE_COLUMNS },
+  );
+  $("#receiver-lines").hidden = !r.lines.length;
+  fillRows(
+    "#receiver-points",
+    r.points,
+    (p, i) => p.position.map((v, a) => [`receivers.point.${i}.position`, v, a]),
+    (i) => (last ? null : `receivers.point.${i}`),
+    { what: "Point", columns: POINT_COLUMNS },
+  );
+  $("#receiver-points").hidden = !r.points.length;
+  writeText($("#receiver-count"), `${r.count} receiver${r.count === 1 ? "" : "s"} in all.`);
 
   // The model.
   $("#model-files").hidden = !s.model.files;
@@ -439,7 +488,9 @@ function showMechanism(src, flat) {
 }
 
 /// Table rows of number inputs, one per entry, with a remove button where `removable(i)`
-/// gives the path to remove. `cells(entry, i)` gives each input's [path, value, index]. Rows
+/// gives the path to remove. `cells(entry, i)` gives each input's [path, value, index, kind]:
+/// with an index, the path is an array's, of which the input is that element; a kind
+/// "count" takes whole numbers from 1. Rows
 /// that are already there are updated in place, so the input being typed in, and the focus,
 /// stay put: an edit rewrites the text, which fills the form again. Every input is named for
 /// its row and column ("Layer 2, vp (m/s)", `what` and `columns`) and every remove button
@@ -458,6 +509,8 @@ function fillRows(table, entries, cells, removable, { what, columns }) {
     tr.querySelectorAll("input").forEach((input, c) => {
       setValue(input, row.cells[c][1]);
       input.setAttribute("aria-label", `${what} ${i + 1}, ${columns[c]}`);
+      // A count is a whole number, 1 at least (config.rs's ReceiversConfig::positions).
+      if (row.cells[c][3] === "count") Object.assign(input, { min: 1, step: 1 });
     });
     const remove = tr.querySelector("button");
     remove.disabled = !row.remove;
@@ -472,14 +525,18 @@ function tableRow(n) {
     const input = el("input", { type: "number", step: "any" });
     input.addEventListener("change", () => {
       const { entry, cells } = tr.row;
-      const [path, , index] = cells[c];
+      const [path, was, index, kind] = cells[c];
       const value = number(input);
-      if (value === null) return fill();
+      // Refused, the field shows what is written again: fill() leaves the focused one alone.
+      if (value === null || (kind === "count" && !(Number.isInteger(value) && value >= 1))) {
+        input.value = was ?? "";
+        return;
+      }
       if (index === undefined) return apply([{ path, value }]);
-      // One coordinate of a sphere's centre.
-      const center = [...entry.center];
-      center[index] = value;
-      apply([{ path, value: center }]);
+      // One coordinate of a sphere's centre, a line's end or a point, the others as they are.
+      const array = [...entry[path.slice(path.lastIndexOf(".") + 1)]];
+      array[index] = value;
+      apply([{ path, value: array }]);
     });
     return el("td", {}, [input]);
   });

@@ -88,8 +88,8 @@ pub fn settings(text: &str) -> Result<Json> {
         "receivers": {
             "components": c.receivers.components.iter().map(|c| c.name()).collect::<Vec<_>>(),
             "count": receivers,
-            "lines": c.receivers.lines.len(),
-            "points": c.receivers.points.len(),
+            "lines": c.receivers.lines,
+            "points": c.receivers.points,
         },
         "model": {
             "files": c.model.files.is_some(),
@@ -461,10 +461,13 @@ fn set_element(t: &mut dyn TableLike, key: &str, index: usize, v: &Json) -> Resu
 }
 
 /// The order keys are written in, as the examples have them; others follow, alphabetically.
-const KEY_ORDER: [&str; 26] = [
+const KEY_ORDER: [&str; 29] = [
     "top",
     "center",
     "radius",
+    "from",
+    "to",
+    "count",
     "position",
     "vp",
     "vs",
@@ -4459,6 +4462,115 @@ dir = "out/test"
                 assert_eq!(read["position"], json!(s.position), "{name}");
             }
         }
+    }
+
+    /// The receivers' lines and points as the form reads and edits them, in every example
+    /// with receivers: a line's ends and count set, a point and a line added after those there
+    /// (before whatever table followed them), and the first removed; read back each gives
+    /// what was set, every comment stays (but a removed entry's own) and `Config` parses.
+    #[test]
+    fn edits_the_receivers_lines_and_points() {
+        let mut edited = 0;
+        for (name, text) in all_examples() {
+            let c = Config::from_toml(&text).unwrap();
+            let r = &c.receivers;
+            let (n, m) = (r.lines.len(), r.points.len());
+            if n + m == 0 {
+                continue;
+            }
+            let s = settings(&text).unwrap();
+            assert_eq!(s["receivers"]["lines"], json!(r.lines), "{name}");
+            assert_eq!(s["receivers"]["points"], json!(r.points), "{name}");
+            let edited_text = |edits: Json| {
+                let out = edit(&text, &edits).unwrap_or_else(|e| panic!("{name}: {e:#}"));
+                let c = Config::from_toml(&out).unwrap_or_else(|e| panic!("{name}: {e:#}\n{out}"));
+                (out, c)
+            };
+            let kept = |out: &str, what: &str| {
+                for comment in comments(&text) {
+                    assert!(
+                        out.contains(comment),
+                        "{name}: {what} lost {comment:?}\n{out}"
+                    );
+                }
+            };
+            if n > 0 {
+                let (out, c) = edited_text(json!([
+                    { "path": "receivers.line.0.from", "value": [10.0, 0.0, 5.0] },
+                    { "path": "receivers.line.0.to", "value": [20.5, 0.0, 5.0] },
+                    { "path": "receivers.line.0.count", "value": 3 },
+                ]));
+                kept(&out, "a line's ends and count");
+                let line = &c.receivers.lines[0];
+                assert_eq!(
+                    (line.from, line.to, line.count),
+                    ([10.0, 0.0, 5.0], [20.5, 0.0, 5.0], 3)
+                );
+                assert_eq!(
+                    settings(&out).unwrap()["receivers"]["lines"][0],
+                    json!({ "from": [10.0, 0.0, 5.0], "to": [20.5, 0.0, 5.0], "count": 3 }),
+                    "{name}"
+                );
+            }
+            let (out, c) = edited_text(json!([
+                { "path": format!("receivers.point.{m}"), "value": { "position": [1.0, 0.0, 2.5] } },
+                {
+                    "path": format!("receivers.line.{n}"),
+                    "value": { "count": 4, "to": [3.0, 0.0, 2.0], "from": [1.0, 0.0, 2.0] },
+                },
+            ]));
+            kept(&out, "a point and a line added");
+            assert_eq!(
+                (c.receivers.lines.len(), c.receivers.points.len()),
+                (n + 1, m + 1),
+                "{name}"
+            );
+            assert_eq!(c.receivers.points[m].position, [1.0, 0.0, 2.5], "{name}");
+            assert!(
+                out.contains(
+                    "[[receivers.line]]\nfrom = [1.0, 0.0, 2.0]\nto = [3.0, 0.0, 2.0]\ncount = 4\n"
+                ),
+                "{name}: the line isn't written from, to, count\n{out}"
+            );
+            assert_eq!(
+                settings(&out).unwrap()["receivers"]["count"],
+                json!(r.positions().unwrap().len() + 5),
+                "{name}"
+            );
+            // Before the table that came after the receivers, if any: the receivers' tables
+            // together, as they were.
+            let after = |t: &str| {
+                let last = t.rfind("[[receivers.").unwrap();
+                t[last..]
+                    .lines()
+                    .skip(1)
+                    .find(|l| l.starts_with('[') && !l.starts_with("[[receivers."))
+                    .map(str::to_string)
+            };
+            if let Some(header) = after(&text) {
+                assert_eq!(after(&out), Some(header.clone()), "{name}");
+                assert!(
+                    out.find("[[receivers.point]]").unwrap() < out.find(&header).unwrap(),
+                    "{name}"
+                );
+            }
+            // The first removed, if another stays.
+            if n + m > 1 {
+                let path = if n > 0 {
+                    "receivers.line.0"
+                } else {
+                    "receivers.point.0"
+                };
+                let (_, c) = edited_text(json!([{ "path": path, "value": null }]));
+                assert_eq!(
+                    c.receivers.lines.len() + c.receivers.points.len(),
+                    n + m - 1,
+                    "{name}"
+                );
+            }
+            edited += 1;
+        }
+        assert!(edited > 20, "only {edited} examples with receivers");
     }
 
     #[test]

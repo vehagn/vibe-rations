@@ -393,9 +393,9 @@
               </div>
             </fieldset>
 
-            <fieldset>
+            <fieldset id="receiver-fields">
               <legend>Receivers</legend>
-              <div class="group" role="group" aria-labelledby="components-name" data-help="What every receiver records, velocity along x, y or z or the pressure p (default vx, vy and vz); where the receivers are is set in the configuration.">
+              <div class="group" role="group" aria-labelledby="components-name" data-help="What every receiver records, velocity along x, y or z or the pressure p (default vx, vy and vz).">
                 <span class="name" id="components-name">Recorded</span>
                 <div class="checks" id="components">
                   <label><input type="checkbox" value="vx"> vx</label>
@@ -403,6 +403,23 @@
                   <label><input type="checkbox" value="vz"> vz</label>
                   <label><input type="checkbox" value="p"> p</label>
                 </div>
+              </div>
+              <!-- Where the receivers are (form.js's fillRows): a card each in the sidebar. -->
+              <div class="group" id="lines-field" data-help="Lines of receivers, each its count of them evenly spaced from its first (from) to its last (to), both included, in metres from the grid's first node, z down: anywhere on the grid, between nodes too, but one whose interpolation reaches into the absorbing layers reads damped values. Add a line puts one along x on the surface (without a free surface, on the first node under the layer at the top), one receiver per node between the side layers. The last line or point stays: a run without receivers records no traces.">
+                <span class="name" id="lines-name">Lines</span>
+                <table class="rows" id="receiver-lines" aria-labelledby="lines-name">
+                  <thead><tr><th>from x</th><th>from y</th><th>from z</th><th>to x</th><th>to y</th><th>to z</th><th>count</th><th><span class="unseen">Remove</span></th></tr></thead>
+                  <tbody></tbody>
+                </table>
+                <button id="line-add">Add a line</button>
+              </div>
+              <div class="group" id="points-field" data-help="Receivers one at a time, each where it is in metres from the grid's first node, z down. Add a point puts one above the middle of the grid on the surface (without a free surface, on the first node under the layer at the top).">
+                <span class="name" id="points-name">Points</span>
+                <table class="rows" id="receiver-points" aria-labelledby="points-name">
+                  <thead><tr><th>x</th><th>y</th><th>z</th><th><span class="unseen">Remove</span></th></tr></thead>
+                  <tbody></tbody>
+                </table>
+                <button id="point-add">Add a point</button>
               </div>
               <p id="receiver-count" class="hint"></p>
             </fieldset>

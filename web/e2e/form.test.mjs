@@ -3,8 +3,9 @@
 // spheres' rows are named for their row and column, and stay so as rows come and go; the
 // accuracy badge says in words how well the grid samples the waves, as the Plan tab does
 // (accuracy.js); the Courant fraction's default is said whole; a source's mechanism is chosen,
-// sized and set up through the form; and under a finger the Settings and FWI tabs' targets are
-// 44 px at least (WCAG 2.5.5).
+// sized and set up through the form, and the receivers' lines and points edited, added and
+// removed; and under a finger the Settings and FWI tabs' targets are 44 px at least (WCAG
+// 2.5.5).
 
 import assert from "node:assert/strict";
 import { after, before, test } from "node:test";
@@ -72,6 +73,8 @@ const rowNames = (page, table) =>
 
 const LAYER = ["top (m)", "vp (m/s)", "vs (m/s)", "ρ (kg/m³)"];
 const SPHERE = ["centre x (m)", "centre y (m)", "centre z (m)", "radius (m)", "vp (m/s)", "vs (m/s)", "ρ (kg/m³)"];
+const LINE = ["from x (m)", "from y (m)", "from z (m)", "to x (m)", "to y (m)", "to z (m)", "count"];
+const POINT = ["x (m)", "y (m)", "z (m)"];
 
 /// The names `what`'s rows should have, `n` of them.
 const expected = (what, columns, n) =>
@@ -91,6 +94,9 @@ test("every control of the Settings and FWI tabs has a name; the tables' rows ke
     await lib.waitUntil(page, "a third layer", () => document.querySelectorAll("#layers tbody tr").length === 3);
     await page.click("#sphere-add");
     await lib.waitUntil(page, "a sphere", () => document.querySelectorAll("#spheres tbody tr").length === 1);
+    // And a point beside the example's two lines.
+    await page.click("#point-add");
+    await lib.waitUntil(page, "a point", () => document.querySelectorAll("#receiver-points tbody tr").length === 1);
     assert.deepEqual(await unnamed(page, "#panel-settings"), [], "on the Settings tab");
     const layers = await rowNames(page, "#layers");
     assert.deepEqual(
@@ -102,9 +108,19 @@ test("every control of the Settings and FWI tabs has a name; the tables' rows ke
       spheres.map(({ inputs, remove }) => ({ inputs, remove })),
       expected("Sphere", SPHERE, 1),
     );
+    const lines = await rowNames(page, "#receiver-lines");
+    assert.deepEqual(
+      lines.map(({ inputs, remove }) => ({ inputs, remove })),
+      expected("Line", LINE, 2),
+    );
+    const points = await rowNames(page, "#receiver-points");
+    assert.deepEqual(
+      points.map(({ inputs, remove }) => ({ inputs, remove })),
+      expected("Point", POINT, 1),
+    );
     // In the sidebar each row is a card, each number under a name that is in its input's
     // (WCAG 2.5.3, Label in Name), so a voice user can say what they see.
-    for (const row of [...layers, ...spheres]) {
+    for (const row of [...layers, ...spheres, ...lines, ...points]) {
       row.inputs.forEach((name, c) => assert.ok(row.shown[c] && name.includes(row.shown[c]), `"${row.shown[c]}" is not in "${name}"`));
     }
     // The snapshot names them so too.
@@ -313,6 +329,55 @@ test("a source with two mechanisms or none, which a run refuses, says so, and ta
     const mark = await lib.statusMark(page);
     await page.click("#apply");
     await lib.waitStatus(page, "Ready to run", { since: mark });
+  }),
+);
+
+test("the receivers' lines and points are edited, added and removed through the form, and set up so", SLOW, () =>
+  withPage("receivers", { query: "?example=explosion-2d" }, async (page) => {
+    await lib.waitReady(page);
+    await page.click("#tab-settings");
+    const field = (name) => page.getByRole("spinbutton", { name, exact: true });
+    const text = () => page.inputValue("#editor");
+    assert.equal(await field("Line 1, from x (m)").inputValue(), "180");
+    assert.equal(await field("Line 1, count").inputValue(), "71");
+    assert.equal(await page.textContent("#receiver-count"), "71 receivers in all.");
+    assert.ok(await page.isHidden("#receiver-points"));
+    // The last line or point stays.
+    assert.ok(await page.getByRole("button", { name: "Remove line 1" }).isDisabled());
+    // A line's count and end, its comment kept; a count that isn't one is refused.
+    await edit(page, '#receiver-lines [aria-label="Line 1, count"]', "36");
+    assert.match(await text(), /^count = 36  # one per node between the absorbing layers$/m);
+    await edit(page, '#receiver-lines [aria-label="Line 1, to x (m)"]', "900");
+    assert.match(await text(), /^to = \[900\.0, 0\.0, 0\.0\]$/m);
+    const before = await text();
+    for (const refused of ["0", "2.5"]) {
+      await field("Line 1, count").fill(refused);
+      await field("Line 1, count").press("Tab");
+      assert.equal(await field("Line 1, count").inputValue(), "36");
+      assert.equal(await text(), before, `count = ${refused} was written`);
+    }
+    // A point above the middle on the free surface, after the line, before the snapshot.
+    await page.click("#point-add");
+    await lib.waitUntil(page, "a point", () => /\[\[receivers\.point\]\]/.test(document.querySelector("#editor").value));
+    assert.match(await text(), /count = 36 .*\n\n\[\[receivers\.point\]\]\nposition = \[600\.0, 0\.0, 0\.0\]\n\n# The whole x–z plane/);
+    assert.equal(await page.textContent("#receiver-count"), "37 receivers in all.");
+    await edit(page, '#receiver-points [aria-label="Point 1, z (m)"]', "120");
+    assert.match(await text(), /^position = \[600\.0, 0\.0, 120\.0\]$/m);
+    // A line along x on the surface, one per node between the side layers, as the example's
+    // own was; the first removed, its comment with it.
+    await page.click("#line-add");
+    await lib.waitUntil(page, "a second line", () => document.querySelectorAll("#receiver-lines tbody tr").length === 2);
+    assert.equal(await page.textContent("#receiver-count"), "108 receivers in all.");
+    await page.getByRole("button", { name: "Remove line 1" }).click();
+    await lib.waitUntil(page, "one line", () => document.querySelectorAll("#receiver-lines tbody tr").length === 1);
+    const lines = [...(await text()).matchAll(/^\[\[receivers\.line\]\]\n(.*\n.*\n.*)$/gm)].map((m) => m[1]);
+    assert.deepEqual(lines, ["from = [180.0, 0.0, 0.0]\nto = [1020.0, 0.0, 0.0]\ncount = 71"]);
+    assert.equal(await field("Line 1, count").inputValue(), "71");
+    assert.equal(await page.textContent("#receiver-count"), "72 receivers in all.");
+    const mark = await lib.statusMark(page);
+    await page.click("#apply");
+    await lib.waitStatus(page, "Ready to run", { since: mark });
+    assert.match(await page.textContent("#info"), /Receivers72 × /);
   }),
 );
 

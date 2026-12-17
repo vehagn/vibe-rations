@@ -1560,6 +1560,120 @@ table.rows button {
   }
 }
 
+/* The receivers' lines and points as cards too, in the sidebar and on a phone: a line's
+   ends a row each and its count under them, its remove button beside the count; a point's
+   three numbers and its button in a row, as a layer's. The names as for the model's. */
+#receiver-fields {
+  container-type: inline-size;
+}
+
+@container (max-width: 440px) {
+  #receiver-lines,
+  #receiver-lines tbody,
+  #receiver-points,
+  #receiver-points tbody {
+    display: block;
+  }
+
+  #receiver-lines thead,
+  #receiver-points thead {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+    white-space: nowrap;
+  }
+
+  #receiver-lines tr,
+  #receiver-points tr {
+    display: grid;
+    gap: 2px 4px;
+    padding: 4px 0 6px;
+  }
+
+  #receiver-lines tr {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+  }
+
+  #receiver-points tr {
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+  }
+
+  #receiver-lines tr + tr,
+  #receiver-points tr + tr {
+    border-top: 1px solid var(--line);
+  }
+
+  #receiver-lines td,
+  #receiver-lines td:last-child,
+  #receiver-points td,
+  #receiver-points td:last-child {
+    display: flex;
+    flex-direction: column;
+    justify-content: flex-end;
+    gap: 1px;
+    width: auto;
+    padding: 0;
+  }
+
+  #receiver-lines td::before,
+  #receiver-points td::before {
+    color: var(--muted);
+    font-size: 11px;
+  }
+
+  #receiver-lines td:nth-child(1)::before {
+    content: "from x (m)";
+  }
+
+  #receiver-lines td:nth-child(2)::before {
+    content: "from y (m)";
+  }
+
+  #receiver-lines td:nth-child(3)::before {
+    content: "from z (m)";
+  }
+
+  #receiver-lines td:nth-child(4)::before {
+    content: "to x (m)";
+  }
+
+  #receiver-lines td:nth-child(5)::before {
+    content: "to y (m)";
+  }
+
+  #receiver-lines td:nth-child(6)::before {
+    content: "to z (m)";
+  }
+
+  #receiver-lines td:nth-child(7)::before {
+    content: "count";
+  }
+
+  #receiver-lines td:last-child {
+    grid-column: 3;
+    align-items: flex-end;
+  }
+
+  #receiver-points td:nth-child(1)::before {
+    content: "x (m)";
+  }
+
+  #receiver-points td:nth-child(2)::before {
+    content: "y (m)";
+  }
+
+  #receiver-points td:nth-child(3)::before {
+    content: "z (m)";
+  }
+
+  #receiver-points td:last-child {
+    grid-column: 4;
+    align-items: flex-end;
+  }
+}
+
 /* Under a finger, the Settings and FWI tabs' targets are 44 px at least (WCAG 2.5.5, Target
    Size (Enhanced); 2.5.8's 24 is the floor): buttons, selects and fields, the ⓘ, the summaries
    and the labels of check boxes and radio buttons, which take a tap for them. */

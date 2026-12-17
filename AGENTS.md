@@ -392,7 +392,17 @@ doesn't show.
   (`renameHelp`). A number outside $10^{-4}$ to $10^{6}$ is written in exponent form, in the
   TOML and the field (`float`, Rust's `{:e}`, the shortest that reads back and valid TOML),
   so a size reads "1e10", not "10000000000.0", and one too long for its field ends in "…"
-  rather than looking shorter.
+  rather than looking shorter. (2) **The receivers' lines and points are cards** as the
+  layers are (`#receiver-lines`, `#receiver-points`, `LINE_COLUMNS`, `POINT_COLUMNS`): a
+  line's ends a row each and its count under them, so the cards keep the order the fields
+  are reached in. A new `[[receivers.line]]` or `[[receivers.point]]` goes after those there,
+  before the table that followed them, from, to and count in that order (`KEY_ORDER`). Add a
+  line puts one along $x$ on the surface, one receiver per node between the side layers, as
+  the examples' lines are (without a free surface, on the first node under the layer at the
+  top); it may repeat the example's own, which is still the likeliest start. The last line
+  or point can't be removed (a run without receivers records no traces), and a count that
+  isn't a whole number from 1 is refused in the field, as `positions` would refuse the
+  configuration and the form could no longer read it.
 
 - **The Settings form speaks plainly** (M7, the form's half, 2026-12-17; the `web-app`
   skill, "A field's help"). (1) **Every field has a name in words and an ⓘ help**

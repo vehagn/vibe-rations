@@ -141,7 +141,10 @@ solver…". Check:
   "Layer 2, vp (m/s)" and "Remove layer 2", renumbered when one above goes; each
   Mechanism shows its own fields, sized with the unit the wavelet gives (a Gaussian's
   "Final moment (N·m)"), and replaces the source's own in the TOML, the size kept (a
-  fault as its tensor, to seven figures); a source with two, or none, says so; on a phone
+  fault as its tensor, to seven figures); a source with two, or none, says so; the
+  receivers' lines and points are cards named "Line 1, from x (m)" and "Point 1, z (m)",
+  with the count in all under them, Add a line and Add a point write theirs after those
+  there, the last can't be removed and a count of 0 or 2.5 isn't written; on a phone
   (coarse pointer) every control of the Settings and FWI tabs is 44 px across at least, and
   at 320 px none runs past the panel, with each mechanism;
 - **FWI:** Gradient, then Invert, on the explosion example with the default true model (a
@@ -375,9 +378,13 @@ just web-e2e       # those, then the page in headless Chromium (about 1.5 min)
   tensor and back through `#mechanism`, each value edited, the source's text checked at
   each (the size carried over, the tensor the fault's to seven figures), the units' names
   and the ⓘ's following a Gaussian, and the run set up (Apply); a source with two
-  mechanisms and one with none saying so and taking the one chosen; on a Pixel 7 (412 px,
-  coarse) every target of both tabs 44 × 44 px or more, none overlapping, and at 320 px
-  nothing past either tab's edge, both with each mechanism.
+  mechanisms and one with none saying so and taking the one chosen; the 2D explosion's
+  receiver line's count and end edited (its comment kept), counts 0 and 2.5 refused, a
+  point added after the line and moved, a line added and the first removed with its
+  comment, the count in all following, and the run set up with 72 receivers (with three
+  layers, a sphere and the 3D example's two lines and a point, every row's names); on a
+  Pixel 7 (412 px, coarse) every target of both tabs 44 × 44 px or more, none overlapping,
+  and at 320 px nothing past either tab's edge, both with each mechanism.
   `web/test/accuracy.test.mjs` pins the rule's levels at their edges, its words and its
   sentences.
 - `web/e2e/robust.test.mjs` checks the page under what has gone wrong before: six quick
@@ -722,8 +729,11 @@ util.js's `writeText` only when their text changes; the status dot's pulse stops
   and FWI tabs).
 - **The tables' rows are named** (form.js's `fillRows`, its `{what, columns}`): each input
   "<what> <row>, <column>" and its remove button "Remove <what> <row>", set at every fill. A
-  new column needs its name in `LAYER_COLUMNS` or `SPHERE_COLUMNS` and a card's `::before`
-  name in style.css that is in it (WCAG 2.5.3; form.test.mjs checks both).
+  new column needs its name in `LAYER_COLUMNS`, `SPHERE_COLUMNS`, `LINE_COLUMNS` or
+  `POINT_COLUMNS` and a card's `::before` name in style.css that is in it (WCAG 2.5.3;
+  form.test.mjs checks both). A cell `[path, value, index]` with an index edits that element
+  of the array at `path` (a centre, a line's end, a point), and a fourth element `"count"`
+  takes whole numbers from 1 alone; a value refused shows the written one again.
 - **Settings sections** (M7; AGENTS.md's Notes, "The Settings form reaches what the
   configuration holds"). A field that edits a part of the configuration the form didn't
   have needs: the value in `settings::settings`'s JSON (defaults filled in, as `Config`
