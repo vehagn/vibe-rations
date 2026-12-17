@@ -1242,7 +1242,11 @@ that records to \qty{16}{km} for \qty{7}{s} (\cref{fig:benchmarks:long-offset}).
 
 There are nine explosions every \qty{2}{km}, \qty{50}{m} deep, and 641 receivers every
 \qty{25}{m} on the seafloor's first solid nodes, at \qty{475}{m}. The record is \qty{7}{s}
-long, so the first arrivals reach the far end. We invert $\vp$ and $\vs$ with 20 iterations of
+long, so the diving P waves reach the far end, at \qty{5.5}{s} at \qty{16}{km}. A diving S
+wave would need \qty{11.9}{s}, since the seabed's \qtyrange{300}{350}{m/s} slow it at both ends.
+So beyond \qtyrange{2}{4}{km} the record holds no whole S arrival, and from \qty{8}{km} it ends
+while the traces are still loud. The far offsets here are P first arrivals and the start of
+what follows them. We invert $\vp$ and $\vs$ with 20 iterations of
 L-BFGS and plain L2, with the top \qty{500}{m} held fixed. Two controls keep the same traces
 but mute them by offset. The \emph{near} control keeps the first \qty{4.5}{km}, and the
 \emph{far} control keeps only what lies beyond about \qty{4.9}{km}.
@@ -1458,7 +1462,9 @@ In 2D the strongest remedy was data that hold lower frequencies. At \qty{1.2}{Hz
 every offset from the \qty{1}{km} start skips a cycle, and the error of $\vp$ at
 \qtyrange{750}{1000}{m} ends at 1.19. With observed traces from a \qty{0.6}{Hz} source it
 ends at 0.46. The \qty{1.2}{Hz} traces low-passed below \qty{0.6}{Hz} did not do that. We
-have not run it in 3D.
+have not run it in 3D. Its wavelet peaks \qty{2}{s} after the shot, though, so in \qty{7}{s}
+even the P waves arrive whole only within \qtyrange{8}{9}{km}, and part of its gain may come
+from seeing fewer far offsets.
 
 \subsection{Wavefield reconstruction}
 \label{sec:benchmarks:reconstruction}
