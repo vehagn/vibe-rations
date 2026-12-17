@@ -513,7 +513,7 @@ fn section_position(root: &dyn TableLike, key: &str) -> Option<isize> {
 }
 
 /// The order keys are written in, as the examples have them; others follow, alphabetically.
-const KEY_ORDER: [&str; 29] = [
+const KEY_ORDER: [&str; 35] = [
     "top",
     "center",
     "radius",
@@ -543,6 +543,12 @@ const KEY_ORDER: [&str; 29] = [
     "frequency",
     "delay",
     "observed",
+    "field",
+    "plane",
+    "at",
+    "interval",
+    "formats",
+    "clip",
 ];
 
 /// An object's entries in [`KEY_ORDER`] (serde_json's own order is alphabetical).
@@ -3919,6 +3925,8 @@ fn crc32(bytes: &[u8]) -> u32 {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use vibe_rations::config::PlaneKind;
+    use vibe_rations::receiver::Component;
 
     const CONFIG: &str = r#"# A test.
 
@@ -4692,6 +4700,128 @@ dir = "out/test"
             ["[[snapshot]]", "[[snapshot]]", "[[snapshot]]", "[output]"],
             "{layered}"
         );
+    }
+
+    /// The snapshots as the form edits them, in every example: one added after those there,
+    /// or before `[output]` and `[inversion]` where there were none, as the examples have
+    /// them; the first's values set, its clip emptied; and the first removed. Read back each
+    /// gives what was set, the comments stay (but a removed snapshot's own) and `Config`
+    /// parses.
+    #[test]
+    fn edits_the_snapshots() {
+        let mut edited = 0;
+        for (name, text) in all_examples() {
+            let n = Config::from_toml(&text).unwrap().snapshots.len();
+            let run = |text: &str, edits: Json| {
+                let out = edit(text, &edits).unwrap_or_else(|e| panic!("{name}: {e:#}"));
+                let c = Config::from_toml(&out).unwrap_or_else(|e| panic!("{name}: {e:#}\n{out}"));
+                for comment in comments(text) {
+                    let removed = edits[0]["value"].is_null();
+                    assert!(
+                        removed || out.contains(comment),
+                        "{name}: lost {comment:?}\n{out}"
+                    );
+                }
+                (out, c)
+            };
+            // Added, the formats and clip left to their defaults.
+            let new = json!({ "plane": "xz", "interval": 0.05, "field": "vz", "at": 0.0 });
+            let (added, c) = run(
+                &text,
+                json!([{ "path": format!("snapshot.{n}"), "value": new }]),
+            );
+            assert_eq!(c.snapshots.len(), n + 1, "{name}");
+            let s = &c.snapshots[n];
+            assert_eq!(
+                (s.field, s.plane, s.at, s.interval, &s.formats, s.clip),
+                (
+                    Component::Vz,
+                    PlaneKind::Xz,
+                    0.0,
+                    0.05,
+                    &vec![Format::Png],
+                    None
+                ),
+                "{name}"
+            );
+            let at = added.rfind("[[snapshot]]").unwrap();
+            assert!(
+                added[at..].starts_with(
+                    "[[snapshot]]\nfield = \"vz\"\nplane = \"xz\"\nat = 0.0\ninterval = 0.05\n"
+                ),
+                "{name}: the snapshot isn't written field, plane, at, interval\n{added}"
+            );
+            for before in [
+                "[[source]]",
+                "[receivers]",
+                "[[receivers.",
+                "[model",
+                "[[model.",
+            ] {
+                assert!(
+                    added.rfind(before).is_none_or(|b| b < at),
+                    "{name}: after {before}\n{added}"
+                );
+            }
+            for after in ["\n[output]", "\n[inversion]"] {
+                assert!(
+                    added.find(after).is_none_or(|a| at < a),
+                    "{name}: before {after}\n{added}"
+                );
+            }
+            // The first's values.
+            let (out, c) = run(
+                &added,
+                json!([
+                    { "path": "snapshot.0.field", "value": "p" },
+                    { "path": "snapshot.0.plane", "value": "yz" },
+                    { "path": "snapshot.0.at", "value": 10.0 },
+                    { "path": "snapshot.0.interval", "value": 0.02 },
+                    { "path": "snapshot.0.formats", "value": ["png", "npy"] },
+                    { "path": "snapshot.0.clip", "value": 1e-3 },
+                ]),
+            );
+            let s = &c.snapshots[0];
+            assert_eq!(
+                (s.field, s.plane, s.at, s.interval, &s.formats, s.clip),
+                (
+                    Component::P,
+                    PlaneKind::Yz,
+                    10.0,
+                    0.02,
+                    &vec![Format::Png, Format::Npy],
+                    Some(1e-3)
+                ),
+                "{name}"
+            );
+            let read = &settings(&out).unwrap()["snapshots"][0];
+            assert_eq!(
+                [
+                    &read["field"],
+                    &read["plane"],
+                    &read["at"],
+                    &read["interval"],
+                    &read["formats"],
+                    &read["clip"]
+                ],
+                [
+                    &json!("p"),
+                    &json!("yz"),
+                    &json!(10.0),
+                    &json!(0.02),
+                    &json!(["png", "npy"]),
+                    &json!(1e-3)
+                ],
+                "{name}"
+            );
+            let (_, c) = run(&out, json!([{ "path": "snapshot.0.clip", "value": null }]));
+            assert_eq!(c.snapshots[0].clip, None, "{name}");
+            // The first removed.
+            let (_, c) = run(&added, json!([{ "path": "snapshot.0", "value": null }]));
+            assert_eq!(c.snapshots.len(), n, "{name}");
+            edited += 1;
+        }
+        assert!(edited > 20, "only {edited} examples");
     }
 
     #[test]

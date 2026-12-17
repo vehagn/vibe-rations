@@ -3,9 +3,9 @@
 // spheres' rows are named for their row and column, and stay so as rows come and go; the
 // accuracy badge says in words how well the grid samples the waves, as the Plan tab does
 // (accuracy.js); the Courant fraction's default is said whole; a source's mechanism is chosen,
-// sized and set up through the form, and the receivers' lines and points edited, added and
-// removed; and under a finger the Settings and FWI tabs' targets are 44 px at least (WCAG
-// 2.5.5).
+// sized and set up through the form, and the receivers' lines and points and the snapshots
+// edited, added and removed; and under a finger the Settings and FWI tabs' targets are 44 px
+// at least (WCAG 2.5.5).
 
 import assert from "node:assert/strict";
 import { after, before, test } from "node:test";
@@ -378,6 +378,63 @@ test("the receivers' lines and points are edited, added and removed through the 
     await page.click("#apply");
     await lib.waitStatus(page, "Ready to run", { since: mark });
     assert.match(await page.textContent("#info"), /Receivers72 × /);
+  }),
+);
+
+test("the snapshots are edited, added and removed through the form, and set up so", SLOW, () =>
+  withPage("snapshots", { query: "?example=explosion-2d" }, async (page) => {
+    await lib.waitReady(page);
+    await page.click("#tab-settings");
+    const control = (role, name) => page.getByRole(role, { name, exact: true });
+    const snapshots = async () => [...(await page.inputValue("#editor")).matchAll(/^\[\[snapshot\]\]\n((?:\w.*\n)+)/gm)].map((m) => m[1]);
+    const comment = "# The whole x–z plane every 50 ms. Red is down (positive z).";
+    assert.equal(await control("combobox", "Snapshot 1, field").inputValue(), "vz");
+    assert.equal(await control("combobox", "Snapshot 1, plane").inputValue(), "xz");
+    assert.equal(await control("spinbutton", "Snapshot 1, at y (m)").inputValue(), "0");
+    assert.equal(await control("spinbutton", "Snapshot 1, interval (s)").inputValue(), "0.05");
+    assert.ok(await control("checkbox", "Snapshot 1, PNG").isChecked());
+    // Each field, the comment above the snapshot kept.
+    await edit(page, '[aria-label="Snapshot 1, interval (s)"]', "0.1");
+    await control("combobox", "Snapshot 1, field").selectOption("p");
+    await lib.waitUntil(page, "the clip in Pa", () => document.querySelector('[aria-label="Snapshot 1, clip (Pa)"]'));
+    await edit(page, '[aria-label="Snapshot 1, clip (Pa)"]', "2.5");
+    await control("checkbox", "Snapshot 1, .npy").check();
+    await lib.waitUntil(page, "two formats", () => /^formats = \["png", "npy"\]$/m.test(document.querySelector("#editor").value));
+    await control("combobox", "Snapshot 1, plane").selectOption("yz");
+    await edit(page, '[aria-label="Snapshot 1, at x (m)"]', "600");
+    assert.deepEqual(await snapshots(), ['field = "p"\nplane = "yz"\nat = 600.0\ninterval = 0.1\nclip = 2.5\nformats = ["png", "npy"]\n']);
+    assert.ok((await page.inputValue("#editor")).includes(`${comment}\n[[snapshot]]`));
+    // An empty clip leaves the run its own; the last format, and an interval of 0, are refused.
+    await edit(page, '[aria-label="Snapshot 1, clip (Pa)"]', "");
+    await control("checkbox", "Snapshot 1, PNG").uncheck();
+    await lib.waitUntil(page, "npy alone", () => /^formats = \["npy"\]$/m.test(document.querySelector("#editor").value));
+    const before = await page.inputValue("#editor");
+    await control("checkbox", "Snapshot 1, .npy").click();
+    assert.ok(await control("checkbox", "Snapshot 1, .npy").isChecked());
+    await control("spinbutton", "Snapshot 1, interval (s)").fill("0");
+    await control("spinbutton", "Snapshot 1, interval (s)").press("Tab");
+    assert.equal(await control("spinbutton", "Snapshot 1, interval (s)").inputValue(), "0.1");
+    assert.equal(await page.inputValue("#editor"), before);
+    assert.deepEqual(await snapshots(), ['field = "p"\nplane = "yz"\nat = 600.0\ninterval = 0.1\nformats = ["npy"]\n']);
+    // A vz section through the source on the x–z plane, ten over the run, after the first and
+    // before [output]; made a volume, it is written as .npy alone, and has no "at".
+    await page.click("#snapshot-add");
+    await lib.waitUntil(page, "a second snapshot", () => document.querySelectorAll("#snapshots .snapshot").length === 2);
+    assert.match(await page.inputValue("#editor"), /formats = \["npy"\]\n\n\[\[snapshot\]\]\nfield = "vz"\nplane = "xz"\nat = 0\.0\ninterval = 0\.06\n\n\[output\]/);
+    await control("combobox", "Snapshot 2, plane").selectOption("volume");
+    await lib.waitUntil(page, "a volume", () => /plane = "volume"/.test(document.querySelector("#editor").value));
+    assert.equal((await snapshots())[1], 'field = "vz"\nplane = "volume"\nat = 0.0\ninterval = 0.06\nformats = ["npy"]\n');
+    assert.ok(await page.locator("#snapshots .snapshot").nth(1).locator(".snapshot-at").isHidden());
+    assert.ok(await control("checkbox", "Snapshot 2, PNG").isDisabled());
+    // The first removed, its comment with it: the volume is the first now, and named so.
+    await control("button", "Remove snapshot 1").click();
+    await lib.waitUntil(page, "one snapshot", () => document.querySelectorAll("#snapshots .snapshot").length === 1);
+    assert.deepEqual(await snapshots(), ['field = "vz"\nplane = "volume"\nat = 0.0\ninterval = 0.06\nformats = ["npy"]\n']);
+    assert.ok(!(await page.inputValue("#editor")).includes(comment));
+    assert.equal(await control("combobox", "Snapshot 1, plane").inputValue(), "volume");
+    const mark = await lib.statusMark(page);
+    await page.click("#apply");
+    await lib.waitStatus(page, "Ready to run", { since: mark });
   }),
 );
 

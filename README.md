@@ -178,8 +178,9 @@ The configuration's TOML is the whole story, and four tabs work on it:
   explosion, a force, a double couple's strike, dip, rake and $M_0$, or a moment tensor's six
   values, each size named with its unit, which the wavelet sets: a Ricker's peak moment rate
   or force, a Gaussian's final moment or impulse; per metre in 2D), the receivers (what
-  they record, their lines and points, and how many there are in all), and the model's
-  layers and spheres; a **2D** switch makes the run the $x$–$z$
+  they record, their lines and points, and how many there are in all), the snapshots a run
+  writes (each a card: field, plane, where along its normal, interval, PNG or `.npy`, and
+  the PNGs' clip, empty for each snapshot's own), and the model's layers and spheres; a **2D** switch makes the run the $x$–$z$
   plane through the sources, with the time-dispersion transform off (a 2D trace's tail never
   ends: below, "2D runs"), and back (with the nodes across $y$ it had, or as many as the
   smaller of $x$ and $z$, at least as many as leave room between the absorbing layers, every
@@ -352,7 +353,7 @@ surface.
 | `[attenuation]` | Where the model has a `qp` or a `qs`: `mechanisms` (1 to 5, default 3), the `band` of frequencies $Q$ is held over (Hz; by default the two decades up to the sources' highest frequency) and `reference_frequency`, the one the model's speeds are those of (by default the sources' dominant frequency) |
 | `[[source]]` | `position`, `wavelet` (Ricker or Gaussian), and one of `explosion`, `moment`, `double_couple` (strike, dip, rake, m0) or `force` |
 | `[receivers]` | `components` (`vx`, `vy`, `vz`, `p`), `[[receivers.line]]`s and `[[receivers.point]]`s |
-| `[[snapshot]]` | `field`, `plane` (`xy`, `xz`, `yz` or `volume`), `at`, `interval`, `formats` (`png`, `npy`) |
+| `[[snapshot]]` | `field`, `plane` (`xy`, `xz`, `yz` or `volume`), `at`, `interval`, `formats` (`png`, `npy`; a volume is written as `.npy` alone), `clip` (the PNGs' colour limit; by default each snapshot's 99.5th percentile of its magnitudes) |
 | `[output]` | `dir`, `record_every` |
 | `[inversion]` | For `invert`: `observed` traces, `parameters` (`vp`, `vs`, `rho`), `iterations`, `misfit` (`l2`, `traveltime`, `phase`, `envelope`, `wasserstein`, `awi`), `max_shift`, `filter_order`, `memory`, `initial_step`, `max_step`, `balance`, `fixed_above`, `fixed_below` (hold the model fixed at and below a depth, as layer stripping starts), `precondition`, `water_level`, `receiver_runs`, `hessian_probes` (precondition by the Gauss–Newton Hessian's diagonal from that many random adjoint runs per shot instead of the illumination), `hessian_smoothing` (its Gaussian smoothing, m), `hessian_balance` (normalise it per parameter), `reconstruct` (rebuild the forward wavefields, as `gradient --reconstruct`; left out, on for an inversion alone on the CPU and off on a GPU or spread over workers; `true` or `false` for every worker), bounds `vp_range`, `vs_range`, `rho_range` |
 | `[inversion.scale]` | Relative factors on the inverted parameters' steps: `vp`, `vs`, `rho` (1 by default; only their ratios matter) |

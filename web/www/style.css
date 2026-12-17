@@ -1560,6 +1560,34 @@ table.rows button {
   }
 }
 
+/* A snapshot is a card: its name and remove button on a line, its fields two by two (each
+   name over its field, as .grid2 has them), its formats under them. */
+.snapshot {
+  padding: 4px 0 6px;
+}
+
+.snapshot + .snapshot {
+  border-top: 1px solid var(--line);
+}
+
+.snapshot-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  margin-bottom: 2px;
+  color: var(--muted);
+  font-size: 13px;
+}
+
+.snapshot-head button {
+  width: 24px;
+  padding: 2px 0;
+}
+
+.snapshot .grid2 {
+  margin-bottom: 4px;
+}
+
 /* The receivers' lines and points as cards too, in the sidebar and on a phone: a line's
    ends a row each and its count under them, its remove button beside the count; a point's
    three numbers and its button in a row, as a layer's. The names as for the model's. */

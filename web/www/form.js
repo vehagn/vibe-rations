@@ -105,6 +105,12 @@ export function initForm(h) {
   $("#sphere-add").addEventListener("click", addSphere);
   $("#line-add").addEventListener("click", addLine);
   $("#point-add").addEventListener("click", addPoint);
+  $("#snapshot-add").addEventListener("click", addSnapshot);
+  $("#snapshots").addEventListener("change", (e) => editSnapshot(e.target));
+  $("#snapshots").addEventListener("click", (e) => {
+    const card = e.target.closest(".snapshot-remove") && e.target.closest(".snapshot");
+    if (card) apply([{ path: `snapshot.${card.snapshot}`, value: null }]);
+  });
   // Disabled until there is a configuration to show: an edit needs one to write into.
   refreshForm(hooks.text());
 }
@@ -333,6 +339,77 @@ function addPoint() {
   apply([{ path: `receivers.point.${current.receivers.points.length}`, value: { position: [middle(0), middle(1), surface()] } }]);
 }
 
+/// A vz section on the x–z plane through the first source (the middle across y without
+/// one; y = 0 in 2D), ten over the run.
+function addSnapshot() {
+  const at = current.sources[0]?.position[1] ?? middle(1);
+  const interval = Number((current.time.duration / 10).toPrecision(2));
+  apply([{ path: `snapshot.${current.snapshots.length}`, value: { field: "vz", plane: "xz", at, interval } }]);
+}
+
+/// A snapshot's field, select or check box, written. A plane becoming a volume is written
+/// as .npy alone, as a run writes one (snapshot.rs); an interval and a clip are positive,
+/// and an empty clip leaves the run its own; a snapshot keeps one format at least. What is
+/// refused shows what is written again.
+function editSnapshot(control) {
+  const card = control.closest(".snapshot");
+  const i = card.snapshot;
+  const snapshot = current.snapshots[i];
+  const path = `snapshot.${i}`;
+  if (control.type === "checkbox") {
+    const formats = [...card.querySelectorAll(".checks input:checked")].map((box) => box.value);
+    if (!formats.length) return void (control.checked = true);
+    return apply([{ path: `${path}.formats`, value: formats }]);
+  }
+  const key = control.dataset.key;
+  if (control.tagName === "SELECT") {
+    const edits = [{ path: `${path}.${key}`, value: control.value }];
+    if (control.value === "volume" && !snapshot.formats.includes("npy")) edits.push({ path: `${path}.formats`, value: ["npy"] });
+    return apply(edits);
+  }
+  const value = number(control);
+  if (key === "clip" && value === null) return apply([{ path: `${path}.clip`, value: null }]);
+  if (value === null || (key !== "at" && !(value > 0))) return void (control.value = snapshot[key] ?? "");
+  apply([{ path: `${path}.${key}`, value }]);
+}
+
+/// The snapshots, a card each from index.html's template, kept in place while there are as
+/// many, so the field being typed in, and the focus, stay put. Each control is named for its
+/// card ("Snapshot 2, interval (s)"), again on each fill, as a card kept in place may be the
+/// next snapshot's after one above it goes; "at" names its axis, and a clip its unit.
+function fillSnapshots(s) {
+  const list = $("#snapshots");
+  if (list.children.length !== s.snapshots.length) {
+    list.replaceChildren(...s.snapshots.map(() => $("#snapshot-card").content.firstElementChild.cloneNode(true)));
+  }
+  s.snapshots.forEach((snapshot, i) => {
+    const card = list.children[i];
+    const what = `Snapshot ${i + 1}`;
+    card.snapshot = i;
+    card.setAttribute("aria-label", what);
+    writeText(card.querySelector(".snapshot-name"), what);
+    const volume = snapshot.plane === "volume";
+    const at = card.querySelector(".snapshot-at");
+    at.hidden = volume;
+    writeText(at.querySelector("span"), volume ? "at" : `at ${NORMAL[snapshot.plane]} (m)`);
+    writeText(card.querySelector('[data-key="clip"]').previousElementSibling, `clip (${snapshot.field === "p" ? "Pa" : "m/s"})`);
+    for (const control of card.querySelectorAll("[data-key]")) {
+      setValue(control, snapshot[control.dataset.key]);
+      control.setAttribute("aria-label", `${what}, ${control.previousElementSibling.textContent}`);
+    }
+    for (const box of card.querySelectorAll(".checks input")) {
+      box.checked = snapshot.formats.includes(box.value);
+      // A volume is written as .npy alone.
+      box.disabled = volume && box.value === "png";
+      box.setAttribute("aria-label", `${what}, ${box.nextElementSibling.textContent}`);
+    }
+    card.querySelector(".snapshot-remove").setAttribute("aria-label", `Remove snapshot ${i + 1}`);
+  });
+}
+
+/// The axis along a plane's normal, along which its `at` is.
+const NORMAL = { xy: "z", xz: "y", yz: "x" };
+
 /// The middle of the grid along axis `a`.
 const middle = (a) => round(((current.grid.points[a] - 1) * current.grid.spacing[a]) / 2);
 
@@ -411,6 +488,8 @@ function fill() {
   );
   $("#receiver-points").hidden = !r.points.length;
   writeText($("#receiver-count"), `${r.count} receiver${r.count === 1 ? "" : "s"} in all.`);
+
+  fillSnapshots(s);
 
   // The model.
   $("#model-files").hidden = !s.model.files;

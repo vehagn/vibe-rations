@@ -144,7 +144,9 @@ solver…". Check:
   fault as its tensor, to seven figures); a source with two, or none, says so; the
   receivers' lines and points are cards named "Line 1, from x (m)" and "Point 1, z (m)",
   with the count in all under them, Add a line and Add a point write theirs after those
-  there, the last can't be removed and a count of 0 or 2.5 isn't written; on a phone
+  there, the last can't be removed and a count of 0 or 2.5 isn't written; each snapshot is
+  a card ("Snapshot 1, at y (m)", the clip in the field's unit), a volume written as .npy
+  alone with no "at", the last format and an interval of 0 refused; on a phone
   (coarse pointer) every control of the Settings and FWI tabs is 44 px across at least, and
   at 320 px none runs past the panel, with each mechanism;
 - **FWI:** Gradient, then Invert, on the explosion example with the default true model (a
@@ -381,7 +383,11 @@ just web-e2e       # those, then the page in headless Chromium (about 1.5 min)
   mechanisms and one with none saying so and taking the one chosen; the 2D explosion's
   receiver line's count and end edited (its comment kept), counts 0 and 2.5 refused, a
   point added after the line and moved, a line added and the first removed with its
-  comment, the count in all following, and the run set up with 72 receivers (with three
+  comment, the count in all following, and the run set up with 72 receivers; the 2D
+  explosion's snapshot's interval, field, clip, formats, plane and at edited (the comment
+  above it kept), the clip emptied, the last format and an interval of 0 refused, one added
+  before `[output]` and made a volume (.npy alone, no "at"), the first removed with its
+  comment, and the run set up (with three
   layers, a sphere and the 3D example's two lines and a point, every row's names); on a
   Pixel 7 (412 px, coarse) every target of both tabs 44 × 44 px or more, none overlapping,
   and at 320 px nothing past either tab's edge, both with each mechanism.
@@ -750,6 +756,11 @@ util.js's `writeText` only when their text changes; the status dot's pulse stops
   `data-label`, both with the unit the wavelet gives and "per m" in 2D; `renameHelp`
   (help.js) names the ⓘ again when its field's name changes. Inputs with `data-big` show
   numbers outside $10^{-4}$ to $10^{6}$ in exponent form, as `settings.rs` writes them.
+  **Snapshots**: a card per `[[snapshot]]` cloned from `#snapshot-card` (index.html's
+  template; `fillSnapshots` names each control "Snapshot N, <its label>" at every fill),
+  edited through one `change` listener on `#snapshots` (`editSnapshot`, by each control's
+  `data-key`); a new field goes in the template with a `data-key` and a `<span>` label
+  before it.
 - **The accuracy rule** (`web/www/accuracy.js`): the Plan tab's card (plan.js) and the
   Settings tab's badge (form.js's `showAccuracy`, from app.js's `state.plan` through the
   `planned` hook, called from `showPlanned` and each `refreshForm`) both call

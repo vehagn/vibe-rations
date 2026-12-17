@@ -408,7 +408,17 @@ doesn't show.
   `[inversion]`, and the 2D switch's `[scheme]` after `[time]`. toml_edit writes tables by
   their document positions, a tie in the order it meets them, and meets a new key last; a
   table without a position takes the one before it, so before this every new section went
-  to the end, after `[inversion]` and its stages.
+  to the end, after `[inversion]` and its stages. (4) **The snapshots are cards** (form.js's
+  `fillSnapshots`, from index.html's `<template id="snapshot-card">`, kept in place while
+  there are as many, like `fillRows`): field and plane are selects, `at` is named for the
+  axis along the plane's normal ("at y (m)") and hidden for a volume, the clip for the
+  field's unit (m/s or Pa). A volume is written as `.npy` alone (snapshot.rs skips its PNG),
+  so choosing one writes `formats = ["npy"]` when it lacks npy, and its PNG box is disabled;
+  the last format, an interval or clip that isn't positive, are refused in the field (set-up
+  would refuse them: `Simulation`'s layout). The page writes no snapshots, a run server's runs
+  and `vibe-rations run` do; the page only opens an example on its first. Add a snapshot is
+  a $v_z$ section on the $x$–$z$ plane through the first source, ten over the run. A key the
+  form adds to a table that has others goes at its end, in the order edited.
 
 - **The Settings form speaks plainly** (M7, the form's half, 2026-12-17; the `web-app`
   skill, "A field's help"). (1) **Every field has a name in words and an ⓘ help**

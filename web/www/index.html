@@ -424,6 +424,46 @@
               <p id="receiver-count" class="hint"></p>
             </fieldset>
 
+            <fieldset id="snapshot-fields">
+              <legend>Snapshots</legend>
+              <!-- A card each (form.js's fillSnapshots, from the template below). -->
+              <div class="group" id="snapshots-field" data-help="What a run writes of the wavefield as it goes, run by vibe-rations run or on a run server (the browser shows it live and writes none, but opens an example on its first snapshot's field and plane): one field, vx, vy, vz or the pressure p, on a plane at the node nearest a distance along its normal (x–y at a depth z, x–z at a y, y–z at an x) or the whole volume, every interval seconds, as PNG pictures, .npy arrays or both, a volume as .npy alone. A PNG's colour scale ends at its clip, in the field's units; empty, at each snapshot's own 99.5th percentile of its magnitudes. Add a snapshot puts a vz section on the x–z plane through the first source, ten over the run.">
+                <span class="name" id="snapshots-name">Snapshots of the wavefield</span>
+                <div id="snapshots"></div>
+                <button id="snapshot-add">Add a snapshot</button>
+              </div>
+              <template id="snapshot-card">
+                <div class="snapshot" role="group">
+                  <div class="snapshot-head"><span class="snapshot-name"></span><button type="button" class="snapshot-remove">×</button></div>
+                  <div class="grid2">
+                    <label><span>field</span>
+                      <select data-key="field">
+                        <option value="vx">vx</option>
+                        <option value="vy">vy</option>
+                        <option value="vz">vz</option>
+                        <option value="p">p</option>
+                      </select>
+                    </label>
+                    <label><span>plane</span>
+                      <select data-key="plane">
+                        <option value="xy">x–y</option>
+                        <option value="xz">x–z</option>
+                        <option value="yz">y–z</option>
+                        <option value="volume">volume</option>
+                      </select>
+                    </label>
+                    <label class="snapshot-at"><span>at</span><input type="number" step="any" data-key="at"></label>
+                    <label><span>interval (s)</span><input type="number" min="0" step="any" data-key="interval"></label>
+                    <label><span>clip</span><input type="number" min="0" step="any" data-key="clip" placeholder="its own"></label>
+                  </div>
+                  <div class="checks">
+                    <label><input type="checkbox" value="png"> <span>PNG</span></label>
+                    <label><input type="checkbox" value="npy"> <span>.npy</span></label>
+                  </div>
+                </div>
+              </template>
+            </fieldset>
+
             <fieldset id="model-fields">
               <legend>Model</legend>
               <div class="group" id="layers-field" data-help="Horizontal layers from the top down, each from its top (a depth, the first's at 0 or above) to the next one's, with its P and S speeds and its density; Add a layer puts a faster one halfway from the last one's top to the bottom.">
