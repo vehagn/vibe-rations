@@ -1188,7 +1188,6 @@ legend {
 }
 
 .trio,
-.pair,
 .grid2 {
   display: grid;
   gap: 6px 8px;
@@ -1199,13 +1198,11 @@ legend {
   grid-template-columns: repeat(3, minmax(0, 1fr));
 }
 
-.pair,
 .grid2 {
   grid-template-columns: repeat(2, minmax(0, 1fr));
 }
 
 .trio label,
-.pair label,
 .grid2 label {
   display: flex;
   flex-direction: column;
@@ -1214,16 +1211,118 @@ legend {
   font-size: 12px;
 }
 
-label.inline {
+/* A field and its help (help.js): its name and the ⓘ after it on one line (.name-line), its
+   controls, and the help under them all. A .line has its control beside the name, a .group
+   its controls under it, a .check is a check box's line. */
+.name-line {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  min-width: 0;
+}
+
+/* A name that wraps keeps its ⓘ after its last word, not at the column's end. */
+.line .name-line,
+.group .name-line {
+  display: block;
+}
+
+.line .name-line .help-button,
+.group .name-line .help-button {
+  margin-left: 2px;
+  vertical-align: middle;
+}
+
+.line {
   display: grid;
-  grid-template-columns: 1fr 110px;
-  gap: 8px;
+  grid-template-columns: minmax(0, 1fr) 110px;
+  gap: 2px 8px;
   align-items: center;
   margin-bottom: 6px;
 }
 
-label.inline select {
+.line select {
   width: 100%;
+}
+
+.line > .help {
+  grid-column: 1 / -1;
+}
+
+.group {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  margin: 4px 0 8px;
+}
+
+.group .trio,
+.group .row,
+.group table.rows {
+  margin: 0;
+}
+
+.group > button {
+  align-self: flex-start;
+}
+
+.check .check-line {
+  margin: 0;
+}
+
+/* The ⓘ: a ring round an "i", drawn rather than the character, which CI's DejaVu Sans
+   hasn't got; a button of 24 px, WCAG 2.5.8's least. Filled while its help shows. */
+.help-button {
+  display: inline-grid;
+  flex: none;
+  place-items: center;
+  width: 24px;
+  height: 24px;
+  padding: 0;
+  border: 0;
+  border-radius: 50%;
+  background: none;
+  color: var(--muted);
+}
+
+.help-button:hover {
+  color: var(--ink);
+}
+
+.help-mark {
+  display: inline-grid;
+  place-items: center;
+  width: 16px;
+  height: 16px;
+  border: 1.5px solid currentColor;
+  border-radius: 50%;
+  font: italic 700 11px/1 Georgia, "DejaVu Serif", serif;
+}
+
+.hint .help-mark {
+  vertical-align: -3px;
+  color: var(--muted);
+}
+
+.help-button[aria-expanded="true"] .help-mark {
+  border-color: var(--ink);
+  background: var(--ink);
+  color: var(--panel);
+}
+
+/* A field's help, open: in the muted ink (4.5:1 and more on the panel, light and dark),
+   set off by a rule. */
+.help {
+  margin: 2px 0 6px;
+  padding: 2px 0 2px 8px;
+  border-left: 3px solid var(--line);
+  color: var(--muted);
+  font-size: 13px;
+}
+
+/* Words, not symbols, in the time step's choice. */
+.segmented.words span {
+  font-family: inherit;
 }
 
 .check-line {

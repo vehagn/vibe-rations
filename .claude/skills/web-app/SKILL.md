@@ -45,7 +45,8 @@ web/src/settings.rs  read/edit the TOML, the commands, the inversion's pair of c
 web/www/             index.html, app.js (wiring), worker.js (loads the WebAssembly),
                      files.js (model files: the visitor's, or fetched once each),
                      scheduler.js (the worker's loops and handlers), remote.js, config.js
-                     (settings on the main thread), form.js, plan.js (the Plan tab), fwi.js, plot.js,
+                     (settings on the main thread), form.js (the Settings tab), help.js (a
+                     field's ⓘ help), plan.js (the Plan tab), fwi.js, plot.js,
                      protocol.js (the messages, as JSDoc types), field-view.js (sections
                      coloured on the GPU, or the CPU, and the 3D view's box on the GPU),
                      box.js (the box's geometry: camera, projection, axes, picking),
@@ -58,7 +59,8 @@ web/sws.toml         static-web-server: COOP/COEP headers, no-cache, /health
 web/e2e/             serve.mjs (sws.toml's headers on node:http), lib.mjs, smoke.test.mjs,
                      look.test.mjs, robust.test.mjs, server.test.mjs, runs.test.mjs,
                      views.test.mjs, box.test.mjs, model.test.mjs, energy.test.mjs,
-                     export.test.mjs, move.test.mjs and a11y.test.mjs (Playwright), speeds.mjs
+                     export.test.mjs, move.test.mjs, a11y.test.mjs and form.test.mjs
+                     (Playwright), speeds.mjs
                      (speeds by thread count, a script, not a test),
                      fixtures/, out/ (screenshots, ignored)
 web/test/            Node unit tests: util.js, plot.js's axes, scheduler.js with fake solvers,
@@ -128,7 +130,8 @@ solver…". Check:
   y as the sources are: `settings::truth_across`); a set-up that fails clears the picture (its title and
   scale too), the run's numbers and the downloads, and Revert sets the last configuration
   that worked up again, with its example and Command file name (with nothing ever set up
-  there is no Revert);
+  there is no Revert); every field has a name in words and an ⓘ whose line opens and closes
+  under it (Tab reaches it, Enter and Space toggle it, closed after a reload);
 - **FWI:** Gradient, then Invert, on the explosion example with the default true model (a
   sphere): the stage line counts shots, the start and iterations, the history table and the
   misfit chart fill in, and the inversion panel draws the update, the true update, the model
@@ -343,6 +346,12 @@ just web-e2e       # those, then the page in headless Chromium (about 1.5 min)
   browser, too much beside the other tests on CI's runners): the threaded page sets up and
   steps a run 7 MB under the limit, and refuses one 3 MB over it. Run it after a change to
   set-up or to `LIMIT`.
+- `web/e2e/form.test.mjs` checks the Settings form (M7, the form's half): every field's ⓘ
+  named "About …", closed at first, reached by Tab after the time step's choice, opened by
+  Enter and closed by Space, the Courant fraction, a check box, a group's field and the
+  layers' table described by their help (Chromium's own description, through the DevTools
+  protocol's `Accessibility.getPartialAXTree`), still open after an edit, and opening while
+  the form is disabled.
 - `web/e2e/robust.test.mjs` checks the page under what has gone wrong before: six quick
   presses of Space, configurations applied during a live run, a load dropping an inversion,
   the page's or the solver's WebAssembly not arriving (`route.abort`: "Could not start",
@@ -665,6 +674,22 @@ util.js's `writeText` only when their text changes; the status dot's pulse stops
   output and its `aria-valuetext` ("y = 160 m", "×2") together. Tabs are the ARIA pattern
   (arrows, Home, End; `aria-controls` their `panel-*`). The Settings tab's table rows are
   left to the form's half of M7 (form.js), and the test skips them.
+- **A field's help** (M7; `web/www/help.js`, AGENTS.md's Notes, "The Settings form speaks
+  plainly"; `e2e/form.test.mjs`). To give any field its ⓘ, write it in the HTML with
+  `data-help` on the element that holds it (one sentence: what it does, its default, when to
+  change it, from config.rs's doc comments or the README, never guessed) and, inside, an
+  element of class `name`, the field's name in words (a `<label>`, a `<span>` that names a
+  group through `aria-labelledby`, or a check box's label), then call `addHelp(root)` from
+  help.js once it is in the page: form.js's `initForm` calls `addHelp()` for the whole
+  document, so a field in index.html needs nothing more; one written later needs a call with
+  its container (a field already helped is skipped). It puts a
+  `<button class="help-button">` named "About <name>" after the name (the two in a
+  `.name-line`), a hidden `<p class="help">` last in the field (`data-help-id` fixes its id,
+  else `help-N`), and describes each input, select and textarea in the field by it, after
+  whatever already describes them (a table as a whole, not its cells). Keep the field's own
+  `aria-describedby` in the HTML, not set later, or it replaces the help's id. The line is
+  closed at first and not remembered. In form.js the help buttons stay enabled when the form
+  is disabled.
 - **Threads by the run's size** (decision D13; `threadsFor` in app.js, config.js's
   `threadsOf`, `Simulator.threads` and `threads` in `web/src/lib.rs`, `solver::tasks`). A
   run under 65,536 nodes (`ONE_THREAD_BELOW`) steps on one thread, the single-threaded

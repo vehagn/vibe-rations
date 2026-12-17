@@ -217,110 +217,159 @@
         <div class="tab-panel" id="panel-settings" data-panel="settings" role="tabpanel" aria-labelledby="tab-settings" hidden>
           <section id="settings">
             <h2>Settings</h2>
-            <p class="hint">These edit the configuration below, which stays the whole story; Apply sets the run up again.</p>
+            <p class="hint">These edit the configuration below, which stays the whole story; Apply sets the run up again. Each <span class="help-mark" aria-hidden="true">i</span> button says what its field does.</p>
             <p id="settings-error" class="hint warn" hidden></p>
 
+            <!-- Each field's name in words, and its help (help.js) from data-help: what it
+                 does, its default and when to change it, from config.rs's doc comments and
+                 the README. -->
             <fieldset>
               <legend>Grid</legend>
-              <div class="trio">
-                <label>nx <input type="number" min="8" step="1" data-path="grid.points" data-index="0"></label>
-                <label>ny <input type="number" min="1" step="1" data-path="grid.points" data-index="1" title="1 for a 2D run (plane strain)"></label>
-                <label>nz <input type="number" min="8" step="1" data-path="grid.points" data-index="2"></label>
+              <div class="group" role="group" aria-labelledby="points-name" data-help="The grid's nodes along each axis, the absorbing layers included, at least 8 (1 along y for a 2D run), with no default: more nodes model a larger region, at more memory and time.">
+                <span class="name" id="points-name">Nodes</span>
+                <div class="trio">
+                  <label>along x <input type="number" min="8" step="1" data-path="grid.points" data-index="0" aria-label="Nodes along x"></label>
+                  <label>along y <input type="number" min="1" step="1" data-path="grid.points" data-index="1" aria-label="Nodes along y"></label>
+                  <label>along z <input type="number" min="8" step="1" data-path="grid.points" data-index="2" aria-label="Nodes along z"></label>
+                </div>
               </div>
-              <div class="trio">
-                <label>dx (m) <input type="number" min="0" step="any" data-path="grid.spacing" data-index="0"></label>
-                <label>dy (m) <input type="number" min="0" step="any" data-path="grid.spacing" data-index="1"></label>
-                <label>dz (m) <input type="number" min="0" step="any" data-path="grid.spacing" data-index="2"></label>
+              <div class="group" role="group" aria-labelledby="spacing-name" data-help="The distance between neighbouring nodes, one number when all three are alike, with no default: a finer spacing samples shorter waves (the Plan tab's Accuracy) but takes more nodes for the same region and a shorter time step.">
+                <span class="name" id="spacing-name">Spacing (m)</span>
+                <div class="trio">
+                  <label>along x <input type="number" min="0" step="any" data-path="grid.spacing" data-index="0" aria-label="Spacing along x (m)"></label>
+                  <label>along y <input type="number" min="0" step="any" data-path="grid.spacing" data-index="1" aria-label="Spacing along y (m)"></label>
+                  <label>along z <input type="number" min="0" step="any" data-path="grid.spacing" data-index="2" aria-label="Spacing along z (m)"></label>
+                </div>
               </div>
-              <label class="check-line" title="One node across y: plane strain, nothing varying along y, sources per metre of line"><input id="two-d" type="checkbox"> 2D (x–z plane)</label>
+              <div class="check" data-help="One node across y makes the run the x–z plane through the sources, nothing varying along y and each source a line along y, with the time step's error kept in the traces: far quicker than 3D, and unticked it goes back to 3D.">
+                <label class="name check-line"><input id="two-d" type="checkbox"> 2D (x–z plane)</label>
+              </div>
               <p id="grid-extent" class="hint"></p>
             </fieldset>
 
             <fieldset>
               <legend>Time</legend>
-              <label class="inline">Duration (s) <input type="number" min="0" step="any" data-path="time.duration"></label>
-              <div class="field">
-                Time step
-                <div class="segmented" role="radiogroup" aria-label="Time step">
-                  <label><input type="radio" name="dt-mode" value="courant"><span>Courant</span></label>
-                  <label><input type="radio" name="dt-mode" value="dt"><span>dt</span></label>
+              <div class="line" data-help="How long the simulated waves travel, in seconds, with no default: long enough for the arrivals you want to reach the receivers, as the steps and so the run's time grow with it.">
+                <label class="name" for="duration">Duration (s)</label>
+                <input id="duration" type="number" min="0" step="any" data-path="time.duration">
+              </div>
+              <div class="group" data-help="The time step as a fraction of the largest stable one (the default, which follows the grid and the fastest wave) or as a fixed time in seconds, to sample as other traces are sampled.">
+                <span class="name" id="dt-mode-name">Time step</span>
+                <div class="segmented words" role="radiogroup" aria-labelledby="dt-mode-name">
+                  <label><input type="radio" name="dt-mode" value="courant"><span>As a fraction</span></label>
+                  <label><input type="radio" name="dt-mode" value="dt"><span>In seconds</span></label>
                 </div>
               </div>
-              <label class="inline" id="courant-field">Fraction of the limit <input id="courant" type="number" min="0" max="1" step="0.05"></label>
-              <label class="inline" id="dt-field" hidden>dt (s) <input id="dt" type="number" min="0" step="any"></label>
+              <div class="line" id="courant-field" data-help="The time step as a fraction of the largest stable one (the Courant number, at most 1), empty for the default, 0.85, or 0.3 above order 4 with the time step's error kept in the traces: lower it only to see how much the time step matters.">
+                <label class="name" for="courant">Fraction of the stable step</label>
+                <input id="courant" type="number" min="0" max="1" step="0.05">
+              </div>
+              <div class="line" id="dt-field" hidden data-help="The time step in seconds; one longer than the largest stable step is refused (the Plan tab gives it as a share of that step), so fix it only to sample as other traces are sampled.">
+                <label class="name" for="dt">Time step (s)</label>
+                <input id="dt" type="number" min="0" step="any">
+              </div>
             </fieldset>
 
             <fieldset>
               <legend>Scheme</legend>
-              <label class="inline">Stencil order
-                <select data-path="scheme.order" data-type="int">
+              <div class="line" data-help="The order of the spatial derivatives, 2 to 16 (default 8): a higher order needs fewer nodes per wavelength (5 at order 4, 3.5 at order 8 with optimised coefficients) but does more work at each node.">
+                <label class="name" for="order">Stencil order</label>
+                <select id="order" data-path="scheme.order" data-type="int">
                   <option>2</option><option>4</option><option>6</option><option>8</option>
                   <option>10</option><option>12</option><option>14</option><option>16</option>
                 </select>
-              </label>
-              <label class="inline">Coefficients
-                <select data-path="scheme.coefficients">
+              </div>
+              <div class="line" data-help="How the derivatives' coefficients are chosen: optimised (the default), for the least error over every wavelength the run needs, or Taylor's, exact for the longest waves, which need more nodes per wavelength from order 8 up.">
+                <label class="name" for="coefficients">Coefficients</label>
+                <select id="coefficients" data-path="scheme.coefficients">
                   <option value="optimised">optimised</option>
                   <option value="taylor">Taylor</option>
                 </select>
-              </label>
-              <label class="check-line"><input type="checkbox" data-path="scheme.remove_time_dispersion"> Take leapfrog's time error out of the traces</label>
+              </div>
+              <div class="check" data-help="On by default: the sources are warped before the run and the traces after it, so the traces lose leapfrog's time error and a long time step costs no accuracy; off (stepping at 0.3 of the limit above order 4) suits a 2D run, whose traces never end, and keeps snapshots free of it too.">
+                <label class="name check-line"><input type="checkbox" data-path="scheme.remove_time_dispersion"> Take the time step's error out of the traces</label>
+              </div>
             </fieldset>
 
             <fieldset>
               <legend>Boundary and output</legend>
-              <label class="inline">Absorbing layers (nodes) <input type="number" min="0" step="1" data-path="boundary.pml_width" data-type="int"></label>
-              <label class="check-line"><input type="checkbox" data-path="boundary.free_surface"> Free surface at z = 0</label>
-              <label class="inline">Record every (steps) <input type="number" min="1" step="1" data-path="output.record_every" data-type="int"></label>
+              <div class="line" data-help="How many nodes thick the absorbing layers round the grid are, part of its nodes, on the top too without a free surface (default 20): thicker absorbs better, and under 8 they reflect noticeably.">
+                <label class="name" for="pml-width">Absorbing layers (nodes)</label>
+                <input id="pml-width" type="number" min="0" step="1" data-path="boundary.pml_width" data-type="int">
+              </div>
+              <div class="check" data-help="The top of the grid, z = 0, is a free surface like the ground's, along which surface waves travel (on by default); off, an absorbing layer takes its place, as for a region deep inside the earth.">
+                <label class="name check-line"><input type="checkbox" data-path="boundary.free_surface"> Free surface on top (z = 0)</label>
+              </div>
+              <div class="line" data-help="How often the receivers record, in time steps (default 1, every step): record less often for smaller trace files, sampled more coarsely.">
+                <label class="name" for="record-every">Record every (steps)</label>
+                <input id="record-every" type="number" min="1" step="1" data-path="output.record_every" data-type="int">
+              </div>
             </fieldset>
 
             <fieldset>
               <legend>Sources</legend>
-              <div class="row">
-                <select id="source-pick" aria-label="Source"></select>
-                <button id="source-copy" title="Add a copy of this source">Duplicate</button>
-                <button id="source-remove">Remove</button>
+              <div class="group" data-help="Which source the fields below edit: a run fires them all at once, and shots and an inversion one at a time; Duplicate adds a copy of this one, and Remove takes it out while another is left.">
+                <label class="name" for="source-pick">Source</label>
+                <div class="row">
+                  <select id="source-pick"></select>
+                  <button id="source-copy" title="Add a copy of this source">Duplicate</button>
+                  <button id="source-remove">Remove</button>
+                </div>
               </div>
               <p id="source-mechanism" class="hint"></p>
-              <div class="trio">
-                <label>x (m) <input type="number" step="any" data-source="position" data-index="0"></label>
-                <label>y (m) <input type="number" step="any" data-source="position" data-index="1"></label>
-                <label>z (m) <input type="number" step="any" data-source="position" data-index="2"></label>
+              <div class="group" role="group" aria-labelledby="position-name-source" data-help="Where the source is, in metres from the grid's first node, z downwards: anywhere on the grid, between nodes too, but out of the absorbing layers, which would damp its waves.">
+                <span class="name" id="position-name-source">Position (m)</span>
+                <div class="trio">
+                  <label>x <input type="number" step="any" data-source="position" data-index="0" aria-label="Source position x (m)"></label>
+                  <label>y <input type="number" step="any" data-source="position" data-index="1" aria-label="Source position y (m)"></label>
+                  <label>z, down <input type="number" step="any" data-source="position" data-index="2" aria-label="Source position z, down (m)"></label>
+                </div>
               </div>
-              <div class="pair">
-                <label>Wavelet
-                  <select data-source="wavelet.kind">
-                    <option value="ricker">Ricker</option>
-                    <option value="gaussian">Gaussian</option>
-                  </select>
-                </label>
-                <label>Frequency (Hz) <input type="number" min="0" step="any" data-source="wavelet.frequency"></label>
+              <div class="line" data-help="The source's signal in time: a Ricker wavelet, a short wiggle that peaks at the frequency below, or a Gaussian pulse of unit area, each centred 1.2 periods after the start unless the configuration gives a delay.">
+                <label class="name" for="wavelet">Wavelet</label>
+                <select id="wavelet" data-source="wavelet.kind">
+                  <option value="ricker">Ricker</option>
+                  <option value="gaussian">Gaussian</option>
+                </select>
+              </div>
+              <div class="line" data-help="The wavelet's frequency, a Ricker wavelet's peak: the grid must sample waves up to 2.5 times it, so a higher one needs a finer spacing (the Plan tab's Accuracy says how fine).">
+                <label class="name" for="frequency">Frequency (Hz)</label>
+                <input id="frequency" type="number" min="0" step="any" data-source="wavelet.frequency">
               </div>
             </fieldset>
 
             <fieldset>
               <legend>Receivers</legend>
-              <div class="checks" id="components">
-                <label><input type="checkbox" value="vx"> vx</label>
-                <label><input type="checkbox" value="vy"> vy</label>
-                <label><input type="checkbox" value="vz"> vz</label>
-                <label><input type="checkbox" value="p"> p</label>
+              <div class="group" role="group" aria-labelledby="components-name" data-help="What every receiver records, velocity along x, y or z or the pressure p (default vx, vy and vz); where the receivers are is set in the configuration.">
+                <span class="name" id="components-name">Recorded</span>
+                <div class="checks" id="components">
+                  <label><input type="checkbox" value="vx"> vx</label>
+                  <label><input type="checkbox" value="vy"> vy</label>
+                  <label><input type="checkbox" value="vz"> vz</label>
+                  <label><input type="checkbox" value="p"> p</label>
+                </div>
               </div>
               <p id="receiver-count" class="hint"></p>
             </fieldset>
 
             <fieldset id="model-fields">
               <legend>Model</legend>
-              <table class="rows" id="layers">
-                <thead><tr><th>top (m)</th><th>vp</th><th>vs</th><th>ρ</th><th></th></tr></thead>
-                <tbody></tbody>
-              </table>
-              <button id="layer-add">Add a layer</button>
-              <table class="rows" id="spheres">
-                <thead><tr><th>x</th><th>y</th><th>z</th><th>r</th><th>vp</th><th>vs</th><th>ρ</th><th></th></tr></thead>
-                <tbody></tbody>
-              </table>
-              <button id="sphere-add">Add a sphere</button>
+              <div class="group" id="layers-field" data-help="Horizontal layers from the top down, each from its top (a depth, the first's at 0 or above) to the next one's, with its P and S speeds and its density; Add a layer puts a faster one halfway from the last one's top to the bottom.">
+                <span class="name" id="layers-name">Layers</span>
+                <table class="rows" id="layers" aria-labelledby="layers-name">
+                  <thead><tr><th>top (m)</th><th>vp</th><th>vs</th><th>ρ</th><th></th></tr></thead>
+                  <tbody></tbody>
+                </table>
+                <button id="layer-add">Add a layer</button>
+              </div>
+              <div class="group" id="spheres-field" data-help="Balls of other rock over the layers (discs in the x–z plane in 2D), each its centre and radius with its P and S speeds and its density; Add a sphere puts one in the middle of the grid, a tenth faster than the rock there.">
+                <span class="name" id="spheres-name">Spheres</span>
+                <table class="rows" id="spheres" aria-labelledby="spheres-name">
+                  <thead><tr><th>x</th><th>y</th><th>z</th><th>r</th><th>vp</th><th>vs</th><th>ρ</th><th></th></tr></thead>
+                  <tbody></tbody>
+                </table>
+                <button id="sphere-add">Add a sphere</button>
+              </div>
               <p id="model-files" class="hint" hidden>The model comes from files, which the page can't edit.</p>
             </fieldset>
           </section>

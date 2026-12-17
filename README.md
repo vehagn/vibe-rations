@@ -180,6 +180,9 @@ The configuration's TOML is the whole story, and four tabs work on it:
   ends: below, "2D runs"), and back (with the nodes across $y$ it had, or as many as the
   smaller of $x$ and $z$, at least as many as leave room between the absorbing layers, every
   $y$ in their middle, and the transform on again), taking the **FWI** tab's true model along.
+  Each field is named in words, with an ⓘ button that shows a line under it saying what it
+  does, its default and when to change it (closed at first; a screen reader hears it with
+  the field).
   Edits show **Apply**/**Revert** until applied
   (edits to the inversion alone need none, and **Revert** keeps them); the memory line follows
   them, planned on the page's own thread as `vibe-rations plan` plans (model files and all),

@@ -174,7 +174,8 @@ web/
                  files.js (model files, the visitor's or fetched once each),
                  remote.js (the server's solver, same messages), protocol.js (those
                  messages' types, JSDoc), config.js (settings.rs on the page's thread),
-                 form.js, plan.js (the Plan tab), fwi.js, plot.js, field-view.js (sections
+                 form.js (the Settings tab), help.js (a field's ⓘ help, a disclosure),
+                 plan.js (the Plan tab), fwi.js, plot.js, field-view.js (sections
                  coloured from the solver's values, WebGL2 or the CPU; the 3D view's box),
                  box.js (the box's camera, projection, axes and picking), model-view.js
                  (the model under a section as a picture, its interfaces outlined),
@@ -363,6 +364,26 @@ vendor/tiny_http/  the server's HTTP library, its pool's lost wake-ups fixed and
 
 Decisions and lessons, newest first. Add to them when you learn something the code
 doesn't show.
+
+- **The Settings form speaks plainly** (M7, the form's half, 2026-12-17; the `web-app`
+  skill, "A field's help"). (1) **Every field has a name in words and an ⓘ help**
+  (`web/www/help.js`): the WAI-ARIA APG's disclosure pattern, a real `<button>` (Enter and
+  Space need no handler) with `aria-expanded` and `aria-controls`, named "About <the field's
+  name>", showing a `<p class="help">` under the field; the field's inputs, selects and
+  textareas are described by it (`aria-describedby`), shown or not, and a table as a whole,
+  not each cell, which would repeat it at every one. Closed at first and not remembered:
+  kept open, the helps push the controls apart. It stays enabled while the form is disabled
+  (a configuration that doesn't read): what a field is for may be why. Its "i" is drawn in a
+  ring, as CI's DejaVu Sans has no U+24D8. **The sentences are the configuration's
+  documentation in other words** (config.rs's doc comments, the README): nothing ties them
+  to the code, so when a default or a limit changes there, its `data-help` in index.html
+  must follow. Every label and option was measured in DejaVu Sans at 320, 360, 412 and 1280
+  px against what its box shows (the tightest, "optimised" in the coefficients' select, 69
+  of 74 px, as before). `getComputedStyle(control).font` is "" in Chromium for form
+  controls: build the font from its parts, or a measurement takes 10 px sans and passes what
+  is cut. `web/e2e/form.test.mjs` reads a field's description as Chromium computes it
+  through the DevTools protocol (`Accessibility.getPartialAXTree`), as node:test has no
+  Playwright `expect`.
 
 - **Gradients and the Hessian with attenuation** (`Adjoint::keeping`, `correlate_relaxed`,
   `relaxed_to_nodes`, `MaterialChange::add_relaxed_stress`, `Column::relaxed`; on a GPU the

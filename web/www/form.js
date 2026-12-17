@@ -5,6 +5,7 @@
 // range).
 
 import { editConfig, readSettings, to2d, to3d } from "./config.js";
+import { addHelp } from "./help.js";
 import { $, el, formatLength } from "./util.js";
 
 let current = null;
@@ -19,9 +20,10 @@ let hooks = { text: () => "", change: () => {}, info: () => null, plan: () => nu
 /// edited text, `info()` is the applied run's info and `plan()` the plan of the text as it
 /// stands (for their time steps), if any, and
 /// `switched(before, after)` follows the 2D switch's change of the configuration (the FWI
-/// tab's true model goes with it).
+/// tab's true model goes with it). Every field the page writes with `data-help` gets its ⓘ.
 export function initForm(h) {
   hooks = h;
+  addHelp();
   for (const input of document.querySelectorAll("[data-path]")) {
     input.addEventListener("change", () => editPath(input));
   }
@@ -138,7 +140,8 @@ function switchDimensions(flat) {
 }
 
 function setDisabled(disabled) {
-  for (const e of document.querySelectorAll("#settings input, #settings select, #settings button, #fwi .grid2 input, #fwi .grid2 select, #fwi .check-line input, #fwi-parameters input")) {
+  // A field's help still opens: it says what the field is for, which may be why it fails.
+  for (const e of document.querySelectorAll("#settings input, #settings select, #settings button:not(.help-button), #fwi .grid2 input, #fwi .grid2 select, #fwi .check-line input, #fwi-parameters input")) {
     e.disabled = disabled;
   }
   if (!disabled) staged();
@@ -321,7 +324,7 @@ function fill() {
 
   // The model.
   $("#model-files").hidden = !s.model.files;
-  for (const id of ["#layers", "#spheres", "#layer-add", "#sphere-add"]) $(id).hidden = s.model.files;
+  for (const id of ["#layers-field", "#spheres-field"]) $(id).hidden = s.model.files;
   fillRows(
     "#layers",
     s.model.layers,
