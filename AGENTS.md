@@ -79,15 +79,19 @@ src/
   attenuation.rs a visco-elastic medium's relaxation mechanisms: their frequencies, weights
                  as a cubic in 1/Q, the unrelaxed moduli, the step's coefficients, the
                  frequency a step's moduli are those of; how the unrelaxed moduli and 1/Q
-                 move with the model's (`sensitivity`, `curvature`)
+                 move with the model's speeds (`sensitivity`, `curvature`) and with its
+                 own 1/Qp and 1/Qs (`loss_sensitivity`)
   born.rs        the Born run beside the forward one: the traces' change for a model change,
                  J δm; with Q, from what the forward step's relaxations made
   gradient.rs    misfit gradients for ρ, λ, μ (and vp, vs): checkpointed replay or the field
                  rebuilt backwards from the band or inside a surface (Strategy), correlations;
                  with Q, against the adjoint run's relaxed strain, with sums for 1/Q and the
-                 chain rule through the unrelaxed moduli (`relaxed_to_nodes`)
+                 chain rule through the unrelaxed moduli (`relaxed_to_nodes`), and the
+                 gradient for 1/Qp and 1/Qs from those sums (`losses_to_nodes`)
   inversion.rs   preconditioned L-BFGS over shots: relative unknowns, bounds, line search, stages;
-                 truncated Newton steps on Hessian products (`newton_iterate`)
+                 the quality factors as unknowns, the change of 1/Q itself
+                 (`project_losses`); truncated Newton steps on Hessian products
+                 (`newton_iterate`)
   shots.rs       an inversion's shots spread over workers (the CPU, a GPU, `vibe-rations worker`
                  processes over ssh), each taking the next shot when free, summed in shot order
   maths.rs       exp, sin, cos, ln and the rest from the pure-Rust `libm`, the same bits on every
@@ -303,9 +307,16 @@ studies/         the studies: ignored tests that run experiments when asked by n
                  a medium that attenuates, its quality factors held: J from the Green's
                  tensor at complex speeds, a frequency at a time, and in `lossless` the
                  medium without loss on the same operator (ignored; `cargo test --release
-                 --test analytic_inversion attenuating:: -- --ignored --skip lossless`; the
-                 report's experiments `attenuation/born-inversion` and
+                 --test analytic_inversion attenuating:: -- --ignored --skip lossless --skip
+                 quality`; the report's experiments `attenuation/born-inversion` and
                  `born-inversion-elastic`)
+  analytic_quality.rs  a module of that module (`attenuating::quality`), kept outside its
+                 directory: the same survey with the speeds held and 1/Qp and 1/Qs the
+                 unknowns, Born's sensitivity for them from the medium's own complex moduli,
+                 the solver's gradient against it, Gauss–Newton by damping and the inversion
+                 as it runs (ignored; `cargo test --release --test analytic_inversion
+                 attenuating::quality:: -- --ignored`; the report's experiment
+                 `attenuation/born-quality`)
   report_wavefields.rs  the four wavefields of one Hessian product in 2D (forward, Born,
                  adjoint, second adjoint split into its Gauss–Newton and second-order parts),
                  for the report's theory section (ignored; the experiment `theory/wavefields`)
@@ -364,6 +375,91 @@ vendor/tiny_http/  the server's HTTP library, its pool's lost wake-ups fixed and
 Decisions and lessons, newest first. Add to them when you learn something the code
 doesn't show.
 
+- **The quality factors as unknowns** (`[inversion] parameters = ["qp", "qs"]`,
+  `Gradient::loss`, `gradient::losses_to_nodes`, `Mechanisms::loss_sensitivity`,
+  `Inversion::project_losses`, `studies/analytic_quality.rs`; the log's "The quality
+  factors as unknowns", 2026-12-18). A gradient run in a model that attenuates gives the
+  misfit's derivative with respect to $1/Q_p$ and $1/Q_s$ too, and an inversion takes them
+  as unknowns, beside the speeds or alone, on the CPU, on a device and spread over workers,
+  one worker's bits whichever. What the code doesn't show: (1) **no kernel changed.** The
+  five sums for $1/Q$ (`Losses`) were made since the gradients with $Q$ held; the chain
+  from them to a node's $1/Q_p$ and $1/Q_s$ is the host's, in double precision
+  (`losses_to_nodes`), so a card's gradient for $Q$ is the CPU's by construction once the
+  sums are. **Its seven terms are each as large as the whole**: with the speeds held at
+  the reference frequency, more loss means stiffer unrelaxed moduli, and the modulus's
+  change and its $1/Q$'s nearly cancel. Left out one at a time, each failed the first
+  model's check, five of them by 0.55–0.92 of the gradient, the shear positions by
+  $6 \times 10^{-2}$ and their mean $1/Q$'s move with the nodes' stiffening by
+  $3.1 \times 10^{-4}$. So a fault there is a gradient of the wrong size or sign, and the
+  check against differences is $7.2 \times 10^{-6}$ to $3.9 \times 10^{-5}$ in the four
+  lossy test models (`gradient_for_q` of `verification/identities`). (2) **The unknown is
+  the change of $1/Q$ itself**, $x = 1/Q - 1/Q_0$, where the speeds' is relative. $1/Q$ is
+  already relative (a modulus's imaginary part over its real one), a node that loses
+  nothing at the start can come to lose, and the sizes then match: in the full space a
+  unit of $1/Q_s$ moves the data 0.495 times as far as a unit relative change of $v_s$. A
+  relative unknown would be weaker by the start's $1/Q$, 25 to 40 times there.
+  `[inversion.scale]` takes `qp` and `qs` for the rest. (3) **The bounds are given as
+  $Q$** (`qp_range`, `qs_range`: the smallest, 5 or more, then the largest, `inf` for
+  nothing lost) and kept as $1/Q$; left out, from nothing lost to twice the most the start
+  loses. **A third bound couples the two**: the bulk modulus's own $1/Q$,
+  $(v_p^2/Q_p - \frac43 v_s^2/Q_s)/(v_p^2 - \frac43 v_s^2)$, stays at or above zero.
+  Below it the scheme holds the bulk modulus lossless (`Mechanisms::unrelaxed`), a kink in
+  the misfit, beyond which $1/Q_p$ is felt not at all. The projection keeps it after the
+  speeds' (`project_losses`: $1/Q_p$ rises as far as its range goes, then $1/Q_s$ gives
+  way), a start beyond the edge is put on it (`onto_the_edge`: a layer without `qp`, the
+  nodes of an interface between water and rock; the medium the scheme stepped anyway), and
+  on the edge `loss_sensitivity` gives the derivative of the allowed side
+  (`BULK_LOSS_SLACK`, $10^{-5}$, for $1/Q$ kept in single precision). $v_p$'s bound follows
+  the smallest $Q$ the bounds admit (`Model::stiffening_up_to`), since the scheme steps
+  the unrelaxed medium, and a start already past it is refused in words. (4) **A check by
+  differences perturbs $1/Q$ by a tenth of itself**, where a speed takes 1.6%: the misfit
+  owes about a hundred times less to a relative change of $1/Q$ and is nearly linear in
+  it. The inversion's check takes $h = 4 \times 10^{-3}$ of the unknown itself and comes
+  out at $3.0 \times 10^{-5}$ alone and $1.9 \times 10^{-5}$ beside the speeds
+  (`inversion_gradient_for_q`). (5) **Against theory**
+  (`studies/analytic_quality.rs`, the module `attenuating::quality` of the full-space
+  study, speeds held, $1/Q_p$ and $1/Q_s$ free on its 125 hats): the solver's gradient is
+  Born's $J^T \delta d$ to 0.03% for $1/Q_p$ and 0.01% for $1/Q_s$, Born's sensitivity
+  taken by central differences of the medium's own complex moduli with none of the chain
+  rule. **What that survey's data see:** a unit of $1/Q_s$ moves them 0.495 as far as a unit
+  relative change of $v_s$ and nearly a quarter of a period apart (cosine 0.15: about
+  $i\mu$ added to the shear modulus against $2\mu$), so the data tell the two apart. A unit
+  of $1/Q_p$ moves them 0.003–0.061 as far: with $1/Q_s$ held it changes $\lambda$ alone,
+  an isotropic scatterer that only P excites, and a force's P wave is $(v_s/v_p)^2$ of its
+  S wave. $J^T J$ of the 250 unknowns has a condition number of $2.1 \times 10^8$
+  ($5.3 \times 10^3$ for $v_s$ alone). One Gauss–Newton step on the solver's data finds
+  $1/Q_s$ to 1.25% and leaves $1/Q_p$ 83% off undamped and 18.5% at the best damping,
+  since the data's 0.86% of nonlinearity is amplified along its weak directions (on the
+  data's odd part: 3.8% and 0.09%). L-BFGS with every node free takes, iteration by
+  iteration, the path it took for $v_s$ with $Q$ held (after eight, $1/Q_s$ 46.3% from the
+  truth in its support against $v_s$'s 46.4%, cosine 0.94, 0.97% of the misfit left) and
+  leaves $1/Q_p$ 99.8% away. **On S-rich data an inversion finds $Q_s$ and not $Q_p$: a
+  $Q_p$ that hasn't moved is no sign of one that is right**, so judge the two apart.
+  (6) **Workers send the gradient for $1/Q$ back** with the rest (protocol version 5:
+  build both ends from the same code), and the memory plan counts the two sums more,
+  exactly (`InversionSize::losses`). (7) **Not done:** the Born run takes
+  no change of $1/Q$, so the Hessian's products, the Gauss–Newton diagonal's probes and
+  Newton's steps refuse quality factors as unknowns in words
+  (`Inversion::elastic_unknowns`); the Hessian's block has no rows for them. The host's
+  chain rule runs on one thread and keeps the last node's medium, so a layered model pays
+  nothing and a model whose every node differs, as after an iteration for $Q$, about
+  1.4 µs a node for the losses beside 0.7 µs for the speeds (two seconds a million nodes,
+  a cloud core): not timed in a large inversion. The page's form knows nothing of `qp` or
+  `qs`. (8) **In the report** the section on attenuation has the subsection "The quality
+  factors as unknowns", from the two values of `verification/identities` above and the
+  experiment `attenuation/born-quality` (the module's two studies, 20 minutes on
+  four cores). **The module's file lies outside `studies/analytic_inversion/` on purpose**
+  (`#[path]` in `attenuating.rs`): `born-inversion` and `born-inversion-elastic` depend on
+  that directory, an hour and a half of data, and a change to the quality factors' study
+  leaves them current; `born-inversion`'s command skips the module (`--skip quality`).
+  `attenuation/gradient-cards` gained the two files a gradient with $Q$ now writes, nine
+  where it had seven. (9) **On the cards** (gauss's and noether's GTX 1080s, 2026-12-18):
+  the library's fourteen card tests pass on both through CUDA and through OpenCL at this
+  code, and the tutorial's gradient with $Q$ is the same nine files from gauss's CPU and
+  by both routes, the two for $1/Q$ among them, each route within half a second of
+  2026-12-14's time (103.0 s on the CPU, 29.8 and 28.0 s on the card). An inversion for
+  $Q$ hasn't run on a card beyond the kernels' tests on the host.
+
 - **Gradients and the Hessian with attenuation** (`Adjoint::keeping`, `correlate_relaxed`,
   `relaxed_to_nodes`, `MaterialChange::add_relaxed_stress`, `Column::relaxed`; on a GPU the
   kernels `keep`, `impulse`, `correlate_relaxed`, `scatter_relaxed`, `loss_change`,
@@ -403,8 +499,8 @@ doesn't show.
   steps one medium**: the band $Q$ is held over and the reference frequency are the whole
   survey's (`Config::attenuation_band`, pinned by `Config::shot`), whatever a shot's own
   wavelet, which also changes `run --shots` for shots with different wavelets. A worker is
-  sent $1/Q$ with the model (protocol version 4), and the $v_p$ bound follows the unrelaxed
-  speed. (7) **The Hessian between nodes has a term with no elastic counterpart**: the
+  sent $1/Q$ with the model (protocol version 4; 5 since it sends the gradient for $1/Q$
+  back), and the $v_p$ bound follows the unrelaxed speed. (7) **The Hessian between nodes has a term with no elastic counterpart**: the
   gradient's sums themselves change with the model, through $1/Q$ of the relaxations the
   adjoint strain went through (`Lossy::curved`, `Column::relaxed`; left out, the block is
   $5.6 \times 10^{-3}$ off). An unscaled block is dominated by a node next to a receiver
@@ -471,9 +567,9 @@ doesn't show.
   `VIBE_RATIONS_REPORT_RAW`. Both experiments depend on `studies/analytic_inversion.rs`,
   its module and `tests/common`, so a change to the elastic study's file makes an hour
   and a half of data stale: change it on purpose, in one commit, then rerun both.
-  (13) **Not done:** $Q$ as an unknown, whose kernel is the five sums for $1/Q$
-  the gradient already makes (`Losses`); what a product of the Hessian with $Q$ costs
-  beside an elastic one.
+  (13) **Since then:** $Q$ as an unknown of the inversion, from the five sums for $1/Q$
+  the gradient already made (`Losses`): the note above. **Not done:** what a product of
+  the Hessian with $Q$ costs beside an elastic one.
 
 - **Misfits against cycle skipping** (`misfit = "envelope"`, `"wasserstein"`, `"awi"`;
   `src/misfit.rs`, `src/fft.rs`; the log's "Marmousi2: remedies for cycle skipping at long
@@ -906,7 +1002,8 @@ doesn't show.
   the foot of its page without a warning in the log: look at that page after adding one.
   (12) **Not done:** the web page's form and command builder know nothing of `qp`, `qs` or
   `[attenuation]` (its plan shows the `loss` line, since it prints `Preview::summary`);
-  $Q$ as an unknown (gradients with $Q$ known are the note above).
+  a Born run and a Hessian for a change of $Q$ (gradients with $Q$ known and $Q$ as an
+  unknown of the inversion are the two notes above).
 
 - **Threads by the run's size** (decision D13; `threads` in `web/src/lib.rs`,
   `solver::tasks`, `threadsFor` in app.js; the log's "The browser's threads by the run's
