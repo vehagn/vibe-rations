@@ -6,6 +6,9 @@
 # gives the same files byte for byte apart from their provenance. A path that experiments
 # list under `depends` (a test file, say) is recorded the same way, once every experiment
 # which reads what changed in it has been rerun.
+# A hash starts one change. Two branches which each record a change from the same hash clash
+# when one merges the other: the base's entry stays, and the merge is recorded from each
+# side's hash to the merged one, with a rerun at the merge commit as the evidence.
 
 [[change]]
 path = "src"
@@ -178,3 +181,54 @@ line of usage/explosion/memory.txt that gives the machine's free memory. \
 verification/identities, which depends on tests/physics.rs, where the new misfits' \
 gradient check was added, was rerun at 56f05fd and committed: its inversion-gradient.csv \
 gained the three new rows, every other file the same byte for byte."""
+
+[[change]]
+path = "src"
+before = "28d80214c37d4298bb21910efcdae75e4edb1bfe"
+after = "8c14505e8179a813b4cf5dd34c954e91fc470463"
+commit = "9857b1e0f6066ac584f379d2494c1e8f597b759f"
+what = """Gradients and the Hessian in a medium that attenuates, joined to the code with the three \
+misfits against cycle skipping (the merge of main into the branch of PR 48): the adjoint \
+run, the gradients, an inversion, the Born run, the Hessian's products and the Hessian \
+between nodes take a model with `qp` or `qs`, on the CPU and through the GPU's kernels \
+(eight kernels more, the worker protocol's version 4, the plans of those runs with Q). A \
+model without quality factors takes the branches it took, in the order it took them: the \
+steps back with Q are branches of their own in src/replay.rs, and a kernel that gained a \
+case for Q takes it only where the run has a mechanism. Where Q is set, a survey's shots \
+now share one band and reference frequency, which changes `run --shots` for shots with \
+different wavelets in such a model alone. The two sides touch different files of src but \
+for src/config.rs, where one adds misfits' names and the other the band a survey's shots \
+share."""
+checked = """On 18 Dec 2026 in the cloud container, the fourteen quick experiments that run the \
+solver (large/memory, numerics/stencils, reproducibility/determinism, theory/contributions, \
+theory/wavefields, usage/explosion, usage/plane, verification/energy, \
+verification/full-space, verification/line-sources, verification/stability, \
+attenuation/full-space, attenuation/plane-waves, benchmarks/loh1-limit) were run at \
+9857b1e, the merge: every file was the committed one byte for byte apart from \
+provenance.json and the line of usage/explosion/memory.txt that gives the machine's free \
+memory. verification/identities, whose tests both sides added to, was rerun at 9857b1e \
+and committed: its tables and values are the merged ones byte for byte, main's three new \
+rows of inversion-gradient.csv and the branch's seven values with Q among them. The whole \
+test suite passed on the merged code (549 tests); its device tests compare the elastic \
+gradient, inversion and Hessian on the kernels with the CPU's, bit for bit. Before the \
+merge the same fourteen were run on the branch at 1dd2a4d on 14 Dec 2026, with the same \
+result, and verification/gpu and attenuation/cards were rerun on a GTX 1080, since the \
+card tests take models that attenuate."""
+
+[[change]]
+path = "src"
+before = "2dd6ff1c02f0bbae3892d1dbb3107bf6712bd609"
+after = "8c14505e8179a813b4cf5dd34c954e91fc470463"
+commit = "9857b1e0f6066ac584f379d2494c1e8f597b759f"
+what = """The same merge seen from the branch of PR 48, for the experiments made there with Q's \
+gradients and Hessian in src (verification/gpu, attenuation/cards, \
+attenuation/gradient-cards, attenuation/born-inversion, \
+attenuation/born-inversion-elastic): main's three misfits against cycle skipping, \
+`envelope`, `wasserstein` and `awi` (src/misfit.rs, src/config.rs), its radix-2 FFT \
+(src/fft.rs) and more of libm's functions re-exported (src/maths.rs). A configuration that \
+doesn't name one of those misfits takes the code it took, and no experiment of the report \
+names one."""
+checked = """With the entry above: the same fourteen quick experiments at 9857b1e, the same day, \
+the same result. Two of them (attenuation/full-space, attenuation/plane-waves) step a \
+medium that attenuates, and one (theory/contributions) inverts with the L2 misfit, which \
+the card tests and the inversions against Born's solution take too."""
