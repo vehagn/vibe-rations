@@ -454,7 +454,10 @@ doesn't show.
   and the standard decompresses a whole chunk before the reader sees any of it, so share.js
   feeds the decompressor 1 KiB at a time, each write waiting for the reader (the transform's
   backpressure): a bomb of 64 MiB in 65 KB is refused after 1.06 MB read (share.test.mjs
-  counts what the decompressor gives). Copy link refuses a text over the bound, which no page
+  counts what the decompressor gives, and what it is given: Node's inflates only as it is
+  read, so a payload written whole there gives no more, where in Chromium the same bomb took
+  39–49 ms to refuse against 6–9 sliced; checked 2026-12-18, when a write of the whole
+  passed every test). Copy link refuses a text over the bound, which no page
   would open. A link that isn't base64url, doesn't decompress (cut short; bytes after the
   last block, which Chromium refuses as the standard says and Node's DecompressionStream
   doesn't, so only editor.test.mjs checks it), isn't UTF-8 or is empty is refused in words.

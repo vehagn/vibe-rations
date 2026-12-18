@@ -2,7 +2,7 @@
 // and DecompressionStream are the browser's API: every example and texts with multi-byte
 // characters, CRLF and a BOM come back as they went; base64url follows RFC 4648's test
 // vectors; and garbage, a text that isn't UTF-8, and a bomb are refused, the bomb read no
-// further than the bound.
+// further than the bound and fed to the decompressor a slice at a time.
 
 import assert from "node:assert/strict";
 import { readdirSync, readFileSync } from "node:fs";
@@ -128,6 +128,32 @@ test("a bomb is refused, read no further than about the bound", async () => {
   // The bound, and what one slice of 1 KiB could add (1032 bytes a byte), at most.
   assert.ok(given > LIMIT && given <= LIMIT + 1032 * 1024 + (64 << 10), `${given} bytes read of 64 MiB`);
   assert.ok(performance.now() - started < 2000, `${Math.round(performance.now() - started)} ms`);
+});
+
+test("a bomb goes to the decompressor 1 KiB at a time", async () => {
+  // What the decompressor gives can't show a payload written whole here: Node's inflates only
+  // as its output is read. Chromium's decompresses a written chunk whole and queues all it
+  // makes before the reader sees any, as the Compression Standard says (this bomb written
+  // whole took 39–49 ms to refuse there against 6–9 ms in slices: its 64 MiB inflated). So
+  // what decode writes is counted.
+  const bomb = deflated(Buffer.alloc(64 << 20));
+  const writes = [];
+  class Fed {
+    constructor(format) {
+      const inner = new DecompressionStream(format);
+      const feed = new TransformStream({
+        transform(chunk, controller) {
+          writes.push(chunk.byteLength);
+          controller.enqueue(chunk);
+        },
+      });
+      feed.readable.pipeTo(inner.writable).catch(() => {});
+      this.writable = feed.writable;
+      this.readable = inner.readable;
+    }
+  }
+  await refused(decode(bomb, { Decompression: Fed }), /more than 1 MiB/);
+  assert.ok(writes.length > 1 && Math.max(...writes) <= 1024, `writes of ${writes.join(", ")} bytes`);
 });
 
 test("the bound is LIMIT bytes of UTF-8, at both ends", async () => {

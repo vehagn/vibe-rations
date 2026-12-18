@@ -874,9 +874,11 @@ util.js's `writeText` only when their text changes; the status dot's pulse stops
   in words) what isn't base64url, doesn't decompress, unpacks past `LIMIT` (1 MiB) or isn't
   UTF-8, and feeds the decompressor `SLICE` (1 KiB) at a time, reading as it goes, so a bomb
   stops at the bound: don't hand it the whole payload as one chunk (the standard decompresses
-  a chunk whole). app.js reads the address once as it loads (`linkRead = linked()`), and the
-  solver's first `ready` opens it (`openLink`, `openShared`: `openConfiguration` as
-  `shared.toml`) in place of the example, set up at once in the browser and left for Apply
+  a chunk whole; share.test.mjs counts the writes, as Node's decompressor holds back by
+  itself and what it gives can't show one). app.js reads the address once as it loads
+  (`linkRead = linked()`), and the solver's first `ready` opens it (`openLink`,
+  `openShared`: `openConfiguration` as `shared.toml`) in place of the example, set up at
+  once in the browser and left for Apply
   on a run server's page (`setUp: false`, `state.linkWaits`: whoever sent the link chose
   its size, and the server's memory is shared); a refusal is `state.notice`, which `loaded` shows
   where it would clear the error box. `forgetLink` takes the hash out when another
