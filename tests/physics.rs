@@ -2569,6 +2569,32 @@ fn the_misfits_gradients_match_finite_differences() {
     }
 }
 
+/// The misfits meant to be robust against cycle skipping, through the same inversion and
+/// check: envelopes, optimal transport along time, and the matching filters of adaptive
+/// waveform inversion.
+///
+/// Measured (extrapolated, 2026-12-13), at steps h of 2e-2, 1e-2, 5e-3, 2.5e-3, 1e-3 and
+/// 5e-4: the envelope 9.2e-5, 1.3e-5, 6.1e-6, 2.1e-5, 2.0e-4, 2.2e-4 (the extrapolation's h⁴
+/// above 5e-3, round-off below, as for L2); the matching filters 2.0e-1, 3.3e-2, 2.0e-3,
+/// 7.5e-5, 6.3e-7, 2.2e-4 (the extrapolation's error falling about as h⁴ down to 1e-3, so
+/// the misfit curves far more than L2 does); optimal transport 6.3e-2, 3.8e-2, 8.7e-3, 1.3e-3, 1.5e-3,
+/// 1.3e-4. Transport's masses are the traces made positive by a softplus over 2e-3 of the
+/// largest observed sample, whose curvature is that small a change of a trace: steps that
+/// move the traces by more stride over it. A smooth misfit still, and its derivative is
+/// exact (the unit tests in `misfit.rs` check each trace's at h = 1e-4), but this check
+/// can only tell a wrong sign or factor from round-off, so its tolerance is loose.
+#[test]
+fn the_cycle_skipping_misfits_gradients_match_finite_differences() {
+    for (label, settings, h, tolerance) in [
+        ("envelope", "misfit = \"envelope\"", 5e-3, 3e-5),
+        ("wasserstein", "misfit = \"wasserstein\"", 5e-4, 1e-3),
+        ("awi", "misfit = \"awi\"\nmax_shift = 0.05", 1e-3, 1e-4),
+    ] {
+        let e = inversion_gradient_check(label, settings, h);
+        assert!(e < tolerance, "{label}: {e}");
+    }
+}
+
 /// Mutes keep the gradient exact: they weigh observed and synthetic traces alike, before the
 /// filter, so the adjoint source goes back through the filter and them in turn. L2 of
 /// low-passed traces with the late arrivals down-weighted to a fifth, and the time shifts of

@@ -693,6 +693,16 @@ pub enum MisfitKind {
     Traveltime,
     /// The time–frequency phase misfit (Fichtner et al. 2008).
     Phase,
+    /// Half the weighted sum of squared differences of the traces' envelopes (Bozdağ et al.
+    /// 2011; Wu et al. 2014), weighted as `l2` weighs the traces themselves.
+    Envelope,
+    /// Half the sum over traces of the squared quadratic Wasserstein distance between each
+    /// trace's positive parts, and between its negative parts, each scaled to unit mass
+    /// (Engquist & Froese 2014): optimal transport along the time axis, trace by trace.
+    Wasserstein,
+    /// Adaptive waveform inversion (Warner & Guasch 2016): each trace's Wiener filter that
+    /// matches the synthetic trace to the observed one, its energy weighted by lag squared.
+    Awi,
 }
 
 impl MisfitKind {
@@ -701,6 +711,9 @@ impl MisfitKind {
             MisfitKind::L2 => "l2",
             MisfitKind::Traveltime => "traveltime",
             MisfitKind::Phase => "phase",
+            MisfitKind::Envelope => "envelope",
+            MisfitKind::Wasserstein => "wasserstein",
+            MisfitKind::Awi => "awi",
         }
     }
 }
@@ -799,10 +812,12 @@ pub struct InversionConfig {
     pub parameters: Vec<Parameter>,
     /// Iterations, when there are no stages: 10 by default.
     pub iterations: Option<usize>,
-    /// What the misfit compares: `l2` (the default), `traveltime` or `phase`.
+    /// What the misfit compares: `l2` (the default), `traveltime`, `phase`, `envelope`,
+    /// `wasserstein` or `awi`.
     #[serde(default)]
     pub misfit: MisfitKind,
-    /// For the `traveltime` misfit: the largest time shift sought, in seconds.
+    /// For the `traveltime` misfit: the largest time shift sought, in seconds. For `awi`:
+    /// the matching filters' longest lag, a quarter of the record by default.
     pub max_shift: Option<f64>,
     /// The order of the stages' Butterworth low-pass filters (each of its two passes).
     #[serde(default = "default_filter_order")]

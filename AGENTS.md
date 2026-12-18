@@ -92,8 +92,11 @@ src/
                  processes over ssh), each taking the next shot when free, summed in shot order
   maths.rs       exp, sin, cos, ln and the rest from the pure-Rust `libm`, the same bits on every
                  machine
-  misfit.rs      misfits and their exact derivatives: L2, time shifts, phase; zero-phase low-pass,
+  misfit.rs      misfits and their exact derivatives: L2, time shifts, phase, envelopes,
+                 optimal transport along time, AWI's matching filters; zero-phase low-pass,
                  mutes and windows
+  fft.rs         a radix-2 FFT (twiddles from `crate::maths`): the Hilbert transform,
+                 correlations and convolutions the misfits take
   config.rs      the TOML configuration (serde, deny_unknown_fields); default_courant
   grid.rs        the grid and its halo (as wide as the stencil), indexing; one node across
                  y makes it 2D
@@ -248,8 +251,12 @@ studies/         the studies: ignored tests that run experiments when asked by n
   inversion_study.rs  misfits, stages and preconditioning on small surveys (ignored; `just study`)
   marmousi2_study.rs  inverting Marmousi2's central and western parts: misfits, mutes, the
                  slow-wave phase check, layer stripping, the true top, and the whole section's
-                 long-offset survey (`examples/marmousi2/long-offset*.toml`) scored by part
-                 (ignored; `just marmousi2-study <name>`; needs `just marmousi2`)
+                 long-offset survey (`examples/marmousi2/long-offset*.toml`) and its remedies
+                 for cycle skipping scored by part, the same cut to 2D to screen them
+                 (`long_offset_2d`), and a start from first-arrival traveltime tomography
+                 (`marmousi2_study/tomography.rs`: fast-sweeping eikonal, rays, smoothed
+                 Gauss–Newton) (ignored; `just marmousi2-study <name>`; needs `just
+                 marmousi2`)
   reconstruction.rs  the rebuilt wavefield's drift, from the band and inside a surface
                  (ignored; `just drift`)
   gradient_accuracy.rs  gradients against the exact kernels (studies ignored; `just
@@ -467,6 +474,44 @@ doesn't show.
   (13) **Not done:** $Q$ as an unknown, whose kernel is the five sums for $1/Q$
   the gradient already makes (`Losses`); what a product of the Hessian with $Q$ costs
   beside an elastic one.
+
+- **Misfits against cycle skipping** (`misfit = "envelope"`, `"wasserstein"`, `"awi"`;
+  `src/misfit.rs`, `src/fft.rs`; the log's "Marmousi2: remedies for cycle skipping at long
+  offsets", 2026-12-13). Each is a function of the samples with its exact derivative, on the
+  host beside the others, so a card or a worker changes nothing, and every existing misfit
+  takes the code it took. What the code doesn't show: (1) **the FFT's twiddles come from
+  `maths::sin_cos`**, so an envelope or a filter is the same bits on every machine; a new
+  transform must take them so too. (2) The envelope is $\sqrt{s^2 + (Hs)^2 + \epsilon^2}$
+  with $\epsilon$ 1e-3 of the largest observed envelope (`ENVELOPE_EPSILON`), so its
+  derivative stays finite where a trace is silent. (3) **Transport needs positive masses of
+  equal total**: each trace's positive and negative parts are made positive by a softplus over
+  2e-3 of the largest observed sample (`WASSERSTEIN_SMOOTHING`) and scaled to unit mass, then
+  W₂² is exact for masses constant over each sample (the quantile functions are piecewise
+  linear). The softplus is what makes it smooth, and its scale is that small a change of a
+  trace: the inversion's finite-difference check of it is 6.3e-2 at h = 2e-2 and 1.3e-4 only
+  at 5e-4, and a trace's own needs h = 1e-4, where the other misfits' sit at 1e-2. Read a
+  loose check of it as rough, not wrong, but a sign or a factor would still show. (4)
+  **AWI's filter is the normal equations' solution with white noise 1e-3 of the synthetic's
+  energy** (`AWI_WHITE_NOISE`), relative so that the misfit doesn't depend on the traces'
+  amplitude (a test scales one by 3), solved by Levinson's recursion, O(L²) for L lags
+  (`max_shift` of 1 s at 2 ms is 1001), twice a trace with the adjoint's. A silent
+  synthetic, or a filter of nothing, gets the largest misfit there is, all at the longest
+  lag, and no gradient. (5) Delayed by up to two periods
+  (5 Hz, 0–0.4 s), a Ricker's W₂ and AWI misfits rise all the way where L2 turns over a period
+  off (`the_transport_and_matching_filters_skip_no_cycle`); the envelope's isn't tested so, as
+  an envelope only widens the basin by the wavelet's length. (6) **On the long-offset
+  Marmousi2 survey none of them beat L2** (the log's 2026-12-13 entry): in 3D ten iterations
+  of the envelope or W₂ moved no depth band's error by more than 3% and the L2 after them
+  ended no better than L2 alone, and AWI's turned vp away below 750 m from the 1 km start; what helped works on
+  traveltimes (`misfit = "traveltime"` first, or a start from first-arrival tomography). The
+  same survey cut to 2D (`long_offset_2d`, an hour a variant) ranked those runs as 3D did
+  but moved the model five to ten times as far and promised gains 3D didn't give: use a 2D
+  screen to drop variants, not to size what one will do. (7) **Check a record against the
+  slowest wave it is meant to carry across the spread**, the Ricker's delay ($1.2/f_0$) and
+  tail included: that survey's 7 s hold the diving P wave at every offset but a diving S
+  wave only within 2–4 km (11.9 s across 16 km under the soft seabed; the log's "How long
+  the record is", `docs/analysis/long_offset_record.py`), so its long offsets tested P
+  alone. Rerun in 2D with 14 s, every verdict held and every run ended a little worse.
 
 - **Gradients on a GPU rebuilt from the band** (`gradient --gpu --reconstruct`; `[inversion]
   reconstruct = true` with `invert --gpu`, `--cpu` or `--worker`; `cuda::gradient_with`,
