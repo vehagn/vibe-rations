@@ -2162,6 +2162,28 @@ mod tests {
                 "{name}, {what}: values differ on {on}"
             );
         }
+        // Where the model attenuates, the gradient for 1/Qp and 1/Qs too: the same sums
+        // taken to the nodes on the host.
+        let relaxes = cpu.solver.relaxation().is_some();
+        assert_eq!(a.gradient.loss.is_some(), relaxes, "{name}: for 1/Q");
+        assert_eq!(
+            b.gradient.loss.is_some(),
+            relaxes,
+            "{name}: for 1/Q on {on}"
+        );
+        if let (Some(x), Some(y)) = (&a.gradient.loss, &b.gradient.loss) {
+            assert!(
+                x.iter().flatten().any(|&g| g != 0.0),
+                "{name}: nothing to compare for 1/Q"
+            );
+            for (what, x, y) in [("1/Qp", &x[0], &y[0]), ("1/Qs", &x[1], &y[1])] {
+                let differ = x.iter().zip(y).filter(|(p, q)| p.to_bits() != q.to_bits());
+                assert!(
+                    x.len() == y.len() && differ.count() == 0,
+                    "{name}, {what}: values differ on {on}"
+                );
+            }
+        }
         let traces = |s: &Simulation| bits(s).into_iter().filter(|(w, _)| w.starts_with("traces"));
         assert!(traces(&cpu).eq(traces(&gpu)), "{name}: the traces");
     }

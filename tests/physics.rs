@@ -1244,6 +1244,21 @@ fn the_gradient_matches_finite_differences_with_walls_and_water() {
 /// stiffening to the unrelaxed ones, no change of 1/Q) vp was 1.4e-2 off; and with the
 /// forward run's ∂z vz on the free surface taken from the strain rates, not from what the
 /// stress update's constraint made of it, 9.9e-2.
+///
+/// The same runs check the gradient for the quality factors themselves, 1/Qp and 1/Qs
+/// perturbed at every node with the speeds and the density held (`Gradient::loss`), by a
+/// tenth where the others take 1.6%: the misfit owes a hundred times less to a relative
+/// change of 1/Q than to one of a speed, and is nearly linear in it. Measured, extrapolated
+/// (1/Qp, 1/Qs): order 4 7.5e-6, 7.2e-6; order 8 3.9e-5, 9.0e-6; between nodes 2.5e-5,
+/// 7.0e-6; walls and water 3.7e-5, 1.1e-5. Its seven terms were each left out once
+/// (2026-12-18), and the first model's check failed each time: without the unrelaxed shear
+/// modulus's stiffening with 1/Qs at the nodes 1/Qs was 0.64 off, and 0.55 without it
+/// between nodes; without the unrelaxed bulk modulus's change 1/Qp was 0.81 off; without
+/// the bulk modulus's 1/Q 0.92; without the shear modulus's at the nodes 1/Qs was 0.72 off;
+/// without the shear positions altogether 6.0e-2; and without their mean 1/Q moving as the
+/// nodes' moduli stiffen, 3.1e-4. The parts are each as large as the whole: with the
+/// speeds held at the reference frequency, more loss also means stiffer unrelaxed moduli,
+/// and the two nearly cancel.
 #[test]
 fn the_gradient_matches_finite_differences_in_media_that_attenuate() {
     let band = "band = [0.5, 50.0]\nreference_frequency = 14.0";
@@ -1650,6 +1665,20 @@ fn gradient_check(
     );
     let run = gradient_with(&mut sim, |r| misfit(&r.traces), strategy).unwrap();
     let [g_vp, g_vs, g_rho] = run.gradient.velocities(&model);
+    // In a medium that attenuates the run also gives the gradient for 1/Qp and 1/Qs, checked
+    // as the others are, with a larger step: the misfit is nearly linear in them, and a
+    // change of 1/Q moves it far less than the same relative change of a speed. A tenth keeps
+    // every node's bulk modulus losing (the sphere's 1/Qp is 1.18 times its shear part).
+    let for_q = run.gradient.loss.clone();
+    assert_eq!(for_q.is_some(), label.starts_with("with Q"));
+    let mut parameters = vec![
+        ("vp", &g_vp, 3, 1.6e-2),
+        ("vs", &g_vs, 4, 1.6e-2),
+        ("rho", &g_rho, 5, 1.6e-2),
+    ];
+    if let Some([for_qp, for_qs]) = &for_q {
+        parameters.extend([("1/Qp", for_qp, 6, 0.1), ("1/Qs", for_qs, 7, 0.1)]);
+    }
 
     // Every node outside the layers, the fastest included: dt and the layers are held. Down
     // the gradient, by a random amount at each node: along random signs the predicted change
@@ -1662,7 +1691,7 @@ fn gradient_check(
     };
     // For the report: each parameter's errors at h, at h/2 and extrapolated.
     let mut measured: Vec<[f64; 3]> = Vec::new();
-    for (name, grad, seed) in [("vp", &g_vp, 3), ("vs", &g_vs, 4), ("rho", &g_rho, 5)] {
+    for (name, grad, seed, h) in parameters {
         let u: Vec<f64> = noise(g.interior_len(), seed)
             .iter()
             .zip(grad.iter())
@@ -1671,7 +1700,9 @@ fn gradient_check(
         let values = |m: &Model| match name {
             "vp" => m.vp.clone(),
             "vs" => m.vs.clone(),
-            _ => m.rho.clone(),
+            "rho" => m.rho.clone(),
+            "1/Qp" => m.loss.as_ref().unwrap().p.clone(),
+            _ => m.loss.as_ref().unwrap().s.clone(),
         };
         let base_values = values(&model);
         let mut mask = vec![0.0f64; g.interior_len()];
@@ -1694,7 +1725,9 @@ fn gradient_check(
             let target = match name {
                 "vp" => &mut m.vp,
                 "vs" => &mut m.vs,
-                _ => &mut m.rho,
+                "rho" => &mut m.rho,
+                "1/Qp" => &mut m.loss.as_mut().unwrap().p,
+                _ => &mut m.loss.as_mut().unwrap().s,
             };
             for (v, &w) in target.iter_mut().zip(&mask) {
                 *v = (*v as f64 * (1.0 + h * w)) as f32;
@@ -1703,7 +1736,6 @@ fn gradient_check(
         };
         // Central differences at h and h/2, then Richardson's extrapolation to cancel their
         // h² error: smaller steps drown in single-precision round-off first.
-        let h = 1.6e-2;
         let [coarse, fine] =
             [h, h / 2.0].map(|h| (misfit_of(perturbed(h)) - misfit_of(perturbed(-h))) / (2.0 * h));
         let extrapolated = (4.0 * fine - coarse) / 3.0;
@@ -1725,10 +1757,9 @@ fn gradient_check(
     // The report's table is of the elastic checks; its section on attenuation quotes the
     // worst with Q.
     if label.starts_with("with Q") {
-        record().worst(
-            "gradient_with_q",
-            measured.iter().fold(0.0f64, |m, e| m.max(e[2])),
-        );
+        let worst = |of: &[[f64; 3]]| of.iter().fold(0.0f64, |m, e| m.max(e[2]));
+        record().worst("gradient_with_q", worst(&measured[..3]));
+        record().worst("gradient_for_q", worst(&measured[3..]));
         return;
     }
     let (dimensions, rebuilt, model) = case(label);

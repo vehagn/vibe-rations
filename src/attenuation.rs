@@ -166,6 +166,21 @@ pub struct Sensitivity {
     pub bulk_loss: [f64; 2],
 }
 
+/// How the medium the scheme steps ([`Unrelaxed`]) follows a node's own 1/Qp and 1/Qs, its
+/// speeds held: what a gradient for the quality factors takes back to the model
+/// ([`Mechanisms::loss_sensitivity`]). Moduli are over density, and the derivatives are with
+/// respect to 1/Qp and 1/Qs, in that order.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct LossSensitivity {
+    /// Of the unrelaxed bulk modulus over density: a medium that loses more is stiffer at
+    /// infinite frequency for the same speeds at the reference frequency.
+    pub bulk: [f64; 2],
+    /// Of the unrelaxed shear modulus over density with respect to 1/Qs.
+    pub shear: f64,
+    /// Of 1/Q of the bulk modulus, which takes P waves' loss less their shear part's.
+    pub bulk_loss: [f64; 2],
+}
+
 /// How [`Sensitivity`] itself changes with the model's speeds: the second derivatives of the
 /// unrelaxed bulk modulus over density and of the bulk modulus's 1/Q with respect to vp² and
 /// vs² (each [vp² vp², vp² vs², vs² vs²]), which a Hessian's product with Q known needs
@@ -521,6 +536,70 @@ impl Mechanisms {
         Sensitivity {
             bulk: [(slow - b * bulk_loss[0]) / a, (-b * bulk_loss[1] - c) / a],
             shear: stiffening,
+            bulk_loss,
+        }
+    }
+
+    /// [`Self::stiffening`]'s derivative with respect to `loss`: with m the relaxing modulus
+    /// at the reference frequency, the stiffening is (Re m^(-1/2))², so its slope is
+    /// −Re m^(-1/2) Re(m^(-3/2) m′).
+    pub fn stiffening_slope(&self, loss: f64) -> f64 {
+        let root = self.modulus(loss, self.reference).sqrt().recip();
+        let slope = self.modulus_slope(loss, self.reference);
+        -root.re * (root * root * root * slope).re
+    }
+
+    /// How [`Self::unrelaxed`]'s medium changes with the node's 1/Qp and 1/Qs, `loss_p` and
+    /// `loss_s`, its speeds at the reference frequency held.
+    ///
+    /// The shear modulus is the model's times its stiffening, which grows with 1/Qs. The bulk
+    /// modulus's 1/Q is (vp²/Qp − 4/3 vs²/Qs) / (vp² − 4/3 vs²), linear in both. The bulk
+    /// modulus κ solves Re z^(-1/2) = 1/vp for z = κ m_κ + 4/3 μ m_μ, and with the speeds
+    /// held Re(z^(-3/2) dz) = 0, where dz has κ's change, m_κ's through the bulk modulus's
+    /// 1/Q, and the shear modulus's and m_μ's through 1/Qs. Where the bulk modulus is held
+    /// lossless (P waves asked to lose less than their shear part does), it doesn't feel
+    /// 1/Qp at all and its 1/Q stays zero; in a fluid nothing follows 1/Qs.
+    pub fn loss_sensitivity(&self, vp: f64, vs: f64, loss_p: f64, loss_s: f64) -> LossSensitivity {
+        let u = self.unrelaxed(vp, vs, loss_p, loss_s);
+        let (p, s) = (vp * vp, 4.0 / 3.0 * vs * vs);
+        let solid = vs > 0.0;
+        let bulk_loss = if u.bulk > 0.0 {
+            [p / (p - s), -s / (p - s)]
+        } else {
+            [0.0; 2]
+        };
+        let stiffening = self.stiffening(u.shear);
+        let stiffer = if solid {
+            self.stiffening_slope(u.shear)
+        } else {
+            0.0
+        };
+        let kappa = u.vp * u.vp - 4.0 / 3.0 * u.vs * u.vs;
+        let (of_bulk, of_shear) = (
+            self.modulus(u.bulk, self.reference),
+            self.modulus(u.shear, self.reference),
+        );
+        let z = of_bulk.scale(kappa) + of_shear.scale(4.0 / 3.0 * u.vs * u.vs);
+        let root = z.sqrt().recip();
+        let cube = root * root * root;
+        // Re(cube dz) = 0 with dz = m_κ dκ + κ m_κ′ ds_κ + 4/3 vs² (σ′ m_μ + σ m_μ′) ds_s.
+        let held = (cube * of_bulk).re;
+        let by_its_loss = -(cube * self.modulus_slope(u.bulk, self.reference)).re * kappa / held;
+        let by_shear = if solid {
+            let relaxing = of_shear.scale(stiffer)
+                + self
+                    .modulus_slope(u.shear, self.reference)
+                    .scale(stiffening);
+            -(cube * relaxing).re * s / held
+        } else {
+            0.0
+        };
+        LossSensitivity {
+            bulk: [
+                by_its_loss * bulk_loss[0],
+                by_its_loss * bulk_loss[1] + by_shear,
+            ],
+            shear: vs * vs * stiffer,
             bulk_loss,
         }
     }
@@ -887,6 +966,67 @@ mod tests {
             m.sensitivity(2500.0, 1400.0, 0.0, 0.0).bulk,
             [1.0, -4.0 / 3.0]
         );
+    }
+
+    /// The medium the scheme steps follows a node's 1/Qp and 1/Qs as
+    /// [`Mechanisms::loss_sensitivity`] says: against central differences of
+    /// [`Mechanisms::unrelaxed`], where P and S waves lose differently, alike, where the bulk
+    /// modulus is held lossless (it then feels neither), in a fluid and with nearly no loss.
+    #[test]
+    fn the_unrelaxed_medium_follows_the_losses_as_its_sensitivity_says() {
+        let m = Mechanisms::new(3, [0.5, 50.0], 12.0).unwrap();
+        let of = |vp: f64, vs: f64, lp: f64, ls: f64| {
+            let u = m.unrelaxed(vp, vs, lp, ls);
+            [u.vp * u.vp - 4.0 / 3.0 * u.vs * u.vs, u.vs * u.vs, u.bulk]
+        };
+        for (vp, vs, lp, ls) in [
+            (2200.0f64, 1100.0f64, 1.0 / 60.0, 1.0 / 30.0),
+            (3500.0, 2000.0, 1.0 / 120.0, 1.0 / 80.0),
+            (1800.0, 900.0, 1.0 / 40.0, 1.0 / 15.0),
+            (2000.0, 1000.0, 1.0 / 25.0, 1.0 / 25.0),
+            (2000.0, 1000.0, 1.0 / 200.0, 1.0 / 20.0),
+            (1500.0, 0.0, 1.0 / 300.0, 1.0 / 50.0),
+            (2500.0, 1400.0, 1e-4, 1e-4),
+        ] {
+            let got = m.loss_sensitivity(vp, vs, lp, ls);
+            let h = 1e-6;
+            let by_p: [f64; 3] = std::array::from_fn(|i| {
+                (of(vp, vs, lp + h, ls)[i] - of(vp, vs, lp - h, ls)[i]) / (2.0 * h)
+            });
+            let by_s: [f64; 3] = std::array::from_fn(|i| {
+                (of(vp, vs, lp, ls + h)[i] - of(vp, vs, lp, ls - h)[i]) / (2.0 * h)
+            });
+            // Moduli over density against vp², their 1/Q against one.
+            let close = |a: f64, b: f64, scale: f64| (a - b).abs() <= 1e-7 * scale;
+            let case = format!("vp {vp}, vs {vs}, 1/Q {lp} and {ls}: {got:?}, {by_p:?}, {by_s:?}");
+            assert!(close(got.bulk[0], by_p[0], vp * vp), "{case}");
+            assert!(close(got.bulk[1], by_s[0], vp * vp), "{case}");
+            assert!(by_p[1].abs() <= 1e-7 * vp * vp, "{case}");
+            assert!(close(got.shear, by_s[1], vp * vp), "{case}");
+            assert!(close(got.bulk_loss[0], by_p[2], 1.0), "{case}");
+            assert!(close(got.bulk_loss[1], by_s[2], 1.0), "{case}");
+        }
+        // More loss stiffens both moduli; the bulk modulus's 1/Q takes 1/Qp less the shear
+        // part's, more than one for one.
+        let lossy = m.loss_sensitivity(2200.0, 1100.0, 1.0 / 60.0, 1.0 / 30.0);
+        assert!(lossy.shear > 0.0 && lossy.bulk[0] > 0.0, "{lossy:?}");
+        assert!(
+            lossy.bulk_loss[0] > 1.0 && lossy.bulk_loss[1] < 0.0,
+            "{lossy:?}"
+        );
+        // Held lossless, the bulk modulus feels 1/Qp not at all; a fluid no 1/Qs.
+        let held = m.loss_sensitivity(2000.0, 1000.0, 1.0 / 200.0, 1.0 / 20.0);
+        assert_eq!((held.bulk[0], held.bulk_loss), (0.0, [0.0; 2]));
+        assert!(held.bulk[1] != 0.0 && held.shear > 0.0, "{held:?}");
+        let fluid = m.loss_sensitivity(1500.0, 0.0, 1.0 / 300.0, 1.0 / 50.0);
+        assert_eq!((fluid.bulk[1], fluid.shear), (0.0, 0.0));
+        assert_eq!(fluid.bulk_loss, [1.0, 0.0]);
+        // The stiffening's slope against its own differences.
+        for loss in [1e-4, 1.0 / 80.0, 1.0 / 15.0] {
+            let h = 1e-6;
+            let by = (m.stiffening(loss + h) - m.stiffening(loss - h)) / (2.0 * h);
+            assert!((m.stiffening_slope(loss) - by).abs() < 1e-8, "{loss}");
+        }
     }
 
     /// [`Mechanisms::curvature`] against central differences of [`Mechanisms::sensitivity`]

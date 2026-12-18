@@ -762,6 +762,9 @@ fn gradient_writes_one_array_per_parameter() {
         assert!(bytes.starts_with(b"\x93NUMPY"), "grad_{name}.npy");
         assert!(bytes.len() > 4 * 24 * 24 * 20, "grad_{name}.npy");
     }
+    // None for quality factors the model hasn't got.
+    assert!(!grad.join("grad_inverse_qp.npy").exists());
+    assert!(!grad.join("grad_inverse_qs.npy").exists());
     assert!(grad.join("vz.npy").is_file());
     let info: serde_json::Value =
         serde_json::from_str(&fs::read_to_string(grad.join("gradient.json")).unwrap()).unwrap();
@@ -854,9 +857,15 @@ fn gradient_takes_a_model_that_attenuates() {
     };
     let out = gradient(&[]);
     assert!(out.status.success(), "{}", stderr(&out));
-    for name in ["vp", "vs", "rho"] {
+    // With the model's own three, the gradient for 1/Qp and 1/Qs.
+    for name in ["vp", "vs", "rho", "inverse_qp", "inverse_qs"] {
         let bytes = fs::read(grad.join(format!("grad_{name}.npy"))).unwrap();
         assert!(bytes.len() > 4 * 24 * 24 * 20, "grad_{name}.npy");
+        let values = bytes[bytes.len() - 4 * 24 * 24 * 20..].as_chunks::<4>().0;
+        assert!(
+            values.iter().any(|v| f32::from_le_bytes(*v) != 0.0),
+            "grad_{name}.npy is all zeros"
+        );
     }
     let info: serde_json::Value =
         serde_json::from_str(&fs::read_to_string(grad.join("gradient.json")).unwrap()).unwrap();

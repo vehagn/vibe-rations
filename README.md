@@ -396,6 +396,10 @@ the L2 misfit, `--balance` weighting each component by its observed energy, and 
 - `grad_vp.npy`, `grad_vs.npy`, `grad_rho.npy`: $\partial\chi/\partial v_p$, $\partial\chi /
   \partial v_s$ and $\partial\chi/\partial\rho$ at every node, shape (nz, ny, nx) like model
   files; approximate inside the absorbing layers
+- `grad_inverse_qp.npy`, `grad_inverse_qs.npy`, where the model attenuates:
+  $\partial\chi/\partial(1/Q_p)$ and $\partial\chi/\partial(1/Q_s)$, the speeds at the
+  reference frequency and the density held (the derivative with respect to $Q$ itself is
+  $-1/Q^2$ times these)
 - `gradient.json`: the misfit, the component weights, the checkpoint interval, the most
   memory the run held (with the observed traces: what `memory --gradient` works out
   beforehand), how many receivers sit next to the layers (which makes the gradient
