@@ -5,7 +5,8 @@
 // well the grid samples the waves, as the Plan tab does (accuracy.js); the Courant fraction's
 // default is said whole; a source's mechanism is chosen, sized and set up through the form,
 // and the receivers' lines and points and the snapshots edited, added and removed, and the
-// layers' and spheres' quality factors and the attenuation set; and under a finger the Settings and FWI tabs' targets are 44 px at least (WCAG 2.5.5).
+// layers' and spheres' quality factors and the attenuation set; and under a finger the
+// Settings and FWI tabs' targets are 44 px at least (WCAG 2.5.5).
 
 import assert from "node:assert/strict";
 import { after, before, test } from "node:test";
