@@ -498,10 +498,27 @@ fn sensitivity_and_one_step() {
         ("solver", "solver", &plus),
         ("solver, odd", "odd", &linear),
     ] {
+        // The damping that suits 1/Qp best on these data, and how far it then is.
+        let mut best = (f64::INFINITY, 0.0);
         for mu in DAMPING {
             let c = normal.solve(&j, data, mu);
             let found = [&c[0][..], &c[1][..]];
             let scores = [0, 1].map(|which| score(&nodal(found[which]), &truth_nodal[which]));
+            // What the report's words quote of the table: the undamped step on the
+            // solver's data and on their odd part, and 1/Qp's best on the solver's.
+            let step = match short {
+                "solver" => Some("step"),
+                "odd" => Some("odd_step"),
+                _ => None,
+            };
+            if let Some(step) = step.filter(|_| mu == 0.0) {
+                for which in [0, 1] {
+                    rec.percent(&format!("{}_{step}", NAMES[which]), scores[which].0);
+                }
+            }
+            if scores[0].0 < best.0 {
+                best = (scores[0].0, mu);
+            }
             // The solver's misfit of the solution against the solver's data, where the
             // solution is a model an inversion could reach.
             let model = model_of(s, found, 1.0);
@@ -537,6 +554,10 @@ fn sensitivity_and_one_step() {
                     ("misfit", left.unwrap_or(f64::NAN).into()),
                 ],
             );
+        }
+        if short == "solver" {
+            rec.percent("qp_step_best", best.0);
+            rec.value("qp_step_best_damping", best.1);
         }
     }
 }
@@ -608,6 +629,18 @@ fn iterations_against_one_step() {
          Gauss–Newton ({:.0e})",
         DAMPING[3]
     );
+    // The start, for the report's curves: the whole misfit, the whole truth to find.
+    rec.row(
+        "iterations",
+        &[
+            ("iteration", 0_usize.into()),
+            ("misfit", 1.0_f64.into()),
+            ("qp_error", 1.0_f64.into()),
+            ("qp_cosine", 0.0_f64.into()),
+            ("qs_error", 1.0_f64.into()),
+            ("qs_cosine", 0.0_f64.into()),
+        ],
+    );
     let t = Instant::now();
     for it in 1..=ITERATIONS {
         let Some(step) = inv.iterate().unwrap() else {
@@ -646,6 +679,12 @@ fn iterations_against_one_step() {
             rec.percent(&format!("{}_free_error", NAMES[which]), scores[which].0);
             rec.value(&format!("{}_free_cosine", NAMES[which]), scores[which].1);
             rec.percent(&format!("{}_free_against", NAMES[which]), against[which]);
+            // How large the change is beside the truth's: an error near the whole of the
+            // truth doesn't say whether the unknown has moved.
+            rec.percent(
+                &format!("{}_free_size", NAMES[which]),
+                norm2(&now[which]) / norm2(&truth_nodal[which]),
+            );
         }
     }
     println!("  {:.0} s", t.elapsed().as_secs_f64());
