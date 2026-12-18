@@ -492,6 +492,44 @@ test("an edit the configuration refuses is said on the tab it was made on, and i
   }),
 );
 
+test("a row, card or stage removed from the keyboard leaves the focus on the remove button now in its place, else on Add", SLOW, () =>
+  withPage("remove-focus", { query: "?example=sphere-inversion" }, async (page) => {
+    await lib.waitReady(page);
+    await page.click("#tab-settings");
+    const focused = () => page.evaluate(() => document.activeElement.getAttribute("aria-label") || document.activeElement.id || document.activeElement.tagName);
+    // Pressed as a keyboard user does, the focus on the button first.
+    const press = async (target) => {
+      await (target.startsWith("#") ? page.locator(target) : page.getByRole("button", { name: target, exact: true })).focus();
+      await page.keyboard.press("Enter");
+    };
+    const removes = async (name, focus) => {
+      await press(name);
+      assert.equal(await focused(), focus, `after ${name}`);
+    };
+    // The next one's, which takes the place of the one removed; with none after it, the one
+    // before's; with none left, or the one left kept (the last layer, the last receivers),
+    // Add's.
+    await press("#point-add");
+    await press("#point-add");
+    await removes("Remove point 1", "Remove point 1");
+    await removes("Remove point 1", "point-add");
+    await removes("Remove line 2", "line-add");
+    await press("#layer-add");
+    await press("#layer-add");
+    await removes("Remove layer 1", "Remove layer 1");
+    await removes("Remove layer 2", "layer-add");
+    await press("#sphere-add");
+    await removes("Remove sphere 1", "sphere-add");
+    await press("#snapshot-add");
+    await removes("Remove snapshot 2", "Remove snapshot 1");
+    await removes("Remove snapshot 1", "snapshot-add");
+    await page.click("#tab-fwi");
+    await press("#fwi-stage-add");
+    await removes("Remove stage 1", "Remove stage 1");
+    await removes("Remove stage 1", "fwi-stage-add");
+  }),
+);
+
 test("the Courant fraction's default is said whole, and fits", SLOW, () =>
   withPage("courant", { query: "?example=explosion-2d", ...phone(320) }, async (page) => {
     await lib.waitReady(page);

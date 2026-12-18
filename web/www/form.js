@@ -439,6 +439,7 @@ function editSnapshot(control) {
 /// next snapshot's after one above it goes; "at" names its axis, and a clip its unit.
 function fillSnapshots(s) {
   const list = $("#snapshots");
+  const at = focusIn(list);
   if (list.children.length !== s.snapshots.length) {
     list.replaceChildren(...s.snapshots.map(() => $("#snapshot-card").content.firstElementChild.cloneNode(true)));
   }
@@ -465,6 +466,7 @@ function fillSnapshots(s) {
     }
     card.querySelector(".snapshot-remove").setAttribute("aria-label", `Remove snapshot ${i + 1}`);
   });
+  keepFocus(list, at, ".snapshot-remove", "#snapshot-add");
 }
 
 /// The axis along a plane's normal, along which its `at` is.
@@ -538,7 +540,7 @@ function fill() {
       [`receivers.line.${i}.count`, l.count, undefined, "count"],
     ],
     (i) => (last ? null : `receivers.line.${i}`),
-    { what: "Line", columns: LINE_COLUMNS },
+    { what: "Line", columns: LINE_COLUMNS, add: "#line-add" },
   );
   $("#receiver-lines").hidden = !r.lines.length;
   fillRows(
@@ -546,7 +548,7 @@ function fill() {
     r.points,
     (p, i) => p.position.map((v, a) => [`receivers.point.${i}.position`, v, a]),
     (i) => (last ? null : `receivers.point.${i}`),
-    { what: "Point", columns: POINT_COLUMNS },
+    { what: "Point", columns: POINT_COLUMNS, add: "#point-add" },
   );
   $("#receiver-points").hidden = !r.points.length;
   writeText($("#receiver-count"), `${r.count} receiver${r.count === 1 ? "" : "s"} in all.`);
@@ -569,7 +571,7 @@ function fill() {
       ...qualities(`model.layer.${i}`, l),
     ],
     (i) => (s.model.layers.length > 1 ? `model.layer.${i}` : null),
-    { what: "Layer", columns: LAYER_COLUMNS },
+    { what: "Layer", columns: LAYER_COLUMNS, add: "#layer-add" },
   );
   fillRows(
     "#spheres",
@@ -583,7 +585,7 @@ function fill() {
       ...qualities(`model.sphere.${i}`, sp),
     ],
     (i) => `model.sphere.${i}`,
-    { what: "Sphere", columns: SPHERE_COLUMNS },
+    { what: "Sphere", columns: SPHERE_COLUMNS, add: "#sphere-add" },
   );
   $("#spheres").hidden = s.model.files || !s.model.spheres.length;
   fillAttenuation(s);
@@ -609,6 +611,7 @@ function fill() {
 function fillStages(inv) {
   const stages = inv.stage ?? [];
   const list = $("#fwi-stages");
+  const at = focusIn(list);
   if (list.children.length !== stages.length) {
     list.replaceChildren(...stages.map(() => $("#fwi-stage-card").content.firstElementChild.cloneNode(true)));
   }
@@ -637,6 +640,7 @@ function fillStages(inv) {
   const add = $("#fwi-stage-add");
   add.disabled = !lowerCorner();
   add.title = lowerCorner() ? "" : "A stage's corner halves the sources' dominant frequency: add a source first";
+  keepFocus(list, at, ".stage-remove", "#fwi-stage-add");
 }
 
 /// The corner of a stage put in first: half the first stage's, or half the sources' dominant
@@ -770,9 +774,11 @@ function showMechanism(src, flat) {
 /// stay put: an edit rewrites the text, which fills the form again. Every input is named for
 /// its row and column ("Layer 2, vp (m/s)", `what` and `columns`) and every remove button
 /// for its row ("Remove layer 2"), again on each fill, as a row kept in place may be another
-/// entry's after one above it goes.
-function fillRows(table, entries, cells, removable, { what, columns }) {
+/// entry's after one above it goes. `add` is the table's Add button, which the focus goes to
+/// when a row's removal leaves no remove button to take it (keepFocus).
+function fillRows(table, entries, cells, removable, { what, columns, add }) {
   const body = $(`${table} tbody`);
+  const at = focusIn(body);
   const rows = entries.map((entry, i) => ({ entry, cells: cells(entry, i), remove: removable(i) }));
   const fits = (tr, row) => tr.querySelectorAll("input").length === row.cells.length;
   if (body.rows.length !== rows.length || ![...body.rows].every((tr, i) => fits(tr, rows[i]))) {
@@ -794,6 +800,22 @@ function fillRows(table, entries, cells, removable, { what, columns }) {
     remove.disabled = !row.remove;
     remove.setAttribute("aria-label", `Remove ${what.toLowerCase()} ${i + 1}`);
   });
+  keepFocus(body, at, "button", add);
+}
+
+/// The entry (a row or a card) of `list` that holds the focus, by its index; -1 for none.
+const focusIn = (list) => [...list.children].findIndex((entry) => entry.contains(document.activeElement));
+
+/// After `list` is filled with the focus in its entry `at` before: a remove button pressed
+/// from the keyboard took its entry away, and the focus with it to the page's body, from
+/// which Tab starts again at the top (WCAG 2.4.3, Focus Order). It goes to the remove button
+/// (`remove` in an entry) now in that place, else the one before, else to `add`: with none
+/// left, or the last kept (a layer, the receivers), whose button is disabled.
+function keepFocus(list, at, remove, add) {
+  if (at < 0 || list.contains(document.activeElement)) return;
+  const entries = [...list.children];
+  const button = [entries[at], entries[at - 1]].map((entry) => entry?.querySelector(remove)).find((b) => b && !b.disabled);
+  (button ?? $(add)).focus();
 }
 
 /// A row of `n` number inputs and a remove button, acting on the entry fillRows gives it.

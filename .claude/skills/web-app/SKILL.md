@@ -437,7 +437,9 @@ just web-e2e       # those, then the page in headless Chromium (about 1.5 min)
   and at 320 px nothing past either tab's edge, both with each mechanism; an edit refused
   (2.5 iterations, -1 steps remembered, 1.5 runs from the receivers, a stage's 1.5) said on
   the FWI tab's own line and the field and the TOML as they were, as `pml_width` 2.5 and 7.5
-  nodes are on the Settings tab's.
+  nodes are on the Settings tab's; a point, line, layer, sphere, snapshot and stage removed
+  from the keyboard, the focus on the remove button now in its place, else the one before,
+  else Add.
   `web/test/accuracy.test.mjs` pins the rule's levels at their edges, its words and its
   sentences.
 - `web/e2e/robust.test.mjs` checks the page under what has gone wrong before: six quick
@@ -791,6 +793,11 @@ util.js's `writeText` only when their text changes; the status dot's pulse stops
   takes whole numbers from 1 alone, `"q"` (a quality factor) may be emptied, which removes
   its key; a fifth is the input's placeholder; a value refused shows the written one
   again.
+- **The focus after a removal** (form.js's `focusIn` and `keepFocus`, called by
+  `fillRows`, `fillSnapshots` and `fillStages`): a remove button pressed from the keyboard
+  takes its entry away and the focus with it to the page's body (WCAG 2.4.3), so a list
+  rebuilt with the focus in it gives it to the remove button now in that place, else the
+  one before, else the list's Add (`fillRows`' `add`). A new list of entries needs both.
 - **An edit refused** (form.js's `refuse`): what `settings::edit` refuses (2.5 iterations,
   a negative count) is said on both tabs' lines, `#settings-error` and `#fwi-error`, so the
   one in view says it, until the next edit is written; and every field shows what the
