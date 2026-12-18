@@ -1,4 +1,6 @@
 run,file,cpu,cuda,opencl,identical
+attenuating,grad_inverse_qp.npy,d69e43c2b725d426,d69e43c2b725d426,d69e43c2b725d426,yes
+attenuating,grad_inverse_qs.npy,e11d7ae70347b2af,e11d7ae70347b2af,e11d7ae70347b2af,yes
 attenuating,grad_rho.npy,a3cfb45bcab23177,a3cfb45bcab23177,a3cfb45bcab23177,yes
 attenuating,grad_vp.npy,50e08298830d16c0,50e08298830d16c0,50e08298830d16c0,yes
 attenuating,grad_vs.npy,75de03696c1a1ccf,75de03696c1a1ccf,75de03696c1a1ccf,yes
