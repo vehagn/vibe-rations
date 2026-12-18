@@ -176,7 +176,8 @@ web/
                  files.js (model files, the visitor's or fetched once each),
                  remote.js (the server's solver, same messages), protocol.js (those
                  messages' types, JSDoc), config.js (settings.rs on the page's thread),
-                 form.js (the Settings tab), help.js (a field's ⓘ help, a disclosure),
+                 form.js (the Settings tab, the FWI tab's fields), help.js (a field's ⓘ
+                 help, a disclosure),
                  accuracy.js (how well the grid samples the waves: the Plan and Settings
                  tabs' one rule), plan.js (the Plan tab), fwi.js, plot.js,
                  field-view.js (sections
@@ -368,6 +369,23 @@ vendor/tiny_http/  the server's HTTP library, its pool's lost wake-ups fixed and
 
 Decisions and lessons, newest first. Add to them when you learn something the code
 doesn't show.
+
+- **The FWI tab's fields speak plainly** (M7, the FWI form, 2026-12-18; the `web-app` skill,
+  "A field's help"). (1) **Every field is named in words with its ⓘ help** (help.js, as the
+  Settings tab's), the help from config.rs's doc comments, the README and these notes:
+  "L-BFGS pairs" is "Steps remembered", "First step" and "Largest step" "First step's largest
+  change" and "Any step's largest change", the water level "Illumination floor" (its help
+  says the term), `fixed_above` "Held fixed above (m)", and each bound names its parameter,
+  end and unit ("vs to (m/s)"), where a second "to" said nothing. (2) **The Settings tab's
+  layout** (`.line`, `.group`, `.check` in `#fwi-fields`, which the form disables with its
+  own), and the rarer fields folded in three `<details>` (Steps; Weights and illumination;
+  Where the model may change), as the bounds were, so Gradient and Invert stay near the
+  top of the tab; the true model is a field of its own, always shown (its `<details>` was
+  open by default). (3) **The floor shows only where the gradient is divided by the
+  illumination**: `Inversion::new` takes `water_level` only then. (4) The misfit's select
+  is a `.line.wide` (114 px shown at every width): "L2 waveform" is 90.7 px in DejaVu Sans
+  at the field's 14 px. Measured with every part open and every help shown, at 320, 360, 412
+  and 1280 px over five examples: nothing runs past its box.
 
 - **The Settings form reaches what the configuration holds** (M7, its sections, 2026-12-17;
   the `web-app` skill, "Settings sections"). (1) **A source's mechanism is picked, not

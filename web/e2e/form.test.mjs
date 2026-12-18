@@ -60,6 +60,9 @@ async function told(page, selector) {
   }
 }
 
+/// Opens every folded part of the FWI tab (its <details>), as a click on each summary would.
+const openFolded = (page) => page.$$eval("#fwi details:not([open]) > summary", (ss) => ss.forEach((s) => s.click()));
+
 /// Each row's inputs' and remove button's names, and its cells' names as a card shows them.
 const rowNames = (page, table) =>
   page.$$eval(`${table} tbody tr`, (rows) =>
@@ -139,9 +142,9 @@ test("every control of the Settings and FWI tabs has a name; the tables' rows ke
     );
     assert.deepEqual(kept[0].values, second);
     assert.equal(await page.getByRole("spinbutton", { name: "Layer 1, vp (m/s)", exact: true }).inputValue(), second[1]);
-    // The FWI tab's controls, with the bounds open.
+    // The FWI tab's controls, with every folded part open.
     await page.click("#tab-fwi");
-    await page.click("#fwi summary");
+    await openFolded(page);
     assert.deepEqual(await unnamed(page, "#panel-fwi"), [], "on the FWI tab");
   }),
 );
@@ -212,6 +215,58 @@ test("a field's help opens and closes from the keyboard and describes its field"
     assert.ok(await page.isDisabled("#duration"));
     await page.click(help);
     assert.equal(await page.getAttribute(help, "aria-expanded"), "true");
+  }),
+);
+
+test("the FWI tab's fields are named in words, each with its help, and edit the inversion", SLOW, () =>
+  withPage("fwi-help", { query: "?example=sphere-inversion" }, async (page) => {
+    await lib.waitReady(page);
+    await page.click("#tab-fwi");
+    // Every field has its help, closed at first, its button named for its field.
+    const fields = await page.$$eval("#fwi [data-help]", (fs) => fs.map((f) => f.querySelector(".name").textContent.replace(/\s+/g, " ").trim()));
+    const buttons = await page.$$eval("#fwi .help-button", (bs) => bs.map((b) => [b.getAttribute("aria-label"), b.getAttribute("aria-expanded")]));
+    assert.deepEqual(
+      buttons,
+      fields.map((f) => [`About ${f}`, "false"]),
+    );
+    for (const name of ["Invert for", "Misfit", "Iterations", "Steps remembered", "First step's largest change", "Any step's largest change", "Weigh each component and shot alike", "Divide the gradient by the illumination", "Illumination floor", "Held fixed above (m)", "Bounds", "True model (TOML)"]) {
+      assert.ok(fields.includes(name), `no field named "${name}" in ${fields.join(", ")}`);
+    }
+    // Each control is named so and described by its field's help, folded away or not.
+    await openFolded(page);
+    const described = async (selector, name) => {
+      const field = await page.$eval(selector, (c) => c.closest("[data-help]").dataset.help);
+      assert.deepEqual(await told(page, selector), { name, description: field }, selector);
+    };
+    await described("#fwi-misfit", "Misfit");
+    await described("#fwi-iterations", "Iterations");
+    await described("#fwi-pairs", "Steps remembered");
+    await described("#fwi-first-step", "First step's largest change");
+    await described("#fwi-precondition", "Divide the gradient by the illumination");
+    await described("#fwi-fixed-above", "Held fixed above (m)");
+    await described('[data-range="vs_range"][data-index="1"]', "vs to (m/s)");
+    await described("#truth", "True model (TOML)");
+    assert.match(await page.getAttribute("#fwi-fixed-above", "aria-describedby").then((id) => page.textContent(`#${id}`)), /sphere-inversion holds its top 60 m/);
+    // Opened from the keyboard, it shows its sentence.
+    await page.focus(".line:has(#fwi-pairs) .help-button");
+    await page.keyboard.press("Enter");
+    assert.equal(await page.getAttribute(".line:has(#fwi-pairs) .help-button", "aria-expanded"), "true");
+    assert.match(await page.textContent(`#${await page.getAttribute("#fwi-pairs", "aria-describedby")}`), /^How many of its latest steps L-BFGS remembers/);
+    // The fields edit [inversion]; the illumination's floor is the illumination's alone.
+    const inversion = async () => /^\[inversion\]\n((?:.+\n)+)/m.exec(await page.inputValue("#editor"))[1];
+    await edit(page, "#fwi-first-step", "0.05");
+    assert.match(await inversion(), /^initial_step = 0\.05$/m);
+    assert.ok(await page.isVisible("#fwi-water-level"));
+    await page.uncheck("#fwi-precondition");
+    await lib.waitUntil(page, "no illumination", () => /^precondition = false$/m.test(document.querySelector("#editor").value));
+    await page.waitForSelector("#fwi-water-level-field", { state: "hidden" });
+    await page.check("#fwi-precondition");
+    await page.waitForSelector("#fwi-water-level-field:not([hidden])");
+    await edit(page, "#fwi-fixed-above", "");
+    assert.doesNotMatch(await inversion(), /fixed_above/);
+    // The inversion's memory follows: held nowhere, the model has more unknowns than the
+    // example's 7680.
+    await lib.waitUntil(page, "more unknowns", () => Number(/of (\d+) unknowns/.exec(document.querySelector("#fwi-memory").textContent)?.[1]) > 7680);
   }),
 );
 
@@ -656,7 +711,7 @@ test("under a finger the Settings and FWI tabs' targets are 44 px at least, and 
       ["fwi", "#panel-fwi"],
     ]) {
       await page.click(`#tab-${tab}`);
-      if (tab === "fwi") await page.click("#fwi summary");
+      if (tab === "fwi") await openFolded(page);
       // On the Settings tab, with each source mechanism's fields.
       for (const mechanism of tab === "settings" ? MECHANISMS : [""]) {
         if (mechanism) await showMechanism(page, mechanism);
@@ -695,10 +750,11 @@ test("at 320 px under a finger the Settings and FWI tabs fit across", SLOW, () =
     await page.waitForSelector("#attenuation-fields:not([hidden])");
     for (const tab of ["settings", "fwi"]) {
       await page.click(`#tab-${tab}`);
-      // On the Settings tab, with each source mechanism's fields and every help open.
+      if (tab === "fwi") await openFolded(page);
+      // On the Settings tab, with each source mechanism's fields; every help open.
       for (const mechanism of tab === "settings" ? MECHANISMS : [""]) {
         if (mechanism) await showMechanism(page, mechanism);
-        await page.$$eval("#settings .help-button", (bs) => bs.forEach((b) => b.getClientRects().length && b.ariaExpanded === "false" && b.click()));
+        await page.$$eval(`#panel-${tab} .help-button`, (bs) => bs.forEach((b) => b.getClientRects().length && b.ariaExpanded === "false" && b.click()));
         const past = await page.evaluate((panel) => {
           const right = document.querySelector(panel).getBoundingClientRect().right;
           return [...document.querySelectorAll(`${panel} *`)]

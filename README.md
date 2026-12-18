@@ -218,9 +218,11 @@ The configuration's TOML is the whole story, and four tabs work on it:
   worked, with its example and file name.
 - **FWI**: an inversion of synthetic data. The configuration's model is where it starts, a
   true model (TOML layers and spheres; by default the start with a faster sphere below the
-  sources) makes the observed traces, and each source is a shot. The controls are `[inversion]`'s
-  (parameters, iterations, L-BFGS pairs, step limits, balancing, `fixed_above`, the
-  preconditioner's water level, bounds). **Gradient** computes the misfit and gradient at the
+  sources) makes the observed traces, and each source is a shot. Its fields are `[inversion]`'s,
+  each named in words with an ⓘ as the Settings tab's are: what to invert for, the misfit,
+  the iterations, and folded under them the steps remembered and each step's largest
+  change, the balancing, the division by the illumination and its floor (shown only with
+  it), the depth the model is held fixed above and the bounds. **Gradient** computes the misfit and gradient at the
   start, **Invert** runs L-BFGS; the page shows each iteration's misfit, as a table and a chart,
   and the model, its update, the true update and $-\nabla\chi$ for $v_p$, $v_s$ or $\rho$ on any
   plane. In the browser it runs in a worker of its own, so the Run tab answers while it

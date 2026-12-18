@@ -45,8 +45,8 @@ web/src/settings.rs  read/edit the TOML, the commands, the inversion's pair of c
 web/www/             index.html, app.js (wiring), worker.js (loads the WebAssembly),
                      files.js (model files: the visitor's, or fetched once each),
                      scheduler.js (the worker's loops and handlers), remote.js, config.js
-                     (settings on the main thread), form.js (the Settings tab), help.js (a
-                     field's ⓘ help), accuracy.js (how well the grid samples the waves, the
+                     (settings on the main thread), form.js (the Settings tab, the FWI
+                     tab's fields), help.js (a field's ⓘ help), accuracy.js (how well the grid samples the waves, the
                      Plan and Settings tabs' one rule), plan.js (the Plan tab),
                      fwi.js, plot.js,
                      protocol.js (the messages, as JSDoc types), field-view.js (sections
@@ -151,8 +151,10 @@ solver…". Check:
   model from files, and Results in emptied back to "out"; on a phone
   (coarse pointer) every control of the Settings and FWI tabs is 44 px across at least, and
   at 320 px none runs past the panel, with each mechanism;
-- **FWI:** Gradient, then Invert, on the explosion example with the default true model (a
-  sphere): the stage line counts shots, the start and iterations, the history table and the
+- **FWI:** every field named in words with its ⓘ, as on the Settings tab, the rarer ones
+  folded under Steps, Weights and illumination and Where the model may change, the
+  illumination's floor hidden while the gradient isn't divided by it; Gradient, then
+  Invert, on the explosion example with the default true model (a sphere): the stage line counts shots, the start and iterations, the history table and the
   misfit chart fill in, and the inversion panel draws the update, the true update, the model
   and −gradient for vp, vs, ρ on any plane (a 2D grid's x–z plane alone, with no position
   along y), with a scale like the section's (the map's bar, `ticks(clip, "linear")`, what red
@@ -374,7 +376,10 @@ just web-e2e       # those, then the page in headless Chromium (about 1.5 min)
   by Space, and the Courant fraction described by its default and then its help, a check
   box, a group's field and the layers' table by theirs (Chromium's own description, through
   the DevTools protocol's `Accessibility.getPartialAXTree`), still open after an edit, and
-  opening while the form is disabled; the Courant fraction's default in words at orders 8
+  opening while the form is disabled; the FWI tab's fields named in words, each with its
+  ⓘ, its controls described by it (a folded one too, and the true model), the first
+  step's change written into `[inversion]`, the illumination's floor hidden without the
+  illumination, and the unknowns growing in the memory line once nothing is held fixed; the Courant fraction's default in words at orders 8
   and 4, with the time step's error kept or not, its number fitting the field in DejaVu Sans
   at 320 px; the accuracy badge's words and sentence for the 2D explosion (enough), at 20 Hz
   (too coarse, with what to change) and 16 Hz (just enough, the Plan tab the same), at 4.5:1
@@ -736,7 +741,9 @@ util.js's `writeText` only when their text changes; the status dot's pulse stops
   whatever already describes them (a table as a whole, not its cells). Keep the field's own
   `aria-describedby` in the HTML, not set later, or it replaces the help's id. The line is
   closed at first and not remembered. In form.js the help buttons stay enabled when the form
-  is disabled. Under a finger the button is 44 px (style.css's coarse block for the Settings
+  is disabled. The FWI tab's fields are in `#fwi-fields`, which the form disables with its
+  own; those folded in `<details>` are described by their help all the same, and a test
+  that measures or names them opens them first (form.test.mjs's `openFolded`). Under a finger the button is 44 px (style.css's coarse block for the Settings
   and FWI tabs).
 - **The tables' rows are named** (form.js's `fillRows`, its `{what, columns}`): each input
   "<what> <row>, <column>" and its remove button "Remove <what> <row>", set at every fill. A

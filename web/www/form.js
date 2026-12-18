@@ -191,7 +191,7 @@ function switchDimensions(flat) {
 
 function setDisabled(disabled) {
   // A field's help still opens: it says what the field is for, which may be why it fails.
-  for (const e of document.querySelectorAll("#settings input, #settings select, #settings button:not(.help-button), #fwi .grid2 input, #fwi .grid2 select, #fwi .check-line input, #fwi-parameters input")) {
+  for (const e of document.querySelectorAll("#settings input, #settings select, #settings button:not(.help-button), #fwi-fields input, #fwi-fields select, #fwi-fields button:not(.help-button)")) {
     e.disabled = disabled;
   }
   if (!disabled) staged();
@@ -548,6 +548,8 @@ function fill() {
   const inv = s.inversion ?? s.inversion_defaults;
   for (const box of document.querySelectorAll("#fwi-parameters input")) box.checked = inv.parameters.includes(box.value);
   for (const input of document.querySelectorAll("[data-inversion]")) setValue(input, inv[input.dataset.inversion]);
+  // The water level is the illumination's (Inversion::new takes it only to divide by it).
+  $("#fwi-water-level-field").hidden = !inv.precondition;
   staged();
   for (const input of document.querySelectorAll("[data-range]")) setValue(input, inv[input.dataset.range]?.[Number(input.dataset.index)]);
 }

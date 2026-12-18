@@ -547,49 +547,87 @@
             </div>
             <p class="hint">
               L-BFGS on synthetic data, each source a shot: the configuration's model is where it
-              starts, and the true model below makes the observed traces.
+              starts, and the true model below makes the observed traces. Each
+              <span class="help-mark" aria-hidden="true">i</span> button says what its field does.
             </p>
-            <div class="field">
-              Invert for
-              <div class="checks" id="fwi-parameters">
-                <label><input type="checkbox" value="vp"> vp</label>
-                <label><input type="checkbox" value="vs"> vs</label>
-                <label><input type="checkbox" value="rho"> ρ</label>
+            <!-- [inversion]'s fields (form.js), each named in words with its help (help.js):
+                 what it does, its default and when to change it, from config.rs's doc comments,
+                 the README and AGENTS.md's notes. The rarer ones are folded away. -->
+            <div id="fwi-fields">
+              <div class="group" role="group" aria-labelledby="fwi-parameters-name" data-help="What the inversion updates, vp and vs by default, at every node it may change (Where the model may change, below); the rest stays as the starting model, the configuration's, has it. One at least.">
+                <span class="name" id="fwi-parameters-name">Invert for</span>
+                <div class="checks" id="fwi-parameters">
+                  <label><input type="checkbox" value="vp"> vp</label>
+                  <label><input type="checkbox" value="vs"> vs</label>
+                  <label><input type="checkbox" value="rho"> ρ</label>
+                </div>
               </div>
-            </div>
-            <div class="grid2">
-              <label>Iterations <input type="number" min="0" step="1" data-inversion="iterations" data-type="int"></label>
-              <label>L-BFGS pairs <input type="number" min="0" step="1" data-inversion="memory" data-type="int"></label>
-              <label>First step <input type="number" min="0" step="any" data-inversion="initial_step" title="The largest change in the first iteration, as a fraction of the starting value"></label>
-              <label>Largest step <input type="number" min="0" step="any" data-inversion="max_step" title="The largest change in any iteration, as a fraction"></label>
-              <label>Fixed above (m) <input type="number" min="0" step="any" data-inversion="fixed_above" placeholder="none"></label>
-              <label>Water level <input type="number" min="0" step="any" data-inversion="water_level"></label>
-              <label>Misfit
-                <select data-inversion="misfit" title="What the misfit compares: the traces sample by sample (L2), each trace's cross-correlation time shift, or the time–frequency phase. [[inversion.stage]] tables in the TOML continue in frequency, each stage with its own misfit.">
+              <div class="line wide" data-help="What the misfit compares: the traces sample by sample (L2, the default); each trace's cross-correlation time shift (Luo and Schuster 1991); or their phases in a time–frequency transform (Fichtner et al. 2008). The time shifts and the phases weigh every trace alike, whatever its amplitude, and leave out those quieter than 10⁻⁴ of the loudest of their kind, whose shift or phase would be noise. Each is an exact function of the samples, so the gradient stays exact. [[inversion.stage]]s in the TOML without a misfit of their own use this one.">
+                <label class="name" for="fwi-misfit">Misfit</label>
+                <select id="fwi-misfit" data-inversion="misfit">
                   <option value="l2">L2 waveform</option>
                   <option value="traveltime">Time shifts</option>
                   <option value="phase">Phase</option>
                 </select>
-              </label>
-            </div>
-            <label class="check-line"><input type="checkbox" data-inversion="balance"> Weigh each component and shot alike</label>
-            <label class="check-line"><input type="checkbox" data-inversion="precondition"> Divide by the illumination</label>
-            <details>
-              <summary>Bounds (empty: from the starting model)</summary>
-              <div class="grid2 bounds">
-                <label>vp from <input type="number" step="any" data-range="vp_range" data-index="0"></label>
-                <label>to <input type="number" step="any" data-range="vp_range" data-index="1"></label>
-                <label>vs from <input type="number" step="any" data-range="vs_range" data-index="0"></label>
-                <label>to <input type="number" step="any" data-range="vs_range" data-index="1"></label>
-                <label>ρ from <input type="number" step="any" data-range="rho_range" data-index="0"></label>
-                <label>to <input type="number" step="any" data-range="rho_range" data-index="1"></label>
               </div>
-            </details>
-            <details open>
-              <summary>True model (TOML)</summary>
-              <textarea id="truth" class="short" spellcheck="false" autocomplete="off" aria-label="True model"></textarea>
-              <button id="truth-reset" title="The configuration's model with a faster sphere in the middle">The start with a sphere</button>
-            </details>
+              <div class="line" id="fwi-iterations-field" data-help="How many L-BFGS iterations the inversion takes (default 10), each trying steps by forward runs of every shot until the misfit falls, then taking the gradient there. [[inversion.stage]]s in the TOML give their own, and this field steps aside.">
+                <label class="name" for="fwi-iterations">Iterations</label>
+                <input id="fwi-iterations" type="number" min="0" step="1" data-inversion="iterations" data-type="int">
+              </div>
+              <details>
+                <summary>Steps</summary>
+                <div class="line" data-help="How many of its latest steps L-BFGS remembers, each a model change with the gradient's change over it, to shape the next step by the curvature they show (default 5). A stage's start forgets them, as they describe the misfit before.">
+                  <label class="name" for="fwi-pairs">Steps remembered</label>
+                  <input id="fwi-pairs" type="number" min="0" step="1" data-inversion="memory" data-type="int">
+                </div>
+                <div class="line" data-help="No value changes by more than this fraction of its starting value in the first iteration (default 0.02, 2%), nor where L-BFGS starts afresh, as at a stage's start: the scale it starts from, with no steps remembered to take one from.">
+                  <label class="name" for="fwi-first-step">First step's largest change</label>
+                  <input id="fwi-first-step" type="number" min="0" step="any" data-inversion="initial_step">
+                </div>
+                <div class="line" data-help="No value changes by more than this fraction of its starting value in any iteration (default 0.1, 10%), which must be at least the first step's.">
+                  <label class="name" for="fwi-max-step">Any step's largest change</label>
+                  <input id="fwi-max-step" type="number" min="0" step="any" data-inversion="max_step">
+                </div>
+              </details>
+              <details>
+                <summary>Weights and illumination</summary>
+                <div class="check" data-help="Weigh each component of each shot by 1/(its observed energy), so pressure and velocity, and loud and quiet shots, count alike (on by default).">
+                  <label class="name check-line"><input id="fwi-balance" type="checkbox" data-inversion="balance"> Weigh each component and shot alike</label>
+                </div>
+                <div class="check" data-help="Divide the gradient by the forward wavefield's energy at each node, the sources' side of a pseudo-Hessian, so that nodes the waves barely reach aren't starved and the sources' surroundings don't take every update (on by default).">
+                  <label class="name check-line"><input id="fwi-precondition" type="checkbox" data-inversion="precondition"> Divide the gradient by the illumination</label>
+                </div>
+                <!-- Shown with the illumination divided by alone, as Inversion::new takes the
+                     water level only then. -->
+                <div class="line" id="fwi-water-level-field" data-help="Added to every node's illumination before the gradient is divided by it, as a fraction of the largest (default 0.001), so the division can't blow up where the waves barely reach: the water level.">
+                  <label class="name" for="fwi-water-level">Illumination floor</label>
+                  <input id="fwi-water-level" type="number" min="0" step="any" data-inversion="water_level">
+                </div>
+              </details>
+              <details>
+                <summary>Where the model may change</summary>
+                <div class="line" data-help="The model stays as it starts above this depth (empty: nowhere): a known water layer, say, or the top where the sources and receivers sit and the gradient is largest and least reliable, as sphere-inversion holds its top 60 m.">
+                  <label class="name" for="fwi-fixed-above">Held fixed above (m)</label>
+                  <input id="fwi-fixed-above" type="number" min="0" step="any" data-inversion="fixed_above" placeholder="none">
+                </div>
+                <div class="group" role="group" aria-labelledby="fwi-bounds-name" data-help="The least and the most each inverted value may become, both ends or neither (empty: half the starting model's smallest, the smallest not zero for vs, and twice its largest, and vp no faster than the time step allows); vs stays below vp/√2 too, or vp above √2 vs where vs isn't inverted. The starting model must lie within them.">
+                  <span class="name" id="fwi-bounds-name">Bounds</span>
+                  <div class="grid2 bounds">
+                    <label>vp from <input type="number" step="any" data-range="vp_range" data-index="0" aria-label="vp from (m/s)"></label>
+                    <label>to <input type="number" step="any" data-range="vp_range" data-index="1" aria-label="vp to (m/s)"></label>
+                    <label>vs from <input type="number" step="any" data-range="vs_range" data-index="0" aria-label="vs from (m/s)"></label>
+                    <label>to <input type="number" step="any" data-range="vs_range" data-index="1" aria-label="vs to (m/s)"></label>
+                    <label>ρ from <input type="number" step="any" data-range="rho_range" data-index="0" aria-label="ρ from (kg/m³)"></label>
+                    <label>to <input type="number" step="any" data-range="rho_range" data-index="1" aria-label="ρ to (kg/m³)"></label>
+                  </div>
+                </div>
+              </details>
+            </div>
+            <div class="group" data-help="The model whose traces are the observed data: a [model] section in TOML, its [[model.layer]]s and [[model.sphere]]s, on the start's grid and with its sources and receivers. The start with a sphere puts back the configuration's model with a sphere a tenth faster than the rock there, below the deepest source where there is room, in the part the inversion may change.">
+              <label class="name" for="truth">True model (TOML)</label>
+              <textarea id="truth" class="short" spellcheck="false" autocomplete="off"></textarea>
+              <button id="truth-reset" title="The configuration's model with a sphere a tenth faster than the rock there, below the sources">The start with a sphere</button>
+            </div>
             <details id="fwi-memory" class="memory" hidden>
               <summary id="fwi-memory-total"></summary>
               <dl id="fwi-memory-parts" class="info"></dl>
