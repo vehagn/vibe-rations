@@ -26,7 +26,8 @@ export function addHelp(root = document) {
     const name = field.querySelector(".name");
     if (!name) throw new Error(`a field with data-help has no .name: ${field.dataset.help}`);
     const id = field.dataset.helpId ?? `help-${++made}`;
-    const line = Object.assign(document.createElement("p"), { id, className: "help", textContent: field.dataset.help, hidden: true });
+    const line = Object.assign(document.createElement("p"), { id, className: "help", hidden: true });
+    line.append(...flagsWhole(field.dataset.help));
     const button = Object.assign(document.createElement("button"), { type: "button", className: "help-button" });
     // The name says which field's help it is; the "i" in its ring is a picture of a letter.
     button.setAttribute("aria-label", `About ${words(name)}`);
@@ -58,6 +59,12 @@ export function renameHelp(field) {
 function show(button, line, open) {
   line.hidden = !open;
   button.setAttribute("aria-expanded", String(open));
+}
+
+/// `text` as nodes, each command-line flag ("--remote") in a span kept on one line: a browser
+/// breaks a line after a hyphen, and "a run with --" over "remote" reads as something else.
+function flagsWhole(text) {
+  return text.split(/(--[a-z][a-z-]*)/).map((part, i) => (i % 2 ? Object.assign(document.createElement("span"), { className: "nowrap", textContent: part }) : part));
 }
 
 /// Adds `id` to what describes `control`, once.

@@ -1,11 +1,11 @@
 // The Settings form speaks plainly and every control is reachable and named (M7): each field's
-// ⓘ help (help.js) opens and closes from the keyboard and describes its field; the layers' and
-// spheres' rows are named for their row and column, and stay so as rows come and go; the
-// accuracy badge says in words how well the grid samples the waves, as the Plan tab does
-// (accuracy.js); the Courant fraction's default is said whole; a source's mechanism is chosen,
-// sized and set up through the form, and the receivers' lines and points and the snapshots
-// edited, added and removed, and the layers' and spheres' quality factors and the attenuation
-// set; and under a finger the Settings and FWI tabs' targets are 44 px at least (WCAG 2.5.5).
+// ⓘ help (help.js) opens and closes from the keyboard and describes its field, a command-line
+// flag in it, or in a hint, whole on its line; the layers' and spheres' rows are named for
+// their row and column, and stay so as rows come and go; the accuracy badge says in words how
+// well the grid samples the waves, as the Plan tab does (accuracy.js); the Courant fraction's
+// default is said whole; a source's mechanism is chosen, sized and set up through the form,
+// and the receivers' lines and points and the snapshots edited, added and removed, and the
+// layers' and spheres' quality factors and the attenuation set; and under a finger the Settings and FWI tabs' targets are 44 px at least (WCAG 2.5.5).
 
 import assert from "node:assert/strict";
 import { after, before, test } from "node:test";
@@ -269,6 +269,46 @@ test("a field's help opens and closes from the keyboard and describes its field"
     assert.equal(await page.getAttribute(help, "aria-expanded"), "true");
   }),
 );
+
+test("a command-line flag in a help or a hint stays whole on its line", SLOW, async () => {
+  // A browser breaks a line after a hyphen: "a run with --" over "remote", and "-" over "-cpu".
+  for (const width of [320, 360, 412, 1280]) {
+    await withPage(`flags-${width}`, { query: "?example=sphere-inversion", viewport: { width, height: 900 } }, async (page) => {
+      await lib.waitReady(page);
+      let found = 0;
+      for (const tab of ["settings", "fwi"]) {
+        await page.click(`#tab-${tab}`);
+        await page.evaluate((tab) => {
+          document.querySelectorAll(`#panel-${tab} details`).forEach((d) => (d.open = true));
+          document.querySelectorAll(`#panel-${tab} .help-button[aria-expanded="false"]`).forEach((b) => b.click());
+        }, tab);
+        const { broken, flags } = await page.evaluate((tab) => {
+          const broken = [];
+          let flags = 0;
+          for (const e of document.querySelectorAll(`#panel-${tab} :is(.help, .hint)`)) {
+            if (!e.getClientRects().length) continue;
+            const walker = document.createTreeWalker(e, NodeFilter.SHOW_TEXT);
+            for (let node; (node = walker.nextNode()); ) {
+              for (const m of node.data.matchAll(/--[a-z][a-z-]*/g)) {
+                const range = document.createRange();
+                range.setStart(node, m.index);
+                range.setEnd(node, m.index + m[0].length);
+                flags++;
+                if (new Set([...range.getClientRects()].map((r) => Math.round(r.top))).size > 1) broken.push(`${m[0]} in "${e.textContent.slice(0, 50)}…"`);
+              }
+            }
+          }
+          return { broken, flags };
+        }, tab);
+        assert.deepEqual(broken, [], `at ${width} px`);
+        found += flags;
+      }
+      // The results' directory's --remote, the wavefields' --reconstruct, and the line under
+      // them naming invert's --gpu, --cpu and --worker.
+      assert.ok(found >= 5, `${found} flags at ${width} px`);
+    });
+  }
+});
 
 test("the FWI tab's fields are named in words, each with its help, and edit the inversion", SLOW, () =>
   withPage("fwi-help", { query: "?example=sphere-inversion" }, async (page) => {
