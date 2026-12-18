@@ -433,7 +433,10 @@ doesn't show.
   raw DEFLATE (RFC 1951) from the browser's `CompressionStream("deflate-raw")` (the WHATWG
   Compression Standard), base64url without padding (RFC 4648, sections 5 and 3.2), after
   `#config=`; no library, and the hash never goes to a server with a request. Another key
-  would be another format. The 2D explosion's 2213 characters are 1603 in a link. (2) **A
+  would be another format. The 2D explosion's 2185 characters are 1540 in a link (1548 with
+  `#config=`), and the examples' 1505 to 2734 are 1015 to 1922, so a whole link is 1.0 to
+  2.0 KB (Chromium's DEFLATE; editor.test.mjs's 1603 for 2213 is its edited text's hash).
+  (2) **A
   bound of 1 MiB of UTF-8, and the reading stops there**: the largest example is 2.9 KiB,
   but a DEFLATE stream expands up to 1032 times (a 258-byte match from two one-bit codes),
   and the standard decompresses a whole chunk before the reader sees any of it, so share.js
