@@ -445,7 +445,8 @@ just web-e2e       # those, then the page in headless Chromium (about 1.5 min)
   the FWI tab's own line and the field and the TOML as they were, as `pml_width` 2.5 and 7.5
   nodes are on the Settings tab's; a point, line, layer, sphere, snapshot and stage removed
   from the keyboard, the focus on the remove button now in its place, else the one before,
-  else Add; a source's x and a line's end edited within 300 ms of typing a coordinate
+  else Add; each added from the keyboard with its Add at the window's foot at 1280 × 900,
+  the Add, still focused, in view and on top; a source's x and a line's end edited within 300 ms of typing a coordinate
   beside it in the editor, the typed one kept; every placeholder shown on both tabs (a stage's "as recorded", qs's "∞") at
   4.5:1 or more in light and dark (style.css's `::placeholder`, --muted: 5.9 and 6.5).
   `web/test/accuracy.test.mjs` pins the rule's levels at their edges, its words and its
@@ -814,7 +815,12 @@ util.js's `writeText` only when their text changes; the status dot's pulse stops
   `fillRows`, `fillSnapshots` and `fillStages`): a remove button pressed from the keyboard
   takes its entry away and the focus with it to the page's body (WCAG 2.4.3), so a list
   rebuilt with the focus in it gives it to the remove button now in that place, else the
-  one before, else the list's Add (`fillRows`' `add`). A new list of entries needs both.
+  one before, else the list's Add (`fillRows`' `add`). And an Add pressed keeps the focus
+  while its entry goes in above it, so a card a few lines tall pushed it, and its ring,
+  below the window's foot: `keepAddInView` (from `showAccuracy`, last after a fill and
+  after a plan, whose badge moves what is under it) scrolls a focused one in `ADDS` back
+  with `block: "nearest"`, the page's scroll-padding keeping it clear of the sticky bars. A
+  new list of entries needs all three.
 - **An edit refused** (form.js's `refuse`): what `settings::edit` refuses (2.5 iterations,
   a negative count) is said on both tabs' lines, `#settings-error` and `#fwi-error`, so the
   one in view says it, until the next edit is written; and every field shows what the

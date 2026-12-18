@@ -166,13 +166,30 @@ export function showAccuracy() {
   const planned = hooks.planned();
   const box = $("#settings-accuracy");
   box.hidden = !planned?.plan;
-  if (!planned?.plan) return;
-  const a = accuracy(planned.plan);
-  const badge = $("#settings-accuracy-level");
-  badge.dataset.level = a.level;
-  writeText(badge, a.word);
-  writeText($("#settings-accuracy-said"), a.said);
-  box.dataset.pending = planned.text !== hooks.text();
+  if (planned?.plan) {
+    const a = accuracy(planned.plan);
+    const badge = $("#settings-accuracy-level");
+    badge.dataset.level = a.level;
+    writeText(badge, a.word);
+    writeText($("#settings-accuracy-said"), a.said);
+    box.dataset.pending = planned.text !== hooks.text();
+  }
+  // Last after a fill (refreshForm) and after a plan comes, as the badge's lines move what
+  // is under them too.
+  keepAddInView();
+}
+
+/// The buttons that put an entry in above themselves, keeping the focus.
+const ADDS = ["#line-add", "#point-add", "#snapshot-add", "#layer-add", "#sphere-add", "#fwi-stage-add"];
+
+/// An Add button that holds the focus stays in view: the entry it put in above it, a card a
+/// few lines tall, pushed it and its focus ring below the window's foot on a laptop (Add a
+/// line or a stage at 1280 × 900, reached by Tab), and a browser doesn't follow a focused
+/// element that moves. `nearest` scrolls only that far, and the page's scroll-padding keeps
+/// it clear of the sticky bars.
+function keepAddInView() {
+  const add = document.activeElement;
+  if (ADDS.some((id) => $(id) === add)) add.scrollIntoView({ block: "nearest" });
 }
 
 /// The settings last read.

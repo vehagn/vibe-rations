@@ -374,6 +374,18 @@ vendor/tiny_http/  the server's HTTP library, its pool's lost wake-ups fixed and
 Decisions and lessons, newest first. Add to them when you learn something the code
 doesn't show.
 
+- **An Add pressed from the keyboard stays in view** (M7, its verification, 2026-12-18; the
+  `web-app` skill, "The focus after a removal"). Add keeps the focus, so pressed again it
+  adds another, and its entry goes in above it; reached by Tab, which leaves it at the
+  window's foot, it was pushed out of sight with its ring at 1280 × 900: 142 px by a line's
+  card, 230 by a stage's, 216 by a snapshot's, 98 by a layer's. The browser doesn't follow
+  a focused element that moves, so form.js's `keepAddInView` scrolls it back
+  (`block: "nearest"`, the page's scroll-padding keeping it off the sticky bars: on a phone
+  it stops at the bottom bar's edge, 839 of 915 px), rather than moving the focus into the
+  new entry, whose fields are a Shift+Tab away. It runs from `showAccuracy`, last after a
+  fill and again after a plan: the points' table is shown only after its rows are filled,
+  and the badge above can change its lines when a plan comes.
+
 - **A link waits for Apply on a run server's page** (M7, the form's review, 2026-12-18; the
   `web-app` skill, "The editor"). A link's configuration was set up as soon as the page
   opened it, as an opened file is; on a page `vibe-rations serve` serves, that set the run

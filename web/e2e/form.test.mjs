@@ -586,6 +586,44 @@ test("a row, card or stage removed from the keyboard leaves the focus on the rem
   }),
 );
 
+test("an entry added from the keyboard leaves its Add button, which keeps the focus, in view", SLOW, () =>
+  withPage("add-in-view", { query: "?example=sphere-inversion" }, async (page) => {
+    await lib.waitReady(page);
+    const seen = (add) =>
+      page.evaluate((add) => {
+        const button = document.querySelector(add);
+        const r = button.getBoundingClientRect();
+        const top = document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2);
+        // Within a pixel: the page scrolls by whole pixels, its boxes sit at fractions.
+        return { focused: document.activeElement === button, inView: r.top >= 0 && r.bottom <= innerHeight + 1, onTop: top === button };
+      }, add);
+    for (const [tab, add, entries] of [
+      ["settings", "#line-add", "#receiver-lines tbody tr"],
+      ["settings", "#point-add", "#receiver-points tbody tr"],
+      ["settings", "#snapshot-add", "#snapshots > *"],
+      ["settings", "#layer-add", "#layers tbody tr"],
+      ["settings", "#sphere-add", "#spheres tbody tr"],
+      ["fwi", "#fwi-stage-add", "#fwi-stages > *"],
+    ]) {
+      await page.click(`#tab-${tab}`);
+      // At the foot of the window, where Tab leaves a button it reaches going down; an entry
+      // put in above it, a card a few lines tall, pushed it and its ring out of sight.
+      const count = await page.evaluate(
+        ([add, entries]) => {
+          const button = document.querySelector(add);
+          button.scrollIntoView({ block: "end" });
+          button.focus({ preventScroll: true });
+          return document.querySelectorAll(entries).length;
+        },
+        [add, entries],
+      );
+      await page.keyboard.press("Space");
+      await lib.waitUntil(page, `${add}'s entry`, ([entries, count]) => document.querySelectorAll(entries).length > count, [entries, count]);
+      assert.deepEqual(await seen(add), { focused: true, inView: true, onTop: true }, add);
+    }
+  }),
+);
+
 test("the Courant fraction's default is said whole, and fits", SLOW, () =>
   withPage("courant", { query: "?example=explosion-2d", ...phone(320) }, async (page) => {
     await lib.waitReady(page);

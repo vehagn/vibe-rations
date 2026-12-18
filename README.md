@@ -225,7 +225,8 @@ The configuration's TOML is the whole story, and four tabs work on it:
   layers (in an inversion, half the stencil's nodes further in, where none reads a value
   the layers damp), **Add a point** one above the middle, and the last line or point
   stays; a row,
-  card or stage removed from the keyboard leaves the focus on the one now in its place.
+  card or stage removed from the keyboard leaves the focus on the one now in its place,
+  and one added from the keyboard leaves its Add button, which keeps the focus, in view.
   Another **Mechanism**
   takes the source's own place in the TOML with the same size, as the same source where it
   can say it (an explosion or a fault as its moment tensor, to seven figures), else as a
