@@ -193,6 +193,29 @@ test("a link that can't be read is refused in words, the example set up in its p
   });
 });
 
+test("a link pasted over the address while the page starts is opened, and stays in the address", SLOW, async () => {
+  const text = FIRST.replace(/^duration = 0\.6\b/m, "duration = 0.4");
+  const hash = `#config=${payload(Buffer.from(text))}`;
+  // The solver's script held back, so that the page is still starting when the link comes.
+  let release;
+  const held = new Promise((resolve) => (release = resolve));
+  const prepare = (page) =>
+    page.route("**/worker.js", async (route) => {
+      await held;
+      await route.continue();
+    });
+  await withPage("link-while-starting", { prepare }, async (page) => {
+    await page.evaluate((h) => (location.hash = h), hash);
+    await lib.sleep(300);
+    release();
+    await lib.waitReady(page);
+    assert.equal(await page.inputValue("#editor"), text);
+    assert.equal(await page.inputValue("#example"), "opened:shared.toml");
+    // So a reload opens it again.
+    assert.equal(await page.evaluate(() => location.hash), hash);
+  });
+});
+
 test("where the page may not write the clipboard, Copy link shows the link, selected", SLOW, async () => {
   // A host name over plain http is no secure context: no navigator.clipboard.
   const insecure = await chromium.launch({ args: ["--host-resolver-rules=MAP sharebox.test 127.0.0.1"] });

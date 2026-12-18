@@ -448,7 +448,9 @@ doesn't show.
   attached: `forgetLink`), so a reload opens it again and an edit after copying leaves the
   link as copied (the line saying it was copied goes: `followText`); `history.replaceState`,
   so nothing is reloaded or added to the history, and a link pasted over the page's own
-  address (a `hashchange`, no reload) is opened too. The query is kept (`?threads=`,
+  address (a `hashchange`, no reload) is opened too, while the page starts as well (the
+  first set-up opens the latest: opened at once, it reached for a solver not yet there).
+  The query is kept (`?threads=`,
   `?example=`, which the hash overrides). (5) `util.copy` now says whether it copied, so the
   line says "Copied" or that the link below is selected.
 

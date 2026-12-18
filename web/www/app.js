@@ -925,7 +925,13 @@ const SHARED = "shared.toml";
 /// One that can't be read is refused in words, said again once the example set up in its
 /// place is (`state.notice`), and taken out of the address.
 async function openLink() {
-  const link = await linkRead;
+  // The latest read: a link pasted while the page started took the place of the one read as
+  // it loaded (the `hashchange` below), even while this one was being read.
+  let read, link;
+  do {
+    read = linkRead;
+    link = await read;
+  } while (read !== linkRead);
   linkRead = null;
   if (!link) return false;
   if (link.error) {
@@ -953,8 +959,15 @@ const openShared = (text) => openConfiguration(SHARED, text, [], { setUp: state.
 
 // A link pasted over the page's own address changes only its hash: no reload, so it is opened
 // here. The page's own changes to the hash (Copy link) go through replaceState, which fires
-// nothing.
+// nothing. While the page starts, before the first set-up has opened what the address
+// carried (`linkRead` is still to be taken), the new one is read for it to open instead:
+// opened here, it would be set up before the solver is there, and the first set-up would
+// then take it for an example, out of the address.
 addEventListener("hashchange", async () => {
+  if (linkRead) {
+    linkRead = linked();
+    return;
+  }
   const link = await linked();
   if (!link) return;
   if (link.error) {

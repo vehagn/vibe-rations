@@ -865,7 +865,10 @@ util.js's `writeText` only when their text changes; the status dot's pulse stops
   its size, and the server's memory is shared); a refusal is `state.notice`, which `loaded` shows
   where it would clear the error box. `forgetLink` takes the hash out when another
   configuration takes its place (`loadExample`, a `.toml` opened, a run attached); a
-  `hashchange` opens a link pasted over the page. Copy link uses `util.copy`, which says
+  `hashchange` opens a link pasted over the page; one pasted while the page starts (before
+  the first `ready` has taken `linkRead`) takes `linkRead`'s place, and `openLink` opens
+  the latest (opened at once, it was set up before the worker was there, then taken for an
+  example and out of the address). Copy link uses `util.copy`, which says
   whether it copied. **Why the text doesn't read** (AGENTS.md's Notes, "A configuration's
   error is said at its place"): config.js's `configError` (settings.rs's `config_error`)
   gives `{message, line, column, from, to}` (characters from 1; UTF-16 code units for the
