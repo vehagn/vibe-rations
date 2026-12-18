@@ -408,11 +408,12 @@ function addSphere() {
 }
 
 /// A line of receivers along x on the surface, one per node between the side layers, as
-/// the examples have theirs, through the middle across y (y = 0 in 2D).
+/// the forward examples have theirs, through the middle across y (y = 0 in 2D); in an
+/// inversion, `clear()` nodes further in, as the inversion examples have theirs.
 function addLine() {
   const { points, spacing } = current.grid;
-  const pml = current.boundary.pml_width;
-  let [from, to, count] = [pml * spacing[0], (points[0] - 1 - pml) * spacing[0], points[0] - 2 * pml];
+  const [first, last] = [current.boundary.pml_width + clear(), points[0] - 1 - current.boundary.pml_width - clear()];
+  let [from, to, count] = [first * spacing[0], last * spacing[0], last - first + 1];
   // A grid with no node between its side layers: one receiver in the middle.
   if (count < 1) [from, to, count] = [middle(0), middle(0), 1];
   const [y, z] = [middle(1), surface()];
@@ -423,6 +424,13 @@ function addLine() {
 function addPoint() {
   apply([{ path: `receivers.point.${current.receivers.points.length}`, value: { position: [middle(0), middle(1), surface()] } }]);
 }
+
+/// The nodes a receiver added to an inversion keeps between itself and an absorbing layer:
+/// the stencil's half length (order 8's 4), as sphere-inversion's and Marmousi2's lines do.
+/// Nearer, it reads velocities the layer damps, and the gradient is then approximate (the
+/// command line warns: `Simulation::receivers_next_to_layers`). A forward run's receivers
+/// may go up to the layers, as the forward examples' do.
+const clear = () => (current.inversion ? current.scheme.order / 2 : 0);
 
 /// A vz section on the x–z plane through the first source (the middle across y without
 /// one; y = 0 in 2D), ten over the run.
@@ -501,8 +509,9 @@ const NORMAL = { xy: "z", xz: "y", yz: "x" };
 const middle = (a) => round(((current.grid.points[a] - 1) * current.grid.spacing[a]) / 2);
 
 /// The depth of the surface, z = 0, or without a free surface the first node under the
-/// absorbing layer at the top, which would damp what a receiver in it reads.
-const surface = () => (current.boundary.free_surface ? 0 : round(current.boundary.pml_width * current.grid.spacing[2]));
+/// absorbing layer at the top, which would damp what a receiver in it reads (in an
+/// inversion, `clear()` nodes under it).
+const surface = () => (current.boundary.free_surface ? 0 : round((current.boundary.pml_width + clear()) * current.grid.spacing[2]));
 
 const round = (v) => Math.round(v * 10) / 10;
 

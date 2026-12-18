@@ -764,6 +764,35 @@ test("the receivers' lines and points are edited, added and removed through the 
   }),
 );
 
+test("a line or point added to an inversion keeps clear of the absorbing layers, as the inversion examples' are", SLOW, () =>
+  withPage("receivers-inversion", { query: "?example=sphere-inversion" }, async (page) => {
+    await lib.waitReady(page);
+    await page.click("#tab-settings");
+    // A receiver within the stencil's reach of a side layer reads damped velocities, and the
+    // inversion's gradient is then approximate (vibe-rations warns: "move them a node
+    // further in"). So a line added here leaves order/2 = 4 nodes clear on each side, as the
+    // example's own lines do: nodes 12 to 23 of 36, the layers 8 deep.
+    await page.click("#line-add");
+    await lib.waitUntil(page, "a third line", () => document.querySelectorAll("#receiver-lines tbody tr").length === 3);
+    const lines = [...(await page.inputValue("#editor")).matchAll(/^\[\[receivers\.line\]\]\n(from.*\nto.*\ncount.*)$/gm)].map((m) => m[1]);
+    assert.deepEqual(lines, [
+      "from = [120.0, 120.0, 0.0]\nto = [230.0, 120.0, 0.0]\ncount = 12",
+      "from = [120.0, 190.0, 0.0]\nto = [230.0, 190.0, 0.0]\ncount = 12",
+      "from = [120.0, 155.0, 0.0]\nto = [230.0, 155.0, 0.0]\ncount = 12",
+    ]);
+    // Without a free surface the top is a layer too: the line goes as far under it.
+    await page.uncheck('[data-path="boundary.free_surface"]');
+    await lib.waitUntil(page, "no free surface", () => /free_surface = false/.test(document.querySelector("#editor").value));
+    await page.click("#line-add");
+    await lib.waitUntil(page, "a fourth line", () => document.querySelectorAll("#receiver-lines tbody tr").length === 4);
+    await page.click("#point-add");
+    await lib.waitUntil(page, "a point", () => /\[\[receivers\.point\]\]/.test(document.querySelector("#editor").value));
+    const text = await page.inputValue("#editor");
+    assert.match(text, /^from = \[120\.0, 155\.0, 120\.0\]\nto = \[230\.0, 155\.0, 120\.0\]\ncount = 12$/m);
+    assert.match(text, /^position = \[175\.0, 155\.0, 120\.0\]$/m);
+  }),
+);
+
 test("the snapshots are edited, added and removed through the form, and set up so", SLOW, () =>
   withPage("snapshots", { query: "?example=explosion-2d" }, async (page) => {
     await lib.waitReady(page);

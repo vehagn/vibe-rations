@@ -147,7 +147,8 @@ solver…". Check:
   fault as its tensor, to seven figures); a source with two, or none, says so; the
   receivers' lines and points are cards named "Line 1, from x (m)" and "Point 1, z (m)",
   with the count in all under them, Add a line and Add a point write theirs after those
-  there, the last can't be removed and a count of 0 or 2.5 isn't written; each snapshot is
+  there (in an inversion, order/2 nodes clear of the layers, sphere-inversion's own line
+  again, under the top layer too without a free surface), the last can't be removed and a count of 0 or 2.5 isn't written; each snapshot is
   a card ("Snapshot 1, at y (m)", the clip in the field's unit), a volume written as .npy
   alone with no "at", the last format and an interval of 0 refused; the side layers'
   damping and the surface's slope shown only with a free surface, Interfaces hidden for a

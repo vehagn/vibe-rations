@@ -549,7 +549,11 @@ doesn't show.
   before the table that followed them, from, to and count in that order (`KEY_ORDER`). Add a
   line puts one along $x$ on the surface, one receiver per node between the side layers, as
   the examples' lines are (without a free surface, on the first node under the layer at the
-  top); it may repeat the example's own, which is still the likeliest start. The last line
+  top); it may repeat the example's own, which is still the likeliest start. In an
+  inversion it keeps half the stencil's nodes from the layers (form.js's `clear`; fixed
+  2026-12-18), as sphere-inversion's and Marmousi2's lines do: up to them, sphere-inversion's
+  new line had 6 of its 20 receivers reading velocities the layers damp, and `invert` warned
+  that the gradient was approximate. The last line
   or point can't be removed (a run without receivers records no traces), and a count that
   isn't a whole number from 1 is refused in the field, as `positions` would refuse the
   configuration and the form could no longer read it. (3) **A section an edit adds goes

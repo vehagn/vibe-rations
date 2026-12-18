@@ -219,7 +219,9 @@ The configuration's TOML is the whole story, and four tabs work on it:
   Every field of a layer, sphere, receiver line or point is named for its row and column
   ("Layer 2, vp (m/s)", "Remove layer 2"), and in the sidebar or on a phone each is a card;
   **Add a line** puts receivers along $x$ on the surface, one per node between the side
-  layers, **Add a point** one above the middle, and the last line or point stays; a row,
+  layers (in an inversion, half the stencil's nodes further in, where none reads a value
+  the layers damp), **Add a point** one above the middle, and the last line or point
+  stays; a row,
   card or stage removed from the keyboard leaves the focus on the one now in its place.
   Another **Mechanism**
   takes the source's own place in the TOML with the same size, as the same source where it
