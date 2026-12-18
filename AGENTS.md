@@ -396,8 +396,10 @@ doesn't show.
   (settings.rs's `config_error` and `place`, lib.rs's `configError`): toml gives a span of
   bytes for its own parse errors and for what `Config`'s reading refuses, an unknown key
   (`deny_unknown_fields`) at the key, a wrong type at the value, a missing key at its
-  table's header (the root's at the start); errors found after the reading (a receivers'
-  line of no receivers) have none, and are said without Show. The line and column count
+  table's header; errors found after the reading (a receivers' line of no receivers) have
+  none, and are said without Show, as is a table missing from the root, whose span is empty
+  at the start of the text: "Line 1, column 1" named a comment line in every example, and
+  Show went there, where nothing is wrong. The line and column count
   characters (scalar values) from 1; `from` and `to` count UTF-16 code units, as HTML's
   selection APIs count in the code units of a textarea's API value, which has its newlines
   normalised (the HTML Living Standard, 4.10.11 and 4.10.20; Infra's "normalize newlines"),

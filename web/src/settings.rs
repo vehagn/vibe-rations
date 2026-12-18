@@ -122,9 +122,9 @@ pub fn settings(text: &str) -> Result<Json> {
 /// UTF-16 code units, the unit of a textarea's selection), as [`place`] finds them. toml
 /// gives a place, a span of bytes, for its own parse errors and for what `Config` refuses
 /// as it is read: an unknown key (`deny_unknown_fields`) at the key, a value of the wrong
-/// type at the value, a missing key at its table's header (at the start for the root's).
-/// What is found wrong after the reading (a receivers' line of no receivers) has no place,
-/// and the message alone.
+/// type at the value, a missing key at its table's header. What is found wrong after the
+/// reading (a receivers' line of no receivers) has no place, and the message alone; nor has
+/// a table missing from the root, whose span is empty at the start of the text.
 pub fn config_error(text: &str) -> Option<Json> {
     let e = settings(text).err()?;
     let place_of = e
@@ -134,6 +134,11 @@ pub fn config_error(text: &str) -> Option<Json> {
         // Without a span, toml's own words name the key instead ("in `grid.points`").
         return Some(json!({ "message": one_line(&format!("{e:#}")) }));
     };
+    // The root's span, empty at the start, is no place to show: the first line is a comment
+    // in every example, and nothing there is wrong.
+    if span == (0..0) {
+        return Some(json!({ "message": one_line(toml.message()) }));
+    }
     // With one, the place says where, so the message is toml's alone, without its Display's
     // line, column and quoted source.
     let (line, column, from) = place(text, span.start);
@@ -8754,14 +8759,31 @@ interval = 0.01
             config_error(&CONFIG.replace("count = 18", "count = 0")).unwrap(),
             json!({ "message": "a receiver line needs a count of at least 1" })
         );
-        // A missing key, at its table's header; the root's at the start.
+        // A missing key, at its table's header.
         let error = config_error(&CONFIG.replace("duration = 0.3\n", "")).unwrap();
         assert_eq!(error["message"], "missing field `duration`");
         assert_place(&error, CONFIG, CONFIG.find("[time]").unwrap(), "[time]");
+        // A table missing from the root has none: toml's span for the root is empty at the
+        // start, a comment line in every example, where nothing is wrong.
         assert_eq!(
             config_error("").unwrap(),
-            json!({ "message": "missing field `grid`", "line": 1, "column": 1, "from": 0, "to": 0 })
+            json!({ "message": "missing field `grid`" })
         );
+        for (name, text) in all_examples() {
+            for table in ["[grid]", "[time]"] {
+                let start = text.find(&format!("\n{table}\n")).unwrap() + 1;
+                let end = text[start + 1..]
+                    .find("\n[")
+                    .map_or(text.len(), |e| start + 2 + e);
+                let missing = format!("{}{}", &text[..start], &text[end..]);
+                let key = &table[1..table.len() - 1];
+                assert_eq!(
+                    config_error(&missing).unwrap(),
+                    json!({ "message": format!("missing field `{key}`") }),
+                    "{name} without {table}"
+                );
+            }
+        }
     }
 
     /// In every example, with LF and with CRLF line ends: an unknown key, a value of the
