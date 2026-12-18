@@ -1,7 +1,7 @@
 // The configuration's editor (M7): Copy link puts the configuration in the page's address
 // (share.js: raw DEFLATE, base64url, after #config=) and copies it; opened in a new page,
-// the link puts the same text in the editor and sets it up, under "Yours" as shared.toml.
-// A link that can't be read, a bomb among them, is refused in words, the example set up
+// the link puts the same text in the editor and sets it up, under "Yours" as shared.toml,
+// or on a run server's page waits for Apply to. A link that can't be read, a bomb among them, is refused in words, the example set up
 // in its place; and a link pasted over the page's own address opens without a reload. A
 // text that doesn't read says why and where under the editor, once typing rests, and Show
 // selects the place.
@@ -219,7 +219,7 @@ test("where the page may not write the clipboard, Copy link shows the link, sele
   }
 });
 
-test("on a run server's page, a link says it sets the run up there, and opened, it does", { ...SLOW, skip: unbuilt }, async () => {
+test("on a run server's page, a link opened waits for Apply to set its run up there, and Copy link says so", { ...SLOW, skip: unbuilt }, async () => {
   const served = await runServer();
   try {
     const clipboard = { context: { permissions: ["clipboard-read", "clipboard-write"] } };
@@ -233,15 +233,30 @@ test("on a run server's page, a link says it sets the run up there, and opened, 
       await lib.waitUntil(page, "the link said", () => document.querySelector("#share-said").textContent !== "");
       assert.equal(
         await page.textContent("#share-said"),
-        "Copied a link that opens this configuration as it is now; opened, it sets the run up on this run server, as opening any configuration does.",
+        "Copied a link that opens this configuration as it is now; opened on this run server, it is set up there once Apply is pressed.",
       );
       link = await page.evaluate(() => navigator.clipboard.readText());
     });
-    await lib.withPage(browser, served.url, "editor-server-opened", { query: link }, async (page) => {
-      await lib.waitReady(page);
+    // Whoever sends a link chooses its size, and a run set up takes the server's memory, which
+    // other people's runs share: nothing is asked of the server until the visitor applies it.
+    const runs = (await served.api("api/runs")).map((r) => r.id);
+    const asked = [];
+    const prepare = (page) => page.on("request", (r) => r.method() === "POST" && asked.push(new URL(r.url()).pathname));
+    await lib.withPage(browser, served.url, "editor-server-opened", { query: link, prepare }, async (page) => {
+      await lib.waitUntil(page, "the link's text", (t) => document.querySelector("#editor").value === t, text);
+      await lib.sleep(1000);
+      assert.deepEqual(asked.filter((path) => path.startsWith("/api/runs")), []);
+      assert.deepEqual((await served.api("api/runs")).map((r) => r.id), runs);
+      assert.equal(await page.inputValue("#example"), "opened:shared.toml");
+      assert.ok(await page.isVisible("#apply"));
+      assert.equal(await page.textContent("#changes-said"), "From a link, not set up yet");
+      const mark = await lib.statusMark(page);
+      await page.click("#apply");
+      await lib.waitStatus(page, "Ready to run", { since: mark });
       assert.equal(await page.inputValue("#editor"), text);
+      assert.ok(await page.isHidden("#changes"));
       // Set up on the server, as the file it is listed as.
-      const [run] = await served.api("api/runs");
+      const run = (await served.api("api/runs")).find((r) => !runs.includes(r.id));
       assert.equal(run.name, "shared.toml");
       assert.equal(await served.api(`api/runs/${run.id}/config`), text);
     });

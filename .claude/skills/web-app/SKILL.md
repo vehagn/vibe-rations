@@ -199,9 +199,10 @@ solver…". Check:
 - **The editor:** Copy link (`#share-link`, under the configuration) puts it in the
   address as `#config=…` and copies it (or shows it in `#share-text`, selected, where the
   page may not write the clipboard), saying so in `#share-said` (on a run server's page,
-  that opened it sets the run up there; with model files, that a link can't carry them,
-  naming them); the link opened in a new page has the same text, set up, under "Yours" as
-  `shared.toml`; a link that is damaged, isn't UTF-8 or unpacks past 1 MiB (a bomb) is
+  that opened there it is set up once Apply is pressed; with model files, that a link can't
+  carry them, naming them); the link opened in a new page has the same text, set up, under
+  "Yours" as `shared.toml` (on a run server's page, not set up until Apply, the Apply bar
+  saying "From a link, not set up yet", and nothing asked of the server before); a link that is damaged, isn't UTF-8 or unpacks past 1 MiB (a bomb) is
   refused in the red box, which stays after the example set up instead, and a link pasted
   over the page's own address opens without a reload; a text that doesn't read says why
   in `#editor-error` under it ("Line 22, column 1: unknown field `durationx`, …", a polite
@@ -852,7 +853,9 @@ util.js's `writeText` only when their text changes; the status dot's pulse stops
   stops at the bound: don't hand it the whole payload as one chunk (the standard decompresses
   a chunk whole). app.js reads the address once as it loads (`linkRead = linked()`), and the
   solver's first `ready` opens it (`openLink`, `openShared`: `openConfiguration` as
-  `shared.toml`) in place of the example; a refusal is `state.notice`, which `loaded` shows
+  `shared.toml`) in place of the example, set up at once in the browser and left for Apply
+  on a run server's page (`setUp: false`, `state.linkWaits`: whoever sent the link chose
+  its size, and the server's memory is shared); a refusal is `state.notice`, which `loaded` shows
   where it would clear the error box. `forgetLink` takes the hash out when another
   configuration takes its place (`loadExample`, a `.toml` opened, a run attached); a
   `hashchange` opens a link pasted over the page. Copy link uses `util.copy`, which says

@@ -23,7 +23,7 @@ let typedAt = -Infinity;
 let waiting;
 
 /// Binds Copy link and Show. `text()` is the configuration being edited, `server()` whether
-/// a run server served the page (a link opened there sets the run up there).
+/// a run server served the page (a link opened there sets the run up there once applied).
 export function initEditor(h) {
   hooks = h;
   $("#share-link").addEventListener("click", (e) => copyLink(e.currentTarget));
@@ -107,8 +107,8 @@ function depthOf(editor, at) {
 /// Puts the configuration in the page's address, its hash (history.replaceState: no
 /// navigation, nothing reloaded or added to the history), and copies that link, with the
 /// page's way where the clipboard can't take it (util.copy: shown in #share-text, selected).
-/// Says what the link does: on a page a run server serves, opened, it sets the run up there,
-/// as opening any configuration does. A configuration's model files can't go in a link.
+/// Says what the link does: on a page a run server serves, opened, it waits for Apply to set
+/// the run up there (app.js's openShared). A configuration's model files can't go in a link.
 async function copyLink(button) {
   const text = hooks.text();
   const said = $("#share-said");
@@ -127,7 +127,7 @@ async function copyLink(button) {
   const parts = [
     done ? "Copied a link that opens this configuration as it is now" : "The link below, selected, opens this configuration as it is now: copy it",
   ];
-  if (hooks.server()) parts.push("; opened, it sets the run up on this run server, as opening any configuration does");
+  if (hooks.server()) parts.push("; opened on this run server, it is set up there once Apply is pressed");
   parts.push(".");
   const files = modelFiles(text);
   if (files.length) parts.push(` A link can't carry the model files it names: whoever opens it opens ${listNames(files)} with Open files….`);

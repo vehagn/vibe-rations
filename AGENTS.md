@@ -374,6 +374,23 @@ vendor/tiny_http/  the server's HTTP library, its pool's lost wake-ups fixed and
 Decisions and lessons, newest first. Add to them when you learn something the code
 doesn't show.
 
+- **A link waits for Apply on a run server's page** (M7, the form's review, 2026-12-18; the
+  `web-app` skill, "The editor"). A link's configuration was set up as soon as the page
+  opened it, as an opened file is; on a page `vibe-rations serve` serves, that set the run
+  up on the server with no click: a link of 1.49 KB for a 301 × 301 × 201 grid took the
+  server from 7 to 795 MiB as the page loaded, held until the page was left. Whoever sends a
+  link chooses its size, not whoever opens it, the default address (127.0.0.1:8088) is
+  easily guessed, and the server's memory is shared: short of it, a set-up first lets other
+  runs' finished wavefields go (`evict`), then refuses theirs (507). So there
+  (`openShared` while `state.compute` is "server") the link's text is put in the editor and
+  listed under "Yours" as before, and waits for Apply as an edit does, the Apply bar saying
+  "From a link, not set up yet" (`state.linkWaits`, `markEdited`); opened as the page's
+  first, nothing is set up until then, and pasted over a run, the run stays. In the browser
+  the visitor's own memory is at stake, under the page's own limit, so a link is still set
+  up at once. Copy link says so on a server's page. The words are 170.5 px in 13 px DejaVu
+  Sans, two lines at most in the bar at 320, 360 and 1280 px (the sidebar), one at 412, as
+  "Edited, not applied yet" is.
+
 - **A configuration's error is said at its place, under the editor** (M7, the editor,
   2026-12-18; the `web-app` skill, "The editor"). (1) **The place as the editor counts it**
   (settings.rs's `config_error` and `place`, lib.rs's `configError`): toml gives a span of
@@ -422,8 +439,8 @@ doesn't show.
   doesn't, so only editor.test.mjs checks it), isn't UTF-8 or is empty is refused in words.
   (3) **Opened as a file is**: under "Yours" as `shared.toml` (`openConfiguration`), its
   model files the visitor's to open (a link can't carry them, and Copy link says so, naming
-  them); on a run server's page it sets the run up there, as opening any configuration does.
-  The refusal is said again once the example set up in its place is (`state.notice`), as
+  them); on a run server's page it waits for Apply (the note above, "A link waits for Apply
+  on a run server's page"). The refusal is said again once the example set up in its place is (`state.notice`), as
   that set-up clears the error box. (4) **The address keeps the link until another
   configuration takes its place** (an example chosen, a `.toml` opened, a server's run
   attached: `forgetLink`), so a reload opens it again and an edit after copying leaves the

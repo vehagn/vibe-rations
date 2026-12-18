@@ -186,6 +186,9 @@ const state = {
   // Said once the next set-up is done, where the error box would be cleared: why the link
   // the page was opened with wasn't, under the example set up in its place.
   notice: null,
+  // A link's configuration put in the editor on a run server's page and not set up there
+  // until applied (`openShared`), which the Apply bar says while it is the text.
+  linkWaits: null,
   // The run on the server, and the inversion there, for the commands; and the one of them the
   // list of the server's runs shows, the one set up or attached last.
   runId: null,
@@ -780,14 +783,15 @@ async function loadExample(file) {
 
 /// A configuration of its own, `toml` saved as `file` (an example's, or the visitor's): said
 /// what it is, edited from scratch, and set up where its first snapshot looks.
-function useConfiguration(file, toml) {
+function useConfiguration(file, toml, { setUp = true } = {}) {
   showDescription(toml);
   newConfiguration();
   nameCommands(file);
   editor().value = toml;
   fwi.resetTruth();
+  state.linkWaits = setUp ? null : toml;
   setText(toml);
-  load(toml, { fresh: true });
+  if (setUp) load(toml, { fresh: true });
 }
 
 // ---------------------------------------------------------------------------- the visitor's files
@@ -886,8 +890,8 @@ async function openFiles(list) {
 /// The visitor's configuration, `text` from the file `name`, with the model files `given` with
 /// it: chosen in the list, under "Yours", and set up. Files it names that the visitor opened
 /// before (for it, or for the configuration shown) are its too: an edited copy opened alone
-/// keeps them.
-function openConfiguration(name, text, given) {
+/// keeps them. Not `setUp`, it waits for Apply.
+function openConfiguration(name, text, given, { setUp = true } = {}) {
   const value = `${OPENED}${name}`;
   const names = named(text);
   const before = [...filesOf(value), ...files.openedFiles()].filter(([n]) => names.includes(n));
@@ -904,7 +908,7 @@ function openConfiguration(name, text, given) {
   state.plan = null;
   exampleLoads += 1;
   useFiles(filesOf(value), { replace: true });
-  useConfiguration(name, text);
+  useConfiguration(name, text, { setUp });
 }
 
 // ---------------------------------------------------------------------------- a link's configuration
@@ -939,9 +943,13 @@ function refuseLink(why) {
 }
 
 /// A configuration from a link, set up as an opened file is (`openConfiguration`): listed
-/// under "Yours" and chosen, edited from scratch, and set up where it looks; by the run
-/// server, when the page is the server's. It stays in the address, so a reload opens it again.
-const openShared = (text) => openConfiguration(SHARED, text, []);
+/// under "Yours" and chosen, edited from scratch, and set up where it looks. On a run
+/// server's page it waits for Apply, as an edit does: whoever sent the link chose its size,
+/// not whoever opens it, and a run set up there takes the server's memory, which other
+/// people's runs share (short of it, the server lets their finished runs' wavefields go
+/// first), so nothing is asked of the server until the visitor asks. It stays in the
+/// address, so a reload opens it again.
+const openShared = (text) => openConfiguration(SHARED, text, [], { setUp: state.compute !== "server" });
 
 // A link pasted over the page's own address changes only its hash: no reload, so it is opened
 // here. The page's own changes to the hash (Copy link) go through replaceState, which fires
@@ -1045,9 +1053,11 @@ function edited({ wait = 0 } = {}) {
 /// Shows Apply and Revert while the configuration would run differently from the one set up
 /// (or being set up; with nothing set up yet, while there is one). An edit to [inversion]
 /// alone changes nothing to apply: the FWI tab reads the text as it is. With nothing ever set
-/// up there is nothing to revert to.
+/// up there is nothing to revert to. A link's configuration waiting on a run server's page
+/// says why it waits.
 function markEdited() {
   $("#changes").hidden = sameRun(editor().value, state.loading ?? state.loaded ?? "");
+  writeText($("#changes-said"), state.linkWaits === editor().value ? "From a link, not set up yet" : "Edited, not applied yet");
   $("#revert").hidden = state.loaded === null;
 }
 
@@ -1158,6 +1168,7 @@ function load(toml, { fresh = false } = {}) {
   $("#run").textContent = "Run";
   state.loading = toml;
   state.loadingAs = shownAs();
+  state.linkWaits = null;
   markEdited();
   // The pictures of the run before go with it, set-up or not, their scale and their replay.
   clearPictures();
@@ -2918,7 +2929,7 @@ async function start() {
   });
   initEditor({
     text: () => editor().value,
-    // Served by the run server: a link opened from this page sets its run up there.
+    // Served by the run server: a link opened from this page sets its run up there, once applied.
     server: () => Boolean(state.serverInfo),
   });
   initPlan({
