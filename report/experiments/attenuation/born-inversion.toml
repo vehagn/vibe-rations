@@ -1,0 +1,18 @@
+# An inversion in a medium that attenuates against theory (report/sections/attenuation.tex,
+# "An inversion against Born's solution"): a full space with Qp = 40 and Qs = 25 held, three
+# point forces, eleven receivers and 125 unknowns of vs around a weak Gaussian. Born's
+# sensitivity of the visco-elastic medium is built a frequency at a time from Stokes's
+# solution at complex speeds (studies/analytic_inversion/attenuating.rs), and the solver's
+# scattered waves, gradient, Gauss-Newton products and iterations are set against it. The
+# same data are then inverted by a model without loss. The script draws the models on the
+# plane through the target.
+
+title = "An inversion with the quality factors held against Born's solution"
+tier = "study"
+depends = ["studies/analytic_inversion.rs", "studies/analytic_inversion", "tests/common", "report/reportlib"]
+
+[[command]]
+run = "cargo test --release --test analytic_inversion attenuating:: -- --ignored --skip lossless --nocapture --test-threads 1"
+
+[[command]]
+run = "python3 report/experiments/attenuation/born-inversion.py {raw} {data}"

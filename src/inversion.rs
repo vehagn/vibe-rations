@@ -34,8 +34,9 @@ use crate::gradient::{Strategy, gradient_with, illuminate};
 use crate::grid::Grid;
 use crate::hessian::hessian_product;
 use crate::maths;
+use crate::memory::extremes;
 use crate::misfit::{Measure, Misfit};
-use crate::model::Model;
+use crate::model::{Files, Model};
 use crate::npy;
 use crate::shots::{Pace, ShotGradient, Worker, spread};
 use crate::simd::Kernels;
@@ -455,15 +456,17 @@ pub struct Operator {
 /// The operator for both `start` and `truth` (configurations on one grid that differ in their
 /// models): what `start` pins, and otherwise the time step and layers the faster of the two
 /// models needs and the band the slower one does. Worked out from the models' extremes,
-/// without setting either run up.
+/// without setting either run up; where a model attenuates its fastest wave is the one the
+/// scheme steps, of infinite frequency, as a run of it takes its time step.
 pub fn shared_operator(start: &Config, truth: &Config, base: &Path) -> Result<Operator> {
     let grid = Simulation::grid(start)?;
     ensure!(
         Simulation::grid(truth)? == grid,
         "the true model must be on the start's grid"
     );
-    let [vp_s, slow_s] = Model::extremes(grid, &start.model, base)?;
-    let [vp_t, slow_t] = Model::extremes(grid, &truth.model, base).context("in the true model")?;
+    let files = || Files::Dir(base);
+    let [vp_s, slow_s] = extremes(start, grid, files())?;
+    let [vp_t, slow_t] = extremes(truth, grid, files()).context("in the true model")?;
     let (vp_max, slowest) = (vp_s.max(vp_t), slow_s.min(slow_t));
     let mut fixed = start.clone();
     if start.scheme.coefficients == Coefficients::Optimised && start.scheme.optimised_for.is_none()
@@ -763,8 +766,10 @@ impl Inversion {
             cfg.sources.len()
         );
         let stages = check_settings(settings, cfg.sources.len())?;
-        if start.loss.is_some() {
-            return Err(crate::attenuation::refused("an inversion"));
+        // A model that attenuates: its gradients replay checkpoints, on the CPU and on a
+        // device, as a step there can't be taken back.
+        if start.loss.is_some() && settings.reconstruct == Some(true) {
+            return Err(crate::attenuation::not_rebuilt());
         }
 
         let (fixed, first) = fixed_operator(cfg, &start)?;
@@ -780,8 +785,12 @@ impl Inversion {
         let free = free_nodes(settings, &start, &first.solver)?;
 
         // Bounds; vp also below what the time step allows with this operator (with a margin
-        // for rounding).
-        let vp_limit = 0.999 * stable_dt(&start.grid, 1.0, first.solver.stencil()) / dt;
+        // for rounding). Where the model attenuates the scheme steps waves of infinite
+        // frequency, a little faster than the model's vp, and the bound is as much lower.
+        let mechanisms = first.solver.relaxation().map(|r| &r.mechanisms);
+        let vp_limit = 0.999 * stable_dt(&start.grid, 1.0, first.solver.stencil())
+            / dt
+            / start.stiffening(mechanisms);
         let cell_updates = first.solver.grid().interior_len() as u64 * first.steps as u64;
         let (order, points, kernels) = (first.info.order, first.info.points, first.info.kernels);
         // Its memory would only add to the first gradient run's.
@@ -1141,11 +1150,11 @@ impl Inversion {
 
     /// How a gradient run gets each shot's forward wavefield back (`[inversion] reconstruct`:
     /// left out, rebuilt from the band alone on the CPU and replayed from checkpoints on a
-    /// device or spread over workers). Every worker takes the same, so their gradients are
-    /// alike bit for bit.
+    /// device or spread over workers; always replayed in a model that attenuates). Every
+    /// worker takes the same, so their gradients are alike bit for bit.
     pub fn strategy(&self) -> Strategy {
         let alone = self.device.is_none() && self.others.is_empty();
-        if self.settings.reconstructs(alone) {
+        if self.start.loss.is_none() && self.settings.reconstructs(alone) {
             Strategy::Reconstruct { segment: None }
         } else {
             Strategy::default()
@@ -1798,14 +1807,22 @@ fn fixed_operator(cfg: &Config, start: &Model) -> Result<(Config, Simulation)> {
         let unpinned = Simulation::with_model(cfg, start.clone())?;
         fixed.scheme.optimised_for = Some(unpinned.info.points_per_wavelength.max(2.0 / 0.9));
     }
+    // Where the model attenuates, the mechanisms too: left to each shot they would follow
+    // its own wavelet, and with them what the model's speeds mean.
+    if start.loss.is_some() {
+        fixed.pin_attenuation()?;
+    }
     let first = Simulation::with_model(&fixed, start.clone())?;
     let dt = first.solver.dt();
     fixed.time.dt = Some(dt);
     fixed.time.courant = None;
+    // The fastest wave the scheme steps: the model's, or where it attenuates that of infinite
+    // frequency, as a run of the start damps its layers.
+    let mechanisms = first.solver.relaxation().map(|r| &r.mechanisms);
     fixed.boundary.pml_vp_max = Some(
         cfg.boundary
             .pml_vp_max
-            .unwrap_or_else(|| start.vp_range()[1]),
+            .unwrap_or_else(|| start.fastest(mechanisms)),
     );
     Ok((fixed, first))
 }
@@ -2702,50 +2719,55 @@ mod tests {
 
     /// The Hessian's products, Gauss–Newton's and the full one's at a residual, and the
     /// Gauss–Newton diagonal's probes on a device are the CPU's bit for bit, with checkpoints
-    /// replayed on both.
+    /// replayed on both, in a model that attenuates too.
     #[cfg(unix)]
     #[test]
     fn the_hessians_products_and_probes_on_the_kernels_are_the_cpus_bit_for_bit() {
-        let cfg = survey(
-            &format!("{SOLID}\n[scheme]\norder = 4"),
-            "parameters = [\"vp\", \"vs\", \"rho\"]\nfixed_above = 20.0\nreconstruct = false",
-        );
-        let mut model = start(&cfg);
-        model.vs.iter_mut().for_each(|v| *v *= 0.95);
-        model.rho.iter_mut().for_each(|v| *v *= 0.97);
-        fn host() -> Result<Box<dyn crate::cuda::Device>> {
-            Ok(Box::new(crate::cuda::Host::build()?))
+        for quality in ["", "\nqp = 50.0\nqs = 30.0"] {
+            let cfg = survey(
+                &format!("{SOLID}{quality}\n[scheme]\norder = 4"),
+                "parameters = [\"vp\", \"vs\", \"rho\"]\nfixed_above = 20.0\nreconstruct = false",
+            );
+            let mut model = start(&cfg);
+            model.vs.iter_mut().for_each(|v| *v *= 0.95);
+            model.rho.iter_mut().for_each(|v| *v *= 0.97);
+            fn host() -> Result<Box<dyn crate::cuda::Device>> {
+                Ok(Box::new(crate::cuda::Host::build()?))
+            }
+            let settings = cfg.inversion.clone().unwrap();
+            let on = |compute| {
+                Inversion::new(
+                    &cfg,
+                    model.clone(),
+                    vec![recorded(&cfg)],
+                    &settings,
+                    compute,
+                )
+                .unwrap()
+            };
+            let (cpu, device) = (on(Compute::Cpu), on(Compute::Device(host)));
+            let mut rng = 5u64;
+            let u: Vec<f64> = (0..cpu.unknowns())
+                .map(|_| (splitmix64(&mut rng) >> 11) as f64 / (1u64 << 53) as f64)
+                .collect();
+            let bits = |v: Vec<f64>| v.into_iter().map(f64::to_bits).collect::<Vec<_>>();
+            let gauss_newton =
+                |inv: &Inversion| bits(inv.gauss_newton_product(&inv.model, &u).unwrap());
+            let full = |inv: &Inversion| bits(inv.hessian_product(&inv.model, &u).unwrap());
+            let diagonal =
+                |inv: &Inversion| bits(inv.gauss_newton_diagonal(&inv.model, 2, 3).unwrap().0);
+            assert!(
+                gauss_newton(&cpu) == gauss_newton(&device),
+                "Gauss–Newton's products{quality}"
+            );
+            let product = full(&cpu);
+            assert!(product != gauss_newton(&cpu), "no residual to compare with");
+            assert!(product == full(&device), "the full products{quality}");
+            assert!(
+                diagonal(&cpu) == diagonal(&device),
+                "the probes' diagonal{quality}"
+            );
         }
-        let settings = cfg.inversion.clone().unwrap();
-        let on = |compute| {
-            Inversion::new(
-                &cfg,
-                model.clone(),
-                vec![recorded(&cfg)],
-                &settings,
-                compute,
-            )
-            .unwrap()
-        };
-        let (cpu, device) = (on(Compute::Cpu), on(Compute::Device(host)));
-        let mut rng = 5u64;
-        let u: Vec<f64> = (0..cpu.unknowns())
-            .map(|_| (splitmix64(&mut rng) >> 11) as f64 / (1u64 << 53) as f64)
-            .collect();
-        let bits = |v: Vec<f64>| v.into_iter().map(f64::to_bits).collect::<Vec<_>>();
-        let gauss_newton =
-            |inv: &Inversion| bits(inv.gauss_newton_product(&inv.model, &u).unwrap());
-        let full = |inv: &Inversion| bits(inv.hessian_product(&inv.model, &u).unwrap());
-        let diagonal =
-            |inv: &Inversion| bits(inv.gauss_newton_diagonal(&inv.model, 2, 3).unwrap().0);
-        assert!(
-            gauss_newton(&cpu) == gauss_newton(&device),
-            "Gauss–Newton's products"
-        );
-        let product = full(&cpu);
-        assert!(product != gauss_newton(&cpu), "no residual to compare with");
-        assert!(product == full(&device), "the full products");
-        assert!(diagonal(&cpu) == diagonal(&device), "the probes' diagonal");
     }
 
     /// On a device the inversion takes the CPU's steps bit for bit: the misfits, the
@@ -2852,47 +2874,57 @@ mod tests {
                 capacity: None,
             }))
         }
-        let layers = |vs: &str| {
-            format!(
-                "[[model.layer]]\ntop = 0.0\nvp = 1500.0\nvs = 0.0\nrho = 1000.0\n\
-                 [[model.layer]]\ntop = 30.0\nvp = 2000.0\nvs = {vs}\nrho = 2000.0\n\
-                 [[source]]\nposition = [60.0, 70.0, 60.0]\nexplosion = 1e12\n\
-                 wavelet = {{ kind = \"ricker\", frequency = 25.0 }}"
-            )
-        };
-        let truth = survey(&layers("1350.0"), "");
-        let observed = (0..2).map(|s| recorded(&truth.shot(s).unwrap())).collect();
-        let cfg = survey(&layers("1300.0"), "parameters = [\"vp\", \"vs\"]");
-        let settings = cfg.inversion.clone().unwrap();
-        let compute = Compute::Device(counted);
-        let mut inv = Inversion::new(&cfg, start(&cfg), observed, &settings, compute).unwrap();
-        inv.iterate().unwrap().expect("a step");
-        let planned = crate::memory::preview(&cfg, crate::model::Files::Dir(Path::new(".")))
-            .unwrap()
-            .memory
-            .invert
-            .unwrap()
-            .gpu_device;
-        let unplanned: Vec<_> = (0..2)
-            .map(|s| {
-                let shot = truth.shot(s).unwrap();
-                let sim = Simulation::with_model(&shot, inv.model.clone()).unwrap();
-                crate::cuda::unplanned_gradient_bytes(&sim)
-            })
-            .collect();
-        assert_eq!(unplanned[0], unplanned[1], "the shots' operators differ");
-        let (weights, readings) = unplanned[0];
-        let runs: Vec<usize> = RUNS
-            .lock()
-            .unwrap()
-            .iter()
-            .map(|b| b.load(Ordering::Relaxed))
-            .collect();
-        // The device opened to name it, the start's two gradients, a trial and two more.
-        assert!(runs.len() >= 6, "{runs:?}");
-        let most = runs.iter().max().unwrap();
-        let receivers = crate::memory::GPU_RECEIVER_BUFFER as usize;
-        assert_eq!(most - weights - readings + receivers, planned as usize);
+        // Without attenuation and with it, where the adjoint run keeps its relaxed strain
+        // on the device besides.
+        for (qp, qs) in [("", ""), ("qp = 300.0\n", "qp = 50.0\nqs = 35.0\n")] {
+            let layers = |vs: &str| {
+                format!(
+                    "[[model.layer]]\ntop = 0.0\nvp = 1500.0\nvs = 0.0\nrho = 1000.0\n{qp}\
+                     [[model.layer]]\ntop = 30.0\nvp = 2000.0\nvs = {vs}\nrho = 2000.0\n{qs}\
+                     [[source]]\nposition = [60.0, 70.0, 60.0]\nexplosion = 1e12\n\
+                     wavelet = {{ kind = \"ricker\", frequency = 25.0 }}"
+                )
+            };
+            RUNS.lock().unwrap().clear();
+            let truth = survey(&layers("1350.0"), "");
+            let observed = (0..2).map(|s| recorded(&truth.shot(s).unwrap())).collect();
+            let cfg = survey(&layers("1300.0"), "parameters = [\"vp\", \"vs\"]");
+            let settings = cfg.inversion.clone().unwrap();
+            let compute = Compute::Device(counted);
+            let mut inv = Inversion::new(&cfg, start(&cfg), observed, &settings, compute).unwrap();
+            inv.iterate().unwrap().expect("a step");
+            let planned = crate::memory::preview(&cfg, crate::model::Files::Dir(Path::new(".")))
+                .unwrap()
+                .memory
+                .invert
+                .unwrap()
+                .gpu_device;
+            let unplanned: Vec<_> = inv
+                .shots
+                .iter()
+                .map(|shot| {
+                    let sim = Simulation::with_model(&shot.config, inv.model.clone()).unwrap();
+                    crate::cuda::unplanned_gradient_bytes(&sim)
+                })
+                .collect();
+            assert_eq!(unplanned[0], unplanned[1], "the shots' operators differ");
+            let (weights, readings) = unplanned[0];
+            let runs: Vec<usize> = RUNS
+                .lock()
+                .unwrap()
+                .iter()
+                .map(|b| b.load(Ordering::Relaxed))
+                .collect();
+            // The device opened to name it, the start's two gradients, a trial and two more.
+            assert!(runs.len() >= 6, "{runs:?}");
+            let most = runs.iter().max().unwrap();
+            let receivers = crate::memory::GPU_RECEIVER_BUFFER as usize;
+            assert_eq!(
+                most - weights - readings + receivers,
+                planned as usize,
+                "{qs:?}"
+            );
+        }
     }
 
     /// Shots spread over workers give the inversion on one bit for bit, whichever worker
@@ -2987,6 +3019,98 @@ mod tests {
             .forward(&shot, &model, 0)
             .unwrap();
         assert_eq!(traces, here);
+    }
+
+    /// A model that attenuates is inverted with Qp and Qs held: its gradient runs replay
+    /// checkpoints whatever else runs beside them (a step there can't be taken back, so
+    /// `reconstruct = true` is refused in words), the misfit falls, and spread over the CPU
+    /// and a worker answering through pipes, which is sent what the model loses with its
+    /// speeds, it is the inversion on one bit for bit; and so it is on the GPU's kernels,
+    /// run here by this CPU, alone or beside the CPU.
+    #[cfg(unix)]
+    #[test]
+    fn a_model_that_attenuates_is_inverted_replayed_and_over_workers_bit_for_bit() {
+        use crate::shots::{Remote, serve};
+        let layers = |vs: &str| {
+            format!(
+                "[[model.layer]]\ntop = 0.0\nvp = 1500.0\nvs = 0.0\nrho = 1000.0\nqp = 300.0\n\
+                 [[model.layer]]\ntop = 30.0\nvp = 2000.0\nvs = {vs}\nrho = 2000.0\n\
+                 qp = 50.0\nqs = 35.0\n\
+                 [[source]]\nposition = [60.0, 70.0, 60.0]\nexplosion = 1e12\n\
+                 wavelet = {{ kind = \"ricker\", frequency = 25.0 }}\n\
+                 [[source]]\nposition = [100.0, 90.0, 70.0]\nexplosion = 1e12\n\
+                 wavelet = {{ kind = \"ricker\", frequency = 18.0 }}"
+            )
+        };
+        let truth = survey(&layers("1350.0"), "");
+        let observed = || (0..3).map(|s| recorded(&truth.shot(s).unwrap())).collect();
+        let piped = || {
+            let (from_worker, to_inversion) = std::io::pipe().unwrap();
+            let (from_inversion, to_worker) = std::io::pipe().unwrap();
+            std::thread::spawn(move || {
+                serve(from_inversion, to_inversion, Compute::Cpu, "a thread").unwrap()
+            });
+            let remote = Remote::over("a thread", Box::new(from_worker), Box::new(to_worker));
+            remote.unwrap()
+        };
+        let set_up = |compute: Compute, others: Vec<Worker>, extra: &str| {
+            let cfg = survey(
+                &layers("1300.0"),
+                &format!("parameters = [\"vp\", \"vs\"]\n{extra}"),
+            );
+            let settings = cfg.inversion.clone().unwrap();
+            Inversion::new(
+                &cfg,
+                start(&cfg),
+                observed(),
+                &settings,
+                Placement { compute, others },
+            )
+        };
+        let run = |compute: Compute, others: Vec<Worker>| {
+            let mut inv = set_up(compute, others, "").unwrap();
+            assert_eq!(inv.strategy(), Strategy::Checkpoints { every: None });
+            // Every shot steps the survey's medium, whatever its own wavelet.
+            let (band, reference) = inv.shots[0].config.attenuation_band().unwrap();
+            assert!(band[1] > 60.0 && reference == 25.0, "{band:?}, {reference}");
+            for shot in &inv.shots {
+                assert_eq!(shot.config.attenuation_band().unwrap(), (band, reference));
+            }
+            assert!(inv.model.loss.is_some());
+            let mut misfits = vec![inv.misfit()];
+            for _ in 0..2 {
+                misfits.push(inv.iterate().unwrap().expect("a step").misfit);
+            }
+            // What the model loses is held, not inverted.
+            assert_eq!(inv.model.loss, inv.start.loss);
+            let bits = |v: &[f32]| v.iter().map(|x| x.to_bits()).collect::<Vec<_>>();
+            let g: Vec<u64> = inv.g.iter().map(|x| x.to_bits()).collect();
+            (misfits, g, bits(&inv.model.vp), bits(&inv.model.vs))
+        };
+        let alone = run(Compute::Cpu, Vec::new());
+        assert!(
+            alone.0[2] < alone.0[1] && alone.0[1] < alone.0[0],
+            "{:?}",
+            alone.0
+        );
+        let cpu = || Worker::Here(Compute::Cpu);
+        let spread = run(
+            Compute::Cpu,
+            vec![Worker::Process(Box::new(piped())), cpu()],
+        );
+        assert_eq!(spread, alone);
+        fn host() -> Result<Box<dyn crate::cuda::Device>> {
+            Ok(Box::new(crate::cuda::Host::build()?))
+        }
+        assert_eq!(run(Compute::Device(host), Vec::new()), alone);
+        assert_eq!(run(Compute::Device(host), vec![cpu()]), alone);
+
+        let refused = |inversion: Result<Inversion>| format!("{:#}", inversion.err().unwrap());
+        for compute in [Compute::Cpu, Compute::Device(host)] {
+            let rebuilt = refused(set_up(compute, Vec::new(), "reconstruct = true"));
+            assert!(rebuilt.contains("can't be taken back"), "{rebuilt}");
+            assert!(rebuilt.contains("reconstruct = true"), "{rebuilt}");
+        }
     }
 
     /// With `reconstruct` (the default) the gradient runs rebuild each forward wavefield
@@ -3400,6 +3524,78 @@ mod tests {
         let second_order = apart(&hu, &gauss_newton);
         println!(
             "with a residual: u·Hv {a:.6e}, v·Hu {b:.6e}, asymmetry {asymmetry:.1e}; \
+             full against Gauss–Newton {second_order:.1e}"
+        );
+        assert!(asymmetry < 1e-6, "{a} against {b}: {asymmetry}");
+        assert!(second_order > 1e-3, "{second_order}");
+    }
+
+    /// [`full_hessian_products_are_symmetric_and_gauss_newton_at_zero_residual`] in a model
+    /// that attenuates, Qp and Qs held and differing between two layers: both products
+    /// take it, each shot's runs keeping what their relaxations make of the strains. At
+    /// zero residual the full product is the Gauss–Newton one, to round-off; with a
+    /// residual it is symmetric and apart from it. Measured: the same bit for bit at zero
+    /// residual, where the Gauss–Newton products' u·Hv and v·Hu agree to 1.2·10⁻⁷; with the
+    /// residual, to 1.8·10⁻⁷, Hu 7.7·10⁻² from the Gauss–Newton product. The symmetry is
+    /// what tells the terms of 1/Q's change apart: without its share in what the changed
+    /// adjoint run keeps, or without the second derivatives of the unrelaxed bulk modulus
+    /// and its 1/Q in the chain rule, either alone, 5.5·10⁻⁵.
+    #[test]
+    fn hessian_products_are_symmetric_in_a_model_that_attenuates() {
+        let layers = "[[model.layer]]\ntop = 0.0\nvp = 2000.0\nvs = 1300.0\nrho = 2000.0\n\
+                      qp = 50.0\nqs = 35.0\n\
+                      [[model.layer]]\ntop = 70.0\nvp = 2300.0\nvs = 1400.0\nrho = 2100.0\n\
+                      qp = 90.0\nqs = 60.0";
+        let cfg = survey(
+            &format!("{layers}\n[scheme]\norder = 4"),
+            "parameters = [\"vp\", \"vs\", \"rho\"]\nfixed_above = 20.0",
+        );
+        let inv = setup(&cfg).unwrap();
+        assert!(inv.model.loss.is_some());
+        let mut rng = 13u64;
+        let mut random = |n: usize| -> Vec<f64> {
+            (0..n)
+                .map(|_| (splitmix64(&mut rng) >> 11) as f64 / (1u64 << 53) as f64)
+                .collect()
+        };
+        let (u, v) = (random(inv.unknowns()), random(inv.unknowns()));
+        let dot = |a: &[f64], b: &[f64]| a.iter().zip(b).map(|(a, b)| a * b).sum::<f64>();
+        let norm = |a: &[f64]| dot(a, a).sqrt();
+        let apart = |a: &[f64], b: &[f64]| {
+            let d: Vec<f64> = a.iter().zip(b).map(|(a, b)| a - b).collect();
+            norm(&d) / norm(b)
+        };
+        let full = inv.hessian_product(&inv.model, &u).unwrap();
+        let gauss_newton = inv.gauss_newton_product(&inv.model, &u).unwrap();
+        let at_zero = apart(&full, &gauss_newton);
+        let other = inv.gauss_newton_product(&inv.model, &v).unwrap();
+        let (a, b) = (dot(&u, &other), dot(&v, &gauss_newton));
+        let scale = (dot(&u, &gauss_newton) * dot(&v, &other)).sqrt();
+        println!(
+            "with Q, zero residual: full against Gauss–Newton {at_zero:.1e}; Gauss–Newton's \
+             asymmetry {:.1e}",
+            (a - b).abs() / scale
+        );
+        assert!(at_zero < 1e-12, "{at_zero}");
+        assert!((a - b).abs() / scale < 1e-6, "{a} against {b}");
+
+        let mut model = start(&cfg);
+        model.vs.iter_mut().for_each(|v| *v *= 0.95);
+        model.rho.iter_mut().for_each(|v| *v *= 0.97);
+        let settings = cfg.inversion.clone().unwrap();
+        let inv =
+            Inversion::new(&cfg, model, vec![recorded(&cfg)], &settings, Compute::Cpu).unwrap();
+        let (hu, hv) = (
+            inv.hessian_product(&inv.model, &u).unwrap(),
+            inv.hessian_product(&inv.model, &v).unwrap(),
+        );
+        let (a, b) = (dot(&u, &hv), dot(&v, &hu));
+        let (uu, vv) = (dot(&u, &hu), dot(&v, &hv));
+        let asymmetry = (a - b).abs() / (uu.abs() * vv.abs()).sqrt();
+        let gauss_newton = inv.gauss_newton_product(&inv.model, &u).unwrap();
+        let second_order = apart(&hu, &gauss_newton);
+        println!(
+            "with Q and a residual: u·Hv {a:.6e}, v·Hu {b:.6e}, asymmetry {asymmetry:.1e}; \
              full against Gauss–Newton {second_order:.1e}"
         );
         assert!(asymmetry < 1e-6, "{a} against {b}: {asymmetry}");

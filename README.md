@@ -688,6 +688,11 @@ run asks, and where one is missing `--gpu` says which.
 A model that attenuates steps there as well, the mechanisms' memory on the card with the
 fields, bit for bit like the rest: on two GTX 1080s LOH.3 writes the CPU's files through
 CUDA and through OpenCL, at 1.6–1.7 times the time of the elastic LOH.1 on the same grid.
+Its gradients, inversions, Born run and Hessian go through the kernels too (below), with
+what the adjoint run's relaxations keep on the device beside the fields, and they are the
+CPU's bit for bit as well: both cards pass the library's tests of them by either route, and
+the tutorial's gradient with $Q_p = 80$ and $Q_s = 40$ comes out as the CPU's files, in
+1.7–1.8 times the elastic gradient's time on the card and 1.45 times on the CPU.
 
 `gradient --gpu` and `invert --gpu` take the gradient there too, by either route
 (`--gpu=cuda`, `--gpu=opencl`): the forward run, keeping its checkpoints on the host, the
@@ -1147,8 +1152,26 @@ higher ones faster, and the time step follows the unrelaxed speeds. On the free 
 $\sigma_{zz} = 0$ fixes $\partial_z v_z$ with the memory as it stands. A run with three
 mechanisms takes about twice the time and memory of the elastic one, 1.6–1.7 times the time
 on a GPU (`plan` says how well $Q$ is held, and counts the memory); a model without `qp` or
-`qs` runs as before, bit for bit. Forward runs only, on the CPU or a GPU: gradients and
-inversions refuse a model that attenuates, for now.
+`qs` runs as before, bit for bit.
+
+Gradients, inversions, the Born run and the Hessian take such a model too, its quality
+factors held while $v_p$, $v_s$ and $\rho$ change, each as exact as its elastic twin (the
+research log's "Gradients and the Hessian in a medium that attenuates"). In a full space
+the gradient is Born's sensitivity of the visco-elastic medium, built a frequency at a time
+from Stokes's solution with complex speeds, to 0.01%, and an inversion follows that
+theory's Gauss–Newton solution as the elastic one does (the log's "An inversion in a medium
+that attenuates, against Born's solution"; the report's section on attenuation sets the two
+side by side). The adjoint run is
+the forward step again, and a relaxation commutes with its modulus, so the filter moves to
+the adjoint side: the forward run's plain strain rates are summed against what the adjoint
+run's own relaxations have made of its strain, and the way back needs none of the forward
+run's memory (Fichtner & van Driel 2014 give such a medium's adjoint and kernels in
+continuous form). The gradient is that of the model's speeds at the reference frequency,
+through the unrelaxed moduli and through $Q_\kappa$, which follows $v_p$ and $v_s$ where
+$Q_p$ is held. A step with memory can't be taken back (Komatitsch et al. 2016), so these
+runs replay checkpoints, which hold the memory, and `--reconstruct` and `--surface` refuse
+such a model. $Q$ itself is not an unknown yet, though the gradient already makes the sums
+its kernel needs.
 
 **Sources and receivers.** Receivers interpolate staggered velocities onto nodes from as
 many values as the stencil spans, fewer near the edges of the grid, with weights optimised
@@ -1335,9 +1358,10 @@ removed) unless stated:
 | 9 s with a water layer, soft sediment and a free surface (orders 4 and 8) | drains to $\le 3 \times 10^{-6}$ of peak |
 | With attenuation ($Q_p = 50$, $Q_s = 25$): the explosion and the point force against the same solutions with the stepped mechanisms' complex speeds, summed over frequency | 0.004–0.007% and 0.002–0.008% (the elastic solutions are 5–19% off) |
 | Plane P and S waves through $Q_p = 60$, $Q_s = 30$: $Q$ and phase speed at 5, 10 and 20 Hz from two planes' spectra | $Q$ within 0.1% of the mechanisms' and 4.3% of the model's, the speeds within $4 \times 10^{-5}$ |
+| With attenuation (every layer and a sphere with a $Q_p$ and a $Q_s$ of their own, $Q_s$ 15–80): the dot-product test, gradients against finite differences, the Born run against differences of the traces and the Hessian's product against differences of the gradient, as without | $\le 7.7 \times 10^{-8}$; $\le 6.9 \times 10^{-5}$ ($v_p$ and $\rho$: $\le 1.6 \times 10^{-5}$); $\le 1.1 \times 10^{-4}$; $\le 3.1 \times 10^{-5}$ |
 | 2D: a line explosion and a line force against their closed forms (`tests/common/line.rs`), 100–250 m | 0.002–0.006% and 0.0002–0.0005% |
 | 2D: reciprocity, the dot-product test, gradients, the Born run and the Hessian's products, as in 3D | as accurate as in 3D or better (the research log's "A 2D solver") |
-| The Hessian between chosen nodes from one Born run per column (`hessian_block`) against whole products, with a free surface and water, in 3D and 2D | $\le 2.1 \times 10^{-7}$ of the matrix |
+| The Hessian between chosen nodes from one Born run per column (`hessian_block`) against whole products, with a free surface and water, in 3D and 2D | $\le 2.1 \times 10^{-7}$ of the matrix ($\le 1.0 \times 10^{-7}$ with attenuation) |
 
 Beyond closed forms, `examples/loh1.toml` is LOH.1, the layer-over-half-space test of the
 PEER/SCEC validation of 3D codes (Day et al. 2001), compared with its frequency–wavenumber
@@ -1435,8 +1459,13 @@ Planned next, following Fichtner (2011), ch. 7–11:
    cross-talk. The receivers' side of the illumination (`receiver_runs`), from runs that send
    from every receiver at once with random signs (Krebs et al. 2009), multiplies the
    sources' side, as in the approximate Hessian's diagonal (Plessix & Mulder 2004).
-7. Later: Born modelling and Hessian-vector products for truncated-Newton FWI (Métivier et
-   al. 2013), source estimation, viscoelasticity.
+7. **Born modelling and the Hessian** (done: `src/born.rs`, `src/hessian.rs`; the research
+   log's "The Hessian"). Hessian-vector products with their second-order terms, for
+   truncated-Newton FWI (Métivier et al. 2013), and the matrix between chosen nodes.
+8. **Attenuation** (done with $Q$ held: "Attenuation" under "Numerics"). Gradients, the
+   Born run, the Hessian and inversions in a visco-elastic medium, on the CPU and on a GPU's
+   kernels.
+9. Later: source estimation, $Q_p$ and $Q_s$ as unknowns.
 
 ## Licence
 

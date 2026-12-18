@@ -128,6 +128,23 @@ pub(crate) trait Correlate {
     fn add_adjoint_strain_rate(&mut self) -> Result<()>;
     /// Adds the pressure residuals of forward step `n` to the adjoint strain.
     fn add_pressure(&mut self, n: usize) -> Result<()>;
+    /// Whether the medium attenuates: the adjoint run's stress update then keeps the strain
+    /// the correlations read, and its step is taken in two halves round them
+    /// ([`gradient_step`]).
+    fn relaxes(&self) -> bool {
+        false
+    }
+    /// In a medium that attenuates, the first half of the adjoint run's next step, its
+    /// velocities; the forward step it pairs with.
+    fn adjoint_velocities(&mut self) -> Result<Option<usize>> {
+        unreachable!("only a medium that attenuates steps back in halves")
+    }
+    /// In a medium that attenuates, the second half of that step: the stresses, the
+    /// relaxations keeping what they make of its strain rates and of forward step `n`'s
+    /// pressure residuals.
+    fn adjoint_stresses(&mut self) -> Result<()> {
+        unreachable!("only a medium that attenuates steps back in halves")
+    }
 }
 
 /// A gradient's step back: the adjoint step that pairs with forward step `n`, whose
@@ -141,6 +158,18 @@ pub(crate) fn gradient_step<C: Correlate>(
 ) -> Result<()> {
     // λ̂σ⁽ⁿ⁺¹⁾ = -W ε̃⁽ⁿ⁺¹⁾ with the forward strain rate at n + ½.
     c.strain_rate(forward, after)?;
+    if c.relaxes() {
+        // The same pairs, but ε̃ is what the adjoint run's relaxations have made of its
+        // strain rates, kept by its stress update: ṽ⁽ⁿ⁺½⁾ first, the correlations while that
+        // strain is still at n + 1, then the stresses, which take it to n.
+        ensure!(
+            c.adjoint_velocities()? == Some(n),
+            "adjoint and forward out of step"
+        );
+        c.correlate(forward, before, after)?;
+        c.keep(n, before, after)?;
+        return c.adjoint_stresses();
+    }
     // ṽ⁽ⁿ⁺½⁾ with the forward velocity change over step n.
     ensure!(
         c.adjoint_step()? == Some(n),
@@ -212,6 +241,34 @@ pub(crate) trait ProductCorrelate {
     /// Adds the strain rate of `run`'s velocities and its pressure residuals of forward step
     /// `n` to its strain.
     fn add_adjoint_strain(&mut self, run: Adjoint, n: usize) -> Result<()>;
+    /// Whether the medium attenuates: both adjoint runs' stress updates then keep the
+    /// strains the correlations read, and their steps are taken in two halves round them
+    /// ([`product_step`]).
+    fn relaxes(&self) -> bool {
+        false
+    }
+    /// In a medium that attenuates, the first half of the adjoint run's next step, its
+    /// velocities, keeping those before it; the forward step it pairs with.
+    fn adjoint_velocities(&mut self) -> Result<Option<usize>> {
+        unreachable!("only a medium that attenuates steps back in halves")
+    }
+    /// In a medium that attenuates, the first half of the changed run's next step: its
+    /// velocities, the adjoint velocities' change scattered off the model's change.
+    fn changed_velocities(&mut self) -> Result<()> {
+        unreachable!("only a medium that attenuates steps back in halves")
+    }
+    /// In a medium that attenuates, the second half of the adjoint run's step: its
+    /// stresses, the relaxations keeping what they make of this step's strain rates and
+    /// pressure residuals alone, which its sum over the steps then gains.
+    fn adjoint_stresses(&mut self) -> Result<()> {
+        unreachable!("only a medium that attenuates steps back in halves")
+    }
+    /// In a medium that attenuates, the second half of the changed run's step: its
+    /// stresses, its residuals' change entering as residuals do and what the adjoint
+    /// step's relaxations kept scattered off the change of the moduli and of their 1/Q.
+    fn changed_stresses(&mut self) -> Result<()> {
+        unreachable!("only a medium that attenuates steps back in halves")
+    }
 }
 
 /// A Hessian product's step back: the adjoint run's step that pairs with forward step `n`,
@@ -225,6 +282,25 @@ pub(crate) fn product_step<P: ProductCorrelate>(
     after: P::Velocities<'_>,
 ) -> Result<()> {
     p.strain_rates(forward, after)?;
+    if p.relaxes() {
+        // The same three sums, but ε̃ and δε̃ are what each adjoint run's relaxations have
+        // made of its strain rates, kept by its stress update ([`gradient_step`]): both
+        // runs' velocities first, the correlations while those strains are still at n + 1,
+        // then both runs' stresses, the adjoint run's before its change's, which scatters
+        // what that step kept.
+        ensure!(
+            p.adjoint_velocities()? == Some(n),
+            "adjoint and forward out of step"
+        );
+        p.changed_velocities()?;
+        for term in [Term::Gradient, Term::Changed, Term::Born] {
+            p.correlate(forward, term, before, after)?;
+        }
+        p.adjoint_stresses()?;
+        p.changed_stresses()?;
+        p.show(n);
+        return Ok(());
+    }
     ensure!(
         p.adjoint_step()? == Some(n),
         "adjoint and forward out of step"

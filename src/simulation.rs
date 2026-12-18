@@ -188,13 +188,8 @@ fn wavelets(cfg: &Config) -> Result<(Vec<Wavelet>, f64, f64)> {
 /// frequency, and the model's speeds are those at their dominant frequency. They depend on
 /// the configuration alone, not on the model or the time step, so a plan and a run agree.
 pub(crate) fn mechanisms(cfg: &Config) -> Result<Mechanisms> {
-    let (_, f_dominant, f_max) = wavelets(cfg)?;
-    let a = &cfg.attenuation;
-    Mechanisms::new(
-        a.mechanisms,
-        a.band.unwrap_or([f_max / 100.0, f_max]),
-        a.reference_frequency.unwrap_or(f_dominant),
-    )
+    let (band, reference_frequency) = cfg.attenuation_band()?;
+    Mechanisms::new(cfg.attenuation.mechanisms, band, reference_frequency)
 }
 
 /// The most steps a run takes: what 32 bits count, as the browser's build does.
@@ -822,6 +817,33 @@ impl Simulation {
     pub fn step(&mut self) {
         let [force, moment] = acting(&self.sources, self.solver.step, Source::inject);
         self.solver.step_with(force, moment);
+    }
+
+    /// [`Simulation::step`] in a medium that attenuates, noting ∂z vz on the free surface
+    /// ([`Solver::step_noting`]).
+    pub(crate) fn step_noting(&mut self, surface: &mut [f32]) {
+        let [force, moment] = acting(&self.sources, self.solver.step, Source::inject);
+        self.solver.step_noting(force, moment, surface);
+    }
+
+    /// [`Simulation::step`] in a medium that attenuates, keeping in `kept` what the stress
+    /// update's relaxations made of this step's strain rates, and that's derivative with
+    /// respect to 1/Q ([`crate::solver::Relaxed`], which the step adds to: zeros give the
+    /// step's own), and noting in `surface`, if given, ∂z vz on the free surface
+    /// ([`Solver::step_noting`]). The same step, bit for bit; a Born run scatters off what
+    /// is kept.
+    pub(crate) fn step_keeping(
+        &mut self,
+        kept: &mut crate::solver::Relaxed,
+        surface: Option<&mut [f32]>,
+    ) {
+        let [force, moment] = acting(&self.sources, self.solver.step, Source::inject);
+        self.solver.step_velocity_with(force);
+        // The moments' time as `Solver::step_stress_with` works it out, to the bit.
+        let dt = self.solver.dt();
+        let t = self.solver.step as f64 * dt + 0.5 * dt;
+        self.solver
+            .step_stress_keeping(Some(kept), surface, |s, _, _| moment(&mut s.fields, t));
     }
 
     /// Advances one step and records the receivers if this step is one to record.

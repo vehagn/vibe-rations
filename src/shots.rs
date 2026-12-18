@@ -22,7 +22,7 @@ use anyhow::{Context, Result, anyhow, bail, ensure};
 use crate::config::Config;
 use crate::gradient::{Strategy, gradient_with};
 use crate::inversion::Compute;
-use crate::model::Model;
+use crate::model::{Loss, Model};
 use crate::simulation::Simulation;
 
 /// Where a share of an inversion's shots runs.
@@ -417,7 +417,8 @@ mod tag {
     /// Worker → inversion, once on starting: the protocol's version, whether it steps on a
     /// CPU, and what it runs on.
     pub const HELLO: u8 = b'H';
-    /// Inversion → worker: the model (vp, vs, ρ on the interior nodes).
+    /// Inversion → worker: the model (vp, vs, ρ on the interior nodes, then 1 and 1/Qp and
+    /// 1/Qs where it attenuates, else 0).
     pub const MODEL: u8 = b'M';
     /// Inversion → worker: a forward run of the configuration that follows.
     pub const FORWARD: u8 = b'F';
@@ -439,7 +440,7 @@ mod tag {
 }
 
 /// Changes with the messages, so that a worker built from other code refuses to start.
-const PROTOCOL: u64 = 3;
+const PROTOCOL: u64 = 4;
 
 /// Sends how a gradient run gets the forward wavefield back: 0 to replay checkpoints, 1 to
 /// rebuild from the band, then the interval or segment asked for, 0 for the default.
@@ -728,6 +729,15 @@ impl Connection {
         self.wire.put_f32s(&model.vp)?;
         self.wire.put_f32s(&model.vs)?;
         self.wire.put_f32s(&model.rho)?;
+        // Then what it loses, where it attenuates: 1/Qp and 1/Qs.
+        match &model.loss {
+            Some(loss) => {
+                self.wire.put_u64(1)?;
+                self.wire.put_f32s(&loss.p)?;
+                self.wire.put_f32s(&loss.s)?;
+            }
+            None => self.wire.put_u64(0)?,
+        }
         self.generation = Some(generation);
         Ok(())
     }
@@ -765,7 +775,7 @@ pub fn serve(input: impl Read, output: impl Write, compute: Compute, about: &str
     wire.put_text(about)?;
     wire.flush()?;
     // The arrays last sent, and the model made of them when a job gave the grid.
-    let mut arrays: Option<[Vec<f32>; 3]> = None;
+    let mut arrays: Option<([Vec<f32>; 3], Option<Loss>)> = None;
     let mut model: Option<Model> = None;
     loop {
         let t = match wire.tag() {
@@ -780,7 +790,18 @@ pub fn serve(input: impl Read, output: impl Write, compute: Compute, about: &str
         };
         match t {
             tag::QUIT => return Ok(()),
-            tag::MODEL => arrays = Some([wire.f32s()?, wire.f32s()?, wire.f32s()?]),
+            tag::MODEL => {
+                let speeds = [wire.f32s()?, wire.f32s()?, wire.f32s()?];
+                let loss = match wire.u64()? {
+                    0 => None,
+                    1 => Some(Loss {
+                        p: wire.f32s()?,
+                        s: wire.f32s()?,
+                    }),
+                    n => bail!("{n} where a model says whether it attenuates"),
+                };
+                arrays = Some((speeds, loss));
+            }
             tag::FORWARD | tag::GRADIENT => {
                 let text = wire.text()?;
                 let how = match t {
@@ -789,21 +810,22 @@ pub fn serve(input: impl Read, output: impl Write, compute: Compute, about: &str
                 };
                 let set_up = Config::from_toml(&text).and_then(|config| {
                     let grid = Simulation::grid(&config)?;
-                    if let Some([vp, ..]) = &arrays {
+                    if let Some(([vp, ..], loss)) = &arrays {
+                        let lost = loss.as_ref().map_or(vp.len(), |l| l.p.len().min(l.s.len()));
                         ensure!(
-                            vp.len() == grid.interior_len(),
+                            vp.len() == grid.interior_len() && lost == vp.len(),
                             "the model has {} nodes and the configuration's grid {}",
-                            vp.len(),
+                            vp.len().min(lost),
                             grid.interior_len()
                         );
                     }
-                    if let Some([vp, vs, rho]) = arrays.take() {
+                    if let Some(([vp, vs, rho], loss)) = arrays.take() {
                         model = Some(Model {
                             grid,
                             vp,
                             vs,
                             rho,
-                            loss: None,
+                            loss,
                         });
                     }
                     let m = model.as_ref().context("no model was sent")?;

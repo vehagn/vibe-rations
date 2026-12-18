@@ -783,6 +783,59 @@ fn the_adjoint_run_is_the_transpose_of_the_forward_run() {
     }
 }
 
+/// The same in a medium that attenuates, each layer and the sphere with quality factors of
+/// its own (Qs from 15 to 80, the bulk modulus's Q from 120 to 240): the adjoint of a step whose
+/// moduli relax is that step again, on the residuals, its mechanisms' memory starting at rest
+/// as the forward run's did. That needs the bulk and shear moduli to relax apart, so that a
+/// relaxation commutes with its modulus, and a pressure residual to enter as a strain that
+/// the relaxations take ([`vibe_rations::solver::Solver::adjoint_strain_op`]): as a stress
+/// alone, an unrelaxed modulus's, these came out at 2.7e-4 to 3.0e-3. On the free surface
+/// σzz stays zero through the mechanisms' memory in both runs, and the pair still transposes.
+/// Measured 3.2e-9 to 7.7e-8, as without attenuation.
+#[test]
+fn the_adjoint_run_is_the_transpose_of_the_forward_run_in_a_medium_that_attenuates() {
+    for order in [4, 8] {
+        for (walls, free_surface, signal, every) in [
+            ("rigid", false, "white", 1),
+            ("rigid", true, "white", 1),
+            ("cpml", true, "band-limited", 2),
+            ("cpml", false, "white", 1),
+        ] {
+            let e = dot_product_of(
+                order,
+                walls,
+                free_surface,
+                signal,
+                every,
+                [0.0; 3],
+                false,
+                false,
+                Some(LOSSY),
+            );
+            assert!(e < 1.5e-7, "order {order}, {walls}, {signal}: {e}");
+        }
+    }
+    for (walls, signal, every) in [("rigid", "white", 1), ("cpml", "band-limited", 2)] {
+        let shift = [3.7, -2.4, 4.1];
+        let e = dot_product_of(
+            8,
+            walls,
+            true,
+            signal,
+            every,
+            shift,
+            false,
+            false,
+            Some(LOSSY),
+        );
+        assert!(e < 1.5e-7, "between nodes, {walls}, {signal}: {e}");
+    }
+}
+
+/// Qp and Qs of the upper layer, the lower layer and the sphere of [`dot_product_of`]'s
+/// model where it attenuates: the bulk and the shear modulus lose differently everywhere.
+const LOSSY: [[f64; 2]; 3] = [[60.0, 30.0], [120.0, 80.0], [40.0, 15.0]];
+
 /// The same with the source and every receiver between nodes, the shallow ones 4.1 m below
 /// the free surface, between it and the first node: the operators that interpolate along all
 /// three axes and across the mirror images, pressure's included, are transposes too.
@@ -869,6 +922,41 @@ fn dot_product_in(
     surface_slope: bool,
     two_d: bool,
 ) -> f64 {
+    dot_product_of(
+        order,
+        walls,
+        free_surface,
+        signal,
+        every,
+        shift,
+        surface_slope,
+        two_d,
+        None,
+    )
+}
+
+/// [`dot_product_in`] in a medium that attenuates if `quality` gives Qp and Qs of the upper
+/// layer, the lower layer and the sphere.
+#[allow(clippy::too_many_arguments)]
+fn dot_product_of(
+    order: usize,
+    walls: &str,
+    free_surface: bool,
+    signal: &str,
+    every: usize,
+    shift: [f64; 3],
+    surface_slope: bool,
+    two_d: bool,
+    quality: Option<[[f64; 2]; 3]>,
+) -> f64 {
+    let q: [String; 3] = std::array::from_fn(|i| match quality {
+        Some(q) => format!("qp = {:?}\nqs = {:?}", q[i][0], q[i][1]),
+        None => String::new(),
+    });
+    let attenuation = match quality {
+        Some(_) => "[attenuation]\nband = [0.5, 50.0]\nreference_frequency = 12.0",
+        None => "",
+    };
     let pml = if walls == "rigid" { 0 } else { 10 };
     // Without a free surface the top 100 m are an absorbing layer, and the shallow receivers
     // sit where their interpolation (four nodes up at order 8) stays out of it.
@@ -915,17 +1003,20 @@ fn dot_product_in(
         vp = 2200.0
         vs = 1100.0
         rho = 2000.0
+        {}
         [[model.layer]]
         top = 105.0
         vp = 3500.0
         vs = 2000.0
         rho = 2400.0
+        {}
         [[model.sphere]]
         center = [300.0, 250.0, 150.0]
         radius = 40.0
         vp = 1800.0
         vs = 900.0
         rho = 1900.0
+        {}
         [[source]]
         position = {source:?}
         force = {force:?}
@@ -933,9 +1024,12 @@ fn dot_product_in(
         [receivers]
         components = ["vx", "vy", "vz", "p"]
         {receivers}
-        "#
+        {attenuation}
+        "#,
+        q[0], q[1], q[2]
     );
     let mut sim = setup(&if two_d { planar(&config) } else { config });
+    assert_eq!(sim.solver.relaxation().is_some(), quality.is_some());
     // A receiver reading damped values would make the test measure the layers instead.
     assert_eq!(
         sim.receivers_next_to_layers(),
@@ -1009,11 +1103,18 @@ fn dot_product_in(
     let backward: f64 = w.iter().zip(&back).map(|(a, b)| a * b).sum();
     let e = (forward - backward).abs() / forward;
     let dims = if two_d { "2D, " } else { "" };
+    let lossy = if quality.is_some() { "with Q, " } else { "" };
     println!(
-        "dot product, {dims}order {order}, {walls} walls, free surface {free_surface}, {signal}, \
-         every {every}, shifted {shift:?}: ⟨Fw, d̃⟩ {forward:.6e}, ⟨w, Fᵀd̃⟩ {backward:.6e}, \
-         difference {e:.1e}"
+        "dot product, {dims}{lossy}order {order}, {walls} walls, free surface {free_surface}, \
+         {signal}, every {every}, shifted {shift:?}: ⟨Fw, d̃⟩ {forward:.6e}, \
+         ⟨w, Fᵀd̃⟩ {backward:.6e}, difference {e:.1e}"
     );
+    // The report's table is of the elastic runs; its section on attenuation quotes the
+    // worst with Q.
+    if quality.is_some() {
+        record().worst("dot_product_with_q", e);
+        return e;
+    }
     record().row(
         "dot-product",
         &[
@@ -1124,6 +1225,74 @@ fn shifted(config: &str, shift: [f64; 3]) -> String {
 #[test]
 fn the_gradient_matches_finite_differences_with_walls_and_water() {
     gradient_check("walls and water", 0, &walls_and_water, Strategy::default());
+}
+
+/// The same in media that attenuate, the quality factors held while vp, vs and ρ are
+/// perturbed: the first check's model with Qp and Qs of its own in each layer and the sphere
+/// (the bulk and the shear modulus losing differently everywhere, and differently either
+/// side of every interface), at orders 4 and 8, on and between nodes; and the walls and
+/// water, the water losing a little and the rock under it a lot.
+///
+/// Measured, extrapolated: order 4 vp 6.6e-6, vs 6.9e-5, ρ 9.5e-6; order 8 vp 1.2e-6, vs
+/// 4.3e-5, ρ 8.3e-6; between nodes vp 1.1e-6, vs 4.9e-5, ρ 6.3e-6; walls and water vp
+/// 1.6e-5, vs 3.8e-6, ρ 7.1e-6: what the checks without Q give. Each part of the gradient
+/// that a medium without Q hasn't got was left out once (2026-12-14), and the check failed
+/// each time: without the bulk modulus's change of 1/Q with the speeds (Qp is held, so the
+/// bulk modulus's own Q follows vp and vs) vp was 1.2e-2 off at order 4; without the shear
+/// positions' (their 1/Q is a mean weighted by compliance) the first model still passed
+/// and the walls and water's vs was 4.4e-4 off; with the moduli taken as the model's (no
+/// stiffening to the unrelaxed ones, no change of 1/Q) vp was 1.4e-2 off; and with the
+/// forward run's ∂z vz on the free surface taken from the strain rates, not from what the
+/// stress update's constraint made of it, 9.9e-2.
+#[test]
+fn the_gradient_matches_finite_differences_in_media_that_attenuate() {
+    let band = "band = [0.5, 50.0]\nreference_frequency = 14.0";
+    for order in [4, 8] {
+        gradient_check(
+            &format!("with Q, order {order}"),
+            8,
+            &|sphere| lossy(&gradient_model(order, sphere), &LOSSY, band),
+            Strategy::default(),
+        );
+    }
+    gradient_check(
+        "with Q, between nodes, order 8",
+        8,
+        &|sphere| {
+            let model = lossy(&gradient_model(8, sphere), &LOSSY, band);
+            shifted(&model, [-3.7, -2.4, 4.1])
+        },
+        Strategy::default(),
+    );
+    let water = [[400.0, 0.0], [50.0, 20.0], [150.0, 90.0], [35.0, 15.0]];
+    gradient_check(
+        "with Q, walls and water",
+        0,
+        &|sphere| lossy(&walls_and_water(sphere), &water, "band = [0.4, 40.0]"),
+        Strategy::default(),
+    );
+}
+
+/// `config` with Qp and Qs (`quality`, in order) for each of its layers and spheres, Qs left
+/// out where it is given as zero (a fluid), and `attenuation` as its `[attenuation]` table.
+fn lossy(config: &str, quality: &[[f64; 2]], attenuation: &str) -> String {
+    let mut of = quality.iter();
+    let mut out = String::new();
+    for line in config.lines() {
+        out.push_str(line);
+        out.push('\n');
+        if line.trim_start().starts_with("rho = ") {
+            let [qp, qs] = of
+                .next()
+                .expect("a pair of quality factors for each medium");
+            out.push_str(&format!("qp = {qp:?}\n"));
+            if *qs > 0.0 {
+                out.push_str(&format!("qs = {qs:?}\n"));
+            }
+        }
+    }
+    assert!(of.next().is_none(), "more quality factors than media");
+    out + "[attenuation]\n" + attenuation + "\n"
 }
 
 /// The same checks with the forward wavefield rebuilt backwards from the band around the
@@ -1475,6 +1644,10 @@ fn gradient_check(
         0,
         "receivers next to the layers"
     );
+    assert_eq!(
+        sim.solver.relaxation().is_some(),
+        label.starts_with("with Q")
+    );
     let run = gradient_with(&mut sim, |r| misfit(&r.traces), strategy).unwrap();
     let [g_vp, g_vs, g_rho] = run.gradient.velocities(&model);
 
@@ -1549,6 +1722,15 @@ fn gradient_check(
             e(extrapolated)
         );
     }
+    // The report's table is of the elastic checks; its section on attenuation quotes the
+    // worst with Q.
+    if label.starts_with("with Q") {
+        record().worst(
+            "gradient_with_q",
+            measured.iter().fold(0.0f64, |m, e| m.max(e[2])),
+        );
+        return;
+    }
     let (dimensions, rebuilt, model) = case(label);
     let plain = measured.iter().fold(0.0f64, |m, e| m.max(e[1]));
     record().row(
@@ -1591,6 +1773,28 @@ fn the_born_run_is_the_derivative_and_the_gradient_its_transpose() {
         });
     }
     born_check("walls and water", 0, &walls_and_water);
+}
+
+/// The same in media that attenuate, the quality factors held: the gradient checks' lossy
+/// models ([`the_gradient_matches_finite_differences_in_media_that_attenuate`]), where a
+/// change of the model changes the unrelaxed moduli and, with them, 1/Q of the bulk modulus
+/// and of the shear modulus between nodes.
+///
+/// Measured as above (vp, vs, ρ): order 4 2.9e-5, 8.5e-6, 7.1e-5; order 8 3.2e-5, 8.7e-6,
+/// 9.3e-5; walls and water 5.2e-5, 2.0e-5, 1.1e-4. The transposes: order 4 1.2e-8, 1.0e-8,
+/// 6.0e-9; order 8 4.6e-9, 2.5e-9, 1.4e-8; walls and water 2.7e-8, 1.6e-8, 2.2e-8.
+#[test]
+fn the_born_run_is_the_derivative_and_the_gradient_its_transpose_in_media_that_attenuate() {
+    let band = "band = [0.5, 50.0]\nreference_frequency = 14.0";
+    for order in [4, 8] {
+        born_check(&format!("with Q, order {order}"), 8, &|sphere| {
+            lossy(&gradient_model(order, sphere), &LOSSY, band)
+        });
+    }
+    let water = [[400.0, 0.0], [50.0, 20.0], [150.0, 90.0], [35.0, 15.0]];
+    born_check("with Q, walls and water", 0, &|sphere| {
+        lossy(&walls_and_water(sphere), &water, "band = [0.4, 40.0]")
+    });
 }
 
 /// [`the_born_run_is_the_derivative_and_the_gradient_its_transpose`] in the model `config`
@@ -1642,6 +1846,10 @@ fn born_check(label: &str, pml: usize, config: &dyn Fn([f64; 3]) -> String) {
         speeds[p] = u.iter().zip(&start).map(|(u, &m)| u * m as f64).collect();
         let change = Change::from_velocities(&model, speeds.each_ref().map(Vec::as_slice));
         let mut sim = Simulation::with_model(&cfg, model.clone()).unwrap();
+        assert_eq!(
+            sim.solver.relaxation().is_some(),
+            label.starts_with("with Q")
+        );
         let jv = born(&mut sim, &change).unwrap().traces;
 
         let perturbed = |h: f64| {
@@ -1738,8 +1946,18 @@ fn born_check(label: &str, pml: usize, config: &dyn Fn([f64; 3]) -> String) {
         );
         assert!(transpose < 1e-6, "{label}, {name}: {transpose}");
     }
-    let (dimensions, _, model) = case(label);
     let transpose = measured.iter().fold(0.0f64, |m, e| m.max(e[1]));
+    // The report's table is of the elastic checks; its section on attenuation quotes the
+    // worst with Q.
+    if label.starts_with("with Q") {
+        record().worst(
+            "born_with_q",
+            measured.iter().fold(0.0f64, |m, e| m.max(e[0])),
+        );
+        record().worst("born_transpose_with_q", transpose);
+        return;
+    }
+    let (dimensions, _, model) = case(label);
     record().row(
         "born",
         &[
@@ -1770,6 +1988,33 @@ fn born_check(label: &str, pml: usize, config: &dyn Fn([f64; 3]) -> String) {
 fn the_hessian_product_is_the_gradients_derivative() {
     hessian_check("order 8", 8, &|sphere| gradient_model(8, sphere));
     hessian_check("walls and water", 0, &walls_and_water);
+}
+
+/// The same in media that attenuate, the quality factors held
+/// ([`the_born_run_is_the_derivative_and_the_gradient_its_transpose_in_media_that_attenuate`]'s
+/// models): both adjoint runs keep what their relaxations make of their strains, and the
+/// change of the model changes 1/Q of the bulk modulus and of the shear modulus between
+/// nodes with the unrelaxed moduli, in the wavefields and in the chain rule to the nodes.
+///
+/// Measured as above: order 8 1.2e-5, 2.8e-6, 1.6e-5, with the Gauss–Newton product 3.1e-2,
+/// 1.1e-2, 1.0e-2 apart; walls and water 7.5e-6, 3.8e-6, 3.1e-5, and 1.7e-2, 2.2e-2, 2.3e-2
+/// apart. What each term is worth, left out (order 8, then walls and water): the share of
+/// the change of 1/Q in what the changed adjoint run keeps, 1.5e-4, 4.5e-5, 1.6e-5 and
+/// 9.6e-5, 1.0e-4, 3.1e-5; the second derivatives of the unrelaxed bulk modulus and its 1/Q
+/// at the nodes, 1.4e-4, 4.5e-5, 1.6e-5 and 9.8e-5, 1.0e-4, 3.1e-5; the whole change of the
+/// chain rule's factors, 1.4e-4, 4.2e-4, 2.4e-3; the strain a free surface takes up of the
+/// changed run's sources, 2.5e-3 (vp). So the bound here is 8e-5, not the elastic check's
+/// 5e-4, which would let the first two pass.
+#[test]
+fn the_hessian_product_is_the_gradients_derivative_in_media_that_attenuate() {
+    let band = "band = [0.5, 50.0]\nreference_frequency = 14.0";
+    hessian_check("with Q, order 8", 8, &|sphere| {
+        lossy(&gradient_model(8, sphere), &LOSSY, band)
+    });
+    let water = [[400.0, 0.0], [50.0, 20.0], [150.0, 90.0], [35.0, 15.0]];
+    hessian_check("with Q, walls and water", 0, &|sphere| {
+        lossy(&walls_and_water(sphere), &water, "band = [0.4, 40.0]")
+    });
 }
 
 /// [`the_hessian_product_is_the_gradients_derivative`] in the model `config` makes, every node
@@ -1813,6 +2058,12 @@ fn hessian_check(label: &str, pml: usize, config: &dyn Fn([f64; 3]) -> String) {
         run.gradient.velocities(&m)
     };
 
+    let relaxes = Simulation::with_model(&cfg, model.clone())
+        .unwrap()
+        .solver
+        .relaxation()
+        .is_some();
+    assert_eq!(relaxes, label.starts_with("with Q"), "{label}");
     let g = model.grid;
     let [nx, ny, nz] = g.n;
     let mut mask = vec![0.0f64; g.interior_len()];
@@ -1901,12 +2152,23 @@ fn hessian_check(label: &str, pml: usize, config: &dyn Fn([f64; 3]) -> String) {
             error(&gauss_newton)
         );
         measured.push([error(&extrapolated), error(&gauss_newton)]);
+        // With Q the terms that 1/Q's change adds are each about 1e-4 of the product.
+        let bound = if relaxes { 8e-5 } else { 5e-4 };
         assert!(
-            error(&extrapolated) < 5e-4,
+            error(&extrapolated) < bound,
             "{label}, {name}: {}",
             error(&extrapolated)
         );
         assert!(error(&gauss_newton) > 5e-3, "{label}, {name}");
+    }
+    // The report's table is of the elastic cases; its section on attenuation quotes the
+    // worst with Q.
+    if label.starts_with("with Q") {
+        record().worst(
+            "hessian_with_q",
+            measured.iter().fold(0.0f64, |m, e| m.max(e[0])),
+        );
+        return;
     }
     let (dimensions, _, model) = case(label);
     // How far the Gauss–Newton product is from the full one, the nearest parameter's.
@@ -1965,6 +2227,36 @@ fn the_hessian_between_nodes_is_the_products() {
     );
 }
 
+/// The same in media that attenuate, the quality factors held
+/// ([`the_hessian_product_is_the_gradients_derivative_in_media_that_attenuate`]'s models
+/// and the nodes above): a column's Born run scatters what the forward steps' relaxations
+/// made of their strain rates, kept at the positions as the steps are replayed, and is
+/// correlated with what the adjoint run's had made of its strain; and what the gradient's
+/// sums gain as 1/Q of a modulus changes with the model comes from the sums for 1/Q and
+/// from the strain rates summed against the relaxations' second derivative there, where a
+/// product's changed adjoint run keeps it.
+///
+/// Measured as above: order 8, the Hessian 1.0e-7 and the term 2.1e-8; walls and water
+/// 6.8e-8 and 4.4e-8, as without Q. The block's own asymmetry 2.5e-9 and 1.4e-9;
+/// Gauss–Newton is 0.77 and 2.4 of the Hessian apart. What each of the two new terms is
+/// worth, left out, is measured where every node weighs alike, in the library's
+/// `the_block_in_a_medium_that_attenuates_is_the_products`.
+#[test]
+fn the_hessian_between_nodes_is_the_products_in_media_that_attenuate() {
+    let band = "band = [0.5, 50.0]\nreference_frequency = 14.0";
+    hessian_block_check(
+        "with Q, order 8",
+        &[[20, 18, 12], [21, 18, 12], [21, 19, 12], [30, 24, 20]],
+        &|sphere| lossy(&gradient_model(8, sphere), &LOSSY, band),
+    );
+    let water = [[400.0, 0.0], [50.0, 20.0], [150.0, 90.0], [35.0, 15.0]];
+    hessian_block_check(
+        "with Q, walls and water",
+        &[[15, 14, 9], [15, 15, 10], [12, 16, 0], [20, 12, 2]],
+        &|sphere| lossy(&walls_and_water(sphere), &water, "band = [0.4, 40.0]"),
+    );
+}
+
 fn hessian_block_check(label: &str, at: &[[usize; 3]], config: &dyn Fn([f64; 3]) -> String) {
     use vibe_rations::born::Change;
     use vibe_rations::config::Config;
@@ -2006,6 +2298,11 @@ fn hessian_block_check(label: &str, at: &[[usize; 3]], config: &dyn Fn([f64; 3])
     let n = nodes.len();
     let side = 3 * n;
     let mut sim = Simulation::with_model(&cfg, model.clone()).unwrap();
+    assert_eq!(
+        sim.solver.relaxation().is_some(),
+        label.starts_with("with Q"),
+        "{label}"
+    );
     let block = hessian_block(&mut sim, &nodes, |r| misfit(&r.traces), curvature, None, 2).unwrap();
     let hessian = block.velocities(&model);
     let scattered = block.in_velocities(&model, &block.scattered);
@@ -2054,20 +2351,25 @@ fn hessian_block_check(label: &str, at: &[[usize; 3]], config: &dyn Fn([f64; 3])
          Gauss–Newton {:.1e} of the Hessian apart",
         apart(&gauss_newton, &hessian)
     );
-    let (dimensions, _, model) = case(label);
-    record().row(
-        "hessian-block",
-        &[
-            ("dimensions", dimensions.into()),
-            ("case", model.into()),
-            ("nodes", n.into()),
-            ("products", whole.into()),
-            ("term", term.into()),
-            ("asymmetry", asymmetry.into()),
-            ("gauss-newton", apart(&gauss_newton, &hessian).into()),
-        ],
-    );
-    record().worst("hessian_block", whole.max(term));
+    // The report's table is of the elastic cases.
+    if !label.starts_with("with Q") {
+        let (dimensions, _, model) = case(label);
+        record().row(
+            "hessian-block",
+            &[
+                ("dimensions", dimensions.into()),
+                ("case", model.into()),
+                ("nodes", n.into()),
+                ("products", whole.into()),
+                ("term", term.into()),
+                ("asymmetry", asymmetry.into()),
+                ("gauss-newton", apart(&gauss_newton, &hessian).into()),
+            ],
+        );
+        record().worst("hessian_block", whole.max(term));
+    } else {
+        record().worst("hessian_block_with_q", whole.max(term));
+    }
     assert!(whole < 2e-6, "{label}: {whole}");
     assert!(term < 2e-6, "{label}: {term}");
     assert!(asymmetry < 2e-6, "{label}: {asymmetry}");
@@ -2217,6 +2519,19 @@ fn the_inversion_gradient_matches_finite_differences() {
     assert!(e < 3e-5, "{e}");
 }
 
+/// The same in a model that attenuates, Qp and Qs of their own in each layer and the sphere,
+/// held while vs, ρ and vp change: the inversion's gradient is still the derivative of its
+/// misfit, each shot stepping the same medium and replaying checkpoints.
+///
+/// Measured: 1.1e-5 at h = 1e-2 (8.5e-6 at 5e-3, 7.7e-5 at 2e-2, the extrapolation's h⁴
+/// error as without Q).
+#[test]
+fn the_inversion_gradient_matches_finite_differences_in_a_medium_that_attenuates() {
+    let quality = [[90.0, 45.0], [140.0, 70.0], [60.0, 30.0]];
+    let e = inversion_gradient_check_with("inversion gradient with Q", "", 1e-2, false, &quality);
+    assert!(e < 3e-5, "{e}");
+}
+
 /// The other misfits' gradients, through the same inversion and check: the L2 misfit of
 /// low-pass filtered traces (a frequency-continuation stage), the cross-correlation time shifts
 /// of filtered traces, and the time–frequency phase misfit.
@@ -2327,7 +2642,20 @@ fn inversion_gradient_check(label: &str, settings: &str, h: f64) -> f64 {
 
 /// [`inversion_gradient_check`], in 2D if `two_d` ([`planar`]).
 fn inversion_gradient_check_in(label: &str, settings: &str, h: f64, two_d: bool) -> f64 {
-    let (inversion, start) = inversion_survey(settings, two_d);
+    inversion_gradient_check_with(label, settings, h, two_d, &[])
+}
+
+/// [`inversion_gradient_check_in`] with Qp and Qs for each layer and the sphere, if
+/// `quality` gives them ([`lossy`]).
+fn inversion_gradient_check_with(
+    label: &str,
+    settings: &str,
+    h: f64,
+    two_d: bool,
+    quality: &[[f64; 2]],
+) -> f64 {
+    let (inversion, start) = inversion_survey_with(settings, two_d, quality);
+    assert_eq!(start.loss.is_some(), !quality.is_empty(), "{label}");
     let g = inversion.evaluate(&start).unwrap().gradient;
     // Down the gradient, scaled to a largest change of 1: the change it predicts can't cancel
     // between unknowns, as along a random direction, where single-precision round-off in the
@@ -2350,6 +2678,11 @@ fn inversion_gradient_check_in(label: &str, settings: &str, h: f64, two_d: bool)
         e(fine),
         e(extrapolated)
     );
+    // The report's table is of the elastic checks; its section on attenuation quotes this.
+    if !quality.is_empty() {
+        record().value("inversion_gradient_with_q", e(extrapolated));
+        return e(extrapolated);
+    }
     record().row(
         "inversion-gradient",
         &[
@@ -2370,6 +2703,19 @@ fn inversion_gradient_check_in(label: &str, settings: &str, h: f64, two_d: bool)
 fn inversion_survey(
     settings: &str,
     two_d: bool,
+) -> (
+    vibe_rations::inversion::Inversion,
+    vibe_rations::model::Model,
+) {
+    inversion_survey_with(settings, two_d, &[])
+}
+
+/// [`inversion_survey`] in a model that attenuates, if `quality` gives Qp and Qs for its two
+/// layers and its sphere ([`lossy`]); the true model loses the same.
+fn inversion_survey_with(
+    settings: &str,
+    two_d: bool,
+    quality: &[[f64; 2]],
 ) -> (
     vibe_rations::inversion::Inversion,
     vibe_rations::model::Model,
@@ -2441,7 +2787,12 @@ fn inversion_survey(
             {settings}
             "#
         );
-        if two_d { planar(&text) } else { text }
+        let text = if two_d { planar(&text) } else { text };
+        if quality.is_empty() {
+            text
+        } else {
+            lossy(&text, quality, "")
+        }
     };
     let base = std::path::Path::new(".");
     let truth = Config::from_toml(&model(1050.0)).unwrap();

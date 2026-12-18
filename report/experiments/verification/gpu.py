@@ -84,6 +84,11 @@ CARD_TESTS = [
         "cuda",
         "the Hessian between nodes",
     ),
+    (
+        "cuda::tests::an_opencl_device_makes_the_solvers_hessian_between_nodes_bit_for_bit",
+        "opencl",
+        "the Hessian between nodes",
+    ),
 ]
 # The variables that make a missing card fail those tests instead of passing them idly.
 REQUIRED = {"VIBE_RATIONS_CUDA_REQUIRED": "1", "VIBE_RATIONS_OPENCL_REQUIRED": "1"}
@@ -212,6 +217,17 @@ def computed(run: Path) -> list:
     return numbers
 
 
+def stepped_by(run: Path):
+    """The device a run's summaries say stepped it, None for the CPU. A gradient's and an
+    inversion's own summaries name it; the `run.json` beside a gradient's is of the traces
+    it wrote."""
+    for name in sorted(SUMMARIES):
+        device = summary(run, name).get("device")
+        if device:
+            return device
+    return None
+
+
 def compare(raw: Path, data: Path) -> None:
     runs = sorted(p.name.removesuffix("-cpu") for p in raw.glob("*-cpu"))
     if not runs:
@@ -231,7 +247,7 @@ def compare(raw: Path, data: Path) -> None:
             if (cpu / "gradient.json").exists()
             else "forward"
         )
-        if summary(cpu, "run.json").get("device") or summary(cpu, "inversion.json").get("device"):
+        if stepped_by(cpu):
             sys.exit(f"{cpu}: its summary names a device: was the run made with --gpu?")
         numbers = computed(cpu)
         digests = {name: [digest(cpu / name)] for name in names}
@@ -240,18 +256,15 @@ def compare(raw: Path, data: Path) -> None:
             gpu = raw / f"{run}-{backend}"
             if names != files(gpu):
                 sys.exit(f"{run}: the runs wrote different files: {names} against {files(gpu)}")
-            device = summary(gpu, "run.json").get("device") or summary(
-                gpu, "inversion.json"
-            ).get("device")
-            # A forward run and an inversion record the device that stepped them. Without it
-            # the run was not made with --gpu, and the comparison would be of the CPU with
-            # itself; with another backend's it would be of that one.
-            if kind != "gradient" and not device:
+            device = stepped_by(gpu)
+            # A run records the device that stepped it. Without it the run was not made
+            # with --gpu, and the comparison would be of the CPU with itself; with another
+            # backend's it would be of that one.
+            if not device:
                 sys.exit(f"{gpu}: its summary names no device: was the run made with --gpu?")
-            if device and backend_of(device) != backend:
+            if backend_of(device) != backend:
                 sys.exit(f"{gpu}: made on {device}, not through --gpu={backend}")
-            if device:
-                devices[backend].add(device)
+            devices[backend].add(device)
             same[backend] = numbers == computed(gpu)
             for name in names:
                 theirs = digest(gpu / name)

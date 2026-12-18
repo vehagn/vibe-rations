@@ -45,7 +45,8 @@ We then measure how right the solver is. \Cref{sec:verification} compares whole 
 with closed-form solutions. \Cref{sec:inversion-checks} checks the properties an inversion
 depends on, e.g.\ reciprocity, the gradients, and the same results on a GPU.
 \Cref{sec:benchmarks} places the solver beside published work. \Cref{sec:attenuation} adds
-a medium which attenuates to the forward runs, and tests it in the same two ways.
+a medium which attenuates, and repeats both kinds of forward test and the inversion's
+checks in it, down to an inversion against Born's solution.
 
 Next, we put the solver to use on a question of its own, namely whether the Hessian adds
 information to an inversion, and what. On a disk, steps on the exact Hessian give no better
@@ -70,9 +71,9 @@ since. Rebuilding the report after a change to the solver therefore shows what t
 did to the solver's accuracy, as a difference of numbers.
 
 Note that the solver models an isotropic medium under a flat free surface. It has neither
-anisotropy nor topography. Its medium may attenuate, though in forward runs only
-(\cref{sec:attenuation}). The adjoint run, the gradients, and the Hessian are those of the
-elastic medium.
+anisotropy nor topography. Its medium may attenuate (\cref{sec:attenuation}). The quality
+factors are then held, and the gradients and the Hessian are those of $\vp$, $\vs$, and
+$\rho$ alone.
 
 \Cref{tab:intro:results} gathers the main results, each beside the section which arrives
 at it.

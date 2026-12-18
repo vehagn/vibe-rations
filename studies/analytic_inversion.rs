@@ -26,20 +26,35 @@
 //!   against it; L-BFGS on the same 125 unknowns (the library's `Lbfgs` and `line_search`), and
 //!   the `Inversion` as it runs (every node free, preconditioned by the illumination), each
 //!   iteration against the truth and the Gauss–Newton solution.
+//!
+//! `attenuating` (`analytic_inversion/attenuating.rs`) is the same survey in a medium that
+//! attenuates, its quality factors held: the same studies with the Jacobian from the
+//! visco-elastic Green's tensor, a frequency at a time.
+//!
+//! Each study also keeps its numbers for the report (`Record`, through `common::report`):
+//! where the report's generator points when it runs the experiments
+//! `attenuation/born-inversion` and `attenuation/born-inversion-elastic`, and under
+//! `out/report/analytic_inversion` otherwise.
 
 // The closed forms and helpers the physics tests share, kept beside them.
 #[path = "../tests/common/mod.rs"]
 mod common;
 
+#[path = "analytic_inversion/attenuating.rs"]
+mod attenuating;
+
+use std::path::PathBuf;
 use std::time::Instant;
 
 use rayon::prelude::*;
 
+use common::report::{Cell, Report};
 use common::stokes::{Medium, Problem, Ricker, Table, stokes, velocity_kernels};
 use common::*;
 use vibe_rations::config::{Config, Parameter};
 use vibe_rations::inversion::{Compute, Inversion, Lbfgs, StepLimits, line_search};
 use vibe_rations::model::Model;
+use vibe_rations::npy;
 use vibe_rations::simulation::Simulation;
 
 const H: f64 = 15.0;
@@ -67,6 +82,91 @@ const BN: usize = 2 * REACH as usize + 1;
 const TABLE_STEP: f64 = 2.5e-4;
 /// Damping, as a fraction of JᵀJ's largest eigenvalue.
 const DAMPING: [f64; 6] = [0.0, 1e-8, 1e-6, 1e-4, 1e-3, 1e-2];
+/// The peak change the inversions look for, and how many iterations they take.
+const EPS: f64 = 0.03;
+const ITERATIONS: usize = 8;
+
+/// How a survey's Jacobian is built, with Jᵀ of some data at the box's nodes when given:
+/// [`jacobian`] from Stokes's solution in time, `attenuating::jacobian` from sums over
+/// frequency.
+type Build<'a> = &'a dyn Fn(&Survey, Option<&[f64]>) -> Jacobian;
+
+/// A study's numbers for the report: values, tables and curves, each name led by `prefix`, so
+/// that two cases of one experiment keep theirs apart.
+#[derive(Clone, Copy)]
+struct Record {
+    report: Report,
+    prefix: &'static str,
+}
+
+impl Record {
+    fn new(prefix: &'static str) -> Self {
+        Self {
+            report: Report::new("analytic_inversion"),
+            prefix,
+        }
+    }
+
+    fn name(&self, name: &str) -> String {
+        format!("{}{name}", self.prefix)
+    }
+
+    fn value(&self, key: &str, value: impl Into<Cell>) {
+        self.report.value(&self.name(key), value);
+    }
+
+    /// A fraction, kept in per cent under `key`_percent, as the prose shows it.
+    fn percent(&self, key: &str, fraction: f64) {
+        self.value(&format!("{key}_percent"), 100.0 * fraction);
+    }
+
+    fn range(&self, key: &str, value: f64) {
+        self.report.range(&self.name(key), value);
+    }
+
+    fn row(&self, table: &str, cells: &[(&str, Cell)]) {
+        self.report.row(&self.name(table), cells);
+    }
+
+    fn curves(&self, name: &str, columns: &[(&str, &[f64])]) {
+        self.report.curves(&self.name(name), columns);
+    }
+
+    /// A relative change of vs on the plane y = the centre's, inside the layers (`change` by
+    /// interior index), kept as an array for the experiment's script to draw: where the
+    /// generator's raw directory is, and beside the tables otherwise.
+    fn plane(&self, name: &str, s: &Survey, change: &dyn Fn(usize) -> f64) -> f64 {
+        let g = s.start.grid;
+        let n = g.n[0] - 2 * PML;
+        let j = (centre()[1] / H).round() as usize;
+        let values: Vec<f32> = (PML..PML + n)
+            .flat_map(|k| (PML..PML + n).map(move |i| (i, k)))
+            .map(|(i, k)| change(g.interior_idx(i, j, k)) as f32)
+            .collect();
+        let raw = std::env::var_os("VIBE_RATIONS_REPORT_RAW")
+            .map(PathBuf::from)
+            .unwrap_or_else(|| self.report.dir().join("raw"));
+        std::fs::create_dir_all(&raw).expect("a directory for the planes");
+        npy::write(
+            &raw.join(format!("{}.npy", self.name(name))),
+            &[n, n],
+            &values,
+        )
+        .expect("a plane written");
+        values.iter().fold(0.0f64, |m, &v| m.max(v.abs() as f64))
+    }
+}
+
+/// A colour scale's end for a largest value, both in per cent: the next whole per cent up to
+/// ten, the next five up to fifty, the next ten beyond.
+fn scale_end(percent: f64) -> f64 {
+    let step = match percent {
+        p if p <= 10.0 => 1.0,
+        p if p <= 50.0 => 5.0,
+        _ => 10.0,
+    };
+    (percent / step - 1e-9).ceil().max(1.0) * step
+}
 
 fn medium() -> Medium {
     Medium {
@@ -719,8 +819,12 @@ fn pc(x: f64) -> String {
 #[test]
 #[ignore = "a study, not a check: run with `cargo test --release --test analytic_inversion -- --ignored`"]
 fn born_and_gauss_newton() {
+    scattering(&survey(0), &jacobian, Record::new(""));
+}
+
+/// [`born_and_gauss_newton`] for the survey `s`, whose Jacobian `build` gives.
+fn scattering(s: &Survey, build: Build, rec: Record) {
     let t = Instant::now();
-    let s = survey(0);
     let base = flatten(&s.record(&s.start));
     println!(
         "{} samples of {} s per trace, {} rows, {K} unknowns; start recorded in {:.0} s",
@@ -730,7 +834,7 @@ fn born_and_gauss_newton() {
         t.elapsed().as_secs_f64()
     );
     let t = Instant::now();
-    let j = jacobian(&s, None);
+    let j = build(s, None);
     println!("J in {:.0} s", t.elapsed().as_secs_f64());
     let t = Instant::now();
     let eigen = normal_eigen(&j.grid, j.rows);
@@ -747,11 +851,16 @@ fn born_and_gauss_newton() {
         l[9 * K / 10] / l[0],
         t.elapsed().as_secs_f64()
     );
+    rec.value("samples", s.times.len());
+    rec.value("sample_ms", 1e3 * (s.times[1] - s.times[0]));
+    rec.value("condition", l[0] / l[K - 1]);
     for eps in [0.03, 0.1] {
+        // A value's key says which change it is of: e3_… and e10_….
+        let key = |name: &str| format!("e{:.0}_{name}", 100.0 * eps);
         let truth = truth_coefficients(eps);
         let truth_nodal = nodal(&truth);
         let diff = |c: &[f64]| -> Vec<f64> {
-            flatten(&s.record(&model_of(&s, c)))
+            flatten(&s.record(&model_of(s, c)))
                 .iter()
                 .zip(&base)
                 .map(|(a, b)| a - b)
@@ -794,6 +903,12 @@ fn born_and_gauss_newton() {
             "  Born as point values at the nodes against Born on the grid: {}",
             pc(relative(&born_point, &born))
         );
+        rec.percent(&key("difference"), norm2(&plus) / norm2(&base));
+        rec.percent(&key("born"), relative(&born, &plus));
+        rec.value(&key("born_cosine"), cosine(&born, &plus));
+        rec.percent(&key("linear"), relative(&linear, &born));
+        rec.percent(&key("even"), norm2(&quadratic) / norm2(&plus));
+        rec.percent(&key("point"), relative(&born_point, &born));
         let observed: Vec<f64> = base.iter().zip(&plus).map(|(a, b)| a + b).collect();
         let chi0 = 0.5 * norm2(&plus).powi(2);
         println!(
@@ -802,13 +917,13 @@ fn born_and_gauss_newton() {
         );
         // The odd part has no second-order nonlinearity, so it shows what the solver's own
         // error does to the solution.
-        let cases: [(&str, &[f64], &Eigen, &[f64]); 4] = [
-            ("Born", &born, &eigen, &j.grid),
-            ("solver", &plus, &eigen, &j.grid),
-            ("solver, odd in ε", &linear, &eigen, &j.grid),
-            ("solver, J point", &plus, &eigen_point, &j.point),
+        let cases = [
+            ("Born", "born", &born, &eigen, &j.grid),
+            ("solver", "solver", &plus, &eigen, &j.grid),
+            ("solver, odd in ε", "odd", &linear, &eigen, &j.grid),
+            ("solver, J point", "point", &plus, &eigen_point, &j.point),
         ];
-        for (name, data, eig, jm) in cases {
+        for (name, short, data, eig, jm) in cases {
             let b = transpose_apply(jm, j.rows, data);
             for mu in DAMPING {
                 let c = eig.solve(&b, mu);
@@ -816,11 +931,8 @@ fn born_and_gauss_newton() {
                 let pred = apply(jm, j.rows, &c);
                 let lin = relative(&pred, data);
                 // The solver's misfit of the solution, against the solver's data.
-                let misfit = if name == "Born" || name.contains("odd") {
-                    String::from("-")
-                } else {
-                    pc(misfit_of(&s, &model_of(&s, &c), &observed) / chi0)
-                };
+                let left = (name != "Born" && !name.contains("odd"))
+                    .then(|| misfit_of(s, &model_of(s, &c), &observed) / chi0);
                 println!(
                     "  {:<34} {:>8.0e} | {:>7} {:>+8.5} | {:>9} {:>9}",
                     name,
@@ -828,8 +940,26 @@ fn born_and_gauss_newton() {
                     pc(e),
                     cos,
                     pc(lin * lin),
-                    misfit
+                    left.map_or(String::from("-"), pc)
                 );
+                rec.row(
+                    "gauss_newton",
+                    &[
+                        ("change", (100.0 * eps).into()),
+                        ("data", short.into()),
+                        ("damping", mu.into()),
+                        ("error", e.into()),
+                        ("cosine", cos.into()),
+                        ("misfit", left.unwrap_or(f64::NAN).into()),
+                    ],
+                );
+                if mu == 0.0 {
+                    rec.percent(&key(&format!("{short}_step")), e);
+                    rec.value(&key(&format!("{short}_step_cosine")), cos);
+                    if let Some(left) = left {
+                        rec.percent(&key(&format!("{short}_step_misfit")), left);
+                    }
+                }
             }
         }
     }
@@ -928,19 +1058,22 @@ fn the_sensitivities_are_the_exact_kernels() {
 #[test]
 #[ignore = "a study, not a check: run with `cargo test --release --test analytic_inversion -- --ignored`"]
 fn lbfgs_against_gauss_newton() {
-    const EPS: f64 = 0.03;
-    const ITERATIONS: usize = 8;
-    let s = survey(ITERATIONS);
+    iterations(&survey(ITERATIONS), &jacobian, None, Record::new(""));
+}
+
+/// [`lbfgs_against_gauss_newton`] for the survey `s`, whose Jacobian `build` gives, against
+/// `observed` traces where given and else the survey's own of the truth.
+fn iterations(s: &Survey, build: Build, observed: Option<Vec<Vec<Vec<f32>>>>, rec: Record) {
     let truth = truth_coefficients(EPS);
     let truth_nodal = nodal(&truth);
     let start_traces = s.record(&s.start);
-    let observed_traces = s.record(&model_of(&s, &truth));
+    let observed_traces = observed.unwrap_or_else(|| s.record(&model_of(s, &truth)));
     let base = flatten(&start_traces);
     let observed = flatten(&observed_traces);
     let delta: Vec<f64> = observed.iter().zip(&base).map(|(a, b)| a - b).collect();
     let chi0 = 0.5 * norm2(&delta).powi(2);
     let t = Instant::now();
-    let j = jacobian(&s, Some(&delta));
+    let j = build(s, Some(&delta));
     println!("J in {:.0} s", t.elapsed().as_secs_f64());
     let eigen = normal_eigen(&j.grid, j.rows);
     let b = transpose_apply(&j.grid, j.rows, &delta);
@@ -950,6 +1083,9 @@ fn lbfgs_against_gauss_newton() {
         let c = eigen.solve(&b, mu);
         let (e, cos) = score(&nodal(&c), &truth_nodal);
         println!("  {mu:>6.0e}: error {}, cosine {cos:+.5}", pc(e));
+        if mu == 0.0 {
+            rec.percent("one_step", e);
+        }
         references.push(c);
     }
 
@@ -984,6 +1120,8 @@ fn lbfgs_against_gauss_newton() {
         pc(relative(&g_box, &j.nodal)),
         cosine(&g_box, &j.nodal)
     );
+    rec.percent("gradient", relative(&g_box, &j.nodal));
+    rec.value("gradient_cosine", cosine(&g_box, &j.nodal));
     let coarse = |g: &[f64]| -> Vec<f64> {
         let mut c = vec![0.0; K];
         for (b, &n) in box_nodes().into_iter().zip(&boxed) {
@@ -1034,6 +1172,15 @@ fn lbfgs_against_gauss_newton() {
         pc(share(&|n| g0[n] as f64)),
         pc(share(&|n| g0[n] as f64 * precondition(n)))
     );
+    rec.percent("gradient_inside", share(&|n| g0[n] as f64));
+    // What each iteration leaves, for the report's curves: the start first.
+    let blank = || {
+        let mut v = vec![f64::NAN; ITERATIONS + 1];
+        v[0] = 1.0;
+        v
+    };
+    let (mut hats_misfit, mut hats_error) = (blank(), blank());
+    let (mut free_misfit, mut free_error, mut free_whole) = (blank(), blank(), blank());
 
     // L-BFGS on the hats' coefficients: the library's direction and line search, the solver's
     // gradient taken onto the hats, no preconditioner.
@@ -1059,14 +1206,14 @@ fn lbfgs_against_gauss_newton() {
             None,
             limits,
             |_| {},
-            |x| inv.misfit_of(&model_of(&s, x)),
+            |x| inv.misfit_of(&model_of(s, x)),
         )
         .unwrap();
         let Some(step) = step else {
             println!("  no step lowers the misfit");
             break;
         };
-        let e = inv.evaluate(&model_of(&s, &step.x)).unwrap();
+        let e = inv.evaluate(&model_of(s, &step.x)).unwrap();
         let g_new = coarse(&e.gradient);
         let sv: Vec<f64> = step.x.iter().zip(&c).map(|(a, b)| a - b).collect();
         let yv: Vec<f64> = g_new.iter().zip(&g).map(|(a, b)| a - b).collect();
@@ -1083,8 +1230,22 @@ fn lbfgs_against_gauss_newton() {
             pc(against(&c, &references[3])),
             step.trials
         );
+        (hats_misfit[it], hats_error[it]) = (f / chi0, err);
+        rec.percent("hats_misfit", f / chi0);
+        rec.percent("hats_error", err);
+        rec.value("hats_error_times", err);
+        rec.value("hats_cosine", cos);
     }
     println!("  {:.0} s", t.elapsed().as_secs_f64());
+    // The plane through the centre, to draw: the truth, and L-BFGS's model on the hats.
+    let in_box = |values: &[f64]| -> Vec<f64> {
+        let mut all = vec![0.0; s.start.grid.interior_len()];
+        boxed.iter().zip(values).for_each(|(&n, &v)| all[n] = v);
+        all
+    };
+    let (truth_all, hats_all) = (in_box(&truth_nodal), in_box(&nodal(&c)));
+    let truth_most = rec.plane("truth", s, &|n| truth_all[n]);
+    rec.plane("hats", s, &|n| hats_all[n]);
 
     // The inversion as it runs: every node free, preconditioned.
     println!(
@@ -1094,7 +1255,7 @@ fn lbfgs_against_gauss_newton() {
     let t = Instant::now();
     let gn = nodal(&references[3]);
     let whole = |m: &Model| -> f64 {
-        let truth_model = model_of(&s, &truth);
+        let truth_model = model_of(s, &truth);
         let d: f64 =
             m.vs.iter()
                 .zip(&truth_model.vs)
@@ -1121,6 +1282,14 @@ fn lbfgs_against_gauss_newton() {
             step.step,
             step.trials
         );
+        (free_misfit[it], free_error[it]) = (inv.misfit() / chi0, err);
+        free_whole[it] = whole(inv.model());
+        rec.percent("free_misfit", inv.misfit() / chi0);
+        rec.percent("free_error", err);
+        rec.value("free_error_times", err);
+        rec.value("free_cosine", cos);
+        rec.percent("free_whole", free_whole[it]);
+        rec.value("free_whole_times", free_whole[it]);
         if it == 1 {
             let all: Vec<f64> = inv
                 .model()
@@ -1152,9 +1321,28 @@ fn lbfgs_against_gauss_newton() {
                 pc(all[largest]),
                 nearest
             );
+            rec.value("first_step_cosine", cosine(&change, &preconditioned));
         }
     }
     println!("  {:.0} s", t.elapsed().as_secs_f64());
+    let free_most = rec.plane("free", s, &|n| inv.model().vs[n] as f64 / VS - 1.0);
+    // The pictures' colour scale: the truth and the inversion's model on one.
+    rec.value(
+        "picture_percent",
+        scale_end(100.0 * truth_most.max(free_most)),
+    );
+    let iteration: Vec<f64> = (0..=ITERATIONS).map(|it| it as f64).collect();
+    rec.curves(
+        "iterations",
+        &[
+            ("iteration", &iteration),
+            ("hats_misfit", &hats_misfit),
+            ("hats_error", &hats_error),
+            ("free_misfit", &free_misfit),
+            ("free_error", &free_error),
+            ("free_whole", &free_whole),
+        ],
+    );
 }
 
 /// The solver's Gauss–Newton products against Born's in the full space: JᵀJ c with J built
@@ -1171,9 +1359,13 @@ fn lbfgs_against_gauss_newton() {
 #[test]
 #[ignore]
 fn gauss_newton_products_against_born() {
-    let s = survey(1);
+    products(&survey(1), &jacobian, Record::new(""));
+}
+
+/// [`gauss_newton_products_against_born`] for the survey `s`, whose Jacobian `build` gives.
+fn products(s: &Survey, build: Build, rec: Record) {
     let t = Instant::now();
-    let j = jacobian(&s, None);
+    let j = build(s, None);
     println!("J in {:.0} s", t.elapsed().as_secs_f64());
     let mut settings = s.cfg.inversion.clone().unwrap();
     settings.reconstruct = Some(false);
@@ -1238,5 +1430,15 @@ fn gauss_newton_products_against_born() {
             relative(&solver, &point),
             t.elapsed().as_secs_f64()
         );
+        rec.row(
+            "products",
+            &[
+                ("case", name.into()),
+                ("grid", relative(&solver, &born).into()),
+                ("point", relative(&solver, &point).into()),
+            ],
+        );
+        rec.range("products", relative(&solver, &born));
+        rec.range("products_point_percent", 100.0 * relative(&solver, &point));
     }
 }

@@ -60,10 +60,51 @@ impl Config {
             "there is no source {s}; the configuration has {}",
             self.sources.len()
         );
-        Ok(Self {
+        let mut shot = Self {
             sources: vec![self.sources[s].clone()],
             ..self.clone()
-        })
+        };
+        // One medium for every shot: left to themselves, a shot's mechanisms would follow
+        // its own wavelet, and the model's speeds would be those at another frequency in
+        // each.
+        if self.model.attenuates() {
+            let (band, reference) = self.attenuation_band()?;
+            shot.attenuation.band = Some(band);
+            shot.attenuation.reference_frequency = Some(reference);
+        }
+        Ok(shot)
+    }
+
+    /// The band Q is held over and the frequency the model's speeds are given at, in Hz, as
+    /// a run of every source takes them (`[attenuation]`): as written, else the two decades
+    /// up to the sources' highest frequency, and their dominant frequency.
+    pub fn attenuation_band(&self) -> Result<([f64; 2], f64)> {
+        ensure!(
+            !self.sources.is_empty(),
+            "the configuration has no [[source]]"
+        );
+        let mut f_max = 0.0f64;
+        let mut f_dominant = 0.0f64;
+        for source in &self.sources {
+            let wavelet = source.wavelet.wavelet()?;
+            f_max = f_max.max(wavelet.max_frequency());
+            f_dominant = f_dominant.max(wavelet.dominant_frequency());
+        }
+        let a = &self.attenuation;
+        Ok((
+            a.band.unwrap_or([f_max / 100.0, f_max]),
+            a.reference_frequency.unwrap_or(f_dominant),
+        ))
+    }
+
+    /// Writes `[attenuation]`'s band and reference frequency out as a run of every source
+    /// takes them, so that a run of fewer of them (a shot of an inversion) steps the same
+    /// medium.
+    pub fn pin_attenuation(&mut self) -> Result<()> {
+        let (band, reference) = self.attenuation_band()?;
+        self.attenuation.band = Some(band);
+        self.attenuation.reference_frequency = Some(reference);
+        Ok(())
     }
 }
 
@@ -1071,6 +1112,52 @@ mod tests {
         assert_eq!(shot.grid.points, c.grid.points);
         assert!(c.shot(2).is_err());
         assert_eq!(shot_dir(7), "shot-007");
+    }
+
+    /// Every shot of a model that attenuates steps one medium: its mechanisms are those of a
+    /// run of every source, not of its own wavelet, whose band and dominant frequency would
+    /// make the model's speeds those at another frequency in each shot. What is written
+    /// stays, and a model that loses nothing keeps its `[attenuation]` as it is.
+    #[test]
+    fn a_shot_of_a_model_that_attenuates_keeps_the_surveys_mechanisms() {
+        let two = MINIMAL.to_string()
+            + r#"
+        [[source]]
+        position = [50.0, 100.0, 100.0]
+        force = [0.0, 0.0, 1.0]
+        wavelet = { kind = "ricker", frequency = 25.0 }
+        "#;
+        let elastic = Config::from_toml(&two).unwrap();
+        for s in 0..2 {
+            assert_eq!(
+                elastic.shot(s).unwrap().attenuation,
+                AttenuationConfig::default()
+            );
+        }
+        let lossy = two.replace("rho = 2000.0", "rho = 2000.0\nqp = 80.0\nqs = 40.0");
+        let c = Config::from_toml(&lossy).unwrap();
+        let (band, reference) = c.attenuation_band().unwrap();
+        // The faster wavelet's: its highest frequency ends the band, its dominant one is
+        // the reference.
+        let fast = c.shot(1).unwrap();
+        assert_eq!(c.shot(0).unwrap().attenuation, fast.attenuation);
+        assert_eq!(fast.attenuation.band, Some(band));
+        assert_eq!(fast.attenuation.reference_frequency, Some(reference));
+        assert_eq!(fast.attenuation_band().unwrap(), (band, reference));
+        let mut alone = c.clone();
+        alone.sources.truncate(1);
+        let (slow_band, slow_reference) = alone.attenuation_band().unwrap();
+        assert!(slow_band[1] < band[1] && slow_reference < reference);
+        assert!((band[1] / band[0] - 100.0).abs() < 1e-9);
+        // Written, they stay.
+        let written = lossy + "[attenuation]\nband = [0.3, 30.0]\nreference_frequency = 5.0\n";
+        let c = Config::from_toml(&written).unwrap();
+        let shot = c.shot(0).unwrap();
+        assert_eq!(shot.attenuation, c.attenuation);
+        assert_eq!(shot.attenuation.band, Some([0.3, 30.0]));
+        let mut pinned = alone;
+        pinned.pin_attenuation().unwrap();
+        assert_eq!(pinned.attenuation.band, Some(slow_band));
     }
 
     #[test]

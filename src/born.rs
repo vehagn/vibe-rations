@@ -21,6 +21,20 @@
 //! With the gradient it gives the Gauss–Newton Hessian's products, JᵀWJ δm: the Born traces,
 //! weighed by the misfit's Hessian in the samples (`Misfit::gauss_newton_source`), are the
 //! adjoint source of a gradient run.
+//!
+//! In a medium that attenuates (crate::attenuation) the stress update is σ⁽ⁿ⁺¹⁾ - σ⁽ⁿ⁾ =
+//! M (R e)⁽ⁿ⁺½⁾, with M the unrelaxed moduli and R the relaxations, which depend on 1/Q of
+//! each modulus where it acts, s. Both follow the model: with Qp and Qs held, a change of ρ,
+//! λ and μ changes M and, where the bulk modulus acts and between nodes, s. So
+//!
+//! δσ⁽ⁿ⁺¹⁾ - δσ⁽ⁿ⁾ = M R e(δv⁽ⁿ⁺½⁾) + δM (R e)⁽ⁿ⁺½⁾ + M δs (∂R/∂s e)⁽ⁿ⁺½⁾:
+//!
+//! still the solver's own step on δv and δσ, its own mechanisms' memory starting at rest,
+//! with sources made of what the forward step's relaxations made of its strain rates and of
+//! that's derivative with respect to 1/Q, both of which the forward step keeps
+//! ([`Relaxed`]), so the forward run's memory is not read. On a free surface σzz stays zero,
+//! and the sources' share of it is taken up by the ∂z vz that cancels it
+//! ([`Solver::hold_surface`]), as the stress update takes up its own.
 
 use anyhow::{Result, ensure};
 use rayon::prelude::*;
@@ -28,7 +42,7 @@ use rayon::prelude::*;
 use crate::model::Model;
 use crate::receiver::Receivers;
 use crate::simulation::Simulation;
-use crate::solver::{Fields, Solver};
+use crate::solver::{Fields, Relaxed, Solver};
 
 /// A change of the model at every interior node (x fastest, like [`Model`]), in the
 /// parameters the solver's material is made of.
@@ -79,12 +93,27 @@ pub(crate) struct MaterialChange {
     lam: Vec<f32>,
     /// At the σxy, σxz and σyz positions.
     shear: [Vec<f32>; 3],
+    /// In a medium that attenuates, the change of 1/Q where a modulus acts; the moduli's
+    /// changes above are then the unrelaxed ones'.
+    loss: Option<LossChange>,
+}
+
+/// The change of 1/Q of the moduli for a change of the model whose Qp and Qs are held,
+/// padded like the material: the bulk modulus's at the nodes, which follows both speeds, and
+/// the shear modulus's at the σxy, σxz and σyz positions, a mean of four nodes' weighted by
+/// compliance. The shear modulus's own at a node is 1/Qs, which is held.
+struct LossChange {
+    bulk: Vec<f32>,
+    shear: [Vec<f32>; 3],
 }
 
 impl MaterialChange {
     /// Forward differentiation of `Material::new` (the free surface's moduli as the stress
     /// update forms them), node by node as `gradient::to_nodes` transposes it.
     pub(crate) fn new(s: &Solver, change: &Change) -> Self {
+        if s.relaxation().is_some() {
+            return Self::relaxing(s, change);
+        }
         let g = s.grid();
         let [nx, ny, nz] = g.n;
         let len = g.padded_len();
@@ -96,6 +125,7 @@ impl MaterialChange {
             l2m: vec![0.0; len],
             lam: vec![0.0; len],
             shear: std::array::from_fn(|_| vec![0.0; len]),
+            loss: None,
         };
         let node = |i: usize, j: usize, k: usize| {
             g.interior_idx(i.min(nx - 1), j.min(ny - 1), k.min(nz - 1))
@@ -152,6 +182,248 @@ impl MaterialChange {
             }
         }
         out
+    }
+
+    /// [`MaterialChange::new`] in a medium that attenuates, whose Qp and Qs are held:
+    /// `gradient::relaxed_to_nodes` untransposed. At a node the unrelaxed shear modulus is
+    /// the model's times its stiffening, and the unrelaxed bulk modulus and its 1/Q follow
+    /// both of the model's moduli ([`crate::attenuation::Mechanisms::sensitivity`]); at a
+    /// shear position the modulus is the harmonic mean H of four nodes' unrelaxed μ and its
+    /// 1/Q their mean s̄ weighted by compliance, ∂H/∂μ_q = H²/(4 μ_q²) and ∂s̄/∂μ_q =
+    /// (s̄ − s_q) / (μ_q² Σ 1/μ). The free surface needs no moduli of its own: the stress
+    /// update's condition there is the Born run's too.
+    fn relaxing(s: &Solver, change: &Change) -> Self {
+        let g = s.grid();
+        let [nx, ny, nz] = g.n;
+        let len = g.padded_len();
+        let dt = s.dt();
+        let model = s.model();
+        let mechanisms = &s.relaxation().expect("a medium that attenuates").mechanisms;
+        let lost = model.loss.as_ref().expect("a model that attenuates");
+        let mut out = Self {
+            b: std::array::from_fn(|_| vec![0.0; len]),
+            l2m: vec![0.0; len],
+            lam: vec![0.0; len],
+            shear: std::array::from_fn(|_| vec![0.0; len]),
+            loss: None,
+        };
+        let mut loss = LossChange {
+            bulk: vec![0.0; len],
+            shear: std::array::from_fn(|_| vec![0.0; len]),
+        };
+        let node = |i: usize, j: usize, k: usize| {
+            g.interior_idx(i.min(nx - 1), j.min(ny - 1), k.min(nz - 1))
+        };
+        // A node's shear modulus stiffened, its stiffening and its 1/Q, as the gradient's
+        // chain rule takes them; most nodes lose what their neighbour does.
+        let stiffened = std::cell::Cell::new((0.0f32, 1.0f64));
+        let shear_at = |q: usize| {
+            let mu = model.rho[q] as f64 * (model.vs[q] as f64).powi(2);
+            let loss = lost.s[q];
+            if mu == 0.0 || loss == 0.0 {
+                return (mu, 1.0, 0.0);
+            }
+            if stiffened.get().0 != loss {
+                stiffened.set((loss, mechanisms.stiffening(loss as f64)));
+            }
+            let stiffening = stiffened.get().1;
+            (mu * stiffening, stiffening, loss as f64)
+        };
+        let mut medium = ([0.0f32; 4], None);
+        for k in 0..nz {
+            for j in 0..ny {
+                for i in 0..nx {
+                    let p = g.idx(i, j, k);
+                    let here = node(i, j, k);
+                    for c in 0..3 {
+                        let mut next = [i, j, k];
+                        next[c] += 1;
+                        let there = node(next[0], next[1], next[2]);
+                        let sum = model.rho[here] as f64 + model.rho[there] as f64;
+                        out.b[c][p] = (-(change.rho[here] + change.rho[there]) / sum) as f32;
+                    }
+                    let values = [model.vp[here], model.vs[here], lost.p[here], lost.s[here]];
+                    if medium.0 != values || medium.1.is_none() {
+                        let [vp, vs, lp, ls] = values.map(f64::from);
+                        medium = (values, Some(mechanisms.sensitivity(vp, vs, lp, ls)));
+                    }
+                    let follows = medium.1.expect("just set");
+                    // The model's P modulus and shear modulus change; the unrelaxed bulk
+                    // modulus, twice the unrelaxed shear modulus and the bulk modulus's 1/Q
+                    // follow.
+                    let (d_p, d_mu) =
+                        (change.lambda[here] + 2.0 * change.mu[here], change.mu[here]);
+                    let d_kappa = dt * (follows.bulk[0] * d_p + follows.bulk[1] * d_mu);
+                    let d_two_mu = 2.0 * dt * follows.shear * d_mu;
+                    out.lam[p] = (d_kappa - d_two_mu / 3.0) as f32;
+                    out.l2m[p] = (d_kappa + 2.0 / 3.0 * d_two_mu) as f32;
+                    loss.bulk[p] = ((follows.bulk_loss[0] * d_p + follows.bulk_loss[1] * d_mu)
+                        / model.rho[here] as f64) as f32;
+                    for (c, axes) in [[0, 1], [0, 2], [1, 2]].into_iter().enumerate() {
+                        let corners = [[0, 0], [1, 0], [0, 1], [1, 1]].map(|[a, b]| {
+                            let mut q = [i, j, k];
+                            q[axes[0]] += a;
+                            q[axes[1]] += b;
+                            node(q[0], q[1], q[2])
+                        });
+                        let shears = corners.map(shear_at);
+                        if shears.iter().any(|&(mu, _, _)| mu <= 0.0) {
+                            continue;
+                        }
+                        let compliance: f64 = shears.iter().map(|(mu, _, _)| 1.0 / mu).sum();
+                        let h = 4.0 / compliance;
+                        let mean = shears.iter().map(|(mu, _, s)| s / mu).sum::<f64>() / compliance;
+                        let (mut d_h, mut d_mean) = (0.0, 0.0);
+                        for (&q, &(mu, stiffening, s)) in corners.iter().zip(&shears) {
+                            let d = stiffening * change.mu[q];
+                            d_h += h * h / (4.0 * mu * mu) * d;
+                            d_mean += (mean - s) / (mu * mu * compliance) * d;
+                        }
+                        out.shear[c][p] = (dt * d_h) as f32;
+                        loss.shear[c][p] = d_mean as f32;
+                    }
+                }
+            }
+        }
+        out.loss = Some(loss);
+        out
+    }
+
+    /// Whether the change is of a medium that attenuates, whose Born run takes its stress
+    /// sources from [`MaterialChange::add_relaxed_stress`].
+    pub(crate) fn relaxes(&self) -> bool {
+        self.loss.is_some()
+    }
+
+    /// Adds δM (R e) + M δs (∂R/∂s e) to the stresses of `born`, a Born run in a medium that
+    /// attenuates, `relaxed` holding what the forward step's relaxations made of its strain
+    /// rates and that's derivative with respect to 1/Q ([`Relaxed`], of that step alone).
+    /// The normal stresses take them as the update does: the bulk modulus's with the
+    /// dilatation, twice the shear modulus's with the deviators, whose 1/Q at a node is
+    /// held. On a free surface σzz stays zero: what it would have gained is taken up by the
+    /// strain that cancels it ([`Solver::hold_surface`]).
+    pub(crate) fn add_relaxed_stress(
+        &self,
+        born: &mut Solver,
+        relaxed: &Relaxed,
+        kept: Option<&mut Relaxed>,
+        noted: Option<&mut [f32]>,
+    ) {
+        let loss = self.loss.as_ref().expect("a medium that attenuates");
+        let g = born.grid();
+        let [nx, ny, nz] = g.n;
+        let plane = g.plane_len();
+        let halo = g.halos()[2];
+        let surface = born.free_surface();
+        let mut pull = vec![0.0f32; if surface { nx * ny } else { 0 }];
+        let (m, f) = born.material_and_fields();
+        let [of_theta, of_xx, of_yy, of_xy, of_xz, of_yz] = &relaxed.strain;
+        let [lost_theta, _, _, lost_xy, lost_xz, lost_yz] = &relaxed.loss;
+        let rows = halo * plane..(halo + nz) * plane;
+        f.sxx[rows.clone()]
+            .par_chunks_mut(plane)
+            .zip(f.syy[rows.clone()].par_chunks_mut(plane))
+            .zip(f.szz[rows.clone()].par_chunks_mut(plane))
+            .enumerate()
+            .for_each(|(k, ((xx, yy), zz))| {
+                for j in 0..ny {
+                    let row = g.idx(0, j, k);
+                    let local = row - (halo + k) * plane;
+                    for i in 0..nx {
+                        let (p, q) = (row + i, local + i);
+                        let two_mu = m.l2m[p] - m.lam[p];
+                        let kappa = two_mu * THIRD + m.lam[p];
+                        let d_two_mu = self.l2m[p] - self.lam[p];
+                        let d_kappa = d_two_mu * THIRD + self.lam[p];
+                        let pressure =
+                            d_kappa * of_theta[p] + kappa * (loss.bulk[p] * lost_theta[p]);
+                        let (x, y) = (d_two_mu * of_xx[p], d_two_mu * of_yy[p]);
+                        xx[q] += x + pressure;
+                        yy[q] += y + pressure;
+                        if !(surface && k == 0) {
+                            zz[q] += pressure - (x + y);
+                        }
+                    }
+                }
+            });
+        if surface {
+            for j in 0..ny {
+                let row = g.idx(0, j, 0);
+                for i in 0..nx {
+                    let p = row + i;
+                    let d_two_mu = self.l2m[p] - self.lam[p];
+                    let d_kappa = d_two_mu * THIRD + self.lam[p];
+                    let two_mu = m.l2m[p] - m.lam[p];
+                    let kappa = two_mu * THIRD + m.lam[p];
+                    let pressure = d_kappa * of_theta[p] + kappa * (loss.bulk[p] * lost_theta[p]);
+                    pull[j * nx + i] = pressure - (d_two_mu * of_xx[p] + d_two_mu * of_yy[p]);
+                }
+            }
+        }
+        for (c, (sigma, modulus)) in [
+            (&mut f.sxy, &m.mxy),
+            (&mut f.sxz, &m.mxz),
+            (&mut f.syz, &m.myz),
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            let (of, lost) = [(of_xy, lost_xy), (of_xz, lost_xz), (of_yz, lost_yz)][c];
+            let (change, its_loss) = (&self.shear[c], &loss.shear[c]);
+            sigma[rows.clone()]
+                .par_iter_mut()
+                .enumerate()
+                .for_each(|(q, v)| {
+                    let p = rows.start + q;
+                    *v += change[p] * of[p] + modulus[p] * (its_loss[p] * lost[p]);
+                });
+        }
+        if surface {
+            born.hold_surface(&pull, kept, noted);
+        }
+    }
+
+    /// For the change of an adjoint run in a medium that attenuates (`crate::hessian`):
+    /// adds to `total`, what that run keeps of its relaxations, the share that the change
+    /// of 1/Q has in what the adjoint run `adjoint` keeps. The relaxations' sum gains δs
+    /// times its derivative with respect to 1/Q, which `step` holds for the adjoint step
+    /// just taken, and that derivative δs times the second, ∂²R/∂s² e = k″(s) e + Σ
+    /// (a″(s)/a(s)) ψ, worked out here from the step's relaxed strain, R e = (1 + k(s)) e +
+    /// Σ ψ, and the mechanisms' memory ψ as the step left it. Where a modulus's 1/Q is held
+    /// (the shear modulus's at a node) there is nothing to add.
+    pub(crate) fn add_loss_change(&self, adjoint: &Solver, step: &Relaxed, total: &mut Relaxed) {
+        let loss = self.loss.as_ref().expect("a medium that attenuates");
+        let relaxation = adjoint.relaxation().expect("a medium that attenuates");
+        let stepping = &relaxation.stepping;
+        let memory = adjoint.relaxing();
+        let g = adjoint.grid();
+        let [nx, ny, nz] = g.n;
+        let len = g.interior_len();
+        // Which of the six strains, the change of its modulus's 1/Q and that 1/Q.
+        let of = [
+            (0, &loss.bulk, &relaxation.bulk),
+            (3, &loss.shear[0], &relaxation.sxy),
+            (4, &loss.shear[1], &relaxation.sxz),
+            (5, &loss.shear[2], &relaxation.syz),
+        ];
+        for (c, change, s) in of {
+            let (sum, lost) = (&mut total.strain[c], &mut total.loss[c]);
+            for k in 0..nz {
+                for j in 0..ny {
+                    let (row, at) = (g.idx(0, j, k), g.interior_idx(0, j, k));
+                    for i in 0..nx {
+                        let (p, at) = (row + i, at + i);
+                        let ds = change[p];
+                        if ds == 0.0 {
+                            continue;
+                        }
+                        sum[p] += ds * step.loss[c][p];
+                        let of = step.strain[c][p];
+                        lost[p] += ds * curved_loss(stepping, &memory[c], len, at, s[p], of);
+                    }
+                }
+            }
+        }
     }
 
     /// Adds (δB/B) (v⁽ⁿ⁺½⁾ - v⁽ⁿ⁻½⁾) to the Born run's velocities.
@@ -233,6 +505,18 @@ impl MaterialChange {
         (count(&mut here.iter().flatten().copied()) == all).then_some(here)
     }
 
+    /// The change of 1/Q at the positions `points` alone, in a medium that attenuates: per
+    /// position the bulk modulus's and the three shear moduli's ([`MaterialChange::at`]'s
+    /// companion). `None` if it is not zero everywhere else.
+    pub(crate) fn loss_at(&self, points: &[usize]) -> Option<Vec<[f32; 4]>> {
+        let loss = self.loss.as_ref().expect("a medium that attenuates");
+        let arrays = [&loss.bulk, &loss.shear[0], &loss.shear[1], &loss.shear[2]];
+        let count = |values: &mut dyn Iterator<Item = f32>| values.filter(|&v| v != 0.0).count();
+        let all: usize = arrays.iter().map(|a| count(&mut a.iter().copied())).sum();
+        let here: Vec<[f32; 4]> = points.iter().map(|&p| arrays.map(|a| a[p])).collect();
+        (count(&mut here.iter().flatten().copied()) == all).then_some(here)
+    }
+
     /// Its arrays in the order of the material's own (`Material`, and so a GPU's): δB/B
     /// for vx, vy and vz, then the changes of lam and l2m, then of the three shear moduli.
     #[cfg(unix)]
@@ -249,15 +533,72 @@ impl MaterialChange {
         ]
     }
 
+    /// In a medium that attenuates, what the stress update's share of the change is made
+    /// of, as a GPU takes it (`moved` in `cuda/kernels.cu`): nine values a padded node, the
+    /// changes of lam, of l2m and of the three shear moduli, then of 1/Q of the bulk
+    /// modulus at the node and of the shear modulus at the three shear positions.
+    #[cfg(unix)]
+    pub(crate) fn relaxed_arrays(&self) -> Option<Vec<f32>> {
+        let loss = self.loss.as_ref()?;
+        let [xy, xz, yz] = &self.shear;
+        let [lost_xy, lost_xz, lost_yz] = &loss.shear;
+        let arrays = [
+            &self.lam, &self.l2m, xy, xz, yz, &loss.bulk, lost_xy, lost_xz, lost_yz,
+        ];
+        let mut of_nodes = vec![0.0f32; 9 * self.lam.len()];
+        for (c, values) in arrays.into_iter().enumerate() {
+            for (node, &v) in of_nodes.as_chunks_mut::<9>().0.iter_mut().zip(values) {
+                node[c] = v;
+            }
+        }
+        Some(of_nodes)
+    }
+
     pub(crate) fn memory_bytes(&self) -> usize {
+        let loss = self
+            .loss
+            .iter()
+            .flat_map(|l| l.shear.iter().chain([&l.bulk]));
         4 * self
             .b
             .iter()
             .chain(&self.shear)
             .chain([&self.l2m, &self.lam])
+            .chain(loss)
             .map(Vec::len)
             .sum::<usize>()
     }
+}
+
+/// A third, written out as the solver's stress update has it.
+const THIRD: f32 = 1.0 / 3.0;
+
+/// What the second derivative with respect to 1/Q of a relaxation makes of a step's strain
+/// rate e, ∂²R/∂s² e = k″(s) e + Σ (a″(s)/a(s)) ψ: from what the relaxation itself made of it,
+/// `relaxed` = (1 + k(s)) e + Σ ψ, and the mechanisms' memory ψ of that strain, `memory`
+/// (a mechanism after another, `len` interior nodes each), at the interior node `at` as the
+/// step left it; `s` is the modulus's 1/Q there.
+pub(crate) fn curved_loss(
+    stepping: &crate::attenuation::Stepping,
+    memory: &[f32],
+    len: usize,
+    at: usize,
+    s: f32,
+    relaxed: f32,
+) -> f32 {
+    let cubic = crate::attenuation::Stepping::cubic;
+    let curve = |c: &[f32; 3], s: f32| 6.0 * c[2] * s + 2.0 * c[1];
+    let (mut held, mut curved) = (0.0f32, 0.0f32);
+    for (l, a) in stepping.a.iter().enumerate() {
+        let psi = memory[l * len + at];
+        held += psi;
+        let weight = cubic(a, s);
+        if weight != 0.0 {
+            curved += curve(a, s) / weight * psi;
+        }
+    }
+    let e = (relaxed - held) / (1.0 + cubic(&stepping.k, s));
+    curve(&stepping.k, s) * e + curved
 }
 
 /// [`MaterialChange::add_velocity`] for a change that is zero outside `points`
@@ -313,6 +654,54 @@ pub(crate) fn add_stress_at(
     }
 }
 
+/// [`MaterialChange::add_relaxed_stress`] for a change that is zero outside `points`
+/// ([`MaterialChange::at`] and [`MaterialChange::loss_at`]: `change` and `loss`), in a medium
+/// that attenuates: `forward` holds, per position, after the velocities' change, what the
+/// forward step's relaxations made of its strain rates (the dilatation's, the xx and yy
+/// deviators', the three shears'), and `lost` that's derivative with respect to 1/Q for the
+/// dilatation and the three shears. The same additions, so the same Born run bit for bit;
+/// `noted` gains the strain a free surface takes up, as there.
+pub(crate) fn add_relaxed_stress_at(
+    born: &mut Solver,
+    points: &[usize],
+    change: &[[f32; 8]],
+    loss: &[[f32; 4]],
+    forward: &[[f32; 9]],
+    lost: &[[f32; 4]],
+    noted: Option<&mut [f32]>,
+) {
+    let g = born.grid();
+    let [nx, ny, _] = g.n;
+    let [hx, hy, hz] = g.halos();
+    let [_, sy, sz] = g.strides();
+    let surface = born.free_surface();
+    let mut pull = vec![0.0f32; if surface { nx * ny } else { 0 }];
+    let (m, f) = born.material_and_fields();
+    let rows = points.iter().zip(change.iter().zip(loss));
+    for ((&p, (d, ds)), (u, lost)) in rows.zip(forward.iter().zip(lost)) {
+        let two_mu = m.l2m[p] - m.lam[p];
+        let kappa = two_mu * THIRD + m.lam[p];
+        let d_two_mu = d[3] - d[4];
+        let d_kappa = d_two_mu * THIRD + d[4];
+        let pressure = d_kappa * u[3] + kappa * (ds[0] * lost[0]);
+        let (x, y) = (d_two_mu * u[4], d_two_mu * u[5]);
+        f.sxx[p] += x + pressure;
+        f.syy[p] += y + pressure;
+        if surface && p / sz == hz {
+            let (i, j) = (p % sy - hx, (p % sz) / sy - hy);
+            pull[j * nx + i] = pressure - (x + y);
+        } else {
+            f.szz[p] += pressure - (x + y);
+        }
+        f.sxy[p] += d[5] * u[6] + m.mxy[p] * (ds[1] * lost[1]);
+        f.sxz[p] += d[6] * u[7] + m.mxz[p] * (ds[2] * lost[2]);
+        f.syz[p] += d[7] * u[8] + m.myz[p] * (ds[3] * lost[3]);
+    }
+    if surface {
+        born.hold_surface(&pull, None, noted);
+    }
+}
+
 /// A Born run's traces as `receivers` recorded them, un-warped as `sim`'s are once it has
 /// finished.
 pub(crate) fn unwarped(sim: &Simulation, receivers: &Receivers) -> Vec<Vec<f32>> {
@@ -340,12 +729,14 @@ pub(crate) struct Scattering {
     /// The forward velocities before the step under way, and its strain rates after.
     before: [Vec<f32>; 3],
     strain: [Vec<f32>; 6],
+    /// In a medium that attenuates, what the forward step's relaxations made of its strain
+    /// rates, in the strain rates' place.
+    relaxed: Option<Relaxed>,
 }
 
 impl Scattering {
     /// At rest beside `sim`, which must be too, for the model change `change`.
     pub(crate) fn new(sim: &Simulation, change: &Change) -> Result<Self> {
-        sim.solver.refuse_attenuation("the Born run")?;
         ensure!(sim.solver.step == 0, "the forward run must start at rest");
         let n = sim.solver.grid().interior_len();
         ensure!(
@@ -357,12 +748,16 @@ impl Scattering {
         let r = &sim.receivers;
         let receivers = Receivers::new(&solver, r.points.clone(), r.components.clone(), r.samples);
         let len = sim.solver.grid().padded_len();
+        let material = MaterialChange::new(&sim.solver, change);
+        // One or the other: the strain rates, or what the relaxations make of them.
+        let relaxes = material.relaxes();
         Ok(Self {
-            material: MaterialChange::new(&sim.solver, change),
+            material,
             solver,
             receivers,
             before: std::array::from_fn(|_| vec![0.0; len]),
-            strain: std::array::from_fn(|_| vec![0.0; len]),
+            strain: std::array::from_fn(|_| vec![0.0; if relaxes { 0 } else { len }]),
+            relaxed: relaxes.then(|| Relaxed::zeros(len)),
         })
     }
 
@@ -370,23 +765,56 @@ impl Scattering {
     /// and the step is one to record ([`Simulation::advance`]); without, as
     /// [`Simulation::step`] replays.
     pub(crate) fn advance(&mut self, sim: &mut Simulation, record: bool) {
+        self.advance_noting(sim, record, None);
+    }
+
+    /// [`Scattering::advance`], noting in `surfaces` ∂z vz as the free surface fixed it in
+    /// this step, the forward run's and the Born run's, a value a node of the surface's
+    /// plane each ([`Solver::step_noting`]): what a Hessian's correlations need there in a
+    /// medium that attenuates, which alone has them noted. The Born run's holds what the
+    /// surface took up of its sources too ([`Solver::hold_surface`]).
+    pub(crate) fn advance_noting(
+        &mut self,
+        sim: &mut Simulation,
+        record: bool,
+        surfaces: Option<[&mut [f32]; 2]>,
+    ) {
         let n = sim.solver.step;
         for (b, v) in self.before.iter_mut().zip(sim.solver.fields.velocities()) {
             b.copy_from_slice(v);
         }
-        if record {
-            sim.advance();
+        if let Some(relaxed) = &mut self.relaxed {
+            let [forward, born] = match surfaces {
+                Some([forward, born]) => [Some(forward), Some(born)],
+                None => [None, None],
+            };
+            relaxed.clear();
+            sim.step_keeping(relaxed, forward);
+            if record && n.is_multiple_of(sim.record_every) {
+                sim.receivers.record(&sim.solver);
+            }
+            let after = sim.solver.fields.velocities();
+            let (material, before) = (&self.material, &self.before);
+            self.solver
+                .step_velocity_with(|f, _| material.add_velocity(f, before, after));
+            self.solver.step_stress_keeping(None, born, |s, _, noted| {
+                material.add_relaxed_stress(s, relaxed, None, noted)
+            });
         } else {
-            sim.step();
+            if record {
+                sim.advance();
+            } else {
+                sim.step();
+            }
+            let after = sim.solver.fields.velocities();
+            sim.solver.strain_rate(after, &mut self.strain);
+            let (forward, material, before, strain) =
+                (&sim.solver, &self.material, &self.before, &self.strain);
+            self.solver.step_with(
+                |f, _| material.add_velocity(f, before, after),
+                |f, _| material.add_stress(forward, f, strain),
+            );
         }
-        let after = sim.solver.fields.velocities();
-        sim.solver.strain_rate(after, &mut self.strain);
-        let (forward, material, before, strain) =
-            (&sim.solver, &self.material, &self.before, &self.strain);
-        self.solver.step_with(
-            |f, _| material.add_velocity(f, before, after),
-            |f, _| material.add_stress(forward, f, strain),
-        );
         if record && n.is_multiple_of(sim.record_every) {
             self.receivers.record(&self.solver);
         }
@@ -405,7 +833,8 @@ impl Scattering {
     pub(crate) fn memory_bytes(&self) -> usize {
         let traces: usize = self.receivers.traces.iter().map(Vec::len).sum();
         let scratch: usize = self.before.iter().chain(&self.strain).map(Vec::len).sum();
-        self.solver.memory_bytes() + self.material.memory_bytes() + 4 * (scratch + traces)
+        let relaxed = self.relaxed.as_ref().map_or(0, Relaxed::memory_bytes);
+        self.solver.memory_bytes() + self.material.memory_bytes() + relaxed + 4 * (scratch + traces)
     }
 }
 
@@ -431,4 +860,146 @@ pub fn born(sim: &mut Simulation, change: &Change) -> Result<Born> {
         traces: scattering.traces(sim)?,
         memory_bytes: scattering.memory_bytes(),
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::config::Config;
+
+    /// A small model of two layers that attenuate, every 1/Q `scale` times its own.
+    fn layered(scale: f64) -> Simulation {
+        let q = |q: f64| q / scale;
+        let cfg = Config::from_toml(&format!(
+            r#"
+            [grid]
+            points = [18, 16, 16]
+            spacing = 10.0
+            [time]
+            duration = 0.02
+            dt = 1e-3
+            [boundary]
+            pml_width = 3
+            pml_vp_max = 2700.0
+            free_surface = false
+            [attenuation]
+            band = [1.0, 100.0]
+            reference_frequency = 25.0
+            [[model.layer]]
+            top = 0.0
+            vp = 2000.0
+            vs = 1100.0
+            rho = 2000.0
+            qp = {}
+            qs = {}
+            [[model.layer]]
+            top = 80.0
+            vp = 2600.0
+            vs = 1500.0
+            rho = 2300.0
+            qp = {}
+            qs = {}
+            [[source]]
+            position = [90.0, 80.0, 60.0]
+            force = [0.0, 0.0, 1e9]
+            wavelet = {{ kind = "ricker", frequency = 40.0 }}
+            [receivers]
+            components = ["vz"]
+            [[receivers.point]]
+            position = [60.0, 80.0, 50.0]
+            "#,
+            q(40.0),
+            q(20.0),
+            q(90.0),
+            q(45.0)
+        ))
+        .unwrap();
+        Simulation::new(&cfg, std::path::Path::new(".")).unwrap()
+    }
+
+    /// What a run's relaxations keep of its strain rates changes with their 1/Q as
+    /// [`MaterialChange::add_loss_change`] adds it, the second derivative included: three
+    /// solvers, every 1/Q of the model 0.8, 1 and 1.2 times its own, are given the same
+    /// velocities step after step, so that only the relaxations differ; the difference of
+    /// what the outer two keep over the steps (the sum R e and its derivative ∂R/∂s e) is
+    /// what the change adds from the middle one's steps, for the difference of 1/Q where
+    /// each modulus acts. Central differences, so to the third order of the fifth that 1/Q
+    /// moves. Measured, the largest over the bulk modulus's and the three shear positions':
+    /// the sum 7.1e-5 of its change, its derivative 4.7e-5. A Hessian's product can't show
+    /// the second derivative's share, which is of second order in the change of 1/Q:
+    /// leaving it out moved the product's check against differences of the gradient by
+    /// under 1e-6, and its symmetry not at all.
+    #[test]
+    fn what_the_relaxations_keep_changes_with_their_loss_as_the_change_adds() {
+        let mut runs = [0.8, 1.0, 1.2].map(layered);
+        let g = runs[1].solver.grid();
+        let len = g.padded_len();
+        let lost = |i: usize| runs[i].solver.relaxation().unwrap().clone();
+        let (below, above) = (lost(0), lost(2));
+        let apart =
+            |a: &[f32], b: &[f32]| -> Vec<f32> { a.iter().zip(b).map(|(a, b)| a - b).collect() };
+        let zeros = || vec![0.0f32; len];
+        let change = MaterialChange {
+            b: std::array::from_fn(|_| zeros()),
+            l2m: zeros(),
+            lam: zeros(),
+            shear: std::array::from_fn(|_| zeros()),
+            loss: Some(LossChange {
+                bulk: apart(&above.bulk, &below.bulk),
+                shear: [
+                    apart(&above.sxy, &below.sxy),
+                    apart(&above.sxz, &below.sxz),
+                    apart(&above.syz, &below.syz),
+                ],
+            }),
+        };
+        assert!(change.loss.as_ref().unwrap().bulk.iter().any(|&d| d > 0.0));
+        let mut kept: [Relaxed; 3] = std::array::from_fn(|_| Relaxed::zeros(len));
+        let mut total = Relaxed::zeros(len);
+        for step in 0..12 {
+            for (run, kept) in runs.iter_mut().zip(&mut kept) {
+                let f = &mut run.solver.fields;
+                for (c, v) in [&mut f.vx, &mut f.vy, &mut f.vz].into_iter().enumerate() {
+                    for (p, v) in v.iter_mut().enumerate() {
+                        let phase = 0.37 * p as f32 + 1.3 * step as f32 + 2.1 * c as f32;
+                        *v = phase.sin() + 0.5 * (0.011 * p as f32 * (step + 1) as f32).cos();
+                    }
+                }
+                run.solver
+                    .step_stress_keeping(Some(kept), None, |_, _, _| {});
+            }
+            // The middle run's step alone, as an adjoint run of a product keeps it.
+            let [_, middle, _] = &mut kept;
+            change.add_loss_change(&runs[1].solver, middle, &mut total);
+            middle.clear();
+        }
+        let [below, _, above] = &kept;
+        let mut worst = [0.0f64; 2];
+        for c in [0, 3, 4, 5] {
+            let pairs = [
+                (&above.strain[c], &below.strain[c], &total.strain[c]),
+                (&above.loss[c], &below.loss[c], &total.loss[c]),
+            ];
+            for (worst, (above, below, added)) in worst.iter_mut().zip(pairs) {
+                let (mut diff, mut size) = (0.0f64, 0.0f64);
+                for k in 0..g.n[2] {
+                    for j in 0..g.n[1] {
+                        for i in 0..g.n[0] {
+                            let p = g.idx(i, j, k);
+                            let d = (above[p] - below[p]) as f64;
+                            diff += (d - added[p] as f64).powi(2);
+                            size += d * d;
+                        }
+                    }
+                }
+                assert!(size > 0.0, "{c}: nothing changed");
+                *worst = worst.max((diff / size).sqrt());
+            }
+        }
+        println!(
+            "the relaxations' sum {:.1e} of its change, its derivative {:.1e}",
+            worst[0], worst[1]
+        );
+        assert!(worst[0] < 5e-4 && worst[1] < 5e-4, "{worst:?}");
+    }
 }

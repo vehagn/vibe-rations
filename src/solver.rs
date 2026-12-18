@@ -241,6 +241,60 @@ pub struct Relaxation {
     pub mechanisms: Mechanisms,
 }
 
+/// What an adjoint run in a medium that attenuates keeps for the gradient, padded: the sums
+/// over its steps of what each modulus multiplied, and of that's derivative with respect to
+/// the modulus's 1/Q. Six arrays each: the dilatation's, through the bulk modulus's
+/// relaxation; the xx and yy deviators' and the xy, xz and yz shear strains', through the
+/// shear modulus's, each at its stress's position.
+///
+/// The gradient's filter is on this side: a forward strain rate through a relaxation,
+/// summed against the adjoint strain, is the plain strain rate summed against the adjoint
+/// strain through the same relaxation in the adjoint run's own time, which is what its
+/// stress update makes. So the forward run's memory is not needed on the way back.
+#[derive(Clone, Debug)]
+pub struct Relaxed {
+    /// Σ R(ẽ) over the adjoint steps taken: the strain the adjoint stresses come from, as
+    /// the relaxations leave it.
+    pub strain: [Vec<f32>; 6],
+    /// Σ ∂R/∂s (ẽ): the same sum's derivative with respect to 1/Q.
+    pub loss: [Vec<f32>; 6],
+}
+
+impl Relaxed {
+    /// Zeros on a padded grid of `len` values.
+    pub fn zeros(len: usize) -> Self {
+        Self {
+            strain: std::array::from_fn(|_| vec![0.0; len]),
+            loss: std::array::from_fn(|_| vec![0.0; len]),
+        }
+    }
+
+    /// Bytes its arrays hold.
+    pub fn memory_bytes(&self) -> usize {
+        4 * self
+            .strain
+            .iter()
+            .chain(&self.loss)
+            .map(Vec::len)
+            .sum::<usize>()
+    }
+
+    /// Back to zeros, so that the next step's are kept alone.
+    pub fn clear(&mut self) {
+        for values in self.strain.iter_mut().chain(&mut self.loss) {
+            values.par_iter_mut().for_each(|v| *v = 0.0);
+        }
+    }
+
+    /// Adds `step`, a step's kept alone, to these sums over the steps.
+    pub fn add(&mut self, step: &Relaxed) {
+        let sums = self.strain.iter_mut().chain(&mut self.loss);
+        for (sum, of) in sums.zip(step.strain.iter().chain(&step.loss)) {
+            sum.par_iter_mut().zip(of).for_each(|(sum, &v)| *sum += v);
+        }
+    }
+}
+
 impl Material {
     /// The material of `model` for steps of `dt`: elastic, or with `mechanisms` and a model
     /// that attenuates, the unrelaxed moduli and their relaxation. An error if the time step
@@ -540,6 +594,12 @@ impl Solver {
         &mut self.model
     }
 
+    /// The material and the fields at once, the fields to change: what scatters off a
+    /// change of the material reads the one while it adds to the other (crate::born).
+    pub(crate) fn material_and_fields(&mut self) -> (&Material, &mut Fields) {
+        (&self.material, &mut self.fields)
+    }
+
     /// The material the updates apply: the model at the staggered positions, times dt.
     pub fn material(&self) -> &Material {
         &self.material
@@ -683,13 +743,9 @@ impl Solver {
         self.material.relaxation.as_ref()
     }
 
-    /// An error saying `what` doesn't take attenuation, if the model attenuates: gradients,
-    /// the Born run and the GPU's kernels step elastic media only so far.
-    pub fn refuse_attenuation(&self, what: &str) -> anyhow::Result<()> {
-        match self.relaxation() {
-            Some(_) => Err(crate::attenuation::refused(what)),
-            None => Ok(()),
-        }
+    /// The relaxation mechanisms of each modulus: none unless the model attenuates.
+    pub fn mechanisms(&self) -> usize {
+        self.relaxation().map_or(0, |r| r.mechanisms.count())
     }
 
     /// The compiled update loops it runs (crate::simd).
@@ -866,6 +922,45 @@ impl Solver {
         self.step += 1;
     }
 
+    /// [`Solver::step_stress_with`] in a medium that attenuates, for the two runs of a
+    /// gradient: an adjoint run keeps in `kept` what the relaxations made of its strain
+    /// rates ([`Relaxed`]), and a forward run notes in `surface`, a value a node of the
+    /// surface's plane, ∂z vz as its free surface fixed it. `moment` is given the solver,
+    /// `kept` and `surface`, since what enters as a strain there changes the mechanisms'
+    /// memory and what is kept too ([`Solver::add_strain`]), and what a free surface takes
+    /// up of it the strain noted ([`Solver::hold_surface`]).
+    pub(crate) fn step_stress_keeping(
+        &mut self,
+        mut kept: Option<&mut Relaxed>,
+        mut surface: Option<&mut [f32]>,
+        moment: impl FnOnce(&mut Self, Option<&mut Relaxed>, Option<&mut [f32]>),
+    ) {
+        self.update_stress_keeping(1.0, true, kept.as_deref_mut(), surface.as_deref_mut());
+        moment(self, kept, surface);
+        self.damp_layers();
+        if self.free_surface {
+            self.mirror_stress();
+        }
+        self.step += 1;
+    }
+
+    /// [`Solver::step_with`] in a medium that attenuates, noting in `surface`, a value a
+    /// node of the surface's plane, ∂z vz as the free surface fixed it in this step: the
+    /// strain rate that a gradient's correlations need there, which the velocities alone
+    /// don't give ([`Solver::strain_rate`] leaves it zero). The same step, bit for bit.
+    pub(crate) fn step_noting(
+        &mut self,
+        force: impl FnOnce(&mut Fields, f64),
+        moment: impl FnOnce(&mut Fields, f64),
+        surface: &mut [f32],
+    ) {
+        self.step_velocity_with(force);
+        let t = self.step as f64 * self.dt;
+        self.step_stress_keeping(None, Some(surface), |s, _, _| {
+            moment(&mut s.fields, t + 0.5 * s.dt)
+        });
+    }
+
     /// Advances one step without sources.
     pub fn step(&mut self) {
         self.step_with(|_, _| {}, |_, _| {});
@@ -1001,6 +1096,18 @@ impl Solver {
 
     /// Adds `sign` times the stress increment; with `layers` false, without the CPML.
     fn update_stress(&mut self, sign: f32, layers: bool) {
+        self.update_stress_keeping(sign, layers, None, None);
+    }
+
+    /// [`Solver::update_stress`] in a medium that attenuates, keeping in `kept` what an
+    /// adjoint run's gradient needs and noting in `surface` ∂z vz on the free surface.
+    fn update_stress_keeping(
+        &mut self,
+        sign: f32,
+        layers: bool,
+        kept: Option<&mut Relaxed>,
+        surface: Option<&mut [f32]>,
+    ) {
         let g = self.grid;
         let Fields {
             vx,
@@ -1032,6 +1139,25 @@ impl Solver {
                 "a medium that attenuates steps forward only, with its layers"
             );
             outputs = outputs.relaxing(&mut self.psi_q, relaxation.mechanisms.count());
+            if let Some(kept) = kept {
+                assert!(
+                    kept.strain
+                        .iter()
+                        .chain(&kept.loss)
+                        .all(|v| v.len() == g.padded_len()),
+                    "what is kept is on the padded grid"
+                );
+                outputs = outputs.keeping(kept);
+            }
+            if let Some(surface) = surface.filter(|_| self.free_surface) {
+                assert_eq!(surface.len(), g.n[0] * g.n[1], "a value a surface node");
+                outputs = outputs.noting(surface);
+            }
+        } else {
+            assert!(
+                kept.is_none(),
+                "only a medium that attenuates keeps its relaxed strain"
+            );
         }
         sweep(self.kernels, &update, &g, &self.cpml, &self.blocks, outputs);
     }
@@ -1492,6 +1618,196 @@ impl Solver {
         op
     }
 
+    /// How a pressure residual at `point` enters an adjoint run in a medium that attenuates
+    /// ([`Solver::add_strain`]): the transpose of the receiver's reading of σxx, σyy and
+    /// σzz, a third each, over the cell's volume and share. [`Solver::adjoint_op`]'s loads
+    /// before the stiffness, which there is the relaxations' to apply.
+    pub fn adjoint_strain_op(&self, point: impl AsPoint) -> StrainOp {
+        let g = self.grid;
+        let volume = g.cell_volume() as f32;
+        let (plane, [_, sy, _]) = (g.plane_len(), g.strides());
+        let [hx, hy, hz] = g.halos();
+        let point = point.point();
+        let mut nodes: Vec<(usize, usize, [f32; 3])> = Vec::new();
+        for (c, &field) in Component::P.fields().iter().enumerate() {
+            for (p, w) in self.field_weights(field, point) {
+                let k = p / plane - hz;
+                let w = w * (1.0 / (3.0 * volume * self.cell_share(Field::Sxx, k)));
+                match nodes.iter_mut().find(|(q, _, _)| *q == p) {
+                    Some((_, _, ws)) => ws[c] = w,
+                    None => {
+                        let (i, j) = (p % sy - hx, (p % plane) / sy - hy);
+                        let mut ws = [0.0; 3];
+                        ws[c] = w;
+                        nodes.push((p, g.interior_idx(i, j, k), ws));
+                    }
+                }
+            }
+        }
+        StrainOp { nodes }
+    }
+
+    /// Adds `value` times `op`'s strains to an adjoint run in a medium that attenuates, as
+    /// if the last stress update's strain rates had held them: the stresses gain what each
+    /// relaxation makes of a strain at once, (1 + k(s) + Σ a(s)) times its modulus, each
+    /// mechanism's memory a(s) times it, so that the steps to come relax it, and `kept`, if
+    /// any, what the update would have kept of it. On a free surface εzz is not `op`'s but
+    /// the one that leaves σzz as it is, as in the update.
+    ///
+    /// A pressure residual enters so. As a stress alone ([`Solver::adjoint_op`]), it would
+    /// act as an unrelaxed modulus's and miss the transpose of the forward run by what the
+    /// mechanisms relax (3e-4 to 3e-3 in the dot-product test).
+    pub(crate) fn add_strain(&mut self, op: &StrainOp, value: f32, mut kept: Option<&mut Relaxed>) {
+        let g = self.grid;
+        let plane = g.plane_len();
+        for &(p, at, w) in &op.nodes {
+            let surface = self.free_surface && p / plane == g.halos()[2];
+            let at_once = self.at_once(p);
+            let x = [w[0] * value, w[1] * value, w[2] * value];
+            let zz = if surface {
+                at_once.held(0.0, x[0] + x[1])
+            } else {
+                x[2]
+            };
+            self.take_strain(
+                p,
+                at,
+                [x[0], x[1], zz],
+                surface,
+                &at_once,
+                kept.as_deref_mut(),
+            );
+        }
+    }
+
+    /// On a free surface in a medium that attenuates, takes up what σzz there would have
+    /// gained, `pull` (a value a node of the surface's plane), as the stress update's
+    /// condition takes up its own: by the ∂z vz that cancels it through the relaxations,
+    /// which changes σxx, σyy and the mechanisms' memory and leaves σzz as it is. `kept`, if
+    /// any, gains what the update would have kept of that strain, and `noted` the strain.
+    ///
+    /// A run scattered by a change of the model enters so on the surface
+    /// (crate::born::MaterialChange): the change's share of σzz can't stand there, and what
+    /// gives way is the strain the surface is free to take.
+    pub(crate) fn hold_surface(
+        &mut self,
+        pull: &[f32],
+        mut kept: Option<&mut Relaxed>,
+        mut noted: Option<&mut [f32]>,
+    ) {
+        assert!(self.free_surface, "only a free surface gives way");
+        let g = self.grid;
+        let [nx, ny, _] = g.n;
+        assert_eq!(pull.len(), nx * ny, "a value a surface node");
+        for j in 0..ny {
+            for i in 0..nx {
+                let (p, at) = (g.idx(i, j, 0), g.interior_idx(i, j, 0));
+                let pull = pull[j * nx + i];
+                if pull == 0.0 {
+                    continue;
+                }
+                let at_once = self.at_once(p);
+                let zz = at_once.held(pull, 0.0);
+                self.take_strain(p, at, [0.0, 0.0, zz], true, &at_once, kept.as_deref_mut());
+                if let Some(noted) = noted.as_deref_mut() {
+                    noted[j * nx + i] += zz;
+                }
+            }
+        }
+    }
+
+    /// What the relaxations at the padded node `p` make of a strain at once.
+    fn at_once(&self, p: usize) -> AtOnce {
+        let m = &self.material;
+        let relaxation = m
+            .relaxation
+            .as_ref()
+            .expect("a strain enters a medium that attenuates");
+        let step = &relaxation.stepping;
+        let cubic = Stepping::cubic;
+        let slope = |c: &[f32; TERMS], s: f32| (3.0 * c[2] * s + 2.0 * c[1]) * s + c[0];
+        let (sb, ss) = (relaxation.bulk[p], relaxation.shear[p]);
+        let two_mu = m.l2m[p] - m.lam[p];
+        let kappa = two_mu * THIRD + m.lam[p];
+        let (mut of_bulk, mut of_shear) = (1.0 + cubic(&step.k, sb), 1.0 + cubic(&step.k, ss));
+        let (mut lost_bulk, mut lost_shear) = (slope(&step.k, sb), slope(&step.k, ss));
+        for a in &step.a {
+            let (ab, a_s) = (cubic(a, sb), cubic(a, ss));
+            of_bulk += ab;
+            of_shear += a_s;
+            if ab != 0.0 {
+                lost_bulk += slope(a, sb);
+            }
+            if a_s != 0.0 {
+                lost_shear += slope(a, ss);
+            }
+        }
+        AtOnce {
+            kappa,
+            two_mu,
+            of_bulk,
+            of_shear,
+            lost_bulk,
+            lost_shear,
+        }
+    }
+
+    /// Takes the strains `x` (εxx, εyy, εzz) at the padded node `p`, `at` among the interior
+    /// nodes, through the relaxations at once ([`Solver::add_strain`]); on the free
+    /// surface (`surface`) σzz is left as it is.
+    fn take_strain(
+        &mut self,
+        p: usize,
+        at: usize,
+        x: [f32; 3],
+        surface: bool,
+        at_once: &AtOnce,
+        kept: Option<&mut Relaxed>,
+    ) {
+        let len = self.grid.interior_len();
+        let relaxation = self
+            .material
+            .relaxation
+            .as_ref()
+            .expect("a strain enters a medium that attenuates");
+        let step = &relaxation.stepping;
+        let cubic = Stepping::cubic;
+        let (sb, ss) = (relaxation.bulk[p], relaxation.shear[p]);
+        let &AtOnce {
+            kappa,
+            two_mu,
+            of_bulk,
+            of_shear,
+            lost_bulk,
+            lost_shear,
+        } = at_once;
+        let theta = (x[0] + x[1]) + x[2];
+        let third = theta * THIRD;
+        let (dx, dy) = (x[0] - third, x[1] - third);
+        for (l, a) in step.a.iter().enumerate() {
+            let (ab, a_s) = (cubic(a, sb), cubic(a, ss));
+            self.psi_q[0][l * len + at] += ab * theta;
+            self.psi_q[1][l * len + at] += a_s * dx;
+            self.psi_q[2][l * len + at] += a_s * dy;
+        }
+        let (rt, rx, ry) = (of_bulk * theta, of_shear * dx, of_shear * dy);
+        let pressure = kappa * rt;
+        let f = &mut self.fields;
+        f.sxx[p] += two_mu * rx + pressure;
+        f.syy[p] += two_mu * ry + pressure;
+        if !surface {
+            f.szz[p] += pressure - two_mu * (rx + ry);
+        }
+        if let Some(kept) = kept {
+            kept.strain[0][p] += rt;
+            kept.strain[1][p] += rx;
+            kept.strain[2][p] += ry;
+            kept.loss[0][p] += lost_bulk * theta;
+            kept.loss[1][p] += lost_shear * dx;
+            kept.loss[2][p] += lost_shear * dy;
+        }
+    }
+
     /// A component's value at a point (a node, or grid coordinates) now.
     pub fn sample(&self, c: Component, point: impl AsPoint) -> f32 {
         self.receiver_op(c, point).sample(&self.fields)
@@ -1515,6 +1831,39 @@ impl Solver {
             })
             .fold(0.0, f32::max)
     }
+}
+
+/// What the relaxations at a node make of a strain at once ([`Solver::add_strain`]): the
+/// unrelaxed bulk modulus and twice the shear modulus (times dt), what each one's relaxation
+/// makes of a unit strain, 1 + k(s) + Σ a(s), and that's derivative with respect to 1/Q.
+struct AtOnce {
+    kappa: f32,
+    two_mu: f32,
+    of_bulk: f32,
+    of_shear: f32,
+    lost_bulk: f32,
+    lost_shear: f32,
+}
+
+impl AtOnce {
+    /// The εzz a free surface takes so that σzz stays as it is, for strains across it whose
+    /// sum is `across` and a change `pull` that σzz would have gained besides.
+    fn held(&self, pull: f32, across: f32) -> f32 {
+        let (stiff, rigid) = (self.kappa * self.of_bulk, self.two_mu * self.of_shear);
+        let pull = (stiff - rigid * THIRD) * across + pull;
+        let hold = stiff + 2.0 * THIRD * rigid;
+        if hold > 0.0 { -pull / hold } else { 0.0 }
+    }
+}
+
+/// How a pressure residual enters an adjoint run in a medium that attenuates
+/// ([`Solver::adjoint_strain_op`], [`Solver::add_strain`]): a change of the normal strains at
+/// the nodes its receiver reads, which the relaxations then take as they take a strain rate.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct StrainOp {
+    /// Each node's padded index, its index in an interior-only array, and the change of
+    /// εxx, εyy and εzz there for a unit residual.
+    pub nodes: Vec<(usize, usize, [f32; 3])>,
 }
 
 /// A linear functional on the wavefield, Σ w · field[index]: how a receiver reads a point. Its
@@ -1941,6 +2290,12 @@ struct Outputs<'a, const N: usize> {
     /// The relaxation mechanisms' memory and how many mechanisms it holds, for a stress
     /// update in a medium that attenuates.
     relax: Option<([Shared<'a>; 6], usize)>,
+    /// What such an update keeps besides ([`Relaxed`]): its strain's six arrays, then its
+    /// loss's.
+    kept: Option<[Shared<'a>; 12]>,
+    /// Where such an update notes ∂z vz as the free surface fixes it: a value a node of the
+    /// surface's plane.
+    surface: Option<Shared<'a>>,
 }
 
 /// What a row of a block writes: its nodes in each output array, and the CPML memory for
@@ -1954,6 +2309,10 @@ struct RowOut<'a, const N: usize> {
     /// The relaxation mechanisms' memory for them: for each of the six strain rates, each
     /// mechanism's row; those past the last mechanism are empty.
     q: Option<[Memory<'a>; 6]>,
+    /// Their rows of what the update keeps ([`Relaxed`]): the strain's six, then the loss's.
+    kept: Option<[&'a mut [f32]; 12]>,
+    /// Their ∂z vz to note, on the plane of a free surface.
+    surface: Option<&'a mut [f32]>,
 }
 
 /// A row of each mechanism's memory for one strain rate.
@@ -1969,6 +2328,8 @@ impl<'a, const N: usize> Outputs<'a, N> {
                 .each_mut()
                 .map(|v| (!v.is_empty()).then(|| Shared::new(v))),
             relax: None,
+            kept: None,
+            surface: None,
         }
     }
 
@@ -1976,6 +2337,20 @@ impl<'a, const N: usize> Outputs<'a, N> {
     /// of every mechanism's values at the interior nodes, one mechanism after another.
     fn relaxing(mut self, psi: &'a mut [Vec<f32>; 6], count: usize) -> Self {
         self.relax = Some((psi.each_mut().map(|v| Shared::new(v)), count));
+        self
+    }
+
+    /// Keeping in `kept` what an adjoint run's gradient needs of the relaxations.
+    fn keeping(mut self, kept: &'a mut Relaxed) -> Self {
+        let Relaxed { strain, loss } = kept;
+        let mut arrays = strain.iter_mut().chain(loss).map(|v| Shared::new(v));
+        self.kept = Some(std::array::from_fn(|_| arrays.next().expect("twelve")));
+        self
+    }
+
+    /// Noting in `surface`, a value a node of a plane, ∂z vz as the free surface fixes it.
+    fn noting(mut self, surface: &'a mut [f32]) -> Self {
+        self.surface = Some(Shared::new(surface));
         self
     }
 
@@ -2030,7 +2405,25 @@ impl<'a, const N: usize> Outputs<'a, N> {
                 })
             })
         });
-        RowOut { out, x, y, z, q }
+        // SAFETY (both): the same nodes' values in other arrays, the caller's alone.
+        let kept = self
+            .kept
+            .as_ref()
+            .map(|arrays| arrays.each_ref().map(|a| unsafe { a.part(start, n) }));
+        let surface = self
+            .surface
+            .as_ref()
+            .filter(|_| k == 0)
+            .map(|a| unsafe { a.part(j * nx + i.start, n) });
+        RowOut {
+            out,
+            x,
+            y,
+            z,
+            q,
+            kept,
+            surface,
+        }
     }
 }
 
@@ -2325,7 +2718,8 @@ impl Update<6> for StressUpdate<'_> {
             };
             let stresses = [sxx, syy, szz, &mut sxy[..n], &mut sxz[..n], &mut syz[..n]];
             let d = [d0, d1, d2, d3, d4, d5, d6, d7, d8];
-            relaxation.update::<A>(stresses, d, moduli, r, memory, surface);
+            let noted = if surface { row.surface } else { None };
+            relaxation.update::<A>(stresses, d, moduli, r, memory, surface, row.kept, noted);
             return;
         }
         let (d0, d1, d2) = (&d0[..n], &d1[..n], &d2[..n]);
@@ -2371,9 +2765,21 @@ fn cubic<A: Arithmetic>(c: &[f32; TERMS], s: f32) -> f32 {
     A::product_plus(A::product_plus(c[2], s, c[1]), s, c[0]) * s
 }
 
+/// The derivative of [`cubic`] with respect to s: c₀ + 2c₁s + 3c₂s².
+#[inline(always)]
+fn slope<A: Arithmetic>(c: &[f32; TERMS], s: f32) -> f32 {
+    A::product_plus(A::product_plus(3.0 * c[2], s, 2.0 * c[1]), s, c[0])
+}
+
 /// A strain rate `e` through the relaxation of a modulus whose 1/Q is `s`, along a row: each
 /// mechanism's memory ψ ← b ψ + a(s) e, as the absorbing layers' (`cpml::update`), and into
-/// `out` what the modulus then multiplies, e + k(s) e + Σ ψ.
+/// `out` what the modulus then multiplies, R(e) = e + k(s) e + Σ ψ.
+///
+/// `keep`, if any, is a row of each of [`Relaxed`]'s sums: the first gains R(e), the second
+/// its derivative with respect to s, k′(s) e + Σ (a′(s)/a(s)) ψ, a mechanism's memory being
+/// a(s) times what a unit coefficient would have left. Where a(s) is zero (a modulus that
+/// loses nothing) the memory's share is left out: the derivative is then only wanted times
+/// the change of s, which is zero where every s around is.
 #[inline(always)]
 fn relax<A: Arithmetic>(
     out: &mut [f32],
@@ -2381,18 +2787,43 @@ fn relax<A: Arithmetic>(
     s: &[f32],
     memory: &mut Memory<'_>,
     step: &Stepping,
+    keep: Option<(&mut [f32], &mut [f32])>,
 ) {
     let n = out.len();
     let (e, s) = (&e[..n], &s[..n]);
     for i in 0..n {
         out[i] = A::product_plus(cubic::<A>(&step.k, s[i]), e[i], e[i]);
     }
+    let Some((sum, loss)) = keep else {
+        for ((psi, &b), a) in memory.iter_mut().zip(&step.b).zip(&step.a) {
+            let psi = &mut psi[..n];
+            for i in 0..n {
+                psi[i] = A::product_plus(b, psi[i], cubic::<A>(a, s[i]) * e[i]);
+                out[i] += psi[i];
+            }
+        }
+        return;
+    };
+    let (sum, loss) = (&mut sum[..n], &mut loss[..n]);
+    for i in 0..n {
+        loss[i] = A::product_plus(slope::<A>(&step.k, s[i]), e[i], loss[i]);
+    }
     for ((psi, &b), a) in memory.iter_mut().zip(&step.b).zip(&step.a) {
         let psi = &mut psi[..n];
         for i in 0..n {
-            psi[i] = A::product_plus(b, psi[i], cubic::<A>(a, s[i]) * e[i]);
+            let weight = cubic::<A>(a, s[i]);
+            psi[i] = A::product_plus(b, psi[i], weight * e[i]);
             out[i] += psi[i];
+            let gain = if weight != 0.0 {
+                slope::<A>(a, s[i]) / weight
+            } else {
+                0.0
+            };
+            loss[i] = A::product_plus(gain, psi[i], loss[i]);
         }
+    }
+    for i in 0..n {
+        sum[i] += out[i];
     }
 }
 
@@ -2411,7 +2842,12 @@ impl Relaxation {
     /// On a free surface σzz stays zero, which fixes ∂z vz there: with the memory as it
     /// stands, the one value that makes this step's change of σzz nothing. Without loss it
     /// is the elastic −λ/(λ+2μ) (∂x vx + ∂y vy).
+    ///
+    /// `kept`, if any, are the rows of what an adjoint run keeps for the gradient
+    /// ([`Relaxed`]: the strain's six, then the loss's), and `noted` a row to take ∂z vz as
+    /// a free surface fixes it.
     #[inline(always)]
+    #[allow(clippy::too_many_arguments)]
     fn update<A: Arithmetic>(
         &self,
         stresses: [&mut [f32]; 6],
@@ -2420,23 +2856,37 @@ impl Relaxation {
         r: usize,
         memory: [Memory<'_>; 6],
         surface: bool,
+        kept: Option<[&mut [f32]; 12]>,
+        noted: Option<&mut [f32]>,
     ) {
         let [sxx, syy, szz, sxy, sxz, syz] = stresses;
         let [d0, d1, d2, d3, d4, d5, d6, d7, d8] = d;
         let [mut qt, mut qx, mut qy, mut qxy, mut qxz, mut qyz] = memory;
         let n = sxx.len();
         let step = &self.stepping;
+        // Each strain rate's row of the sum and of the loss, if they are kept.
+        let [kt, kx, ky, kxy, kxz, kyz] = match kept {
+            Some([s0, s1, s2, s3, s4, s5, l0, l1, l2, l3, l4, l5]) => [
+                Some((s0, l0)),
+                Some((s1, l1)),
+                Some((s2, l2)),
+                Some((s3, l3)),
+                Some((s4, l4)),
+                Some((s5, l5)),
+            ],
+            None => [None, None, None, None, None, None],
+        };
         // The shear stresses first: their rows are then free for the normal ones'.
-        for (stress, modulus, loss, memory, (x, y)) in [
-            (sxy, m.mxy, &self.sxy, &mut qxy, (&mut *d3, &mut *d4)),
-            (sxz, m.mxz, &self.sxz, &mut qxz, (&mut *d5, &mut *d6)),
-            (syz, m.myz, &self.syz, &mut qyz, (&mut *d7, &mut *d8)),
+        for (stress, modulus, loss, memory, (x, y), keep) in [
+            (sxy, m.mxy, &self.sxy, &mut qxy, (&mut *d3, &mut *d4), kxy),
+            (sxz, m.mxz, &self.sxz, &mut qxz, (&mut *d5, &mut *d6), kxz),
+            (syz, m.myz, &self.syz, &mut qyz, (&mut *d7, &mut *d8), kyz),
         ] {
             let (x, y) = (&mut x[..n], &mut y[..n]);
             for i in 0..n {
                 x[i] += y[i];
             }
-            relax::<A>(y, x, &loss[r..r + n], memory, step);
+            relax::<A>(y, x, &loss[r..r + n], memory, step, keep);
             for i in 0..n {
                 stress[i] = A::product_plus(modulus[i], y[i], stress[i]);
             }
@@ -2465,6 +2915,9 @@ impl Relaxation {
                 let hold = stiff + 2.0 * THIRD * rigid;
                 d2[i] = if hold > 0.0 { -pull / hold } else { 0.0 };
             }
+            if let Some(noted) = noted {
+                noted[..n].copy_from_slice(d2);
+            }
         }
         let theta = &mut d3[..n];
         for i in 0..n {
@@ -2474,9 +2927,9 @@ impl Relaxation {
             d1[i] -= third;
         }
         let (of_theta, of_xx, of_yy) = (&mut d4[..n], &mut d5[..n], &mut d6[..n]);
-        relax::<A>(of_theta, theta, bulk, &mut qt, step);
-        relax::<A>(of_xx, d0, shear, &mut qx, step);
-        relax::<A>(of_yy, d1, shear, &mut qy, step);
+        relax::<A>(of_theta, theta, bulk, &mut qt, step, kt);
+        relax::<A>(of_xx, d0, shear, &mut qx, step, kx);
+        relax::<A>(of_yy, d1, shear, &mut qy, step, ky);
         for i in 0..n {
             let two_mu = m.l2m[i] - m.lam[i];
             let kappa = A::product_plus(two_mu, THIRD, m.lam[i]);

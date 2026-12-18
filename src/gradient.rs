@@ -21,9 +21,32 @@
 //! The adjoint strain is summed rather than recovered from the adjoint stress as M⁻¹ σ̃: M is
 //! singular in fluids, and inverting it would cancel digits where μ ≪ λ.
 //!
+//! In a medium that attenuates (crate::attenuation) the stress update is σ⁽ⁿ⁺¹⁾ - σ⁽ⁿ⁾ =
+//! M_U (R e)⁽ⁿ⁺½⁾, where R passes the strain rates through the mechanisms (bulk and shear
+//! apart) and M_U are the unrelaxed moduli. R commutes with its modulus and its transpose is
+//! itself run backwards in time, so the adjoint run is still the forward step, its own
+//! mechanisms starting at rest, and the filter can sit on either side of the correlation.
+//! Here it sits on the adjoint's: the adjoint run keeps what its relaxations make of its
+//! strain rates ([`Relaxed`]), summed, and
+//!
+//! ∂χ/∂M_U = -Σₙ W (R̃ε̃)⁽ⁿ⁺¹⁾ ⊗ e⁽ⁿ⁺½⁾,
+//!
+//! with the forward run's plain strain rates, so the forward run's memory is never needed
+//! backwards. The relaxations depend on 1/Q of each modulus where it acts, and those follow
+//! the model's speeds even with Qp and Qs held: the bulk modulus's 1/Q is fixed by Qp, Qs
+//! and both speeds, and between nodes the shear modulus's is a mean weighted by compliance.
+//! So the run also sums the derivative of R̃ε̃ with respect to 1/Q against the same strain
+//! rates (`Losses`), and the chain rule (`relaxed_to_nodes`) goes from the unrelaxed
+//! moduli and the 1/Q to ρ, λ and μ at the reference frequency, the model's own
+//! (crate::attenuation::Mechanisms::sensitivity). Left out, those terms cost up to 1.4% of
+//! the gradient in the tests. On a free surface ∂z vz is what the stress update's condition
+//! made of the relaxed strains, so each replayed step notes it there.
+//!
 //! The forward wavefield is needed backwards in time. Here it is recomputed from checkpoints
 //! of the solver's state, which replays it exactly; reconstructing it from saved boundary
-//! values instead (Dussaud et al. 2008) is cheaper and adds an error of its own.
+//! values instead (Dussaud et al. 2008) is cheaper and adds an error of its own. A step in a
+//! medium that attenuates can't be taken back (what a mechanism forgot would have to grow
+//! again), so there the checkpoints, which hold the mechanisms' memory, are the only way.
 //!
 //! Inside the absorbing layers the strain rates leave out the CPML, and neither the layers
 //! nor the sponge are self-adjoint, so the gradient there is only approximate. Just outside
@@ -40,7 +63,7 @@ use crate::grid::Grid;
 use crate::model::Model;
 use crate::receiver::{Component, Receivers};
 use crate::simulation::Simulation;
-use crate::solver::{Band, Field, Solver, State};
+use crate::solver::{Band, Field, Relaxed, Solver, State};
 use crate::surface::Surface;
 
 /// ½ Σ_c w_c Σ (d - d_obs)² over every recorded sample, and its derivative with respect to
@@ -236,16 +259,34 @@ pub fn reconstruction_segment(
 
 /// Steps between checkpoints: `requested`, or by default ⌈√(3N)⌉, which about minimises the
 /// memory of ⌈N/k⌉ checkpoints of nine arrays and a replayed segment of k + 1 velocity triples.
-pub fn checkpoint_interval(steps: usize, requested: Option<usize>) -> usize {
+/// In a medium that attenuates a checkpoint holds six arrays more for each of its
+/// `mechanisms` (their memory), so the default is ⌈√((3 + 2 `mechanisms`)N)⌉: with three, 1.73
+/// times as far apart, for 13% less memory than at ⌈√(3N)⌉.
+pub fn checkpoint_interval(steps: usize, requested: Option<usize>, mechanisms: usize) -> usize {
     requested
-        .unwrap_or_else(|| (3.0 * steps as f64).sqrt().ceil() as usize)
+        .unwrap_or_else(|| {
+            let arrays = (3 + 2 * mechanisms) as f64;
+            (arrays * steps as f64).sqrt().ceil() as usize
+        })
         .clamp(1, steps.max(1))
 }
 
 /// The correlations summed over the run, on the padded grid, per position: the density
 /// terms Σ ṽ Δv for vx, vy, vz, then the stiffness terms for l2m and lam (on the free surface
 /// the plane-stress a and b instead) and for mxy, mxz, myz, already weighted by -W.
+///
+/// In a medium that attenuates the fourth and fifth are for twice the unrelaxed shear modulus
+/// and for the unrelaxed bulk modulus, as the relaxations take the normal strains apart, on
+/// the free surface too ([`correlate_relaxed`]).
 pub(crate) type Sums = Vec<[f64; 8]>;
+
+/// In a medium that attenuates, the correlations for 1/Q of each modulus where it acts, on
+/// the padded grid: of the bulk and the shear modulus at the nodes, then of the shear modulus
+/// at the σxy, σxz and σyz positions, already weighted by -W, each still to be multiplied by
+/// its modulus. With Q known they are what the misfit owes to those 1/Q following the
+/// model's speeds: the bulk modulus's wherever P and S waves lose differently, and the shear
+/// positions' wherever their four nodes do.
+pub(crate) type Losses = Vec<[f64; 5]>;
 
 /// Runs `sim` (fresh, at step 0) forward, recording its receivers and keeping a checkpoint
 /// every `checkpoint_every` steps (by default [`checkpoint_interval`]'s); hands the
@@ -284,13 +325,15 @@ pub fn gradient_with(
     adjoint_source: impl FnOnce(&Receivers) -> Result<(f64, Vec<Vec<f32>>)>,
     strategy: Strategy,
 ) -> Result<Run> {
-    sim.solver.refuse_attenuation("a gradient")?;
     match strategy {
         Strategy::Checkpoints { every } => {
-            let every = checkpoint_interval(sim.steps, every);
+            let every = checkpoint_interval(sim.steps, every, sim.solver.mechanisms());
             Ok(replay(sim, adjoint_source, every, &[])?.run)
         }
         Strategy::Reconstruct { .. } | Strategy::Surface { .. } => {
+            if sim.solver.relaxation().is_some() {
+                return Err(crate::attenuation::not_rebuilt());
+            }
             rebuild(sim, adjoint_source, strategy)
         }
     }
@@ -321,10 +364,30 @@ pub(crate) struct Replayed {
     pub(crate) run: Run,
     /// The correlations' sums the gradient came from.
     pub(crate) sums: Sums,
+    /// Those for 1/Q in a medium that attenuates, else empty.
+    pub(crate) losses: Losses,
     /// Per step and position asked for: the forward velocities' change over the step and
     /// its strain rates, and the adjoint velocities and strain that the step's correlations
-    /// read (`Correlate::keep`).
+    /// read (`Correlate::keep`). In a medium that attenuates the forward strain rates are
+    /// what the step's relaxations made of them (the dilatation's, the xx and yy deviators',
+    /// the three shears'), which is what a Born run scatters there.
     pub(crate) kept: [Vec<[f32; 9]>; 2],
+    /// In a medium that attenuates, what is kept besides ([`Lossy`]).
+    pub(crate) lossy: Option<Lossy>,
+}
+
+/// What a gradient run in a medium that attenuates keeps at the positions asked for besides
+/// [`Replayed::kept`], for the Hessian between nodes ([`crate::hessian::hessian_block`]).
+pub(crate) struct Lossy {
+    /// Per step and position, the derivative with respect to 1/Q of what the forward step's
+    /// relaxations made of its strain rates, and of what the adjoint run's had made of its
+    /// strain when the step's correlations read it: the dilatation's and the three shears',
+    /// whose moduli's 1/Q follow the model.
+    pub(crate) kept: [Vec<[f32; 4]>; 2],
+    /// Per position, the forward strain rates summed against the second derivative of the
+    /// adjoint strain's relaxations with respect to 1/Q, as the sums for 1/Q hold them
+    /// against the first: what those sums gain for a change of 1/Q, per unit of it.
+    pub(crate) curved: Vec<[f64; 4]>,
 }
 
 /// [`gradient`] on the CPU with a checkpoint every `every` steps, keeping the values at the
@@ -344,9 +407,16 @@ pub(crate) fn replay(
     // the two strains, the values kept and the checkpoints.
     let held = checkpoints.iter().map(State::memory_bytes).sum::<usize>();
     let fixed = sim.memory_bytes() + c.memory_bytes() + held;
+    // Where values are kept in a medium that attenuates, the forward steps replayed keep
+    // what their relaxations make, a step at a time.
+    let relaxed = (c.kept.is_some() && sim.solver.relaxation().is_some())
+        .then(|| Relaxed::zeros(sim.solver.grid().padded_len()));
+    let fixed = fixed + relaxed.as_ref().map_or(0, Relaxed::memory_bytes);
     let mut segments = Segments {
         c,
         segment: Vec::with_capacity(every + 1),
+        surface: Vec::new(),
+        relaxed,
         fixed,
         peak: 0,
     };
@@ -354,16 +424,26 @@ pub(crate) fn replay(
     let Segments { c, peak, .. } = segments;
     // The gradient's own arrays mustn't come on top of the rest.
     drop(checkpoints);
-    let (sums, illumination, kept) = c.finish();
+    let (sums, losses, illumination, kept, lossy) = c.finish();
+    let gradient = match sim.solver.relaxation() {
+        Some(_) => relaxed_to_nodes(&sim.solver, &sums, &losses),
+        None => to_nodes(&sim.solver, &sums),
+    };
     let run = Run {
-        gradient: to_nodes(&sim.solver, &sums),
+        gradient,
         misfit,
         checkpoint_every: every,
         memory_bytes: peak,
         illumination,
         strategy: Strategy::Checkpoints { every: Some(every) },
     };
-    Ok(Replayed { run, sums, kept })
+    Ok(Replayed {
+        run,
+        sums,
+        losses,
+        kept,
+        lossy,
+    })
 }
 
 /// The forward run of a gradient on the CPU: the simulation's own.
@@ -392,6 +472,14 @@ struct Segments {
     c: Correlator,
     /// The velocities before the segment's first step, then after each of its steps.
     segment: Vec<[Vec<f32>; 3]>,
+    /// In a medium that attenuates under a free surface, ∂z vz on the surface as each of
+    /// the segment's steps fixed it, a plane beside each entry of `segment` (the first
+    /// empty): the velocities alone don't give it.
+    surface: Vec<Vec<f32>>,
+    /// In a medium that attenuates, where values are kept at positions: what the forward
+    /// step being replayed makes of its strain rates through its relaxations, of that step
+    /// alone ([`Simulation::step_keeping`]).
+    relaxed: Option<Relaxed>,
     /// Bytes held besides the segment.
     fixed: usize,
     /// The most bytes held at once.
@@ -406,19 +494,40 @@ impl crate::replay::Back for Segments {
         sim.solver.restore(checkpoint);
         self.segment.clear();
         self.segment.push(velocities(&sim.solver));
+        self.surface.clear();
+        self.surface.push(Vec::new());
         Ok(())
     }
 
     fn replay(&mut self, sim: &mut Simulation, slot: usize) -> Result<()> {
         debug_assert_eq!(slot, self.segment.len());
-        sim.step();
+        let plane = self.c.surface.len();
+        if let Some(relaxed) = &mut self.relaxed {
+            // The same step, bit for bit, keeping what a Born run scatters at the positions.
+            let n = sim.solver.step;
+            let mut noted = (plane > 0).then(|| vec![0.0f32; plane]);
+            relaxed.clear();
+            sim.step_keeping(relaxed, noted.as_deref_mut());
+            self.surface.extend(noted);
+            self.c.keep_forward(n, relaxed);
+        } else if plane > 0 {
+            let mut noted = vec![0.0f32; plane];
+            sim.step_noting(&mut noted);
+            self.surface.push(noted);
+        } else {
+            sim.step();
+        }
         self.segment.push(velocities(&sim.solver));
         let len = sim.solver.grid().padded_len();
-        self.peak = self.peak.max(self.fixed + 4 * 3 * len * self.segment.len());
+        let held = 4 * (3 * len * self.segment.len() + plane * (self.segment.len() - 1));
+        self.peak = self.peak.max(self.fixed + held);
         Ok(())
     }
 
     fn step_back(&mut self, sim: &Simulation, n: usize, before: usize) -> Result<()> {
+        if !self.c.surface.is_empty() {
+            self.c.surface.copy_from_slice(&self.surface[before + 1]);
+        }
         let [before, after] =
             [before, before + 1].map(|i| self.segment[i].each_ref().map(Vec::as_slice));
         crate::replay::gradient_step(&mut self.c, &sim.solver, n, before, after)
@@ -577,7 +686,7 @@ fn rebuild(
 
     // The gradient's own arrays mustn't come on top of the rest.
     drop((checkpoints, records, after));
-    let (sums, illumination, _) = c.finish();
+    let (sums, _, illumination, _, _) = c.finish();
     Ok(Run {
         gradient: to_nodes(&sim.solver, &sums),
         misfit,
@@ -593,9 +702,17 @@ struct Correlator {
     adjoint: Adjoint,
     pressure: PressureResiduals,
     sums: Sums,
+    /// The sums for 1/Q in a medium that attenuates, else empty.
+    losses: Losses,
     illumination: Vec<f64>,
     strain: [Vec<f32>; 6],
+    /// The adjoint strain; empty in a medium that attenuates, where the adjoint run keeps
+    /// it as its relaxations leave it ([`Adjoint::relaxed`]).
     adjoint_strain: [Vec<f32>; 6],
+    /// In a medium that attenuates under a free surface, ∂z vz on the surface as the forward
+    /// step being correlated fixed it (the way back sets it before each step), a value a
+    /// node of the plane; else empty.
+    surface: Vec<f32>,
     /// The values kept at a few positions, if any are asked for.
     kept: Option<Kept>,
 }
@@ -605,51 +722,162 @@ struct Kept {
     points: Vec<usize>,
     forward: Vec<[f32; 9]>,
     adjoint: Vec<[f32; 9]>,
+    /// In a medium that attenuates, what is kept besides.
+    lossy: Option<KeptLossy>,
+}
+
+/// What [`Kept`] holds besides in a medium that attenuates ([`Lossy`]), and what it takes to
+/// sum the forward strain rates against the second derivative of the adjoint strain's
+/// relaxations with respect to 1/Q.
+struct KeptLossy {
+    /// The positions among the interior nodes, where the mechanisms' memory is.
+    at: Vec<usize>,
+    forward: Vec<[f32; 4]>,
+    adjoint: Vec<[f32; 4]>,
+    /// Per position, that second derivative of the adjoint strain so far, as the adjoint run
+    /// keeps the strain itself and the first ([`Relaxed`]); and the strain as the step's
+    /// correlations read it, to tell what the stress update then adds.
+    curving: Vec<[f32; 4]>,
+    ahead: Vec<[f32; 4]>,
+    curved: Vec<[f64; 4]>,
+}
+
+/// The four strains whose moduli's 1/Q follow the model, among [`Relaxed`]'s six: the
+/// dilatation and the three shears.
+pub(crate) const LOSSY: [usize; 4] = [0, 3, 4, 5];
+
+/// What the second derivative with respect to 1/Q of the relaxation of `adjoint`'s strain
+/// `c` (of [`Relaxed`]'s six) makes of its last step's strain rate at the padded position
+/// `p`, `at` among the interior nodes: `relaxed` is what the relaxation itself made of it.
+pub(crate) fn curved_loss_at(adjoint: &Solver, c: usize, p: usize, at: usize, relaxed: f32) -> f32 {
+    let relaxation = adjoint.relaxation().expect("a medium that attenuates");
+    let s = match c {
+        0 => &relaxation.bulk,
+        1 | 2 => &relaxation.shear,
+        3 => &relaxation.sxy,
+        4 => &relaxation.sxz,
+        _ => &relaxation.syz,
+    };
+    let len = adjoint.grid().interior_len();
+    let memory = &adjoint.relaxing()[c];
+    crate::born::curved_loss(&relaxation.stepping, memory, len, at, s[p], relaxed)
 }
 
 impl Correlator {
     fn new(sim: &Simulation, residuals: Vec<Vec<f32>>, steps: usize) -> Result<Self> {
         let pressure = PressureResiduals::new(sim, &residuals);
-        let adjoint = Adjoint::new(sim, residuals)?;
         let g = sim.solver.grid();
         let len = g.padded_len();
-        let mut adjoint_strain = std::array::from_fn::<_, 6, _>(|_| vec![0.0f32; len]);
-        pressure.add(&mut adjoint_strain, steps);
+        // In a medium that attenuates the adjoint run keeps its strain itself, the pressure
+        // residuals' share with it, from its start.
+        let relaxes = sim.solver.relaxation().is_some();
+        let (adjoint, adjoint_strain) = if relaxes {
+            let none = std::array::from_fn::<_, 6, _>(|_| Vec::new());
+            (Adjoint::keeping(sim, residuals)?, none)
+        } else {
+            let mut strain = std::array::from_fn::<_, 6, _>(|_| vec![0.0f32; len]);
+            pressure.add(&mut strain, steps);
+            (Adjoint::new(sim, residuals)?, strain)
+        };
+        let surface = relaxes && sim.solver.free_surface();
         Ok(Self {
             adjoint,
             pressure,
             sums: vec![[0.0; 8]; len],
+            losses: vec![[0.0; 5]; if relaxes { len } else { 0 }],
             illumination: vec![0.0f64; g.interior_len()],
             strain: std::array::from_fn::<_, 6, _>(|_| vec![0.0f32; len]),
             adjoint_strain,
+            surface: vec![0.0f32; if surface { g.n[0] * g.n[1] } else { 0 }],
             kept: None,
         })
     }
 
     /// Keeps the values at the padded positions `points` for each of `steps` steps.
     fn keep_at(&mut self, points: &[usize], steps: usize) {
-        if !points.is_empty() {
-            self.kept = Some(Kept {
-                points: points.to_vec(),
-                forward: vec![[0.0f32; 9]; steps * points.len()],
-                adjoint: vec![[0.0f32; 9]; steps * points.len()],
-            });
+        if points.is_empty() {
+            return;
+        }
+        let np = points.len();
+        let lossy = self.adjoint.relaxed.as_ref().map(|relaxed| {
+            let adjoint = &self.adjoint.solver;
+            let g = adjoint.grid();
+            let [hx, hy, hz] = g.halos();
+            let [_, sy, sz] = g.strides();
+            let at: Vec<usize> = points
+                .iter()
+                .map(|&p| g.interior_idx(p % sy - hx, (p % sz) / sy - hy, p / sz - hz))
+                .collect();
+            // What the run's start, the last pressure residuals, left of it.
+            let curving = points
+                .iter()
+                .zip(&at)
+                .map(|(&p, &at)| {
+                    LOSSY.map(|c| curved_loss_at(adjoint, c, p, at, relaxed.strain[c][p]))
+                })
+                .collect();
+            KeptLossy {
+                at,
+                forward: vec![[0.0f32; 4]; steps * np],
+                adjoint: vec![[0.0f32; 4]; steps * np],
+                curving,
+                ahead: vec![[0.0f32; 4]; np],
+                curved: vec![[0.0f64; 4]; np],
+            }
+        });
+        self.kept = Some(Kept {
+            points: points.to_vec(),
+            forward: vec![[0.0f32; 9]; steps * np],
+            adjoint: vec![[0.0f32; 9]; steps * np],
+            lossy,
+        });
+    }
+
+    /// In a medium that attenuates, keeps at the positions what forward step `n`'s
+    /// relaxations made of its strain rates, `relaxed` (of that step alone), and that's
+    /// derivative with respect to 1/Q: the forward values a Born run scatters there, in
+    /// the strain rates' place.
+    fn keep_forward(&mut self, n: usize, relaxed: &Relaxed) {
+        let Some(k) = &mut self.kept else {
+            return;
+        };
+        let lossy = k.lossy.as_mut().expect("a medium that attenuates");
+        let np = k.points.len();
+        let rows = k.forward[n * np..(n + 1) * np]
+            .iter_mut()
+            .zip(&mut lossy.forward[n * np..(n + 1) * np]);
+        for (&p, (f, lost)) in k.points.iter().zip(rows) {
+            for c in 0..6 {
+                f[3 + c] = relaxed.strain[c][p];
+            }
+            *lost = LOSSY.map(|c| relaxed.loss[c][p]);
         }
     }
 
     fn memory_bytes(&self) -> usize {
         let kept = self.kept.as_ref().map_or(0, |k| {
+            let lossy = k.lossy.as_ref().map_or(0, |l| {
+                std::mem::size_of_val(l.at.as_slice())
+                    + std::mem::size_of_val(l.forward.as_slice())
+                    + std::mem::size_of_val(l.adjoint.as_slice())
+                    + std::mem::size_of_val(l.curving.as_slice())
+                    + std::mem::size_of_val(l.ahead.as_slice())
+                    + std::mem::size_of_val(l.curved.as_slice())
+            });
             std::mem::size_of_val(k.forward.as_slice())
                 + std::mem::size_of_val(k.adjoint.as_slice())
+                + lossy
         });
         self.adjoint.memory_bytes()
             + self.pressure.memory_bytes()
             + std::mem::size_of_val(self.sums.as_slice())
+            + std::mem::size_of_val(self.losses.as_slice())
             + std::mem::size_of_val(self.illumination.as_slice())
             + 4 * self
                 .strain
                 .iter()
                 .chain(&self.adjoint_strain)
+                .chain([&self.surface])
                 .map(Vec::len)
                 .sum::<usize>()
             + kept
@@ -663,12 +891,20 @@ impl Correlator {
         Ok(())
     }
 
-    /// The sums, the illumination and the values kept, freeing the rest.
-    fn finish(self) -> (Sums, Vec<f64>, [Vec<[f32; 9]>; 2]) {
-        let kept = self
-            .kept
-            .map_or([Vec::new(), Vec::new()], |k| [k.forward, k.adjoint]);
-        (self.sums, self.illumination, kept)
+    /// The sums, those for 1/Q, the illumination and the values kept, freeing the rest.
+    #[allow(clippy::type_complexity)]
+    fn finish(self) -> (Sums, Losses, Vec<f64>, [Vec<[f32; 9]>; 2], Option<Lossy>) {
+        let (kept, lossy) = match self.kept {
+            Some(k) => (
+                [k.forward, k.adjoint],
+                k.lossy.map(|l| Lossy {
+                    kept: [l.forward, l.adjoint],
+                    curved: l.curved,
+                }),
+            ),
+            None => ([Vec::new(), Vec::new()], None),
+        };
+        (self.sums, self.losses, self.illumination, kept, lossy)
     }
 }
 
@@ -678,6 +914,15 @@ impl crate::replay::Correlate for Correlator {
 
     fn strain_rate(&mut self, forward: &Solver, after: [&[f32]; 3]) -> Result<()> {
         forward.strain_rate(after, &mut self.strain);
+        if !self.surface.is_empty() {
+            // ∂z vz as the forward step's free surface fixed it through its memory.
+            let g = forward.grid();
+            let nx = g.n[0];
+            for (j, noted) in self.surface.chunks(nx).enumerate() {
+                let row = g.idx(0, j, 0);
+                self.strain[2][row..row + nx].copy_from_slice(noted);
+            }
+        }
         Ok(())
     }
 
@@ -686,21 +931,67 @@ impl crate::replay::Correlate for Correlator {
         Ok(self.adjoint.forward_step())
     }
 
+    fn relaxes(&self) -> bool {
+        self.adjoint.relaxed.is_some()
+    }
+
+    fn adjoint_velocities(&mut self) -> Result<Option<usize>> {
+        let n = self.adjoint.pairing();
+        self.adjoint.step_velocity_adding(|_| {});
+        Ok(n)
+    }
+
+    fn adjoint_stresses(&mut self) -> Result<()> {
+        self.adjoint.step_stress_adding(|_| {});
+        // Where values are kept: the second derivative of what this step's relaxations
+        // made, from what the kept strain gained by it.
+        if let Some(Kept {
+            points,
+            lossy: Some(l),
+            ..
+        }) = &mut self.kept
+        {
+            let adjoint = &self.adjoint.solver;
+            let relaxed = self.adjoint.relaxed.as_ref().expect("kept");
+            let rows = l.curving.iter_mut().zip(&l.ahead);
+            for ((&p, &at), (curving, ahead)) in points.iter().zip(&l.at).zip(rows) {
+                for (i, c) in LOSSY.into_iter().enumerate() {
+                    let step = relaxed.strain[c][p] - ahead[i];
+                    curving[i] += curved_loss_at(adjoint, c, p, at, step);
+                }
+            }
+        }
+        Ok(())
+    }
+
     fn correlate(
         &mut self,
         forward: &Solver,
         before: [&[f32]; 3],
         after: [&[f32]; 3],
     ) -> Result<()> {
-        correlate(
-            forward,
-            &self.adjoint.solver,
-            &mut self.sums,
-            &mut self.illumination,
-            [&self.adjoint_strain, &self.strain],
-            before,
-            after,
-        );
+        match &self.adjoint.relaxed {
+            Some(relaxed) => correlate_relaxed(
+                forward,
+                &self.adjoint.solver,
+                &mut self.sums,
+                &mut self.losses,
+                &mut self.illumination,
+                relaxed,
+                &self.strain,
+                before,
+                after,
+            ),
+            None => correlate(
+                forward,
+                &self.adjoint.solver,
+                &mut self.sums,
+                &mut self.illumination,
+                [&self.adjoint_strain, &self.strain],
+                before,
+                after,
+            ),
+        }
         Ok(())
     }
 
@@ -709,7 +1000,12 @@ impl crate::replay::Correlate for Correlator {
             return Ok(());
         };
         let np = k.points.len();
-        let back = self.adjoint.solver.fields.velocities();
+        let adjoint = &self.adjoint.solver;
+        let back = adjoint.fields.velocities();
+        let adjoint_strain = match &self.adjoint.relaxed {
+            Some(relaxed) => &relaxed.strain,
+            None => &self.adjoint_strain,
+        };
         let rows = k.forward[n * np..(n + 1) * np]
             .iter_mut()
             .zip(&mut k.adjoint[n * np..(n + 1) * np]);
@@ -719,8 +1015,34 @@ impl crate::replay::Correlate for Correlator {
                 a[c] = back[c][p];
             }
             for c in 0..6 {
-                f[3 + c] = self.strain[c][p];
-                a[3 + c] = self.adjoint_strain[c][p];
+                // In a medium that attenuates the forward step kept its own as it was
+                // replayed ([`Correlator::keep_forward`]).
+                if k.lossy.is_none() {
+                    f[3 + c] = self.strain[c][p];
+                }
+                a[3 + c] = adjoint_strain[c][p];
+            }
+        }
+        let (Some(l), Some(relaxed)) = (&mut k.lossy, &self.adjoint.relaxed) else {
+            return Ok(());
+        };
+        let g = adjoint.grid();
+        let plane = g.plane_len();
+        let rows = (l.adjoint[n * np..(n + 1) * np].iter_mut())
+            .zip(&mut l.ahead)
+            .zip(l.curving.iter().zip(&mut l.curved));
+        for (&p, ((lost, ahead), (curving, curved))) in k.points.iter().zip(rows) {
+            *lost = LOSSY.map(|c| relaxed.loss[c][p]);
+            *ahead = LOSSY.map(|c| relaxed.strain[c][p]);
+            // As `correlate_relaxed` sums the forward strain rates against the relaxations'
+            // first derivative, against the second.
+            let k = p / plane - g.halos()[2];
+            let e = |c: usize| self.strain[c][p] as f64;
+            let theta = e(0) + e(1) + e(2);
+            curved[0] += -weight(adjoint, Field::Sxx, k) * curving[0] as f64 * theta;
+            let shears = [Field::Sxy, Field::Sxz, Field::Syz];
+            for (c, field) in shears.into_iter().enumerate() {
+                curved[1 + c] += -weight(adjoint, field, k) * curving[1 + c] as f64 * e(3 + c);
             }
         }
         Ok(())
@@ -845,7 +1167,7 @@ impl PressureResiduals {
 }
 
 /// The cell weight W of `field` on interior plane `k`.
-fn weight(s: &Solver, field: Field, k: usize) -> f64 {
+pub(crate) fn weight(s: &Solver, field: Field, k: usize) -> f64 {
     s.grid().cell_volume() * s.cell_share(field, k) as f64
 }
 
@@ -912,6 +1234,80 @@ pub(crate) fn correlate(
         });
 }
 
+/// [`correlate`] in a medium that attenuates, into `sums` (the correlations', then those for
+/// 1/Q): `relaxed` is what the adjoint run's relaxations have made of its strain, and its
+/// derivative with respect to each 1/Q, and `strain` the forward step's plain strain rates,
+/// ∂z vz on a free surface the one the step fixed there. The filter being on the adjoint
+/// side ([`Relaxed`]), a modulus's term is the two multiplied as without attenuation, but
+/// the normal strains come apart as the update takes them: the dilatations for the bulk
+/// modulus, Θ̃ θ, and the deviators for twice the shear modulus, X̃ exx + Ỹ eyy + Z̃ ezz
+/// with Z̃ = -(X̃ + Ỹ). The same on a free surface, where the strain each run's condition
+/// fixed stands for ∂z vz, so no plane-stress moduli are needed.
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn correlate_relaxed(
+    s: &Solver,
+    adjoint: &Solver,
+    sums: &mut Sums,
+    losses: &mut Losses,
+    illumination: &mut [f64],
+    relaxed: &Relaxed,
+    strain: &[Vec<f32>; 6],
+    before: [&[f32]; 3],
+    after: [&[f32]; 3],
+) {
+    let g = s.grid();
+    let [nx, ny, nz] = g.n;
+    let len = g.plane_len();
+    let halo = g.halos()[2];
+    let back = adjoint.fields.velocities();
+    sums[halo * len..(halo + nz) * len]
+        .par_chunks_mut(len)
+        .zip(losses[halo * len..(halo + nz) * len].par_chunks_mut(len))
+        .zip(illumination.par_chunks_mut(nx * ny))
+        .enumerate()
+        .for_each(|(k, ((plane, lost), lit))| {
+            let w_normal = weight(s, Field::Sxx, k);
+            let w_shear = [Field::Sxy, Field::Sxz, Field::Syz].map(|f| weight(s, f, k));
+            for j in 0..ny {
+                let row = g.idx(0, j, k);
+                let local = row - (halo + k) * len;
+                for i in 0..nx {
+                    let p = row + i;
+                    let e = |c: usize| strain[c][p] as f64;
+                    let (exx, eyy, ezz) = (e(0), e(1), e(2));
+                    let theta = exx + eyy + ezz;
+                    let (sum, loss) = (&mut plane[local + i], &mut lost[local + i]);
+                    // What the relaxations made of the adjoint strain, then its derivative
+                    // with respect to 1/Q, each against the same forward strain rates.
+                    let terms = |of: &[Vec<f32>; 6]| {
+                        let a = |c: usize| of[c][p] as f64;
+                        (
+                            -w_normal * (a(1) * (exx - ezz) + a(2) * (eyy - ezz)),
+                            -w_normal * a(0) * theta,
+                            [3, 4, 5].map(|c| -w_shear[c - 3] * a(c) * e(c)),
+                        )
+                    };
+                    let (deviators, dilatation, shears) = terms(&relaxed.strain);
+                    sum[3] += deviators;
+                    sum[4] += dilatation;
+                    for (sum, shear) in sum[5..].iter_mut().zip(shears) {
+                        *sum += shear;
+                    }
+                    let (deviators, dilatation, shears) = terms(&relaxed.loss);
+                    loss[0] += dilatation;
+                    loss[1] += deviators;
+                    for (loss, shear) in loss[2..].iter_mut().zip(shears) {
+                        *loss += shear;
+                    }
+                    for c in 0..3 {
+                        sum[c] += back[c][p] as f64 * (after[c][p] - before[c][p]) as f64;
+                    }
+                    lit[j * nx + i] += energy(after, p);
+                }
+            }
+        });
+}
+
 /// [`correlate`]'s terms at one position, on the interior plane `k`, into its sums `sum`:
 /// `adjoint` holds the adjoint velocities there and then the adjoint strain, `strain` the
 /// strain rates and `change` the velocities' change over the step, each as [`correlate`]
@@ -940,6 +1336,41 @@ pub(crate) fn correlate_at(
     sum[5] += -weight(s, Field::Sxy, k) * a(3) * e(3);
     sum[6] += -weight(s, Field::Sxz, k) * a(4) * e(4);
     sum[7] += -weight(s, Field::Syz, k) * a(5) * e(5);
+    for c in 0..3 {
+        sum[c] += adjoint[c] as f64 * change[c] as f64;
+    }
+}
+
+/// [`correlate_relaxed`]'s terms at one position, on the interior plane `k`, into its sums
+/// and those for 1/Q, `sums`, as [`correlate_at`] has [`correlate`]'s: `adjoint` holds the
+/// adjoint velocities there and then what the adjoint run's relaxations have made of its
+/// strain, and with it that's derivative with respect to 1/Q for the dilatation and the
+/// three shears (the deviators' sum for 1/Q, which nothing reads, is left as it is); `strain`
+/// the plain strain rates, ∂z vz on a free surface the one the step fixed there.
+pub(crate) fn correlate_relaxed_at(
+    s: &Solver,
+    k: usize,
+    sums: (&mut [f64; 8], &mut [f64; 5]),
+    adjoint: (&[f32; 9], &[f32; 4]),
+    strain: [f32; 6],
+    change: [f32; 3],
+) {
+    let (sum, loss) = sums;
+    let (adjoint, adjoint_loss) = adjoint;
+    let w_normal = weight(s, Field::Sxx, k);
+    let w_shear = [Field::Sxy, Field::Sxz, Field::Syz].map(|f| weight(s, f, k));
+    let a = |c: usize| adjoint[3 + c] as f64;
+    let d = |c: usize| adjoint_loss[c] as f64;
+    let e = |c: usize| strain[c] as f64;
+    let (exx, eyy, ezz) = (e(0), e(1), e(2));
+    let theta = exx + eyy + ezz;
+    sum[3] += -w_normal * (a(1) * (exx - ezz) + a(2) * (eyy - ezz));
+    sum[4] += -w_normal * a(0) * theta;
+    loss[0] += -w_normal * d(0) * theta;
+    for c in 0..3 {
+        sum[5 + c] += -w_shear[c] * a(3 + c) * e(3 + c);
+        loss[2 + c] += -w_shear[c] * d(1 + c) * e(3 + c);
+    }
     for c in 0..3 {
         sum[c] += adjoint[c] as f64 * change[c] as f64;
     }
@@ -1036,6 +1467,113 @@ pub(crate) fn to_nodes(s: &Solver, sums: &Sums) -> Gradient {
     out
 }
 
+/// [`to_nodes`] in a medium that attenuates, whose 1/Q are held: the sums are for the
+/// unrelaxed moduli and for 1/Q where each modulus acts ([`correlate_relaxed`]), and the
+/// gradient is for the model's ρ, λ and μ, those of waves at the reference frequency.
+///
+/// At a node the unrelaxed shear modulus is the model's times its stiffening, and the
+/// unrelaxed bulk modulus and its 1/Q follow both of the model's moduli
+/// ([`Mechanisms::sensitivity`]). At a shear position the modulus is the harmonic mean H of
+/// four nodes' unrelaxed μ, and its 1/Q their mean s̄ weighted by compliance, which moves
+/// with a node's modulus wherever the four lose differently: ∂H/∂μ_q = H²/(4 μ_q²) and
+/// ∂s̄/∂μ_q = (s̄ − s_q) / (μ_q² Σ 1/μ).
+pub(crate) fn relaxed_to_nodes(s: &Solver, sums: &Sums, losses: &Losses) -> Gradient {
+    let g = s.grid();
+    let [nx, ny, nz] = g.n;
+    let dt = s.dt();
+    let model = s.model();
+    let relaxation = s.relaxation().expect("a medium that attenuates");
+    let mechanisms = &relaxation.mechanisms;
+    let lost = model.loss.as_ref().expect("a model that attenuates");
+    let n = g.interior_len();
+    let mut out = Gradient {
+        rho: vec![0.0; n],
+        lambda: vec![0.0; n],
+        mu: vec![0.0; n],
+    };
+    let node =
+        |i: usize, j: usize, k: usize| g.interior_idx(i.min(nx - 1), j.min(ny - 1), k.min(nz - 1));
+    // A node's shear modulus stiffened, its stiffening and its 1/Q, as the material takes
+    // them ([`crate::solver::Material`]); most nodes lose what their neighbour does, so the
+    // last stiffening is kept.
+    let stiffened = std::cell::Cell::new((0.0f32, 1.0f64));
+    let shear_at = |q: usize| {
+        let mu = model.rho[q] as f64 * (model.vs[q] as f64).powi(2);
+        let loss = lost.s[q];
+        if mu == 0.0 || loss == 0.0 {
+            return (mu, 1.0, 0.0);
+        }
+        if stiffened.get().0 != loss {
+            stiffened.set((loss, mechanisms.stiffening(loss as f64)));
+        }
+        let stiffening = stiffened.get().1;
+        (mu * stiffening, stiffening, loss as f64)
+    };
+    // A node's medium as the scheme steps it and how it follows the model's, kept likewise.
+    let mut medium = ([0.0f32; 4], None);
+    let fields = [Field::Vx, Field::Vy, Field::Vz];
+    for k in 0..nz {
+        for j in 0..ny {
+            for i in 0..nx {
+                let p = g.idx(i, j, k);
+                let here = node(i, j, k);
+                let (sum, loss) = (&sums[p], &losses[p]);
+                // Density, as without attenuation.
+                for (c, &field) in fields.iter().enumerate() {
+                    let d = -weight(s, field, k) * sum[c] / (2.0 * dt);
+                    let mut next = [i, j, k];
+                    next[c] += 1;
+                    out.rho[here] += d;
+                    out.rho[node(next[0], next[1], next[2])] += d;
+                }
+                let values = [model.vp[here], model.vs[here], lost.p[here], lost.s[here]];
+                if medium.0 != values || medium.1.is_none() {
+                    let [vp, vs, lp, ls] = values.map(f64::from);
+                    let unrelaxed = mechanisms.unrelaxed(vp, vs, lp, ls);
+                    let sensitivity = mechanisms.sensitivity(vp, vs, lp, ls);
+                    medium = (values, Some((unrelaxed, sensitivity)));
+                }
+                let (u, follows) = medium.1.expect("just set");
+                let rho = model.rho[here] as f64;
+                // The update's κ, times dt as the material holds it, and what the misfit
+                // owes to its 1/Q.
+                let kappa = dt * rho * (u.vp * u.vp - 4.0 / 3.0 * u.vs * u.vs);
+                let (for_two_mu, for_kappa, for_loss) = (sum[3], sum[4], kappa * loss[0]);
+                // With respect to the model's P modulus, the shear modulus held, and to its
+                // shear modulus, the P modulus held.
+                let by_p = dt * for_kappa * follows.bulk[0] + for_loss * follows.bulk_loss[0] / rho;
+                let by_shear = dt
+                    * (for_kappa * follows.bulk[1] + 2.0 * for_two_mu * follows.shear)
+                    + for_loss * follows.bulk_loss[1] / rho;
+                out.lambda[here] += by_p;
+                out.mu[here] += 2.0 * by_p + by_shear;
+                for (c, axes) in [(5, [0, 1]), (6, [0, 2]), (7, [1, 2])] {
+                    let corners = [[0, 0], [1, 0], [0, 1], [1, 1]].map(|[a, b]| {
+                        let mut q = [i, j, k];
+                        q[axes[0]] += a;
+                        q[axes[1]] += b;
+                        node(q[0], q[1], q[2])
+                    });
+                    let shears = corners.map(shear_at);
+                    if shears.iter().any(|&(mu, _, _)| mu <= 0.0) {
+                        continue;
+                    }
+                    let compliance: f64 = shears.iter().map(|(mu, _, _)| 1.0 / mu).sum();
+                    let h = 4.0 / compliance;
+                    let mean = shears.iter().map(|(mu, _, s)| s / mu).sum::<f64>() / compliance;
+                    for (&q, &(mu, stiffening, s)) in corners.iter().zip(&shears) {
+                        let modulus = h * h / (4.0 * mu * mu);
+                        let its_loss = (mean - s) / (mu * mu * compliance);
+                        out.mu[q] +=
+                            stiffening * dt * (sum[c] * modulus + h * loss[c - 3] * its_loss);
+                    }
+                }
+            }
+        }
+    }
+    out
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1092,9 +1630,20 @@ mod tests {
         }
         assert_eq!(reconstruction_segment(n, c, b, Some(10)), 10);
         assert_eq!(
-            checkpoint_interval(n, None),
+            checkpoint_interval(n, None, 0),
             (3.0 * n as f64).sqrt().ceil() as usize
         );
+        // In a medium that attenuates a checkpoint is 9 + 6 arrays a mechanism, a slot of a
+        // segment three: the default interval needs no more than 5% over the least (the
+        // least is at an interval that just saves a checkpoint, which the default isn't).
+        for mechanisms in [1, 3, 5] {
+            let arrays = |k: usize| (9 + 6 * mechanisms) * 1000usize.div_ceil(k) + 3 * (k + 1);
+            let k = checkpoint_interval(1000, None, mechanisms);
+            let least = (1..=1000).map(arrays).min().unwrap();
+            assert!(arrays(k) as f64 <= 1.05 * least as f64, "{mechanisms}: {k}");
+        }
+        assert_eq!(checkpoint_interval(1000, Some(7), 3), 7);
+        assert_eq!(checkpoint_interval(10, Some(70), 3), 10);
     }
 
     #[test]
@@ -1125,6 +1674,65 @@ mod tests {
             assert_eq!(r.gradient.rho, reference.gradient.rho, "{every:?}");
             assert_eq!(r.gradient.lambda, reference.gradient.lambda, "{every:?}");
             assert_eq!(r.gradient.mu, reference.gradient.mu, "{every:?}");
+        }
+    }
+
+    /// In a medium that attenuates too, where a checkpoint holds the mechanisms' memory and,
+    /// under a free surface, each replayed step notes ∂z vz there: under a free surface and
+    /// under layers, and with the AVX2 loops as with the plain ones.
+    #[test]
+    fn checkpoint_intervals_give_identical_gradients_in_a_medium_that_attenuates() {
+        let bits = |v: &[f64]| v.iter().map(|x| x.to_bits()).collect::<Vec<_>>();
+        let same = |a: &Run, b: &Run, what: &str| {
+            assert_eq!(a.misfit.to_bits(), b.misfit.to_bits(), "{what}");
+            assert!(bits(&a.gradient.rho) == bits(&b.gradient.rho), "{what}");
+            assert!(
+                bits(&a.gradient.lambda) == bits(&b.gradient.lambda),
+                "{what}"
+            );
+            assert!(bits(&a.gradient.mu) == bits(&b.gradient.mu), "{what}");
+            assert!(a.illumination == b.illumination, "{what}");
+        };
+        for surface in [true, false] {
+            let every = |every, kernels| {
+                let strategy = Strategy::Checkpoints { every };
+                gradient_of(&small_lossy_config(surface), strategy, kernels)
+            };
+            let ((steps, reference), _) = every(Some(1), Kernels::chosen());
+            assert!(steps > 20 && steps % 9 != 0, "{steps} steps");
+            assert!(reference.misfit > 0.0);
+            assert!(reference.gradient.mu.iter().any(|&g| g != 0.0));
+            for interval in [Some(9), None, Some(steps), Some(1 << 40)] {
+                let ((_, r), _) = every(interval, Kernels::chosen());
+                assert!(r.checkpoint_every <= steps, "{interval:?}");
+                same(&r, &reference, &format!("{surface}, {interval:?}"));
+            }
+            let ((_, plain), _) = every(None, Kernels::Plain);
+            if Kernels::Avx2.available() {
+                let ((_, avx2), _) = every(None, Kernels::Avx2);
+                same(&avx2, &plain, &format!("{surface}, AVX2"));
+            }
+        }
+    }
+
+    /// A gradient in a medium that attenuates isn't rebuilt backwards, from the band or
+    /// inside a surface: a step there can't be taken back, and the refusal says what to do.
+    #[test]
+    fn a_gradient_in_a_medium_that_attenuates_is_not_rebuilt() {
+        for strategy in [
+            Strategy::Reconstruct { segment: None },
+            Strategy::Surface {
+                segment: None,
+                inset: None,
+            },
+        ] {
+            let cfg = small_lossy_config(true);
+            let mut sim = Simulation::new(&cfg, std::path::Path::new(".")).unwrap();
+            let refused = gradient_with(&mut sim, |r| Ok((0.0, r.traces.clone())), strategy);
+            let said = format!("{:#}", refused.err().unwrap());
+            assert!(said.contains("can't be taken back"), "{said}");
+            assert!(said.contains("leave out --reconstruct"), "{said}");
+            assert_eq!(sim.solver.step, 0);
         }
     }
 
@@ -1346,9 +1954,34 @@ mod tests {
         small_gradient_with(strategy, Kernels::chosen()).0
     }
 
+    /// [`small_config`] with Qp and Qs of their own in each layer, under a free surface or
+    /// under layers.
+    fn small_lossy_config(surface: bool) -> crate::config::Config {
+        let mut cfg = small_config();
+        cfg.boundary.free_surface = surface;
+        for (layer, [qp, qs]) in cfg
+            .model
+            .layers
+            .iter_mut()
+            .zip([[60.0, 25.0], [110.0, 70.0]])
+        {
+            (layer.qp, layer.qs) = (Some(qp), Some(qs));
+        }
+        cfg
+    }
+
     /// [`small_gradient`] with the update loops `kernels` names, and the traces it recorded.
     fn small_gradient_with(strategy: Strategy, kernels: Kernels) -> ((usize, Run), Vec<Vec<f32>>) {
-        let mut sim = Simulation::new(&small_config(), std::path::Path::new(".")).unwrap();
+        gradient_of(&small_config(), strategy, kernels)
+    }
+
+    /// [`small_gradient_with`] for the run `cfg` describes.
+    fn gradient_of(
+        cfg: &crate::config::Config,
+        strategy: Strategy,
+        kernels: Kernels,
+    ) -> ((usize, Run), Vec<Vec<f32>>) {
+        let mut sim = Simulation::new(cfg, std::path::Path::new(".")).unwrap();
         assert_eq!(sim.solver.set_kernels(kernels), kernels);
         let steps = sim.steps;
         let zeros: Vec<Vec<f32>> = sim

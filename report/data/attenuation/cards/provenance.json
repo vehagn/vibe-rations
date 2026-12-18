@@ -2,11 +2,11 @@
   "experiment": "attenuation/cards",
   "title": "Runs that attenuate on an NVIDIA GPU, through CUDA and OpenCL, against the CPU's, bit for bit, and their speeds",
   "tier": "heavy",
-  "commit": "e99e050207d58eec0c0b32b10715024224765651",
-  "commit_date": "2026-12-13T12:23:24Z",
+  "commit": "1dd2a4da90486011a033ec65adc7a1cfa9093adc",
+  "commit_date": "2026-12-14T15:07:10Z",
   "dirty": [],
   "sources": {
-    "src": "b87f8c0a688641f57486ac73ef3b643fa5fc30da",
+    "src": "2dd6ff1c02f0bbae3892d1dbb3107bf6712bd609",
     "Cargo.toml": "e90b0e4e767bc810a2e1aee3511e07f0f75b7878",
     "Cargo.lock": "0da67ac5f153e540ff116571c63a17ad7487ddfa",
     "rust-toolchain.toml": "16b999867609bbdf6a9de66fae29f9460fc9ec8b",
@@ -15,10 +15,10 @@
     "examples/explosion.toml": "149c675b4589746109e37727b693bb555b9aab35",
     "examples/loh1.toml": "58648f0863aa1611cc57a78c4194f2f4d4a888ac",
     "examples/loh3.toml": "677cc0d49c6af22ee0e87c5f824e97e9322e0ff2",
-    "report/experiments/verification/gpu.py": "071283c36628a5011d5f265c2549dd9ea5a62264",
+    "report/experiments/verification/gpu.py": "167cc014d3f33df2b0ad27da5006a6e08bab0258",
     "report/reportlib": "33025e56347e91e721448b667d40a67e87b3cabf"
   },
-  "date": "2026-12-13T13:05:21Z",
+  "date": "2026-12-14T19:16:45Z",
   "machine": {
     "label": "gauss",
     "cpu": "Intel(R) Xeon(R) CPU E5-1650 v3 @ 3.50GHz",
@@ -35,11 +35,11 @@
     },
     {
       "run": "python3 report/experiments/attenuation/cards.py run report/build/raw/attenuation/cards explosion report/build/raw/attenuation/cards/explosion.toml cpu",
-      "seconds": 6.9
+      "seconds": 7.0
     },
     {
       "run": "python3 report/experiments/attenuation/cards.py run report/build/raw/attenuation/cards explosion report/build/raw/attenuation/cards/explosion.toml cuda",
-      "seconds": 2.7
+      "seconds": 2.9
     },
     {
       "run": "python3 report/experiments/attenuation/cards.py run report/build/raw/attenuation/cards explosion report/build/raw/attenuation/cards/explosion.toml opencl",
@@ -47,11 +47,11 @@
     },
     {
       "run": "python3 report/experiments/attenuation/cards.py run report/build/raw/attenuation/cards loh1 examples/loh1.toml cpu",
-      "seconds": 140.6
+      "seconds": 140.4
     },
     {
       "run": "python3 report/experiments/attenuation/cards.py run report/build/raw/attenuation/cards loh1 examples/loh1.toml cuda",
-      "seconds": 36.3
+      "seconds": 36.5
     },
     {
       "run": "python3 report/experiments/attenuation/cards.py run report/build/raw/attenuation/cards loh1 examples/loh1.toml opencl",
@@ -63,11 +63,11 @@
     },
     {
       "run": "python3 report/experiments/attenuation/cards.py run report/build/raw/attenuation/cards loh3 examples/loh3.toml cuda",
-      "seconds": 60.8
+      "seconds": 61.0
     },
     {
       "run": "python3 report/experiments/attenuation/cards.py run report/build/raw/attenuation/cards loh3 examples/loh3.toml opencl",
-      "seconds": 62.4
+      "seconds": 62.5
     },
     {
       "run": "python3 report/experiments/verification/gpu.py compare report/build/raw/attenuation/cards report/data/attenuation/cards",
@@ -78,7 +78,7 @@
       "seconds": 0.6
     }
   ],
-  "seconds": 585.2,
+  "seconds": 585.8,
   "files": {
     "hashes.csv": {
       "bytes": 793,
@@ -89,12 +89,12 @@
       "sha256": "10657d42c813c8a40c4959434fe5d437e610ed711456e0fb3e50d0979f9f6a6d"
     },
     "speeds.csv": {
-      "bytes": 461,
-      "sha256": "2ae3b542b33ff8a154f7fac3d2bca741ad9ffff67e46681d0f6c1b891d3b7e27"
+      "bytes": 459,
+      "sha256": "4f37b040a02e86ffe2459eaeca276f54b60048d811378c373cbeb33ace0d506e"
     },
     "values.json": {
-      "bytes": 1891,
-      "sha256": "394ba77e7f41654ad0d8cbafb65515e1ac84f1404be7eb969f7c985d33d79323"
+      "bytes": 1890,
+      "sha256": "2bdb798d267f01c6c0129dde97822a1200347b1d95b27c4443c020f35a5b2636"
     }
   }
 }

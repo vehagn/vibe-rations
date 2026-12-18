@@ -85,12 +85,28 @@ test("a run that fades as it should is plotted and not flagged", SLOW, () =>
 test("a run that grows once its sources are quiet is flagged before it blows up, and when it does", SLOW, () =>
   withPage("energy-unstable", { expectError: true }, async (page) => {
     const mark = await run(page, fixture("blows-up-2d.toml"));
-    await lib.waitUntil(page, "the flag", () => document.querySelector("#energy-flag").textContent !== "", undefined, { timeout: 120_000 });
-    const flagged = await page.textContent("#energy-flag");
-    assert.match(flagged, /^The run looks unstable: its largest velocity grew \d+ times from [\d.]+ s, with the sources quiet\./);
+    // The flag's words and the run's time are kept in the page as the flag first shows (30 to
+    // 54 times, at 9.8 to 10.7 s). The run goes on: it grows a thousand times in about 12 s of
+    // its time, which the pace makes 0.7 s of a watcher's, so read after the wait they are
+    // whatever a busy runner got to: half a second late "4,742 times" at 18.7 s, a second
+    // and a half late "10⁷ times" at 32.5 s (in CI once "5,925 times", asked for as digits).
+    await lib.waitUntil(
+      page,
+      "the flag",
+      () => {
+        const flag = document.querySelector("#energy-flag").textContent;
+        if (flag === "") return false;
+        window.__flagged ??= { flag, time: document.querySelector("#stat-time").textContent };
+        return true;
+      },
+      undefined,
+      { timeout: 120_000 },
+    );
+    const flagged = await page.evaluate(() => window.__flagged);
+    assert.match(flagged.flag, /^The run looks unstable: its largest velocity grew (?:[\d,]+|10[⁰¹²³⁴⁵⁶⁷⁸⁹]+) times from [\d.]+ s, with the sources quiet\./);
     // Flagged as soon as it had grown 30 times from its quietest, at about 10.5 s of 140: long
     // before the solver could tell.
-    const [time] = (await page.textContent("#stat-time")).split(" / ").map(Number);
+    const [time] = flagged.time.split(" / ").map(Number);
     assert.ok(time < 30, `flagged at ${time} s`);
     assert.equal(await lib.shownErrors(page).then((e) => e.length), 0);
     assert.ok((await sparkPixels(page, "--warn")).inColour > 20, "the growth in the warning's colour");
