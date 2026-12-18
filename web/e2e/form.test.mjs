@@ -1006,6 +1006,24 @@ for (const colorScheme of ["light", "dark"]) {
         const [ink, back] = await colours(page, selector);
         assert.ok(contrast(ink, back) >= 4.5, `${selector} is ${ink} on ${back}: ${contrast(ink, back).toFixed(2)}`);
       }
+      // The plan of the text before, shown while the new one's model files come, is dimmed,
+      // but still read at 4.5:1: it is a status, not a control that is off (WCAG 1.4.3).
+      await page.$eval("#settings-accuracy", (e) => (e.dataset.pending = "true"));
+      for (const selector of ["#settings-accuracy .accuracy-name", "#settings-accuracy-level", "#settings-accuracy-said"]) {
+        const [ink, back] = await page.$eval(selector, (e) => {
+          // The ink at every opacity on its way up, over the panel behind it all (the badge's
+          // own background is the panel's).
+          let alpha = 1;
+          for (let a = e; a; a = a.parentElement) alpha *= Number(getComputedStyle(a).opacity);
+          let back = e;
+          while (back && /rgba\(.*, 0\)|transparent/.test(getComputedStyle(back).backgroundColor)) back = back.parentElement;
+          const rgb = (c) => c.match(/[\d.]+/g).slice(0, 3).map(Number);
+          const [ink, under] = [rgb(getComputedStyle(e).color), rgb(getComputedStyle(back ?? document.body).backgroundColor)];
+          return [`rgb(${ink.map((v, i) => alpha * v + (1 - alpha) * under[i]).join(", ")})`, `rgb(${under.join(", ")})`];
+        });
+        assert.ok(contrast(ink, back) >= 4.5, `${selector}, dimmed, is ${ink} on ${back}: ${contrast(ink, back).toFixed(2)}`);
+      }
+      await page.$eval("#settings-accuracy", (e) => delete e.dataset.pending);
       // A higher frequency, the same grid: too coarse, and what to do about it.
       const frequency = async (f, word) => {
         await page.fill(FREQUENCY, String(f));

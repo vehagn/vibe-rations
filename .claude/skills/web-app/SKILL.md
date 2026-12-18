@@ -140,7 +140,7 @@ solver…". Check:
   Courant fraction says its default under it, whole, and why that one; the Accuracy box says
   enough, just enough or too coarse with the points per shortest wavelength against what the
   order needs, as the Plan tab does, following each edit (dimmed while new model files
-  come); each layer's and sphere's fields are a card in the sidebar and on a phone, named
+  come, 4.5:1 still in light and dark); each layer's and sphere's fields are a card in the sidebar and on a phone, named
   "Layer 2, vp (m/s)" and "Remove layer 2", renumbered when one above goes; each
   Mechanism shows its own fields, sized with the unit the wavelet gives (a Gaussian's
   "Final moment (N·m)"), and replaces the source's own in the TOML, the size kept (a
