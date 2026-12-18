@@ -12,7 +12,7 @@ tier = "study"
 depends = ["studies/analytic_inversion.rs", "studies/analytic_inversion", "tests/common", "report/reportlib"]
 
 [[command]]
-run = "cargo test --release --test analytic_inversion attenuating:: -- --ignored --skip lossless --nocapture --test-threads 1"
+run = "cargo test --release --test analytic_inversion attenuating:: -- --ignored --skip lossless --skip quality --nocapture --test-threads 1"
 
 [[command]]
 run = "python3 report/experiments/attenuation/born-inversion.py {raw} {data}"

@@ -1,0 +1,13 @@
+# The quality factors against theory (report/sections/attenuation.tex, "The quality factors
+# as unknowns"): the full space of attenuation/born-inversion with its speeds held and 1/Qp
+# and 1/Qs the unknowns, 125 hats each around a weak Gaussian. Born's sensitivity to a
+# node's 1/Q comes from the same sums over frequency, the moduli's change by differences
+# (studies/analytic_quality.rs), and the solver's scattered waves, its gradient and its
+# iterations are set against it.
+
+title = "The quality factors against Born's solution"
+tier = "study"
+depends = ["studies/analytic_inversion.rs", "studies/analytic_inversion", "studies/analytic_quality.rs", "tests/common"]
+
+[[command]]
+run = "cargo test --release --test analytic_inversion attenuating::quality:: -- --ignored --nocapture --test-threads 1"
