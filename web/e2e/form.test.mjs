@@ -957,7 +957,7 @@ for (const colorScheme of ["light", "dark"]) {
       await page.waitForSelector("#settings-accuracy:not([hidden])");
       assert.deepEqual(await badge(), {
         word: "enough",
-        said: "4.8 points per shortest wavelength (1730 m/s at 30 Hz), more than the 3.5 that order 8 with optimised coefficients needs.",
+        said: "4.8 points per shortest wavelength (1730\u00a0m/s at 30\u00a0Hz), more than the 3.5 that order 8 with optimised coefficients needs.",
       });
       for (const selector of ["#settings-accuracy-level", "#settings-accuracy-said"]) {
         const [ink, back] = await colours(page, selector);
@@ -973,7 +973,7 @@ for (const colorScheme of ["light", "dark"]) {
       const coarse = await badge();
       assert.equal(
         coarse.said,
-        "2.9 points per shortest wavelength (1730 m/s at 50 Hz), fewer than the 3.5 that order 8 with optimised coefficients needs: " +
+        "2.9 points per shortest wavelength (1730\u00a0m/s at 50\u00a0Hz), fewer than the 3.5 that order 8 with optimised coefficients needs: " +
           "the waves will be dispersed. A finer spacing, a lower frequency or a higher order samples them.",
       );
       assert.equal(await page.getAttribute("#settings-accuracy-level", "data-level"), "short");

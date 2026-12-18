@@ -38,21 +38,29 @@ test("the level: under the minimum too coarse, within a tenth of it just enough,
 test("it says the numbers in words, against what and why, not by colour alone", () => {
   assert.equal(
     accuracy(plan(4.83)).said,
-    "4.8 points per shortest wavelength (1730 m/s at 30 Hz), more than the 3.5 that order 8 with optimised coefficients needs.",
+    "4.8 points per shortest wavelength (1730\u00a0m/s at 30\u00a0Hz), more than the 3.5 that order 8 with optimised coefficients needs.",
   );
   assert.equal(
     accuracy(plan(3.6)).said,
-    "3.6 points per shortest wavelength (1730 m/s at 30 Hz), within a tenth of the 3.5 that order 8 with optimised coefficients needs.",
+    "3.6 points per shortest wavelength (1730\u00a0m/s at 30\u00a0Hz), within a tenth of the 3.5 that order 8 with optimised coefficients needs.",
   );
   const short = accuracy(plan(2.4, { order: 4, coefficients: "taylor", min_points_per_wavelength: 5, max_frequency: 37.5 }));
   assert.equal(short.needs, "order 4 with Taylor coefficients");
   assert.equal(
     short.said,
-    "2.4 points per shortest wavelength (1730 m/s at 37.5 Hz), fewer than the 5.0 that order 4 with Taylor coefficients needs: " +
+    "2.4 points per shortest wavelength (1730\u00a0m/s at 37.5\u00a0Hz), fewer than the 5.0 that order 4 with Taylor coefficients needs: " +
       "the waves will be dispersed. A finer spacing, a lower frequency or a higher order samples them.",
   );
   // A frequency to three figures, as the Plan tab's Waves row gives it.
-  assert.match(accuracy(plan(5, { max_frequency: 2.5 * 1.2345 })).said, /at 3\.09 Hz/);
+  assert.match(accuracy(plan(5, { max_frequency: 2.5 * 1.2345 })).said, /at 3\.09\u00a0Hz/);
+});
+
+test("a number keeps its unit on its line", () => {
+  // A line that wraps between "30" and "Hz" was seen at 412 px: the space before a unit is a
+  // no-break space, as the form's "per\u00a0m" is.
+  const { said } = accuracy(plan(4.8));
+  assert.match(said, /1730\u00a0m\/s at 30\u00a0Hz/);
+  assert.doesNotMatch(said, /\d (m\/s|Hz)/);
 });
 
 test("a grid under the minimum never reads as the minimum or more", () => {

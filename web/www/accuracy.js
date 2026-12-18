@@ -25,7 +25,8 @@ export function accuracy(plan) {
   const ppw = written(value, least);
   const min = least.toFixed(1);
   const needs = `order ${plan.order} with ${plan.coefficients === "optimised" ? "optimised" : "Taylor"} coefficients`;
-  const wave = `${Math.round(plan.slowest_wave)} m/s at ${+plan.max_frequency.toPrecision(3)} Hz`;
+  // A no-break space before each unit, so a line never ends between a number and its unit.
+  const wave = `${Math.round(plan.slowest_wave)}\u00a0m/s at ${+plan.max_frequency.toPrecision(3)}\u00a0Hz`;
   const said =
     `${ppw} points per shortest wavelength (${wave}), ${AGAINST[level]} the ${min} that ${needs} needs` +
     (level === "short" ? ": the waves will be dispersed. A finer spacing, a lower frequency or a higher order samples them." : ".");
