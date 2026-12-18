@@ -576,9 +576,21 @@ test("a source with two mechanisms or none, which a run refuses, says so, and ta
     await page.click("#tab-settings");
     const toml = await page.inputValue("#editor");
     const explosion = /^explosion = .*$/m;
-    await page.fill("#editor", toml.replace(explosion, "explosion = 1e10\nforce = [0.0, 0.0, 1e9]"));
+    const two = toml.replace(explosion, "explosion = 1e10\nforce = [0.0, 0.0, 1e9]");
+    await page.fill("#editor", two);
     await page.waitForSelector("#source-mechanism:not([hidden])");
     assert.equal(await page.textContent("#source-mechanism"), "This source gives 2 mechanisms, and a run takes one: the one chosen below takes their place.");
+    // Nothing is chosen, so the first given can be, its own size kept; each given shows its
+    // fields.
+    assert.equal(await page.$eval("#mechanism", (s) => s.selectedIndex), -1);
+    assert.ok(await page.isVisible("#explosion-field"));
+    assert.ok(await page.isVisible("#force-field"));
+    await page.selectOption("#mechanism", "explosion");
+    assert.match(await firstSource(page), /^position = .*\nexplosion = 1e10\nwavelet = /);
+    assert.ok(await page.isHidden("#source-mechanism"));
+    assert.ok(await page.isHidden("#force-field"));
+    await page.fill("#editor", two);
+    await page.waitForSelector("#source-mechanism:not([hidden])");
     await page.selectOption("#mechanism", "force");
     assert.match(await firstSource(page), /^position = .*\nforce = \[0\.0, 0\.0, 1e9\]\nwavelet = /);
     assert.ok(await page.isHidden("#source-mechanism"));

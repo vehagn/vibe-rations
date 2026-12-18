@@ -222,7 +222,8 @@ The configuration's TOML is the whole story, and four tabs work on it:
   takes the source's own place in the TOML with the same size, as the same source where it
   can say it (an explosion or a fault as its moment tensor, to seven figures), else as a
   force down or a vertical strike-slip fault along $x$; a source with none, or two, which a
-  run refuses, says so. Under a finger the Settings and FWI tabs' controls are 44 px across
+  run refuses, says so, shows those it gives and has none chosen, so that any one can be
+  taken alone with its own size. Under a finger the Settings and FWI tabs' controls are 44 px across
   at least. An edit the configuration refuses (7.5 nodes, 2.5 iterations) is said at the
   top of the tab it was made on, Settings or FWI, and its field shows what the TOML holds
   again.

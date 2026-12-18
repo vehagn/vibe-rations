@@ -732,10 +732,13 @@ function sourceValue(src, input) {
 
 /// Source `src`'s mechanism in the picker, with its fields alone, and each size named with
 /// its unit (SIZES), which follows the wavelet; in 2D a source is a line along y, its size
-/// per metre of it. A source with none, or several, which a run refuses, says so.
+/// per metre of it. A source with none, or several, which a run refuses, says so, with the
+/// fields of each it gives and none chosen in the picker: a choice of the one shown fires no
+/// change, so the first given, shown chosen, couldn't be taken alone with its own size.
 function showMechanism(src, flat) {
-  $("#mechanism").value = src.mechanism;
-  for (const field of document.querySelectorAll("#settings [data-mechanism]")) field.hidden = field.dataset.mechanism !== src.mechanism;
+  const given = ["explosion", "force", "double_couple", "moment"].filter((m) => src[m] != null);
+  $("#mechanism").value = given.length === 1 ? src.mechanism : "";
+  for (const field of document.querySelectorAll("#settings [data-mechanism]")) field.hidden = !given.includes(field.dataset.mechanism);
   const hint = $("#source-mechanism");
   hint.hidden = src.mechanisms === 1;
   writeText(

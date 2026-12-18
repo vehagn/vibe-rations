@@ -418,7 +418,8 @@ just web-e2e       # those, then the page in headless Chromium (about 1.5 min)
   tensor and back through `#mechanism`, each value edited, the source's text checked at
   each (the size carried over, the tensor the fault's to seven figures), the units' names
   and the ⓘ's following a Gaussian, and the run set up (Apply); a source with two
-  mechanisms and one with none saying so and taking the one chosen; the 2D explosion's
+  mechanisms and one with none saying so and taking the one chosen (with two, nothing
+  chosen and both shown, the first taken with its own size); the 2D explosion's
   receiver line's count and end edited (its comment kept), counts 0 and 2.5 refused, a
   point added after the line and moved, a line added and the first removed with its
   comment, the count in all following, and the run set up with 72 receivers; the 2D
@@ -804,7 +805,9 @@ util.js's `writeText` only when their text changes; the status dot's pulse stops
   with its `data-help` and name. **A source's mechanism**: `#mechanism` posts
   `{path: "source.N", mechanism}`, which writes that one alone in place of the source's
   (`set_mechanism`, `mechanism_as`); the fields of each are `data-mechanism` blocks that
-  `showMechanism` shows one of. A size's name is written from `SIZES` by its `data-size`
+  `showMechanism` shows one of; a source with none or several shows those it gives with
+  nothing chosen in the picker, as a choice of the option already shown fires no `change`
+  (so the first given, shown chosen, could never be taken alone with its own size). A size's name is written from `SIZES` by its `data-size`
   ("moment", "force", "tensor"; `data-prefix` before it) and its inputs' names from
   `data-label`, both with the unit the wavelet gives and "per m" in 2D; `renameHelp`
   (help.js) names the ⓘ again when its field's name changes. Inputs with `data-big` show
