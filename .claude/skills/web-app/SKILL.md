@@ -831,7 +831,9 @@ util.js's `writeText` only when their text changes; the status dot's pulse stops
   ("moment", "force", "tensor"; `data-prefix` before it) and its inputs' names from
   `data-label`, both with the unit the wavelet gives and "per m" in 2D; `renameHelp`
   (help.js) names the ⓘ again when its field's name changes. Inputs with `data-big` show
-  numbers outside $10^{-4}$ to $10^{6}$ in exponent form, as `settings.rs` writes them.
+  numbers outside $10^{-4}$ to $10^{6}$ in exponent form, as `settings.rs` writes them,
+  and so do the tables' cells (`tableRow` marks them; a qp alone may be 1e9), which are
+  cut without "…", as their values overflow by a pixel at most.
   **Snapshots**: a card per `[[snapshot]]` cloned from `#snapshot-card` (index.html's
   template; `fillSnapshots` names each control "Snapshot N, <its label>" at every fill),
   edited through one `change` listener on `#snapshots` (`editSnapshot`, by each control's

@@ -1224,6 +1224,13 @@ input[data-big] {
   text-overflow: ellipsis;
 }
 
+/* A table's cells show numbers as sizes do (1e9), but are cut as before: their values
+   overflow by a pixel at most (loh3's qp of 155.9 at 320 px), which "…" would make a
+   figure or two. */
+td input[data-big] {
+  text-overflow: clip;
+}
+
 .trio label,
 .grid2 label {
   display: flex;

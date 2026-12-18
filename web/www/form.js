@@ -844,10 +844,13 @@ function keepFocus(list, at, remove, add) {
 }
 
 /// A row of `n` number inputs and a remove button, acting on the entry fillRows gives it.
+/// Every cell shows a number as `big` does, so a quality factor of 1e9, which a qp alone
+/// may be, doesn't read as ten digits run past the cell.
 function tableRow(n) {
   const tr = el("tr");
   const inputs = Array.from({ length: n }, (_, c) => {
     const input = el("input", { type: "number", step: "any" });
+    input.dataset.big = "";
     input.addEventListener("change", () => {
       const { entry, cells } = tr.row;
       const [path, was, index, kind] = cells[c];
@@ -856,7 +859,7 @@ function tableRow(n) {
       if (kind === "q" && value === null) return apply([{ path, value: null }]);
       // Refused, the field shows what is written again: fill() leaves the focused one alone.
       if (value === null || (kind === "count" && !(Number.isInteger(value) && value >= 1))) {
-        input.value = was ?? "";
+        input.value = shown(input, was);
         return;
       }
       if (index === undefined) return apply([{ path, value }]);
@@ -890,8 +893,11 @@ function setValue(input, v) {
   // Leave alone what the visitor is typing, unless it was refused.
   if (!restoring && input === document.activeElement && input.type !== "checkbox") return;
   if (input.type === "checkbox") input.checked = Boolean(v);
-  else input.value = "big" in input.dataset && typeof v === "number" ? big(v) : (v ?? "");
+  else input.value = shown(input, v);
 }
+
+/// What a number field shows of `v`: in exponent form where it is marked `data-big`.
+const shown = (input, v) => ("big" in input.dataset && typeof v === "number" ? big(v) : (v ?? ""));
 
 /// A size as the configurations write it, 1e10, where 10000000000 would run past what a
 /// field shows (98 px in DejaVu Sans, of 81); a number input takes either.

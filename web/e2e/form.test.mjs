@@ -844,6 +844,13 @@ test("the quality factors and the attenuation are edited through the form, and s
     assert.equal(await control("spinbutton", "Layer 1, qs").inputValue(), "");
     assert.deepEqual([await placeholder("Layer 1, qp"), await placeholder("Layer 1, qs")], ["∞", "∞"]);
     assert.ok(await page.locator("#attenuation-fields").isHidden());
+    // A large quality factor reads as the TOML writes it, 1e9, as a source's size does, not
+    // in ten digits; emptied, its key goes.
+    await edit(page, '[aria-label="Layer 1, qp"]', "1e9");
+    assert.match(await layer(), /^qp = 1e9$/m);
+    assert.equal(await control("spinbutton", "Layer 1, qp").inputValue(), "1e9");
+    await edit(page, '[aria-label="Layer 1, qp"]', "");
+    assert.doesNotMatch(await layer(), /qp/);
     // A qs: the layer attenuates; an empty qp shows what it takes, 3/4 (vp/vs)² qs, 67.66,
     // cut to the whole number a qp may be, and the attenuation's fields what a band and a
     // reference frequency left out take.
