@@ -9,6 +9,7 @@
 // Settings and FWI tabs' targets are 44 px at least (WCAG 2.5.5).
 
 import assert from "node:assert/strict";
+import { readFile } from "node:fs/promises";
 import { after, before, test } from "node:test";
 import * as lib from "./lib.mjs";
 
@@ -530,6 +531,77 @@ test("the inversion's stages are cards: one put in first halves the corner, the 
     assert.match(await inversion(), /^fixed_above = 60\.0\niterations = 1$/m);
     assert.equal(await page.inputValue("#fwi-iterations"), "1");
     assert.equal(await page.textContent("#fwi-stages-total"), "None: the iterations above, on the traces as recorded.");
+  }),
+);
+
+/// The misfits as config.rs's MisfitKind names them, and as the FWI tab's selects say them.
+const MISFITS = { l2: "L2 waveform", traveltime: "Time shifts", phase: "Phase", envelope: "Envelope", wasserstein: "Wasserstein", awi: "Matching filter" };
+
+test("the misfits against cycle skipping are offered: an example's stages read back as written, each is written into [inversion] and a stage, and an inversion runs them", SLOW, () =>
+  withPage("fwi-misfits", { query: "?example=sphere-inversion" }, async (page) => {
+    await lib.waitReady(page);
+    const sphere = await page.inputValue("#editor");
+    const editor = () => page.inputValue("#editor");
+    const shown = (selector) => page.$$eval(selector, (ss) => ss.map((s) => [s.value, s.selectedOptions[0]?.textContent ?? null]));
+    const put = async (text, what, done) => {
+      await page.click("#tab-settings");
+      await page.fill("#editor", text);
+      await page.click("#tab-fwi");
+      await lib.waitUntil(page, what, done);
+    };
+    // The long-offset examples' stages, comments and all, in place of the sphere's iterations:
+    // the first stage's misfit shows as the example writes it, the second's "As above".
+    assert.equal(sphere.match(/^iterations = 5\n/gm)?.length, 1);
+    for (const name of ["envelope", "wasserstein", "awi"]) {
+      const example = await readFile(new URL(`../../examples/marmousi2/long-offset-1km-${name}.toml`, import.meta.url), "utf8");
+      const stages = example.slice(example.indexOf("[[inversion.stage]]"));
+      assert.match(stages, new RegExp(`^misfit = "${name}"$`, "m"));
+      await put(sphere, "no stages", () => !document.querySelector("#fwi-stages .stage"));
+      await put(sphere.replace(/^iterations = 5\n/m, "").replace("\n[output]", `\n${stages}\n[output]`), `${name}'s stages`, () => document.querySelectorAll("#fwi-stages .stage").length === 2);
+      assert.deepEqual(await shown("#fwi-stages select"), [[name, MISFITS[name]], ["", "As above"]], name);
+    }
+    // And the inversion's own.
+    await put(sphere.replace("[inversion]\n", '[inversion]\nmisfit = "wasserstein"\n'), "no stages", () => !document.querySelector("#fwi-stages .stage"));
+    assert.deepEqual(await shown("#fwi-misfit"), [["wasserstein", "Wasserstein"]]);
+    // Every one a run takes, in both selects.
+    assert.deepEqual(await page.$eval("#fwi-misfit", (s) => [...s.options].map((o) => [o.value, o.textContent])), Object.entries(MISFITS));
+    assert.deepEqual(await page.$eval("#fwi-stage-card", (t) => [...t.content.querySelectorAll("select option")].map((o) => [o.value, o.textContent])), [["", "As above"], ...Object.entries(MISFITS)]);
+    // Each chosen is written into [inversion], then into a stage.
+    await put(sphere, "L2", () => document.querySelector("#fwi-misfit").value === "l2");
+    const inversion = async () => /^\[inversion\]\n((?:.+\n)+)/m.exec(await editor())[1];
+    for (const name of ["envelope", "wasserstein", "awi"]) {
+      await page.selectOption("#fwi-misfit", name);
+      await lib.waitUntil(page, `[inversion]'s ${name}`, (n) => document.querySelector("#editor").value.includes(`misfit = "${n}"`), name);
+      assert.equal((await inversion()).match(/^misfit = .*$/gm)?.join(), `misfit = "${name}"`);
+    }
+    await edit(page, "#fwi-iterations", "1");
+    await page.click("#fwi-stage-add");
+    await lib.waitUntil(page, "two stages", () => document.querySelectorAll("#fwi-stages .stage").length === 2);
+    const first = async () => (await editor()).split("[[inversion.stage]]")[1];
+    for (const name of ["awi", "wasserstein", "envelope"]) {
+      await page.selectOption('[aria-label="Stage 1, misfit"]', name);
+      await lib.waitUntil(page, `stage 1's ${name}`, (n) => document.querySelector("#editor").value.split("[[inversion.stage]]")[1].includes(`misfit = "${n}"`), name);
+      assert.equal((await first()).match(/^misfit = .*$/gm)?.join(), `misfit = "${name}"`);
+    }
+    assert.match(await first(), /^\nmax_frequency = 6\.0\niterations = 1\nmisfit = "envelope"\n\n$/);
+    // The browser's inversion runs them: the envelopes below 6 Hz, then the inversion's own
+    // matching filters on the traces as recorded, each stage named with its misfit and each
+    // iteration's misfit reported.
+    await page.evaluate(() => {
+      window.__fwiStages = [];
+      new MutationObserver(() => window.__fwiStages.push(document.querySelector("#fwi-stage").textContent)).observe(document.querySelector("#fwi-stage"), { childList: true, characterData: true, subtree: true });
+    });
+    const mark = await lib.statusMark(page);
+    await page.click("#fwi-run");
+    await lib.waitStatus(page, "Inversion done", { since: mark, timeout: 180_000 });
+    const said = await page.evaluate(() => window.__fwiStages);
+    for (const line of [/^Computing iteration 1 of 2, stage 1 of 2 \(below 6 Hz, envelope\)/, /^Computing the start of stage 2 of 2 \(awi\)/, /^Computing iteration 2 of 2, stage 2 of 2 \(awi\)/]) {
+      assert.ok(said.some((s) => line.test(s)), `nothing said ${line} in ${JSON.stringify(said)}`);
+    }
+    assert.match(await page.textContent("#fwi-stage"), /^done: 2 iteration\(s\)/);
+    const rows = await page.$$eval("#fwi-history tbody tr", (rs) => rs.map((r) => [r.cells[0].textContent, r.cells[1].textContent]));
+    assert.deepEqual(rows.map((r) => r[0]), ["0", "1", "2"]);
+    for (const [, misfit] of rows) assert.match(misfit, /^\d+(\.\d+)?%$/);
   }),
 );
 
@@ -1313,6 +1385,10 @@ test("with WCAG 1.4.12's text spacing every option of the Settings and FWI tabs'
     await page.click("#tab-settings");
     await page.click("#snapshot-add");
     await lib.waitUntil(page, "a snapshot", () => document.querySelectorAll("#snapshots .snapshot").length > 1);
+    // Stages, whose cards' selects offer the misfits at 12 px.
+    await page.click("#tab-fwi");
+    await page.click("#fwi-stage-add");
+    await lib.waitUntil(page, "two stages", () => document.querySelectorAll("#fwi-stages .stage").length === 2);
     for (const width of [320, 412, 1280]) {
       await page.setViewportSize({ width, height: 900 });
       for (const tab of ["settings", "fwi"]) {

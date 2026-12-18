@@ -155,7 +155,10 @@ solver…". Check:
   model from files, and Results in emptied back to "out"; on a phone
   (coarse pointer) every control of the Settings and FWI tabs is 44 px across at least, and
   at 320 px none runs past the panel, with each mechanism;
-- **FWI:** every field named in words with its ⓘ, as on the Settings tab, the stages a
+- **FWI:** every field named in words with its ⓘ, as on the Settings tab, the Misfit
+  select and each stage's offering every misfit a run takes (L2 waveform, Time shifts,
+  Phase, Envelope, Wasserstein, Matching filter: config.rs's `MisfitKind`, which both
+  selects in index.html and form.test.mjs's `MISFITS` must follow), the stages a
   card each ("Stage N, below (Hz)", "Remove stage N"), Add a lower stage putting one first
   at half the first one's corner (two from none, the iterations field hidden and the total
   said), the last taken out giving its iterations back, a stage's mutes said on its card
@@ -414,7 +417,13 @@ just web-e2e       # those, then the page in headless Chromium (about 1.5 min)
   then as recorded) and the inversion running them ("iteration 1 of 2, stage 1 of 2 (below
   6 Hz, l2)", the start of stage 2, iteration 2 of 2), a stage's own misfit and back, a
   third put in first below 3 Hz, a mute moving with its stage, and the last stage taken out
-  giving `iterations` back; the Courant fraction's default in words at orders 8
+  giving `iterations` back; the misfits: both selects offering `MisfitKind`'s six, the
+  first stages of `examples/marmousi2/long-offset-1km-{envelope,wasserstein,awi}.toml` put
+  in sphere-inversion reading back as written (a blank select before), an `[inversion]`'s
+  `wasserstein` too, each of the three written into `[inversion]` and into a stage, and an
+  inversion of envelopes below 6 Hz, then matching filters, naming each stage's misfit
+  ("(below 6 Hz, envelope)", "(awi)") and reporting each iteration's; the Courant
+  fraction's default in words at orders 8
   and 4, with the time step's error kept or not, its number fitting the field in DejaVu Sans
   at 320 px; the accuracy badge's words and sentence for the 2D explosion (enough), at 20 Hz
   (too coarse, with what to change) and 16 Hz (just enough, the Plan tab the same), at 4.5:1
@@ -439,7 +448,8 @@ just web-e2e       # those, then the page in headless Chromium (about 1.5 min)
   and at 320 px nothing past either tab's edge, both with each mechanism; with a mouse at
   320, 412 and 1280 px every target 24 × 24 px or a 24 px circle on it clear of the others
   (WCAG 2.5.8; the folds' summaries are 24 px for it); with WCAG 1.4.12's text spacing
-  every option of either tab's selects within what the closed select shows (a `.line`'s
+  every option of either tab's selects, two stages' cards among them, within what the
+  closed select shows (a `.line`'s
   select column grows to its widest option, `minmax(110px, max-content)`); an edit refused
   (2.5 iterations, -1 steps remembered, 1.5 runs from the receivers, a stage's 1.5) said on
   the FWI tab's own line and the field and the TOML as they were, as `pml_width` 2.5 and 7.5

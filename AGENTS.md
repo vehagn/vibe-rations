@@ -374,6 +374,28 @@ vendor/tiny_http/  the server's HTTP library, its pool's lost wake-ups fixed and
 Decisions and lessons, newest first. Add to them when you learn something the code
 doesn't show.
 
+- **The FWI tab offers every misfit a run takes** (M7, after main's misfits against cycle
+  skipping, 2026-12-18; the `web-app` skill, "FWI"). Main added `envelope`, `wasserstein`
+  and `awi` to `MisfitKind` (the note "Misfits against cycle skipping"), and the long-offset
+  examples write them in their first stages, but the Misfit select and each stage card's
+  offered L2, time shifts and phase alone: a select given a value none of its options has
+  shows nothing (`selectedIndex` -1) and says nothing, so `long-offset-1km-awi.toml`'s first
+  stage read as a blank select. Both now offer the six as config.rs names them, "Envelope",
+  "Wasserstein" and "Matching filter" (`awi`, after its Wiener filters), and the Misfit
+  field's help says what each compares, after whom, that AWI's longest lag is `max_shift`,
+  a quarter of the record by default, which the form leaves in the TOML, and that on the
+  long-offset Marmousi2 survey none of the three beat L2. **When `MisfitKind` gains a kind,
+  both selects in index.html (`#fwi-misfit`, `#fwi-stage-card`) and form.test.mjs's
+  `MISFITS` must follow**: nothing ties them to config.rs. The browser's inversion runs each
+  on sphere-inversion (two iterations, about 10 s each; the misfit 58.5 and 18.9% of the
+  start's with the envelopes, 64.9 and 41.3% with W₂, 92.4 and 79.7% with AWI, L2's 53.1
+  and 21.1%). "Matching filter" is 101.4 px in 14 px DejaVu Sans, where the Misfit select
+  shows 112 (its width inside the border less 36 px; 114 from its outer width, as the notes
+  below count it), at 320, 360, 412 and 1280 px with a mouse and under a finger, and 86.9
+  px at a stage card's 12 px, where its select shows 228 px or more; with WCAG 1.4.12's
+  spacing 128.8, the Misfit select's column growing to 129 (`max-content`), and 110.4 in a
+  card.
+
 - **An Add pressed from the keyboard stays in view** (M7, its verification, 2026-12-18; the
   `web-app` skill, "The focus after a removal"). Add keeps the focus, so pressed again it
   adds another, and its entry goes in above it; reached by Tab, which leaves it at the
@@ -540,7 +562,8 @@ doesn't show.
   open by default). (3) **The floor shows only where the gradient is divided by the
   illumination**: `Inversion::new` takes `water_level` only then. (4) The misfit's select
   is a `.line.wide` (114 px shown at every width): "L2 waveform" is 90.7 px in DejaVu Sans
-  at the field's 14 px. Measured with every part open and every help shown, at 320, 360, 412
+  at the field's 14 px ("Matching filter", since, 101.4: the note "The FWI tab offers every
+  misfit a run takes"). Measured with every part open and every help shown, at 320, 360, 412
   and 1280 px over five examples: nothing runs past its box.
 
 - **The Settings form reaches what the configuration holds** (M7, its sections, 2026-12-17;

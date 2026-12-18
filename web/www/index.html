@@ -580,12 +580,15 @@
                   <label><input type="checkbox" value="rho"> ρ</label>
                 </div>
               </div>
-              <div class="line wide" data-help="What the misfit compares: the traces sample by sample (L2, the default); each trace's cross-correlation time shift (Luo and Schuster 1991); or their phases in a time–frequency transform (Fichtner et al. 2008). The time shifts and the phases weigh every trace alike, whatever its amplitude, and leave out those quieter than 10⁻⁴ of the loudest of their kind, whose shift or phase would be noise. Each is an exact function of the samples, so the gradient stays exact. [[inversion.stage]]s in the TOML without a misfit of their own use this one.">
+              <div class="line wide" data-help="What the misfit compares: the traces sample by sample (L2, the default); each trace's cross-correlation time shift (Luo and Schuster 1991); their phases in a time–frequency transform (Fichtner et al. 2008); their envelopes, sample by sample (Bozdağ et al. 2011; Wu et al. 2014); the quadratic Wasserstein distance between each trace's positive parts, and between its negative parts, each scaled to unit mass: optimal transport along time (Engquist and Froese 2014); or a matching filter (adaptive waveform inversion, Warner and Guasch 2016): each trace's Wiener filter that matches the synthetic trace to the observed one, its energy weighted by lag squared, its longest lag max_shift in the TOML, a quarter of the record by default. The last three are remedies for cycle skipping: for a Ricker wavelet delayed by up to two periods the Wasserstein and matching-filter misfits rise all the way, where L2's turns over a period off, and an envelope widens L2's basin by the wavelet's length only; on the long-offset Marmousi2 survey none of them beat L2. The envelopes weigh the traces as L2 does, the others every trace alike, whatever its amplitude, and all but L2 leave out those quieter than 10⁻⁴ of the loudest of their kind, which would measure noise. Each is an exact function of the samples, so the gradient stays exact. [[inversion.stage]]s in the TOML without a misfit of their own use this one.">
                 <label class="name" for="fwi-misfit">Misfit</label>
                 <select id="fwi-misfit" data-inversion="misfit">
                   <option value="l2">L2 waveform</option>
                   <option value="traveltime">Time shifts</option>
                   <option value="phase">Phase</option>
+                  <option value="envelope">Envelope</option>
+                  <option value="wasserstein">Wasserstein</option>
+                  <option value="awi">Matching filter</option>
                 </select>
               </div>
               <div class="line" id="fwi-iterations-field" data-help="How many L-BFGS iterations the inversion takes (default 10), each trying steps by forward runs of every shot until the misfit falls, then taking the gradient there. With stages, below, each gives its own, and this field steps aside.">
@@ -613,6 +616,9 @@
                         <option value="l2">L2 waveform</option>
                         <option value="traveltime">Time shifts</option>
                         <option value="phase">Phase</option>
+                        <option value="envelope">Envelope</option>
+                        <option value="wasserstein">Wasserstein</option>
+                        <option value="awi">Matching filter</option>
                       </select>
                     </label>
                   </div>
