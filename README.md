@@ -223,7 +223,9 @@ The configuration's TOML is the whole story, and four tabs work on it:
   can say it (an explosion or a fault as its moment tensor, to seven figures), else as a
   force down or a vertical strike-slip fault along $x$; a source with none, or two, which a
   run refuses, says so. Under a finger the Settings and FWI tabs' controls are 44 px across
-  at least.
+  at least. An edit the configuration refuses (7.5 nodes, 2.5 iterations) is said at the
+  top of the tab it was made on, Settings or FWI, and its field shows what the TOML holds
+  again.
   Edits show **Apply**/**Revert** until applied
   (edits to the inversion alone need none, and **Revert** keeps them); the memory line follows
   them, planned on the page's own thread as `vibe-rations plan` plans (model files and all),

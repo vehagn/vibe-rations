@@ -431,7 +431,10 @@ just web-e2e       # those, then the page in headless Chromium (about 1.5 min)
   free surface, and the run set up (with three
   layers, a sphere and the 3D example's two lines and a point, every row's names); on a
   Pixel 7 (412 px, coarse) every target of both tabs 44 × 44 px or more, none overlapping,
-  and at 320 px nothing past either tab's edge, both with each mechanism.
+  and at 320 px nothing past either tab's edge, both with each mechanism; an edit refused
+  (2.5 iterations, -1 steps remembered, 1.5 runs from the receivers, a stage's 1.5) said on
+  the FWI tab's own line and the field and the TOML as they were, as `pml_width` 2.5 and 7.5
+  nodes are on the Settings tab's.
   `web/test/accuracy.test.mjs` pins the rule's levels at their edges, its words and its
   sentences.
 - `web/e2e/robust.test.mjs` checks the page under what has gone wrong before: six quick
@@ -785,6 +788,11 @@ util.js's `writeText` only when their text changes; the status dot's pulse stops
   takes whole numbers from 1 alone, `"q"` (a quality factor) may be emptied, which removes
   its key; a fifth is the input's placeholder; a value refused shows the written one
   again.
+- **An edit refused** (form.js's `refuse`): what `settings::edit` refuses (2.5 iterations,
+  a negative count) is said on both tabs' lines, `#settings-error` and `#fwi-error`, so the
+  one in view says it, until the next edit is written; and every field shows what the
+  configuration holds again (`restore`, which writes the focused field too), so no field
+  keeps a value the TOML hasn't. A field that can't be empty, emptied, is restored so too.
 - **Settings sections** (M7; AGENTS.md's Notes, "The Settings form reaches what the
   configuration holds"). A field that edits a part of the configuration the form didn't
   have needs: the value in `settings::settings`'s JSON (defaults filled in, as `Config`

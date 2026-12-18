@@ -132,15 +132,18 @@ export function refreshForm(text) {
   } catch (e) {
     // The reason in one line, its place first, as the editor says it (config.js's
     // configError), not toml's lines with the source quoted, which a paragraph runs together.
+    // Said on the Settings tab, where the editor is; the FWI tab's line, for refused edits,
+    // goes.
     const why = configError(text);
     $("#settings-error").textContent = text.trim()
       ? `The form follows the configuration once it reads: ${why ? placed(why) : (e.message ?? e)}`
       : "The form follows the configuration once there is one: write it in the Configuration (TOML) box below, or choose an example";
     $("#settings-error").hidden = false;
+    $("#fwi-error").hidden = true;
     setDisabled(true);
     return null;
   }
-  $("#settings-error").hidden = true;
+  for (const line of ERROR_LINES) $(line).hidden = true;
   setDisabled(false);
   current = s;
   source = Math.min(source, s.sources.length - 1);
@@ -190,9 +193,8 @@ function switchDimensions(flat) {
       text = to3d(hooks.text(), nyBefore ?? Math.min(nx, nz));
     }
   } catch (e) {
-    $("#settings-error").textContent = String(e.message ?? e);
-    $("#settings-error").hidden = false;
-    return fill();
+    refuse(e);
+    return;
   }
   const before = hooks.text();
   hooks.change(text);
@@ -212,9 +214,36 @@ function apply(edits) {
     hooks.change(editConfig(hooks.text(), edits));
     return true;
   } catch (e) {
-    $("#settings-error").textContent = String(e.message ?? e);
-    $("#settings-error").hidden = false;
+    refuse(e);
     return false;
+  }
+}
+
+/// The lines under the Settings and FWI tabs' headings that say why an edit was refused.
+const ERROR_LINES = ["#settings-error", "#fwi-error"];
+
+/// An edit the configuration refused: why, on both tabs' lines, so the one in view says it
+/// (the other is hidden with its tab), until the next edit is written; and every field shows
+/// what the configuration holds again, the one typed in too, rather than a value it hasn't.
+function refuse(e) {
+  for (const line of ERROR_LINES) {
+    $(line).textContent = String(e.message ?? e);
+    $(line).hidden = false;
+  }
+  restore();
+}
+
+/// While set, `setValue` writes the field being typed in too.
+let restoring = false;
+
+/// Puts what the configuration holds into every field, the focused one too: after an edit
+/// refused, or a field left empty that can't be, it holds what isn't written.
+function restore() {
+  restoring = true;
+  try {
+    fill();
+  } finally {
+    restoring = false;
   }
 }
 
@@ -234,7 +263,7 @@ function editPath(input) {
   if ((input.type === "text" || "optional" in input.dataset) && input.value.trim() === "") return apply([{ path, value: null }]);
   let value =
     input.type === "checkbox" ? input.checked : input.type === "number" || input.dataset.type === "int" ? number(input) : input.value;
-  if (value === null) return fill();
+  if (value === null) return restore();
   if (input.dataset.index !== undefined) {
     const array = [...get(current, path)];
     array[Number(input.dataset.index)] = value;
@@ -251,12 +280,12 @@ function editSource(input) {
     // One coordinate of a position or one component of a force, the others as they are.
     const array = [...current.sources[source][key]];
     const v = number(input);
-    if (v === null) return fill();
+    if (v === null) return restore();
     array[Number(input.dataset.index)] = v;
     return apply([{ path, value: array }]);
   }
   const value = input.type === "number" ? number(input) : input.value;
-  if (value === null) return fill();
+  if (value === null) return restore();
   apply([{ path, value }]);
 }
 
@@ -270,7 +299,7 @@ function editInversion(input) {
   const value = input.type === "checkbox" ? input.checked : input.tagName === "SELECT" ? choice(input.value) : number(input);
   // Empty, a key that may be left out goes (fixed_above and fixed_below: none; reconstruct:
   // by machine); other numbers can't be empty.
-  if (value === null && !("optional" in input.dataset)) return fill();
+  if (value === null && !("optional" in input.dataset)) return restore();
   apply([...inversionSection(), { path: `inversion.${key}`, value }]);
 }
 
@@ -651,7 +680,7 @@ function editStage(control) {
   const i = control.closest(".stage").stage;
   const key = control.dataset.stage;
   const value = control.tagName === "SELECT" ? choice(control.value) : number(control);
-  if (value === null && key === "iterations") return fill();
+  if (value === null && key === "iterations") return restore();
   apply([{ path: `inversion.stage.${i}.${key}`, value }]);
 }
 
@@ -808,8 +837,8 @@ function courantDefault(s) {
 }
 
 function setValue(input, v) {
-  // Leave alone what the visitor is typing.
-  if (input === document.activeElement && input.type !== "checkbox") return;
+  // Leave alone what the visitor is typing, unless it was refused.
+  if (!restoring && input === document.activeElement && input.type !== "checkbox") return;
   if (input.type === "checkbox") input.checked = Boolean(v);
   else input.value = "big" in input.dataset && typeof v === "number" ? big(v) : (v ?? "");
 }

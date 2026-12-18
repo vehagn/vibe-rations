@@ -440,6 +440,42 @@ test("the inversion's stages are cards: one put in first halves the corner, the 
   }),
 );
 
+test("an edit the configuration refuses is said on the tab it was made on, and its field shows what is written again", SLOW, () =>
+  withPage("refused", { query: "?example=sphere-inversion" }, async (page) => {
+    await lib.waitReady(page);
+    const editor = () => page.inputValue("#editor");
+    // Typed and left: the reason on the tab in view, the field and the TOML as they were.
+    const refused = async (selector, value, line) => {
+      const before = await editor();
+      const was = await page.inputValue(selector);
+      await page.fill(selector, value);
+      await page.press(selector, "Tab");
+      assert.ok(await page.isVisible(line), `${line} isn't shown for ${selector} = ${value}`);
+      assert.match(await page.textContent(line), new RegExp(`must be a whole number, not ${value.replace(".", "\\.")}$`));
+      assert.equal(await page.inputValue(selector), was, `${selector} kept ${value}`);
+      assert.equal(await editor(), before);
+    };
+    await page.click("#tab-fwi");
+    await openFolded(page);
+    await refused("#fwi-iterations", "2.5", "#fwi-error");
+    await refused("#fwi-pairs", "-1", "#fwi-error");
+    await refused("#fwi-receiver-runs", "1.5", "#fwi-error");
+    // The next edit written, the reason goes.
+    await edit(page, "#fwi-iterations", "3");
+    assert.ok(await page.isHidden("#fwi-error"));
+    // A stage's iterations too, its total as written.
+    const before = await editor();
+    await page.click("#fwi-stage-add");
+    await lib.waitUntil(page, "two stages", (b) => document.querySelector("#editor").value !== b, before);
+    await refused('[aria-label="Stage 1, iterations"]', "1.5", "#fwi-error");
+    assert.equal(await page.textContent("#fwi-stages-total"), "6 iterations over 2 stages");
+    // And on the Settings tab, under its heading.
+    await page.click("#tab-settings");
+    await refused("#pml-width", "2.5", "#settings-error");
+    await refused('[aria-label="Nodes along x"]', "7.5", "#settings-error");
+  }),
+);
+
 test("the Courant fraction's default is said whole, and fits", SLOW, () =>
   withPage("courant", { query: "?example=explosion-2d", ...phone(320) }, async (page) => {
     await lib.waitReady(page);
