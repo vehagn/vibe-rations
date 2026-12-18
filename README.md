@@ -154,7 +154,16 @@ so it costs next to nothing to host. **Open files…** (or a drop anywhere on th
 your own configuration (`.toml`) and its model files (`.npy`, matched to the paths it names by
 their file names; others are left): it is set up as an example is, listed under "Yours", and
 nothing of it is sent anywhere. Model files opened over an example take its own's place, and
-the run is set up again from them, until the example is chosen again or **Forget them**. The
+the run is set up again from them, until the example is chosen again or **Forget them**.
+**Copy link**, under the configuration's text on the **Settings** tab, puts the configuration
+in the page's address (after `#config=`, compressed as raw DEFLATE by the browser's own
+`CompressionStream` and written in base64url; a hash isn't sent when the page is fetched)
+and copies that link. Opened, it puts the same text in the editor and sets it up as an
+opened file is, listed under "Yours" as `shared.toml`; on a page `vibe-rations serve`
+serves, that sets the run up on that server, as opening any configuration does. A link
+can't carry model files: whoever opens it opens them with **Open files…**, and Copy link
+names them. A link that is damaged, isn't UTF-8 text or would unpack to more than 1 MiB is
+refused in words, and the page's example is set up instead. The
 **Plan** tab's **Download bundle (.zip)** takes a run away: the
 configuration, its model files at their paths, `run.sh` with the steps chosen, and a README of
 its plan, what it writes and how long it takes.

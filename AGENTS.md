@@ -177,7 +177,9 @@ web/
                  remote.js (the server's solver, same messages), protocol.js (those
                  messages' types, JSDoc), config.js (settings.rs on the page's thread),
                  form.js (the Settings tab, the FWI tab's fields), help.js (a field's ⓘ
-                 help, a disclosure),
+                 help, a disclosure), editor.js (the configuration's editor: Copy link, a
+                 link's configuration opened), share.js (a configuration in the page's
+                 address: raw DEFLATE, base64url, a bound),
                  accuracy.js (how well the grid samples the waves: the Plan and Settings
                  tabs' one rule), plan.js (the Plan tab), fwi.js, plot.js,
                  field-view.js (sections
@@ -369,6 +371,34 @@ vendor/tiny_http/  the server's HTTP library, its pool's lost wake-ups fixed and
 
 Decisions and lessons, newest first. Add to them when you learn something the code
 doesn't show.
+
+- **Copy link puts the configuration in the page's address** (M7, the editor, 2026-12-18;
+  the `web-app` skill, "The editor"). (1) **The format** (share.js): the text's UTF-8,
+  raw DEFLATE (RFC 1951) from the browser's `CompressionStream("deflate-raw")` (the WHATWG
+  Compression Standard), base64url without padding (RFC 4648, sections 5 and 3.2), after
+  `#config=`; no library, and the hash never goes to a server with a request. Another key
+  would be another format. The 2D explosion's 2213 characters are 1603 in a link. (2) **A
+  bound of 1 MiB of UTF-8, and the reading stops there**: the largest example is 2.9 KiB,
+  but a DEFLATE stream expands up to 1032 times (a 258-byte match from two one-bit codes),
+  and the standard decompresses a whole chunk before the reader sees any of it, so share.js
+  feeds the decompressor 1 KiB at a time, each write waiting for the reader (the transform's
+  backpressure): a bomb of 64 MiB in 65 KB is refused after 1.06 MB read (share.test.mjs
+  counts what the decompressor gives). Copy link refuses a text over the bound, which no page
+  would open. A link that isn't base64url, doesn't decompress (cut short; bytes after the
+  last block, which Chromium refuses as the standard says and Node's DecompressionStream
+  doesn't, so only editor.test.mjs checks it), isn't UTF-8 or is empty is refused in words.
+  (3) **Opened as a file is**: under "Yours" as `shared.toml` (`openConfiguration`), its
+  model files the visitor's to open (a link can't carry them, and Copy link says so, naming
+  them); on a run server's page it sets the run up there, as opening any configuration does.
+  The refusal is said again once the example set up in its place is (`state.notice`), as
+  that set-up clears the error box. (4) **The address keeps the link until another
+  configuration takes its place** (an example chosen, a `.toml` opened, a server's run
+  attached: `forgetLink`), so a reload opens it again and an edit after copying leaves the
+  link as copied (the line saying it was copied goes: `followText`); `history.replaceState`,
+  so nothing is reloaded or added to the history, and a link pasted over the page's own
+  address (a `hashchange`, no reload) is opened too. The query is kept (`?threads=`,
+  `?example=`, which the hash overrides). (5) `util.copy` now says whether it copied, so the
+  line says "Copied" or that the link below is selected.
 
 - **The FWI tab's stages are cards, put in first** (M7, the FWI form, 2026-12-18; the
   `web-app` skill, "FWI"). (1) **Add a lower stage puts one before the first**, below half

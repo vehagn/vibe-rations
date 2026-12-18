@@ -46,7 +46,9 @@ web/www/             index.html, app.js (wiring), worker.js (loads the WebAssemb
                      files.js (model files: the visitor's, or fetched once each),
                      scheduler.js (the worker's loops and handlers), remote.js, config.js
                      (settings on the main thread), form.js (the Settings tab, the FWI
-                     tab's fields), help.js (a field's ⓘ help), accuracy.js (how well the grid samples the waves, the
+                     tab's fields), help.js (a field's ⓘ help), editor.js (Copy link, a
+                     link's configuration opened), share.js (a configuration in the
+                     page's address), accuracy.js (how well the grid samples the waves, the
                      Plan and Settings tabs' one rule), plan.js (the Plan tab),
                      fwi.js, plot.js,
                      protocol.js (the messages, as JSDoc types), field-view.js (sections
@@ -61,14 +63,15 @@ web/sws.toml         static-web-server: COOP/COEP headers, no-cache, /health
 web/e2e/             serve.mjs (sws.toml's headers on node:http), lib.mjs, smoke.test.mjs,
                      look.test.mjs, robust.test.mjs, server.test.mjs, runs.test.mjs,
                      views.test.mjs, box.test.mjs, model.test.mjs, energy.test.mjs,
-                     export.test.mjs, move.test.mjs, a11y.test.mjs and form.test.mjs
-                     (Playwright), speeds.mjs
+                     export.test.mjs, move.test.mjs, a11y.test.mjs, form.test.mjs and
+                     editor.test.mjs (Playwright), speeds.mjs
                      (speeds by thread count, a script, not a test),
                      fixtures/, out/ (screenshots, ignored)
 web/test/            Node unit tests: util.js, plot.js's axes, scheduler.js with fake solvers,
                      remote.js's retries, replay.js's budget, gather.js's layout and scaling,
                      files.js's cache and the names it fetches, model-view.js, energy.js,
-                     accuracy.js's rule and words, and the wasm's wrappers through
+                     accuracy.js's rule and words, share.js's links (round trips, garbage
+                     and a bomb refused), and the wasm's wrappers through
                      web/dist/pkg
 ```
 
@@ -193,6 +196,14 @@ solver…". Check:
 - **Examples:** the list reads "Explosion 2D · 6.8 k nodes · 1.19 MiB" (sized after the
   first set-up), the Marmousi2 ones without memory until set up, and each example's "Look
   for" box says what to watch.
+- **The editor:** Copy link (`#share-link`, under the configuration) puts it in the
+  address as `#config=…` and copies it (or shows it in `#share-text`, selected, where the
+  page may not write the clipboard), saying so in `#share-said` (on a run server's page,
+  that opened it sets the run up there; with model files, that a link can't carry them,
+  naming them); the link opened in a new page has the same text, set up, under "Yours" as
+  `shared.toml`; a link that is damaged, isn't UTF-8 or unpacks past 1 MiB (a bomb) is
+  refused in the red box, which stays after the example set up instead, and a link pasted
+  over the page's own address opens without a reload;
 - **Your files:** Open files… (`#open-button`, `#open-files`) or a drop anywhere (`#drop`
   over the page while files are dragged) takes a `.toml`, set up as an example is and listed
   under the select's "Yours" optgroup (`opened:<name>`), and `.npy` files, kept by the names
@@ -205,7 +216,8 @@ solver…". Check:
   tab's Download bundle (.zip) holds them;
 
 Useful URLs: `?example=layered`, `?threads=1` (to compare speeds; any `?threads=N` overrides
-the thread policy), `?autoplay=0`.
+the thread policy), `?autoplay=0`, `#config=…` (a configuration, as Copy link writes it;
+it overrides `?example=`).
 
 ## Testing
 
@@ -806,6 +818,21 @@ util.js's `writeText` only when their text changes; the status dot's pulse stops
   (`data-band`) written together by `editBand`, its defaults (`settings`'s
   `attenuation.default_band` and `default_reference`) shown as placeholders and in
   `#attenuation-default`, which the fields are described by.
+- **The editor** (M7; `web/www/editor.js`, `web/www/share.js`, AGENTS.md's Notes, "Copy
+  link puts the configuration in the page's address"; `test/share.test.mjs`,
+  `e2e/editor.test.mjs`). A link is `#config=` and the text's UTF-8 as raw DEFLATE in
+  base64url without padding: `encode` and `decode` in share.js, which touch no document, so
+  Node tests them with its own CompressionStream. `decode` refuses (a `Refused`, its message
+  in words) what isn't base64url, doesn't decompress, unpacks past `LIMIT` (1 MiB) or isn't
+  UTF-8, and feeds the decompressor `SLICE` (1 KiB) at a time, reading as it goes, so a bomb
+  stops at the bound: don't hand it the whole payload as one chunk (the standard decompresses
+  a chunk whole). app.js reads the address once as it loads (`linkRead = linked()`), and the
+  solver's first `ready` opens it (`openLink`, `openShared`: `openConfiguration` as
+  `shared.toml`) in place of the example; a refusal is `state.notice`, which `loaded` shows
+  where it would clear the error box. `forgetLink` takes the hash out when another
+  configuration takes its place (`loadExample`, a `.toml` opened, a run attached); a
+  `hashchange` opens a link pasted over the page. Copy link uses `util.copy`, which says
+  whether it copied.
 - **The accuracy rule** (`web/www/accuracy.js`): the Plan tab's card (plan.js) and the
   Settings tab's badge (form.js's `showAccuracy`, from app.js's `state.plan` through the
   `planned` hook, called from `showPlanned` and each `refreshForm`) both call

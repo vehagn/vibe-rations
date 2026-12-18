@@ -1,0 +1,249 @@
+// The configuration's editor (M7): Copy link puts the configuration in the page's address
+// (share.js: raw DEFLATE, base64url, after #config=) and copies it; opened in a new page,
+// the link puts the same text in the editor and sets it up, under "Yours" as shared.toml.
+// A link that can't be read, a bomb among them, is refused in words, the example set up
+// in its place; and a link pasted over the page's own address opens without a reload.
+
+import assert from "node:assert/strict";
+import { spawn } from "node:child_process";
+import { existsSync, mkdtempSync, rmSync } from "node:fs";
+import { readFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { createInterface } from "node:readline";
+import { fileURLToPath } from "node:url";
+import { deflateRawSync } from "node:zlib";
+import { after, before, test } from "node:test";
+import * as lib from "./lib.mjs";
+import { DIST } from "./serve.mjs";
+
+const { chromium } = lib.playwright();
+const SLOW = { timeout: 240_000 };
+
+/// `vibe-rations serve`, for the test of a run server's page (as server.test.mjs runs it).
+const BIN = process.env.VIBE_RATIONS_BIN ?? fileURLToPath(new URL("../../target/release/vibe-rations", import.meta.url));
+const unbuilt = existsSync(BIN) ? false : `${BIN} isn't built: \`cargo build --release\` (or set VIBE_RATIONS_BIN)`;
+
+let browser, server;
+
+before(async () => {
+  server = await lib.servePage();
+  browser = await chromium.launch();
+});
+
+after(async () => {
+  await browser?.close();
+  server?.server.closeAllConnections();
+  server?.server.close();
+});
+
+/// A run server serving the page, its runs kept in a directory of their own: {url, api, stop}.
+async function runServer() {
+  const data = mkdtempSync(join(tmpdir(), "vibe-rations-runs-"));
+  const child = spawn(BIN, ["serve", "--listen", "127.0.0.1:0", "--data", data, "--page", process.env.WEB_DIST ?? DIST], {
+    stdio: ["ignore", "ignore", "pipe"],
+  });
+  // It says where it listens on stderr: "serving on http://127.0.0.1:<port>: …".
+  const url = await new Promise((resolve, reject) => {
+    createInterface({ input: child.stderr }).on("line", (line) => {
+      const found = line.match(/serving on (http:\/\/[^\s:]+:\d+)/);
+      if (found) resolve(`${found[1]}/`);
+    });
+    child.on("exit", (code) => reject(new Error(`vibe-rations serve exited (${code}) before it listened`)));
+    child.on("error", reject);
+  });
+  const api = async (path) => {
+    const response = await fetch(new URL(path, url));
+    return path.endsWith("/config") ? response.text() : response.json();
+  };
+  const stop = () => {
+    child.kill();
+    rmSync(data, { recursive: true, force: true });
+  };
+  return { url, api, stop };
+}
+
+const withPage = (name, options, check) => lib.withPage(browser, server.url, `editor-${name}`, options, check);
+
+/// The page's first example, as served.
+const FIRST = await readFile(new URL("../../examples/explosion-2d.toml", import.meta.url), "utf8");
+
+/// Bytes as a link's payload, compressed by zlib, not the page: base64url, no padding.
+const payload = (bytes) => deflateRawSync(bytes, { level: 9 }).toString("base64url");
+
+/// The run's steps, "step / total"'s total.
+const total = async (page) => (await lib.steps(page))[1];
+
+test("Copy link puts the configuration in the address and the clipboard, and the link sets it up in a new page", SLOW, async () => {
+  const clipboard = { context: { permissions: ["clipboard-read", "clipboard-write"] } };
+  let link, text, steps;
+  await withPage("copy", clipboard, async (page) => {
+    await lib.waitReady(page);
+    const before = await total(page);
+    // An edit the run shows (a longer run: more steps), and words of more than one byte.
+    text = (await page.inputValue("#editor"))
+      .replace(/^duration = 0\.6\b/m, "duration = 0.75")
+      .replace(/^# An explosion/, "# Shared – ρ in kg/m³ ✓ 😀\n# An explosion");
+    assert.match(text, /^duration = 0\.75/m);
+    const mark = await lib.statusMark(page);
+    await lib.applyConfig(page, text);
+    await lib.waitStatus(page, "Ready to run", { since: mark });
+    steps = await total(page);
+    assert.ok(steps > before, `${steps} steps, ${before} before`);
+    await page.click("#share-link");
+    await lib.waitUntil(page, "the link said", () => document.querySelector("#share-said").textContent !== "");
+    const said = await page.textContent("#share-said");
+    assert.match(said, /^Copied a link that opens this configuration as it is now\.$/);
+    // A static host's page: nothing of a run server, nor of model files (it names none).
+    link = await page.evaluate(() => navigator.clipboard.readText());
+    assert.equal(link, page.url(), "the address and the clipboard hold the same link");
+    const url = new URL(link);
+    assert.match(url.hash, /^#config=[A-Za-z0-9_-]+$/);
+    assert.equal(url.pathname, new URL(server.url).pathname);
+    // Shorter than the text, base64url's third more included (1603 characters for 2213).
+    assert.ok(url.hash.length < text.length, `${url.hash.length} characters for ${text.length}`);
+    // An edit after copying: what was said of the link goes, as the link holds the text before.
+    await page.fill("#editor", `${text}\n# more\n`);
+    await lib.waitUntil(page, "the line cleared", () => document.querySelector("#share-said").textContent === "");
+    assert.equal(page.url(), link, "the address keeps the link copied");
+  });
+  // Opened in another page: the same text, set up, under "Yours".
+  await withPage("opened", { query: link }, async (page) => {
+    await lib.waitReady(page);
+    assert.equal(await page.inputValue("#editor"), text);
+    assert.equal(await total(page), steps);
+    assert.equal(await page.inputValue("#example"), "opened:shared.toml");
+    assert.equal(await page.$eval("#example", (s) => s.selectedOptions[0].parentElement.label), "Yours");
+    assert.equal(await page.inputValue("#command-file"), "shared.toml");
+    assert.match(await page.textContent("#example-description"), /^Shared – ρ in kg\/m³ ✓ 😀 An explosion/);
+    // A reload opens it again: the address still holds it.
+    assert.equal(new URL(page.url()).hash, new URL(link).hash);
+    // Another example chosen takes it out of the address.
+    const mark = await lib.statusMark(page);
+    await page.selectOption("#example", "layered-2d.toml");
+    await lib.waitStatus(page, "Ready to run", { since: mark });
+    assert.equal(new URL(page.url()).hash, "");
+  });
+});
+
+test("a configuration that names model files says a link can't carry them", SLOW, () =>
+  // The page asks for the files it names to plan them, and finds none.
+  withPage("files", { context: { permissions: ["clipboard-read", "clipboard-write"] }, allow: /examples\/model\/(vp|vs|rho)\.npy/ }, async (page) => {
+    await lib.waitReady(page);
+    await page.click("#tab-settings");
+    const named = FIRST.replace(/\[\[model\.layer\]\][^[]*/, '[model.files]\nvp = "model/vp.npy"\nvs = "model/vs.npy"\nrho = "model/rho.npy"\n\n');
+    assert.match(named, /\[model\.files\]/);
+    await page.fill("#editor", named);
+    await page.click("#share-link");
+    await lib.waitUntil(page, "the link said", () => document.querySelector("#share-said").textContent !== "");
+    assert.match(
+      await page.textContent("#share-said"),
+      /^Copied a link .*\. A link can't carry the model files it names: whoever opens it opens model\/vp\.npy, model\/vs\.npy, model\/rho\.npy with Open files…\.$/,
+    );
+  }),
+);
+
+test("a link that can't be read is refused in words, the example set up in its place", SLOW, async () => {
+  // 64 MiB of zeros in 65 KB of DEFLATE: refused at 1 MiB, long before it is unpacked.
+  const bomb = payload(Buffer.alloc(64 << 20));
+  await withPage("bomb", { query: `#config=${bomb}`, expectError: true }, async (page) => {
+    await lib.waitStatus(page, "Ready to run", { error: true, timeout: lib.READY_TIMEOUT });
+    assert.equal(await page.inputValue("#editor"), FIRST);
+    assert.equal(await page.inputValue("#example"), "explosion-2d.toml");
+    // Said under the example's set-up, which would have cleared it.
+    assert.deepEqual(await lib.shownErrors(page), [
+      "The link's configuration wasn't opened: its configuration unpacks to more than 1 MiB, more than a link may hold. The example in the list is set up instead",
+    ]);
+    assert.ok(await page.isVisible("#error"));
+    assert.equal(new URL(page.url()).hash, "", "the address no longer holds it");
+    // Pasted over the page's address, others are refused as they come, the page left as it is.
+    const valid = payload(Buffer.from(FIRST));
+    const refusals = [
+      ["abc!def", /isn't base64url/],
+      [payload(Buffer.from([0xff, 0xfe, 0x41])), /isn't UTF-8 text/],
+      [Buffer.from("plainly not compressed").toString("base64url"), /doesn't decompress/],
+      [valid.slice(0, -6), /doesn't decompress/],
+      // Bytes after its last block: an error, as the standard has it.
+      [Buffer.concat([deflateRawSync(Buffer.from(FIRST)), Buffer.from([1, 2, 3])]).toString("base64url"), /doesn't decompress/],
+      ["", /holds no configuration/],
+    ];
+    for (const [hash, why] of refusals) {
+      // The box hidden and its record emptied, so that the same words again count.
+      await page.evaluate(() => {
+        document.querySelector("#error").hidden = true;
+        window.__errors.length = 0;
+      });
+      await page.evaluate((h) => (location.hash = `config=${h}`), hash);
+      await lib.waitUntil(page, `the refusal of ${hash.slice(0, 20)}`, () => window.__errors.length > 0);
+      const [shown] = await lib.shownErrors(page);
+      assert.match(shown, /^The link's configuration wasn't opened: /);
+      assert.match(shown, why);
+      assert.equal(await page.inputValue("#editor"), FIRST);
+      assert.equal(new URL(page.url()).hash, "");
+    }
+    // And one that reads is opened, as it would be with the page.
+    const mark = await lib.statusMark(page);
+    const other = FIRST.replace(/^duration = 0\.6\b/m, "duration = 0.5");
+    await page.evaluate((h) => (location.hash = `config=${h}`), payload(Buffer.from(other)));
+    await lib.waitStatus(page, "Ready to run", { since: mark, error: true });
+    assert.equal(await page.inputValue("#editor"), other);
+    assert.equal(await page.inputValue("#example"), "opened:shared.toml");
+  });
+});
+
+test("where the page may not write the clipboard, Copy link shows the link, selected", SLOW, async () => {
+  // A host name over plain http is no secure context: no navigator.clipboard.
+  const insecure = await chromium.launch({ args: ["--host-resolver-rules=MAP sharebox.test 127.0.0.1"] });
+  try {
+    // Not isolated there either: the browser says it ignores the page's COOP header.
+    const allow = /Cross-Origin-Opener-Policy header has been ignored/;
+    await lib.withPage(insecure, `http://sharebox.test:${new URL(server.url).port}/`, "editor-insecure", { allow }, async (page) => {
+      await lib.waitReady(page);
+      assert.equal(await page.evaluate(() => window.isSecureContext || "clipboard" in navigator), false);
+      await page.click("#tab-settings");
+      await page.click("#share-link");
+      await lib.waitUntil(page, "the link said", () => document.querySelector("#share-said").textContent !== "");
+      const shown = await page.$eval("#share-text", (t) => ({ hidden: t.hidden, value: t.value, focused: document.activeElement === t, selected: t.value.slice(t.selectionStart, t.selectionEnd) }));
+      assert.equal(shown.hidden, false);
+      assert.equal(shown.value, page.url());
+      assert.match(shown.value, /#config=[A-Za-z0-9_-]+$/);
+      assert.ok(shown.focused);
+      assert.equal(shown.selected, shown.value);
+      // execCommand may copy it, or leave it to the visitor.
+      assert.match(await page.textContent("#share-said"), /^(Copied a link|The link below, selected,) /);
+    });
+  } finally {
+    await insecure.close();
+  }
+});
+
+test("on a run server's page, a link says it sets the run up there, and opened, it does", { ...SLOW, skip: unbuilt }, async () => {
+  const served = await runServer();
+  try {
+    const clipboard = { context: { permissions: ["clipboard-read", "clipboard-write"] } };
+    const text = FIRST.replace(/^duration = 0\.6\b/m, "duration = 0.45");
+    let link;
+    await lib.withPage(browser, served.url, "editor-server", clipboard, async (page) => {
+      await lib.waitReady(page);
+      await page.click("#tab-settings");
+      await page.fill("#editor", text);
+      await page.click("#share-link");
+      await lib.waitUntil(page, "the link said", () => document.querySelector("#share-said").textContent !== "");
+      assert.equal(
+        await page.textContent("#share-said"),
+        "Copied a link that opens this configuration as it is now; opened, it sets the run up on this run server, as opening any configuration does.",
+      );
+      link = await page.evaluate(() => navigator.clipboard.readText());
+    });
+    await lib.withPage(browser, served.url, "editor-server-opened", { query: link }, async (page) => {
+      await lib.waitReady(page);
+      assert.equal(await page.inputValue("#editor"), text);
+      // Set up on the server, as the file it is listed as.
+      const [run] = await served.api("api/runs");
+      assert.equal(run.name, "shared.toml");
+      assert.equal(await served.api(`api/runs/${run.id}/config`), text);
+    });
+  } finally {
+    served.stop();
+  }
+});

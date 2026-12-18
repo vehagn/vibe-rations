@@ -533,7 +533,15 @@
           <section>
             <h2>Configuration (TOML)</h2>
             <textarea id="editor" spellcheck="false" autocomplete="off" aria-label="Configuration"></textarea>
-            <a class="hint" href="https://github.com/vehagn/vibe-rations/tree/main/examples" target="_blank" rel="noopener">Annotated examples</a>
+            <!-- A link that opens the configuration as it is (editor.js, share.js): in the page's
+                 address, compressed, and copied; where the clipboard can't take it, shown in
+                 #share-text, selected. -->
+            <div class="share">
+              <button id="share-link" type="button" title="Put this configuration in the page's address, and copy that link">Copy link</button>
+              <a class="hint" href="https://github.com/vehagn/vibe-rations/tree/main/examples" target="_blank" rel="noopener">Annotated examples</a>
+            </div>
+            <p id="share-said" class="hint" role="status"></p>
+            <textarea id="share-text" class="script-text" rows="3" readonly hidden aria-label="The link to this configuration"></textarea>
           </section>
         </div>
 
