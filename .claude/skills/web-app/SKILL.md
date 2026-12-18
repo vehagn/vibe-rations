@@ -786,7 +786,9 @@ util.js's `writeText` only when their text changes; the status dot's pulse stops
   is disabled. The FWI tab's fields are in `#fwi-fields`, which the form disables with its
   own; those folded in `<details>` are described by their help all the same, and a test
   that measures or names them opens them first (form.test.mjs's `openFolded`). Under a finger the button is 44 px (style.css's coarse block for the Settings
-  and FWI tabs).
+  and FWI tabs). A sentence that shows the ⓘ (`.help-mark`, hidden from screen readers)
+  says "About" beside it in a `.unseen` span, as the buttons are named, so it reads "Each
+  About button says …" rather than "Each button", which is untrue of Add or Remove.
 - **The tables' rows are named** (form.js's `fillRows`, its `{what, columns}`): each input
   "<what> <row>, <column>" and its remove button "Remove <what> <row>", set at every fill. A
   new column needs its name in `LAYER_COLUMNS`, `SPHERE_COLUMNS`, `LINE_COLUMNS` or

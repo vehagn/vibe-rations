@@ -182,6 +182,13 @@ test("a field's help opens and closes from the keyboard and describes its field"
       assert.equal(b.expanded, "false");
       assert.ok(await page.isHidden(`#${b.controls}`), `${b.name}'s help shows at first`);
     }
+    // Each tab's first lines point a screen reader at the buttons named "About …", where the
+    // eye sees the ⓘ, which is hidden from it: "Each button says …" was untrue of Add.
+    for (const tab of ["fwi", "settings"]) {
+      await page.click(`#tab-${tab}`);
+      const hint = page.locator(`#panel-${tab} p.hint:has(.help-mark)`);
+      assert.match(await hint.ariaSnapshot(), /Each About button says what its field does\./, tab);
+    }
     // From the time step's choice, Tab reaches the Courant fraction's ⓘ, then the field.
     const help = "#courant-field .help-button";
     const line = `#${await page.getAttribute(help, "aria-controls")}`;
