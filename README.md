@@ -165,8 +165,11 @@ yet"), since whoever sent the link chose its size and the server's memory is sha
 can't carry model files: whoever opens it opens them with **Open files…**, and Copy link
 names them. A link that is damaged, isn't UTF-8 text or would unpack to more than 1 MiB is
 refused in words, and the page's example is set up instead. A configuration that doesn't
-read says why under its text, where it goes wrong first ("Line 22, column 1: unknown field
-`durationx`, …", the line and column the editor shows, counted in characters), once typing
+read says why under its text, at the first mistake the reading meets ("Line 22, column 1:
+unknown field `durationx`, …", the line and column the editor shows, counted in
+characters), which needn't be the first in the text: a mistake of TOML's grammar is found
+before any of meaning, and tables and keys aren't read in the order they are written, so
+once it is fixed the next may be above it. It is said once typing
 has rested a second, so it neither interrupts a word half-typed nor moves the caret;
 **Show** selects that place in the text. The
 **Plan** tab's **Download bundle (.zip)** takes a run away: the

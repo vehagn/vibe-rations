@@ -399,7 +399,11 @@ doesn't show.
   table's header; errors found after the reading (a receivers' line of no receivers) have
   none, and are said without Show, as is a table missing from the root, whose span is empty
   at the start of the text: "Line 1, column 1" named a comment line in every example, and
-  Show went there, where nothing is wrong. The line and column count
+  Show went there, where nothing is wrong. It is the first mistake the reading meets, not
+  the first in the text: toml parses the whole text before it reads any of it, and reads a
+  table's keys and the root's tables in an order of its own, not the text's (an unknown key
+  on line 22 was said after a wrong type on line 23, `[boundary]` on line 33 before
+  `[time]` on line 22), so the README doesn't say "first". The line and column count
   characters (scalar values) from 1; `from` and `to` count UTF-16 code units, as HTML's
   selection APIs count in the code units of a textarea's API value, which has its newlines
   normalised (the HTML Living Standard, 4.10.11 and 4.10.20; Infra's "normalize newlines"),
