@@ -492,6 +492,26 @@ test("an edit the configuration refuses is said on the tab it was made on, and i
   }),
 );
 
+test("a form edit made while the form hasn't yet followed what was typed in the editor keeps what was typed", SLOW, () =>
+  withPage("typed-then-form", { query: "?example=explosion-2d" }, async (page) => {
+    await lib.waitReady(page);
+    await page.click("#tab-settings");
+    const typed = (await page.inputValue("#editor")).replace("position = [600.0, 0.0, 300.0]", "position = [600.0, 0.0, 450.0]");
+    // The form follows the editor 300 ms after typing rests (app.js's edited): an edit within
+    // them builds on the text as typed, not on the form's last reading of it.
+    await page.fill("#editor", typed);
+    const x = page.getByRole("spinbutton", { name: "Source position x (m)", exact: true });
+    await x.fill("700");
+    await x.press("Tab");
+    assert.match(await page.inputValue("#editor"), /^position = \[700\.0, 0\.0, 450\.0\]$/m);
+    // A table's row too, whose arrays are built from the entry it was filled with.
+    const line = (await page.inputValue("#editor")).replace("from = [180.0, 0.0, 0.0]", "from = [180.0, 0.0, 30.0]");
+    await page.fill("#editor", line);
+    await edit(page, '[aria-label="Line 1, from x (m)"]', "200");
+    assert.match(await page.inputValue("#editor"), /^from = \[200\.0, 0\.0, 30\.0\]$/m);
+  }),
+);
+
 test("a row, card or stage removed from the keyboard leaves the focus on the remove button now in its place, else on Add", SLOW, () =>
   withPage("remove-focus", { query: "?example=sphere-inversion" }, async (page) => {
     await lib.waitReady(page);

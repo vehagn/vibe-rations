@@ -43,6 +43,10 @@ let hooks = { text: () => "", change: () => {}, info: () => null, plan: () => nu
 export function initForm(h) {
   hooks = h;
   addHelp();
+  // Before any of the handlers below, as the event goes down to its control.
+  for (const root of [$("#settings"), $("#fwi-fields")]) {
+    for (const type of ["change", "click"]) root.addEventListener(type, catchUp, true);
+  }
   for (const input of document.querySelectorAll("[data-path]")) {
     input.addEventListener("change", () => editPath(input));
   }
@@ -146,6 +150,7 @@ export function refreshForm(text) {
   for (const line of ERROR_LINES) $(line).hidden = true;
   setDisabled(false);
   current = s;
+  readFrom = text;
   source = Math.min(source, s.sources.length - 1);
   fill();
   showAccuracy();
@@ -172,6 +177,26 @@ export function showAccuracy() {
 
 /// The settings last read.
 export const settings = () => current;
+
+/// The text `current` was read from.
+let readFrom = null;
+
+/// The form follows the editor once typing has rested (app.js's `edited`, 300 ms), and an
+/// edit builds on what the form read last (an array's other elements, a row's entry), so one
+/// made before would write the text before over what was just typed: then the form reads the
+/// text as it is first, the control acted on keeping what the visitor gave it (`change` fires
+/// once the focus has left it, so the fill doesn't spare it).
+function catchUp(e) {
+  const text = hooks.text();
+  if (text === readFrom) return;
+  const control = e.target;
+  const checks = control.type === "checkbox" || control.type === "radio";
+  const kept = checks ? control.checked : control.value;
+  refreshForm(text);
+  if (!["INPUT", "SELECT", "TEXTAREA"].includes(control.tagName)) return;
+  if (checks) control.checked = kept;
+  else control.value = kept;
+}
 
 /// A configuration of its own (an example chosen): what the form remembered of the one
 /// before (the source shown, the nodes across y before a 2D switch) goes.

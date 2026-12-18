@@ -440,7 +440,8 @@ just web-e2e       # those, then the page in headless Chromium (about 1.5 min)
   the FWI tab's own line and the field and the TOML as they were, as `pml_width` 2.5 and 7.5
   nodes are on the Settings tab's; a point, line, layer, sphere, snapshot and stage removed
   from the keyboard, the focus on the remove button now in its place, else the one before,
-  else Add; every placeholder shown on both tabs (a stage's "as recorded", qs's "∞") at
+  else Add; a source's x and a line's end edited within 300 ms of typing a coordinate
+  beside it in the editor, the typed one kept; every placeholder shown on both tabs (a stage's "as recorded", qs's "∞") at
   4.5:1 or more in light and dark (style.css's `::placeholder`, --muted: 5.9 and 6.5).
   `web/test/accuracy.test.mjs` pins the rule's levels at their edges, its words and its
   sentences.
@@ -795,6 +796,12 @@ util.js's `writeText` only when their text changes; the status dot's pulse stops
   takes whole numbers from 1 alone, `"q"` (a quality factor) may be emptied, which removes
   its key; a fifth is the input's placeholder; a value refused shows the written one
   again.
+- **The form catches up before an edit** (form.js's `catchUp`, a capture listener for
+  `change` and `click` on `#settings` and `#fwi-fields`): the form follows the editor 300 ms
+  after typing rests, and an edit builds on what it read last (an array's other elements, a
+  row's `tr.row`), so with the text changed since, it is read again first, the control acted
+  on keeping its value (`change` fires once the focus has left, so `fill` wouldn't spare
+  it). A new handler under those roots needs nothing more.
 - **The focus after a removal** (form.js's `focusIn` and `keepFocus`, called by
   `fillRows`, `fillSnapshots` and `fillStages`): a remove button pressed from the keyboard
   takes its entry away and the focus with it to the page's body (WCAG 2.4.3), so a list
