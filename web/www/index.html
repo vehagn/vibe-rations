@@ -532,7 +532,14 @@
 
           <section>
             <h2>Configuration (TOML)</h2>
-            <textarea id="editor" spellcheck="false" autocomplete="off" aria-label="Configuration"></textarea>
+            <textarea id="editor" spellcheck="false" autocomplete="off" aria-label="Configuration" aria-describedby="editor-error"></textarea>
+            <!-- Why the configuration doesn't read, and where (editor.js, settings.rs's
+                 config_error): written once typing rests, heard as a polite status, and the
+                 caret left alone; Show selects the place. Empty while the text reads. -->
+            <div class="editor-error">
+              <p id="editor-error" role="status"></p>
+              <button id="editor-show" type="button" title="Select the place in the configuration" hidden>Show</button>
+            </div>
             <!-- A link that opens the configuration as it is (editor.js, share.js): in the page's
                  address, compressed, and copied; where the clipboard can't take it, shown in
                  #share-text, selected. -->

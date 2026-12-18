@@ -163,7 +163,11 @@ opened file is, listed under "Yours" as `shared.toml`; on a page `vibe-rations s
 serves, that sets the run up on that server, as opening any configuration does. A link
 can't carry model files: whoever opens it opens them with **Open files…**, and Copy link
 names them. A link that is damaged, isn't UTF-8 text or would unpack to more than 1 MiB is
-refused in words, and the page's example is set up instead. The
+refused in words, and the page's example is set up instead. A configuration that doesn't
+read says why under its text, where it goes wrong first ("Line 22, column 1: unknown field
+`durationx`, …", the line and column the editor shows, counted in characters), once typing
+has rested a second, so it neither interrupts a word half-typed nor moves the caret;
+**Show** selects that place in the text. The
 **Plan** tab's **Download bundle (.zip)** takes a run away: the
 configuration, its model files at their paths, `run.sh` with the steps chosen, and a README of
 its plan, what it writes and how long it takes.

@@ -483,6 +483,14 @@ pub fn read_settings(text: &str) -> Result<String, JsError> {
     settings::settings(text).map(|v| v.to_string()).map_err(js)
 }
 
+/// Why the configuration `text` can't be read, and where, as JSON ([`settings::config_error`]:
+/// `{message, line, column, from, to}`, the place in characters and in UTF-16 code units, or
+/// `{message}` alone), or nothing when it reads.
+#[wasm_bindgen(js_name = configError)]
+pub fn config_error(text: &str) -> Option<String> {
+    settings::config_error(text).map(|e| e.to_string())
+}
+
 /// The configuration `text` with `edits` (JSON: `[{path, value}]`) applied
 /// ([`settings::edit`]).
 #[wasm_bindgen(js_name = editConfig)]

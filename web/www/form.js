@@ -5,7 +5,7 @@
 // it out), data-range (an [inversion] range) and data-scale (an [inversion.scale] factor).
 
 import { accuracy } from "./accuracy.js";
-import { editConfig, readSettings, to2d, to3d } from "./config.js";
+import { configError, editConfig, placed, readSettings, to2d, to3d } from "./config.js";
 import { addHelp, renameHelp } from "./help.js";
 import { $, el, formatLength, writeText } from "./util.js";
 
@@ -130,8 +130,11 @@ export function refreshForm(text) {
   try {
     s = readSettings(text);
   } catch (e) {
+    // The reason in one line, its place first, as the editor says it (config.js's
+    // configError), not toml's lines with the source quoted, which a paragraph runs together.
+    const why = configError(text);
     $("#settings-error").textContent = text.trim()
-      ? `The form follows the configuration once it reads: ${e.message ?? e}`
+      ? `The form follows the configuration once it reads: ${why ? placed(why) : (e.message ?? e)}`
       : "The form follows the configuration once there is one: write it in the Configuration (TOML) box below, or choose an example";
     $("#settings-error").hidden = false;
     setDisabled(true);

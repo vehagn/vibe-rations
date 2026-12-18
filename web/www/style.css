@@ -1807,6 +1807,27 @@ textarea.script-text {
   height: auto;
 }
 
+/* Under the configuration's editor, why it doesn't read and Show, in a row; no room taken
+   while it reads, the status line kept (empty) so that it is heard when it fills. */
+.editor-error {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 10px;
+  margin: 0 0 8px;
+}
+
+.editor-error:has(#editor-error:empty) {
+  margin: 0;
+}
+
+#editor-error {
+  margin: 0;
+  color: var(--warn);
+  font-size: 13px;
+  overflow-wrap: anywhere;
+}
+
 /* Under the configuration's editor: Copy link, and the annotated examples across from it. */
 .share {
   display: flex;

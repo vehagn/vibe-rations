@@ -2,7 +2,9 @@
 // (share.js: raw DEFLATE, base64url, after #config=) and copies it; opened in a new page,
 // the link puts the same text in the editor and sets it up, under "Yours" as shared.toml.
 // A link that can't be read, a bomb among them, is refused in words, the example set up
-// in its place; and a link pasted over the page's own address opens without a reload.
+// in its place; and a link pasted over the page's own address opens without a reload. A
+// text that doesn't read says why and where under the editor, once typing rests, and Show
+// selects the place.
 
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
@@ -247,3 +249,81 @@ test("on a run server's page, a link says it sets the run up there, and opened, 
     served.stop();
   }
 });
+
+test("a configuration that doesn't read says where under the editor once typing rests, and Show selects the place", SLOW, () =>
+  withPage("error", {}, async (page) => {
+    await lib.waitReady(page);
+    await page.click("#tab-settings");
+    const editor = page.locator("#editor");
+    const line = () => page.textContent("#editor-error");
+    // Heard politely as it changes, and nothing while the text reads.
+    assert.equal(await page.getAttribute("#editor-error", "role"), "status");
+    assert.equal(await page.getAttribute("#editor", "aria-describedby"), "editor-error");
+    assert.equal(await line(), "");
+    assert.ok(await page.isHidden("#editor-show"));
+    // Words of more than one byte, and a character of two UTF-16 units, above the mistake,
+    // and CRLF line ends, which the textarea's value has as LF.
+    const text = FIRST.replace(/^# An explosion/, "# ρ in kg/m³, 😀\n# An explosion");
+    await page.fill("#editor", text.replace(/\n/g, "\r\n"));
+    assert.equal(await page.inputValue("#editor"), text);
+    // A key typed where the caret is makes a key the configuration doesn't have.
+    const at = text.indexOf("\nduration = ") + "\nduration".length;
+    await editor.evaluate((e, at) => {
+      e.focus();
+      e.setSelectionRange(at, at);
+      // When the line under the editor changes, and when a key last changed the text.
+      window.__said = [];
+      const said = document.querySelector("#editor-error");
+      new MutationObserver(() => window.__said.push({ at: performance.now(), text: said.textContent })).observe(said, {
+        childList: true,
+        characterData: true,
+        subtree: true,
+      });
+      e.addEventListener("input", () => (window.__typed = performance.now()));
+    }, at);
+    await page.keyboard.type("x");
+    await lib.waitUntil(page, "the line under the editor", () => window.__said.length > 0);
+    const [said, typed] = await page.evaluate(() => [window.__said, window.__typed]);
+    const why = "Line 23, column 1: unknown field `durationx`, expected one of `duration`, `dt`, `courant`";
+    assert.deepEqual(said.map((s) => s.text), [why]);
+    // Once typing has rested a second, not as the key was typed, and the caret left after it.
+    assert.ok(said[0].at - typed >= 990, `said ${Math.round(said[0].at - typed)} ms after the key`);
+    assert.deepEqual(await editor.evaluate((e) => [document.activeElement === e, e.selectionStart, e.selectionEnd]), [true, at + 1, at + 1]);
+    assert.equal(await page.getAttribute("#editor", "aria-invalid"), "true");
+    assert.equal(await page.textContent("#settings-error"), `The form follows the configuration once it reads: ${why}`);
+    // Show selects the place, with the focus, the editor scrolled to it.
+    await editor.evaluate((e) => {
+      e.setSelectionRange(0, 0);
+      e.scrollTop = 0;
+      e.blur();
+    });
+    await page.click("#editor-show");
+    const shown = await editor.evaluate((e) => ({
+      focused: document.activeElement === e,
+      selected: e.value.slice(e.selectionStart, e.selectionEnd),
+      from: e.selectionStart,
+      scrolled: e.scrollTop,
+    }));
+    assert.deepEqual(shown, { focused: true, selected: "durationx", from: at - "duration".length, scrolled: shown.scrolled });
+    assert.ok(shown.scrolled > 0, "the editor scrolled to line 23");
+    // Typed over, mended: the line goes, and so do Show and the editor's invalid mark.
+    await page.keyboard.type("duration");
+    await lib.waitUntil(page, "the line emptied", () => document.querySelector("#editor-error").textContent === "");
+    assert.ok(await page.isHidden("#editor-show"));
+    assert.equal(await page.getAttribute("#editor", "aria-invalid"), null);
+    assert.equal(await page.inputValue("#editor"), text);
+    // TOML itself broken: a table's header left open. The place is where its `]` should be,
+    // an empty selection, so Show puts the caret there.
+    await page.fill("#editor", text.replace("[time]", "[time"));
+    await lib.waitUntil(page, "the parse error", () => document.querySelector("#editor-error").textContent !== "");
+    assert.equal(await line(), "Line 22, column 6: unclosed table, expected `]`");
+    await page.click("#editor-show");
+    const header = text.indexOf("[time]") + "[time".length;
+    assert.deepEqual(await editor.evaluate((e) => [document.activeElement === e, e.selectionStart, e.selectionEnd]), [true, header, header]);
+    // A reason with no one place is said without Show.
+    await page.fill("#editor", text.replace("count = 71", "count = 0"));
+    await lib.waitUntil(page, "the reason", () => !document.querySelector("#editor-error").textContent.startsWith("Line "));
+    assert.equal(await line(), "a receiver line needs a count of at least 1");
+    assert.ok(await page.isHidden("#editor-show"));
+  }),
+);

@@ -203,7 +203,10 @@ solver…". Check:
   naming them); the link opened in a new page has the same text, set up, under "Yours" as
   `shared.toml`; a link that is damaged, isn't UTF-8 or unpacks past 1 MiB (a bomb) is
   refused in the red box, which stays after the example set up instead, and a link pasted
-  over the page's own address opens without a reload;
+  over the page's own address opens without a reload; a text that doesn't read says why
+  in `#editor-error` under it ("Line 22, column 1: unknown field `durationx`, …", a polite
+  status) a second after the last key, the caret left where it is, and `#editor-show`
+  (Show) selects the place, the editor scrolled to it; the line empties as the text reads;
 - **Your files:** Open files… (`#open-button`, `#open-files`) or a drop anywhere (`#drop`
   over the page while files are dragged) takes a `.toml`, set up as an example is and listed
   under the select's "Yours" optgroup (`opened:<name>`), and `.npy` files, kept by the names
@@ -832,7 +835,19 @@ util.js's `writeText` only when their text changes; the status dot's pulse stops
   where it would clear the error box. `forgetLink` takes the hash out when another
   configuration takes its place (`loadExample`, a `.toml` opened, a run attached); a
   `hashchange` opens a link pasted over the page. Copy link uses `util.copy`, which says
-  whether it copied.
+  whether it copied. **Why the text doesn't read** (AGENTS.md's Notes, "A configuration's
+  error is said at its place"): config.js's `configError` (settings.rs's `config_error`)
+  gives `{message, line, column, from, to}` (characters from 1; UTF-16 code units for the
+  selection; a CRLF one unit, as the textarea's value has it) or `{message}` for an error
+  with no place, or for the reading itself failing, never a throw; `placed` words it "Line L,
+  column C: …", for the editor's line and the form's. editor.js's `followText` (each of
+  app.js's `edited` runs) calls `checkText`, which says a new reason once typing has rested
+  `REST` (1 s, from the editor's own `input` events) and clears one at once; keep it off the
+  selection: only Show (`showPlace`) moves the caret, and `depthOf` scrolls the editor to the
+  place, as Chromium doesn't. Tests: settings.rs's native ones (multi-byte text and CRLF
+  before the error, every example), wasm.test.mjs (JavaScript's string indices are the
+  offsets), and editor.test.mjs (typed, said after the rest, the caret kept, Show; a header
+  left open).
 - **The accuracy rule** (`web/www/accuracy.js`): the Plan tab's card (plan.js) and the
   Settings tab's badge (form.js's `showAccuracy`, from app.js's `state.plan` through the
   `planned` hook, called from `showPlanned` and each `refreshForm`) both call

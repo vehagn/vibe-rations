@@ -116,6 +116,79 @@ pub fn settings(text: &str) -> Result<Json> {
     }))
 }
 
+/// Why [`settings`] can't read `text`, and where, for the page's editor to say under it
+/// and select; None if it reads. `message` is the reason in one line, and an error with a
+/// place has `line` and `column` (from 1, in characters) and `from` and `to` (offsets in
+/// UTF-16 code units, the unit of a textarea's selection), as [`place`] finds them. toml
+/// gives a place, a span of bytes, for its own parse errors and for what `Config` refuses
+/// as it is read: an unknown key (`deny_unknown_fields`) at the key, a value of the wrong
+/// type at the value, a missing key at its table's header (at the start for the root's).
+/// What is found wrong after the reading (a receivers' line of no receivers) has no place,
+/// and the message alone.
+pub fn config_error(text: &str) -> Option<Json> {
+    let e = settings(text).err()?;
+    let place_of = e
+        .downcast_ref::<toml::de::Error>()
+        .and_then(|toml| Some((toml, toml.span()?)));
+    let Some((toml, span)) = place_of else {
+        // Without a span, toml's own words name the key instead ("in `grid.points`").
+        return Some(json!({ "message": one_line(&format!("{e:#}")) }));
+    };
+    // With one, the place says where, so the message is toml's alone, without its Display's
+    // line, column and quoted source.
+    let (line, column, from) = place(text, span.start);
+    let to = place(text, span.end.max(span.start)).2;
+    Some(json!({
+        "message": one_line(toml.message()),
+        "line": line,
+        "column": column,
+        "from": from,
+        "to": to,
+    }))
+}
+
+/// An error's lines as one, for the line under the editor.
+fn one_line(message: &str) -> String {
+    let lines: Vec<&str> = message
+        .lines()
+        .map(str::trim)
+        .filter(|l| !l.is_empty())
+        .collect();
+    lines.join(": ")
+}
+
+/// Where byte `at` of `text` is, as a textarea holding the text shows it: its line and
+/// column, from 1 and counted in characters (Unicode scalar values), and its offset in
+/// UTF-16 code units, the unit of a textarea's selection (HTML's selection APIs count in
+/// the code units of its value). That value has its newlines normalised (CRLF, then a lone
+/// CR, become LF), so each break is one unit, and a place on the LF of a CRLF is the
+/// break's. A place inside a character is that character's, and one past the end is the end.
+fn place(text: &str, at: usize) -> (usize, usize, usize) {
+    let mut at = at.min(text.len());
+    while !text.is_char_boundary(at) {
+        at -= 1;
+    }
+    let bytes = text.as_bytes();
+    if at > 0 && bytes[at - 1] == b'\r' && bytes.get(at) == Some(&b'\n') {
+        at -= 1;
+    }
+    let (mut line, mut column, mut units) = (1, 1, 0);
+    let mut chars = text[..at].chars().peekable();
+    while let Some(c) = chars.next() {
+        if c == '\r' || c == '\n' {
+            if c == '\r' && chars.peek() == Some(&'\n') {
+                chars.next();
+            }
+            (line, column) = (line + 1, 1);
+            units += 1;
+        } else {
+            column += 1;
+            units += c.len_utf16();
+        }
+    }
+    (line, column, units)
+}
+
 /// `[attenuation]`, with what a `band` and a `reference_frequency` left out take
 /// (`default_band`, `default_reference`: [`attenuation_defaults`]; null without them).
 fn attenuation_json(c: &Config) -> Json {
@@ -8575,6 +8648,166 @@ interval = 0.01
                 "{component:?}: {:.2e} of the peak",
                 worst / peak
             );
+        }
+    }
+
+    /// What a textarea holding `text` has as its value: CRLF, then a lone CR, made LF (HTML's
+    /// API value), in UTF-16 code units, as JavaScript's strings and the selection count.
+    fn textarea(text: &str) -> Vec<u16> {
+        text.replace("\r\n", "\n")
+            .replace('\r', "\n")
+            .encode_utf16()
+            .collect()
+    }
+
+    #[test]
+    fn places_a_byte_as_a_textarea_counts() {
+        // Bytes: a 0, é 1–2, 😀 3–6 (two UTF-16 units), b 7, CR 8, LF 9, Ω 10–11, a lone CR
+        // 12, c 13; 14 bytes.
+        let text = "aé😀b\r\nΩ\rc";
+        assert_eq!(place(text, 0), (1, 1, 0));
+        assert_eq!(
+            place(text, 7),
+            (1, 4, 4),
+            "b, after three characters of four units"
+        );
+        assert_eq!(place(text, 4), (1, 3, 2), "inside 😀: 😀's place");
+        assert_eq!(place(text, 8), (1, 5, 5), "the CR of a CRLF: the break");
+        assert_eq!(place(text, 9), (1, 5, 5), "its LF: the same break");
+        assert_eq!(place(text, 10), (2, 1, 6), "Ω, after one unit for the CRLF");
+        assert_eq!(place(text, 12), (2, 2, 7), "a lone CR: a break of its own");
+        assert_eq!(place(text, 13), (3, 1, 8));
+        assert_eq!(place(text, 14), (3, 2, 9), "the end");
+        assert_eq!(place(text, 99), (3, 2, 9), "past the end: the end");
+        // The offsets are those of the same characters in the textarea's value.
+        let value = textarea(text);
+        assert_eq!(value.len(), 9);
+        assert_eq!(value[4], u16::from(b'b'));
+        assert_eq!(value[6], 'Ω' as u16);
+        assert_eq!(value[8], u16::from(b'c'));
+    }
+
+    /// The JSON's place, checked against `text`: `line` and `column` counted afresh from the
+    /// first byte of `at` (a place in LF text), and `from`..`to` selecting `selected` in the
+    /// textarea's value.
+    fn assert_place(error: &Json, text: &str, at: usize, selected: &str) {
+        let before = &text[..at];
+        let line = before.matches('\n').count() + 1;
+        let column = before.rsplit('\n').next().unwrap().chars().count() + 1;
+        assert_eq!(error["line"], json!(line), "{error}");
+        assert_eq!(error["column"], json!(column), "{error}");
+        let (from, to) = (
+            error["from"].as_u64().unwrap(),
+            error["to"].as_u64().unwrap(),
+        );
+        assert_eq!(from as usize, before.encode_utf16().count(), "{error}");
+        let value = textarea(text);
+        let chosen = String::from_utf16(&value[from as usize..to as usize]).unwrap();
+        assert_eq!(chosen, selected, "{error}");
+    }
+
+    #[test]
+    fn says_where_a_configuration_goes_wrong_past_multibyte_text_and_crlf() {
+        // An unknown key after words of more than one byte, on its line and the line above:
+        // line 2, column 35 (34 characters before it, of 35 units: 😀 is two), and 27 units
+        // in line 1 and its break.
+        let text = CONFIG
+            .replace("[output]\ndir = \"out/test\"\n", "")
+            .replace(
+                "# A test.\n",
+                "# Ångström – ρ in kg/m³ 😀\noutput = { dir = \"résultats – 😀\", bogus = 1 }\n",
+            );
+        let error = config_error(&text).unwrap();
+        assert_eq!(
+            error,
+            json!({
+                "message": "unknown field `bogus`, expected `dir` or `record_every`",
+                "line": 2, "column": 35, "from": 62, "to": 67,
+            })
+        );
+        assert_place(&error, &text, text.find("bogus").unwrap(), "bogus");
+        // With CRLF line ends, the same place: a textarea's value has LF.
+        let crlf = text.replace('\n', "\r\n");
+        assert_eq!(config_error(&crlf).unwrap(), error);
+        // A wrong type, at its value, and a parse error, at what can't be read.
+        let text = text.replace(", bogus = 1", "");
+        assert_eq!(config_error(&text), None);
+        let typed = text.replace("duration = 0.3", "duration = \"½ s\"");
+        let error = config_error(&typed).unwrap();
+        assert_eq!(
+            error["message"],
+            "invalid type: string \"½ s\", expected f64"
+        );
+        assert_place(&error, &typed, typed.find("\"½").unwrap(), "\"½ s\"");
+        assert_eq!(config_error(&typed.replace('\n', "\r\n")).unwrap(), error);
+        let broken = text.replace("vs = 1300.0", "vs = = 1300.0 # ½");
+        let error = config_error(&broken).unwrap();
+        assert_place(&error, &broken, broken.find("= = ").unwrap() + 2, "=");
+        assert_eq!(config_error(&broken.replace('\n', "\r\n")).unwrap(), error);
+    }
+
+    #[test]
+    fn says_why_without_a_place_and_nothing_for_a_configuration_that_reads() {
+        assert_eq!(config_error(CONFIG), None);
+        // Found after the reading: no place.
+        assert_eq!(
+            config_error(&CONFIG.replace("count = 18", "count = 0")).unwrap(),
+            json!({ "message": "a receiver line needs a count of at least 1" })
+        );
+        // A missing key, at its table's header; the root's at the start.
+        let error = config_error(&CONFIG.replace("duration = 0.3\n", "")).unwrap();
+        assert_eq!(error["message"], "missing field `duration`");
+        assert_place(&error, CONFIG, CONFIG.find("[time]").unwrap(), "[time]");
+        assert_eq!(
+            config_error("").unwrap(),
+            json!({ "message": "missing field `grid`", "line": 1, "column": 1, "from": 0, "to": 0 })
+        );
+    }
+
+    /// In every example, with LF and with CRLF line ends: an unknown key, a value of the
+    /// wrong type and a parse error, each placed where toml's own message has it (in
+    /// characters, by line) and selecting what it names in the textarea's value.
+    #[test]
+    fn places_an_error_in_every_example() {
+        for (name, text) in all_examples() {
+            let duration = text.find("\nduration = ").unwrap() + "\nduration = ".len();
+            let number = text[duration..].find(char::is_whitespace).unwrap();
+            let mistakes = [
+                (
+                    text.replacen("[time]", "[time]\nbogus = 1", 1),
+                    "bogus = 1",
+                    0,
+                    "bogus",
+                ),
+                (
+                    format!(
+                        "{}\"soon\"{}",
+                        &text[..duration],
+                        &text[duration + number..]
+                    ),
+                    "\"soon\"",
+                    0,
+                    "\"soon\"",
+                ),
+                (
+                    text.replacen("[time]", "[time]\nbogus = = 1", 1),
+                    "bogus = = 1",
+                    8,
+                    "=",
+                ),
+            ];
+            for (mistaken, found, offset, selected) in mistakes {
+                let at = mistaken.find(found).unwrap() + offset;
+                let error = config_error(&mistaken).unwrap_or_else(|| panic!("{name} reads"));
+                assert_place(&error, &mistaken, at, selected);
+                // toml's own message says the same line and column.
+                let toml = settings(&mistaken).unwrap_err();
+                let toml = toml.downcast_ref::<toml::de::Error>().unwrap().to_string();
+                let said = format!("at line {}, column {}\n", error["line"], error["column"]);
+                assert!(toml.contains(&said), "{name}: {error} against\n{toml}");
+                let crlf = mistaken.replace('\n', "\r\n");
+                assert_eq!(config_error(&crlf).unwrap(), error, "{name}, CRLF");
+            }
         }
     }
 }

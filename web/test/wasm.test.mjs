@@ -55,6 +55,27 @@ test("readSettings throws a JavaScript Error naming a misspelt key", () => {
   });
 });
 
+test("configError places an error in a textarea's code units, and gives nothing for a text that reads", () => {
+  assert.equal(wasm.configError(explosion), undefined);
+  // Words of more than one byte, and a character of two UTF-16 units, before the error, and
+  // CRLF line ends, which a textarea's value has as LF: JavaScript's string indices are the
+  // selection's offsets.
+  const text = `# ρ in kg/m³, 😀\n${explosion.replace(/^duration =/m, "durration =")}`.replace(/\n/g, "\r\n");
+  const error = JSON.parse(wasm.configError(text));
+  assert.deepEqual(Object.keys(error).sort(), ["column", "from", "line", "message", "to"]);
+  assert.match(error.message, /^unknown field `durration`, expected /);
+  const value = text.replace(/\r\n?/g, "\n");
+  assert.equal(value.slice(error.from, error.to), "durration");
+  const lines = value.slice(0, error.from).split("\n");
+  assert.equal(error.line, lines.length);
+  assert.equal(error.column, [...lines.at(-1)].length + 1);
+  assert.equal(error.line, 20);
+  // An error found after the reading has no place.
+  assert.deepEqual(JSON.parse(wasm.configError(explosion.replace("count = 71", "count = 0"))), {
+    message: "a receiver line needs a count of at least 1",
+  });
+});
+
 test("commands are {group, what, command, script} steps, with odd file names quoted", () => {
   const steps = JSON.parse(wasm.commands(JSON.stringify({ file: "my run.toml", target: { kind: "server", host: "me@box" } })));
   for (const s of steps) {

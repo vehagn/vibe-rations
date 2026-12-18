@@ -171,15 +171,17 @@ web/
                  configuration in 2D and back, machine profiles and how long a run takes on
                  each (a run server's own from its `/api/info`: server_profiles; a run's
                  speed imported from its file: imported_speed), a bundle to take a run
-                 away (a store-only zip); native tests
+                 away (a store-only zip), why a text doesn't read and where, as the editor
+                 counts (config_error); native tests
   www/           the page: index.html, app.js (wiring), worker.js (the solver here),
                  files.js (model files, the visitor's or fetched once each),
                  remote.js (the server's solver, same messages), protocol.js (those
                  messages' types, JSDoc), config.js (settings.rs on the page's thread),
                  form.js (the Settings tab, the FWI tab's fields), help.js (a field's ⓘ
                  help, a disclosure), editor.js (the configuration's editor: Copy link, a
-                 link's configuration opened), share.js (a configuration in the page's
-                 address: raw DEFLATE, base64url, a bound),
+                 link's configuration opened, why the text doesn't read and Show),
+                 share.js (a configuration in the page's address: raw DEFLATE,
+                 base64url, a bound),
                  accuracy.js (how well the grid samples the waves: the Plan and Settings
                  tabs' one rule), plan.js (the Plan tab), fwi.js, plot.js,
                  field-view.js (sections
@@ -371,6 +373,37 @@ vendor/tiny_http/  the server's HTTP library, its pool's lost wake-ups fixed and
 
 Decisions and lessons, newest first. Add to them when you learn something the code
 doesn't show.
+
+- **A configuration's error is said at its place, under the editor** (M7, the editor,
+  2026-12-18; the `web-app` skill, "The editor"). (1) **The place as the editor counts it**
+  (settings.rs's `config_error` and `place`, lib.rs's `configError`): toml gives a span of
+  bytes for its own parse errors and for what `Config`'s reading refuses, an unknown key
+  (`deny_unknown_fields`) at the key, a wrong type at the value, a missing key at its
+  table's header (the root's at the start); errors found after the reading (a receivers'
+  line of no receivers) have none, and are said without Show. The line and column count
+  characters (scalar values) from 1; `from` and `to` count UTF-16 code units, as HTML's
+  selection APIs count in the code units of a textarea's API value, which has its newlines
+  normalised (the HTML Living Standard, 4.10.11 and 4.10.20; Infra's "normalize newlines"),
+  so a CRLF (TOML v1.0.0's other newline) or a lone CR is one break of one unit. toml's own
+  message isn't reused: it counts lines by LF alone and falls back to bytes for a column at
+  a multi-byte character. Tested over every example with LF and CRLF, each place against
+  toml's own line and column (at an ASCII place, with LF, where they agree) and selecting
+  what it names in the textarea's value. (2) **Said once typing has rested a second**
+  (editor.js's `REST`): the line is a polite status (`role="status"`, WCAG 4.1.3), heard
+  each time it changes, and a typist pauses for the form's 300 ms mid-word; a text that
+  reads clears it at once, and a text put there whole (an example, a file, a form's edit) is
+  said at once. Nothing but Show touches the selection, so the caret never jumps; the editor
+  is `aria-invalid` and described by the line while it says something (WCAG 3.3.1). One more
+  read of the text a pause: under 0.1 ms for every example in Node's WebAssembly. A failure
+  of the reading itself is said as the reason (config.js's `configError`), so the form and
+  the plan still follow the text. (3) **Show** finds the place again in the text as it is,
+  selects it with the focus, and scrolls the editor to it: Chromium doesn't scroll a
+  textarea to a selection set from a script, and lines wrap on a phone, so `depthOf`
+  measures the place on a hidden copy of the text wrapped as the editor wraps it. (4) The
+  form's line at the top says the same reason (config.js's `placed`), where it quoted toml's
+  lines, run together. "Show" is 37.8 px in 14 px DejaVu Sans, on a button as wide as its
+  word; the reason wraps; at 320, 360, 412 and 1280 px nothing runs past its box; the line's
+  colour is 5.05:1 light and 7.38:1 dark.
 
 - **Copy link puts the configuration in the page's address** (M7, the editor, 2026-12-18;
   the `web-app` skill, "The editor"). (1) **The format** (share.js): the text's UTF-8,
