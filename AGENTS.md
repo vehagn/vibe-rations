@@ -513,8 +513,11 @@ doesn't show.
   runs show only with the illumination divided by**, as the floor: the receivers' side
   multiplies the sources' (`illuminate_from_receivers` does nothing without a water level).
   What a run refuses, a factor of 0, a `fixed_below` above `fixed_above`, receivers' runs
-  beside `hessian_probes`, is written as typed and the memory line says why
-  (`check_settings`), as for the other fields: no guard of the form's to drift from it. (4)
+  beside `hessian_probes`, is written as typed, and Invert or Gradient stops at once saying
+  why ("The inversion stopped: [inversion.scale] vs must be positive, not 0",
+  `check_settings`), as `invert` does: no guard of the form's to drift from it. The FWI
+  tab's memory line says nothing of it before (fixed 2026-12-18: this note said it did):
+  `memory::estimate_synthetic_inversion` doesn't check `[inversion]`'s settings. (4)
   sphere-inversion's absorbing layers begin at 170 m, so a `fixed_below` there or deeper
   frees as many unknowns as none; the test holds it at 120 m (3840 of 7680). Measured with
   every part open and every help shown at 320, 360, 412 and 1280 px over five examples:
