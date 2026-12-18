@@ -1288,6 +1288,18 @@ td input[data-big] {
   grid-template-columns: minmax(0, 1fr) 150px;
 }
 
+/* A select's column grows to its widest option where that needs more: with the spacing a
+   reader may set (WCAG 1.4.12: letters 0.12 em apart, words 0.16 em) "Moment tensor" takes
+   130 px and "optimised" 84, past the 114 and 74 shown, and the closed select read "Moment
+   tens". At the page's own spacing every option fits, so the columns are as above. */
+.line:has(> select) {
+  grid-template-columns: minmax(0, 1fr) minmax(110px, max-content);
+}
+
+.line.wide:has(> select) {
+  grid-template-columns: minmax(0, 1fr) minmax(150px, max-content);
+}
+
 .line > .hint,
 .line > .help {
   grid-column: 1 / -1;

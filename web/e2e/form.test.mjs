@@ -1174,3 +1174,52 @@ test("with a mouse the Settings and FWI tabs' targets are 24 px, or have room ro
     }
   }),
 );
+
+test("with WCAG 1.4.12's text spacing every option of the Settings and FWI tabs' selects fits it shut", SLOW, () =>
+  withPage("text-spacing", { query: "?example=sphere-inversion" }, async (page) => {
+    await lib.waitReady(page);
+    // The spacing a reader may set for themselves (WCAG 1.4.12, Text Spacing), in CI's font.
+    await page.addStyleTag({
+      content: `:root, :root[data-theme] { --font: "DejaVu Sans" !important; }
+        * { line-height: 1.5 !important; letter-spacing: 0.12em !important; word-spacing: 0.16em !important; }
+        p { margin-bottom: 2em !important; }`,
+    });
+    await page.click("#tab-settings");
+    await page.click("#snapshot-add");
+    await lib.waitUntil(page, "a snapshot", () => document.querySelectorAll("#snapshots .snapshot").length > 1);
+    for (const width of [320, 412, 1280]) {
+      await page.setViewportSize({ width, height: 900 });
+      for (const tab of ["settings", "fwi"]) {
+        await page.click(`#tab-${tab}`);
+        if (tab === "fwi") await openFolded(page);
+        // A closed select shows its width less 36 px (AGENTS.md, "The page's runs on the
+        // server"); each option is measured as set, spacing and all, in a span beside it.
+        const cut = await page.$$eval(`#panel-${tab} select`, (selects) =>
+          selects
+            .filter((s) => s.checkVisibility())
+            .flatMap((s) => {
+              const style = getComputedStyle(s);
+              const span = document.createElement("span");
+              Object.assign(span.style, {
+                position: "absolute",
+                whiteSpace: "pre",
+                font: `${style.fontStyle} ${style.fontWeight} ${style.fontSize} ${style.fontFamily}`,
+                letterSpacing: style.letterSpacing,
+                wordSpacing: style.wordSpacing,
+              });
+              document.body.append(span);
+              const room = s.clientWidth - 36;
+              const over = [...s.options].flatMap((o) => {
+                span.textContent = o.textContent;
+                const w = span.getBoundingClientRect().width;
+                return w > room ? [`${s.id || s.getAttribute("aria-label")}: "${o.textContent}" ${w.toFixed(1)} of ${room}`] : [];
+              });
+              span.remove();
+              return over;
+            }),
+        );
+        assert.deepEqual(cut, [], `on the ${tab} tab at ${width} px`);
+      }
+    }
+  }),
+);
