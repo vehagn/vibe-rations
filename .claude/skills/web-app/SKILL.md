@@ -439,7 +439,8 @@ just web-e2e       # those, then the page in headless Chromium (about 1.5 min)
   the FWI tab's own line and the field and the TOML as they were, as `pml_width` 2.5 and 7.5
   nodes are on the Settings tab's; a point, line, layer, sphere, snapshot and stage removed
   from the keyboard, the focus on the remove button now in its place, else the one before,
-  else Add.
+  else Add; every placeholder shown on both tabs (a stage's "as recorded", qs's "∞") at
+  4.5:1 or more in light and dark (style.css's `::placeholder`, --muted: 5.9 and 6.5).
   `web/test/accuracy.test.mjs` pins the rule's levels at their edges, its words and its
   sentences.
 - `web/e2e/robust.test.mjs` checks the page under what has gone wrong before: six quick

@@ -266,6 +266,15 @@ input:not([type]) {
   font-variant-numeric: tabular-nums;
 }
 
+/* A placeholder says what an empty field runs at ("as recorded", "∞", a default), so it is
+   text to read: --muted keeps 5.9:1 on the light panel and 6.5:1 on the dark, where the
+   browser's grey was 3.55:1 (WCAG 1.4.3), and stays apart from --ink, what is written.
+   Firefox dims placeholders by opacity besides. */
+::placeholder {
+  color: var(--muted);
+  opacity: 1;
+}
+
 input:disabled,
 select:disabled {
   opacity: 0.6;

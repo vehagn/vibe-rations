@@ -897,6 +897,34 @@ const colours = (page, selector) =>
   });
 
 for (const colorScheme of ["light", "dark"]) {
+  // A placeholder says what an empty field runs at ("as recorded", "∞", the Courant
+  // fraction's default), so it is text to read at 4.5:1 (WCAG 1.4.3), not the browser's
+  // grey, 3.55:1 on the dark panel.
+  test(`the placeholders of the Settings and FWI tabs are 4.5:1 at least (${colorScheme})`, SLOW, () =>
+    withPage(`placeholders-${colorScheme}`, { query: "?example=sphere-inversion", context: { colorScheme } }, async (page) => {
+      await lib.waitReady(page);
+      await page.click("#tab-fwi");
+      await openFolded(page);
+      await page.click("#fwi-stage-add");
+      await page.waitForSelector('[aria-label="Stage 2, below (Hz)"]');
+      const measured = [];
+      for (const tab of ["#tab-fwi", "#tab-settings"]) {
+        await page.click(tab);
+        measured.push(
+          ...(await page.$$eval(".tab-panel:not([hidden]) input[placeholder]:not([placeholder=''])", (inputs) =>
+            inputs
+              .filter((i) => i.offsetParent && !i.value)
+              .map((i) => [i.getAttribute("aria-label") || i.id, i.placeholder, getComputedStyle(i, "::placeholder").color, getComputedStyle(i).backgroundColor]),
+          )),
+        );
+      }
+      assert.ok(measured.some(([, p]) => p === "as recorded") && measured.some(([, p]) => p === "∞"), JSON.stringify(measured));
+      for (const [name, placeholder, color, background] of measured) {
+        assert.ok(contrast(color, background) >= 4.5, `${name}'s "${placeholder}" is ${contrast(color, background).toFixed(2)}:1 (${color} on ${background})`);
+      }
+    }),
+  );
+
   test(`the accuracy badge says in words how well the grid samples the waves (${colorScheme})`, SLOW, () =>
     withPage(`accuracy-${colorScheme}`, { query: "?example=explosion-2d", context: { colorScheme } }, async (page) => {
       await lib.waitReady(page);
