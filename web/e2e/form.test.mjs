@@ -165,6 +165,35 @@ test("every control of the Settings and FWI tabs has a name; the tables' rows ke
   }),
 );
 
+test("where the tables are rows, each column's header is in its inputs' names", SLOW, () =>
+  withPage("rows-named", { query: "?example=sphere-inversion", viewport: { width: 760, height: 900 } }, async (page) => {
+    await lib.waitReady(page);
+    await page.click("#tab-settings");
+    await page.click("#sphere-add");
+    await page.click("#point-add");
+    await lib.waitUntil(page, "a sphere and a point", () => document.querySelectorAll("#spheres tbody tr, #receiver-points tbody tr").length === 2);
+    // Between about 560 and 860 px the model's fieldset is wider than 600 px, so its tables
+    // are rows under their headers, not cards: a voice user says the header they see (WCAG
+    // 2.5.3), and each word of it must be in the names of the inputs under it (the spheres'
+    // "r" once named "radius (m)").
+    const tables = await page.$$eval("table.rows", (tables) =>
+      tables
+        .filter((t) => t.checkVisibility() && t.tBodies[0].rows.length && getComputedStyle(t.tHead).position !== "absolute")
+        .map((t) => ({
+          id: t.id,
+          headers: [...t.tHead.rows[0].cells].map((c) => c.textContent.trim()),
+          names: [...t.tBodies[0].rows[0].querySelectorAll("input")].map((i) => i.getAttribute("aria-label")),
+        })),
+    );
+    assert.deepEqual(tables.map((t) => t.id).sort(), ["layers", "receiver-lines", "receiver-points", "spheres"], "the tables shown as rows");
+    const words = (s) => s.toLowerCase().split(/[\s,()]+/).filter(Boolean);
+    const unsaid = tables.flatMap(({ id, headers, names }) =>
+      names.flatMap((name, c) => (words(headers[c]).every((w) => words(name).includes(w)) ? [] : [`${id}: "${headers[c]}" not in "${name}"`])),
+    );
+    assert.deepEqual(unsaid, []);
+  }),
+);
+
 test("a field's help opens and closes from the keyboard and describes its field", SLOW, () =>
   withPage("help", { query: "?example=explosion-2d" }, async (page) => {
     await lib.waitReady(page);

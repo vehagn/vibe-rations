@@ -792,8 +792,9 @@ util.js's `writeText` only when their text changes; the status dot's pulse stops
 - **The tables' rows are named** (form.js's `fillRows`, its `{what, columns}`): each input
   "<what> <row>, <column>" and its remove button "Remove <what> <row>", set at every fill. A
   new column needs its name in `LAYER_COLUMNS`, `SPHERE_COLUMNS`, `LINE_COLUMNS` or
-  `POINT_COLUMNS` and a card's `::before` name in style.css that is in it (WCAG 2.5.3;
-  form.test.mjs checks both). A cell `[path, value, index]` with an index edits that element
+  `POINT_COLUMNS`, and a card's `::before` name in style.css and a header in index.html
+  whose words are in it (WCAG 2.5.3: the tables are rows from about 560 to 860 px, cards
+  elsewhere; form.test.mjs checks all three). A cell `[path, value, index]` with an index edits that element
   of the array at `path` (a centre, a line's end, a point), and a fourth element `"count"`
   takes whole numbers from 1 alone, `"q"` (a quality factor) may be emptied, which removes
   its key; a fifth is the input's placeholder; a value refused shows the written one
