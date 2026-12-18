@@ -1,8 +1,8 @@
 // The settings form: controls that show what the configuration sets and write changes back
 // into its text (config.js), which stays the source of truth. Controls name what they edit:
 // data-path (a dotted path, with data-index for an entry of an array), data-source (a key of
-// the chosen source), data-inversion (a key of [inversion]) and data-range (an [inversion]
-// range).
+// the chosen source), data-inversion (a key of [inversion]; data-optional where empty leaves
+// it out), data-range (an [inversion] range) and data-scale (an [inversion.scale] factor).
 
 import { accuracy } from "./accuracy.js";
 import { editConfig, readSettings, to2d, to3d } from "./config.js";
@@ -55,6 +55,7 @@ export function initForm(h) {
   for (const input of document.querySelectorAll("[data-range]")) {
     input.addEventListener("change", () => editRange(input));
   }
+  for (const input of document.querySelectorAll("[data-scale]")) input.addEventListener("change", () => editScale(input));
   for (const input of document.querySelectorAll("[data-band]")) input.addEventListener("change", editBand);
   for (const input of document.querySelectorAll('input[name="dt-mode"]')) {
     input.addEventListener("change", () => switchTimeStep(input.value));
@@ -266,10 +267,24 @@ function inversionSection() {
 
 function editInversion(input) {
   const key = input.dataset.inversion;
-  const value = input.type === "checkbox" ? input.checked : input.tagName === "SELECT" ? input.value : number(input);
-  // An empty fixed_above means none; other numbers can't be empty.
-  if (value === null && key !== "fixed_above") return fill();
+  const value = input.type === "checkbox" ? input.checked : input.tagName === "SELECT" ? choice(input.value) : number(input);
+  // Empty, a key that may be left out goes (fixed_above and fixed_below: none; reconstruct:
+  // by machine); other numbers can't be empty.
+  if (value === null && !("optional" in input.dataset)) return fill();
   apply([...inversionSection(), { path: `inversion.${key}`, value }]);
+}
+
+/// A select's value as the TOML has it: none ("", the key left out), a boolean or words.
+const choice = (v) => (v === "" ? null : v === "true" ? true : v === "false" ? false : v);
+
+/// A parameter's step factor ([inversion.scale]): empty is 1, the default, and its key goes;
+/// with every factor 1 the table goes too, rather than stay an empty header saying nothing.
+function editScale(input) {
+  const key = input.dataset.scale;
+  const v = number(input);
+  const scale = { ...(current.inversion ?? current.inversion_defaults).scale, [key]: v ?? 1 };
+  if (Object.values(scale).every((w) => w === 1)) return current.inversion ? apply([{ path: "inversion.scale", value: null }]) : fill();
+  apply([...inversionSection(), { path: `inversion.scale.${key}`, value: v }]);
 }
 
 function editRange(input) {
@@ -548,10 +563,13 @@ function fill() {
   const inv = s.inversion ?? s.inversion_defaults;
   for (const box of document.querySelectorAll("#fwi-parameters input")) box.checked = inv.parameters.includes(box.value);
   for (const input of document.querySelectorAll("[data-inversion]")) setValue(input, inv[input.dataset.inversion]);
-  // The water level is the illumination's (Inversion::new takes it only to divide by it).
+  // The water level and the receivers' runs are the illumination's (Inversion::new takes the
+  // level only to divide by it, and the receivers' side multiplies the sources').
   $("#fwi-water-level-field").hidden = !inv.precondition;
+  $("#fwi-receiver-runs-field").hidden = !inv.precondition;
   staged();
   for (const input of document.querySelectorAll("[data-range]")) setValue(input, inv[input.dataset.range]?.[Number(input.dataset.index)]);
+  for (const input of document.querySelectorAll("[data-scale]")) setValue(input, inv.scale[input.dataset.scale]);
 }
 
 /// A layer's or sphere's quality factors as cells of fillRows (`path` the layer's or sphere's),

@@ -370,6 +370,28 @@ vendor/tiny_http/  the server's HTTP library, its pool's lost wake-ups fixed and
 Decisions and lessons, newest first. Add to them when you learn something the code
 doesn't show.
 
+- **The FWI form holds the rest of `[inversion]`** (M7, the FWI form, 2026-12-18; the
+  `web-app` skill, "FWI"). (1) **Rebuilt, replayed or by machine**: `reconstruct` left out
+  is "By machine", with a line under it saying what that is, rebuilt where the inversion
+  runs alone on a CPU, as the page's do (`InversionView` steps on `Compute::Cpu` alone, in
+  the browser and on a run server), so the memory line shows the same with "By machine" as
+  with "Rebuilt" (form.test.mjs checks it). (2) **A step factor emptied goes from the TOML,
+  and `[inversion.scale]` with the last that isn't 1** (form.js's `editScale`): an empty
+  table says nothing. A new one lands after `[inversion]`'s keys and tables, before the
+  next root table (a table `set` makes below the root has no position of its own, and
+  toml_edit writes it after the table before it), in
+  every example (settings.rs's
+  `edits_the_inversions_depths_wavefields_receivers_and_factors`). (3) **The receivers'
+  runs show only with the illumination divided by**, as the floor: the receivers' side
+  multiplies the sources' (`illuminate_from_receivers` does nothing without a water level).
+  What a run refuses, a factor of 0, a `fixed_below` above `fixed_above`, receivers' runs
+  beside `hessian_probes`, is written as typed and the memory line says why
+  (`check_settings`), as for the other fields: no guard of the form's to drift from it. (4)
+  sphere-inversion's absorbing layers begin at 170 m, so a `fixed_below` there or deeper
+  frees as many unknowns as none; the test holds it at 120 m (3840 of 7680). Measured with
+  every part open and every help shown at 320, 360, 412 and 1280 px over five examples:
+  "By machine" is 82.5 of the select's 114 px shown, and nothing runs past its box.
+
 - **The FWI tab's fields speak plainly** (M7, the FWI form, 2026-12-18; the `web-app` skill,
   "A field's help"). (1) **Every field is named in words with its ⓘ help** (help.js, as the
   Settings tab's), the help from config.rs's doc comments, the README and these notes:

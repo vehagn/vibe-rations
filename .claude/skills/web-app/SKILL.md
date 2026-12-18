@@ -152,8 +152,11 @@ solver…". Check:
   (coarse pointer) every control of the Settings and FWI tabs is 44 px across at least, and
   at 320 px none runs past the panel, with each mechanism;
 - **FWI:** every field named in words with its ⓘ, as on the Settings tab, the rarer ones
-  folded under Steps, Weights and illumination and Where the model may change, the
-  illumination's floor hidden while the gradient isn't divided by it; Gradient, then
+  folded under Steps (with the step factors), Weights and illumination, Where the model may
+  change (held fixed above and below) and Gradient runs (rebuilt, replayed or by machine,
+  with what that is in words), the illumination's floor and the receivers' runs hidden
+  while the gradient isn't divided by it, `[inversion.scale]` gone once every factor is 1
+  again, and what a run refuses said in the memory line; Gradient, then
   Invert, on the explosion example with the default true model (a sphere): the stage line counts shots, the start and iterations, the history table and the
   misfit chart fill in, and the inversion panel draws the update, the true update, the model
   and −gradient for vp, vs, ρ on any plane (a 2D grid's x–z plane alone, with no position
@@ -379,7 +382,12 @@ just web-e2e       # those, then the page in headless Chromium (about 1.5 min)
   opening while the form is disabled; the FWI tab's fields named in words, each with its
   ⓘ, its controls described by it (a folded one too, and the true model), the first
   step's change written into `[inversion]`, the illumination's floor hidden without the
-  illumination, and the unknowns growing in the memory line once nothing is held fixed; the Courant fraction's default in words at orders 8
+  illumination, and the unknowns growing in the memory line once nothing is held fixed;
+  the depth held fixed below halving the unknowns, "By machine" planning as "Rebuilt" and
+  "Replayed" without the band, the receivers' runs a part of the memory, a step factor in
+  `[inversion.scale]` after `[inversion]` and the table gone when emptied, and one
+  iteration with the receivers' runs, without and with vs's factor 0.3 each another step
+  from the same start; the Courant fraction's default in words at orders 8
   and 4, with the time step's error kept or not, its number fitting the field in DejaVu Sans
   at 320 px; the accuracy badge's words and sentence for the 2D explosion (enough), at 20 Hz
   (too coarse, with what to change) and 16 Hz (just enough, the Plan tab the same), at 4.5:1

@@ -270,6 +270,99 @@ test("the FWI tab's fields are named in words, each with its help, and edit the 
   }),
 );
 
+test("the depth held fixed below, the wavefields, the receivers' runs and the step factors edit the inversion, which runs them", SLOW, () =>
+  withPage("fwi-more", { query: "?example=sphere-inversion" }, async (page) => {
+    await lib.waitReady(page);
+    await page.click("#tab-fwi");
+    await openFolded(page);
+    const described = async (selector, name, extra = []) => {
+      const field = await page.$eval(selector, (c) => c.closest("[data-help]").dataset.help);
+      assert.deepEqual(await told(page, selector), { name, description: [...extra, field].join(" ") }, selector);
+    };
+    await described("#fwi-fixed-below", "Held fixed below (m)");
+    const byMachine = await page.textContent("#fwi-reconstruct-default");
+    assert.match(byMachine, /^By machine: rebuilt where the inversion runs alone on a CPU, as this page's do/);
+    await described("#fwi-reconstruct", "Forward wavefields", [byMachine]);
+    await described("#fwi-receiver-runs", "Runs from the receivers");
+    await described('[data-scale="rho"]', "ρ step factor");
+    assert.deepEqual(await page.$$eval("#fwi-reconstruct option", (os) => os.map((o) => [o.value, o.textContent])), [
+      ["", "By machine"],
+      ["true", "Rebuilt"],
+      ["false", "Replayed"],
+    ]);
+    const editor = () => page.inputValue("#editor");
+    const memory = () => page.textContent("#fwi-memory");
+    const unknowns = async () => Number(/of (\d+) unknowns/.exec(await memory())?.[1]);
+    const settled = (what, predicate, arg) => lib.waitUntil(page, what, predicate, arg);
+    await settled("the memory line", () => /of \d+ unknowns/.test(document.querySelector("#fwi-memory").textContent));
+    assert.equal(await unknowns(), 7680);
+    // Held fixed below 120 m too, above the absorbing layers at 170 m: half the unknowns;
+    // emptied, as many as before.
+    await edit(page, "#fwi-fixed-below", "120");
+    assert.match(await editor(), /^fixed_above = 60\.0\nfixed_below = 120\.0$/m);
+    await settled("half the unknowns", () => / of 3840 unknowns/.test(document.querySelector("#fwi-memory").textContent));
+    await edit(page, "#fwi-fixed-below", "");
+    assert.doesNotMatch(await editor(), /fixed_below/);
+    await settled("the unknowns back", () => / of 7680 unknowns/.test(document.querySelector("#fwi-memory").textContent));
+    // By machine, this page's inversion rebuilds the wavefields from the band, as Rebuilt
+    // does; Replayed keeps checkpoints instead.
+    const band = /the band around the layers/;
+    assert.match(await memory(), band);
+    const rebuilt = await memory();
+    const pick = async (value, written) => {
+      const before = await editor();
+      await page.selectOption("#fwi-reconstruct", value);
+      await settled(`reconstruct ${value}`, (b) => document.querySelector("#editor").value !== b, before);
+      if (written) assert.match(await editor(), written);
+      else assert.doesNotMatch(await editor(), /reconstruct/);
+    };
+    await pick("false", /^reconstruct = false$/m);
+    await settled("checkpoints replayed", () => !/the band around the layers/.test(document.querySelector("#fwi-memory").textContent));
+    await pick("true", /^reconstruct = true$/m);
+    await settled("the band again", () => /the band around the layers/.test(document.querySelector("#fwi-memory").textContent));
+    assert.equal(await memory(), rebuilt);
+    await pick("", null);
+    assert.equal(await page.inputValue("#fwi-reconstruct"), "");
+    // The receivers' side: a part of the memory of its own, and the illumination's alone.
+    assert.doesNotMatch(await memory(), /the receivers' side/);
+    await edit(page, "#fwi-receiver-runs", "1");
+    assert.match(await editor(), /^receiver_runs = 1$/m);
+    await settled("the receivers' side", () => /the receivers' side of the illumination/.test(document.querySelector("#fwi-memory").textContent));
+    await page.uncheck("#fwi-precondition");
+    await page.waitForSelector("#fwi-receiver-runs-field", { state: "hidden" });
+    await page.check("#fwi-precondition");
+    await page.waitForSelector("#fwi-receiver-runs-field:not([hidden])");
+    // A factor in a table of its own after [inversion]'s keys, before [output]; emptied with
+    // the others 1, the table goes.
+    await edit(page, '[data-scale="rho"]', "0.3");
+    assert.match(await editor(), /^fixed_above = 60\.0\n(?:\w+ = \w+\n)+\n\[inversion\.scale\]\nrho = 0\.3\n\n\[output\]\n/m);
+    assert.equal(await page.inputValue('[data-scale="vp"]'), "1");
+    await edit(page, '[data-scale="rho"]', "");
+    assert.doesNotMatch(await editor(), /inversion\.scale|rho = 0/);
+    // The receivers' runs take part: an iteration runs with them.
+    const invert = async () => {
+      const mark = await lib.statusMark(page);
+      await page.click("#fwi-run");
+      await lib.waitStatus(page, "Inversion done", { since: mark, timeout: 180_000 });
+      return page.$$eval("#fwi-history tbody tr", (rs) => rs.map((r) => [...r.cells].map((c) => c.textContent)));
+    };
+    await edit(page, "#fwi-iterations", "1");
+    const [, withReceivers] = await invert();
+    await edit(page, "#fwi-receiver-runs", "0");
+    // One iteration unscaled, then with vs's share of the steps a third of vp's: the same
+    // start, another step.
+    const [start, unscaled] = await invert();
+    assert.deepEqual(start, ["0", "100%", "", "", ""]);
+    assert.notDeepEqual(withReceivers, unscaled);
+    await edit(page, '[data-scale="vs"]', "0.3");
+    assert.match(await editor(), /^\[inversion\.scale\]\nvs = 0\.3\n/m);
+    const [again, scaled] = await invert();
+    assert.deepEqual(again, start);
+    assert.equal(scaled[0], "1");
+    assert.notEqual(scaled[1], unscaled[1], `the misfit after the scaled step, ${scaled[1]}, is the unscaled one's`);
+  }),
+);
+
 test("the Courant fraction's default is said whole, and fits", SLOW, () =>
   withPage("courant", { query: "?example=explosion-2d", ...phone(320) }, async (page) => {
     await lib.waitReady(page);

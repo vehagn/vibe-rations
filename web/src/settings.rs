@@ -5185,6 +5185,120 @@ dir = "out/test"
         assert_eq!(s["inversion"]["parameters"], json!(["vs"]));
     }
 
+    /// The FWI tab's depth the model is held fixed below, its rebuilt or replayed wavefields,
+    /// its receivers' runs and its step factors, set in every example (an [inversion] written
+    /// first where there is none, as the form writes one), read back as set, every comment
+    /// kept, and the factors' table among [inversion]'s; then each back as it was (the
+    /// factors' table gone, as the form takes it away when every factor is 1), which gives
+    /// the text back character for character.
+    #[test]
+    fn edits_the_inversions_depths_wavefields_receivers_and_factors() {
+        let headers = |text: &str| -> Vec<String> {
+            text.lines()
+                .filter(|l| l.starts_with('['))
+                .map(|l| l[..l.find('#').unwrap_or(l.len())].trim().to_string())
+                .collect()
+        };
+        let (mut edited, mut had) = (0, 0);
+        for (name, text) in all_examples() {
+            let c = Config::from_toml(&text).unwrap();
+            had += usize::from(c.inversion.is_some());
+            let base = if c.inversion.is_some() {
+                text.clone()
+            } else {
+                edit(
+                    &text,
+                    &json!([{ "path": "inversion.observed", "value": "observed" }]),
+                )
+                .unwrap()
+            };
+            let before = Config::from_toml(&base).unwrap().inversion.unwrap();
+            let below = before.fixed_above.map_or(200.0, |a| a + 200.0);
+            let out = edit(
+                &base,
+                &json!([
+                    { "path": "inversion.fixed_below", "value": below },
+                    { "path": "inversion.reconstruct", "value": true },
+                    { "path": "inversion.receiver_runs", "value": 4 },
+                    { "path": "inversion.scale.vs", "value": 0.5 },
+                    { "path": "inversion.scale.rho", "value": 0.3 },
+                ]),
+            )
+            .unwrap_or_else(|e| panic!("{name}: {e:#}"));
+            for comment in comments(&base) {
+                assert!(out.contains(comment), "{name}: lost {comment:?}\n{out}");
+            }
+            assert!(out.contains("receiver_runs = 4\n"), "{name}\n{out}");
+            let i = Config::from_toml(&out)
+                .unwrap_or_else(|e| panic!("{name}: {e:#}\n{out}"))
+                .inversion
+                .unwrap();
+            assert_eq!(i.fixed_below, Some(below), "{name}");
+            assert_eq!(i.reconstruct, Some(true), "{name}");
+            assert_eq!(i.receiver_runs, 4, "{name}");
+            assert_eq!([i.scale.vp, i.scale.vs, i.scale.rho], [1.0, 0.5, 0.3]);
+            i.stages().unwrap_or_else(|e| panic!("{name}: {e:#}"));
+            let s = settings(&out).unwrap_or_else(|e| panic!("{name}: {e:#}\n{out}"));
+            let v = &s["inversion"];
+            assert_eq!(
+                [&v["fixed_below"], &v["reconstruct"], &v["receiver_runs"]],
+                [&json!(below), &json!(true), &json!(4)],
+                "{name}"
+            );
+            assert_eq!(v["scale"], json!({ "vp": 1.0, "vs": 0.5, "rho": 0.3 }));
+            // Among [inversion]'s tables, after [inversion] itself: every table from there
+            // to the factors' is the inversion's, and the root tables after it come after.
+            let h = headers(&out);
+            let (top, at) = (
+                h.iter().position(|h| h == "[inversion]").unwrap(),
+                h.iter().position(|h| h == "[inversion.scale]").unwrap(),
+            );
+            assert!(
+                top < at && h[top..at].iter().all(|h| h.contains("[inversion")),
+                "{name}: {h:?}"
+            );
+            assert_eq!(
+                h.iter().filter(|h| !h.contains("[inversion")).count(),
+                headers(&base)
+                    .iter()
+                    .filter(|h| !h.contains("[inversion"))
+                    .count()
+            );
+            // Replayed, then each as it was: the factors' table goes whole.
+            let replayed = edit(
+                &out,
+                &json!([{ "path": "inversion.reconstruct", "value": false }]),
+            )
+            .unwrap();
+            let r = Config::from_toml(&replayed).unwrap().inversion.unwrap();
+            assert_eq!(r.reconstruct, Some(false), "{name}");
+            assert_eq!(
+                settings(&replayed).unwrap()["inversion"]["reconstruct"],
+                false
+            );
+            let back = edit(
+                &replayed,
+                &json!([
+                    { "path": "inversion.fixed_below", "value": null },
+                    { "path": "inversion.reconstruct", "value": before.reconstruct },
+                    { "path": "inversion.receiver_runs", "value": null },
+                    { "path": "inversion.scale", "value": null },
+                ]),
+            )
+            .unwrap();
+            assert_eq!(back, base, "{name}");
+            let s = settings(&back).unwrap();
+            let v = &s["inversion"];
+            assert_eq!(v["scale"], json!({ "vp": 1.0, "vs": 1.0, "rho": 1.0 }));
+            assert_eq!(v["receiver_runs"], 0, "{name}");
+            edited += 1;
+        }
+        assert!(
+            edited >= 20 && had >= 8,
+            "{edited} examples, {had} with [inversion]"
+        );
+    }
+
     /// A configuration's plan, with no model files.
     fn planned(text: &str) -> Preview {
         let cfg = Config::from_toml(text).unwrap();

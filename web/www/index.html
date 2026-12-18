@@ -588,6 +588,16 @@
                   <label class="name" for="fwi-max-step">Any step's largest change</label>
                   <input id="fwi-max-step" type="number" min="0" step="any" data-inversion="max_step">
                 </div>
+                <!-- [inversion.scale]: a factor emptied goes from the TOML, and the table with
+                     the last that isn't 1 (form.js's editScale). -->
+                <div class="group" role="group" aria-labelledby="fwi-scale-name" data-help="A factor on each inverted parameter's share of the steps, positive, 1 by default: a change of variables, so only their ratios matter, and one factor on every inverted parameter, or on the only one, changes nothing (the steps' largest changes, above, limit those). A smaller ρ, 0.3 say, where density takes up what the velocities should explain, trades density's recovery for less cross-talk. A parameter not inverted for keeps its factor unused.">
+                  <span class="name" id="fwi-scale-name">Step factors</span>
+                  <div class="trio">
+                    <label>vp <input type="number" min="0" step="any" data-scale="vp" placeholder="1" aria-label="vp step factor"></label>
+                    <label>vs <input type="number" min="0" step="any" data-scale="vs" placeholder="1" aria-label="vs step factor"></label>
+                    <label>ρ <input type="number" min="0" step="any" data-scale="rho" placeholder="1" aria-label="ρ step factor"></label>
+                  </div>
+                </div>
               </details>
               <details>
                 <summary>Weights and illumination</summary>
@@ -603,12 +613,22 @@
                   <label class="name" for="fwi-water-level">Illumination floor</label>
                   <input id="fwi-water-level" type="number" min="0" step="any" data-inversion="water_level">
                 </div>
+                <!-- Shown with the illumination divided by too: the receivers' side multiplies
+                     it, and Inversion::illuminate_from_receivers does nothing without it. -->
+                <div class="line" id="fwi-receiver-runs-field" data-help="Divide by the receivers' side of the illumination too: the energy at each node of waves sent out from every receiver at once with random signs (Krebs et al. 2009), averaged over this many runs at each stage's start, each a forward run, as the approximate Hessian's diagonal has both sides (Plessix and Mulder 2004). 0, the default, for the sources' side alone. With the top held fixed it changed little; with nothing fixed it helped. Not with hessian_probes in the TOML, whose diagonal holds the receivers' side already.">
+                  <label class="name" for="fwi-receiver-runs">Runs from the receivers</label>
+                  <input id="fwi-receiver-runs" type="number" min="0" step="1" data-inversion="receiver_runs" data-type="int">
+                </div>
               </details>
               <details>
                 <summary>Where the model may change</summary>
                 <div class="line" data-help="The model stays as it starts above this depth (empty: nowhere): a known water layer, say, or the top where the sources and receivers sit and the gradient is largest and least reliable, as sphere-inversion holds its top 60 m.">
                   <label class="name" for="fwi-fixed-above">Held fixed above (m)</label>
-                  <input id="fwi-fixed-above" type="number" min="0" step="any" data-inversion="fixed_above" placeholder="none">
+                  <input id="fwi-fixed-above" type="number" min="0" step="any" data-inversion="fixed_above" data-optional placeholder="none">
+                </div>
+                <div class="line" data-help="The model stays as it starts at and below this depth (empty: nowhere): an inversion of the shallow part alone, as layer stripping starts, so that what the data say about it can't be put deeper. It must lie below the depth held fixed above, or nothing is free.">
+                  <label class="name" for="fwi-fixed-below">Held fixed below (m)</label>
+                  <input id="fwi-fixed-below" type="number" min="0" step="any" data-inversion="fixed_below" data-optional placeholder="none">
                 </div>
                 <div class="group" role="group" aria-labelledby="fwi-bounds-name" data-help="The least and the most each inverted value may become, both ends or neither (empty: half the starting model's smallest, the smallest not zero for vs, and twice its largest, and vp no faster than the time step allows); vs stays below vp/√2 too, or vp above √2 vs where vs isn't inverted. The starting model must lie within them.">
                   <span class="name" id="fwi-bounds-name">Bounds</span>
@@ -620,6 +640,21 @@
                     <label>ρ from <input type="number" step="any" data-range="rho_range" data-index="0" aria-label="ρ from (kg/m³)"></label>
                     <label>to <input type="number" step="any" data-range="rho_range" data-index="1" aria-label="ρ to (kg/m³)"></label>
                   </div>
+                </div>
+              </details>
+              <details>
+                <summary>Gradient runs</summary>
+                <!-- Left out (""), reconstruct is InversionConfig::reconstructs(alone): the hint
+                     says what that is where, as the page's inversions run alone on a CPU
+                     (InversionView's Compute::Cpu, in the browser and on a run server). -->
+                <div class="line wide" data-help="How each gradient run gets each shot's forward wavefield back: rebuilt backwards from the band kept around the absorbing layers, as gradient --reconstruct does, exact up to single-precision round-off, or replayed from checkpoints, bit for bit. On Marmousi2's central part, rebuilt, five iterations reached the checkpointed model to about 10⁻⁵ of the update in 45% less memory and about 16% more time. Rebuilt or replayed, it holds for every worker alike, a GPU's rebuild being the CPU's bit for bit.">
+                  <label class="name" for="fwi-reconstruct">Forward wavefields</label>
+                  <select id="fwi-reconstruct" data-inversion="reconstruct" data-optional aria-describedby="fwi-reconstruct-default">
+                    <option value="">By machine</option>
+                    <option value="true">Rebuilt</option>
+                    <option value="false">Replayed</option>
+                  </select>
+                  <p id="fwi-reconstruct-default" class="hint">By machine: rebuilt where the inversion runs alone on a CPU, as this page's do; replayed from checkpoints on a GPU or with its shots spread over workers (invert --gpu, --cpu, --worker).</p>
                 </div>
               </details>
             </div>
