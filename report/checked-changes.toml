@@ -157,3 +157,24 @@ what = """PR 44: tiny_http's source and checksum lines gone, as it now comes fro
 same version, 0.12.0). Nothing else changed."""
 checked = """With the src entry of the same commit: the same fourteen quick experiments, the same \
 day, the same result."""
+
+[[change]]
+path = "src"
+before = "b87f8c0a688641f57486ac73ef3b643fa5fc30da"
+after = "28d80214c37d4298bb21910efcdae75e4edb1bfe"
+commit = "56f05fd29239a4c99dcbe39a6e4ba1b35489dfcd"
+what = """Three misfits against cycle skipping, `envelope`, `wasserstein` and `awi` \
+(src/misfit.rs, src/config.rs), on a new radix-2 FFT (src/fft.rs) with more of libm's \
+functions re-exported (src/maths.rs). A configuration that doesn't name one of them takes \
+the code it took: every other misfit, the solver, the adjoint, gradients, the Hessian and \
+the inversion are untouched, and no experiment of the report uses the new misfits."""
+checked = """On 13 Dec 2026 in the cloud container, the fourteen quick experiments that run the \
+solver (large/memory, numerics/stencils, reproducibility/determinism, theory/contributions, \
+theory/wavefields, usage/explosion, usage/plane, verification/energy, \
+verification/full-space, verification/line-sources, verification/stability, \
+attenuation/full-space, attenuation/plane-waves, benchmarks/loh1-limit) were run at \
+56f05fd: every file was the committed one byte for byte apart from provenance.json and the \
+line of usage/explosion/memory.txt that gives the machine's free memory. \
+verification/identities, which depends on tests/physics.rs, where the new misfits' \
+gradient check was added, was rerun at 56f05fd and committed: its inversion-gradient.csv \
+gained the three new rows, every other file the same byte for byte."""

@@ -7,6 +7,10 @@
 //! survey (`[[inversion.mute]]`), a diagonal M; and then low-pass filtered, for frequency
 //! continuation (Bunks et al. 1995; Fichtner et al. 2013). The misfit is then
 //! χ(F M s, F M d) and its derivative Mᵀ Fᵀ ∂χ = M F ∂χ.
+//!
+//! Besides L2, the misfits measure what cycle skipping leaves alone: time shifts by
+//! cross-correlation, phases in time and frequency, envelopes, optimal transport along time,
+//! and the spread of a matching filter (adaptive waveform inversion).
 
 use std::sync::Arc;
 
@@ -16,6 +20,7 @@ use rayon::prelude::*;
 use crate::config::{
     Config, InversionConfig, MisfitKind, MuteConfig, MuteShape, MuteSide, StageConfig,
 };
+use crate::fft::Fft;
 use crate::gradient::{balancing_weights, l2_misfit};
 use crate::maths;
 use crate::receiver::Component;
@@ -308,9 +313,10 @@ pub struct Misfit {
     /// caller if it does neither.
     observed: Arc<Vec<Vec<f32>>>,
     /// `l2`: each component's weight. Otherwise each trace's (component-major), 0 for one
-    /// too quiet to measure.
+    /// too quiet to measure; for `envelope` its component's weight where it isn't.
     weights: Vec<f64>,
-    /// `traveltime`: the largest lag sought, in samples.
+    /// `traveltime`: the largest lag sought, in samples; `awi`: the matching filters'
+    /// longest lag.
     max_lag: usize,
     /// `phase`: the time–frequency cells.
     gabor: Option<Gabor>,
@@ -422,24 +428,55 @@ impl Misfit {
         let weights = match measure.kind {
             MisfitKind::L2 if measure.balance => balancing_weights(observed, components),
             MisfitKind::L2 => vec![1.0; observed.len()],
-            MisfitKind::Traveltime | MisfitKind::Phase => {
-                trace_weights(observed, components, samples)
+            MisfitKind::Envelope => {
+                // As L2 weighs the components, each trace by its component's weight.
+                let by_component = if measure.balance {
+                    balancing_weights(observed, components)
+                } else {
+                    vec![1.0; observed.len()]
+                };
+                let measured = trace_weights(observed, components, samples);
+                let mut w = Vec::with_capacity(measured.len());
+                for (o, c) in observed.iter().zip(by_component) {
+                    let first = w.len();
+                    w.extend(
+                        measured[first..first + o.len() / samples]
+                            .iter()
+                            .map(|m| m * c),
+                    );
+                }
+                w
             }
+            MisfitKind::Traveltime
+            | MisfitKind::Phase
+            | MisfitKind::Wasserstein
+            | MisfitKind::Awi => trace_weights(observed, components, samples),
         };
         if let Some(shift) = measure.max_shift {
             ensure!(shift > 0.0, "max_shift must be positive");
         }
-        let max_lag = if measure.kind == MisfitKind::Traveltime {
-            ensure!(
-                samples >= 3,
-                "the traveltime misfit needs at least three samples per trace"
-            );
-            match measure.max_shift {
-                Some(shift) => ((shift / interval).round() as usize).clamp(1, samples - 1),
-                None => samples - 1,
+        let max_lag = match measure.kind {
+            MisfitKind::Traveltime => {
+                ensure!(
+                    samples >= 3,
+                    "the traveltime misfit needs at least three samples per trace"
+                );
+                match measure.max_shift {
+                    Some(shift) => ((shift / interval).round() as usize).clamp(1, samples - 1),
+                    None => samples - 1,
+                }
             }
-        } else {
-            0
+            MisfitKind::Awi => {
+                ensure!(
+                    samples >= 2,
+                    "the awi misfit needs at least two samples per trace"
+                );
+                match measure.max_shift {
+                    Some(shift) => ((shift / interval).round() as usize).clamp(1, samples - 1),
+                    None => (samples / 4).max(1),
+                }
+            }
+            _ => 0,
         };
         let gabor = Gabor::for_measure(measure, interval)?;
         this.weights = weights;
@@ -472,6 +509,19 @@ impl Misfit {
                 })
                 .collect(),
         )
+    }
+
+    /// The samples of `receiver`'s traces that its mutes keep any of: all of them without
+    /// mutes, none if they keep nothing. The transport misfit compares only these, so that a
+    /// window's muted part adds no mass.
+    fn support(&self, receiver: usize) -> std::ops::Range<usize> {
+        match self.mute(receiver) {
+            None => 0..self.samples,
+            Some(w) => match w.iter().position(|&w| w > 0.0) {
+                None => 0..0,
+                Some(first) => first..w.iter().rposition(|&w| w > 0.0).unwrap() + 1,
+            },
+        }
     }
 
     /// F M applied to a trace of `receiver`: muted, then filtered. Muting first keeps what it
@@ -518,9 +568,11 @@ impl Misfit {
     /// Gauss–Newton Hessian: the square of its adjoint source's size per unit change of the
     /// trace. The L2 misfit's is its weight, times the trace's mean squared mute weight if it
     /// mutes (0 for a trace muted entirely, which adds nothing to the gradient; a mute that
-    /// varies in time has no one number, and this one is right at both ends). The time
+    /// varies in time has no one number, and this one is right at both ends); the envelope
+    /// misfit's likewise, its derivative being about as large as L2's. The time
     /// shifts and phases are judged on the muted traces already. The time shift's derivative is about the
-    /// observed slope over its energy, ∂T/∂s ≈ ḋ/Σḋ², so its weight is 1/Σḋ²; the phase
+    /// observed slope over its energy, ∂T/∂s ≈ ḋ/Σḋ², so its weight is 1/Σḋ², and the
+    /// transport and matching-filter misfits, which measure time too, are taken alike; the phase
     /// misfit compares unit phasors, about ‖δs‖²/E per trace (E the observed energy), divided
     /// by the component's number of measured traces as its normalisation does. Quiet traces,
     /// which the trace-by-trace misfits leave out, weigh 0. Built from the observed traces only.
@@ -552,9 +604,12 @@ impl Misfit {
                     .enumerate()
                     .map(|(r, d)| match self.measure.kind {
                         MisfitKind::L2 => self.weights[c] * kept.get(r).copied().unwrap_or(1.0),
+                        MisfitKind::Envelope => {
+                            self.weights[first + r] * kept.get(r).copied().unwrap_or(1.0)
+                        }
                         kind => {
                             let w = self.weights[first + r];
-                            let energy: f64 = if kind == MisfitKind::Traveltime {
+                            let energy: f64 = if kind != MisfitKind::Phase {
                                 d.windows(3)
                                     .map(|x| (0.5 * (x[2] as f64 - x[0] as f64)).powi(2))
                                     .sum()
@@ -707,6 +762,14 @@ impl Misfit {
             return l2_misfit(synthetic, &self.observed, &self.weights);
         }
         let n = self.samples;
+        // The transforms the envelopes and matching filters are worked out with: long enough
+        // that a trace's Hilbert transform wraps round little, and that a filter's
+        // correlations don't at all.
+        let fft = match self.measure.kind {
+            MisfitKind::Envelope => Some(Fft::at_least(2 * n)),
+            MisfitKind::Awi => Some(Fft::at_least(n + 4 * self.max_lag + 1)),
+            _ => None,
+        };
         let mut total = 0.0f64;
         let mut residuals = Vec::with_capacity(synthetic.len());
         let mut first_trace = 0;
@@ -728,13 +791,34 @@ impl Misfit {
                         return (0.0, vec![0.0; if derivative { n } else { 0 }], 0.0);
                     }
                     self.transform(&mut s, r);
-                    let (m, mut g, cells) = match (self.measure.kind, &self.gabor) {
-                        (MisfitKind::Traveltime, _) => {
+                    let (m, mut g, cells) = match (self.measure.kind, &self.gabor, &fft) {
+                        (MisfitKind::Traveltime, _, _) => {
                             let (m, g) =
                                 traveltime_trace(&s, o, self.max_lag, self.interval, derivative);
                             (m, g, 1.0)
                         }
-                        (MisfitKind::Phase, Some(gabor)) => phase_trace(&s, o, gabor, derivative),
+                        (MisfitKind::Phase, Some(gabor), _) => {
+                            phase_trace(&s, o, gabor, derivative)
+                        }
+                        (MisfitKind::Envelope, _, Some(fft)) => {
+                            let (m, g) = envelope_trace(&s, o, fft, derivative);
+                            (m, g, 1.0)
+                        }
+                        (MisfitKind::Wasserstein, _, _) => {
+                            let (m, g) = wasserstein_trace(
+                                &s,
+                                o,
+                                self.support(r),
+                                self.interval,
+                                derivative,
+                            );
+                            (m, g, 1.0)
+                        }
+                        (MisfitKind::Awi, _, Some(fft)) => {
+                            let (m, g) =
+                                awi_trace(&s, o, self.max_lag, self.interval, fft, derivative);
+                            (m, g, 1.0)
+                        }
                         _ => {
                             let (m, g) = l2_trace(&s, o, derivative);
                             (m, g, 1.0)
@@ -1091,10 +1175,347 @@ fn phase_trace(s: &[f64], d: &[f32], gabor: &Gabor, derivative: bool) -> (f64, V
     (misfit, g, weights)
 }
 
+/// The envelope misfit's regularisation: an envelope is √(x² + (Hx)² + ε²), ε this fraction
+/// of the observed trace's largest envelope, so that its derivative x/E stays bounded where
+/// a trace is silent.
+const ENVELOPE_EPSILON: f64 = 1e-3;
+
+/// The envelope misfit of a synthetic trace s against an observed one d: ½ Σ (E - E₀)², E
+/// the synthetic's envelope √(s² + (Hs)² + ε²) and E₀ the observed one's, H the Hilbert
+/// transform (Bozdağ et al. 2011; Wu et al. 2014). An envelope keeps a trace's arrivals and
+/// their energy but not their phase, so a synthetic a cycle off is still near. With
+/// r = E - E₀, ∂χ/∂s = r s/E + Hᵀ(r Hs/E) = r s/E - H(r Hs/E), H being antisymmetric.
+fn envelope_trace(s: &[f64], d: &[f32], fft: &Fft, derivative: bool) -> (f64, Vec<f64>) {
+    let d: Vec<f64> = d.iter().map(|&v| v as f64).collect();
+    let hd = fft.hilbert(&d);
+    let largest = d
+        .iter()
+        .zip(&hd)
+        .map(|(a, b)| a * a + b * b)
+        .fold(0.0f64, f64::max)
+        .sqrt();
+    if largest == 0.0 {
+        return (
+            0.0,
+            if derivative {
+                vec![0.0; s.len()]
+            } else {
+                Vec::new()
+            },
+        );
+    }
+    let eps2 = (ENVELOPE_EPSILON * largest).powi(2);
+    let hs = fft.hilbert(s);
+    let mut misfit = 0.0;
+    let (mut along, mut across) = if derivative {
+        (vec![0.0; s.len()], vec![0.0; s.len()])
+    } else {
+        (Vec::new(), Vec::new())
+    };
+    for i in 0..s.len() {
+        let e = (s[i] * s[i] + hs[i] * hs[i] + eps2).sqrt();
+        let r = e - (d[i] * d[i] + hd[i] * hd[i] + eps2).sqrt();
+        misfit += 0.5 * r * r;
+        if derivative {
+            along[i] = r * s[i] / e;
+            across[i] = r * hs[i] / e;
+        }
+    }
+    if !derivative {
+        return (misfit, Vec::new());
+    }
+    let h = fft.hilbert(&across);
+    (misfit, along.iter().zip(&h).map(|(a, b)| a - b).collect())
+}
+
+/// The transport misfit's smoothing: a trace's positive part is taken as σ softplus(x/σ) and
+/// its negative part as σ softplus(-x/σ), σ this fraction of the observed trace's largest
+/// |d|: smooth where x crosses zero, and with a small background (σ ln 2 a sample) where the
+/// trace is quiet.
+const WASSERSTEIN_SMOOTHING: f64 = 2e-3;
+/// And at least this many σ a sample, so that no sample's mass vanishes to round-off.
+const WASSERSTEIN_FLOOR: f64 = 1e-6;
+
+/// ln(1 + eˣ) without overflow.
+fn softplus(x: f64) -> f64 {
+    if x > 0.0 {
+        x + maths::ln_1p(maths::exp(-x))
+    } else {
+        maths::ln_1p(maths::exp(x))
+    }
+}
+
+/// 1/(1 + e⁻ˣ), softplus's derivative, without overflow.
+fn sigmoid(x: f64) -> f64 {
+    if x >= 0.0 {
+        1.0 / (1.0 + maths::exp(-x))
+    } else {
+        let e = maths::exp(x);
+        e / (1.0 + e)
+    }
+}
+
+/// The transport misfit of a synthetic trace s against an observed one d over the samples
+/// `range` (those a window keeps): ½ Δ² [W₂²(s⁺, d⁺) + W₂²(s⁻, d⁻)], each part made positive
+/// as [`WASSERSTEIN_SMOOTHING`] says and scaled to unit mass (Engquist & Froese 2014, who
+/// split a signal so). In one dimension W₂ is a distance between quantile functions: a copy
+/// of d delayed by τ is W₂² = τ² away, however many periods that is, which is why optimal
+/// transport doesn't skip cycles. A part's mass only sets its own scale, so the misfit
+/// measures where energy arrives, not how much.
+fn wasserstein_trace(
+    s: &[f64],
+    d: &[f32],
+    range: std::ops::Range<usize>,
+    interval: f64,
+    derivative: bool,
+) -> (f64, Vec<f64>) {
+    let mut g = if derivative {
+        vec![0.0; s.len()]
+    } else {
+        Vec::new()
+    };
+    let largest = d[range.clone()]
+        .iter()
+        .fold(0.0f64, |m, &v| m.max((v as f64).abs()));
+    if largest == 0.0 {
+        return (0.0, g);
+    }
+    let sigma = WASSERSTEIN_SMOOTHING * largest;
+    let scale = 0.5 * interval * interval;
+    let mut misfit = 0.0;
+    for sign in [1.0, -1.0] {
+        let mass = |x: f64| sigma * (softplus(sign * x / sigma) + WASSERSTEIN_FLOOR);
+        let f: Vec<f64> = s[range.clone()].iter().map(|&x| mass(x)).collect();
+        let h: Vec<f64> = d[range.clone()].iter().map(|&x| mass(x as f64)).collect();
+        let (w, df) = transport(&f, &h, derivative);
+        misfit += scale * w;
+        if derivative {
+            for (k, df) in range.clone().zip(df) {
+                g[k] += scale * df * sign * sigmoid(sign * s[k] / sigma);
+            }
+        }
+    }
+    (misfit, g)
+}
+
+/// W₂² between two positive densities f and h on the same samples, each taken as constant
+/// over its sample's unit cell and scaled to unit mass, in samples squared; and its derivative
+/// with respect to f as given (unscaled).
+///
+/// In one dimension the optimal plan is monotone, so W₂² = ∫₀¹ (Q_f(y) - Q_h(y))² dy, Q the
+/// quantile functions: piecewise linear here, between the knots of the cumulative masses F
+/// and G, so the integral is exact between the knots of both. Raising f̂ⱼ (the scaled mass)
+/// moves every later knot of F up, so ∂W/∂f̂ⱼ = -Σ_{k>j} A_k - B_j, with A_k = ∫ 2D dv and
+/// B_k = ∫ 2D v dv over cell k, v ∈ [0, 1] across it and D = Q_f - Q_h: the Kantorovich
+/// potential, sample by sample. The scaling to unit mass then projects it,
+/// ∂W/∂fⱼ = (∂W/∂f̂ⱼ - Σ f̂ₙ ∂W/∂f̂ₙ)/Σf.
+fn transport(f: &[f64], h: &[f64], derivative: bool) -> (f64, Vec<f64>) {
+    let len = f.len();
+    let cumulative = |x: &[f64]| {
+        let total: f64 = x.iter().sum();
+        let mut c = Vec::with_capacity(x.len() + 1);
+        let mut sum = 0.0;
+        c.push(0.0);
+        for v in x {
+            sum += v / total;
+            c.push(sum);
+        }
+        c[x.len()] = 1.0;
+        (c, total)
+    };
+    let ((cf, total), (ch, _)) = (cumulative(f), cumulative(h));
+    let (mut a, mut b) = if derivative {
+        (vec![0.0; len], vec![0.0; len])
+    } else {
+        (Vec::new(), Vec::new())
+    };
+    // Where y lies across a cell of width `width` starting at `from`, within it.
+    let across = |y: f64, from: f64, width: f64| {
+        if width > 0.0 {
+            ((y - from) / width).clamp(0.0, 1.0)
+        } else {
+            0.0
+        }
+    };
+    let mut w = 0.0;
+    let (mut k, mut m, mut lo) = (0, 0, 0.0f64);
+    while k < len && m < len {
+        let hi = cf[k + 1].min(ch[m + 1]);
+        if hi > lo {
+            let (wf, wh) = (cf[k + 1] - cf[k], ch[m + 1] - ch[m]);
+            let (fa, fb) = (across(lo, cf[k], wf), across(hi, cf[k], wf));
+            let (ha, hb) = (across(lo, ch[m], wh), across(hi, ch[m], wh));
+            let below = (k as f64 + fa) - (m as f64 + ha);
+            let above = (k as f64 + fb) - (m as f64 + hb);
+            w += (hi - lo) * (below * below + below * above + above * above) / 3.0;
+            if derivative {
+                let dv = fb - fa;
+                a[k] += dv * (below + above);
+                b[k] += dv / 3.0 * (2.0 * below * fa + below * fb + above * fa + 2.0 * above * fb);
+            }
+        }
+        lo = lo.max(hi);
+        if cf[k + 1] <= lo {
+            k += 1;
+        }
+        if ch[m + 1] <= lo {
+            m += 1;
+        }
+    }
+    if !derivative {
+        return (w, Vec::new());
+    }
+    // ∂W/∂f̂ⱼ, the later cells' A summed from the end.
+    let mut later = 0.0;
+    let mut scaled = vec![0.0; len];
+    for j in (0..len).rev() {
+        scaled[j] = -later - b[j];
+        later += a[j];
+    }
+    let mean: f64 = scaled.iter().zip(f).map(|(g, &v)| g * v / total).sum();
+    (w, scaled.iter().map(|g| (g - mean) / total).collect())
+}
+
+/// AWI's white noise: the matching filter's normal equations have this fraction of the
+/// synthetic trace's energy added to their diagonal, which keeps them positive definite and
+/// the misfit independent of the synthetic's amplitude.
+const AWI_WHITE_NOISE: f64 = 1e-3;
+
+/// The adaptive waveform inversion misfit of a synthetic trace s against an observed one d
+/// (Warner & Guasch 2016): the Wiener filter w, of lags from -L to L (`max_lag`), that best
+/// turns s into d, w = (PᵀP + εI)⁻¹ Pᵀd with P the full convolution by s and ε
+/// [`AWI_WHITE_NOISE`] Σs², and then f = ½ Σ τ² w_τ² / Σ w_τ², τ the lag in seconds. A
+/// filter that matches is a spike at zero lag; a synthetic a cycle off needs one at that
+/// cycle's lag, so f grows as the lag squared, with no local minimum a cycle away.
+///
+/// PᵀP is the Toeplitz matrix of s's autocorrelation, solved by Levinson's recursion. With
+/// A = PᵀP + εI, ∂f/∂w = g = (τ²w - 2fw)/Σw² and λ = A⁻¹g, the derivative is
+/// ∂f/∂s_m = Σ_τ λ_τ (d - Pw)_{m+τ} - Σ_τ w_τ (Pλ)_{m+τ} - 2(ε/Σs²)(λ·w) s_m, d zero outside
+/// the trace. A silent synthetic gets the largest misfit, ½(LΔ)², so that silencing a trace
+/// can't lower it.
+fn awi_trace(
+    s: &[f64],
+    d: &[f32],
+    max_lag: usize,
+    interval: f64,
+    fft: &Fft,
+    derivative: bool,
+) -> (f64, Vec<f64>) {
+    let n = s.len();
+    let lags = max_lag;
+    let size = 2 * lags + 1;
+    let d: Vec<f64> = d.iter().map(|&v| v as f64).collect();
+    let held = || {
+        let t = lags as f64 * interval;
+        (
+            0.5 * t * t,
+            if derivative { vec![0.0; n] } else { Vec::new() },
+        )
+    };
+    let mut column = fft.correlate(s, s, 0, 2 * lags);
+    if column[0] <= 0.0 {
+        return held();
+    }
+    column[0] *= 1.0 + AWI_WHITE_NOISE;
+    let filter = toeplitz_solve(&column, &fft.correlate(&d, s, lags, lags));
+    let tau = |i: usize| (i as f64 - lags as f64) * interval;
+    let energy: f64 = filter.iter().map(|v| v * v).sum();
+    if energy == 0.0 {
+        return held();
+    }
+    let spread: f64 = filter
+        .iter()
+        .enumerate()
+        .map(|(i, v)| tau(i).powi(2) * v * v)
+        .sum();
+    let f = 0.5 * spread / energy;
+    if !derivative {
+        return (f, Vec::new());
+    }
+    let g: Vec<f64> = (0..size)
+        .map(|i| (tau(i).powi(2) - 2.0 * f) * filter[i] / energy)
+        .collect();
+    let lambda = toeplitz_solve(&column, &g);
+    let pw = fft.convolve(s, &filter);
+    let pl = fft.convolve(s, &lambda);
+    // d - Pw over the full convolution's samples, -L to n - 1 + L.
+    let e: Vec<f64> = (0..n + 2 * lags)
+        .map(|q| {
+            let observed = if q >= lags && q - lags < n {
+                d[q - lags]
+            } else {
+                0.0
+            };
+            observed - pw[q]
+        })
+        .collect();
+    let first = fft.correlate(&e, &lambda, 0, n - 1);
+    let second = fft.correlate(&pl, &filter, 0, n - 1);
+    let lw: f64 = lambda.iter().zip(&filter).map(|(a, b)| a * b).sum();
+    let g = (0..n)
+        .map(|m| first[m] - second[m] - 2.0 * AWI_WHITE_NOISE * lw * s[m])
+        .collect();
+    (f, g)
+}
+
+/// Solves T x = y for a symmetric positive definite Toeplitz matrix T given by its first
+/// column, by Levinson's recursion (Golub & Van Loan 2013, Algorithm 4.7.2), in O(n²).
+fn toeplitz_solve(column: &[f64], y: &[f64]) -> Vec<f64> {
+    let n = y.len();
+    assert_eq!(
+        column.len(),
+        n,
+        "a column of {} for {n} unknowns",
+        column.len()
+    );
+    let t0 = column[0];
+    let r: Vec<f64> = column[1..].iter().map(|v| v / t0).collect();
+    let b: Vec<f64> = y.iter().map(|v| v / t0).collect();
+    let mut x = vec![0.0; n];
+    x[0] = b[0];
+    if n == 1 {
+        return x;
+    }
+    // Durbin's solution of T z = -r, grown alongside.
+    let mut z = vec![0.0; n];
+    z[0] = -r[0];
+    let (mut beta, mut alpha) = (1.0, -r[0]);
+    let mut next = vec![0.0; n];
+    for k in 1..n {
+        beta *= 1.0 - alpha * alpha;
+        let dot: f64 = (0..k).map(|i| r[i] * x[k - 1 - i]).sum();
+        let mu = (b[k] - dot) / beta;
+        for i in 0..k {
+            next[i] = x[i] + mu * z[k - 1 - i];
+        }
+        x[..k].copy_from_slice(&next[..k]);
+        x[k] = mu;
+        if k < n - 1 {
+            let dot: f64 = (0..k).map(|i| r[i] * z[k - 1 - i]).sum();
+            alpha = (-r[k] - dot) / beta;
+            for i in 0..k {
+                next[i] = z[i] + alpha * z[k - 1 - i];
+            }
+            z[..k].copy_from_slice(&next[..k]);
+            z[k] = alpha;
+        }
+    }
+    x
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
     use std::f64::consts::PI;
+
+    const ALL_KINDS: [MisfitKind; 6] = [
+        MisfitKind::L2,
+        MisfitKind::Traveltime,
+        MisfitKind::Phase,
+        MisfitKind::Envelope,
+        MisfitKind::Wasserstein,
+        MisfitKind::Awi,
+    ];
 
     /// The amplitude the forward–backward filter passes at `f` Hz, measured on a long sine.
     fn gain(filter: &Lowpass, f: f64, interval: f64) -> f64 {
@@ -1318,11 +1739,10 @@ mod tests {
             to_f32(&[trace(11.0, 0.205, 1.1e-3), trace(12.5, 0.252, 7e-4)].concat()),
             to_f32(&[trace(12.0, 0.214, 1.2e3), trace(11.5, 0.266, 9.5e2)].concat()),
         ];
-        for (kind, max_frequency, mutes) in
-            [MisfitKind::L2, MisfitKind::Traveltime, MisfitKind::Phase]
-                .into_iter()
-                .flat_map(|k| [None, Some(15.0)].map(|f| (k, f)))
-                .flat_map(|(k, f)| [Vec::new(), window()].map(|m| (k, f, m)))
+        for (kind, max_frequency, mutes) in ALL_KINDS
+            .into_iter()
+            .flat_map(|k| [None, Some(15.0)].map(|f| (k, f)))
+            .flat_map(|(k, f)| [Vec::new(), window()].map(|m| (k, f, m)))
         {
             {
                 let windowed = !mutes.is_empty();
@@ -1364,7 +1784,15 @@ mod tests {
                         .collect();
                     m.value(&x).unwrap()
                 };
-                let h = 1e-3;
+                // The transport misfit bends sharply within σ of a zero crossing (2e-3 of a
+                // trace's peak), which a step of 1e-3 of it straddles, and the matching
+                // filters' misfit, a ratio of the solutions of normal equations, curves more
+                // than the rest; f64 checks both closer, trace by trace.
+                let h = if matches!(kind, MisfitKind::Wasserstein | MisfitKind::Awi) {
+                    1e-4
+                } else {
+                    1e-3
+                };
                 let fd = (at(h) - at(-h)) / (2.0 * h as f64);
                 assert!(
                     (fd - predicted).abs() < 2e-3 * predicted.abs(),
@@ -2347,7 +2775,7 @@ mod tests {
         let samples = 300;
         let obs = Arc::new(vec![vec![0.5f32; 4 * samples], vec![1.0f32; 4 * samples]]);
         let components = [Component::Vx, Component::P];
-        for kind in [MisfitKind::L2, MisfitKind::Traveltime, MisfitKind::Phase] {
+        for kind in ALL_KINDS {
             for (max_frequency, mutes) in [
                 (None, Vec::new()),
                 (Some(20.0), Vec::new()),
@@ -2378,5 +2806,154 @@ mod tests {
         assert!(Lowpass::butterworth(500.0, 1e-3, 4).is_err());
         assert!(Lowpass::butterworth(420.0, 1e-3, 4).is_err());
         assert!(Lowpass::butterworth(10.0, 1e-3, 0).is_err());
+    }
+
+    /// Central differences of a trace misfit in f64 along a few directions, against its
+    /// derivative.
+    fn check_derivative(
+        name: &str,
+        s: &[f64],
+        h: f64,
+        tolerance: f64,
+        misfit: impl Fn(&[f64], bool) -> (f64, Vec<f64>),
+    ) {
+        let (_, g) = misfit(s, true);
+        for dir in 0..4 {
+            let u: Vec<f64> = (0..s.len())
+                .map(|i| ((i * (dir + 3) * 7919) % 113) as f64 / 56.0 - 1.0)
+                .collect();
+            let at = |h: f64| {
+                let x: Vec<f64> = s.iter().zip(&u).map(|(a, b)| a + h * b).collect();
+                misfit(&x, false).0
+            };
+            let fd = (at(h) - at(-h)) / (2.0 * h);
+            let an: f64 = g.iter().zip(&u).map(|(a, b)| a * b).sum();
+            assert!(
+                (fd - an).abs() <= tolerance * an.abs().max(1e-300),
+                "{name}, direction {dir}: {fd} vs {an}"
+            );
+        }
+    }
+
+    /// A synthetic trace a little late and of another frequency, with an arrival the observed
+    /// one lacks.
+    fn shifted_with_extra(dt: f64, n: usize) -> Vec<f64> {
+        ricker(10.0, 0.25 + 5.3 * dt, dt, n)
+            .iter()
+            .zip(ricker(25.0, 0.4, dt, n))
+            .map(|(a, b)| 1.2 * a + 0.2 * b)
+            .collect()
+    }
+
+    #[test]
+    fn the_envelope_misfit_differentiates_its_trace() {
+        let (dt, n) = (2e-3, 300);
+        let d = to_f32(&ricker(10.0, 0.25, dt, n));
+        let fft = Fft::at_least(2 * n);
+        let s = shifted_with_extra(dt, n);
+        check_derivative("envelope", &s, 1e-6, 1e-6, |x, g| {
+            envelope_trace(x, &d, &fft, g)
+        });
+        // Identical traces have none; a phase rotation hardly changes an envelope.
+        let same: Vec<f64> = d.iter().map(|&v| v as f64).collect();
+        assert_eq!(envelope_trace(&same, &d, &fft, false).0, 0.0);
+        let rotated = fft.hilbert(&same);
+        let (m, _) = envelope_trace(&rotated, &d, &fft, false);
+        let (shifted, _) = envelope_trace(&s, &d, &fft, false);
+        assert!(m < 1e-3 * shifted, "{m} against {shifted}");
+    }
+
+    #[test]
+    fn transport_is_exact_for_whole_sample_shifts() {
+        let h: Vec<f64> = (0..60)
+            .map(|i| {
+                if (20..30).contains(&i) {
+                    1.0 + (i % 3) as f64
+                } else {
+                    1e-9
+                }
+            })
+            .collect();
+        for shift in [1usize, 4, 9] {
+            let mut f = vec![1e-9; 60];
+            f[shift..].copy_from_slice(&h[..60 - shift]);
+            let (w, _) = transport(&f, &h, false);
+            // The background moves too, by less: within its share of the mass.
+            let want = (shift * shift) as f64;
+            assert!((w - want).abs() < 1e-6 * want, "{shift}: {w}");
+        }
+    }
+
+    #[test]
+    fn transport_differentiates_its_masses() {
+        let h: Vec<f64> = (0..80).map(|i| 0.1 + ((i * 37) % 11) as f64).collect();
+        let f: Vec<f64> = (0..80).map(|i| 0.2 + ((i * 53) % 13) as f64).collect();
+        check_derivative("transport", &f, 1e-6, 1e-6, |x, g| transport(x, &h, g));
+    }
+
+    #[test]
+    fn the_wasserstein_misfit_differentiates_its_trace() {
+        let (dt, n) = (2e-3, 300);
+        let d = to_f32(&ricker(10.0, 0.25, dt, n));
+        let s = shifted_with_extra(dt, n);
+        // σ is 2e-3 of the trace's peak: steps well under it.
+        check_derivative("wasserstein", &s, 1e-7, 1e-5, |x, g| {
+            wasserstein_trace(x, &d, 0..n, dt, g)
+        });
+        check_derivative("wasserstein, a window", &s, 1e-7, 1e-5, |x, g| {
+            wasserstein_trace(x, &d, 40..260, dt, g)
+        });
+    }
+
+    #[test]
+    fn toeplitz_solves_as_elimination() {
+        let n: usize = 7;
+        let column: Vec<f64> = (0..n).map(|k| 4.0 * 0.6f64.powi(k as i32)).collect();
+        let y: Vec<f64> = (0..n).map(|i| (i as f64 - 2.5).sin()).collect();
+        let x = toeplitz_solve(&column, &y);
+        for i in 0..n {
+            let tx: f64 = (0..n).map(|j| column[i.abs_diff(j)] * x[j]).sum();
+            assert!((tx - y[i]).abs() < 1e-13, "{i}: {tx} vs {}", y[i]);
+        }
+    }
+
+    #[test]
+    fn the_awi_misfit_differentiates_its_trace() {
+        let (dt, n, lags) = (2e-3, 300, 40);
+        let d = to_f32(&ricker(10.0, 0.25, dt, n));
+        let fft = Fft::at_least(n + 2 * lags + 1);
+        let s = shifted_with_extra(dt, n);
+        check_derivative("awi", &s, 1e-6, 1e-6, |x, g| {
+            awi_trace(x, &d, lags, dt, &fft, g)
+        });
+        // Amplitude doesn't matter.
+        let louder: Vec<f64> = s.iter().map(|v| 3.0 * v).collect();
+        let (a, _) = awi_trace(&s, &d, lags, dt, &fft, false);
+        let (b, _) = awi_trace(&louder, &d, lags, dt, &fft, false);
+        assert!((a - b).abs() < 1e-12 * a, "{a} {b}");
+    }
+
+    /// The point of the transport and matching-filter misfits: delayed by up to two periods,
+    /// a synthetic is further away the more it is delayed, where L2 has a minimum a period
+    /// off.
+    #[test]
+    fn the_transport_and_matching_filters_skip_no_cycle() {
+        let (dt, n, f0) = (2e-3, 1000, 5.0);
+        let d = to_f32(&ricker(f0, 0.8, dt, n));
+        let fft = Fft::at_least(n + 2 * 250 + 1);
+        let delays: Vec<f64> = (0..=40).map(|i| i as f64 * 0.01).collect();
+        let curve = |misfit: &dyn Fn(&[f64]) -> f64| -> Vec<f64> {
+            delays
+                .iter()
+                .map(|&t| misfit(&ricker(f0, 0.8 + t, dt, n)))
+                .collect()
+        };
+        let rising = |v: &[f64]| v.windows(2).all(|w| w[1] > w[0]);
+        let l2 = curve(&|s| l2_trace(s, &d, false).0);
+        assert!(!rising(&l2), "L2 has a minimum a period off");
+        let w2 = curve(&|s| wasserstein_trace(s, &d, 0..n, dt, false).0);
+        assert!(rising(&w2), "{w2:?}");
+        let awi = curve(&|s| awi_trace(s, &d, 250, dt, &fft, false).0);
+        assert!(rising(&awi), "{awi:?}");
     }
 }
