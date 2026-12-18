@@ -107,6 +107,12 @@ export function initForm(h) {
   $("#sphere-add").addEventListener("click", addSphere);
   $("#line-add").addEventListener("click", addLine);
   $("#point-add").addEventListener("click", addPoint);
+  $("#fwi-stage-add").addEventListener("click", addStage);
+  $("#fwi-stages").addEventListener("change", (e) => editStage(e.target));
+  $("#fwi-stages").addEventListener("click", (e) => {
+    const card = e.target.closest(".stage-remove") && e.target.closest(".stage");
+    if (card) removeStage(card.stage);
+  });
   $("#snapshot-add").addEventListener("click", addSnapshot);
   $("#snapshots").addEventListener("change", (e) => editSnapshot(e.target));
   $("#snapshots").addEventListener("click", (e) => {
@@ -195,15 +201,6 @@ function setDisabled(disabled) {
   for (const e of document.querySelectorAll("#settings input, #settings select, #settings button:not(.help-button), #fwi-fields input, #fwi-fields select, #fwi-fields button:not(.help-button)")) {
     e.disabled = disabled;
   }
-  if (!disabled) staged();
-}
-
-/// With [[inversion.stage]] tables, each stage gives its own iterations.
-function staged() {
-  const stages = (current?.inversion ?? current?.inversion_defaults)?.stage ?? [];
-  const input = document.querySelector('[data-inversion="iterations"]');
-  input.disabled = stages.length > 0;
-  input.title = stages.length ? `Set per stage: ${stages.map((s) => s.iterations).join(" + ")} in the configuration's [[inversion.stage]] tables` : "";
 }
 
 /// Applies `edits` to the configuration; false (and the reason shown) if they fail.
@@ -567,9 +564,92 @@ function fill() {
   // level only to divide by it, and the receivers' side multiplies the sources').
   $("#fwi-water-level-field").hidden = !inv.precondition;
   $("#fwi-receiver-runs-field").hidden = !inv.precondition;
-  staged();
+  fillStages(inv);
   for (const input of document.querySelectorAll("[data-range]")) setValue(input, inv[input.dataset.range]?.[Number(input.dataset.index)]);
   for (const input of document.querySelectorAll("[data-scale]")) setValue(input, inv.scale[input.dataset.scale]);
+}
+
+/// The inversion's stages ([[inversion.stage]]), a card each from index.html's template,
+/// kept in place while there are as many, as the snapshots' are, each control named for its
+/// card ("Stage 2, below (Hz)"). With stages the inversion's own iterations field steps
+/// aside, as a run refuses iterations beside them (InversionConfig::stages), and the total
+/// is said under the cards, as the inversion counts its iterations over every stage.
+function fillStages(inv) {
+  const stages = inv.stage ?? [];
+  const list = $("#fwi-stages");
+  if (list.children.length !== stages.length) {
+    list.replaceChildren(...stages.map(() => $("#fwi-stage-card").content.firstElementChild.cloneNode(true)));
+  }
+  stages.forEach((stage, i) => {
+    const card = list.children[i];
+    const what = `Stage ${i + 1}`;
+    card.stage = i;
+    card.setAttribute("aria-label", what);
+    writeText(card.querySelector(".stage-name"), what);
+    for (const control of card.querySelectorAll("[data-stage]")) {
+      setValue(control, stage[control.dataset.stage]);
+      control.setAttribute("aria-label", `${what}, ${control.previousElementSibling.textContent}`);
+    }
+    card.querySelector(".stage-remove").setAttribute("aria-label", `Remove stage ${i + 1}`);
+    // Its mutes stay as the TOML has them; the form doesn't edit them.
+    const mutes = stage.mute?.length ?? 0;
+    const note = card.querySelector(".stage-mutes");
+    note.hidden = !mutes;
+    writeText(note, mutes === 1 ? "Its mute stays as the TOML has it." : `Its ${mutes} mutes stay as the TOML has them.`);
+  });
+  $("#fwi-iterations-field").hidden = stages.length > 0;
+  const total = stages.reduce((n, s) => n + s.iterations, 0);
+  writeText($("#fwi-stages-total"), stages.length ? `${total} iteration${total === 1 ? "" : "s"} over ${stages.length} stage${stages.length === 1 ? "" : "s"}` : "None: the iterations above, on the traces as recorded.");
+  // Enabled with the form (refreshForm fills it after enabling it), unless there is no
+  // corner to halve.
+  const add = $("#fwi-stage-add");
+  add.disabled = !lowerCorner();
+  add.title = lowerCorner() ? "" : "A stage's corner halves the sources' dominant frequency: add a source first";
+}
+
+/// The corner of a stage put in first: half the first stage's, or half the sources' dominant
+/// frequency before the traces as recorded (settings.rs's source_frequency), to three
+/// figures; none without a source.
+function lowerCorner() {
+  const first = (current?.inversion ?? current?.inversion_defaults)?.stage?.[0];
+  const corner = first?.max_frequency ?? current?.source_frequency;
+  return corner ? Number((corner / 2).toPrecision(3)) : null;
+}
+
+/// Puts a stage in first, with the first's iterations; with none, writes two, the first
+/// low-passed and the second the traces as recorded, each with the inversion's iterations,
+/// which go, as a run takes no iterations beside stages.
+function addStage() {
+  const corner = lowerCorner();
+  if (!corner) return;
+  const inv = current.inversion ?? current.inversion_defaults;
+  const stages = inv.stage ?? [];
+  if (stages.length) return apply([{ path: "inversion.stage.0", insert: { max_frequency: corner, iterations: stages[0].iterations } }]);
+  apply([
+    ...inversionSection(),
+    { path: "inversion.stage.0", insert: { max_frequency: corner, iterations: inv.iterations } },
+    { path: "inversion.stage.1", insert: { iterations: inv.iterations } },
+    { path: "inversion.iterations", value: null },
+  ]);
+}
+
+/// Takes stage `i` out, its mutes with it; the last one's iterations go back to the
+/// inversion, so it runs as many on the traces as recorded.
+function removeStage(i) {
+  const stages = current.inversion.stage;
+  const edits = [{ path: `inversion.stage.${i}`, value: null }];
+  if (stages.length === 1) edits.push({ path: "inversion.iterations", value: stages[0].iterations });
+  apply(edits);
+}
+
+/// A stage's field written: an empty corner is the traces as recorded and "As above" the
+/// inversion's misfit, each a key left out; the iterations can't be empty.
+function editStage(control) {
+  const i = control.closest(".stage").stage;
+  const key = control.dataset.stage;
+  const value = control.tagName === "SELECT" ? choice(control.value) : number(control);
+  if (value === null && key === "iterations") return fill();
+  apply([{ path: `inversion.stage.${i}.${key}`, value }]);
 }
 
 /// A layer's or sphere's quality factors as cells of fillRows (`path` the layer's or sphere's),

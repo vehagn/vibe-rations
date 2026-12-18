@@ -151,7 +151,11 @@ solver…". Check:
   model from files, and Results in emptied back to "out"; on a phone
   (coarse pointer) every control of the Settings and FWI tabs is 44 px across at least, and
   at 320 px none runs past the panel, with each mechanism;
-- **FWI:** every field named in words with its ⓘ, as on the Settings tab, the rarer ones
+- **FWI:** every field named in words with its ⓘ, as on the Settings tab, the stages a
+  card each ("Stage N, below (Hz)", "Remove stage N"), Add a lower stage putting one first
+  at half the first one's corner (two from none, the iterations field hidden and the total
+  said), the last taken out giving its iterations back, a stage's mutes said on its card
+  and kept in the TOML; the rarer ones
   folded under Steps (with the step factors), Weights and illumination, Where the model may
   change (held fixed above and below) and Gradient runs (rebuilt, replayed or by machine,
   with what that is in words), the illumination's floor and the receivers' runs hidden
@@ -387,7 +391,11 @@ just web-e2e       # those, then the page in headless Chromium (about 1.5 min)
   "Replayed" without the band, the receivers' runs a part of the memory, a step factor in
   `[inversion.scale]` after `[inversion]` and the table gone when emptied, and one
   iteration with the receivers' runs, without and with vs's factor 0.3 each another step
-  from the same start; the Courant fraction's default in words at orders 8
+  from the same start; the stages: Add a lower stage writing two from none (below 6 Hz,
+  then as recorded) and the inversion running them ("iteration 1 of 2, stage 1 of 2 (below
+  6 Hz, l2)", the start of stage 2, iteration 2 of 2), a stage's own misfit and back, a
+  third put in first below 3 Hz, a mute moving with its stage, and the last stage taken out
+  giving `iterations` back; the Courant fraction's default in words at orders 8
   and 4, with the time step's error kept or not, its number fitting the field in DejaVu Sans
   at 320 px; the accuracy badge's words and sentence for the 2D explosion (enough), at 20 Hz
   (too coarse, with what to change) and 16 Hz (just enough, the Plan tab the same), at 4.5:1
@@ -782,7 +790,10 @@ util.js's `writeText` only when their text changes; the status dot's pulse stops
   template; `fillSnapshots` names each control "Snapshot N, <its label>" at every fill),
   edited through one `change` listener on `#snapshots` (`editSnapshot`, by each control's
   `data-key`); a new field goes in the template with a `data-key` and a `<span>` label
-  before it. A plain field needs only its `data-path` (`editPath`): a check box writes
+  before it. **An inversion's stages** are cards the same way (`#fwi-stage-card`,
+  `fillStages`, `editStage` by `data-stage`), put in first with `settings::edit`'s
+  `{path: "inversion.stage.N", insert: {...}}`, which puts a table before entry N of any
+  array of tables. A plain field needs only its `data-path` (`editPath`): a check box writes
   true or false, a select its value, a number field its number (emptied, the written one
   comes back), a text field its text, and an empty text field removes the key, so the
   configuration's default holds (`output.dir`'s "out", which `settings` then fills in).

@@ -20,6 +20,7 @@ use vibe_rations::config::{
 use vibe_rations::inversion::shared_operator;
 use vibe_rations::machine::Ran;
 use vibe_rations::memory::{Preview, counted};
+use vibe_rations::misfit::Measure;
 use vibe_rations::source::Mechanism;
 use vibe_rations::speed::{GPU_GRADIENT_RUNS, GRADIENT_RUNS, INSIDE_A_SURFACE, REBUILT};
 
@@ -109,6 +110,9 @@ pub fn settings(text: &str) -> Result<Json> {
         "attenuation": attenuation_json(&c),
         "inversion": inversion,
         "inversion_defaults": inversion_json(&default_inversion()),
+        // The highest of the sources' dominant frequencies (null without a source): the
+        // corner a first [[inversion.stage]] the form adds halves.
+        "source_frequency": Measure::source_frequency(&c).ok().filter(|f| *f > 0.0),
     }))
 }
 
@@ -354,18 +358,21 @@ const INTEGER_KEYS: [&str; 12] = [
 /// else in the text is left as it was, comments included.
 /// `{path: "source.N", copy: M}` appends a copy of source M; `{path: "source.N", mechanism}`
 /// gives source N that mechanism (explosion, force, double_couple or moment) in place of the
-/// one it had ([`set_mechanism`]).
+/// one it had ([`set_mechanism`]); `{path: "inversion.stage.N", insert: {...}}` puts the
+/// table described before entry N of an array of tables (or after the last, for N its
+/// length), the entries from N on, their own tables and comments with them, moving up one.
 pub fn edit(text: &str, edits: &Json) -> Result<String> {
     let mut doc: DocumentMut = text.parse().context("the configuration isn't valid TOML")?;
     let edits = edits.as_array().context("edits must be a list")?;
     for e in edits {
         let path = e["path"].as_str().context("an edit needs a path")?;
-        match (e["copy"].as_u64(), e["mechanism"].as_str()) {
-            (Some(from), _) => copy(doc.as_table_mut(), path, from as usize),
-            (_, Some(to)) => match path.strip_prefix("source.").map(str::parse::<usize>) {
+        match (e["copy"].as_u64(), e["mechanism"].as_str(), e.get("insert")) {
+            (Some(from), ..) => copy(doc.as_table_mut(), path, from as usize),
+            (_, Some(to), _) => match path.strip_prefix("source.").map(str::parse::<usize>) {
                 Some(Ok(index)) => set_mechanism(&mut doc, index, to),
                 _ => Err(anyhow::anyhow!("a mechanism is a source's: source.N")),
             },
+            (.., Some(entry)) => set_or_insert(doc.as_table_mut(), path, entry, true),
             _ => set(doc.as_table_mut(), path, &e["value"]),
         }
         .with_context(|| format!("setting {path}"))?;
@@ -391,8 +398,18 @@ fn copy(root: &mut dyn TableLike, path: &str, from: usize) -> Result<()> {
 
 /// Sets `path` under `table` to `v` (or removes it, for null).
 fn set(table: &mut dyn TableLike, path: &str, v: &Json) -> Result<()> {
+    set_or_insert(table, path, v, false)
+}
+
+/// [`set`], or with `insert` the table `v` describes put in at `path`, which must end in an
+/// index of an array of tables ([`set_element`]).
+fn set_or_insert(table: &mut dyn TableLike, path: &str, v: &Json, insert: bool) -> Result<()> {
     let segments: Vec<&str> = path.split('.').collect();
     ensure!(segments.iter().all(|s| !s.is_empty()), "an empty key");
+    ensure!(
+        !insert || (segments.len() > 1 && segments[segments.len() - 1].parse::<usize>().is_ok()),
+        "an entry is inserted at an index of an array of tables, not at {path}"
+    );
     let create = !v.is_null();
     let mut t: &mut dyn TableLike = table;
     // Whether `t` is an inline table, whose children must be values too.
@@ -407,7 +424,7 @@ fn set(table: &mut dyn TableLike, path: &str, v: &Json) -> Result<()> {
         );
         if let Some(index) = segments.get(i + 1).and_then(|s| s.parse::<usize>().ok()) {
             if i + 2 == segments.len() {
-                return set_element(t, key, index, v, i == 0);
+                return set_element(t, key, index, v, i == 0, insert);
             }
             let Some(item) = t.get_mut(key) else {
                 bail!("there is no {key}");
@@ -472,10 +489,18 @@ fn set(table: &mut dyn TableLike, path: &str, v: &Json) -> Result<()> {
 }
 
 /// Sets entry `index` of the array of tables `key` in `t`: removes it for null, appends it if
-/// it is one past the end. The first of an array of the document's own (`root`), such as
-/// `[[snapshot]]`, goes where its section does ([`section_position`]).
-fn set_element(t: &mut dyn TableLike, key: &str, index: usize, v: &Json, root: bool) -> Result<()> {
-    if v.is_null() {
+/// it is one past the end, or with `insert` puts it in before the entry there. The first of
+/// an array of the document's own (`root`), such as `[[snapshot]]`, goes where its section
+/// does ([`section_position`]).
+fn set_element(
+    t: &mut dyn TableLike,
+    key: &str,
+    index: usize,
+    v: &Json,
+    root: bool,
+    insert: bool,
+) -> Result<()> {
+    if v.is_null() && !insert {
         if let Some(array) = t.get_mut(key).and_then(Item::as_array_of_tables_mut) {
             ensure!(index < array.len(), "{key} has no entry {}", index + 1);
             array.remove(index);
@@ -502,6 +527,18 @@ fn set_element(t: &mut dyn TableLike, key: &str, index: usize, v: &Json, root: b
         .get_mut(key)
         .and_then(Item::as_array_of_tables_mut)
         .with_context(|| format!("{key} isn't an array of tables"))?;
+    if insert {
+        // Without a position of its own the table is written after the one toml_edit meets
+        // before it, the entry before (with its own tables) or the parent: where it belongs.
+        ensure!(
+            index <= array.len(),
+            "{key} has {} entries; an entry goes in at 1 to {} of them",
+            array.len(),
+            array.len() + 1
+        );
+        array.insert(index, table);
+        return Ok(());
+    }
     ensure!(
         index == array.len(),
         "{key} has {} entries; only entry {} can be added",
@@ -557,7 +594,7 @@ fn section_position(root: &dyn TableLike, key: &str) -> Option<isize> {
 }
 
 /// The order keys are written in, as the examples have them; others follow, alphabetically.
-const KEY_ORDER: [&str; 37] = [
+const KEY_ORDER: [&str; 40] = [
     "top",
     "center",
     "radius",
@@ -595,6 +632,10 @@ const KEY_ORDER: [&str; 37] = [
     "interval",
     "formats",
     "clip",
+    // An [[inversion.stage]], as the README writes one.
+    "max_frequency",
+    "misfit",
+    "iterations",
 ];
 
 /// An object's entries in [`KEY_ORDER`] (serde_json's own order is alphabetical).
@@ -3971,6 +4012,7 @@ fn crc32(bytes: &[u8]) -> u32 {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use vibe_rations::config::MisfitKind;
     use vibe_rations::config::PlaneKind;
     use vibe_rations::receiver::Component;
 
@@ -5297,6 +5339,187 @@ dir = "out/test"
             edited >= 20 && had >= 8,
             "{edited} examples, {had} with [inversion]"
         );
+    }
+
+    /// The FWI tab's stages in every example (an [inversion] written first where there is
+    /// none): one put in first, as the form adds one, where there are stages, and where
+    /// there are none the first two the form writes, a low-passed stage and the traces as
+    /// recorded, the inversion's iterations going to each; then one put in between the
+    /// first two. Each reads, every comment kept, the new stages' keys in the README's
+    /// order, the stages there moved up with their own mutes, and the stages' tables after
+    /// [inversion] and before the next root table. Taken out again, the stages there give
+    /// the text back character for character.
+    #[test]
+    fn puts_in_and_takes_out_inversion_stages() {
+        let headers = |text: &str| -> Vec<String> {
+            text.lines()
+                .filter(|l| l.starts_with('['))
+                .map(|l| l[..l.find('#').unwrap_or(l.len())].trim().to_string())
+                .collect()
+        };
+        let (mut edited, mut staged) = (0, 0);
+        for (name, text) in all_examples() {
+            let c = Config::from_toml(&text).unwrap();
+            let base = if c.inversion.is_some() {
+                text.clone()
+            } else {
+                edit(
+                    &text,
+                    &json!([{ "path": "inversion.observed", "value": "observed" }]),
+                )
+                .unwrap()
+            };
+            let before = Config::from_toml(&base).unwrap().inversion.unwrap();
+            let first = json!({ "max_frequency": 3.0, "iterations": 2 });
+            let had = before.stages.len();
+            let edits = if had == 0 {
+                let n = before.stages().unwrap()[0].iterations;
+                json!([
+                    { "path": "inversion.stage.0", "insert": first },
+                    { "path": "inversion.stage.1", "insert": { "iterations": n } },
+                    { "path": "inversion.iterations", "value": null },
+                ])
+            } else {
+                staged += 1;
+                json!([{ "path": "inversion.stage.0", "insert": first }])
+            };
+            let out = edit(&base, &edits).unwrap_or_else(|e| panic!("{name}: {e:#}"));
+            for comment in comments(&base) {
+                assert!(out.contains(comment), "{name}: lost {comment:?}\n{out}");
+            }
+            assert!(
+                out.contains("[[inversion.stage]]\nmax_frequency = 3.0\niterations = 2\n"),
+                "{name}\n{out}"
+            );
+            let i = Config::from_toml(&out)
+                .unwrap_or_else(|e| panic!("{name}: {e:#}\n{out}"))
+                .inversion
+                .unwrap();
+            let stages = i
+                .stages()
+                .unwrap_or_else(|e| panic!("{name}: {e:#}\n{out}"));
+            assert_eq!(
+                (stages[0].max_frequency, stages[0].iterations),
+                (Some(3.0), 2),
+                "{name}"
+            );
+            if had == 0 {
+                assert_eq!(i.iterations, None, "{name}");
+                assert_eq!(stages.len(), 2, "{name}");
+                assert_eq!(stages[1].max_frequency, None, "{name}");
+                assert_eq!(stages[1].iterations, before.iterations.unwrap_or(10));
+            } else {
+                assert_eq!(i.stages[1..], before.stages[..], "{name}");
+            }
+            // The stages' tables follow [inversion], before any root table after it.
+            let h = headers(&out);
+            let top = h.iter().position(|h| h == "[inversion]").unwrap();
+            let last = h.iter().rposition(|h| h == "[[inversion.stage]]").unwrap();
+            assert!(
+                h[top..=last].iter().all(|h| h.contains("[inversion")),
+                "{name}: {h:?}"
+            );
+            let s = settings(&out).unwrap_or_else(|e| panic!("{name}: {e:#}\n{out}"));
+            assert_eq!(
+                s["inversion"]["stage"][0],
+                json!({ "max_frequency": 3.0, "iterations": 2, "misfit": null }),
+                "{name}"
+            );
+            // One between the first two, before the second's own mutes and comments.
+            let between = edit(
+                &out,
+                &json!([{
+                    "path": "inversion.stage.1",
+                    "insert": { "max_frequency": 5.0, "misfit": "traveltime", "iterations": 1 },
+                }]),
+            )
+            .unwrap();
+            assert!(
+                between.contains(
+                    "[[inversion.stage]]\nmax_frequency = 5.0\nmisfit = \"traveltime\"\n\
+                     iterations = 1\n"
+                ),
+                "{name}\n{between}"
+            );
+            let j = Config::from_toml(&between).unwrap().inversion.unwrap();
+            assert_eq!(j.stages.len(), i.stages.len() + 1);
+            assert_eq!(j.stages[0], i.stages[0], "{name}");
+            assert_eq!(j.stages[2..], i.stages[1..], "{name}");
+            assert_eq!(j.stages().unwrap()[1].misfit, Some(MisfitKind::Traveltime));
+            // Taken out again.
+            let back = edit(
+                &between,
+                &json!([
+                    { "path": "inversion.stage.1", "value": null },
+                    { "path": "inversion.stage.0", "value": null },
+                ]),
+            )
+            .unwrap();
+            if had > 0 {
+                assert_eq!(back, base, "{name}");
+            } else {
+                // The as-recorded stage taken out too, and the iterations given back.
+                let n = before.stages().unwrap()[0].iterations;
+                let back = edit(
+                    &back,
+                    &json!([
+                        { "path": "inversion.stage.0", "value": null },
+                        { "path": "inversion.iterations", "value": n },
+                    ]),
+                )
+                .unwrap();
+                assert!(!back.contains("inversion.stage"), "{name}\n{back}");
+                let k = Config::from_toml(&back).unwrap().inversion.unwrap();
+                assert_eq!(k.stages().unwrap(), before.stages().unwrap(), "{name}");
+            }
+            edited += 1;
+        }
+        assert!(
+            edited >= 20 && staged >= 1,
+            "{edited} examples, {staged} with stages"
+        );
+    }
+
+    /// An entry goes in only at an index of an array of tables, up to one past its end.
+    #[test]
+    fn refuses_an_entry_put_in_where_there_is_no_room() {
+        let staged = edited(json!([
+            { "path": "inversion.observed", "value": "observed" },
+            { "path": "inversion.stage.0", "insert": { "iterations": 1 } },
+        ]));
+        assert!(
+            staged.contains("[[inversion.stage]]\niterations = 1\n"),
+            "{staged}"
+        );
+        for (path, entry) in [
+            ("inversion.stage.2", json!({ "iterations": 1 })),
+            ("inversion.stage", json!({ "iterations": 1 })),
+            ("inversion.observed.0", json!({ "iterations": 1 })),
+            ("inversion.stage.0", json!(3)),
+        ] {
+            let e = edit(&staged, &json!([{ "path": path, "insert": entry }]));
+            assert!(e.is_err(), "{path} {entry}: {e:?}");
+        }
+        // One past the end appends, as a value there does.
+        let two = edit(
+            &staged,
+            &json!([{ "path": "inversion.stage.1", "insert": { "iterations": 2 } }]),
+        )
+        .unwrap();
+        let c = Config::from_toml(&two).unwrap().inversion.unwrap();
+        assert_eq!(
+            c.stages.iter().map(|s| s.iterations).collect::<Vec<_>>(),
+            [1, 2]
+        );
+    }
+
+    /// The sources' dominant frequency, which a first stage's corner halves: CONFIG's 12 Hz
+    /// Ricker wavelet's, and none without a source.
+    #[test]
+    fn says_the_sources_dominant_frequency() {
+        assert_eq!(settings(CONFIG).unwrap()["source_frequency"], 12.0);
+        let none = edited(json!([{ "path": "source.0", "value": null }]));
+        assert_eq!(settings(&none).unwrap()["source_frequency"], Json::Null);
     }
 
     /// A configuration's plan, with no model files.

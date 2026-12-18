@@ -1584,16 +1584,20 @@ table.rows button {
 }
 
 /* A snapshot is a card: its name and remove button on a line, its fields two by two (each
-   name over its field, as .grid2 has them), its formats under them. */
-.snapshot {
+   name over its field, as .grid2 has them), its formats under them. An inversion's stage is
+   one too, its misfit across the card under its corner and iterations. */
+.snapshot,
+.stage {
   padding: 4px 0 6px;
 }
 
-.snapshot + .snapshot {
+.snapshot + .snapshot,
+.stage + .stage {
   border-top: 1px solid var(--line);
 }
 
-.snapshot-head {
+.snapshot-head,
+.stage-head {
   display: flex;
   align-items: center;
   justify-content: space-between;
@@ -1602,13 +1606,23 @@ table.rows button {
   font-size: 13px;
 }
 
-.snapshot-head button {
+.snapshot-head button,
+.stage-head button {
   width: 24px;
   padding: 2px 0;
 }
 
-.snapshot .grid2 {
+.snapshot .grid2,
+.stage .grid2 {
   margin-bottom: 4px;
+}
+
+.stage .across {
+  grid-column: 1 / -1;
+}
+
+.stage > .hint {
+  margin: 0;
 }
 
 /* The receivers' lines and points as cards too, in the sidebar and on a phone: a line's

@@ -570,10 +570,37 @@
                   <option value="phase">Phase</option>
                 </select>
               </div>
-              <div class="line" id="fwi-iterations-field" data-help="How many L-BFGS iterations the inversion takes (default 10), each trying steps by forward runs of every shot until the misfit falls, then taking the gradient there. [[inversion.stage]]s in the TOML give their own, and this field steps aside.">
+              <div class="line" id="fwi-iterations-field" data-help="How many L-BFGS iterations the inversion takes (default 10), each trying steps by forward runs of every shot until the misfit falls, then taking the gradient there. With stages, below, each gives its own, and this field steps aside.">
                 <label class="name" for="fwi-iterations">Iterations</label>
                 <input id="fwi-iterations" type="number" min="0" step="1" data-inversion="iterations" data-type="int">
               </div>
+              <!-- [[inversion.stage]]s, a card each (form.js's fillStages); a stage is put in
+                   first, as frequency continuation goes from low to high (settings::edit's
+                   insert). -->
+              <div class="group" id="fwi-stages-field" role="group" aria-labelledby="fwi-stages-name" data-help="Frequency continuation (Bunks et al. 1995): the stages run in turn, each on the observed and synthetic traces low-pass filtered alike below its corner, where the filter's amplitude halves (empty: the traces as recorded; a zero-phase Butterworth of filter_order, 4, in the TOML), with its own iterations, and its own misfit or the one above, L-BFGS starting afresh at each. Lowest first: L2 cycle-skips once the start is half a period off, and a low frequency's period is long. Add a lower stage puts one first, below half the first stage's corner, or half the sources' dominant frequency before the traces as recorded, with as many iterations; added to none, it makes two, the second the traces as recorded, each with the iterations above. Mutes, a stage's ([[inversion.stage.mute]]) or the inversion's ([[inversion.mute]]), stay in the TOML as it has them: edit them there; a stage's go with it.">
+                <span class="name" id="fwi-stages-name">Stages</span>
+                <div id="fwi-stages"></div>
+                <p id="fwi-stages-total" class="hint"></p>
+                <button id="fwi-stage-add" type="button">Add a lower stage</button>
+              </div>
+              <template id="fwi-stage-card">
+                <div class="stage" role="group">
+                  <div class="stage-head"><span class="stage-name"></span><button type="button" class="stage-remove">×</button></div>
+                  <div class="grid2">
+                    <label><span>below (Hz)</span><input type="number" min="0" step="any" data-stage="max_frequency" placeholder="as recorded"></label>
+                    <label><span>iterations</span><input type="number" min="0" step="1" data-stage="iterations"></label>
+                    <label class="across"><span>misfit</span>
+                      <select data-stage="misfit">
+                        <option value="">As above</option>
+                        <option value="l2">L2 waveform</option>
+                        <option value="traveltime">Time shifts</option>
+                        <option value="phase">Phase</option>
+                      </select>
+                    </label>
+                  </div>
+                  <p class="hint stage-mutes" hidden></p>
+                </div>
+              </template>
               <details>
                 <summary>Steps</summary>
                 <div class="line" data-help="How many of its latest steps L-BFGS remembers, each a model change with the gradient's change over it, to shape the next step by the curvature they show (default 5). A stage's start forgets them, as they describe the misfit before.">

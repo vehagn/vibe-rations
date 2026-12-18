@@ -363,6 +363,83 @@ test("the depth held fixed below, the wavefields, the receivers' runs and the st
   }),
 );
 
+test("the inversion's stages are cards: one put in first halves the corner, the inversion runs them, and taken out their iterations come back", SLOW, () =>
+  withPage("fwi-stages", { query: "?example=sphere-inversion" }, async (page) => {
+    await lib.waitReady(page);
+    await page.click("#tab-fwi");
+    const editor = () => page.inputValue("#editor");
+    const inversion = async () => (await editor()).slice((await editor()).indexOf("[inversion]"));
+    const field = (role, name) => page.getByRole(role, { name, exact: true });
+    assert.equal(await page.textContent("#fwi-stages-total"), "None: the iterations above, on the traces as recorded.");
+    assert.equal(await field("button", "Add a lower stage").count(), 1);
+    await edit(page, "#fwi-iterations", "1");
+    // The first press makes two: below half the sources' 12 Hz, then the traces as recorded,
+    // each with the iterations, which go from [inversion].
+    let before = await editor();
+    await page.click("#fwi-stage-add");
+    await lib.waitUntil(page, "two stages", (b) => document.querySelector("#editor").value !== b, before);
+    assert.match(await inversion(), /^fixed_above = 60\.0\n\n\[\[inversion\.stage\]\]\nmax_frequency = 6\.0\niterations = 1\n\n\[\[inversion\.stage\]\]\niterations = 1\n\n\[output\]/m);
+    assert.doesNotMatch((await inversion()).split("[[inversion.stage]]")[0], /iterations/);
+    await page.waitForSelector("#fwi-iterations-field", { state: "hidden" });
+    assert.equal(await page.textContent("#fwi-stages-total"), "2 iterations over 2 stages");
+    assert.equal(await field("spinbutton", "Stage 1, below (Hz)").inputValue(), "6");
+    assert.equal(await field("spinbutton", "Stage 2, below (Hz)").inputValue(), "");
+    assert.equal(await field("spinbutton", "Stage 2, iterations").inputValue(), "1");
+    assert.equal(await field("combobox", "Stage 1, misfit").inputValue(), "");
+    assert.equal(await field("button", "Remove stage 2").count(), 1);
+    // The inversion runs them in turn, its iterations counted over both, each stage named.
+    await page.evaluate(() => {
+      window.__fwiStages = [];
+      new MutationObserver(() => window.__fwiStages.push(document.querySelector("#fwi-stage").textContent)).observe(document.querySelector("#fwi-stage"), { childList: true, characterData: true, subtree: true });
+    });
+    const mark = await lib.statusMark(page);
+    await page.click("#fwi-run");
+    await lib.waitStatus(page, "Inversion done", { since: mark, timeout: 180_000 });
+    const said = await page.evaluate(() => window.__fwiStages);
+    for (const line of [/^Computing iteration 1 of 2, stage 1 of 2 \(below 6 Hz, l2\)/, /^Computing the start of stage 2 of 2 \(l2\)/, /^Computing iteration 2 of 2, stage 2 of 2 \(l2\)/]) {
+      assert.ok(said.some((s) => line.test(s)), `nothing said ${line} in ${JSON.stringify(said)}`);
+    }
+    assert.match(await page.textContent("#fwi-stage"), /^done: 2 iteration\(s\)/);
+    assert.deepEqual(await page.$$eval("#fwi-history tbody tr", (rs) => rs.map((r) => r.cells[0].textContent)), ["0", "1", "2"]);
+    // A stage's own misfit, and back to the one above; its corner emptied, the traces as
+    // recorded.
+    await page.selectOption('[aria-label="Stage 2, misfit"]', "traveltime");
+    await lib.waitUntil(page, "the stage's misfit", () => /\[\[inversion\.stage\]\]\niterations = 1\nmisfit = "traveltime"\n/.test(document.querySelector("#editor").value));
+    await page.selectOption('[aria-label="Stage 2, misfit"]', "");
+    await lib.waitUntil(page, "the misfit above", () => !/misfit = "traveltime"/.test(document.querySelector("#editor").value));
+    // A second press puts one first below half the first's corner, with its iterations.
+    before = await editor();
+    await page.click("#fwi-stage-add");
+    await lib.waitUntil(page, "three stages", (b) => document.querySelector("#editor").value !== b, before);
+    assert.match(await inversion(), /^\[\[inversion\.stage\]\]\nmax_frequency = 3\.0\niterations = 1\n\n\[\[inversion\.stage\]\]\nmax_frequency = 6\.0\n/m);
+    assert.equal(await page.textContent("#fwi-stages-total"), "3 iterations over 3 stages");
+    await edit(page, '[aria-label="Stage 2, below (Hz)"]', "");
+    assert.equal((await inversion()).match(/max_frequency/g).length, 1);
+    // A stage's mutes stay as the TOML has them, said on its card, and move with it.
+    const muted = (await editor()).replace(/(\[\[inversion\.stage\]\]\niterations = 1\n)(?=\n\[output\])/, '$1[[inversion.stage.mute]]  # the slow waves\nkeep = "before"\nvelocity = 400.0\ntaper = 0.02\n');
+    assert.notEqual(muted, await editor());
+    await page.click("#tab-settings");
+    await page.fill("#editor", muted);
+    await page.click("#tab-fwi");
+    await lib.waitUntil(page, "the mute's note", () => document.querySelector("#fwi-stages .stage:nth-child(3) .stage-mutes")?.textContent === "Its mute stays as the TOML has it.");
+    assert.ok(await page.isHidden("#fwi-stages .stage:nth-child(1) .stage-mutes"));
+    await page.click('[aria-label="Remove stage 1"]');
+    await lib.waitUntil(page, "two stages again", () => document.querySelector("#fwi-stages-total").textContent === "2 iterations over 2 stages");
+    assert.match(await inversion(), /^\[\[inversion\.stage\]\]\niterations = 1\n\[\[inversion\.stage\.mute\]\]  # the slow waves\nkeep = "before"\n/m);
+    assert.equal(await page.textContent("#fwi-stages .stage:nth-child(2) .stage-mutes"), "Its mute stays as the TOML has it.");
+    // Taken out, the last stage's iterations go back to [inversion], and its field with them.
+    await page.click('[aria-label="Remove stage 2"]');
+    await lib.waitUntil(page, "one stage", () => document.querySelector("#fwi-stages-total").textContent === "1 iteration over 1 stage");
+    assert.doesNotMatch(await editor(), /inversion\.stage\.mute/);
+    await page.click('[aria-label="Remove stage 1"]');
+    await page.waitForSelector("#fwi-iterations-field:not([hidden])");
+    assert.doesNotMatch(await editor(), /inversion\.stage/);
+    assert.match(await inversion(), /^fixed_above = 60\.0\niterations = 1$/m);
+    assert.equal(await page.inputValue("#fwi-iterations"), "1");
+    assert.equal(await page.textContent("#fwi-stages-total"), "None: the iterations above, on the traces as recorded.");
+  }),
+);
+
 test("the Courant fraction's default is said whole, and fits", SLOW, () =>
   withPage("courant", { query: "?example=explosion-2d", ...phone(320) }, async (page) => {
     await lib.waitReady(page);

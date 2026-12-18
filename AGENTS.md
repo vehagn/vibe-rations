@@ -370,6 +370,31 @@ vendor/tiny_http/  the server's HTTP library, its pool's lost wake-ups fixed and
 Decisions and lessons, newest first. Add to them when you learn something the code
 doesn't show.
 
+- **The FWI tab's stages are cards, put in first** (M7, the FWI form, 2026-12-18; the
+  `web-app` skill, "FWI"). (1) **Add a lower stage puts one before the first**, below half
+  its corner (or half the sources' dominant frequency, `settings`'s `source_frequency`,
+  `Measure::source_frequency`, before the traces as recorded), with its iterations:
+  frequency continuation goes from low to high, so a stage appended after an as-recorded
+  last one would be one the visitor must reorder by hand. Half the corner after the sphere
+  study, whose "L2 below 6 Hz (3), then all (3)" halved the 12 Hz Ricker (the research
+  log). On none, it writes two, the low-passed one and the traces as recorded, each with
+  the inversion's iterations, which go: `InversionConfig::stages` refuses `iterations`
+  beside stages. Taking out the last stage writes its iterations back, so the inversion
+  runs as many on the traces as recorded. (2) **`settings::edit`'s `insert`**
+  (`{path: "inversion.stage.N", insert: {...}}`, `ArrayOfTables::insert`): the new table
+  has no position, so toml_edit writes it after the table it meets before it, the entry
+  before (its mutes included) or the parent, and the entries from N on keep their own
+  mutes and comments; taking it out again gives the text back character for character
+  (`puts_in_and_takes_out_inversion_stages`, every example). A stage's keys in the
+  README's order (`KEY_ORDER`: `max_frequency`, `misfit`, `iterations`). (3) **Mutes stay
+  in the TOML**: a card says how many its stage has, and they go with it; the form edits
+  none, as a mute's nine keys are a study's, not a form's. (4) **The iterations field steps
+  aside** while there are stages (hidden, where it was disabled with a title), and the
+  total is said under the cards, as the inversion counts its iterations over every stage
+  ("iteration 2 of 2, stage 2 of 2"). The cards' controls are 12 px, as a snapshot's:
+  "as recorded" is 70.8 of the 88 px shown at 320 px (82.5 at 14 px), and every part fits
+  at 320, 360, 412 and 1280 px with three stages.
+
 - **The FWI form holds the rest of `[inversion]`** (M7, the FWI form, 2026-12-18; the
   `web-app` skill, "FWI"). (1) **Rebuilt, replayed or by machine**: `reconstruct` left out
   is "By machine", with a line under it saying what that is, rebuilt where the inversion

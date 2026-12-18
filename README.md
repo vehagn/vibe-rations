@@ -220,7 +220,11 @@ The configuration's TOML is the whole story, and four tabs work on it:
   true model (TOML layers and spheres; by default the start with a faster sphere below the
   sources) makes the observed traces, and each source is a shot. Its fields are `[inversion]`'s,
   each named in words with an ⓘ as the Settings tab's are: what to invert for, the misfit,
-  the iterations, and folded under them the steps remembered, each step's largest change
+  the iterations or the stages (`[[inversion.stage]]`, a card each with its low-pass corner,
+  iterations and misfit; **Add a lower stage** puts one first below half the first one's
+  corner, or half the sources' dominant frequency, and the last one taken out gives its
+  iterations back; a stage's mutes stay as the TOML has them), and folded under them the
+  steps remembered, each step's largest change
   and each parameter's step factor (`[inversion.scale]`, gone once every factor is 1 again),
   the balancing, the division by the illumination with its floor and the runs from the
   receivers (both shown only with it), the depths the model is held fixed above and below,
