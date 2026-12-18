@@ -435,7 +435,9 @@ just web-e2e       # those, then the page in headless Chromium (about 1.5 min)
   free surface, and the run set up (with three
   layers, a sphere and the 3D example's two lines and a point, every row's names); on a
   Pixel 7 (412 px, coarse) every target of both tabs 44 × 44 px or more, none overlapping,
-  and at 320 px nothing past either tab's edge, both with each mechanism; an edit refused
+  and at 320 px nothing past either tab's edge, both with each mechanism; with a mouse at
+  320, 412 and 1280 px every target 24 × 24 px or a 24 px circle on it clear of the others
+  (WCAG 2.5.8; the folds' summaries are 24 px for it); an edit refused
   (2.5 iterations, -1 steps remembered, 1.5 runs from the receivers, a stage's 1.5) said on
   the FWI tab's own line and the field and the TOML as they were, as `pml_width` 2.5 and 7.5
   nodes are on the Settings tab's; a point, line, layer, sphere, snapshot and stage removed

@@ -312,6 +312,14 @@ details summary {
   color: var(--muted);
 }
 
+/* A fold of the Settings or FWI tab is 24 px tall with a mouse too (WCAG 2.5.8): at 20 px
+   it leant on room round it, and at 320 px (400% zoom) a check box's label wrapped right
+   under "Weights and illumination". */
+#panel-settings details summary,
+#panel-fwi details summary {
+  padding: 2px 0;
+}
+
 textarea {
   width: 100%;
   height: 320px;

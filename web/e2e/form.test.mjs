@@ -1131,3 +1131,46 @@ test("at 320 px under a finger the Settings and FWI tabs fit across", SLOW, () =
     }
   }),
 );
+
+test("with a mouse the Settings and FWI tabs' targets are 24 px, or have room round them (WCAG 2.5.8)", SLOW, () =>
+  withPage("targets-fine", { query: "?example=sphere-inversion" }, async (page) => {
+    await lib.waitReady(page);
+    assert.ok(await page.evaluate(() => matchMedia("(pointer: fine)").matches), "no mouse");
+    await page.click("#tab-settings");
+    for (const add of ["#point-add", "#sphere-add", "#snapshot-add"]) await page.click(add);
+    await lib.waitUntil(page, "a sphere", () => document.querySelectorAll("#spheres tbody tr").length === 1);
+    // 320 px is a 1280 px window at 400% (WCAG 1.4.10), where labels wrap and close up.
+    for (const width of [320, 412, 1280]) {
+      await page.setViewportSize({ width, height: 900 });
+      for (const tab of ["settings", "fwi"]) {
+        await page.click(`#tab-${tab}`);
+        if (tab === "fwi") await openFolded(page);
+        // A target under 24 × 24 px passes if a 24 px circle on its centre meets no other
+        // target and no other such circle: the FWI tab's folds were 20 px, one right over a
+        // check box's label at 320 px.
+        const close = await page.$$eval(`#panel-${tab} :is(button, input, select, summary, a[href])`, (es) => {
+          const boxes = es
+            .filter((e) => e.checkVisibility() && !e.closest("[hidden]"))
+            .map((e) => {
+              const box = e.matches("input[type=checkbox], input[type=radio]") && e.closest("label") ? e.closest("label") : e;
+              const r = box.getBoundingClientRect();
+              const what = e.getAttribute("aria-label") || e.labels?.[0]?.textContent.trim() || e.textContent.trim() || e.id;
+              return { what: `${e.tagName.toLowerCase()} ${what.slice(0, 40)}`, r, small: r.width < 24 - 0.01 || r.height < 24 - 0.01, x: r.left + r.width / 2, y: r.top + r.height / 2 };
+            });
+          const out = [];
+          for (const a of boxes.filter((b) => b.small)) {
+            for (const b of boxes) {
+              if (a === b) continue;
+              const dx = Math.max(b.r.left - a.x, 0, a.x - b.r.right);
+              const dy = Math.max(b.r.top - a.y, 0, a.y - b.r.bottom);
+              const near = b.small ? Math.hypot(a.x - b.x, a.y - b.y) < 24 - 0.01 : Math.hypot(dx, dy) < 12 - 0.01;
+              if (near) out.push(`${a.what} (${a.r.width.toFixed(1)} × ${a.r.height.toFixed(1)}) and ${b.what}`);
+            }
+          }
+          return out;
+        });
+        assert.deepEqual(close, [], `on the ${tab} tab at ${width} px`);
+      }
+    }
+  }),
+);
