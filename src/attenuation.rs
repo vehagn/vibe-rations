@@ -41,6 +41,11 @@ pub const MAX_MECHANISMS: usize = 5;
 /// The smallest Q a node may have: the weights are fitted from here up.
 pub const MIN_Q: f64 = 5.0;
 
+/// How far below its shear part P waves' loss may be asked to lie, as a fraction of itself,
+/// and the bulk modulus still count as just lossless and not as held there: more than the
+/// rounding of 1/Qp and 1/Qs stored in single precision.
+pub const BULK_LOSS_SLACK: f64 = 1e-5;
+
 /// The terms of a weight's polynomial in 1/Q.
 pub const TERMS: usize = 3;
 
@@ -559,14 +564,20 @@ impl Mechanisms {
     /// 1/Q, and the shear modulus's and m_μ's through 1/Qs. Where the bulk modulus is held
     /// lossless (P waves asked to lose less than their shear part does), it doesn't feel
     /// 1/Qp at all and its 1/Q stays zero; in a fluid nothing follows 1/Qs.
+    ///
+    /// Just where its 1/Q reaches zero the bulk modulus still follows both, as it does for
+    /// every change that keeps its 1/Q at zero or above: the derivative on the side an
+    /// inversion's bounds keep a model on ([`BULK_LOSS_SLACK`] allows a model stored in
+    /// single precision its rounding).
     pub fn loss_sensitivity(&self, vp: f64, vs: f64, loss_p: f64, loss_s: f64) -> LossSensitivity {
         let u = self.unrelaxed(vp, vs, loss_p, loss_s);
         let (p, s) = (vp * vp, 4.0 / 3.0 * vs * vs);
         let solid = vs > 0.0;
-        let bulk_loss = if u.bulk > 0.0 {
-            [p / (p - s), -s / (p - s)]
-        } else {
+        let held = p * loss_p - s * loss_s < -BULK_LOSS_SLACK * p * loss_p;
+        let bulk_loss = if held {
             [0.0; 2]
+        } else {
+            [p / (p - s), -s / (p - s)]
         };
         let stiffening = self.stiffening(u.shear);
         let stiffer = if solid {
@@ -1021,6 +1032,24 @@ mod tests {
         let fluid = m.loss_sensitivity(1500.0, 0.0, 1.0 / 300.0, 1.0 / 50.0);
         assert_eq!((fluid.bulk[1], fluid.shear), (0.0, 0.0));
         assert_eq!(fluid.bulk_loss, [1.0, 0.0]);
+        // Just lossless (P waves lose their shear part and no more, as a layer without qp
+        // has it, here a single-precision rounding below too), the bulk modulus follows
+        // 1/Qp as it does from there up: against a difference taken upwards.
+        let (vp, vs, ls) = (2000.0f64, 1000.0f64, 1.0 / 20.0);
+        let shear_part = 4.0 / 3.0 * (vs * vs) / (vp * vp) * ls;
+        for lp in [shear_part, shear_part * (1.0 - 1e-7)] {
+            let edge = m.loss_sensitivity(vp, vs, lp, ls);
+            let h = 1e-6;
+            let (up, at) = (of(vp, vs, shear_part + h, ls), of(vp, vs, shear_part, ls));
+            let by_p: [f64; 3] = std::array::from_fn(|i| (up[i] - at[i]) / h);
+            assert!(at[2].abs() < 1e-12, "{at:?}");
+            assert!(
+                (edge.bulk[0] - by_p[0]).abs() <= 1e-5 * vp * vp && edge.bulk[0] > 0.0,
+                "{edge:?}, {by_p:?}"
+            );
+            assert!((edge.bulk_loss[0] - by_p[2]).abs() <= 1e-9, "{edge:?}");
+            assert!(edge.bulk_loss[1] < 0.0, "{edge:?}");
+        }
         // The stiffening's slope against its own differences.
         for loss in [1e-4, 1.0 / 80.0, 1.0 / 15.0] {
             let h = 1e-6;

@@ -2530,6 +2530,207 @@ fn an_inversion_finds_a_sphere() {
     assert!(last < 0.2 && vs < 0.93, "misfit {last}, vs error {vs}");
 }
 
+/// A small inversion for the quality factors: a sphere that loses more than the rock around
+/// it and is otherwise the same, between three shots on one side (two forces and an
+/// explosion) and receivers on the other and above, inverted for Qp and Qs from a start
+/// without the sphere. The unknowns are the changes of 1/Qp and 1/Qs at the free nodes;
+/// L-BFGS must lower the misfit and bring what the sphere loses closer, and it leaves the
+/// speeds alone.
+///
+/// Measured (2026-12-18): after four iterations 14.8% of the misfit is left and the sphere's
+/// 1/Qs is 77.4% from the truth (84.7, 77.8, 78.7% on the way), while its 1/Qp is where it
+/// started (99.5%). P's loss is a fourteenth of this misfit (the trial below starts at
+/// 6.5e-4 against 9.0e-3): the sphere is a third of a P wavelength across and half an S
+/// wavelength, and S spends 1.8 times as long in it losing 1.9 times as much a cycle.
+/// Without the explosion: 16.7% of the misfit, 79.7% and 100.2%.
+#[test]
+fn an_inversion_finds_what_a_sphere_loses() {
+    let found = invert_a_sphere_of_its_own_q([30.0, 18.0]);
+    let [qp, qs] = found.error;
+    assert!(
+        found.misfit < 0.2 && qs < 0.82 && qp < 1.02,
+        "misfit {}, 1/Qp error {qp}, 1/Qs error {qs}",
+        found.misfit
+    );
+}
+
+/// The same survey with a sphere that loses more through P alone (Qp 30 in rock of 90, Qs
+/// the rock's 70): is Qp found where nothing louder hides it, and what does it cost Qs?
+///
+/// Measured (2026-12-18): four iterations leave 17.0% of the misfit, the sphere's 1/Qp
+/// 90.1% from the truth (94.0, 93.3, 92.9% on the way), and 1/Qs there changed by 0.060 of
+/// what 1/Qp should have changed by (root mean squares): P's loss is seen, slowly, and
+/// little of it is taken for S's.
+#[test]
+#[ignore = "a trial for the research log, 100 s: Qp alone"]
+fn an_inversion_finds_a_sphere_that_loses_through_p_alone() {
+    let found = invert_a_sphere_of_its_own_q([30.0, 70.0]);
+    let [qp, _] = found.error;
+    println!(
+        "1/Qs in the sphere changed by {:.3} of 1/Qp's anomaly",
+        found.leak
+    );
+    assert!(
+        found.misfit < 0.25 && qp < 0.95 && found.leak < 0.2,
+        "misfit {}, 1/Qp error {qp}, 1/Qs changed by {} of 1/Qp's anomaly",
+        found.misfit,
+        found.leak
+    );
+}
+
+/// What four iterations for Qp and Qs made of a sphere of its own quality factors.
+struct SphereOfItsOwnQ {
+    /// The misfit left, as a share of the start's.
+    misfit: f64,
+    /// 1/Qp's and 1/Qs's distance from the truth over the sphere's nodes, as a share of the
+    /// start's (root mean squares); for one the sphere doesn't change, of nothing.
+    error: [f64; 2],
+    /// 1/Qs's change over those nodes as a share of what 1/Qp's should be.
+    leak: f64,
+}
+
+/// A sphere with the quality factors `sphere` (Qp, Qs) in rock of Qp 90 and Qs 70, the
+/// speeds and density the rock's, inverted for Qp and Qs from the rock alone.
+fn invert_a_sphere_of_its_own_q(sphere: [f64; 2]) -> SphereOfItsOwnQ {
+    use vibe_rations::config::Config;
+    use vibe_rations::inversion::{Compute, Inversion, Observed};
+    use vibe_rations::model::Model;
+    use vibe_rations::simulation::Simulation;
+
+    let model = |sphere: &str| {
+        format!(
+            r#"
+            [grid]
+            points = [36, 32, 26]
+            spacing = 10.0
+            [time]
+            duration = 0.3
+            dt = 4.5e-4
+            [boundary]
+            pml_width = 8
+            pml_vp_max = 3000.0
+            [[model.layer]]
+            top = 0.0
+            vp = 2400.0
+            vs = 1300.0
+            rho = 2100.0
+            qp = 90.0
+            qs = 70.0
+            {sphere}
+            [[source]]
+            position = [100.0, 150.0, 80.0]
+            force = [0.0, 0.0, 1e9]
+            wavelet = {{ kind = "ricker", frequency = 12.0 }}
+            [[source]]
+            position = [100.0, 160.0, 140.0]
+            force = [1e9, 0.0, 0.0]
+            wavelet = {{ kind = "ricker", frequency = 12.0 }}
+            [[source]]
+            position = [100.0, 155.0, 110.0]
+            explosion = 2e12
+            wavelet = {{ kind = "ricker", frequency = 12.0 }}
+            [receivers]
+            components = ["vx", "vy", "vz"]
+            [[receivers.line]]
+            from = [250.0, 155.0, 60.0]
+            to = [250.0, 155.0, 160.0]
+            count = 11
+            [[receivers.line]]
+            from = [250.0, 110.0, 110.0]
+            to = [250.0, 200.0, 110.0]
+            count = 10
+            [[receivers.line]]
+            from = [110.0, 155.0, 0.0]
+            to = [250.0, 155.0, 0.0]
+            count = 15
+            [inversion]
+            observed = "unused"
+            parameters = ["qp", "qs"]
+            iterations = 4
+            qp_range = [10.0, inf]
+            qs_range = [8.0, inf]
+            "#
+        )
+    };
+    let [qp, qs] = sphere;
+    let sphere = format!(
+        "[[model.sphere]]\ncenter = [175.0, 155.0, 110.0]\nradius = 40.0\n\
+         vp = 2400.0\nvs = 1300.0\nrho = 2100.0\nqp = {qp:?}\nqs = {qs:?}"
+    );
+    let base = std::path::Path::new(".");
+    let truth = Config::from_toml(&model(&sphere)).unwrap();
+    let observed: Vec<Observed> = (0..truth.sources.len())
+        .map(|s| {
+            let mut sim = Simulation::new(&truth.shot(s).unwrap(), base).unwrap();
+            sim.run(None, false).unwrap();
+            sim.receivers.traces.into()
+        })
+        .collect();
+    let true_model =
+        Model::from_config(Simulation::grid(&truth).unwrap(), &truth.model, base).unwrap();
+
+    let cfg = Config::from_toml(&model("")).unwrap();
+    let settings = cfg.inversion.clone().unwrap();
+    let start = Model::from_config(Simulation::grid(&cfg).unwrap(), &cfg.model, base).unwrap();
+    let mut inversion =
+        Inversion::new(&cfg, start.clone(), observed, &settings, Compute::Cpu).unwrap();
+    let losses = |m: &Model| m.loss.clone().expect("a model that attenuates");
+    let (lost, at_first) = (losses(&true_model), losses(&start));
+    let inside: Vec<usize> = (0..lost.s.len())
+        .filter(|&n| lost.s[n] != at_first.s[n] || lost.p[n] != at_first.p[n])
+        .collect();
+    assert!(inside.len() > 200, "{}", inside.len());
+    // A root mean square over the sphere's nodes of the difference of two arrays.
+    let apart = |a: &[f32], b: &[f32]| -> f64 {
+        let sum: f64 = inside.iter().map(|&n| ((a[n] - b[n]) as f64).powi(2)).sum();
+        (sum / inside.len() as f64).sqrt()
+    };
+    // The error of each 1/Q inside the sphere, relative to its anomaly.
+    let error = |m: &Model| {
+        let now = losses(m);
+        [
+            (&now.p, &lost.p, &at_first.p),
+            (&now.s, &lost.s, &at_first.s),
+        ]
+        .map(|(now, lost, first)| apart(now, lost) / apart(first, lost).max(1e-30))
+    };
+    let first = inversion.misfit();
+    println!(
+        "inversion for Q: {} unknowns, misfit {first:.4e}",
+        inversion.unknowns()
+    );
+    for _ in 0..settings.iterations.unwrap() {
+        let it = inversion
+            .iterate()
+            .unwrap()
+            .expect("a step that lowers the misfit");
+        let [qp, qs] = error(inversion.model());
+        println!(
+            "inversion for Q, iteration {}: misfit {:.1}% of the start, step {:.2}, {} \
+             trial(s), largest change of 1/Q {:.4}, sphere 1/Qp error {:.1}%, 1/Qs error {:.1}%",
+            it.iteration,
+            100.0 * it.misfit / first,
+            it.step,
+            it.trials,
+            it.largest_change,
+            100.0 * qp,
+            100.0 * qs,
+        );
+    }
+    let model = inversion.model();
+    model.validate().unwrap();
+    assert_eq!(
+        (&model.vp, &model.vs, &model.rho),
+        (&start.vp, &start.vs, &start.rho)
+    );
+    let now = losses(model);
+    SphereOfItsOwnQ {
+        misfit: inversion.misfit() / first,
+        error: error(model),
+        leak: apart(&now.s, &at_first.s) / apart(&lost.p, &at_first.p).max(1e-30),
+    }
+}
+
 /// The inversion's gradient, with respect to its own unknowns (relative changes of vs, ρ and
 /// vp, listed in that order, summed over two shots that record velocity and pressure), is the
 /// derivative of its misfit, checked down the gradient by extrapolated central differences.
@@ -2561,6 +2762,31 @@ fn the_inversion_gradient_matches_finite_differences_in_a_medium_that_attenuates
     let quality = [[90.0, 45.0], [140.0, 70.0], [60.0, 30.0]];
     let e = inversion_gradient_check_with("inversion gradient with Q", "", 1e-2, false, &quality);
     assert!(e < 3e-5, "{e}");
+}
+
+/// The same with the quality factors as unknowns: the inversion's gradient with respect to
+/// the change of 1/Qp and 1/Qs at every free node, alone and beside the relative changes of
+/// vs, ρ and vp, is the derivative of its misfit. P and S waves lose about alike here, so
+/// that a step keeps the bulk modulus's own 1/Q clear of zero, where the scheme holds it
+/// (a kink no difference should straddle), and the steps are smaller than the speeds':
+/// a change of 1/Q of 4e-3 is a quarter of the smallest the model has.
+///
+/// Measured (2026-12-18, extrapolated from h = 4e-3 and 2e-3): 3.0e-5 for the quality
+/// factors alone (the plain differences 6.4e-5 and 3.8e-5 off) and 1.9e-5 beside the speeds
+/// (4.2e-3 and 1.1e-3: the speeds' h²); recorded as `inversion_gradient_for_q`.
+#[test]
+fn the_inversion_gradient_matches_finite_differences_for_the_quality_factors() {
+    let quality = [[40.0, 40.0], [60.0, 50.0], [30.0, 25.0]];
+    for (label, parameters) in [
+        ("inversion gradient for Q", r#"parameters = ["qp", "qs"]"#),
+        (
+            "inversion gradient for Q and the speeds",
+            r#"parameters = ["vs", "qs", "rho", "qp", "vp"]"#,
+        ),
+    ] {
+        let e = inversion_gradient_check_with(label, parameters, 4e-3, false, &quality);
+        assert!(e < 1e-4, "{label}: {e}");
+    }
 }
 
 /// The other misfits' gradients, through the same inversion and check: the L2 misfit of
@@ -2709,9 +2935,15 @@ fn inversion_gradient_check_with(
         e(fine),
         e(extrapolated)
     );
-    // The report's table is of the elastic checks; its section on attenuation quotes this.
+    // The report's table is of the elastic checks; its section on attenuation quotes these:
+    // with the quality factors held, and with them among the unknowns.
     if !quality.is_empty() {
-        record().value("inversion_gradient_with_q", e(extrapolated));
+        let key = if settings.contains("\"qs\"") {
+            "inversion_gradient_for_q"
+        } else {
+            "inversion_gradient_with_q"
+        };
+        record().worst(key, e(extrapolated));
         return e(extrapolated);
     }
     record().row(
@@ -2756,6 +2988,12 @@ fn inversion_survey_with(
     use vibe_rations::model::Model;
     use vibe_rations::simulation::Simulation;
 
+    // vs, ρ and vp, unless the settings name their own.
+    let parameters = if settings.contains("parameters") {
+        ""
+    } else {
+        "parameters = [\"vs\", \"rho\", \"vp\"]"
+    };
     let model = |sphere_vs: f64| {
         let text = format!(
             r#"
@@ -2814,7 +3052,7 @@ fn inversion_survey_with(
             position = [150.0, 100.0, 120.0]
             [inversion]
             observed = "unused"
-            parameters = ["vs", "rho", "vp"]
+            {parameters}
             {settings}
             "#
         );
