@@ -101,6 +101,22 @@ test("every control of the Settings and FWI tabs has a name; the tables' rows ke
     await page.click("#point-add");
     await lib.waitUntil(page, "a point", () => document.querySelectorAll("#receiver-points tbody tr").length === 1);
     assert.deepEqual(await unnamed(page, "#panel-settings"), [], "on the Settings tab");
+    // Each table and group is called by the name shown above it: no id is given twice, so
+    // that what names one by its id names that one (the points' table was once "Nodes", the
+    // grid's group's name).
+    const ids = await page.$$eval("[id]", (es) => es.map((e) => e.id));
+    assert.deepEqual(ids.filter((id, i) => ids.indexOf(id) !== i), [], "ids given twice");
+    for (const [role, name, id] of [
+      ["table", "Lines", "receiver-lines"],
+      ["table", "Points", "receiver-points"],
+      ["table", "Layers", "layers"],
+      ["table", "Spheres", "spheres"],
+      ["group", "Nodes", null],
+    ]) {
+      const named = page.getByRole(role, { name, exact: true });
+      assert.equal(await named.count(), 1, `${role} "${name}"`);
+      if (id) assert.equal(await named.getAttribute("id"), id);
+    }
     const layers = await rowNames(page, "#layers");
     assert.deepEqual(
       layers.map(({ inputs, remove }) => ({ inputs, remove })),

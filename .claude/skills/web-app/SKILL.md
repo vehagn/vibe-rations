@@ -392,8 +392,10 @@ just web-e2e       # those, then the page in headless Chromium (about 1.5 min)
 - `web/e2e/form.test.mjs` checks the Settings form (M7, the form's half): every input,
   select and button of the Settings and FWI tabs named in Playwright's accessibility
   snapshot, with three layers and a sphere, each table field "Layer N, <column>" and each
-  remove button "Remove layer N", a card's names (`::before`) in its fields' names, and the
-  names and values right after the first layer is removed; every field's ⓘ named "About …",
+  remove button "Remove layer N", a card's names (`::before`) in its fields' names, each
+  table and the grid's group called by the name shown above it (no id given twice: the
+  points' table was once "Nodes", its `aria-labelledby` finding the grid's span first), and
+  the names and values right after the first layer is removed; every field's ⓘ named "About …",
   closed at first, reached by Tab after the time step's choice, opened by Enter and closed
   by Space, and the Courant fraction described by its default and then its help, a check
   box, a group's field and the layers' table by theirs (Chromium's own description, through
