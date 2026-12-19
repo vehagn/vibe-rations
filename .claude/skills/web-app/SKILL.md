@@ -184,7 +184,9 @@ solver…". Check:
   (`onGpu`), none where the commands take the CPU: no GPU chosen, the dev container, a
   gradient rebuilt backwards, a gradient or inversion on a Mac), Time (`#plan-time-text`, on the profile chosen), Disk (what the way chosen
   writes, `written`: a forward run's files, once or per shot, a gradient's arrays besides,
-  or the model an inversion ends with; and what comes back from another machine); the Run (mode), Where (target), GPU
+  or the model an inversion ends with; and what comes back from another machine); the Run
+  (mode: `offerModes` disables a way that can't run, saying why in its title, as the two
+  that rebuild the forward wavefield where the model attenuates), Where (target), GPU
   (`#plan-gpu`: none, auto, cuda, opencl; hidden for the dev container), the CPU beside it
   (`#plan-cpu`, `invert --gpu --cpu`, shown for an inversion on a GPU), Machine (host) and
   Timed on (profile) choices (a row each on a phone, every option's text fitting its select) and the file and flags, kept in localStorage; the steps by

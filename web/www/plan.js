@@ -534,15 +534,20 @@ export function refreshPlan() {
 }
 
 /// The ways the configuration can be run: as shots with more than one source, inverted with an
-/// [inversion], a gradient inside a surface where one fits. One that can't falls back to a
-/// forward run; why, in its title. An [inversion] `invert` refuses stays offered, its steps
-/// and time saying why.
+/// [inversion], a gradient rebuilding the forward wavefield where the model doesn't attenuate,
+/// inside a surface where one fits too. One that can't falls back to a forward run; why, in
+/// its title. An [inversion] `invert` refuses stays offered, its steps and time saying why.
 function offerModes(plan) {
   const select = $("#plan-mode");
+  // Where the model attenuates nothing is rebuilt (a step that loses can't be taken back): the
+  // plan has no memory for it, and says why in the surface's refusal.
+  const gradient = plan?.memory.gradient;
+  const lossy = gradient && !gradient.reconstruct;
   const why = {
     shots: hooks.sources() > 1 ? null : "One source: a run is its one shot",
     invert: (plan ? plan.memory.invert || plan.memory.invert_refused : hooks.inversion()) ? null : "The configuration has no [inversion]",
-    "gradient-surface": plan?.memory.gradient.surface_refused ? `Refused on this grid: ${plan.memory.gradient.surface_refused}` : null,
+    "gradient-reconstruct": lossy ? `Refused: ${gradient.surface_refused}` : null,
+    "gradient-surface": gradient?.surface_refused ? `Refused${lossy ? "" : " on this grid"}: ${gradient.surface_refused}` : null,
   };
   for (const option of select.options) {
     option.disabled = Boolean(why[option.value]);

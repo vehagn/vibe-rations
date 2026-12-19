@@ -295,7 +295,9 @@ The configuration's TOML is the whole story, and four tabs work on it:
   the way chosen writes: a forward run's files, once or per shot, with a gradient's three
   arrays, or the model an inversion ends with; and what comes back from another machine).
   Choose the way to run it
-  (a forward run, each source as a shot, a gradient by strategy, the inversion) and where
+  (a forward run, each source as a shot, a gradient by strategy, the inversion; a way that
+  can't run is greyed out, saying why, as a gradient rebuilt backwards is where the model
+  attenuates) and where
   (this computer, a Mac natively under `caffeinate -i`, the dev container, a run server,
   over SSH in `tmux`) and the GPU (none, any, NVIDIA's through CUDA, any through OpenCL:
   `--gpu`, `--gpu=cuda`, `--gpu=opencl`, on forward runs, gradients and inversions alike,
