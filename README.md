@@ -334,8 +334,8 @@ surface.
 | `[receivers]` | `components` (`vx`, `vy`, `vz`, `p`), `[[receivers.line]]`s and `[[receivers.point]]`s |
 | `[[snapshot]]` | `field`, `plane` (`xy`, `xz`, `yz` or `volume`), `at`, `interval`, `formats` (`png`, `npy`) |
 | `[output]` | `dir`, `record_every` |
-| `[inversion]` | For `invert`: `observed` traces, `parameters` (`vp`, `vs`, `rho`), `iterations`, `misfit` (`l2`, `traveltime`, `phase`, `envelope`, `wasserstein`, `awi`), `max_shift`, `filter_order`, `memory`, `initial_step`, `max_step`, `balance`, `fixed_above`, `fixed_below` (hold the model fixed at and below a depth, as layer stripping starts), `precondition`, `water_level`, `receiver_runs`, `hessian_probes` (precondition by the Gauss–Newton Hessian's diagonal from that many random adjoint runs per shot instead of the illumination), `hessian_smoothing` (its Gaussian smoothing, m), `hessian_balance` (normalise it per parameter), `reconstruct` (rebuild the forward wavefields, as `gradient --reconstruct`; left out, on for an inversion alone on the CPU and off on a GPU or spread over workers; `true` or `false` for every worker), bounds `vp_range`, `vs_range`, `rho_range` |
-| `[inversion.scale]` | Relative factors on the inverted parameters' steps: `vp`, `vs`, `rho` (1 by default; only their ratios matter) |
+| `[inversion]` | For `invert`: `observed` traces, `parameters` (`vp`, `vs`, `rho`, and in a model that attenuates `qp`, `qs`), `iterations`, `misfit` (`l2`, `traveltime`, `phase`, `envelope`, `wasserstein`, `awi`), `max_shift`, `filter_order`, `memory`, `initial_step`, `max_step`, `balance`, `fixed_above`, `fixed_below` (hold the model fixed at and below a depth, as layer stripping starts), `precondition`, `water_level`, `receiver_runs`, `hessian_probes` (precondition by the Gauss–Newton Hessian's diagonal from that many random adjoint runs per shot instead of the illumination), `hessian_smoothing` (its Gaussian smoothing, m), `hessian_balance` (normalise it per parameter), `reconstruct` (rebuild the forward wavefields, as `gradient --reconstruct`; left out, on for an inversion alone on the CPU and off on a GPU or spread over workers; `true` or `false` for every worker), bounds `vp_range`, `vs_range`, `rho_range`, and `qp_range`, `qs_range` as quality factors, the smallest (5 or more) then the largest (`inf` lets a node lose nothing) |
+| `[inversion.scale]` | Relative factors on the inverted parameters' steps: `vp`, `vs`, `rho`, `qp`, `qs` (1 by default; only their ratios matter) |
 | `[[inversion.stage]]` | Frequency continuation: `max_frequency` (low-pass corner, Hz), `iterations`, `misfit` |
 | `[[inversion.mute]]` | A mute or one side of a window, in every stage (`[[inversion.stage.mute]]`: one stage's): `keep` (`before` or `after` the line $t = x/$`velocity`$ + $`delay`, $x$ the horizontal offset), `taper` (s), `weight` on the other side (0 by default), `shape` (`cosine`, or `exponential` damping with `taper` its time constant), `shot` (one shot's only, from 0), `spare` ($[a, b]$, signed offsets in m, negative towards $-x$, where it takes nothing) and `spare_taper` (m beyond them over which it comes in) |
 
@@ -396,6 +396,10 @@ the L2 misfit, `--balance` weighting each component by its observed energy, and 
 - `grad_vp.npy`, `grad_vs.npy`, `grad_rho.npy`: $\partial\chi/\partial v_p$, $\partial\chi /
   \partial v_s$ and $\partial\chi/\partial\rho$ at every node, shape (nz, ny, nx) like model
   files; approximate inside the absorbing layers
+- `grad_inverse_qp.npy`, `grad_inverse_qs.npy`, where the model attenuates:
+  $\partial\chi/\partial(1/Q_p)$ and $\partial\chi/\partial(1/Q_s)$, the speeds at the
+  reference frequency and the density held (the derivative with respect to $Q$ itself is
+  $-1/Q^2$ times these)
 - `gradient.json`: the misfit, the component weights, the checkpoint interval, the most
   memory the run held (with the observed traces: what `memory --gradient` works out
   beforehand), how many receivers sit next to the layers (which makes the gradient
@@ -435,7 +439,8 @@ just gradient guess.toml out/observed --balance --out out/gradient
 `invert` runs the configuration's `[inversion]`: each source is a shot, whose observed
 traces are in `<observed>/shot-NNN/` as `run --shots` writes them (or `<observed>/` itself for
 one source). After every iteration it writes the model, `vp.npy`, `vs.npy` and `rho.npy`
-(shape (nz, ny, nx), ready for `[model.files]`), and `inversion.json`: the settings and each
+(shape (nz, ny, nx), ready for `[model.files]`; where the model attenuates `qp.npy` and
+`qs.npy` too, infinite where a node loses nothing), and `inversion.json`: the settings and each
 iteration's misfit, step and largest change, the most memory it has held, and how fast its
 runs went so far ("Speeds of gradients and inversions", above). The time step,
 the layers' damping and the optimised coefficients' band (`optimised_for`) are held at the
@@ -691,8 +696,9 @@ CUDA and through OpenCL, at 1.6–1.7 times the time of the elastic LOH.1 on the
 Its gradients, inversions, Born run and Hessian go through the kernels too (below), with
 what the adjoint run's relaxations keep on the device beside the fields, and they are the
 CPU's bit for bit as well: both cards pass the library's tests of them by either route, and
-the tutorial's gradient with $Q_p = 80$ and $Q_s = 40$ comes out as the CPU's files, in
-1.7–1.8 times the elastic gradient's time on the card and 1.45 times on the CPU.
+the tutorial's gradient with $Q_p = 80$ and $Q_s = 40$ comes out as the CPU's files, its
+gradient for $1/Q_p$ and $1/Q_s$ among them, in 1.7–1.9 times the elastic gradient's time
+on the card and 1.45–1.46 times on the CPU (two evenings' runs).
 
 `gradient --gpu` and `invert --gpu` take the gradient there too, by either route
 (`--gpu=cuda`, `--gpu=opencl`): the forward run, keeping its checkpoints on the host, the
@@ -1170,8 +1176,24 @@ continuous form). The gradient is that of the model's speeds at the reference fr
 through the unrelaxed moduli and through $Q_\kappa$, which follows $v_p$ and $v_s$ where
 $Q_p$ is held. A step with memory can't be taken back (Komatitsch et al. 2016), so these
 runs replay checkpoints, which hold the memory, and `--reconstruct` and `--surface` refuse
-such a model. $Q$ itself is not an unknown yet, though the gradient already makes the sums
-its kernel needs.
+such a model.
+
+The quality factors can be unknowns too (`parameters = ["qp", "qs"]`, beside the speeds or
+alone; the log's "The quality factors as unknowns"). The gradient run's sums for $1/Q$ are
+taken to a node's $1/Q_p$ and $1/Q_s$ with the speeds at the reference frequency held:
+more loss then also means stiffer unrelaxed moduli, and the two effects nearly cancel, so
+every term of that chain rule counts. The unknown is the change of $1/Q$ itself, which the
+data are nearly linear in and which lets a node that loses nothing come to lose. Its bounds
+are given as quality factors (`qp_range`, `qs_range`), and a third keeps the bulk
+modulus's own $1/Q$ at or above zero, $v_p^2/Q_p \ge \frac43 v_s^2/Q_s$, below which the
+scheme would hold it lossless. In the full space the gradient for $1/Q_p$ and $1/Q_s$ is
+Born's sensitivity to 0.03% and 0.01%. There, a unit of $1/Q_s$ moves the data half as far as a unit
+relative change of $v_s$ and nearly a quarter of a period apart, so the data tell the two
+apart and find $1/Q_s$ as they find $v_s$. A unit of $1/Q_p$ moves them 0.003 to 0.06 as
+far as $v_s$'s does, since forces radiate little P, and an inversion leaves $Q_p$ at its
+start: a $Q_p$ that hasn't moved is no sign of one that is right. The Born run and the Hessian take
+no change of $Q$ yet, so the Hessian's products, its probes and Newton's steps refuse
+quality factors as unknowns.
 
 **Sources and receivers.** Receivers interpolate staggered velocities onto nodes from as
 many values as the stencil spans, fewer near the edges of the grid, with weights optimised
@@ -1359,6 +1381,7 @@ removed) unless stated:
 | With attenuation ($Q_p = 50$, $Q_s = 25$): the explosion and the point force against the same solutions with the stepped mechanisms' complex speeds, summed over frequency | 0.004–0.007% and 0.002–0.008% (the elastic solutions are 5–19% off) |
 | Plane P and S waves through $Q_p = 60$, $Q_s = 30$: $Q$ and phase speed at 5, 10 and 20 Hz from two planes' spectra | $Q$ within 0.1% of the mechanisms' and 4.3% of the model's, the speeds within $4 \times 10^{-5}$ |
 | With attenuation (every layer and a sphere with a $Q_p$ and a $Q_s$ of their own, $Q_s$ 15–80): the dot-product test, gradients against finite differences, the Born run against differences of the traces and the Hessian's product against differences of the gradient, as without | $\le 7.7 \times 10^{-8}$; $\le 6.9 \times 10^{-5}$ ($v_p$ and $\rho$: $\le 1.6 \times 10^{-5}$); $\le 1.1 \times 10^{-4}$; $\le 3.1 \times 10^{-5}$ |
+| The gradient for the quality factors, $1/Q_p$ and $1/Q_s$ at every node, against finite differences in the same four models, and the inversion's for them, alone and beside the speeds | $\le 3.9 \times 10^{-5}$ ($1/Q_s$: $\le 1.1 \times 10^{-5}$); $3.0 \times 10^{-5}$ and $1.9 \times 10^{-5}$ |
 | 2D: a line explosion and a line force against their closed forms (`tests/common/line.rs`), 100–250 m | 0.002–0.006% and 0.0002–0.0005% |
 | 2D: reciprocity, the dot-product test, gradients, the Born run and the Hessian's products, as in 3D | as accurate as in 3D or better (the research log's "A 2D solver") |
 | The Hessian between chosen nodes from one Born run per column (`hessian_block`) against whole products, with a free surface and water, in 3D and 2D | $\le 2.1 \times 10^{-7}$ of the matrix ($\le 1.0 \times 10^{-7}$ with attenuation) |
@@ -1462,10 +1485,10 @@ Planned next, following Fichtner (2011), ch. 7–11:
 7. **Born modelling and the Hessian** (done: `src/born.rs`, `src/hessian.rs`; the research
    log's "The Hessian"). Hessian-vector products with their second-order terms, for
    truncated-Newton FWI (Métivier et al. 2013), and the matrix between chosen nodes.
-8. **Attenuation** (done with $Q$ held: "Attenuation" under "Numerics"). Gradients, the
-   Born run, the Hessian and inversions in a visco-elastic medium, on the CPU and on a GPU's
-   kernels.
-9. Later: source estimation, $Q_p$ and $Q_s$ as unknowns.
+8. **Attenuation** (done: "Attenuation" under "Numerics"). Gradients, the Born run, the
+   Hessian and inversions in a visco-elastic medium with $Q$ held, on the CPU and on a
+   GPU's kernels, and $Q_p$ and $Q_s$ as unknowns of the inversion.
+9. Later: source estimation, the Born run and the Hessian for a change of $Q$.
 
 ## Licence
 

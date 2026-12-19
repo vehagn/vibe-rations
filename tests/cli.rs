@@ -762,6 +762,9 @@ fn gradient_writes_one_array_per_parameter() {
         assert!(bytes.starts_with(b"\x93NUMPY"), "grad_{name}.npy");
         assert!(bytes.len() > 4 * 24 * 24 * 20, "grad_{name}.npy");
     }
+    // None for quality factors the model hasn't got.
+    assert!(!grad.join("grad_inverse_qp.npy").exists());
+    assert!(!grad.join("grad_inverse_qs.npy").exists());
     assert!(grad.join("vz.npy").is_file());
     let info: serde_json::Value =
         serde_json::from_str(&fs::read_to_string(grad.join("gradient.json")).unwrap()).unwrap();
@@ -854,9 +857,15 @@ fn gradient_takes_a_model_that_attenuates() {
     };
     let out = gradient(&[]);
     assert!(out.status.success(), "{}", stderr(&out));
-    for name in ["vp", "vs", "rho"] {
+    // With the model's own three, the gradient for 1/Qp and 1/Qs.
+    for name in ["vp", "vs", "rho", "inverse_qp", "inverse_qs"] {
         let bytes = fs::read(grad.join(format!("grad_{name}.npy"))).unwrap();
         assert!(bytes.len() > 4 * 24 * 24 * 20, "grad_{name}.npy");
+        let values = bytes[bytes.len() - 4 * 24 * 24 * 20..].as_chunks::<4>().0;
+        assert!(
+            values.iter().any(|v| f32::from_le_bytes(*v) != 0.0),
+            "grad_{name}.npy is all zeros"
+        );
     }
     let info: serde_json::Value =
         serde_json::from_str(&fs::read_to_string(grad.join("gradient.json")).unwrap()).unwrap();
@@ -983,6 +992,89 @@ fn invert_takes_a_model_that_attenuates() {
         let err = stderr(&out);
         assert!(err.contains("can't be taken back"), "{command:?}: {err}");
     }
+    fs::remove_dir_all(dir).unwrap();
+}
+
+/// An inversion for the quality factors themselves: from a start that loses otherwise than
+/// the model the traces came from, an iteration lowers the misfit and writes other qp.npy
+/// and qs.npy than it started from, the speeds as they were; a second worker in another
+/// process, which sends the gradient for 1/Qp and 1/Qs back with the rest, gives the same
+/// files.
+#[test]
+fn invert_takes_the_quality_factors_as_unknowns() {
+    let dir = scratch("invert-for-q");
+    let survey = |qp: f64, qs: f64| {
+        TINY.replace("duration = 0.05", "duration = 0.05\ndt = 6e-4")
+            .replace("pml_width = 8", "pml_width = 8\npml_vp_max = 2500.0")
+            .replace(
+                "rho = 2000.0",
+                &format!("rho = 2000.0\nqp = {qp:?}\nqs = {qs:?}"),
+            )
+            .replace(
+                "[receivers]",
+                "[[source]]\nposition = [150.0, 110.0, 60.0]\nforce = [0.0, 0.0, 1e9]\n\
+                 wavelet = { kind = \"ricker\", frequency = 14.0 }\n[receivers]",
+            )
+    };
+    let truth = dir.join("truth.toml");
+    fs::write(&truth, survey(80.0, 40.0)).unwrap();
+    let observed = dir.join("observed");
+    let out = vibe(&[
+        "run",
+        truth.to_str().unwrap(),
+        "--out",
+        observed.to_str().unwrap(),
+        "--quiet",
+        "--shots",
+    ]);
+    assert!(out.status.success(), "{}", stderr(&out));
+    let guess = dir.join("guess.toml");
+    let inversion = survey(50.0, 60.0)
+        + "\n[inversion]\nobserved = \"observed\"\niterations = 1\n\
+           parameters = [\"qp\", \"qs\"]\nqp_range = [20.0, inf]\nqs_range = [15.0, 500.0]\n";
+    fs::write(&guess, inversion).unwrap();
+    let (alone, spread) = (dir.join("alone"), dir.join("spread"));
+    let worker = format!("'{}' worker", env!("CARGO_BIN_EXE_vibe-rations"));
+    for (out, extra) in [(&alone, None), (&spread, Some(worker.as_str()))] {
+        let mut args = vec![
+            "invert",
+            guess.to_str().unwrap(),
+            "--out",
+            out.to_str().unwrap(),
+        ];
+        args.extend(extra.map(|w| ["--worker", w]).into_iter().flatten());
+        let run = vibe(&args);
+        let err = stderr(&run);
+        assert!(run.status.success(), "{err}");
+        assert!(err.contains("iteration   1"), "{err}");
+    }
+    for name in ["vp.npy", "vs.npy", "rho.npy", "qp.npy", "qs.npy"] {
+        let read = |dir: &Path| fs::read(dir.join(name)).unwrap();
+        assert!(read(&alone) == read(&spread), "{name} differs");
+    }
+    // The quality factors moved off 50 and 60 somewhere, within their bounds, and the
+    // speeds nowhere.
+    let values = |name: &str| vibe_rations::npy::read(&alone.join(name)).unwrap().1;
+    let (qp, qs) = (values("qp.npy"), values("qs.npy"));
+    assert!(qp.iter().any(|&q| q != 50.0) && qs.iter().any(|&q| q != 60.0));
+    assert!(qp.iter().all(|&q| q >= 20.0 * (1.0 - 1e-6)), "{qp:?}");
+    assert!(
+        qs.iter()
+            .all(|&q| (15.0 * (1.0 - 1e-6)..=500.0 * (1.0 + 1e-6)).contains(&q)),
+        "{qs:?}"
+    );
+    assert!(values("vp.npy").iter().all(|&v| v == 2000.0));
+    assert!(values("vs.npy").iter().all(|&v| v == 1000.0));
+    let info: serde_json::Value =
+        serde_json::from_str(&fs::read_to_string(alone.join("inversion.json")).unwrap()).unwrap();
+    let iterations = info["iterations"].as_array().unwrap();
+    let (start, now) = (
+        info["starting_misfit"].as_f64().unwrap(),
+        iterations[0]["misfit"].as_f64().unwrap(),
+    );
+    assert!(now < start, "{now} vs {start}");
+    let plan = vibe(&["memory", "--invert", guess.to_str().unwrap()]);
+    assert!(plan.status.success(), "{}", stderr(&plan));
     fs::remove_dir_all(dir).unwrap();
 }
 
