@@ -36,7 +36,8 @@
 //! - `true_top_l2`, `west_true_top_l2`, `thin_true_top_l2`, `west_thin_true_top_l2`,
 //!   `true_top_phase_check`: the true-seabed-top control (after Aaker et al. 2020): L2 from
 //!   the smooth start with the truth put back under the seafloor (`with_true_top`), which
-//!   says how much of the centre's wrong-way vs update comes from the start's error there.
+//!   says how much of the centre's wrong-way vs update comes from the start's error there;
+//!   `fixed_true_top_l2`, `west_fixed_true_top_l2`: the same with the true top held fixed.
 //! - `whole_by_region`: the whole-section inversion's result (`examples/marmousi2/whole.toml`)
 //!   in 1 km windows along x, next to how far its start's seafloor vs is from the truth's.
 //! - `long_offset_by_region`: the long-offset survey's inversions
@@ -3297,8 +3298,17 @@ fn true_top_case(name: &str, part: &str, [thickness, taper]: [f64; 2]) -> Case {
 /// error under the seafloor. Reported as `invert` does, against its own start (the same as
 /// the smooth one below the top), and at the end against the smooth start, beside `l2`.
 fn true_top(name: &str, part: &str, top: [f64; 2]) {
+    true_top_held(name, part, top, None);
+}
+
+/// [`true_top`], the model held fixed above `fixed` (m) if given, beside the water.
+fn true_top_held(name: &str, part: &str, top: [f64; 2], fixed: Option<f64>) {
     let smooth = Case::part(part, L2);
-    let case = true_top_case(name, part, top);
+    let mut case = true_top_case(name, part, top);
+    if let Some(depth) = fixed {
+        case.start.inversion.as_mut().unwrap().fixed_above = Some(depth);
+        case.bands.retain(|b| b[0] >= depth);
+    }
     let (original, truth) = (smooth.model(&smooth.start), smooth.model(&smooth.truth));
     print_seafloor_speeds(name, &case);
     println!("{name}: the start, against the smooth start");
@@ -3311,6 +3321,36 @@ fn true_top(name: &str, part: &str, top: [f64; 2]) {
     );
     println!("{name}: against the smooth start");
     print_bands(name, &smooth, &end.model(&end.start), &original, &truth);
+}
+
+/// Where [`TRUE_TOP`]'s blend ends and the smooth start begins (m): `fixed_true_top_l2` holds
+/// everything above it, the true top and its taper, as the water is held.
+const TRUE_TOP_HELD: f64 = 750.0;
+
+/// The true top held fixed (`fixed_above` at [`TRUE_TOP_HELD`]): left free, the true top was
+/// spoilt (its error 0.165 of the smooth start's at 500-750 m in the centre became 0.235) and
+/// the update below 750 m still added error. Held, the data can only explain themselves
+/// below it: does vs below 750 m then move towards the truth?
+#[test]
+#[ignore = "a study: `just marmousi2-study fixed_true_top_l2` (about 45 minutes)"]
+fn fixed_true_top_l2() {
+    true_top_held(
+        "fixed-true-top-l2",
+        "central",
+        TRUE_TOP,
+        Some(TRUE_TOP_HELD),
+    );
+}
+
+#[test]
+#[ignore = "a study: `just marmousi2-study west_fixed_true_top_l2` (about 45 minutes)"]
+fn west_fixed_true_top_l2() {
+    true_top_held(
+        "west-fixed-true-top-l2",
+        "west",
+        TRUE_TOP,
+        Some(TRUE_TOP_HELD),
+    );
 }
 
 #[test]
