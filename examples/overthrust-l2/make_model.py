@@ -1,7 +1,8 @@
 """The SEG/EAGE Overthrust model for the L2 baselines of Alfarhan et al. (2026), section 3.3.
 
-Reads SLIM's copy of the model (fetch.sh: data/overthrust/overthrust_3D_true_model.h5, 801 x
-801 x 187 at 25 m) and writes, beside this script, the model files of true-2d.toml,
+Reads SLIM's copy of the model (fetch.sh: data/overthrust/overthrust_3D_true_model.h5, squared
+slowness in s^2/km^2, 207 x 801 x 801 at 25 m: the model's 187 samples down under 20 rows of
+water, which are dropped and made again here) and writes, beside this script, the model files of true-2d.toml,
 start-2d.toml, true-3d.toml and start-3d.toml: (nz, nx) sections and (nz, ny, nx) volumes of
 the grid with its 16-node absorbing layers on every side, edge values carried into them.
 
@@ -47,9 +48,10 @@ def read(path):
         a = np.asarray(found[name][...], dtype=np.float64)
         extra = {k: np.asarray(v[...]) for k, v in found.items() if v.size <= 3}
     print(f"read {name} {a.shape}, {a.min():.6g} to {a.max():.6g}; small arrays: {extra}")
-    if 187 not in a.shape or a.shape.count(801) != 2:
-        sys.exit(f"expected 801 x 801 x 187, got {a.shape}")
-    if a.shape[0] != 187:  # depth last: Julia's (inline, crossline, depth) read in C order
+    depth = [n for n in a.shape if n != 801]
+    if a.shape.count(801) != 2 or depth[0] not in (187, 207):
+        sys.exit(f"expected 801 x 801 x 187 (or 207 with the water), got {a.shape}")
+    if a.shape[0] != depth[0]:  # depth last: Julia's (inline, crossline, depth) read in C order
         a = a.transpose(2, 1, 0)
     if a.max() < 1.0:  # squared slowness, s^2/km^2
         a = 1.0 / np.sqrt(a) * 1000.0
@@ -57,6 +59,12 @@ def read(path):
     elif a.max() < 100.0:  # km/s
         a = a * 1000.0
         print("  read as km/s")
+    if a.shape[0] == 207:  # SLIM's copy has 500 m of water on top already: 20 rows at 25 m
+        water = a[:20]
+        if np.abs(water - 1500.0).max() > 1.0:
+            sys.exit(f"the top 20 rows aren't water: {water.min():.1f} to {water.max():.1f} m/s")
+        a = a[20:]
+        print("  dropped the file's 20 rows of water (with_water puts them back)")
     print(f"vp {a.shape} (depth, crossline, inline): {a.min():.1f} to {a.max():.1f} m/s")
     return a
 
