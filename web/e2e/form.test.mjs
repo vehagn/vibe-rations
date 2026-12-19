@@ -1041,7 +1041,7 @@ test("the results' directory, the side layers' damping, the slope and the interf
   }),
 );
 
-test("the quality factors and the attenuation are edited through the form, and set up so; the FWI tab refuses such a model, as it did", SLOW, () =>
+test("the quality factors and the attenuation are edited through the form, and set up so; the FWI tab inverts such a model, its quality factors held", SLOW, () =>
   withPage("attenuation", { query: "?example=explosion-2d", expectError: true }, async (page) => {
     await lib.waitReady(page);
     await page.click("#tab-settings");
@@ -1094,17 +1094,46 @@ test("the quality factors and the attenuation are edited through the form, and s
     await lib.waitUntil(page, "a sphere", () => document.querySelectorAll("#spheres tbody tr").length === 1);
     assert.match(await text(), /\[\[model\.sphere\]\]\n(?:\w.*\n)*rho = 2400\.0\nqp = 60\.0\nqs = 30\.0\n/);
     assert.equal(await control("spinbutton", "Sphere 1, qp").inputValue(), "60");
-    // Set up so; and the FWI tab takes it as it did: Gradient starts, and stops at the refusal.
+    // Set up so; and the FWI tab inverts it, its quality factors held, as `invert` does. The
+    // true model, put back from the start, loses as the start does, its sphere as the rock
+    // there: the inversion changes vp, vs and ρ alone.
     let mark = await lib.statusMark(page);
     await page.click("#apply");
     await lib.waitStatus(page, "Ready to run", { since: mark });
     await page.click("#tab-fwi");
+    await page.click("#truth-reset");
+    assert.match(await page.inputValue("#truth"), /^qs = 30\.0\nqp = 60\.0\n\n\[\[model\.sphere\]\]\n(?:\w.*\n)*rho = 2400\.0\nqp = 60\.0\nqs = 30\.0\n\n\[\[model\.sphere\]\]\n(?:\w.*\n)*qp = 60\.0\nqs = 30\.0\n$/m);
     await page.waitForSelector("#fwi-memory:not([hidden])");
     assert.ok(await page.isHidden("#fwi-instead"));
+    const history = () => page.$$eval("#fwi-history tbody tr", (rs) => rs.map((r) => [...r.cells].map((c) => c.textContent)));
     mark = await lib.statusMark(page);
     await page.click("#fwi-gradient");
-    await lib.waitStatus(page, "Inversion stopped", { since: mark, error: true });
-    assert.deepEqual(await lib.shownErrors(page), ["The inversion stopped: the model attenuates (qp, qs), which an inversion doesn't take yet"]);
+    await lib.waitStatus(page, "Inversion done", { since: mark });
+    assert.match(await page.textContent("#fwi-stage"), /^done: the gradient at the start; [\d,]+ unknowns$/);
+    await edit(page, "#fwi-iterations", "1");
+    mark = await lib.statusMark(page);
+    await page.click("#fwi-run");
+    await lib.waitStatus(page, "Inversion done", { since: mark, timeout: 180_000 });
+    // The misfit falls, if little: the first step changes the model by 2% at most (98.2%).
+    const [start, first] = await history();
+    assert.deepEqual(start, ["0", "100%", "", "", ""]);
+    assert.ok(parseFloat(first[1]) < 100, `the misfit after one iteration: ${JSON.stringify(await history())}`);
+    assert.deepEqual(await lib.shownErrors(page), []);
+    // Its gradients replay checkpoints: the forward wavefields rebuilt backwards are refused,
+    // in the memory line and when the inversion starts.
+    await openFolded(page);
+    let before = await page.inputValue("#editor");
+    await page.selectOption("#fwi-reconstruct", "true");
+    await lib.waitUntil(page, "reconstruct = true", (b) => document.querySelector("#editor").value !== b, before);
+    const refusal = "the model attenuates (qp, qs), and a step in such a medium can't be taken back: its gradients replay checkpoints (leave out --reconstruct, --surface and reconstruct = true)";
+    await lib.waitUntil(page, "the refusal", (r) => document.querySelector("#fwi-memory .why").textContent === r, refusal);
+    mark = await lib.statusMark(page);
+    await page.click("#fwi-gradient");
+    await lib.waitStatus(page, "Stopped", { since: mark, error: true });
+    assert.deepEqual(await lib.shownErrors(page), [`The inversion stopped: ${refusal}`]);
+    before = await page.inputValue("#editor");
+    await page.selectOption("#fwi-reconstruct", "");
+    await lib.waitUntil(page, "reconstruct left out", (b) => document.querySelector("#editor").value !== b, before);
     // Emptied, nothing is lost: the attenuation's fields step aside, what [attenuation] holds
     // kept, and the run sets up.
     await page.click("#tab-settings");

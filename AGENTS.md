@@ -641,7 +641,8 @@ doesn't show.
   memory line, in the model's words. JSON has no infinity, so `qs = inf` reads as empty,
   which means the same for qs (a qp of inf beside a finite qs is refused anyway); a model
   whose quality factors are all inf still attenuates (`ModelConfig::attenuates`), so its
-  gradients are refused while the form shows nothing lost: rare, left. Add a layer and Add
+  gradients replay checkpoints and Rebuilt is refused while the form shows nothing lost:
+  rare, left. Add a layer and Add
   a sphere copy the quality factors of the layer they start from. Nine numbers in a row gave
   a sphere's each under 64 px in a fieldset of 441, so spheres, and layers with them, are
   cards up to 600 px. **`[attenuation]` is a fieldset of its own, shown where the model
@@ -653,10 +654,18 @@ doesn't show.
   `simulation::mechanisms`, which isn't public (the two decades up to the sources' highest
   frequency, 2.5 times a wavelet's; the speeds at their dominant frequency), and
   `the_attenuations_defaults_are_a_runs` checks it against the plan's in every example with
-  layers. **The FWI tab does with such a model what it did**: its memory is estimated, and
-  Gradient and Invert start and stop at the refusal ("The inversion stopped: the model
-  attenuates (qp, qs), which an inversion doesn't take yet"); the layers' help says that
-  gradients and inversions refuse a model that attenuates.
+  layers. **The FWI tab inverts such a model as `invert` does**, its quality factors held
+  (the note "Gradients and the Hessian with attenuation"): its gradients replay checkpoints
+  whatever the machine (`Inversion::strategy`), which the memory line counts, and Rebuilt
+  is refused, in that line and when Gradient or Invert starts (`attenuation::not_rebuilt`'s
+  words); the layers' help says so. **The true model doesn't follow the start's edits**,
+  so the test puts it back after giving the layer a $Q$ (The start with a sphere). Its
+  sphere loses as the rock at its centre does (`default_truth`, fixed 2026-12-19): one that
+  lost nothing differed in a way no step of $v_p$, $v_s$ or $\rho$ makes. By hand, two
+  iterations on the 2D explosion with $Q_s = 30$, $Q_p = 60$ took the misfit to 64.8% and
+  49.3% in 5.6 s (the true model left elastic, to 29% and 12.7%, fitting a loss with
+  speeds), and on sphere-inversion with $Q_s = 40$, $Q_p = 80$ to 59.9% and 21% in 13 s
+  (elastic: 53.1% and 21.1% in about 10 s), its memory 89 MiB.
 
 - **The Settings form speaks plainly** (M7, the form's half, 2026-12-17; the `web-app`
   skill, "A field's help"). (1) **Every field has a name in words and an ⓘ help**

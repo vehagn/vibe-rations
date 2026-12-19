@@ -443,7 +443,12 @@ just web-e2e       # those, then the page in headless Chromium (about 1.5 min)
   and results' directory edited (each at the end of its table, `[model]` before the
   layers), the directory emptied for its default, the damping and slope hidden without a
   free surface, and the run set up (with three
-  layers, a sphere and the 3D example's two lines and a point, every row's names); on a
+  layers, a sphere and the 3D example's two lines and a point, every row's names); the 2D
+  explosion's layer given a qs and a qp (an empty qp showing 3/4 (vp/vs)² qs, cut),
+  `[attenuation]` shown and written before the model, a sphere taking the rock's quality
+  factors, and the FWI tab inverting it, its quality factors held (the true model put back
+  losing as the start does, Gradient, an iteration's misfit falling, Rebuilt refused in the
+  memory line and at the start); on a
   Pixel 7 (412 px, coarse) every target of both tabs 44 × 44 px or more, none overlapping,
   and at 320 px nothing past either tab's edge, both with each mechanism; with a mouse at
   320, 412 and 1280 px every target 24 × 24 px or a 24 px circle on it clear of the others

@@ -206,8 +206,8 @@ The configuration's TOML is the whole story, and four tabs work on it:
   number), and, where the
   model attenuates, `[attenuation]`'s relaxation mechanisms, band of constant $Q$ and the
   frequency the speeds are given at, each empty for its default, which is said in numbers
-  under them (a model that attenuates runs forward only: the **FWI** tab's Gradient and
-  Invert stop at the refusal, as gradients and inversions do); a **2D** switch
+  under them (the **FWI** tab's Gradient and Invert take a model that attenuates, its
+  quality factors held, replaying checkpoints, as `gradient` and `invert` do); a **2D** switch
   makes the run the $x$–$z$
   plane through the sources, with the time-dispersion transform off (a 2D trace's tail never
   ends: below, "2D runs"), and back (with the nodes across $y$ it had, or as many as the
