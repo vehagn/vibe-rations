@@ -1105,6 +1105,12 @@ test("the quality factors and the attenuation are edited through the form, and s
     assert.match(await page.inputValue("#truth"), /^qs = 30\.0\nqp = 60\.0\n\n\[\[model\.sphere\]\]\n(?:\w.*\n)*rho = 2400\.0\nqp = 60\.0\nqs = 30\.0\n\n\[\[model\.sphere\]\]\n(?:\w.*\n)*qp = 60\.0\nqs = 30\.0\n$/m);
     await page.waitForSelector("#fwi-memory:not([hidden])");
     assert.ok(await page.isHidden("#fwi-instead"));
+    // By machine, its gradients replay checkpoints, though the page's inversions run alone on
+    // a CPU: the line under the select says so, and the memory line counts them.
+    const replayed = "By machine: replayed from checkpoints, since the model attenuates (qp, qs) and a step that loses can't be taken back; Rebuilt is refused.";
+    assert.equal(await page.textContent("#fwi-reconstruct-default"), replayed);
+    await lib.waitUntil(page, "the checkpoints", () => /checkpoints: \d+, every \d+ steps/.test(document.querySelector("#fwi-memory").textContent));
+    assert.doesNotMatch(await page.textContent("#fwi-memory"), /the band around the layers/);
     const history = () => page.$$eval("#fwi-history tbody tr", (rs) => rs.map((r) => [...r.cells].map((c) => c.textContent)));
     mark = await lib.statusMark(page);
     await page.click("#fwi-gradient");
@@ -1122,6 +1128,7 @@ test("the quality factors and the attenuation are edited through the form, and s
     // Its gradients replay checkpoints: the forward wavefields rebuilt backwards are refused,
     // in the memory line and when the inversion starts.
     await openFolded(page);
+    assert.ok((await told(page, "#fwi-reconstruct")).description.startsWith(`${replayed} `));
     let before = await page.inputValue("#editor");
     await page.selectOption("#fwi-reconstruct", "true");
     await lib.waitUntil(page, "reconstruct = true", (b) => document.querySelector("#editor").value !== b, before);
@@ -1140,6 +1147,7 @@ test("the quality factors and the attenuation are edited through the form, and s
     for (const name of ["Layer 1, qp", "Layer 1, qs", "Sphere 1, qp", "Sphere 1, qs"]) await edit(page, `[aria-label="${name}"]`, "");
     assert.doesNotMatch(await text(), /^q[ps] =/m);
     await page.waitForSelector("#attenuation-fields", { state: "hidden" });
+    assert.match(await page.textContent("#fwi-reconstruct-default"), /^By machine: rebuilt where the inversion runs alone on a CPU/);
     assert.match(await text(), /^mechanisms = 4\nband = \[0\.5, 50\.0\]$/m);
     mark = await lib.statusMark(page);
     await page.click("#apply");

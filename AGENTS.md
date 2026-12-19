@@ -528,7 +528,10 @@ doesn't show.
   is "By machine", with a line under it saying what that is, rebuilt where the inversion
   runs alone on a CPU, as the page's do (`InversionView` steps on `Compute::Cpu` alone, in
   the browser and on a run server), so the memory line shows the same with "By machine" as
-  with "Rebuilt" (form.test.mjs checks it). (2) **A step factor emptied goes from the TOML,
+  with "Rebuilt" (form.test.mjs checks it). Where the model attenuates the gradients replay
+  checkpoints whatever the machine (`Inversion::strategy`), so the line says that instead
+  (form.js's `sayByMachine`, from `settings`'s `model.attenuates`; fixed 2026-12-19: it
+  said rebuilt), and Rebuilt is refused. (2) **A step factor emptied goes from the TOML,
   and `[inversion.scale]` with the last that isn't 1** (form.js's `editScale`): an empty
   table says nothing. A new one lands after `[inversion]`'s keys and tables, before the
   next root table (a table `set` makes below the root has no position of its own, and

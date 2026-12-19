@@ -254,7 +254,9 @@ The configuration's TOML is the whole story, and four tabs work on it:
   the balancing, the division by the illumination with its floor and the runs from the
   receivers (both shown only with it), the depths the model is held fixed above and below,
   the bounds, and whether the gradients rebuild the forward wavefields or replay them (by
-  machine, left out: rebuilt here, where the inversion runs alone on a CPU). **Gradient** computes the misfit and gradient at the
+  machine, left out: rebuilt here, where the inversion runs alone on a CPU, but replayed
+  where the model attenuates, as a step that loses can't be taken back, which the line
+  under it says then). **Gradient** computes the misfit and gradient at the
   start, **Invert** runs L-BFGS; the page shows each iteration's misfit, as a table and a chart,
   and the model, its update, the true update and $-\nabla\chi$ for $v_p$, $v_s$ or $\rho$ on any
   plane. In the browser it runs in a worker of its own, so the Run tab answers while it

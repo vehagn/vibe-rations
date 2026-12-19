@@ -697,8 +697,9 @@
                 <summary>Gradient runs</summary>
                 <!-- Left out (""), reconstruct is InversionConfig::reconstructs(alone): the hint
                      says what that is where, as the page's inversions run alone on a CPU
-                     (InversionView's Compute::Cpu, in the browser and on a run server). -->
-                <div class="line wide" data-help="How each gradient run gets each shot's forward wavefield back: rebuilt backwards from the band kept around the absorbing layers, as gradient --reconstruct does, exact up to single-precision round-off, or replayed from checkpoints, bit for bit. On Marmousi2's central part, rebuilt, five iterations reached the checkpointed model to about 10⁻⁵ of the update in 45% less memory and about 16% more time. Rebuilt or replayed, it holds for every worker alike, a GPU's rebuild being the CPU's bit for bit.">
+                     (InversionView's Compute::Cpu, in the browser and on a run server); where
+                     the model attenuates, form.js's sayByMachine says it replays instead. -->
+                <div class="line wide" data-help="How each gradient run gets each shot's forward wavefield back: rebuilt backwards from the band kept around the absorbing layers, as gradient --reconstruct does, exact up to single-precision round-off, or replayed from checkpoints, bit for bit. On Marmousi2's central part, rebuilt, five iterations reached the checkpointed model to about 10⁻⁵ of the update in 45% less memory and about 16% more time. Rebuilt or replayed, it holds for every worker alike, a GPU's rebuild being the CPU's bit for bit. A model that attenuates is always replayed, since a step that loses can't be taken back: Rebuilt is refused.">
                   <label class="name" for="fwi-reconstruct">Forward wavefields</label>
                   <select id="fwi-reconstruct" data-inversion="reconstruct" data-optional aria-describedby="fwi-reconstruct-default">
                     <option value="">By machine</option>

@@ -165,7 +165,8 @@ solver…". Check:
   and kept in the TOML; the rarer ones
   folded under Steps (with the step factors), Weights and illumination, Where the model may
   change (held fixed above and below) and Gradient runs (rebuilt, replayed or by machine,
-  with what that is in words), the illumination's floor and the receivers' runs hidden
+  with what that is in words, `sayByMachine`'s where the model attenuates), the
+  illumination's floor and the receivers' runs hidden
   while the gradient isn't divided by it, `[inversion.scale]` gone once every factor is 1
   again, and what a run refuses said in the memory line; Gradient, then
   Invert, on the explosion example with the default true model (a sphere): the stage line counts shots, the start and iterations, the history table and the

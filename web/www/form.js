@@ -645,6 +645,7 @@ function fill() {
   const inv = s.inversion ?? s.inversion_defaults;
   for (const box of document.querySelectorAll("#fwi-parameters input")) box.checked = inv.parameters.includes(box.value);
   for (const input of document.querySelectorAll("[data-inversion]")) setValue(input, inv[input.dataset.inversion]);
+  sayByMachine(s.model.attenuates);
   // The water level and the receivers' runs are the illumination's (Inversion::new takes the
   // level only to divide by it, and the receivers' side multiplies the sources').
   $("#fwi-water-level-field").hidden = !inv.precondition;
@@ -652,6 +653,21 @@ function fill() {
   fillStages(inv);
   for (const input of document.querySelectorAll("[data-range]")) setValue(input, inv[input.dataset.range]?.[Number(input.dataset.index)]);
   for (const input of document.querySelectorAll("[data-scale]")) setValue(input, inv.scale[input.dataset.scale]);
+}
+
+/// What "By machine" (reconstruct left out) does, under the select: the page's inversions run
+/// alone on a CPU, which rebuilds an elastic model's forward wavefields (index.html's words,
+/// kept); one that attenuates is replayed whatever the machine (Inversion::strategy), as a
+/// step that loses can't be taken back, and reconstruct = true is refused.
+const REPLAYED = "By machine: replayed from checkpoints, since the model attenuates (qp, qs) and a step that loses can't be taken back; Rebuilt is refused.";
+let rebuilt = null;
+function sayByMachine(attenuates) {
+  const hint = $("#fwi-reconstruct-default");
+  rebuilt ??= [...hint.childNodes];
+  if (hint.dataset.attenuates === String(attenuates)) return;
+  hint.dataset.attenuates = attenuates;
+  if (attenuates) hint.textContent = REPLAYED;
+  else hint.replaceChildren(...rebuilt);
 }
 
 /// The inversion's stages ([[inversion.stage]]), a card each from index.html's template,
