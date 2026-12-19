@@ -1883,8 +1883,8 @@ fn quote(word: &str) -> String {
 
 /// A true model for a synthetic inversion of `text`: its own `[model]`, as TOML, with a sphere
 /// added in the part the inversion may change, below the deepest source if there is room
-/// (else in the middle), a tenth faster than what is there. On a 2D grid it is centred on
-/// y = 0 and sized by x and z alone.
+/// (else in the middle), a tenth faster than what is there and with its quality factors. On
+/// a 2D grid it is centred on y = 0 and sized by x and z alone.
 pub fn default_truth(text: &str) -> Result<String> {
     let c = Config::from_toml(text)?;
     ensure!(
@@ -1951,13 +1951,20 @@ pub fn default_truth(text: &str) -> Result<String> {
         .find(|l| l.top <= center[2])
         .or(c.model.layers.first())
         .context("the model has no layers")?;
-    let sphere = json!({
+    let mut sphere = json!({
         "center": center,
         "radius": radius,
         "vp": round(1.1 * layer.vp),
         "vs": round(1.1 * layer.vs),
         "rho": layer.rho,
     });
+    // It loses as the rock does: an inversion holds the start's quality factors, which a
+    // sphere without them would differ from. An infinite one is what none says.
+    for (key, q) in [("qp", layer.qp), ("qs", layer.qs)] {
+        if let Some(q) = q.filter(|q| q.is_finite()) {
+            sphere[key] = json!(q);
+        }
+    }
     let n = c.model.spheres.len();
     set(truth.as_table_mut(), &format!("model.sphere.{n}"), &sphere)?;
     let text = truth.to_string();
@@ -8212,6 +8219,35 @@ dir = "out/test"
             [vs(80), vs(100), vs(120), vs(10)],
             [1430.0, 1430.0, 1430.0, 1300.0]
         );
+    }
+
+    /// Where the model attenuates, the true sphere loses as the rock at its centre does: an
+    /// inversion holds the start's quality factors, so a sphere that lost nothing would put a
+    /// difference in the observed traces that no change of vp, vs or ρ can make. A rock that
+    /// loses nothing gives a sphere that loses nothing.
+    #[test]
+    fn a_true_sphere_loses_as_its_rock_does() {
+        let sphere = |text: &str| {
+            let (_, truth) = synthetic(text, &default_truth(text).unwrap(), "observed").unwrap();
+            let sphere = Config::from_toml(&truth).unwrap().model.spheres[0].clone();
+            (sphere.qp, sphere.qs)
+        };
+        assert_eq!(sphere(CONFIG), (None, None));
+        // Its rock is the first layer, not the one below the absorbing layers.
+        let layers = |first: &str| {
+            CONFIG.replace(
+                "rho = 2100.0\n",
+                &format!(
+                    "rho = 2100.0\n{first}\n[[model.layer]]\ntop = 200.0\nvp = 3000.0\n\
+                     vs = 1700.0\nrho = 2300.0\nqp = 150.0\nqs = 70.0\n"
+                ),
+            )
+        };
+        assert_eq!(
+            sphere(&layers("qp = 80.0\nqs = 40.0\n")),
+            (Some(80.0), Some(40.0))
+        );
+        assert_eq!(sphere(&layers("qs = 40.0\n")), (None, Some(40.0)));
     }
 
     #[test]

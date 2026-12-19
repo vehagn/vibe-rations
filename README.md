@@ -243,7 +243,7 @@ The configuration's TOML is the whole story, and four tabs work on it:
   worked, with its example and file name.
 - **FWI**: an inversion of synthetic data. The configuration's model is where it starts, a
   true model (TOML layers and spheres; by default the start with a faster sphere below the
-  sources) makes the observed traces, and each source is a shot. Its fields are `[inversion]`'s,
+  sources, losing as the rock there does) makes the observed traces, and each source is a shot. Its fields are `[inversion]`'s,
   each named in words with an ⓘ as the Settings tab's are: what to invert for, the misfit,
   the iterations or the stages (`[[inversion.stage]]`, a card each with its low-pass corner,
   iterations and misfit; **Add a lower stage** puts one first below half the first one's
