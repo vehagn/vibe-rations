@@ -1254,11 +1254,15 @@ doesn't show.
   no long unbreakable word near its end (`loh3`'s first title ran 42 pt into the margin and
   cost a rerun). And three rows more in the introduction's table of results pushed it past
   the foot of its page without a warning in the log: look at that page after adding one.
-  (12) **Not done:** the web page's command builder knows nothing of `qp`, `qs` or
-  `[attenuation]` (its plan shows the `loss` line, since it prints `Preview::summary`),
-  though its Settings form edits them since 2026-12-17 (the note "The Settings form reaches
-  what the configuration holds"); $Q$ as an unknown (gradients with $Q$ known are the note
-  above).
+  (12) **Not done:** the web page's Plan tab times a run that attenuates as an elastic one
+  of as many steps (`estimate_time`: `layered.toml` with $Q_p = 80$, $Q_s = 40$ at 20–22 s
+  on the workstation's profile, as without, 2026-12-20), where three mechanisms make a step
+  1.7–2.0 times as long on a CPU and 1.6–1.7 times on a card (points 7, 10 and 11); its
+  plan shows the `loss` line (it prints `Preview::summary`) and counts the mechanisms'
+  memory, its Run choice greys out the two gradients that rebuild the forward wavefield,
+  saying why (`offerModes`, since 2026-12-19), and its Settings form edits `qp`, `qs` and
+  `[attenuation]` since 2026-12-17 (the note "The Settings form reaches what the
+  configuration holds"); $Q$ as an unknown (gradients with $Q$ known are the note above).
 
 - **Threads by the run's size** (decision D13; `threads` in `web/src/lib.rs`,
   `solver::tasks`, `threadsFor` in app.js; the log's "The browser's threads by the run's
