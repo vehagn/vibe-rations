@@ -1120,7 +1120,7 @@ test("the quality factors and the attenuation are edited through the form, and s
     mark = await lib.statusMark(page);
     await page.click("#fwi-run");
     await lib.waitStatus(page, "Inversion done", { since: mark, timeout: 180_000 });
-    // The misfit falls, if little: the first step changes the model by 2% at most (98.2%).
+    // The misfit falls, though the first step changes the model by 2% at most (65.7%).
     const [start, first] = await history();
     assert.deepEqual(start, ["0", "100%", "", "", ""]);
     assert.ok(parseFloat(first[1]) < 100, `the misfit after one iteration: ${JSON.stringify(await history())}`);

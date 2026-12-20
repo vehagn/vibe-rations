@@ -1883,8 +1883,9 @@ fn quote(word: &str) -> String {
 
 /// A true model for a synthetic inversion of `text`: its own `[model]`, as TOML, with a sphere
 /// added in the part the inversion may change, below the deepest source if there is room
-/// (else in the middle), a tenth faster than what is there and with its quality factors. On
-/// a 2D grid it is centred on y = 0 and sized by x and z alone.
+/// (else in the middle), a tenth faster than what is there, a layer or one of the start's
+/// spheres, and with its quality factors. On a 2D grid it is centred on y = 0 and sized by x
+/// and z alone.
 pub fn default_truth(text: &str) -> Result<String> {
     let c = Config::from_toml(text)?;
     ensure!(
@@ -1951,16 +1952,28 @@ pub fn default_truth(text: &str) -> Result<String> {
         .find(|l| l.top <= center[2])
         .or(c.model.layers.first())
         .context("the model has no layers")?;
+    // What is there may be one of the start's spheres, the last that holds the centre, as
+    // later ones are filled over earlier ones (Add a sphere puts one in the middle).
+    let inside = c.model.spheres.iter().rev().find(|s| {
+        (0..3)
+            .map(|a| (s.center[a] - center[a]).powi(2))
+            .sum::<f64>()
+            <= s.radius * s.radius
+    });
+    let (vp, vs, rho, qp, qs) = match inside {
+        Some(s) => (s.vp, s.vs, s.rho, s.qp, s.qs),
+        None => (layer.vp, layer.vs, layer.rho, layer.qp, layer.qs),
+    };
     let mut sphere = json!({
         "center": center,
         "radius": radius,
-        "vp": round(1.1 * layer.vp),
-        "vs": round(1.1 * layer.vs),
-        "rho": layer.rho,
+        "vp": round(1.1 * vp),
+        "vs": round(1.1 * vs),
+        "rho": rho,
     });
     // It loses as the rock does: an inversion holds the start's quality factors, which a
     // sphere without them would differ from. An infinite one is what none says.
-    for (key, q) in [("qp", layer.qp), ("qs", layer.qs)] {
+    for (key, q) in [("qp", qp), ("qs", qs)] {
         if let Some(q) = q.filter(|q| q.is_finite()) {
             sphere[key] = json!(q);
         }
@@ -8248,6 +8261,55 @@ dir = "out/test"
             (Some(80.0), Some(40.0))
         );
         assert_eq!(sphere(&layers("qs = 40.0\n")), (None, Some(40.0)));
+    }
+
+    /// The true sphere is a tenth faster than what is at its centre and loses as that does, a
+    /// sphere of the start's included, the last that holds the centre (later ones are filled
+    /// over earlier ones). Add a sphere puts one in the middle, where the true one often sits:
+    /// given the layer's speeds and quality factors there, the true model differed from the
+    /// start in what it loses, which an inversion holds, and hardly in speed.
+    #[test]
+    fn a_true_sphere_takes_what_is_at_its_centre() {
+        let lossy = CONFIG.replace("rho = 2100.0\n", "rho = 2100.0\nqp = 80.0\nqs = 40.0\n");
+        let truth = |spheres: &[([f64; 3], f64)]| {
+            let mut text = lossy.clone();
+            for (i, (center, vp)) in spheres.iter().enumerate() {
+                let q = 50.0 - 10.0 * i as f64;
+                text = text.replace(
+                    "\n[[source]]",
+                    &format!(
+                        "\n[[model.sphere]]\ncenter = {center:?}\nradius = 40.0\nvp = {vp:?}\n\
+                         vs = 1100.0\nrho = 1900.0\nqp = {q:?}\nqs = 25.0\n\n[[source]]"
+                    ),
+                );
+            }
+            let (_, truth) = synthetic(&text, &default_truth(&text).unwrap(), "observed").unwrap();
+            let s = Config::from_toml(&truth).unwrap().model.spheres;
+            assert_eq!(s.len(), spheres.len() + 1);
+            let s = s.last().unwrap().clone();
+            (s.center, s.vp, s.vs, s.rho, s.qp, s.qs)
+        };
+        let (center, ..) = truth(&[]);
+        assert_eq!(
+            truth(&[]),
+            (center, 2640.0, 1430.0, 2100.0, Some(80.0), Some(40.0))
+        );
+        // A sphere of the start's about its centre, then a second over the first.
+        assert_eq!(
+            truth(&[(center, 2000.0)]),
+            (center, 2200.0, 1210.0, 1900.0, Some(50.0), Some(25.0))
+        );
+        let beside = [center[0] + 20.0, center[1], center[2]];
+        assert_eq!(
+            truth(&[(center, 2000.0), (beside, 1800.0)]),
+            (center, 1980.0, 1210.0, 1900.0, Some(40.0), Some(25.0))
+        );
+        // One that doesn't reach its centre leaves the layer's.
+        let away = [center[0] + 60.0, center[1], center[2]];
+        assert_eq!(
+            truth(&[(away, 2000.0)]),
+            (center, 2640.0, 1430.0, 2100.0, Some(80.0), Some(40.0))
+        );
     }
 
     #[test]

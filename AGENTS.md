@@ -664,7 +664,13 @@ doesn't show.
   words); the layers' help says so. **The true model doesn't follow the start's edits**,
   so the test puts it back after giving the layer a $Q$ (The start with a sphere). Its
   sphere loses as the rock at its centre does (`default_truth`, fixed 2026-12-19): one that
-  lost nothing differed in a way no step of $v_p$, $v_s$ or $\rho$ makes. By hand, two
+  lost nothing differed in a way no step of $v_p$, $v_s$ or $\rho$ makes. That rock is one
+  of the start's spheres where one holds the centre (fixed 2026-12-20): Add a sphere puts
+  one in the middle, where the true one often sits, and given the layer's speeds and $Q$
+  the true sphere differed from the start inside it in $Q$ alone (sphere-inversion, a
+  sphere added at $Q_s = 25$ in a layer at 40: both 2640 m/s). Where the true sphere
+  reaches past what holds its centre, into another layer or out of a sphere, it still
+  differs there in $Q$ as in speed. By hand, two
   iterations on the 2D explosion with $Q_s = 30$, $Q_p = 60$ took the misfit to 64.8% and
   49.3% in 5.6 s (the true model left elastic, to 29% and 12.7%, fitting a loss with
   speeds), and on sphere-inversion with $Q_s = 40$, $Q_p = 80$ to 59.9% and 21% in 13 s
