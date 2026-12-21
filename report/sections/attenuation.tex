@@ -1281,13 +1281,20 @@ worker process, and on the GPU's kernels, and the three models are the same bit 
 $1/Q_s$ through the same seven terms, run forward. One of them needs a source of its own.
 At a node the shear modulus's $1/Q$ is $1/Q_s$ itself, and its change acts on the two
 deviators of the strain. The Hessian's products gain rows for the quality factors, with
-the chain rule's second derivatives in the losses.
+the chain rule's second derivatives in the losses. The Hessian between nodes gains rows and
+columns for them, five parameters a node, and each new column is one more Born run.
 
 Against finite differences the Born run agrees to \vsci{identities/born_for_q}, and the
 gradient is its transpose to \vsci{identities/born_transpose_for_q}. Wherever the quality
 factors take part, the products agree to \vsci{identities/hessian_for_q}. The data owe so
 little to $1/Q_p$ that round-off sets these numbers. Halving the step doubles the error,
-so the checks take the better of the plain and the extrapolated differences.
+so the checks take the better of the plain and the extrapolated differences. The Hessian
+between nodes needs no differences. Where the quality factors take part, it agrees with
+the products to \vsci{identities/hessian_block_for_q}. Each entry is then taken in the
+inversion's own unknowns at its two ends, a relative change of the speeds and density and
+an absolute change of $1/Q$. Weighed by the Gauss--Newton diagonal instead, a node on the
+surface of water spoils the measure. Its $1/Q_p$ changes nothing there, so its entries are
+round-off.
 
 Each of the new terms, left out once, fails its check by more than four times its bound.
 The probes of the Gauss--Newton diagonal and Newton's steps then take the quality factors,
@@ -1434,8 +1441,8 @@ free together.
 \subsection{What is not there}
 \label{sec:attenuation:limits}
 
-The Hessian between nodes has no rows for the quality factors yet, and no GPU has run a
-product for them beyond the kernels' tests on the host.
+No GPU has run a product or the Hessian between nodes for the quality factors, beyond the
+kernels' tests on the host.
 
 A gradient with $Q$ replays the forward run from checkpoints only.
 \Cref{sec:numerics:reverse} rebuilds the forward field by stepping the run backwards, which
