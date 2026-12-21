@@ -66,6 +66,25 @@ function held(files) {
 /// plane's normal a run takes for `at` (null for a volume or a plane off the grid).
 export const readSettings = (text) => JSON.parse(wasm.readSettings(text));
 
+/// Why a configuration can't be read, and where (settings.rs's config_error): {message, line,
+/// column, from, to}, the place as a line and column in characters from 1 and, for a
+/// textarea's selection, as offsets in UTF-16 code units; {message} alone for an error at no
+/// one place; null when it reads, or when there is no text, which has its own words where it
+/// is said. A failure of the reading itself is the reason, in its own words, so that what
+/// follows the text (the form, the plan) still runs after it.
+export function configError(text) {
+  if (!text.trim()) return null;
+  try {
+    const error = wasm.configError(text);
+    return error == null ? null : JSON.parse(error);
+  } catch (e) {
+    return { message: String(e.message ?? e) };
+  }
+}
+
+/// An error from configError in words, its place first: "Line 12, column 5: …".
+export const placed = (error) => (error.line ? `Line ${error.line}, column ${error.column}: ${error.message}` : error.message);
+
 /// The configuration with `edits` ([{path, value}] or [{path, copy}]) applied, comments kept.
 export const editConfig = (text, edits) => wasm.editConfig(text, JSON.stringify(edits));
 

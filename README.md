@@ -154,7 +154,24 @@ so it costs next to nothing to host. **Open files…** (or a drop anywhere on th
 your own configuration (`.toml`) and its model files (`.npy`, matched to the paths it names by
 their file names; others are left): it is set up as an example is, listed under "Yours", and
 nothing of it is sent anywhere. Model files opened over an example take its own's place, and
-the run is set up again from them, until the example is chosen again or **Forget them**. The
+the run is set up again from them, until the example is chosen again or **Forget them**.
+**Copy link**, under the configuration's text on the **Settings** tab, puts the configuration
+in the page's address (after `#config=`, compressed as raw DEFLATE by the browser's own
+`CompressionStream` and written in base64url; a hash isn't sent when the page is fetched)
+and copies that link. Opened, it puts the same text in the editor and sets it up as an
+opened file is, listed under "Yours" as `shared.toml`; on a page `vibe-rations serve`
+serves, it waits for **Apply** to set the run up on that server ("From a link, not set up
+yet"), since whoever sent the link chose its size and the server's memory is shared. A link
+can't carry model files: whoever opens it opens them with **Open files…**, and Copy link
+names them. A link that is damaged, isn't UTF-8 text or would unpack to more than 1 MiB is
+refused in words, and the page's example is set up instead. A configuration that doesn't
+read says why under its text, at the first mistake the reading meets ("Line 22, column 1:
+unknown field `durationx`, …", the line and column the editor shows, counted in
+characters), which needn't be the first in the text: a mistake of TOML's grammar is found
+before any of meaning, and tables and keys aren't read in the order they are written, so
+once it is fixed the next may be above it. It is said once typing
+has rested a second, so it neither interrupts a word half-typed nor moves the caret;
+**Show** selects that place in the text. The
 **Plan** tab's **Download bundle (.zip)** takes a run away: the
 configuration, its model files at their paths, `run.sh` with the steps chosen, and a README of
 its plan, what it writes and how long it takes.
@@ -174,12 +191,51 @@ The configuration's TOML is the whole story, and four tabs work on it:
 - **Settings**: the common settings as controls that write into the TOML, keeping its
   comments: grid points and spacing, duration, a Courant fraction or a fixed $\Delta t$,
   stencil order, Taylor or optimised coefficients, the time-dispersion transform, absorbing
-  layers, free surface, record interval, each source's position and wavelet, the recorded
-  components, and the model's layers and spheres; a **2D** switch makes the run the $x$–$z$
+  layers, free surface (and with it the side layers' plain damping, `pml_sponge`, and
+  `surface_slope`), record interval, the results' directory (empty for `out`), each source's
+  position, wavelet and mechanism (an
+  explosion, a force, a double couple's strike, dip, rake and $M_0$, or a moment tensor's six
+  values, each size named with its unit, which the wavelet sets: a Ricker's peak moment rate
+  or force, a Gaussian's final moment or impulse; per metre in 2D), the receivers (what
+  they record, their lines and points, and how many there are in all), the snapshots a run
+  writes (each a card: field, plane, where along its normal, interval, PNG or `.npy`, and
+  the PNGs' clip, empty for each snapshot's own), and the model's layers, how their
+  interfaces meet the nodes (band-limited or at the nodes), and spheres, each with its
+  quality factors `qp` and `qs` (empty where nothing is lost that way; an empty `qp` shows
+  the $Q_p$ it runs at, $\tfrac34 (v_p/v_s)^2 Q_s$, the most a `qp` may be, cut to a whole
+  number), and, where the
+  model attenuates, `[attenuation]`'s relaxation mechanisms, band of constant $Q$ and the
+  frequency the speeds are given at, each empty for its default, which is said in numbers
+  under them (the **FWI** tab's Gradient and Invert take a model that attenuates, its
+  quality factors held, replaying checkpoints, as `gradient` and `invert` do); a **2D** switch
+  makes the run the $x$–$z$
   plane through the sources, with the time-dispersion transform off (a 2D trace's tail never
   ends: below, "2D runs"), and back (with the nodes across $y$ it had, or as many as the
   smaller of $x$ and $z$, at least as many as leave room between the absorbing layers, every
   $y$ in their middle, and the transform on again), taking the **FWI** tab's true model along.
+  Each field is named in words, with an ⓘ button that shows a line under it saying what it
+  does, its default and when to change it (closed at first; a screen reader hears it with
+  the field; a command-line flag in it isn't broken across lines). An empty Courant fraction says under it what it runs at ("Empty: 0.3, the
+  default at order 8 with the time step's error kept"). **Accuracy** at the top says what
+  the Plan tab says, in words: whether the grid samples the waves enough, just enough or too
+  coarsely, as points per shortest wavelength against what the order and coefficients need.
+  Every field of a layer, sphere, receiver line or point is named for its row and column
+  ("Layer 2, vp (m/s)", "Remove layer 2"), and in the sidebar or on a phone each is a card;
+  **Add a line** puts receivers along $x$ on the surface, one per node between the side
+  layers (in an inversion, half the stencil's nodes further in, where none reads a value
+  the layers damp), **Add a point** one above the middle, and the last line or point
+  stays; a row,
+  card or stage removed from the keyboard leaves the focus on the one now in its place,
+  and one added from the keyboard leaves its Add button, which keeps the focus, in view.
+  Another **Mechanism**
+  takes the source's own place in the TOML with the same size, as the same source where it
+  can say it (an explosion or a fault as its moment tensor, to seven figures), else as a
+  force down or a vertical strike-slip fault along $x$; a source with none, or two, which a
+  run refuses, says so, shows those it gives and has none chosen, so that any one can be
+  taken alone with its own size. Under a finger the Settings and FWI tabs' controls are 44 px across
+  at least. An edit the configuration refuses (7.5 nodes, 2.5 iterations) is said at the
+  top of the tab it was made on, Settings or FWI, and its field shows what the TOML holds
+  again.
   Edits show **Apply**/**Revert** until applied
   (edits to the inversion alone need none, and **Revert** keeps them); the memory line follows
   them, planned on the page's own thread as `vibe-rations plan` plans (model files and all),
@@ -187,9 +243,20 @@ The configuration's TOML is the whole story, and four tabs work on it:
   worked, with its example and file name.
 - **FWI**: an inversion of synthetic data. The configuration's model is where it starts, a
   true model (TOML layers and spheres; by default the start with a faster sphere below the
-  sources) makes the observed traces, and each source is a shot. The controls are `[inversion]`'s
-  (parameters, iterations, L-BFGS pairs, step limits, balancing, `fixed_above`, the
-  preconditioner's water level, bounds). **Gradient** computes the misfit and gradient at the
+  sources, losing as the rock there does) makes the observed traces, and each source is a shot. Its fields are `[inversion]`'s,
+  each named in words with an ⓘ as the Settings tab's are: what to invert for, the misfit,
+  the iterations or the stages (`[[inversion.stage]]`, a card each with its low-pass corner,
+  iterations and misfit; **Add a lower stage** puts one first below half the first one's
+  corner, or half the sources' dominant frequency, and the last one taken out gives its
+  iterations back; a stage's mutes stay as the TOML has them), and folded under them the
+  steps remembered, each step's largest change
+  and each parameter's step factor (`[inversion.scale]`, gone once every factor is 1 again),
+  the balancing, the division by the illumination with its floor and the runs from the
+  receivers (both shown only with it), the depths the model is held fixed above and below,
+  the bounds, and whether the gradients rebuild the forward wavefields or replay them (by
+  machine, left out: rebuilt here, where the inversion runs alone on a CPU, but replayed
+  where the model attenuates, as a step that loses can't be taken back, which the line
+  under it says then). **Gradient** computes the misfit and gradient at the
   start, **Invert** runs L-BFGS; the page shows each iteration's misfit, as a table and a chart,
   and the model, its update, the true update and $-\nabla\chi$ for $v_p$, $v_s$ or $\rho$ on any
   plane. In the browser it runs in a worker of its own, so the Run tab answers while it
@@ -200,7 +267,8 @@ The configuration's TOML is the whole story, and four tabs work on it:
   Invert and Gradient back, and offers to load the sphere-inversion example instead.
 - **Plan**: the configuration as it is edited, planned without setting it up, whatever its
   size (one far beyond a browser too), as `vibe-rations plan` plans it: **Accuracy** (points
-  per shortest wavelength against the minimum for its order and coefficients, the time step
+  per shortest wavelength against the minimum for its order and coefficients, to two
+  decimals where one would round a grid under the minimum up to it, the time step
   as a share of the stable one, the steps, the waves and the grid), **Memory** (a bar for
   each place it could run: this browser (a forward run, as the page sets it up), the page's
   run server, the machine chosen, and the GPU chosen with what the way chosen holds on it
@@ -227,7 +295,9 @@ The configuration's TOML is the whole story, and four tabs work on it:
   the way chosen writes: a forward run's files, once or per shot, with a gradient's three
   arrays, or the model an inversion ends with; and what comes back from another machine).
   Choose the way to run it
-  (a forward run, each source as a shot, a gradient by strategy, the inversion) and where
+  (a forward run, each source as a shot, a gradient by strategy, the inversion; a way that
+  can't run is greyed out, saying why, as a gradient rebuilt backwards is where the model
+  attenuates) and where
   (this computer, a Mac natively under `caffeinate -i`, the dev container, a run server,
   over SSH in `tmux`) and the GPU (none, any, NVIDIA's through CUDA, any through OpenCL:
   `--gpu`, `--gpu=cuda`, `--gpu=opencl`, on forward runs, gradients and inversions alike,
@@ -332,7 +402,7 @@ surface.
 | `[attenuation]` | Where the model has a `qp` or a `qs`: `mechanisms` (1 to 5, default 3), the `band` of frequencies $Q$ is held over (Hz; by default the two decades up to the sources' highest frequency) and `reference_frequency`, the one the model's speeds are those of (by default the sources' dominant frequency) |
 | `[[source]]` | `position`, `wavelet` (Ricker or Gaussian), and one of `explosion`, `moment`, `double_couple` (strike, dip, rake, m0) or `force` |
 | `[receivers]` | `components` (`vx`, `vy`, `vz`, `p`), `[[receivers.line]]`s and `[[receivers.point]]`s |
-| `[[snapshot]]` | `field`, `plane` (`xy`, `xz`, `yz` or `volume`), `at`, `interval`, `formats` (`png`, `npy`) |
+| `[[snapshot]]` | `field`, `plane` (`xy`, `xz`, `yz` or `volume`), `at`, `interval`, `formats` (`png`, `npy`; a volume is written as `.npy` alone), `clip` (the PNGs' colour limit; by default each snapshot's 99.5th percentile of its magnitudes) |
 | `[output]` | `dir`, `record_every` |
 | `[inversion]` | For `invert`: `observed` traces, `parameters` (`vp`, `vs`, `rho`, and in a model that attenuates `qp`, `qs`), `iterations`, `misfit` (`l2`, `traveltime`, `phase`, `envelope`, `wasserstein`, `awi`), `max_shift`, `filter_order`, `memory`, `initial_step`, `max_step`, `balance`, `fixed_above`, `fixed_below` (hold the model fixed at and below a depth, as layer stripping starts), `precondition`, `water_level`, `receiver_runs`, `hessian_probes` (precondition by the Gauss–Newton Hessian's diagonal from that many random adjoint runs per shot instead of the illumination), `hessian_smoothing` (its Gaussian smoothing, m), `hessian_balance` (normalise it per parameter), `reconstruct` (rebuild the forward wavefields, as `gradient --reconstruct`; left out, on for an inversion alone on the CPU and off on a GPU or spread over workers; `true` or `false` for every worker), bounds `vp_range`, `vs_range`, `rho_range`, and `qp_range`, `qs_range` as quality factors, the smallest (5 or more) then the largest (`inf` lets a node lose nothing) |
 | `[inversion.scale]` | Relative factors on the inverted parameters' steps: `vp`, `vs`, `rho`, `qp`, `qs` (1 by default; only their ratios matter) |

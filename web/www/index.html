@@ -58,7 +58,7 @@
         <!-- Kept in view while the tabs below scroll: what isn't applied yet, and what failed. -->
         <div class="pending">
           <div id="changes" class="changes" hidden>
-            <span>Edited, not applied yet</span>
+            <span id="changes-said">Edited, not applied yet</span>
             <button id="apply" class="primary">Apply</button>
             <button id="revert">Revert</button>
           </div>
@@ -217,118 +217,338 @@
         <div class="tab-panel" id="panel-settings" data-panel="settings" role="tabpanel" aria-labelledby="tab-settings" hidden>
           <section id="settings">
             <h2>Settings</h2>
-            <p class="hint">These edit the configuration below, which stays the whole story; Apply sets the run up again.</p>
+            <p class="hint">These edit the configuration below, which stays the whole story; Apply sets the run up again. Each <span class="help-mark" aria-hidden="true">i</span><span class="unseen">About</span> button says what its field does.</p>
             <p id="settings-error" class="hint warn" hidden></p>
+            <!-- How well the grid samples the waves, as the Plan tab says it (accuracy.js),
+                 from the plan the page makes of the text as it is edited. -->
+            <p id="settings-accuracy" class="accuracy" role="status" hidden>
+              <span class="accuracy-name">Accuracy</span>
+              <span id="settings-accuracy-level" class="badge"></span>
+              <span id="settings-accuracy-said" class="accuracy-said"></span>
+            </p>
 
+            <!-- Each field's name in words, and its help (help.js) from data-help: what it
+                 does, its default and when to change it, from config.rs's doc comments and
+                 the README. -->
             <fieldset>
               <legend>Grid</legend>
-              <div class="trio">
-                <label>nx <input type="number" min="8" step="1" data-path="grid.points" data-index="0"></label>
-                <label>ny <input type="number" min="1" step="1" data-path="grid.points" data-index="1" title="1 for a 2D run (plane strain)"></label>
-                <label>nz <input type="number" min="8" step="1" data-path="grid.points" data-index="2"></label>
+              <div class="group" role="group" aria-labelledby="nodes-name" data-help="The grid's nodes along each axis, the absorbing layers included, at least 8 (1 along y for a 2D run), with no default: more nodes model a larger region, at more memory and time.">
+                <span class="name" id="nodes-name">Nodes</span>
+                <div class="trio">
+                  <label>along x <input type="number" min="8" step="1" data-path="grid.points" data-index="0" aria-label="Nodes along x"></label>
+                  <label>along y <input type="number" min="1" step="1" data-path="grid.points" data-index="1" aria-label="Nodes along y"></label>
+                  <label>along z <input type="number" min="8" step="1" data-path="grid.points" data-index="2" aria-label="Nodes along z"></label>
+                </div>
               </div>
-              <div class="trio">
-                <label>dx (m) <input type="number" min="0" step="any" data-path="grid.spacing" data-index="0"></label>
-                <label>dy (m) <input type="number" min="0" step="any" data-path="grid.spacing" data-index="1"></label>
-                <label>dz (m) <input type="number" min="0" step="any" data-path="grid.spacing" data-index="2"></label>
+              <div class="group" role="group" aria-labelledby="spacing-name" data-help="The distance between neighbouring nodes, one number when all three are alike, with no default: a finer spacing samples shorter waves (Accuracy, above) but takes more nodes for the same region and a shorter time step.">
+                <span class="name" id="spacing-name">Spacing (m)</span>
+                <div class="trio">
+                  <label>along x <input type="number" min="0" step="any" data-path="grid.spacing" data-index="0" aria-label="Spacing along x (m)"></label>
+                  <label>along y <input type="number" min="0" step="any" data-path="grid.spacing" data-index="1" aria-label="Spacing along y (m)"></label>
+                  <label>along z <input type="number" min="0" step="any" data-path="grid.spacing" data-index="2" aria-label="Spacing along z (m)"></label>
+                </div>
               </div>
-              <label class="check-line" title="One node across y: plane strain, nothing varying along y, sources per metre of line"><input id="two-d" type="checkbox"> 2D (x–z plane)</label>
+              <div class="check" data-help="One node across y makes the run the x–z plane through the sources, nothing varying along y and each source a line along y, with the time step's error kept in the traces: far quicker than 3D, and unticked it goes back to 3D.">
+                <label class="name check-line"><input id="two-d" type="checkbox"> 2D (x–z plane)</label>
+              </div>
               <p id="grid-extent" class="hint"></p>
             </fieldset>
 
             <fieldset>
               <legend>Time</legend>
-              <label class="inline">Duration (s) <input type="number" min="0" step="any" data-path="time.duration"></label>
-              <div class="field">
-                Time step
-                <div class="segmented" role="radiogroup" aria-label="Time step">
-                  <label><input type="radio" name="dt-mode" value="courant"><span>Courant</span></label>
-                  <label><input type="radio" name="dt-mode" value="dt"><span>dt</span></label>
+              <div class="line" data-help="How long the simulated waves travel, in seconds, with no default: long enough for the arrivals you want to reach the receivers, as the steps and so the run's time grow with it.">
+                <label class="name" for="duration">Duration (s)</label>
+                <input id="duration" type="number" min="0" step="any" data-path="time.duration">
+              </div>
+              <div class="group" data-help="The time step as a fraction of the largest stable one (the default, which follows the grid and the fastest wave) or as a fixed time in seconds, to sample as other traces are sampled.">
+                <span class="name" id="dt-mode-name">Time step</span>
+                <div class="segmented words" role="radiogroup" aria-labelledby="dt-mode-name">
+                  <label><input type="radio" name="dt-mode" value="courant"><span>As a fraction</span></label>
+                  <label><input type="radio" name="dt-mode" value="dt"><span>In seconds</span></label>
                 </div>
               </div>
-              <label class="inline" id="courant-field">Fraction of the limit <input id="courant" type="number" min="0" max="1" step="0.05"></label>
-              <label class="inline" id="dt-field" hidden>dt (s) <input id="dt" type="number" min="0" step="any"></label>
+              <div class="line" id="courant-field" data-help="The time step as a fraction of the largest stable one (the Courant number, at most 1), empty for the default under it, 0.85, or 0.3 above order 4 with the time step's error kept in the traces: lower it only to see how much the time step matters.">
+                <label class="name" for="courant">Fraction of the stable step</label>
+                <input id="courant" type="number" min="0" max="1" step="0.05" aria-describedby="courant-default">
+                <p id="courant-default" class="hint"></p>
+              </div>
+              <div class="line" id="dt-field" hidden data-help="The time step in seconds; one longer than the largest stable step is refused (the Plan tab gives it as a share of that step), so fix it only to sample as other traces are sampled.">
+                <label class="name" for="dt">Time step (s)</label>
+                <input id="dt" type="number" min="0" step="any">
+              </div>
             </fieldset>
 
             <fieldset>
               <legend>Scheme</legend>
-              <label class="inline">Stencil order
-                <select data-path="scheme.order" data-type="int">
+              <div class="line" data-help="The order of the spatial derivatives, 2 to 16 (default 8): a higher order needs fewer nodes per wavelength (5 at order 4, 3.5 at order 8 with optimised coefficients) but does more work at each node.">
+                <label class="name" for="order">Stencil order</label>
+                <select id="order" data-path="scheme.order" data-type="int">
                   <option>2</option><option>4</option><option>6</option><option>8</option>
                   <option>10</option><option>12</option><option>14</option><option>16</option>
                 </select>
-              </label>
-              <label class="inline">Coefficients
-                <select data-path="scheme.coefficients">
+              </div>
+              <div class="line" data-help="How the derivatives' coefficients are chosen: optimised (the default), for the least error over every wavelength the run needs, or Taylor's, exact for the longest waves, which need more nodes per wavelength from order 8 up.">
+                <label class="name" for="coefficients">Coefficients</label>
+                <select id="coefficients" data-path="scheme.coefficients">
                   <option value="optimised">optimised</option>
                   <option value="taylor">Taylor</option>
                 </select>
-              </label>
-              <label class="check-line"><input type="checkbox" data-path="scheme.remove_time_dispersion"> Take leapfrog's time error out of the traces</label>
+              </div>
+              <div class="check" data-help="On by default: the sources are warped before the run and the traces after it, so the traces lose leapfrog's time error and a long time step costs no accuracy; off (stepping at 0.3 of the limit above order 4) suits a 2D run, whose traces never end, and keeps snapshots free of it too.">
+                <label class="name check-line"><input type="checkbox" data-path="scheme.remove_time_dispersion"> Take the time step's error out of the traces</label>
+              </div>
             </fieldset>
 
             <fieldset>
               <legend>Boundary and output</legend>
-              <label class="inline">Absorbing layers (nodes) <input type="number" min="0" step="1" data-path="boundary.pml_width" data-type="int"></label>
-              <label class="check-line"><input type="checkbox" data-path="boundary.free_surface"> Free surface at z = 0</label>
-              <label class="inline">Record every (steps) <input type="number" min="1" step="1" data-path="output.record_every" data-type="int"></label>
+              <div class="line" data-help="How many nodes thick the absorbing layers round the grid are, part of its nodes, on the top too without a free surface (default 20): thicker absorbs better, and under 8 they reflect noticeably.">
+                <label class="name" for="pml-width">Absorbing layers (nodes)</label>
+                <input id="pml-width" type="number" min="0" step="1" data-path="boundary.pml_width" data-type="int">
+              </div>
+              <div class="check" data-help="The top of the grid, z = 0, is a free surface like the ground's, along which surface waves travel (on by default); off, an absorbing layer takes its place, as for a region deep inside the earth.">
+                <label class="name check-line"><input type="checkbox" data-path="boundary.free_surface"> Free surface on top (z = 0)</label>
+              </div>
+              <!-- Shown with the free surface alone: config.rs's sponge damps the side layers "with a
+                   free surface", and the slope continues the fields mirrored above it. -->
+              <div class="line" id="sponge-field" data-help="Plain damping in the absorbing layers at the sides, along the free surface, as a fraction of theirs (default 0.2): where surface waves in soft rock with a high Poisson's ratio run into them, those layers can grow without bound, and this keeps them stable. It isn't perfectly matched: it is the whole of the side layers' extra reflection along the surface, and where a stiff layer traps surface waves along the sides for a whole record it sends part of them back (LOH.1's radial envelope misfit rose from 4% to 14%). So set it to 0 where vp/vs near the surface is ordinary; 0 turns it off.">
+                <label class="name" for="pml-sponge">Side layers' damping</label>
+                <input id="pml-sponge" type="number" min="0" step="any" data-path="boundary.pml_sponge">
+              </div>
+              <div class="check" id="slope-field" data-help="Sources and receivers near the free surface read the fields mirrored above it continued with their slope at the surface, estimated from six values below, rather than mirrored flat (off by default). The flat mirror's kink makes each end on the surface read a Rayleigh wave about 11% too strong per unit kh; with the slope about 2.5% is left, and Lamb's problem's misfit at 2.5 m falls from 3.3–3.8% to 1.3–2.3%. Off by default, as it reaches six nodes down (an interface there spoils it) and misreads steep waves near the top of the grid's band.">
+                <label class="name check-line"><input type="checkbox" data-path="boundary.surface_slope"> Continue the surface's fields with their slope</label>
+              </div>
+              <div class="line" data-help="How often the receivers record, in time steps (default 1, every step): record less often for smaller trace files, sampled more coarsely.">
+                <label class="name" for="record-every">Record every (steps)</label>
+                <input id="record-every" type="number" min="1" step="1" data-path="output.record_every" data-type="int">
+              </div>
+              <div class="group" data-help="The directory vibe-rations run writes a run's traces, snapshots and run.json into, and gradient and invert their results, relative to the directory it runs in (default out; empty for the default); a run with --remote fetches them there. A run server keeps its runs' results with the runs, and this page writes none. The Plan tab's Results in, when given, takes its place in the commands it writes.">
+                <label class="name" for="output-dir">Results in</label>
+                <input id="output-dir" spellcheck="false" autocomplete="off" placeholder="out" data-path="output.dir">
+              </div>
             </fieldset>
 
             <fieldset>
               <legend>Sources</legend>
-              <div class="row">
-                <select id="source-pick" aria-label="Source"></select>
-                <button id="source-copy" title="Add a copy of this source">Duplicate</button>
-                <button id="source-remove">Remove</button>
+              <div class="group" data-help="Which source the fields below edit: a run fires them all at once, and shots and an inversion one at a time; Duplicate adds a copy of this one, and Remove takes it out while another is left.">
+                <label class="name" for="source-pick">Source</label>
+                <div class="row">
+                  <select id="source-pick"></select>
+                  <button id="source-copy" title="Add a copy of this source">Duplicate</button>
+                  <button id="source-remove">Remove</button>
+                </div>
               </div>
-              <p id="source-mechanism" class="hint"></p>
-              <div class="trio">
-                <label>x (m) <input type="number" step="any" data-source="position" data-index="0"></label>
-                <label>y (m) <input type="number" step="any" data-source="position" data-index="1"></label>
-                <label>z (m) <input type="number" step="any" data-source="position" data-index="2"></label>
+              <p id="source-mechanism" class="hint warn" hidden></p>
+              <div class="group" role="group" aria-labelledby="position-name-source" data-help="Where the source is, in metres from the grid's first node, z downwards: anywhere on the grid, between nodes too, but out of the absorbing layers, which would damp its waves.">
+                <span class="name" id="position-name-source">Position (m)</span>
+                <div class="trio">
+                  <label>x <input type="number" step="any" data-source="position" data-index="0" aria-label="Source position x (m)"></label>
+                  <label>y <input type="number" step="any" data-source="position" data-index="1" aria-label="Source position y (m)"></label>
+                  <label>z, down <input type="number" step="any" data-source="position" data-index="2" aria-label="Source position z, down (m)"></label>
+                </div>
               </div>
-              <div class="pair">
-                <label>Wavelet
-                  <select data-source="wavelet.kind">
-                    <option value="ricker">Ricker</option>
-                    <option value="gaussian">Gaussian</option>
-                  </select>
-                </label>
-                <label>Frequency (Hz) <input type="number" min="0" step="any" data-source="wavelet.frequency"></label>
+              <div class="line" data-help="The source's signal in time, its moment rate or its force: a Ricker wavelet, a short wiggle that peaks at 1 at the frequency below, or a Gaussian pulse of unit area, each centred 1.2 periods after the start unless the configuration gives a delay; so it sets what the size below means.">
+                <label class="name" for="wavelet">Wavelet</label>
+                <select id="wavelet" data-source="wavelet.kind">
+                  <option value="ricker">Ricker</option>
+                  <option value="gaussian">Gaussian</option>
+                </select>
+              </div>
+              <div class="line" data-help="The wavelet's frequency, a Ricker wavelet's peak: the grid must sample waves up to 2.5 times it, so a higher one needs a finer spacing (Accuracy, above, follows it).">
+                <label class="name" for="frequency">Frequency (Hz)</label>
+                <input id="frequency" type="number" min="0" step="any" data-source="wavelet.frequency">
+              </div>
+              <!-- The mechanism, and the fields of the one chosen (form.js's showMechanism):
+                   each size's name gives its unit, which follows the wavelet and 2D
+                   (config.rs's SourceConfig). -->
+              <div class="line wide" data-help="How the source pushes: an explosion, the same every way; a force, one way; a double couple, a fault slipping; or a moment tensor's six values, which can say an explosion, a fault and more. A source has exactly one. Another chosen takes its place with the same size, as the same source where it can say it (an explosion or a fault as its moment tensor), else as a force down or a vertical strike-slip fault along x.">
+                <label class="name" for="mechanism">Mechanism</label>
+                <select id="mechanism">
+                  <option value="explosion">Explosion</option>
+                  <option value="force">Force</option>
+                  <option value="double_couple">Double couple</option>
+                  <option value="moment">Moment tensor</option>
+                </select>
+              </div>
+              <div class="line" id="explosion-field" data-mechanism="explosion" data-help="The explosion's size, its moment tensor's three equal diagonal values: with a Ricker wavelet, which peaks at 1, the peak moment rate; with a Gaussian, of unit area, the final moment; in 2D, per metre of the line source along y.">
+                <label class="name" for="explosion" data-size="moment">Peak moment rate (N·m/s)</label>
+                <input id="explosion" type="number" step="any" data-source="explosion" data-big>
+              </div>
+              <div class="group" id="force-field" data-mechanism="force" role="group" aria-labelledby="force-name" data-help="The force along x, y and z (down): with a Ricker wavelet, which peaks at 1, its peak in each; with a Gaussian, of unit area, the impulse; in 2D, per metre of the line source along y, where a force along y drives SH waves (vy) alone.">
+                <span class="name" id="force-name" data-size="force">Peak force (N)</span>
+                <div class="trio">
+                  <label>x <input type="number" step="any" data-source="force" data-index="0" data-big data-label="Force x"></label>
+                  <label>y <input type="number" step="any" data-source="force" data-index="1" data-big data-label="Force y"></label>
+                  <label>z, down <input type="number" step="any" data-source="force" data-index="2" data-big data-label="Force z, down"></label>
+                </div>
+              </div>
+              <div class="group" id="fault-field" data-mechanism="double_couple" role="group" aria-labelledby="fault-name" data-help="The fault, as Aki and Richards give it with x north, y east and z down: its strike, from x towards y; its dip, down from the horizontal; and its rake, the slip's direction in the fault's plane from the strike; in degrees.">
+                <span class="name" id="fault-name">Fault (degrees)</span>
+                <div class="trio">
+                  <label>strike <input type="number" step="any" data-source="double_couple.strike" aria-label="Fault strike (degrees)"></label>
+                  <label>dip <input type="number" step="any" data-source="double_couple.dip" aria-label="Fault dip (degrees)"></label>
+                  <label>rake <input type="number" step="any" data-source="double_couple.rake" aria-label="Fault rake (degrees)"></label>
+                </div>
+              </div>
+              <div class="line" id="m0-field" data-mechanism="double_couple" data-help="The fault's size, its scalar moment M0: with a Ricker wavelet, which peaks at 1, the peak moment rate; with a Gaussian, of unit area, the final moment; in 2D, per metre of the line source along y.">
+                <label class="name" for="m0" data-size="moment" data-prefix="M0, ">M0, peak moment rate (N·m/s)</label>
+                <input id="m0" type="number" step="any" data-source="double_couple.m0" data-big>
+              </div>
+              <div class="group" id="moment-field" data-mechanism="moment" role="group" aria-labelledby="moment-name" data-help="The moment tensor's six values, xy standing for yx too, and so on: with a Ricker wavelet, which peaks at 1, peak moment rates; with a Gaussian, of unit area, final moments; in 2D, per metre of the line source along y. Those the configuration leaves out are 0.">
+                <span class="name" id="moment-name" data-size="tensor">Moment tensor (N·m/s)</span>
+                <div class="trio tensor">
+                  <label>xx <input type="number" step="any" data-source="moment.xx" data-big data-label="Moment tensor xx"></label>
+                  <label>yy <input type="number" step="any" data-source="moment.yy" data-big data-label="Moment tensor yy"></label>
+                  <label>zz <input type="number" step="any" data-source="moment.zz" data-big data-label="Moment tensor zz"></label>
+                  <label>xy <input type="number" step="any" data-source="moment.xy" data-big data-label="Moment tensor xy"></label>
+                  <label>xz <input type="number" step="any" data-source="moment.xz" data-big data-label="Moment tensor xz"></label>
+                  <label>yz <input type="number" step="any" data-source="moment.yz" data-big data-label="Moment tensor yz"></label>
+                </div>
               </div>
             </fieldset>
 
-            <fieldset>
+            <fieldset id="receiver-fields">
               <legend>Receivers</legend>
-              <div class="checks" id="components">
-                <label><input type="checkbox" value="vx"> vx</label>
-                <label><input type="checkbox" value="vy"> vy</label>
-                <label><input type="checkbox" value="vz"> vz</label>
-                <label><input type="checkbox" value="p"> p</label>
+              <div class="group" role="group" aria-labelledby="components-name" data-help="What every receiver records, velocity along x, y or z or the pressure p (default vx, vy and vz).">
+                <span class="name" id="components-name">Recorded</span>
+                <div class="checks" id="components">
+                  <label><input type="checkbox" value="vx"> vx</label>
+                  <label><input type="checkbox" value="vy"> vy</label>
+                  <label><input type="checkbox" value="vz"> vz</label>
+                  <label><input type="checkbox" value="p"> p</label>
+                </div>
+              </div>
+              <!-- Where the receivers are (form.js's fillRows): a card each in the sidebar. -->
+              <div class="group" id="lines-field" data-help="Lines of receivers, each its count of them evenly spaced from its first (from) to its last (to), both included, in metres from the grid's first node, z down: anywhere on the grid, between nodes too, but one whose interpolation reaches into the absorbing layers reads damped values. Add a line puts one along x on the surface (without a free surface, on the first node under the layer at the top), one receiver per node between the side layers. The last line or point stays: a run without receivers records no traces.">
+                <span class="name" id="lines-name">Lines</span>
+                <table class="rows" id="receiver-lines" aria-labelledby="lines-name">
+                  <thead><tr><th>from x</th><th>from y</th><th>from z</th><th>to x</th><th>to y</th><th>to z</th><th>count</th><th><span class="unseen">Remove</span></th></tr></thead>
+                  <tbody></tbody>
+                </table>
+                <button id="line-add">Add a line</button>
+              </div>
+              <div class="group" id="points-field" data-help="Receivers one at a time, each where it is in metres from the grid's first node, z down. Add a point puts one above the middle of the grid on the surface (without a free surface, on the first node under the layer at the top).">
+                <span class="name" id="points-name">Points</span>
+                <table class="rows" id="receiver-points" aria-labelledby="points-name">
+                  <thead><tr><th>x</th><th>y</th><th>z</th><th><span class="unseen">Remove</span></th></tr></thead>
+                  <tbody></tbody>
+                </table>
+                <button id="point-add">Add a point</button>
               </div>
               <p id="receiver-count" class="hint"></p>
             </fieldset>
 
+            <fieldset id="snapshot-fields">
+              <legend>Snapshots</legend>
+              <!-- A card each (form.js's fillSnapshots, from the template below). -->
+              <div class="group" id="snapshots-field" data-help="What a run writes of the wavefield as it goes, run by vibe-rations run or on a run server (the browser shows it live and writes none, but opens an example on its first snapshot's field and plane): one field, vx, vy, vz or the pressure p, on a plane at the node nearest a distance along its normal (x–y at a depth z, x–z at a y, y–z at an x) or the whole volume, every interval seconds, as PNG pictures, .npy arrays or both, a volume as .npy alone. A PNG's colour scale ends at its clip, in the field's units; empty, at each snapshot's own 99.5th percentile of its magnitudes. Add a snapshot puts a vz section on the x–z plane through the first source, ten over the run.">
+                <span class="name" id="snapshots-name">Snapshots of the wavefield</span>
+                <div id="snapshots"></div>
+                <button id="snapshot-add">Add a snapshot</button>
+              </div>
+              <template id="snapshot-card">
+                <div class="snapshot" role="group">
+                  <div class="snapshot-head"><span class="snapshot-name"></span><button type="button" class="snapshot-remove">×</button></div>
+                  <div class="grid2">
+                    <label><span>field</span>
+                      <select data-key="field">
+                        <option value="vx">vx</option>
+                        <option value="vy">vy</option>
+                        <option value="vz">vz</option>
+                        <option value="p">p</option>
+                      </select>
+                    </label>
+                    <label><span>plane</span>
+                      <select data-key="plane">
+                        <option value="xy">x–y</option>
+                        <option value="xz">x–z</option>
+                        <option value="yz">y–z</option>
+                        <option value="volume">volume</option>
+                      </select>
+                    </label>
+                    <label class="snapshot-at"><span>at</span><input type="number" step="any" data-key="at"></label>
+                    <label><span>interval (s)</span><input type="number" min="0" step="any" data-key="interval"></label>
+                    <label><span>clip</span><input type="number" min="0" step="any" data-key="clip" placeholder="its own"></label>
+                  </div>
+                  <div class="checks">
+                    <label><input type="checkbox" value="png"> <span>PNG</span></label>
+                    <label><input type="checkbox" value="npy"> <span>.npy</span></label>
+                  </div>
+                </div>
+              </template>
+            </fieldset>
+
             <fieldset id="model-fields">
               <legend>Model</legend>
-              <table class="rows" id="layers">
-                <thead><tr><th>top (m)</th><th>vp</th><th>vs</th><th>ρ</th><th></th></tr></thead>
-                <tbody></tbody>
-              </table>
-              <button id="layer-add">Add a layer</button>
-              <table class="rows" id="spheres">
-                <thead><tr><th>x</th><th>y</th><th>z</th><th>r</th><th>vp</th><th>vs</th><th>ρ</th><th></th></tr></thead>
-                <tbody></tbody>
-              </table>
-              <button id="sphere-add">Add a sphere</button>
+              <div class="group" id="layers-field" data-help="Horizontal layers from the top down, each from its top (a depth, the first's at 0 or above) to the next one's, with its P and S speeds, its density and its quality factors qp and qs, which make it attenuate (empty: nothing lost that way), its speeds then those at the frequency under Attenuation. Without qs shear loses nothing; without qp the bulk modulus loses nothing, so P waves lose only what their shear part does, as at qp = 3/4 (vp/vs)² qs, which an empty qp shows and a qp may not pass. A quality factor is 5 or more. Gradients and inversions, the FWI tab's too, take a model that attenuates, its quality factors held while vp, vs and ρ change; they replay checkpoints, as a step that loses can't be taken back. Add a layer puts a faster one halfway from the last one's top to the bottom, with the last one's quality factors.">
+                <span class="name" id="layers-name">Layers</span>
+                <table class="rows" id="layers" aria-labelledby="layers-name">
+                  <thead><tr><th>top (m)</th><th>vp (m/s)</th><th>vs (m/s)</th><th>ρ (kg/m³)</th><th>qp</th><th>qs</th><th><span class="unseen">Remove</span></th></tr></thead>
+                  <tbody></tbody>
+                </table>
+                <button id="layer-add">Add a layer</button>
+              </div>
+              <div class="line wide" id="interfaces-field" data-help="How the layers' interfaces meet the nodes. Band-limited (the default): each interface's step is smoothed by a sinc tapered over four nodes either side, applied to density and to the compliances 1/(ρvp²) and 1/(ρvs²), so an interface acts where it lies, between nodes too; its overshoot makes a few nodes beside it faster than either layer, which shortens the time step by up to about 8%, and one of high contrast, as water on rock, is averaged over the cell instead. At the nodes: each node takes the layer it lies in, so an interface acts midway between the nodes either side of it, up to half a node off, a first-order error in a reflection's timing; on LOH.1 it cost 11 times the phase misfit. Spheres are sampled at the nodes either way.">
+                <label class="name" for="interfaces">Interfaces</label>
+                <select id="interfaces" data-path="model.interfaces">
+                  <option value="band-limited">Band-limited</option>
+                  <option value="nodes">At the nodes</option>
+                </select>
+              </div>
+              <div class="group" id="spheres-field" data-help="Balls of other rock over the layers (discs in the x–z plane in 2D), each its centre and radius with its P and S speeds, its density and its quality factors, as a layer's (empty: nothing lost that way); Add a sphere puts one in the middle of the grid, a tenth faster than the rock there, with that rock's quality factors.">
+                <span class="name" id="spheres-name">Spheres</span>
+                <table class="rows" id="spheres" aria-labelledby="spheres-name">
+                  <thead><tr><th>x</th><th>y</th><th>z</th><th>radius</th><th>vp</th><th>vs</th><th>ρ</th><th>qp</th><th>qs</th><th><span class="unseen">Remove</span></th></tr></thead>
+                  <tbody></tbody>
+                </table>
+                <button id="sphere-add">Add a sphere</button>
+              </div>
               <p id="model-files" class="hint" hidden>The model comes from files, which the page can't edit.</p>
+            </fieldset>
+
+            <!-- Shown where the model attenuates alone (form.js's fill): a model without qp
+                 or qs ignores [attenuation] (config.rs). -->
+            <fieldset id="attenuation-fields" hidden>
+              <legend>Attenuation</legend>
+              <div class="line" data-help="How many relaxation mechanisms at every node hold Q nearly constant over the band below, 1 to 5 (default 3): three keep it within 5% over two decades of frequency and 2.4% over one, and each costs six arrays the size of the grid, so three take about twice an elastic run's memory and up to twice its time. Too many for the band are refused: their frequencies would be closer than about 3.2 times apart, and one would amplify the waves.">
+                <label class="name" for="mechanisms">Relaxation mechanisms</label>
+                <select id="mechanisms" data-path="attenuation.mechanisms" data-type="int">
+                  <option>1</option><option>2</option><option>3</option><option>4</option><option>5</option>
+                </select>
+              </div>
+              <div class="group" id="band-field" role="group" aria-labelledby="band-name" data-help="The frequencies Q is held nearly constant between, both or neither (empty: the two decades up to the sources' highest frequency, 2.5 times a wavelet's frequency, as said below). The mechanisms' frequencies are spread over it, its ends included, so a wider band holds Q less closely with as many, and one too narrow for them is refused: its ends must be about 10 times apart for three, 105 for five. LOH.3 holds Q over 0.15–15 Hz, as SW4 runs the test.">
+                <span class="name" id="band-name">Band of constant Q (Hz)</span>
+                <div class="grid2">
+                  <label>from <input type="number" min="0" step="any" data-band="0" aria-label="Band of constant Q from (Hz)" aria-describedby="attenuation-default"></label>
+                  <label>to <input type="number" min="0" step="any" data-band="1" aria-label="Band of constant Q to (Hz)" aria-describedby="attenuation-default"></label>
+                </div>
+              </div>
+              <div class="line" data-help="The frequency the layers' and spheres' vp and vs are those of: where waves attenuate, lower frequencies run slower and higher ones faster, so a model's speeds belong to a frequency (empty: the sources' dominant frequency, as said below). The time step follows the fastest, a few percent faster than vp, so a run that attenuates steps a little shorter than the same model without. LOH.3's speeds are those at 2.5 Hz.">
+                <label class="name" for="reference-frequency">Speeds given at (Hz)</label>
+                <input id="reference-frequency" type="number" min="0" step="any" data-path="attenuation.reference_frequency" data-optional aria-describedby="attenuation-default">
+              </div>
+              <p id="attenuation-default" class="hint"></p>
             </fieldset>
           </section>
 
           <section>
             <h2>Configuration (TOML)</h2>
-            <textarea id="editor" spellcheck="false" autocomplete="off" aria-label="Configuration"></textarea>
-            <a class="hint" href="https://github.com/vehagn/vibe-rations/tree/main/examples" target="_blank" rel="noopener">Annotated examples</a>
+            <textarea id="editor" spellcheck="false" autocomplete="off" aria-label="Configuration" aria-describedby="editor-error"></textarea>
+            <!-- Why the configuration doesn't read, and where (editor.js, settings.rs's
+                 config_error): written once typing rests, heard as a polite status, and the
+                 caret left alone; Show selects the place. Empty while the text reads. -->
+            <div class="editor-error">
+              <p id="editor-error" role="status"></p>
+              <button id="editor-show" type="button" title="Select the place in the configuration" hidden>Show</button>
+            </div>
+            <!-- A link that opens the configuration as it is (editor.js, share.js): in the page's
+                 address, compressed, and copied; where the clipboard can't take it, shown in
+                 #share-text, selected. -->
+            <div class="share">
+              <button id="share-link" type="button" title="Put this configuration in the page's address, and copy that link">Copy link</button>
+              <a class="hint" href="https://github.com/vehagn/vibe-rations/tree/main/examples" target="_blank" rel="noopener">Annotated examples</a>
+            </div>
+            <p id="share-said" class="hint" role="status"></p>
+            <textarea id="share-text" class="script-text" rows="3" readonly hidden aria-label="The link to this configuration"></textarea>
           </section>
         </div>
 
@@ -342,49 +562,159 @@
             </div>
             <p class="hint">
               L-BFGS on synthetic data, each source a shot: the configuration's model is where it
-              starts, and the true model below makes the observed traces.
+              starts, and the true model below makes the observed traces. Each
+              <span class="help-mark" aria-hidden="true">i</span><span class="unseen">About</span> button says what its field does.
             </p>
-            <div class="field">
-              Invert for
-              <div class="checks" id="fwi-parameters">
-                <label><input type="checkbox" value="vp"> vp</label>
-                <label><input type="checkbox" value="vs"> vs</label>
-                <label><input type="checkbox" value="rho"> ρ</label>
+            <!-- Why an edit made here was refused (form.js's refuse), as the Settings tab's
+                 line says it there. -->
+            <p id="fwi-error" class="hint warn" hidden></p>
+            <!-- [inversion]'s fields (form.js), each named in words with its help (help.js):
+                 what it does, its default and when to change it, from config.rs's doc comments,
+                 the README and AGENTS.md's notes. The rarer ones are folded away. -->
+            <div id="fwi-fields">
+              <div class="group" role="group" aria-labelledby="fwi-parameters-name" data-help="What the inversion updates, vp and vs by default, at every node it may change (Where the model may change, below); the rest stays as the starting model, the configuration's, has it. One at least.">
+                <span class="name" id="fwi-parameters-name">Invert for</span>
+                <div class="checks" id="fwi-parameters">
+                  <label><input type="checkbox" value="vp"> vp</label>
+                  <label><input type="checkbox" value="vs"> vs</label>
+                  <label><input type="checkbox" value="rho"> ρ</label>
+                </div>
               </div>
-            </div>
-            <div class="grid2">
-              <label>Iterations <input type="number" min="0" step="1" data-inversion="iterations" data-type="int"></label>
-              <label>L-BFGS pairs <input type="number" min="0" step="1" data-inversion="memory" data-type="int"></label>
-              <label>First step <input type="number" min="0" step="any" data-inversion="initial_step" title="The largest change in the first iteration, as a fraction of the starting value"></label>
-              <label>Largest step <input type="number" min="0" step="any" data-inversion="max_step" title="The largest change in any iteration, as a fraction"></label>
-              <label>Fixed above (m) <input type="number" min="0" step="any" data-inversion="fixed_above" placeholder="none"></label>
-              <label>Water level <input type="number" min="0" step="any" data-inversion="water_level"></label>
-              <label>Misfit
-                <select data-inversion="misfit" title="What the misfit compares: the traces sample by sample (L2), each trace's cross-correlation time shift, or the time–frequency phase. [[inversion.stage]] tables in the TOML continue in frequency, each stage with its own misfit.">
+              <div class="line wide" data-help="What the misfit compares: the traces sample by sample (L2, the default); each trace's cross-correlation time shift (Luo and Schuster 1991); their phases in a time–frequency transform (Fichtner et al. 2008); their envelopes, sample by sample (Bozdağ et al. 2011; Wu et al. 2014); the quadratic Wasserstein distance between each trace's positive parts, and between its negative parts, each scaled to unit mass: optimal transport along time (Engquist and Froese 2014); or a matching filter (adaptive waveform inversion, Warner and Guasch 2016): each trace's Wiener filter that matches the synthetic trace to the observed one, its energy weighted by lag squared, its longest lag max_shift in the TOML, a quarter of the record by default. The last three are remedies for cycle skipping: for a Ricker wavelet delayed by up to two periods the Wasserstein and matching-filter misfits rise all the way, where L2's turns over a period off, and an envelope widens L2's basin by the wavelet's length only; on the long-offset Marmousi2 survey none of them beat L2. The envelopes weigh the traces as L2 does, the others every trace alike, whatever its amplitude, and all but L2 leave out those quieter than 10⁻⁴ of the loudest of their kind, which would measure noise. Each is an exact function of the samples, so the gradient stays exact. [[inversion.stage]]s in the TOML without a misfit of their own use this one.">
+                <label class="name" for="fwi-misfit">Misfit</label>
+                <select id="fwi-misfit" data-inversion="misfit">
                   <option value="l2">L2 waveform</option>
                   <option value="traveltime">Time shifts</option>
                   <option value="phase">Phase</option>
+                  <option value="envelope">Envelope</option>
+                  <option value="wasserstein">Wasserstein</option>
+                  <option value="awi">Matching filter</option>
                 </select>
-              </label>
-            </div>
-            <label class="check-line"><input type="checkbox" data-inversion="balance"> Weigh each component and shot alike</label>
-            <label class="check-line"><input type="checkbox" data-inversion="precondition"> Divide by the illumination</label>
-            <details>
-              <summary>Bounds (empty: from the starting model)</summary>
-              <div class="grid2 bounds">
-                <label>vp from <input type="number" step="any" data-range="vp_range" data-index="0"></label>
-                <label>to <input type="number" step="any" data-range="vp_range" data-index="1"></label>
-                <label>vs from <input type="number" step="any" data-range="vs_range" data-index="0"></label>
-                <label>to <input type="number" step="any" data-range="vs_range" data-index="1"></label>
-                <label>ρ from <input type="number" step="any" data-range="rho_range" data-index="0"></label>
-                <label>to <input type="number" step="any" data-range="rho_range" data-index="1"></label>
               </div>
-            </details>
-            <details open>
-              <summary>True model (TOML)</summary>
-              <textarea id="truth" class="short" spellcheck="false" autocomplete="off" aria-label="True model"></textarea>
-              <button id="truth-reset" title="The configuration's model with a faster sphere in the middle">The start with a sphere</button>
-            </details>
+              <div class="line" id="fwi-iterations-field" data-help="How many L-BFGS iterations the inversion takes (default 10), each trying steps by forward runs of every shot until the misfit falls, then taking the gradient there. With stages, below, each gives its own, and this field steps aside.">
+                <label class="name" for="fwi-iterations">Iterations</label>
+                <input id="fwi-iterations" type="number" min="0" step="1" data-inversion="iterations" data-type="int">
+              </div>
+              <!-- [[inversion.stage]]s, a card each (form.js's fillStages); a stage is put in
+                   first, as frequency continuation goes from low to high (settings::edit's
+                   insert). -->
+              <div class="group" id="fwi-stages-field" role="group" aria-labelledby="fwi-stages-name" data-help="Frequency continuation (Bunks et al. 1995): the stages run in turn, each on the observed and synthetic traces low-pass filtered alike below its corner, where the filter's amplitude halves (empty: the traces as recorded; a zero-phase Butterworth of filter_order, 4, in the TOML), with its own iterations, and its own misfit or the one above, L-BFGS starting afresh at each. Lowest first: L2 cycle-skips once the start is half a period off, and a low frequency's period is long. Add a lower stage puts one first, below half the first stage's corner, or half the sources' dominant frequency before the traces as recorded, with as many iterations; added to none, it makes two, the second the traces as recorded, each with the iterations above. Mutes, a stage's ([[inversion.stage.mute]]) or the inversion's ([[inversion.mute]]), stay in the TOML as it has them: edit them there; a stage's go with it.">
+                <span class="name" id="fwi-stages-name">Stages</span>
+                <div id="fwi-stages"></div>
+                <p id="fwi-stages-total" class="hint"></p>
+                <button id="fwi-stage-add" type="button">Add a lower stage</button>
+              </div>
+              <template id="fwi-stage-card">
+                <div class="stage" role="group">
+                  <div class="stage-head"><span class="stage-name"></span><button type="button" class="stage-remove">×</button></div>
+                  <div class="grid2">
+                    <label><span>below (Hz)</span><input type="number" min="0" step="any" data-stage="max_frequency" placeholder="as recorded"></label>
+                    <label><span>iterations</span><input type="number" min="0" step="1" data-stage="iterations"></label>
+                    <label class="across"><span>misfit</span>
+                      <select data-stage="misfit">
+                        <option value="">As above</option>
+                        <option value="l2">L2 waveform</option>
+                        <option value="traveltime">Time shifts</option>
+                        <option value="phase">Phase</option>
+                        <option value="envelope">Envelope</option>
+                        <option value="wasserstein">Wasserstein</option>
+                        <option value="awi">Matching filter</option>
+                      </select>
+                    </label>
+                  </div>
+                  <p class="hint stage-mutes" hidden></p>
+                </div>
+              </template>
+              <details>
+                <summary>Steps</summary>
+                <div class="line" data-help="How many of its latest steps L-BFGS remembers, each a model change with the gradient's change over it, to shape the next step by the curvature they show (default 5). A stage's start forgets them, as they describe the misfit before.">
+                  <label class="name" for="fwi-pairs">Steps remembered</label>
+                  <input id="fwi-pairs" type="number" min="0" step="1" data-inversion="memory" data-type="int">
+                </div>
+                <div class="line" data-help="No value changes by more than this fraction of its starting value in the first iteration (default 0.02, 2%), nor where L-BFGS starts afresh, as at a stage's start: the scale it starts from, with no steps remembered to take one from.">
+                  <label class="name" for="fwi-first-step">First step's largest change</label>
+                  <input id="fwi-first-step" type="number" min="0" step="any" data-inversion="initial_step">
+                </div>
+                <div class="line" data-help="No value changes by more than this fraction of its starting value in any iteration (default 0.1, 10%), which must be at least the first step's.">
+                  <label class="name" for="fwi-max-step">Any step's largest change</label>
+                  <input id="fwi-max-step" type="number" min="0" step="any" data-inversion="max_step">
+                </div>
+                <!-- [inversion.scale]: a factor emptied goes from the TOML, and the table with
+                     the last that isn't 1 (form.js's editScale). -->
+                <div class="group" role="group" aria-labelledby="fwi-scale-name" data-help="A factor on each inverted parameter's share of the steps, positive, 1 by default: a change of variables, so only their ratios matter, and one factor on every inverted parameter, or on the only one, changes nothing (the steps' largest changes, above, limit those). A smaller ρ, 0.3 say, where density takes up what the velocities should explain, trades density's recovery for less cross-talk. A parameter not inverted for keeps its factor unused.">
+                  <span class="name" id="fwi-scale-name">Step factors</span>
+                  <div class="trio">
+                    <label>vp <input type="number" min="0" step="any" data-scale="vp" placeholder="1" aria-label="vp step factor"></label>
+                    <label>vs <input type="number" min="0" step="any" data-scale="vs" placeholder="1" aria-label="vs step factor"></label>
+                    <label>ρ <input type="number" min="0" step="any" data-scale="rho" placeholder="1" aria-label="ρ step factor"></label>
+                  </div>
+                </div>
+              </details>
+              <details>
+                <summary>Weights and illumination</summary>
+                <div class="check" data-help="Weigh each component of each shot by 1/(its observed energy), so pressure and velocity, and loud and quiet shots, count alike (on by default).">
+                  <label class="name check-line"><input id="fwi-balance" type="checkbox" data-inversion="balance"> Weigh each component and shot alike</label>
+                </div>
+                <div class="check" data-help="Divide the gradient by the forward wavefield's energy at each node, the sources' side of a pseudo-Hessian, so that nodes the waves barely reach aren't starved and the sources' surroundings don't take every update (on by default).">
+                  <label class="name check-line"><input id="fwi-precondition" type="checkbox" data-inversion="precondition"> Divide the gradient by the illumination</label>
+                </div>
+                <!-- Shown with the illumination divided by alone, as Inversion::new takes the
+                     water level only then. -->
+                <div class="line" id="fwi-water-level-field" data-help="Added to every node's illumination before the gradient is divided by it, as a fraction of the largest (default 0.001), so the division can't blow up where the waves barely reach: the water level.">
+                  <label class="name" for="fwi-water-level">Illumination floor</label>
+                  <input id="fwi-water-level" type="number" min="0" step="any" data-inversion="water_level">
+                </div>
+                <!-- Shown with the illumination divided by too: the receivers' side multiplies
+                     it, and Inversion::illuminate_from_receivers does nothing without it. -->
+                <div class="line" id="fwi-receiver-runs-field" data-help="Divide by the receivers' side of the illumination too: the energy at each node of waves sent out from every receiver at once with random signs (Krebs et al. 2009), averaged over this many runs at each stage's start, each a forward run, as the approximate Hessian's diagonal has both sides (Plessix and Mulder 2004). 0, the default, for the sources' side alone. With the top held fixed it changed little; with nothing fixed it helped. Not with hessian_probes in the TOML, whose diagonal holds the receivers' side already.">
+                  <label class="name" for="fwi-receiver-runs">Runs from the receivers</label>
+                  <input id="fwi-receiver-runs" type="number" min="0" step="1" data-inversion="receiver_runs" data-type="int">
+                </div>
+              </details>
+              <details>
+                <summary>Where the model may change</summary>
+                <div class="line" data-help="The model stays as it starts above this depth (empty: nowhere): a known water layer, say, or the top where the sources and receivers sit and the gradient is largest and least reliable, as sphere-inversion holds its top 60 m.">
+                  <label class="name" for="fwi-fixed-above">Held fixed above (m)</label>
+                  <input id="fwi-fixed-above" type="number" min="0" step="any" data-inversion="fixed_above" data-optional placeholder="none">
+                </div>
+                <div class="line" data-help="The model stays as it starts at and below this depth (empty: nowhere): an inversion of the shallow part alone, as layer stripping starts, so that what the data say about it can't be put deeper. It must lie below the depth held fixed above, or nothing is free.">
+                  <label class="name" for="fwi-fixed-below">Held fixed below (m)</label>
+                  <input id="fwi-fixed-below" type="number" min="0" step="any" data-inversion="fixed_below" data-optional placeholder="none">
+                </div>
+                <div class="group" role="group" aria-labelledby="fwi-bounds-name" data-help="The least and the most each inverted value may become, both ends or neither (empty: half the starting model's smallest, the smallest not zero for vs, and twice its largest, and vp no faster than the time step allows); vs stays below vp/√2 too, or vp above √2 vs where vs isn't inverted. The starting model must lie within them.">
+                  <span class="name" id="fwi-bounds-name">Bounds</span>
+                  <div class="grid2 bounds">
+                    <label>vp from <input type="number" step="any" data-range="vp_range" data-index="0" aria-label="vp from (m/s)"></label>
+                    <label>to <input type="number" step="any" data-range="vp_range" data-index="1" aria-label="vp to (m/s)"></label>
+                    <label>vs from <input type="number" step="any" data-range="vs_range" data-index="0" aria-label="vs from (m/s)"></label>
+                    <label>to <input type="number" step="any" data-range="vs_range" data-index="1" aria-label="vs to (m/s)"></label>
+                    <label>ρ from <input type="number" step="any" data-range="rho_range" data-index="0" aria-label="ρ from (kg/m³)"></label>
+                    <label>to <input type="number" step="any" data-range="rho_range" data-index="1" aria-label="ρ to (kg/m³)"></label>
+                  </div>
+                </div>
+              </details>
+              <details>
+                <summary>Gradient runs</summary>
+                <!-- Left out (""), reconstruct is InversionConfig::reconstructs(alone): the hint
+                     says what that is where, as the page's inversions run alone on a CPU
+                     (InversionView's Compute::Cpu, in the browser and on a run server); where
+                     the model attenuates, form.js's sayByMachine says it replays instead. -->
+                <div class="line wide" data-help="How each gradient run gets each shot's forward wavefield back: rebuilt backwards from the band kept around the absorbing layers, as gradient --reconstruct does, exact up to single-precision round-off, or replayed from checkpoints, bit for bit. On Marmousi2's central part, rebuilt, five iterations reached the checkpointed model to about 10⁻⁵ of the update in 45% less memory and about 16% more time. Rebuilt or replayed, it holds for every worker alike, a GPU's rebuild being the CPU's bit for bit. A model that attenuates is always replayed, since a step that loses can't be taken back: Rebuilt is refused.">
+                  <label class="name" for="fwi-reconstruct">Forward wavefields</label>
+                  <select id="fwi-reconstruct" data-inversion="reconstruct" data-optional aria-describedby="fwi-reconstruct-default">
+                    <option value="">By machine</option>
+                    <option value="true">Rebuilt</option>
+                    <option value="false">Replayed</option>
+                  </select>
+                  <p id="fwi-reconstruct-default" class="hint">By machine: rebuilt where the inversion runs alone on a CPU, as this page's do; replayed from checkpoints on a GPU or with its shots spread over workers (<span class="nowrap">invert --gpu</span>, <span class="nowrap">--cpu</span>, <span class="nowrap">--worker</span>).</p>
+                </div>
+              </details>
+            </div>
+            <div class="group" data-help="The model whose traces are the observed data: a [model] section in TOML, its [[model.layer]]s and [[model.sphere]]s, on the start's grid and with its sources and receivers. The start with a sphere puts back the configuration's model with a sphere a tenth faster than the rock there, a layer or one of its spheres, and losing as it does (its qp and qs, which an inversion holds), below the deepest source where there is room, in the part the inversion may change.">
+              <label class="name" for="truth">True model (TOML)</label>
+              <textarea id="truth" class="short" spellcheck="false" autocomplete="off"></textarea>
+              <button id="truth-reset" title="The configuration's model with a sphere a tenth faster than the rock there, losing as it does, below the sources">The start with a sphere</button>
+            </div>
             <details id="fwi-memory" class="memory" hidden>
               <summary id="fwi-memory-total"></summary>
               <dl id="fwi-memory-parts" class="info"></dl>

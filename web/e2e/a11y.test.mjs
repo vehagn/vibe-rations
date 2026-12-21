@@ -32,25 +32,13 @@ const withPage = (name, options, check) => lib.withPage(browser, server.url, nam
 /// The roles a visitor acts on or looks at, which need a name.
 const NAMED = /^(\s*)- (button|textbox|checkbox|combobox|slider|spinbutton|radio|tab|switch|img|link|listbox|searchbox)(?=$|:| \[)/;
 
-/// The lines of the page's accessibility snapshot for things that need a name and have none.
-/// The rows of the Settings tab's tables (layers, spheres) are left out: naming their inputs
-/// and remove buttons is the form's half of M7 (form.js).
-async function unnamed(page) {
-  const lines = (await page.locator("body").ariaSnapshot()).split("\n");
-  const out = [];
-  let table = null; // the indentation of the table being skipped
-  for (const line of lines) {
-    const indent = line.search(/\S/);
-    if (table !== null && indent > table) continue;
-    table = null;
-    if (/^\s*- table\b/.test(line)) {
-      table = indent;
-      continue;
-    }
-    if (NAMED.test(line)) out.push(line.trim());
-  }
-  return out;
-}
+/// The lines of the page's accessibility snapshot for things that need a name and have none,
+/// the Settings tab's tables' rows too (form.test.mjs checks what they are named).
+const unnamed = async (page) =>
+  (await page.locator("body").ariaSnapshot())
+    .split("\n")
+    .filter((line) => NAMED.test(line))
+    .map((line) => line.trim());
 
 test("every control and picture has a name, on every tab and in 3D", SLOW, () =>
   withPage("named", { query: "?example=sphere-inversion" }, async (page) => {
