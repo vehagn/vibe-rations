@@ -9107,9 +9107,10 @@ quality factors, on the CPU and on a device with the CPU's bits, and the refusal
 words are gone. A model or a change that holds $Q$ keeps every bit it had. Checks of a
 change of $1/Q$ take the better of the plain and the extrapolated differences, as the
 data owe so little to $1/Q_p$ that round-off sets the error. Against theory the products
-for $Q$ are as close as the speeds' wherever $1/Q_s$ takes part. Not done: rows and
-columns for $Q$ in the Hessian's block between nodes (`hessian_block`, in ρ, λ and μ), a
-card's run of the new kernels, and what a product for $Q$ costs.
+for $Q$ are as close as the speeds' wherever $1/Q_s$ takes part. Not done: a card's run
+of the new kernels, and what a product for $Q$ costs. Rows and columns for $Q$ in the
+Hessian's block between nodes (`hessian_block`, in ρ, λ and μ) came next (the entry
+below).
 
 **Reproduce.** `cargo test --release --test physics media_that_attenuate` (the Born run's
 and the products' checks; `verification/identities` records `born_for_q`,
@@ -9120,6 +9121,115 @@ Newton), and `--lib cuda::tests::the_hessian` (the kernels on the host; with PoC
 The theory: `cargo test --release --test analytic_inversion
 attenuating::quality::products_against_born -- --ignored --nocapture` (9 minutes on four
 cloud cores), part of the report's experiment `attenuation/born-quality`.
+
+## 2026-12-21 — The Hessian between nodes for a change of Q
+
+**Question.** The Hessian's products take the quality factors (the entry above), but its
+block between nodes (`hessian_block`, 2026-11-27, with $Q$ held since 2026-12-14) was in
+ρ, λ and μ alone. Can it gain rows and columns for $1/Q_p$ and $1/Q_s$, each column one
+more Born run, and agree with the products as closely as the speeds' part does?
+
+**Method.** Where the model attenuates a node has five parameters, ρ, λ, μ, $1/Q_p$ and
+$1/Q_s$ (`Block::parameters`; a side of $5n$ for $n$ nodes), and elsewhere three, so an
+elastic block is the one it was. A column of $1/Q$ changes the node's own $1/Q$ by itself,
+or by 0.01 where the node loses nothing, its speeds held (`column_change`,
+`Change::with_losses`). Three things the speeds' columns never needed:
+
+1. *The deviators' source.* A column of $1/Q_s$ changes the shear modulus's own $1/Q$ at
+   its node, which the two deviators' relaxations take, so its Born stress adds
+   $2\mu_U\,\delta s\,\partial R/\partial s\,\dot e$ for them (the entry above). The
+   gradient run kept the derivative with respect to $1/Q$ of four strains at the
+   positions round the nodes, the dilatation and three shears. It now keeps all six
+   (`LOSSY`, the deviators last, so the first four are what they were), and
+   `add_relaxed_stress_at` adds the deviators' source where $\delta s \ne 0$.
+2. *The deviators' sum for $1/Q$.* A column's rows for $1/Q$ are `losses_to_nodes` of its
+   Born run's five sums for $1/Q$, as a product's are. Four of them were summed at the
+   positions already, and `correlate_relaxed_at` now sums the deviators' too.
+3. *What the sums gain.* As the model's $1/Q$ changes, so do the gradient's sums
+   (`Column::relaxed`, 2026-12-14). That gain now has the deviators' share, the adjoint's
+   deviators summed against the relaxations' second derivative (`Lossy::curved`'s fifth),
+   and it enters the rows for $1/Q$ as well as the moduli's.
+
+The change of the chain rule's factors is the products' own, in a helper they share
+(`add_lossy_factors_changes`). It takes the old `add_relaxed_factors_change` where a column
+holds $1/Q$, so the speeds' columns keep their bits. On a GPU the kept rows are six a
+position, a model change's share `moved` is thirteen values a position, the speeds' eight
+and five for $1/Q$, and the kernels `scatter_relaxed_at` and `correlate_relaxed_at` follow
+the CPU operation for operation. The host's `curved` makes five values a position from the
+rows a device kept.
+
+*The checks.* The library's test takes six nodes of a 2D disc that loses more than what is
+round it, under a free surface and with pressure residuals, its misfit weighted so that
+the residual is large. Each entry is per unit of the Gauss–Newton diagonal's root at its
+ends. The physics test takes the two lossy 3D models of the products' check, order 8 and
+walls and water, four nodes each. Each test compares every column with the product of
+the same change, read at the nodes, and the Born-against-adjoint part with the product's.
+On the kernels, the bit-for-bit tests on the host's compiler and through PoCL's OpenCL
+compare every part of a block with the CPU's. Last, each new term was left out, one at a
+time, and the tests run again.
+
+**Results.** *Against the products*, over the whole matrix (in the physics test the
+speeds' $12 \times 12$ part, as before) and over the entries where $1/Q$ takes part:
+
+| Test | Whole | Its term | Where $1/Q$ takes part | Its term | Block's asymmetry |
+|---|---|---|---|---|---|
+| Library, 6 nodes in 2D | $1.6 \times 10^{-7}$ | $7.7 \times 10^{-8}$ | $1.8 \times 10^{-7}$ | $8.5 \times 10^{-8}$ | $1.9 \times 10^{-8}$ |
+| Order 8, 4 nodes | $1.0 \times 10^{-7}$ | $2.1 \times 10^{-8}$ | $2.3 \times 10^{-7}$ | $2.1 \times 10^{-7}$ | $1.7 \times 10^{-9}$ |
+| Walls and water, 4 nodes | $6.8 \times 10^{-8}$ | $4.4 \times 10^{-8}$ | $4.4 \times 10^{-7}$ | $2.8 \times 10^{-7}$ | $1.9 \times 10^{-9}$ |
+
+The speeds' part is what it was with $Q$ held, to every digit printed. The products
+themselves are $2.0 \times 10^{-7}$ from symmetric in the library's test, so the block
+agrees with them to about their own round-off. The terms where $1/Q$ takes part are
+further apart than the speeds' ($8.5 \times 10^{-8}$ to $2.8 \times 10^{-7}$, against
+$5.7 \times 10^{-10}$ to $4.4 \times 10^{-8}$). We have not traced why.
+
+*How the entries are weighed matters.* In the physics test the entries were first taken,
+as in the library's, per unit of the Gauss–Newton diagonal's root. Walls and water then
+came out 0.49 apart, and every one of the largest differences lay at the node on the
+water's surface, in its $1/Q_p$. On the free surface a fluid node's plane-stress modulus
+is zero, so its $1/Q_p$ changes nothing. Both sides' entries there are round-off, and the
+diagonal's tiny root made them the largest of all. Taken per unit relative change of the
+speeds and density and per unit of $1/Q$, the inversion's own unknowns, they agree as the
+table shows.
+
+*Each term, left out* (the library's test; its bound is $2 \times 10^{-6}$):
+
+| Fault | Where $1/Q$ takes part | Block's asymmetry |
+|---|---|---|
+| No deviators' source at the positions | 0.74 | $1.3 \times 10^{-8}$ |
+| No deviators' sum for $1/Q$ at the positions | 1.1 | $1.8 \times 10^{-8}$ |
+| $2\mu$'s sum gains nothing from the deviators | 1.0 | 0.20 |
+| The deviators' sum for $1/Q$ gains nothing | 1.2 | $1.8 \times 10^{-8}$ |
+| The deviators' second derivative without $yy$ | 0.85 | $2.1 \times 10^{-8}$ |
+| What the sums gain left out of the rows for $1/Q$ | 0.65 | $1.6 \times 10^{-2}$ |
+| No change of the factors in the rows for $1/Q$ | 0.97 | 0.10 |
+| The deviators' second derivative never steps | 1.2 | $1.8 \times 10^{-8}$ |
+| A column of $1/Q$ with the held chain rule's factors | $1.7 \times 10^{-7}$ | 0.52 |
+
+The last is shared with the products, so the two still agree, but both are then 0.52 from
+symmetric, which that check catches. On the kernels, five faults each failed the
+bit-for-bit test on the host's compiler: the deviators' source left out of
+`scatter_relaxed_at`, the deviators' sum left out of `correlate_relaxed_at` or its two
+rows swapped there, the host's `curved` without the deviators, and the deviators' memory
+kept in each other's rows.
+
+*The cost.* A column of $1/Q$ is one Born run, as a column of a speed is, so a block of
+$n$ nodes takes $5n$ Born runs where it took $3n$. The gradient run keeps 60 bytes a
+position and step in each direction, against 52 with $Q$ held and 36 without loss.
+
+**Decision.** The Hessian between nodes has rows and columns for the quality factors
+wherever the model attenuates, on the CPU and on a device with the CPU's bits, and an
+elastic block or the speeds' part of one keeps every bit it had. Weigh a lossy block's
+entries in the inversion's units, not by its Gauss–Newton diagonal, wherever a node lies
+on the surface of water. Not done: a card's run of the new kernels, and what a product or
+a column for $Q$ costs beside an elastic one.
+
+**Reproduce.** `cargo test --release --lib the_block_in_a_medium_that_attenuates` (the
+library's test), `cargo test --release --test physics
+the_hessian_between_nodes_is_the_products` (both physics tests; `verification/identities`
+records `hessian_block_with_q` and `hessian_block_for_q`), and `cargo test --release --lib
+cuda::tests::the_hessian_between_nodes` (the kernels on the host; with PoCL,
+`OCL_ICD_VENDORS=<dir> VIBE_RATIONS_OPENCL_REQUIRED=1 … an_opencl_device_makes_the_solvers_hessian_between_nodes`).
 
 ## Open questions
 

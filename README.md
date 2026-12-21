@@ -1195,7 +1195,8 @@ start: a $Q_p$ that hasn't moved is no sign of one that is right. The Born run a
 Hessian's products take a change of $1/Q_p$ and $1/Q_s$ as well, exact against differences
 of the traces and of the gradient, and in the full space the products are $J^T J$'s as
 closely as the speeds' are wherever $1/Q_s$ changes. Probes and Newton's steps therefore
-take the quality factors too; the Hessian's block between nodes has no rows for them yet.
+take the quality factors too, and the Hessian's block between nodes has rows and columns
+for them, the products' to a few parts in $10^7$.
 
 **Sources and receivers.** Receivers interpolate staggered velocities onto nodes from as
 many values as the stencil spans, fewer near the edges of the grid, with weights optimised
@@ -1490,9 +1491,9 @@ Planned next, following Fichtner (2011), ch. 7–11:
    truncated-Newton FWI (Métivier et al. 2013), and the matrix between chosen nodes.
 8. **Attenuation** (done: "Attenuation" under "Numerics"). Gradients, the Born run, the
    Hessian and inversions in a visco-elastic medium with $Q$ held, on the CPU and on a
-   GPU's kernels, and $Q_p$ and $Q_s$ as unknowns of the inversion, with the Born run and
-   the Hessian's products for a change of them.
-9. Later: source estimation, the Hessian's block between nodes for $Q$.
+   GPU's kernels, and $Q_p$ and $Q_s$ as unknowns of the inversion, with the Born run,
+   the Hessian's products and its block between nodes for a change of them.
+9. Later: source estimation.
 
 ## Licence
 
