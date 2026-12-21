@@ -8961,7 +8961,7 @@ noise, and a survey that sees P.
 **Stage 2, not done.** The Born run takes no change of $1/Q$, so the Hessian's products,
 the Gauss–Newton diagonal's probes and Newton's steps refuse quality factors as unknowns
 in words. A Born source for $\delta(1/Q)$ is the forward twin of `losses_to_nodes`, and the
-full-space survey has the closed forms to check it against.
+full-space survey has the closed forms to check it against. (Since done: 2026-12-21.)
 
 **Reproduce.** `cargo test --release --test physics attenuate` (the gradient's check
 records `gradient_for_q`), `cargo test --release --test physics quality_factors` and
@@ -8974,6 +8974,129 @@ on four cloud cores, `sensitivity_and_one_step` (5 minutes) and
 `iterations_against_one_step` (15 minutes); its check runs in `just test`. The
 report's experiment `attenuation/born-quality` is that command, and
 `verification/identities` records the two checks against differences.
+
+## 2026-12-21 — The Born run and the Hessian for a change of Q
+
+**Question.** The quality factors are unknowns of the inversion with an exact gradient
+(2026-12-18), but the Born run took no change of $1/Q$, so the Hessian's products, the
+Gauss–Newton diagonal's probes and Newton's steps refused them. Can the Born run take a
+change of $1/Q_p$ and $1/Q_s$, and the products give rows for them, as exactly as for the
+speeds? And does a Newton step for $Q$ then do what Newton's steps do for the speeds?
+
+**Method.** *The Born run* (`born::Change::with_losses`, `MaterialChange::relaxing`). A
+change of a node's $1/Q_p$ and $1/Q_s$, its speeds and density held, reaches the step in
+the seven ways its gradient does (2026-12-18), run forward: the unrelaxed bulk and shear
+moduli stiffen ($\delta\kappa_U$, $\delta\mu_U$ from `loss_sensitivity`), the bulk
+modulus's own $1/Q$ moves with both quality factors, and between nodes the harmonic mean
+$H$ of the shear moduli and their mean $\bar s$ weighted by compliance move with each
+corner's $1/Q_s$:
+$\delta H = H^2 \mu\sigma'(s_q)\,\delta s_q/(4\mu_q^2)$ and $\delta\bar s =
+[1/(\mu_q\Sigma) + (\bar s - s_q)\,\mu\sigma'(s_q)/(\mu_q^2\Sigma)]\,\delta s_q$. One thing
+had no array: the shear modulus's own $1/Q$ at a node is $1/Q_s$ itself, which the
+deviators' relaxations take, and a change of it was never a source before. It is a new
+array of the model change (`LossChange::deviator`), and the Born stress adds
+$2\mu_U\,\delta s\,\partial R/\partial s\,\dot e$ for the two deviators only where it isn't
+zero, so a change that holds $Q$ keeps its bits. The gradient's sums need nothing new.
+
+*The products* (`hessian::Product::losses`, `add_lossy_factors_change`). Their rows for
+$1/Q$ are `losses_to_nodes` of the two adjoint runs' sums, as the gradient's are of one.
+The change of the chain rule's factors with the model now has second derivatives in the
+quality factors too: of $F = \kappa_U/\rho$ and of the bulk modulus's $1/Q$ in
+$(v_p^2, v_s^2, 1/Q_p, 1/Q_s)$, mixed and in the losses alone
+(`Mechanisms::loss_curvature`), the stiffening's curve $\sigma''$ (`stiffening_curve`),
+and at the shear positions $H\bar s$'s change with a corner's $\mu$ and $1/Q_s$. Density
+alone changes no row for $Q$, since $F$ is of degree one in the squared speeds and the
+bulk modulus's $1/Q$ of degree zero. The old `add_relaxed_factors_change` stays for a
+change without $\delta(1/Q)$, so every product with $Q$ held is the same bits.
+
+*On a GPU* (`scatter_relaxed`, `loss_change` in `kernels.cu`). A model change's share
+`moved` is ten values a padded node, the tenth the deviators' change of $1/Q_s$, rather
+than an eighteenth address in `Args` (896 of OpenCL's 1024 bytes). The two kernels follow
+the CPU operation for operation, the deviators' term behind the same test for zero.
+
+*The checks.* The Born run's and the products' physics tests take the gradient checks'
+three lossy models (orders 4 and 8, walls and water under a free surface) with a change
+of $1/Q_p$ and of $1/Q_s$ alone, at $h = 0.1$ of the start's $1/Q$, as the gradient's
+check does. Each term was then left out, one at a time, and the checks run again.
+
+**Results.** *The Born run against differences of the traces*, for $(1/Q_p, 1/Q_s)$:
+order 4 $2.1 \times 10^{-4}$ and $5.5 \times 10^{-5}$, order 8 $2.2 \times 10^{-4}$ and
+$5.2 \times 10^{-5}$, walls and water $2.4 \times 10^{-4}$ and $2.4 \times 10^{-4}$. The
+gradient is its transpose to $1.3 \times 10^{-9}$–$1.8 \times 10^{-7}$. Here Richardson's
+extrapolation doesn't help: the traces owe so little to $1/Q_p$ that the differences'
+round-off doubles as $h$ halves ($2.1 \times 10^{-4}$ at $h$, $4.3 \times 10^{-4}$ at
+$h/2$) and the extrapolation triples it ($5.7$–$7.6 \times 10^{-4}$). So the check takes
+the smaller of the plain and the extrapolated errors where $Q$ changes, bounded at
+$5 \times 10^{-4}$, as the speeds' is.
+
+*The products against differences of the gradient.* The speeds' rows for a change of the
+speeds are what they were ($1.2 \times 10^{-5}$, $2.8 \times 10^{-6}$,
+$1.6 \times 10^{-5}$ at order 8). The new rows for $1/Q$ under the same changes:
+$1.3 \times 10^{-5}$, $3.1 \times 10^{-6}$ and $1.6 \times 10^{-5}$ at order 8,
+$1.8 \times 10^{-6}$ to $8.0 \times 10^{-5}$ with walls and water. For a change of the
+quality factors, the speeds' rows and then the quality factors':
+
+| Model | Change | Speeds' rows | Rows for $1/Q$ | Gauss–Newton apart |
+|---|---|---|---|---|
+| Order 8 | $1/Q_p$ | $7.5 \times 10^{-5}$ | $8.7 \times 10^{-5}$ | $2.4 \times 10^{-2}$ |
+| Order 8 | $1/Q_s$ | $1.5 \times 10^{-5}$ | $1.6 \times 10^{-5}$ | $9.8 \times 10^{-3}$ |
+| Walls and water | $1/Q_p$ | $4.1 \times 10^{-5}$ | $4.3 \times 10^{-5}$ | $1.2 \times 10^{-2}$ |
+| Walls and water | $1/Q_s$ | $2.5 \times 10^{-5}$ | $9.0 \times 10^{-5}$ | $1.3 \times 10^{-2}$ |
+
+For $1/Q_p$ the plain difference's error grows as $h$ halves ($7.5 \times 10^{-5}$,
+$1.4 \times 10^{-4}$, extrapolated $1.9 \times 10^{-4}$): round-off again. For $1/Q_s$ it
+falls as $h^2$ ($2.1 \times 10^{-4}$, $4.7 \times 10^{-5}$, extrapolated
+$1.5 \times 10^{-5}$). The bound where $Q$ takes part is $2 \times 10^{-4}$, set by what
+the terms are worth.
+
+*Each term, left out* (the check's worst, against its bound):
+
+| Term left out | Check | Worst |
+|---|---|---|
+| A node's own $1/Q_s$ in the deviators' Born sources | Born, $1/Q_s$ | 1.4 |
+| The shear positions' change of $H$ and $\bar s$ | Born, $1/Q_s$ | 0.95 |
+| The bulk modulus's $1/Q$ moving with the quality factors | Born, $1/Q_p$ | 1.1 |
+| $F$'s second derivatives, mixed speed and loss | Products | $6.2 \times 10^{-3}$ |
+| $F$'s second derivatives in the losses alone | Products | $2.0 \times 10^{-2}$ |
+| The bulk $1/Q$'s mixed second derivatives | Products | $3.7 \times 10^{-3}$ |
+| The stiffening's curve $\sigma''$ at a node | Products | $1.2 \times 10^{-3}$ |
+| The stiffening's slope in $\mu$'s row at a node | Products | $1.5 \times 10^{-3}$ |
+| At shear positions, the mean's own $1/Q_s$ | Products | $1.1 \times 10^{-3}$ |
+| At shear positions, the weights' change with a corner | Products | $1.4 \times 10^{-3}$ |
+| At shear positions, the stiffening's curve | Products | $9.4 \times 10^{-4}$ |
+| The deviators in what the changed adjoint run keeps | Products | $1.5 \times 10^{-3}$ |
+
+The smallest, $9.4 \times 10^{-4}$, is 4.7 times the bound and ten times the largest
+error measured. On the kernels, five faults (the deviators' term left out of
+`scatter_relaxed`, or $xx$'s loss read for $yy$; either deviator left out of
+`loss_change`; no tenth value in `moved`) each failed the bit-for-bit test on the host's
+compiler, which the kernels now pass with a change of $Q$ in every lossy case, and
+through PoCL's OpenCL on all seven of the Hessian's cases.
+
+*The inversion.* Gauss–Newton and full products with $Q$ among the unknowns are symmetric
+to $1.3 \times 10^{-7}$ at zero residual and $4.2 \times 10^{-7}$ with one, the full
+product 0.10 from Gauss–Newton's there (`hessian_products_are_symmetric_in_a_model_that_attenuates`,
+now for vp, vs, ρ and for vs, ρ, qp, qs). Unit probes give the Gauss–Newton diagonal of
+$1/Q$ to $2.2 \times 10^{-8}$. On a layered model with $Q_s$ of 50 and 80 against a truth
+of 35 and 60, one truncated Gauss–Newton step for $1/Q_s$ alone (four products) takes the
+misfit from $7.38 \times 10^{-6}$ to $5.63 \times 10^{-7}$, 7.6% of it, and a full Newton
+step to $5.68 \times 10^{-7}$ (`probes_and_newton_steps_take_the_quality_factors`).
+
+**Decision.** The Born run, the Hessian's products, the probes and Newton's steps take the
+quality factors, on the CPU and on a device with the CPU's bits, and the refusals in
+words are gone. A model or a change that holds $Q$ keeps every bit it had. Checks of a
+change of $1/Q$ take the better of the plain and the extrapolated differences, as the
+data owe so little to $1/Q_p$ that round-off sets the error. Not done: rows and columns
+for $Q$ in the Hessian's block between nodes (`hessian_block`, in ρ, λ and μ), the
+products against the full space's $J^T J$ for $Q$, a card's run of the new kernels, and
+what a product for $Q$ costs.
+
+**Reproduce.** `cargo test --release --test physics media_that_attenuate` (the Born run's
+and the products' checks; `verification/identities` records `born_for_q`,
+`born_transpose_for_q` and `hessian_for_q`), `cargo test --release --lib
+the_sensitivities_change_with_the_losses`, `--lib inversion::` (symmetry, probes and
+Newton), and `--lib cuda::tests::the_hessian` (the kernels on the host; with PoCL,
+`OCL_ICD_VENDORS=<dir> VIBE_RATIONS_OPENCL_REQUIRED=1 … an_opencl_device_makes_the_solvers_hessian`).
 
 ## Open questions
 
@@ -9125,10 +9248,10 @@ report's experiment `attenuation/born-quality` is that command, and
   free surface, and how small can it be where it is needed?
 - **The Hessian for $Q$.** The quality factors are unknowns of the inversion, with a
   gradient that is exact against differences and against Born's sensitivity (2026-12-18).
-  The Born run takes no change of $1/Q$, though, so the Hessian's products, its probes and
-  Newton's steps refuse them. Open: the Born source for a change of $1/Q$, the forward twin
-  of `losses_to_nodes`, with the full-space survey's closed forms to check it against; the
-  Hessian's blocks between the speeds and the quality factors; and how $Q$ trades off
+  The Born run and the Hessian's products take a change of $1/Q$ too (2026-12-21), exact
+  against differences, so probes and Newton's steps take the quality factors. Open: the
+  products against the full-space survey's $J^T J$ for $Q$; rows and columns for $Q$ in
+  the Hessian's block between nodes; and how $Q$ trades off
   against the speeds, which visco-acoustic inversions found to need a strategy of its own
   [@kamei2013]. In the full space the data tell $1/Q_s$ from $v_s$ by their phase (cosine
   0.15) and barely see $1/Q_p$. Not tried: the speeds and the quality factors free
