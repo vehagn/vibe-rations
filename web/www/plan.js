@@ -4,6 +4,7 @@
 // the place chosen, with Copy buttons and the whole as a script. Shown for every
 // configuration, those far too large for a browser too. What it chooses is remembered here.
 
+import { accuracy } from "./accuracy.js";
 import { browserMemory, bundle, commands, estimateTime, importedProfile, importedSpeed, profiles, script, serverProfiles, synthetic, written } from "./config.js";
 import { files } from "./files.js";
 import { $, el, copy, download, formatBytes, formatBytesPair, formatCount } from "./util.js";
@@ -533,15 +534,20 @@ export function refreshPlan() {
 }
 
 /// The ways the configuration can be run: as shots with more than one source, inverted with an
-/// [inversion], a gradient inside a surface where one fits. One that can't falls back to a
-/// forward run; why, in its title. An [inversion] `invert` refuses stays offered, its steps
-/// and time saying why.
+/// [inversion], a gradient rebuilding the forward wavefield where the model doesn't attenuate,
+/// inside a surface where one fits too. One that can't falls back to a forward run; why, in
+/// its title. An [inversion] `invert` refuses stays offered, its steps and time saying why.
 function offerModes(plan) {
   const select = $("#plan-mode");
+  // Where the model attenuates nothing is rebuilt (a step that loses can't be taken back): the
+  // plan has no memory for it, and says why in the surface's refusal.
+  const gradient = plan?.memory.gradient;
+  const lossy = gradient && !gradient.reconstruct;
   const why = {
     shots: hooks.sources() > 1 ? null : "One source: a run is its one shot",
     invert: (plan ? plan.memory.invert || plan.memory.invert_refused : hooks.inversion()) ? null : "The configuration has no [inversion]",
-    "gradient-surface": plan?.memory.gradient.surface_refused ? `Refused on this grid: ${plan.memory.gradient.surface_refused}` : null,
+    "gradient-reconstruct": lossy ? `Refused: ${gradient.surface_refused}` : null,
+    "gradient-surface": gradient?.surface_refused ? `Refused${lossy ? "" : " on this grid"}: ${gradient.surface_refused}` : null,
   };
   for (const option of select.options) {
     option.disabled = Boolean(why[option.value]);
@@ -554,18 +560,16 @@ function offerModes(plan) {
 
 /// How well the grid samples the waves, and the time step, the steps and the waves it holds.
 function showAccuracy(p) {
-  const ppw = p.points_per_wavelength;
-  const min = p.min_points_per_wavelength;
-  // Under the minimum the waves are dispersed; within a tenth of it, just enough.
-  const level = ppw < min ? "short" : ppw < 1.1 * min ? "close" : "ok";
+  // The Settings tab's badge says the same, by the same rule.
+  const a = accuracy(p);
   const badge = $("#plan-accuracy-level");
-  badge.dataset.level = level;
-  badge.textContent = { short: "too coarse", close: "just enough", ok: "enough" }[level];
-  $("#plan-accuracy").dataset.level = level;
-  $("#plan-ppw").textContent = ppw.toFixed(1);
+  badge.dataset.level = a.level;
+  badge.textContent = a.word;
+  $("#plan-accuracy").dataset.level = a.level;
+  $("#plan-ppw").textContent = a.ppw;
   const [nx, ny, nz] = p.points;
   const rows = [
-    ["Needed", `${min.toFixed(1)}, at order ${p.order} with ${p.coefficients === "optimised" ? "optimised" : "Taylor"} coefficients`, "plan-min"],
+    ["Needed", `${a.min}, at ${a.needs}`, "plan-min"],
     ["Time step", `${(p.dt * 1e3).toFixed(3)} ms, ${Math.round((100 * p.dt) / p.dt_stable)}% of the stable step`, "plan-dt"],
     ["Steps", `${p.steps.toLocaleString("en")} to ${p.duration.toFixed(3)} s`, "plan-steps"],
     ["Waves", `up to ${+p.max_frequency.toPrecision(3)} Hz (peak ${+p.dominant_frequency.toPrecision(3)} Hz), the slowest at ${Math.round(p.slowest_wave)} m/s`],

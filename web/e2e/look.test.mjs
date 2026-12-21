@@ -496,7 +496,7 @@ test("beside a laptop's controls the pictures stay in view as they scroll; a sph
     "[[source]]",
     "[[model.sphere]]\ncenter = [200.0, 200.0, 180.0]\nradius = 40.0\nvp = 2400.0\nvs = 1380.0\nrho = 2100.0\n\n[[source]]",
   );
-  const NAMES = ["x (m)", "y (m)", "z (m)", "radius (m)", "vp (m/s)", "vs (m/s)", "ρ (kg/m³)", "none"];
+  const NAMES = ["x (m)", "y (m)", "z (m)", "radius (m)", "vp (m/s)", "vs (m/s)", "ρ (kg/m³)", "qp", "qs", "none"];
   for (const viewport of [
     { width: 1280, height: 900 },
     { width: 1920, height: 1080 },
@@ -510,8 +510,9 @@ test("beside a laptop's controls the pictures stay in view as they scroll; a sph
       await lib.waitStatus(page, "Ready to run", { since: mark });
       await page.evaluate(() => document.querySelector("#spheres").scrollIntoView({ block: "center" }));
       await lib.sleep(100);
-      // A sphere: its seven numbers in two rows of four cells, each under its name, and wide
-      // enough for four digits (a row of seven in the sidebar left 33 px each: "20" of 200).
+      // A sphere: its nine numbers in three rows of four cells, each under its name, the
+      // quality factors and the remove button the last, and wide enough for four digits (a
+      // row of seven in the sidebar left 33 px each: "20" of 200).
       const cells = await page.$$eval("#spheres tbody td", (tds) =>
         tds.map((td) => {
           const input = td.querySelector("input")?.getBoundingClientRect();
@@ -523,8 +524,8 @@ test("beside a laptop's controls the pictures stay in view as they scroll; a sph
         NAMES,
         `the sphere's cells are named ${JSON.stringify(cells.map((c) => c.name))} ${at}`,
       );
-      for (const c of cells.slice(0, 7)) assert.ok(c.width >= 56, `${c.name}'s field is ${c.width} px wide ${at}`);
-      assert.equal(new Set(cells.map((c) => c.top)).size, 2, `the sphere's cells are on rows ${JSON.stringify(cells.map((c) => c.top))} ${at}`);
+      for (const c of cells.slice(0, 9)) assert.ok(c.width >= 56, `${c.name}'s field is ${c.width} px wide ${at}`);
+      assert.equal(new Set(cells.map((c) => c.top)).size, 3, `the sphere's cells are on rows ${JSON.stringify(cells.map((c) => c.top))} ${at}`);
       const views = await page.$eval("#views", (v) => ({ position: getComputedStyle(v).position, top: v.getBoundingClientRect().top }));
       if (viewport.width < 861) {
         // A phone has the pictures first and the controls under them: nothing beside them.

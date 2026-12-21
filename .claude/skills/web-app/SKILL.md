@@ -45,7 +45,12 @@ web/src/settings.rs  read/edit the TOML, the commands, the inversion's pair of c
 web/www/             index.html, app.js (wiring), worker.js (loads the WebAssembly),
                      files.js (model files: the visitor's, or fetched once each),
                      scheduler.js (the worker's loops and handlers), remote.js, config.js
-                     (settings on the main thread), form.js, plan.js (the Plan tab), fwi.js, plot.js,
+                     (settings on the main thread), form.js (the Settings tab, the FWI
+                     tab's fields), help.js (a field's ⓘ help), editor.js (Copy link, a
+                     link's configuration opened), share.js (a configuration in the
+                     page's address), accuracy.js (how well the grid samples the waves, the
+                     Plan and Settings tabs' one rule), plan.js (the Plan tab),
+                     fwi.js, plot.js,
                      protocol.js (the messages, as JSDoc types), field-view.js (sections
                      coloured on the GPU, or the CPU, and the 3D view's box on the GPU),
                      box.js (the box's geometry: camera, projection, axes, picking),
@@ -58,13 +63,15 @@ web/sws.toml         static-web-server: COOP/COEP headers, no-cache, /health
 web/e2e/             serve.mjs (sws.toml's headers on node:http), lib.mjs, smoke.test.mjs,
                      look.test.mjs, robust.test.mjs, server.test.mjs, runs.test.mjs,
                      views.test.mjs, box.test.mjs, model.test.mjs, energy.test.mjs,
-                     export.test.mjs, move.test.mjs and a11y.test.mjs (Playwright), speeds.mjs
+                     export.test.mjs, move.test.mjs, a11y.test.mjs, form.test.mjs and
+                     editor.test.mjs (Playwright), speeds.mjs
                      (speeds by thread count, a script, not a test),
                      fixtures/, out/ (screenshots, ignored)
 web/test/            Node unit tests: util.js, plot.js's axes, scheduler.js with fake solvers,
                      remote.js's retries, replay.js's budget, gather.js's layout and scaling,
                      files.js's cache and the names it fetches, model-view.js, energy.js,
-                     and the wasm's wrappers through
+                     accuracy.js's rule and words, share.js's links (round trips, garbage
+                     and a bomb refused), and the wasm's wrappers through
                      web/dist/pkg
 ```
 
@@ -128,9 +135,41 @@ solver…". Check:
   y as the sources are: `settings::truth_across`); a set-up that fails clears the picture (its title and
   scale too), the run's numbers and the downloads, and Revert sets the last configuration
   that worked up again, with its example and Command file name (with nothing ever set up
-  there is no Revert);
-- **FWI:** Gradient, then Invert, on the explosion example with the default true model (a
-  sphere): the stage line counts shots, the start and iterations, the history table and the
+  there is no Revert); every field has a name in words and an ⓘ whose line opens and closes
+  under it (Tab reaches it, Enter and Space toggle it, closed after a reload); an empty
+  Courant fraction says its default under it, whole, and why that one; the Accuracy box says
+  enough, just enough or too coarse with the points per shortest wavelength against what the
+  order needs, as the Plan tab does, following each edit (dimmed while new model files
+  come, 4.5:1 still in light and dark); each layer's and sphere's fields are a card in the sidebar and on a phone, named
+  "Layer 2, vp (m/s)" and "Remove layer 2", renumbered when one above goes; each
+  Mechanism shows its own fields, sized with the unit the wavelet gives (a Gaussian's
+  "Final moment (N·m)"), and replaces the source's own in the TOML, the size kept (a
+  fault as its tensor, to seven figures); a source with two, or none, says so; the
+  receivers' lines and points are cards named "Line 1, from x (m)" and "Point 1, z (m)",
+  with the count in all under them, Add a line and Add a point write theirs after those
+  there (in an inversion, order/2 nodes clear of the layers, sphere-inversion's own line
+  again, under the top layer too without a free surface), the last can't be removed and a count of 0 or 2.5 isn't written; each snapshot is
+  a card ("Snapshot 1, at y (m)", the clip in the field's unit), a volume written as .npy
+  alone with no "at", the last format and an interval of 0 refused; the side layers'
+  damping and the surface's slope shown only with a free surface, Interfaces hidden for a
+  model from files, and Results in emptied back to "out"; on a phone
+  (coarse pointer) every control of the Settings and FWI tabs is 44 px across at least, and
+  at 320 px none runs past the panel, with each mechanism;
+- **FWI:** every field named in words with its ⓘ, as on the Settings tab, the Misfit
+  select and each stage's offering every misfit a run takes (L2 waveform, Time shifts,
+  Phase, Envelope, Wasserstein, Matching filter: config.rs's `MisfitKind`, which both
+  selects in index.html and form.test.mjs's `MISFITS` must follow), the stages a
+  card each ("Stage N, below (Hz)", "Remove stage N"), Add a lower stage putting one first
+  at half the first one's corner (two from none, the iterations field hidden and the total
+  said), the last taken out giving its iterations back, a stage's mutes said on its card
+  and kept in the TOML; the rarer ones
+  folded under Steps (with the step factors), Weights and illumination, Where the model may
+  change (held fixed above and below) and Gradient runs (rebuilt, replayed or by machine,
+  with what that is in words, `sayByMachine`'s where the model attenuates), the
+  illumination's floor and the receivers' runs hidden
+  while the gradient isn't divided by it, `[inversion.scale]` gone once every factor is 1
+  again, and what a run refuses said in the memory line; Gradient, then
+  Invert, on the explosion example with the default true model (a sphere): the stage line counts shots, the start and iterations, the history table and the
   misfit chart fill in, and the inversion panel draws the update, the true update, the model
   and −gradient for vp, vs, ρ on any plane (a 2D grid's x–z plane alone, with no position
   along y), with a scale like the section's (the map's bar, `ticks(clip, "linear")`, what red
@@ -145,7 +184,9 @@ solver…". Check:
   (`onGpu`), none where the commands take the CPU: no GPU chosen, the dev container, a
   gradient rebuilt backwards, a gradient or inversion on a Mac), Time (`#plan-time-text`, on the profile chosen), Disk (what the way chosen
   writes, `written`: a forward run's files, once or per shot, a gradient's arrays besides,
-  or the model an inversion ends with; and what comes back from another machine); the Run (mode), Where (target), GPU
+  or the model an inversion ends with; and what comes back from another machine); the Run
+  (mode: `offerModes` disables a way that can't run, saying why in its title, as the two
+  that rebuild the forward wavefield where the model attenuates), Where (target), GPU
   (`#plan-gpu`: none, auto, cuda, opencl; hidden for the dev container), the CPU beside it
   (`#plan-cpu`, `invert --gpu --cpu`, shown for an inversion on a GPU), Machine (host) and
   Timed on (profile) choices (a row each on a phone, every option's text fitting its select) and the file and flags, kept in localStorage; the steps by
@@ -162,6 +203,18 @@ solver…". Check:
 - **Examples:** the list reads "Explosion 2D · 6.8 k nodes · 1.19 MiB" (sized after the
   first set-up), the Marmousi2 ones without memory until set up, and each example's "Look
   for" box says what to watch.
+- **The editor:** Copy link (`#share-link`, under the configuration) puts it in the
+  address as `#config=…` and copies it (or shows it in `#share-text`, selected, where the
+  page may not write the clipboard), saying so in `#share-said` (on a run server's page,
+  that opened there it is set up once Apply is pressed; with model files, that a link can't
+  carry them, naming them); the link opened in a new page has the same text, set up, under
+  "Yours" as `shared.toml` (on a run server's page, not set up until Apply, the Apply bar
+  saying "From a link, not set up yet", and nothing asked of the server before); a link that is damaged, isn't UTF-8 or unpacks past 1 MiB (a bomb) is
+  refused in the red box, which stays after the example set up instead, and a link pasted
+  over the page's own address opens without a reload; a text that doesn't read says why
+  in `#editor-error` under it ("Line 22, column 1: unknown field `durationx`, …", a polite
+  status) a second after the last key, the caret left where it is, and `#editor-show`
+  (Show) selects the place, the editor scrolled to it; the line empties as the text reads;
 - **Your files:** Open files… (`#open-button`, `#open-files`) or a drop anywhere (`#drop`
   over the page while files are dragged) takes a `.toml`, set up as an example is and listed
   under the select's "Yours" optgroup (`opened:<name>`), and `.npy` files, kept by the names
@@ -174,7 +227,8 @@ solver…". Check:
   tab's Download bundle (.zip) holds them;
 
 Useful URLs: `?example=layered`, `?threads=1` (to compare speeds; any `?threads=N` overrides
-the thread policy), `?autoplay=0`.
+the thread policy), `?autoplay=0`, `#config=…` (a configuration, as Copy link writes it;
+it overrides `?example=`).
 
 ## Testing
 
@@ -298,7 +352,9 @@ just web-e2e       # those, then the page in headless Chromium (about 1.5 min)
   it (1.0e-6 to 4.6e-6).
 - `web/e2e/plan.test.mjs` checks the Plan tab: Marmousi2's central part typed 1601 nodes
   across y (4.7 GiB, not applied) turns the memory line red yet shows its dt, steps and
-  points per wavelength; Over SSH with any GPU gives `--gpu` in `tmux new -d` (a saved
+  points per wavelength; the 2D explosion at 16.65 Hz, 3.46 points per wavelength, reads
+  "3.46" beside "too coarse", not the 3.5 it falls short of; Over SSH with any GPU gives
+  `--gpu` in `tmux new -d` (a saved
   `ssh-gpu` place reads so), and no place or mode gives a line with `--remote` and `--gpu`
   or `--shots`; on a GPU a gradient and an inversion step there too (`--gpu=cuda`,
   `invert --gpu --cpu`, the GPU bar's notes, a gradient's amount not a forward run's), a
@@ -341,6 +397,78 @@ just web-e2e       # those, then the page in headless Chromium (about 1.5 min)
   browser, too much beside the other tests on CI's runners): the threaded page sets up and
   steps a run 7 MB under the limit, and refuses one 3 MB over it. Run it after a change to
   set-up or to `LIMIT`.
+- `web/e2e/form.test.mjs` checks the Settings form (M7, the form's half): every input,
+  select and button of the Settings and FWI tabs named in Playwright's accessibility
+  snapshot, with three layers and a sphere, each table field "Layer N, <column>" and each
+  remove button "Remove layer N", a card's names (`::before`) in its fields' names, each
+  table and the grid's group called by the name shown above it (no id given twice: the
+  points' table was once "Nodes", its `aria-labelledby` finding the grid's span first), and
+  the names and values right after the first layer is removed; every field's ⓘ named "About …",
+  closed at first, reached by Tab after the time step's choice, opened by Enter and closed
+  by Space, and the Courant fraction described by its default and then its help, a check
+  box, a group's field and the layers' table by theirs (Chromium's own description, through
+  the DevTools protocol's `Accessibility.getPartialAXTree`), still open after an edit, and
+  opening while the form is disabled; the FWI tab's fields named in words, each with its
+  ⓘ, its controls described by it (a folded one too, and the true model), the first
+  step's change written into `[inversion]`, the illumination's floor hidden without the
+  illumination, and the unknowns growing in the memory line once nothing is held fixed;
+  the depth held fixed below halving the unknowns, "By machine" planning as "Rebuilt" and
+  "Replayed" without the band, the receivers' runs a part of the memory, a step factor in
+  `[inversion.scale]` after `[inversion]` and the table gone when emptied, and one
+  iteration with the receivers' runs, without and with vs's factor 0.3 each another step
+  from the same start; the stages: Add a lower stage writing two from none (below 6 Hz,
+  then as recorded) and the inversion running them ("iteration 1 of 2, stage 1 of 2 (below
+  6 Hz, l2)", the start of stage 2, iteration 2 of 2), a stage's own misfit and back, a
+  third put in first below 3 Hz, a mute moving with its stage, and the last stage taken out
+  giving `iterations` back; the misfits: both selects offering `MisfitKind`'s six, the
+  first stages of `examples/marmousi2/long-offset-1km-{envelope,wasserstein,awi}.toml` put
+  in sphere-inversion reading back as written (a blank select before), an `[inversion]`'s
+  `wasserstein` too, each of the three written into `[inversion]` and into a stage, and an
+  inversion of envelopes below 6 Hz, then matching filters, naming each stage's misfit
+  ("(below 6 Hz, envelope)", "(awi)") and reporting each iteration's; the Courant
+  fraction's default in words at orders 8
+  and 4, with the time step's error kept or not, its number fitting the field in DejaVu Sans
+  at 320 px; the accuracy badge's words and sentence for the 2D explosion (enough), at 20 Hz
+  (too coarse, with what to change) and 16 Hz (just enough, the Plan tab the same), at 4.5:1
+  or more in light and dark; the 2D explosion's source made a force, a fault and a moment
+  tensor and back through `#mechanism`, each value edited, the source's text checked at
+  each (the size carried over, the tensor the fault's to seven figures), the units' names
+  and the ⓘ's following a Gaussian, and the run set up (Apply); a source with two
+  mechanisms and one with none saying so and taking the one chosen (with two, nothing
+  chosen and both shown, the first taken with its own size); the 2D explosion's
+  receiver line's count and end edited (its comment kept), counts 0 and 2.5 refused, a
+  point added after the line and moved, a line added and the first removed with its
+  comment, the count in all following, and the run set up with 72 receivers; the 2D
+  explosion's snapshot's interval, field, clip, formats, plane and at edited (the comment
+  above it kept), the clip emptied, the last format and an interval of 0 refused, one added
+  before `[output]` and made a volume (.npy alone, no "at"), the first removed with its
+  comment, and the run set up; the 2D explosion's side layers' damping, slope, interfaces
+  and results' directory edited (each at the end of its table, `[model]` before the
+  layers), the directory emptied for its default, the damping and slope hidden without a
+  free surface, and the run set up (with three
+  layers, a sphere and the 3D example's two lines and a point, every row's names); the 2D
+  explosion's layer given a qs and a qp (an empty qp showing 3/4 (vp/vs)² qs, cut),
+  `[attenuation]` shown and written before the model, a sphere taking the rock's quality
+  factors, and the FWI tab inverting it, its quality factors held (the true model put back
+  losing as the start does, Gradient, an iteration's misfit falling, Rebuilt refused in the
+  memory line and at the start); on a
+  Pixel 7 (412 px, coarse) every target of both tabs 44 × 44 px or more, none overlapping,
+  and at 320 px nothing past either tab's edge, both with each mechanism; with a mouse at
+  320, 412 and 1280 px every target 24 × 24 px or a 24 px circle on it clear of the others
+  (WCAG 2.5.8; the folds' summaries are 24 px for it); with WCAG 1.4.12's text spacing
+  every option of either tab's selects, two stages' cards among them, within what the
+  closed select shows (a `.line`'s
+  select column grows to its widest option, `minmax(110px, max-content)`); an edit refused
+  (2.5 iterations, -1 steps remembered, 1.5 runs from the receivers, a stage's 1.5) said on
+  the FWI tab's own line and the field and the TOML as they were, as `pml_width` 2.5 and 7.5
+  nodes are on the Settings tab's; a point, line, layer, sphere, snapshot and stage removed
+  from the keyboard, the focus on the remove button now in its place, else the one before,
+  else Add; each added from the keyboard with its Add at the window's foot at 1280 × 900,
+  the Add, still focused, in view and on top; a source's x and a line's end edited within 300 ms of typing a coordinate
+  beside it in the editor, the typed one kept; every placeholder shown on both tabs (a stage's "as recorded", qs's "∞") at
+  4.5:1 or more in light and dark (style.css's `::placeholder`, --muted: 5.9 and 6.5).
+  `web/test/accuracy.test.mjs` pins the rule's levels at their edges, its words and its
+  sentences.
 - `web/e2e/robust.test.mjs` checks the page under what has gone wrong before: six quick
   presses of Space, configurations applied during a live run, a load dropping an inversion,
   the page's or the solver's WebAssembly not arriving (`route.abort`: "Could not start",
@@ -661,8 +789,143 @@ util.js's `writeText` only when their text changes; the status dot's pulse stops
   chart says the table lists it. A slider inside a `<label>` with an `<output>` gets no name
   in Chromium, so each is `aria-labelledby` its name's span and `sliderSays` writes its
   output and its `aria-valuetext` ("y = 160 m", "×2") together. Tabs are the ARIA pattern
-  (arrows, Home, End; `aria-controls` their `panel-*`). The Settings tab's table rows are
-  left to the form's half of M7 (form.js), and the test skips them.
+  (arrows, Home, End; `aria-controls` their `panel-*`), as the WAI-ARIA Authoring
+  Practices' tabs pattern has them. The Settings tab's table rows are named by form.js
+  (`fillRows`, below), and the test checks them with the rest.
+- **A field's help** (M7; `web/www/help.js`, AGENTS.md's Notes, "The Settings form speaks
+  plainly"; `e2e/form.test.mjs`). To give any field its ⓘ, write it in the HTML with
+  `data-help` on the element that holds it (one sentence: what it does, its default, when to
+  change it, from config.rs's doc comments or the README, never guessed) and, inside, an
+  element of class `name`, the field's name in words (a `<label>`, a `<span>` that names a
+  group through `aria-labelledby`, or a check box's label), then call `addHelp(root)` from
+  help.js once it is in the page: form.js's `initForm` calls `addHelp()` for the whole
+  document, so a field in index.html needs nothing more; one written later needs a call with
+  its container (a field already helped is skipped). It puts a
+  `<button class="help-button">` named "About <name>" after the name (the two in a
+  `.name-line`), a hidden `<p class="help">` last in the field (`data-help-id` fixes its id,
+  else `help-N`), and describes each input, select and textarea in the field by it, after
+  whatever already describes them (a table as a whole, not its cells). Keep the field's own
+  `aria-describedby` in the HTML, not set later, or it replaces the help's id. The line is
+  closed at first and not remembered. In form.js the help buttons stay enabled when the form
+  is disabled. The FWI tab's fields are in `#fwi-fields`, which the form disables with its
+  own; those folded in `<details>` are described by their help all the same, and a test
+  that measures or names them opens them first (form.test.mjs's `openFolded`). Under a finger the button is 44 px (style.css's coarse block for the Settings
+  and FWI tabs). A sentence that shows the ⓘ (`.help-mark`, hidden from screen readers)
+  says "About" beside it in a `.unseen` span, as the buttons are named, so it reads "Each
+  About button says …" rather than "Each button", which is untrue of Add or Remove. A
+  command-line flag in a help ("--remote") is kept whole on its line (help.js's
+  `flagsWhole`, a `.nowrap` span; a hint written in index.html wraps its own): a browser
+  breaks after a hyphen, and at 320 px "--gpu" and "--reconstruct" broke there, "-" over
+  "-cpu" at 412 (form.test.mjs's flags test, at 320, 360, 412 and 1280 px).
+- **The tables' rows are named** (form.js's `fillRows`, its `{what, columns}`): each input
+  "<what> <row>, <column>" and its remove button "Remove <what> <row>", set at every fill. A
+  new column needs its name in `LAYER_COLUMNS`, `SPHERE_COLUMNS`, `LINE_COLUMNS` or
+  `POINT_COLUMNS`, and a card's `::before` name in style.css and a header in index.html
+  whose words are in it (WCAG 2.5.3: the tables are rows from about 560 to 860 px, cards
+  elsewhere; form.test.mjs checks all three). A cell `[path, value, index]` with an index edits that element
+  of the array at `path` (a centre, a line's end, a point), and a fourth element `"count"`
+  takes whole numbers from 1 alone, `"q"` (a quality factor) may be emptied, which removes
+  its key; a fifth is the input's placeholder; a value refused shows the written one
+  again.
+- **The form catches up before an edit** (form.js's `catchUp`, a capture listener for
+  `change` and `click` on `#settings` and `#fwi-fields`): the form follows the editor 300 ms
+  after typing rests, and an edit builds on what it read last (an array's other elements, a
+  row's `tr.row`), so with the text changed since, it is read again first, the control acted
+  on keeping its value (`change` fires once the focus has left, so `fill` wouldn't spare
+  it). A new handler under those roots needs nothing more.
+- **The focus after a removal** (form.js's `focusIn` and `keepFocus`, called by
+  `fillRows`, `fillSnapshots` and `fillStages`): a remove button pressed from the keyboard
+  takes its entry away and the focus with it to the page's body (WCAG 2.4.3), so a list
+  rebuilt with the focus in it gives it to the remove button now in that place, else the
+  one before, else the list's Add (`fillRows`' `add`). And an Add pressed keeps the focus
+  while its entry goes in above it, so a card a few lines tall pushed it, and its ring,
+  below the window's foot: `keepAddInView` (from `showAccuracy`, last after a fill and
+  after a plan, whose badge moves what is under it) scrolls a focused one in `ADDS` back
+  with `block: "nearest"`, the page's scroll-padding keeping it clear of the sticky bars. A
+  new list of entries needs all three.
+- **An edit refused** (form.js's `refuse`): what `settings::edit` refuses (2.5 iterations,
+  a negative count) is said on both tabs' lines, `#settings-error` and `#fwi-error`, so the
+  one in view says it, until the next edit is written; and every field shows what the
+  configuration holds again (`restore`, which writes the focused field too), so no field
+  keeps a value the TOML hasn't. A field that can't be empty, emptied, is restored so too.
+- **Settings sections** (M7; AGENTS.md's Notes, "The Settings form reaches what the
+  configuration holds"). A field that edits a part of the configuration the form didn't
+  have needs: the value in `settings::settings`'s JSON (defaults filled in, as `Config`
+  reads them); an edit `settings::edit` takes, with native tests that run it over every
+  example it applies to (read back it gives what was set, every comment survives, `Config`
+  parses the result: `values` and `comments` in the tests); a new whole-number key in
+  `INTEGER_KEYS`, a new key of a table the form writes in `KEY_ORDER`, and a new section in
+  `SECTION_ORDER` (where a first one goes: `section_position`); and the field in index.html
+  with its `data-help` and name. **A source's mechanism**: `#mechanism` posts
+  `{path: "source.N", mechanism}`, which writes that one alone in place of the source's
+  (`set_mechanism`, `mechanism_as`); the fields of each are `data-mechanism` blocks that
+  `showMechanism` shows one of; a source with none or several shows those it gives with
+  nothing chosen in the picker, as a choice of the option already shown fires no `change`
+  (so the first given, shown chosen, could never be taken alone with its own size). A size's name is written from `SIZES` by its `data-size`
+  ("moment", "force", "tensor"; `data-prefix` before it) and its inputs' names from
+  `data-label`, both with the unit the wavelet gives and "per m" in 2D; `renameHelp`
+  (help.js) names the ⓘ again when its field's name changes. Inputs with `data-big` show
+  numbers outside $10^{-4}$ to $10^{6}$ in exponent form, as `settings.rs` writes them,
+  and so do the tables' cells (`tableRow` marks them; a qp alone may be 1e9), which are
+  cut without "…", as their values overflow by a pixel at most.
+  **Snapshots**: a card per `[[snapshot]]` cloned from `#snapshot-card` (index.html's
+  template; `fillSnapshots` names each control "Snapshot N, <its label>" at every fill),
+  edited through one `change` listener on `#snapshots` (`editSnapshot`, by each control's
+  `data-key`); a new field goes in the template with a `data-key` and a `<span>` label
+  before it. **An inversion's stages** are cards the same way (`#fwi-stage-card`,
+  `fillStages`, `editStage` by `data-stage`), put in first with `settings::edit`'s
+  `{path: "inversion.stage.N", insert: {...}}`, which puts a table before entry N of any
+  array of tables. A plain field needs only its `data-path` (`editPath`): a check box writes
+  true or false, a select its value, a number field its number (emptied, the written one
+  comes back), a text field its text, and an empty text field removes the key, so the
+  configuration's default holds (`output.dir`'s "out", which `settings` then fills in).
+  A number field with `data-optional` is removed when emptied too (the attenuation's
+  reference frequency). Fields that mean something only with another (`#sponge-field`,
+  `#slope-field` with the free surface; `#interfaces-field` without model files;
+  `#attenuation-fields` where the model attenuates, `settings`'s `model.attenuates`) are
+  hidden in `fill`. **Quality factors** are the layers' and spheres' `qp` and `qs` columns
+  (`qualities`); **`[attenuation]`** is `fillAttenuation`'s, its band's two inputs
+  (`data-band`) written together by `editBand`, its defaults (`settings`'s
+  `attenuation.default_band` and `default_reference`) shown as placeholders and in
+  `#attenuation-default`, which the fields are described by.
+- **The editor** (M7; `web/www/editor.js`, `web/www/share.js`, AGENTS.md's Notes, "Copy
+  link puts the configuration in the page's address"; `test/share.test.mjs`,
+  `e2e/editor.test.mjs`). A link is `#config=` and the text's UTF-8 as raw DEFLATE in
+  base64url without padding: `encode` and `decode` in share.js, which touch no document, so
+  Node tests them with its own CompressionStream. `decode` refuses (a `Refused`, its message
+  in words) what isn't base64url, doesn't decompress, unpacks past `LIMIT` (1 MiB) or isn't
+  UTF-8, and feeds the decompressor `SLICE` (1 KiB) at a time, reading as it goes, so a bomb
+  stops at the bound: don't hand it the whole payload as one chunk (the standard decompresses
+  a chunk whole; share.test.mjs counts the writes, as Node's decompressor holds back by
+  itself and what it gives can't show one). app.js reads the address once as it loads
+  (`linkRead = linked()`), and the solver's first `ready` opens it (`openLink`,
+  `openShared`: `openConfiguration` as `shared.toml`) in place of the example, set up at
+  once in the browser and left for Apply
+  on a run server's page (`setUp: false`, `state.linkWaits`: whoever sent the link chose
+  its size, and the server's memory is shared); a refusal is `state.notice`, which `loaded` shows
+  where it would clear the error box. `forgetLink` takes the hash out when another
+  configuration takes its place (`loadExample`, a `.toml` opened, a run attached); a
+  `hashchange` opens a link pasted over the page; one pasted while the page starts (before
+  the first `ready` has taken `linkRead`) takes `linkRead`'s place, and `openLink` opens
+  the latest (opened at once, it was set up before the worker was there, then taken for an
+  example and out of the address). Copy link uses `util.copy`, which says
+  whether it copied. **Why the text doesn't read** (AGENTS.md's Notes, "A configuration's
+  error is said at its place"): config.js's `configError` (settings.rs's `config_error`)
+  gives `{message, line, column, from, to}` (characters from 1; UTF-16 code units for the
+  selection; a CRLF one unit, as the textarea's value has it) or `{message}` for an error
+  with no place, or for the reading itself failing, never a throw; `placed` words it "Line L,
+  column C: …", for the editor's line and the form's. editor.js's `followText` (each of
+  app.js's `edited` runs) calls `checkText`, which says a new reason once typing has rested
+  `REST` (1 s, from the editor's own `input` events) and clears one at once; keep it off the
+  selection: only Show (`showPlace`) moves the caret, and `depthOf` scrolls the editor to the
+  place, as Chromium doesn't. Tests: settings.rs's native ones (multi-byte text and CRLF
+  before the error, every example), wasm.test.mjs (JavaScript's string indices are the
+  offsets), and editor.test.mjs (typed, said after the rest, the caret kept, Show; a header
+  left open).
+- **The accuracy rule** (`web/www/accuracy.js`): the Plan tab's card (plan.js) and the
+  Settings tab's badge (form.js's `showAccuracy`, from app.js's `state.plan` through the
+  `planned` hook, called from `showPlanned` and each `refreshForm`) both call
+  `accuracy(plan)`, so change the levels, words or sentence there, once.
 - **Threads by the run's size** (decision D13; `threadsFor` in app.js, config.js's
   `threadsOf`, `Simulator.threads` and `threads` in `web/src/lib.rs`, `solver::tasks`). A
   run under 65,536 nodes (`ONE_THREAD_BELOW`) steps on one thread, the single-threaded
@@ -988,10 +1251,11 @@ util.js's `writeText` only when their text changes; the status dot's pulse stops
   the pictures stay in view as it scrolls (`.views.stays`, position sticky), set by app.js's
   `keepViews` while `#views` fits in the window; taller, they scroll, or their foot would
   only show at the page's end. **A sphere's row is a card where it can't fit**: the model's
-  fieldset is a container (`container-type: inline-size`), and under 440 px `#spheres`'s
-  rows become grids of four cells, each named by a `::before` (the names are style.css's,
-  by column: change them with the table's columns), the header kept for screen readers. A
-  table of five columns or fewer fits the sidebar as it is.
+  fieldset is a container (`container-type: inline-size`), and up to 600 px `#spheres`'s
+  and `#layers`'s rows become grids of four cells, each named by a `::before` (the names
+  are style.css's, by column: change them with the table's columns), the header kept for
+  screen readers; the receivers' lines and points so under 440 px. A table of five
+  columns or fewer fits the sidebar as it is.
 - **Axes' room:** `plot()` (plot.js) leaves as much room left of a picture as its y labels
   and title take, at least 48 px (`LEAST_LEFT`, so a paused run's play button stays off the
   picture) and at most `MARGIN.left`, which `fitHeight` assumes; so a picture's place on its

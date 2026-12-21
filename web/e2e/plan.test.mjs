@@ -1,9 +1,10 @@
 // The Plan tab on the built page (web/dist): a run far too large for the browser still
 // planned, the steps for each place (a GPU over SSH, never --gpu through a run server; a
-// gradient and an inversion on a GPU, the CPU beside it where asked, a Mac's GPU), times
-// in s, min or h, the steps as a script, a gradient's observed traces named, an example named
-// from the checkout, this browser's own speed measured, the choices kept, and the tab readable
-// on a phone and in the dark. `just web-e2e` runs it with the others.
+// gradient and an inversion on a GPU, the CPU beside it where asked, a Mac's GPU), the ways
+// that can't run greyed out saying why, times in s, min or h, the steps as a script, a
+// gradient's observed traces named, an example named from the checkout, this browser's own
+// speed measured, the choices kept, and the tab readable on a phone and in the dark.
+// `just web-e2e` runs it with the others.
 
 import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
@@ -90,6 +91,23 @@ test("a run far too large for the browser is still planned: its time step, steps
     assert.equal(await page.getAttribute('#plan-memory-bars [data-place="machine"]', "data-over"), "false");
     assert.match(await page.textContent("#plan-time-text"), /\d/);
     await lib.screenshot(page, "plan-too-large-tab");
+  }),
+);
+
+test("a grid under the minimum never reads as the minimum", SLOW, () =>
+  withPage("plan-under-minimum", { query: "?example=explosion-2d" }, async (page) => {
+    await lib.waitReady(page);
+    // 1730 m/s at 2.5 × 16.65 Hz on 12 m: 3.46 points per shortest wavelength, under the 3.5
+    // that order 8 with optimised coefficients needs, which one decimal would show as 3.5.
+    const toml = await page.inputValue("#editor");
+    const faster = toml.replace("frequency = 12.0", "frequency = 16.65");
+    assert.notEqual(faster, toml, "the 2D explosion's wavelet isn't at 12 Hz");
+    await page.click("#tab-settings");
+    await page.fill("#editor", faster);
+    await page.click("#tab-plan");
+    await lib.waitUntil(page, "the plan of 16.65 Hz", () => document.querySelector("#plan-accuracy-level")?.textContent === "too coarse");
+    assert.equal(await page.textContent("#plan-ppw"), "3.46");
+    assert.match(await page.textContent("#plan-min"), /^3\.5, at order 8 with optimised coefficients$/);
   }),
 );
 
@@ -197,6 +215,36 @@ test("on a GPU a gradient and an inversion step there too, the CPU beside it whe
     assert.ok(!(await page.isVisible("#plan-gpu-field")));
     assert.equal(await page.inputValue("#plan-profile"), "devcontainer");
     assert.doesNotMatch(await commandLines(page).then((l) => l.join("\n")), /--gpu/);
+  }),
+);
+
+test("a model that attenuates is offered no gradient rebuilt backwards, and is told why", SLOW, () =>
+  withPage("plan-attenuates", {}, async (page) => {
+    await lib.waitReady(page);
+    await page.click("#tab-plan");
+    await page.selectOption("#plan-mode", "gradient-reconstruct");
+    // The 2D explosion's rock given a qs: its gradients replay checkpoints, as a step that
+    // loses can't be taken back, so neither way of rebuilding the forward wavefield is
+    // offered, each saying so in the run's words, and the one chosen falls back to a run.
+    const toml = await page.inputValue("#editor");
+    const lossy = toml.replace(/^rho = 2400\.0$/m, "rho = 2400.0\nqs = 30.0");
+    assert.notEqual(lossy, toml);
+    await typeAndPlan(page, lossy, [101, 1, 67]);
+    await lib.waitUntil(page, "the rebuilt gradient refused", () => document.querySelector('#plan-mode option[value="gradient-reconstruct"]').disabled);
+    const why = "Refused: the model attenuates (qp, qs), and a step in such a medium can't be taken back: its gradients replay checkpoints (leave out --reconstruct, --surface and reconstruct = true)";
+    const offered = await page.$$eval("#plan-mode option", (os) => os.map((o) => [o.value, o.disabled, o.title]));
+    assert.deepEqual(
+      offered.filter(([mode]) => mode.startsWith("gradient")),
+      [
+        ["gradient", false, ""],
+        ["gradient-reconstruct", true, why],
+        ["gradient-surface", true, why],
+      ],
+    );
+    assert.equal(await page.inputValue("#plan-mode"), "run");
+    await page.selectOption("#plan-mode", "gradient");
+    assert.match(await page.textContent("#commands"), /vibe-rations gradient --observed /);
+    assert.doesNotMatch(await page.textContent("#commands"), /--reconstruct/);
   }),
 );
 
