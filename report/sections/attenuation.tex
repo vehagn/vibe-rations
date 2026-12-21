@@ -81,7 +81,8 @@ held, it ends \bq{hats_error} from the true model after
 \be{hats_error} from it (\cref{sec:attenuation:inversion}).
 
 The quality factors can be unknowns as well. The gradient for $1/Q_p$ and $1/Q_s$ agrees
-with finite differences to \vsci{identities/gradient_for_q}.
+with finite differences to \vsci{identities/gradient_for_q}, and the Hessian's products for
+a change of them to \vsci{identities/hessian_for_q}.
 \ifattquality
 In the same full space it differs from Born's sensitivity by \bu{qp_gradient} and
 \bu{qs_gradient}. The data of that survey find $1/Q_s$ and barely see $1/Q_p$
@@ -1276,6 +1277,22 @@ The inversion's gradient for the two agrees with finite differences to
 \vsci{identities/inversion_gradient_for_q}. A test inverts for them on the CPU, through a
 worker process, and on the GPU's kernels, and the three models are the same bit for bit.
 
+\paragraph{The Born run and the Hessian.} The Born run takes a change of $1/Q_p$ and
+$1/Q_s$ through the same seven terms, run forward. One of them needs a source of its own.
+At a node the shear modulus's $1/Q$ is $1/Q_s$ itself, and its change acts on the two
+deviators of the strain. The Hessian's products gain rows for the quality factors, with
+the chain rule's second derivatives in the losses.
+
+Against finite differences the Born run agrees to \vsci{identities/born_for_q}, and the
+gradient is its transpose to \vsci{identities/born_transpose_for_q}. Wherever the quality
+factors take part, the products agree to \vsci{identities/hessian_for_q}. The data owe so
+little to $1/Q_p$ that round-off sets these numbers. Halving the step doubles the error,
+so the checks take the better of the plain and the extrapolated differences.
+
+Each of the new terms, left out once, fails its check by more than four times its bound.
+The probes of the Gauss--Newton diagonal and Newton's steps then take the quality factors,
+on the CPU and on a GPU's kernels.
+
 \paragraph{Against Born's solution.} The survey is that of
 \cref{sec:attenuation:inversion} with the speeds held. The unknowns are the changes of
 $1/Q_p$ and of $1/Q_s$ on its hats, \atti{born-quality/unknowns} in all. The target is its
@@ -1318,6 +1335,12 @@ target is \bu{linear} from Born's data.
 The gradient at the start differs from $-\tens J\T\delta\vect d$ by \bu{qp_gradient} for
 $1/Q_p$ and by \bu{qs_gradient} for $1/Q_s$. For $\vs$ with the quality factors held, the
 same difference is \bq{gradient} (\cref{tab:attenuation:born}).
+
+The Gauss--Newton products for the quality factors are $\tens J\T\tens J$'s to
+\attsci{born-quality/products_least}--\attsci{born-quality/products_most}. Wherever
+$1/Q_s$ changes they are as close as the speeds' products with $Q$ held. The worst is a
+hat of $1/Q_p$ alone, which the data barely feel. The products are exact for the run, so
+what differs is the run's error against Stokes's solution, magnified in such weak rows.
 
 \paragraph{One Gauss--Newton step.} The data determine $1/Q_s$ well and $1/Q_p$ poorly.
 $\tens J\T\tens J$ of the \atti{born-quality/unknowns} unknowns has a condition number of
@@ -1411,10 +1434,8 @@ free together.
 \subsection{What is not there}
 \label{sec:attenuation:limits}
 
-The Born run and the Hessian take no change of $1/Q$ yet. An inversion can have the
-quality factors as unknowns (\cref{sec:attenuation:quality}), but the Hessian's products
-and Newton's steps refuse them. The survey of \cref{sec:attenuation:quality} is where a
-Born run for $1/Q$ can be checked first, since its closed forms are there.
+The Hessian between nodes has no rows for the quality factors yet, and no GPU has run a
+product for them beyond the kernels' tests on the host.
 
 A gradient with $Q$ replays the forward run from checkpoints only.
 \Cref{sec:numerics:reverse} rebuilds the forward field by stepping the run backwards, which

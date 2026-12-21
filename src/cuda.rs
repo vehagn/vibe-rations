@@ -2316,6 +2316,7 @@ mod tests {
             rho: vec![],
             lambda: vec![],
             mu: vec![],
+            loss: None,
         };
         for i in 0..m.vp.len() {
             let (vp, vs, rho) = (m.vp[i] as f64, m.vs[i] as f64, m.rho[i] as f64);
@@ -2349,9 +2350,36 @@ mod tests {
     /// another checkpoint interval than the CPU's, leave the CPU's bits: the Born traces, the
     /// product, both its terms, the gradient, the misfit and the traces.
     fn hessians_alike<D: Device>(name: &str, text: &str, device: impl Fn() -> D) {
+        let cpu = simulation(text);
+        let change = some_change(&cpu);
+        if let Some(loss) = &cpu.solver.model().loss {
+            // And a change of the quality factors with it, of every node's 1/Qp and 1/Qs.
+            let wave = |i: usize, k: f64| 0.05 * (k * i as f64).cos();
+            let of = |l: &[f32], k: f64| -> Vec<f64> {
+                (l.iter().enumerate())
+                    .map(|(i, &s)| s as f64 * wave(i, k))
+                    .collect()
+            };
+            let losses = [of(&loss.p, 0.29), of(&loss.s, 0.13)];
+            changes_alike(
+                &format!("{name}, Q changed"),
+                text,
+                &device,
+                change.clone().with_losses(losses),
+            );
+        }
+        changes_alike(name, text, &device, change);
+    }
+
+    /// [`hessians_alike`] for the change `change`.
+    fn changes_alike<D: Device>(
+        name: &str,
+        text: &str,
+        device: &impl Fn() -> D,
+        change: crate::born::Change,
+    ) {
         let curvature = |d: &[Vec<f32>]| Ok(d.to_vec());
         let mut cpu = simulation(text);
-        let change = some_change(&cpu);
         let a = crate::born::born(&mut cpu, &change).unwrap();
         let mut gpu = simulation(text);
         let b = born(&mut gpu, &change, device()).unwrap();
@@ -2378,6 +2406,23 @@ mod tests {
         same_bits(name, "the changed adjoint's term", &a.terms[1], &b.terms[1]);
         same_bits(name, "the gradient", &a.gradient, &b.gradient);
         assert!(traces(&cpu).eq(traces(&gpu)), "{name}: the traces");
+        // Where the model attenuates, the rows for 1/Qp and 1/Qs too.
+        let rows = |p: &crate::hessian::Product| p.losses().cloned();
+        let (x, y) = (rows(&a), rows(&b));
+        assert_eq!(
+            x.is_some(),
+            cpu.solver.relaxation().is_some(),
+            "{name}: for 1/Q"
+        );
+        if let (Some(x), Some(y)) = (x, y) {
+            assert!(
+                x.iter().flatten().any(|&g| g != 0.0),
+                "{name}: nothing for 1/Q"
+            );
+            let bits =
+                |v: &[Vec<f64>; 2]| v.iter().flatten().map(|g| g.to_bits()).collect::<Vec<_>>();
+            assert!(bits(&x) == bits(&y), "{name}: the product's rows for 1/Q");
+        }
     }
 
     /// The Hessian between a few nodes in the middle of `text`'s grid and one on its top, on

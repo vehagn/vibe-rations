@@ -85,10 +85,11 @@ typedef struct Args {
     /* A Born run's and a Hessian's there (cuda/hessian.rs): */
     float *stepped;     /* what another run's relaxations made of its last step's strain alone,
                          * laid out as kept */
-    float *moved;       /* the model change's share in the stress update, nine a padded node:
+    float *moved;       /* the model change's share in the stress update, ten a padded node:
                          * the change of lam, of l2m and of the three shear moduli, as the
-                         * material's sit, then of 1/Q of the bulk modulus at the node and of
-                         * the shear modulus where sxy, sxz and syz are */
+                         * material's sit, then of 1/Q of the bulk modulus at the node, of
+                         * the shear modulus where sxy, sxz and syz are, and of the shear
+                         * modulus's own at the node, 1/Qs (zero where Q is held) */
 #endif
     Wide volume;        /* a cell's volume */
     int n[3];           /* interior nodes */
@@ -1127,11 +1128,12 @@ KERNEL(scatter_stress)
  * relaxations made of its step's strain rates, and the moduli times their 1/Q's change times
  * that's derivative with respect to 1/Q (moved, stepped). The normal stresses take them as
  * the update does, the bulk modulus's with the dilatation and twice the shear modulus's with
- * the deviators. On the free surface szz stays as it is (HOLD_SURFACE). */
+ * the deviators, whose 1/Q, 1/Qs, changes only where the quality factors do. On the free
+ * surface szz stays as it is (HOLD_SURFACE). */
 KERNEL(scatter_relaxed)
 {
     NODE
-    GLOBAL const float *d = ARRAY(moved) + (LONG)9 * r;
+    GLOBAL const float *d = ARRAY(moved) + (LONG)10 * r;
     GLOBAL const float *of = ARRAY(stepped) + (LONG)12 * r;
     const float lam = M(3)[r], l2m = M(4)[r];
     const float two_mu = l2m - lam;
@@ -1139,7 +1141,11 @@ KERNEL(scatter_relaxed)
     const float d_two_mu = d[1] - d[0];
     const float d_kappa = d_two_mu * THIRD + d[0];
     const float pressure = d_kappa * of[0] + kappa * (d[5] * of[6]);
-    const float x = d_two_mu * of[1], y = d_two_mu * of[2];
+    float x = d_two_mu * of[1], y = d_two_mu * of[2];
+    if (d[9] != 0.0f) {
+        x += two_mu * (d[9] * of[7]);
+        y += two_mu * (d[9] * of[8]);
+    }
     F(3)[r] += x + pressure;
     F(4)[r] += y + pressure;
     F(6)[r] += d[2] * of[3] + M(5)[r] * (d[6] * of[9]);
@@ -1222,7 +1228,8 @@ INLINE float curved_loss(GLOBAL const float *psi, int len, float s, float relaxe
  * (stepped): the relaxations' sum gains the change times its derivative with respect to 1/Q,
  * and that derivative the change times the second, from the adjoint run's memory, which
  * psi_q names here. The bulk modulus's at the node and the shear modulus's where sxy, sxz
- * and syz are; a node's own shear modulus keeps its 1/Q. */
+ * and syz are; a node's own shear modulus's, with the deviators, where the quality factors
+ * change. */
 #define LOSS_CHANGE(q, c, s, psi) \
     if (d[q] != 0.0f) { \
         total[c] += d[q] * step[6 + c]; \
@@ -1233,13 +1240,15 @@ KERNEL(loss_change)
     NODE
     const int len = a.n[0] * a.n[1] * a.n[2];
     const int at = (k * a.n[1] + j) * a.n[0] + i;
-    GLOBAL const float *d = ARRAY(moved) + (LONG)9 * r + 5;
+    GLOBAL const float *d = ARRAY(moved) + (LONG)10 * r + 5;
     GLOBAL const float *step = ARRAY(stepped) + (LONG)12 * r;
     GLOBAL float *total = ARRAY(kept) + (LONG)12 * r;
     LOSS_CHANGE(0, 0, LOSS(0), PSI_Q(0))
     LOSS_CHANGE(1, 3, LOSS(2), PSI_Q(3))
     LOSS_CHANGE(2, 4, LOSS(3), PSI_Q(4))
     LOSS_CHANGE(3, 5, LOSS(4), PSI_Q(5))
+    LOSS_CHANGE(4, 1, LOSS(1), PSI_Q(1))
+    LOSS_CHANGE(4, 2, LOSS(1), PSI_Q(2))
 }
 
 /* Adds what a run's relaxations made of its last step alone (stepped) to their sum over its

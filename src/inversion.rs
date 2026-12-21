@@ -159,6 +159,18 @@ fn unknown_of(p: Parameter, m0: f64, v: f64) -> f64 {
     }
 }
 
+/// Adds a run's derivative for 1/Qp and 1/Qs to their sums over the shots, where a quality
+/// factor is an unknown.
+fn add_losses(sums: &mut Option<[Vec<f64>; 2]>, of: Option<&[Vec<f64>; 2]>) -> Result<()> {
+    if let Some(sums) = sums {
+        let of = of.context("a run gave nothing for the quality factors")?;
+        for (s, g) in sums.iter_mut().zip(of) {
+            s.iter_mut().zip(g).for_each(|(s, g)| *s += g);
+        }
+    }
+    Ok(())
+}
+
 /// A parameter's change per unit of its unknown, ∂m/∂x, where it starts at `m0`.
 fn per_unknown(p: Parameter, m0: f64) -> f64 {
     match p.loss() {
@@ -813,11 +825,6 @@ impl Inversion {
                  to start from",
                 q.name()
             );
-            ensure!(
-                settings.hessian_probes == 0,
-                "hessian_probes doesn't take the quality factors yet: the Gauss–Newton \
-                 diagonal is made for vp, vs and rho"
-            );
             onto_the_edge(start)
         } else {
             start
@@ -1328,16 +1335,6 @@ impl Inversion {
         self.free.iter().any(|(p, _)| p.loss().is_some())
     }
 
-    /// Refuses what is made for vp, vs and ρ alone when a quality factor is an unknown:
-    /// the Born run takes no change of 1/Q yet, so neither do the Hessian's products.
-    fn elastic_unknowns(&self, what: &str) -> Result<()> {
-        ensure!(
-            !self.inverts_losses(),
-            "{what} take vp, vs and rho as unknowns, not the quality factors yet"
-        );
-        Ok(())
-    }
-
     /// How a gradient run gets each shot's forward wavefield back (`[inversion] reconstruct`:
     /// left out, rebuilt from the band alone on the CPU and replayed from checkpoints on a
     /// device or spread over workers; always replayed in a model that attenuates). Every
@@ -1440,10 +1437,12 @@ impl Inversion {
     /// does: rebuilt backwards, its drift made the products 1.4·10⁻⁵ asymmetric, against
     /// 1.5·10⁻⁶ replayed.
     pub fn gauss_newton_product(&self, model: &Model, v: &[f64]) -> Result<Vec<f64>> {
-        let speeds = self.speeds_of(model, v)?;
-        let change = Change::from_velocities(model, speeds.each_ref().map(Vec::as_slice));
+        let (speeds, losses) = self.change_of(model, v)?;
+        let mut change = Change::from_velocities(model, speeds.each_ref().map(Vec::as_slice));
+        change.loss = losses;
         let n = model.grid.interior_len();
         let mut sum = [vec![0.0; n], vec![0.0; n], vec![0.0; n]];
+        let mut loss_sum = self.loss_sums(n);
         for shot in &self.shots {
             let mut sim = Simulation::with_model(&shot.config, model.clone())?;
             let scattered = match self.compute {
@@ -1464,8 +1463,9 @@ impl Inversion {
             for (s, g) in sum.iter_mut().zip(run.gradient.velocities(model)) {
                 s.iter_mut().zip(g).for_each(|(s, g)| *s += g);
             }
+            add_losses(&mut loss_sum, run.gradient.loss.as_ref())?;
         }
-        Ok(self.unknowns_of(&sum))
+        Ok(self.unknowns_of(&sum, loss_sum.as_ref()))
     }
 
     /// The Hessian of the misfit with respect to the unknowns at `model`, applied to `v`, the
@@ -1474,11 +1474,13 @@ impl Inversion {
     /// forward wavefields replayed from checkpoints whatever `reconstruct` says. At zero
     /// residual it is [`Inversion::gauss_newton_product`].
     pub fn hessian_product(&self, model: &Model, v: &[f64]) -> Result<Vec<f64>> {
-        let speeds = self.speeds_of(model, v)?;
+        let (speeds, losses) = self.change_of(model, v)?;
         let speeds = speeds.each_ref().map(Vec::as_slice);
-        let change = Change::from_velocities(model, speeds);
+        let mut change = Change::from_velocities(model, speeds);
+        change.loss = losses;
         let n = model.grid.interior_len();
         let mut sum = [vec![0.0; n], vec![0.0; n], vec![0.0; n]];
+        let mut loss_sum = self.loss_sums(n);
         for shot in &self.shots {
             let mut sim = Simulation::with_model(&shot.config, model.clone())?;
             let adjoint_source = |r: &crate::receiver::Receivers| shot.misfit.evaluate(&r.traces);
@@ -1500,14 +1502,25 @@ impl Inversion {
             for (s, g) in sum.iter_mut().zip(product.velocities(model, speeds)) {
                 s.iter_mut().zip(g).for_each(|(s, g)| *s += g);
             }
+            add_losses(&mut loss_sum, product.losses())?;
         }
-        Ok(self.unknowns_of(&sum))
+        Ok(self.unknowns_of(&sum, loss_sum.as_ref()))
     }
 
-    /// δvp, δvs and δρ at the nodes for a change `v` of the unknowns: x = m/m₀ - 1, so
-    /// δm = m₀ v.
-    fn speeds_of(&self, model: &Model, v: &[f64]) -> Result<[Vec<f64>; 3]> {
-        self.elastic_unknowns("the Hessian's products")?;
+    /// Sums over the shots for 1/Qp and 1/Qs at `n` nodes, if a quality factor is an unknown.
+    fn loss_sums(&self, n: usize) -> Option<[Vec<f64>; 2]> {
+        self.inverts_losses().then(|| [vec![0.0; n], vec![0.0; n]])
+    }
+
+    /// δvp, δvs and δρ at the nodes for a change `v` of the unknowns, x = m/m₀ - 1, so
+    /// δm = m₀ v; and, where a quality factor is an unknown, δ(1/Qp) and δ(1/Qs), whose
+    /// unknown is the change itself ([`per_unknown`]).
+    #[allow(clippy::type_complexity)]
+    fn change_of(
+        &self,
+        model: &Model,
+        v: &[f64],
+    ) -> Result<([Vec<f64>; 3], Option<[Vec<f64>; 2]>)> {
         ensure!(
             v.len() == self.x.len(),
             "{} values for {} unknowns",
@@ -1516,24 +1529,36 @@ impl Inversion {
         );
         let n = model.grid.interior_len();
         let mut speeds = [vec![0.0; n], vec![0.0; n], vec![0.0; n]];
+        let mut losses = self.loss_sums(n);
         let mut offset = 0;
         for (p, nodes) in &self.free {
             let start = self.start.values(*p);
             for (i, &node) in nodes.iter().enumerate() {
-                speeds[*p as usize][node] = v[offset + i] * start[node] as f64;
+                let d = v[offset + i] * per_unknown(*p, start[node] as f64);
+                match (p.loss(), &mut losses) {
+                    (Some(which), Some(losses)) => losses[which][node] = d,
+                    _ => speeds[*p as usize][node] = d,
+                }
             }
             offset += nodes.len();
         }
-        Ok(speeds)
+        Ok((speeds, losses))
     }
 
-    /// The unknowns' share of a derivative in vp, vs and ρ at the nodes, the transpose of
-    /// [`Inversion::speeds_of`].
-    fn unknowns_of(&self, nodes: &[Vec<f64>; 3]) -> Vec<f64> {
+    /// The unknowns' share of a derivative in vp, vs and ρ at the nodes, and in 1/Qp and
+    /// 1/Qs where a quality factor is an unknown: the transpose of [`Inversion::change_of`].
+    fn unknowns_of(&self, nodes: &[Vec<f64>; 3], losses: Option<&[Vec<f64>; 2]>) -> Vec<f64> {
         let mut out = Vec::with_capacity(self.x.len());
         for (p, free) in &self.free {
-            let (values, start) = (&nodes[*p as usize], self.start.values(*p));
-            out.extend(free.iter().map(|&node| values[node] * start[node] as f64));
+            let values = match (p.loss(), losses) {
+                (Some(which), Some(losses)) => &losses[which],
+                _ => &nodes[*p as usize],
+            };
+            let start = self.start.values(*p);
+            out.extend(
+                free.iter()
+                    .map(|&node| values[node] * per_unknown(*p, start[node] as f64)),
+            );
         }
         out
     }
@@ -1587,15 +1612,16 @@ impl Inversion {
         probes: usize,
         draw: &mut dyn FnMut() -> f64,
     ) -> Result<(Vec<f64>, usize)> {
-        self.elastic_unknowns("the Gauss–Newton diagonal's probes")?;
         let clock = speed::clock();
         let n = model.grid.interior_len();
         let mut diagonal = vec![0.0; self.x.len()];
         // Besides the inversion: the diagonal and one probe's sums over the shots.
-        let held = self.memory_held() + 8 * diagonal.len() + 8 * 3 * n;
+        let sums = if self.inverts_losses() { 5 } else { 3 };
+        let held = self.memory_held() + 8 * diagonal.len() + 8 * sums * n;
         let mut peak = held;
         for _ in 0..probes {
             let mut sum = [vec![0.0; n], vec![0.0; n], vec![0.0; n]];
+            let mut loss_sum = self.loss_sums(n);
             for shot in &self.shots {
                 let mut sim = Simulation::with_model(&shot.config, model.clone())?;
                 let adjoint_source =
@@ -1611,15 +1637,11 @@ impl Inversion {
                 for (s, g) in sum.iter_mut().zip(run.gradient.velocities(model)) {
                     s.iter_mut().zip(g).for_each(|(s, g)| *s += g);
                 }
+                add_losses(&mut loss_sum, run.gradient.loss.as_ref())?;
             }
-            let mut offset = 0;
-            for (p, nodes) in &self.free {
-                let (sum, start) = (&sum[*p as usize], self.start.values(*p));
-                for (i, &node) in nodes.iter().enumerate() {
-                    let g = sum[node] * start[node] as f64;
-                    diagonal[offset + i] += g * g / probes as f64;
-                }
-                offset += nodes.len();
+            let probe = self.unknowns_of(&sum, loss_sum.as_ref());
+            for (d, g) in diagonal.iter_mut().zip(probe) {
+                *d += g * g / probes as f64;
             }
         }
         self.worked(clock, 0, probes * self.shots.len());
@@ -1874,11 +1896,7 @@ impl Inversion {
             "the misfit isn't finite after iteration {}",
             self.iteration + 1
         );
-        let largest_change = x
-            .iter()
-            .zip(&self.x)
-            .map(|(a, b)| ((1.0 + a) / (1.0 + b) - 1.0).abs())
-            .fold(0.0, f64::max);
+        let largest_change = self.largest_change(&x);
         self.preconditioner = self.preconditioner_for(&illumination);
         self.x = x;
         self.g = gradient;
@@ -3491,17 +3509,6 @@ mod tests {
             "parameters = [\"qp\", \"qs\"]",
         );
         assert!(msg.contains("loses nothing through qs"), "{msg}");
-        let msg = e(&lossy, "parameters = [\"vs\", \"qs\"]\nhessian_probes = 2");
-        assert!(msg.contains("hessian_probes"), "{msg}");
-        let inv = setup(&survey(&lossy, r#"parameters = ["vs", "qs"]"#)).unwrap();
-        let v = vec![0.0; inv.unknowns()];
-        for product in [
-            inv.gauss_newton_product(&inv.model, &v),
-            inv.hessian_product(&inv.model, &v),
-        ] {
-            let msg = format!("{:#}", product.err().unwrap());
-            assert!(msg.contains("not the quality factors yet"), "{msg}");
-        }
         // Given a range, shear may come to lose where it lost nothing.
         let inv = setup(&survey(
             &format!("{SOLID}\nqp = 60.0"),
@@ -3929,24 +3936,33 @@ mod tests {
     }
 
     /// [`full_hessian_products_are_symmetric_and_gauss_newton_at_zero_residual`] in a model
-    /// that attenuates, Qp and Qs held and differing between two layers: both products
-    /// take it, each shot's runs keeping what their relaxations make of the strains. At
+    /// that attenuates, Qp and Qs differing between two layers, held and then unknowns beside
+    /// vs and ρ: both products take it, each shot's runs keeping what their relaxations make
+    /// of the strains. At
     /// zero residual the full product is the Gauss–Newton one, to round-off; with a
     /// residual it is symmetric and apart from it. Measured: the same bit for bit at zero
     /// residual, where the Gauss–Newton products' u·Hv and v·Hu agree to 1.2·10⁻⁷; with the
     /// residual, to 1.8·10⁻⁷, Hu 7.7·10⁻² from the Gauss–Newton product. The symmetry is
     /// what tells the terms of 1/Q's change apart: without its share in what the changed
     /// adjoint run keeps, or without the second derivatives of the unrelaxed bulk modulus
-    /// and its 1/Q in the chain rule, either alone, 5.5·10⁻⁵.
+    /// and its 1/Q in the chain rule, either alone, 5.5·10⁻⁵. With 1/Qp and 1/Qs unknowns
+    /// as well: 1.3·10⁻⁷ at zero residual; 4.2·10⁻⁷ with the residual, Hu 0.10 from the
+    /// Gauss–Newton product.
     #[test]
     fn hessian_products_are_symmetric_in_a_model_that_attenuates() {
         let layers = "[[model.layer]]\ntop = 0.0\nvp = 2000.0\nvs = 1300.0\nrho = 2000.0\n\
                       qp = 50.0\nqs = 35.0\n\
                       [[model.layer]]\ntop = 70.0\nvp = 2300.0\nvs = 1400.0\nrho = 2100.0\n\
                       qp = 90.0\nqs = 60.0";
+        for parameters in [r#"["vp", "vs", "rho"]"#, r#"["vs", "rho", "qp", "qs"]"#] {
+            products_are_symmetric_in(layers, parameters);
+        }
+    }
+
+    fn products_are_symmetric_in(layers: &str, parameters: &str) {
         let cfg = survey(
             &format!("{layers}\n[scheme]\norder = 4"),
-            "parameters = [\"vp\", \"vs\", \"rho\"]\nfixed_above = 20.0",
+            &format!("parameters = {parameters}\nfixed_above = 20.0"),
         );
         let inv = setup(&cfg).unwrap();
         assert!(inv.model.loss.is_some());
@@ -3970,8 +3986,8 @@ mod tests {
         let (a, b) = (dot(&u, &other), dot(&v, &gauss_newton));
         let scale = (dot(&u, &gauss_newton) * dot(&v, &other)).sqrt();
         println!(
-            "with Q, zero residual: full against Gauss–Newton {at_zero:.1e}; Gauss–Newton's \
-             asymmetry {:.1e}",
+            "with Q, {parameters}, zero residual: full against Gauss–Newton {at_zero:.1e}; \
+             Gauss–Newton's asymmetry {:.1e}",
             (a - b).abs() / scale
         );
         assert!(at_zero < 1e-12, "{at_zero}");
@@ -3993,11 +4009,98 @@ mod tests {
         let gauss_newton = inv.gauss_newton_product(&inv.model, &u).unwrap();
         let second_order = apart(&hu, &gauss_newton);
         println!(
-            "with Q and a residual: u·Hv {a:.6e}, v·Hu {b:.6e}, asymmetry {asymmetry:.1e}; \
-             full against Gauss–Newton {second_order:.1e}"
+            "with Q, {parameters}, and a residual: u·Hv {a:.6e}, v·Hu {b:.6e}, asymmetry \
+             {asymmetry:.1e}; full against Gauss–Newton {second_order:.1e}"
         );
         assert!(asymmetry < 1e-6, "{a} against {b}: {asymmetry}");
         assert!(second_order > 1e-3, "{second_order}");
+    }
+
+    /// With the quality factors among the unknowns the Gauss–Newton diagonal's probes and a
+    /// truncated Newton step take them as they take the speeds. Unit probes give the
+    /// diagonal of 1/Qp and 1/Qs that the products give, to round-off, as
+    /// [`unit_probes_and_born_runs_give_the_hessian`] has it for the speeds; and from a start
+    /// that loses less in shear than the data's model, a step on either curvature lowers the
+    /// misfit. Measured: the diagonals 2.2·10⁻⁸ apart, relative to each parameter's
+    /// largest; four products each, the misfit to 7.6% of the start's by Gauss–Newton's
+    /// step and to 7.7% by the full Hessian's.
+    #[test]
+    fn probes_and_newton_steps_take_the_quality_factors() {
+        let layers = |qs: [f64; 2]| {
+            format!(
+                "[[model.layer]]\ntop = 0.0\nvp = 2000.0\nvs = 1300.0\nrho = 2000.0\n\
+                 qp = 50.0\nqs = {}\n\
+                 [[model.layer]]\ntop = 70.0\nvp = 2300.0\nvs = 1400.0\nrho = 2100.0\n\
+                 qp = 90.0\nqs = {}\n[scheme]\norder = 4",
+                qs[0], qs[1]
+            )
+        };
+        let cfg = survey(
+            &layers([35.0, 60.0]),
+            "parameters = [\"vs\", \"qp\", \"qs\"]\nfixed_above = 20.0",
+        );
+        let inv = setup(&cfg).unwrap();
+        let samples: usize = inv.shots[0].observed.iter().map(Vec::len).sum();
+        let mut count = 0;
+        let mut probe = 0;
+        let mut draw = || {
+            let one = count == probe * samples + probe;
+            count += 1;
+            if count % samples == 0 {
+                probe += 1;
+            }
+            if one { 1.0 } else { 0.0 }
+        };
+        let (diagonal, _) = inv
+            .gauss_newton_diagonal_with(&inv.model, samples, &mut draw)
+            .unwrap();
+        let g = inv.model.grid;
+        let [nx, ny, _] = g.n;
+        let mut worst = 0.0f64;
+        let mut offset = 0;
+        for (p, nodes) in &inv.free {
+            let range = offset..offset + nodes.len();
+            let largest = diagonal[range].iter().fold(0.0f64, |m, &d| m.max(d));
+            for node in [[7, 8, 4], [10, 6, 3]] {
+                let n = node[0] + nx * (node[1] + ny * node[2]);
+                let i = offset + nodes.binary_search(&n).unwrap();
+                let mut unit = vec![0.0; inv.unknowns()];
+                unit[i] = 1.0;
+                let column = inv.gauss_newton_product(&inv.model, &unit).unwrap();
+                let apart =
+                    (column[i] - diagonal[i] * samples as f64).abs() / (largest * samples as f64);
+                assert!(apart < 1e-6, "{p:?} at {node:?}: {apart}");
+                worst = worst.max(apart);
+            }
+            offset += nodes.len();
+        }
+        println!("with Q, unit probes against the products' diagonal: {worst:.1e}");
+
+        let truth = survey(&layers([35.0, 60.0]), "");
+        let cfg = survey(
+            &layers([50.0, 80.0]),
+            "parameters = [\"qs\"]\nfixed_above = 20.0",
+        );
+        let settings = cfg.inversion.clone().unwrap();
+        for curvature in [Curvature::GaussNewton, Curvature::Full] {
+            let mut inv = Inversion::new(
+                &cfg,
+                start(&cfg),
+                vec![recorded(&truth)],
+                &settings,
+                Compute::Cpu,
+            )
+            .unwrap();
+            let before = inv.misfit();
+            let (it, inner) = inv.newton_iterate(curvature, 4, 1e-2).unwrap();
+            let it = it.expect("a step");
+            println!(
+                "with Q, a {curvature:?} step for 1/Qs: misfit {before:.4e} to {:.4e} after {} \
+                 products",
+                it.misfit, inner.products
+            );
+            assert!(it.misfit < before, "{curvature:?}");
+        }
     }
 
     /// The estimate divides each parameter by its own diagonal, so their preconditioners

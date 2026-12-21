@@ -2,21 +2,21 @@
   "experiment": "attenuation/born-quality",
   "title": "The quality factors against Born's solution",
   "tier": "study",
-  "commit": "5cd3d6aa2cdf81f8ef42d32a24dd0e9de4796ed9",
-  "commit_date": "2026-12-20T23:57:31+00:00",
+  "commit": "9f7aeffe80e529557293d47acb52171f30b18ef9",
+  "commit_date": "2026-12-21T02:21:14+00:00",
   "dirty": [],
   "sources": {
-    "src": "2ed33c69672236bf595b7ae46a9573306b74a648",
+    "src": "fdb709f3c6e0ce19fc5d255c0ecf17b504ed8924",
     "Cargo.toml": "e90b0e4e767bc810a2e1aee3511e07f0f75b7878",
     "Cargo.lock": "0da67ac5f153e540ff116571c63a17ad7487ddfa",
     "rust-toolchain.toml": "16b999867609bbdf6a9de66fae29f9460fc9ec8b",
     "report/experiments/attenuation/born-quality.toml": "82a77bbe17f2caaf95ba79ffcd9b6bd26a0202cd",
     "studies/analytic_inversion.rs": "e67a99d830775975ea048b66c60c64ad8d293906",
     "studies/analytic_inversion": "4c6febb4e0b5bdd39f5ca6c579657f3676b43b32",
-    "studies/analytic_quality.rs": "9134656b603132990e4f6a1f2d475494ffa57a82",
+    "studies/analytic_quality.rs": "577e5d116d5dd9b47b4f730886d3b900a07bc54a",
     "tests/common": "8d45545b941e6ee852466eda5d81dd5d3c1bc863"
   },
-  "date": "2026-12-21T00:47:28Z",
+  "date": "2026-12-21T02:49:22Z",
   "machine": {
     "label": "",
     "cpu": "Intel(R) Xeon(R) Processor @ 2.30GHz",
@@ -29,10 +29,10 @@
   "commands": [
     {
       "run": "cargo test --release --test analytic_inversion attenuating::quality:: -- --ignored --nocapture --test-threads 1",
-      "seconds": 1195.3
+      "seconds": 1685.7
     }
   ],
-  "seconds": 1195.3,
+  "seconds": 1685.7,
   "files": {
     "gauss_newton.csv": {
       "bytes": 1244,
@@ -42,9 +42,13 @@
       "bytes": 563,
       "sha256": "0a9b11d853ba28340aa4113a8dd9590ae39a2466c3b351fe1436903ae85d3945"
     },
+    "products.csv": {
+      "bytes": 233,
+      "sha256": "bcae47a9ce0e598a0db3fb0906f3f9f538a22e71b77ce22d023ab96213006ff4"
+    },
     "values.json": {
-      "bytes": 1926,
-      "sha256": "f2a6dffd3bda3c4472176289414deb357b61ad5c730d867d1295b39a9d17bf31"
+      "bytes": 2074,
+      "sha256": "0b93c23d1f4e4280f06f77378eea0c6ac43a7c75bb62f030b2cc46a4c94bd231"
     }
   }
 }

@@ -262,3 +262,30 @@ from provenance.json. attenuation/gradient-cards ran on gauss's GTX 1080 at 9439
 (47e73af): the seven files it wrote before are the same, with the two for 1/Q beside them. \
 The whole test suite passed (556 tests), its device tests comparing the gradient, inversion \
 and Hessian with Q on the kernels with the CPU's, bit for bit."""
+
+[[change]]
+path = "src"
+before = "2ed33c69672236bf595b7ae46a9573306b74a648"
+after = "fdb709f3c6e0ce19fc5d255c0ecf17b504ed8924"
+commit = "a14058562ee3e31bead65fe2d9e572cae0f458c2"
+what = """The Born run and the Hessian for a change of the quality factors. A Born run, and so a \
+product of the Hessian, can take a change of 1/Qp and 1/Qs (src/born.rs, src/hessian.rs, \
+src/attenuation.rs's second derivatives), and the inversion's products, probes and \
+Newton's steps take the quality factors as unknowns (src/inversion.rs); on a GPU a model \
+change's share holds a tenth value a node and two kernels add its terms (src/cuda/kernels.cu, \
+tests in src/cuda.rs); doc comments in src/gradient.rs, a literal in src/memory.rs. A change \
+that holds Q, and every model without qp or qs, takes the code it took: the deviators' new \
+term is added only where it isn't zero, and a change without 1/Q takes the old chain rule. \
+None of the report's experiments changes 1/Q in a Born run or a product."""
+checked = """On 21 Dec 2026 in the cloud container, the fourteen quick experiments that run the \
+solver (attenuation/full-space, attenuation/plane-waves, benchmarks/loh1-limit, \
+large/memory, numerics/stencils, reproducibility/determinism, theory/contributions, \
+theory/wavefields, usage/explosion, usage/plane, verification/energy, \
+verification/full-space, verification/line-sources, verification/stability) were run with \
+src at fdb709f3: every file was the committed one byte for byte apart from provenance.json \
+and the line of usage/explosion/memory.txt that gives the machine's free memory. \
+verification/identities was rerun at this code: its tables are the committed ones byte for \
+byte, with three values more (born_for_q, born_transpose_for_q, hessian_for_q). The whole \
+test suite passed (559 tests), its device tests comparing the Born run and the Hessian's \
+products with a change of Q on the kernels with the CPU's, bit for bit, on the host's \
+compiler and through PoCL's OpenCL. No card has run this code."""

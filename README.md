@@ -1191,9 +1191,11 @@ Born's sensitivity to 0.03% and 0.01%. There, a unit of $1/Q_s$ moves the data h
 relative change of $v_s$ and nearly a quarter of a period apart, so the data tell the two
 apart and find $1/Q_s$ as they find $v_s$. A unit of $1/Q_p$ moves them 0.003 to 0.06 as
 far as $v_s$'s does, since forces radiate little P, and an inversion leaves $Q_p$ at its
-start: a $Q_p$ that hasn't moved is no sign of one that is right. The Born run and the Hessian take
-no change of $Q$ yet, so the Hessian's products, its probes and Newton's steps refuse
-quality factors as unknowns.
+start: a $Q_p$ that hasn't moved is no sign of one that is right. The Born run and the
+Hessian's products take a change of $1/Q_p$ and $1/Q_s$ as well, exact against differences
+of the traces and of the gradient, and in the full space the products are $J^T J$'s as
+closely as the speeds' are wherever $1/Q_s$ changes. Probes and Newton's steps therefore
+take the quality factors too; the Hessian's block between nodes has no rows for them yet.
 
 **Sources and receivers.** Receivers interpolate staggered velocities onto nodes from as
 many values as the stencil spans, fewer near the edges of the grid, with weights optimised
@@ -1382,6 +1384,7 @@ removed) unless stated:
 | Plane P and S waves through $Q_p = 60$, $Q_s = 30$: $Q$ and phase speed at 5, 10 and 20 Hz from two planes' spectra | $Q$ within 0.1% of the mechanisms' and 4.3% of the model's, the speeds within $4 \times 10^{-5}$ |
 | With attenuation (every layer and a sphere with a $Q_p$ and a $Q_s$ of their own, $Q_s$ 15–80): the dot-product test, gradients against finite differences, the Born run against differences of the traces and the Hessian's product against differences of the gradient, as without | $\le 7.7 \times 10^{-8}$; $\le 6.9 \times 10^{-5}$ ($v_p$ and $\rho$: $\le 1.6 \times 10^{-5}$); $\le 1.1 \times 10^{-4}$; $\le 3.1 \times 10^{-5}$ |
 | The gradient for the quality factors, $1/Q_p$ and $1/Q_s$ at every node, against finite differences in the same four models, and the inversion's for them, alone and beside the speeds | $\le 3.9 \times 10^{-5}$ ($1/Q_s$: $\le 1.1 \times 10^{-5}$); $3.0 \times 10^{-5}$ and $1.9 \times 10^{-5}$ |
+| The Born run and the Hessian's products for a change of $1/Q_p$ or $1/Q_s$ alone, in three of those models, against differences of the traces and of the gradient (the better of plain and extrapolated, as round-off sets them), and the gradient as the Born run's transpose | $\le 2.4 \times 10^{-4}$; $\le 9.0 \times 10^{-5}$; $\le 1.8 \times 10^{-7}$ |
 | 2D: a line explosion and a line force against their closed forms (`tests/common/line.rs`), 100–250 m | 0.002–0.006% and 0.0002–0.0005% |
 | 2D: reciprocity, the dot-product test, gradients, the Born run and the Hessian's products, as in 3D | as accurate as in 3D or better (the research log's "A 2D solver") |
 | The Hessian between chosen nodes from one Born run per column (`hessian_block`) against whole products, with a free surface and water, in 3D and 2D | $\le 2.1 \times 10^{-7}$ of the matrix ($\le 1.0 \times 10^{-7}$ with attenuation) |
@@ -1487,8 +1490,9 @@ Planned next, following Fichtner (2011), ch. 7–11:
    truncated-Newton FWI (Métivier et al. 2013), and the matrix between chosen nodes.
 8. **Attenuation** (done: "Attenuation" under "Numerics"). Gradients, the Born run, the
    Hessian and inversions in a visco-elastic medium with $Q$ held, on the CPU and on a
-   GPU's kernels, and $Q_p$ and $Q_s$ as unknowns of the inversion.
-9. Later: source estimation, the Born run and the Hessian for a change of $Q$.
+   GPU's kernels, and $Q_p$ and $Q_s$ as unknowns of the inversion, with the Born run and
+   the Hessian's products for a change of them.
+9. Later: source estimation, the Hessian's block between nodes for $Q$.
 
 ## Licence
 
