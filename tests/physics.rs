@@ -1862,33 +1862,58 @@ fn born_check(label: &str, pml: usize, config: &dyn Fn([f64; 3]) -> String) {
             }
         }
     }
-    // For the report: each parameter's extrapolated error and its transpose's.
+    // For the report: each parameter's extrapolated error and its transpose's. In a medium
+    // that attenuates the quality factors change too, 1/Qp and 1/Qs each by a share of
+    // itself with the speeds held, and by a larger step: the traces are nearly linear in
+    // them, and a tenth keeps every node's bulk modulus losing, as in the gradient's check.
+    // Their traces change little, so round-off sets their check (below).
     let mut measured: Vec<[f64; 2]> = Vec::new();
-    for (p, seed) in [(0, 13), (1, 14), (2, 15)] {
-        let name = ["vp", "vs", "rho"][p];
+    let with_q = label.starts_with("with Q");
+    let mut parameters = vec![(0, 13, 1.6e-2), (1, 14, 1.6e-2), (2, 15, 1.6e-2)];
+    if with_q {
+        parameters.extend([(3, 16, 0.1), (4, 17, 0.1)]);
+    }
+    for (p, seed, h) in parameters {
+        let name = ["vp", "vs", "rho", "1/Qp", "1/Qs"][p];
         let u: Vec<f64> = noise(g.interior_len(), seed)
             .iter()
             .zip(&mask)
             .map(|(v, m)| v * m)
             .collect();
-        let values = |m: &Model| [&m.vp, &m.vs, &m.rho][p].clone();
+        let values = |m: &Model| match p {
+            0 => m.vp.clone(),
+            1 => m.vs.clone(),
+            2 => m.rho.clone(),
+            3 => m.loss.as_ref().unwrap().p.clone(),
+            _ => m.loss.as_ref().unwrap().s.clone(),
+        };
         let start = values(&model);
-        let mut speeds = [vec![0.0; u.len()], vec![0.0; u.len()], vec![0.0; u.len()]];
-        speeds[p] = u.iter().zip(&start).map(|(u, &m)| u * m as f64).collect();
-        let change = Change::from_velocities(&model, speeds.each_ref().map(Vec::as_slice));
+        let of: Vec<f64> = u.iter().zip(&start).map(|(u, &m)| u * m as f64).collect();
+        let nothing = || vec![0.0; u.len()];
+        let mut speeds = [nothing(), nothing(), nothing()];
+        let mut losses = [nothing(), nothing()];
+        if p < 3 {
+            speeds[p] = of;
+        } else {
+            losses[p - 3] = of;
+        }
+        let mut change = Change::from_velocities(&model, speeds.each_ref().map(Vec::as_slice));
+        if p >= 3 {
+            change = change.with_losses(losses);
+        }
         let mut sim = Simulation::with_model(&cfg, model.clone()).unwrap();
-        assert_eq!(
-            sim.solver.relaxation().is_some(),
-            label.starts_with("with Q")
-        );
+        assert_eq!(sim.solver.relaxation().is_some(), with_q);
         let jv = born(&mut sim, &change).unwrap().traces;
 
         let perturbed = |h: f64| {
             let mut m = model.clone();
-            let target = [&mut m.vp, &mut m.vs, &mut m.rho]
-                .into_iter()
-                .nth(p)
-                .unwrap();
+            let target = match p {
+                0 => &mut m.vp,
+                1 => &mut m.vs,
+                2 => &mut m.rho,
+                3 => &mut m.loss.as_mut().unwrap().p,
+                _ => &mut m.loss.as_mut().unwrap().s,
+            };
             for (v, &w) in target.iter_mut().zip(&u) {
                 *v = (*v as f64 * (1.0 + h * w)) as f32;
             }
@@ -1906,7 +1931,6 @@ fn born_check(label: &str, pml: usize, config: &dyn Fn([f64; 3]) -> String) {
                 })
                 .collect()
         };
-        let h = 1.6e-2;
         let (coarse, fine) = (difference(h), difference(h / 2.0));
         // Each component's error relative to its own size: pressure is 10⁶ times velocity.
         // A trace that stays zero (vy without SH sources in 2D) has no size to compare with.
@@ -1969,23 +1993,26 @@ fn born_check(label: &str, pml: usize, config: &dyn Fn([f64; 3]) -> String) {
             error(&fine),
             error(&extrapolated)
         );
-        measured.push([error(&extrapolated), transpose]);
-        assert!(
-            error(&extrapolated) < 5e-4,
-            "{label}, {name}: {}",
-            error(&extrapolated)
-        );
+        // For 1/Q the smaller of the central difference's error and the extrapolation's:
+        // the traces owe little to it, so round-off, which doubles as h halves and which
+        // the extrapolation triples, can outweigh the central difference's truncation.
+        let exact = match p < 3 {
+            true => error(&extrapolated),
+            false => error(&extrapolated).min(error(&coarse)),
+        };
+        measured.push([exact, transpose]);
+        assert!(exact < 5e-4, "{label}, {name}: {exact}");
         assert!(transpose < 1e-6, "{label}, {name}: {transpose}");
     }
     let transpose = measured.iter().fold(0.0f64, |m, e| m.max(e[1]));
     // The report's table is of the elastic checks; its section on attenuation quotes the
     // worst with Q.
-    if label.starts_with("with Q") {
-        record().worst(
-            "born_with_q",
-            measured.iter().fold(0.0f64, |m, e| m.max(e[0])),
-        );
-        record().worst("born_transpose_with_q", transpose);
+    if with_q {
+        let worst = |of: &[[f64; 2]], i: usize| of.iter().fold(0.0f64, |m, e| m.max(e[i]));
+        record().worst("born_with_q", worst(&measured[..3], 0));
+        record().worst("born_transpose_with_q", worst(&measured[..3], 1));
+        record().worst("born_for_q", worst(&measured[3..], 0));
+        record().worst("born_transpose_for_q", worst(&measured[3..], 1));
         return;
     }
     let (dimensions, _, model) = case(label);
@@ -2083,10 +2110,16 @@ fn hessian_check(label: &str, pml: usize, config: &dyn Fn([f64; 3]) -> String) {
             .map(|(d, &w)| d.iter().map(|&x| (w * x as f64) as f32).collect())
             .collect())
     };
-    let gradient = |m: Model| {
+    // In vp, vs and ρ, and in a medium that attenuates in 1/Qp and 1/Qs after them.
+    let gradient = |m: Model| -> Vec<Vec<f64>> {
         let mut sim = Simulation::with_model(&cfg, m.clone()).unwrap();
         let run = gradient_with(&mut sim, |r| misfit(&r.traces), Strategy::default()).unwrap();
-        run.gradient.velocities(&m)
+        let for_q = run.gradient.loss.clone().into_iter().flatten();
+        run.gradient
+            .velocities(&m)
+            .into_iter()
+            .chain(for_q)
+            .collect()
     };
 
     let relaxes = Simulation::with_model(&cfg, model.clone())
@@ -2105,40 +2138,70 @@ fn hessian_check(label: &str, pml: usize, config: &dyn Fn([f64; 3]) -> String) {
             }
         }
     }
-    // For the report: each parameter's extrapolated error and Gauss–Newton's distance.
-    let mut measured: Vec<[f64; 2]> = Vec::new();
-    for (p, seed) in [(0, 23), (1, 24), (2, 25)] {
-        let name = ["vp", "vs", "rho"][p];
+    // For the report: each parameter's extrapolated error and Gauss–Newton's distance, in
+    // the rows for the speeds and density and, with Q, in those for 1/Qp and 1/Qs. With Q
+    // the quality factors change too, each by a share of itself as in the Born run's check.
+    let mut measured: Vec<[f64; 4]> = Vec::new();
+    let mut parameters = vec![(0, 23, 1.6e-2), (1, 24, 1.6e-2), (2, 25, 1.6e-2)];
+    if relaxes {
+        parameters.extend([(3, 26, 0.1), (4, 27, 0.1)]);
+    }
+    for (p, seed, h) in parameters {
+        let name = ["vp", "vs", "rho", "1/Qp", "1/Qs"][p];
         let u: Vec<f64> = noise(g.interior_len(), seed)
             .iter()
             .zip(&mask)
             .map(|(v, m)| v * m)
             .collect();
-        let values = |m: &Model| [&m.vp, &m.vs, &m.rho][p].clone();
+        let values = |m: &Model| match p {
+            0 => m.vp.clone(),
+            1 => m.vs.clone(),
+            2 => m.rho.clone(),
+            3 => m.loss.as_ref().unwrap().p.clone(),
+            _ => m.loss.as_ref().unwrap().s.clone(),
+        };
         let start = values(&model);
-        let mut speeds = [vec![0.0; u.len()], vec![0.0; u.len()], vec![0.0; u.len()]];
-        speeds[p] = u.iter().zip(&start).map(|(u, &m)| u * m as f64).collect();
+        let of: Vec<f64> = u.iter().zip(&start).map(|(u, &m)| u * m as f64).collect();
+        let nothing = || vec![0.0; u.len()];
+        let mut speeds = [nothing(), nothing(), nothing()];
+        let mut losses = [nothing(), nothing()];
+        if p < 3 {
+            speeds[p] = of;
+        } else {
+            losses[p - 3] = of;
+        }
         let speeds = speeds.each_ref().map(Vec::as_slice);
-        let change = Change::from_velocities(&model, speeds);
+        let mut change = Change::from_velocities(&model, speeds);
+        if p >= 3 {
+            change = change.with_losses(losses);
+        }
+        let rows = |product: vibe_rations::hessian::Product| -> Vec<Vec<f64>> {
+            let for_q = product.losses().cloned().into_iter().flatten();
+            let of_speeds = product.velocities(&model, speeds);
+            of_speeds.into_iter().chain(for_q).collect()
+        };
         let mut sim = Simulation::with_model(&cfg, model.clone()).unwrap();
-        let product = hessian_product(&mut sim, &change, |r| misfit(&r.traces), curvature, None)
-            .unwrap()
-            .velocities(&model, speeds);
+        let product = rows(
+            hessian_product(&mut sim, &change, |r| misfit(&r.traces), curvature, None).unwrap(),
+        );
+        assert_eq!(product.len(), if relaxes { 5 } else { 3 });
         // Without the residuals: the Gauss–Newton product.
         let mut sim = Simulation::with_model(&cfg, model.clone()).unwrap();
         let zeros = |r: &vibe_rations::receiver::Receivers| {
             Ok((0.0, r.traces.iter().map(|t| vec![0.0; t.len()]).collect()))
         };
-        let gauss_newton = hessian_product(&mut sim, &change, zeros, curvature, None)
-            .unwrap()
-            .velocities(&model, speeds);
+        let gauss_newton =
+            rows(hessian_product(&mut sim, &change, zeros, curvature, None).unwrap());
 
         let perturbed = |h: f64| {
             let mut m = model.clone();
-            let target = [&mut m.vp, &mut m.vs, &mut m.rho]
-                .into_iter()
-                .nth(p)
-                .unwrap();
+            let target = match p {
+                0 => &mut m.vp,
+                1 => &mut m.vs,
+                2 => &mut m.rho,
+                3 => &mut m.loss.as_mut().unwrap().p,
+                _ => &mut m.loss.as_mut().unwrap().s,
+            };
             for (v, &w) in target.iter_mut().zip(&u) {
                 *v = (*v as f64 * (1.0 + h * w)) as f32;
             }
@@ -2151,16 +2214,17 @@ fn hessian_check(label: &str, pml: usize, config: &dyn Fn([f64; 3]) -> String) {
                 .map(|(a, b)| a.iter().zip(b).map(|(a, b)| (a - b) / (2.0 * h)).collect())
                 .collect()
         };
-        let h = 1.6e-2;
         let (coarse, fine) = (difference(h), difference(h / 2.0));
         let extrapolated: Vec<Vec<f64>> = coarse
             .iter()
             .zip(&fine)
             .map(|(c, f)| c.iter().zip(f).map(|(c, f)| (4.0 * f - c) / 3.0).collect())
             .collect();
-        // Each parameter's error relative to its own size, outside the layers.
-        let error = |a: &[Vec<f64>]| {
-            a.iter()
+        // Each row's error relative to its own size, outside the layers: the largest of
+        // the rows for vp, vs and ρ, then of those for 1/Qp and 1/Qs (zero without).
+        let error = |a: &[Vec<f64>]| -> [f64; 2] {
+            let rows: Vec<f64> = a
+                .iter()
                 .zip(&product)
                 .map(|(a, b)| {
                     let diff: f64 = a
@@ -2172,33 +2236,55 @@ fn hessian_check(label: &str, pml: usize, config: &dyn Fn([f64; 3]) -> String) {
                     let size: f64 = b.iter().zip(&mask).map(|(b, m)| m * b * b).sum();
                     (diff / size).sqrt()
                 })
-                .fold(0.0f64, f64::max)
+                .collect();
+            let worst = |of: &[f64]| of.iter().copied().fold(0.0f64, f64::max);
+            [worst(&rows[..3]), worst(&rows[3..])]
+        };
+        // The speeds' rows, and in brackets the quality factors'.
+        let show = |[of_speeds, of_q]: [f64; 2]| match relaxes {
+            true => format!("{of_speeds:.1e} ({of_q:.1e})"),
+            false => format!("{of_speeds:.1e}"),
         };
         println!(
-            "Hessian, {label}, {name}: against central differences of the gradient {:.1e} \
-             (h {h:.1e}), {:.1e} (h/2), extrapolated {:.1e}; Gauss–Newton {:.1e} apart",
-            error(&coarse),
-            error(&fine),
-            error(&extrapolated),
-            error(&gauss_newton)
+            "Hessian, {label}, {name}: against central differences of the gradient {} \
+             (h {h:.1e}), {} (h/2), extrapolated {}; Gauss–Newton {} apart",
+            show(error(&coarse)),
+            show(error(&fine)),
+            show(error(&extrapolated)),
+            show(error(&gauss_newton))
         );
-        measured.push([error(&extrapolated), error(&gauss_newton)]);
-        // With Q the terms that 1/Q's change adds are each about 1e-4 of the product.
+        // Where the quality factors take part, the smaller of the central difference's error
+        // and the extrapolation's, as in the Born run's check.
+        let (c, x) = (error(&coarse), error(&extrapolated));
+        let exact = match p < 3 {
+            true => [x[0], x[1].min(c[1])],
+            false => [x[0].min(c[0]), x[1].min(c[1])],
+        };
+        let apart = error(&gauss_newton);
+        measured.push([exact[0], apart[0], exact[1], apart[1]]);
+        // With Q the terms that 1/Q's change adds to the speeds' rows are each about 1e-4
+        // of the product; where the quality factors take part round-off nears 1e-4.
         let bound = if relaxes { 8e-5 } else { 5e-4 };
-        assert!(
-            error(&extrapolated) < bound,
-            "{label}, {name}: {}",
-            error(&extrapolated)
-        );
-        assert!(error(&gauss_newton) > 5e-3, "{label}, {name}");
+        let for_q = 2e-4;
+        let first = if p < 3 { bound } else { for_q };
+        assert!(exact[0] < first, "{label}, {name}: {}", exact[0]);
+        assert!(exact[1] < for_q, "{label}, {name}, for Q: {}", exact[1]);
+        if p < 3 {
+            assert!(apart[0] > 5e-3, "{label}, {name}");
+        }
     }
     // The report's table is of the elastic cases; its section on attenuation quotes the
-    // worst with Q.
+    // worst with Q: of the speeds' and density's block, and of all that the quality factors
+    // have a part in.
     if label.starts_with("with Q") {
+        let worst = |of: &mut dyn Iterator<Item = f64>| of.fold(0.0f64, f64::max);
         record().worst(
             "hessian_with_q",
-            measured.iter().fold(0.0f64, |m, e| m.max(e[0])),
+            worst(&mut measured[..3].iter().map(|e| e[0])),
         );
+        let for_q = measured[..3].iter().map(|e| e[2]);
+        let of_q = measured[3..].iter().flat_map(|e| [e[0], e[2]]);
+        record().worst("hessian_for_q", worst(&mut for_q.chain(of_q)));
         return;
     }
     let (dimensions, _, model) = case(label);

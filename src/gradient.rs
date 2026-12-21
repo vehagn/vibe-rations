@@ -144,7 +144,7 @@ pub struct Gradient {
     /// In a medium that attenuates, ∂χ/∂(1/Qp) and ∂χ/∂(1/Qs): each with the other, the
     /// density and the speeds at the reference frequency fixed, so they belong with
     /// [`Gradient::velocities`] as they are ([`losses_to_nodes`]). None from a model that
-    /// loses nothing, and from a Hessian's product, which is for ρ, λ and μ alone.
+    /// loses nothing.
     pub loss: Option<[Vec<f64>; 2]>,
 }
 

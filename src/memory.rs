@@ -1913,6 +1913,7 @@ mod tests {
             rho: vec![1.0; n],
             lambda: vec![0.0; n],
             mu: vec![0.0; n],
+            loss: None,
         };
         // The Born run takes it too, the change of 1/Q that the model's change makes with it.
         let mut beside = Simulation::new(&cfg, here).unwrap();

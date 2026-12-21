@@ -87,7 +87,8 @@ use crate::born::{
 };
 use crate::gradient::{
     Gradient, Losses, PressureResiduals, Sums, checkpoint_interval, correlate, correlate_at,
-    correlate_relaxed, correlate_relaxed_at, relaxed_to_nodes, to_nodes, velocities,
+    correlate_relaxed, correlate_relaxed_at, losses_to_nodes, relaxed_to_nodes, to_nodes,
+    velocities,
 };
 use crate::grid::Grid;
 use crate::model::Model;
@@ -100,7 +101,8 @@ use crate::solver::{Relaxed, Solver, State};
 pub struct Product {
     /// The gradient, as [`crate::gradient::gradient`] gives it with the same checkpoints.
     pub gradient: Gradient,
-    /// H δm: the change of the gradient, in ρ, λ and μ, for the change of the model.
+    /// H δm: the change of the gradient, in ρ, λ and μ, for the change of the model; in a
+    /// medium that attenuates with its rows for 1/Qp and 1/Qs ([`Gradient::loss`]).
     pub product: Gradient,
     /// The product's two wavefield terms, in ρ, λ and μ: T S(δu, ũ), the Born run against
     /// the adjoint run, and T S(u, δũ), the forward run against the adjoint run's change
@@ -132,6 +134,13 @@ impl Product {
             rho[i] += (2.0 * a * dvp[i] - 4.0 * b * dvs[i]) * gl + 2.0 * b * dvs[i] * gm;
         }
         [vp, vs, rho]
+    }
+
+    /// The product's rows for 1/Qp and 1/Qs in a medium that attenuates: the change of
+    /// [`Gradient::loss`] for the change of the model, which the conversion to speeds
+    /// leaves as it is, the speeds being held in either.
+    pub fn losses(&self) -> Option<&[Vec<f64>; 2]> {
+        self.product.loss.as_ref()
     }
 }
 
@@ -740,8 +749,12 @@ impl Product {
         misfit: f64,
         memory_bytes: usize,
     ) -> Self {
+        // In a medium that attenuates each comes with its rows for 1/Qp and 1/Qs.
         let nodes = |i: usize| match &losses {
-            Some(losses) => relaxed_to_nodes(s, sums[i], losses[i]),
+            Some(losses) => Gradient {
+                loss: Some(losses_to_nodes(s, sums[i], losses[i])),
+                ..relaxed_to_nodes(s, sums[i], losses[i])
+            },
             None => to_nodes(s, sums[i]),
         };
         let gradient = nodes(0);
@@ -752,11 +765,35 @@ impl Product {
             rho: add(&changed.rho, &scattered.rho),
             lambda: add(&changed.lambda, &scattered.lambda),
             mu: add(&changed.mu, &scattered.mu),
-            loss: None,
+            loss: match (&changed.loss, &scattered.loss) {
+                (Some(a), Some(b)) => Some([add(&a[0], &b[0]), add(&a[1], &b[1])]),
+                _ => None,
+            },
         };
         match losses {
             Some([losses, ..]) => {
-                add_relaxed_factors_change(s, sums[0], losses, change, &mut product)
+                // The quality factors held, the rows for the moduli take the operations
+                // they took; the rows for 1/Q, and every row where 1/Q changes, the whole
+                // chain rule's second derivatives.
+                let n = product.rho.len();
+                let mut for_losses = [vec![0.0; n], vec![0.0; n]];
+                if change.loss.is_some() {
+                    let moduli = &mut product;
+                    add_lossy_factors_change(s, sums[0], losses, change, moduli, &mut for_losses);
+                } else {
+                    add_relaxed_factors_change(s, sums[0], losses, change, &mut product);
+                    let mut unused = Gradient {
+                        rho: Vec::new(),
+                        lambda: vec![0.0; n],
+                        mu: vec![0.0; n],
+                        loss: None,
+                    };
+                    let moduli = &mut unused;
+                    add_lossy_factors_change(s, sums[0], losses, change, moduli, &mut for_losses);
+                }
+                for (row, d) in product.loss.iter_mut().flatten().zip(&for_losses) {
+                    row.iter_mut().zip(d).for_each(|(r, d)| *r += d);
+                }
             }
             None => add_factors_change(s, sums[0], change, &mut product),
         }
@@ -939,6 +976,196 @@ fn add_relaxed_factors_change(
                                 - 2.0 * (mean - s) * d / (square * mu)
                                 - 2.0 * (mean - s) * d_compliance / (square * compliance));
                         out.mu[q] += stiffening * dt * (sum[c] * modulus + loss[c - 3] * its_loss);
+                    }
+                }
+            }
+        }
+    }
+}
+
+/// [`add_relaxed_factors_change`] with the quality factors among what changes and what the
+/// product is for: the change of the factors of `gradient::relaxed_to_nodes` and of
+/// `gradient::losses_to_nodes`, for a change of the model's moduli and of its 1/Qp and
+/// 1/Qs, added to the rows for λ and μ in `out` and to those for 1/Qp and 1/Qs in
+/// `for_losses`. With the quality factors held its rows for the moduli are that function's.
+///
+/// What the scheme steps depends on the model at a node through the unrelaxed bulk modulus
+/// K and its 1/Q, s, functions of the two moduli over density and of the two 1/Q
+/// ([`crate::attenuation::Mechanisms::curvature`] and `loss_curvature`), and through the
+/// unrelaxed shear modulus μ σ(1/Qs), whose own 1/Q is 1/Qs. With G and ℓ the sums for a
+/// modulus and for its 1/Q, the misfit's derivative is G K_x + ℓ K s_x, so its change has
+/// G K_xy δy + ℓ (δK s_x + K s_xy δy), and for the shear modulus, D = 2μσ, G D_xy δy + ℓ δD
+/// in the row of 1/Qs. At a shear position the modulus is the harmonic mean H of four
+/// nodes' unrelaxed moduli m_q and its 1/Q their mean s̄ of 1/Qs weighted by compliance:
+/// with C = Σ 1/m, the rows by m_q and by s_q are A_q = G H²/(4 m_q²) + ℓ 4(s̄ − s_q)/(m_q² C²)
+/// and B_q = ℓ 4/(m_q C²), which change with every corner's m and s, and the model's μ_q and
+/// 1/Qs reach m_q as σ and μ σ′.
+fn add_lossy_factors_change(
+    s: &Solver,
+    sums: &Sums,
+    losses: &Losses,
+    change: &Change,
+    out: &mut Gradient,
+    for_losses: &mut [Vec<f64>; 2],
+) {
+    let g = s.grid();
+    let [nx, ny, nz] = g.n;
+    let dt = s.dt();
+    let model = s.model();
+    let mechanisms = &s.relaxation().expect("a medium that attenuates").mechanisms;
+    let lost = model.loss.as_ref().expect("a model that attenuates");
+    let node =
+        |i: usize, j: usize, k: usize| g.interior_idx(i.min(nx - 1), j.min(ny - 1), k.min(nz - 1));
+    let of_losses = |q: usize| match &change.loss {
+        Some([p, s]) => [p[q], s[q]],
+        None => [0.0; 2],
+    };
+    // A node's shear modulus, the model's and stiffened, its stiffening with its first and
+    // second derivatives in 1/Qs, and that 1/Qs; the last node's stiffening is kept.
+    let stiffened = std::cell::Cell::new((f32::NAN, [1.0f64, 0.0, 0.0]));
+    let shear_at = |q: usize| {
+        let mu = model.rho[q] as f64 * (model.vs[q] as f64).powi(2);
+        let loss = lost.s[q];
+        if mu == 0.0 {
+            return (0.0, 0.0, [1.0, 0.0, 0.0], 0.0);
+        }
+        if stiffened.get().0 != loss {
+            let l = loss as f64;
+            let by = [
+                mechanisms.stiffening(l),
+                mechanisms.stiffening_slope(l),
+                mechanisms.stiffening_curve(l),
+            ];
+            stiffened.set((loss, by));
+        }
+        let by = stiffened.get().1;
+        (mu, mu * by[0], by, loss as f64)
+    };
+    let mut medium = ([0.0f32; 4], None);
+    for k in 0..nz {
+        for j in 0..ny {
+            for i in 0..nx {
+                let p = g.idx(i, j, k);
+                let here = node(i, j, k);
+                let (sum, loss) = (&sums[p], &losses[p]);
+                let rho = model.rho[here] as f64;
+                let (d_p, d_mu) = (change.lambda[here] + 2.0 * change.mu[here], change.mu[here]);
+                let [ds_p, ds_s] = of_losses(here);
+                if rho > 0.0 && [d_p, d_mu, ds_p, ds_s].iter().any(|&d| d != 0.0) {
+                    let values = [model.vp[here], model.vs[here], lost.p[here], lost.s[here]];
+                    if medium.0 != values || medium.1.is_none() {
+                        let [vp, vs, lp, ls] = values.map(f64::from);
+                        medium = (
+                            values,
+                            Some((
+                                mechanisms.unrelaxed(vp, vs, lp, ls),
+                                mechanisms.sensitivity(vp, vs, lp, ls),
+                                mechanisms.curvature(vp, vs, lp, ls),
+                                mechanisms.loss_sensitivity(vp, vs, lp, ls),
+                                mechanisms.loss_curvature(vp, vs, lp, ls),
+                            )),
+                        );
+                    }
+                    let (u, first, second, losing, curved) = medium.1.expect("just set");
+                    // The change in vp², vs², 1/Qp and 1/Qs, and in those the unrelaxed
+                    // bulk modulus over density F and its 1/Q with their derivatives.
+                    let v = [d_p / rho, d_mu / rho, ds_p, ds_s];
+                    let bulk = u.vp * u.vp - 4.0 / 3.0 * u.vs * u.vs;
+                    let by = [first.bulk[0], first.bulk[1], losing.bulk[0], losing.bulk[1]];
+                    let loss_by = [
+                        first.bulk_loss[0],
+                        first.bulk_loss[1],
+                        losing.bulk_loss[0],
+                        losing.bulk_loss[1],
+                    ];
+                    let (f, m) = (second.bulk, curved.bulk_mixed);
+                    let twice = [
+                        [f[0], f[1], m[0][0], m[0][1]],
+                        [f[1], f[2], m[1][0], m[1][1]],
+                        [m[0][0], m[1][0], curved.bulk[0], curved.bulk[1]],
+                        [m[0][1], m[1][1], curved.bulk[1], curved.bulk[2]],
+                    ];
+                    let (f, m) = (second.bulk_loss, curved.bulk_loss_mixed);
+                    let loss_twice = [
+                        [f[0], f[1], m[0][0], m[0][1]],
+                        [f[1], f[2], m[1][0], m[1][1]],
+                        [m[0][0], m[1][0], 0.0, 0.0],
+                        [m[0][1], m[1][1], 0.0, 0.0],
+                    ];
+                    let dot = |a: &[f64; 4]| a.iter().zip(&v).map(|(a, v)| a * v).sum::<f64>();
+                    let d_bulk = dot(&by);
+                    let (for_kappa, for_loss) = (sum[4], loss[0]);
+                    let row = |x: usize| {
+                        for_kappa * dot(&twice[x])
+                            + for_loss * (d_bulk * loss_by[x] + bulk * dot(&loss_twice[x]))
+                    };
+                    let (by_p, by_shear) = (row(0), row(1));
+                    out.lambda[here] += dt * by_p;
+                    out.mu[here] += dt * (2.0 * by_p + by_shear);
+                    for_losses[0][here] += dt * rho * row(2);
+                    for_losses[1][here] += dt * rho * row(3);
+                    // Twice the unrelaxed shear modulus, D = 2μσ(1/Qs), and its 1/Q, 1/Qs.
+                    let mu = rho * (model.vs[here] as f64).powi(2);
+                    let (stiffening, [slope, curve]) = (first.shear, curved.stiffer);
+                    let (for_two_mu, for_its_loss) = (sum[3], loss[1]);
+                    let d_two_mu = 2.0 * dt * (stiffening * d_mu + mu * slope * ds_s);
+                    out.mu[here] += for_two_mu * 2.0 * dt * slope * ds_s;
+                    for_losses[1][here] +=
+                        for_two_mu * 2.0 * dt * (slope * d_mu + mu * curve * ds_s)
+                            + for_its_loss * d_two_mu;
+                }
+                for (c, axes) in [(5, [0, 1]), (6, [0, 2]), (7, [1, 2])] {
+                    let corners = [[0, 0], [1, 0], [0, 1], [1, 1]].map(|[a, b]| {
+                        let mut q = [i, j, k];
+                        q[axes[0]] += a;
+                        q[axes[1]] += b;
+                        node(q[0], q[1], q[2])
+                    });
+                    let moved = corners.map(|q| (change.mu[q], of_losses(q)[1]));
+                    if moved.iter().all(|&(d_mu, ds)| d_mu == 0.0 && ds == 0.0) {
+                        continue;
+                    }
+                    let shears = corners.map(shear_at);
+                    if shears.iter().any(|&(_, m, _, _)| m <= 0.0) {
+                        continue;
+                    }
+                    let compliance: f64 = shears.iter().map(|(_, m, _, _)| 1.0 / m).sum();
+                    let h = 4.0 / compliance;
+                    let mean = shears.iter().map(|(_, m, _, s)| s / m).sum::<f64>() / compliance;
+                    let (for_modulus, for_loss) = (sum[c], loss[c - 3]);
+                    // Each corner's unrelaxed modulus's change, and what H, Σ 1/m and s̄
+                    // make of the four's and of the four 1/Qs's.
+                    let changes: [f64; 4] = std::array::from_fn(|r| {
+                        let ((mu, _, by, _), (d_mu, ds)) = (shears[r], moved[r]);
+                        by[0] * d_mu + mu * by[1] * ds
+                    });
+                    let (mut d_h, mut d_compliance, mut d_mean) = (0.0, 0.0, 0.0);
+                    for ((&(_, m, _, s), d), &(_, ds)) in shears.iter().zip(changes).zip(&moved) {
+                        d_h += h * h / (4.0 * m * m) * d;
+                        d_compliance -= d / (m * m);
+                        d_mean += (mean - s) / (m * m * compliance) * d + ds / (m * compliance);
+                    }
+                    for r in 0..4 {
+                        let ((mu, m, by, s), (d_mu, ds), d) = (shears[r], moved[r], changes[r]);
+                        let square = m * m * compliance * compliance;
+                        let by_modulus = for_modulus * h * h / (4.0 * m * m)
+                            + for_loss * 4.0 * (mean - s) / square;
+                        let d_by_modulus = for_modulus
+                            * (h * d_h / (2.0 * m * m) - h * h * d / (2.0 * m.powi(3)))
+                            + for_loss
+                                * 4.0
+                                * ((d_mean - ds) / square
+                                    - 2.0 * (mean - s) * d / (square * m)
+                                    - 2.0 * (mean - s) * d_compliance / (square * compliance));
+                        let d_by_loss = for_loss
+                            * 4.0
+                            * (-d / square - 2.0 * d_compliance * m / (square * compliance));
+                        let q = corners[r];
+                        out.mu[q] += dt * (by[1] * ds * by_modulus + by[0] * d_by_modulus);
+                        for_losses[1][q] += dt
+                            * ((by[1] * d_mu + mu * by[2] * ds) * by_modulus
+                                + mu * by[1] * d_by_modulus
+                                + d_by_loss);
                     }
                 }
             }
@@ -1357,6 +1584,7 @@ pub(crate) fn column_change(forward: &Solver, nodes: &[usize], column: usize) ->
         rho: vec![0.0; interior],
         lambda: vec![0.0; interior],
         mu: vec![0.0; interior],
+        loss: None,
     };
     [&mut change.rho, &mut change.lambda, &mut change.mu][parameter][node] = scale;
     (scale, change)
