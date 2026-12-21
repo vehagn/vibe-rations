@@ -99,8 +99,8 @@ follows Born's solution as closely as an elastic one does
 (\cref{sec:attenuation:inversion}). The same data inverted without the loss give a model
 which fits them and misses the target. The quality factors can be unknowns too, and
 that survey's data find $Q_s$ and barely see $Q_p$ (\cref{sec:attenuation:quality}). No
-inversion of a layered model uses the medium yet, though, and the Hessian takes no change
-of $Q$ (\cref{sec:attenuation:limits}).
+inversion of a layered model uses the medium yet, though, and the Hessian between nodes
+has no rows for $Q$ (\cref{sec:attenuation:limits}).
 
 The comparison with published work is narrower than we would like. LOH.1 and LOH.3 are its
 only tests with an independent reference, and the solver's traces for LOH.1 tend to a limit
@@ -127,5 +127,5 @@ dips nor that of a fluid over a solid. The solver models neither anisotropy nor
 topography, so the report says nothing about them.
 
 What remains follows from these caveats. It is the free surface, LOH.1's error of first
-order, a Hessian for $Q$, Marmousi2 on a hard seabed, and the Hessian on
+order, the Hessian between nodes for $Q$, Marmousi2 on a hard seabed, and the Hessian on
 more surveys and larger models.
