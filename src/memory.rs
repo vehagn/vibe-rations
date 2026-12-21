@@ -70,6 +70,9 @@ pub struct InversionSize {
     /// Whether its gradient runs rebuild the forward wavefield backwards (`[inversion]
     /// reconstruct`) instead of replaying it from checkpoints.
     pub reconstruct: bool,
+    /// Whether a quality factor is among its unknowns: the gradient is then summed over the
+    /// shots for 1/Qp and 1/Qs too.
+    pub losses: bool,
 }
 
 /// What decides a run's memory.
@@ -196,7 +199,7 @@ impl Plan {
             ),
             part(
                 "the gradient and illumination summed over the shots",
-                8 * 4 * interior,
+                8 * (4 + 2 * u64::from(inversion.losses)) * interior,
             ),
             part(
                 format!(
@@ -748,6 +751,7 @@ fn inversion_memory(cfg: &Config, grid: Grid, timing: &Timing) -> Result<Memory>
         receiver_side: settings.precondition && settings.receiver_runs > 0,
         hessian_diagonal: settings.precondition && settings.hessian_probes > 0,
         reconstruct: settings.reconstructs(true) && !lossy,
+        losses: settings.parameters.iter().any(|p| p.loss().is_some()),
     };
     Ok(Plan::new(&cfg.shot(0)?, grid, steps)?.inversion_memory(&size))
 }
@@ -769,7 +773,10 @@ pub fn estimate_synthetic_inversion(cfg: &Config, base: &Path) -> Result<Memory>
     let cfg = &cfg;
     let m = estimate_inversion(cfg, base)?;
     let interior: u64 = cfg.grid.points.iter().map(|&n| n as u64).product();
-    let parameters = cfg.inversion.as_ref().map_or(0, |i| i.parameters.len()) as u64;
+    // The pictures show the gradient for vp, vs and ρ, not for a quality factor.
+    let parameters = cfg.inversion.as_ref().map_or(0, |i| {
+        i.parameters.iter().filter(|p| p.loss().is_none()).count()
+    }) as u64;
     // vp, vs and ρ, and 1/Qp and 1/Qs with them where the model attenuates.
     let model = 4 * if cfg.model.attenuates() { 5 } else { 3 };
     let mut parts = m.parts;
@@ -2147,7 +2154,8 @@ mod tests {
     /// An inversion's plan counts what it holds at its peak, a gradient run after a step with
     /// L-BFGS's memory full, from its configuration alone: two shots recording velocity and
     /// pressure, the top held fixed, the gradient preconditioned; and in a model that
-    /// attenuates, whose gradients replay checkpoints that hold the mechanisms' memory.
+    /// attenuates, whose gradients replay checkpoints that hold the mechanisms' memory,
+    /// its quality factors held or among the unknowns.
     #[test]
     fn counts_what_an_inversion_allocates() {
         use crate::inversion::{Compute, Inversion, Observed};
@@ -2230,6 +2238,8 @@ mod tests {
         let replayed = "reconstruct = false";
         let shallow = "fixed_below = 120.0";
         let hessian = "hessian_probes = 1\nhessian_smoothing = 15.0";
+        // And with the quality factors among the unknowns, whose gradient is summed too.
+        let quality = "parameters = [\"vp\", \"vs\", \"qp\", \"qs\"]";
         for (stages, q) in [
             ("", false),
             (filtering, false),
@@ -2241,6 +2251,7 @@ mod tests {
             (hessian, false),
             ("", true),
             (receivers, true),
+            (quality, true),
         ] {
             let text = model(1200.0, stages);
             let text = if q { lossy(text) } else { text };

@@ -17,8 +17,9 @@ use anyhow::{Result, bail, ensure};
 use super::{Args, Device, GpuSolver, Kernel, LINE, Shared, bytes, bytes_mut};
 use crate::adjoint::Adjoint;
 use crate::gradient::{
-    LOSSY, Losses, Lossy, PressureResiduals, Run, Strategy, Sums, checkpoint_interval,
-    curved_loss_at, reconstruction_segment, relaxed_to_nodes, residuals_of, to_nodes, weight,
+    Gradient, LOSSY, Losses, Lossy, PressureResiduals, Run, Strategy, Sums, checkpoint_interval,
+    curved_loss_at, losses_to_nodes, reconstruction_segment, relaxed_to_nodes, residuals_of,
+    to_nodes, weight,
 };
 use crate::receiver::Receivers;
 use crate::replay::{self, Correlate};
@@ -380,7 +381,10 @@ pub(super) fn replay<D: Device>(
         sim.memory_bytes() + held + 64 * len + 40 * losses.len() + 8 * illumination.len();
     let run = Run {
         gradient: match relaxing {
-            Some(_) => relaxed_to_nodes(&sim.solver, &sums, &losses),
+            Some(_) => Gradient {
+                loss: Some(losses_to_nodes(&sim.solver, &sums, &losses)),
+                ..relaxed_to_nodes(&sim.solver, &sums, &losses)
+            },
             None => to_nodes(&sim.solver, &sums),
         },
         misfit,

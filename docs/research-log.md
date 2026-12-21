@@ -8736,6 +8736,245 @@ The report's experiments `attenuation/born-inversion` and
 `attenuation/born-inversion-elastic` are those two commands, and its subsection "An
 inversion against Born's solution" (in "A medium that attenuates") reads their numbers.
 
+## 2026-12-18 — The quality factors as unknowns
+
+**Question.** With $Q_p$ and $Q_s$ held, a medium that attenuates has an exact gradient, Born
+run and Hessian (2026-12-14), and an inversion in it follows Born's solution (2026-12-15).
+That entry ended on data that attenuate needing $Q$ in the operator, known or inverted for.
+The gradient run already sums what a kernel for $1/Q$ needs. Can the inversion take $Q_p$
+and $Q_s$ as unknowns from those sums alone? What should the unknown be and what bounds
+does it need? Is the gradient for it exact, against differences and against theory? And
+what do the full-space survey's data say about $1/Q_p$ and $1/Q_s$, beside $v_s$ and beside
+each other?
+
+**Method.** *The gradient* (`gradient::losses_to_nodes`, `Mechanisms::loss_sensitivity`,
+`Gradient::loss`; the command line's `grad_inverse_qp.npy` and `grad_inverse_qs.npy`). The
+gradient run with $Q$ makes five sums a node for $1/Q$ (`Losses`): for the bulk and the
+shear relaxation at the node and for the shear relaxation at the three shear positions.
+Until now `relaxed_to_nodes` spent them on the chain rule for $v_p$ and $v_s$. For the
+quality factors themselves the model's density and its speeds at the reference frequency
+are held, and a node's $1/Q_p$ and $1/Q_s$ reach the scheme in seven ways:
+
+- the bulk modulus's own $1/Q$, $(v_p^2/Q_p - \tfrac43 v_s^2/Q_s)/(v_p^2 - \tfrac43 v_s^2)$,
+  takes both, and the shear modulus's at the node is $1/Q_s$ itself;
+- the unrelaxed moduli stiffen with the loss, since the speeds are those at the reference
+  frequency: $\mu_U = \mu\,\sigma(1/Q_s)$ at the node, and $\kappa_U$ through the condition
+  that fixes $v_p$, which takes both quality factors;
+- at a shear position the modulus is the harmonic mean $H$ of four nodes' $\mu_U$ and its
+  $1/Q$ their mean $\bar s$ weighted by compliance, and both move with a node's $1/Q_s$:
+  $\partial H/\partial s_q = H^2 \mu_q'/(4\mu_q^2)$ and $\partial\bar s/\partial s_q =
+  1/(\mu_q \Sigma) + (\bar s - s_q)\,\mu_q'/(\mu_q^2 \Sigma)$, with $\Sigma = \sum 1/\mu$
+  and $\mu_q' = \mu\,\sigma'(s_q)$.
+
+No kernel changes: the sums are the device's or the CPU's as before, and the chain is the
+host's, in double precision. Where a node's bulk modulus is held lossless it feels $1/Q_p$
+not at all, and a fluid nothing of $1/Q_s$.
+
+*The unknown and its bounds* (`[inversion] parameters = ["qp", "qs"]`, `qp_range`,
+`qs_range`, `Inversion::project_losses`). The unknown is the change of $1/Q$ itself, $x =
+1/Q - 1/Q_0$, where the speeds' and the density's is the relative change. $1/Q$ is already
+a ratio, the imaginary part of a modulus over its real part. A node that loses nothing at
+the start has no relative change to make. And the data are nearly linear in $1/Q$, where
+$Q$ itself would put a pole at the lossless end. The bounds are written as quality factors,
+the smallest (5 or more, the fit's `MIN_Q`) and the largest (`inf` for nothing lost), and
+kept as $1/Q$; left out, they run from nothing lost to twice the most the start loses. A
+third bound couples the two: the bulk modulus's own $1/Q$ stays at or above zero, $v_p^2/Q_p
+\ge \tfrac43 v_s^2/Q_s$. Below it `Mechanisms::unrelaxed` holds the bulk modulus lossless, as
+no passive medium amplifies, and the misfit has a kink there beyond which it doesn't feel
+$1/Q_p$. The projection applies it after the speeds' bounds: $1/Q_p$ rises as far as its
+range goes, and $1/Q_s$ gives way for the rest. A start already beyond that edge is put on
+it (a layer without `qp`, the nodes of an interface between water and rock), which is the
+medium the scheme stepped anyway, and on the edge the derivative is the allowed side's.
+$v_p$'s upper bound follows the smallest $Q$ the bounds admit, since the stability limit is
+the unrelaxed medium's. Workers return the gradient for $1/Q$ with the rest (protocol
+version 5), and the memory plan counts two more sums over the shots.
+
+*Against differences* (`tests/physics.rs`). The four lossy models of 2026-12-14's gradient
+check, $1/Q_p$ and $1/Q_s$ perturbed at every node outside the layers down the gradient, by
+a tenth of themselves where a speed takes 1.6%, extrapolated. And the inversion's own
+gradient for the unknowns, alone and beside the speeds, at $h = 4 \times 10^{-3}$ of the
+unknown.
+
+*A small inversion* (`an_inversion_finds_what_a_sphere_loses`). A sphere of 40 m radius with
+$Q_p = 30$ and $Q_s = 18$ in rock of 90 and 70 ($36 \times 32 \times 26$ nodes at 10 m, two
+forces and an explosion at 12 Hz on one side, receivers on the other and above), the speeds
+right and held, four iterations for $Q_p$ and $Q_s$ from the rock alone. A second trial
+gives the sphere $Q_p = 30$ and the rock's $Q_s$.
+
+*Against theory* (`studies/analytic_quality.rs`, the module `attenuating::quality` of the
+full-space study of 2026-12-15). The same survey ($77^3$ nodes at 15 m, three forces at
+10 Hz, eleven three-component receivers, $Q_p = 40$, $Q_s = 25$) with the speeds held and
+the changes of $1/Q_p$ and $1/Q_s$ on the 125 hats as unknowns, 250 in all. Born's data for
+a node's change of $1/Q$ are the same sums over frequency with other $\delta\lambda(\omega)$
+and $\delta\mu(\omega)$: central differences, over $10^{-6}$ of $1/Q$ either way, of the
+complex moduli of the closed forms' medium (`common::attenuating::Medium`), which knows
+nothing of the solver's chain rule. A check in `just test` sets the two against each other:
+the moduli follow a node's $1/Q_p$ and $1/Q_s$ as `loss_sensitivity` has it to
+$9.1 \times 10^{-11}$ and $2.2 \times 10^{-10}$. The truth is the elastic study's Gaussian
+($\sigma$ = 45 m) of $+0.008$ in $1/Q_p$ and $+0.012$ in $1/Q_s$ at its peak ($Q_p$ from 40
+to 30, $Q_s$ from 25 to 19), which keeps the bulk modulus's $1/Q$ above zero at the truth
+and at its mirror image, the same change with the other sign, whose run splits the
+scattered waves into their odd and even parts.
+
+**Results.** *Against differences.* The gradient for ($1/Q_p$, $1/Q_s$): order 4
+$7.5 \times 10^{-6}$, $7.2 \times 10^{-6}$; order 8 $3.9 \times 10^{-5}$,
+$9.0 \times 10^{-6}$; between nodes $2.5 \times 10^{-5}$, $7.0 \times 10^{-6}$; walls and
+water $3.7 \times 10^{-5}$, $1.1 \times 10^{-5}$ (the speeds' in the same runs:
+$\le 6.9 \times 10^{-5}$). The inversion's: $3.0 \times 10^{-5}$ for the quality factors
+alone (plain differences at $h = 4 \times 10^{-3}$ and $2 \times 10^{-3}$:
+$6.4 \times 10^{-5}$ and $3.8 \times 10^{-5}$) and $1.9 \times 10^{-5}$ beside the speeds.
+Each of the chain's terms was left out once, and the first model's check failed each time:
+
+| Left out | Off by |
+|---|---|
+| The unrelaxed shear modulus's stiffening at the nodes | 0.64 ($1/Q_s$) |
+| The same between nodes ($\partial H/\partial s_q$) | 0.55 ($1/Q_s$) |
+| The unrelaxed bulk modulus's change | 0.81 ($1/Q_p$) |
+| The bulk modulus's own $1/Q$ | 0.92 ($1/Q_p$) |
+| The shear modulus's $1/Q$ at the nodes | 0.72 ($1/Q_s$) |
+| The shear positions altogether | $6.0 \times 10^{-2}$ |
+| Their mean $1/Q$ moving as the nodes' moduli stiffen | $3.1 \times 10^{-4}$ |
+
+The parts are each as large as the whole. With the speeds held at the reference frequency,
+more loss means stiffer unrelaxed moduli, so a modulus's change and the change of its $1/Q$
+pull the misfit opposite ways and nearly cancel: without the shear positions' two terms the
+gradient is 6% off, without one of them 55%. On the GPU's kernels run by the host the two
+arrays are the CPU's bit for bit, and an inversion for the quality factors alone, over a
+piped worker and on the kernels gives the same models, with water over the solid.
+
+*The sphere.* Four iterations leave 14.8% of the misfit and bring the sphere's $1/Q_s$ from
+100% to 77.4% from the truth (84.7, 77.8 and 78.7% on the way), while its $1/Q_p$ stays
+where it started (99.5%); without the explosion 16.7%, 79.7% and 100.2%. P's loss is a
+fourteenth of that misfit: the sphere with $Q_p$ alone starts at a misfit of
+$6.5 \times 10^{-4}$ against $9.0 \times 10^{-3}$. It is a third of a P wavelength across
+and half an S wavelength, and S spends 1.8 times as long in it losing 1.9 times as much a
+cycle. Alone, $1/Q_p$ is found, slowly: four iterations leave 17.0% of that misfit and it
+90.1% from the truth (94.0, 93.3, 92.9% on the way), with $1/Q_s$ in the sphere changed by
+0.060 of what $1/Q_p$ should have changed by.
+
+*Against theory: what the data see.* Born's data for a unit of $1/Q_s$ on a hat have 0.494
+to 0.496 of the norm of those for a unit relative change of $v_s$ on the same hat (125
+hats), so the absolute unknown is scaled as the speeds' relative one is. The two are not
+alike: their cosine is $+0.147$ to $+0.160$. At the reference frequency a unit of $1/Q_s$
+adds about $i\mu$ to the shear modulus where a unit relative change of $v_s$ adds $2\mu$,
+so it scatters half as much, nearly a quarter of a period apart. A unit of $1/Q_p$ has
+0.003 to 0.061 of $v_s$'s norm (0.035 on the middle hat), and cosines of $-0.056$ to
+$-0.014$ with $1/Q_s$. For the truth's Gaussian the ratios are 0.496 and 0.012. In the
+truth's Born data the part of $1/Q_p$ is 1.65% of their norm and the part of $1/Q_s$
+99.96%. With $1/Q_s$ held, a change of $1/Q_p$ changes $\lambda$ alone ($\delta\mu = 0$
+exactly), an isotropic scatterer that turns P into P and nothing else, and a point force's
+far-field P wave is $(v_s/v_p)^2$, a third, of its S wave here. So three forces show these
+receivers little of $1/Q_p$.
+
+*The solver against Born.* The truth changes the solver's traces by 0.27% of their norm.
+Born's data are 0.86% from that difference (cosine 0.99999), all of it nonlinearity: the
+part of the solver's difference that is odd in the change is 0.07% from Born's, and the
+even part is 0.86% of the difference. **The solver's gradient at the start is
+$J^\mathsf T \delta d$ to 0.03% for $1/Q_p$ and 0.01% for $1/Q_s$** at the lattice's nodes
+(cosines 1.00000), the same 0.01% as for $v_s$ on 2026-12-15, through a chain rule the
+theory has none of.
+
+*Gauss–Newton with Born's $J$.* $J^\mathsf T J$ of the 250 unknowns has eigenvalues from
+$1.0 \times 10^{-5}$ to $4.9 \times 10^{-14}$, a condition number of $2.1 \times 10^8$
+(the 125 of $v_s$ with $Q$ held: $5.3 \times 10^3$). The model's error over the truth's size, by
+damping $\mu$ as a fraction of the largest eigenvalue:
+
+| Data | $\mu$ | $1/Q_p$ | $1/Q_s$ |
+|---|---|---|---|
+| Born's | 0 | 0.00% | 0.00% |
+| The solver's odd part | 0 | 3.76% | 0.09% |
+| The solver's | 0 | 82.9% | 1.25% |
+| | $10^{-8}$ | 18.5% | 1.25% |
+| | $10^{-6}$ | 24.6% | 1.25% |
+| | $10^{-4}$ | 61.2% | 1.47% |
+| | $10^{-3}$ | 82.5% | 2.48% |
+| | $10^{-2}$ | 96.2% | 10.1% |
+
+$1/Q_s$ is found to 1.25% whatever the damping up to $10^{-6}$, and the solver's misfit of
+those models is 0.01% of the start's. $1/Q_p$ has no damping that suits it: undamped, the
+0.86% of nonlinearity in the data is amplified to 83% of its truth, and damped enough to
+stop that, its own weak directions are damped away with it (Born's own data: 9.7% at
+$10^{-8}$, 21% at $10^{-6}$, 61% at $10^{-4}$). Its best is 18.5%.
+
+*The inversion as it runs* (`iterations_against_one_step`: every node free, preconditioned
+by the illumination, eight iterations of L-BFGS for $Q_p$ and $Q_s$):
+
+| Iteration | Misfit left | $1/Q_p$: error | cosine | $1/Q_s$: error | cosine | $v_s$, 2026-12-15: error |
+|---|---|---|---|---|---|---|
+| 1 | 24.0% | 99.96% | 0.288 | 70.9% | 0.864 | 71.0% |
+| 2 | 6.98% | 99.96% | 0.117 | 60.8% | 0.882 | 60.7% |
+| 3 | 4.10% | 99.96% | 0.100 | 57.8% | 0.892 | 57.7% |
+| 4 | 3.09% | 99.94% | 0.107 | 55.8% | 0.901 | 55.6% |
+| 5 | 1.81% | 99.88% | 0.148 | 50.4% | 0.925 | 50.5% |
+| 6 | 1.71% | 99.79% | 0.187 | 46.4% | 0.940 | 46.6% |
+| 7 | 1.17% | 99.80% | 0.188 | 47.1% | 0.938 | 47.2% |
+| 8 | 0.97% | 99.77% | 0.200 | 46.3% | 0.941 | 46.4% |
+
+The errors are those in the truth's support, over the truth's size, and the last column
+is the inversion for $v_s$ with the quality factors held, on the same survey with every
+node free (2026-12-15: misfit left 1.00%, cosine 0.941). **Iteration by iteration,
+L-BFGS does with $1/Q_s$ what it did with $v_s$**, to 0.2 of a percent of the truth's
+size: the same survey, the same Gaussian and a sensitivity half the size and a quarter of
+a period apart give the same path. The misfit falls to under 1% while $1/Q_s$ is still
+46% from the truth, its shape right (cosine 0.94) and its size spread over nodes the 125
+hats don't have, as $v_s$'s was. $1/Q_p$ ends where it started, 99.8% from the truth, and
+what has moved of it is barely like the truth (cosine 0.20).
+
+*What the chain rule costs the host.* `unrelaxed` takes 0.30 µs a call, `sensitivity`
+0.37, `loss_sensitivity` 0.40, the stiffening and its slope 0.06 (a cloud core). Both
+chain rules keep the last node's medium, so a layered model pays nothing. Where every node
+differs, as after an iteration for $Q$, the speeds' chain takes about 0.7 µs a node and the
+losses' up to 1.4 µs, on one thread: two seconds a million nodes beside a gradient run of
+minutes. Left as it is.
+
+*On the cards* (gauss's and noether's GTX 1080s, the evening of 2026-12-18, in a gap of
+the cards' queue: both lanes idle, a hold file placed for 7 minutes). The library's
+fourteen card tests pass on both machines, through CUDA and through OpenCL (73 and 59 s).
+The report's experiment `attenuation/gradient-cards` makes the tutorial's gradient as it
+is and with $Q_p = 80$, $Q_s = 40$ by gauss's CPU, by CUDA and by OpenCL; the one with $Q$
+now writes nine files, and all nine are the same by the three routes, `grad_inverse_qp.npy`
+and `grad_inverse_qs.npy` among them (16 arrays compared over the two gradients, 57 MB).
+The other seven's hashes are those of 2026-12-14, so the speeds' gradients are untouched.
+
+| Gradient (858 steps, 1.78 M nodes) | CPU, 12 threads | CUDA | OpenCL |
+|---|---|---|---|
+| Elastic | 70.6 s | 16.4 s | 14.9 s |
+| With $Q$, and now for $1/Q$ too | 103.0 s | 29.8 s | 28.0 s |
+| The same on 2026-12-14, without the gradient for $1/Q$ | 102.6 s | 29.3 s | 27.6 s |
+
+Each route is within half a second of its time four days before, which is also what the
+elastic gradient's times differ by between the two evenings (17.1 s through CUDA then).
+The chain for $1/Q$ and its two files cost that model nothing that shows.
+
+**Decision.** The quality factors are unknowns of the inversion, as changes of $1/Q$, with
+bounds written as $Q$ and the bulk modulus kept passive. Nothing changes for a model
+without `qp` or `qs`, nor for an inversion that holds them. The gradient is exact against
+differences ($\le 3.9 \times 10^{-5}$) and is Born's sensitivity to $3 \times 10^{-4}$,
+on the CPU, on a device and over workers. On S-rich data $1/Q_s$ is as well determined as
+$v_s$ is and barely like it (cosine 0.15), so the two can be told apart by the data's
+phase; $1/Q_p$ is forty times weaker there for the truth's shape and takes its place among
+the weak directions, so what an inversion says of $Q_p$ on such a survey is its start.
+Judge the two apart, and don't read a $Q_p$ that hasn't moved as right. Not tried: the
+speeds and the quality factors free together against theory (the Jacobians are there),
+noise, and a survey that sees P.
+
+**Stage 2, not done.** The Born run takes no change of $1/Q$, so the Hessian's products,
+the Gauss–Newton diagonal's probes and Newton's steps refuse quality factors as unknowns
+in words. A Born source for $\delta(1/Q)$ is the forward twin of `losses_to_nodes`, and the
+full-space survey has the closed forms to check it against.
+
+**Reproduce.** `cargo test --release --test physics attenuate` (the gradient's check
+records `gradient_for_q`), `cargo test --release --test physics quality_factors` and
+`sphere_loses` (the inversion's check and the sphere; the trial with $Q_p$ alone:
+`loses_through_p_alone -- --ignored`), `cargo test --release --lib quality`,
+`--lib losses` and `--lib bulk_modulus` (the refusals, workers and the kernels; the
+chain's sensitivity; the projection), `cargo test --release --test cli quality`. The theory: `cargo test --release
+--test analytic_inversion attenuating::quality:: -- --ignored --nocapture --test-threads 1`
+on four cloud cores, `sensitivity_and_one_step` (5 minutes) and
+`iterations_against_one_step` (15 minutes); its check runs in `just test`. The
+report's experiment `attenuation/born-quality` is that command, and
+`verification/identities` records the two checks against differences.
+
 ## Open questions
 
 - **A test that discriminates the misfits.** The slow start (2026-11-21) left the deep model
@@ -8884,15 +9123,15 @@ inversion against Born's solution" (in "A medium that attenuates") reads their n
   surface waves: should
   `pml_sponge` follow the near-surface's $v_p/v_s$ instead of being on whenever there is a
   free surface, and how small can it be where it is needed?
-- **$Q$ as an unknown.** With $Q_p$ and $Q_s$ held, the gradient, the Born run and the
-  Hessian are exact in a medium that attenuates (2026-12-14). The gradient already sums
-  what a kernel for $1/Q$ needs, five sums a node, and `relaxed_to_nodes` spends them on
-  the chain rule for $v_p$ and $v_s$. Open: unknowns for $1/Q_p$ and $1/Q_s$ with their
-  bounds and scaling, the Born run and the Hessian for them, and how $Q$ trades off against
-  the speeds on these surveys, which visco-acoustic inversions found to need a strategy of
-  its own [@kamei2013]. With $Q$ held a gradient costs 1.45 times an elastic one's time on
-  gauss's CPU and 1.7–1.8 times on its card (2026-12-14); a product of the Hessian hasn't
-  been timed. In a full space an inversion with $Q$ held follows Born's solution as the
-  elastic one does, and the same data inverted without loss in the operator give a model
-  tens of times the truth's size (2026-12-15); the sums over frequency of that study would
-  give the closed forms for a change of $1/Q$ too.
+- **The Hessian for $Q$.** The quality factors are unknowns of the inversion, with a
+  gradient that is exact against differences and against Born's sensitivity (2026-12-18).
+  The Born run takes no change of $1/Q$, though, so the Hessian's products, its probes and
+  Newton's steps refuse them. Open: the Born source for a change of $1/Q$, the forward twin
+  of `losses_to_nodes`, with the full-space survey's closed forms to check it against; the
+  Hessian's blocks between the speeds and the quality factors; and how $Q$ trades off
+  against the speeds, which visco-acoustic inversions found to need a strategy of its own
+  [@kamei2013]. In the full space the data tell $1/Q_s$ from $v_s$ by their phase (cosine
+  0.15) and barely see $1/Q_p$. Not tried: the speeds and the quality factors free
+  together, noise, a survey that sees P, a layered model. With $Q$ held a gradient costs
+  1.45 times an elastic one's time on gauss's CPU and 1.7–1.9 times on its card
+  (2026-12-14, 2026-12-18); a product of the Hessian hasn't been timed.

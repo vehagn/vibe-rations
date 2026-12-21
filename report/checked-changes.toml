@@ -232,3 +232,33 @@ checked = """With the entry above: the same fourteen quick experiments at 9857b1
 the same result. Two of them (attenuation/full-space, attenuation/plane-waves) step a \
 medium that attenuates, and one (theory/contributions) inverts with the L2 misfit, which \
 the card tests and the inversions against Born's solution take too."""
+
+[[change]]
+path = "src"
+before = "8c14505e8179a813b4cf5dd34c954e91fc470463"
+after = "2ed33c69672236bf595b7ae46a9573306b74a648"
+commit = "b7acc7b12c6680fe6ed2f712dc03f98c2dd247cd"
+what = """PR 49: the quality factors as unknowns of the inversion. A gradient run steps what it \
+stepped: from the five sums for 1/Q it already made, the host now also makes the misfit's \
+derivative with respect to 1/Qp and 1/Qs (src/gradient.rs, src/attenuation.rs, \
+src/cuda/replay.rs), written as two files more by a gradient with Q (src/main.rs), and an \
+inversion takes them as unknowns when its parameters name qp or qs (src/inversion.rs, \
+src/config.rs, src/cli.rs, src/model.rs, src/shots.rs, src/memory.rs; src/hessian.rs's \
+products carry no rows for 1/Q; a test in src/cuda.rs). A configuration that names neither takes the code it took; of the report's \
+experiments only attenuation/gradient-cards runs a gradient with Q from the command line, \
+and none inverts for Q but attenuation/born-quality, which is new."""
+checked = """On 18 and 19 Dec 2026 in the cloud container, the fourteen quick experiments that run \
+the solver (attenuation/full-space, attenuation/plane-waves, benchmarks/loh1-limit, \
+large/memory, numerics/stencils, reproducibility/determinism, theory/contributions, \
+theory/wavefields, usage/explosion, usage/plane, verification/energy, \
+verification/full-space, verification/line-sources, verification/stability) were run with \
+src at 2ed33c69, at 94396f6 and again at a821ef6: every file was the committed one byte for \
+byte apart from provenance.json and the line of usage/explosion/memory.txt that gives the \
+machine's free memory. verification/identities was rerun at a821ef6 (815a80b): its tables \
+are the committed ones byte for byte, with two values more (gradient_for_q, \
+inversion_gradient_for_q). attenuation/born-inversion and attenuation/born-inversion-elastic \
+were rerun at 815a80b on 20 and 21 Dec: every file the committed one byte for byte apart \
+from provenance.json. attenuation/gradient-cards ran on gauss's GTX 1080 at 94396f6 \
+(47e73af): the seven files it wrote before are the same, with the two for 1/Q beside them. \
+The whole test suite passed (556 tests), its device tests comparing the gradient, inversion \
+and Hessian with Q on the kernels with the CPU's, bit for bit."""

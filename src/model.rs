@@ -682,6 +682,39 @@ impl Model {
         most
     }
 
+    /// [`Model::stiffening`] at its most while 1/Qp and 1/Qs stay at or below `most` where
+    /// one is given, each node's own otherwise: an inversion with the quality factors among
+    /// its unknowns bounds vp by it. A node's is taken at its own losses and at the bounds,
+    /// each alone and together; it grows with what P waves lose, whichever modulus loses it.
+    pub fn stiffening_up_to(&self, mechanisms: Option<&Mechanisms>, most: [Option<f64>; 2]) -> f64 {
+        let (Some(loss), Some(m)) = (&self.loss, mechanisms) else {
+            return 1.0;
+        };
+        if most == [None; 2] {
+            return self.stiffening(mechanisms);
+        }
+        let mut last = ([0.0f32; 4], 1.0);
+        let mut largest = 1.0f64;
+        for n in 0..self.vp.len() {
+            let node = [self.vp[n], self.vs[n], loss.p[n], loss.s[n]];
+            if node != last.0 {
+                let [vp, vs, lp, ls] = node.map(f64::from);
+                let mut stiffest = 1.0f64;
+                for p in [Some(lp), most[0]].into_iter().flatten() {
+                    for s in [Some(ls), most[1].filter(|_| vs > 0.0)]
+                        .into_iter()
+                        .flatten()
+                    {
+                        stiffest = stiffest.max(m.unrelaxed(vp, vs, p, s).vp / vp);
+                    }
+                }
+                last = (node, stiffest);
+            }
+            largest = largest.max(last.1);
+        }
+        largest
+    }
+
     fn layered(grid: Grid, cfg: &ModelConfig) -> Result<Self> {
         let mut model = Self::homogeneous(grid, 0.0, 0.0, 0.0);
         let plane = grid.n[0] * grid.n[1];
@@ -762,12 +795,15 @@ impl Model {
         Ok(())
     }
 
-    /// The values of `p` at every node.
+    /// The values of `p` at every node: of a quality factor 1/Q, as the model holds it, and
+    /// nothing in a model that doesn't attenuate.
     pub fn values(&self, p: Parameter) -> &[f32] {
         match p {
             Parameter::Vp => &self.vp,
             Parameter::Vs => &self.vs,
             Parameter::Rho => &self.rho,
+            Parameter::Qp => self.loss.as_ref().map_or(&[], |l| &l.p),
+            Parameter::Qs => self.loss.as_ref().map_or(&[], |l| &l.s),
         }
     }
 
@@ -777,6 +813,8 @@ impl Model {
             Parameter::Vp => &mut self.vp,
             Parameter::Vs => &mut self.vs,
             Parameter::Rho => &mut self.rho,
+            Parameter::Qp => self.loss.as_mut().map_or(&mut [], |l| &mut l.p),
+            Parameter::Qs => self.loss.as_mut().map_or(&mut [], |l| &mut l.s),
         }
     }
 

@@ -752,6 +752,7 @@ impl Product {
             rho: add(&changed.rho, &scattered.rho),
             lambda: add(&changed.lambda, &scattered.lambda),
             mu: add(&changed.mu, &scattered.mu),
+            loss: None,
         };
         match losses {
             Some([losses, ..]) => {
@@ -1379,6 +1380,7 @@ impl Column {
             rho: vec![0.0; interior],
             lambda: vec![0.0; interior],
             mu: vec![0.0; interior],
+            loss: None,
         };
         add_factors_change(forward, sums, change, &mut factors);
         let at_nodes = |g: &Gradient| -> Vec<f64> {
@@ -1432,6 +1434,7 @@ impl Column {
             rho: vec![0.0; interior],
             lambda: vec![0.0; interior],
             mu: vec![0.0; interior],
+            loss: None,
         };
         add_relaxed_factors_change(forward, sums[0], losses[0], changed.change, &mut factors);
         let mut gained: Sums = vec![[0.0; 8]; sums[0].len()];

@@ -2,11 +2,11 @@
   "experiment": "attenuation/gradient-cards",
   "title": "A gradient with attenuation on an NVIDIA GPU against the CPU's, bit for bit, and its cost",
   "tier": "heavy",
-  "commit": "1dd2a4da90486011a033ec65adc7a1cfa9093adc",
-  "commit_date": "2026-12-14T15:07:10Z",
+  "commit": "94396f68344a77a1b6ca33efee0f320af3e789f0",
+  "commit_date": "2026-12-18T23:23:14Z",
   "dirty": [],
   "sources": {
-    "src": "2dd6ff1c02f0bbae3892d1dbb3107bf6712bd609",
+    "src": "2ed33c69672236bf595b7ae46a9573306b74a648",
     "Cargo.toml": "e90b0e4e767bc810a2e1aee3511e07f0f75b7878",
     "Cargo.lock": "0da67ac5f153e540ff116571c63a17ad7487ddfa",
     "rust-toolchain.toml": "16b999867609bbdf6a9de66fae29f9460fc9ec8b",
@@ -16,7 +16,7 @@
     "report/experiments/verification/gpu.py": "167cc014d3f33df2b0ad27da5006a6e08bab0258",
     "report/reportlib": "33025e56347e91e721448b667d40a67e87b3cabf"
   },
-  "date": "2026-12-14T19:21:51Z",
+  "date": "2026-12-18T23:42:25Z",
   "machine": {
     "label": "gauss",
     "cpu": "Intel(R) Xeon(R) CPU E5-1650 v3 @ 3.50GHz",
@@ -37,58 +37,58 @@
     },
     {
       "run": "vibe-rations run report/build/raw/attenuation/gradient-cards/attenuating-truth.toml --out report/build/raw/attenuation/gradient-cards/attenuating-observed --quiet",
-      "seconds": 24.7
+      "seconds": 24.5
     },
     {
       "run": "vibe-rations gradient report/build/raw/attenuation/gradient-cards/elastic-start.toml --observed report/build/raw/attenuation/gradient-cards/elastic-observed --out report/build/raw/attenuation/gradient-cards/elastic-cpu",
-      "seconds": 71.0
+      "seconds": 70.9
     },
     {
       "run": "vibe-rations gradient report/build/raw/attenuation/gradient-cards/elastic-start.toml --observed report/build/raw/attenuation/gradient-cards/elastic-observed --out report/build/raw/attenuation/gradient-cards/elastic-cuda --gpu=cuda",
-      "seconds": 17.4
+      "seconds": 16.6
     },
     {
       "run": "vibe-rations gradient report/build/raw/attenuation/gradient-cards/elastic-start.toml --observed report/build/raw/attenuation/gradient-cards/elastic-observed --out report/build/raw/attenuation/gradient-cards/elastic-opencl --gpu=opencl",
-      "seconds": 15.3
+      "seconds": 15.2
     },
     {
       "run": "vibe-rations gradient report/build/raw/attenuation/gradient-cards/attenuating-start.toml --observed report/build/raw/attenuation/gradient-cards/attenuating-observed --out report/build/raw/attenuation/gradient-cards/attenuating-cpu",
-      "seconds": 103.3
+      "seconds": 103.6
     },
     {
       "run": "vibe-rations gradient report/build/raw/attenuation/gradient-cards/attenuating-start.toml --observed report/build/raw/attenuation/gradient-cards/attenuating-observed --out report/build/raw/attenuation/gradient-cards/attenuating-cuda --gpu=cuda",
-      "seconds": 29.9
+      "seconds": 30.4
     },
     {
       "run": "vibe-rations gradient report/build/raw/attenuation/gradient-cards/attenuating-start.toml --observed report/build/raw/attenuation/gradient-cards/attenuating-observed --out report/build/raw/attenuation/gradient-cards/attenuating-opencl --gpu=opencl",
-      "seconds": 28.2
+      "seconds": 28.7
     },
     {
       "run": "python3 report/experiments/verification/gpu.py compare report/build/raw/attenuation/gradient-cards report/data/attenuation/gradient-cards",
-      "seconds": 0.4
+      "seconds": 0.5
     },
     {
       "run": "python3 report/experiments/attenuation/gradient-cards.py costs report/build/raw/attenuation/gradient-cards report/data/attenuation/gradient-cards",
       "seconds": 0.2
     }
   ],
-  "seconds": 306.6,
+  "seconds": 306.8,
   "files": {
     "costs.csv": {
-      "bytes": 267,
-      "sha256": "154be1f87b52749558b391b7749a463d19bb95e0b15a5eb3867f3301868e95a1"
+      "bytes": 268,
+      "sha256": "7e4c898f1ddb1a2c0769ed06681e0559812b7abbf06b877ee24eef62182e31e8"
     },
     "hashes.csv": {
-      "bytes": 1079,
-      "sha256": "27598cfbcfa436d1fd55a85f64acd20a5feb62ba964c00bb5c6ac4b727d5b133"
+      "bytes": 1253,
+      "sha256": "50414f7119a3a92ec0221757e067ddee69514c2a864191a768bfad3a64b2ea4b"
     },
     "runs.csv": {
       "bytes": 151,
-      "sha256": "7456fcbbbde9663c322fa03553a5554d5459f01fd4e1bee0dbea3d1a3123bc89"
+      "sha256": "513e6671c572e6c644c3ee9813bd26e7c807564566a2c9f7fb2a23125badf7b4"
     },
     "values.json": {
-      "bytes": 1474,
-      "sha256": "bf4b7e039c7a7d08beea0dec1d26376033788825d8245819774afa644daca0b9"
+      "bytes": 1475,
+      "sha256": "d13b544c75a27e2166972e7c25e8f4159e8a9ec3694d268548ba7fc8c1dcf7bf"
     }
   }
 }

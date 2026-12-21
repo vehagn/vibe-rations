@@ -2,42 +2,42 @@
   "experiment": "attenuation/born-inversion",
   "title": "An inversion with the quality factors held against Born's solution",
   "tier": "study",
-  "commit": "98374523f8cf2392d829ce9bbba43a7994970a5f",
-  "commit_date": "2026-12-15T10:15:52+00:00",
+  "commit": "815a80b8c27ed28ade4f2df0a4995990c6bdf4bd",
+  "commit_date": "2026-12-19T00:29:27+00:00",
   "dirty": [],
   "sources": {
-    "src": "2dd6ff1c02f0bbae3892d1dbb3107bf6712bd609",
+    "src": "2ed33c69672236bf595b7ae46a9573306b74a648",
     "Cargo.toml": "e90b0e4e767bc810a2e1aee3511e07f0f75b7878",
     "Cargo.lock": "0da67ac5f153e540ff116571c63a17ad7487ddfa",
     "rust-toolchain.toml": "16b999867609bbdf6a9de66fae29f9460fc9ec8b",
     "report/experiments/attenuation/born-inversion.py": "985a6c956051d5ca1a406ef49d99c57abfa63073",
-    "report/experiments/attenuation/born-inversion.toml": "80b3875d4e82d42e8bf908c51ce691e8fe7ad923",
+    "report/experiments/attenuation/born-inversion.toml": "9df02d5bb00ea72a2adeee4f24b4a88b84e81ebc",
     "studies/analytic_inversion.rs": "e67a99d830775975ea048b66c60c64ad8d293906",
-    "studies/analytic_inversion": "5897f483b887804687e2d7b30f91c8a95b631c48",
+    "studies/analytic_inversion": "4c6febb4e0b5bdd39f5ca6c579657f3676b43b32",
     "tests/common": "8d45545b941e6ee852466eda5d81dd5d3c1bc863",
     "report/reportlib": "33025e56347e91e721448b667d40a67e87b3cabf"
   },
-  "date": "2026-12-15T11:55:12Z",
+  "date": "2026-12-20T23:52:45Z",
   "machine": {
     "label": "",
-    "cpu": "Intel(R) Xeon(R) Processor @ 2.10GHz",
+    "cpu": "Intel(R) Xeon(R) Processor @ 2.30GHz",
     "architecture": "x86_64",
     "threads": 4,
     "memory_gib": 15.7,
-    "system": "Linux 6.18.44-fc-v1782"
+    "system": "Linux 6.18.44-fc-v3140"
   },
   "toolchain": "rustc 1.99.1 (58cf8f9c3 2026-10-13)",
   "commands": [
     {
-      "run": "cargo test --release --test analytic_inversion attenuating:: -- --ignored --skip lossless --nocapture --test-threads 1",
-      "seconds": 3982.9
+      "run": "cargo test --release --test analytic_inversion attenuating:: -- --ignored --skip lossless --skip quality --nocapture --test-threads 1",
+      "seconds": 5255.7
     },
     {
       "run": "python3 report/experiments/attenuation/born-inversion.py report/build/raw/attenuation/born-inversion report/data/attenuation/born-inversion",
-      "seconds": 0.1
+      "seconds": 0.2
     }
   ],
-  "seconds": 3983.0,
+  "seconds": 5255.9,
   "files": {
     "eigenvalues.csv": {
       "bytes": 5401,
