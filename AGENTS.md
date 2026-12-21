@@ -80,9 +80,11 @@ src/
                  as a cubic in 1/Q, the unrelaxed moduli, the step's coefficients, the
                  frequency a step's moduli are those of; how the unrelaxed moduli and 1/Q
                  move with the model's speeds (`sensitivity`, `curvature`) and with its
-                 own 1/Qp and 1/Qs (`loss_sensitivity`)
+                 own 1/Qp and 1/Qs (`loss_sensitivity`), and their second derivatives
+                 (`loss_curvature`)
   born.rs        the Born run beside the forward one: the traces' change for a model change,
-                 J δm; with Q, from what the forward step's relaxations made
+                 J δm; with Q, from what the forward step's relaxations made, and for a
+                 change of 1/Qp and 1/Qs too
   gradient.rs    misfit gradients for ρ, λ, μ (and vp, vs): checkpointed replay or the field
                  rebuilt backwards from the band or inside a surface (Strategy), correlations;
                  with Q, against the adjoint run's relaxed strain, with sums for 1/Q and the
@@ -437,10 +439,25 @@ doesn't show.
   $Q_p$ that hasn't moved is no sign of one that is right**, so judge the two apart.
   (6) **Workers send the gradient for $1/Q$ back** with the rest (protocol version 5:
   build both ends from the same code), and the memory plan counts the two sums more,
-  exactly (`InversionSize::losses`). (7) **Not done:** the Born run takes
-  no change of $1/Q$, so the Hessian's products, the Gauss–Newton diagonal's probes and
-  Newton's steps refuse quality factors as unknowns in words
-  (`Inversion::elastic_unknowns`); the Hessian's block has no rows for them. The host's
+  exactly (`InversionSize::losses`). (7) **The Born run and the Hessian's
+  products take a change of $1/Q$** (`Change::with_losses`, `LossChange::deviator`,
+  `hessian::add_lossy_factors_change`, `Mechanisms::loss_curvature`; the log's "The Born
+  run and the Hessian for a change of $Q$", 2026-12-21), so the products, the Gauss–Newton
+  diagonal's probes and Newton's steps take the quality factors as unknowns, on the CPU and
+  on a device with its bits. The Born source is `losses_to_nodes` untransposed, and a
+  node's own shear $1/Q$, which a change of the speeds never moves, is a node array of its
+  own (`deviator`; on a device the tenth value of `moved`) that exists only where the
+  quality factors change, so a change that holds them takes the operations it took. The
+  rows for $1/Q$ need the bulk modulus's and its $1/Q$'s second derivatives in the losses
+  (`loss_curvature`) and the stiffening's curve (`stiffening_curve`). **Their checks sit on
+  round-off**: the traces and the gradient owe little to $1/Q$, so their differences'
+  round-off doubles as $h$ halves and extrapolation triples it, and the checks take the
+  smaller of the central difference's error and the extrapolation's (the Born run
+  $\le 2.4 \times 10^{-4}$ against $5 \times 10^{-4}$, the products where $Q$ takes part
+  $\le 9.0 \times 10^{-5}$ against $2 \times 10^{-4}$; the transpose $\le 1.8 \times
+  10^{-7}$). Twelve terms left out one at a time failed them by $9.4 \times 10^{-4}$ to 1.4,
+  and five faults in the kernels failed the bit-for-bit test. The Hessian's block still has
+  no rows for the quality factors, and no card has run a product for $Q$. The host's
   chain rule runs on one thread and keeps the last node's medium, so a layered model pays
   nothing and a model whose every node differs, as after an iteration for $Q$, about
   1.4 µs a node for the losses beside 0.7 µs for the speeds (two seconds a million nodes,
@@ -1002,8 +1019,9 @@ doesn't show.
   the foot of its page without a warning in the log: look at that page after adding one.
   (12) **Not done:** the web page's form and command builder know nothing of `qp`, `qs` or
   `[attenuation]` (its plan shows the `loss` line, since it prints `Preview::summary`);
-  a Born run and a Hessian for a change of $Q$ (gradients with $Q$ known and $Q$ as an
-  unknown of the inversion are the two notes above).
+  the Hessian's block for a change of $Q$ (gradients with $Q$ known, $Q$ as an unknown of
+  the inversion and the Born run and products for a change of it are the two notes
+  above).
 
 - **Threads by the run's size** (decision D13; `threads` in `web/src/lib.rs`,
   `solver::tasks`, `threadsFor` in app.js; the log's "The browser's threads by the run's
@@ -2241,7 +2259,11 @@ doesn't show.
   gradient $1.1 \times 10^{-5}$, the Born run $\le 1.1 \times 10^{-4}$ and the gradient its
   transpose to $\le 2.7 \times 10^{-8}$, the Hessian's product $\le 3.1 \times 10^{-5}$
   (bounded at $8 \times 10^{-5}$) and the Hessian between nodes within
-  $1.0 \times 10^{-7}$ of the products. In 2D (`_in_2d`, `line_`): the line explosion
+  $1.0 \times 10^{-7}$ of the products; for a change of $1/Q_p$ or $1/Q_s$ the Born run
+  $\le 2.4 \times 10^{-4}$ (the better of plain and extrapolated differences, bounded at
+  $5 \times 10^{-4}$) and the gradient its transpose to $\le 1.8 \times 10^{-7}$, and the
+  Hessian's product wherever $Q$ takes part $\le 9.0 \times 10^{-5}$ (bounded at
+  $2 \times 10^{-4}$; twelve deliberate faults gave $9.4 \times 10^{-4}$ and more). In 2D (`_in_2d`, `line_`): the line explosion
   0.003–0.006% (velocity) and 0.002–0.005% (pressure), the line force 0.0002–0.0005%, both
   over the first half of their runs; reciprocity $\le 5.3 \times 10^{-7}$; the dot-product
   test $\le 6.6 \times 10^{-8}$; gradients against finite differences $\le 3.5 \times 10^{-5}$

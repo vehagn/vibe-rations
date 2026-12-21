@@ -1806,14 +1806,20 @@ fn the_born_run_is_the_derivative_and_the_gradient_its_transpose() {
     born_check("walls and water", 0, &walls_and_water);
 }
 
-/// The same in media that attenuate, the quality factors held: the gradient checks' lossy
-/// models ([`the_gradient_matches_finite_differences_in_media_that_attenuate`]), where a
-/// change of the model changes the unrelaxed moduli and, with them, 1/Q of the bulk modulus
-/// and of the shear modulus between nodes.
+/// The same in media that attenuate: the gradient checks' lossy models
+/// ([`the_gradient_matches_finite_differences_in_media_that_attenuate`]), where a change of
+/// the model changes the unrelaxed moduli and, with them, 1/Q of the bulk modulus and of the
+/// shear modulus between nodes; and a change of 1/Qp or 1/Qs itself, the speeds held.
 ///
 /// Measured as above (vp, vs, ρ): order 4 2.9e-5, 8.5e-6, 7.1e-5; order 8 3.2e-5, 8.7e-6,
 /// 9.3e-5; walls and water 5.2e-5, 2.0e-5, 1.1e-4. The transposes: order 4 1.2e-8, 1.0e-8,
-/// 6.0e-9; order 8 4.6e-9, 2.5e-9, 1.4e-8; walls and water 2.7e-8, 1.6e-8, 2.2e-8.
+/// 6.0e-9; order 8 4.6e-9, 2.5e-9, 1.4e-8; walls and water 2.7e-8, 1.6e-8, 2.2e-8. For
+/// (1/Qp, 1/Qs), the smaller of the central difference's error and the extrapolation's:
+/// order 4 2.1e-4, 5.5e-5; order 8 2.2e-4, 5.2e-5; walls and water 2.4e-4, 2.4e-4. 1/Qp's
+/// is round-off (5.7e-4, 6.5e-4 and 7.6e-4 extrapolated; doubled at h/2), and so is 1/Qs's
+/// with water. The transposes 3.7e-8, 1.3e-9; 1.9e-8, 3.5e-8; 1.8e-8, 1.8e-7. Left out,
+/// a node's own 1/Qs in the deviators' sources failed 1/Qs's check by 1.4, the shear
+/// positions' change of 1/Q by 0.95, and the bulk modulus's 1/Q's change by 1.1 (1/Qp).
 #[test]
 fn the_born_run_is_the_derivative_and_the_gradient_its_transpose_in_media_that_attenuate() {
     let band = "band = [0.5, 50.0]\nreference_frequency = 14.0";
@@ -2048,11 +2054,12 @@ fn the_hessian_product_is_the_gradients_derivative() {
     hessian_check("walls and water", 0, &walls_and_water);
 }
 
-/// The same in media that attenuate, the quality factors held
+/// The same in media that attenuate
 /// ([`the_born_run_is_the_derivative_and_the_gradient_its_transpose_in_media_that_attenuate`]'s
 /// models): both adjoint runs keep what their relaxations make of their strains, and the
 /// change of the model changes 1/Q of the bulk modulus and of the shear modulus between
 /// nodes with the unrelaxed moduli, in the wavefields and in the chain rule to the nodes.
+/// The products have rows for 1/Qp and 1/Qs, and the model changes in those too.
 ///
 /// Measured as above: order 8 1.2e-5, 2.8e-6, 1.6e-5, with the Gauss–Newton product 3.1e-2,
 /// 1.1e-2, 1.0e-2 apart; walls and water 7.5e-6, 3.8e-6, 3.1e-5, and 1.7e-2, 2.2e-2, 2.3e-2
@@ -2063,6 +2070,20 @@ fn the_hessian_product_is_the_gradients_derivative() {
 /// chain rule's factors, 1.4e-4, 4.2e-4, 2.4e-3; the strain a free surface takes up of the
 /// changed run's sources, 2.5e-3 (vp). So the bound here is 8e-5, not the elastic check's
 /// 5e-4, which would let the first two pass.
+///
+/// Where the quality factors take part, in their rows or in the change, the smaller of the
+/// central difference's error and the extrapolation's, as in the Born run's check. The rows
+/// for 1/Q, for vp, vs and ρ: order 8 1.3e-5, 3.1e-6, 1.6e-5; walls and water 1.8e-6,
+/// 1.4e-5, 8.0e-5. For a change of (1/Qp, 1/Qs), the speeds' rows then the quality
+/// factors': order 8 7.5e-5, 8.7e-5 and 1.5e-5, 1.6e-5; walls and water 4.1e-5, 4.3e-5 and
+/// 2.5e-5, 9.0e-5, the Gauss–Newton product 9.6e-3 to 3.2e-2 apart. Round-off sets most of
+/// these (1/Qp's double at h/2), so their bound is 2e-4. Left out one at a time, each term
+/// for the quality factors failed it, by 9.4e-4 to 2.0e-2: F's second derivatives mixed in
+/// the speeds and the losses 6.2e-3 and in the losses alone 2.0e-2, the bulk 1/Q's mixed
+/// 3.7e-3, the stiffening's curve at a node 1.2e-3 and its slope in μ's row 1.5e-3; at the
+/// shear positions the mean's own 1/Qs 1.1e-3, its weights' change with a corner's 1/Qs
+/// 1.4e-3 and the stiffening's curve 9.4e-4; the deviators' share in what the changed
+/// adjoint run keeps 1.5e-3.
 #[test]
 fn the_hessian_product_is_the_gradients_derivative_in_media_that_attenuate() {
     let band = "band = [0.5, 50.0]\nreference_frequency = 14.0";
