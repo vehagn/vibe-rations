@@ -9073,6 +9073,26 @@ error measured. On the kernels, five faults (the deviators' term left out of
 compiler, which the kernels now pass with a change of $Q$ in every lossy case, and
 through PoCL's OpenCL on all seven of the Hessian's cases.
 
+*Against theory* (`studies/analytic_quality.rs`'s `products_against_born`, the full space
+of 2026-12-18, speeds held). The inversion's Gauss–Newton products with $1/Q_p$ and $1/Q_s$
+the unknowns, taken back to the hats, against $J^T J c$ with $J$ from Stokes's solution at
+the medium's complex speeds:
+
+| Change | Whole product | $1/Q_p$'s rows | $c^T J^T J c$ |
+|---|---|---|---|
+| The truth's, both | $2.0 \times 10^{-5}$ | $4.6 \times 10^{-4}$ | $5.38 \times 10^{-9}$ |
+| A hat of $1/Q_p$ alone | $5.8 \times 10^{-4}$ | $7.8 \times 10^{-5}$ | $1.67 \times 10^{-11}$ |
+| A hat of $1/Q_s$ alone | $3.9 \times 10^{-5}$ | $7.1 \times 10^{-4}$ | $4.59 \times 10^{-7}$ |
+| Random, both | $2.2 \times 10^{-5}$ | $2.1 \times 10^{-4}$ | $5.46 \times 10^{-6}$ |
+
+Wherever $1/Q_s$ changes the products are $J^T J$'s as closely as the speeds' are with $Q$
+held ($1.9$–$3.9 \times 10^{-5}$, 2026-12-15). A hat of $1/Q_p$ alone the data feel
+$3.6 \times 10^{-5}$ as much as one of $1/Q_s$, and its product comes to
+$5.8 \times 10^{-4}$, most of it in the cross rows of $1/Q_s$. $1/Q_p$'s rows alone
+agree to $7.8 \times 10^{-5}$–$7.1 \times 10^{-4}$, about as closely as its gradient
+does to $J^T \delta d$ (0.031%). The products are exact for the run, so that is the run's
+error against Stokes's solution, magnified in rows the data barely see.
+
 *The inversion.* Gauss–Newton and full products with $Q$ among the unknowns are symmetric
 to $1.3 \times 10^{-7}$ at zero residual and $4.2 \times 10^{-7}$ with one, the full
 product 0.10 from Gauss–Newton's there (`hessian_products_are_symmetric_in_a_model_that_attenuates`,
@@ -9086,10 +9106,10 @@ step to $5.68 \times 10^{-7}$ (`probes_and_newton_steps_take_the_quality_factors
 quality factors, on the CPU and on a device with the CPU's bits, and the refusals in
 words are gone. A model or a change that holds $Q$ keeps every bit it had. Checks of a
 change of $1/Q$ take the better of the plain and the extrapolated differences, as the
-data owe so little to $1/Q_p$ that round-off sets the error. Not done: rows and columns
-for $Q$ in the Hessian's block between nodes (`hessian_block`, in ρ, λ and μ), the
-products against the full space's $J^T J$ for $Q$, a card's run of the new kernels, and
-what a product for $Q$ costs.
+data owe so little to $1/Q_p$ that round-off sets the error. Against theory the products
+for $Q$ are as close as the speeds' wherever $1/Q_s$ takes part. Not done: rows and
+columns for $Q$ in the Hessian's block between nodes (`hessian_block`, in ρ, λ and μ), a
+card's run of the new kernels, and what a product for $Q$ costs.
 
 **Reproduce.** `cargo test --release --test physics media_that_attenuate` (the Born run's
 and the products' checks; `verification/identities` records `born_for_q`,
@@ -9097,6 +9117,9 @@ and the products' checks; `verification/identities` records `born_for_q`,
 the_sensitivities_change_with_the_losses`, `--lib inversion::` (symmetry, probes and
 Newton), and `--lib cuda::tests::the_hessian` (the kernels on the host; with PoCL,
 `OCL_ICD_VENDORS=<dir> VIBE_RATIONS_OPENCL_REQUIRED=1 … an_opencl_device_makes_the_solvers_hessian`).
+The theory: `cargo test --release --test analytic_inversion
+attenuating::quality::products_against_born -- --ignored --nocapture` (9 minutes on four
+cloud cores), part of the report's experiment `attenuation/born-quality`.
 
 ## Open questions
 
@@ -9249,9 +9272,9 @@ Newton), and `--lib cuda::tests::the_hessian` (the kernels on the host; with PoC
 - **The Hessian for $Q$.** The quality factors are unknowns of the inversion, with a
   gradient that is exact against differences and against Born's sensitivity (2026-12-18).
   The Born run and the Hessian's products take a change of $1/Q$ too (2026-12-21), exact
-  against differences, so probes and Newton's steps take the quality factors. Open: the
-  products against the full-space survey's $J^T J$ for $Q$; rows and columns for $Q$ in
-  the Hessian's block between nodes; and how $Q$ trades off
+  against differences and against the full space's $J^T J$, so probes and Newton's steps
+  take the quality factors. Open: rows and columns for $Q$ in the Hessian's block between
+  nodes; and how $Q$ trades off
   against the speeds, which visco-acoustic inversions found to need a strategy of its own
   [@kamei2013]. In the full space the data tell $1/Q_s$ from $v_s$ by their phase (cosine
   0.15) and barely see $1/Q_p$. Not tried: the speeds and the quality factors free

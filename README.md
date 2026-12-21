@@ -1193,8 +1193,9 @@ apart and find $1/Q_s$ as they find $v_s$. A unit of $1/Q_p$ moves them 0.003 to
 far as $v_s$'s does, since forces radiate little P, and an inversion leaves $Q_p$ at its
 start: a $Q_p$ that hasn't moved is no sign of one that is right. The Born run and the
 Hessian's products take a change of $1/Q_p$ and $1/Q_s$ as well, exact against differences
-of the traces and of the gradient, so probes and Newton's steps take the quality factors
-too; the Hessian's block between nodes has no rows for them yet.
+of the traces and of the gradient, and in the full space the products are $J^T J$'s as
+closely as the speeds' are wherever $1/Q_s$ changes. Probes and Newton's steps therefore
+take the quality factors too; the Hessian's block between nodes has no rows for them yet.
 
 **Sources and receivers.** Receivers interpolate staggered velocities onto nodes from as
 many values as the stencil spans, fewer near the edges of the grid, with weights optimised
