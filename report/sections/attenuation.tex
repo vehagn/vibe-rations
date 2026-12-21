@@ -1336,6 +1336,12 @@ The gradient at the start differs from $-\tens J\T\delta\vect d$ by \bu{qp_gradi
 $1/Q_p$ and by \bu{qs_gradient} for $1/Q_s$. For $\vs$ with the quality factors held, the
 same difference is \bq{gradient} (\cref{tab:attenuation:born}).
 
+The Gauss--Newton products for the quality factors are $\tens J\T\tens J$'s to
+\attsci{born-quality/products_least}--\attsci{born-quality/products_most}. Wherever
+$1/Q_s$ changes they are as close as the speeds' products with $Q$ held. The worst is a
+hat of $1/Q_p$ alone, which the data barely feel. The products are exact for the run, so
+what differs is the run's error against Stokes's solution, magnified in such weak rows.
+
 \paragraph{One Gauss--Newton step.} The data determine $1/Q_s$ well and $1/Q_p$ poorly.
 $\tens J\T\tens J$ of the \atti{born-quality/unknowns} unknowns has a condition number of
 \attsci{born-quality/condition}, where that of $\vs$ alone has
@@ -1429,9 +1435,7 @@ free together.
 \label{sec:attenuation:limits}
 
 The Hessian between nodes has no rows for the quality factors yet, and no GPU has run a
-product for them beyond the kernels' tests on the host. Nor have we set those products
-against $\tens J\T\tens J$ of the survey in \cref{sec:attenuation:quality}, though its
-Jacobians are there.
+product for them beyond the kernels' tests on the host.
 
 A gradient with $Q$ replays the forward run from checkpoints only.
 \Cref{sec:numerics:reverse} rebuilds the forward field by stepping the run backwards, which
