@@ -196,6 +196,25 @@ pub struct Curvature {
     pub bulk_loss: [f64; 3],
 }
 
+/// How [`Sensitivity`] and [`LossSensitivity`] change with a node's own 1/Qp and 1/Qs: the
+/// second derivatives a Hessian's product needs where the quality factors are among the
+/// unknowns ([`Mechanisms::loss_curvature`]), beside [`Curvature`]'s. Moduli are over
+/// density, the speeds enter squared, and the 1/Q are in the order 1/Qp, 1/Qs.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct LossCurvature {
+    /// Of the unrelaxed bulk modulus over density, once by a speed squared (vp², then vs²)
+    /// and once by a 1/Q.
+    pub bulk_mixed: [[f64; 2]; 2],
+    /// Of the same by the two 1/Q: [1/Qp 1/Qp, 1/Qp 1/Qs, 1/Qs 1/Qs].
+    pub bulk: [f64; 3],
+    /// Of 1/Q of the bulk modulus, once by a speed squared and once by a 1/Q. It is linear
+    /// in the two 1/Q, so it has no second derivative in them alone.
+    pub bulk_loss_mixed: [[f64; 2]; 2],
+    /// The shear modulus's stiffening's first and second derivatives in 1/Qs: the unrelaxed
+    /// shear modulus over density is vs² times the stiffening. Zero in a fluid.
+    pub stiffer: [f64; 2],
+}
+
 /// The coefficients of a step: ψ_l ← b_l ψ_l + a_l(s) d and R(d) = (1 + k(s)) d + Σ_l ψ_l,
 /// where a node whose modulus has 1/Q = s takes a_l(s) = a[l][0] s + a[l][1] s² + a[l][2] s³
 /// and k(s) likewise.
@@ -554,6 +573,19 @@ impl Mechanisms {
         -root.re * (root * root * root * slope).re
     }
 
+    /// [`Self::stiffening_slope`]'s own derivative with respect to `loss`: with r = m^(-1/2),
+    /// the stiffening is (Re r)², so its second derivative is 2 (Re r′)² + 2 Re r Re r″,
+    /// where r′ = −m^(-3/2) m′ / 2 and r″ = 3/4 m^(-5/2) m′² − m^(-3/2) m″ / 2.
+    pub fn stiffening_curve(&self, loss: f64) -> f64 {
+        let root = self.modulus(loss, self.reference).sqrt().recip();
+        let slope = self.modulus_slope(loss, self.reference);
+        let curve = self.modulus_curve(loss, self.reference);
+        let cube = root * root * root;
+        let first = (cube * slope).scale(-0.5);
+        let second = (cube * root * root * slope * slope).scale(0.75) - (cube * curve).scale(0.5);
+        2.0 * first.re * first.re + 2.0 * root.re * second.re
+    }
+
     /// How [`Self::unrelaxed`]'s medium changes with the node's 1/Qp and 1/Qs, `loss_p` and
     /// `loss_s`, its speeds at the reference frequency held.
     ///
@@ -679,6 +711,119 @@ impl Mechanisms {
                 second(1, 1, bulk_loss[2], 0.0),
             ],
             bulk_loss,
+        }
+    }
+
+    /// How [`Self::sensitivity`] and [`Self::loss_sensitivity`] change with the node's 1/Qp
+    /// and 1/Qs: the second derivatives of the unrelaxed bulk modulus κ and of its 1/Q, s,
+    /// that [`Self::curvature`] leaves out, and the stiffening's.
+    ///
+    /// As there, κ solves Re z^(-1/2) = a^(-1/2) for z = κ m_κ(s) + 4/3 b N(1/Qs), with a =
+    /// vp², b = vs² and N = σ m_μ the shear modulus's stiffening times its relaxing modulus.
+    /// Every first derivative has Re(z^(-3/2) z_x) = a^(-3/2) or 0, so for any two of the
+    /// four variables but a with itself, Re(z^(-3/2) z_xy) = 3/2 Re(z^(-5/2) z_x z_y), where
+    /// z_xy = m_κ κ_xy + m_κ′ (s_x κ_y + s_y κ_x) + κ (m_κ″ s_x s_y + m_κ′ s_xy) and, for the
+    /// shear part, 4/3 N′ once by b and once by 1/Qs, and 4/3 b N″ twice by 1/Qs. The first
+    /// derivatives are the two functions' own, so on the edge where the bulk modulus stops
+    /// losing each keeps its side. Where it is held lossless its 1/Q follows nothing.
+    pub fn loss_curvature(&self, vp: f64, vs: f64, loss_p: f64, loss_s: f64) -> LossCurvature {
+        let u = self.unrelaxed(vp, vs, loss_p, loss_s);
+        let first = self.sensitivity(vp, vs, loss_p, loss_s);
+        let losing = self.loss_sensitivity(vp, vs, loss_p, loss_s);
+        let (a, third) = (vp * vp, 4.0 / 3.0);
+        let t = third * vs * vs;
+        let solid = vs > 0.0;
+        let held = a * loss_p - t * loss_s < -BULK_LOSS_SLACK * a * loss_p;
+        // s = (a lp − 4/3 b ls) / (a − 4/3 b): by a or b, then by lp or ls.
+        let bulk_loss_mixed = if held {
+            [[0.0; 2]; 2]
+        } else {
+            let d = (a - t) * (a - t);
+            let by_shear = |x: f64| if solid { x } else { 0.0 };
+            [
+                [-t / d, by_shear(t / d)],
+                [third * a / d, by_shear(-third * a / d)],
+            ]
+        };
+        let stiffening = self.stiffening(u.shear);
+        let stiffer = if solid {
+            [
+                self.stiffening_slope(u.shear),
+                self.stiffening_curve(u.shear),
+            ]
+        } else {
+            [0.0; 2]
+        };
+        let kappa = u.vp * u.vp - third * u.vs * u.vs;
+        let (m, slope, curve) = (
+            self.modulus(u.bulk, self.reference),
+            self.modulus_slope(u.bulk, self.reference),
+            self.modulus_curve(u.bulk, self.reference),
+        );
+        let (of_shear, shear_slope, shear_curve) = (
+            self.modulus(u.shear, self.reference),
+            self.modulus_slope(u.shear, self.reference),
+            self.modulus_curve(u.shear, self.reference),
+        );
+        // N′ and N″ for N = σ m_μ.
+        let relaxing = [
+            of_shear.scale(stiffer[0]) + shear_slope.scale(stiffening),
+            of_shear.scale(stiffer[1])
+                + shear_slope.scale(2.0 * stiffer[0])
+                + shear_curve.scale(stiffening),
+        ];
+        let z = m.scale(kappa) + of_shear.scale(third * u.vs * u.vs);
+        let root = z.sqrt().recip();
+        let cube = root * root * root;
+        let fifth = cube * root * root;
+        // κ's and s's first derivatives by a, b, 1/Qp and 1/Qs, and z's total ones.
+        let k = [first.bulk[0], first.bulk[1], losing.bulk[0], losing.bulk[1]];
+        let l = [
+            first.bulk_loss[0],
+            first.bulk_loss[1],
+            losing.bulk_loss[0],
+            losing.bulk_loss[1],
+        ];
+        let nothing = Complex::new(0.0, 0.0);
+        let own = [
+            nothing,
+            of_shear.scale(third * stiffening),
+            nothing,
+            if solid { relaxing[0].scale(t) } else { nothing },
+        ];
+        let z_by: [Complex; 4] =
+            std::array::from_fn(|x| m.scale(k[x]) + slope.scale(kappa * l[x]) + own[x]);
+        let held = (cube * m).re;
+        let second = |x: usize, y: usize, ls: f64, shear: Complex| {
+            let rest = slope.scale(l[x] * k[y] + l[y] * k[x])
+                + (curve.scale(l[x] * l[y]) + slope.scale(ls)).scale(kappa)
+                + shear;
+            (1.5 * (fifth * z_by[x] * z_by[y]).re - (cube * rest).re) / held
+        };
+        let by_shear = |c: Complex| if solid { c } else { nothing };
+        LossCurvature {
+            bulk_mixed: [
+                [
+                    second(0, 2, bulk_loss_mixed[0][0], nothing),
+                    second(0, 3, bulk_loss_mixed[0][1], nothing),
+                ],
+                [
+                    second(1, 2, bulk_loss_mixed[1][0], nothing),
+                    second(
+                        1,
+                        3,
+                        bulk_loss_mixed[1][1],
+                        by_shear(relaxing[0].scale(third)),
+                    ),
+                ],
+            ],
+            bulk: [
+                second(2, 2, 0.0, nothing),
+                second(2, 3, 0.0, nothing),
+                second(3, 3, 0.0, by_shear(relaxing[1].scale(t))),
+            ],
+            bulk_loss_mixed,
+            stiffer,
         }
     }
 
@@ -1105,6 +1250,110 @@ mod tests {
         let lossy = m.curvature(2200.0, 1100.0, 1.0 / 60.0, 1.0 / 30.0);
         assert!(lossy.bulk.iter().all(|c| c.abs() > 1e-12), "{lossy:?}");
         assert_eq!(m.curvature(2500.0, 1400.0, 0.0, 0.0).bulk, [0.0; 3]);
+    }
+
+    /// [`Mechanisms::loss_curvature`] against central differences in 1/Qp and 1/Qs of
+    /// [`Mechanisms::sensitivity`] and of [`Mechanisms::loss_sensitivity`], and each mixed
+    /// derivative from the other end too, by differences of the losses' sensitivity in vp²
+    /// and vs²: where P and S waves lose differently, alike, where the bulk modulus is held
+    /// lossless, in a fluid and with nearly no loss.
+    #[test]
+    fn the_sensitivities_change_with_the_losses_as_their_curvature_says() {
+        let m = Mechanisms::new(3, [0.5, 50.0], 12.0).unwrap();
+        for (vp, vs, lp, ls) in [
+            (2200.0f64, 1100.0f64, 1.0 / 60.0, 1.0 / 30.0),
+            (3500.0, 2000.0, 1.0 / 120.0, 1.0 / 80.0),
+            (1800.0, 900.0, 1.0 / 40.0, 1.0 / 15.0),
+            (2000.0, 1000.0, 1.0 / 25.0, 1.0 / 25.0),
+            (2000.0, 1000.0, 1.0 / 200.0, 1.0 / 20.0),
+            (1500.0, 0.0, 1.0 / 300.0, 1.0 / 50.0),
+            (2500.0, 1400.0, 1e-4, 1e-4),
+        ] {
+            let (p, s) = (vp * vp, vs * vs);
+            let got = m.loss_curvature(vp, vs, lp, ls);
+            let case = format!("vp {vp}, vs {vs}, 1/Q {lp} and {ls}: {got:?}");
+            let h = 1e-6;
+            // By 1/Qp (0) or 1/Qs (1), of a value of either sensitivity.
+            let losses = |by: usize, d: f64| if by == 0 { (lp + d, ls) } else { (lp, ls + d) };
+            let of_speeds = |by: usize, f: &dyn Fn(&Sensitivity) -> f64| {
+                let ((lp, ls), (lq, lt)) = (losses(by, h), losses(by, -h));
+                (f(&m.sensitivity(vp, vs, lp, ls)) - f(&m.sensitivity(vp, vs, lq, lt))) / (2.0 * h)
+            };
+            let of_losses = |by: usize, f: &dyn Fn(&LossSensitivity) -> f64| {
+                let ((lp, ls), (lq, lt)) = (losses(by, h), losses(by, -h));
+                let (up, down) = (
+                    m.loss_sensitivity(vp, vs, lp, ls),
+                    m.loss_sensitivity(vp, vs, lq, lt),
+                );
+                (f(&up) - f(&down)) / (2.0 * h)
+            };
+            // By vp² (0) or vs² (1), of a value of the losses' sensitivity.
+            let e = 1e-5;
+            let by_speed = |by: usize, f: &dyn Fn(&LossSensitivity) -> f64| {
+                let at = |d: f64| {
+                    let (p, s) = if by == 0 {
+                        (p * (1.0 + d), s)
+                    } else {
+                        (p, s * (1.0 + d))
+                    };
+                    f(&m.loss_sensitivity(p.sqrt(), s.sqrt(), lp, ls))
+                };
+                (at(e) - at(-e)) / (2.0 * e * [p, s][by])
+            };
+            // Moduli over density by a 1/Q are of the size of vp², so by a speed squared
+            // too of the size of one, and twice by 1/Q of vp² again.
+            let close = |a: f64, b: f64, scale: f64| (a - b).abs() <= 2e-6 * scale;
+            for x in 0..2 {
+                for q in 0..2 {
+                    let fd = of_speeds(q, &|f| f.bulk[x]);
+                    assert!(close(got.bulk_mixed[x][q], fd, 1.0), "{case}: {x} {q} {fd}");
+                    let fd = of_speeds(q, &|f| f.bulk_loss[x]);
+                    let scale = 1.0 / p;
+                    assert!(
+                        close(got.bulk_loss_mixed[x][q], fd, scale),
+                        "{case}: {x} {q} {fd}"
+                    );
+                    if vs > 0.0 {
+                        let fd = by_speed(x, &|f| f.bulk[q]);
+                        assert!(close(got.bulk_mixed[x][q], fd, 1.0), "{case}: {x} {q} {fd}");
+                        let fd = by_speed(x, &|f| f.bulk_loss[q]);
+                        assert!(
+                            close(got.bulk_loss_mixed[x][q], fd, scale),
+                            "{case}: {x} {q} {fd}"
+                        );
+                    }
+                }
+            }
+            for (got, fd) in [
+                (got.bulk[0], of_losses(0, &|f| f.bulk[0])),
+                (got.bulk[1], of_losses(1, &|f| f.bulk[0])),
+                (got.bulk[1], of_losses(0, &|f| f.bulk[1])),
+                (got.bulk[2], of_losses(1, &|f| f.bulk[1])),
+            ] {
+                assert!(close(got, fd, p), "{case}: {got} against {fd}");
+            }
+            // The stiffening's two derivatives: the shear modulus over density is vs² times it.
+            if vs > 0.0 {
+                let fd = of_losses(1, &|f| f.shear) / s;
+                assert!(close(got.stiffer[1], fd, 1.0), "{case}: {fd}");
+                let fd = of_speeds(1, &|f| f.shear);
+                assert!(close(got.stiffer[0], fd, 1.0), "{case}: {fd}");
+            } else {
+                assert_eq!(got.stiffer, [0.0; 2], "{case}");
+            }
+        }
+        // Where the two waves lose differently everything curves; held lossless, the bulk
+        // modulus's 1/Q follows nothing and 1/Qp moves nothing.
+        let lossy = m.loss_curvature(2200.0, 1100.0, 1.0 / 60.0, 1.0 / 30.0);
+        assert!(lossy.bulk.iter().all(|c| c.abs() > 1.0), "{lossy:?}");
+        assert!(
+            lossy.bulk_mixed.iter().flatten().all(|c| c.abs() > 1e-6),
+            "{lossy:?}"
+        );
+        let held = m.loss_curvature(2000.0, 1000.0, 1.0 / 200.0, 1.0 / 20.0);
+        assert_eq!(held.bulk_loss_mixed, [[0.0; 2]; 2]);
+        assert_eq!((held.bulk[0], held.bulk[1]), (0.0, 0.0), "{held:?}");
+        assert!(held.bulk[2] != 0.0, "{held:?}");
     }
 
     #[test]
