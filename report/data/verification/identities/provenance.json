@@ -2,22 +2,22 @@
   "experiment": "verification/identities",
   "title": "The physics tests: reciprocity, the adjoint, and the derivatives against finite differences",
   "tier": "study",
-  "commit": "c6746803e13dc3df197a6f5b880471cd182aa4bd",
-  "commit_date": "2026-12-21T01:17:44+00:00",
+  "commit": "d245e2cbe28e8df4d0e4934ff4a2421ceb1632f1",
+  "commit_date": "2026-12-21T10:11:39+00:00",
   "dirty": [],
   "sources": {
-    "src": "fdb709f3c6e0ce19fc5d255c0ecf17b504ed8924",
+    "src": "97f398d291f62553a280e360fce56243e183d980",
     "Cargo.toml": "e90b0e4e767bc810a2e1aee3511e07f0f75b7878",
     "Cargo.lock": "0da67ac5f153e540ff116571c63a17ad7487ddfa",
     "rust-toolchain.toml": "16b999867609bbdf6a9de66fae29f9460fc9ec8b",
     "report/experiments/verification/identities.toml": "45351e94b390d57196c742927b440c6f91be3c5f",
-    "tests/physics.rs": "97a45c42e6a8d69ad4d6e56135c784e430159366",
+    "tests/physics.rs": "60790301af8cc73b2b2ac05054a3b73c7589d9bf",
     "tests/common": "8d45545b941e6ee852466eda5d81dd5d3c1bc863"
   },
-  "date": "2026-12-21T02:02:11Z",
+  "date": "2026-12-21T11:04:23Z",
   "machine": {
     "label": "",
-    "cpu": "Intel(R) Xeon(R) Processor @ 2.30GHz",
+    "cpu": "Intel(R) Xeon(R) Processor @ 2.10GHz",
     "architecture": "x86_64",
     "threads": 4,
     "memory_gib": 15.7,
@@ -27,10 +27,10 @@
   "commands": [
     {
       "run": "cargo test --release --test physics -- --nocapture --test-threads 1",
-      "seconds": 1308.2
+      "seconds": 1640.8
     }
   ],
-  "seconds": 1308.2,
+  "seconds": 1640.8,
   "files": {
     "born.csv": {
       "bytes": 322,
@@ -77,8 +77,8 @@
       "sha256": "03b65e1eab2b668f69889ca5092ea088bf69cb18d5e1a48f8f447adf211348c2"
     },
     "values.json": {
-      "bytes": 748,
-      "sha256": "02a6fcc5629df4e3bacf026dc31dac3521949b22be852ed5caac3024cd483656"
+      "bytes": 785,
+      "sha256": "35c2a5d47e0e8770134fc012da44444e2ebb359cf491d4399e251c5ddafd1814"
     }
   }
 }

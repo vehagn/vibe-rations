@@ -289,3 +289,32 @@ byte, with three values more (born_for_q, born_transpose_for_q, hessian_for_q). 
 test suite passed (559 tests), its device tests comparing the Born run and the Hessian's \
 products with a change of Q on the kernels with the CPU's, bit for bit, on the host's \
 compiler and through PoCL's OpenCL. No card has run this code."""
+
+[[change]]
+path = "src"
+before = "fdb709f3c6e0ce19fc5d255c0ecf17b504ed8924"
+after = "97f398d291f62553a280e360fce56243e183d980"
+commit = "51f1019bf5cb1e9add9f0c64725ca376388f1545"
+what = """The Hessian between nodes for a change of the quality factors. Where the model \
+attenuates, hessian_block takes five parameters a node (rho, lambda, mu, 1/Qp, 1/Qs), a \
+column of 1/Q being one more Born run (src/hessian.rs); the gradient run keeps the \
+derivative with respect to 1/Q of six strains at the positions where it kept four, the \
+deviators appended, and sums the deviators' sum for 1/Q there (src/gradient.rs, \
+src/born.rs); on a GPU the kept rows, a model change's share and two kernels follow \
+(src/cuda/kernels.cu, src/cuda/replay.rs, src/cuda/hessian.rs, tests in src/cuda.rs). A \
+helper the products and the block share takes the old chain rule where a change holds Q, \
+so every product is the operations it was, and an elastic block keeps three parameters a \
+node. The report's experiments that make a block (hessian/between-nodes and \
+hessian/inclusion, through studies/hessian_matrix.rs) make it of elastic models."""
+checked = """On 21 Dec 2026 in the cloud container, the fourteen quick experiments that run the \
+solver (attenuation/full-space, attenuation/plane-waves, benchmarks/loh1-limit, \
+large/memory, numerics/stencils, reproducibility/determinism, theory/contributions, \
+theory/wavefields, usage/explosion, usage/plane, verification/energy, \
+verification/full-space, verification/line-sources, verification/stability) were run with \
+src at 97f398d2: every file was the committed one byte for byte apart from \
+provenance.json and the line of usage/explosion/memory.txt that gives the machine's free \
+memory. verification/identities was rerun at this code: its tables are the committed ones \
+byte for byte, with one value more (hessian_block_for_q). The whole test suite passed (559 \
+tests), its device tests comparing the Hessian between nodes with Q on the kernels with the \
+CPU's, bit for bit, on the host's compiler and through PoCL's OpenCL. No card has run this \
+code."""
