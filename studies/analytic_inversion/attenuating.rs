@@ -1,7 +1,7 @@
 //! The analytic inversion in a medium that attenuates: `cargo test --release --test
-//! analytic_inversion attenuating:: -- --ignored --skip lossless --nocapture --test-threads 1`
-//! (a study's name after `attenuating::` runs that one alone), which is the report's
-//! experiment `attenuation/born-inversion`.
+//! analytic_inversion attenuating:: -- --ignored --skip lossless --skip quality --nocapture
+//! --test-threads 1` (a study's name after `attenuating::` runs that one alone), which is
+//! the report's experiment `attenuation/born-inversion`.
 //!
 //! The survey is the elastic study's (`super`), in a full space with Qp = 40 and Qs = 25
 //! whose speeds are those at the wavelet's 10 Hz, and the unknowns are still the relative
@@ -39,6 +39,10 @@
 //! speeds: what the report sets the medium that attenuates beside (its experiment
 //! `attenuation/born-inversion-elastic`), with the wavelet, the record and the time step the
 //! same.
+//!
+//! `quality::` (`studies/analytic_quality.rs`) holds the speeds and takes the quality factors
+//! as the unknowns, on the same survey: the report's experiment `attenuation/born-quality`,
+//! which `attenuation/born-inversion` leaves out (`--skip quality`).
 
 // The tensors' sums are written with their indices, as the formulas are.
 #![allow(clippy::needless_range_loop)]
@@ -61,6 +65,10 @@ use vibe_rations::config::Config;
 use vibe_rations::model::Model;
 use vibe_rations::simulation::Simulation;
 use vibe_rations::source::Wavelet;
+
+// Outside this directory, so that a change to it leaves the experiments here current.
+#[path = "../analytic_quality.rs"]
+mod quality;
 
 /// The quality factors of P and S waves, held.
 const QP: f64 = 40.0;

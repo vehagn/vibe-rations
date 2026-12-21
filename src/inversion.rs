@@ -7,6 +7,14 @@
 //! `fixed_above` and above `fixed_below`; vs stays zero where it starts at zero, so fluids stay
 //! fluid.
 //!
+//! In a model that attenuates the quality factors can be unknowns too (`qp`, `qs`), as the
+//! change of 1/Q itself, x = 1/Q - 1/Q₀: 1/Q is the imaginary part of a modulus over its real
+//! part, a relative change already, and the data feel a change of it about as they feel a
+//! relative change of a speed half as large, so it shares the others' scale as it is, where
+//! a relative change of 1/Q would be some hundred times weaker than theirs. A node that
+//! loses nothing at the start can so come to lose. The bulk modulus's own 1/Q stays at or
+//! above zero, and vp below what the time step allows at the smallest Q the bounds admit.
+//!
 //! The time step, the layers' damping and the optimised coefficients' band are fixed at the
 //! starting model's (`[time] dt`, `[boundary] pml_vp_max`, `[scheme] optimised_for`), so the
 //! misfit is a smooth function of the model and the gradient is exactly its derivative. vp is
@@ -28,6 +36,7 @@ use std::time::Instant;
 use anyhow::{Context, Result, bail, ensure};
 use serde::Serialize;
 
+use crate::attenuation::{BULK_LOSS_SLACK, MIN_Q};
 use crate::born::{Change, born};
 use crate::config::{Coefficients, Config, InversionConfig, Parameter, StageConfig, shot_dir};
 use crate::gradient::{Strategy, gradient_with, illuminate};
@@ -130,6 +139,31 @@ impl Lbfgs {
         }
         self.pairs.push_back((s, y));
         true
+    }
+}
+
+/// A parameter's value where it starts at `m0` and its unknown is `x`: m₀ (1 + x) for vp, vs
+/// and ρ, and m₀ + x for a quality factor, whose value is 1/Q.
+fn value_at(p: Parameter, m0: f64, x: f64) -> f64 {
+    match p.loss() {
+        Some(_) => m0 + x,
+        None => m0 * (1.0 + x),
+    }
+}
+
+/// The unknown that gives a parameter starting at `m0` the value `v` ([`value_at`]).
+fn unknown_of(p: Parameter, m0: f64, v: f64) -> f64 {
+    match p.loss() {
+        Some(_) => v - m0,
+        None => v / m0 - 1.0,
+    }
+}
+
+/// A parameter's change per unit of its unknown, ∂m/∂x, where it starts at `m0`.
+fn per_unknown(p: Parameter, m0: f64) -> f64 {
+    match p.loss() {
+        Some(_) => 1.0,
+        None => m0,
     }
 }
 
@@ -538,7 +572,8 @@ pub struct Iteration {
     pub step: f64,
     /// Forward runs spent finding the step.
     pub trials: usize,
-    /// The largest relative change of any value.
+    /// The largest relative change of any value (of a quality factor, the largest change of
+    /// 1/Q itself).
     pub largest_change: f64,
     /// Pairs L-BFGS remembers after it.
     pub memory: usize,
@@ -771,6 +806,22 @@ impl Inversion {
         if start.loss.is_some() && settings.reconstruct == Some(true) {
             return Err(crate::attenuation::not_rebuilt());
         }
+        let start = if let Some(q) = settings.parameters.iter().find(|p| p.loss().is_some()) {
+            ensure!(
+                start.loss.is_some(),
+                "{} is to be inverted for, and the model doesn't attenuate: give it qp or qs \
+                 to start from",
+                q.name()
+            );
+            ensure!(
+                settings.hessian_probes == 0,
+                "hessian_probes doesn't take the quality factors yet: the Gauss–Newton \
+                 diagonal is made for vp, vs and rho"
+            );
+            onto_the_edge(start)
+        } else {
+            start
+        };
 
         let (fixed, first) = fixed_operator(cfg, &start)?;
         let dt = first.solver.dt();
@@ -786,11 +837,28 @@ impl Inversion {
 
         // Bounds; vp also below what the time step allows with this operator (with a margin
         // for rounding). Where the model attenuates the scheme steps waves of infinite
-        // frequency, a little faster than the model's vp, and the bound is as much lower.
+        // frequency, a little faster than the model's vp, and the bound is as much lower: by
+        // the most the model stiffens the scheme's medium, with the quality factors as they
+        // are or, where they are unknowns, as small as their bounds admit.
         let mechanisms = first.solver.relaxation().map(|r| &r.mechanisms);
+        let mut most_loss = [None; 2];
+        for (p, _) in &free {
+            if let Some(which) = p.loss() {
+                most_loss[which] = Some(loss_range(settings, &start, *p)?[1]);
+            }
+        }
         let vp_limit = 0.999 * stable_dt(&start.grid, 1.0, first.solver.stencil())
             / dt
-            / start.stiffening(mechanisms);
+            / start.stiffening_up_to(mechanisms, most_loss);
+        if most_loss.iter().any(Option::is_some) {
+            let fastest = start.vp_range()[1];
+            ensure!(
+                fastest <= vp_limit * (1.0 + 2e-3),
+                "with quality factors as small as their bounds admit, the time step allows vp \
+                 up to {vp_limit:.0} m/s and the model has {fastest:.0}: raise the smallest Q \
+                 of qp_range or qs_range, or lower the Courant number"
+            );
+        }
         let cell_updates = first.solver.grid().interior_len() as u64 * first.steps as u64;
         let (order, points, kernels) = (first.info.order, first.info.points, first.info.kernels);
         // Its memory would only add to the first gradient run's.
@@ -935,7 +1003,8 @@ impl Inversion {
     }
 
     /// The gradient of the misfit with respect to `p`'s relative change, m₀ ∂χ/∂m, at every
-    /// interior node: zero where `p` may not change, None if it isn't inverted.
+    /// interior node (for a quality factor with respect to 1/Q itself): zero where `p` may
+    /// not change, None if it isn't inverted.
     pub fn gradient_of(&self, p: Parameter) -> Option<Vec<f32>> {
         let mut offset = 0;
         for (q, nodes) in &self.free {
@@ -969,7 +1038,7 @@ impl Inversion {
         for (p, nodes) in &self.free {
             let (now, start) = (m.values_mut(*p), self.start.values(*p));
             for (i, &n) in nodes.iter().enumerate() {
-                now[n] = (start[n] as f64 * (1.0 + x[offset + i])) as f32;
+                now[n] = value_at(*p, start[n] as f64, x[offset + i]) as f32;
             }
             offset += nodes.len();
         }
@@ -978,7 +1047,8 @@ impl Inversion {
 
     /// Projects unknowns onto the bounds: each value into its range, and λ ≥ 0. vp goes first,
     /// whatever order the parameters are listed in, so vs is capped at the projected vp/√2;
-    /// where vs isn't inverted, vp is kept at or above √2 vs instead.
+    /// where vs isn't inverted, vp is kept at or above √2 vs instead. The quality factors go
+    /// last ([`Inversion::project_losses`]).
     fn project(&self, x: &mut [f64]) {
         let mut offsets = Vec::with_capacity(self.free.len());
         let mut offset = 0;
@@ -1015,9 +1085,76 @@ impl Inversion {
                             v = v.max(floor.min(m0).min(hi));
                         }
                     }
-                    Parameter::Rho => {}
+                    Parameter::Rho | Parameter::Qp | Parameter::Qs => {}
                 }
                 x[offsets[f] + i] = v / m0 - 1.0;
+            }
+        }
+        self.project_losses(x, &offsets);
+    }
+
+    /// Projects the quality factors' unknowns, the speeds' already projected: each 1/Q into
+    /// its range, and the bulk modulus's own 1/Q at or above zero, vp²/Qp ≥ 4/3 vs²/Qs. Where
+    /// that fails 1/Qp is raised as far as its range goes and 1/Qs lowered for the rest;
+    /// where only one of the two is free at a node, that one moves.
+    ///
+    /// Below zero the scheme holds the bulk modulus lossless
+    /// ([`crate::attenuation::Mechanisms::unrelaxed`]), a kink in what the misfit depends on,
+    /// which the bound keeps the model on the smooth side of.
+    fn project_losses(&self, x: &mut [f64], offsets: &[usize]) {
+        let find = |p: Parameter| self.free.iter().position(|(q, _)| *q == p);
+        let (qp, qs) = (find(Parameter::Qp), find(Parameter::Qs));
+        if qp.is_none() && qs.is_none() {
+            return;
+        }
+        // Where a parameter's unknown at a node is, if it is free there.
+        let place = |f: Option<usize>, n: usize| {
+            let f = f?;
+            let i = self.free[f].1.binary_search(&n).ok()?;
+            Some((f, offsets[f] + i))
+        };
+        // A parameter's value at a node as the unknowns have it, or as the model stands.
+        let value = |x: &[f64], p: Parameter, n: usize| match place(find(p), n) {
+            Some((_, at)) => value_at(p, self.start.values(p)[n] as f64, x[at]),
+            None => self.model.values(p)[n] as f64,
+        };
+        let empty = Vec::new();
+        let nodes_of = |f: Option<usize>| f.map_or(&empty, |f| &self.free[f].1);
+        // Every node where either is free, once: Qp's, then Qs's that Qp hasn't.
+        let both = nodes_of(qp).iter().chain(
+            nodes_of(qs)
+                .iter()
+                .filter(|n| nodes_of(qp).binary_search(n).is_err()),
+        );
+        for &n in both {
+            let (of_p, of_s) = (place(qp, n), place(qs, n));
+            let range = |at: Option<(usize, usize)>| at.map(|(f, _)| self.bounds[f]);
+            let mut p = value(x, Parameter::Qp, n);
+            let mut s = value(x, Parameter::Qs, n);
+            if let Some([lo, hi]) = range(of_p) {
+                p = p.clamp(lo, hi);
+            }
+            if let Some([lo, hi]) = range(of_s) {
+                s = s.clamp(lo, hi);
+            }
+            let (vp, vs) = (value(x, Parameter::Vp, n), value(x, Parameter::Vs, n));
+            // What P waves lose through shear alone, a unit of 1/Qs.
+            let share = 4.0 / 3.0 * (vs * vs) / (vp * vp);
+            if p < share * s {
+                match (range(of_p), of_s) {
+                    (Some([_, hi]), Some(_)) => {
+                        p = (share * s).min(hi);
+                        s = s.min(p / share);
+                    }
+                    (Some([_, hi]), None) => p = (share * s).min(hi),
+                    (None, _) => s = p / share,
+                }
+            }
+            if let Some((_, at)) = of_p {
+                x[at] = unknown_of(Parameter::Qp, self.start.values(Parameter::Qp)[n] as f64, p);
+            }
+            if let Some((_, at)) = of_s {
+                x[at] = unknown_of(Parameter::Qs, self.start.values(Parameter::Qs)[n] as f64, s);
             }
         }
     }
@@ -1102,8 +1239,10 @@ impl Inversion {
         let n = model.grid.interior_len();
         let mut total = 0.0;
         let mut sum = [vec![0.0; n], vec![0.0; n], vec![0.0; n]];
+        // And of 1/Qp and 1/Qs, where a quality factor is an unknown.
+        let mut loss_sum = self.inverts_losses().then(|| [vec![0.0; n], vec![0.0; n]]);
         let mut illumination = vec![0.0; n];
-        let held = self.memory_held() + extra + 8 * 4 * n;
+        let held = self.memory_held() + extra + 8 * (4 + 2 * loss_sum.iter().len()) * n;
         let here = Worker::Here(self.compute);
         let workers = self.workers(&here);
         // The most each worker here held in a run; they may all hold it at once.
@@ -1130,15 +1269,33 @@ impl Inversion {
                 for (s, g) in sum.iter_mut().zip(&run.velocities) {
                     s.iter_mut().zip(g).for_each(|(s, g)| *s += g);
                 }
+                if let Some(sum) = &mut loss_sum {
+                    let loss = run
+                        .loss
+                        .as_ref()
+                        .context("a gradient run gave nothing for the quality factors")?;
+                    for (s, g) in sum.iter_mut().zip(loss) {
+                        s.iter_mut().zip(g).for_each(|(s, g)| *s += g);
+                    }
+                }
                 Ok(())
             },
         )?;
         self.worked(clock, 0, self.shots.len());
         let mut g = Vec::with_capacity(self.x.len());
         for (p, nodes) in &self.free {
-            // The sums are of vp, vs and ρ, in the order of `Parameter::ALL`.
-            let (grad, start) = (&sum[*p as usize], self.start.values(*p));
-            g.extend(nodes.iter().map(|&n| grad[n] * start[n] as f64));
+            // The sums are of vp, vs and ρ, in the order of `Parameter::ALL`, and of 1/Qp
+            // and 1/Qs in that of `Parameter::LOSSES`.
+            let grad = match (p.loss(), &loss_sum) {
+                (Some(which), Some(sum)) => &sum[which],
+                _ => &sum[*p as usize],
+            };
+            let start = self.start.values(*p);
+            g.extend(
+                nodes
+                    .iter()
+                    .map(|&n| grad[n] * per_unknown(*p, start[n] as f64)),
+            );
         }
         Ok(Evaluation {
             misfit: total,
@@ -1146,6 +1303,39 @@ impl Inversion {
             illumination,
             memory_bytes: held + largest.iter().sum::<usize>(),
         })
+    }
+
+    /// The largest relative change of any value from the unknowns as they stand to `x`; of a
+    /// quality factor, the largest change of 1/Q itself.
+    fn largest_change(&self, x: &[f64]) -> f64 {
+        let mut largest = 0.0f64;
+        let mut offset = 0;
+        for (p, nodes) in &self.free {
+            let range = offset..offset + nodes.len();
+            for (a, b) in x[range.clone()].iter().zip(&self.x[range]) {
+                largest = largest.max(match p.loss() {
+                    Some(_) => (a - b).abs(),
+                    None => ((1.0 + a) / (1.0 + b) - 1.0).abs(),
+                });
+            }
+            offset += nodes.len();
+        }
+        largest
+    }
+
+    /// Whether a quality factor is among the unknowns.
+    fn inverts_losses(&self) -> bool {
+        self.free.iter().any(|(p, _)| p.loss().is_some())
+    }
+
+    /// Refuses what is made for vp, vs and ρ alone when a quality factor is an unknown:
+    /// the Born run takes no change of 1/Q yet, so neither do the Hessian's products.
+    fn elastic_unknowns(&self, what: &str) -> Result<()> {
+        ensure!(
+            !self.inverts_losses(),
+            "{what} take vp, vs and rho as unknowns, not the quality factors yet"
+        );
+        Ok(())
     }
 
     /// How a gradient run gets each shot's forward wavefield back (`[inversion] reconstruct`:
@@ -1317,6 +1507,7 @@ impl Inversion {
     /// δvp, δvs and δρ at the nodes for a change `v` of the unknowns: x = m/m₀ - 1, so
     /// δm = m₀ v.
     fn speeds_of(&self, model: &Model, v: &[f64]) -> Result<[Vec<f64>; 3]> {
+        self.elastic_unknowns("the Hessian's products")?;
         ensure!(
             v.len() == self.x.len(),
             "{} values for {} unknowns",
@@ -1396,6 +1587,7 @@ impl Inversion {
         probes: usize,
         draw: &mut dyn FnMut() -> f64,
     ) -> Result<(Vec<f64>, usize)> {
+        self.elastic_unknowns("the Gauss–Newton diagonal's probes")?;
         let clock = speed::clock();
         let n = model.grid.interior_len();
         let mut diagonal = vec![0.0; self.x.len()];
@@ -1589,12 +1781,7 @@ impl Inversion {
         }
         let s: Vec<f64> = step.x.iter().zip(&self.x).map(|(a, b)| a - b).collect();
         let y: Vec<f64> = g_new.iter().zip(&self.g).map(|(a, b)| a - b).collect();
-        let largest_change = step
-            .x
-            .iter()
-            .zip(&self.x)
-            .map(|(a, b)| ((1.0 + a) / (1.0 + b) - 1.0).abs())
-            .fold(0.0, f64::max);
+        let largest_change = self.largest_change(&step.x);
         self.lbfgs.update(s, y);
         self.preconditioner = self.preconditioner_for(&illumination);
         self.x = step.x;
@@ -1868,7 +2055,7 @@ fn set_up_shots(
 }
 
 /// The nodes each of `settings`'s parameters may change at, outside the layers of `solver`
-/// (set up on `start`) and between the fixed depths; vs not where `start` is fluid.
+/// (set up on `start`) and between the fixed depths; vs and Qs not where `start` is fluid.
 fn free_nodes(
     settings: &InversionConfig,
     start: &Model,
@@ -1890,7 +2077,9 @@ fn free_nodes(
             for j in 0..ny {
                 for i in 0..nx {
                     let n = g.interior_idx(i, j, k);
-                    if !solver.in_layers([i, j, k]) && !(p == Parameter::Vs && start.vs[n] == 0.0) {
+                    // Shear, and what it loses, only where there is some.
+                    let shear = matches!(p, Parameter::Vs | Parameter::Qs);
+                    if !solver.in_layers([i, j, k]) && !(shear && start.vs[n] == 0.0) {
                         nodes.push(n);
                     }
                 }
@@ -1928,6 +2117,7 @@ fn bounds(
             Parameter::Rho => settings
                 .rho_range
                 .unwrap_or_else(|| around(start.rho_range())),
+            Parameter::Qp | Parameter::Qs => loss_range(settings, start, *p)?,
         };
         ensure!(
             lo >= 0.0 && lo < hi,
@@ -1949,13 +2139,42 @@ fn bounds(
             let v = values[n] as f64;
             v < lo * (1.0 - 1e-6) || v > hi * (1.0 + 2e-3)
         }) {
-            bail!(
-                "the starting model's {} at node {n} ({}) is outside [{lo}, {hi}]",
-                p.name(),
-                values[n]
-            );
+            // A quality factor's bounds are of 1/Q; said as Q, as they are given.
+            let q = |loss: f64| (1e6 / loss).round() / 1e6;
+            match p.loss() {
+                Some(_) => bail!(
+                    "the starting model's {} at node {n} ({}) is outside [{}, {}]",
+                    p.name(),
+                    q(values[n] as f64),
+                    q(hi),
+                    q(lo)
+                ),
+                None => bail!(
+                    "the starting model's {} at node {n} ({}) is outside [{lo}, {hi}]",
+                    p.name(),
+                    values[n]
+                ),
+            }
         }
         bounds.push([lo, hi]);
+    }
+    // And the bulk modulus's own 1/Q at or above zero, where a quality factor is free.
+    for (p, nodes) in free {
+        if p.loss().is_some()
+            && let Some(loss) = &start.loss
+            && let Some(&n) = nodes.iter().find(|&&n| {
+                let share = 4.0 / 3.0 * (start.vs[n] as f64 / start.vp[n] as f64).powi(2);
+                (loss.p[n] as f64) < share * loss.s[n] as f64 * (1.0 - BULK_LOSS_SLACK)
+            })
+        {
+            bail!(
+                "the starting model's bulk modulus would gain energy at node {n} (1/Qp {} \
+                 below the share of 1/Qs {} that P waves lose through shear), which the \
+                 inversion's bounds exclude",
+                loss.p[n],
+                loss.s[n]
+            );
+        }
     }
     // λ ≥ 0 (vs ≤ vp/√2) is a bound too: the start must keep it where either is free.
     for (p, nodes) in free {
@@ -1971,6 +2190,55 @@ fn bounds(
         }
     }
     Ok(bounds)
+}
+
+/// `start` with 1/Qp raised to what P waves lose through shear alone, 4/3 (vs/vp)² / Qs,
+/// wherever it asks for less: the scheme holds the bulk modulus lossless there
+/// ([`crate::attenuation::Mechanisms::unrelaxed`]), so the medium it steps is the same, and
+/// an inversion for the quality factors starts on the edge of what its bounds allow, not
+/// beyond it, where the misfit doesn't feel 1/Qp at all. A layer without `qp` is there, and
+/// so are the nodes of an interface between water and rock, whose 1/Q are the layers' means.
+fn onto_the_edge(mut start: Model) -> Model {
+    let Some(loss) = &mut start.loss else {
+        return start;
+    };
+    for n in 0..loss.p.len() {
+        let share = 4.0 / 3.0 * (start.vs[n] as f64 / start.vp[n] as f64).powi(2);
+        let least = (share * loss.s[n] as f64) as f32;
+        loss.p[n] = loss.p[n].max(least);
+    }
+    start
+}
+
+/// The bounds on an inverted quality factor `p`, as 1/Q: `settings`'s, which are given as Q
+/// (the smallest, [`MIN_Q`] or more, then the largest, `inf` for nothing lost), or from
+/// nothing lost up to twice the most `start` loses, [`MIN_Q`] at the least.
+fn loss_range(settings: &InversionConfig, start: &Model, p: Parameter) -> Result<[f64; 2]> {
+    let given = match p {
+        Parameter::Qp => settings.qp_range,
+        _ => settings.qs_range,
+    };
+    match given {
+        Some([lo, hi]) => {
+            ensure!(
+                lo >= MIN_Q && lo < hi,
+                "{}_range [{lo}, {hi}] must run from the smallest quality factor, {MIN_Q} or \
+                 more, to the largest (inf where a node may lose nothing)",
+                p.name()
+            );
+            Ok([1.0 / hi, 1.0 / lo])
+        }
+        None => {
+            let most = start.values(p).iter().fold(0.0f64, |m, &v| m.max(v as f64));
+            ensure!(
+                most > 0.0,
+                "the starting model loses nothing through {0}: give {0}_range, the quality \
+                 factors it may take",
+                p.name()
+            );
+            Ok([0.0, (2.0 * most).min(1.0 / MIN_Q)])
+        }
+    }
 }
 
 /// The misfit `measure` sets up for shot `shot`, run as `config` says, with the receivers'
@@ -3113,6 +3381,136 @@ mod tests {
         }
     }
 
+    /// The quality factors as unknowns beside the speeds, in a model whose solid starts with
+    /// other Qp and Qs than the data's: the misfit falls, what the model loses moves, and
+    /// the inversion is the same bit for bit alone on the CPU, spread over the CPU and a
+    /// worker answering through pipes (which sends the gradient for 1/Qp and 1/Qs back with
+    /// the rest), and on the GPU's kernels, run here by this CPU.
+    #[cfg(unix)]
+    #[test]
+    fn the_quality_factors_are_inverted_over_workers_and_on_the_kernels_bit_for_bit() {
+        use crate::shots::{Remote, serve};
+        let layers = |vs: &str, qp: &str, qs: &str| {
+            format!(
+                "[[model.layer]]\ntop = 0.0\nvp = 1500.0\nvs = 0.0\nrho = 1000.0\nqp = 300.0\n\
+                 [[model.layer]]\ntop = 30.0\nvp = 2000.0\nvs = {vs}\nrho = 2000.0\n\
+                 qp = {qp}\nqs = {qs}\n\
+                 [[source]]\nposition = [60.0, 70.0, 60.0]\nexplosion = 1e12\n\
+                 wavelet = {{ kind = \"ricker\", frequency = 25.0 }}\n\
+                 [[source]]\nposition = [100.0, 90.0, 70.0]\nexplosion = 1e12\n\
+                 wavelet = {{ kind = \"ricker\", frequency = 18.0 }}"
+            )
+        };
+        let truth = survey(&layers("1350.0", "30.0", "20.0"), "");
+        let observed = || (0..3).map(|s| recorded(&truth.shot(s).unwrap())).collect();
+        let piped = || {
+            let (from_worker, to_inversion) = std::io::pipe().unwrap();
+            let (from_inversion, to_worker) = std::io::pipe().unwrap();
+            std::thread::spawn(move || {
+                serve(from_inversion, to_inversion, Compute::Cpu, "a thread").unwrap()
+            });
+            let remote = Remote::over("a thread", Box::new(from_worker), Box::new(to_worker));
+            remote.unwrap()
+        };
+        let run = |compute: Compute, others: Vec<Worker>| {
+            let cfg = survey(
+                &layers("1300.0", "50.0", "35.0"),
+                "parameters = [\"vp\", \"vs\", \"qp\", \"qs\"]",
+            );
+            let settings = cfg.inversion.clone().unwrap();
+            let mut inv = Inversion::new(
+                &cfg,
+                start(&cfg),
+                observed(),
+                &settings,
+                Placement { compute, others },
+            )
+            .unwrap();
+            assert_eq!(inv.strategy(), Strategy::Checkpoints { every: None });
+            // Qs has no unknown in the water, Qp has one at every free node.
+            let nodes = |p: Parameter| inv.free.iter().find(|(q, _)| *q == p).unwrap().1.len();
+            assert!(nodes(Parameter::Qs) < nodes(Parameter::Qp));
+            assert_eq!(nodes(Parameter::Qs), nodes(Parameter::Vs));
+            let mut misfits = vec![inv.misfit()];
+            for _ in 0..2 {
+                misfits.push(inv.iterate().unwrap().expect("a step").misfit);
+            }
+            let (now, before) = (
+                inv.model.loss.clone().unwrap(),
+                inv.start.loss.clone().unwrap(),
+            );
+            assert!(now.p != before.p && now.s != before.s);
+            inv.model.validate().unwrap();
+            let bits = |v: &[f32]| v.iter().map(|x| x.to_bits()).collect::<Vec<_>>();
+            let g: Vec<u64> = inv.g.iter().map(|x| x.to_bits()).collect();
+            (
+                misfits,
+                g,
+                [&inv.model.vp, &inv.model.vs, &now.p, &now.s].map(|v| bits(v)),
+            )
+        };
+        let alone = run(Compute::Cpu, Vec::new());
+        assert!(
+            alone.0[2] < alone.0[1] && alone.0[1] < alone.0[0],
+            "{:?}",
+            alone.0
+        );
+        let cpu = || Worker::Here(Compute::Cpu);
+        let spread = run(
+            Compute::Cpu,
+            vec![Worker::Process(Box::new(piped())), cpu()],
+        );
+        assert_eq!(spread, alone);
+        fn host() -> Result<Box<dyn crate::cuda::Device>> {
+            Ok(Box::new(crate::cuda::Host::build()?))
+        }
+        assert_eq!(run(Compute::Device(host), Vec::new()), alone);
+        assert_eq!(run(Compute::Device(host), vec![cpu()]), alone);
+    }
+
+    /// What a quality factor as an unknown needs is asked for in words before any wave is
+    /// computed: a model that attenuates, a range of Q from 5 up with the start inside it,
+    /// a range where the start loses nothing; and the Hessian's products and probes, made
+    /// for vp, vs and ρ, refuse it.
+    #[test]
+    fn refuses_what_the_quality_factors_cannot_have() {
+        let lossy = format!("{SOLID}\nqp = 60.0\nqs = 40.0");
+        let e = |layers: &str, extra: &str| {
+            format!("{:#}", setup(&survey(layers, extra)).err().unwrap())
+        };
+        let msg = e(SOLID, r#"parameters = ["vs", "qs"]"#);
+        assert!(msg.contains("doesn't attenuate"), "{msg}");
+        let msg = e(&lossy, "parameters = [\"qp\"]\nqp_range = [3.0, 100.0]");
+        assert!(msg.contains("5 or more"), "{msg}");
+        let msg = e(&lossy, "parameters = [\"qp\"]\nqp_range = [80.0, inf]");
+        assert!(msg.contains("outside [80, inf]"), "{msg}");
+        let msg = e(&lossy, "parameters = [\"qs\"]\nqs_range = [50.0, 20.0]");
+        assert!(msg.contains("smallest quality factor"), "{msg}");
+        let msg = e(
+            &format!("{SOLID}\nqp = 60.0"),
+            "parameters = [\"qp\", \"qs\"]",
+        );
+        assert!(msg.contains("loses nothing through qs"), "{msg}");
+        let msg = e(&lossy, "parameters = [\"vs\", \"qs\"]\nhessian_probes = 2");
+        assert!(msg.contains("hessian_probes"), "{msg}");
+        let inv = setup(&survey(&lossy, r#"parameters = ["vs", "qs"]"#)).unwrap();
+        let v = vec![0.0; inv.unknowns()];
+        for product in [
+            inv.gauss_newton_product(&inv.model, &v),
+            inv.hessian_product(&inv.model, &v),
+        ] {
+            let msg = format!("{:#}", product.err().unwrap());
+            assert!(msg.contains("not the quality factors yet"), "{msg}");
+        }
+        // Given a range, shear may come to lose where it lost nothing.
+        let inv = setup(&survey(
+            &format!("{SOLID}\nqp = 60.0"),
+            "parameters = [\"qs\"]\nqs_range = [20.0, inf]",
+        ))
+        .unwrap();
+        assert_eq!(inv.bounds, vec![[0.0, 0.05]]);
+    }
+
     /// With `reconstruct` (the default) the gradient runs rebuild each forward wavefield
     /// backwards instead of replaying it from checkpoints (`reconstruct = false`): the misfit is the same bit for bit (the forward runs are), and the
     /// gradient and the step it leads to are the replay's up to single-precision round-off
@@ -3731,6 +4129,85 @@ mod tests {
             assert!(m.vp[n] <= 2100.0 + 1e-3);
             assert!(2.0 * (m.vs[n] as f64).powi(2) <= (m.vp[n] as f64).powi(2) * (1.0 + 1e-6));
         }
+    }
+
+    /// The quality factors' unknowns are changes of 1/Q itself, projected into their ranges
+    /// and onto a bulk modulus that loses nothing or more, vp²/Qp ≥ 4/3 vs²/Qs: with both
+    /// free 1/Qp rises to it, and where its range ends 1/Qs falls for the rest; with one
+    /// free that one moves; and the speeds are taken as projected, so a faster vs raises
+    /// 1/Qp with it.
+    #[test]
+    fn projection_keeps_the_bulk_modulus_from_gaining() {
+        let lossy = format!("{SOLID}\nqp = 60.0\nqs = 40.0");
+        let share = 4.0 / 3.0 * (1300.0f64 / 2000.0).powi(2);
+        let (p0, s0) = (1.0 / 60.0f32 as f64, 1.0 / 40.0f32 as f64);
+        let close = |a: f64, b: f64| (a - b).abs() < 1e-7;
+        let ranges = "qp_range = [20.0, inf]\nqs_range = [10.0, inf]";
+        let inv = setup(&survey(
+            &lossy,
+            &format!("parameters = [\"qp\", \"qs\"]\n{ranges}"),
+        ))
+        .unwrap();
+        assert_eq!(inv.bounds, vec![[0.0, 0.05], [0.0, 0.1]]);
+        let n = inv.unknowns() / 2;
+        let mut x = vec![0.0; 2 * n];
+        // P waves asked to lose less than their shear part; more than the range has; shear
+        // asked to lose more than its range has, and more than P waves can follow; and less
+        // than nothing.
+        (x[0], x[1], x[n + 2], x[n + 3]) = (-0.01, 1.0, 0.5, -1.0);
+        inv.project(&mut x);
+        assert!(close(x[0] + p0, share * s0), "{}", x[0] + p0);
+        assert!(close(x[1] + p0, 0.05), "{}", x[1] + p0);
+        assert!(close(x[2] + p0, 0.05), "{}", x[2] + p0);
+        assert!(close(x[n + 2] + s0, 0.05 / share), "{}", x[n + 2] + s0);
+        assert!(close(x[n + 3] + s0, 0.0), "{}", x[n + 3] + s0);
+        assert!(x[3] == 0.0 && x[n] == 0.0 && x[n + 1] == 0.0 && x[4..n].iter().all(|&v| v == 0.0));
+        let m = inv.model_at(&x);
+        m.validate().unwrap();
+        let loss = m.loss.as_ref().unwrap();
+        for &node in &inv.free[0].1 {
+            let (p, s) = (loss.p[node] as f64, loss.s[node] as f64);
+            assert!(p >= share * s * (1.0 - 1e-6), "{p} {s}");
+        }
+        // Projecting again changes nothing: a bound holds what it held.
+        let again = {
+            let mut again = x.clone();
+            inv.project(&mut again);
+            again
+        };
+        assert_eq!(again, x);
+
+        // Qs alone: it gives way. Qp alone: it rises.
+        let inv = setup(&survey(&lossy, &format!("parameters = [\"qs\"]\n{ranges}"))).unwrap();
+        let mut x = vec![0.0; inv.unknowns()];
+        x[2] = 0.5;
+        inv.project(&mut x);
+        assert!(close(x[2] + s0, p0 / share), "{}", x[2] + s0);
+        let inv = setup(&survey(&lossy, &format!("parameters = [\"qp\"]\n{ranges}"))).unwrap();
+        let mut x = vec![0.0; inv.unknowns()];
+        x[0] = -0.01;
+        inv.project(&mut x);
+        assert!(close(x[0] + p0, share * s0), "{}", x[0] + p0);
+
+        // A faster vs takes more of P waves' loss through shear.
+        let lossy = format!("{SOLID}\nqp = 70.0\nqs = 40.0");
+        let inv = setup(&survey(
+            &lossy,
+            &format!("parameters = [\"qp\", \"vs\"]\n{ranges}"),
+        ))
+        .unwrap();
+        let n = inv.unknowns() / 2;
+        let mut x = vec![0.0; 2 * n];
+        x[n] = 0.05;
+        inv.project(&mut x);
+        let faster = 4.0 / 3.0 * (1.05 * 1300.0f64 / 2000.0).powi(2);
+        let p0 = 1.0 / 70.0f32 as f64;
+        assert!(
+            faster * s0 > p0 && close(x[0] + p0, faster * s0),
+            "{}",
+            x[0] + p0
+        );
+        assert!(x[1] == 0.0 && close(x[n], 0.05));
     }
 
     /// By default vs may fall to half the smallest non-zero vs, not to 0.

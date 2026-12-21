@@ -51,7 +51,8 @@ pub enum Command {
     /// Runs the configured model, then the adjoint of its receivers, and writes
     /// grad_vp.npy, grad_vs.npy and grad_rho.npy (shape nz, ny, nx, like model files), the
     /// synthetic traces and gradient.json. Exact for the discrete run outside the absorbing
-    /// layers, with the time step and layers held fixed.
+    /// layers, with the time step and layers held fixed. A model that attenuates adds
+    /// grad_inverse_qp.npy and grad_inverse_qs.npy, with respect to 1/Qp and 1/Qs.
     Gradient(GradientArgs),
     /// Make model files from a 2D section: SEG-Y files of vp, vs and ρ, a trace per x position
     /// and a sample per depth, the first at the surface.

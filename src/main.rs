@@ -657,7 +657,8 @@ fn iterate_stages(inversion: &mut Inversion, out: &Path) -> Result<()> {
     Ok(())
 }
 
-/// Writes the gradient of the L2 misfit to observed traces for vp, vs and ρ.
+/// Writes the gradient of the L2 misfit to observed traces for vp, vs and ρ, and in a model
+/// that attenuates for 1/Qp and 1/Qs.
 fn gradient(args: GradientArgs) -> Result<()> {
     let GradientArgs {
         config,
@@ -711,7 +712,13 @@ fn gradient(args: GradientArgs) -> Result<()> {
     sim.write_outputs(&out)?;
     let shape = sim.solver.grid().shape();
     let [vp, vs, rho] = run.gradient.velocities(sim.solver.model());
-    for (name, values) in [("vp", vp), ("vs", vs), ("rho", rho)] {
+    let mut parts = vec![("vp", vp), ("vs", vs), ("rho", rho)];
+    // Where the model attenuates, for its quality factors too: with respect to 1/Qp and
+    // 1/Qs, which the misfit is nearly linear in, the speeds and the density held.
+    if let Some([qp, qs]) = run.gradient.loss.clone() {
+        parts.extend([("inverse_qp", qp), ("inverse_qs", qs)]);
+    }
+    for (name, values) in parts {
         let single: Vec<f32> = values.iter().map(|&v| v as f32).collect();
         npy::write(&out.join(format!("grad_{name}.npy")), &shape, &single)?;
     }
