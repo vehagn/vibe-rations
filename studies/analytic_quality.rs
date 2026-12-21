@@ -24,6 +24,8 @@
 //!   by damping.
 //! - `iterations_against_one_step`: the inversion for Qp and Qs as it runs (every node
 //!   free, preconditioned), each iteration against the truth and the Gauss–Newton solution.
+//! - `products_against_born`: the solver's Gauss–Newton products with the quality factors
+//!   the unknowns against JᵀJ.
 //!
 //! This file lies outside `studies/analytic_inversion/`, so that a change to it leaves the
 //! experiments which depend on that directory current.
@@ -34,8 +36,8 @@ use rayon::prelude::*;
 
 use super::super::common::*;
 use super::super::{
-    DAMPING, ITERATIONS, Jacobian, K, Record, Survey, apply, box_nodes, cosine, dot, flatten,
-    nodal, norm2, pc, relative, score, truth_coefficients,
+    DAMPING, ITERATIONS, Jacobian, K, PML, Record, Survey, apply, box_nodes, cosine, dot, flatten,
+    hats, nodal, norm2, pc, relative, score, transpose_apply, truth_coefficients,
 };
 use super::{BAND, Complex, F0, Mechanisms, QP, QS, Space, Twin, closed, jacobian, twin};
 use vibe_rations::config::Parameter;
@@ -559,6 +561,123 @@ fn sensitivity_and_one_step() {
             rec.percent("qp_step_best", best.0);
             rec.value("qp_step_best_damping", best.1);
         }
+    }
+}
+
+/// The solver's Gauss–Newton products for 1/Qp and 1/Qs against JᵀJ from theory, as the
+/// elastic study's `gauss_newton_products_against_born` sets them for a speed: the
+/// inversion's `gauss_newton_product` of the hats' nodal values with the quality factors the
+/// unknowns, taken back to the hats (Pᵀ H P c), against JᵀJ c with J as the grid samples the
+/// model. Cases: the truth's change of both, a hat at the centre in 1/Qp alone and in 1/Qs
+/// alone, and random coefficients for both. The rows for 1/Qp are compared apart, since the
+/// data owe them so little that 1/Qs's rows would hide them. About 9 minutes.
+///
+/// Measured: 2.0e-5, 5.8e-4, 3.9e-5 and 2.2e-5, as the speeds' products are with Q held
+/// (1.9e-5 to 3.9e-5), but for the hat of 1/Qp alone, whose product the data barely feel
+/// (its quadratic form 3.6e-5 of the hat of 1/Qs's). 1/Qp's rows alone 4.6e-4, 7.8e-5,
+/// 7.1e-4 and 2.1e-4, about as close as the gradient for 1/Qp is to Jᵀδd (3.1e-4): the run's
+/// error against theory, which rows so weak magnify, since the products are exact for the
+/// run.
+#[test]
+#[ignore = "a study, not a check: run with `cargo test --release --test analytic_inversion -- --ignored`"]
+fn products_against_born() {
+    let twin = twin(0);
+    let s = &twin.lossy;
+    let rec = Record::new("");
+    let t = Instant::now();
+    let j = jacobians(&twin, None);
+    println!("J for 1/Qp and 1/Qs in {:.0} s", t.elapsed().as_secs_f64());
+    let mut settings = s.cfg.inversion.clone().unwrap();
+    settings.parameters = vec![Parameter::Qp, Parameter::Qs];
+    settings.reconstruct = Some(false);
+    let observed = s.record(&s.start);
+    let inv = Inversion::new(
+        &s.cfg,
+        s.start.clone(),
+        observed.into_iter().map(Into::into).collect(),
+        &settings,
+        Compute::Cpu,
+    )
+    .unwrap();
+    // Free nodes: every node outside the layers, z slowest, as `Inversion::new` lists them,
+    // 1/Qp's unknowns and then 1/Qs's, each the change of 1/Q itself.
+    let ni = s.start.grid.n[0] - 2 * PML;
+    let free_nodes = ni * ni * ni;
+    assert_eq!(inv.unknowns(), 2 * free_nodes);
+    let free = |n: usize| {
+        let g = s.start.grid;
+        let (i, j, k) = (n % g.n[0], (n / g.n[0]) % g.n[1], n / (g.n[0] * g.n[1]));
+        ((k - PML) * ni + (j - PML)) * ni + (i - PML)
+    };
+    let boxed: Vec<usize> = box_nodes().into_iter().map(|b| s.node(b)).collect();
+    let mut seed = 0x5EED_u64;
+    let mut random = || -> Vec<f64> {
+        (0..K)
+            .map(|_| {
+                seed ^= seed << 13;
+                seed ^= seed >> 7;
+                seed ^= seed << 17;
+                (seed >> 11) as f64 / (1u64 << 53) as f64 - 0.5
+            })
+            .collect()
+    };
+    let mut centre = vec![0.0; K];
+    centre[K / 2] = 1.0;
+    let none = vec![0.0; K];
+    let truth = truth();
+    let cases = [
+        ("the truth's change", [truth[0].clone(), truth[1].clone()]),
+        ("the centre's hat in 1/Qp", [centre.clone(), none.clone()]),
+        ("the centre's hat in 1/Qs", [none, centre]),
+        ("random", [random(), random()]),
+    ];
+    for (name, c) in cases {
+        let t = Instant::now();
+        let mut v = vec![0.0; inv.unknowns()];
+        for which in [0, 1] {
+            for (&n, d) in boxed.iter().zip(nodal(&c[which])) {
+                v[which * free_nodes + free(n)] = d;
+            }
+        }
+        let hv = inv.gauss_newton_product(&s.start, &v).unwrap();
+        let solver = [0, 1].map(|which| {
+            let mut back = vec![0.0; K];
+            for (b, &n) in box_nodes().into_iter().zip(&boxed) {
+                for (k, w) in hats(b) {
+                    back[k] += w * hv[which * free_nodes + free(n)];
+                }
+            }
+            back
+        });
+        let jc = born(&j, [&c[0][..], &c[1][..]]);
+        let theory = [0, 1].map(|which| transpose_apply(&j[which].grid, j[which].rows, &jc));
+        let whole = |of: &[Vec<f64>; 2]| [of[0].clone(), of[1].clone()].concat();
+        let (all, apart) = (
+            relative(&whole(&solver), &whole(&theory)),
+            [0, 1].map(|which| relative(&solver[which], &theory[which])),
+        );
+        let form = |of: &[Vec<f64>; 2]| dot(&c[0], &of[0]) + dot(&c[1], &of[1]);
+        println!(
+            "{name}: PᵀHPc against JᵀJc {:.1e}, 1/Qp's rows {:.1e}, 1/Qs's {:.1e} (cᵀPᵀHPc \
+             {:.7e} against {:.7e}; {:.0} s)",
+            all,
+            apart[0],
+            apart[1],
+            form(&solver),
+            form(&theory),
+            t.elapsed().as_secs_f64()
+        );
+        rec.row(
+            "products",
+            &[
+                ("case", name.into()),
+                ("all", all.into()),
+                ("qp_rows", apart[0].into()),
+                ("qs_rows", apart[1].into()),
+            ],
+        );
+        rec.range("products", all);
+        rec.range("products_qp_rows", apart[0]);
     }
 }
 

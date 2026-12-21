@@ -456,16 +456,22 @@ doesn't show.
   $\le 2.4 \times 10^{-4}$ against $5 \times 10^{-4}$, the products where $Q$ takes part
   $\le 9.0 \times 10^{-5}$ against $2 \times 10^{-4}$; the transpose $\le 1.8 \times
   10^{-7}$). Twelve terms left out one at a time failed them by $9.4 \times 10^{-4}$ to 1.4,
-  and five faults in the kernels failed the bit-for-bit test. The Hessian's block still has
-  no rows for the quality factors, and no card has run a product for $Q$. The host's
+  and five faults in the kernels failed the bit-for-bit test. Against theory (the
+  full-space study's `products_against_born` for the quality factors) the Gauss–Newton
+  products are $J^T J$'s to $2.0$–$3.9 \times 10^{-5}$ wherever $1/Q_s$ changes, as the
+  speeds' are, and $5.8 \times 10^{-4}$ for a hat of $1/Q_p$ alone, which the data barely
+  feel; $1/Q_p$'s rows alone come to $7.8 \times 10^{-5}$–$7.1 \times 10^{-4}$, about as
+  close as its gradient is to $J^T \delta d$: the run's error, magnified in rows so weak.
+  The Hessian's block still has no rows for the quality factors, and no card has run a
+  product for $Q$. The host's
   chain rule runs on one thread and keeps the last node's medium, so a layered model pays
   nothing and a model whose every node differs, as after an iteration for $Q$, about
   1.4 µs a node for the losses beside 0.7 µs for the speeds (two seconds a million nodes,
   a cloud core): not timed in a large inversion. The page's form knows nothing of `qp` or
   `qs`. (8) **In the report** the section on attenuation has the subsection "The quality
   factors as unknowns", from the two values of `verification/identities` above and the
-  experiment `attenuation/born-quality` (the module's two studies, 20 minutes on
-  four cores). **The module's file lies outside `studies/analytic_inversion/` on purpose**
+  experiment `attenuation/born-quality` (the module's three studies, about half an
+  hour on four cores). **The module's file lies outside `studies/analytic_inversion/` on purpose**
   (`#[path]` in `attenuating.rs`): `born-inversion` and `born-inversion-elastic` depend on
   that directory, an hour and a half of data, and a change to the quality factors' study
   leaves them current; `born-inversion`'s command skips the module (`--skip quality`).
