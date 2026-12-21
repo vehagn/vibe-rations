@@ -794,10 +794,14 @@ doesn't show.
   chain rule runs on one thread and keeps the last node's medium, so a layered model pays
   nothing and a model whose every node differs, as after an iteration for $Q$, about
   1.4 µs a node for the losses beside 0.7 µs for the speeds (two seconds a million nodes,
-  a cloud core): not timed in a large inversion. The page's form knows nothing of `qp` or
-  `qs`. (8) **In the report** the section on attenuation has the subsection "The quality
-  factors as unknowns", from the two values of `verification/identities` above and the
-  experiment `attenuation/born-quality` (the module's two studies, 20 minutes on
+  a cloud core): not timed in a large inversion. **The page's FWI tab offers neither as an
+  unknown**, though its Settings form edits a model's `qp` and `qs` (the note "The Settings
+  form reaches what the configuration holds"): its Invert for boxes are vp, vs and ρ, so a
+  tick there writes `parameters` without $Q$, and with $Q$ alone the FWI tab's view finds no
+  parameter to show and throws (`fwi.js`, 2026-12-21), though the browser's gradient for
+  `["vs", "qs"]` runs. (8) **In the report** the section on attenuation has the subsection
+  "The quality factors as unknowns", from the two values of `verification/identities` above
+  and the experiment `attenuation/born-quality` (the module's two studies, 20 minutes on
   four cores). **The module's file lies outside `studies/analytic_inversion/` on purpose**
   (`#[path]` in `attenuating.rs`): `born-inversion` and `born-inversion-elastic` depend on
   that directory, an hour and a half of data, and a change to the quality factors' study
