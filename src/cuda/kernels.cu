@@ -971,9 +971,10 @@ KERNEL(correlate_relaxed)
 /* The same at a few positions, for a Born run of hessian::hessian_block's column
  * (gradient::correlate_relaxed_at), as correlate_at has correlate's: gathered holds, nine a
  * position, the adjoint velocities and what the adjoint run's relaxations had made of its
- * strain, and kept that's derivative with respect to 1/Q for the dilatation and the three
- * shears, four a position; into sums, eight a position, and lost, five a position (the
- * deviators' stays as it is). On a free surface dz vz is the one the Born step noted. */
+ * strain, and kept that's derivative with respect to 1/Q, six a position (the dilatation's,
+ * the three shears', the xx and yy deviators': gradient::LOSSY); into sums, eight a
+ * position, and lost, five a position. On a free surface dz vz is the one the Born step
+ * noted. */
 KERNEL(correlate_relaxed_at)
 {
     const int t = GID(x);
@@ -996,7 +997,7 @@ KERNEL(correlate_relaxed_at)
         before[q] = now[q];
     }
     GLOBAL const float *adjoint = ARRAY(gathered) + ((LONG)a.row * a.to + t) * 9;
-    GLOBAL const float *lossy = ARRAY(kept) + ((LONG)a.row * a.to + t) * 4;
+    GLOBAL const float *lossy = ARRAY(kept) + ((LONG)a.row * a.to + t) * 6;
     GLOBAL Wide *sum = ARRAY(sums) + (LONG)8 * t;
     GLOBAL Wide *lost = ARRAY(lost) + (LONG)5 * t;
     const double w_normal = a.volume * (surface ? 0.5 : 1.0);
@@ -1006,6 +1007,7 @@ KERNEL(correlate_relaxed_at)
     sum[3] += -w_normal * ((double)adjoint[4] * (exx - ezz) + (double)adjoint[5] * (eyy - ezz));
     sum[4] += -w_normal * (double)adjoint[3] * theta;
     lost[0] += -w_normal * (double)lossy[0] * theta;
+    lost[1] += -w_normal * ((double)lossy[4] * (exx - ezz) + (double)lossy[5] * (eyy - ezz));
     for (int c = 0; c < 3; c++) {
         sum[5 + c] += -w_shear[c] * (double)adjoint[6 + c] * (double)e[3 + c];
         lost[2 + c] += -w_shear[c] * (double)lossy[1 + c] * (double)e[3 + c];
@@ -1161,27 +1163,32 @@ KERNEL(scatter_relaxed)
 
 /* The same at a few positions, for a Born run of hessian::hessian_block's column
  * (born::add_relaxed_stress_at): at padded position term_index[t] (t below `to`), the change
- * there in moved (twelve a position: scatter_at's eight, then the change of 1/Q of the bulk
- * modulus and of the three shear moduli) times what the forward run kept for step `row`: in
- * values its nine a position, the strain rates as its relaxations made them, and in stepped
- * that's derivative with respect to 1/Q for the dilatation and the three shears, four a
- * position. A thread a position. */
+ * there in moved (thirteen a position: scatter_at's eight, then the change of 1/Q of the
+ * bulk modulus, of the three shear moduli and of the shear modulus's own at the node) times
+ * what the forward run kept for step `row`: in values its nine a position, the strain rates
+ * as its relaxations made them, and in stepped that's derivative with respect to 1/Q, six a
+ * position (the dilatation's, the three shears', the xx and yy deviators'). A thread a
+ * position. */
 KERNEL(scatter_relaxed_at)
 {
     const int t = GID(x);
     if (t >= a.to)
         return;
     const int p = ARRAY(term_index)[t];
-    GLOBAL const float *d = ARRAY(moved) + 12 * t;
+    GLOBAL const float *d = ARRAY(moved) + 13 * t;
     GLOBAL const float *u = ARRAY(values) + ((LONG)a.row * a.to + t) * 9;
-    GLOBAL const float *lost = ARRAY(stepped) + ((LONG)a.row * a.to + t) * 4;
+    GLOBAL const float *lost = ARRAY(stepped) + ((LONG)a.row * a.to + t) * 6;
     const float lam = M(3)[p], l2m = M(4)[p];
     const float two_mu = l2m - lam;
     const float kappa = two_mu * THIRD + lam;
     const float d_two_mu = d[3] - d[4];
     const float d_kappa = d_two_mu * THIRD + d[4];
     const float pressure = d_kappa * u[3] + kappa * (d[8] * lost[0]);
-    const float x = d_two_mu * u[4], y = d_two_mu * u[5];
+    float x = d_two_mu * u[4], y = d_two_mu * u[5];
+    if (d[12] != 0.0f) {
+        x += two_mu * (d[12] * lost[4]);
+        y += two_mu * (d[12] * lost[5]);
+    }
     F(3)[p] += x + pressure;
     F(4)[p] += y + pressure;
     F(6)[p] += d[5] * u[6] + M(5)[p] * (d[9] * lost[1]);

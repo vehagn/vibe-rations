@@ -2449,6 +2449,19 @@ mod tests {
             a.scattered.iter().any(|&x| x != 0.0) && a.gauss_newton.iter().any(|&x| x != 0.0),
             "{name}: nothing to compare"
         );
+        // Where the model attenuates, the entries where 1/Qp or 1/Qs takes part too.
+        let side = a.side();
+        assert_eq!(
+            a.parameters(),
+            [3, 5][cpu.solver.relaxation().is_some() as usize]
+        );
+        let for_q =
+            |m: &[f64]| (0..side * side).any(|i| i % side >= 3 * nodes.len() && m[i] != 0.0);
+        assert!(
+            a.parameters() == 3
+                || [&a.scattered, &a.factors, &a.gauss_newton].map(|m| for_q(m)) == [true; 3],
+            "{name}: nothing for 1/Q"
+        );
         assert_eq!(a.misfit.to_bits(), b.misfit.to_bits(), "{name}: the misfit");
         let bits = |v: &[f64]| v.iter().map(|x| x.to_bits()).collect::<Vec<_>>();
         assert!(
