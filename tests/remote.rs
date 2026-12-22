@@ -731,6 +731,130 @@ fn a_body_declared_huge_and_never_read_aborts_nothing() {
     fs::remove_dir_all(dir).unwrap();
 }
 
+/// The next answer on a connection that stays open: its head, then a body as long as the
+/// head says, and nothing past it.
+fn next_answer(reader: &mut impl BufRead) -> String {
+    let mut answer = String::new();
+    let mut length = 0;
+    loop {
+        let from = answer.len();
+        let read = reader.read_line(&mut answer).unwrap();
+        let line = answer[from..].trim_end();
+        if read == 0 || line.is_empty() {
+            break;
+        }
+        if let Some((name, value)) = line.split_once(':')
+            && name.eq_ignore_ascii_case("Content-Length")
+        {
+            length = value.trim().parse().unwrap();
+        }
+    }
+    let mut body = vec![0; length];
+    reader.read_exact(&mut body).unwrap();
+    answer + &String::from_utf8_lossy(&body)
+}
+
+/// A body sent in chunks that the server answers without reading (an upload, refused for
+/// saying no length) is read to its end and thrown away by tiny_http as it drops the
+/// request, as a body with a length is (`vendor/tiny_http`, VENDORED.md). 0.12.0 left it
+/// where it was. The connection then closed on what was unread, or under a client still
+/// sending, and the system resets a connection closed so: a client slower than the answer
+/// found its sending side gone ("Transport endpoint is not connected" in 4 of 800 runs of
+/// `an_upload_says_how_long_it_is` beside busy loops), and a reset can cost a client the
+/// answer itself (RFC 9112, section 9.6). On a connection kept open, the next request was
+/// read from the middle of the body instead. A client refused now sends its body to the end,
+/// however late and however long, hears the whole answer, and is answered again after it.
+#[test]
+fn a_body_in_chunks_and_never_read_resets_nothing() {
+    let dir = scratch("unread-chunks");
+    let data = dir.join("data");
+    let server = Server::start(&data, None);
+    let api = Api::new(&server);
+    let address = server.url.strip_prefix("http://").unwrap();
+    let id = api.create("files.toml", &files_config());
+    let put = format!(
+        "PUT /api/runs/{id}/files/model/vp.npy HTTP/1.1\r\nHost: localhost\r\n\
+         Transfer-Encoding: chunked\r\n"
+    );
+    let info = "GET /api/info HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\n\r\n";
+    let connect = || {
+        let stream = TcpStream::connect(address).unwrap();
+        // A server that stopped reading, or answering, fails the test rather than hold it.
+        let wait = Some(Duration::from_secs(30));
+        stream.set_read_timeout(wait).unwrap();
+        stream.set_write_timeout(wait).unwrap();
+        stream
+    };
+    let refused = |answer: &str| {
+        assert!(answer.starts_with("HTTP/1.1 411"), "{answer}");
+        assert!(answer.contains("Content-Length"), "{answer}");
+    };
+
+    // The whole answer first, to the connection's end, and the body only then: the order a
+    // busy machine arrives at by itself, here every time. The body is more than a
+    // connection's buffers hold (16 MiB, in chunks of 64 KiB), so that sending all of it
+    // takes a server that reads it.
+    let stream = connect();
+    let (mut reader, mut writer) = (BufReader::new(&stream), &stream);
+    write!(writer, "{put}Connection: close\r\n\r\n").unwrap();
+    let mut answer = String::new();
+    reader.read_to_string(&mut answer).unwrap();
+    refused(&answer);
+    let chunk = [&b"10000\r\n"[..], &[7; 1 << 16], b"\r\n"].concat();
+    for sent in 0..256 {
+        writer
+            .write_all(&chunk)
+            .unwrap_or_else(|e| panic!("after {sent} chunks of 64 KiB: {e}"));
+    }
+    writer.write_all(b"0\r\n\r\n").unwrap();
+    stream.shutdown(std::net::Shutdown::Write).unwrap();
+    // The connection has ended, as it had: a reset would be an error here.
+    let mut more = Vec::new();
+    reader.read_to_end(&mut more).unwrap();
+    assert!(more.is_empty(), "{}", String::from_utf8_lossy(&more));
+
+    // On a connection kept open the body is read to its end and no further, come when it
+    // may: the request after it is answered, where it was read from the middle of the body
+    // (a 400, and the connection closed). In chunks of a few bytes, of more than the server
+    // reads at a time, and of one byte.
+    let stream = connect();
+    let (mut reader, mut writer) = (BufReader::new(&stream), &stream);
+    write!(writer, "{put}\r\n").unwrap();
+    refused(&next_answer(&mut reader));
+    let body = [
+        &b"5\r\nwhole\r\n2710\r\n"[..],
+        &[7; 10_000],
+        b"\r\n1\r\n.\r\n0\r\n\r\n",
+    ]
+    .concat();
+    writer.write_all(&body).unwrap();
+    writer.write_all(info.as_bytes()).unwrap();
+    let mut answer = String::new();
+    reader.read_to_string(&mut answer).unwrap();
+    assert!(answer.starts_with("HTTP/1.1 200"), "{answer}");
+
+    // And with the body and the next request already there when the first is answered.
+    let mut stream = connect();
+    let requests = [put.as_bytes(), b"\r\n", &body, info.as_bytes()].concat();
+    stream.write_all(&requests).unwrap();
+    let mut answers = String::new();
+    stream.read_to_string(&mut answers).unwrap();
+    let codes: Vec<&str> = answers
+        .split("HTTP/1.1 ")
+        .skip(1)
+        .map(|r| &r[..3])
+        .collect();
+    assert_eq!(codes, ["411", "200"], "{answers}");
+
+    // Nothing of all that was taken for the file.
+    let (_, status) = api.call("GET", &format!("runs/{id}"));
+    let needs = status["needs"].as_array().unwrap();
+    assert!(needs.iter().any(|n| n == "model/vp.npy"), "{status}");
+    assert!(!data.join(&id).join("model/vp.npy").exists());
+    drop(server);
+    fs::remove_dir_all(dir).unwrap();
+}
+
 /// What the server at `url` answers a request of `line` (`GET / HTTP/1.1`) with `headers`
 /// (each a whole field line) and `body`, on a connection of its own that it then closes: the
 /// status code and the body.

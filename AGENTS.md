@@ -240,7 +240,8 @@ tests/           what `cargo test` runs (`just test`): the solver's tests, a bin
   remote.rs      the server and client as processes: same results as local, reattach, restart,
                  plans sent as text or a form, refused (400, 413) or large, forgetting,
                  deleting during a stalled upload, a burst of new connections answered at
-                 once, a body declared huge and never read, the machine described naming
+                 once, a body declared huge and never read, one sent in chunks and never
+                 read, the machine described naming
                  nobody, GPU drivers that crash or hang leaving it answering, finished
                  runs' speeds kept across a restart, requests for other
                  names or from other sites refused, a running run found near where it got
@@ -358,7 +359,8 @@ examples/        annotated configurations; the marmousi2 ones need `just marmous
                  attenuation, its reference from `examples/loh3/fetch.sh`, a second one
                  from Axitra too, and `examples/loh3/compare.py` sets a run beside both
 vendor/tiny_http/  the server's HTTP library, its pool's lost wake-ups fixed and a body left
-                 unread drained a few KiB at a time, taken in crates.io's place
+                 unread read out a few KiB at a time, one sent in chunks too, taken in
+                 crates.io's place
                  (`[patch.crates-io]`) and kept out of the workspace; VENDORED.md says where
                  it is from, what differs, and why a fork's fixes for two CVEs are not taken
 ```
@@ -2518,7 +2520,9 @@ doesn't show.
   (400), the run needing the file as before. A connection lost on the way ends a body
   with no error, and tiny_http's chunked decoder reads a chunk cut short as the body's
   end, so a part of a file was the run's file and the run started on it. Both clients
-  declare the length (the page's `fetch` of a buffer, ureq's of a `File`). A raw request
+  declare the length (the page's `fetch` of a buffer, ureq's of a `File`), and a client
+  that doesn't hears why, whenever it sends its body (below, "A body in chunks left
+  unread"). A raw request
   in a test needs `Host: localhost` (three sent `Host: x`). The page and the CLI share the
   API; `web/www/remote.js` answers the worker's messages so `app.js` drives either solver the
   same way. A run the page set up but
@@ -2581,7 +2585,7 @@ doesn't show.
   latest release; tiny_http_dh 0.12.4, a fork, makes the same change among larger ones (at
   most 64 threads, a queue that refuses connections past 256), so the one line was
   vendored instead. A newer tiny_http, or another HTTP server, must pass that test and
-  the drain's (below), and `just lint` fails if `Cargo.lock` takes tiny_http from
+  the two of bodies left unread (below), and `just lint` fails if `Cargo.lock` takes tiny_http from
   crates.io (a `[patch]` that stops matching is dropped with only a warning).
   `server.test.mjs` no longer warms the pool before each page, as it had since 2026-12-02
   (16 connections opened one at a time, each once the one before was answered): without
@@ -2594,7 +2598,35 @@ doesn't show.
   upload to a run gone meanwhile, a refusal) aborted it (SIGABRT), every run's wavefield
   with it. It reads 4 KiB at a time now, as the fork and upstream's unmerged pull requests
   #290 and #294 do (`a_body_declared_huge_and_never_read_aborts_nothing`, which failed 3 of
-  3 runs before). **tiny_http's two CVEs** (2026-07-28; checked 2026-12-10, VENDORED.md)
+  3 runs before). **A body in chunks left unread reset its connection** (found 2026-12-22,
+  from a test another thread saw fail once; VENDORED.md; the log's "A refused upload's
+  connection, reset"): tiny_http read out what a handler left of a body with a length and
+  never one sent in chunks, so the 411 an upload in chunks gets (above) left its body in
+  the connection. A connection that closed then closed on unread data, or under a client
+  still sending, which Linux answers with a reset: the client's sending fails (`EPIPE`, or
+  `ENOTCONN` from a half-close), and a reset can cost it the answer (RFC 9112 §9.6).
+  Python's `http.client`, which sends a whole body before it reads, got a broken pipe in 39
+  of 40 such uploads and the 411 with its reason in one, where curl, which reads while it
+  sends, was told either way; on a connection kept open the next request was read from the
+  middle of the body (a 400). `ReadOut` in the library's `request.rs` now reads such a
+  body to its end as the request is dropped, 4 KiB at a time, and nothing past it
+  (`a_body_in_chunks_and_never_read_resets_nothing`: its client hears the refusal first,
+  then sends 16 MiB, which without the fix broke after 1 to 58 chunks of 64 KiB, so a short
+  body would have passed now and then). **A raw-socket test that fails now and then with
+  `ENOTCONN`, `EPIPE` or `ECONNRESET` is the server closing on a body it hasn't read, not
+  the machine**: `an_upload_says_how_long_it_is`, whose client half-closes after its body,
+  failed 4 of 800 runs beside 24 busy loops, and that client made to wait 0.3 s before its
+  body in 40 of 40 uploads in chunks; 0 of 2,400 and 0 of 40 since. To find such a fault,
+  put a wait where the race is and see it fail every time; to hold it, order the client's
+  steps so that the worst order is the only one (the answer read first, the body sent
+  after). The reading is the client's
+  to end, as with a length: a body never finished holds its request's thread until the
+  connection closes. And the body is read whether or not its client was told to send it:
+  one that asked `Expect: 100-continue`, was refused without one, and neither sends its
+  body nor closes has its next request read as the body (RFC 9110 §10.1.1 has a server
+  close or go on reading; with a length that request waits unanswered, as it always did,
+  and in chunks it now gets a 400 where it was answered; curl closes the connection
+  there). **tiny_http's two CVEs** (2026-07-28; checked 2026-12-10, VENDORED.md)
   don't reach `serve` as it is used: CVE-2026-66752's request smuggling (any
   `Transfer-Encoding` read as chunked, `Content-Length` then ignored) needs a proxy in front
   that frames a request by the other header, and `serve` has none (SSH and the container's
