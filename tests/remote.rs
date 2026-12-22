@@ -1710,6 +1710,63 @@ fn deleting_a_run_waits_for_no_upload() {
     fs::remove_dir_all(dir).unwrap();
 }
 
+/// A model file is the run's once an upload of it has ended well, and served from then: one
+/// broken off (the client gone mid-body) ended with no error, so the part that came was
+/// taken for the file, the run ready to start on it, and sent to whoever asked.
+#[test]
+fn a_file_is_the_runs_once_its_upload_has_ended_well() {
+    let dir = scratch("upload-broken");
+    let data = dir.join("data");
+    let server = Server::start(&data, None);
+    let api = Api::new(&server);
+    let address = server.url.strip_prefix("http://").unwrap();
+    let id = api.create("files.toml", &files_config());
+    let get = |name: &str| {
+        let url = format!("{}/api/runs/{id}/files/{name}", server.url);
+        let mut r = api.agent.get(&url).call().unwrap();
+        (r.status().as_u16(), r.body_mut().read_to_vec().unwrap())
+    };
+    assert_eq!(get("model/vp.npy").0, 404);
+    // 4 KiB of 64: tiny_http hands the request on once it has 1 KiB.
+    let mut stream = TcpStream::connect(address).unwrap();
+    write!(
+        stream,
+        "PUT /api/runs/{id}/files/model/vp.npy HTTP/1.1\r\nHost: localhost\r\n\
+         Content-Length: 65536\r\n\r\n"
+    )
+    .unwrap();
+    stream.write_all(&[7; 4096]).unwrap();
+    let file = data.join(&id).join("model/vp.npy");
+    let deadline = Instant::now() + Duration::from_secs(5);
+    while fs::metadata(&file).map_or(0, |m| m.len()) < 4096 {
+        assert!(Instant::now() < deadline, "the upload didn't begin");
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    assert_eq!(get("model/vp.npy").0, 404, "served while on its way");
+    // Broken off: answered 400 to nobody, the run needing the file as before.
+    stream.shutdown(std::net::Shutdown::Both).unwrap();
+    let needs = |file: &str| {
+        let (_, status) = api.call("GET", &format!("runs/{id}"));
+        let needs = status["needs"].as_array().unwrap();
+        needs.iter().any(|n| n == file)
+    };
+    for _ in 0..20 {
+        assert!(needs("model/vp.npy"), "a part taken for the file");
+        assert_eq!(get("model/vp.npy").0, 404, "served though broken off");
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    assert_eq!(fs::metadata(&file).unwrap().len(), 4096);
+    let (code, s) = api.call("POST", &format!("runs/{id}/start"));
+    assert!(code == 409 && error(&s).contains("model/vp.npy"), "{s}");
+    // Sent whole, it is the run's and served.
+    let (code, s) = api.send("PUT", &format!("runs/{id}/files/model/vp.npy"), "whole");
+    assert_eq!(code, 200, "{s}");
+    assert!(!needs("model/vp.npy") && needs("model/vs.npy"));
+    assert_eq!(get("model/vp.npy"), (200, b"whole".to_vec()));
+    drop(server);
+    fs::remove_dir_all(dir).unwrap();
+}
+
 /// Waits for `dir` to be removed: a run forgotten is taken off the list first.
 fn removed(dir: &Path) {
     let deadline = Instant::now() + Duration::from_secs(5);

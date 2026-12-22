@@ -1221,9 +1221,17 @@ fn route(
         (Get, ["api", "runs", id, "files", rest @ ..]) => {
             let run = find(server, id)?;
             let name = rest.join("/");
-            let kind = run.shared().status.kind;
+            let (kind, awaited) = {
+                let sh = run.shared();
+                (sh.status.kind, sh.status.needs.contains(&name))
+            };
             if !kind.uploads(&run.config()?).contains(&name) {
                 return Err(not_found("such file"));
+            }
+            // What lies at its path until an upload has ended well is part of one, still on
+            // its way or broken off.
+            if awaited {
+                return Err(not_found("such file yet"));
             }
             let path = inside(&run.dir, &name)?;
             let file = File::open(&path).map_err(|_| not_found("such file yet"))?;
@@ -1833,8 +1841,18 @@ fn upload(run: &Run, name: &str, request: &mut Request) -> Result<Status, Error>
     // The body comes with no lock held, however slowly (a laptop's lid shut, a tunnel hung):
     // DELETE and forget wait for no client. A run deleted meanwhile takes the file with its
     // directory, and the rest of the body goes into the file removed.
-    io::copy(request.as_reader(), &mut file)
+    let came = io::copy(request.as_reader(), &mut file)
         .map_err(|e| Error(400, format!("receiving {name}: {e}")))?;
+    // A connection lost on the way ends the body with no error: the length it declared tells
+    // a part from the whole, which the run would otherwise take for its file.
+    if let Some(declared) = request.body_length()
+        && came != declared as u64
+    {
+        return Err(Error(
+            400,
+            format!("receiving {name}: {came} of {declared} bytes came"),
+        ));
+    }
     let mut sh = run.shared();
     if run.deleted.load(Ordering::SeqCst) {
         return Err(not_found("such run"));
