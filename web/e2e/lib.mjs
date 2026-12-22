@@ -248,7 +248,7 @@ export async function applyConfig(page, toml) {
 }
 
 /// Sets up the explosion example (loaded already) on a grid of 241 × 241 × 81 nodes: its run
-/// fits the browser (459 MiB), its inversion doesn't (4.70 GiB of the 3.88 a browser gives).
+/// fits the browser (459 MiB), its inversion doesn't (4.75 GiB of the 3.88 a browser gives).
 export async function applyTooLarge(page) {
   const toml = await page.inputValue("#editor");
   const larger = toml.replace("points = [101, 101, 67]", "points = [241, 241, 81]");

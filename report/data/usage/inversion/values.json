@@ -68,7 +68,7 @@
   "final_misfit": 5.40255e-06,
   "final_percent": 4.59814,
   "first_percent": 37.3723,
-  "inversion_memory_mib": 1722.28,
+  "inversion_memory_mib": 1725.9,
   "misfit": "l2",
   "lbfgs_memory": 5
 }

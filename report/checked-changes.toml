@@ -289,3 +289,47 @@ byte, with three values more (born_for_q, born_transpose_for_q, hessian_for_q). 
 test suite passed (559 tests), its device tests comparing the Born run and the Hessian's \
 products with a change of Q on the kernels with the CPU's, bit for bit, on the host's \
 compiler and through PoCL's OpenCL. No card has run this code."""
+
+[[change]]
+path = "src"
+before = "fdb709f3c6e0ce19fc5d255c0ecf17b504ed8924"
+after = "e06cc81f1065e927a462843b040d41fa8bf92b00"
+commit = "3d0a33c23a7028d5bb111c04f73236bd5ff9d7b4"
+what = """A pass over the solver for speed, latent faults and repetition. A row's derivative is \
+one pass over the row, its terms added in the order they were (src/fd.rs): a unit test \
+holds the pass to a pass for each term bit for bit at orders 2 to 16. Where L-BFGS scaled \
+a step, a search's first trial is made as the iteration's gradient run (src/inversion.rs): \
+the same misfits, steps and models from fewer forward runs, with 9 bytes an unknown more \
+held at the peak, which the plan counts (src/memory.rs). The run server's file is split \
+into modules (src/server.rs, src/server/), and a step's nine velocity derivatives, the \
+memory plan's sums, the inversion's sums over the shots and a misfit's set-up are each \
+said once (src/solver.rs, src/memory.rs, src/inversion.rs, src/misfit.rs). Faults fixed \
+on paths no experiment \
+takes: the Hessian's probes on a card with reconstruct = true written (src/inversion.rs, \
+src/shots.rs), a plan of model files of different shapes (src/model.rs), a .npy file that \
+is not exactly its values or whose header claims more than the file holds (src/npy.rs), \
+counts of slabs no grid has room for (src/slabs.rs), and in the run server uploads cut \
+short, a run's id, and numbers and plus signs in a request. An option, off by default, \
+flushes subnormal numbers on an x86-64 CPU (src/simd.rs, src/main.rs, src/cli.rs, \
+src/simulation.rs); a run's record names it only where it is set. A plan's JSON gains \
+memory.invert.guessed_steps. The times and speeds the experiments recorded were measured \
+before this and none was measured again: on a CPU a step now takes 2% less time at order \
+4, 4 to 5% less at order 8 and 10 to 12% less at orders 12 and 16, and an inversion makes \
+up to a sixth fewer forward runs."""
+checked = """On 22 Dec 2026 in the cloud container, the fourteen quick experiments that run the \
+solver (attenuation/full-space, attenuation/plane-waves, benchmarks/loh1-limit, \
+large/memory, numerics/stencils, reproducibility/determinism, theory/contributions, \
+theory/wavefields, usage/explosion, usage/plane, verification/energy, \
+verification/full-space, verification/line-sources, verification/stability) were run with \
+src at e06cc81f: every file was the committed one byte for byte apart from provenance.json \
+and the line of usage/explosion/memory.txt that gives the machine's free memory. \
+usage/inversion, the one experiment that records what moved, was rerun at 3d0a33c \
+(8b32b55): the memory its inversion held is 1725.90 MiB where it was 1722.28, 9 bytes for \
+each of its 422,730 unknowns, and its misfits, profile, pictures and printed lines are \
+the committed ones byte for byte, which gauss made on 8 Dec. With main's build (e961faa) \
+and this one, 159 runs, plans, gradients and inversions of the command line over the \
+examples and the tests' fixtures wrote 1,494 files: 45 differ, each a plan's output or \
+an inversion's record or log (its memory, its count of forward runs, the plan's new \
+count), and no trace, snapshot, gradient or model is among them. The physics tests print \
+main's lines. The whole test suite passed (597 tests), its device tests on the host's \
+compiler. No card has run this code."""

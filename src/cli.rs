@@ -19,6 +19,14 @@ pub struct Cli {
     /// Worker threads; by default one per core.
     #[arg(long, global = true)]
     pub threads: Option<usize>,
+    /// Have the CPU take subnormal numbers as zero (an x86-64 CPU under Linux only). Ahead
+    /// of every first arrival a wave's numerical precursors pass through these numbers,
+    /// below 1.2e-38, and Intel's CPUs are some hundred times slower on each. A run, a
+    /// gradient or an inversion on the CPU then takes up to a third less time, and its
+    /// results are close to the default's, no longer the same bit for bit. Not with --gpu,
+    /// --remote or workers.
+    #[arg(long, global = true)]
+    pub flush_subnormals: bool,
 }
 
 #[derive(Subcommand)]
