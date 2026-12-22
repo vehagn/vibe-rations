@@ -170,8 +170,9 @@ solver…". Check:
   while the gradient isn't divided by it, `[inversion.scale]` gone once every factor is 1
   again, and what a run refuses said in the memory line; Gradient, then
   Invert, on the explosion example with the default true model (a sphere): the stage line counts shots, the start and iterations, the history table and the
-  misfit chart fill in, and the inversion panel draws the update, the true update, the model
-  and −gradient for vp, vs, ρ on any plane (a 2D grid's x–z plane alone, with no position
+  misfit chart fill in (beside the inversion's picture from 1200 px across, under it
+  narrower), and the inversion panel, first among the pictures while the FWI tab is open,
+  draws the update, the true update, the model and −gradient for vp, vs, ρ on any plane (a 2D grid's x–z plane alone, with no position
   along y), with a scale like the section's (the map's bar, `ticks(clip, "linear")`, what red
   means; a model's viridis from its least to its largest value); Stop waits for the unit in
   progress;
@@ -334,8 +335,11 @@ just web-e2e       # those, then the page in headless Chromium (about 1.5 min)
   height beside the sidebar, 65% on a phone, and the header's name and subtitle share a line
   there); at 1280 × 900 and 1920 × 1080, scrolled down to a sphere's fields, the section
   still wholly in the window, and scrolling with the page once the pictures are taller than
-  it; a 400 px sidebar from 1600 px across; a sphere's numbers, there and on a phone, in two
-  rows of four cells, each named and at least 56 px wide.
+  it; a 440 px sidebar with the Settings tab open from 1100 px across; a sphere's numbers,
+  there and on a phone, in two rows of four cells, each named and at least 56 px wide; and on
+  a screen 1200 px across or more the whole of "Look for" under the picture, the sidebar's
+  copy aside, so that on a 1280 × 800 laptop the Settings tab's first group starts on the
+  first screen.
 - `web/e2e/views.test.mjs` checks what the page draws from the solver's values (opened with
   `?debug`): at a device pixel ratio of 2 `#section` is `round(clientWidth × 2)` pixels wide,
   drawn by WebGL2, with at least 5 ticks on its scale; the gain and the colour scheme change
@@ -486,7 +490,8 @@ just web-e2e       # those, then the page in headless Chromium (about 1.5 min)
   its first snapshot looks (`readSettings(text).snapshots`; the xz plane through the source
   without one, the plane chosen kept on Apply), a table edit keeping the focus, Settings fields focused under the block
   kept in view, a parse error on a phone (a few lines, no wider than the window), the
-  misfit chart after the window narrows (an inversion of `tiny.toml`), and no pictures
+  misfit chart after the window narrows (an inversion of `tiny.toml`; it moves from beside
+  the picture to under it, wider), and no pictures
   while the page is hidden or for a gather without its panel, and the status lines' roles,
   each status written once, and a still pulse with reduced motion, and the tabs taking the
   arrow keys, Home and End (round from either end; Tab stops at the one shown).
@@ -1114,7 +1119,7 @@ util.js's `writeText` only when their text changes; the status dot's pulse stops
   as good as nothing imported. A profile of its own, not the chosen machine's speed
   changed: a built-in profile's name and source cite the runs its figures came from, and
   a file names no machine. On a wide screen the sidebar widens to 440 px while the tab is
-  open.
+  open, as it does for the Settings and FWI tabs.
 - **The commands** (`commands(input)` in config.js; `settings::commands`): steps `{group,
   what, command, warning?, script}` grouped prepare, plan, run, follow, fetch, for a mode
   (run, shots, gradient by strategy, invert with `cpu`) and a target (here, mac,
@@ -1203,9 +1208,13 @@ util.js's `writeText` only when their text changes; the status dot's pulse stops
   (whose speeds set the time step) gets its memory from the memory line once set up, the first
   one too (its text is the list's from `loadExample` on, so the estimate that comes before
   the list is sized is kept as its `peak`). Under
-  the description (`describe`: the first paragraph), `#example-look` shows the example's
-  `# Look for:` paragraph, and on a phone `#section-look` its first clause under the section,
-  on the first screen. The section's title says what it shows in words (`sectionTitle`:
+  the description (`describe`: the first paragraph), `#section-look` shows the example's
+  `# Look for:` paragraph under the section: whole where the gather is beside the section
+  (from 1200 px across), and on a phone its first clause alone (`#section-look-rest`
+  hidden), on the first screen. `#example-look` has the whole in the sidebar on a phone,
+  under the pictures, and from 861 to 1199 px, where the gather is under the section and
+  the whole under the picture would push it off the first screen; from 1200 it steps aside,
+  as there it filled the first screen and pushed the tabs below a laptop's fold. The section's title says what it shows in words (`sectionTitle`:
   "Explosion 2D · vertical velocity (vz) on the x–z plane", the example's name only while its
   text is unedited) and `#section-time` the time of the picture on the screen, the replay's
   too. The FWI tab offers `#fwi-load-example` (the sphere-inversion
@@ -1247,7 +1256,7 @@ util.js's `writeText` only when their text changes; the status dot's pulse stops
   configuration's text or the commands, `view.rs` and `image.rs` for pictures. The
   JavaScript only wires.
 - **Layout beside the controls:** the sidebar (320 px, 400 from 1600 px across, 440 with the
-  Plan tab open from 1100) is a column three times a laptop's window, so from 861 px across
+  Settings, FWI or Plan tab open from 1100) is a column three times a laptop's window, so from 861 px across
   the pictures stay in view as it scrolls (`.views.stays`, position sticky), set by app.js's
   `keepViews` while `#views` fits in the window; taller, they scroll, or their foot would
   only show at the page's end. **A sphere's row is a card where it can't fit**: the model's

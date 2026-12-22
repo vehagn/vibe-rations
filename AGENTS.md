@@ -387,6 +387,38 @@ vendor/tiny_http/  the server's HTTP library, its pool's lost wake-ups fixed and
 Decisions and lessons, newest first. Add to them when you learn something the code
 doesn't show.
 
+- **The page's look, refreshed** (2026-12-22, Vegard's "the frontend needs a refresher";
+  the `web-app` skill, "Layout beside the controls"). The page had grown a feature at a
+  time, and looking at every tab at 1280 × 800, 1440 × 900 and a 412 px phone, light and
+  dark, found: (1) **on a laptop the tabs opened below the fold**, the example's
+  description and its "Look for" box filling the sidebar's first screen (the Settings tab
+  at 563 px, its first group ending at 837 of 800). From 1200 px across, where the gather
+  is beside the section, "Look for" is now under the picture it is about, whole
+  (`#section-look`, `#section-look-rest`), and the sidebar's copy steps aside: the tabs at
+  399 px, Grid ending at 633. Between 861 and 1199 px the gather is under the section and
+  the whole would push it off the first screen (7% of it shown at 1100 × 800, where the test
+  asks 30%), so there the sidebar keeps it, as on a phone. (2) **The Settings and FWI tabs
+  take 440 px from 1100 px across**, as the Plan tab already did, beside a window of
+  nothing under the pictures: a grid field 131 px wide where it was 84, the editor 410
+  where it was 290; the Run tab keeps 320 (400 from 1600), so the pictures stay large
+  while watching. (3) **On the FWI tab the inversion's pictures come first** (CSS `order`
+  and grid rows under `:has(#tab-fwi[aria-selected="true"])`), above a section of the
+  starting model, and from 1200 px its misfit chart sits beside its model, 240 px tall,
+  rather than 200 px across the whole width under it. (4) **The switches are in the page's
+  font**: monospace was kept for symbols (vx, xz) and `.words` for words, but the Picture,
+  Show and gather switches were words in monospace, and "Slices + |v|" wrapped onto two
+  lines in a laptop's sidebar. Checks' labels likewise. (5) **Fields, selects, buttons and
+  switches are 32 px tall** with a mouse (they were 28–34), and under a finger what the
+  coarse pointer's rules give, as before. (6) **The Settings tab's groups are headed and ruled off**, not boxes inside the
+  tab's box: the legend floats, so the rule runs whole above it, and the fields gain the
+  22 px the fieldset's border and padding took. (7) The favicon's wave beside the name. (8)
+  **A narrow axis keeps two ticks at least** (plot.js's `ticks`): the gather at 290 px had
+  "0" alone under its offsets, the step of 500 m for −420 to 420 leaving one; it takes the
+  next shorter step. 342 of 343 page tests passed before and after (one skipped), in Inter
+  and in CI's DejaVu Sans; four changed on purpose (the "Look for" place, the sidebar's
+  440 px, the misfit chart moving from beside the model to under it as the window narrows,
+  which made it wider, not narrower).
+
 - **The FWI tab offers every misfit a run takes** (M7, after main's misfits against cycle
   skipping, 2026-12-18; the `web-app` skill, "FWI"). Main added `envelope`, `wasserstein`
   and `awi` to `MisfitKind` (the note "Misfits against cycle skipping"), and the long-offset
