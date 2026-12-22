@@ -1276,7 +1276,7 @@ fn route(
             run.pictured();
             let mut st = run.state();
             let view = live(&mut st)?;
-            let index: usize = number(query, "index", 0.0)? as usize;
+            let index = whole(query, "index", 0)?;
             let field = query.get("field").map_or("vz", String::as_str);
             let plane = query.get("plane").map_or("xz", String::as_str);
             if raw(query)? {
@@ -1304,7 +1304,7 @@ fn route(
             let run = find(server, id)?;
             let mut st = run.state();
             let view = live(&mut st)?;
-            let index: usize = number(query, "index", 0.0)? as usize;
+            let index = whole(query, "index", 0)?;
             let plane = query.get("plane").map_or("xz", String::as_str);
             let u = view.underlay(plane, index)?;
             let mut body = f32_bytes(&u.shade);
@@ -1325,8 +1325,7 @@ fn route(
             run.pictured();
             let mut st = run.state();
             let view = live(&mut st)?;
-            let blocks = number(query, "blocks", VOLUME_BLOCKS as f64)?;
-            let v = view.volume(blocks as usize)?;
+            let v = view.volume(whole(query, "blocks", VOLUME_BLOCKS)?)?;
             Ok(Reply::Bytes(
                 "application/octet-stream",
                 v.values,
@@ -1351,7 +1350,7 @@ fn route(
                 query.get("parameter").map_or("vs", String::as_str),
                 query.get("show").map_or("model", String::as_str),
                 query.get("plane").map_or("xz", String::as_str),
-                number(query, "index", 0.0)? as usize,
+                whole(query, "index", 0)?,
                 number(query, "gain", 1.0)? as f32,
                 map(query)?,
             )?;
@@ -1373,7 +1372,7 @@ fn route(
             if raw(query)? {
                 let (receivers, samples, recorded, traces) = view.traces(component)?;
                 // From sample `from` on, of each trace: what a client following the run lacks.
-                let from = (number(query, "from", 0.0)? as usize).min(recorded);
+                let from = whole(query, "from", 0)?.min(recorded);
                 let values: Vec<f32> = traces
                     .chunks(samples.max(1))
                     .flat_map(|t| &t[from..recorded])
@@ -1390,7 +1389,7 @@ fn route(
                     ],
                 ));
             }
-            let rows = number(query, "rows", 600.0)? as usize;
+            let rows = whole(query, "rows", 600)?;
             Ok(Reply::Bytes(
                 "image/png",
                 view.gather(component, rows, map(query)?)?.png()?,
@@ -1724,6 +1723,17 @@ fn number(query: &BTreeMap<String, String>, key: &str, default: f64) -> Result<f
         Some(v) => v
             .parse()
             .map_err(|_| Error(400, format!("{key} must be a number"))),
+    }
+}
+
+/// A query's count or index, a whole number from 0: `-1`, `1.7` and `nan` are refused, where
+/// they were once read as 0, 1 and 0 and drew another plane than was asked for.
+fn whole(query: &BTreeMap<String, String>, key: &str, default: usize) -> Result<usize, Error> {
+    match query.get(key) {
+        None => Ok(default),
+        Some(v) => v
+            .parse()
+            .map_err(|_| Error(400, format!("{key} must be a whole number, 0 or more"))),
     }
 }
 

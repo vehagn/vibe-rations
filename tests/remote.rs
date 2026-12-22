@@ -1767,6 +1767,37 @@ fn a_file_is_the_runs_once_its_upload_has_ended_well() {
     fs::remove_dir_all(dir).unwrap();
 }
 
+/// A plane's index, a gather's rows and first sample and a volume's blocks are whole numbers
+/// from 0, and anything else is refused in words: `-1`, `1.5` and `nan` were read as 0, 1 and
+/// 0, and drew another plane than the one asked for.
+#[test]
+fn counts_and_indices_must_be_whole_numbers() {
+    let dir = scratch("whole");
+    let server = Server::start(&dir.join("data"), None);
+    let api = Api::new(&server);
+    let id = api.create("run.toml", CONFIG);
+    api.post(&id, "start?paused=true");
+    for (path, key) in [
+        ("section?field=vz&plane=xz", "index"),
+        ("underlay?plane=xz", "index"),
+        ("gather?component=vz", "rows"),
+        ("gather?component=vz&format=f32", "from"),
+        ("volume?", "blocks"),
+    ] {
+        for bad in ["-1", "1.5", "nan", "1e2", "", "+3"] {
+            let (code, answer) = api.call("GET", &format!("runs/{id}/{path}&{key}={bad}"));
+            assert_eq!(code, 400, "{path} with {key}={bad:?}: {answer}");
+            let wanted = format!("{key} must be a whole number");
+            assert!(error(&answer).contains(&wanted), "{answer}");
+        }
+        let url = format!("{}/api/runs/{id}/{path}&{key}=3", server.url);
+        let good = api.agent.get(&url).call().unwrap();
+        assert_eq!(good.status().as_u16(), 200, "{path} with {key}=3");
+    }
+    drop(server);
+    fs::remove_dir_all(dir).unwrap();
+}
+
 /// Waits for `dir` to be removed: a run forgotten is taken off the list first.
 fn removed(dir: &Path) {
     let deadline = Instant::now() + Duration::from_secs(5);
