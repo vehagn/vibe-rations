@@ -381,14 +381,22 @@ export function aspectOf(h, v) {
   return Number.isNaN(ratio) ? 1 : Math.min(20, Math.max(1 / 20, ratio));
 }
 
-/// About `count` round numbers between `lo` and `hi`.
+/// About `count` round numbers between `lo` and `hi`, two at least where they differ.
 export function ticks(lo, hi, count) {
   const span = hi - lo;
   if (!(span > 0)) return [lo];
   const raw = span / Math.min(count, 8);
   const mag = 10 ** Math.floor(Math.log10(raw));
-  const step = [1, 2, 5, 10].map((m) => m * mag).find((s) => s >= raw);
-  const out = [];
-  for (let t = Math.ceil(lo / step) * step; t <= hi + step * 1e-9; t += step) out.push(+t.toPrecision(12));
+  const steps = [0.5, 1, 2, 5, 10].map((m) => m * mag);
+  const along = (step) => {
+    const out = [];
+    for (let t = Math.ceil(lo / step) * step; t <= hi + step * 1e-9; t += step) out.push(+t.toPrecision(12));
+    return out;
+  };
+  let i = steps.findIndex((s) => s >= raw);
+  let out = along(steps[i]);
+  // A step about as long as the span can leave one tick, which says nothing of the scale (a
+  // narrow gather's offsets, -420 to 420 m, had 0 alone): the next shorter step.
+  while (out.length < 2 && i > 0) out = along(steps[--i]);
   return out;
 }
