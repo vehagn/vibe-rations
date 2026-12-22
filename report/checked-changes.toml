@@ -289,3 +289,35 @@ byte, with three values more (born_for_q, born_transpose_for_q, hessian_for_q). 
 test suite passed (559 tests), its device tests comparing the Born run and the Hessian's \
 products with a change of Q on the kernels with the CPU's, bit for bit, on the host's \
 compiler and through PoCL's OpenCL. No card has run this code."""
+
+[[change]]
+path = "src"
+before = "fdb709f3c6e0ce19fc5d255c0ecf17b504ed8924"
+after = "8e7f24f77b931f8b7d569182aabbf9d32f2485a2"
+commit = "a0253dbd1f2d7f524d768e6eac8603977c79df51"
+what = """PR 57: ocean-bottom receiver gathers turned into shots by reciprocity (`vibe-rations \
+gathers`: src/gathers.rs, SEG-Y in src/segy.rs, the command in src/main.rs and src/cli.rs, \
+src/maths.rs's exports), and `extrude` reading Seismic Unix files, averaging Qp and Qs, and \
+giving a hard seabed's nodes the rock's averages where the mixed ones would be unphysical \
+(src/section.rs, whose SEG-Y reading now goes through src/segy.rs). Nothing that a run, a \
+gradient, a Hessian product or an inversion computes changed; Marmousi2's model files come \
+out as they did."""
+checked = """On 22 Dec 2026 in the cloud container, the fourteen quick experiments that run the \
+solver (attenuation/full-space, attenuation/plane-waves, benchmarks/loh1-limit, \
+large/memory, numerics/stencils, reproducibility/determinism, theory/contributions, \
+theory/wavefields, usage/explosion, usage/plane, verification/energy, \
+verification/full-space, verification/line-sources, verification/stability) were run with \
+src at 8e7f24f7 (2e29274): every file was the committed one byte for byte apart from \
+provenance.json and the line of usage/explosion/memory.txt that gives the machine's free \
+memory. verification/identities was rerun there too: every file the committed one byte for \
+byte apart from provenance.json, the physics suite passing with the new test among it."""
+
+[[change]]
+path = "tests/physics.rs"
+before = "97a45c42e6a8d69ad4d6e56135c784e430159366"
+after = "4792fa2f2b5f110a49a4f017958d3d00e07a9175"
+commit = "290bd6b488410a30c88ca566c638c5677decb3a3"
+what = """PR 57: one test more, receiver_gathers_become_the_reciprocal_runs_shots, which writes \
+nothing for the report. The other tests are as they were."""
+checked = """verification/identities, the one experiment that depends on it, was rerun on 22 Dec \
+2026 at 2e29274: every file the committed one byte for byte apart from provenance.json."""
