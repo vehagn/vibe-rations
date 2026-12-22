@@ -145,7 +145,12 @@ src/
                  /api/plan: TOML, or a form with model files); the machine (GET /api/info);
                  that it is a run server (GET /mode.json, whatever the page's files hold);
                  server/guard.rs the requests it answers: addressed to a name it is reached
-                 by (Host), and changes from its own page or none (Origin)
+                 by (Host), and changes from its own page or none (Origin); server/http.rs
+                 what it answers with and how that is sent, a request's target and query
+                 read; server/status.rs a run as its clients see it (Status, Kind, Phase)
+                 and when one nobody asks about is forgotten; server/form.rs a plan's body
+                 read, text or a form; server/pictures.rs a run's sections, model, volume
+                 and traces as pictures or values
   machine.rs     what the machine is, for a run server's clients: its CPU, cores, threads,
                  memory and kernels (Machine), its GPUs as CUDA and OpenCL list them
                  (GpuSearch: each driver asked once, in a process of its own, `vibe-rations
@@ -2408,7 +2413,7 @@ doesn't show.
   allowed (answers get pasted). It is no authentication: anything that isn't a browser and
   reaches the port does what it likes. A proxy serving the page over https would need its
   origin accepted besides, and authentication, before `--allow-host` is enough. **A run's
-  files and outputs come back as data** (fixed 2026-12-11, `Reply::Data`): bytes (a TOML
+  files and outputs come back as data** (fixed 2026-12-11, `Reply::data`): bytes (a TOML
   file as text), `Content-Security-Policy: sandbox`, `Content-Disposition: attachment`. A
   configuration may name a model file anything, and one named `.html` or `.svg` was served
   as a page of the server's own origin, where its script could do all the page does; the

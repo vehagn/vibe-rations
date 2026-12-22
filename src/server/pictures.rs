@@ -1,7 +1,8 @@
 //! What a run's wavefield, model and traces are answered with: pictures as PNGs, or the values
 //! they are drawn from (`format=f32`), which the page colours itself.
 
-use super::{Error, F32, Query, Reply, Run, State, conflict, f32_bytes};
+use super::http::{Error, F32, Query, Reply, conflict, f32_bytes};
+use super::{Run, State};
 use crate::view::{VOLUME_BLOCKS, View};
 
 /// A run's wavefield, while the server holds it.
