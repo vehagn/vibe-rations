@@ -2349,6 +2349,20 @@ fn values_come_as_the_runs_own_floats() {
     assert_eq!(tail, want);
     let (code, ..) = get("section?field=p&plane=xz&index=12&format=rgb");
     assert_eq!(code, 400);
+    // The traces as a file and the configuration the run was made from, as the page asks
+    // for them.
+    let file = |what: &str| {
+        let mut r = agent
+            .get(&format!("{u}/api/runs/{id}/{what}"))
+            .call()
+            .unwrap();
+        (r.status().as_u16(), r.body_mut().read_to_vec().unwrap())
+    };
+    assert_eq!(file("traces/vz.npy"), (200, here.traces_npy("vz").unwrap()));
+    assert_eq!(file("traces/vz"), (200, here.traces_npy("vz").unwrap()));
+    assert_eq!(file("traces/vw.npy").0, 400);
+    assert_eq!(file("config"), (200, CONFIG.as_bytes().to_vec()));
+    assert_eq!(file("configuration").0, 404);
     // |v| in a volume, a byte a block, with its shape and scale.
     let mut r = agent
         .get(&format!("{u}/api/runs/{id}/volume?blocks=1000"))
