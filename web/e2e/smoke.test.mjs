@@ -464,9 +464,11 @@ test("the list of examples gives their sizes, and an example says what to look f
     // The same memory as the memory line, which counts it for the example as it is set up.
     const [, memory] = list["explosion-2d.toml"].match(/ · ([^·]+)$/);
     assert.match(await page.textContent("#memory-total"), new RegExp(`^Memory: ${memory.replace(".", "\\.")} of `));
-    // What to look for, under what it is.
+    // What it is, and what to look for: under the picture on a wide screen, in the sidebar
+    // under what it is on a phone.
     assert.match(await page.textContent("#example-description"), /^An explosion 300 m under a free surface in 2D/);
-    assert.ok(await page.isVisible("#example-look"));
+    assert.ok(await page.isVisible("#section-look"));
+    assert.match(await page.innerText("#section-look"), /the P wave's circle growing from the source; where it meets/);
     assert.match(await page.textContent("#example-look-text"), /^the P wave's circle growing from the source/);
     // A model in files: its memory once it has been set up (where the build has its files).
     if (list["marmousi2-2d.toml"]) {

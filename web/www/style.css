@@ -370,13 +370,31 @@ textarea {
   margin: 0;
 }
 
-/* Under the section on a phone, the first of what to look for. */
+/* What to look for, under the section it is in. Where the gather is beside the section
+   (from 1200 px across) the whole, and the sidebar's copy steps aside, so that the tabs and
+   their first fields come up the sidebar: on a 1280 × 800 laptop the Settings tab opened
+   below the fold. On a phone its first clause alone, under the picture on the first screen,
+   the whole further down in the sidebar. Between the two the gather is under the section,
+   which this would push off the first screen (7% of it at 1100 × 800): the sidebar has it,
+   as before. */
 .look.brief {
   margin-top: 10px;
 }
 
-@media (min-width: 861px) {
+@media (max-width: 1199px) {
+  .look-rest {
+    display: none;
+  }
+}
+
+@media (min-width: 861px) and (max-width: 1199px) {
   .look.brief {
+    display: none;
+  }
+}
+
+@media (min-width: 1200px) {
+  #example-look {
     display: none;
   }
 }
@@ -1950,14 +1968,64 @@ canvas.misfit {
   margin-top: 12px;
 }
 
+/* Where the inversion spans the pictures' width (below), its misfit by iteration goes
+   beside its model rather than across the whole width under it, a chart of a few points
+   200 px tall: the title and the toolbar across both, the model, its scale and its note down
+   the first column. */
+@media (min-width: 1200px) {
+  #inversion-panel {
+    display: grid;
+    grid-template-columns: minmax(0, 3fr) minmax(0, 2fr);
+    column-gap: 20px;
+    align-content: start;
+  }
+
+  #inversion-panel > * {
+    grid-column: 1;
+  }
+
+  #inversion-panel > figcaption,
+  #inversion-panel > .toolbar {
+    grid-column: 1 / -1;
+  }
+
+  #inversion-panel > canvas.misfit {
+    grid-column: 2;
+    grid-row: 3 / span 3;
+    align-self: start;
+    height: 240px;
+    margin-top: 0;
+  }
+}
+
+/* On the FWI tab, the inversion's pictures come first, once there are any, and the run's
+   section and gather under them: the inversion is what that tab's controls change, and on a
+   laptop its picture was below the fold under a section of the starting model. */
+main:has(#tab-fwi[aria-selected="true"]) #inversion-panel {
+  order: -1;
+}
+
+@media (min-width: 1200px) {
+  main:has(#tab-fwi[aria-selected="true"]) #inversion-panel {
+    grid-row: 1;
+  }
+
+  main:has(#tab-fwi[aria-selected="true"]) .views > :first-child,
+  main:has(#tab-fwi[aria-selected="true"]) #gather-panel {
+    grid-row: 2;
+  }
+}
+
 .legend .bar[data-scale="sequential"] {
   background: linear-gradient(to right, #440154, #3a528b, #20908d, #5ec962, #fde725);
 }
 
-/* The Plan tab: wider beside the pictures where the screen has room, since its commands are
-   long and its facts read best a line each. */
+/* The tabs that edit and plan, wider beside the pictures where the screen has room: the
+   Plan tab's commands are long and its facts read best a line each, and the Settings and FWI
+   tabs' forms and editors are long columns of fields that were each squeezed into 320 px
+   beside a window of nothing under the pictures. The Run tab keeps the pictures large. */
 @media (min-width: 1100px) {
-  main:has(.tab-panel[data-panel="plan"]:not([hidden])) {
+  main:has(.tab-panel:is([data-panel="settings"], [data-panel="fwi"], [data-panel="plan"]):not([hidden])) {
     grid-template-columns: 440px minmax(0, 1fr);
   }
 }
