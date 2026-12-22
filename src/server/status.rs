@@ -140,6 +140,12 @@ pub struct Status {
 }
 
 impl Status {
+    /// The run failed, and why.
+    pub(super) fn fail(&mut self, why: impl Into<String>) {
+        self.phase = Phase::Failed;
+        self.error = Some(why.into());
+    }
+
     /// A status as `status.json` holds it, loaded by a server at `now`, with what a server
     /// before `started` and `seen` were kept didn't write. A run finished or running had
     /// started. One paused or interrupted had if it took a step: set up paused and never

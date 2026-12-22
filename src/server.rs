@@ -331,6 +331,20 @@ impl Run {
         self.shared().status()
     }
 
+    /// Whether the run has been deleted. Asked under a lock that [`take_out`] decides under
+    /// (the run's status, or its writes), the answer holds for as long as the lock does.
+    fn gone(&self) -> bool {
+        self.deleted.load(Ordering::SeqCst)
+    }
+
+    /// Nothing, or that there is no such run once it has been deleted ([`Run::gone`]).
+    fn alive(&self) -> Result<(), Error> {
+        match self.gone() {
+            true => Err(not_found("such run")),
+            false => Ok(()),
+        }
+    }
+
     /// Notes that a client asked for a picture of it now, which keeps it watched.
     fn pictured(&self) {
         self.shared().pictured = Some(Instant::now());
@@ -610,7 +624,7 @@ impl Run {
     /// A run that finishes adds its speed to `speeds`, unless other work (`load`) stepped
     /// beside one of its chunks, when its `run.json` says so instead.
     fn step(&self, watched: bool, speeds: &Speeds, load: &Load) -> Turn {
-        if self.deleted.load(Ordering::SeqCst) {
+        if self.gone() {
             return Turn::Idle;
         }
         let headless = {
@@ -632,8 +646,7 @@ impl Run {
         } = &mut *guard;
         let Some(v) = view.as_mut() else {
             let mut sh = self.shared();
-            sh.status.phase = Phase::Failed;
-            sh.status.error = Some("the run lost its wavefield".into());
+            sh.status.fail("the run lost its wavefield");
             self.save(&mut sh);
             return Turn::Idle;
         };
@@ -686,8 +699,7 @@ impl Run {
         };
         match outcome {
             Err(e) => {
-                status.phase = Phase::Failed;
-                status.error = Some(format!("{e:#}"));
+                status.fail(format!("{e:#}"));
                 self.save(&mut sh);
             }
             Ok(true) => {
@@ -714,7 +726,7 @@ impl Run {
     /// whose directory is going. It takes the status's lock held (`sh`), which deleting a run
     /// sets `deleted` under, so no save is under way when its directory goes.
     fn save(&self, sh: &mut Shared) {
-        if self.deleted.load(Ordering::SeqCst) {
+        if self.gone() {
             return;
         }
         if let Ok(text) = serde_json::to_string_pretty(&sh.status) {
@@ -952,9 +964,7 @@ fn file(run: &Run, name: &str) -> Result<Reply, Error> {
 /// Pauses a running run or resumes a paused one, as `action` says (`pause` or `resume`).
 fn switch(server: &Server, run: &Run, action: &str) -> Result<Reply, Error> {
     let mut sh = run.shared();
-    if run.deleted.load(Ordering::SeqCst) {
-        return Err(not_found("such run"));
-    }
+    run.alive()?;
     let (from, to) = match action {
         "pause" => (Phase::Running, Phase::Paused),
         _ => (Phase::Paused, Phase::Running),
@@ -1119,9 +1129,7 @@ fn claim(
 fn upload(run: &Run, name: &str, request: &mut Request) -> Result<Status, Error> {
     {
         let sh = run.shared();
-        if run.deleted.load(Ordering::SeqCst) {
-            return Err(not_found("such run"));
-        }
+        run.alive()?;
         if !sh.status.needs.iter().any(|n| n == name) {
             return Err(conflict(format!("the run doesn't need {name}")));
         }
@@ -1132,9 +1140,7 @@ fn upload(run: &Run, name: &str, request: &mut Request) -> Result<Status, Error>
         // written: a run deleted meanwhile has its directory removed after ([`discard`] takes
         // it), with them, or is seen deleted here, so nothing is left behind.
         let _writes = lock(&run.writes);
-        if run.deleted.load(Ordering::SeqCst) {
-            return Err(not_found("such run"));
-        }
+        run.alive()?;
         if let Some(parent) = path.parent() {
             fs::create_dir_all(parent).map_err(internal)?;
         }
@@ -1156,9 +1162,7 @@ fn upload(run: &Run, name: &str, request: &mut Request) -> Result<Status, Error>
         ));
     }
     let mut sh = run.shared();
-    if run.deleted.load(Ordering::SeqCst) {
-        return Err(not_found("such run"));
-    }
+    run.alive()?;
     sh.status.needs.retain(|n| n != name);
     run.save(&mut sh);
     Ok(sh.status())
@@ -1170,9 +1174,7 @@ fn start(server: &Server, run: &Arc<Run>, paused: bool) -> Result<Status, Error>
     let mut st = run.state();
     {
         let sh = run.shared();
-        if run.deleted.load(Ordering::SeqCst) {
-            return Err(not_found("such run"));
-        }
+        run.alive()?;
         if sh.status.phase != Phase::Created {
             return Err(conflict(format!(
                 "the run has been started already ({})",
@@ -1217,9 +1219,7 @@ fn start(server: &Server, run: &Arc<Run>, paused: bool) -> Result<Status, Error>
     let view = View::new(sim);
     let mut sh = run.shared();
     // Forgotten while it was set up (its page left): the run goes with what it allocated.
-    if run.deleted.load(Ordering::SeqCst) {
-        return Err(not_found("such run"));
-    }
+    run.alive()?;
     sh.status.info = Some(view.info());
     sh.status.total_steps = view.sim.steps;
     st.view = Some(view);
@@ -1263,9 +1263,7 @@ fn start_inversion(
         "components": cfg.receivers.components.iter().map(|c| c.name()).collect::<Vec<_>>(),
     });
     let mut sh = run.shared();
-    if run.deleted.load(Ordering::SeqCst) {
-        return Err(not_found("such run"));
-    }
+    run.alive()?;
     st.pictures = Some(view.pictures.clone());
     sh.status.info = Some(info);
     sh.status.total_steps = view.units();
@@ -1285,7 +1283,7 @@ fn start_inversion(
 fn invert(run: &Run, mut view: InversionView, speeds: &Speeds, load: &Load) {
     loop {
         loop {
-            if run.deleted.load(Ordering::SeqCst) {
+            if run.gone() {
                 return;
             }
             match run.shared().status.phase {
@@ -1307,7 +1305,7 @@ fn invert(run: &Run, mut view: InversionView, speeds: &Speeds, load: &Load) {
         let result = {
             // Not while its directory is removed ([`discard`] takes this), nor after.
             let _writes = lock(&run.writes);
-            if run.deleted.load(Ordering::SeqCst) {
+            if run.gone() {
                 return;
             }
             result.and_then(|more| {
@@ -1329,8 +1327,7 @@ fn invert(run: &Run, mut view: InversionView, speeds: &Speeds, load: &Load) {
         status.inversion = Some(view.status());
         match result {
             Err(e) => {
-                status.phase = Phase::Failed;
-                status.error = Some(format!("{e:#}"));
+                status.fail(format!("{e:#}"));
             }
             Ok(false) => status.phase = Phase::Done,
             Ok(true) => {}
