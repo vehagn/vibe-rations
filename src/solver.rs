@@ -1194,25 +1194,11 @@ impl Solver {
     fn strain_rate_at_as<A: Arithmetic>(&self, v: [&[f32]; 3], p: usize, kz: usize) -> [f32; 6] {
         let g = self.grid;
         let ih = g.h.map(|h| (1.0 / h) as f32);
-        let [_, sy, sz] = g.strides();
-        let st = &self.stencil;
-        let [vx, vy, vz] = v;
+        let surface = self.free_surface && kz == 0;
+        // Rows of one value.
         let mut d = [[0.0f32; 1]; 9];
-        let [d0, d1, d2, d3, d4, d5, d6, d7, d8] = &mut d;
-        st.backward::<A>(d0, vx, p, 1, ih[0]);
-        if !(self.free_surface && kz == 0) {
-            st.backward::<A>(d2, vz, p, sz, ih[2]);
-        }
-        st.forward::<A>(d4, vy, p, 1, ih[0]);
-        st.forward::<A>(d5, vx, p, sz, ih[2]);
-        st.forward::<A>(d6, vz, p, 1, ih[0]);
-        st.forward::<A>(d7, vy, p, sz, ih[2]);
-        // Nothing varies along y on a 2D grid, which has no halo there to read.
-        if g.spans(1) {
-            st.backward::<A>(d1, vy, p, sy, ih[1]);
-            st.forward::<A>(d3, vx, p, sy, ih[1]);
-            st.forward::<A>(d8, vz, p, sy, ih[1]);
-        }
+        let mut rows = d.each_mut().map(|d| &mut d[..]);
+        velocity_derivatives::<A>(&self.stencil, &g, ih, v, &mut rows, p, surface);
         [
             d[0][0],
             d[1][0],
@@ -2629,6 +2615,49 @@ impl Update<3> for VelocityUpdate<'_> {
     }
 }
 
+/// The nine derivatives of the velocities `v` (vx, vy, vz) that change the stresses of a row
+/// of nodes from the padded index `r`, into the scratch rows `d`, each where its stress is:
+/// ∂x vx, ∂y vy and ∂z vz at the nodes (rows 0, 1 and 2), ∂y vx and ∂x vy at σxy's positions
+/// (3 and 4), ∂z vx and ∂x vz at σxz's (5 and 6), ∂z vy and ∂y vz at σyz's (7 and 8). On a
+/// free surface's plane (`surface`) ∂z vz is left at zero: the condition σzz = 0 gives it
+/// there, from the others.
+///
+/// Said once for the stress update, for the strain rates over the grid and for those at one
+/// position, which must stay the same bits.
+#[inline(always)]
+fn velocity_derivatives<A: Arithmetic>(
+    st: &Stencil,
+    g: &Grid,
+    ih: [f32; 3],
+    [vx, vy, vz]: [&[f32]; 3],
+    d: &mut [&mut [f32]; 9],
+    r: usize,
+    surface: bool,
+) {
+    let [_, sy, sz] = g.strides();
+    let [d0, d1, d2, d3, d4, d5, d6, d7, d8] = d;
+    st.backward::<A>(d0, vx, r, 1, ih[0]); // ∂x vx at i
+    if surface {
+        d2.fill(0.0);
+    } else {
+        st.backward::<A>(d2, vz, r, sz, ih[2]); // ∂z vz at k
+    }
+    st.forward::<A>(d4, vy, r, 1, ih[0]); // ∂x vy at i+½
+    st.forward::<A>(d5, vx, r, sz, ih[2]); // ∂z vx at k+½
+    st.forward::<A>(d7, vy, r, sz, ih[2]); // ∂z vy at k+½
+    st.forward::<A>(d6, vz, r, 1, ih[0]); // ∂x vz at i+½
+    if g.spans(1) {
+        st.backward::<A>(d1, vy, r, sy, ih[1]); // ∂y vy at j
+        st.forward::<A>(d3, vx, r, sy, ih[1]); // ∂y vx at j+½
+        st.forward::<A>(d8, vz, r, sy, ih[1]); // ∂y vz at j+½
+    } else {
+        // Nothing varies along y on a 2D grid, which has no halo there to read.
+        for d in [d1, d3, d8] {
+            d.fill(0.0);
+        }
+    }
+}
+
 /// What the stress update reads.
 struct StressUpdate<'a> {
     g: Grid,
@@ -2657,36 +2686,18 @@ impl Update<6> for StressUpdate<'_> {
             sign,
             ih,
             free_surface,
-            v: [vx, vy, vz],
+            v,
             m,
             st,
             cpml: [cx, cy, cz],
         } = self;
         let sign = *sign;
-        let [_, sy, sz] = g.strides();
         let surface = *free_surface && kz == 0;
-        let [d0, d1, d2, d3, d4, d5, d6, d7, d8] = d;
         let r = g.idx(i.start, j, kz);
         let n = i.len();
-        st.backward::<A>(d0, vx, r, 1, ih[0]); // ∂x vx at i
-        if surface {
-            d2.fill(0.0); // ∂z vz: replaced by the condition σzz = 0
-        } else {
-            st.backward::<A>(d2, vz, r, sz, ih[2]); // ∂z vz at k
-        }
-        st.forward::<A>(d4, vy, r, 1, ih[0]); // ∂x vy at i+½
-        st.forward::<A>(d5, vx, r, sz, ih[2]); // ∂z vx at k+½
-        st.forward::<A>(d7, vy, r, sz, ih[2]); // ∂z vy at k+½
-        st.forward::<A>(d6, vz, r, 1, ih[0]); // ∂x vz at i+½
-        if g.spans(1) {
-            st.backward::<A>(d1, vy, r, sy, ih[1]); // ∂y vy at j
-            st.forward::<A>(d3, vx, r, sy, ih[1]); // ∂y vx at j+½
-            st.forward::<A>(d8, vz, r, sy, ih[1]); // ∂y vz at j+½
-        } else {
-            for d in [&mut *d1, &mut *d3, &mut *d8] {
-                d.fill(0.0);
-            }
-        }
+        let mut d = d;
+        velocity_derivatives::<A>(st, g, *ih, *v, &mut d, r, surface);
+        let [d0, d1, d2, d3, d4, d5, d6, d7, d8] = d;
 
         if let Some([p0, p1, p2]) = row.x {
             cx.apply_along::<A>(i.clone(), d0, p0, Stagger::Node);
@@ -2970,33 +2981,15 @@ impl Update<6> for StrainRate<'_> {
             g,
             ih,
             free_surface,
-            v: [vx, vy, vz],
+            v,
             st,
             add,
         } = self;
-        let [_, sy, sz] = g.strides();
-        let [d0, d1, d2, d3, d4, d5, d6, d7, d8] = d;
         let r = g.idx(i.start, j, kz);
         let n = i.len();
-        st.backward::<A>(d0, vx, r, 1, ih[0]);
-        if *free_surface && kz == 0 {
-            d2.fill(0.0);
-        } else {
-            st.backward::<A>(d2, vz, r, sz, ih[2]);
-        }
-        st.forward::<A>(d4, vy, r, 1, ih[0]);
-        st.forward::<A>(d5, vx, r, sz, ih[2]);
-        st.forward::<A>(d6, vz, r, 1, ih[0]);
-        st.forward::<A>(d7, vy, r, sz, ih[2]);
-        if g.spans(1) {
-            st.backward::<A>(d1, vy, r, sy, ih[1]);
-            st.forward::<A>(d3, vx, r, sy, ih[1]);
-            st.forward::<A>(d8, vz, r, sy, ih[1]);
-        } else {
-            for d in [&mut *d1, &mut *d3, &mut *d8] {
-                d.fill(0.0);
-            }
-        }
+        let mut d = d;
+        velocity_derivatives::<A>(st, g, *ih, *v, &mut d, r, *free_surface && kz == 0);
+        let [d0, d1, d2, d3, d4, d5, d6, d7, d8] = d;
         let [exx, eyy, ezz, exy, exz, eyz] = row.out;
         let (exy, exz, eyz) = (&mut exy[..n], &mut exz[..n], &mut eyz[..n]);
         if *add {
