@@ -9195,6 +9195,62 @@ interpolator), `cargo test --release --test cli gathers` (the command). The pair
 the configuration above with an explosion at the airgun recording `vz` and `p` at the OBS,
 then a force down and an explosion at the OBS recording `p` at the airgun.
 
+## 2026-12-22 — GO_3D_OBS: an ocean-bottom line to stand in for field data
+
+**Question.** Until the Japan Trench data come, can GO_3D_OBS [@gorszczyk2021] stand in for
+them, and what does a 2D ocean-bottom line through it cost the solver?
+
+**Method.** Its 2D samples (five inlines 25 km apart of $v_p$, $v_s$, $\rho$, $Q_p$ and $Q_s$,
+Seismic Unix files, 842 MB, their SHA-256 the authors' own) read by `extrude`, which now
+takes Seismic Unix files and the quality factors. The central inline (2001, $y = 50$ km),
+175 km along dip and 30 km deep at 25 m, averaged onto 50 m nodes and kept at 25 m. A line
+the field's way turned round: 29 OBS 6 km apart, as on the Japan Trench line
+[@kakhkhorov2024], each an explosion on the last node of water above the seabed, and 856
+airgun shots 200 m apart, 10 m down (our assumption), as receivers of pressure; a Ricker of
+0.8 Hz (1.6 Hz at 25 m), 60 s, the time error removed, the bottom layer's $\alpha$ at
+5 Hz. Sized with `plan` and `memory --invert`; one OBS, over the trench under 7.9 km of
+water, run for 60 s at 50 m with $Q$ on four cloud cores.
+
+**Results.** *Averaging*: the first 50 m extrusion was refused, a node at the seabed coming
+out at $v_p$ 1581 m/s and $v_s$ 1369 m/s, a negative $\lambda$. The seabed is hard ($v_s/v_p$
+0.43 in the rock under the water): with a third of its cell water, the water's compliance
+lowers the node's P modulus while its S modulus is the rock's alone. 25 of the inline's
+2.1 M nodes are so; they now take the rock's averages alone, and only they, so Marmousi2's
+soft seabed and its files are unchanged. $1/Q$ is averaged with the compliances as weights,
+the loss of the harmonic mean of the complex moduli to first order and the solver's rule at
+an interface. No sample of GO_3D_OBS lets its bulk modulus amplify (the least margin
+$1/Q_p - \frac43 (v_s/v_p)^2/Q_s$ is $1.7 \times 10^{-3}$), but 1537 averaged nodes did,
+the water's $Q$ of 10000 diluting a seabed node's P loss while its S loss is the rock's;
+their $1/Q_p$ is raised to the shear part. At 50 m $v_s$ runs from 474 m/s, $Q_s$ from 11.5;
+at 25 m from 445 m/s and 10.8. *Cost*, 29 shots and 856 receivers, 60 s:
+
+| Grid | Highest frequency | $Q$ | Steps | Cell updates a run | Gradient, CPU | Gradient, GPU | `invert` | `invert --gpu` |
+|---|---|---|---|---|---|---|---|---|
+| 50 m | 2.0 Hz | no | 22,500 | $4.7 \times 10^{10}$ | 2.5 GiB rebuilt | 0.77 GiB rebuilt | 4.9 GiB | 6.9 GiB |
+| 50 m | 2.0 Hz | yes | 22,566 | $4.7 \times 10^{10}$ | 23 GiB | 12 GiB | 25 GiB | 12 GiB |
+| 25 m | 4.0 Hz | no | 45,172 | $3.8 \times 10^{11}$ | 9.2 GiB rebuilt | 2.5 GiB rebuilt | 15 GiB | 37 GiB |
+| 25 m | 4.0 Hz | yes | 45,305 | $3.8 \times 10^{11}$ | 126 GiB | 65 GiB | 133 GiB | 65 GiB |
+
+The gradients' memory is the true model's, the inversions' at 50 m `line.toml`'s smoothed
+start's (a few percent apart). With the time error kept (the earlier sizing's layered
+stand-in) a run took 2.7 times the steps. *The run*: 571 s at 83 Mcell/s; the peak $|v|$ fell from $2.9 \times 10^{-4}$ m/s at
+5 s to $1.4 \times 10^{-5}$ at 58 s, with nothing growing in the layers.
+
+**Decision.** `just go-3d-obs` fetches and converts it (`examples/go_3d_obs/`, the data and
+model files git-ignored: CC BY-NC-SA 4.0); `line-true.toml` makes the stand-in's data,
+`line.toml` inverts them for $v_p$ and $v_s$ with $Q$ held. At 50 m an elastic stand-in
+fits the GTX 1080s (6.9 GiB replayed, 0.77 rebuilt); one with $Q$ fits only gauss's memory,
+on its CPU. Not chosen yet: the start (smoothed over 2 km, $v_s$ under the seabed starts at
+1116 m/s against 474, so the slow sediments' waves will skip cycles), mutes, stages, the
+misfit, and holding the water's $v_p$ below a seabed that isn't flat (`fixed_above` is a
+depth).
+
+**Reproduce.** `just go-3d-obs` (about 3 minutes after the download), then `vibe-rations
+plan` and `vibe-rations memory --invert` on the two configurations; the 25 m rows with
+`points = [7001, 1, 1201]`, `spacing = 25.0`, `pml_width = 40`, 25m/'s files and a 1.6 Hz
+Ricker, the elastic rows without `qp` and `qs`. The run: `line-true.toml` with the OBS at
+123 km alone.
+
 ## Open questions
 
 - **A test that discriminates the misfits.** The slow start (2026-11-21) left the deep model

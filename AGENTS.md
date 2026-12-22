@@ -43,6 +43,7 @@ opens a shell there instead.
 | `just invert <config>` | L-BFGS inversion as the configuration's `[inversion]` says | |
 | `just gathers <manifest> --out <dir>` | Ocean-bottom receiver gathers (SEG-Y) to an inversion's shots by reciprocity, as the manifest says (README, "Ocean-bottom data") | seconds |
 | `just marmousi2` | Fetch Marmousi2 (467 MB, once) and make its model files, for `examples/marmousi2*` | ~2 min |
+| `just go-3d-obs` | Fetch GO_3D_OBS's 2D samples (842 MB, once; CC BY-NC-SA, never committed) and make its central inline's model files, for `examples/go_3d_obs` | ~3 min |
 | `just marmousi2-bench` | Time forward and gradient runs on it at orders 4 and 8, with their memory | ~10 min |
 | `just mac-test <test>` | Build an integration test or a study for macOS into `out/mac/<test>`; run it on the host from the repository (`out/mac/marmousi2_study west_l2 --ignored --exact --nocapture --test-threads 1`). Not `cli`, `examples` or `remote` | ~30 s |
 | `just web` | Build the web app (both WebAssembly variants) into `web/dist` | ~1 min cold |
@@ -140,9 +141,12 @@ src/
   replay.rs      what a gradient run and a Hessian product do forward and back, on the CPU
                  or a GPU: checkpoints, segments replayed, and the order of a step back
                  (`gradient_step`, `product_step`), whose operations each backend supplies
-  section.rs     model files from 2D SEG-Y sections: cell averages, smoothing, extrusion along y
+  section.rs     model files from 2D SEG-Y or Seismic Unix sections: cell averages (Q's by
+                 compliance), smoothing, extrusion along y
   segy.rs        SEG-Y read and written: rev 0 and 1, either byte order, IBM and IEEE floats
-                 and integers, the trace headers a survey needs (positions, scalars, units)
+                 and integers, the trace headers a survey needs (positions, scalars, units);
+                 Seismic Unix files (`read_su`: traces alone, the byte order found by walking
+                 their lengths)
   gathers.rs     ocean-bottom receiver gathers to an inversion's shots by reciprocity
                  (`vibe-rations gathers`): the manifest, the OBS and shots placed on the line
                  (Vincenty's geodesic), the traces resampled to the run's times (a sinc under a
@@ -356,7 +360,9 @@ examples/        annotated configurations; the marmousi2 ones need `just marmous
                  SW4, a second code to run it, from `examples/loh1/sw4.sh`, and Axitra,
                  a second reference, from `examples/loh1/axitra.sh`; loh3 is LOH.1 with
                  attenuation, its reference from `examples/loh3/fetch.sh`, a second one
-                 from Axitra too, and `examples/loh3/compare.py` sets a run beside both
+                 from Axitra too, and `examples/loh3/compare.py` sets a run beside both;
+                 go_3d_obs's need `just go-3d-obs`'s (an ocean-bottom line through
+                 GO_3D_OBS, whose files are CC BY-NC-SA and never committed)
 vendor/tiny_http/  the server's HTTP library, its pool's lost wake-ups fixed and a body left
                  unread drained a few KiB at a time, taken in crates.io's place
                  (`[patch.crates-io]`) and kept out of the workspace; VENDORED.md says where
@@ -425,7 +431,21 @@ doesn't show.
   there; no wavelet from the data (a manifest's `wavelet` is a Ricker or a Gaussian); and
   the observed traces of every shot are held, 10.5 GiB for 75 OBS of 2,500 shots, 60 s at
   4 ms. The section reader (`section::read_segy`) now reads through `segy::parse_fixed`, the
-  binary header's length for every trace, as it did.
+  binary header's length for every trace, as it did. (6) **GO_3D_OBS as the stand-in**
+  (`just go-3d-obs`, `examples/go_3d_obs/`; README, "Ocean-bottom data"): its 2D samples are
+  Seismic Unix files, little-endian, whose speeds and densities are already SI. Its seabed
+  is hard (vs/vp 0.43 under the water), so a 50 m node holding a third of water averaged to
+  vp 1581, vs 1369 m/s, a negative λ: the water's compliance lowers the P modulus while the
+  S modulus is the rock's alone. Such a node (25 on inline 2001 at 50 m) now takes the rock's
+  averages alone, only where the mixed ones are unphysical, so Marmousi2's soft seabed and
+  its files are as they were. `extrude --qp --qs` averages 1/Q with the compliances as
+  weights (the loss of the harmonic mean of the complex moduli to first order, the solver's
+  own rule at an interface); its samples never let the bulk modulus amplify, but the
+  averages did at 1537 nodes of 2.1 M (water's Q of 10000 dilutes the P loss of a seabed node
+  while its S loss is the rock's), whose 1/Qp is raised to their shear part. The line's OBS
+  sit on the last water node above the seabed, so each hydrophone's explosion meets water
+  alone. At 50 m a gradient with Q needs 23 GiB on the CPU and 12 on a card: an elastic
+  stand-in fits the GTX 1080s, one with Q only gauss's memory.
 
 - **The FWI tab offers every misfit a run takes** (M7, after main's misfits against cycle
   skipping, 2026-12-18; the `web-app` skill, "FWI"). Main added `envelope`, `wasserstein`

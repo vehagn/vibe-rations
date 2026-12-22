@@ -392,6 +392,15 @@ marmousi2:
     examples/marmousi2/fetch.sh
     examples/marmousi2/convert.sh
 
+# Fetches GO_3D_OBS's 2D samples (Górszczyk & Operto 2021; five inlines of vp, vs, rho, Qp and
+# Qs as Seismic Unix files, 842 MB, CC BY-NC-SA 4.0: never committed) into data/go_3d_obs
+# unless they are there, checks them, and makes the model files of its central inline that
+# examples/go_3d_obs uses (examples/go_3d_obs/convert.sh lists them)
+[group("simulate")]
+go-3d-obs:
+    examples/go_3d_obs/fetch.sh
+    examples/go_3d_obs/convert.sh
+
 # A Marmousi2 inversion study (after `just marmousi2`; studies/marmousi2_study.rs): `misfit_by_arrival`,
 # `misfit_by_mute`, `l2`, `l2_checkpointed`, `frequency_stages`, `time_shifts_then_l2`,
 # `phase_then_l2`, `stages_with_receivers_side`, `muted_l2`, `muted_stages`,

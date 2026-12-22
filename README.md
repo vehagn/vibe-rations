@@ -1066,9 +1066,13 @@ threads of an M1 Max), `examples/marmousi2-central.toml`, its central 6 km at 25
 and `examples/marmousi2-2d.toml`, the same part in 2D (34 k nodes, a few seconds on the
 command line, about 12 s on the web page, which draws it as it goes).
 
-`extrude` reads a 2D section as SEG-Y (IBM or IEEE floats), averages it over each node's
+`extrude` reads a 2D section as SEG-Y (IBM or IEEE floats) or as Seismic Unix files (`.su`,
+SEG-Y's traces without its file headers, as GO_3D_OBS's), averages it over each node's
 cell (density arithmetically, $\rho v_p^2$ and $\rho v_s^2$ harmonically, the long-wave
-averages across fine layers of Backus 1962; a node is fluid when most of its cell is),
+averages across fine layers of Backus 1962; a node is fluid when most of its cell is, and a
+solid node whose water would leave $v_p$ under $\sqrt{4/3}\,v_s$, as at a hard seabed, takes
+its rock's averages alone), with `--qp` and `--qs` the quality factors too ($1/Q$ averaged
+with the compliances as weights, as the solver averages it at an interface),
 optionally smooths the solid part for a starting model (its speeds, or with `--slowness` its
 slownesses, which keeps a thin slow layer slow), optionally caps Poisson's ratio first
 (`--max-poisson 0.25`, as the published elastic inversions of Marmousi2 did), and writes
@@ -1192,6 +1196,33 @@ log's "Ocean-bottom receiver gathers by reciprocity"). Three things to know:
   where a gather has no trace; the wavelet isn't estimated; and an inversion holds every
   shot's observed traces (`memory --invert` counts them), 10.5 GiB for 75 OBS of 2,500 shots,
   60 s at 4 ms (`[output] record_every` thins them).
+
+**GO_3D_OBS** (Górszczyk & Operto 2021) stands in for field data until there are some: a
+visco-elastic model of a subduction zone, 175 km along dip, 100 km across and 30 km deep at
+25 m, with $v_p$, $v_s$, $\rho$, $Q_p$ and $Q_s$. `just go-3d-obs` fetches its 2D samples
+(five inlines 25 km apart, Seismic Unix files, 842 MB, checked against the authors' SHA-256
+sums) into `data/go_3d_obs/` and makes model files of its central inline in
+`examples/go_3d_obs/` (both git-ignored: the model is licensed CC BY-NC-SA 4.0, so neither
+it nor what is made of it is committed). The whole model is 132 GB a parameter and isn't
+fetched. `examples/go_3d_obs/line-true.toml` is an ocean-bottom line through that inline at
+50 m, the field's way turned round: 29 OBS 6 km apart (the Japan Trench line's spacing,
+Kakhkhorov et al. 2024), each an explosion on the last node of water above the seabed, and
+airgun shots every 200 m, 10 m down, as receivers of pressure; `line.toml` inverts its data
+for $v_p$ and $v_s$ from the rock smoothed over 2 km, $Q$ held. What a 60 s record costs,
+from `vibe-rations plan` and `memory --invert` (29 shots, 856 receivers):
+
+| Grid | Highest frequency | With $Q$ | Cell updates a run | Gradient, CPU | Gradient, GPU | `invert` | `invert --gpu` |
+|---|---|---|---|---|---|---|---|
+| 50 m | 2.0 Hz | no | $4.7 \times 10^{10}$ | 2.5 GiB rebuilt | 0.77 GiB rebuilt | 4.9 GiB | 6.9 GiB |
+| 50 m | 2.0 Hz | yes | $4.7 \times 10^{10}$ | 23 GiB | 12 GiB | 25 GiB | 12 GiB |
+| 25 m | 4.0 Hz | no | $3.8 \times 10^{11}$ | 9.2 GiB rebuilt | 2.5 GiB rebuilt | 15 GiB | 37 GiB |
+| 25 m | 4.0 Hz | yes | $3.8 \times 10^{11}$ | 126 GiB | 65 GiB | 133 GiB | 65 GiB |
+
+The gradients are the true model's, the inversions at 50 m `line.toml`'s from its start.
+The highest frequency is what 4.5 points per wavelength of the 445–474 m/s sediments under
+the seabed allow. A gradient with $Q$ replays checkpoints, since a step in a medium that
+attenuates can't be taken back; `invert --gpu` replays too unless `reconstruct = true`. One
+OBS's 60 s at 50 m with $Q$ takes about 10 minutes on four cloud cores (84 Mcell/s).
 
 ## Numerics
 
