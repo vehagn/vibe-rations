@@ -116,7 +116,8 @@ line times it (the server's: its chunks, not its pauses); a gradient's the whole
 of the planner's range (`speed::gradient_runs`: 4.75 on a CPU, 5.55 on a GPU, ×1.16 rebuilt,
 ×1.25 inside a surface); an inversion counts its runs as they happen (forward runs for
 line-search trials and receivers' runs, gradients for each shot at each stage's start and
-step, and for probes), its time its runs' own, their set-ups included. A profile at the
+step, and for probes; a search's first trial made as the gradient run is that gradient and
+no forward run), its time its runs' own, their set-ups included. A profile at the
 speed recorded puts `estimate_time`'s range for the same run evenly around the time taken:
 for a run or a gradient the planner adds set-up besides, and for an inversion timed by
 inversions' speeds it adds none (`Profile::set_up_in_speed`), as it is in the speed. Adding

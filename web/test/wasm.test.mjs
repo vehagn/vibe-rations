@@ -411,10 +411,12 @@ test("plan gives a run's plan, allocating nothing, in memory::Preview's shape", 
     // An inversion's both ways, with its size.
     const inversion = JSON.parse(wasm.plan(example("sphere-inversion.toml"), files)).memory.invert;
     assert.deepEqual(Object.keys(inversion).sort(), [
-      "checkpoints", "gpu_device", "hessian_probes", "iterations", "receiver_runs", "reconstruct", "reconstructs", "shots", "stages",
-      "unknowns",
+      "checkpoints", "gpu_device", "guessed_steps", "hessian_probes", "iterations", "receiver_runs", "reconstruct", "reconstructs", "shots",
+      "stages", "unknowns",
     ]);
     assert.deepEqual([inversion.shots, inversion.iterations, inversion.stages, inversion.reconstructs], [2, 5, 1, true]);
+    // One stage: its first step is the one guess, tried with a forward run per shot.
+    assert.equal(inversion.guessed_steps, 1);
     // On a card, a shot at a time: as much as one shot's gradient, less than two.
     const shotGradient = JSON.parse(wasm.plan(example("sphere-inversion.toml"), files)).memory.gradient.gpu_device;
     assert.ok(inversion.gpu_device > 0 && inversion.gpu_device < shotGradient, `${inversion.gpu_device} ${shotGradient}`);
@@ -670,6 +672,21 @@ test("plan reads the model files the page holds, and names one it lacks", () => 
     assert.throws(() => wasm.plan(text, fewer), new RegExp(`${names[0]} wasn't given`));
   } finally {
     fewer.free();
+  }
+  // A header that claims to be longer than its file is said to be cut short. A version 2
+  // header says its length in four bytes, and that length added to where the header starts
+  // wrapped round in the page's 32 bits, so the plan read past the file's end and stopped
+  // the solver.
+  const cut = new wasm.ModelFiles();
+  try {
+    const claiming = new Uint8Array(112).fill(0x20);
+    claiming.set([0x93, ...new TextEncoder().encode("NUMPY"), 2, 0, 0xff, 0xff, 0xff, 0xff]);
+    cut.add(names[0], claiming);
+    cut.add(names[1], given[1]);
+    cut.add(names[2], given[2]);
+    assert.throws(() => wasm.plan(text, cut), /truncated header/);
+  } finally {
+    cut.free();
   }
 });
 

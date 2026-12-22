@@ -3240,8 +3240,11 @@ impl Mode {
     }
 }
 
-/// Trial runs of the line search per iteration: L-BFGS took the full step at the first try every
-/// time on Marmousi2's central part (the research log's Marmousi2 entry, "Inversion").
+/// Trials of the line search per iteration: L-BFGS took the full step at the first try every
+/// time on Marmousi2's central part (the research log's Marmousi2 entry, "Inversion"). A
+/// search makes its first trial as its gradient run wherever L-BFGS scales the step by its
+/// pairs (`Inversion::iterate`), so only each stage's first iteration has a trial's forward
+/// runs besides its gradient's.
 const TRIALS: f64 = 1.0;
 /// A GPU run's start: the context 0.13 s, NVRTC 0.13 s and loading the compiled kernels 0.07
 /// s (the research log's "The time step on a GPU").
@@ -3359,6 +3362,20 @@ pub fn estimate_time(
     profile: &Profile,
     watched: bool,
 ) -> Result<TimeEstimate> {
+    estimate(plan, mode, profile, watched, true)
+}
+
+/// [`estimate_time`], with an inversion's searches as they run (`eager`: the first trial of
+/// every iteration but a stage's first is its gradient run), or as they ran until 2026-12-22,
+/// a forward run per shot for every iteration's trial: what the times measured before then
+/// are of.
+fn estimate(
+    plan: &Preview,
+    mode: Mode,
+    profile: &Profile,
+    watched: bool,
+    eager: bool,
+) -> Result<TimeEstimate> {
     ensure!(
         profile.speed[0] > 0.0 && profile.speed[1] >= profile.speed[0],
         "a profile's speeds are [slowest, fastest], above 0, not {:?}",
@@ -3462,13 +3479,14 @@ pub fn estimate_time(
         let (shots, per_round) = (i.shots as f64, per_round as f64);
         let (probes, receivers) = (i.hessian_probes as f64, i.receiver_runs as f64);
         // Each stage starts with a gradient per shot, after its preconditioner's runs (the
-        // probes' on the inversion's own worker); each iteration takes its trials and the next
-        // gradient, per shot.
+        // probes' on the inversion's own worker); each iteration takes a gradient per shot,
+        // and a trial's forward run per shot where the trial isn't that gradient run.
+        let searched = if eager { i.guessed_steps } else { i.iterations };
+        let (iterations, trials) = (i.iterations as f64, TRIALS * searched as f64);
         let stage = per_round * g + probes * shots * g;
-        let iteration = per_round * (TRIALS + g);
         let set_ups = i.stages as f64 * (per_round + probes * shots + receivers)
-            + i.iterations as f64 * per_round * (TRIALS + 1.0);
-        let all = i.stages as f64 * stage + i.iterations as f64 * iteration;
+            + (iterations + trials) * per_round;
+        let all = i.stages as f64 * stage + (iterations * g + trials) * per_round;
         let receivers = i.stages as f64 * receivers;
         // On a card the receivers' runs stay on the CPU.
         if on_card {
@@ -3495,17 +3513,29 @@ pub fn estimate_time(
     }
     if let Some((i, reconstruct, _)) = invert {
         notes.push(format!(
-            "{} starting with a gradient per shot, then {} of {} line-search trial and a \
-             gradient per shot{}",
+            "{} starting with a gradient per shot, then {} of {}{}",
             counted(i.stages, "stage", "stages"),
             counted(i.iterations, "iteration", "iterations"),
-            TRIALS,
+            if eager {
+                "a gradient per shot".to_string()
+            } else {
+                format!("{TRIALS} line-search trial and a gradient per shot")
+            },
             match (reconstruct.unwrap_or(i.reconstructs), on_card) {
                 (true, false) => ", the forward wavefield rebuilt",
                 (true, true) => ", replaying checkpoints on the GPU whatever reconstruct says",
                 _ => "",
             }
         ));
+        if eager && i.iterations > 0 {
+            notes.push(format!(
+                "each line search taken to end at its first trial, which is the iteration's \
+                 gradient run except where the step is a guess, tried with a forward run per \
+                 shot before it: {} (a stage's first, and every one where no steps are \
+                 remembered)",
+                counted(i.guessed_steps, "iteration", "iterations")
+            ));
+        }
         if on_card && i.receiver_runs > 0 {
             notes.push(format!(
                 "the receivers' {} a stage on the CPU beside the GPU",
@@ -5651,9 +5681,11 @@ dir = "out/test"
     }
 
     /// The five iterations of Marmousi2's central part took 40 minutes on the dev container,
-    /// replaying checkpoints (the research log's Marmousi2 entry; README, "Marmousi2"): the
-    /// estimate for that machine and way contains it, and the workstation CPU's, rebuilding as
-    /// the configuration now does, is within a factor of 2 of it.
+    /// replaying checkpoints (the research log's Marmousi2 entry; README, "Marmousi2"), each
+    /// with a forward run per shot for its search's trial, as inversions ran then: the
+    /// estimate for that machine and way, counted so, contains it. As they run now, four of
+    /// the five searches' trials are their gradient runs. The workstation CPU's estimate,
+    /// rebuilding as the configuration now does, is within a factor of 2 of the 40 minutes.
     #[test]
     fn times_the_central_marmousi2_inversion_as_it_took() {
         // Its time step is pinned, so a stand-in model gives the same steps.
@@ -5672,13 +5704,21 @@ dir = "out/test"
             reconstruct: Some(false),
             cpu: false,
         };
-        let t = estimate_time(&p, checkpoints, &profile("devcontainer").unwrap(), false).unwrap();
+        let devcontainer = profile("devcontainer").unwrap();
+        let t = estimate(&p, checkpoints, &devcontainer, false, false).unwrap();
         assert!(t.low <= minutes && minutes <= t.high, "{t:?}");
         // 5 gradients, then 5 iterations of a trial and 5 gradients.
         assert_eq!(
             t.equivalents,
             [5.0 * 4.5 + 5.0 * 5.0 * 5.5, 5.0 * 5.0 + 5.0 * 5.0 * 6.0]
         );
+        // Now: 5 gradients, a trial of 5 forward runs, and 5 iterations of 5 gradients.
+        let now = estimate_time(&p, checkpoints, &devcontainer, false).unwrap();
+        assert_eq!(
+            now.equivalents,
+            [6.0 * 5.0 * 4.5 + 5.0, 6.0 * 5.0 * 5.0 + 5.0]
+        );
+        assert!(now.high < t.high && now.low > 0.8 * t.low, "{now:?} {t:?}");
         let rebuilt = Mode::Invert {
             reconstruct: None,
             cpu: false,
@@ -5703,7 +5743,10 @@ dir = "out/test"
     /// machines"); a gradient alone took 30.3–31.5 s there, and 103.5 s on the workstation CPU
     /// ("The GPU's kernels through OpenCL"). The GPU's estimates contain each, `--cpu` the
     /// quicker by the round it saves; the reconstruct the configuration asks for doesn't
-    /// change them, since a card replays checkpoints.
+    /// change them, since a card replays checkpoints. The inversions' times are of a forward
+    /// run per shot for every iteration's trial, as inversions ran then, and are held against
+    /// estimates counted so; as they run now, every iteration after the first has those
+    /// forward runs less.
     #[test]
     fn times_the_central_marmousi2_inversion_on_a_gpu_as_it_took() {
         let central = |iterations: usize| {
@@ -5723,10 +5766,13 @@ dir = "out/test"
         let invert = |reconstruct, cpu| Mode::Invert { reconstruct, cpu };
         let thirty = central(30);
         assert_eq!(thirty.memory.invert.as_ref().unwrap().iterations, 30);
-        let t = estimate_time(&thirty, invert(Some(false), false), &gpu, false).unwrap();
+        // As they ran when timed, and as they run now.
+        let then = |p: &Preview, mode| estimate(p, mode, &gpu, false, false).unwrap();
+        let now = |p: &Preview, mode| estimate_time(p, mode, &gpu, false).unwrap();
+        let t = then(&thirty, invert(Some(false), false));
         contains(&t, 5631.0);
         assert_eq!(t.speed, gpu.speed);
-        let rebuilt = estimate_time(&thirty, invert(Some(true), false), &gpu, false).unwrap();
+        let rebuilt = then(&thirty, invert(Some(true), false));
         assert_eq!((rebuilt.low, rebuilt.high), (t.low, t.high));
         assert!(
             rebuilt
@@ -5734,10 +5780,16 @@ dir = "out/test"
                 .iter()
                 .any(|n| n.contains("whatever reconstruct says"))
         );
+        // 29 of the 30 searches' trials are their gradient runs now: 5 forward runs less each.
+        let eager = now(&thirty, invert(Some(false), false));
+        for (new, old) in eager.equivalents.iter().zip(t.equivalents) {
+            assert!((old - new - 29.0 * 5.0).abs() < 1e-9, "{eager:?} {t:?}");
+        }
+        assert!(eager.high < t.high && eager.low > 0.8 * t.low, "{eager:?}");
         let three = central(3);
-        let alone = estimate_time(&three, invert(None, false), &gpu, false).unwrap();
+        let alone = then(&three, invert(None, false));
         contains(&alone, 622.8);
-        let beside = estimate_time(&three, invert(None, true), &gpu, false).unwrap();
+        let beside = then(&three, invert(None, true));
         contains(&beside, 491.4);
         // The CPU takes one shot in five, so a round takes four shots' time on the card: the
         // stepping 4/5 of the card's alone; the work the same.
@@ -5831,16 +5883,13 @@ dir = "out/test"
             source: String::new(),
             set_up_in_speed: false,
         };
-        let inverted = estimate_time(
-            &p,
-            Mode::Invert {
-                reconstruct: None,
-                cpu: false,
-            },
-            &cloud,
-            false,
-        )
-        .unwrap();
+        let invert = Mode::Invert {
+            reconstruct: None,
+            cpu: false,
+        };
+        // Timed with a forward run per shot for every iteration's trial, as inversions ran
+        // then.
+        let inverted = estimate(&p, invert, &cloud, false, false).unwrap();
         for took in [10.96, 11.01] {
             assert!(
                 inverted.low <= took && took <= inverted.high,
@@ -5857,19 +5906,62 @@ dir = "out/test"
             "{:?}",
             inverted.notes
         );
+        // As they run now: four of the five trials are their iterations' gradient runs, a
+        // forward run per shot less each.
+        let now = estimate_time(&p, invert, &cloud, false).unwrap();
+        assert!(
+            now.notes.contains(
+                &"1 stage starting with a gradient per shot, then 5 iterations of a gradient \
+                  per shot, the forward wavefield rebuilt"
+                    .to_string()
+            ),
+            "{:?}",
+            now.notes
+        );
+        assert!(
+            now.notes.iter().any(|n| n.contains("its first trial")),
+            "{:?}",
+            now.notes
+        );
+        for (new, old) in now.equivalents.iter().zip(inverted.equivalents) {
+            assert!((old - new - 4.0 * 2.0).abs() < 1e-9, "{now:?} {inverted:?}");
+        }
+        assert!(now.high < inverted.high && now.low < inverted.low);
         let once = start.replace("iterations = 5", "iterations = 1");
         let p1 = planned(&once);
         let note = |p: &Preview| {
-            let invert = Mode::Invert {
-                reconstruct: None,
-                cpu: false,
-            };
             estimate_time(p, invert, &cloud, false)
                 .unwrap()
                 .notes
                 .join("; ")
         };
         assert!(note(&p1).contains("then 1 iteration of"), "{}", note(&p1));
+        // One iteration is a stage's first: its trial is a forward run per shot, as before.
+        assert_eq!(
+            estimate_time(&p1, invert, &cloud, false)
+                .unwrap()
+                .equivalents,
+            estimate(&p1, invert, &cloud, false, false)
+                .unwrap()
+                .equivalents
+        );
+        // With no steps remembered every step is a guess, so every trial is a forward run per
+        // shot still, and the note counts all five; with a stage of none before the five,
+        // one is.
+        let unremembered = start.replace("iterations = 5", "iterations = 5\nmemory = 0");
+        let p0 = planned(&unremembered);
+        assert_eq!(
+            estimate_time(&p0, invert, &cloud, false)
+                .unwrap()
+                .equivalents,
+            inverted.equivalents
+        );
+        assert!(
+            note(&p0).contains("before it: 5 iterations"),
+            "{}",
+            note(&p0)
+        );
+        assert!(note(&p).contains("before it: 1 iteration "), "{}", note(&p));
         // Under a second, as they took.
         let shots = estimate_time(&t, Mode::Shots, &cloud, false).unwrap();
         assert!(shots.high < 1.0, "{shots:?}");
