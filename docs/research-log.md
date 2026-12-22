@@ -9685,6 +9685,21 @@ closest (0.587), though its coupling with density is largest there (0.41), most 
 explosions in water send only P waves down, which convert at the seabed. The cross-talk
 there (0.41) sits between the other two.
 
+*Noise* (`top_20_lbfgs_n10`, `seabed_20_lbfgs_n10`: 10% of each component's rms, white in
+the band, 200 iterations, 50 and 62 minutes). The level is the record's, so what it is next
+to the disk's signal depends on the survey. From the top the noise's energy is 2% of the
+start's misfit (its rms 0.14 of the disk's signal); under water it is 69% (1.5 times the
+signal), as the water's reverberations set each component's rms. From the top the noise
+changes nothing: after 200 iterations $v_p$ 0.675, $v_s$ 0.719 and density's cross-talk
+0.471, as without noise (0.680, 0.715, 0.473), the misfit 4% above the truth's. Under water
+the misfit falls below the truth's at iteration 23, and the model goes on improving well past
+that: $v_p$ is best at iteration 141 (0.704) and $v_s$ at 90 (0.827), then both turn away
+(0.755 and 0.957 at 200) and density's cross-talk reaches 0.69. Stopping where the misfit
+meets the noise (the discrepancy principle) would stop at iteration 23, where $v_p$ and $v_s$
+have barely moved (0.940 and 0.948). Under water, then, when to stop decides the result, and
+the misfit can't say when. Compare surveys at a noise level relative to the target's signal,
+not to the record.
+
 **Decision.** The coupling is the survey's in a given parametrisation, and the
 parametrisation that removes it is the survey's too: report a coupling with the
 parametrisation it is in, and compare surveys in all three. The inversion takes the impedances
@@ -9696,12 +9711,14 @@ cross-talk alone. Still to run, on gauss and noether once the pod's
 Claude Code is signed in again: the other surveys' family blocks (`edges_psf`, `vsp_psf`,
 `crosswell_psf`; the well surveys' about 20 minutes each on a card, every side three and a
 half hours), the posteriors on the free-surface and seabed surveys, the inversions in each
-parametrisation on the other surveys, the noisy runs (`_n3`, `_n10`, `_n30`) and LOH.1 under water.
+parametrisation on the other surveys, the other noisy runs (`_n3`, `_n30`, the edges' and the
+free surface's `_n10`, the posteriors' `_final_n*`) and LOH.1 under water.
 
 **Reproduce:** `just surveys top_psf`, `surface_psf`, `seabed_psf` (blocks in
 `out/surveys/<case>/blocks.json`, each family's under `families`); `just surveys top_20_lbfgs_impedances` and
-`top_20_lbfgs_lame`, `surface_20_lbfgs` and `seabed_20_lbfgs` (`history.jsonl` and models
-beside it); `just surveys surface_ring` and `seabed_ring`, `just loh1-seabed
+`top_20_lbfgs_lame`, `surface_20_lbfgs`, `seabed_20_lbfgs`, `top_20_lbfgs_n10` and
+`seabed_20_lbfgs_n10` (`history.jsonl` and models beside it; a noisy run's first line holds the
+misfit at the truth); `just surveys surface_ring` and `seabed_ring`, `just loh1-seabed
 deep_ring` and `shallow_ring` (`RING_SECONDS=80` for the long one); the absorbing surveys'
 conversions from the report's `blocks.csv` by $C^T B C$ at the start.
 
