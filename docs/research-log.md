@@ -9354,19 +9354,45 @@ parameters couple it most ($\mu\rho$ 0.80, $\lambda\rho$ 0.35). At the truth the
 three are 0.754, −0.219 and 0.527, the free surface's 0.756, −0.301 and 0.419: the 20% disk
 moves the impedances' coupling away from zero, and the order stays.
 
+*L-BFGS in each parametrisation* (`top_20_lbfgs_impedances`, `top_20_lbfgs_lame`: 200
+iterations each on two cloud cores, 50 minutes; the velocities' run is the report's
+`disk-top`), scored within 200 m of the centre in $v_p$, $v_s$ and $\rho$ as the disk study
+scores, and in each family's own two parameters (the misfit as a fraction of the start's):
+
+| Unknowns | misfit | $v_p$ error | $v_s$ error | $\rho$ cross-talk | first's error | second's error |
+|---|---|---|---|---|---|---|
+| $v_p, v_s, \rho$ | $1.5 \times 10^{-3}$ | 0.680 | 0.715 | 0.473 | | |
+| $I_p, I_s, \rho$ | $1.1 \times 10^{-3}$ | 0.780 | 0.795 | 0.382 | 0.655 | 0.625 |
+| $\lambda, \mu, \rho$ | $4.5 \times 10^{-3}$ | 1.236 | 1.066 | 0.956 | 0.914 | 0.902 |
+
+The impedances hold density's cross-talk at about 0.39 from iteration 40 on (0.394, 0.388
+and 0.382 at 50, 100 and 200), where the velocities' grows (0.394, 0.430, 0.473) and the Lamé
+parameters' grows fastest (0.735, 0.837, 0.956). Between velocities and impedances the
+cross-talk ranks as the coupling does. But less wrong density doesn't make better speeds: the
+impedances fit the data better and end further from the true $v_p$ and $v_s$, while their own
+parameters come closest (0.655 and 0.625, cosines 0.76 and 0.78). The data fix the
+impedances; how they split into speed and density is still their weak direction. The Lamé run
+is no test of the coupling: the disk's +20% in $v_p$ and −20% in $v_s$ is +204% in $\lambda$
+and −36% in $\mu$, so its relative unknowns have ten times as far to go in $\lambda$, and its
+$v_p$ never turns towards the truth (cosine −0.04). A disk that changes $\lambda$ and $\mu$ by
+20% would test it.
+
 **Decision.** The coupling is the survey's in a given parametrisation, and the
 parametrisation that removes it is the survey's too: report a coupling with the
 parametrisation it is in, and compare surveys in all three. The inversion takes the impedances
 and the Lamé parameters as unknowns (`[inversion] parameters`, the AGENTS note), and the study
-inverts the disk in each (`_20_lbfgs_impedances`, `_20_lbfgs_lame`), to see whether L-BFGS's
-cross-talk follows the Hessian's coupling. Still to run, on gauss and noether once the pod's
+inverts the disk in each (`_20_lbfgs_impedances`, `_20_lbfgs_lame`): on the top survey the
+impedances' cross-talk is the least, as their coupling is, and their speeds are not the
+better for it. Judge a parametrisation by the speeds and density it recovers, not by its
+cross-talk alone. Still to run, on gauss and noether once the pod's
 Claude Code is signed in again: the other surveys' family blocks (`edges_psf`, `vsp_psf`,
 `crosswell_psf`; the well surveys' about 20 minutes each on a card, every side three and a
 half hours), L-BFGS and the posteriors on the free-surface and seabed surveys, the inversions in each
-parametrisation, the noisy runs (`_n3`, `_n10`, `_n30`) and LOH.1 under water.
+parametrisation on the other surveys, the noisy runs (`_n3`, `_n10`, `_n30`) and LOH.1 under water.
 
 **Reproduce:** `just surveys top_psf`, `surface_psf`, `seabed_psf` (blocks in
-`out/surveys/<case>/blocks.json`, each family's under `families`); `just surveys surface_ring` and `seabed_ring`, `just loh1-seabed
+`out/surveys/<case>/blocks.json`, each family's under `families`); `just surveys top_20_lbfgs_impedances` and
+`top_20_lbfgs_lame` (`history.jsonl` and models beside it); `just surveys surface_ring` and `seabed_ring`, `just loh1-seabed
 deep_ring` and `shallow_ring` (`RING_SECONDS=80` for the long one); the absorbing surveys'
 conversions from the report's `blocks.csv` by $C^T B C$ at the start.
 
