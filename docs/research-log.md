@@ -9282,6 +9282,86 @@ and `vr_head = { …, path = "<the new one>" }` (give one checkout another `vers
 and the repository's release profile (`lto = "thin"`, `codegen-units = 1`); in its `main.rs`
 a `Simulation` of each from the same configuration, stepped as described above.
 
+## 2026-12-22 — The disk under a free surface and under water, and its coupling in three parametrisations
+
+**Question.** Paper 2 asks what decides how an elastic inversion couples its parameters and
+what error bars it can claim: the target, the survey or the parameters it is described by.
+On the disk the $v_s$–$\rho$ coupling of the Gauss–Newton Hessian was 0.59 from every side,
+0.84 from the top, 0.58 for the VSP and 0.09 for the crosswell (the transmission entry). Every
+one of those surveys had absorbing boundaries, where marine data have a free surface and
+water; and every one was in $v_p$, $v_s$ and $\rho$. How much of the coupling is the
+parametrisation's: in the impedances $(I_p, I_s, \rho)$ or the Lamé parameters
+$(\lambda, \mu, \rho)$, does density come apart?
+
+**Method.** Three pieces of code, then the disk's blocks again.
+(1) *Surveys* (`studies/hessian_study/surveys.rs`, `just surveys <case>`; a module of
+`hessian_study`, so the report's experiments stay current). The four absorbing surveys are
+transmission's configurations to the character (checked, so their runs are its runs bit for
+bit). `surface` is the top survey under a free surface 50 m above its line; `seabed` puts
+255 m of water (1500 m/s, 1000 kg/m³) under the free surface, explosions 10 m down, receivers
+on the first solid node (260 m), the disk's centre at 810 m, 555 m below the seabed. LOH.1
+under water (`studies/hessian_study/loh1_seabed.rs`, `just loh1-seabed <case>`): the posterior
+study's 2D section of LOH.1 under 1025 m (`deep`) or 225 m (`shallow`) of water, explosions
+50 m down, receivers on the first solid node, the rock free. Both keep `pml_sponge = 0`: the
+side layers' plain damping reflects trapped waves (the LOH.1 entry), and every case drains
+without it, run on with no sources: the free surface to $6.5 \times 10^{-8}$ of its peak at
+6 s, the seabed to $2.6 \times 10^{-5}$ (falling by 0.46 every 0.6 s, the water's
+reverberation off a seabed that reflects about two thirds), LOH.1 under 1 km of water to
+$1.0 \times 10^{-3}$ at 20 s and under 225 m to $1.5 \times 10^{-4}$ by 10 s and
+$6.2 \times 10^{-5}$ at 80 s, slowly, but never growing.
+(2) *Noise* (`src/noise.rs`): Gaussian, band-limited by an eighth-order zero-phase
+Butterworth, its rms a level times each component's own in each shot, one SplitMix64 stream
+per shot, component and receiver through `crate::maths`, so the same seed is the same bits on
+every machine and worker.
+(3) *Parametrisations* (`src/parametrisation.rs`): the maps between $(v_p, v_s, \rho)$ and
+either family, with first and second derivatives. A block in a family comes from Born runs of
+that family's own bumps, $J\,\mathrm{diag}(q_0)$ at each node, so it is exact wherever the
+model isn't homogeneous; the full Hessian's adds the change of variables' curvature applied
+to the gradient. At a homogeneous start every node has the same Jacobian $C$, and there the
+Gauss–Newton blocks are $C^T B C$ of the velocities' to $3 \times 10^{-9}$ (two shots of
+`top`), so the four absorbing surveys' start blocks convert exactly from the report's data;
+at the truth they don't (the top's $I_s$–$\rho$ at the centre would read $-0.66$ by the
+start's $C$, where it is $-0.38$). The `_psf` case of `top` ran with every family on four
+cloud cores (8 shots, 28 minutes); its velocity blocks are the report's to every printed digit.
+
+**Results.** *The coupling with density at the disk's centre, Gauss–Newton at the start*
+(the speeds' second parameter with $\rho$, then the first's):
+
+| Survey | $v_s\rho$ | $I_s\rho$ | $\mu\rho$ | $v_p\rho$ | $I_p\rho$ | $\lambda\rho$ |
+|---|---|---|---|---|---|---|
+| top | 0.843 | −0.218 | 0.660 | 0.227 | −0.007 | 0.187 |
+| every side | 0.595 | −0.736 | −0.195 | 0.119 | −0.129 | −0.023 |
+| VSP | 0.580 | −0.744 | −0.239 | 0.082 | −0.140 | −0.059 |
+| crosswell | 0.088 | −0.882 | −0.783 | −0.005 | −0.253 | −0.222 |
+
+No parametrisation takes density apart from every survey. The impedances do it for the
+reflection survey (the top's $I_s\rho$ is a quarter of $v_s\rho$, $I_p\rho$ nil) and make
+transmission worse (the crosswell's 0.09 becomes −0.88); the velocities do the opposite; the
+Lamé parameters sit between, as what they hold does: a change of density moves $v_s$ as
+$\rho^0$ at a fixed $v_s$, as $\rho^{-1/2}$ at a fixed $\mu$ and as $\rho^{-1}$ at a fixed
+$I_s$. The top survey's
+other points agree (right: 0.843, −0.246, 0.652; top edge: 0.813, −0.349, 0.558; outside:
+0.850, −0.237, 0.679). The full Hessian at the start moves the top's centre by at most 0.06
+(0.834, −0.207, 0.660), and at the truth the coupling is 0.804, −0.381 and 0.452: the
+impedances still couple least there. With the free surface (`surface`, two shots only so
+far) the velocities' $v_s\rho$ is 0.82 and $v_p\rho$ 0.24, as without it.
+
+**Decision.** The coupling is the survey's in a given parametrisation, and the
+parametrisation that removes it is the survey's too: report a coupling with the
+parametrisation it is in, and compare surveys in all three. The inversion takes the impedances
+and the Lamé parameters as unknowns (`[inversion] parameters`, the AGENTS note), and the study
+inverts the disk in each (`_20_lbfgs_impedances`, `_20_lbfgs_lame`), to see whether L-BFGS's
+cross-talk follows the Hessian's coupling. Still to run, on gauss and noether once the pod's
+Claude Code is signed in again: the other surveys' family blocks (`edges_psf`, `vsp_psf`,
+`crosswell_psf`, `surface_psf`, `seabed_psf`; about 30 minutes each on a card, every side two
+hours), L-BFGS and the posteriors on the free-surface and seabed surveys, the inversions in each
+parametrisation, the noisy runs (`_n3`, `_n10`, `_n30`) and LOH.1 under water.
+
+**Reproduce:** `just surveys top_psf` (blocks in `out/surveys/top_psf/blocks.json`, each
+family's under `families`); `just surveys surface_ring` and `seabed_ring`, `just loh1-seabed
+deep_ring` and `shallow_ring` (`RING_SECONDS=80` for the long one); the absorbing surveys'
+conversions from the report's `blocks.csv` by $C^T B C$ at the start.
+
 ## Open questions
 
 - **A test that discriminates the misfits.** The slow start (2026-11-21) left the deep model
