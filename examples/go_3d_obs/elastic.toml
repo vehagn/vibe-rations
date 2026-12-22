@@ -1,0 +1,191 @@
+# line.toml without Qp and Qs: FWI of elastic-true.toml's data for vp and vs from the rock
+# smoothed over 2 km, on the GTX 1080s. What line.toml's header says is not chosen yet holds
+# here too. On a card its gradients replay checkpoints, 7.1 GiB of a card's 8;
+# `reconstruct = true` would rebuild them from the band in 0.75 GiB, a fifth slower
+# (`vibe-rations memory --invert`).
+[grid]
+points = [3501, 1, 601]
+spacing = 50.0
+
+[time]
+duration = 60.0
+# Pinned, with the layers' speed and the operator below, in the four configurations here, so
+# the observed and the synthetic traces share their sampling and their numerics (the stable
+# limit is 3.13 ms in the true model with Q, 3.23 ms in the start).
+dt = 0.0026
+
+[boundary]
+free_surface = true
+pml_width = 20
+pml_vp_max = 8600.0
+pml_alpha_frequency = 5.0
+
+[scheme]
+optimised_for = 4.7  # the true model's points per shortest wavelength at 2 Hz
+
+[model.files]
+vp = "50m-smooth/vp.npy"
+vs = "50m-smooth/vs.npy"
+rho = "50m-smooth/rho.npy"
+
+[[source]]
+position = [3000.0, 0.0, 2300.0]
+explosion = 1e9
+wavelet = { kind = "ricker", frequency = 0.8 }
+
+[[source]]
+position = [9000.0, 0.0, 2800.0]
+explosion = 1e9
+wavelet = { kind = "ricker", frequency = 0.8 }
+
+[[source]]
+position = [15000.0, 0.0, 2750.0]
+explosion = 1e9
+wavelet = { kind = "ricker", frequency = 0.8 }
+
+[[source]]
+position = [21000.0, 0.0, 2300.0]
+explosion = 1e9
+wavelet = { kind = "ricker", frequency = 0.8 }
+
+[[source]]
+position = [27000.0, 0.0, 2350.0]
+explosion = 1e9
+wavelet = { kind = "ricker", frequency = 0.8 }
+
+[[source]]
+position = [33000.0, 0.0, 2500.0]
+explosion = 1e9
+wavelet = { kind = "ricker", frequency = 0.8 }
+
+[[source]]
+position = [39000.0, 0.0, 2600.0]
+explosion = 1e9
+wavelet = { kind = "ricker", frequency = 0.8 }
+
+[[source]]
+position = [45000.0, 0.0, 2200.0]
+explosion = 1e9
+wavelet = { kind = "ricker", frequency = 0.8 }
+
+[[source]]
+position = [51000.0, 0.0, 2100.0]
+explosion = 1e9
+wavelet = { kind = "ricker", frequency = 0.8 }
+
+[[source]]
+position = [57000.0, 0.0, 2850.0]
+explosion = 1e9
+wavelet = { kind = "ricker", frequency = 0.8 }
+
+[[source]]
+position = [63000.0, 0.0, 3500.0]
+explosion = 1e9
+wavelet = { kind = "ricker", frequency = 0.8 }
+
+[[source]]
+position = [69000.0, 0.0, 3300.0]
+explosion = 1e9
+wavelet = { kind = "ricker", frequency = 0.8 }
+
+[[source]]
+position = [75000.0, 0.0, 2900.0]
+explosion = 1e9
+wavelet = { kind = "ricker", frequency = 0.8 }
+
+[[source]]
+position = [81000.0, 0.0, 3500.0]
+explosion = 1e9
+wavelet = { kind = "ricker", frequency = 0.8 }
+
+[[source]]
+position = [87000.0, 0.0, 4200.0]
+explosion = 1e9
+wavelet = { kind = "ricker", frequency = 0.8 }
+
+[[source]]
+position = [93000.0, 0.0, 4450.0]
+explosion = 1e9
+wavelet = { kind = "ricker", frequency = 0.8 }
+
+[[source]]
+position = [99000.0, 0.0, 4950.0]
+explosion = 1e9
+wavelet = { kind = "ricker", frequency = 0.8 }
+
+[[source]]
+position = [105000.0, 0.0, 5150.0]
+explosion = 1e9
+wavelet = { kind = "ricker", frequency = 0.8 }
+
+[[source]]
+position = [111000.0, 0.0, 4300.0]
+explosion = 1e9
+wavelet = { kind = "ricker", frequency = 0.8 }
+
+[[source]]
+position = [117000.0, 0.0, 5850.0]
+explosion = 1e9
+wavelet = { kind = "ricker", frequency = 0.8 }
+
+[[source]]
+position = [123000.0, 0.0, 7850.0]
+explosion = 1e9
+wavelet = { kind = "ricker", frequency = 0.8 }
+
+[[source]]
+position = [129000.0, 0.0, 7550.0]
+explosion = 1e9
+wavelet = { kind = "ricker", frequency = 0.8 }
+
+[[source]]
+position = [135000.0, 0.0, 6950.0]
+explosion = 1e9
+wavelet = { kind = "ricker", frequency = 0.8 }
+
+[[source]]
+position = [141000.0, 0.0, 5750.0]
+explosion = 1e9
+wavelet = { kind = "ricker", frequency = 0.8 }
+
+[[source]]
+position = [147000.0, 0.0, 4750.0]
+explosion = 1e9
+wavelet = { kind = "ricker", frequency = 0.8 }
+
+[[source]]
+position = [153000.0, 0.0, 4050.0]
+explosion = 1e9
+wavelet = { kind = "ricker", frequency = 0.8 }
+
+[[source]]
+position = [159000.0, 0.0, 3250.0]
+explosion = 1e9
+wavelet = { kind = "ricker", frequency = 0.8 }
+
+[[source]]
+position = [165000.0, 0.0, 4350.0]
+explosion = 1e9
+wavelet = { kind = "ricker", frequency = 0.8 }
+
+[[source]]
+position = [171000.0, 0.0, 5250.0]
+explosion = 1e9
+wavelet = { kind = "ricker", frequency = 0.8 }
+
+[receivers]
+components = ["p"]
+
+[[receivers.line]]  # the airgun shots
+from = [2000.0, 0.0, 10.0]
+to = [173000.0, 0.0, 10.0]
+count = 856
+
+[output]
+dir = "out/go_3d_obs/elastic"
+
+[inversion]
+observed = "../../out/go_3d_obs/elastic-observed"  # relative to this file
+parameters = ["vp", "vs"]
+iterations = 10
+fixed_above = 1900.0  # the water down to the shallowest seabed

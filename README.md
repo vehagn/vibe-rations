@@ -1208,13 +1208,15 @@ fetched. `examples/go_3d_obs/line-true.toml` is an ocean-bottom line through tha
 50 m, the field's way turned round: 29 OBS 6 km apart (the Japan Trench line's spacing,
 Kakhkhorov et al. 2024), each an explosion on the last node of water above the seabed, and
 airgun shots every 200 m, 10 m down, as receivers of pressure; `line.toml` inverts its data
-for $v_p$ and $v_s$ from the rock smoothed over 2 km, $Q$ held. What a 60 s record costs,
+for $v_p$ and $v_s$ from the rock smoothed over 2 km, $Q$ held, and `elastic-true.toml` and
+`elastic.toml` are the same without $Q$, the stand-in to try first, on the GPUs. What a 60 s
+record costs,
 from `vibe-rations plan` and `memory --invert` (29 shots, 856 receivers):
 
 | Grid | Highest frequency | With $Q$ | Cell updates a run | Gradient, CPU | Gradient, GPU | `invert` | `invert --gpu` |
 |---|---|---|---|---|---|---|---|
-| 50 m | 2.0 Hz | no | $4.7 \times 10^{10}$ | 2.5 GiB rebuilt | 0.77 GiB rebuilt | 4.9 GiB | 6.9 GiB |
-| 50 m | 2.0 Hz | yes | $4.7 \times 10^{10}$ | 23 GiB | 12 GiB | 25 GiB | 12 GiB |
+| 50 m | 2.0 Hz | no | $4.9 \times 10^{10}$ | 2.5 GiB rebuilt | 0.75 GiB rebuilt | 5.1 GiB | 7.1 GiB |
+| 50 m | 2.0 Hz | yes | $4.9 \times 10^{10}$ | 23 GiB | 12 GiB | 26 GiB | 12 GiB |
 | 25 m | 4.0 Hz | no | $3.8 \times 10^{11}$ | 9.2 GiB rebuilt | 2.5 GiB rebuilt | 15 GiB | 37 GiB |
 | 25 m | 4.0 Hz | yes | $3.8 \times 10^{11}$ | 126 GiB | 65 GiB | 133 GiB | 65 GiB |
 

@@ -164,7 +164,7 @@ fn the_marmousi2_examples_parse_and_set_up_once_made() {
 #[test]
 fn the_go_3d_obs_examples_parse_and_set_up_once_made() {
     let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("examples/go_3d_obs");
-    assert_eq!(check(&dir, "go-3d-obs").0, 2);
+    assert_eq!(check(&dir, "go-3d-obs").0, 4);
 }
 
 /// Marmousi2's 2D section run on well past its 4 s drains and stays drained (ignored: about

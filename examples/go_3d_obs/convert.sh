@@ -3,8 +3,10 @@
 # fetched, with `vibe-rations extrude`: sections, (nz, nx), beside the configurations that use
 # them (git-ignored):
 #
-#   50m/          the inline averaged onto 50 m nodes, with Qp and Qs     line-true.toml
-#   50m-smooth/   the same with its rock smoothed over 2 km              line.toml (a start)
+#   50m/          the inline averaged onto 50 m nodes, with Qp and Qs     line-true.toml,
+#                                                                         elastic-true.toml
+#   50m-smooth/   the same with its rock smoothed over 2 km              line.toml, elastic.toml
+#                                                                         (starts)
 #   25m/          the inline as it is, on its own 25 m samples
 #
 # GO_3D_OBS's speeds are in m/s and its densities in kg/m³ (water 1500 and 1000), and its

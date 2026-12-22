@@ -9208,7 +9208,8 @@ the field's way turned round: 29 OBS 6 km apart, as on the Japan Trench line
 [@kakhkhorov2024], each an explosion on the last node of water above the seabed, and 856
 airgun shots 200 m apart, 10 m down (our assumption), as receivers of pressure; a Ricker of
 0.8 Hz (1.6 Hz at 25 m), 60 s, the time error removed, the bottom layer's $\alpha$ at
-5 Hz. Sized with `plan` and `memory --invert`; one OBS, over the trench under 7.9 km of
+5 Hz; at 50 m the time step (2.6 ms), the layers' speed and the operator's band pinned alike
+in the true model and the start, so their traces share their sampling. Sized with `plan` and `memory --invert`; one OBS, over the trench under 7.9 km of
 water, run for 60 s at 50 m with $Q$ on four cloud cores.
 
 **Results.** *Averaging*: the first 50 m extrusion was refused, a node at the seabed coming
@@ -9226,21 +9227,24 @@ at 25 m from 445 m/s and 10.8. *Cost*, 29 shots and 856 receivers, 60 s:
 
 | Grid | Highest frequency | $Q$ | Steps | Cell updates a run | Gradient, CPU | Gradient, GPU | `invert` | `invert --gpu` |
 |---|---|---|---|---|---|---|---|---|
-| 50 m | 2.0 Hz | no | 22,500 | $4.7 \times 10^{10}$ | 2.5 GiB rebuilt | 0.77 GiB rebuilt | 4.9 GiB | 6.9 GiB |
-| 50 m | 2.0 Hz | yes | 22,566 | $4.7 \times 10^{10}$ | 23 GiB | 12 GiB | 25 GiB | 12 GiB |
+| 50 m | 2.0 Hz | no | 23,077 | $4.9 \times 10^{10}$ | 2.5 GiB rebuilt | 0.75 GiB rebuilt | 5.1 GiB | 7.1 GiB |
+| 50 m | 2.0 Hz | yes | 23,077 | $4.9 \times 10^{10}$ | 23 GiB | 12 GiB | 26 GiB | 12 GiB |
 | 25 m | 4.0 Hz | no | 45,172 | $3.8 \times 10^{11}$ | 9.2 GiB rebuilt | 2.5 GiB rebuilt | 15 GiB | 37 GiB |
 | 25 m | 4.0 Hz | yes | 45,305 | $3.8 \times 10^{11}$ | 126 GiB | 65 GiB | 133 GiB | 65 GiB |
 
 The gradients' memory is the true model's, the inversions' at 50 m `line.toml`'s smoothed
 start's (a few percent apart). With the time error kept (the earlier sizing's layered
-stand-in) a run took 2.7 times the steps. *The run*: 571 s at 83 Mcell/s; the peak $|v|$ fell from $2.9 \times 10^{-4}$ m/s at
+stand-in) a run took 2.7 times the steps. *The run*, before the time step was pinned
+(2.66 ms, 22,566 steps): 571 s at 83 Mcell/s; the peak $|v|$ fell from $2.9 \times 10^{-4}$ m/s at
 5 s to $1.4 \times 10^{-5}$ at 58 s, with nothing growing in the layers.
 
 **Decision.** `just go-3d-obs` fetches and converts it (`examples/go_3d_obs/`, the data and
 model files git-ignored: CC BY-NC-SA 4.0); `line-true.toml` makes the stand-in's data,
-`line.toml` inverts them for $v_p$ and $v_s$ with $Q$ held. At 50 m an elastic stand-in
-fits the GTX 1080s (6.9 GiB replayed, 0.77 rebuilt); one with $Q$ fits only gauss's memory,
-on its CPU. Not chosen yet: the start (smoothed over 2 km, $v_s$ under the seabed starts at
+`line.toml` inverts them for $v_p$ and $v_s$ with $Q$ held; `elastic-true.toml` and
+`elastic.toml` are the same without $Q$. At 50 m an elastic stand-in fits the GTX 1080s
+(7.1 GiB replayed, 0.75 rebuilt); one with $Q$ fits only gauss's memory, on its CPU. The
+elastic stand-in goes first, on the cards, the run with $Q$ after (the coordinator's pick,
+22 Dec). Not chosen yet: the start (smoothed over 2 km, $v_s$ under the seabed starts at
 1116 m/s against 474, so the slow sediments' waves will skip cycles), mutes, stages, the
 misfit, and holding the water's $v_p$ below a seabed that isn't flat (`fixed_above` is a
 depth).

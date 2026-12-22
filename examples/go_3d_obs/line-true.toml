@@ -25,13 +25,21 @@ spacing = 50.0
 
 [time]
 duration = 60.0
+# Pinned, with the layers' speed and the operator below, in the four configurations here, so
+# the observed and the synthetic traces share their sampling and their numerics (the stable
+# limit is 3.13 ms in the true model with Q, 3.23 ms in the start).
+dt = 0.0026
 
 [boundary]
 free_surface = true
 pml_width = 20
+pml_vp_max = 8600.0
 # The model varies along the bottom layer (the slab dips through it), where the default
 # damping let Marmousi2's 2D section grow (AGENTS.md).
 pml_alpha_frequency = 5.0
+
+[scheme]
+optimised_for = 4.7  # the true model's points per shortest wavelength at 2 Hz
 
 [model.files]
 vp = "50m/vp.npy"

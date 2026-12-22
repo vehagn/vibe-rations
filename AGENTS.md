@@ -445,7 +445,10 @@ doesn't show.
   while its S loss is the rock's), whose 1/Qp is raised to their shear part. The line's OBS
   sit on the last water node above the seabed, so each hydrophone's explosion meets water
   alone. At 50 m a gradient with Q needs 23 GiB on the CPU and 12 on a card: an elastic
-  stand-in fits the GTX 1080s, one with Q only gauss's memory.
+  stand-in (`elastic-true.toml`, `elastic.toml`) fits the GTX 1080s, 7.1 GiB replayed, one
+  with Q only gauss's memory. **The four configurations pin `dt`, `pml_vp_max` and
+  `optimised_for`**, so the true model's traces and the start's share their sampling
+  (`Observed::check` refuses traces of another length): change them in all four at once.
 
 - **The FWI tab offers every misfit a run takes** (M7, after main's misfits against cycle
   skipping, 2026-12-18; the `web-app` skill, "FWI"). Main added `envelope`, `wasserstein`
