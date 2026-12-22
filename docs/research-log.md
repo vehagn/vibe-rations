@@ -9199,12 +9199,13 @@ the step alone, 8. So an inversion's memory peaks 9 bytes an unknown higher, 220
 search that would lose by it stops trying after one loss. A truncated Newton iteration
 (`newton_iterate`) still searches with forward runs: its steps weren't counted. The planner
 (`web/src/settings.rs`) now counts an iteration as a gradient per shot, with one trial's
-forward run per shot in each stage's first; the times its tests hold (40 minutes in the dev
-container, 5631 s, 622.8 s and 491.4 s on a GTX 1080, 10.96–11.01 s for the sphere
-inversion) were measured with a forward run for every trial and are held against the count
-as it was. Not measured: a card. By the count the 30 iterations on Marmousi2's central part
-(2026-11-28: 1 h 34 min on gauss's GTX 1080, every first trial taken) would do 13–16% less
-work.
+forward run per shot where the step is a guess, which the plan counts (`guessed_steps`: each
+stage's first, and every iteration with `memory = 0`); the times its tests hold (40 minutes
+in the dev container, 5631 s, 622.8 s and 491.4 s on a GTX 1080, 10.96–11.01 s for the
+sphere inversion) were measured with a forward run for every trial and are held against the
+count as it was. Not measured: a card. By the count the 30 iterations on Marmousi2's central
+part (2026-11-28: 1 h 34 min on gauss's GTX 1080, every first trial taken) would do 13–16%
+less work.
 
 **What the studies' own counts of work now mean.** Three studies count L-BFGS's work
 themselves, a forward run a shot for each trial and a gradient run a shot for each

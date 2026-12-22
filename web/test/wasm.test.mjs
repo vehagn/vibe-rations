@@ -411,10 +411,12 @@ test("plan gives a run's plan, allocating nothing, in memory::Preview's shape", 
     // An inversion's both ways, with its size.
     const inversion = JSON.parse(wasm.plan(example("sphere-inversion.toml"), files)).memory.invert;
     assert.deepEqual(Object.keys(inversion).sort(), [
-      "checkpoints", "gpu_device", "hessian_probes", "iterations", "receiver_runs", "reconstruct", "reconstructs", "shots", "stages",
-      "unknowns",
+      "checkpoints", "gpu_device", "guessed_steps", "hessian_probes", "iterations", "receiver_runs", "reconstruct", "reconstructs", "shots",
+      "stages", "unknowns",
     ]);
     assert.deepEqual([inversion.shots, inversion.iterations, inversion.stages, inversion.reconstructs], [2, 5, 1, true]);
+    // One stage: its first step is the one guess, tried with a forward run per shot.
+    assert.equal(inversion.guessed_steps, 1);
     // On a card, a shot at a time: as much as one shot's gradient, less than two.
     const shotGradient = JSON.parse(wasm.plan(example("sphere-inversion.toml"), files)).memory.gradient.gpu_device;
     assert.ok(inversion.gpu_device > 0 && inversion.gpu_device < shotGradient, `${inversion.gpu_device} ${shotGradient}`);

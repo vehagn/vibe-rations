@@ -496,7 +496,9 @@ doesn't show.
   pairs out of the inversion for the search, so it adds their bytes by hand. A first trial
   not taken is dropped before the next trial's run, model and gradient with it.
   (5) **The planner follows** (`web/src/settings.rs`'s `estimate`): an iteration is a
-  gradient per shot, and a trial's forward run per shot in each stage's first. The times
+  gradient per shot, and a trial's forward run per shot where its step is a guess: a
+  stage's first, and every iteration where L-BFGS remembers no steps (`memory = 0`),
+  which the plan counts for it (`memory::Inversions::guessed_steps`). The times
   its tests hold were measured with a forward run for every trial, and are held against
   the count as it was (`eager = false`): a time measured from now on goes against
   `estimate_time` itself. (6) A gradient run that fails as a first trial is left to the

@@ -3481,11 +3481,7 @@ fn estimate(
         // Each stage starts with a gradient per shot, after its preconditioner's runs (the
         // probes' on the inversion's own worker); each iteration takes a gradient per shot,
         // and a trial's forward run per shot where the trial isn't that gradient run.
-        let searched = if eager {
-            i.iterations.min(i.stages)
-        } else {
-            i.iterations
-        };
+        let searched = if eager { i.guessed_steps } else { i.iterations };
         let (iterations, trials) = (i.iterations as f64, TRIALS * searched as f64);
         let stage = per_round * g + probes * shots * g;
         let set_ups = i.stages as f64 * (per_round + probes * shots + receivers)
@@ -3531,13 +3527,14 @@ fn estimate(
                 _ => "",
             }
         ));
-        if eager {
-            notes.push(
+        if eager && i.iterations > 0 {
+            notes.push(format!(
                 "each line search taken to end at its first trial, which is the iteration's \
-                 gradient run except in a stage's first iteration, where a forward run per \
-                 shot comes before it"
-                    .into(),
-            );
+                 gradient run except where the step is a guess, tried with a forward run per \
+                 shot before it: {} (a stage's first, and every one where no steps are \
+                 remembered)",
+                counted(i.guessed_steps, "iteration", "iterations")
+            ));
         }
         if on_card && i.receiver_runs > 0 {
             notes.push(format!(
@@ -5948,6 +5945,23 @@ dir = "out/test"
                 .unwrap()
                 .equivalents
         );
+        // With no steps remembered every step is a guess, so every trial is a forward run per
+        // shot still, and the note counts all five; with a stage of none before the five,
+        // one is.
+        let unremembered = start.replace("iterations = 5", "iterations = 5\nmemory = 0");
+        let p0 = planned(&unremembered);
+        assert_eq!(
+            estimate_time(&p0, invert, &cloud, false)
+                .unwrap()
+                .equivalents,
+            inverted.equivalents
+        );
+        assert!(
+            note(&p0).contains("before it: 5 iterations"),
+            "{}",
+            note(&p0)
+        );
+        assert!(note(&p).contains("before it: 1 iteration "), "{}", note(&p));
         // Under a second, as they took.
         let shots = estimate_time(&t, Mode::Shots, &cloud, false).unwrap();
         assert!(shots.high < 1.0, "{shots:?}");

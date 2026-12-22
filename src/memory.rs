@@ -940,6 +940,11 @@ pub struct Inversions {
     pub iterations: usize,
     /// Its stages, each starting with a gradient run per shot.
     pub stages: usize,
+    /// Iterations whose step is a guess, the gradient scaled to `initial_step`, which a
+    /// forward run per shot tries before the iteration's gradient run: the first of each
+    /// stage that has any, and all of them where L-BFGS remembers no steps (`memory = 0`).
+    /// A step L-BFGS scales is tried with the iteration's gradient run itself.
+    pub guessed_steps: usize,
     /// Forward runs at each stage's start for the receivers' side of the illumination
     /// (`receiver_runs`; none without `precondition`).
     pub receiver_runs: usize,
@@ -1132,6 +1137,10 @@ fn inversions(
         shots: cfg.sources.len(),
         iterations: stages.iter().map(|s| s.iterations).sum(),
         stages: stages.len(),
+        guessed_steps: match settings.memory {
+            0 => stages.iter().map(|s| s.iterations).sum(),
+            _ => stages.iter().filter(|s| s.iterations > 0).count(),
+        },
         receiver_runs: preconditioned(settings.receiver_runs),
         hessian_probes: preconditioned(settings.hessian_probes),
         unknowns: unknowns(cfg, &grid, settings),
@@ -2489,6 +2498,22 @@ mod tests {
                 (inv.stages, inv.receiver_runs, inv.hessian_probes),
                 (2, 0, 0)
             );
+            // The steps that are guesses, each tried with a forward run per shot: a stage's
+            // first, if it has one, and every step where L-BFGS remembers none.
+            let guessed = |memory: usize, first: usize| {
+                let mut c = cfg.clone();
+                let i = c.inversion.as_mut().unwrap();
+                (i.memory, i.stages[0].iterations) = (memory, first);
+                let i = preview(&c, Files::Dir(here)).unwrap().memory.invert;
+                let i = i.unwrap();
+                (i.guessed_steps, i.iterations, i.stages)
+            };
+            assert_eq!(inv.guessed_steps, 2);
+            assert_eq!(guessed(5, 2), (2, 5, 2));
+            assert_eq!(guessed(5, 0), (1, 3, 2));
+            assert_eq!(guessed(1, 2), (2, 5, 2));
+            assert_eq!(guessed(0, 2), (5, 5, 2));
+            assert_eq!(guessed(0, 0), (3, 3, 2));
             let mut probed = cfg.clone();
             probed.inversion.as_mut().unwrap().hessian_probes = 4;
             let inv = preview(&probed, Files::Dir(here))
