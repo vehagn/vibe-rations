@@ -2160,37 +2160,35 @@ fn content_type(path: &Path) -> &'static str {
     }
 }
 
+/// A query string's keys and values, as a form writes them: a + is a space, and the rest
+/// percent-decoded.
 fn parse_query(query: &str) -> BTreeMap<String, String> {
+    let value = |s: &str| decode(&s.replace('+', " "));
     query
         .split('&')
         .filter(|p| !p.is_empty())
         .map(|p| {
             let (k, v) = p.split_once('=').unwrap_or((p, ""));
-            (decode(k), decode(v))
+            (value(k), value(v))
         })
         .collect()
 }
 
-/// Percent-decoding, with + as a space in query strings.
+/// Percent-decoding, as a path's parts take it: a + there is a plus sign (RFC 3986), so a
+/// file named `vp+10.npy` is found under its name. An escape is a % and two hexadecimal
+/// digits; anything else stands for itself.
 fn decode(s: &str) -> String {
     let b = s.as_bytes();
+    let digit = |c: u8| (c as char).to_digit(16).map(|d| d as u8);
     let mut out = Vec::with_capacity(b.len());
     let mut i = 0;
     while i < b.len() {
-        let hex = (b[i] == b'%' && i + 3 <= b.len())
-            .then(|| std::str::from_utf8(&b[i + 1..i + 3]).ok())
-            .flatten()
-            .and_then(|h| u8::from_str_radix(h, 16).ok());
-        match (hex, b[i]) {
-            (Some(byte), _) => {
-                out.push(byte);
-                i += 3;
-                continue;
-            }
-            (None, b'+') => out.push(b' '),
-            (None, c) => out.push(c),
-        }
-        i += 1;
+        let escaped = match b[i..] {
+            [b'%', high, low, ..] => digit(high).zip(digit(low)).map(|(h, l)| 16 * h + l),
+            _ => None,
+        };
+        out.push(escaped.unwrap_or(b[i]));
+        i += if escaped.is_some() { 3 } else { 1 };
     }
     String::from_utf8_lossy(&out).into_owned()
 }
@@ -2214,12 +2212,18 @@ mod tests {
         assert_eq!(absolute("http:/a"), (None, "http:/a"));
     }
 
+    /// A + is a space in a query, as forms write one, and itself in a path; an escaped one is
+    /// a plus in both.
     #[test]
     fn decodes_percent_escapes() {
-        assert_eq!(decode("a%20b+c"), "a b c");
-        assert_eq!(decode("100%"), "100%");
-        assert_eq!(decode("%zz"), "%zz");
-        assert_eq!(parse_query("a=1&b=x%2Fy")["b"], "x/y");
+        assert_eq!(decode("a%20b+c"), "a b+c");
+        assert_eq!(decode("%2b%2B"), "++");
+        for itself in ["100%", "%zz", "%4", "%+f", "%-1"] {
+            assert_eq!(decode(itself), itself);
+        }
+        let query = parse_query("a=1&b=x%2Fy&c+d=e+f%2Bg");
+        assert_eq!(query["b"], "x/y");
+        assert_eq!(query["c d"], "e f+g");
     }
 
     #[test]

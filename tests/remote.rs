@@ -1767,6 +1767,37 @@ fn a_file_is_the_runs_once_its_upload_has_ended_well() {
     fs::remove_dir_all(dir).unwrap();
 }
 
+/// A plus sign in a file's name is a plus, sent as it is or escaped: it was read as the
+/// space a form writes as one, so the run "didn't need" the file and never got it.
+#[test]
+fn a_plus_sign_in_a_files_name_is_a_plus() {
+    let dir = scratch("plus");
+    let server = Server::start(&dir.join("data"), None);
+    let api = Api::new(&server);
+    let config = files_config().replace("model/vp.npy", "model/vp+1.npy");
+    let id = api.create("files.toml", &config);
+    let (code, s) = api.send("PUT", &format!("runs/{id}/files/model/vp+1.npy"), "vp");
+    assert_eq!(code, 200, "{s}");
+    let needs = s["needs"].as_array().unwrap();
+    assert!(!needs.iter().any(|n| n == "model/vp+1.npy"), "{s}");
+    for (name, found) in [
+        ("model/vp+1.npy", true),
+        ("model/vp%2B1.npy", true),
+        ("model/vp%201.npy", false),
+    ] {
+        let url = format!("{}/api/runs/{id}/files/{name}", server.url);
+        let mut r = api.agent.get(&url).call().unwrap();
+        let answer = (r.status().as_u16(), r.body_mut().read_to_vec().unwrap());
+        if found {
+            assert_eq!(answer, (200, b"vp".to_vec()), "{name}");
+        } else {
+            assert_eq!(answer.0, 404, "{name}");
+        }
+    }
+    drop(server);
+    fs::remove_dir_all(dir).unwrap();
+}
+
 /// A plane's index, a gather's rows and first sample and a volume's blocks are whole numbers
 /// from 0, and anything else is refused in words: `-1`, `1.5` and `nan` were read as 0, 1 and
 /// 0, and drew another plane than the one asked for.
