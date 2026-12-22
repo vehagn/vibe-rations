@@ -9212,6 +9212,76 @@ work.
 configuration with a few iterations, whose `inversion.json` has each iteration's `trials`
 and the runs' `forward_runs`.
 
+## 2026-12-22 — A row's derivative in one pass
+
+**Question.** A derivative along a row adds the stencil's $L$ pairs of values, each times its
+coefficient. `Stencil::forward` and `backward` did it a term at a time: a pass over the row
+for the nearest pair, then one for each pair outwards, each reading the scratch row's sum and
+writing it back. Each half of a step takes nine such derivatives a node. Would one pass,
+with a value's sum kept in a register until all its terms are in, be faster at the same
+bits?
+
+**Method.** `fd::weighted_differences::<A, L>` is that pass, compiled for each half-length
+$L$ from 1 to 8 (the stencil dispatches on its own), so the terms unroll and the loop over
+the row vectorises as it did. A value's terms are added in the order they were: the nearest
+pair's product first, then each pair outwards added to the sum, the product rounded and then
+the sum, or fused into it, as the loops' arithmetic says (`simd::Arithmetic`). A unit test
+holds the one pass against a pass a term at orders 2 to 16, with Taylor and optimised
+coefficients, three strides and both arithmetics, on rough values, so that a sum taken in
+another order would round differently. The kernels a GPU runs already added the terms a node
+at a time in that order, so they are untouched.
+
+Speeds were measured on four cloud cores (a Xeon at 2.3 GHz with AVX2), a machine shared
+with others, whose speed swings by 20–30% from one half minute to the next. So the builds
+were stepped in turn inside one process. A small program depends on two checkouts of the
+library under two names (main's and the new one's, their package versions made to differ so
+that one lock file holds both), sets up `examples/layered.toml` (129 × 129 × 81 nodes) at
+the order asked for in each, steps both until no subnormal value is left on the grid (300
+steps; the next entry says why that matters), and then steps them in turn, five steps of
+each (`Solver::step_velocity_with` and `step_stress_with`, timed apart), for 30 to 60
+rounds. A round's batches lie within a second of each other, so the machine's swings fall on
+both, and the measure is the median over the rounds of the new build's time over main's in
+the same round. A third build was stepped in the same rounds, as a check of the measure: the
+branch's head nineteen commits on, with the next entry's option, whose loops are the same.
+
+**Results.** The new loops' time for a step over main's (the two halves of a step alike to
+within 0.02, except at order 4, whose velocity half takes 5–6% less and stress half 2%):
+
+| order | 4 | 8 | 12 | 16 |
+|---|---|---|---|---|
+| four threads | 0.96 | 0.93 | 0.91 | 0.95 |
+| one thread | 0.97 | 0.93 | 0.89 | 0.97 |
+
+So a step takes 7% less time at the default's order 8, 3–4% less at order 4, 9–11% less at
+order 12 and 3–5% less at order 16, on one thread and on four alike. The two builds of the
+new loops came out within 0.01 of each other in all eight cases, which is the measure's own
+scatter. Why order 12 gains most and order 16 least wasn't looked into.
+
+**The commit's message says more, and is wrong.** It has order 8 at 7% on four threads and
+23–25% on one, and the other orders at 10–40% (2a5b756). Those figures came from whole
+programs run one after the other, each taking the quickest of several batches of its own
+steps, and on this machine two such runs of one build differ by more than the effect: main's
+own one-thread speed at order 4 came out at 36.9 and at 47.3 Mcell/s five minutes apart, the
+new loops' at 27.5 and 38.9, which read alone would have the new loops a fifth slower.
+Stepped in turn, one thread gains what four do. **To compare two builds on a shared
+machine, step both inside one process, a few steps of each in turn.**
+
+Every output file is main's: 148 runs, gradients and inversions from the command line, with
+and without a free surface, water, $Q$, in 2D, at orders 2 to 16, rebuilt and replayed, write
+the same 1,436 files byte for byte, and the 56 physics tests print main's misfits to the
+last digit.
+
+**Decision.** In: the same bits, less work a value, and 3–11% less time a step. Not measured
+on gauss, noether or the Mac: the loop is the same source for every instruction set, so the
+Mac's NEON copy and the browser's SIMD128 one are compiled from it too.
+
+**Reproduce.** `cargo test --release --lib fd::tests::a_row_in_one_pass` for the bits. For
+the speed, a crate outside the repository, since it needs two checkouts: in its `Cargo.toml`
+`vr_base = { package = "vibe-rations", path = "<main's checkout>", default-features = false }`
+and `vr_head = { …, path = "<the new one>" }` (give one checkout another `version`), rayon,
+and the repository's release profile (`lto = "thin"`, `codegen-units = 1`); in its `main.rs`
+a `Simulation` of each from the same configuration, stepped as described above.
+
 ## Open questions
 
 - **A test that discriminates the misfits.** The slow start (2026-11-21) left the deep model

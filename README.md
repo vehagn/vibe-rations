@@ -712,6 +712,13 @@ bit of the results:
   copy, compiled with NEON and SIMD128. A build for the host's CPU (`RUSTFLAGS="-C
   target-cpu=native"`) compiles the plain copy with its features too, so to run without AVX2
   use the default build with the variable.
+- **A row's derivative in one pass.** A derivative along a row adds the stencil's $L$ pairs
+  of values, nearest pair first. The loop that does it is compiled for each $L$ and keeps a
+  value's sum in a register until every term is in, where it used to pass over the row once
+  a term, reading and writing the sum each time: the same operations on each value in the
+  same order, so the same bits, which a test holds at orders 2 to 16. On four cloud cores a
+  step takes 7% less time for it at order 8, and 3 to 11% less at orders 4, 12 and 16, on one
+  thread and on four alike (the research log's "A row's derivative in one pass").
 - **Fused multiply-adds, if asked for.** `run --fma` steps with a third copy of the loops, in
   which a product and the sum it feeds are rounded once instead of twice
   (`VIBE_RATIONS_SIMD=fma` does the same for every command). It needs AVX2 and FMA on x86-64

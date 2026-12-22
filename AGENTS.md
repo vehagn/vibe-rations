@@ -392,6 +392,26 @@ vendor/tiny_http/  the server's HTTP library, its pool's lost wake-ups fixed and
 Decisions and lessons, newest first. Add to them when you learn something the code
 doesn't show.
 
+- **A row's derivative is one pass** (`fd::weighted_differences`; the log's "A row's
+  derivative in one pass", 2026-12-22). `Stencil::forward` and `backward` add a value's
+  $L$ terms in a loop compiled for the stencil's half-length (`differences` dispatches on
+  it, 1 to 8), the sum kept in a register, where each term was a pass over the row that
+  read and wrote the scratch row. **The order of the terms is the bits**: the nearest
+  pair's product first, then each pair outwards added to the sum through
+  `A::product_plus`, as a GPU's kernels add them a node at a time;
+  `a_row_in_one_pass_is_a_pass_for_each_term_bit_for_bit` holds the pass against a pass a
+  term at orders 2 to 16, with both arithmetics, on rough values, and fails if the terms
+  are added in another order. A new stencil length needs its arm in `differences`. A step
+  takes 7% less time for it at order 8, 3–4% less at order 4, 9–11% at order 12 and 3–5% at
+  order 16, on one thread and on four of the cloud's Xeon alike. **The commit's message
+  (2a5b756) says more, 23–25% on one thread, and is wrong**: those were whole programs timed
+  one after the other on a machine whose speed swings by 20–30% within minutes (main's own
+  one-thread speed came out at 36.9 and 47.3 Mcell/s five minutes apart). **To compare two
+  builds' loops on a shared machine, step both inside one process, a few steps of each in
+  turn**, and take the median over the rounds of one's time over the other's: a crate that
+  depends on two checkouts under two names (the log's entry says how). Two builds of the
+  same loops then agree within 1%.
+
 - **A search's first trial is the iteration's gradient run** (`Inversion::iterate`,
   `Inversion::full_steps`, `inversion::search_bytes`; the log's "The line search's first
   trial as the gradient run", 2026-12-22). An iteration was a forward run per shot for each
