@@ -25,19 +25,34 @@ impl Section {
 }
 
 /// Reads a SEG-Y file of a section: every trace as long as the binary header says, IBM or
-/// IEEE floats (or integers), big- or little-endian (crate::segy). The trace headers are
-/// skipped: trace `t` is taken to stand `t` sample spacings along.
+/// IEEE floats (or integers), big- or little-endian (crate::segy); or, named `.su`, a Seismic
+/// Unix file, as GO_3D_OBS's sections come. The trace headers are skipped: trace `t` is taken
+/// to stand `t` sample spacings along.
 pub fn read_segy(path: &Path) -> Result<Section> {
     let bytes = std::fs::read(path).with_context(|| format!("reading {}", path.display()))?;
-    parse_segy(&bytes).with_context(|| format!("in {}", path.display()))
+    let su = path
+        .extension()
+        .is_some_and(|e| e.eq_ignore_ascii_case("su"));
+    let file = match su {
+        true => segy::parse_su(&bytes),
+        false => segy::parse_fixed(&bytes),
+    };
+    section(file.with_context(|| format!("in {}", path.display()))?)
 }
 
 /// The traces of a SEG-Y file held in memory; see [`read_segy`].
 pub fn parse_segy(bytes: &[u8]) -> Result<Section> {
-    let file = segy::parse_fixed(bytes)?;
+    section(segy::parse_fixed(bytes)?)
+}
+
+fn section(file: segy::Segy) -> Result<Section> {
     let traces = file.traces.len();
     ensure!(traces > 0, "the file holds no traces");
     let samples = file.traces[0].samples.len();
+    ensure!(
+        file.traces.iter().all(|t| t.samples.len() == samples),
+        "its traces aren't all {samples} samples long, as a section's are"
+    );
     let values = file.traces.into_iter().flat_map(|t| t.samples).collect();
     Ok(Section {
         traces,
@@ -90,6 +105,16 @@ pub struct Extruded {
     pub rho: Vec<f32>,
     /// How many of the section's nodes (one y plane's) are fluid.
     pub fluid_nodes: usize,
+    /// How many solid nodes took their solid samples' averages alone, as those with the fluid
+    /// would have been unphysical ([`extrude`]).
+    pub hard_seabed_nodes: usize,
+    /// The quality factors, where sections of them were given ([`extrude_with_q`]): infinite
+    /// where nothing is lost, and qs so in the fluid.
+    pub qp: Option<Vec<f32>>,
+    pub qs: Option<Vec<f32>>,
+    /// How many nodes had 1/Qp raised to what their shear loses, so that their bulk modulus
+    /// doesn't amplify.
+    pub qp_raised: usize,
 }
 
 /// Averages the section's properties over each node's cell, a square `spacing` wide centred on
@@ -101,7 +126,12 @@ pub struct Extruded {
 /// apart. A node is fluid if most of its samples are (vs = 0); otherwise its S modulus ρvs² is
 /// the harmonic mean over the solid samples. Backus's average would make every node a fluid
 /// sample reaches fluid, moving a seafloor down by up to half a node; by majority it stays
-/// within half a node either way.
+/// within half a node either way. Where a solid node's samples include fluid and those
+/// averages would leave vp under √(4/3) vs (a negative λ: the fluid's compliance lowers the P
+/// modulus, while the S modulus is the solid's alone), the node takes its solid samples'
+/// averages instead (`hard_seabed_nodes`). A hard seabed does that: GO_3D_OBS's rock under
+/// the water has vs/vp of 0.43, and a 50 m node holding a third of water came to vp 1581 m/s
+/// and vs 1369. Marmousi2's soft seabed never does, so its files are as they were.
 ///
 /// With `smooth`, each property is then smoothed over the solid nodes only (see
 /// [`smooth_solid`]), so the fluid and the seafloor stay sharp, as an inversion that holds the
@@ -109,7 +139,27 @@ pub struct Extruded {
 /// harmonic mean of values with vp > √(4/3) vs keeps it too, so either way the model stays
 /// physical.
 pub fn extrude(vp: &Section, vs: &Section, rho: &Section, e: &Extrusion) -> Result<Extruded> {
-    for s in [vs, rho] {
+    extrude_with_q(vp, vs, rho, None, None, e)
+}
+
+/// [`extrude`] with the quality factors Qp and Qs too, where their sections are given.
+///
+/// A node's 1/Q is its samples' mean weighted by their compliance, 1/(ρvp²) for Qp and
+/// 1/(ρvs²) over the solid samples for Qs: to first order in 1/Q, the loss of the harmonic
+/// mean of the complex moduli M(1 + i/Q), as the averaging of the moduli takes them, and the
+/// same rule as the solver's at a band-limited interface. Smoothing smooths 1/Q as the
+/// other properties. Averages can leave a node's bulk modulus amplifying, 1/Qp under its
+/// shear part 4/3 (vs/vp)² / Qs, which a model refuses; such a node's 1/Qp is raised to that
+/// (`qp_raised`).
+pub fn extrude_with_q(
+    vp: &Section,
+    vs: &Section,
+    rho: &Section,
+    qp: Option<&Section>,
+    qs: Option<&Section>,
+    e: &Extrusion,
+) -> Result<Extruded> {
+    for s in [Some(vs), Some(rho), qp, qs].into_iter().flatten() {
         ensure!(
             (s.traces, s.samples) == (vp.traces, vp.samples),
             "the sections differ in size: vp has {} traces of {} samples, another {} of {}",
@@ -157,11 +207,28 @@ pub fn extrude(vp: &Section, vs: &Section, rho: &Section, e: &Extrusion) -> Resu
         vec![0f32; nx * nz],
         vec![0f32; nx * nz],
     ];
-    let mut fluid_nodes = 0;
+    // 1/Qp and 1/Qs on the nodes.
+    let mut losses = [vec![0f32; nx * nz], vec![0f32; nx * nz]];
+    // A sample's 1/Q, 0 where there is no section of it.
+    let loss = |q: Option<&Section>, t: usize, s: usize, name: &str| -> Result<f64> {
+        let Some(q) = q else { return Ok(0.0) };
+        let q = q.at(t, s) as f64;
+        ensure!(
+            q > 0.0,
+            "unphysical sample at trace {t}, sample {s}: {name} {q}"
+        );
+        Ok(1.0 / q)
+    };
+    let (mut fluid_nodes, mut hard_seabed_nodes) = (0, 0);
     for (k, zr) in zs.iter().enumerate() {
         for (i, xr) in xs.iter().enumerate() {
             let (mut n, mut fluid) = (0usize, 0usize);
             let (mut rho_sum, mut p_compliance, mut s_compliance) = (0.0f64, 0.0f64, 0.0f64);
+            // The same over the solid samples alone.
+            let (mut solid_rho, mut solid_p) = (0.0f64, 0.0f64);
+            // The losses weighted by compliance: of P over all samples, over the solid ones
+            // alone, and of S.
+            let (mut p_loss, mut solid_p_loss, mut s_loss) = (0.0f64, 0.0f64, 0.0f64);
             for t in xr.clone() {
                 for s in zr.clone() {
                     let r = rho.at(t, s) as f64 * e.rho_scale;
@@ -174,23 +241,40 @@ pub fn extrude(vp: &Section, vs: &Section, rho: &Section, e: &Extrusion) -> Resu
                     if sv > 0.0 {
                         sv = sv.max(min_ratio * p);
                     }
+                    let lp = loss(qp, t, s, "qp")?;
                     n += 1;
                     rho_sum += r;
                     p_compliance += 1.0 / (r * p * p);
+                    p_loss += lp / (r * p * p);
                     if sv == 0.0 {
                         fluid += 1;
                     } else {
                         s_compliance += 1.0 / (r * sv * sv);
+                        s_loss += loss(qs, t, s, "qs")? / (r * sv * sv);
+                        solid_rho += r;
+                        solid_p += 1.0 / (r * p * p);
+                        solid_p_loss += lp / (r * p * p);
                     }
                 }
             }
-            let r = rho_sum / n as f64;
-            let p = (n as f64 / p_compliance / r).sqrt();
+            let mut r = rho_sum / n as f64;
+            let mut p = (n as f64 / p_compliance / r).sqrt();
+            let mut lp = p_loss / p_compliance;
             let sv = if 2 * fluid > n {
                 fluid_nodes += 1;
                 0.0
             } else {
-                ((n - fluid) as f64 / s_compliance / r).sqrt()
+                let solid = (n - fluid) as f64;
+                let sv = (solid / s_compliance / r).sqrt();
+                if fluid > 0 && 3.0 * p * p <= 4.0 * sv * sv {
+                    hard_seabed_nodes += 1;
+                    r = solid_rho / solid;
+                    p = (solid / solid_p / r).sqrt();
+                    lp = solid_p_loss / solid_p;
+                    (solid / s_compliance / r).sqrt()
+                } else {
+                    sv
+                }
             };
             ensure!(
                 3.0 * p * p > 4.0 * sv * sv,
@@ -200,6 +284,10 @@ pub fn extrude(vp: &Section, vs: &Section, rho: &Section, e: &Extrusion) -> Resu
             plane[0][at] = p as f32;
             plane[1][at] = sv as f32;
             plane[2][at] = r as f32;
+            losses[0][at] = lp as f32;
+            if sv > 0.0 {
+                losses[1][at] = (s_loss / s_compliance) as f32;
+            }
         }
     }
     ensure!(
@@ -227,6 +315,20 @@ pub fn extrude(vp: &Section, vs: &Section, rho: &Section, e: &Extrusion) -> Resu
                 invert(p);
             }
         }
+        for l in &mut losses {
+            smooth_solid(l, &solid, nx, sigma / e.spacing);
+        }
+    }
+    let mut qp_raised = 0;
+    if qp.is_some() && qs.is_some() {
+        for at in 0..nx * nz {
+            let ratio = plane[1][at] as f64 / plane[0][at] as f64;
+            let shear = 4.0 / 3.0 * ratio * ratio * losses[1][at] as f64;
+            if (losses[0][at] as f64) < shear {
+                losses[0][at] = shear as f32;
+                qp_raised += 1;
+            }
+        }
     }
     let [vp_max, rho_max] = [&plane[0], &plane[2]].map(|v| v.iter().copied().fold(0.0, f32::max));
     ensure!(
@@ -239,7 +341,7 @@ pub fn extrude(vp: &Section, vs: &Section, rho: &Section, e: &Extrusion) -> Resu
     );
     // The same plane at every y.
     let ny = e.ny.unwrap_or(1);
-    let [vp, vs, rho] = plane.map(|p| {
+    let repeat = |p: &[f32]| {
         let mut out = Vec::with_capacity(nx * ny * nz);
         for row in p.chunks_exact(nx) {
             for _ in 0..ny {
@@ -247,17 +349,23 @@ pub fn extrude(vp: &Section, vs: &Section, rho: &Section, e: &Extrusion) -> Resu
             }
         }
         out
-    });
+    };
+    let [vp_out, vs_out, rho_out] = [&plane[0], &plane[1], &plane[2]].map(|p| repeat(p));
+    let quality = |l: &[f32]| repeat(&l.iter().map(|&l| 1.0 / l).collect::<Vec<_>>());
     Ok(Extruded {
         n: [nx, ny, nz],
         shape: match e.ny {
             Some(ny) => vec![nz, ny, nx],
             None => vec![nz, nx],
         },
-        vp,
-        vs,
-        rho,
+        vp: vp_out,
+        vs: vs_out,
+        rho: rho_out,
         fluid_nodes,
+        hard_seabed_nodes,
+        qp: qp.map(|_| quality(&losses[0])),
+        qs: qs.map(|_| quality(&losses[1])),
+        qp_raised,
     })
 }
 
@@ -444,6 +552,86 @@ mod tests {
             assert_eq!(at(&m.vs, 0, j, 2), 500.0);
         }
         assert_eq!(m.fluid_nodes, 3 + 3);
+    }
+
+    /// A seabed node holding a third of water: under soft rock the averages stand; under hard
+    /// rock they would give vp under √(4/3) vs, and the node takes the rock's alone.
+    #[test]
+    fn takes_the_rock_alone_where_a_hard_seabed_would_be_unphysical() {
+        // 4 traces × 10 samples 1 m apart, water to z = 2; hard rock under traces 0 and 1,
+        // soft under 2 and 3. Nodes 3 m apart: z = 3 holds samples 2 to 4, one of them water.
+        let water = |s: usize| s <= 2;
+        let hard = |t: usize| t < 2;
+        let pick = |w: f32, h: f32, soft: f32| {
+            move |t: usize, s: usize| match (water(s), hard(t)) {
+                (true, _) => w,
+                (false, true) => h,
+                (false, false) => soft,
+            }
+        };
+        let vp = uniform(4, 10, pick(1.5, 3.0, 2.0));
+        let vs = uniform(4, 10, pick(0.0, 1.7, 0.5));
+        let rho = uniform(4, 10, pick(1.0, 2.2, 2.0));
+        let m = extrude(&vp, &vs, &rho, &extrusion(3.0, None)).unwrap();
+        assert_eq!(m.shape, [4, 2]);
+        let at = |v: &[f32], i: usize, k: usize| v[k * 2 + i] as f64;
+        assert!((at(&m.vp, 0, 1) - 3000.0).abs() < 1e-3);
+        assert!((at(&m.vs, 0, 1) - 1700.0).abs() < 1e-3);
+        assert!((at(&m.rho, 0, 1) - 2200.0).abs() < 1e-3);
+        let r = (1000.0 + 2.0 * 2000.0) / 3.0;
+        let p = 3.0 / (1.0 / (1000.0 * 1500f64.powi(2)) + 2.0 / (2000.0 * 2000f64.powi(2)));
+        assert!((at(&m.rho, 1, 1) - r).abs() < 1e-3);
+        assert!((at(&m.vp, 1, 1) - (p / r).sqrt()).abs() < 1e-3);
+        assert!((at(&m.vs, 1, 1) - 500.0 * (2000.0 / r).sqrt()).abs() < 1e-3);
+        assert_eq!(m.hard_seabed_nodes, 1);
+    }
+
+    /// 1/Q is averaged with the compliance as weights; a fluid node's qs is infinite; and a
+    /// node whose water dilutes its P loss below its shear part has 1/Qp raised to that.
+    #[test]
+    fn averages_the_quality_factors_by_compliance() {
+        // 3 traces × 5 samples 1 m apart, nodes 2 m apart: x = 0, 2 and z = 0, 2, 4. Water
+        // at z = 0 and at trace 1, sample 1; rock C below it, then A at sample 3 and B at 4.
+        let rock = |t: usize, s: usize| match s {
+            0 => 'w',
+            1 if t == 1 => 'w',
+            1 | 2 => 'c',
+            3 => 'a',
+            _ => 'b',
+        };
+        // vp, vs, rho, qp, qs of each.
+        let of = |m: char| match m {
+            'w' => [1.5, 0.0, 1.0, 10000.0, 10000.0],
+            'c' => [2.0, 1.0, 2.0, 50.0, 20.0],
+            'a' => [2.0, 1.0, 2.0, 50.0, 25.0],
+            _ => [3.0, 1.5, 2.5, 200.0, 100.0],
+        };
+        let [vp, vs, rho, qp, qs] =
+            [0, 1, 2, 3, 4].map(|n| uniform(3, 5, |t, s| of(rock(t, s))[n]));
+        let m =
+            extrude_with_q(&vp, &vs, &rho, Some(&qp), Some(&qs), &extrusion(2.0, None)).unwrap();
+        let (mp, ms) = (m.qp.unwrap(), m.qs.unwrap());
+        let at = |v: &[f32], i: usize, k: usize| v[k * 2 + i] as f64;
+        // In the water.
+        assert_eq!((at(&mp, 1, 0), at(&ms, 1, 0)), (10000.0, f64::INFINITY));
+        // Half A, half B, by compliance.
+        let [a, b] = ['a', 'b'].map(of);
+        let weigh = |m: [f32; 5], v: f32| 1.0 / (m[2] as f64 * 1e3 * (v as f64 * 1e3).powi(2));
+        let mean =
+            |wa: f64, wb: f64, qa: f32, qb: f32| (wa / qa as f64 + wb / qb as f64) / (wa + wb);
+        let (pa, pb) = (weigh(a, a[0]), weigh(b, b[0]));
+        let (sa, sb) = (weigh(a, a[1]), weigh(b, b[1]));
+        assert!((1.0 / at(&mp, 1, 2) - mean(pa, pb, a[3], b[3])).abs() < 1e-8);
+        assert!((1.0 / at(&ms, 1, 2) - mean(sa, sb, a[4], b[4])).abs() < 1e-8);
+        // One water sample in four: the P loss falls to 0.0092, under the shear part, 0.027.
+        let ratio = at(&m.vs, 1, 1) / at(&m.vp, 1, 1);
+        let shear = 4.0 / 3.0 * ratio * ratio / at(&ms, 1, 1);
+        assert!((at(&ms, 1, 1) - 20.0).abs() < 1e-4);
+        assert!((1.0 / at(&mp, 1, 1) / shear - 1.0).abs() < 1e-6);
+        assert_eq!(m.qp_raised, 1);
+        // Without the sections, nothing.
+        let plain = extrude(&vp, &vs, &rho, &extrusion(2.0, None)).unwrap();
+        assert_eq!((plain.qp, plain.qs, plain.vp), (None, None, m.vp));
     }
 
     #[test]

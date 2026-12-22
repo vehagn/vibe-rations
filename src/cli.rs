@@ -323,6 +323,13 @@ pub struct ExtrudeArgs {
     pub vs: PathBuf,
     /// Density, SEG-Y.
     pub rho: PathBuf,
+    /// The P waves' quality factor, SEG-Y, for a model that attenuates: written as qp.npy,
+    /// 1/Q averaged by compliance.
+    #[arg(long, value_name = "FILE")]
+    pub qp: Option<PathBuf>,
+    /// The S waves' quality factor, SEG-Y, likewise as qs.npy.
+    #[arg(long, value_name = "FILE")]
+    pub qs: Option<PathBuf>,
     /// The section's sample spacing in metres, along x and z alike.
     #[arg(long)]
     pub input_spacing: f64,

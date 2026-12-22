@@ -199,6 +199,66 @@ fn parse_as(bytes: &[u8], fixed: bool) -> Result<Segy> {
     })
 }
 
+/// Reads a Seismic Unix file (`.su`; crate::section reads one as a SEG-Y file).
+pub fn read_su(path: &Path) -> Result<Segy> {
+    let bytes = std::fs::read(path).with_context(|| format!("reading {}", path.display()))?;
+    parse_su(&bytes).with_context(|| format!("in {}", path.display()))
+}
+
+/// Parses a Seismic Unix file held in memory: SEG-Y's trace headers each followed by its
+/// samples as IEEE floats, with no file headers, all in the byte order of the machine that
+/// wrote them. That order is the one in which every trace's length (bytes 115–116) walks the
+/// file to its end; little-endian is tried first, as SU files are mostly written on x86. The
+/// interval is the first trace's (bytes 117–118), whatever its unit.
+pub fn parse_su(bytes: &[u8]) -> Result<Segy> {
+    ensure!(bytes.len() >= 240, "too short for a Seismic Unix file");
+    let walks = |little_endian: bool| {
+        let r = Reader {
+            bytes,
+            little_endian,
+        };
+        let mut at = 0;
+        while at < bytes.len() {
+            if bytes.len() - at < 240 {
+                return false;
+            }
+            let n = r.u16(at + 114) as usize;
+            if n == 0 || bytes.len() - at - 240 < 4 * n {
+                return false;
+            }
+            at += 240 + 4 * n;
+        }
+        true
+    };
+    let Some(little_endian) = [true, false].into_iter().find(|&l| walks(l)) else {
+        bail!(
+            "its trace lengths (bytes 115–116) don't walk it to its end in either byte order: \
+             not a Seismic Unix file of floats"
+        );
+    };
+    let r = Reader {
+        bytes,
+        little_endian,
+    };
+    let mut traces = Vec::new();
+    let mut at = 0;
+    while at < bytes.len() {
+        let header = r.header(at);
+        let n = header.samples as usize;
+        traces.push(Trace {
+            header,
+            samples: r.samples(at + 240, n, 5),
+        });
+        at += 240 + 4 * n;
+    }
+    Ok(Segy {
+        interval: traces[0].header.interval,
+        format: 5,
+        little_endian,
+        traces,
+    })
+}
+
 /// Reads numbers in one byte order.
 struct Reader<'a> {
     bytes: &'a [u8],
@@ -436,6 +496,47 @@ pub(crate) mod tests {
         assert_eq!(h.elevation(h.receiver_elevation), -401.25);
         assert_eq!(scaled(12, 100), 1200.0);
         assert_eq!(scaled(12, 0), 12.0);
+    }
+
+    /// Seismic Unix files: SEG-Y without its file headers, floats in either byte order.
+    #[test]
+    fn reads_seismic_unix_files() {
+        let traces: Vec<Trace> = (0..4)
+            .map(|t| Trace {
+                header: TraceHeader {
+                    line_sequence: t + 1,
+                    ..header()
+                },
+                samples: (0..7).map(|s| t as f32 * 1000.0 + s as f32 * 0.5).collect(),
+            })
+            .collect();
+        // Big-endian: a SEG-Y file's traces alone.
+        let segy = to_bytes(25, &traces).unwrap();
+        let big = parse_su(&segy[3600..]).unwrap();
+        assert!(!big.little_endian);
+        // Little-endian, as SU writes on x86: each trace's words reversed.
+        let mut little = Vec::new();
+        for t in &traces {
+            let mut h = [0u8; 240];
+            h[0..4].copy_from_slice(&t.header.line_sequence.to_le_bytes());
+            h[114..116].copy_from_slice(&7u16.to_le_bytes());
+            h[116..118].copy_from_slice(&25u16.to_le_bytes());
+            little.extend_from_slice(&h);
+            for v in &t.samples {
+                little.extend_from_slice(&v.to_le_bytes());
+            }
+        }
+        let small = parse_su(&little).unwrap();
+        assert!(small.little_endian);
+        for s in [&big, &small] {
+            assert_eq!((s.interval, s.format, s.traces.len()), (25, 5, 4));
+            for (read, wrote) in s.traces.iter().zip(&traces) {
+                assert_eq!(read.samples, wrote.samples);
+                assert_eq!(read.header.line_sequence, wrote.header.line_sequence);
+            }
+        }
+        // A file cut short is no SU file in either order.
+        assert!(parse_su(&little[..little.len() - 4]).is_err());
     }
 
     /// The sample formats as the standard defines them, big- and little-endian alike; and

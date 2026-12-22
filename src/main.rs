@@ -501,6 +501,8 @@ fn extrude(args: ExtrudeArgs) -> Result<()> {
         vp,
         vs,
         rho,
+        qp,
+        qs,
         input_spacing,
         spacing,
         ny,
@@ -533,11 +535,20 @@ fn extrude(args: ExtrudeArgs) -> Result<()> {
         max_poisson,
     };
     let [vp, vs, rho] = [&vp, &vs, &rho].map(|p| section::read_segy(p));
-    let m = section::extrude(&vp?, &vs?, &rho?, &e)?;
+    let [qp, qs] = [&qp, &qs].map(|p| p.as_deref().map(section::read_segy).transpose());
+    let (qp, qs) = (qp?, qs?);
+    let m = section::extrude_with_q(&vp?, &vs?, &rho?, qp.as_ref(), qs.as_ref(), &e)?;
     std::fs::create_dir_all(&out).with_context(|| format!("creating {}", out.display()))?;
     let [nx, _, nz] = m.n;
+    let mut names = vec!["vp", "vs", "rho"];
     for (name, values) in [("vp", &m.vp), ("vs", &m.vs), ("rho", &m.rho)] {
         npy::write(&out.join(format!("{name}.npy")), &m.shape, values)?;
+    }
+    for (name, values) in [("qp", &m.qp), ("qs", &m.qs)] {
+        if let Some(values) = values {
+            npy::write(&out.join(format!("{name}.npy")), &m.shape, values)?;
+            names.push(name);
+        }
     }
     let (what, ny) = match ny {
         Some(ny) => (format!("{nx} × {ny} × {nz} nodes"), ny.to_string()),
@@ -551,17 +562,43 @@ fn extrude(args: ExtrudeArgs) -> Result<()> {
         let lo = it.clone().fold(f32::INFINITY, f32::min);
         format!("{lo:.0}–{:.0}", it.fold(0.0, f32::max))
     };
+    // Quality factors where finite, qs where solid.
+    let quality = |q: &Option<Vec<f32>>, name: &str| match q {
+        Some(q) => {
+            let solid = name == "qs";
+            let it = q
+                .iter()
+                .zip(&m.vs)
+                .filter(|&(q, &v)| q.is_finite() && (!solid || v > 0.0));
+            let lo = it.clone().map(|(&q, _)| q).fold(f32::INFINITY, f32::min);
+            let hi = it.map(|(&q, _)| q).fold(0.0, f32::max);
+            format!(", {name} {lo:.1}–{hi:.1}")
+        }
+        None => String::new(),
+    };
+    let raised = match m.qp_raised {
+        0 => String::new(),
+        r => format!(" ({r} nodes' qp lowered so that their bulk modulus doesn't amplify)"),
+    };
     println!(
-        "wrote {}/{{vp,vs,rho}}.npy: {what} {spacing} m apart\n\
-         vp {} m/s, vs {} m/s where solid ({} of {} nodes in a y plane fluid), \
-         rho {} kg/m³\n\
+        "wrote {}/{{{}}}.npy: {what} {spacing} m apart\n\
+         vp {} m/s, vs {} m/s where solid ({} of {} nodes in a y plane fluid{}), \
+         rho {} kg/m³{}{}{}\n\
          [grid]\npoints = [{nx}, {ny}, {nz}]\nspacing = {spacing:?}",
         out.display(),
+        names.join(","),
         range(&m.vp, false),
         range(&m.vs, true),
         m.fluid_nodes,
         nx * nz,
+        match m.hard_seabed_nodes {
+            0 => String::new(),
+            h => format!("; {h} solid ones holding fluid took the solid's averages alone"),
+        },
         range(&m.rho, false),
+        quality(&m.qp, "qp"),
+        quality(&m.qs, "qs"),
+        raised,
     );
     Ok(())
 }
