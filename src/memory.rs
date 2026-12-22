@@ -953,10 +953,9 @@ pub struct Inversions {
     pub unknowns: u64,
     /// `invert --gpu`: bytes on the GPU, the most a shot's gradient run holds there
     /// ([`Plan::gpu_gradient_bytes`] with one source, replaying checkpoints, unless
-    /// `reconstruct = true` is written: then [`Plan::gpu_reconstruct_bytes`]'s, though the
-    /// Hessian's probes still replay). Each run (a shot's gradient, its Hessian probes'
-    /// gradients, a line search's forward run, which holds less) opens the card afresh, one
-    /// at a time.
+    /// `reconstruct = true` is written: then [`Plan::gpu_reconstruct_bytes`]'s). Each run (a
+    /// shot's gradient, its Hessian probes' gradients, which go the same way, a line search's
+    /// forward run, which holds less) opens the card afresh, one at a time.
     pub gpu_device: u64,
 }
 
@@ -1149,14 +1148,10 @@ fn inversions(
         // Every shot runs with the time step they all set, as `inversion_memory` plans it.
         gpu_device: {
             let shot = Plan::new(&cfg.shot(0)?, grid, timing.steps)?;
-            let replay = shot.gpu_gradient_bytes(1);
+            // The Hessian's probes are gradient runs as the shots' are.
             match settings.reconstruct {
-                // The Hessian's probes replay checkpoints, whatever the shots' gradients do.
-                Some(true) if settings.precondition && settings.hessian_probes > 0 => {
-                    replay.max(shot.gpu_reconstruct_bytes(1))
-                }
                 Some(true) => shot.gpu_reconstruct_bytes(1),
-                _ => replay,
+                _ => shot.gpu_gradient_bytes(1),
             }
         },
     })
@@ -2513,6 +2508,17 @@ mod tests {
                 (inv.stages, inv.receiver_runs, inv.hessian_probes),
                 (2, 0, 4)
             );
+            // On a card the probes go as the shots' gradients do: rebuilt where that is
+            // written, they hold the card to no replay's memory.
+            let on_card = |probes: usize, reconstruct: bool| {
+                let mut c = cfg.clone();
+                let i = c.inversion.as_mut().unwrap();
+                (i.hessian_probes, i.reconstruct) = (probes, Some(reconstruct));
+                let p = preview(&c, Files::Dir(here)).unwrap();
+                p.memory.invert.unwrap().gpu_device
+            };
+            assert_eq!(on_card(4, true), on_card(0, true));
+            assert!(on_card(4, true) < on_card(4, false));
             probed.inversion.as_mut().unwrap().precondition = false;
             let inv = preview(&probed, Files::Dir(here))
                 .unwrap()

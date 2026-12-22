@@ -119,7 +119,10 @@ fn forward_here(compute: Compute, config: &Config, model: &Model) -> Result<Vec<
     Ok(std::mem::take(&mut sim.receivers.traces))
 }
 
-fn gradient_here(
+/// A shot's gradient run on this machine, on `compute`, its forward wavefield got back as
+/// `strategy` says: an inversion's shots take it, and its Hessian's probes, which are
+/// gradient runs driven by something other than a residual.
+pub(crate) fn gradient_here(
     compute: Compute,
     config: &Config,
     model: &Model,

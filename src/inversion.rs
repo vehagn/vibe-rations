@@ -49,7 +49,7 @@ use crate::memory::extremes;
 use crate::misfit::{Measure, Misfit};
 use crate::model::{Files, Model};
 use crate::npy;
-use crate::shots::{Pace, ShotGradient, Worker, spread};
+use crate::shots::{Pace, ShotGradient, Worker, gradient_here, spread};
 use crate::simd::Kernels;
 use crate::simulation::{Simulation, stable_dt, timing};
 use crate::solver::Solver;
@@ -614,11 +614,12 @@ pub enum Compute {
     /// This machine's CPU.
     #[default]
     Cpu,
-    /// A device that each run opens afresh (crate::cuda), such as a GPU: its gradient runs
-    /// replay checkpoints unless `reconstruct = true` is written, and every run is the CPU's
-    /// bit for bit unless the device fuses products into sums. That includes the Hessian's
-    /// probes and its products, Gauss–Newton's and the full one's, which replay checkpoints
-    /// whatever `reconstruct` says; the receivers' runs still step on the CPU.
+    /// A device that each run opens afresh (crate::cuda), such as a GPU: its gradient runs,
+    /// the Hessian's probes among them, replay checkpoints unless `reconstruct = true` is
+    /// written, and every run is the CPU's bit for bit unless the device fuses products into
+    /// sums. That includes the Hessian's products, Gauss–Newton's and the full one's, which
+    /// replay checkpoints whatever `reconstruct` says; the receivers' runs still step on the
+    /// CPU.
     #[cfg(unix)]
     Device(fn() -> Result<Box<dyn crate::cuda::Device>>),
 }
@@ -1646,21 +1647,20 @@ impl Inversion {
             let mut sum = [vec![0.0; n], vec![0.0; n], vec![0.0; n]];
             let mut loss_sum = self.loss_sums(n);
             for shot in &self.shots {
-                let mut sim = Simulation::with_model(&shot.config, model.clone())?;
-                let adjoint_source =
-                    |_: &crate::receiver::Receivers| Ok((0.0, shot.misfit.probe(draw)));
-                let run = match self.compute {
-                    Compute::Cpu => gradient_with(&mut sim, adjoint_source, self.strategy())?,
-                    #[cfg(unix)]
-                    Compute::Device(open) => {
-                        crate::cuda::gradient(&mut sim, adjoint_source, None, open()?)?
-                    }
-                };
+                // A gradient run as a shot's own, on the same device and with the forward
+                // wavefield got back the same way, driven by the probe instead of a residual.
+                let run = gradient_here(
+                    self.compute,
+                    &shot.config,
+                    model,
+                    |_| Ok((0.0, shot.misfit.probe(draw))),
+                    self.strategy(),
+                )?;
                 peak = peak.max(held + run.memory_bytes);
-                for (s, g) in sum.iter_mut().zip(run.gradient.velocities(model)) {
+                for (s, g) in sum.iter_mut().zip(run.velocities) {
                     s.iter_mut().zip(g).for_each(|(s, g)| *s += g);
                 }
-                add_losses(&mut loss_sum, run.gradient.loss.as_ref())?;
+                add_losses(&mut loss_sum, run.loss.as_ref())?;
             }
             let probe = self.unknowns_of(&sum, loss_sum.as_ref());
             for (d, g) in diagonal.iter_mut().zip(probe) {
@@ -3172,7 +3172,10 @@ mod tests {
 
     /// The Hessian's products, Gauss–Newton's and the full one's at a residual, and the
     /// Gauss–Newton diagonal's probes on a device are the CPU's bit for bit, with checkpoints
-    /// replayed on both, in a model that attenuates too.
+    /// replayed on both, in a model that attenuates too; and so are the probes with the
+    /// forward wavefield rebuilt on both, where `reconstruct = true` is written: they are
+    /// gradient runs as the shots' are. (Until 2026-12-22 a device's probes replayed whatever
+    /// it said, so its preconditioner then wasn't the CPU's.)
     #[cfg(unix)]
     #[test]
     fn the_hessians_products_and_probes_on_the_kernels_are_the_cpus_bit_for_bit() {
@@ -3188,17 +3191,14 @@ mod tests {
                 Ok(Box::new(crate::cuda::Host::build()?))
             }
             let settings = cfg.inversion.clone().unwrap();
-            let on = |compute| {
-                Inversion::new(
-                    &cfg,
-                    model.clone(),
-                    vec![recorded(&cfg)],
-                    &settings,
-                    compute,
-                )
-                .unwrap()
+            let on = |compute, settings: &InversionConfig| {
+                Inversion::new(&cfg, model.clone(), vec![recorded(&cfg)], settings, compute)
+                    .unwrap()
             };
-            let (cpu, device) = (on(Compute::Cpu), on(Compute::Device(host)));
+            let (cpu, device) = (
+                on(Compute::Cpu, &settings),
+                on(Compute::Device(host), &settings),
+            );
             let mut rng = 5u64;
             let u: Vec<f64> = (0..cpu.unknowns())
                 .map(|_| (splitmix64(&mut rng) >> 11) as f64 / (1u64 << 53) as f64)
@@ -3216,10 +3216,29 @@ mod tests {
             let product = full(&cpu);
             assert!(product != gauss_newton(&cpu), "no residual to compare with");
             assert!(product == full(&device), "the full products{quality}");
+            let replayed = diagonal(&cpu);
             assert!(
-                diagonal(&cpu) == diagonal(&device),
+                replayed == diagonal(&device),
                 "the probes' diagonal{quality}"
             );
+            // A step back has no mechanisms' memory to undo, so only without attenuation.
+            if quality.is_empty() {
+                let rebuilding = InversionConfig {
+                    reconstruct: Some(true),
+                    ..settings.clone()
+                };
+                let (cpu, device) = (
+                    on(Compute::Cpu, &rebuilding),
+                    on(Compute::Device(host), &rebuilding),
+                );
+                assert_eq!(device.strategy(), Strategy::Reconstruct { segment: None });
+                let rebuilt = diagonal(&cpu);
+                assert!(rebuilt != replayed, "no drift to tell the two ways apart");
+                assert!(
+                    rebuilt == diagonal(&device),
+                    "the probes' diagonal, rebuilt"
+                );
+            }
         }
     }
 

@@ -1055,8 +1055,11 @@ doesn't show.
   `Option`**: left out, an inversion alone on the CPU rebuilds and one on a card or spread
   over workers replays (`InversionConfig::reconstructs`); `true` or `false` holds for every
   worker, and the worker protocol (version 3) sends the strategy with each gradient job.
-  (5) The Hessian's products and probes replay checkpoints whatever it says (their symmetry,
-  below), a GPU doesn't rebuild inside a surface, and a model that attenuates is refused by
+  (5) The Hessian's products replay checkpoints whatever it says (their symmetry, below); its
+  probes are gradient runs and go as the shots' do (`shots::gradient_here`; until 2026-12-22
+  a card's replayed whatever it said, so with `reconstruct = true` written and
+  `hessian_probes` its preconditioner wasn't the CPU's bits, and the plan held the card to a
+  replay's memory); a GPU doesn't rebuild inside a surface, and a model that attenuates is refused by
   the rebuild alone (a step back has no mechanisms' memory to undo; its gradients replay). The page's Plan tab
   still takes a GPU's gradients and inversions as replayed (`web/src/settings.rs`).
 
