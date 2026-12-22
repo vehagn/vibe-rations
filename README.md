@@ -1068,7 +1068,9 @@ else that can open a connection to the port can do anything there, so the server
 on localhost only, behind SSH.
 
 **The API** is plain HTTP and JSON (listed in `src/server.rs`): create a run from a
-configuration, upload its model files, start, pause, resume, forget or delete it (pausing a
+configuration, upload its model files (each with its length, `Content-Length`: one sent in
+chunks is refused, since a part cut short would read as the whole), start, pause, resume,
+forget or delete it (pausing a
 paused run, or resuming a running one, answers its status and changes nothing), read its
 status, draw sections and gathers as PNG (in a colour map, `?map=classic`, `dark` or `grey`)
 or send their values as raw little-endian 32-bit floats for a client to colour (`?format=f32`, the

@@ -2496,7 +2496,13 @@ doesn't show.
   file as text), `Content-Security-Policy: sandbox`, `Content-Disposition: attachment`. A
   configuration may name a model file anything, and one named `.html` or `.svg` was served
   as a page of the server's own origin, where its script could do all the page does; the
-  page fetches what it reads, so nothing of it changed. A raw request
+  page fetches what it reads, so nothing of it changed. **An upload says how long it is**
+  (2026-12-22): a `PUT …/files/…` without a `Content-Length` is refused (411) before
+  anything is written, and one that brings fewer bytes than it declared is refused after
+  (400), the run needing the file as before. A connection lost on the way ends a body
+  with no error, and tiny_http's chunked decoder reads a chunk cut short as the body's
+  end, so a part of a file was the run's file and the run started on it. Both clients
+  declare the length (the page's `fetch` of a buffer, ureq's of a `File`). A raw request
   in a test needs `Host: localhost` (three sent `Host: x`). The page and the CLI share the
   API; `web/www/remote.js` answers the worker's messages so `app.js` drives either solver the
   same way. A run the page set up but
