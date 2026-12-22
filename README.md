@@ -491,7 +491,8 @@ its time is the whole gradient, from the first forward step to the gradient made
 opening included (as the planner's figures were measured), not the set-up or the outputs.
 An inversion counts its runs as they happen: a forward run for each shot of each line-search
 trial and for each of the receivers' runs (`receiver_runs`), a gradient for each shot at
-each stage's start and after each step, and for each probe (`hessian_probes`); its time is
+each stage's start and after each step, and for each probe (`hessian_probes`); a trial made
+as the gradient run (`invert`, below) counts as the gradient it is; its time is
 its runs' own, each run's set-up included, not its pauses on a server nor the observed
 traces it makes there. A machine profile at the speed recorded puts the planner's range for
 the same run evenly around the time it took: the planner adds a run's and a gradient's
@@ -526,6 +527,17 @@ the configuration's directory, `--out` (and `[output] dir`) to the working direc
 just run truth.toml --shots --out out/observed
 just invert guess.toml --out out/inverted   # guess.toml: [inversion] observed = "out/observed"
 ```
+
+An iteration is a line search and the gradient where it ends. A trial of the search is a
+forward run per shot, and the gradient run at the step taken steps the same forward runs
+again. Once L-BFGS has a change of the model and of the gradient to scale its step by, the
+step is mostly taken whole (every one of the 30 iterations on Marmousi2's central part), so
+the search makes its first trial as the gradient run at once: taken, that is the
+iteration's gradient, a forward run per shot saved, about a sixth of an iteration, with the
+same misfits, steps and models bit for bit. Shortened, it cost a gradient run where a
+forward run would have done, and the searches after it start with a forward run again until
+such a step is taken whole. A stage's first step, the gradient scaled to `initial_step`, is
+a guess and is tried with a forward run.
 
 The misfit is `l2` by default: half the squared differences, each component weighted by
 1/(its observed energy) with `balance`. `traveltime` measures each trace's cross-correlation
@@ -662,9 +674,12 @@ storing it (the roadmap's step 3) is what would cut that. A second test checks t
 against a real gradient run.
 
 `just memory <config> --invert` counts an inversion: one shot's gradient run at a time, every
-shot's observed traces, three models (as it stands, the start, and the one stepped to), the
-gradient and illumination summed over the shots, and per unknown the L-BFGS pairs ($16m$
-bytes for memory $m$) and five more numbers; with a stage that mutes or filters, a muted and
+shot's observed traces, three models (as it stands, the start, and the one a step is tried
+at), the gradient and illumination summed over the shots, and per unknown the L-BFGS pairs
+($16m$ bytes for memory $m$), four more numbers (the unknown, its gradient, the
+preconditioner and the node's index) and what a line search holds while its first trial is
+a gradient run (its direction, the trial, and whether a bound holds the unknown: 17 bytes);
+with a stage that mutes or filters, a muted and
 filtered copy of the observed traces too, and the misfits' weights, offsets and phase kernels.
 Unknowns are counted at every free node, so a
 model with fluids (no $v_s$ unknown there) needs a little less. A third test checks it against
@@ -700,6 +715,14 @@ bit of the results:
   copy, compiled with NEON and SIMD128. A build for the host's CPU (`RUSTFLAGS="-C
   target-cpu=native"`) compiles the plain copy with its features too, so to run without AVX2
   use the default build with the variable.
+- **A row's derivative in one pass.** A derivative along a row adds the stencil's $L$ pairs
+  of values, nearest pair first. The loop that does it is compiled for each $L$ and keeps a
+  value's sum in a register until every term is in, where it used to pass over the row once
+  a term, reading and writing the sum each time: the same operations on each value in the
+  same order, so the same bits, which a test holds at orders 2 to 16. On four cloud cores a
+  step takes 4 to 5% less time for it at order 8, 2% less at order 4 and 10 to 12% less at
+  orders 12 and 16, on one thread and on four alike (the research log's "A row's derivative
+  in one pass" and "The one pass at eight terms").
 - **Fused multiply-adds, if asked for.** `run --fma` steps with a third copy of the loops, in
   which a product and the sum it feeds are rounded once instead of twice
   (`VIBE_RATIONS_SIMD=fma` does the same for every command). It needs AVX2 and FMA on x86-64
@@ -707,6 +730,24 @@ bit of the results:
   differ from the default's in their last bits, by up to $2 \times 10^{-5}$ of the peak after
   `examples/layered.toml`'s 1,666 steps. It is off by default, since the default's results
   are the same bits from every copy of the loops and from a GPU.
+- **Subnormal numbers flushed, if asked for.** Ahead of every first arrival the stencils'
+  precursors climb from nothing through the numbers below $1.2 \times 10^{-38}$, too small
+  for full precision, and an Intel CPU takes each operation on one through microcode: 100 to
+  170 times slower on a cloud machine's Xeon. In `examples/layered.toml` up to 4.4% of all
+  values are subnormal at once, every one of them within the first 216 of its 1,666 steps.
+  `vibe-rations --flush-subnormals <command>` has an x86-64 CPU read such a number as zero
+  and write zero where it would make one (under Linux, which starts every thread of the
+  program with the flags that do it; refused elsewhere). On that machine's four cores
+  `examples/explosion.toml`'s run of 534 steps then takes a fifth less time (21% by the
+  median of fifteen pairs of runs made in turn, 9 to 33%), the layered example's a tenth
+  less, and its gradient 14 to 17% less. The traces differ from the default's by up to
+  $3 \times 10^{-5}$ of the peak after the layered example's steps, and a run's `run.json`,
+  `gradient.json` or `inversion.json` says `"subnormals": "flushed"`. It is off by default:
+  the default's results are the same bits from every copy of the loops and from a GPU, which
+  keeps subnormal numbers at no cost, and Rust's compiler takes the flags this sets as never
+  set (the research log's "Subnormal numbers ahead of the first arrivals"). It is refused
+  with `--gpu`, with `--remote` (start the server with it instead: its runs then flush) and
+  with workers, whose shots must come out the same bits wherever each runs.
 - **A gradient step's correlations in one pass** over the sums they add to, and the adjoint
   strain rate added in place.
 
@@ -1031,7 +1072,9 @@ else that can open a connection to the port can do anything there, so the server
 on localhost only, behind SSH.
 
 **The API** is plain HTTP and JSON (listed in `src/server.rs`): create a run from a
-configuration, upload its model files, start, pause, resume, forget or delete it (pausing a
+configuration, upload its model files (each with its length, `Content-Length`: one sent in
+chunks is refused, since a part cut short would read as the whole), start, pause, resume,
+forget or delete it (pausing a
 paused run, or resuming a running one, answers its status and changes nothing), read its
 status, draw sections and gathers as PNG (in a colour map, `?map=classic`, `dark` or `grey`)
 or send their values as raw little-endian 32-bit floats for a client to colour (`?format=f32`, the

@@ -164,11 +164,7 @@ pub fn offsets(cfg: &Config) -> Result<Vec<f64>> {
             .with_context(|| format!("{p:?} is off the grid"))?;
         Ok([c[0] * grid.h[0], c[1] * grid.h[1]])
     };
-    let source = at(cfg
-        .sources
-        .first()
-        .context("the configuration has no [[source]]")?
-        .position)?;
+    let source = at(cfg.sources[0].position)?;
     cfg.receivers
         .positions()?
         .into_iter()
@@ -289,16 +285,233 @@ impl Lowpass {
             }
         }
     }
+}
 
-    /// Filters every trace of a component's array, receiver-major with `samples` per trace.
-    pub fn apply_traces(&self, data: &[f32], samples: usize) -> Vec<f64> {
-        let mut out: Vec<f64> = data.iter().map(|&v| v as f64).collect();
-        if samples > 0 {
-            out.chunks_mut(samples).for_each(|t| self.apply(t));
+/// What a [`Measure`] does to every trace before it is compared, F M: its mutes, then its
+/// low-pass filter.
+#[derive(Clone, Debug)]
+struct Transform {
+    filter: Option<Lowpass>,
+    mutes: Vec<MuteConfig>,
+    /// With mutes, each receiver's offset from the source.
+    offsets: Vec<f64>,
+    /// Samples per trace, and the seconds between them.
+    samples: usize,
+    interval: f64,
+}
+
+impl Transform {
+    /// `measure`'s filter and mutes for traces of `samples` samples `interval` seconds apart
+    /// at `receivers` receivers, `offsets` metres from the source (only mutes need them).
+    fn new(
+        measure: &Measure,
+        receivers: usize,
+        samples: usize,
+        interval: f64,
+        offsets: &[f64],
+    ) -> Result<Self> {
+        let filter = measure
+            .max_frequency
+            .map(|f| Lowpass::butterworth(f, interval, measure.filter_order))
+            .transpose()?;
+        let offsets = if measure.mutes.is_empty() {
+            Vec::new()
+        } else {
+            measure.mutes.iter().try_for_each(check_mute)?;
+            ensure!(
+                offsets.len() == receivers,
+                "{} offsets for {receivers} receivers",
+                offsets.len()
+            );
+            offsets.to_vec()
+        };
+        Ok(Self {
+            filter,
+            mutes: measure.mutes.clone(),
+            offsets,
+            samples,
+            interval,
+        })
+    }
+
+    /// Whether it changes a trace at all.
+    fn changes(&self) -> bool {
+        self.filter.is_some() || !self.mutes.is_empty()
+    }
+
+    /// Each sample's mute weight on the trace of `receiver`, if there are mutes: the product
+    /// of every mute's.
+    fn mute(&self, receiver: usize) -> Option<Vec<f64>> {
+        if self.mutes.is_empty() {
+            return None;
         }
-        out
+        let x = self.offsets[receiver];
+        Some(
+            (0..self.samples)
+                .map(|m| {
+                    let t = m as f64 * self.interval;
+                    self.mutes
+                        .iter()
+                        .map(|mute| mute_weight(mute, t, x))
+                        .product()
+                })
+                .collect(),
+        )
+    }
+
+    /// The transform of `receiver`'s traces, its mute weights worked out once for all that
+    /// is done to a trace.
+    fn of(&self, receiver: usize) -> TraceTransform<'_> {
+        TraceTransform {
+            mute: self.mute(receiver),
+            filter: self.filter.as_ref(),
+        }
     }
 }
+
+/// What a run refuses of a mute.
+fn check_mute(m: &MuteConfig) -> Result<()> {
+    ensure!(
+        m.velocity.is_none_or(|v| v.is_finite() && v > 0.0),
+        "a mute's velocity must be positive"
+    );
+    ensure!(
+        m.taper.is_finite() && m.taper > 0.0,
+        "a mute's taper must be positive"
+    );
+    ensure!(m.delay.is_finite(), "a mute's delay must be finite");
+    ensure!(
+        (0.0..=1.0).contains(&m.weight),
+        "a mute's weight must lie between 0 and 1"
+    );
+    ensure!(
+        m.spare
+            .is_none_or(|[a, b]| a.is_finite() && b.is_finite() && a <= b),
+        "a mute's spared offsets must be finite, the smaller first"
+    );
+    ensure!(
+        m.spare_taper.is_finite() && m.spare_taper >= 0.0,
+        "a mute's spare_taper must not be negative"
+    );
+    Ok(())
+}
+
+/// A [`Transform`] for one receiver's traces.
+struct TraceTransform<'a> {
+    /// Each sample's mute weight, if there are mutes.
+    mute: Option<Vec<f64>>,
+    filter: Option<&'a Lowpass>,
+}
+
+impl TraceTransform<'_> {
+    /// F M applied to a trace: muted, then filtered. Muting first keeps what it removes out
+    /// of what is compared: filtering first would smear a muted arrival across the line (by
+    /// about a period of the corner, both ways, the filter having zero phase), where the mute
+    /// can no longer reach it, and would lengthen a kept arrival into the taper, which then
+    /// clips it.
+    fn apply(&self, trace: &mut [f64]) {
+        if let Some(w) = &self.mute {
+            trace.iter_mut().zip(w).for_each(|(v, w)| *v *= w);
+        }
+        if let Some(f) = self.filter {
+            f.apply(trace);
+        }
+    }
+
+    /// (F M)ᵀ = M F applied to a derivative with respect to the transformed trace, F being
+    /// symmetric and M diagonal.
+    fn apply_transpose(&self, trace: &mut [f64]) {
+        if let Some(f) = self.filter {
+            f.apply(trace);
+        }
+        if let Some(w) = &self.mute {
+            trace.iter_mut().zip(w).for_each(|(v, w)| *v *= w);
+        }
+    }
+
+    /// The samples of a trace of `samples` that the mutes keep any of: all of them without
+    /// mutes, none if they keep nothing. The transport misfit compares only these, so that a
+    /// window's muted part adds no mass.
+    fn support(&self, samples: usize) -> std::ops::Range<usize> {
+        match &self.mute {
+            None => 0..samples,
+            Some(w) => match w.iter().position(|&w| w > 0.0) {
+                None => 0..0,
+                Some(first) => first..w.iter().rposition(|&w| w > 0.0).unwrap() + 1,
+            },
+        }
+    }
+}
+
+/// What a kind of misfit keeps to measure a trace with.
+#[derive(Clone, Debug)]
+enum Method {
+    L2,
+    /// The largest lag sought, in samples.
+    Traveltime {
+        max_lag: usize,
+    },
+    /// The time–frequency cells.
+    Phase(Gabor),
+    Envelope,
+    Wasserstein,
+    /// The matching filters' longest lag, in samples.
+    Awi {
+        max_lag: usize,
+    },
+}
+
+impl Method {
+    /// What `measure`'s kind keeps for traces of `samples` samples `interval` seconds apart.
+    fn new(measure: &Measure, samples: usize, interval: f64) -> Result<Self> {
+        if let Some(shift) = measure.max_shift {
+            ensure!(shift > 0.0, "max_shift must be positive");
+        }
+        // `max_shift` in samples, if it is given: a lag a trace of two samples or more has.
+        let asked = || {
+            measure
+                .max_shift
+                .map(|shift| ((shift / interval).round() as usize).clamp(1, samples - 1))
+        };
+        Ok(match measure.kind {
+            MisfitKind::L2 => Self::L2,
+            MisfitKind::Traveltime => {
+                ensure!(
+                    samples >= 3,
+                    "the traveltime misfit needs at least three samples per trace"
+                );
+                Self::Traveltime {
+                    max_lag: asked().unwrap_or(samples - 1),
+                }
+            }
+            MisfitKind::Phase => Self::Phase(Gabor::for_measure(measure, interval)?),
+            MisfitKind::Envelope => Self::Envelope,
+            MisfitKind::Wasserstein => Self::Wasserstein,
+            MisfitKind::Awi => {
+                ensure!(
+                    samples >= 2,
+                    "the awi misfit needs at least two samples per trace"
+                );
+                Self::Awi {
+                    max_lag: asked().unwrap_or((samples / 4).max(1)),
+                }
+            }
+        })
+    }
+
+    /// Bytes it holds: the phase misfit's kernels.
+    fn memory_bytes(&self) -> usize {
+        match self {
+            Self::Phase(gabor) => gabor.memory_bytes(),
+            _ => 0,
+        }
+    }
+}
+
+/// A trace's misfit from the synthetic trace as it is compared, the observed one and the
+/// trace's transform: the misfit, its derivative with respect to the compared trace if asked
+/// for, and for `phase` the sum of its squared cell weights (1 for the others).
+type TraceMeasure<'a> = dyn Fn(&[f64], &[f32], &TraceTransform) -> (f64, Vec<f64>, f64) + Sync + 'a;
 
 /// One shot's misfit as a [`Measure`] takes it: the observed traces, muted and filtered if it
 /// mutes or filters, and the weights it gives them. Traces are laid out as [`crate::receiver::Receivers::traces`]
@@ -306,22 +519,14 @@ impl Lowpass {
 #[derive(Clone, Debug)]
 pub struct Misfit {
     measure: Measure,
-    filter: Option<Lowpass>,
-    samples: usize,
-    interval: f64,
+    transform: Transform,
     /// The observed traces, muted and filtered if the measure mutes or filters; shared with the
     /// caller if it does neither.
     observed: Arc<Vec<Vec<f32>>>,
     /// `l2`: each component's weight. Otherwise each trace's (component-major), 0 for one
     /// too quiet to measure; for `envelope` its component's weight where it isn't.
     weights: Vec<f64>,
-    /// `traveltime`: the largest lag sought, in samples; `awi`: the matching filters'
-    /// longest lag.
-    max_lag: usize,
-    /// `phase`: the time–frequency cells.
-    gabor: Option<Gabor>,
-    /// With mutes, each receiver's offset from the source.
-    offsets: Vec<f64>,
+    method: Method,
 }
 
 /// Velocity traces quieter than this fraction of the loudest velocity trace's energy (and
@@ -356,197 +561,36 @@ impl Misfit {
                 o.len()
             );
         }
-        let filter = measure
-            .max_frequency
-            .map(|f| Lowpass::butterworth(f, interval, measure.filter_order))
-            .transpose()?;
-        let offsets = if measure.mutes.is_empty() {
-            Vec::new()
-        } else {
-            for m in &measure.mutes {
-                ensure!(
-                    m.velocity.is_none_or(|v| v.is_finite() && v > 0.0),
-                    "a mute's velocity must be positive"
-                );
-                ensure!(
-                    m.taper.is_finite() && m.taper > 0.0,
-                    "a mute's taper must be positive"
-                );
-                ensure!(m.delay.is_finite(), "a mute's delay must be finite");
-                ensure!(
-                    (0.0..=1.0).contains(&m.weight),
-                    "a mute's weight must lie between 0 and 1"
-                );
-                ensure!(
-                    m.spare
-                        .is_none_or(|[a, b]| a.is_finite() && b.is_finite() && a <= b),
-                    "a mute's spared offsets must be finite, the smaller first"
-                );
-                ensure!(
-                    m.spare_taper.is_finite() && m.spare_taper >= 0.0,
-                    "a mute's spare_taper must not be negative"
-                );
-            }
-            let receivers = observed.first().map_or(0, |o| o.len() / samples);
-            ensure!(
-                offsets.len() == receivers,
-                "{} offsets for {receivers} receivers",
-                offsets.len()
-            );
-            offsets.to_vec()
-        };
-        let mut this = Self {
-            measure,
-            filter,
-            samples,
-            interval,
-            observed: Arc::clone(observed),
-            weights: Vec::new(),
-            max_lag: 0,
-            gabor: None,
-            offsets,
-        };
+        let receivers = observed.first().map_or(0, |o| o.len() / samples);
+        let transform = Transform::new(&measure, receivers, samples, interval, offsets)?;
+        let method = Method::new(&measure, samples, interval)?;
         // The observed traces as the synthetic ones will be compared: muted, then filtered.
-        if this.transforms() {
-            this.observed = Arc::new(
+        let observed = if transform.changes() {
+            Arc::new(
                 observed
                     .iter()
                     .map(|o| {
                         let mut out: Vec<f32> = Vec::with_capacity(o.len());
                         for (r, trace) in o.chunks(samples).enumerate() {
                             let mut t: Vec<f64> = trace.iter().map(|&v| v as f64).collect();
-                            this.transform(&mut t, r);
+                            transform.of(r).apply(&mut t);
                             out.extend(t.into_iter().map(|v| v as f32));
                         }
                         out
                     })
                     .collect(),
-            );
-        }
-        let observed = &this.observed;
-        let measure = &this.measure;
-        let weights = match measure.kind {
-            MisfitKind::L2 if measure.balance => balancing_weights(observed, components),
-            MisfitKind::L2 => vec![1.0; observed.len()],
-            MisfitKind::Envelope => {
-                // As L2 weighs the components, each trace by its component's weight.
-                let by_component = if measure.balance {
-                    balancing_weights(observed, components)
-                } else {
-                    vec![1.0; observed.len()]
-                };
-                let measured = trace_weights(observed, components, samples);
-                let mut w = Vec::with_capacity(measured.len());
-                for (o, c) in observed.iter().zip(by_component) {
-                    let first = w.len();
-                    w.extend(
-                        measured[first..first + o.len() / samples]
-                            .iter()
-                            .map(|m| m * c),
-                    );
-                }
-                w
-            }
-            MisfitKind::Traveltime
-            | MisfitKind::Phase
-            | MisfitKind::Wasserstein
-            | MisfitKind::Awi => trace_weights(observed, components, samples),
+            )
+        } else {
+            Arc::clone(observed)
         };
-        if let Some(shift) = measure.max_shift {
-            ensure!(shift > 0.0, "max_shift must be positive");
-        }
-        let max_lag = match measure.kind {
-            MisfitKind::Traveltime => {
-                ensure!(
-                    samples >= 3,
-                    "the traveltime misfit needs at least three samples per trace"
-                );
-                match measure.max_shift {
-                    Some(shift) => ((shift / interval).round() as usize).clamp(1, samples - 1),
-                    None => samples - 1,
-                }
-            }
-            MisfitKind::Awi => {
-                ensure!(
-                    samples >= 2,
-                    "the awi misfit needs at least two samples per trace"
-                );
-                match measure.max_shift {
-                    Some(shift) => ((shift / interval).round() as usize).clamp(1, samples - 1),
-                    None => (samples / 4).max(1),
-                }
-            }
-            _ => 0,
-        };
-        let gabor = Gabor::for_measure(measure, interval)?;
-        this.weights = weights;
-        this.max_lag = max_lag;
-        this.gabor = gabor;
-        Ok(this)
-    }
-
-    /// Whether traces are filtered or muted before they are compared.
-    fn transforms(&self) -> bool {
-        self.filter.is_some() || !self.measure.mutes.is_empty()
-    }
-
-    /// Each sample's mute weight on the trace of `receiver`, if there are mutes: the product
-    /// of every mute's.
-    fn mute(&self, receiver: usize) -> Option<Vec<f64>> {
-        if self.measure.mutes.is_empty() {
-            return None;
-        }
-        let x = self.offsets[receiver];
-        Some(
-            (0..self.samples)
-                .map(|m| {
-                    let t = m as f64 * self.interval;
-                    self.measure
-                        .mutes
-                        .iter()
-                        .map(|mute| mute_weight(mute, t, x))
-                        .product()
-                })
-                .collect(),
-        )
-    }
-
-    /// The samples of `receiver`'s traces that its mutes keep any of: all of them without
-    /// mutes, none if they keep nothing. The transport misfit compares only these, so that a
-    /// window's muted part adds no mass.
-    fn support(&self, receiver: usize) -> std::ops::Range<usize> {
-        match self.mute(receiver) {
-            None => 0..self.samples,
-            Some(w) => match w.iter().position(|&w| w > 0.0) {
-                None => 0..0,
-                Some(first) => first..w.iter().rposition(|&w| w > 0.0).unwrap() + 1,
-            },
-        }
-    }
-
-    /// F M applied to a trace of `receiver`: muted, then filtered. Muting first keeps what it
-    /// removes out of what is compared: filtering first would smear a muted arrival across
-    /// the line (by about a period of the corner, both ways, the filter having zero phase),
-    /// where the mute can no longer reach it, and would lengthen a kept arrival into the
-    /// taper, which then clips it.
-    fn transform(&self, trace: &mut [f64], receiver: usize) {
-        if let Some(w) = self.mute(receiver) {
-            trace.iter_mut().zip(w).for_each(|(v, w)| *v *= w);
-        }
-        if let Some(f) = &self.filter {
-            f.apply(trace);
-        }
-    }
-
-    /// (F M)ᵀ = M F applied to a derivative with respect to the transformed trace of
-    /// `receiver`, F being symmetric and M diagonal.
-    fn transform_transpose(&self, trace: &mut [f64], receiver: usize) {
-        if let Some(f) = &self.filter {
-            f.apply(trace);
-        }
-        if let Some(w) = self.mute(receiver) {
-            trace.iter_mut().zip(w).for_each(|(v, w)| *v *= w);
-        }
+        let weights = weights(&measure, &observed, components, samples);
+        Ok(Self {
+            measure,
+            transform,
+            observed,
+            weights,
+            method,
+        })
     }
 
     pub fn measure(&self) -> &Measure {
@@ -577,11 +621,12 @@ impl Misfit {
     /// by the component's number of measured traces as its normalisation does. Quiet traces,
     /// which the trace-by-trace misfits leave out, weigh 0. Built from the observed traces only.
     pub fn receiver_weights(&self) -> Vec<Vec<f64>> {
-        let n = self.samples;
+        let n = self.transform.samples;
         // Each receiver's mean squared mute weight, for L2.
-        let kept: Vec<f64> = (0..self.offsets.len())
+        let kept: Vec<f64> = (0..self.transform.offsets.len())
             .map(|r| {
-                self.mute(r)
+                self.transform
+                    .mute(r)
                     .map_or(1.0, |m| m.iter().map(|w| w * w).sum::<f64>() / n as f64)
             })
             .collect();
@@ -645,7 +690,7 @@ impl Misfit {
     /// misfit sees, which keeps their scale and band but not their shape. Draws go component by
     /// component, receiver by receiver, sample by sample, so a seed gives the same probe.
     pub fn probe(&self, draw: &mut dyn FnMut() -> f64) -> Vec<Vec<f32>> {
-        let n = self.samples;
+        let n = self.transform.samples;
         let weights = match self.measure.kind {
             MisfitKind::L2 => self
                 .observed
@@ -662,7 +707,7 @@ impl Misfit {
                 for (r, &w) in w.iter().enumerate() {
                     let root = w.max(0.0).sqrt();
                     let mut z: Vec<f64> = (0..n).map(|_| root * draw()).collect();
-                    self.transform_transpose(&mut z, r);
+                    self.transform.of(r).apply_transpose(&mut z);
                     out.extend(z.into_iter().map(|v| v as f32));
                 }
                 out
@@ -686,17 +731,18 @@ impl Misfit {
             change.len(),
             self.observed.len()
         );
-        let n = self.samples;
+        let n = self.transform.samples;
         Ok(change
             .iter()
             .zip(&self.weights)
             .map(|(c, &w)| {
                 let mut out = Vec::with_capacity(c.len());
                 for (r, trace) in c.chunks(n).enumerate() {
+                    let transform = self.transform.of(r);
                     let mut z: Vec<f64> = trace.iter().map(|&v| v as f64).collect();
-                    self.transform(&mut z, r);
+                    transform.apply(&mut z);
                     z.iter_mut().for_each(|v| *v *= w);
-                    self.transform_transpose(&mut z, r);
+                    transform.apply_transpose(&mut z);
                     out.extend(z.into_iter().map(|v| v as f32));
                 }
                 out
@@ -708,14 +754,14 @@ impl Misfit {
     /// filtered copy of them if it mutes or filters, the weights, the receivers' offsets if
     /// it mutes, and the phase misfit's kernels.
     pub fn memory_bytes(&self) -> usize {
-        let transformed = if self.transforms() {
+        let transformed = if self.transform.changes() {
             4 * self.observed.iter().map(Vec::len).sum::<usize>()
         } else {
             0
         };
         transformed
-            + 8 * (self.weights.len() + self.offsets.len())
-            + self.gabor.as_ref().map_or(0, Gabor::memory_bytes)
+            + 8 * (self.weights.len() + self.transform.offsets.len())
+            + self.method.memory_bytes()
     }
 
     /// [`Misfit::memory_bytes`] of a misfit `measure` would set up for one shot of
@@ -739,7 +785,10 @@ impl Misfit {
             MisfitKind::L2 => components,
             _ => traces,
         };
-        let kernels = Gabor::for_measure(measure, interval)?.map_or(0, |g| g.memory_bytes());
+        let kernels = match measure.kind {
+            MisfitKind::Phase => Gabor::for_measure(measure, interval)?.memory_bytes(),
+            _ => 0,
+        };
         Ok(filtered + weights + kernels)
     }
 
@@ -758,18 +807,11 @@ impl Misfit {
                 o.len()
             );
         }
-        if self.measure.kind == MisfitKind::L2 && !self.transforms() {
+        if matches!(self.method, Method::L2) && !self.transform.changes() {
             return l2_misfit(synthetic, &self.observed, &self.weights);
         }
-        let n = self.samples;
-        // The transforms the envelopes and matching filters are worked out with: long enough
-        // that a trace's Hilbert transform wraps round little, and that a filter's
-        // correlations don't at all.
-        let fft = match self.measure.kind {
-            MisfitKind::Envelope => Some(Fft::at_least(2 * n)),
-            MisfitKind::Awi => Some(Fft::at_least(n + 4 * self.max_lag + 1)),
-            _ => None,
-        };
+        let n = self.transform.samples;
+        let measured = self.trace_measure(derivative);
         let mut total = 0.0f64;
         let mut residuals = Vec::with_capacity(synthetic.len());
         let mut first_trace = 0;
@@ -782,57 +824,26 @@ impl Misfit {
                 .zip(o.par_chunks(n))
                 .enumerate()
                 .map(|(r, (s, o))| {
-                    let w = match self.measure.kind {
-                        MisfitKind::L2 => self.weights[c],
+                    let w = match self.method {
+                        Method::L2 => self.weights[c],
                         _ => self.weights[first_trace + r],
                     };
-                    let mut s: Vec<f64> = s.iter().map(|&v| v as f64).collect();
                     if w == 0.0 {
                         return (0.0, vec![0.0; if derivative { n } else { 0 }], 0.0);
                     }
-                    self.transform(&mut s, r);
-                    let (m, mut g, cells) = match (self.measure.kind, &self.gabor, &fft) {
-                        (MisfitKind::Traveltime, _, _) => {
-                            let (m, g) =
-                                traveltime_trace(&s, o, self.max_lag, self.interval, derivative);
-                            (m, g, 1.0)
-                        }
-                        (MisfitKind::Phase, Some(gabor), _) => {
-                            phase_trace(&s, o, gabor, derivative)
-                        }
-                        (MisfitKind::Envelope, _, Some(fft)) => {
-                            let (m, g) = envelope_trace(&s, o, fft, derivative);
-                            (m, g, 1.0)
-                        }
-                        (MisfitKind::Wasserstein, _, _) => {
-                            let (m, g) = wasserstein_trace(
-                                &s,
-                                o,
-                                self.support(r),
-                                self.interval,
-                                derivative,
-                            );
-                            (m, g, 1.0)
-                        }
-                        (MisfitKind::Awi, _, Some(fft)) => {
-                            let (m, g) =
-                                awi_trace(&s, o, self.max_lag, self.interval, fft, derivative);
-                            (m, g, 1.0)
-                        }
-                        _ => {
-                            let (m, g) = l2_trace(&s, o, derivative);
-                            (m, g, 1.0)
-                        }
-                    };
+                    let transform = self.transform.of(r);
+                    let mut s: Vec<f64> = s.iter().map(|&v| v as f64).collect();
+                    transform.apply(&mut s);
+                    let (m, mut g, cells) = measured(&s, o, &transform);
                     if derivative {
                         g.iter_mut().for_each(|v| *v *= w);
-                        self.transform_transpose(&mut g, r);
+                        transform.apply_transpose(&mut g);
                     }
                     (w * m, g, w * cells)
                 })
                 .collect();
             first_trace += traces;
-            let scale = if self.measure.kind == MisfitKind::Phase {
+            let scale = if matches!(self.method, Method::Phase(_)) {
                 let cells: f64 = per_trace.iter().map(|t| t.2).sum();
                 if cells > 0.0 { 1.0 / cells } else { 0.0 }
             } else {
@@ -851,6 +862,78 @@ impl Misfit {
         }
         ensure!(total.is_finite(), "the misfit isn't finite");
         Ok((total, residuals))
+    }
+
+    /// What an evaluation measures each trace with, set up once for all of them.
+    fn trace_measure(&self, derivative: bool) -> Box<TraceMeasure<'_>> {
+        fn alone((m, g): (f64, Vec<f64>)) -> (f64, Vec<f64>, f64) {
+            (m, g, 1.0)
+        }
+        let (n, interval) = (self.transform.samples, self.transform.interval);
+        match &self.method {
+            Method::L2 => Box::new(move |s, o, _| alone(l2_trace(s, o, derivative))),
+            Method::Traveltime { max_lag } => Box::new(move |s, o, _| {
+                alone(traveltime_trace(s, o, *max_lag, interval, derivative))
+            }),
+            Method::Phase(gabor) => Box::new(move |s, o, _| phase_trace(s, o, gabor, derivative)),
+            Method::Envelope => {
+                // Long enough that a trace's Hilbert transform wraps round little.
+                let fft = Fft::at_least(2 * n);
+                Box::new(move |s, o, _| alone(envelope_trace(s, o, &fft, derivative)))
+            }
+            Method::Wasserstein => Box::new(move |s, o, transform| {
+                alone(wasserstein_trace(
+                    s,
+                    o,
+                    transform.support(n),
+                    interval,
+                    derivative,
+                ))
+            }),
+            Method::Awi { max_lag } => {
+                // Long enough that a filter's correlations don't wrap round at all.
+                let fft = Fft::at_least(n + 4 * max_lag + 1);
+                Box::new(move |s, o, _| {
+                    alone(awi_trace(s, o, *max_lag, interval, &fft, derivative))
+                })
+            }
+        }
+    }
+}
+
+/// The weights `measure` gives the observed traces as they are compared: for `l2` each
+/// component's, otherwise each trace's (component-major).
+fn weights(
+    measure: &Measure,
+    observed: &[Vec<f32>],
+    components: &[Component],
+    samples: usize,
+) -> Vec<f64> {
+    match measure.kind {
+        MisfitKind::L2 if measure.balance => balancing_weights(observed, components),
+        MisfitKind::L2 => vec![1.0; observed.len()],
+        MisfitKind::Envelope => {
+            // As L2 weighs the components, each trace by its component's weight.
+            let by_component = if measure.balance {
+                balancing_weights(observed, components)
+            } else {
+                vec![1.0; observed.len()]
+            };
+            let measured = trace_weights(observed, components, samples);
+            let mut w = Vec::with_capacity(measured.len());
+            for (o, c) in observed.iter().zip(by_component) {
+                let first = w.len();
+                w.extend(
+                    measured[first..first + o.len() / samples]
+                        .iter()
+                        .map(|m| m * c),
+                );
+            }
+            w
+        }
+        MisfitKind::Traveltime | MisfitKind::Phase | MisfitKind::Wasserstein | MisfitKind::Awi => {
+            trace_weights(observed, components, samples)
+        }
     }
 }
 
@@ -1002,16 +1085,13 @@ struct Gabor {
 impl Gabor {
     /// The cells the phase misfit compares for `measure`, of traces sampled every `interval`
     /// seconds: from its dominant frequency to its filter's corner, or to the top of a Ricker
-    /// wavelet's band, 2.5 f₀, without one. None for the other misfits.
-    fn for_measure(measure: &Measure, interval: f64) -> Result<Option<Self>> {
-        if measure.kind != MisfitKind::Phase {
-            return Ok(None);
-        }
+    /// wavelet's band, 2.5 f₀, without one.
+    fn for_measure(measure: &Measure, interval: f64) -> Result<Self> {
         let f0 = measure
             .dominant_frequency
             .context("the phase misfit needs the data's dominant frequency")?;
         let f_hi = measure.max_frequency.unwrap_or(2.5 * f0);
-        Ok(Some(Self::new(f0, f_hi, interval)?))
+        Self::new(f0, f_hi, interval)
     }
 
     fn new(f0: f64, f_hi: f64, interval: f64) -> Result<Self> {
@@ -2567,15 +2647,16 @@ mod tests {
         let y: Vec<f64> = (0..n).map(|i| ((i * 104729) % 97) as f64 - 48.0).collect();
         for receiver in 0..offsets.len() {
             let (mut mx, mut my) = (x.clone(), y.clone());
-            m.transform(&mut mx, receiver);
-            m.transform_transpose(&mut my, receiver);
+            let transform = m.transform.of(receiver);
+            transform.apply(&mut mx);
+            transform.apply_transpose(&mut my);
             let a: f64 = mx.iter().zip(&y).map(|(a, b)| a * b).sum();
             let b: f64 = x.iter().zip(&my).map(|(a, b)| a * b).sum();
             assert!((a - b).abs() <= 1e-12 * a.abs().max(b.abs()), "{a} {b}");
         }
         // The spared receiver's weights are all 1, the one past the taper's are not.
-        assert!(m.mute(2).unwrap().iter().all(|&w| w == 1.0));
-        assert!(m.mute(0).unwrap().iter().any(|&w| w < 0.5));
+        assert!(m.transform.mute(2).unwrap().iter().all(|&w| w == 1.0));
+        assert!(m.transform.mute(0).unwrap().iter().any(|&w| w < 0.5));
         // Spared offsets the wrong way round, or a negative taper, are refused.
         for bad in [
             MuteConfig {
@@ -2678,8 +2759,9 @@ mod tests {
         let y: Vec<f64> = (0..n).map(|i| ((i * 104729) % 97) as f64 - 48.0).collect();
         for receiver in 0..2 {
             let (mut mx, mut my) = (x.clone(), y.clone());
-            m.transform(&mut mx, receiver);
-            m.transform_transpose(&mut my, receiver);
+            let transform = m.transform.of(receiver);
+            transform.apply(&mut mx);
+            transform.apply_transpose(&mut my);
             let a: f64 = mx.iter().zip(&y).map(|(a, b)| a * b).sum();
             let b: f64 = x.iter().zip(&my).map(|(a, b)| a * b).sum();
             assert!((a - b).abs() <= 1e-12 * a.abs().max(b.abs()), "{a} {b}");
