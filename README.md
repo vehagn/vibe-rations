@@ -726,6 +726,24 @@ bit of the results:
   differ from the default's in their last bits, by up to $2 \times 10^{-5}$ of the peak after
   `examples/layered.toml`'s 1,666 steps. It is off by default, since the default's results
   are the same bits from every copy of the loops and from a GPU.
+- **Subnormal numbers flushed, if asked for.** Ahead of every first arrival the stencils'
+  precursors climb from nothing through the numbers below $1.2 \times 10^{-38}$, too small
+  for full precision, and an Intel CPU takes each operation on one through microcode: 100 to
+  170 times slower on a cloud machine's Xeon. In `examples/layered.toml` up to 4.4% of all
+  values are subnormal at once, every one of them within the first 216 of its 1,666 steps.
+  `vibe-rations --flush-subnormals <command>` has an x86-64 CPU read such a number as zero
+  and write zero where it would make one (under Linux, which starts every thread of the
+  program with the flags that do it; refused elsewhere). On that machine's four cores
+  `examples/explosion.toml`'s run of 534 steps then takes a fifth less time (21% by the
+  median of fifteen pairs of runs made in turn, 9 to 33%), the layered example's a tenth
+  less, and its gradient 14 to 17% less. The traces differ from the default's by up to
+  $3 \times 10^{-5}$ of the peak after the layered example's steps, and a run's `run.json`,
+  `gradient.json` or `inversion.json` says `"subnormals": "flushed"`. It is off by default:
+  the default's results are the same bits from every copy of the loops and from a GPU, which
+  keeps subnormal numbers at no cost, and Rust's compiler takes the flags this sets as never
+  set (the research log's "Subnormal numbers ahead of the first arrivals"). It is refused
+  with `--gpu`, with `--remote` (start the server with it instead: its runs then flush) and
+  with workers, whose shots must come out the same bits wherever each runs.
 - **A gradient step's correlations in one pass** over the sums they add to, and the adjoint
   strain rate added in place.
 

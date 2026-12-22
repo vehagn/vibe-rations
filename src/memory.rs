@@ -23,7 +23,7 @@ use crate::misfit::{Measure, Misfit};
 use crate::model::{Files, Model};
 use crate::npy;
 use crate::receiver::Component;
-use crate::simd::Kernels;
+use crate::simd::{Kernels, Subnormals};
 use crate::simulation::{
     self, Layout, RunInfo, Simulation, Timing, layout, min_points_per_wavelength, timing,
 };
@@ -1434,6 +1434,7 @@ fn run_json(cfg: &Config, grid: &Grid, timing: &Timing, layout: &Layout, run: &M
             false => None,
         },
         kernels: Kernels::chosen(),
+        subnormals: Subnormals::here(),
         device: None,
         // Numbers as long as most written (no clock is read: the browser has none).
         setup_seconds: Some(1.0 / 3.0),

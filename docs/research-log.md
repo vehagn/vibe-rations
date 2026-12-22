@@ -9282,6 +9282,157 @@ and `vr_head = { …, path = "<the new one>" }` (give one checkout another `vers
 and the repository's release profile (`lto = "thin"`, `codegen-units = 1`); in its `main.rs`
 a `Simulation` of each from the same configuration, stepped as described above.
 
+## 2026-12-22 — Subnormal numbers ahead of the first arrivals
+
+**Question.** Timing the loops for the entry above, a whole run came out far slower than its
+steps once the wave has filled the grid: `examples/explosion.toml`'s 534 steps go at 67–83
+Mcell/s by its `run.json`, on a machine that steps `examples/layered.toml` at 90–115 once
+its wave has filled the grid. Where does the start of a run lose the time, and can it be
+had back?
+
+**Method.** Four measurements, all on four cloud cores (a Xeon at 2.3 GHz).
+
+1. *Counting.* A throwaway test stepped `examples/layered.toml` and counted, after every
+   step, the values of the nine fields that are subnormal (`f32::is_subnormal`: nonzero and
+   below $1.18 \times 10^{-38}$, the smallest number with full precision), and timed the
+   steps 25 at a time.
+2. *What one costs.* A C loop, `a[i] = b[i]*c + d[i]*e` over 4,096 values, timed with
+   ordinary operands and with operands of $10^{-39}$, compiled with and without AVX2.
+3. *Flushing.* An x86-64 CPU's control register (MXCSR) has two flags for this:
+   flush-to-zero, which writes zero where a result would be subnormal, and
+   denormals-are-zero, which reads a subnormal operand as zero. First they were set from
+   outside, by a three-line library preloaded into the unchanged program
+   (`LD_PRELOAD`: its constructor sets them on the main thread, and Linux starts a thread
+   with its parent's), then by the option below, which writes the same files. Runs with and
+   without were made in turn, since the machine's speed drifts.
+4. *How far apart.* The traces of the same run with subnormal numbers kept and flushed.
+
+**Results.** *Where they are.* A source's field reaches a node long before its wave does:
+at order 8 each step carries a value's influence seven nodes further along each axis (two
+half steps of three and a half), weighted by the stencil's outermost coefficients, so ahead
+of the wavefront lies a precursor that falls by orders of magnitude from each node to the
+next, through the subnormal numbers and on to zero. In the layered example (1,666 steps):
+
+| after step | 4 | 12 | 27 | 54 | 81 | 108 | 135 | 162 | 189 | 216 |
+|---|---|---|---|---|---|---|---|---|---|---|
+| subnormal values, % of all | 0.01 | 1.4 | 3.1 | 4.4 | 3.2 | 1.8 | 0.7 | 0.2 | 0.03 | 0 |
+
+The shell of them grows until it reaches the grid's edges and is gone by step 216, when
+every node that will ever move holds an ordinary number (17% of the values stay exactly
+zero, most of them the arrays' padding). Over the run they are 0.22% of the values.
+
+*What one costs.* The loop takes 0.4–0.9 ns a value with ordinary operands and 66–87 ns
+with subnormal ones, 100 to 170 times as long, with AVX2 or without: Intel's CPUs leave
+such an operation to microcode. With the flags set it takes 0.4–0.7 ns again. So 0.22% of
+the values can cost a tenth to a third of a run's time, and where they are concentrated a
+step takes three to four times as long. The layered example's steps, timed 25 at a time,
+kept and flushed in turn, twice each (milliseconds a step, and the share of the values that
+are subnormal as a batch ends):
+
+| steps | 1–25 | 26–50 | 51–75 | 76–100 | 101–125 | 126–150 | 151–175 | 176–200 | 201–450 |
+|---|---|---|---|---|---|---|---|---|---|
+| subnormal, % | 2.9 | 4.5 | 3.6 | 2.2 | 1.0 | 0.4 | 0.1 | 0.01 | 0 |
+| kept, ms | 31–33 | 49–50 | 53–56 | 45–46 | 30–31 | 19–22 | 16–17 | 13–15 | 12–20 |
+| flushed, ms | 23 | 16 | 18 | 16–18 | 13–18 | 12–13 | 13–14 | 12–13 | 11–21 |
+
+The first 200 steps take 6.4–6.7 s kept and 3.1–3.3 s flushed. (Why the first 25 are slow
+flushed too wasn't looked into.)
+
+*What flushing gains.* Whole runs kept and flushed, in turn, by the option below (seconds of
+stepping, from each run's own record):
+
+| | pairs | kept, s | flushed, s | less time: median (range) |
+|---|---|---|---|---|
+| `examples/explosion.toml`, a run: 101 × 101 × 67 nodes, 534 steps | 15 | 4.4–6.2 | 3.1–5.0 | 21% (9–33%) |
+| `examples/layered.toml`, a run: 129 × 129 × 81 nodes, 1,666 steps | 5 | 31.2–36.2 | 25.6–32.4 | 11% (3–18%) |
+| an inversion of 81 runs on 40 × 36 × 30 nodes | 3 | 47.1–57.0 | 43.4–49.3 | 13% (6–14%) |
+| the layered example's gradient, rebuilt backwards | 2 | 133.2 | 121.7, 123.4 | 7%, 9% |
+
+The rebuilt gradient's pairs are one kept run between two flushed ones. The same gradient
+replayed from checkpoints was paired only with the preloaded library: 137.3 against 118.0 s
+and 134.3 against 111.5 s, 14% and 17% less (the option's own runs of it, eight minutes
+apart, took 137.9 and 105.3 s). The library's other pairs, earlier the same day: the
+explosion's run 21–30% less in four, the layered one's 3–17% in four, the inversion 1–7% in
+three. The machine's own speed moves by a tenth or more between the two runs of a pair,
+hence the ranges.
+
+The gain is the share of a run spent with the shell on the grid, so it is largest for a
+short run on a grid of some size and smallest on a small grid, which the precursor crosses
+in a few steps. A gradient run meets the shell three times, in its forward pass, in the
+adjoint pass, whose field starts from nothing too, and going back through the forward run's
+first steps.
+
+*How far apart.* Flushed, a run is no longer the default's bits. The differences of the
+traces, as a share of each component's peak: $2 \times 10^{-21}$ after the 50 steps of a 2D
+run whose far receivers record only precursors (the command line's test), $2.7$–$2.9
+\times 10^{-7}$ after the explosion example's 534 steps, $1.7$–$3.0 \times 10^{-5}$ after
+the layered example's 1,666, which is what fused multiply-adds move them by (2026-11-28).
+What is flushed is below $10^{-38}$, and the scheme is linear, so in exact arithmetic the
+two runs would stay that far apart. In single precision a change of any size sooner or
+later moves how some sum rounds at a larger value, the two runs then differ by a unit in
+that value's last place, and from there they collect round-off apart. So between the same
+bits and round-off apart there is nothing: no small perturbation stays small. The layered
+example's gradient run has a misfit of 1.548943e-2 kept and 1.548929e-2 flushed.
+
+*What it is, formally.* Rust's compiler assumes the flags are as a program starts with
+them. The standard library's documentation of `_mm_setcsr` calls changing them immediate
+undefined behaviour and deprecates the function for it, since whatever the compiler
+evaluates itself it evaluates with subnormal numbers kept, and it may reason from that. In
+practice that is where every C program stands that GCC links with `-ffast-math`, whose
+start-up code sets the same two flags (GCC 13.3 here: MXCSR reads 0x9fc0 in such a program
+and 0x1f80 otherwise); nothing went wrong in any run here, and the flushed runs' files by
+the preloaded library and by the option are the same bytes. But it is not a position to put
+every user in unasked.
+
+**Decision.** An option of the program, off unless asked for: `vibe-rations
+--flush-subnormals <command>` (`simd::flush_subnormals`; on an x86-64 CPU under Linux only,
+refused in words elsewhere). It sets the flags on the main thread before anything is
+computed and gives every thread of the pool the same to start with. The other threads the
+program starts, a run server's and an inversion's own, flush because Linux starts a thread
+with the flags of the one that started it, which a unit test holds; a system that starts
+each with the default's would flush in some threads and not in others while the record said
+flushed, so there the option is refused. A run, a gradient and an inversion then
+say `"subnormals": "flushed"` in `run.json`, `gradient.json` and `inversion.json`; the
+default writes what it wrote, byte for byte. It is refused where this process's CPU would
+not do all the stepping, or must agree with others: with `--gpu` (a card keeps subnormal
+numbers at no cost, and its results are the default's bits), with `--remote` and `remote`
+(a run server flushes if it was itself started with the option), and with `--worker` and
+`worker` (a spread inversion is one worker's bit for bit only while every worker computes
+alike). Not the default, for three reasons: the default's results are the same bits from
+every copy of the loops, on every machine and on a GPU, and this would end that for the
+CPUs that flush; a browser's WebAssembly can't flush, and an ARM CPU isn't asked to; and
+the compiler's assumption above. The tests, CI and the report's experiments run with
+subnormal numbers kept: the option is the program's, so no test binary can be flushed by
+its environment.
+
+Left out: a flush in the update loops themselves, a value under a threshold written as
+zero. The threshold would be in the fields' own units, which follow the source's size (the
+test's 2D explosion has traces that peak at $6 \times 10^{-12}$ m/s), and the absorbing
+layers' memory and the sponge decay through the same range, so every pass would need it;
+and it would change the default's bits for every machine at once.
+
+A consequence for measuring: **a short run's `mcells_per_second` is not the machine's
+speed** on an Intel CPU. The explosion example's is two thirds to four fifths of what it is
+flushed (67–83 Mcell/s against 88–120 in ten pairs). The planner's built-in profiles were
+read off whole runs, so they include it; a comparison of two builds should time steps after
+the grid has filled, as the entry above does.
+
+Not done: a run server's list of its finished runs' speeds (`speeds.json`, `GET /api/info`)
+doesn't say whether a run was flushed, so a server started once with the option and once
+without mixes the two until five new runs of a kind have replaced the old; and the page's
+Plan tab neither offers the option in the commands it writes nor times a run with it.
+
+Not measured: gauss's and noether's CPUs (Intel's Haswell and Ivy Bridge, so most likely
+alike), an AMD CPU, and ARM, where the option is refused and whether an M1 pays anything
+for a subnormal number isn't known.
+
+**Reproduce.** `vibe-rations run examples/explosion.toml --out a --quiet` and
+`vibe-rations --flush-subnormals run examples/explosion.toml --out b --quiet`: the
+`wall_seconds` of `a/run.json` and `b/run.json`, and the traces' difference. `cargo test
+--release --test cli flushes` runs the 2D case whose far receivers record 365 subnormal
+samples kept and none flushed, and `--lib simd::tests` what a thread, a pool's threads and
+a thread started by one that flushes do with the flags.
+
 ## Open questions
 
 - **A test that discriminates the misfits.** The slow start (2026-11-21) left the deep model

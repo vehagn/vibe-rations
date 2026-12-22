@@ -70,7 +70,7 @@ Task guides in `.claude/skills/*/SKILL.md`; any agent can read them:
 
 ```
 src/
-  main.rs        the CLI: run [--remote | --shots | --gpu[=cuda|opencl] | --slabs N] [--fma] | plan | check | memory | gradient [--gpu] | invert [--gpu [--cpu]] [--worker CMD] | worker [--gpu] | extrude | serve | remote; gpus (hidden: how serve asks a driver)
+  main.rs        the CLI: run [--remote | --shots | --gpu[=cuda|opencl] | --slabs N] [--fma] | plan | check | memory | gradient [--gpu] | invert [--gpu [--cpu]] [--worker CMD] | worker [--gpu] | extrude | serve | remote; gpus (hidden: how serve asks a driver); before any of them, [--threads N] [--flush-subnormals]
   cli.rs         its arguments (clap's Cli), in the library so the page's commands are
                  checked against the real parser
   adjoint.rs     the adjoint run: residuals back through the forward solver, reversed; in a
@@ -119,7 +119,9 @@ src/
                  (Relaxation) and its mechanisms' memory
   simd.rs        which compiled update loops run: AVX2 chosen at run time, or the plain ones
                  (`VIBE_RATIONS_SIMD=off`), or the fused ones when asked (`run --fma`,
-                 `VIBE_RATIONS_SIMD=fma`); the loops' Arithmetic (Separate, Fused)
+                 `VIBE_RATIONS_SIMD=fma`); the loops' Arithmetic (Separate, Fused); an
+                 x86-64 CPU's subnormal numbers flushed to zero when asked
+                 (`--flush-subnormals`, Subnormals)
   cuda.rs        the time step on a GPU (`run --gpu`): a solver's state on a Device, stepped
                  by cuda/kernels.cu (one source for CUDA C and OpenCL C, compiled at run
                  time); cuda/replay.rs the gradient there, replayed from checkpoints or
@@ -391,6 +393,55 @@ vendor/tiny_http/  the server's HTTP library, its pool's lost wake-ups fixed and
 
 Decisions and lessons, newest first. Add to them when you learn something the code
 doesn't show.
+
+- **Subnormal numbers are flushed only when asked** (`vibe-rations --flush-subnormals`,
+  `simd::flush_subnormals`, `simd::Subnormals`; the log's "Subnormal numbers ahead of the
+  first arrivals", 2026-12-22). Ahead of every first arrival the stencils' precursors climb
+  from nothing through the subnormal numbers (below $1.2 \times 10^{-38}$), and an Intel CPU
+  leaves each operation on one to microcode, 100–170 times slower (0.4–0.9 ns a value
+  against 66–87 on the cloud's Xeon). In `examples/layered.toml` up to 4.4% of all values
+  are subnormal at once (step 54), all within the first 216 of 1,666 steps. The option sets
+  MXCSR's flush-to-zero and denormals-are-zero flags. What the code doesn't show:
+  (1) **a short run's speed is not the machine's** on an Intel CPU:
+  `examples/explosion.toml`'s whole run goes at two thirds to four fifths of the speed it
+  has flushed (67–83 Mcell/s against 88–120 in ten pairs of runs made in turn; 21% less time
+  by the median of fifteen pairs, 9–33%), and `layered.toml`'s steps 26 to 100 take 45–56 ms
+  each where its later ones take 12–15 (its whole run 11% less time flushed, its gradient
+  14–17%). So time a build's steps after the grid has filled, as the log's "A row's
+  derivative in one pass" does; the planner's built-in profiles were read off whole runs
+  and include it.
+  (2) **Flushed is round-off away, not the same bits**: $3 \times 10^{-7}$ of the peak after
+  the explosion example's 534 steps, $3 \times 10^{-5}$ after the layered one's 1,666, as
+  `--fma`. What is flushed is under $10^{-38}$ and the scheme is linear, but a change of any
+  size sooner or later moves how a sum rounds at a larger value, and from there two runs
+  collect round-off apart: nothing lies between the same bits and round-off apart, so
+  never expect a small perturbation to stay small. (3) **Only where this process's CPU
+  does all the stepping** (`flushing_fits` in `main.rs`): refused with `--gpu` (a card
+  keeps subnormal numbers at no cost, and is the default's bits), with `--remote` and
+  `remote` (a run server flushes if it was started with the option, and its runs say so),
+  with `--worker` and `worker` (a spread inversion is one worker's bit for bit only while
+  every worker computes alike), and anywhere but on an x86-64 CPU under Linux
+  (`simd::FLUSHES`): the threads a run server and an inversion start themselves flush only
+  because Linux starts a thread with the flags of the one that started it, which a unit
+  test holds, and on a system that starts each with the default's a run would flush in
+  some threads and not in others while its record said flushed. (4) **By the letter it
+  is undefined behaviour in Rust**: the compiler assumes the flags as a program starts
+  with them (the standard library's documentation of `_mm_setcsr`, deprecated for it), so
+  what it evaluates itself keeps subnormal numbers. A C program that GCC links with
+  `-ffast-math` stands there too, and the flushed files are the same bytes whether the
+  option or a preloaded C constructor set the flags; but that is why it is the program's
+  option and off, never a library's default, and why `simd::flush_here` is inline
+  assembly. (5) **The option is the program's** (`main.rs` calls `flush_subnormals` and
+  gives the pool's threads `flush_here` to start with; Linux would start them with their
+  parent's flags anyway), so no test binary, and none of CI or the report's experiments,
+  can be flushed by its environment: there is no variable for it, on purpose. A run's
+  record says `"subnormals": "flushed"` and leaves the default unsaid
+  (`skip_serializing_if`), so the default's files are what they were, byte for byte.
+  (6) **A flush inside the loops was thought through and left**: its threshold would be in
+  the fields' own units, which follow the source's size, and the layers' memory and the
+  sponge decay through the same range, so every pass would need one; and it would move
+  every machine's bits at once. (7) Not measured: gauss's and noether's CPUs (Intel's, so
+  most likely alike), an AMD CPU, ARM.
 
 - **A row's derivative is one pass** (`fd::weighted_differences`; the log's "A row's
   derivative in one pass", 2026-12-22). `Stencil::forward` and `backward` add a value's
