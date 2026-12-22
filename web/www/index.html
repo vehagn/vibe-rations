@@ -13,7 +13,8 @@
   <body>
     <header>
       <div class="brand">
-        <h1>vibe-rations</h1>
+        <!-- The favicon's wave beside the name. -->
+        <h1><svg class="mark" viewBox="0 0 32 32" aria-hidden="true"><path d="M2 16h5l3-9 5 18 4-14 3 8 2-3h6"/></svg>vibe-rations</h1>
         <p>Seismic waves in 2D and 3D, computed in your browser</p>
       </div>
       <div class="header-end">
@@ -262,7 +263,7 @@
               </div>
               <div class="group" data-help="The time step as a fraction of the largest stable one (the default, which follows the grid and the fastest wave) or as a fixed time in seconds, to sample as other traces are sampled.">
                 <span class="name" id="dt-mode-name">Time step</span>
-                <div class="segmented words" role="radiogroup" aria-labelledby="dt-mode-name">
+                <div class="segmented" role="radiogroup" aria-labelledby="dt-mode-name">
                   <label><input type="radio" name="dt-mode" value="courant"><span>As a fraction</span></label>
                   <label><input type="radio" name="dt-mode" value="dt"><span>In seconds</span></label>
                 </div>

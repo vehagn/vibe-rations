@@ -94,6 +94,19 @@ header {
   margin: 0;
   font-size: 20px;
   letter-spacing: -0.01em;
+  white-space: nowrap;
+}
+
+/* Inline, so that the name's baseline is still the line's beside what it is. */
+.brand .mark {
+  width: 24px;
+  height: 24px;
+  margin-right: 8px;
+  vertical-align: -5px;
+  fill: none;
+  stroke: var(--accent);
+  stroke-width: 3;
+  stroke-linejoin: round;
 }
 
 .brand p {
@@ -258,10 +271,13 @@ input:not([type]) {
   border-radius: 6px;
 }
 
+/* Fields, selects and buttons one height with a mouse, 32 px, as the switches are
+   (.segmented), where they were 28 to 34; under a finger as below. */
 input[type="number"],
 input:not([type]) {
   width: 100%;
   min-width: 0;
+  min-height: 32px;
   padding: 4px 6px;
   font-variant-numeric: tabular-nums;
 }
@@ -281,11 +297,12 @@ select:disabled {
 }
 
 select {
+  min-height: 32px;
   padding: 5px 8px;
 }
 
 button {
-  padding: 6px 12px;
+  padding: 5px 12px;
   cursor: pointer;
 }
 
@@ -419,7 +436,7 @@ textarea {
 
 .drop-zone button,
 .opened button {
-  padding: 3px 10px;
+  padding: 5px 10px;
 }
 
 /* The visitor's model files, said in a line (the whole list in its title). */
@@ -582,12 +599,13 @@ dd {
   pointer-events: none;
 }
 
+/* In the page's own font, symbols (vx, xz) as words (Wavefield, Slices + |v|): monospace,
+   they read as code, and "Slices + |v|" wrapped onto two lines in a laptop's sidebar. */
 .segmented span {
   display: block;
-  padding: 4px 0;
+  padding: 5px 0;
   text-align: center;
   cursor: pointer;
-  font-family: var(--mono);
 }
 
 .segmented label + label span {
@@ -690,7 +708,7 @@ canvas.trace {
 }
 
 .gather-tools .segmented span {
-  padding: 4px 10px;
+  padding: 5px 10px;
 }
 
 .trace-panel {
@@ -960,7 +978,7 @@ button.loop {
   display: inline-flex;
   align-items: center;
   gap: 6px;
-  padding: 4px 10px 4px 8px;
+  padding: 6px 10px 6px 8px;
   font-size: 13px;
 }
 
@@ -1187,21 +1205,29 @@ a {
   color: var(--warn);
 }
 
-/* The settings form. */
+/* The settings form: its groups (Grid, Time, …) headed and ruled off, not boxes inside the
+   tab's box, which took 22 px of each field's width in a 320 px sidebar. The legend floats,
+   so the rule runs whole above it rather than broken round it; whatever follows clears it. */
 fieldset {
-  margin: 0 0 10px;
-  padding: 8px 10px 10px;
-  border: 1px solid var(--line);
-  border-radius: 6px;
+  min-width: 0;
+  margin: 16px 0 0;
+  padding: 12px 0 0;
+  border: 0;
+  border-top: 1px solid var(--line);
 }
 
 legend {
-  padding: 0 4px;
-  color: var(--muted);
-  font-size: 12px;
+  float: left;
+  width: 100%;
+  margin: 0 0 6px;
+  padding: 0;
+  color: var(--ink);
+  font-size: 14px;
   font-weight: 600;
-  text-transform: uppercase;
-  letter-spacing: 0.06em;
+}
+
+legend + * {
+  clear: both;
 }
 
 .trio,
@@ -1414,11 +1440,6 @@ td input[data-big] {
   opacity: 0.7;
 }
 
-/* Words, not symbols, in the time step's choice. */
-.segmented.words span {
-  font-family: inherit;
-}
-
 .check-line {
   display: flex;
   gap: 6px;
@@ -1437,7 +1458,6 @@ td input[data-big] {
   display: flex;
   gap: 4px;
   align-items: center;
-  font-family: var(--mono);
 }
 
 fieldset .field {
