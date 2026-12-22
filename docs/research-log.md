@@ -9321,8 +9321,9 @@ to the gradient. At a homogeneous start every node has the same Jacobian $C$, an
 Gauss–Newton blocks are $C^T B C$ of the velocities' to $3 \times 10^{-9}$ (two shots of
 `top`), so the four absorbing surveys' start blocks convert exactly from the report's data;
 at the truth they don't (the top's $I_s$–$\rho$ at the centre would read $-0.66$ by the
-start's $C$, where it is $-0.38$). The `_psf` case of `top` ran with every family on four
-cloud cores (8 shots, 28 minutes); its velocity blocks are the report's to every printed digit.
+start's $C$, where it is $-0.38$). The `_psf` cases of `top`, `surface` and `seabed` ran with
+every family on four cloud cores (8 shots each; 28, 24 and 32 minutes); the top's velocity
+blocks are the report's to every printed digit (diagonals to $3.6 \times 10^{-6}$).
 
 **Results.** *The coupling with density at the disk's centre, Gauss–Newton at the start*
 (the speeds' second parameter with $\rho$, then the first's):
@@ -9330,6 +9331,8 @@ cloud cores (8 shots, 28 minutes); its velocity blocks are the report's to every
 | Survey | $v_s\rho$ | $I_s\rho$ | $\mu\rho$ | $v_p\rho$ | $I_p\rho$ | $\lambda\rho$ |
 |---|---|---|---|---|---|---|
 | top | 0.843 | −0.218 | 0.660 | 0.227 | −0.007 | 0.187 |
+| top under a free surface | 0.849 | −0.119 | 0.707 | 0.234 | −0.017 | 0.189 |
+| seabed | 0.784 | −0.013 | 0.803 | 0.412 | −0.028 | 0.352 |
 | every side | 0.595 | −0.736 | −0.195 | 0.119 | −0.129 | −0.023 |
 | VSP | 0.580 | −0.744 | −0.239 | 0.082 | −0.140 | −0.059 |
 | crosswell | 0.088 | −0.882 | −0.783 | −0.005 | −0.253 | −0.222 |
@@ -9343,8 +9346,13 @@ $I_s$. The top survey's
 other points agree (right: 0.843, −0.246, 0.652; top edge: 0.813, −0.349, 0.558; outside:
 0.850, −0.237, 0.679). The full Hessian at the start moves the top's centre by at most 0.06
 (0.834, −0.207, 0.660), and at the truth the coupling is 0.804, −0.381 and 0.452: the
-impedances still couple least there. With the free surface (`surface`, two shots only so
-far) the velocities' $v_s\rho$ is 0.82 and $v_p\rho$ 0.24, as without it.
+impedances still couple least there. A free surface over the top survey changes the coupling
+little. Under water, with explosions in it and receivers on the seabed, $v_p$ couples with
+$\rho$ nearly twice as much as from the top (0.41 against 0.23), the impedances take density
+apart almost entirely at the start ($I_s\rho$ −0.013, $I_p\rho$ −0.028), and the Lamé
+parameters couple it most ($\mu\rho$ 0.80, $\lambda\rho$ 0.35). At the truth the seabed's
+three are 0.754, −0.219 and 0.527, the free surface's 0.756, −0.301 and 0.419: the 20% disk
+moves the impedances' coupling away from zero, and the order stays.
 
 **Decision.** The coupling is the survey's in a given parametrisation, and the
 parametrisation that removes it is the survey's too: report a coupling with the
@@ -9353,12 +9361,12 @@ and the Lamé parameters as unknowns (`[inversion] parameters`, the AGENTS note)
 inverts the disk in each (`_20_lbfgs_impedances`, `_20_lbfgs_lame`), to see whether L-BFGS's
 cross-talk follows the Hessian's coupling. Still to run, on gauss and noether once the pod's
 Claude Code is signed in again: the other surveys' family blocks (`edges_psf`, `vsp_psf`,
-`crosswell_psf`, `surface_psf`, `seabed_psf`; about 30 minutes each on a card, every side two
-hours), L-BFGS and the posteriors on the free-surface and seabed surveys, the inversions in each
+`crosswell_psf`; the well surveys' about 20 minutes each on a card, every side three and a
+half hours), L-BFGS and the posteriors on the free-surface and seabed surveys, the inversions in each
 parametrisation, the noisy runs (`_n3`, `_n10`, `_n30`) and LOH.1 under water.
 
-**Reproduce:** `just surveys top_psf` (blocks in `out/surveys/top_psf/blocks.json`, each
-family's under `families`); `just surveys surface_ring` and `seabed_ring`, `just loh1-seabed
+**Reproduce:** `just surveys top_psf`, `surface_psf`, `seabed_psf` (blocks in
+`out/surveys/<case>/blocks.json`, each family's under `families`); `just surveys surface_ring` and `seabed_ring`, `just loh1-seabed
 deep_ring` and `shallow_ring` (`RING_SECONDS=80` for the long one); the absorbing surveys'
 conversions from the report's `blocks.csv` by $C^T B C$ at the start.
 
