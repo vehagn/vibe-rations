@@ -1790,13 +1790,10 @@ fn create(server: &Server, name: &str, toml: &str, kind: Kind) -> Result<Status,
     let created = SystemTime::now()
         .duration_since(UNIX_EPOCH)
         .map_or(0, |d| d.as_secs());
-    let random = RandomState::new().build_hasher().finish() & 0xffff;
-    let id = format!(
-        "{}-{created}-{random:04x}",
-        if stem.is_empty() { "run" } else { &stem }
-    );
-    let dir = server.data.join(&id);
-    fs::create_dir_all(&dir).map_err(internal)?;
+    let stem = if stem.is_empty() { "run" } else { &stem };
+    let (id, dir) = claim(&server.data, stem, created, || {
+        RandomState::new().build_hasher().finish()
+    })?;
     fs::write(dir.join("config.toml"), toml).map_err(internal)?;
     let status = Status {
         id: id.clone(),
@@ -1821,6 +1818,36 @@ fn create(server: &Server, name: &str, toml: &str, kind: Kind) -> Result<Status,
     run.save(&mut run.shared());
     lock(&server.runs).insert(id, Arc::new(run));
     Ok(status)
+}
+
+/// How many ids [`claim`] draws before it gives up: each is one of 65,536, so more than one
+/// draw is rare and this many never happen by chance.
+const ID_DRAWS: usize = 16;
+
+/// Takes an id for a new run under `data` by making its directory: `{stem}-{created}-` and
+/// four hexadecimal digits from `draw`, drawn again while a run there has them. Two runs of
+/// one name created in the same second drew the same digits once in 65,536, and the second
+/// then took the first's directory and its place in the list, unnoticed.
+fn claim(
+    data: &Path,
+    stem: &str,
+    created: u64,
+    mut draw: impl FnMut() -> u64,
+) -> Result<(String, PathBuf), Error> {
+    fs::create_dir_all(data).map_err(internal)?;
+    for _ in 0..ID_DRAWS {
+        let id = format!("{stem}-{created}-{:04x}", draw() & 0xffff);
+        let dir = data.join(&id);
+        match fs::create_dir(&dir) {
+            Ok(()) => return Ok((id, dir)),
+            Err(e) if e.kind() == io::ErrorKind::AlreadyExists => {}
+            Err(e) => return Err(internal(e)),
+        }
+    }
+    Err(Error(
+        500,
+        format!("no id left for a run named {stem} this second"),
+    ))
 }
 
 /// Stores a model file the configuration names.
@@ -2224,6 +2251,35 @@ mod tests {
         let query = parse_query("a=1&b=x%2Fy&c+d=e+f%2Bg");
         assert_eq!(query["b"], "x/y");
         assert_eq!(query["c d"], "e f+g");
+    }
+
+    /// A run's id is drawn again while a run has it, and making its directory is what takes
+    /// it: two runs never share one, however their digits fall.
+    #[test]
+    fn a_runs_id_is_its_own() {
+        let data = std::env::temp_dir().join(format!("vibe-rations-ids-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&data);
+        let mut draws = [7u64, 7, 7, 0x1_0009].into_iter();
+        let mut draw = || draws.next().expect("a draw");
+        let (first, dir) = claim(&data, "run", 5, &mut draw).unwrap();
+        assert_eq!(first, "run-5-0007");
+        assert!(dir.is_dir() && dir == data.join(&first));
+        // The same digits twice more, then others: of their 64 bits the last 16 are kept.
+        let (second, dir) = claim(&data, "run", 5, &mut draw).unwrap();
+        assert_eq!(second, "run-5-0009");
+        assert!(dir.is_dir() && data.join(&first).is_dir());
+        // Another name or second is another id with the same digits.
+        assert_eq!(claim(&data, "run", 6, || 7).unwrap().0, "run-6-0007");
+        assert_eq!(claim(&data, "other", 5, || 7).unwrap().0, "other-5-0007");
+        // Digits that never change give up, in words.
+        let mut asked = 0;
+        let stuck = claim(&data, "run", 5, || {
+            asked += 1;
+            7
+        });
+        assert!(matches!(&stuck, Err(Error(500, m)) if m.contains("no id left")));
+        assert_eq!(asked, ID_DRAWS);
+        fs::remove_dir_all(data).unwrap();
     }
 
     #[test]
