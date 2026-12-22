@@ -803,7 +803,8 @@ impl Model {
     }
 
     /// The values of `p` at every node: of a quality factor 1/Q, as the model holds it, and
-    /// nothing in a model that doesn't attenuate.
+    /// nothing in a model that doesn't attenuate; nothing for an impedance or a Lamé
+    /// parameter, which the model doesn't hold ([`crate::parametrisation`] derives them).
     pub fn values(&self, p: Parameter) -> &[f32] {
         match p {
             Parameter::Vp => &self.vp,
@@ -811,6 +812,7 @@ impl Model {
             Parameter::Rho => &self.rho,
             Parameter::Qp => self.loss.as_ref().map_or(&[], |l| &l.p),
             Parameter::Qs => self.loss.as_ref().map_or(&[], |l| &l.s),
+            Parameter::Ip | Parameter::Is | Parameter::Lambda | Parameter::Mu => &[],
         }
     }
 
@@ -822,7 +824,13 @@ impl Model {
             Parameter::Rho => &mut self.rho,
             Parameter::Qp => self.loss.as_mut().map_or(&mut [], |l| &mut l.p),
             Parameter::Qs => self.loss.as_mut().map_or(&mut [], |l| &mut l.s),
+            Parameter::Ip | Parameter::Is | Parameter::Lambda | Parameter::Mu => &mut [],
         }
+    }
+
+    /// vp, vs and ρ at node `n`.
+    pub fn medium(&self, n: usize) -> [f64; 3] {
+        [self.vp[n] as f64, self.vs[n] as f64, self.rho[n] as f64]
     }
 
     /// Bytes its arrays hold.

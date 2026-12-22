@@ -452,6 +452,28 @@ doesn't show.
   forward run to speak for, so a refusal reads as it did. Truncated Newton's iterations
   (`newton_iterate`) search with forward runs still, and leave `full_steps` alone.
 
+- **The impedances and the Lamé parameters as unknowns** (`[inversion] parameters = ["ip",
+  "is", "rho"]` or `["lambda", "mu", "rho"]`, ρ optional; `src/parametrisation.rs`,
+  `Inversion::family`, `speeds_at`, `project_family`, `add_curvature`; paper 2, 2026-12-22).
+  (1) **The model stays vp, vs and ρ**: a family's unknowns are the relative changes
+  $y = q/q_0 - 1$ of its parameters at each node, so the gradient is
+  $\mathrm{diag}(q_0) J^T$ of the velocities' with $J = \partial v/\partial q$ at the model
+  (not at the start), and the full product adds $\sum_i g_i \partial^2 v_i/\partial y
+  \partial y$ (`add_curvature`): without it the product was $2.9 \times 10^{-2}$ from the
+  gradient's differences, with it $4.1 \times 10^{-6}$. Every family branch returns before
+  the velocities' code, which is untouched, so vp, vs and ρ invert as they did, bit for bit.
+  (2) **Bounds stay in vp, vs and ρ** (`Parameter::held_as`); the projection rewrites a
+  node's unknowns only where a bound moves its model, since `pinned_unknowns` compares
+  them exactly.
+  (3) **Both of a family's speeds, or neither** (`check_settings`), so that every model the
+  projection makes has unknowns; and no quality factor beside them (`project_losses` reads
+  vp and vs from their unknowns). (4) `Model::values` gives nothing for them (the model
+  doesn't hold them), `Parameter::from_name` doesn't know them (the page's pictures are of
+  vp, vs and ρ), and `gradient_of(Parameter::Vp)` is None in such an inversion. (5) The
+  Hessian study's blocks in each family (`studies/hessian_study/surveys.rs`, the `_psf`
+  cases) are made the same way, from Born runs of each family's bumps; at the homogeneous
+  start the Gauss–Newton blocks are $C^T B C$ of the velocities' to $3 \times 10^{-9}$.
+
 - **The FWI tab offers every misfit a run takes** (M7, after main's misfits against cycle
   skipping, 2026-12-18; the `web-app` skill, "FWI"). Main added `envelope`, `wasserstein`
   and `awi` to `MisfitKind` (the note "Misfits against cycle skipping"), and the long-offset
