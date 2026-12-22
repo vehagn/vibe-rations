@@ -97,6 +97,7 @@
 //! this server's or for a change asked by another site's page ([`guard`]).
 
 pub mod guard;
+mod pictures;
 
 use std::collections::BTreeMap;
 use std::collections::hash_map::RandomState;
@@ -120,7 +121,7 @@ use crate::machine::{GpuSearch, Machine, Speeds};
 use crate::memory;
 use crate::model::Files;
 use crate::simulation::Simulation;
-use crate::view::{InversionView, Pictures, VOLUME_BLOCKS, View};
+use crate::view::{InversionView, Pictures, View};
 use guard::{Asked, Guard, Host};
 
 /// Where a run is.
@@ -170,8 +171,8 @@ pub enum Kind {
 }
 
 impl Kind {
-    fn parse(query: &BTreeMap<String, String>) -> Result<Kind, Error> {
-        match query.get("kind").map(String::as_str) {
+    fn parse(query: &Query) -> Result<Kind, Error> {
+        match query.get("kind") {
             None | Some("run") => Ok(Kind::Run),
             Some("inversion") => Ok(Kind::Inversion),
             Some(k) => Err(Error(
@@ -964,13 +965,62 @@ fn conflict(message: impl Into<String>) -> Error {
 enum Reply {
     Json(serde_json::Value),
     Bytes(&'static str, Vec<u8>, Vec<(&'static str, String)>),
-    File(File, &'static str),
-    /// A run's file or output: data, never a page of the server's origin ([`data_type`]).
-    Data(File, &'static str),
-    /// One of the page's files, with its ETag.
-    Page(File, &'static str, String),
+    /// A file, with its content type and the headers it takes besides.
+    File(File, &'static str, Vec<(&'static str, String)>),
     /// The page's file the client has, by its ETag.
     NotModified(String),
+}
+
+impl Reply {
+    /// `value` as JSON.
+    fn json(value: &impl Serialize) -> Reply {
+        Reply::Json(serde_json::to_value(value).expect("the server's answers serialise"))
+    }
+
+    /// A run's file or output: data, never a page of the server's origin ([`data_type`]).
+    /// Opened by itself (a link, a tab) it is sandboxed, so that nothing in it runs as the
+    /// server's page would, and saved rather than shown.
+    fn data(file: File, kind: &'static str) -> Reply {
+        let apart = vec![
+            ("Content-Security-Policy", "sandbox".into()),
+            ("Content-Disposition", "attachment".into()),
+        ];
+        Reply::File(file, kind, apart)
+    }
+
+    /// The status it is sent with.
+    fn code(&self) -> u16 {
+        match self {
+            Reply::NotModified(_) => 304,
+            _ => 200,
+        }
+    }
+
+    fn send(self, request: Request) -> io::Result<()> {
+        match self {
+            Reply::Json(v) => respond(
+                request,
+                200,
+                "application/json",
+                v.to_string().into_bytes(),
+                vec![],
+            ),
+            Reply::Bytes(kind, body, headers) => respond(request, 200, kind, body, headers),
+            Reply::File(file, kind, headers) => {
+                request.respond(with_headers(Response::from_file(file), kind, headers))
+            }
+            Reply::NotModified(tag) => {
+                // No Content-Type: a cache takes the 304's headers into the response it keeps.
+                let mut response = Response::empty(304);
+                for (name, value) in [("ETag", tag.as_str()), ("Cache-Control", "no-cache")] {
+                    if let Ok(h) = Header::from_bytes(name.as_bytes(), value.as_bytes()) {
+                        response.add_header(h);
+                    }
+                }
+                request.respond(response)
+            }
+        }
+    }
 }
 
 fn handle(server: &Server, mut request: Request) {
@@ -983,7 +1033,7 @@ fn handle(server: &Server, mut request: Request) {
         .map(decode)
         .collect();
     let parts: Vec<&str> = parts.iter().map(String::as_str).collect();
-    let query = parse_query(query);
+    let query = Query::parse(query);
     // HEAD is GET without the body, which tiny_http leaves out.
     let method = match request.method() {
         Method::Head => Method::Get,
@@ -1011,52 +1061,13 @@ fn handle(server: &Server, mut request: Request) {
     };
     if server.log {
         let code = match &reply {
-            Ok(Reply::NotModified(_)) => 304,
-            Ok(_) => 200,
+            Ok(reply) => reply.code(),
             Err(Error(code, _)) => *code,
         };
         eprintln!("{} {url} -> {code}", request.method());
     }
     let _ = match reply {
-        Ok(Reply::Json(v)) => respond(
-            request,
-            200,
-            "application/json",
-            v.to_string().into_bytes(),
-            vec![],
-        ),
-        Ok(Reply::Bytes(kind, body, headers)) => respond(request, 200, kind, body, headers),
-        Ok(Reply::File(file, kind)) => {
-            let response = with_headers(Response::from_file(file), kind, vec![]);
-            request.respond(response)
-        }
-        // Opened by itself (a link, a tab), sandboxed, so that nothing in it runs as the
-        // server's page would, and saved rather than shown.
-        Ok(Reply::Data(file, kind)) => {
-            let response = with_headers(
-                Response::from_file(file),
-                kind,
-                vec![
-                    ("Content-Security-Policy", "sandbox".into()),
-                    ("Content-Disposition", "attachment".into()),
-                ],
-            );
-            request.respond(response)
-        }
-        Ok(Reply::Page(file, kind, tag)) => {
-            let response = with_headers(Response::from_file(file), kind, vec![("ETag", tag)]);
-            request.respond(response)
-        }
-        Ok(Reply::NotModified(tag)) => {
-            // No Content-Type: a cache takes the 304's headers into the response it keeps.
-            let mut response = Response::empty(304);
-            for (name, value) in [("ETag", tag.as_str()), ("Cache-Control", "no-cache")] {
-                if let Ok(h) = Header::from_bytes(name.as_bytes(), value.as_bytes()) {
-                    response.add_header(h);
-                }
-            }
-            request.respond(response)
-        }
+        Ok(reply) => reply.send(request),
         Err(Error(code, message)) => respond(
             request,
             code,
@@ -1144,10 +1155,10 @@ fn route(
     server: &Server,
     method: &Method,
     parts: &[&str],
-    query: &BTreeMap<String, String>,
+    query: &Query,
     request: &mut Request,
 ) -> Result<Reply, Error> {
-    use Method::{Delete, Get, Post, Put};
+    use Method::{Get, Post};
     match (method, parts) {
         (Get, ["api", "info"]) => {
             let found = server.gpus.found();
@@ -1171,263 +1182,20 @@ fn route(
         (Post, ["api", "plan"]) => {
             let (toml, files) = plan_body(request)?;
             let cfg = Config::from_toml(&toml)?;
-            let preview = memory::preview(&cfg, Files::Memory(&files))?;
-            Ok(Reply::Json(
-                serde_json::to_value(preview).expect("Preview serialises"),
-            ))
+            Ok(Reply::json(&memory::preview(&cfg, Files::Memory(&files))?))
         }
         (Get, ["api", "runs"]) => {
             let runs: Vec<Arc<Run>> = lock(&server.runs).values().cloned().collect();
-            let mut list: Vec<Status> = runs.iter().map(|r| status(r)).collect();
+            let mut list: Vec<Status> = runs.iter().map(|r| r.status()).collect();
             list.sort_by(|a, b| b.created.cmp(&a.created).then(b.id.cmp(&a.id)));
-            Ok(Reply::Json(serde_json::to_value(list).expect("serialises")))
+            Ok(Reply::json(&list))
         }
         (Post, ["api", "runs"]) => {
-            let name = query.get("name").map_or("run.toml", String::as_str);
-            create(server, name, &body_text(request)?, Kind::parse(query)?).map(|s| json(&s))
+            let name = query.text("name", "run.toml");
+            create(server, name, &body_text(request)?, Kind::parse(query)?).map(|s| Reply::json(&s))
         }
-        (Get, ["api", "runs", id]) => Ok(json(&status(&*find(server, id)?))),
-        (Delete, ["api", "runs", id]) => {
-            let run = take_out(&mut lock(&server.runs), id, |_, _| Ok(()))?;
-            discard(&run)?;
-            // An answer with a body: answered 204 with none, the API's only such answer, the
-            // page's DELETE was reported aborted (net::ERR_ABORTED) by Chromium on GitHub's
-            // runners in every test that made one, and never here.
-            Ok(Reply::Json(serde_json::json!({ "deleted": id })))
-        }
-        (Post, ["api", "runs", id, "forget"]) => {
-            // A request about it like any other, so a started run it keeps counts as seen.
-            let _visit = find(server, id)?;
-            // Sent as the page leaves (fetch's keepalive), and nobody reads the answer: it may
-            // forget only a run it set up and never started. One started, running or paused,
-            // outlives the page: a long run elsewhere is what the server is for.
-            let run = take_out(&mut lock(&server.runs), id, |_, sh| {
-                let status = &sh.status;
-                if status.started {
-                    Err(conflict(format!(
-                        "the run has been started, so it is kept ({}); DELETE deletes it",
-                        status.phase.name()
-                    )))
-                } else {
-                    Ok(())
-                }
-            })?;
-            discard(&run)?;
-            Ok(Reply::Json(serde_json::json!({ "deleted": id })))
-        }
-        (Put, ["api", "runs", id, "files", rest @ ..]) => {
-            upload(&*find(server, id)?, &rest.join("/"), request).map(|s| json(&s))
-        }
-        (Get, ["api", "runs", id, "files", rest @ ..]) => {
-            let run = find(server, id)?;
-            let name = rest.join("/");
-            let (kind, awaited) = {
-                let sh = run.shared();
-                (sh.status.kind, sh.status.needs.contains(&name))
-            };
-            if !kind.uploads(&run.config()?).contains(&name) {
-                return Err(not_found("such file"));
-            }
-            // What lies at its path until an upload has ended well is part of one, still on
-            // its way or broken off.
-            if awaited {
-                return Err(not_found("such file yet"));
-            }
-            let path = inside(&run.dir, &name)?;
-            let file = File::open(&path).map_err(|_| not_found("such file yet"))?;
-            Ok(Reply::Data(file, data_type(&path)))
-        }
-        (Post, ["api", "runs", id, "start"]) => {
-            start(server, &*find(server, id)?, flag(query, "paused")).map(|s| json(&s))
-        }
-        (Post, ["api", "runs", id, action @ ("pause" | "resume")]) => {
-            let run = find(server, id)?;
-            let mut sh = run.shared();
-            if run.deleted.load(Ordering::SeqCst) {
-                return Err(not_found("such run"));
-            }
-            let (from, to) = match *action {
-                "pause" => (Phase::Running, Phase::Paused),
-                _ => (Phase::Paused, Phase::Running),
-            };
-            // Asked twice (a retry through a dropped connection, two pages, the page and the
-            // command line), the run is already as asked: the answer the first one had.
-            if sh.status.phase == to {
-                return Ok(json(&sh.status()));
-            }
-            if sh.status.phase != from {
-                return Err(conflict(format!(
-                    "the run is {}, not {}",
-                    sh.status.phase.name(),
-                    from.name()
-                )));
-            }
-            sh.status.phase = to;
-            // Resuming a run set up paused is what starts it.
-            sh.status.started |= to == Phase::Running;
-            run.save(&mut sh);
-            let s = sh.status();
-            drop(sh);
-            server.wake.notify_all();
-            Ok(json(&s))
-        }
-        (Get, ["api", "runs", id, "section"]) => {
-            let run = find(server, id)?;
-            run.pictured();
-            let mut st = run.state();
-            let view = live(&mut st)?;
-            let index = whole(query, "index", 0)?;
-            let field = query.get("field").map_or("vz", String::as_str);
-            let plane = query.get("plane").map_or("xz", String::as_str);
-            if raw(query)? {
-                let v = view.section_values(field, plane, index)?;
-                return Ok(Reply::Bytes(
-                    F32,
-                    f32_bytes(&v.slice.values),
-                    vec![
-                        ("X-Width", v.slice.width.to_string()),
-                        ("X-Height", v.slice.height.to_string()),
-                        ("X-Clip", v.clip.to_string()),
-                        ("X-Peak", view.peak().to_string()),
-                    ],
-                ));
-            }
-            let gain = number(query, "gain", 1.0)? as f32;
-            let frame = view.section(field, plane, index, gain, map(query)?)?;
-            Ok(Reply::Bytes(
-                "image/png",
-                frame.png()?,
-                vec![("X-Clip", frame.clip.to_string())],
-            ))
-        }
-        (Get, ["api", "runs", id, "underlay"]) => {
-            let run = find(server, id)?;
-            let mut st = run.state();
-            let view = live(&mut st)?;
-            let index = whole(query, "index", 0)?;
-            let plane = query.get("plane").map_or("xz", String::as_str);
-            let u = view.underlay(plane, index)?;
-            let mut body = f32_bytes(&u.shade);
-            for values in [&u.vp, &u.vs, &u.rho] {
-                body.extend(f32_bytes(values));
-            }
-            Ok(Reply::Bytes(
-                F32,
-                body,
-                vec![
-                    ("X-Width", u.width.to_string()),
-                    ("X-Height", u.height.to_string()),
-                ],
-            ))
-        }
-        (Get, ["api", "runs", id, "volume"]) => {
-            let run = find(server, id)?;
-            run.pictured();
-            let mut st = run.state();
-            let view = live(&mut st)?;
-            let v = view.volume(whole(query, "blocks", VOLUME_BLOCKS)?)?;
-            Ok(Reply::Bytes(
-                "application/octet-stream",
-                v.values,
-                vec![
-                    ("X-Width", v.shape[0].to_string()),
-                    ("X-Height", v.shape[1].to_string()),
-                    ("X-Depth", v.shape[2].to_string()),
-                    ("X-Stride", v.stride.to_string()),
-                    ("X-Max", v.max.to_string()),
-                    ("X-Clip", v.clip.to_string()),
-                    ("X-Peak", view.peak().to_string()),
-                ],
-            ))
-        }
-        (Get, ["api", "runs", id, "model"]) => {
-            let run = find(server, id)?;
-            run.pictured();
-            let pictures = run.state().pictures.clone().ok_or_else(|| {
-                conflict("this run has no inversion in memory; its outputs can still be fetched")
-            })?;
-            let frame = pictures.section(
-                query.get("parameter").map_or("vs", String::as_str),
-                query.get("show").map_or("model", String::as_str),
-                query.get("plane").map_or("xz", String::as_str),
-                whole(query, "index", 0)?,
-                number(query, "gain", 1.0)? as f32,
-                map(query)?,
-            )?;
-            Ok(Reply::Bytes(
-                "image/png",
-                frame.png()?,
-                vec![
-                    ("X-Clip", frame.clip.to_string()),
-                    ("X-Low", frame.low.to_string()),
-                ],
-            ))
-        }
-        (Get, ["api", "runs", id, "gather"]) => {
-            let run = find(server, id)?;
-            run.pictured();
-            let mut st = run.state();
-            let view = live(&mut st)?;
-            let component = query.get("component").map_or("vz", String::as_str);
-            if raw(query)? {
-                let (receivers, samples, recorded, traces) = view.traces(component)?;
-                // From sample `from` on, of each trace: what a client following the run lacks.
-                let from = whole(query, "from", 0)?.min(recorded);
-                let values: Vec<f32> = traces
-                    .chunks(samples.max(1))
-                    .flat_map(|t| &t[from..recorded])
-                    .copied()
-                    .collect();
-                return Ok(Reply::Bytes(
-                    F32,
-                    f32_bytes(&values),
-                    vec![
-                        ("X-Receivers", receivers.to_string()),
-                        ("X-Samples", samples.to_string()),
-                        ("X-Recorded", recorded.to_string()),
-                        ("X-From", from.to_string()),
-                    ],
-                ));
-            }
-            let rows = whole(query, "rows", 600)?;
-            Ok(Reply::Bytes(
-                "image/png",
-                view.gather(component, rows, map(query)?)?.png()?,
-                vec![],
-            ))
-        }
-        (Get, ["api", "runs", id, "traces", file]) => {
-            let run = find(server, id)?;
-            let mut st = run.state();
-            let view = live(&mut st)?;
-            let component = file.strip_suffix(".npy").unwrap_or(file);
-            Ok(Reply::Bytes(
-                "application/octet-stream",
-                view.traces_npy(component)?,
-                vec![],
-            ))
-        }
-        (Get, ["api", "runs", id, "config"]) => {
-            let run = find(server, id)?;
-            let text = fs::read(run.dir.join("config.toml")).map_err(internal)?;
-            Ok(Reply::Bytes("text/plain; charset=utf-8", text, vec![]))
-        }
-        (Get, ["api", "runs", id, "outputs"]) => {
-            let run = find(server, id)?;
-            let out = run.dir.join("out");
-            let mut files = Vec::new();
-            list_files(&out, &out, &mut files);
-            Ok(Reply::Json(
-                serde_json::to_value(files).expect("serialises"),
-            ))
-        }
-        (Get, ["api", "runs", id, "outputs", rest @ ..]) => {
-            let run = find(server, id)?;
-            let path = inside(&run.dir.join("out"), &rest.join("/"))?;
-            let file = File::open(&path).map_err(|_| not_found("such output"))?;
-            Ok(Reply::Data(file, "application/octet-stream"))
-        }
-        (Get, ["api", ..]) | (_, ["api", ..]) => Err(not_found("such API call")),
+        (_, ["api", "runs", id, rest @ ..]) => run_route(server, id, method, rest, query, request),
+        (_, ["api", ..]) => Err(not_found("such API call")),
         // The page asks this first whether it was served by a run server, before any /api/
         // request, which a static host would answer 404 (a console error on every visit).
         // The page's build writes the file a static host serves (`{"server": false}`); this
@@ -1439,29 +1207,162 @@ fn route(
             b"{\"server\":true}\n".to_vec(),
             vec![("Cache-Control", "no-store".into())],
         )),
-        (Get, rest) => {
-            let page = server.page.as_ref().ok_or_else(|| not_found("page here"))?;
-            let rel = if rest.is_empty() {
-                "index.html".to_string()
-            } else {
-                rest.join("/")
-            };
-            let path = inside(page, &rel)?;
-            let file = File::open(&path).map_err(|_| not_found("such file"))?;
-            // Browsers revalidate (no-cache), and a file they have comes back as a 304: over
-            // a tunnel on a metered line the page (2.6 MB) costs a few hundred bytes a load.
-            match etag(&file) {
-                Some(tag) if has_tag(request, &tag) => Ok(Reply::NotModified(tag)),
-                Some(tag) => Ok(Reply::Page(file, content_type(&path), tag)),
-                None => Ok(Reply::File(file, content_type(&path))),
-            }
-        }
+        (Get, rest) => page(server, rest, request),
         _ => Err(Error(405, "method not allowed".into())),
     }
 }
 
-fn json(status: &Status) -> Reply {
-    Reply::Json(serde_json::to_value(status).expect("Status serialises"))
+/// What a request about the run `id` is answered, `rest` its path after the id. Each arm finds
+/// the run for itself ([`find`]): a request for something no run has isn't one about this run,
+/// and doesn't count as asking about it.
+fn run_route(
+    server: &Server,
+    id: &str,
+    method: &Method,
+    rest: &[&str],
+    query: &Query,
+    request: &mut Request,
+) -> Result<Reply, Error> {
+    use Method::{Delete, Get, Post, Put};
+    match (method, rest) {
+        (Get, []) => Ok(Reply::json(&find(server, id)?.status())),
+        (Delete, []) => {
+            let run = take_out(&mut lock(&server.runs), id, |_, _| Ok(()))?;
+            discard(&run)?;
+            // An answer with a body: answered 204 with none, the API's only such answer, the
+            // page's DELETE was reported aborted (net::ERR_ABORTED) by Chromium on GitHub's
+            // runners in every test that made one, and never here.
+            Ok(Reply::Json(serde_json::json!({ "deleted": id })))
+        }
+        (Post, ["forget"]) => forget(server, id),
+        (Put, ["files", name @ ..]) => {
+            upload(&*find(server, id)?, &name.join("/"), request).map(|s| Reply::json(&s))
+        }
+        (Get, ["files", name @ ..]) => file(&*find(server, id)?, &name.join("/")),
+        (Post, ["start"]) => {
+            start(server, &*find(server, id)?, query.flag("paused")).map(|s| Reply::json(&s))
+        }
+        (Post, [action @ ("pause" | "resume")]) => switch(server, &*find(server, id)?, action),
+        (Get, ["section"]) => pictures::section(&*find(server, id)?, query),
+        (Get, ["underlay"]) => pictures::underlay(&*find(server, id)?, query),
+        (Get, ["volume"]) => pictures::volume(&*find(server, id)?, query),
+        (Get, ["model"]) => pictures::model(&*find(server, id)?, query),
+        (Get, ["gather"]) => pictures::gather(&*find(server, id)?, query),
+        (Get, ["traces", file]) => pictures::traces(&*find(server, id)?, file),
+        (Get, ["config"]) => {
+            let run = find(server, id)?;
+            let text = fs::read(run.dir.join("config.toml")).map_err(internal)?;
+            Ok(Reply::Bytes("text/plain; charset=utf-8", text, vec![]))
+        }
+        (Get, ["outputs"]) => {
+            let run = find(server, id)?;
+            let out = run.dir.join("out");
+            let mut files = Vec::new();
+            list_files(&out, &out, &mut files);
+            Ok(Reply::json(&files))
+        }
+        (Get, ["outputs", name @ ..]) => {
+            let run = find(server, id)?;
+            let path = inside(&run.dir.join("out"), &name.join("/"))?;
+            let file = File::open(&path).map_err(|_| not_found("such output"))?;
+            Ok(Reply::data(file, "application/octet-stream"))
+        }
+        _ => Err(not_found("such API call")),
+    }
+}
+
+/// Deletes the run `id` if it was never started, and keeps it if it was.
+fn forget(server: &Server, id: &str) -> Result<Reply, Error> {
+    // A request about it like any other, so a started run it keeps counts as seen.
+    let _visit = find(server, id)?;
+    // Sent as the page leaves (fetch's keepalive), and nobody reads the answer: it may
+    // forget only a run it set up and never started. One started, running or paused,
+    // outlives the page: a long run elsewhere is what the server is for.
+    let run = take_out(&mut lock(&server.runs), id, |_, sh| {
+        let status = &sh.status;
+        if status.started {
+            Err(conflict(format!(
+                "the run has been started, so it is kept ({}); DELETE deletes it",
+                status.phase.name()
+            )))
+        } else {
+            Ok(())
+        }
+    })?;
+    discard(&run)?;
+    Ok(Reply::Json(serde_json::json!({ "deleted": id })))
+}
+
+/// One of the files a run takes, `name`, back, once its upload has ended well.
+fn file(run: &Run, name: &str) -> Result<Reply, Error> {
+    let among = |names: &[String]| names.iter().any(|n| n == name);
+    let (kind, awaited) = {
+        let sh = run.shared();
+        (sh.status.kind, among(&sh.status.needs))
+    };
+    if !among(&kind.uploads(&run.config()?)) {
+        return Err(not_found("such file"));
+    }
+    // What lies at its path until an upload has ended well is part of one, still on
+    // its way or broken off.
+    if awaited {
+        return Err(not_found("such file yet"));
+    }
+    let path = inside(&run.dir, name)?;
+    let file = File::open(&path).map_err(|_| not_found("such file yet"))?;
+    Ok(Reply::data(file, data_type(&path)))
+}
+
+/// Pauses a running run or resumes a paused one, as `action` says (`pause` or `resume`).
+fn switch(server: &Server, run: &Run, action: &str) -> Result<Reply, Error> {
+    let mut sh = run.shared();
+    if run.deleted.load(Ordering::SeqCst) {
+        return Err(not_found("such run"));
+    }
+    let (from, to) = match action {
+        "pause" => (Phase::Running, Phase::Paused),
+        _ => (Phase::Paused, Phase::Running),
+    };
+    // Asked twice (a retry through a dropped connection, two pages, the page and the
+    // command line), the run is already as asked: the answer the first one had.
+    if sh.status.phase == to {
+        return Ok(Reply::json(&sh.status()));
+    }
+    if sh.status.phase != from {
+        return Err(conflict(format!(
+            "the run is {}, not {}",
+            sh.status.phase.name(),
+            from.name()
+        )));
+    }
+    sh.status.phase = to;
+    // Resuming a run set up paused is what starts it.
+    sh.status.started |= to == Phase::Running;
+    run.save(&mut sh);
+    let s = sh.status();
+    drop(sh);
+    server.wake.notify_all();
+    Ok(Reply::json(&s))
+}
+
+/// One of the page's files, `index.html` for none named.
+fn page(server: &Server, rest: &[&str], request: &Request) -> Result<Reply, Error> {
+    let page = server.page.as_ref().ok_or_else(|| not_found("page here"))?;
+    let rel = if rest.is_empty() {
+        "index.html".to_string()
+    } else {
+        rest.join("/")
+    };
+    let path = inside(page, &rel)?;
+    let file = File::open(&path).map_err(|_| not_found("such file"))?;
+    let kind = content_type(&path);
+    // Browsers revalidate (no-cache), and a file they have comes back as a 304: over
+    // a tunnel on a metered line the page (2.6 MB) costs a few hundred bytes a load.
+    match etag(&file) {
+        Some(tag) if has_tag(request, &tag) => Ok(Reply::NotModified(tag)),
+        Some(tag) => Ok(Reply::File(file, kind, vec![("ETag", tag)])),
+        None => Ok(Reply::File(file, kind, vec![])),
+    }
 }
 
 /// The run a request names, held for the request ([`Visit`]): it counts as asked about.
@@ -1492,16 +1393,6 @@ impl Drop for Visit {
         self.0.shared().visited();
         self.0.requests.fetch_sub(1, Ordering::SeqCst);
     }
-}
-
-fn status(run: &Run) -> Status {
-    run.status()
-}
-
-fn live(state: &mut State) -> Result<&mut View, Error> {
-    state.view.as_mut().ok_or_else(|| {
-        conflict("this run's wavefield is no longer in memory; its outputs can still be fetched")
-    })
 }
 
 fn body_text(request: &mut Request) -> Result<String, Error> {
@@ -1712,58 +1603,12 @@ fn disposition_name(line: &str) -> Option<String> {
     None
 }
 
-/// A query flag: true for `true` or `1`.
-fn flag(query: &BTreeMap<String, String>, key: &str) -> bool {
-    query.get(key).is_some_and(|v| v == "true" || v == "1")
-}
-
-fn number(query: &BTreeMap<String, String>, key: &str, default: f64) -> Result<f64, Error> {
-    match query.get(key) {
-        None => Ok(default),
-        Some(v) => v
-            .parse()
-            .map_err(|_| Error(400, format!("{key} must be a number"))),
-    }
-}
-
-/// A query's count or index, a whole number from 0: `-1`, `1.7` and `nan` are refused, where
-/// they were once read as 0, 1 and 0 and drew another plane than was asked for.
-fn whole(query: &BTreeMap<String, String>, key: &str, default: usize) -> Result<usize, Error> {
-    match query.get(key) {
-        None => Ok(default),
-        Some(v) => v
-            .parse()
-            .map_err(|_| Error(400, format!("{key} must be a whole number, 0 or more"))),
-    }
-}
-
 /// Raw values' content type: little-endian 32-bit floats, nothing else.
 const F32: &str = "application/octet-stream";
-
-/// Whether a picture is asked for as values (`format=f32`) rather than a PNG (`png`, the
-/// default).
-fn raw(query: &BTreeMap<String, String>) -> Result<bool, Error> {
-    match query.get("format").map(String::as_str) {
-        None | Some("png") => Ok(false),
-        Some("f32") => Ok(true),
-        Some(other) => Err(Error(
-            400,
-            format!("unknown format {other}; use png or f32"),
-        )),
-    }
-}
 
 /// Values as little-endian 32-bit floats, as a Float32Array reads them.
 fn f32_bytes(values: &[f32]) -> Vec<u8> {
     values.iter().flat_map(|v| v.to_le_bytes()).collect()
-}
-
-/// The colour map a picture asks for (`map`): classic unless it names another.
-fn map(query: &BTreeMap<String, String>) -> Result<Map, Error> {
-    match query.get("map") {
-        None => Ok(Map::Classic),
-        Some(name) => Map::parse(name).map_err(|e| Error(400, e.to_string())),
-    }
 }
 
 /// A new run from a configuration: its directory, configuration and status.
@@ -2187,18 +2032,75 @@ fn content_type(path: &Path) -> &'static str {
     }
 }
 
-/// A query string's keys and values, as a form writes them: a + is a space, and the rest
-/// percent-decoded.
-fn parse_query(query: &str) -> BTreeMap<String, String> {
-    let value = |s: &str| decode(&s.replace('+', " "));
-    query
-        .split('&')
-        .filter(|p| !p.is_empty())
-        .map(|p| {
+/// A request's query: its keys with their values.
+struct Query(BTreeMap<String, String>);
+
+impl Query {
+    /// A query string read as a form writes one: a + is a space, and the rest
+    /// percent-decoded.
+    fn parse(query: &str) -> Query {
+        let value = |s: &str| decode(&s.replace('+', " "));
+        let pairs = query.split('&').filter(|p| !p.is_empty()).map(|p| {
             let (k, v) = p.split_once('=').unwrap_or((p, ""));
             (value(k), value(v))
-        })
-        .collect()
+        });
+        Query(pairs.collect())
+    }
+
+    fn get(&self, key: &str) -> Option<&str> {
+        self.0.get(key).map(String::as_str)
+    }
+
+    /// A key's value, or `default` where the request gives none.
+    fn text<'a>(&'a self, key: &str, default: &'a str) -> &'a str {
+        self.get(key).unwrap_or(default)
+    }
+
+    /// A flag: true for `true` or `1`.
+    fn flag(&self, key: &str) -> bool {
+        matches!(self.get(key), Some("true" | "1"))
+    }
+
+    fn number(&self, key: &str, default: f64) -> Result<f64, Error> {
+        match self.get(key) {
+            None => Ok(default),
+            Some(v) => v
+                .parse()
+                .map_err(|_| Error(400, format!("{key} must be a number"))),
+        }
+    }
+
+    /// A count or an index, a whole number from 0: `-1`, `1.7` and `nan` are refused, where
+    /// they were once read as 0, 1 and 0 and drew another plane than was asked for.
+    fn whole(&self, key: &str, default: usize) -> Result<usize, Error> {
+        match self.get(key) {
+            None => Ok(default),
+            Some(v) => v
+                .parse()
+                .map_err(|_| Error(400, format!("{key} must be a whole number, 0 or more"))),
+        }
+    }
+
+    /// Whether a picture is asked for as values (`format=f32`) rather than a PNG (`png`, the
+    /// default).
+    fn raw(&self) -> Result<bool, Error> {
+        match self.get("format") {
+            None | Some("png") => Ok(false),
+            Some("f32") => Ok(true),
+            Some(other) => Err(Error(
+                400,
+                format!("unknown format {other}; use png or f32"),
+            )),
+        }
+    }
+
+    /// The colour map a picture asks for (`map`): classic unless it names another.
+    fn map(&self) -> Result<Map, Error> {
+        match self.get("map") {
+            None => Ok(Map::Classic),
+            Some(name) => Map::parse(name).map_err(|e| Error(400, e.to_string())),
+        }
+    }
 }
 
 /// Percent-decoding, as a path's parts take it: a + there is a plus sign (RFC 3986), so a
@@ -2248,9 +2150,12 @@ mod tests {
         for itself in ["100%", "%zz", "%4", "%+f", "%-1"] {
             assert_eq!(decode(itself), itself);
         }
-        let query = parse_query("a=1&b=x%2Fy&c+d=e+f%2Bg");
-        assert_eq!(query["b"], "x/y");
-        assert_eq!(query["c d"], "e f+g");
+        let query = Query::parse("a=1&b=x%2Fy&c+d=e+f%2Bg&on=1&off=0");
+        assert_eq!(query.get("b"), Some("x/y"));
+        assert_eq!(query.get("c d"), Some("e f+g"));
+        assert_eq!(query.text("a", "2"), "1");
+        assert_eq!(query.text("none", "2"), "2");
+        assert!(query.flag("on") && !query.flag("off") && !query.flag("none"));
     }
 
     /// A run's id is drawn again while a run has it, and making its directory is what takes
