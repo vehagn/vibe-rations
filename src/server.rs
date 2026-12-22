@@ -46,7 +46,9 @@
 //! POST   /api/runs?name=N&kind=K          body: TOML → a new run (K: run, the default, or
 //!                                         inversion); `needs` lists files to upload
 //! GET    /api/runs/ID                     its status
-//! PUT    /api/runs/ID/files/PATH          body: a file it needs (model files, truth.toml)
+//! PUT    /api/runs/ID/files/PATH          body: a file it needs (model files, truth.toml),
+//!                                         its length declared (Content-Length; 411
+//!                                         without, 400 if less comes)
 //! GET    /api/runs/ID/files/PATH          one of them back
 //! POST   /api/runs/ID/start?paused=B      sets it up (allocating), then runs it (which
 //!                                         starts it) or holds it at step 0
@@ -1134,6 +1136,18 @@ fn upload(run: &Run, name: &str, request: &mut Request) -> Result<Status, Error>
             return Err(conflict(format!("the run doesn't need {name}")));
         }
     }
+    // An upload says how long it is, which tells a part from the whole below. A body sent in
+    // chunks ends, for all that can be told here, wherever its connection does (the decoder
+    // reads a chunk cut short as the body's end), and one with no length at all is empty.
+    let Some(declared) = request.body_length() else {
+        return Err(Error(
+            411,
+            format!(
+                "an upload must say how long it is (Content-Length): {name} sent in chunks \
+                 and cut short couldn't be told from the whole file"
+            ),
+        ));
+    };
     let path = run.dir.join(relative(name)?);
     let mut file = {
         // The file and its directories are made under `writes`, as an inversion's outputs are
@@ -1153,9 +1167,7 @@ fn upload(run: &Run, name: &str, request: &mut Request) -> Result<Status, Error>
         .map_err(|e| Error(400, format!("receiving {name}: {e}")))?;
     // A connection lost on the way ends the body with no error: the length it declared tells
     // a part from the whole, which the run would otherwise take for its file.
-    if let Some(declared) = request.body_length()
-        && came != declared as u64
-    {
+    if came != declared as u64 {
         return Err(Error(
             400,
             format!("receiving {name}: {came} of {declared} bytes came"),

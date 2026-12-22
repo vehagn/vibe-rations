@@ -52,7 +52,7 @@ use crate::model::{Files, Model};
 use crate::npy;
 use crate::parametrisation::Family;
 use crate::shots::{Pace, ShotGradient, Worker, gradient_here, spread};
-use crate::simd::Kernels;
+use crate::simd::{Kernels, Subnormals};
 use crate::simulation::{Simulation, stable_dt, timing};
 use crate::solver::Solver;
 use crate::speed::{self, Speed};
@@ -731,6 +731,7 @@ pub struct Inversion {
     order: usize,
     points: [usize; 3],
     kernels: Kernels,
+    subnormals: Subnormals,
 }
 
 /// An inversion's runs so far, and the seconds they took, each run's set-up included (none
@@ -963,6 +964,7 @@ impl Inversion {
         }
         let cell_updates = first.solver.grid().interior_len() as u64 * first.steps as u64;
         let (order, points, kernels) = (first.info.order, first.info.points, first.info.kernels);
+        let subnormals = first.info.subnormals;
         // Its memory would only add to the first gradient run's.
         drop(first);
         let bounds = bounds(settings, &start, &free, vp_limit)?;
@@ -1017,6 +1019,7 @@ impl Inversion {
             order,
             points,
             kernels,
+            subnormals,
         };
         inversion.setup_seconds = speed::since(clock);
         inversion.start_stage()?;
@@ -2214,6 +2217,9 @@ impl Inversion {
             "kernels": self.kernels,
             "setup_seconds": self.setup_seconds,
         });
+        if !self.subnormals.kept() {
+            summary["subnormals"] = serde_json::json!(self.subnormals);
+        }
         if let Some(speed) = self.speed() {
             speed::merge(&mut summary, &speed);
         }

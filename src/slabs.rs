@@ -399,7 +399,9 @@ impl Rules<'_> {
     /// node the rules allow.
     fn choose(&self, count: usize) -> Result<Vec<usize>> {
         ensure!(count >= 1, "a run needs at least one slab");
-        let mut cuts = Vec::with_capacity(count - 1);
+        // Not sized by `count`, which is whatever was typed: a cut is kept only where the
+        // grid has room for it.
+        let mut cuts = Vec::new();
         for s in 1..count {
             let lowest = self
                 .layers
@@ -408,7 +410,7 @@ impl Rules<'_> {
                 .max(self.halo);
             // Room for the slabs that follow, each as wide as the halo; none where they are
             // wider together than the grid.
-            let rest = (count - s) * self.halo;
+            let rest = (count - s).saturating_mul(self.halo);
             let highest = (self.nx - self.layers.1).min(self.nx.saturating_sub(rest));
             let target = s * self.nx / count;
             let fits = |c: &usize| (lowest..=highest).contains(c) && self.clear_of_sources(*c);
@@ -759,7 +761,8 @@ mod tests {
         assert!(split(Cuts::Count(13)).is_err());
         // More slabs than the grid has room for, their halos alone wider than it, are refused
         // in the same words rather than by an overflow.
-        for count in [14, 48, 1000] {
+        // So are counts no machine could hold a cut for each of, or whose halos overflow.
+        for count in [14, 48, 1000, 100_000_000_000, usize::MAX / 2, usize::MAX] {
             let e = format!("{:#}", split(Cuts::Count(count)).err().unwrap());
             assert!(e.contains("no place for cut 1"), "{count}: {e}");
         }

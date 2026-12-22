@@ -1767,6 +1767,80 @@ fn a_file_is_the_runs_once_its_upload_has_ended_well() {
     fs::remove_dir_all(dir).unwrap();
 }
 
+/// An upload says how long it is. A body sent in chunks ends, for all the server can tell,
+/// wherever its connection does, so a file cut off inside a chunk was taken for the whole;
+/// and a body with no length at all is empty, taken for an empty file. Both are refused
+/// before anything is written, the run needing the file as before.
+#[test]
+fn an_upload_says_how_long_it_is() {
+    let dir = scratch("upload-length");
+    let data = dir.join("data");
+    let server = Server::start(&data, None);
+    let api = Api::new(&server);
+    let address = server.url.strip_prefix("http://").unwrap();
+    let id = api.create("files.toml", &files_config());
+    let needs = |file: &str| {
+        let (_, status) = api.call("GET", &format!("runs/{id}"));
+        let needs = status["needs"].as_array().unwrap();
+        needs.iter().any(|n| n == file)
+    };
+    // What the server answers to a request written out by hand, the connection's sending
+    // side then closed: all of it, to the end.
+    let answer = |headers: &str, body: &[u8]| {
+        let mut stream = TcpStream::connect(address).unwrap();
+        write!(
+            stream,
+            "PUT /api/runs/{id}/files/model/vp.npy HTTP/1.1\r\nHost: localhost\r\n\
+             Connection: close\r\n{headers}\r\n"
+        )
+        .unwrap();
+        stream.write_all(body).unwrap();
+        stream.shutdown(std::net::Shutdown::Write).unwrap();
+        let mut answer = Vec::new();
+        stream.read_to_end(&mut answer).unwrap();
+        String::from_utf8_lossy(&answer).into_owned()
+    };
+    let file = data.join(&id).join("model/vp.npy");
+    for (what, headers, body) in [
+        // 4 KiB of a chunk declared 64 KiB long, then nothing.
+        (
+            "cut off inside a chunk",
+            "Transfer-Encoding: chunked\r\n",
+            [&b"10000\r\n"[..], &[7; 4096]].concat(),
+        ),
+        // Whole, as far as its chunks say: refused alike, since the one above read the same.
+        (
+            "in chunks, whole",
+            "Transfer-Encoding: chunked\r\n",
+            b"5\r\nwhole\r\n0\r\n\r\n".to_vec(),
+        ),
+        ("with no length", "", Vec::new()),
+        (
+            "with a length that isn't one",
+            "Content-Length: some\r\n",
+            Vec::new(),
+        ),
+    ] {
+        let answer = answer(headers, &body);
+        assert!(answer.starts_with("HTTP/1.1 411"), "{what}: {answer}");
+        assert!(answer.contains("Content-Length"), "{what}: {answer}");
+        assert!(needs("model/vp.npy"), "{what}: taken for the file");
+        assert!(!file.exists(), "{what}: written");
+        let (code, s) = api.call("POST", &format!("runs/{id}/start"));
+        assert!(
+            code == 409 && error(&s).contains("model/vp.npy"),
+            "{what}: {s}"
+        );
+    }
+    // With its length it is the run's, as before.
+    let (code, s) = api.send("PUT", &format!("runs/{id}/files/model/vp.npy"), "whole");
+    assert_eq!(code, 200, "{s}");
+    assert!(!needs("model/vp.npy") && needs("model/vs.npy"));
+    assert_eq!(fs::read(&file).unwrap(), b"whole");
+    drop(server);
+    fs::remove_dir_all(dir).unwrap();
+}
+
 /// A plus sign in a file's name is a plus, sent as it is or escaped: it was read as the
 /// space a form writes as one, so the run "didn't need" the file and never got it.
 #[test]

@@ -286,7 +286,7 @@ just web-e2e       # those, then the page in headless Chromium (about 1.5 min)
   (title and plane), recoloured with the scheme; Space going on after a click on the
   scrubber, and opening a summary rather than pausing; the
   list of examples' sizes (the memory line's figure; Marmousi2 2D's once set up, opened
-  first too) and the Look for box; the 3D explosion's inversion on a 241 × 241 × 81 grid (4.70 GiB;
+  first too) and the Look for box; the 3D explosion's inversion on a 241 × 241 × 81 grid (4.75 GiB;
   `lib.applyTooLarge`) offering the sphere-inversion
   example, which fits, on the screen the tab opens to and with Invert and Gradient disabled
   until it is loaded; the paused
@@ -1180,7 +1180,8 @@ util.js's `writeText` only when their text changes; the status dot's pulse stops
   plan's cell updates times forward-run equivalents (a gradient 4.5–5, rebuilt ×1.16,
   inside a surface ×1.25; an inversion's stages, preconditioner runs, a gradient per shot
   per iteration, and one line-search trial's forward run per shot in each stage's first
-  iteration, the later ones' first trials being their gradient runs), at the profile's
+  iteration, the later ones' first trials being their gradient runs, or in every iteration
+  with `memory = 0`: the plan's `guessed_steps`), at the profile's
   speed scaled to the run's order
   (`order_speed`: 220/160/130/105 Mcell/s at orders 4/8/12/16), capped at 30–70 on 2D grids,
   plus 0.2 s and 0.18 µs a node to set each run up on a CPU (an inversion's runs inside it
@@ -1212,7 +1213,7 @@ util.js's `writeText` only when their text changes; the status dot's pulse stops
   text is unedited) and `#section-time` the time of the picture on the screen, the replay's
   too. The FWI tab offers `#fwi-load-example` (the sphere-inversion
   example) when its estimate is over the limit or the model is in files: first in the tab,
-  saying why (`#fwi-instead-why`: "This inversion needs 4.70 GiB of memory; a browser gives
+  saying why (`#fwi-instead-why`: "This inversion needs 4.75 GiB of memory; a browser gives
   one at most 3.88 GiB."), with Invert and Gradient disabled meanwhile, their titles saying
   why.
 - **Draw nothing nobody sees:** the page sends `live: false` while it is hidden

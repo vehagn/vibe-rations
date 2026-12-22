@@ -72,7 +72,7 @@ Task guides in `.claude/skills/*/SKILL.md`; any agent can read them:
 
 ```
 src/
-  main.rs        the CLI: run [--remote | --shots | --gpu[=cuda|opencl] | --slabs N] [--fma] | plan | check | memory | gradient [--gpu] | invert [--gpu [--cpu]] [--worker CMD] | worker [--gpu] | extrude | serve | remote; gpus (hidden: how serve asks a driver)
+  main.rs        the CLI: run [--remote | --shots | --gpu[=cuda|opencl] | --slabs N] [--fma] | plan | check | memory | gradient [--gpu] | invert [--gpu [--cpu]] [--worker CMD] | worker [--gpu] | extrude | serve | remote; gpus (hidden: how serve asks a driver); before any of them, [--threads N] [--flush-subnormals]
   cli.rs         its arguments (clap's Cli), in the library so the page's commands are
                  checked against the real parser
   adjoint.rs     the adjoint run: residuals back through the forward solver, reversed; in a
@@ -125,7 +125,9 @@ src/
                  (Relaxation) and its mechanisms' memory
   simd.rs        which compiled update loops run: AVX2 chosen at run time, or the plain ones
                  (`VIBE_RATIONS_SIMD=off`), or the fused ones when asked (`run --fma`,
-                 `VIBE_RATIONS_SIMD=fma`); the loops' Arithmetic (Separate, Fused)
+                 `VIBE_RATIONS_SIMD=fma`); the loops' Arithmetic (Separate, Fused); an
+                 x86-64 CPU's subnormal numbers flushed to zero when asked
+                 (`--flush-subnormals`, Subnormals)
   cuda.rs        the time step on a GPU (`run --gpu`): a solver's state on a Device, stepped
                  by cuda/kernels.cu (one source for CUDA C and OpenCL C, compiled at run
                  time); cuda/replay.rs the gradient there, replayed from checkpoints or
@@ -403,25 +405,88 @@ vendor/tiny_http/  the server's HTTP library, its pool's lost wake-ups fixed and
 Decisions and lessons, newest first. Add to them when you learn something the code
 doesn't show.
 
-- **A row's derivative is one pass** (`fd::weighted_differences`; the log's "A row's
-  derivative in one pass", 2026-12-22). `Stencil::forward` and `backward` add a value's
-  $L$ terms in a loop compiled for the stencil's half-length (`differences` dispatches on
-  it, 1 to 8), the sum kept in a register, where each term was a pass over the row that
-  read and wrote the scratch row. **The order of the terms is the bits**: the nearest
-  pair's product first, then each pair outwards added to the sum through
-  `A::product_plus`, as a GPU's kernels add them a node at a time;
-  `a_row_in_one_pass_is_a_pass_for_each_term_bit_for_bit` holds the pass against a pass a
-  term at orders 2 to 16, with both arithmetics, on rough values, and fails if the terms
-  are added in another order. A new stencil length needs its arm in `differences`. A step
-  takes 7% less time for it at order 8, 3–4% less at order 4, 9–11% at order 12 and 3–5% at
-  order 16, on one thread and on four of the cloud's Xeon alike. **The commit's message
-  (2a5b756) says more, 23–25% on one thread, and is wrong**: those were whole programs timed
-  one after the other on a machine whose speed swings by 20–30% within minutes (main's own
-  one-thread speed came out at 36.9 and 47.3 Mcell/s five minutes apart). **To compare two
-  builds' loops on a shared machine, step both inside one process, a few steps of each in
-  turn**, and take the median over the rounds of one's time over the other's: a crate that
-  depends on two checkouts under two names (the log's entry says how). Two builds of the
-  same loops then agree within 1%.
+- **Subnormal numbers are flushed only when asked** (`vibe-rations --flush-subnormals`,
+  `simd::flush_subnormals`, `simd::Subnormals`; the log's "Subnormal numbers ahead of the
+  first arrivals", 2026-12-22). Ahead of every first arrival the stencils' precursors climb
+  from nothing through the subnormal numbers (below $1.2 \times 10^{-38}$), and an Intel CPU
+  leaves each operation on one to microcode, 100–170 times slower (0.4–0.9 ns a value
+  against 66–87 on the cloud's Xeon). In `examples/layered.toml` up to 4.4% of all values
+  are subnormal at once (step 54), all within the first 216 of 1,666 steps. The option sets
+  MXCSR's flush-to-zero and denormals-are-zero flags. What the code doesn't show:
+  (1) **a short run's speed is not the machine's** on an Intel CPU:
+  `examples/explosion.toml`'s whole run goes at two thirds to four fifths of the speed it
+  has flushed (67–83 Mcell/s against 88–120 in ten pairs of runs made in turn; 21% less time
+  by the median of fifteen pairs, 9–33%), and `layered.toml`'s steps 26 to 100 take 45–56 ms
+  each where its later ones take 12–15 (its whole run 11% less time flushed, its gradient
+  14–17%). So time a build's steps after the grid has filled, as the log's "A row's
+  derivative in one pass" does; the planner's built-in profiles were read off whole runs
+  and include it.
+  (2) **Flushed is round-off away, not the same bits**: $3 \times 10^{-7}$ of the peak after
+  the explosion example's 534 steps, $3 \times 10^{-5}$ after the layered one's 1,666, as
+  `--fma`. What is flushed is under $10^{-38}$ and the scheme is linear, but a change of any
+  size sooner or later moves how a sum rounds at a larger value, and from there two runs
+  collect round-off apart: nothing lies between the same bits and round-off apart, so
+  never expect a small perturbation to stay small. (3) **Only where this process's CPU
+  does all the stepping** (`flushing_fits` in `main.rs`): refused with `--gpu` (a card
+  keeps subnormal numbers at no cost, and is the default's bits), with `--remote` and
+  `remote` (a run server flushes if it was started with the option, and its runs say so),
+  with `--worker` and `worker` (a spread inversion is one worker's bit for bit only while
+  every worker computes alike), and anywhere but on an x86-64 CPU under Linux
+  (`simd::FLUSHES`): the threads a run server and an inversion start themselves flush only
+  because Linux starts a thread with the flags of the one that started it, which a unit
+  test holds, and on a system that starts each with the default's a run would flush in
+  some threads and not in others while its record said flushed. (4) **By the letter it
+  is undefined behaviour in Rust**: the compiler assumes the flags as a program starts
+  with them (the standard library's documentation of `_mm_setcsr`, deprecated for it), so
+  what it evaluates itself keeps subnormal numbers. A C program that GCC links with
+  `-ffast-math` stands there too, and the flushed files are the same bytes whether the
+  option or a preloaded C constructor set the flags; but that is why it is the program's
+  option and off, never a library's default, and why `simd::flush_here` is inline
+  assembly. (5) **The option is the program's** (`main.rs` calls `flush_subnormals` and
+  gives the pool's threads `flush_here` to start with; Linux would start them with their
+  parent's flags anyway), so no test binary, and none of CI or the report's experiments,
+  can be flushed by its environment: there is no variable for it, on purpose. A run's
+  record says `"subnormals": "flushed"` and leaves the default unsaid
+  (`skip_serializing_if`), so the default's files are what they were, byte for byte.
+  (6) **A flush inside the loops was thought through and left**: its threshold would be in
+  the fields' own units, which follow the source's size, and the layers' memory and the
+  sponge decay through the same range, so every pass would need one; and it would move
+  every machine's bits at once. (7) Not measured: gauss's and noether's CPUs (Intel's, so
+  most likely alike), an AMD CPU, ARM.
+
+- **A row's derivative is one pass** (`fd::weighted_differences`, `fd::sum_of_terms`; the
+  log's "A row's derivative in one pass" and "The one pass at eight terms", 2026-12-22).
+  `Stencil::forward` and `backward` add a value's $L$ terms in a loop compiled for the
+  stencil's half-length (`differences` dispatches on it, 1 to 8), the sum kept in a
+  register, where each term was a pass over the row that read and wrote the scratch row.
+  **The order of the terms is the bits**: the nearest pair's product first, then each pair
+  outwards added to the sum through `A::product_plus`, as a GPU's kernels add them a node at
+  a time; `a_row_in_one_pass_is_a_pass_for_each_term_bit_for_bit` holds the pass against a
+  pass a term at orders 2 to 16, with both arithmetics, on rough values, and fails if the
+  terms are added in another order. A new stencil length needs its arm in `differences`. A
+  step takes 2% less time for it at order 4, 4–5% less at order 8 and 10–12% less at orders
+  12 and 16, on one thread and on four of the cloud's Xeon alike (the longest runs'
+  figures; by the run, 3–7% at order 8). **The eight-term arm writes its three arrays out,
+  and only that arm**: `std::array::from_fn`, which builds them for the other seven, the
+  compiler leaves out of line at eight terms, two calls from every derivative of every row,
+  7–8% of a step at order 16. Don't tidy the arms into one form without timing every order:
+  written out at every length each loop is the committed one or shorter and the default
+  order 8 takes 1.3% (± 0.4%) longer, and filled by a loop order 4 loses 1–3%. A row is
+  short (129 values in the timings), so the code around a loop weighs about as much as the
+  loop, and a kernel is one function holding all eight lengths' loops, placed and allocated
+  as a whole: the eight-term arm's change, which order 4 never runs, made order 4's
+  velocity half 3% slower and its stress half 1.7% faster, a step the same. A kernel
+  compiled for one length alone gained nothing on four threads and 1.8% on one. **The
+  commit's message (2a5b756) says more, 23–25% on one thread, and is wrong**: those were
+  whole programs timed one after the other on a machine whose speed swings by 20–30% within
+  minutes (main's own one-thread speed came out at 36.9 and 47.3 Mcell/s five minutes
+  apart). **To compare builds' loops on a shared machine, step them inside one process, a
+  few steps of each in turn**, and take the median over the rounds of one's time over
+  another's: a crate that depends on the checkouts under different names (the log's entries
+  say how). For a per cent that takes hundreds of rounds and more than one process: a
+  ratio's standard error from its rounds was 0.004–0.006, and the same two builds an hour
+  apart gave 0.968 and 0.942. Read the machine code to find such a thing (`nm`, `objdump`),
+  and time it before believing what it is worth.
 
 - **A search's first trial is the iteration's gradient run** (`Inversion::iterate`,
   `Inversion::full_steps`, `inversion::search_bytes`; the log's "The line search's first
@@ -456,12 +521,22 @@ doesn't show.
   pairs out of the inversion for the search, so it adds their bytes by hand. A first trial
   not taken is dropped before the next trial's run, model and gradient with it.
   (5) **The planner follows** (`web/src/settings.rs`'s `estimate`): an iteration is a
-  gradient per shot, and a trial's forward run per shot in each stage's first. The times
+  gradient per shot, and a trial's forward run per shot where its step is a guess: a
+  stage's first, and every iteration where L-BFGS remembers no steps (`memory = 0`),
+  which the plan counts for it (`memory::Inversions::guessed_steps`). The times
   its tests hold were measured with a forward run for every trial, and are held against
   the count as it was (`eager = false`): a time measured from now on goes against
   `estimate_time` itself. (6) A gradient run that fails as a first trial is left to the
   forward run to speak for, so a refusal reads as it did. Truncated Newton's iterations
   (`newton_iterate`) search with forward runs still, and leave `full_steps` alone.
+  (7) **Three studies count L-BFGS's work themselves**, a forward run a shot for each
+  trial and a gradient run a shot for each iteration (`studies/hessian_disk.rs`,
+  `hessian_study/disk_probe.rs`, `hessian_study/transmission.rs`), and so count a forward
+  run that is no longer made for each first trial taken. Their files are what they were
+  (trial counts, misfits and models are, and a budget of work ends on the same iteration),
+  and where L-BFGS is set against Newton's steps at the same work the count errs against
+  L-BFGS, which came out ahead. Left as they are: the report's disk experiments depend on
+  those files. A new study should take `Inversion::speed`'s `forward_runs`.
 
 - **The impedances and the Lamé parameters as unknowns** (`[inversion] parameters = ["ip",
   "is", "rho"]` or `["lambda", "mu", "rho"]`, ρ optional; `src/parametrisation.rs`,
@@ -2470,7 +2545,13 @@ doesn't show.
   file as text), `Content-Security-Policy: sandbox`, `Content-Disposition: attachment`. A
   configuration may name a model file anything, and one named `.html` or `.svg` was served
   as a page of the server's own origin, where its script could do all the page does; the
-  page fetches what it reads, so nothing of it changed. A raw request
+  page fetches what it reads, so nothing of it changed. **An upload says how long it is**
+  (2026-12-22): a `PUT …/files/…` without a `Content-Length` is refused (411) before
+  anything is written, and one that brings fewer bytes than it declared is refused after
+  (400), the run needing the file as before. A connection lost on the way ends a body
+  with no error, and tiny_http's chunked decoder reads a chunk cut short as the body's
+  end, so a part of a file was the run's file and the run started on it. Both clients
+  declare the length (the page's `fetch` of a buffer, ureq's of a `File`). A raw request
   in a test needs `Host: localhost` (three sent `Host: x`). The page and the CLI share the
   API; `web/www/remote.js` answers the worker's messages so `app.js` drives either solver the
   same way. A run the page set up but

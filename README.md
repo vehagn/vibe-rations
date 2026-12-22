@@ -730,8 +730,9 @@ bit of the results:
   value's sum in a register until every term is in, where it used to pass over the row once
   a term, reading and writing the sum each time: the same operations on each value in the
   same order, so the same bits, which a test holds at orders 2 to 16. On four cloud cores a
-  step takes 7% less time for it at order 8, and 3 to 11% less at orders 4, 12 and 16, on one
-  thread and on four alike (the research log's "A row's derivative in one pass").
+  step takes 4 to 5% less time for it at order 8, 2% less at order 4 and 10 to 12% less at
+  orders 12 and 16, on one thread and on four alike (the research log's "A row's derivative
+  in one pass" and "The one pass at eight terms").
 - **Fused multiply-adds, if asked for.** `run --fma` steps with a third copy of the loops, in
   which a product and the sum it feeds are rounded once instead of twice
   (`VIBE_RATIONS_SIMD=fma` does the same for every command). It needs AVX2 and FMA on x86-64
@@ -739,6 +740,24 @@ bit of the results:
   differ from the default's in their last bits, by up to $2 \times 10^{-5}$ of the peak after
   `examples/layered.toml`'s 1,666 steps. It is off by default, since the default's results
   are the same bits from every copy of the loops and from a GPU.
+- **Subnormal numbers flushed, if asked for.** Ahead of every first arrival the stencils'
+  precursors climb from nothing through the numbers below $1.2 \times 10^{-38}$, too small
+  for full precision, and an Intel CPU takes each operation on one through microcode: 100 to
+  170 times slower on a cloud machine's Xeon. In `examples/layered.toml` up to 4.4% of all
+  values are subnormal at once, every one of them within the first 216 of its 1,666 steps.
+  `vibe-rations --flush-subnormals <command>` has an x86-64 CPU read such a number as zero
+  and write zero where it would make one (under Linux, which starts every thread of the
+  program with the flags that do it; refused elsewhere). On that machine's four cores
+  `examples/explosion.toml`'s run of 534 steps then takes a fifth less time (21% by the
+  median of fifteen pairs of runs made in turn, 9 to 33%), the layered example's a tenth
+  less, and its gradient 14 to 17% less. The traces differ from the default's by up to
+  $3 \times 10^{-5}$ of the peak after the layered example's steps, and a run's `run.json`,
+  `gradient.json` or `inversion.json` says `"subnormals": "flushed"`. It is off by default:
+  the default's results are the same bits from every copy of the loops and from a GPU, which
+  keeps subnormal numbers at no cost, and Rust's compiler takes the flags this sets as never
+  set (the research log's "Subnormal numbers ahead of the first arrivals"). It is refused
+  with `--gpu`, with `--remote` (start the server with it instead: its runs then flush) and
+  with workers, whose shots must come out the same bits wherever each runs.
 - **A gradient step's correlations in one pass** over the sums they add to, and the adjoint
   strain rate added in place.
 
@@ -1063,7 +1082,9 @@ else that can open a connection to the port can do anything there, so the server
 on localhost only, behind SSH.
 
 **The API** is plain HTTP and JSON (listed in `src/server.rs`): create a run from a
-configuration, upload its model files, start, pause, resume, forget or delete it (pausing a
+configuration, upload its model files (each with its length, `Content-Length`: one sent in
+chunks is refused, since a part cut short would read as the whole), start, pause, resume,
+forget or delete it (pausing a
 paused run, or resuming a running one, answers its status and changes nothing), read its
 status, draw sections and gathers as PNG (in a colour map, `?map=classic`, `dark` or `grey`)
 or send their values as raw little-endian 32-bit floats for a client to colour (`?format=f32`, the
