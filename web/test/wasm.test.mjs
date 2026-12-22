@@ -671,6 +671,21 @@ test("plan reads the model files the page holds, and names one it lacks", () => 
   } finally {
     fewer.free();
   }
+  // A header that claims to be longer than its file is said to be cut short. A version 2
+  // header says its length in four bytes, and that length added to where the header starts
+  // wrapped round in the page's 32 bits, so the plan read past the file's end and stopped
+  // the solver.
+  const cut = new wasm.ModelFiles();
+  try {
+    const claiming = new Uint8Array(112).fill(0x20);
+    claiming.set([0x93, ...new TextEncoder().encode("NUMPY"), 2, 0, 0xff, 0xff, 0xff, 0xff]);
+    cut.add(names[0], claiming);
+    cut.add(names[1], given[1]);
+    cut.add(names[2], given[2]);
+    assert.throws(() => wasm.plan(text, cut), /truncated header/);
+  } finally {
+    cut.free();
+  }
 });
 
 // The command line, natively, 64 bits wide: what the browser's 32-bit WebAssembly must count

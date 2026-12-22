@@ -130,6 +130,9 @@ pub fn stream(path: &Path) -> Result<Stream> {
         v => bail!("unsupported .npy version {v}"),
     };
     let start = prefix.len();
+    // A header is no longer than its file. Refused before room is made for it: a version 2
+    // header may claim 4 GiB, which a file of twelve bytes would otherwise have zeroed.
+    ensure!(start as u64 + len as u64 <= file_len, "truncated header");
     prefix.resize(start + len, 0);
     reader
         .read_exact(&mut prefix[start..])
@@ -199,7 +202,8 @@ fn parse_header(bytes: &[u8]) -> Result<Header> {
         }
         v => bail!("unsupported .npy version {v}"),
     };
-    ensure!(bytes.len() >= start + len, "truncated header");
+    // Not `start + len`, which wraps round where a `usize` is 32 bits (the browser's).
+    ensure!(len <= bytes.len() - start, "truncated header");
     let header = std::str::from_utf8(&bytes[start..start + len])?;
     let wide = match quoted(after(header, "descr")?)? {
         "<f4" => false,
@@ -330,6 +334,68 @@ mod tests {
                         );
                     }
                 }
+            }
+        }
+        fs::remove_dir_all(dir).unwrap();
+    }
+
+    /// The most memory this process has held at once, in bytes, where the system says.
+    fn peak_memory() -> Option<u64> {
+        let status = fs::read_to_string("/proc/self/status").ok()?;
+        let line = status.lines().find(|l| l.starts_with("VmHWM:"))?;
+        let kib: u64 = line.split_whitespace().nth(1)?.parse().ok()?;
+        Some(kib * 1024)
+    }
+
+    /// A header that claims to be longer than its file is refused however the file is read,
+    /// and on disk before room is made for it: a version 2 header says its length in four
+    /// bytes, and twelve bytes that claimed 4 GiB had a plan, or a run server setting a run
+    /// up, zero as much before it said the header was cut short.
+    #[test]
+    fn refuses_a_header_longer_than_its_file() {
+        let dir =
+            std::env::temp_dir().join(format!("vibe-rations-npy-header-{}", std::process::id()));
+        fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("a.npy");
+        let claiming = |version: u8, len: u32, held: usize| {
+            let mut bytes = b"\x93NUMPY".to_vec();
+            bytes.extend([version, 0]);
+            match version {
+                1 => bytes.extend((len as u16).to_le_bytes()),
+                _ => bytes.extend(len.to_le_bytes()),
+            }
+            bytes.extend(std::iter::repeat_n(b' ', held));
+            bytes
+        };
+        for bytes in [
+            claiming(1, 500, 0),
+            claiming(2, 64, 63),
+            claiming(2, 1 << 31, 100),
+            claiming(3, u32::MAX, 0),
+        ] {
+            fs::write(&path, &bytes).unwrap();
+            let before = peak_memory();
+            for (way, answer) in [
+                ("read", read(&path).map(|_| ())),
+                ("shape_of", shape_of(&path).map(|_| ())),
+                ("stream", stream(&path).map(|_| ())),
+                ("parse", parse(&bytes).map(|_| ())),
+                ("shape_in", shape_in(&bytes).map(|_| ())),
+                ("stream_in", stream_in(&bytes).map(|_| ())),
+            ] {
+                let e = answer.expect_err(way);
+                assert!(
+                    format!("{e:#}").contains("truncated header"),
+                    "{way}: {e:#}"
+                );
+            }
+            if let (Some(before), Some(after)) = (before, peak_memory()) {
+                assert!(
+                    after - before < 1 << 30,
+                    "{} MiB held for a file of {} bytes",
+                    (after - before) >> 20,
+                    bytes.len()
+                );
             }
         }
         fs::remove_dir_all(dir).unwrap();
