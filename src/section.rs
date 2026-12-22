@@ -7,8 +7,8 @@
 use std::ops::Range;
 use std::path::Path;
 
-use crate::maths;
-use anyhow::{Context, Result, bail, ensure};
+use crate::{maths, segy};
+use anyhow::{Context, Result, ensure};
 
 /// One property of a 2D section: `traces` columns of `samples` values each, a trace at a time.
 #[derive(Debug, Clone)]
@@ -24,8 +24,9 @@ impl Section {
     }
 }
 
-/// Reads a SEG-Y file: revision 0 or 1, big-endian, fixed-length traces of IBM or IEEE floats.
-/// The trace headers are skipped: trace `t` is taken to stand `t` sample spacings along.
+/// Reads a SEG-Y file of a section: every trace as long as the binary header says, IBM or
+/// IEEE floats (or integers), big- or little-endian (crate::segy). The trace headers are
+/// skipped: trace `t` is taken to stand `t` sample spacings along.
 pub fn read_segy(path: &Path) -> Result<Section> {
     let bytes = std::fs::read(path).with_context(|| format!("reading {}", path.display()))?;
     parse_segy(&bytes).with_context(|| format!("in {}", path.display()))
@@ -33,62 +34,16 @@ pub fn read_segy(path: &Path) -> Result<Section> {
 
 /// The traces of a SEG-Y file held in memory; see [`read_segy`].
 pub fn parse_segy(bytes: &[u8]) -> Result<Section> {
-    ensure!(bytes.len() >= 3600, "too short for a SEG-Y file");
-    // Offsets into the binary header, which follows the 3200-byte text header.
-    let be16 = |at: usize| i16::from_be_bytes([bytes[at], bytes[at + 1]]);
-    // Unsigned: some writers go past 32767 samples.
-    let samples = be16(3220) as u16;
-    let format = be16(3224);
-    let extended = be16(3504);
-    ensure!(
-        samples > 0,
-        "the binary header gives {samples} samples per trace"
-    );
-    let float: fn(u32) -> f32 = match format {
-        1 => ibm_to_f32,
-        5 => f32::from_bits,
-        _ => bail!(
-            "sample format {format} isn't supported, only 1 (IBM float) and 5 (IEEE float); \
-             or the file is little-endian"
-        ),
-    };
-    ensure!(
-        extended >= 0,
-        "a variable number of extended text headers isn't supported"
-    );
-    let samples = samples as usize;
-    let start = 3600 + 3200 * extended as usize;
-    let trace_len = 240 + 4 * samples;
-    let body = bytes.len().saturating_sub(start);
-    ensure!(
-        body > 0 && body.is_multiple_of(trace_len),
-        "{body} bytes of traces don't make whole traces of {samples} samples"
-    );
-    let traces = body / trace_len;
-    let mut values = Vec::with_capacity(traces * samples);
-    for t in 0..traces {
-        let data = &bytes[start + t * trace_len + 240..start + (t + 1) * trace_len];
-        values.extend(
-            data.as_chunks::<4>()
-                .0
-                .iter()
-                .map(|&w| float(u32::from_be_bytes(w))),
-        );
-    }
+    let file = segy::parse_fixed(bytes)?;
+    let traces = file.traces.len();
+    ensure!(traces > 0, "the file holds no traces");
+    let samples = file.traces[0].samples.len();
+    let values = file.traces.into_iter().flat_map(|t| t.samples).collect();
     Ok(Section {
         traces,
         samples,
         values,
     })
-}
-
-/// An IBM System/360 single-precision float: a sign, an exponent of 16 biased by 64 and a
-/// 24-bit fraction. SEG-Y's sample format 1.
-pub fn ibm_to_f32(w: u32) -> f32 {
-    let fraction = (w & 0x00ff_ffff) as f64 / (1u32 << 24) as f64;
-    let exponent = ((w >> 24) & 0x7f) as i32 - 64;
-    let v = fraction * 16f64.powi(exponent);
-    (if w >> 31 == 1 { -v } else { v }) as f32
 }
 
 /// How a section becomes model files.
@@ -361,25 +316,6 @@ fn cell(c: f64, h: f64, d: f64, len: usize) -> Range<usize> {
 mod tests {
     use super::*;
 
-    /// An IBM float for a value that has one (tests only: truncates the fraction).
-    fn f32_to_ibm(v: f32) -> u32 {
-        if v == 0.0 {
-            return 0;
-        }
-        let sign = if v < 0.0 { 1u32 << 31 } else { 0 };
-        let mut m = v.abs() as f64;
-        let mut e = 64i32;
-        while m >= 1.0 {
-            m /= 16.0;
-            e += 1;
-        }
-        while m < 1.0 / 16.0 {
-            m *= 16.0;
-            e -= 1;
-        }
-        sign | (e as u32) << 24 | (m * (1u32 << 24) as f64) as u32
-    }
-
     /// A SEG-Y file of `traces` (each a column of samples) in `format` 1 or 5.
     fn segy(traces: &[Vec<f32>], format: i16) -> Vec<u8> {
         let samples = traces[0].len();
@@ -390,7 +326,7 @@ mod tests {
             b.extend_from_slice(&[0u8; 240]);
             for &v in t {
                 let w = if format == 1 {
-                    f32_to_ibm(v)
+                    segy::tests::f32_to_ibm(v)
                 } else {
                     v.to_bits()
                 };
@@ -398,19 +334,6 @@ mod tests {
             }
         }
         b
-    }
-
-    #[test]
-    fn decodes_ibm_floats() {
-        // The textbook example, and values near Marmousi2's.
-        assert_eq!(ibm_to_f32(0xc276_a000), -118.625);
-        assert_eq!(ibm_to_f32(0x4110_0000), 1.0);
-        assert_eq!(ibm_to_f32(0x4264_0000), 100.0);
-        assert_eq!(ibm_to_f32(0), 0.0);
-        for v in [1.5f32, 2.802, 0.291_08, 1.01, 4700.0] {
-            let back = ibm_to_f32(f32_to_ibm(v));
-            assert!((back - v).abs() <= 1e-6 * v, "{v} came back as {back}");
-        }
     }
 
     #[test]
@@ -424,8 +347,8 @@ mod tests {
             assert_eq!(s.at(2, 3), 3.75);
             assert_eq!(s.values, traces.concat());
         }
-        let e = parse_segy(&segy(&traces, 3)).unwrap_err().to_string();
-        assert!(e.contains("format 3"), "{e}");
+        let e = parse_segy(&segy(&traces, 4)).unwrap_err().to_string();
+        assert!(e.contains("format 4"), "{e}");
         let mut cut = segy(&traces, 5);
         cut.pop();
         assert!(parse_segy(&cut).is_err());

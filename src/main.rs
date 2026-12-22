@@ -6,8 +6,8 @@ use anyhow::{Context, Result, ensure};
 use clap::Parser;
 
 use vibe_rations::cli::{
-    CheckArgs, Cli, Command, ExtrudeArgs, Gpu, GpuDriver, GpusArgs, GradientArgs, InvertArgs,
-    MemoryArgs, PlanArgs, RemoteAction, RemoteArgs, RunArgs, ServeArgs, WorkerArgs,
+    CheckArgs, Cli, Command, ExtrudeArgs, GathersArgs, Gpu, GpuDriver, GpusArgs, GradientArgs,
+    InvertArgs, MemoryArgs, PlanArgs, RemoteAction, RemoteArgs, RunArgs, ServeArgs, WorkerArgs,
 };
 use vibe_rations::config::{Config, shot_dir};
 use vibe_rations::gradient::{Strategy, balancing_weights, gradient_with, l2_misfit};
@@ -19,7 +19,7 @@ use vibe_rations::shots::Worker;
 use vibe_rations::simulation::{self, Simulation};
 use vibe_rations::slabs::Split;
 use vibe_rations::speed::{self, Speed};
-use vibe_rations::{machine, memory, remote, section, server};
+use vibe_rations::{gathers, machine, memory, remote, section, server};
 
 fn main() -> ExitCode {
     match run() {
@@ -48,6 +48,7 @@ fn run() -> Result<()> {
         Command::Remote(args) => remote(args),
         Command::Memory(args) => memory(args),
         Command::Extrude(args) => extrude(args),
+        Command::Gathers(args) => gathers(args),
         Command::Worker(args) => worker(args),
         Command::Invert(args) => invert(args),
         Command::Gradient(args) => gradient(args),
@@ -415,6 +416,86 @@ fn memory(args: MemoryArgs) -> Result<()> {
 }
 
 /// Makes model files from a 2D section in SEG-Y files.
+/// Receiver gathers to an inversion's shots (crate::gathers).
+fn gathers(args: GathersArgs) -> Result<()> {
+    let GathersArgs { manifest, out } = args;
+    let m = gathers::Manifest::load(&manifest)?;
+    let base = base(&manifest);
+    let survey = gathers::survey(&m, base)?;
+    let (n, samples) = (survey.shots.len(), survey.times.len());
+    let interval = survey
+        .times
+        .get(1)
+        .map_or(survey.dt, |t| t - survey.times[0]);
+    eprintln!(
+        "{} gathers, {n} shots along {:.1} km of line; the OBS up to {:.0} m from it, the shots \
+         up to {:.0} m",
+        survey.stations.len(),
+        survey.line.length / 1e3,
+        survey
+            .stations
+            .iter()
+            .fold(0.0, |m: f64, s| m.max(s.across.abs())),
+        survey
+            .shots
+            .iter()
+            .fold(0.0, |m: f64, s| m.max(s.across.abs())),
+    );
+    let spread = survey.shots.iter().fold(0.0, |m: f64, s| m.max(s.spread));
+    if spread > 1.0 {
+        eprintln!("warning: the gathers put one shot up to {spread:.1} m apart");
+    }
+    let bytes = 4 * n as u64 * samples as u64;
+    eprintln!(
+        "{samples} samples {:.3} ms apart (dt {:.4} ms): {} a shot, {} for all {} \
+         (an inversion holds them all)",
+        interval * 1e3,
+        survey.dt * 1e3,
+        memory::human(bytes),
+        memory::human(bytes * survey.stations.len() as u64),
+        survey.stations.len()
+    );
+    for w in &survey.warnings {
+        eprintln!("warning: {w}");
+    }
+    let observed = out.join("observed");
+    let mut dead = Vec::with_capacity(survey.stations.len());
+    for (g, station) in survey.stations.iter().enumerate() {
+        let shot = gathers::shot(&m, base, &survey, g)?;
+        gathers::write_shot(&observed.join(shot_dir(g)), &survey, &shot)?;
+        let live = shot.live.iter().filter(|&&l| l > 0.0).count();
+        eprintln!(
+            "{}: {} {} at x {:.0} m, z {:.0} m: {live} of {n} shots{}{}",
+            shot_dir(g),
+            station.name,
+            station.component.name(),
+            station.position[0],
+            station.position[2],
+            match shot.dead {
+                0 => String::new(),
+                d => format!(", {d} dead or silent"),
+            },
+            match station.repeated {
+                0 => String::new(),
+                r => format!(", {r} repeated"),
+            },
+        );
+        dead.push(shot.dead);
+    }
+    std::fs::write(out.join("survey.toml"), &survey.toml)
+        .with_context(|| format!("writing {}", out.join("survey.toml").display()))?;
+    let (sources, receivers) = gathers::tables(&survey, &dead);
+    std::fs::write(out.join("sources.csv"), sources)?;
+    std::fs::write(out.join("receivers.csv"), receivers)?;
+    eprintln!(
+        "wrote {}: append survey.toml to {} and set [inversion] observed to {}",
+        out.display(),
+        base.join(&m.config).display(),
+        observed.display()
+    );
+    Ok(())
+}
+
 fn extrude(args: ExtrudeArgs) -> Result<()> {
     let ExtrudeArgs {
         vp,

@@ -376,6 +376,13 @@ gradient config observed *args:
 invert config *args:
     cargo run --release -- invert {{ config }} {{ args }}
 
+# Turns SEG-Y receiver gathers (an ocean-bottom seismometer's, a trace a shot) into an
+# inversion's shots by reciprocity, each OBS a source and the shots receivers of pressure, as
+# the manifest says, e.g. `just gathers obs/gathers.toml --out out/obs`
+[group("simulate")]
+gathers manifest *args:
+    cargo run --release -- gathers {{ manifest }} {{ args }}
+
 # Fetches Marmousi2 (Martin, Wiley & Marfurt 2006; vp, vs and density as SEG-Y, 467 MB) into
 # data/marmousi2 unless it is there, checks it, and makes the model files examples/marmousi2
 # and the Marmousi2 examples use: sections of the whole model at 25 and 50 m, and of its

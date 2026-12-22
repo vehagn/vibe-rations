@@ -1435,3 +1435,147 @@ wavelet = { kind = "ricker", frequency = 50.0 }
     );
     fs::remove_dir_all(dir).unwrap();
 }
+
+/// `gathers` turns SEG-Y receiver gathers into an inversion's shots: one a gather, every
+/// airgun shot a receiver of pressure, a dead trace and a shot the gather lacks left out
+/// (`live.npy`), the survey's sources and receivers in TOML that completes the run.
+#[test]
+fn gathers_turns_receiver_gathers_into_shots() {
+    use vibe_rations::segy::{self, Trace, TraceHeader};
+
+    let dir = scratch("gathers");
+    fs::write(
+        dir.join("line.toml"),
+        r#"
+[grid]
+points = [101, 1, 41]
+spacing = 10.0
+[time]
+duration = 0.6
+[output]
+record_every = 2
+[boundary]
+free_surface = true
+pml_width = 10
+[[model.layer]]
+top = 0.0
+vp = 1500.0
+vs = 0.0
+rho = 1030.0
+[[model.layer]]
+top = 200.0
+vp = 2500.0
+vs = 1200.0
+rho = 2100.0
+"#,
+    )
+    .unwrap();
+    // Three shots along y = 0 in metres, 4 ms samples; a hydrophone at x 505 m, between
+    // nodes, and a geophone at 800 m with the second shot dead and the third missing.
+    let wiggle: Vec<f32> = (0..200).map(|k| ((k as f32) * 0.3).sin()).collect();
+    let trace = |ffid: i32, x: f64, obs: f64, kind: i16, samples: Vec<f32>| Trace {
+        header: TraceHeader {
+            field_record: ffid,
+            kind,
+            source_x: x as i32,
+            source_y: 0,
+            receiver_x: obs as i32,
+            receiver_y: 0,
+            coordinate_scalar: 1,
+            coordinate_units: 1,
+            source_depth: 10,
+            receiver_elevation: -190,
+            elevation_scalar: 1,
+            ..Default::default()
+        },
+        samples,
+    };
+    let shots = [(1, 200.0), (2, 400.0), (3, 700.0)];
+    let hydrophone: Vec<Trace> = shots
+        .iter()
+        .map(|&(f, x)| trace(f, x, 505.0, 1, wiggle.clone()))
+        .collect();
+    let geophone = vec![
+        trace(1, 200.0, 800.0, 1, wiggle.clone()),
+        trace(2, 400.0, 800.0, 2, wiggle.clone()),
+    ];
+    segy::write(&dir.join("obs1_h.sgy"), 4000, &hydrophone).unwrap();
+    segy::write(&dir.join("obs2_z.sgy"), 4000, &geophone).unwrap();
+    fs::write(
+        dir.join("gathers.toml"),
+        r#"
+config = "line.toml"
+wavelet = { kind = "ricker", frequency = 10.0 }
+[line]
+from = [0.0, 0.0]
+to = [1000.0, 0.0]
+[[gather]]
+file = "obs1_h.sgy"
+component = "p"
+name = "OBS1"
+[[gather]]
+file = "obs2_z.sgy"
+component = "vz"
+name = "OBS2"
+"#,
+    )
+    .unwrap();
+    let out = dir.join("out");
+    let manifest = dir.join("gathers.toml");
+    let done = vibe(&[
+        "gathers",
+        manifest.to_str().unwrap(),
+        "--out",
+        out.to_str().unwrap(),
+    ]);
+    let said = stderr(&done);
+    assert!(done.status.success(), "{said}");
+    assert!(said.contains("OBS1's hydrophone at x = 505.0 m"), "{said}");
+    assert!(said.contains("2 gathers, 3 shots"), "{said}");
+
+    let read = |shot: &str, name: &str| {
+        vibe_rations::npy::read(&out.join("observed").join(shot).join(name)).unwrap()
+    };
+    let (shape, _) = read("shot-000", "p.npy");
+    let (times_shape, times) = read("shot-000", "time.npy");
+    assert_eq!(shape, [3, times.len()]);
+    assert_eq!(times_shape, [times.len()]);
+    assert_eq!(read("shot-000", "live.npy").1, [1.0, 1.0, 1.0]);
+    assert_eq!(read("shot-001", "live.npy").1, [1.0, 0.0, 0.0]);
+    let (_, p) = read("shot-001", "p.npy");
+    assert!(p[times.len()..].iter().all(|&v| v == 0.0));
+    assert!(p[..times.len()].iter().any(|&v| v != 0.0));
+    let sources = fs::read_to_string(out.join("sources.csv")).unwrap();
+    assert_eq!(sources.lines().count(), 3, "{sources}");
+    assert!(sources.lines().nth(2).unwrap().ends_with(",1"), "{sources}");
+    assert_eq!(
+        fs::read_to_string(out.join("receivers.csv"))
+            .unwrap()
+            .lines()
+            .count(),
+        4
+    );
+
+    // The survey completes the run, which then sets up as any other.
+    let survey = fs::read_to_string(out.join("survey.toml")).unwrap();
+    let line = fs::read_to_string(dir.join("line.toml")).unwrap();
+    fs::write(dir.join("whole.toml"), format!("{line}\n{survey}")).unwrap();
+    let checked = vibe(&["check", dir.join("whole.toml").to_str().unwrap()]);
+    assert!(checked.status.success(), "{}", stderr(&checked));
+
+    // A configuration with sources of its own is refused: the gathers give them.
+    fs::write(dir.join("line.toml"), format!("{line}\n{survey}")).unwrap();
+    let refused = vibe(&[
+        "gathers",
+        manifest.to_str().unwrap(),
+        "--out",
+        out.to_str().unwrap(),
+    ]);
+    assert!(!refused.status.success());
+    assert!(
+        stderr(&refused).contains("has sources or receivers of its own"),
+        "{}",
+        stderr(&refused)
+    );
+    let _ = fs::remove_dir_all(&dir);
+}

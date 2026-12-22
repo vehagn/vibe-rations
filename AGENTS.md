@@ -41,6 +41,7 @@ opens a shell there instead.
 | `just remote-up <host>` / `just tunnel <host>` | On the host: start `vibe-rations serve` on a remote machine (Docker), and forward port 8089 to it | |
 | `just gradient <config> <observed>` | Misfit gradient for vp, vs, ρ against observed traces (`--reconstruct`: rebuild the forward field backwards; `--surface`: inside a surface, approximately) | |
 | `just invert <config>` | L-BFGS inversion as the configuration's `[inversion]` says | |
+| `just gathers <manifest> --out <dir>` | Ocean-bottom receiver gathers (SEG-Y) to an inversion's shots by reciprocity, as the manifest says (README, "Ocean-bottom data") | seconds |
 | `just marmousi2` | Fetch Marmousi2 (467 MB, once) and make its model files, for `examples/marmousi2*` | ~2 min |
 | `just marmousi2-bench` | Time forward and gradient runs on it at orders 4 and 8, with their memory | ~10 min |
 | `just mac-test <test>` | Build an integration test or a study for macOS into `out/mac/<test>`; run it on the host from the repository (`out/mac/marmousi2_study west_l2 --ignored --exact --nocapture --test-threads 1`). Not `cli`, `examples` or `remote` | ~30 s |
@@ -70,7 +71,7 @@ Task guides in `.claude/skills/*/SKILL.md`; any agent can read them:
 
 ```
 src/
-  main.rs        the CLI: run [--remote | --shots | --gpu[=cuda|opencl] | --slabs N] [--fma] | plan | check | memory | gradient [--gpu] | invert [--gpu [--cpu]] [--worker CMD] | worker [--gpu] | extrude | serve | remote; gpus (hidden: how serve asks a driver)
+  main.rs        the CLI: run [--remote | --shots | --gpu[=cuda|opencl] | --slabs N] [--fma] | plan | check | memory | gradient [--gpu] | invert [--gpu [--cpu]] [--worker CMD] | worker [--gpu] | extrude | gathers | serve | remote; gpus (hidden: how serve asks a driver)
   cli.rs         its arguments (clap's Cli), in the library so the page's commands are
                  checked against the real parser
   adjoint.rs     the adjoint run: residuals back through the forward solver, reversed; in a
@@ -140,6 +141,12 @@ src/
                  or a GPU: checkpoints, segments replayed, and the order of a step back
                  (`gradient_step`, `product_step`), whose operations each backend supplies
   section.rs     model files from 2D SEG-Y sections: cell averages, smoothing, extrusion along y
+  segy.rs        SEG-Y read and written: rev 0 and 1, either byte order, IBM and IEEE floats
+                 and integers, the trace headers a survey needs (positions, scalars, units)
+  gathers.rs     ocean-bottom receiver gathers to an inversion's shots by reciprocity
+                 (`vibe-rations gathers`): the manifest, the OBS and shots placed on the line
+                 (Vincenty's geodesic), the traces resampled to the run's times (a sinc under a
+                 Kaiser window), `p.npy`, `time.npy` and `live.npy` a gather
   server.rs      `vibe-rations serve`: runs kept for clients that come and go (and forgotten
                  when nobody asks about them), an HTTP API; plans of what it is sent (POST
                  /api/plan: TOML, or a form with model files); the machine (GET /api/info);
@@ -386,6 +393,39 @@ vendor/tiny_http/  the server's HTTP library, its pool's lost wake-ups fixed and
 
 Decisions and lessons, newest first. Add to them when you learn something the code
 doesn't show.
+
+- **Ocean-bottom receiver gathers by reciprocity** (`vibe-rations gathers`,
+  `src/gathers.rs`, `src/segy.rs`; the log's "Ocean-bottom receiver gathers by
+  reciprocity", 2026-12-22; README, "Ocean-bottom data"). Paper 3's first step: each OBS a
+  source (a hydrophone's gather an explosion, a geophone's a force), every airgun shot a
+  receiver of pressure. What the code doesn't show: (1) **a run's pressure at sample m is
+  of time $(m r + 1)\Delta t$**, the stresses', though `time.npy` labels it
+  $(m r + \tfrac12)\Delta t$ as the velocities', so the reader samples a gather at the label
+  plus half a step. A test that writes a run's traces as field data must shift them back
+  (its manifest's `shift`: $\Delta t$ for pressure, $\tfrac12\Delta t$ for velocity). (2)
+  **The geophone's pair holds wherever the OBS is**, to $3.4 \times 10^{-5}$ across the
+  seabed; **the hydrophone's only where the bulk modulus is the same over each explosion's
+  nodes**: on a node 20 m into rock to $1.1 \times 10^{-6}$ at the ratio of the moduli,
+  5 m above the seabed between nodes 11.6% off after the best scale. So `survey` warns of a
+  hydrophone between nodes; a volume-injection source, pressure's own transpose, would end
+  it. Comparing velocity with pressure needs an exact half-sample shift: averaging two
+  samples gave a $10^{-3}$ error that fell with the step and looked like the scheme's. (3)
+  **The resampling's window matters at $10^{-5}$**: a Hann-windowed sinc of 16 samples a
+  side changed a 10 Hz Ricker from 2 ms to 0.5 ms by $-3.5 \times 10^{-5}$ in amplitude,
+  which the end-to-end test read as a scale of 1.00002 on every trace; Kaiser at
+  $\beta = 12$ changes it by $7 \times 10^{-8}$ and passes about 0.76 of the cut-off. Each
+  output is divided by its weights' sum over the whole reach (a constant passes exactly);
+  past the record's ends the samples are zero. (4) **In the end-to-end test the field's
+  records run 0.25 s past the reciprocal run's**: equally long, the kernel was cut short over
+  the last 16 samples and the shot arriving there was 5% off. Its runs keep the time error
+  (`remove_time_dispersion = false`): in 2D the transform's un-warp spreads a record's end
+  over it, and two runs of different lengths then differ by $3$–$5 \times 10^{-4}$ over
+  their first 0.8 s and 5–10% at the end. (5) **Not done, and needed before field data**:
+  the misfit doesn't read `live.npy` (a gather's missing or dead shots), so L2 fits zeros
+  there; no wavelet from the data (a manifest's `wavelet` is a Ricker or a Gaussian); and
+  the observed traces of every shot are held, 10.5 GiB for 75 OBS of 2,500 shots, 60 s at
+  4 ms. The section reader (`section::read_segy`) now reads through `segy::parse_fixed`, the
+  binary header's length for every trace, as it did.
 
 - **The FWI tab offers every misfit a run takes** (M7, after main's misfits against cycle
   skipping, 2026-12-18; the `web-app` skill, "FWI"). Main added `envelope`, `wasserstein`

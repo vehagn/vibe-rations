@@ -51,6 +51,7 @@ Then, in the container:
 | `just run <config>` | Runs a simulation; `--shots` fires the sources one at a time, into `shot-NNN/`; `--gpu` steps it on a GPU (see "Speed"); `--slabs N` splits the grid along x into slabs stepped side by side, the same traces bit for bit (a prototype) |
 | `just gradient <config> <observed>` | The misfit gradient for $v_p$, $v_s$ and $\rho$ against traces in `<observed>` |
 | `just invert <config>` | Inverts observed traces for the model with L-BFGS, as `[inversion]` says |
+| `just gathers <manifest> --out <dir>` | Turns ocean-bottom receiver gathers (SEG-Y) into an inversion's shots by reciprocity (see "Ocean-bottom data") |
 | `just web` | Builds the web app into `web/dist` |
 | `just mac` | Builds the command line for macOS on Apple silicon into `out/mac/vibe-rations` |
 
@@ -1121,6 +1122,76 @@ brings that back, at the cost of moving $v_s$ further away at 1–1.5 km: nothin
 $v_s$ below 1 km. Every choice here (the mute line, the stages, which variant does best) was
 made on this part against its own true model, and the held-out western 6 km hasn't been run
 yet. The research log ("Marmousi2" and the entries after it) has the details.
+
+## Ocean-bottom data
+
+An ocean-bottom survey records every airgun shot at each seismometer (OBS) on the seabed:
+thousands of shots, tens of receivers, delivered as receiver gathers, a SEG-Y file an OBS and
+component, a trace a shot. An inversion steps a run a shot and needs the same receivers for
+every shot, so `vibe-rations gathers` turns the survey round by reciprocity (Aki & Richards
+2002, §2.3): each OBS a source, every airgun shot a receiver of pressure. A hydrophone's
+gather becomes an explosion at its OBS, a vertical geophone's a force down, a radial one's
+(rotated to the line) a force along it. The airgun's signature and the constants (the bulk
+moduli at the two ends, a geophone's polarity) are left to each source's wavelet until one is
+estimated from the data; `scale` multiplies a gather's traces.
+
+```bash
+just gathers obs/gathers.toml --out out/obs
+```
+
+```toml
+config = "line.toml"     # the run: grid, model, [time], [output] record_every; no sources or receivers
+wavelet = { kind = "ricker", frequency = 5.0 }  # each OBS's source, for now
+shot_key = "ffid"        # the header naming a trace's shot: "ffid" (bytes 9–12) or "source_point" (17–20)
+shift = 0.0              # seconds added to every trace's times
+# reduction_velocity = 8000.0   # undoes a reduced time scale, t − offset/v
+# shot_depth = 10.0      # in place of the headers' source depth
+
+[line]                   # the 2D section's line; left out, through the two OBS farthest apart
+from = [142.1, 38.2]     # longitude and latitude (or x and y in metres)
+to = [144.9, 38.6]
+origin = 5000.0          # the run's x where `from` lies
+units = "degrees"        # what the headers mean where they don't say (bytes 89–90 of 0); metres by default
+
+[[gather]]
+file = "obs/OBS01_hyd.sgy"
+component = "p"          # "p", "vz", or "vx" (radial, positive along the line)
+name = "OBS01"
+# position = [142.5, 38.4, 5600.0]  # in place of the headers': map coordinates, depth below the sea
+# shift = 0.0            # seconds, this gather's own
+# scale = 1.0
+```
+
+Positions come from the trace headers (bytes 73–88, scaled by bytes 71–72, in the units of
+bytes 89–90: metres, arc seconds, degrees, or degrees, minutes and seconds), depths from the
+receiver's elevation or water depth and the source's depth (bytes 41–68, scaled by 69–70).
+Points go on the line by their geodesic distances on WGS 84 (Vincenty 1975), and the command
+says how far off it each lies. The shots, ordered along the line, are every source's
+receivers, a shot at the mean of where its gathers put it. For each gather it writes
+`observed/shot-NNN/` as `invert` reads it: `p.npy` (shots × samples), `time.npy` (the run's
+labels for its samples) and `live.npy` (1 where the gather holds a trace for that shot, 0
+where it has none, or a dead or silent one), sampled at the run's times with a sinc under a
+Kaiser window (a 10 Hz Ricker wavelet from 2 ms to 0.5 ms within $4 \times 10^{-7}$ of its
+peak). Besides: `survey.toml`, the sources and receivers to append to the configuration, and
+`sources.csv` and `receivers.csv`, where each went. It reads SEG-Y rev 1 (Norris & Faichney
+2002) and rev 0, either byte order, IBM or IEEE floats or integers, and refuses a 3D grid and
+a configuration with sources or receivers of its own.
+
+Five airgun shots run the field's way round, written as SEG-Y gathers, read back and run the
+other way give the same traces to $1.6 \times 10^{-6}$ (hydrophone) and $2.8 \times 10^{-6}$
+(geophone) of the peak (`receiver_gathers_become_the_reciprocal_runs_shots`; the research
+log's "Ocean-bottom receiver gathers by reciprocity"). Three things to know:
+
+- **A hydrophone between nodes near the seabed breaks reciprocity**, by 12% of the peak 5 m
+  above it: its explosion spreads over water and rock, whose bulk moduli differ. Give it a
+  `position` (map coordinates and depth) that puts it on a node in the water; `gathers`
+  warns otherwise. A geophone may sit anywhere.
+- **In 2D the time-dispersion transform spreads a record's end over it**: run longer than
+  the window the data are compared over.
+- **Not yet for field data**: the misfit doesn't read `live.npy`, so L2 would fit zeros
+  where a gather has no trace; the wavelet isn't estimated; and an inversion holds every
+  shot's observed traces (`memory --invert` counts them), 10.5 GiB for 75 OBS of 2,500 shots,
+  60 s at 4 ms (`[output] record_every` thins them).
 
 ## Numerics
 

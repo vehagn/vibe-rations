@@ -664,6 +664,193 @@ fn reciprocity_in(order: usize, surface_slope: bool, two_d: bool) {
     record().worst("reciprocity", largest);
 }
 
+/// Receiver gathers become the reciprocal run's shots (`vibe_rations::gathers`). Five airgun
+/// shots, each a run the field's way round, are recorded by an OBS 50 m above the seabed
+/// and written as SEG-Y receiver gathers, a hydrophone's and a vertical geophone's, every
+/// 2 ms, positions in centimetres along a line at an angle on the map. Read back, each gather
+/// is one shot of the reciprocal run, sampled every 0.5 ms step, whose own run (an explosion
+/// or a force down at the OBS, recording pressure at the airguns) gives the same traces, the
+/// geophone's times −1/K at the airguns: to round-off and resampling, as each pair is the
+/// other's transpose where the medium is the same over what each end spreads over (water
+/// here, the OBS 50 m above the seabed).
+///
+/// Measured: the hydrophone's 1.6e-6 of the peak, the geophone's 2.8e-6. With a Hann window
+/// in the resampling (until it was written) 3.4e-5 and 2.7e-5.
+#[test]
+fn receiver_gathers_become_the_reciprocal_runs_shots() {
+    use vibe_rations::config::Config;
+    use vibe_rations::gathers;
+    use vibe_rations::segy::{self, Trace, TraceHeader};
+    use vibe_rations::simulation::Simulation;
+
+    let dir = std::env::temp_dir().join(format!("vibe-rations-gathers-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    // The field's records run on a quarter of a second past the reciprocal run's, as a field's
+    // do: equally long, the last 16 samples were read with the kernel cut short, 5% off. The
+    // time-dispersion transform is off: in 2D its un-warp spreads a record's cut end over it,
+    // and the two runs' ends differ (with it, 3e-4 to 5e-4 of the peak over the first 0.8 s,
+    // 5–10% for the shot arriving at the end).
+    let line = |duration: f64| {
+        format!(
+            r#"
+        [grid]
+        points = [201, 1, 81]
+        spacing = 10.0
+        [time]
+        duration = {duration:?}
+        dt = 0.0005
+        [scheme]
+        remove_time_dispersion = false
+        [boundary]
+        free_surface = true
+        pml_width = 20
+        [[model.layer]]
+        top = 0.0
+        vp = 1500.0
+        vs = 0.0
+        rho = 1030.0
+        [[model.layer]]
+        top = 300.0
+        vp = 2500.0
+        vs = 1200.0
+        rho = 2100.0
+    "#
+        )
+    };
+    let base = line(1.0);
+    std::fs::write(dir.join("line.toml"), &base).unwrap();
+    let wavelet = r#"wavelet = { kind = "ricker", frequency = 10.0 }"#;
+    let (guns, gun_depth, obs) = ([300.0, 600.0, 900.0, 1500.0, 1700.0], 10.0, [1200.0, 250.0]);
+    // The line on the map: from (500 km, 4200 km) along (0.6, 0.8), in whole centimetres.
+    let map = |s: f64| [500_000.0 + 0.6 * s, 4_200_000.0 + 0.8 * s];
+    let cm = |v: f64| (v * 100.0).round() as i32;
+    let (mut hydrophone, mut geophone) = (Vec::new(), Vec::new());
+    for (g, &x) in guns.iter().enumerate() {
+        let sim = simulate(&format!(
+            r#"{}
+            [output]
+            record_every = 4
+            [[source]]
+            position = [{x:?}, 0.0, {gun_depth:?}]
+            explosion = 1.0
+            {wavelet}
+            [receivers]
+            components = ["vz", "p"]
+            [[receivers.point]]
+            position = [{:?}, 0.0, {:?}]
+            "#,
+            line(1.25),
+            obs[0],
+            obs[1]
+        ));
+        let [sx, sy] = map(x);
+        let [rx, ry] = map(obs[0]);
+        let header = TraceHeader {
+            field_record: 1001 + g as i32,
+            kind: 1,
+            source_x: cm(sx),
+            source_y: cm(sy),
+            receiver_x: cm(rx),
+            receiver_y: cm(ry),
+            coordinate_scalar: -100,
+            coordinate_units: 1,
+            source_depth: cm(gun_depth),
+            receiver_elevation: -cm(obs[1]),
+            elevation_scalar: -100,
+            ..Default::default()
+        };
+        let samples = |c| trace(&sim, c, 0).iter().map(|&v| v as f32).collect();
+        hydrophone.push(Trace {
+            header,
+            samples: samples(Component::P),
+        });
+        geophone.push(Trace {
+            header,
+            samples: samples(Component::Vz),
+        });
+    }
+    // Shuffled, as a gather needn't be in order along the line.
+    hydrophone.swap(0, 3);
+    geophone.swap(1, 4);
+    segy::write(&dir.join("obs1_h.sgy"), 2000, &hydrophone).unwrap();
+    segy::write(&dir.join("obs1_z.sgy"), 2000, &geophone).unwrap();
+    // The run's pressure at sample m is of time (4m + 1)Δt, its vz of (4m + ½)Δt.
+    let [a, b] = [map(0.0), map(2000.0)];
+    let manifest = format!(
+        r#"
+        config = "line.toml"
+        {wavelet}
+        [line]
+        from = {a:?}
+        to = {b:?}
+        [[gather]]
+        file = "obs1_h.sgy"
+        component = "p"
+        name = "OBS1"
+        shift = 0.0005
+        [[gather]]
+        file = "obs1_z.sgy"
+        component = "vz"
+        name = "OBS1"
+        shift = 0.00025
+        "#
+    );
+    std::fs::write(dir.join("gathers.toml"), &manifest).unwrap();
+    let m = gathers::Manifest::load(&dir.join("gathers.toml")).unwrap();
+    let survey = gathers::survey(&m, &dir).unwrap();
+    let placed: Vec<[f64; 3]> = survey.shots.iter().map(|s| s.position).collect();
+    for (p, &x) in placed.iter().zip(&guns) {
+        assert!((p[0] - x).abs() < 1e-6 && p[2] == gun_depth, "{p:?}");
+    }
+    assert_eq!(
+        survey.shots.iter().map(|s| s.key).collect::<Vec<_>>(),
+        [1001, 1002, 1003, 1004, 1005]
+    );
+    for st in &survey.stations {
+        assert!((st.position[0] - obs[0]).abs() < 1e-6 && st.position[2] == obs[1]);
+        assert!(st.across.abs() < 1e-6);
+    }
+    // The survey's TOML reads back as the configuration it completes.
+    let config = Config::from_toml(&format!("{base}\n{}", survey.toml)).unwrap();
+    assert_eq!(config.sources.len(), 2);
+
+    let k_gun = 1030.0 * 1500.0f64.powi(2);
+    let mut worst = [0.0f64; 2];
+    for (g, (worst, factor)) in worst.iter_mut().zip([1.0, -k_gun]).enumerate() {
+        let shot = gathers::shot(&m, &dir, &survey, g).unwrap();
+        assert!(shot.live.iter().all(|&l| l == 1.0) && shot.dead == 0);
+        let mut sim = Simulation::new(&survey.config.shot(g).unwrap(), &dir).unwrap();
+        sim.run(None, false).unwrap();
+        let labels = sim.sample_times();
+        assert_eq!(labels.len(), survey.times.len());
+        assert!(
+            labels
+                .iter()
+                .zip(&survey.times)
+                .all(|(a, b)| (a - b).abs() < 1e-12)
+        );
+        let samples = survey.times.len();
+        let peak = (0..guns.len())
+            .flat_map(|r| trace(&sim, Component::P, r))
+            .fold(0.0f64, |m, v| m.max(v.abs()));
+        for r in 0..guns.len() {
+            let synthetic = trace(&sim, Component::P, r);
+            let observed = &shot.traces[r * samples..(r + 1) * samples];
+            for (s, &o) in synthetic.iter().zip(observed) {
+                *worst = worst.max((s - factor * o as f64).abs() / peak);
+            }
+        }
+    }
+    println!(
+        "gathers by reciprocity: hydrophone {:.2e}, geophone {:.2e} of the peak",
+        worst[0], worst[1]
+    );
+    assert!(worst[0] < 5e-6, "the hydrophone's gather: {:.2e}", worst[0]);
+    assert!(worst[1] < 1e-5, "the geophone's gather: {:.2e}", worst[1]);
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
 /// A long run with a free surface, a water layer, soft sediments and the absorbing layers
 /// meeting the surface at the corners: the energy must leave and stay gone.
 ///
