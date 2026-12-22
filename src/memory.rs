@@ -293,33 +293,48 @@ impl Plan {
 
     /// [`Plan::reconstruction_memory`]'s parts, with `observed` traces.
     fn reconstruction_parts(&self, segment: Option<usize>, observed: Part) -> Vec<Part> {
-        let padded = self.padded_nodes();
         let band = self.band();
-        let record = 4 * band.values;
-        let k = reconstruction_segment(self.steps, self.checkpoint_bytes(), record, segment);
+        self.rebuilt_parts(segment, observed, band.values, |k| {
+            [
+                part(
+                    format!(
+                        "the band around the layers for {k} steps, {} values a step",
+                        band.values
+                    ),
+                    k as u64 * 4 * band.values,
+                ),
+                part("the band's index runs", band.runs_bytes()),
+            ]
+        })
+    }
+
+    /// The parts of a gradient run that rebuilds the forward wavefield backwards, a segment
+    /// at a time, from records of `values` values a step, with `observed` traces: a
+    /// checkpoint at the start of every segment but the last, what `records` says is kept
+    /// for segments of as many steps as it is given, and the velocities after the step being
+    /// taken back.
+    fn rebuilt_parts(
+        &self,
+        segment: Option<usize>,
+        observed: Part,
+        values: u64,
+        records: impl FnOnce(usize) -> [Part; 2],
+    ) -> Vec<Part> {
+        let k = reconstruction_segment(self.steps, self.checkpoint_bytes(), 4 * values, segment);
         let checkpoints = self.steps.div_ceil(k).saturating_sub(1);
         let mut parts = self.adjoint_parts(observed);
-        parts.extend([
-            part(
-                format!(
-                    "checkpoints: {checkpoints}, at the starts of segments of {k} steps, of the \
-                     wavefield and layers' memory"
-                ),
-                checkpoints as u64 * self.checkpoint_bytes(),
+        parts.push(part(
+            format!(
+                "checkpoints: {checkpoints}, at the starts of segments of {k} steps, of the \
+                 wavefield and layers' memory"
             ),
-            part(
-                format!(
-                    "the band around the layers for {k} steps, {} values a step",
-                    band.values
-                ),
-                k as u64 * record,
-            ),
-            part("the band's index runs", band.runs_bytes()),
-            part(
-                "the velocities after the step being taken back",
-                4 * 3 * padded,
-            ),
-        ]);
+            checkpoints as u64 * self.checkpoint_bytes(),
+        ));
+        parts.extend(records(k));
+        parts.push(part(
+            "the velocities after the step being taken back",
+            4 * 3 * self.padded_nodes(),
+        ));
         parts.extend(self.correlation_parts());
         parts
     }
@@ -344,35 +359,19 @@ impl Plan {
         inset: Option<usize>,
         observed: Part,
     ) -> Result<Vec<Part>> {
-        let padded = self.padded_nodes();
         let size = Surface::size(&self.interior, self.free_surface, self.grid.halo, inset)?;
-        let record = 4 * size.values;
-        let k = reconstruction_segment(self.steps, self.checkpoint_bytes(), record, segment);
-        let checkpoints = self.steps.div_ceil(k).saturating_sub(1);
-        let mut parts = self.adjoint_parts(observed);
-        parts.extend([
-            part(
-                format!(
-                    "checkpoints: {checkpoints}, at the starts of segments of {k} steps, of the \
-                     wavefield and layers' memory"
+        Ok(self.rebuilt_parts(segment, observed, size.values, |k| {
+            [
+                part(
+                    format!(
+                        "the surface's records for {k} steps and one more, {} values each",
+                        size.values
+                    ),
+                    (k as u64 + 1) * 4 * size.values,
                 ),
-                checkpoints as u64 * self.checkpoint_bytes(),
-            ),
-            part(
-                format!(
-                    "the surface's records for {k} steps and one more, {} values each",
-                    size.values
-                ),
-                (k as u64 + 1) * record,
-            ),
-            part("the surface's operators", size.operator_bytes),
-            part(
-                "the velocities after the step being taken back",
-                4 * 3 * padded,
-            ),
-        ]);
-        parts.extend(self.correlation_parts());
-        Ok(parts)
+                part("the surface's operators", size.operator_bytes),
+            ]
+        }))
     }
 
     /// The memory of a gradient run that gets the forward wavefield back as `strategy` says;
@@ -390,36 +389,39 @@ impl Plan {
     }
 
     /// Bytes a GPU run ([`crate::cuda`]) of `sources` sources holds on the device
-    /// ([`Memories::gpu_device`]): where the model attenuates, the mechanisms' memory and 1/Q
-    /// where each modulus acts as well (not the model's own two arrays, which stay on the
-    /// host).
+    /// ([`Memories::gpu_device`]): its solver's, the sources' values at every step among
+    /// them, and the receivers' readings.
     pub fn gpu_bytes(&self, sources: usize) -> u64 {
-        let [_, ny, nz] = self.grid.n.map(|n| n as u64);
-        let layers: u64 = self.layer_nodes.iter().map(|&n| n as u64).sum();
         let readings = if self.traces > 0 {
             GPU_RECEIVER_BUFFER
         } else {
             0
         };
-        // Where the model attenuates, 1/Q where each modulus acts, and the mechanisms'
-        // memory.
+        self.gpu_solver_bytes(sources as u64 * self.steps as u64) + readings
+    }
+
+    /// Bytes a solver holds on a GPU ([`crate::cuda::GpuSolver`]) whose sources have `values`
+    /// values in all, one a step each: the wavefield and the material, the layers' memory,
+    /// a, b and 1/κ at the nodes and half nodes of each layer, the sponge's factors, the
+    /// sources' values, and the largest velocity of each row. Where the model attenuates,
+    /// the mechanisms' memory and 1/Q where each modulus acts as well (not the model's own
+    /// two arrays, which stay on the host).
+    fn gpu_solver_bytes(&self, values: u64) -> u64 {
+        let [_, ny, nz] = self.grid.n.map(|n| n as u64);
+        let layers: u64 = self.layer_nodes.iter().map(|&n| n as u64).sum();
         let losses = if self.mechanisms == 0 {
             0
         } else {
             5 * self.padded_nodes()
         };
-        // The wavefield and the material, the layers' memory, a, b and 1/κ at the nodes and
-        // half nodes of each layer, the sponge's factors, the sources' values at every step,
-        // and the largest velocity of each row.
         4 * (17 * self.padded_nodes()
             + losses
             + self.psi()
             + self.relaxing()
             + 6 * layers
             + self.sponge_factors()
-            + sources as u64 * self.steps as u64
+            + values
             + (ny * nz).max(4))
-            + readings
     }
 
     /// Bytes a gradient run on a GPU (`gradient --gpu`, [`crate::cuda::gradient`]) of
@@ -459,24 +461,12 @@ impl Plan {
     /// bytes of the band's.
     fn gpu_gradient_with(&self, sources: usize, slots: u64, band: u64) -> u64 {
         let padded = self.padded_nodes();
-        let layers: u64 = self.layer_nodes.iter().map(|&n| n as u64).sum();
-        let [nx, ny, nz] = self.grid.n.map(|n| n as u64);
+        let [nx, ny, _] = self.grid.n.map(|n| n as u64);
         let relaxes = self.mechanisms > 0;
-        // Where the model attenuates: 1/Q where each modulus acts, the mechanisms' memory,
-        // and what the adjoint run keeps of its relaxed strain and that's derivative.
-        let relaxed = if relaxes {
-            (5 + 12) * padded + self.relaxing()
-        } else {
-            0
-        };
-        let adjoint = 4
-            * (17 * padded
-                + relaxed
-                + self.psi()
-                + 6 * layers
-                + self.sponge_factors()
-                + self.traces as u64 * self.steps as u64
-                + (ny * nz).max(4));
+        // The adjoint's solver, its sources the residuals; where the model attenuates, what
+        // it keeps of its relaxed strain and that's derivative besides.
+        let kept = if relaxes { 4 * 12 * padded } else { 0 };
+        let adjoint = self.gpu_solver_bytes(self.traces as u64 * self.steps as u64) + kept;
         // The forward strain rates, and the adjoint strain unless the adjoint run keeps it;
         // the velocities' slots; the sums, with those for 1/Q; the illumination; and ∂z vz
         // on a free surface for each slot but the first.
@@ -677,16 +667,6 @@ pub fn estimate_with(cfg: &Config, files: Files) -> Result<Memory> {
     Ok(plan(cfg, files)?.memory())
 }
 
-/// The memory a gradient run of `cfg` would need ([`Plan::gradient_memory`]), worked out like
-/// [`estimate`].
-pub fn estimate_gradient(
-    cfg: &Config,
-    base: &Path,
-    checkpoint_every: Option<usize>,
-) -> Result<Memory> {
-    Ok(plan(cfg, Files::Dir(base))?.gradient_memory(checkpoint_every))
-}
-
 /// The memory a gradient run of `cfg` that gets the forward wavefield back as `strategy`
 /// says would need ([`Plan::strategy_memory`]), worked out like [`estimate`].
 pub fn estimate_gradient_with(cfg: &Config, base: &Path, strategy: Strategy) -> Result<Memory> {
@@ -713,7 +693,7 @@ pub fn estimate_inversion(cfg: &Config, base: &Path) -> Result<Memory> {
 pub fn estimate_inversion_in(cfg: &Config, files: Files) -> Result<Memory> {
     inversion_settings(cfg)?;
     let (grid, timing) = timed(cfg, files)?;
-    inversion_memory(cfg, grid, &timing)
+    inversion_memory(cfg, grid, &timing, None)
 }
 
 fn inversion_settings(cfg: &Config) -> Result<&InversionConfig> {
@@ -722,8 +702,27 @@ fn inversion_settings(cfg: &Config) -> Result<&InversionConfig> {
         .context("the configuration has no [inversion] section")
 }
 
-/// [`estimate_inversion`]'s memory, with the grid and timing worked out.
-fn inversion_memory(cfg: &Config, grid: Grid, timing: &Timing) -> Result<Memory> {
+/// Whether an inversion of `cfg` alone on the CPU rebuilds the forward wavefield in its
+/// gradient runs, as it does unless `[inversion] reconstruct` says otherwise; never in a model
+/// that attenuates, where a step can't be taken back: asked to there, the inversion refuses,
+/// and so does its plan.
+fn rebuilds(cfg: &Config, settings: &InversionConfig) -> Result<bool> {
+    let lossy = cfg.model.attenuates();
+    if lossy && settings.reconstruct == Some(true) {
+        return Err(crate::attenuation::not_rebuilt());
+    }
+    Ok(settings.reconstructs(true) && !lossy)
+}
+
+/// [`estimate_inversion`]'s memory, with the grid and timing worked out. Its gradient runs
+/// rebuild the forward wavefield or replay it as `reconstruct` says, whatever the
+/// configuration does; given none, as the configuration has it ([`rebuilds`]).
+fn inversion_memory(
+    cfg: &Config,
+    grid: Grid,
+    timing: &Timing,
+    reconstruct: Option<bool>,
+) -> Result<Memory> {
     let settings = inversion_settings(cfg)?;
     let steps = timing.steps;
     // The traces' sampling and the sources' frequency, as `Inversion::new` sets them.
@@ -738,12 +737,10 @@ fn inversion_memory(cfg: &Config, grid: Grid, timing: &Timing) -> Result<Memory>
         misfit_bytes = misfit_bytes
             .max(Misfit::held_bytes(&measure, receivers, components, samples, interval)? as u64);
     }
-    // A model that attenuates is never rebuilt backwards: asked to, the inversion refuses,
-    // and so does its plan.
-    let lossy = cfg.model.attenuates();
-    if lossy && settings.reconstruct == Some(true) {
-        return Err(crate::attenuation::not_rebuilt());
-    }
+    let reconstruct = match reconstruct {
+        Some(way) => way,
+        None => rebuilds(cfg, settings)?,
+    };
     let size = InversionSize {
         shots: cfg.sources.len(),
         unknowns: unknowns(cfg, &grid, settings),
@@ -756,7 +753,7 @@ fn inversion_memory(cfg: &Config, grid: Grid, timing: &Timing) -> Result<Memory>
         misfit_bytes,
         receiver_side: settings.precondition && settings.receiver_runs > 0,
         hessian_diagonal: settings.precondition && settings.hessian_probes > 0,
-        reconstruct: settings.reconstructs(true) && !lossy,
+        reconstruct,
         losses: settings.parameters.iter().any(|p| p.loss().is_some()),
     };
     Ok(Plan::new(&cfg.shot(0)?, grid, steps)?.inversion_memory(&size))
@@ -1121,24 +1118,17 @@ fn inversions(
     settings: &InversionConfig,
 ) -> Result<Inversions> {
     let stages = crate::inversion::check_settings(settings, cfg.sources.len())?;
-    // A model that attenuates replays checkpoints: a step there can't be taken back, which
-    // the inversion says of `reconstruct = true` as the plan does.
-    let lossy = cfg.model.attenuates();
-    if lossy && settings.reconstruct == Some(true) {
-        return Err(crate::attenuation::not_rebuilt());
-    }
-    let with = |reconstruct: bool| {
-        let mut c = cfg.clone();
-        if let Some(i) = c.inversion.as_mut() {
-            i.reconstruct = Some(reconstruct);
-        }
-        inversion_memory(&c, grid, timing)
-    };
+    let reconstructs = rebuilds(cfg, settings)?;
+    let memory = |reconstruct: bool| inversion_memory(cfg, grid, timing, Some(reconstruct));
     let preconditioned = |runs: usize| if settings.precondition { runs } else { 0 };
     Ok(Inversions {
-        reconstruct: if lossy { None } else { Some(with(true)?) },
-        checkpoints: with(false)?,
-        reconstructs: settings.reconstructs(true) && !lossy,
+        // A model that attenuates is replayed from checkpoints alone.
+        reconstruct: match cfg.model.attenuates() {
+            true => None,
+            false => Some(memory(true)?),
+        },
+        checkpoints: memory(false)?,
+        reconstructs,
         shots: cfg.sources.len(),
         iterations: stages.iter().map(|s| s.iterations).sum(),
         stages: stages.len(),
@@ -2029,7 +2019,8 @@ mod tests {
             (lossy(&planar()), Some(1000)),
         ] {
             let cfg = Config::from_toml(&text).unwrap();
-            let m = estimate_gradient(&cfg, Path::new("."), every).unwrap();
+            let strategy = Strategy::Checkpoints { every };
+            let m = estimate_gradient_with(&cfg, Path::new("."), strategy).unwrap();
             let mut s = sim(&text);
             let observed = s.receivers.traces.clone();
             let weights = vec![1.0; observed.len()];
