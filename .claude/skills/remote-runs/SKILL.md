@@ -119,17 +119,23 @@ fail the same way; a real browser doesn't.
   sends run and pause through a dropped connection with `reconnecting` and backoff, and
   drops statuses that are out of date (the `web-app` skill);
   `web/e2e/server.test.mjs` drives the page against `target/release/vibe-rations serve`.
-- **tiny_http is vendored, with two fixes** (`vendor/tiny_http`, its VENDORED.md; AGENTS.md,
+- **tiny_http is vendored, with three fixes** (`vendor/tiny_http`, its VENDORED.md; AGENTS.md,
   Notes, "Remote runs"). Upstream's pool counted a thread woken but not yet run as idle, so
   a page load's burst of new connections could leave a file waiting until another
   connection closed, on idle cores too (a fresh server's first load stalled in 8 of 40, and
   in 0 of 40 since). `TaskPool::spawn` now starts a thread when no more are counted idle than
   connections are queued. And upstream drained a body its handler left unread into one
   buffer as long as the client declared, so one request declaring 2^62 bytes aborted the
-  server; `EqualReader`'s `Drop` now reads it 4 KiB at a time. Keep both: a newer
+  server; `EqualReader`'s `Drop` now reads it 4 KiB at a time. And upstream never read
+  out a body sent in chunks, so a request answered before its body was read (an upload
+  in chunks, refused with 411) had its connection reset under a client still sending, who
+  got a broken pipe in place of the reason, or its next request read from the middle of
+  the body; `ReadOut` in `request.rs` now reads such a body to its end as the request is
+  dropped. Keep the three: a newer
   tiny_http, or another HTTP server, comes in only with them carried over or
-  `a_burst_of_new_connections_is_answered_at_once` and
-  `a_body_declared_huge_and_never_read_aborts_nothing` passing without them, and `just lint`
+  `a_burst_of_new_connections_is_answered_at_once`,
+  `a_body_declared_huge_and_never_read_aborts_nothing` and
+  `a_body_in_chunks_and_never_read_resets_nothing` passing without them, and `just lint`
   fails if `Cargo.lock` takes tiny_http from crates.io (a `[patch]` that stops matching the
   version asked for is dropped with only a warning).
   `web/e2e/server.test.mjs` loads its pages on the server cold, as a visitor does; it

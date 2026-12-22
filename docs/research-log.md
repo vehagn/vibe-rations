@@ -9573,6 +9573,96 @@ vibe_rations::solver::VelocityUpdate>`. For the times, the crate of two entries 
 checkouts in place of two. For the probe, leave `differences` its four-term arm alone and
 time order 8.
 
+## 2026-12-22 — A refused upload's connection, reset
+
+**Question.** `tests/remote.rs`'s `an_upload_says_how_long_it_is`, new on this branch with
+the rule it holds (an upload without a `Content-Length` is refused, 411), failed once in
+another thread's run of the whole suite on four busy cores: its client's half-close said
+"Transport endpoint is not connected" (`ENOTCONN`). It then passed five times alone and
+three times in its binary. What makes a half-close fail, is the fault the test's or the
+server's, and what is a real client told?
+
+**Method.** (1) Read from tiny_http 0.12.0's `request.rs`, as vendored: a body with a
+length is always read to its end before the connection moves on (up to 1 KiB before the
+handler has the request, longer ones by `EqualReader` as the request is dropped), and a
+body sent in chunks never is. So the guess: the server answers 411 from the request's head
+and closes, the test's requests saying `Connection: close`, while the body is unread or
+still on its way, and Linux resets a connection closed with data unread, or that data
+reaches after its close. (2) To test the guess, the test's client written again as a
+script that waits 0.3 s before its body and again before its half-close, 20 times each of
+the test's four cases, against the server built each way: without the fix it should fail
+every time in the two cases in chunks and in neither of the two without a body. (3) The
+rate as it happens by itself: the test run 800 times beside 24 busy loops on the cloud
+container's four cores. (4) The fix, `ReadOut` in `vendor/tiny_http/src/request.rs`: as a
+request is dropped, what is left of a body in chunks is read to its end, 4 KiB at a time,
+and nothing past it. Then the same runs again, and a new test,
+`a_body_in_chunks_and_never_read_resets_nothing`, against the server built each way: its
+client reads the refusal to the connection's end first, then sends 16 MiB in chunks of
+64 KiB and half-closes; on a connection kept open, it sends its body after the refusal
+and another request after that; and it sends all three at once. (5) Real clients against
+both builds: Python 3's `http.client`, which sends a whole body before it reads anything
+(as `requests` does), 1 and 16 MiB in chunks, 20 uploads of each; curl 8.5.0 with `-T` and
+`Transfer-Encoding: chunked`, 64 MiB from a file and from a pipe, with the `Expect:
+100-continue` it sends by itself and without it; and raw requests for a client that asks
+`Expect: 100-continue`, is refused, sends no body and keeps the connection.
+
+**Results.**
+
+| | the body left unread (0.12.0) | the body read out |
+|---|---|---|
+| the test's client, waiting 0.3 s | `ENOTCONN` at the half-close in 40 of 40 uploads in chunks, in 0 of 40 without a body | in 0 of 80 |
+| the test beside 24 busy loops | 4 of 800 runs fail, each with `ENOTCONN` at the half-close | 0 of 2,400 |
+| the new test: the refusal read, then 16 MiB sent | a broken pipe after 1, 1, 1, 28 and 58 chunks (5 of 5 runs) | sent whole; 0 of 800 runs fail beside the busy loops |
+| the new test: another request on the same connection | 400, the body sent after the refusal or with it (3 of 3 runs each) | 200 |
+| `http.client`, 16 MiB in chunks | `BrokenPipeError`, 20 of 20 | the 411 and its reason, 20 of 20 |
+| `http.client`, 1 MiB in chunks | `BrokenPipeError` 19 of 20, the 411 once | the 411 and its reason, 20 of 20 |
+| curl, 64 MiB in chunks | the 411 and its reason (0 bytes sent with its `Expect`, 0.5–1.0 MiB without, then it closes) | the same |
+| `Expect` asked, refused, nothing sent, connection kept: the next request | a length: no answer; chunks: 200 | a length: no answer; chunks: 400 |
+
+The guess held: with the waits, the client's write succeeded and its half-close failed in
+the two cases in chunks every time, and the answer was still read whole in all 160
+uploads, so on Linux a reset doesn't take what the client had already received (RFC 9112,
+section 9.6, warns that elsewhere it can). The 58 chunks are 3.7 MiB sent before the reset
+reached the client: a
+test with a short body after the answer would have passed now and then, which is why the
+new test's body is longer than a connection's buffers hold. So the 411 this branch added
+for uploads in chunks was mostly never heard by a client that sends before it reads: it got
+a broken pipe in place of "an upload must say how long it is". curl reads while it sends
+and stops at the answer, so it was told either way.
+
+**Decision.** The fault was the server's, so the library is fixed and the test left as it
+was: tiny_http reads out a body in chunks as it does one with a length, the third change to
+the vendored copy (`vendor/tiny_http/VENDORED.md`). Two things come with it, as for a body
+with a length. The client decides how long the reading takes, and a body never finished
+holds its request's thread until the connection closes. And the body announced is read
+whether or not its client was told to send it, one of the two things RFC 9110 (section
+10.1.1) has a server do that answers before the content came, the other being to close:
+the last row's client, which neither sends nor closes, gets a 400 for its next request
+where it got an answer, and curl closes there. VENDORED.md's example of CVE-2026-66752
+changed with it (the body's first line is now read as a chunk's size), so it is written
+anew and still answers twice. For the method: a raw-socket test that fails now and then
+with `ENOTCONN`, `EPIPE` or `ECONNRESET` is the server closing on something unread, not the
+machine; put a wait where the race is and it fails every time, and order the new test's
+steps so that the worst order is the only one.
+
+Not done: a bound on how much or how long a body is read out, which a body with a length
+hasn't got either; closing in stages where tiny_http closes on a request it can't read (a
+400 for a bad request line); and other systems than Linux.
+
+**Reproduce.** `cargo test --release --test remote a_body_in_chunks an_upload_says`. For the
+body left unread, take `ReadOut` away from around the decoder in
+`vendor/tiny_http/src/request.rs`'s `new_request` and build again: the new test then fails
+at its first part, and with that part cut out at its second, and so on. For the rate, the
+test's binary (`cargo test --release --test remote --no-run` names it) run 800 times with
+`an_upload_says_how_long_it_is --exact` beside 24 shells in `while :; do :; done`. For the
+clients, a `serve` on a port of its own, a run made from a configuration that names model
+files, and `PUT /api/runs/ID/files/model/vp.npy` in chunks: Python's
+`http.client.HTTPConnection.request` with an iterator for its body, `encode_chunked=True`
+and a `Transfer-Encoding: chunked` header; `curl -T file -H 'Transfer-Encoding: chunked'`,
+with `-H 'Expect:'` to leave its expectation out; and for the waiting client, a socket
+that sends the test's four requests with `time.sleep(0.3)` before the body and before
+`shutdown(SHUT_WR)`.
+
 ## 2026-12-22 — The disk under a free surface and under water, and its coupling in three parametrisations
 
 **Question.** Paper 2 asks what decides how an elastic inversion couples its parameters and
