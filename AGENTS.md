@@ -31,6 +31,8 @@ opens a shell there instead.
 | `just hessian-posterior <name>` | Error bars and cross-talk on the same disk from a low-rank Hessian: the linearised posterior at the start and at L-BFGS's model, into `out/hessian-posterior` | hours a case |
 | `just hessian-matrix <name>` | One case of the Hessian matrix along a column (the SEG 2018 poster's survey and its trials), into `out/hessian-matrix` | seconds to minutes (3D: 46 min) |
 | `just transmission <name>` | Transmission against reflection on the same disk: surface, VSP and crosswell surveys, inverted, with their Hessians' blocks and posteriors, into `out/transmission` | minutes to hours a case |
+| `just surveys <name>` | The same disk under every survey, a free surface and water (`seabed`) among them: L-BFGS (in vp, vs and ρ, the impedances or the Lamé parameters), blocks in all three, posteriors, noisy data, into `out/surveys` | minutes to hours a case |
+| `just loh1-seabed <name>` | LOH.1's 2D section under 1 km or 225 m of water, sources in it and receivers on the seabed: the posterior at the true model, into `out/loh1-seabed` | hours a case |
 | `just lint` | The pinned versions agreeing across files, the rustfmt check, and clippy with `-D warnings` | |
 | `just ci` | `lint` then `test`: what must pass before every commit | |
 | `just fmt` | Format the code | |
@@ -101,6 +103,10 @@ src/
   misfit.rs      misfits and their exact derivatives: L2, time shifts, phase, envelopes,
                  optimal transport along time, AWI's matching filters; zero-phase low-pass,
                  mutes and windows
+  noise.rs       seeded noise for synthetic data: Gaussian, white or band-limited, its rms a
+                 level times each component's own, one stream per shot, component and receiver
+  parametrisation.rs  vp, vs and ρ and the impedances or the Lamé parameters, each from the
+                 other, with first and second derivatives: the inversion's other unknowns
   fft.rs         a radix-2 FFT (twiddles from `crate::maths`): the Hilbert transform,
                  correlations and convolutions the misfits take
   config.rs      the TOML configuration (serde, deny_unknown_fields); default_courant
@@ -304,7 +310,12 @@ studies/         the studies: ignored tests that run experiments when asked by n
                  coupling, shots on all four sides or the top alone (ignored; `just hessian-disk`);
                  `hessian_study/transmission.rs` (a module of `hessian_study`, so that the
                  report's disk experiments stay current) puts the same disk between wells:
-                 surface, VSP and crosswell surveys (ignored; `just transmission <name>`)
+                 surface, VSP and crosswell surveys (ignored; `just transmission <name>`);
+                 `hessian_study/surveys.rs` adds a free surface over the top survey and an
+                 ocean-bottom survey under 255 m of water, blocks in three parametrisations,
+                 inversions in each and noisy data (ignored; `just surveys <name>`), and
+                 `hessian_study/loh1_seabed.rs` puts `loh1_posterior`'s section under water
+                 (ignored; `just loh1-seabed <name>`)
   hessian_posterior.rs  error bars and cross-talk on the same disk: the linearised posterior
                  from a randomised low-rank Gauss–Newton Hessian (Nyström) under a smooth
                  prior, at the start and at L-BFGS's model (ignored; `just hessian-posterior`);
