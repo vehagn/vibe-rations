@@ -1,15 +1,17 @@
 # tiny_http 0.12.0, vendored
 
-The HTTP server under `vibe-rations serve`, kept here with two fixes (below; AGENTS.md,
-Notes, "Remote runs"): its connection pool loses no wake-up, and a body left unread is no
-longer drained into one buffer as long as the client declared. The root `Cargo.toml` takes
+The HTTP server under `vibe-rations serve`, kept here with three fixes (below; AGENTS.md,
+Notes, "Remote runs"): its connection pool loses no wake-up, a body left unread is no
+longer drained into one buffer as long as the client declared, and a body sent in chunks
+and left unread is read to its end as one with a length is. The root `Cargo.toml` takes
 it in place of crates.io's through `[patch.crates-io]`, and leaves it out of the
 workspace (`workspace.exclude`), so `cargo test --workspace`, clippy and `cargo fmt` pass
 it by; `just lint` fails if `Cargo.lock` takes tiny_http from a registry, which a `[patch]`
 that no longer matches the version asked for would do with only a warning. A newer
-tiny_http replaces this one only with both fixes carried over, or with the
-`tests/remote.rs` tests that hold them, `a_burst_of_new_connections_is_answered_at_once`
-and `a_body_declared_huge_and_never_read_aborts_nothing`, passing without them.
+tiny_http replaces this one only with the three fixes carried over, or with the
+`tests/remote.rs` tests that hold them, `a_burst_of_new_connections_is_answered_at_once`,
+`a_body_declared_huge_and_never_read_aborts_nothing` and
+`a_body_in_chunks_and_never_read_resets_nothing`, passing without them.
 
 ## Where it is from
 
@@ -47,6 +49,32 @@ hold a TLS key pair), `Cargo.toml.orig`, `Cargo.lock`, `.github/`, `.gitattribut
   and swap than that, under Linux's default overcommit. The same bytes are read, no
   further. Upstream has the change as pull requests #290 (closed unmerged) and #294 (open),
   and tiny_http_dh 0.12.4 carries it.
+- **`src/request.rs`, `ReadOut` around the decoder of a body sent in chunks: as a request
+  is dropped, what its handler left of such a body is read to its end and thrown away,
+  4 KiB at a time, where upstream left it in the connection.** A body with a length was
+  always read out (above); one in chunks never was, so a request with a
+  `Transfer-Encoding` answered before its body was read (an upload, which `serve` refuses
+  with 411 for saying no length; any refusal) went wrong either way. On a connection kept
+  open, the next request was read from the middle of that body: a 400, and the connection
+  closed. On one that closes (`Connection: close`), it closed on what was unread, or under
+  a client still sending, and Linux resets a connection closed so (a close with data
+  unread, or data that reaches a socket already closed). The client's sending then fails
+  (`EPIPE`; `ENOTCONN` from a half-close), and a reset can cost it the response that was
+  sent (RFC 9112, 9.6). Python's `http.client`, which sends a whole body before it reads
+  anything, got a broken pipe in 39 of 40 uploads in chunks (1 and 16 MiB) and the 411
+  with its reason in one, and the 411 in 40 of 40 since; curl 8.5, which reads while it
+  sends and stops at the answer, was told the reason either way. The reading ends at the
+  body's last chunk, where the connection ends, or at the first error (a chunk's size
+  that isn't one), and nothing is read after that: past its end the decoder would take
+  the connection's next request for a chunk. Two things come with it, both as for a body
+  with a length. The client decides how long the reading takes: a body never finished
+  holds its request's thread until the connection closes. And the body announced is read
+  whether or not its client was told to send it, one of the two things RFC 9110 (10.1.1)
+  has a server do that answers before the content came (the other is to close): a client
+  that asked `Expect: 100-continue`, was answered without one, and then neither sends
+  its body nor closes the connection has its next request read as that body. With a
+  length that request waits unanswered, as it always did; in chunks it is answered 400,
+  where it was answered before this change. curl 8.5 closes the connection there.
 - `Cargo.toml` ends with `[lints.rust] warnings = "allow"`: cargo silences a crates.io
   dependency's warnings but not a path's, and 0.12.0 has two (an unused import, an unused
   trait) that every build would print.
@@ -78,7 +106,7 @@ over (both were tried on a `serve` built with them, with raw requests like the o
   frames a request by the other header. `serve` has none: SSH's forwarding and the
   container's published port pass each connection's bytes on unread, and a browser can set
   neither header. Against `serve` alone it does what the CVE says (below: one request by
-  its `Content-Length`, whose body is a second, is answered twice), but a client that
+  its `Content-Length`, whose body ends in a second, is answered twice), but a client that
   smuggles a request past nobody sends what it could have sent anyway; and a body not
   chunked under `Transfer-Encoding` holds its thread until the client closes, as a body
   declared and never sent does. The fork checks only the first `Transfer-Encoding` line
@@ -98,7 +126,12 @@ make tiny_http frame a request one way only, the strict reading of RFC 9112, 6.3
 digits; anything else refused and the connection closed), with a test of each case. To see
 it, against a `serve` on port 8088:
 
-    printf 'GET /api/info HTTP/1.1\r\nHost: x\r\nTransfer-Encoding: identity\r\nContent-Length: 35\r\n\r\nGET /api/runs HTTP/1.1\r\nHost: x\r\n\r\n' | nc -w 3 localhost 8088
+    printf 'GET /api/info HTTP/1.1\r\nHost: localhost\r\nTransfer-Encoding: identity\r\nContent-Length: 48\r\n\r\n0\r\n\r\nGET /api/runs HTTP/1.1\r\nHost: localhost\r\n\r\n' | nc -w 3 localhost 8088
 
-answers twice, where a proxy reading the `Content-Length` sent one request; without the
-`Transfer-Encoding` line, once.
+answers twice (200 and 200), where a proxy reading the `Content-Length` sent one request;
+without the `Transfer-Encoding` line, once. The `0\r\n\r\n` is the body's end as tiny_http
+reads it, in chunks. Until a body in chunks left unread was read out (above), the second
+request needed none before it (with `Content-Length: 43`: 200 and 200 then; 200 and 400
+now, the second request's first line read as a chunk's size and the rest of it refused).
+The requests name `localhost`, since `serve` refuses any other name with a 403 (AGENTS.md,
+Notes, "Remote runs").
