@@ -9206,6 +9206,22 @@ as it was. Not measured: a card. By the count the 30 iterations on Marmousi2's c
 (2026-11-28: 1 h 34 min on gauss's GTX 1080, every first trial taken) would do 13–16% less
 work.
 
+**What the studies' own counts of work now mean.** Three studies count L-BFGS's work
+themselves, a forward run a shot for each trial and a gradient run a shot for each
+iteration, which is what an iteration was: `studies/hessian_disk.rs`,
+`studies/hessian_study/disk_probe.rs` and `studies/hessian_study/transmission.rs`. Their
+iterations are `Inversion::iterate`'s, so each first trial taken as the gradient run is now
+counted as a forward run that is no longer made. What they write is what they wrote, since
+the trial counts, misfits and models are the same, and a budget of work ends on the same
+iteration. Where L-BFGS is set against Newton's steps at the same work ("What the Hessian
+adds: a disk seen from every side or from the top", 2026-12-01, and "Newton's steps after
+L-BFGS's on the disk", 2026-12-11) the count now errs against L-BFGS, by up to
+$1/(1 + g)$ of its work, and L-BFGS came out ahead in both; the transmission study's
+surveys are all inverted by L-BFGS and counted alike. The files are left as they are: the
+report's disk experiments depend on them, days of runs, for a count that moves no
+conclusion. A study written from now on should take the inversion's own count
+(`Inversion::speed`'s `forward_runs`).
+
 **Reproduce.** `cargo test --release --lib inversion::tests::a_first_trial_as_the_gradient_run`
 (three inversions over seven iterations: the same bits, and each one's runs as counted);
 `--lib memory::tests::counts_what_an_inversion_allocates`; and `vibe-rations invert` on any

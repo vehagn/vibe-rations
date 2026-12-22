@@ -502,6 +502,14 @@ doesn't show.
   `estimate_time` itself. (6) A gradient run that fails as a first trial is left to the
   forward run to speak for, so a refusal reads as it did. Truncated Newton's iterations
   (`newton_iterate`) search with forward runs still, and leave `full_steps` alone.
+  (7) **Three studies count L-BFGS's work themselves**, a forward run a shot for each
+  trial and a gradient run a shot for each iteration (`studies/hessian_disk.rs`,
+  `hessian_study/disk_probe.rs`, `hessian_study/transmission.rs`), and so count a forward
+  run that is no longer made for each first trial taken. Their files are what they were
+  (trial counts, misfits and models are, and a budget of work ends on the same iteration),
+  and where L-BFGS is set against Newton's steps at the same work the count errs against
+  L-BFGS, which came out ahead. Left as they are: the report's disk experiments depend on
+  those files. A new study should take `Inversion::speed`'s `forward_runs`.
 
 - **The FWI tab offers every misfit a run takes** (M7, after main's misfits against cycle
   skipping, 2026-12-18; the `web-app` skill, "FWI"). Main added `envelope`, `wasserstein`
