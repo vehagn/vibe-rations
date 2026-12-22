@@ -333,3 +333,31 @@ an inversion's record or log (its memory, its count of forward runs, the plan's 
 count), and no trace, snapshot, gradient or model is among them. The physics tests print \
 main's lines. The whole test suite passed (597 tests), its device tests on the host's \
 compiler. No card has run this code."""
+
+[[change]]
+path = "src"
+before = "e06cc81f1065e927a462843b040d41fa8bf92b00"
+after = "ffeec96117a03c0937a6d6875b030ab13e8ea9f5"
+commit = "614acd255969c7d8c1bca1705f8b5695cf3e6d8a"
+what = """Paper 2's parametrisations and noise. The inversion takes the impedances (ip, is) or \
+the Lamé parameters (lambda, mu), with rho or without it, as unknowns in place of vp and vs \
+(src/inversion.rs, src/config.rs, src/model.rs): each node's relative change in its own \
+family is mapped to vp, vs and rho through the change of variables and its curvature \
+(src/parametrisation.rs, new). Seeded, band-limited Gaussian noise can be added to synthetic \
+traces (src/noise.rs, new), used by the studies alone. An inversion of vp, vs, rho or the \
+quality factors takes the code it took: its family is the velocities, every branch for the \
+others is taken only when a family's parameter is named, and no run, gradient, Born run or \
+Hessian product changed."""
+checked = """On 22 Dec 2026 in the cloud container, at the merge of this branch and the clean-up's \
+(614acd2, src at ffeec961), the fourteen quick experiments that run the solver \
+(attenuation/full-space, attenuation/plane-waves, benchmarks/loh1-limit, large/memory, \
+numerics/stencils, reproducibility/determinism, theory/contributions, theory/wavefields, \
+usage/explosion, usage/plane, verification/energy, verification/full-space, \
+verification/line-sources, verification/stability) gave every committed file byte for \
+byte apart from provenance.json and the line of usage/explosion/memory.txt that gives the \
+machine's free memory, as they did before the merge at 51e887c (src at 112ed3ba). \
+usage/inversion was rerun at the merge: every file but provenance.json is the committed \
+one (made at 3d0a33c) byte for byte, the memory its inversion held among them. The whole \
+test suite passed but for one test of the run server's uploads (tests/remote.rs), which \
+failed once under load and passed in eight runs since; the physics tests passed (56). No \
+card has run this code."""
