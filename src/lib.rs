@@ -30,6 +30,7 @@ pub mod misfit;
 pub mod model;
 pub mod noise;
 pub mod npy;
+pub mod parametrisation;
 pub mod receiver;
 #[cfg(feature = "cli")]
 pub mod remote;
