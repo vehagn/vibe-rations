@@ -86,15 +86,7 @@ pub fn shape_in(bytes: &[u8]) -> Result<Vec<usize>> {
 /// The shape of the array in the file at `path`, from its header and its length, its values
 /// not read: an error where [`read`] would give one.
 pub fn shape_of(path: &Path) -> Result<Vec<usize>> {
-    let s = stream(path)?;
-    let len = fs::metadata(path)?.len();
-    let h = Header {
-        shape: s.shape,
-        wide: s.wide,
-        data_start: s.data_start,
-    };
-    holds_all(&h, len - h.data_start as u64)?;
-    Ok(h.shape)
+    Ok(stream(path)?.shape)
 }
 
 /// Whether `data` bytes after the header are exactly the values it announces.
@@ -116,13 +108,14 @@ pub struct Stream<R = BufReader<File>> {
     reader: R,
     wide: bool,
     left: usize,
-    /// Where the values start in the file.
-    data_start: usize,
 }
 
-/// Opens an array for reading in pieces.
+/// Opens the array in the file at `path` for reading in pieces: an error where [`read`] would
+/// give one, so a file planned from its pieces is one a run reads whole.
 pub fn stream(path: &Path) -> Result<Stream> {
-    let mut reader = BufReader::new(File::open(path)?);
+    let file = File::open(path)?;
+    let file_len = file.metadata()?.len();
+    let mut reader = BufReader::new(file);
     let mut prefix = vec![0u8; 10];
     reader.read_exact(&mut prefix).context("not an .npy file")?;
     ensure!(prefix.starts_with(b"\x93NUMPY"), "not an .npy file");
@@ -142,13 +135,13 @@ pub fn stream(path: &Path) -> Result<Stream> {
         .read_exact(&mut prefix[start..])
         .context("truncated header")?;
     let h = parse_header(&prefix)?;
+    holds_all(&h, file_len.saturating_sub(h.data_start as u64))?;
     let left = h.shape.iter().product();
     Ok(Stream {
         shape: h.shape,
         reader,
         wide: h.wide,
         left,
-        data_start: h.data_start,
     })
 }
 
@@ -163,7 +156,6 @@ pub fn stream_in(bytes: &[u8]) -> Result<Stream<&[u8]>> {
         reader: &bytes[h.data_start..],
         wide: h.wide,
         left,
-        data_start: h.data_start,
     })
 }
 
@@ -297,6 +289,48 @@ mod tests {
                 all.extend_from_slice(&chunk);
             }
             assert_eq!(all, data);
+        }
+        fs::remove_dir_all(dir).unwrap();
+    }
+
+    /// A file with bytes after its values, or too few, is refused however it is read: whole,
+    /// for its shape, or a piece at a time, on disk or in memory. So a plan, which streams,
+    /// passes no file that a run, which reads it whole, refuses.
+    #[test]
+    fn refuses_a_file_longer_or_shorter_than_its_values() {
+        let dir = std::env::temp_dir().join(format!("vibe-rations-npy-len-{}", std::process::id()));
+        fs::create_dir_all(&dir).unwrap();
+        let good = to_bytes(&[2, 3], &[1.0; 6]).unwrap();
+        let long = [&good[..], &[0u8; 4]].concat();
+        let short = &good[..good.len() - 4];
+        let path = dir.join("a.npy");
+        for (bytes, fine) in [(&good[..], true), (&long[..], false), (short, false)] {
+            fs::write(&path, bytes).unwrap();
+            let read_whole = read(&path).map(|_| ());
+            let shape_on_disk = shape_of(&path).map(|_| ());
+            let streamed = stream(&path).map(|_| ());
+            let parsed = parse(bytes).map(|_| ());
+            let shape_in_memory = shape_in(bytes).map(|_| ());
+            let streamed_in_memory = stream_in(bytes).map(|_| ());
+            for (way, answer) in [
+                ("read", read_whole),
+                ("shape_of", shape_on_disk),
+                ("stream", streamed),
+                ("parse", parsed),
+                ("shape_in", shape_in_memory),
+                ("stream_in", streamed_in_memory),
+            ] {
+                match answer {
+                    Ok(()) => assert!(fine, "{way} took {} bytes", bytes.len()),
+                    Err(e) => {
+                        assert!(!fine, "{way}: {e:#}");
+                        assert!(
+                            format!("{e:#}").contains("expected 6 float32 values"),
+                            "{e:#}"
+                        );
+                    }
+                }
+            }
         }
         fs::remove_dir_all(dir).unwrap();
     }

@@ -1178,8 +1178,10 @@ util.js's `writeText` only when their text changes; the status dot's pulse stops
   profile: generic names only (decision D8), each speed measured at a stencil order and
   cited in a comment (the README's tables, AGENTS.md, the research log). The work is the
   plan's cell updates times forward-run equivalents (a gradient 4.5–5, rebuilt ×1.16,
-  inside a surface ×1.25; an inversion's stages, preconditioner runs, one line-search trial
-  and a gradient per shot per iteration), at the profile's speed scaled to the run's order
+  inside a surface ×1.25; an inversion's stages, preconditioner runs, a gradient per shot
+  per iteration, and one line-search trial's forward run per shot in each stage's first
+  iteration, the later ones' first trials being their gradient runs), at the profile's
+  speed scaled to the run's order
   (`order_speed`: 220/160/130/105 Mcell/s at orders 4/8/12/16), capped at 30–70 on 2D grids,
   plus 0.2 s and 0.18 µs a node to set each run up on a CPU (an inversion's runs inside it
   too), and 1 s, 0.18 µs a node and 0.33 s for a GPU's start for a forward run on a GPU. On a

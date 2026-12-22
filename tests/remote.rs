@@ -1710,6 +1710,125 @@ fn deleting_a_run_waits_for_no_upload() {
     fs::remove_dir_all(dir).unwrap();
 }
 
+/// A model file is the run's once an upload of it has ended well, and served from then: one
+/// broken off (the client gone mid-body) ended with no error, so the part that came was
+/// taken for the file, the run ready to start on it, and sent to whoever asked.
+#[test]
+fn a_file_is_the_runs_once_its_upload_has_ended_well() {
+    let dir = scratch("upload-broken");
+    let data = dir.join("data");
+    let server = Server::start(&data, None);
+    let api = Api::new(&server);
+    let address = server.url.strip_prefix("http://").unwrap();
+    let id = api.create("files.toml", &files_config());
+    let get = |name: &str| {
+        let url = format!("{}/api/runs/{id}/files/{name}", server.url);
+        let mut r = api.agent.get(&url).call().unwrap();
+        (r.status().as_u16(), r.body_mut().read_to_vec().unwrap())
+    };
+    assert_eq!(get("model/vp.npy").0, 404);
+    // 4 KiB of 64: tiny_http hands the request on once it has 1 KiB.
+    let mut stream = TcpStream::connect(address).unwrap();
+    write!(
+        stream,
+        "PUT /api/runs/{id}/files/model/vp.npy HTTP/1.1\r\nHost: localhost\r\n\
+         Content-Length: 65536\r\n\r\n"
+    )
+    .unwrap();
+    stream.write_all(&[7; 4096]).unwrap();
+    let file = data.join(&id).join("model/vp.npy");
+    let deadline = Instant::now() + Duration::from_secs(5);
+    while fs::metadata(&file).map_or(0, |m| m.len()) < 4096 {
+        assert!(Instant::now() < deadline, "the upload didn't begin");
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    assert_eq!(get("model/vp.npy").0, 404, "served while on its way");
+    // Broken off: answered 400 to nobody, the run needing the file as before.
+    stream.shutdown(std::net::Shutdown::Both).unwrap();
+    let needs = |file: &str| {
+        let (_, status) = api.call("GET", &format!("runs/{id}"));
+        let needs = status["needs"].as_array().unwrap();
+        needs.iter().any(|n| n == file)
+    };
+    for _ in 0..20 {
+        assert!(needs("model/vp.npy"), "a part taken for the file");
+        assert_eq!(get("model/vp.npy").0, 404, "served though broken off");
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    assert_eq!(fs::metadata(&file).unwrap().len(), 4096);
+    let (code, s) = api.call("POST", &format!("runs/{id}/start"));
+    assert!(code == 409 && error(&s).contains("model/vp.npy"), "{s}");
+    // Sent whole, it is the run's and served.
+    let (code, s) = api.send("PUT", &format!("runs/{id}/files/model/vp.npy"), "whole");
+    assert_eq!(code, 200, "{s}");
+    assert!(!needs("model/vp.npy") && needs("model/vs.npy"));
+    assert_eq!(get("model/vp.npy"), (200, b"whole".to_vec()));
+    drop(server);
+    fs::remove_dir_all(dir).unwrap();
+}
+
+/// A plus sign in a file's name is a plus, sent as it is or escaped: it was read as the
+/// space a form writes as one, so the run "didn't need" the file and never got it.
+#[test]
+fn a_plus_sign_in_a_files_name_is_a_plus() {
+    let dir = scratch("plus");
+    let server = Server::start(&dir.join("data"), None);
+    let api = Api::new(&server);
+    let config = files_config().replace("model/vp.npy", "model/vp+1.npy");
+    let id = api.create("files.toml", &config);
+    let (code, s) = api.send("PUT", &format!("runs/{id}/files/model/vp+1.npy"), "vp");
+    assert_eq!(code, 200, "{s}");
+    let needs = s["needs"].as_array().unwrap();
+    assert!(!needs.iter().any(|n| n == "model/vp+1.npy"), "{s}");
+    for (name, found) in [
+        ("model/vp+1.npy", true),
+        ("model/vp%2B1.npy", true),
+        ("model/vp%201.npy", false),
+    ] {
+        let url = format!("{}/api/runs/{id}/files/{name}", server.url);
+        let mut r = api.agent.get(&url).call().unwrap();
+        let answer = (r.status().as_u16(), r.body_mut().read_to_vec().unwrap());
+        if found {
+            assert_eq!(answer, (200, b"vp".to_vec()), "{name}");
+        } else {
+            assert_eq!(answer.0, 404, "{name}");
+        }
+    }
+    drop(server);
+    fs::remove_dir_all(dir).unwrap();
+}
+
+/// A plane's index, a gather's rows and first sample and a volume's blocks are whole numbers
+/// from 0, and anything else is refused in words: `-1`, `1.5` and `nan` were read as 0, 1 and
+/// 0, and drew another plane than the one asked for.
+#[test]
+fn counts_and_indices_must_be_whole_numbers() {
+    let dir = scratch("whole");
+    let server = Server::start(&dir.join("data"), None);
+    let api = Api::new(&server);
+    let id = api.create("run.toml", CONFIG);
+    api.post(&id, "start?paused=true");
+    for (path, key) in [
+        ("section?field=vz&plane=xz", "index"),
+        ("underlay?plane=xz", "index"),
+        ("gather?component=vz", "rows"),
+        ("gather?component=vz&format=f32", "from"),
+        ("volume?", "blocks"),
+    ] {
+        for bad in ["-1", "1.5", "nan", "1e2", "", "+3"] {
+            let (code, answer) = api.call("GET", &format!("runs/{id}/{path}&{key}={bad}"));
+            assert_eq!(code, 400, "{path} with {key}={bad:?}: {answer}");
+            let wanted = format!("{key} must be a whole number");
+            assert!(error(&answer).contains(&wanted), "{answer}");
+        }
+        let url = format!("{}/api/runs/{id}/{path}&{key}=3", server.url);
+        let good = api.agent.get(&url).call().unwrap();
+        assert_eq!(good.status().as_u16(), 200, "{path} with {key}=3");
+    }
+    drop(server);
+    fs::remove_dir_all(dir).unwrap();
+}
+
 /// Waits for `dir` to be removed: a run forgotten is taken off the list first.
 fn removed(dir: &Path) {
     let deadline = Instant::now() + Duration::from_secs(5);
@@ -2230,6 +2349,20 @@ fn values_come_as_the_runs_own_floats() {
     assert_eq!(tail, want);
     let (code, ..) = get("section?field=p&plane=xz&index=12&format=rgb");
     assert_eq!(code, 400);
+    // The traces as a file and the configuration the run was made from, as the page asks
+    // for them.
+    let file = |what: &str| {
+        let mut r = agent
+            .get(&format!("{u}/api/runs/{id}/{what}"))
+            .call()
+            .unwrap();
+        (r.status().as_u16(), r.body_mut().read_to_vec().unwrap())
+    };
+    assert_eq!(file("traces/vz.npy"), (200, here.traces_npy("vz").unwrap()));
+    assert_eq!(file("traces/vz"), (200, here.traces_npy("vz").unwrap()));
+    assert_eq!(file("traces/vw.npy").0, 400);
+    assert_eq!(file("config"), (200, CONFIG.as_bytes().to_vec()));
+    assert_eq!(file("configuration").0, 404);
     // |v| in a volume, a byte a block, with its shape and scale.
     let mut r = agent
         .get(&format!("{u}/api/runs/{id}/volume?blocks=1000"))

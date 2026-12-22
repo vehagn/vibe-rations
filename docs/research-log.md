@@ -9121,6 +9121,167 @@ The theory: `cargo test --release --test analytic_inversion
 attenuating::quality::products_against_born -- --ignored --nocapture` (9 minutes on four
 cloud cores), part of the report's experiment `attenuation/born-quality`.
 
+## 2026-12-22 — The line search's first trial as the gradient run
+
+**Question.** An iteration of an inversion is a line search and the gradient where it ends.
+Each trial of the search is a forward run per shot, and the gradient run at the step taken
+steps those forward runs again before it goes back. "Inversions on a GPU" (2026-11-28) left
+the lead: made as a gradient run at once, a first trial that is taken needs no second forward
+pass, 14% of an iteration on the card there and 18% on the CPU, at the same bits. A first
+trial that isn't taken then costs a gradient run where a forward run would have done. When
+is the first trial taken, and what does the change save?
+
+**Method.** `Inversion::iterate` can make a search's first trial as the gradient run and
+keep its model, gradient and illumination: if the search ends at that trial they are the
+iteration's, else they are dropped before the next trial's forward run. A gradient run's
+misfit is its forward run's (`Misfit::value` is the first half of `evaluate`), so nothing
+else changes. Counted on 28 inversions from the command line, of four small surveys: a
+sphere to find in 3D (40 × 36 × 30 nodes, two shots), the same in 2D, and each with $Q$;
+rebuilt and replayed, with the plain loops, spread over a worker process, with each of the
+six misfits, two stages with mutes, Hessian probes, steepest descent with one pair, and the
+quality factors as unknowns, nine of them for 5 to 12 iterations. Each was run by main's
+build and by the new one, their files compared byte for byte and their `inversion.json`
+iteration by iteration. The work is its `forward_runs`: the runs counted as they happen, a
+gradient as 4.75 forward runs replayed and 5.51 rebuilt (`speed::gradient_runs`).
+
+**Results.** By the step a search tries first (the trial counts are the same in both
+builds):
+
+| the step tried first | searches | took the first trial |
+|---|---|---|
+| a stage's first, the gradient scaled to `initial_step` | 31 | 8 |
+| one scaled by L-BFGS's pairs | 68 | 66 |
+| of those, the one after a stage's shortened first step | 16 | 16 |
+
+These are not 99 independent searches: the two scaled steps that were shortened are one 2D
+inversion's sixth iteration, run alone and with a worker. With a gradient at $g$ forward
+runs, a first trial made as the gradient run saves one forward run where it is taken and
+costs $g - 1$ more where it isn't, so it pays where more than $1 - 1/g$ of first trials are
+taken: 79% replayed, 82% rebuilt or on a card. A stage's first step is far under that, a
+scaled step far over. So the rule: a guess is tried with a forward run, as before, and a
+step the pairs scaled with the gradient run, unless the last such step was shortened, and
+then with a forward run until one is taken whole again. With it 66 first trials were
+gradient runs, 64 of them taken. Every model file is main's byte for byte, and every
+iteration's misfit, step, trial count and largest change the same. The work in forward runs:
+
+| inversions | main | now | |
+|---|---|---|---|
+| all 28 | 1625.0 | 1513.5 | −6.9% |
+| 3D, 6 iterations, rebuilt | 91.14 | 81.14 | −11.0% |
+| 3D, 5 iterations, replayed | 69.00 | 61.00 | −11.6% |
+| 2D with $Q$, 8 iterations, every first trial taken | 101.50 | 87.50 | −13.8% |
+| 2D, three stages of 4 iterations | 199.30 | 181.30 | −9.0% |
+| 2D, 10 iterations, the sixth's step shortened | 143.22 | 138.24 | −3.5% |
+| 3D, 2 iterations | 39.06 | 37.06 | −5.1% |
+| one iteration, or two stages of one | | | 0 |
+
+With every scaled step taken whole the saving tends to $1/(1 + g)$ of an iteration: 17.4%
+replayed, 15.4% rebuilt, 15.3% on a card. The 2D inversion of 10 iterations shows the other
+side: seven rounds of forward runs saved, and one gradient run's way back spent on the step
+that was shortened, which takes back 4.5 of them.
+
+On the clock (four cloud cores, the six-iteration 3D inversion five times by each build in
+turn) its runs took 41.2–45.3 s with main's build (median 41.4) and 35.2–39.1 s with the
+rule (median 37.6): 9% less by the medians and 15% by the quickest, round the 11% counted.
+A build with the update loops' one pass per derivative and without the rule took 41.5–45.2
+s, so on a grid this small the gain is the search's alone.
+
+A rule written first, the gradient run only after a search that took its first trial, saved
+16 rounds of forward runs fewer on the same inversions (1545.5 forward runs in all): it
+held back after each stage's shortened first step, the table's last row.
+
+The gradient run is now made inside the search, which holds its direction, the trial and
+which unknowns a bound holds, 17 bytes an unknown, where the gradient run after a step held
+the step alone, 8. So an inversion's memory peaks 9 bytes an unknown higher, 220 kB of
+69.5 MB on the 3D survey, which the plan counts, exactly.
+
+**Decision.** In, as that rule, with no setting: the results are the same bits, and a
+search that would lose by it stops trying after one loss. A truncated Newton iteration
+(`newton_iterate`) still searches with forward runs: its steps weren't counted. The planner
+(`web/src/settings.rs`) now counts an iteration as a gradient per shot, with one trial's
+forward run per shot in each stage's first; the times its tests hold (40 minutes in the dev
+container, 5631 s, 622.8 s and 491.4 s on a GTX 1080, 10.96–11.01 s for the sphere
+inversion) were measured with a forward run for every trial and are held against the count
+as it was. Not measured: a card. By the count the 30 iterations on Marmousi2's central part
+(2026-11-28: 1 h 34 min on gauss's GTX 1080, every first trial taken) would do 13–16% less
+work.
+
+**Reproduce.** `cargo test --release --lib inversion::tests::a_first_trial_as_the_gradient_run`
+(three inversions over seven iterations: the same bits, and each one's runs as counted);
+`--lib memory::tests::counts_what_an_inversion_allocates`; and `vibe-rations invert` on any
+configuration with a few iterations, whose `inversion.json` has each iteration's `trials`
+and the runs' `forward_runs`.
+
+## 2026-12-22 — A row's derivative in one pass
+
+**Question.** A derivative along a row adds the stencil's $L$ pairs of values, each times its
+coefficient. `Stencil::forward` and `backward` did it a term at a time: a pass over the row
+for the nearest pair, then one for each pair outwards, each reading the scratch row's sum and
+writing it back. Each half of a step takes nine such derivatives a node. Would one pass,
+with a value's sum kept in a register until all its terms are in, be faster at the same
+bits?
+
+**Method.** `fd::weighted_differences::<A, L>` is that pass, compiled for each half-length
+$L$ from 1 to 8 (the stencil dispatches on its own), so the terms unroll and the loop over
+the row vectorises as it did. A value's terms are added in the order they were: the nearest
+pair's product first, then each pair outwards added to the sum, the product rounded and then
+the sum, or fused into it, as the loops' arithmetic says (`simd::Arithmetic`). A unit test
+holds the one pass against a pass a term at orders 2 to 16, with Taylor and optimised
+coefficients, three strides and both arithmetics, on rough values, so that a sum taken in
+another order would round differently. The kernels a GPU runs already added the terms a node
+at a time in that order, so they are untouched.
+
+Speeds were measured on four cloud cores (a Xeon at 2.3 GHz with AVX2), a machine shared
+with others, whose speed swings by 20–30% from one half minute to the next. So the builds
+were stepped in turn inside one process. A small program depends on two checkouts of the
+library under two names (main's and the new one's, their package versions made to differ so
+that one lock file holds both), sets up `examples/layered.toml` (129 × 129 × 81 nodes) at
+the order asked for in each, steps both until no subnormal value is left on the grid (300
+steps; the next entry says why that matters), and then steps them in turn, five steps of
+each (`Solver::step_velocity_with` and `step_stress_with`, timed apart), for 30 to 60
+rounds. A round's batches lie within a second of each other, so the machine's swings fall on
+both, and the measure is the median over the rounds of the new build's time over main's in
+the same round. A third build was stepped in the same rounds, as a check of the measure: the
+branch's head nineteen commits on, with the next entry's option, whose loops are the same.
+
+**Results.** The new loops' time for a step over main's (the two halves of a step alike to
+within 0.02, except at order 4, whose velocity half takes 5–6% less and stress half 2%):
+
+| order | 4 | 8 | 12 | 16 |
+|---|---|---|---|---|
+| four threads | 0.96 | 0.93 | 0.91 | 0.95 |
+| one thread | 0.97 | 0.93 | 0.89 | 0.97 |
+
+So a step takes 7% less time at the default's order 8, 3–4% less at order 4, 9–11% less at
+order 12 and 3–5% less at order 16, on one thread and on four alike. The two builds of the
+new loops came out within 0.01 of each other in all eight cases, which is the measure's own
+scatter. Why order 12 gains most and order 16 least wasn't looked into.
+
+**The commit's message says more, and is wrong.** It has order 8 at 7% on four threads and
+23–25% on one, and the other orders at 10–40% (2a5b756). Those figures came from whole
+programs run one after the other, each taking the quickest of several batches of its own
+steps, and on this machine two such runs of one build differ by more than the effect: main's
+own one-thread speed at order 4 came out at 36.9 and at 47.3 Mcell/s five minutes apart, the
+new loops' at 27.5 and 38.9, which read alone would have the new loops a fifth slower.
+Stepped in turn, one thread gains what four do. **To compare two builds on a shared
+machine, step both inside one process, a few steps of each in turn.**
+
+Every output file is main's: 148 runs, gradients and inversions from the command line, with
+and without a free surface, water, $Q$, in 2D, at orders 2 to 16, rebuilt and replayed, write
+the same 1,436 files byte for byte, and the 56 physics tests print main's misfits to the
+last digit.
+
+**Decision.** In: the same bits, less work a value, and 3–11% less time a step. Not measured
+on gauss, noether or the Mac: the loop is the same source for every instruction set, so the
+Mac's NEON copy and the browser's SIMD128 one are compiled from it too.
+
+**Reproduce.** `cargo test --release --lib fd::tests::a_row_in_one_pass` for the bits. For
+the speed, a crate outside the repository, since it needs two checkouts: in its `Cargo.toml`
+`vr_base = { package = "vibe-rations", path = "<main's checkout>", default-features = false }`
+and `vr_head = { …, path = "<the new one>" }` (give one checkout another `version`), rayon,
+and the repository's release profile (`lto = "thin"`, `codegen-units = 1`); in its `main.rs`
+a `Simulation` of each from the same configuration, stepped as described above.
+
 ## Open questions
 
 - **A test that discriminates the misfits.** The slow start (2026-11-21) left the deep model

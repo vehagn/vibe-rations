@@ -283,13 +283,7 @@ impl Stencil {
         stride: usize,
         inv_h: f32,
     ) {
-        let len = out.len();
-        for (k, &c) in self.single.iter().enumerate() {
-            let a = c * inv_h;
-            let hi = &f[start + (k + 1) * stride..start + (k + 1) * stride + len];
-            let lo = &f[start - k * stride..start - k * stride + len];
-            accumulate::<A>(out, a, hi, lo, k == 0);
-        }
+        self.differences::<A>(out, f, start + stride, start, stride, inv_h);
     }
 
     /// The derivative half a node backward of each node, at p - s/2.
@@ -302,12 +296,36 @@ impl Stencil {
         stride: usize,
         inv_h: f32,
     ) {
-        let len = out.len();
-        for (k, &c) in self.single.iter().enumerate() {
-            let a = c * inv_h;
-            let hi = &f[start + k * stride..start + k * stride + len];
-            let lo = &f[start - (k + 1) * stride..start - (k + 1) * stride + len];
-            accumulate::<A>(out, a, hi, lo, k == 0);
+        self.differences::<A>(out, f, start, start - stride, stride, inv_h);
+    }
+
+    /// `out` = (1/h) Σₙ cₙ (f[hi + (n - 1) s] - f[lo - (n - 1) s]) for each node of the row,
+    /// `hi` and `lo` the nearest pair's first values, in a loop compiled for the stencil's
+    /// half-length.
+    #[inline(always)]
+    fn differences<A: Arithmetic>(
+        &self,
+        out: &mut [f32],
+        f: &[f32],
+        hi: usize,
+        lo: usize,
+        stride: usize,
+        inv_h: f32,
+    ) {
+        let c = &self.single[..];
+        match c.len() {
+            1 => weighted_differences::<A, 1>(out, c, f, hi, lo, stride, inv_h),
+            2 => weighted_differences::<A, 2>(out, c, f, hi, lo, stride, inv_h),
+            3 => weighted_differences::<A, 3>(out, c, f, hi, lo, stride, inv_h),
+            4 => weighted_differences::<A, 4>(out, c, f, hi, lo, stride, inv_h),
+            5 => weighted_differences::<A, 5>(out, c, f, hi, lo, stride, inv_h),
+            6 => weighted_differences::<A, 6>(out, c, f, hi, lo, stride, inv_h),
+            7 => weighted_differences::<A, 7>(out, c, f, hi, lo, stride, inv_h),
+            8 => weighted_differences::<A, 8>(out, c, f, hi, lo, stride, inv_h),
+            l => unreachable!(
+                "a stencil of {l} coefficients: the longest has {}",
+                MAX_ORDER / 2
+            ),
         }
     }
 }
@@ -586,20 +604,34 @@ fn weighted_least_squares(rows: &[Row], weights: &[f64]) -> Vec<f64> {
     x.iter().zip(&scale).map(|(x, s)| x * s).collect()
 }
 
-/// out = a (hi - lo), or out += a (hi - lo) after the first term, the product and the sum
+/// `out` = Σₖ aₖ (f[hi + k s] - f[lo - k s]) with aₖ = cₖ / h, for the `L` coefficients `c`:
+/// each value's terms added from the nearest pair outwards, the products and the sums
 /// rounded as `A` says.
+///
+/// One pass over the row, a value's sum kept in a register, where a pass for each term
+/// read and wrote `out` L times: the same operations on each value in the same order, so
+/// the same bits. `L` is known when this is compiled, so the terms unroll and the loop over
+/// the row takes the machine's widest instructions.
 #[inline(always)]
-fn accumulate<A: Arithmetic>(out: &mut [f32], a: f32, hi: &[f32], lo: &[f32], first: bool) {
+fn weighted_differences<A: Arithmetic, const L: usize>(
+    out: &mut [f32],
+    c: &[f32],
+    f: &[f32],
+    hi: usize,
+    lo: usize,
+    stride: usize,
+    inv_h: f32,
+) {
     let n = out.len();
-    let (hi, lo) = (&hi[..n], &lo[..n]);
-    if first {
-        for i in 0..n {
-            out[i] = a * (hi[i] - lo[i]);
+    let a: [f32; L] = std::array::from_fn(|k| c[k] * inv_h);
+    let above: [&[f32]; L] = std::array::from_fn(|k| &f[hi + k * stride..][..n]);
+    let below: [&[f32]; L] = std::array::from_fn(|k| &f[lo - k * stride..][..n]);
+    for i in 0..n {
+        let mut sum = a[0] * (above[0][i] - below[0][i]);
+        for k in 1..L {
+            sum = A::product_plus(a[k], above[k][i] - below[k][i], sum);
         }
-    } else {
-        for i in 0..n {
-            out[i] = A::product_plus(a, hi[i] - lo[i], out[i]);
-        }
+        out[i] = sum;
     }
 }
 
@@ -860,5 +892,104 @@ mod tests {
             s.backward::<Separate>(&mut out, &f, 20, 2, 1.0);
             assert!((out[0] - 2.0).abs() < 1e-3, "order {order}");
         }
+    }
+
+    /// The one pass over a row gives each value what a pass for each term gave it, bit for
+    /// bit: the nearest pair's product first, then each pair outwards added to the sum, the
+    /// products fused into the sums or not. Rough values, so that a sum taken in another
+    /// order would round differently.
+    #[test]
+    fn a_row_in_one_pass_is_a_pass_for_each_term_bit_for_bit() {
+        use crate::simd::Fused;
+
+        /// As the rows were differentiated before: `out` read and written once a term.
+        fn term_by_term<A: Arithmetic>(
+            s: &Stencil,
+            out: &mut [f32],
+            f: &[f32],
+            (hi, lo): (usize, usize),
+            stride: usize,
+            inv_h: f32,
+        ) {
+            for (k, &c) in s.single().iter().enumerate() {
+                let a = c * inv_h;
+                for i in 0..out.len() {
+                    let d = f[hi + k * stride + i] - f[lo - k * stride + i];
+                    out[i] = if k == 0 {
+                        a * d
+                    } else {
+                        A::product_plus(a, d, out[i])
+                    };
+                }
+            }
+        }
+
+        let mut state = 0x9E37_79B9_7F4A_7C15u64;
+        let f: Vec<f32> = (0..400)
+            .map(|_| {
+                state = state
+                    .wrapping_mul(6364136223846793005)
+                    .wrapping_add(1442695040888963407);
+                ((state >> 40) as f32 / (1u64 << 24) as f32 - 0.5) * 1e3
+            })
+            .collect();
+        let (start, n, inv_h) = (150, 37, 1.0 / 7.0);
+        let mut differ = false;
+        for order in (2..=MAX_ORDER).step_by(2) {
+            let taylor = Stencil::taylor(order).unwrap();
+            let optimised = Stencil::optimised(order, 1.2, 1e-4).unwrap();
+            for s in [&taylor, &optimised] {
+                for stride in [1, 3, 17] {
+                    let (mut got, mut want) = (vec![0.0f32; n], vec![0.0f32; n]);
+                    s.forward::<Separate>(&mut got, &f, start, stride, inv_h);
+                    term_by_term::<Separate>(
+                        s,
+                        &mut want,
+                        &f,
+                        (start + stride, start),
+                        stride,
+                        inv_h,
+                    );
+                    assert_eq!(
+                        bits(&got),
+                        bits(&want),
+                        "forward, order {order}, stride {stride}"
+                    );
+                    s.backward::<Separate>(&mut got, &f, start, stride, inv_h);
+                    term_by_term::<Separate>(
+                        s,
+                        &mut want,
+                        &f,
+                        (start, start - stride),
+                        stride,
+                        inv_h,
+                    );
+                    assert_eq!(
+                        bits(&got),
+                        bits(&want),
+                        "backward, order {order}, stride {stride}"
+                    );
+
+                    let mut fused = vec![0.0f32; n];
+                    s.forward::<Fused>(&mut fused, &f, start, stride, inv_h);
+                    term_by_term::<Fused>(s, &mut want, &f, (start + stride, start), stride, inv_h);
+                    assert_eq!(
+                        bits(&fused),
+                        bits(&want),
+                        "fused, order {order}, stride {stride}"
+                    );
+                    s.forward::<Separate>(&mut got, &f, start, stride, inv_h);
+                    differ |= order > 2 && bits(&fused) != bits(&got);
+                }
+            }
+        }
+        assert!(
+            differ,
+            "the values are too tame to tell a fused sum from a separate one"
+        );
+    }
+
+    fn bits(values: &[f32]) -> Vec<u32> {
+        values.iter().map(|v| v.to_bits()).collect()
     }
 }

@@ -96,7 +96,11 @@
 //! Any request may be refused first: 400 for a Host that isn't one, 403 for one that isn't
 //! this server's or for a change asked by another site's page ([`guard`]).
 
+mod form;
 pub mod guard;
+mod http;
+mod pictures;
+mod status;
 
 use std::collections::BTreeMap;
 use std::collections::hash_map::RandomState;
@@ -104,244 +108,33 @@ use std::fs::{self, File};
 use std::hash::{BuildHasher, Hasher};
 use std::io;
 use std::net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr};
-use std::panic::{self, AssertUnwindSafe};
-use std::path::{Component as PathPart, Path, PathBuf};
+use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError, TryLockError};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use anyhow::{Context, Result, anyhow};
-use serde::{Deserialize, Serialize};
-use tiny_http::{Header, Method, Request, Response};
+use tiny_http::{Method, Request};
 
 use crate::config::Config;
-use crate::image::Map;
 use crate::machine::{GpuSearch, Machine, Speeds};
 use crate::memory;
 use crate::model::Files;
 use crate::simulation::Simulation;
-use crate::view::{InversionView, Pictures, VOLUME_BLOCKS, View};
+use crate::view::{InversionView, Pictures, View};
+use form::{body_text, plan_body};
 use guard::{Asked, Guard, Host};
+use http::{
+    Error, Query, Reply, absolute, conflict, content_type, data_type, decode, etag, guarded,
+    has_tag, inside, internal, not_found, relative, respond,
+};
+use status::now;
 
-/// Where a run is.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "lowercase")]
-pub enum Phase {
-    /// Waiting for its model files, or to be started.
-    Created,
-    /// Set up, not stepping.
-    Paused,
-    Running,
-    /// Finished; its outputs are written.
-    Done,
-    Failed,
-    /// The server stopped while it was set up; its wavefield is gone.
-    Interrupted,
-}
-
-impl Phase {
-    /// Its name, as the API gives it.
-    pub fn name(self) -> &'static str {
-        match self {
-            Phase::Created => "created",
-            Phase::Paused => "paused",
-            Phase::Running => "running",
-            Phase::Done => "done",
-            Phase::Failed => "failed",
-            Phase::Interrupted => "interrupted",
-        }
-    }
-
-    /// Whether the run will take no more steps.
-    pub fn finished(self) -> bool {
-        matches!(self, Phase::Done | Phase::Failed | Phase::Interrupted)
-    }
-}
-
-/// What a run computes.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "lowercase")]
-pub enum Kind {
-    /// A simulation.
-    #[default]
-    Run,
-    /// An inversion of synthetic data: the configuration is the start, `truth.toml` the truth.
-    Inversion,
-}
-
-impl Kind {
-    fn parse(query: &BTreeMap<String, String>) -> Result<Kind, Error> {
-        match query.get("kind").map(String::as_str) {
-            None | Some("run") => Ok(Kind::Run),
-            Some("inversion") => Ok(Kind::Inversion),
-            Some(k) => Err(Error(
-                400,
-                format!("unknown kind {k}; use run or inversion"),
-            )),
-        }
-    }
-
-    /// The memory a run of this kind of `cfg` needs, its files under `dir`.
-    fn estimate(self, cfg: &Config, dir: &Path) -> Result<memory::Memory> {
-        match self {
-            Kind::Run => memory::estimate(cfg, dir),
-            Kind::Inversion => memory::estimate_synthetic_inversion(cfg, dir),
-        }
-    }
-
-    /// The files a run of this kind takes besides its configuration `cfg`: the model files it
-    /// names, and an inversion's truth.
-    fn uploads(self, cfg: &Config) -> Vec<String> {
-        let mut names: Vec<String> = cfg
-            .model
-            .file_paths()
-            .map(|p| p.to_string_lossy().into_owned())
-            .collect();
-        if self == Kind::Inversion {
-            names.push(TRUTH.into());
-        }
-        names
-    }
-}
+pub use form::PLAN_LIMIT;
+pub use status::{Forget, Kind, Phase, Status};
 
 /// The file an inversion's true model comes in.
 pub const TRUTH: &str = "truth.toml";
-
-/// A run, as clients see it.
-#[derive(Clone, Debug, Serialize, Deserialize)]
-pub struct Status {
-    pub id: String,
-    /// The configuration's file name.
-    pub name: String,
-    pub phase: Phase,
-    /// When it was created, in seconds since 1970.
-    pub created: u64,
-    pub step: usize,
-    pub total_steps: usize,
-    /// Simulated time reached, in seconds.
-    pub time: f64,
-    /// Mcell updates per second so far.
-    pub speed: f64,
-    /// Model files the configuration names that are still to be uploaded.
-    pub needs: Vec<String>,
-    pub error: Option<String>,
-    /// The run's settings once it is set up: `run.json`'s fields and the receivers' positions.
-    pub info: Option<serde_json::Value>,
-    /// Whether its wavefield is in memory, so that sections and gathers can be drawn.
-    pub live: bool,
-    /// Nobody has asked for a picture of it in the last few seconds, so it steps in longer
-    /// chunks, which saves the per-chunk work (unless a watched run shares the machine).
-    #[serde(default)]
-    pub headless: bool,
-    #[serde(default)]
-    pub kind: Kind,
-    /// An inversion's progress (`InversionView::status`): its stage, misfits and iterations.
-    /// Its `step` and `total_steps` count units: shots, the start, iterations.
-    #[serde(default)]
-    pub inversion: Option<serde_json::Value>,
-    /// Whether it has been set running: started without `paused`, or resumed. One that never
-    /// was (created, or set up paused and never resumed) is forgotten sooner ([`Forget`]).
-    /// One written before this was kept is read as `Status::read` says.
-    #[serde(default)]
-    pub started: bool,
-    /// When a request about it (any under `/api/runs/ID`) last came or ended, in seconds since
-    /// 1970 by the wall clock, so that the time until it is forgotten outlasts a restart. While
-    /// a server runs, it counts that time on the monotonic clock ([`Shared::unasked`]), which a
-    /// step of the wall clock doesn't move.
-    #[serde(default)]
-    pub seen: f64,
-}
-
-impl Status {
-    /// A status as `status.json` holds it, loaded by a server at `now`, with what a server
-    /// before `started` and `seen` were kept didn't write. A run finished or running had
-    /// started. One paused or interrupted had if it took a step: set up paused and never
-    /// resumed, a run waits at step 0, and one that ran has moved on (an inversion counts
-    /// units, the first of which is a shot's whole run, so one paused during its first unit
-    /// reads as never started). Such a run counts as seen at `now`, so that a server upgraded
-    /// forgets nothing at once.
-    fn read(text: &str, now: f64) -> Option<Status> {
-        let value: serde_json::Value = serde_json::from_str(text).ok()?;
-        let mut status: Status = serde_json::from_value(value.clone()).ok()?;
-        if value.get("started").is_none() {
-            status.started = match status.phase {
-                Phase::Created => false,
-                Phase::Running | Phase::Done | Phase::Failed => true,
-                Phase::Paused | Phase::Interrupted => status.step > 0,
-            };
-        }
-        if value.get("seen").is_none() {
-            status.seen = now;
-        }
-        Some(status)
-    }
-}
-
-/// How long the server keeps runs nobody asks about, counted from the last request about each
-/// (its `seen`). A running run is never forgotten, and a finished one is kept until deleted:
-/// done, failed, or interrupted (the server stopped) after it started, as a failed run is.
-#[derive(Clone, Copy, Debug, PartialEq)]
-pub struct Forget {
-    /// A run never started: created, or set up paused and never resumed (or interrupted so).
-    pub unstarted: Duration,
-    /// A run started, then paused.
-    pub paused: Duration,
-}
-
-impl Default for Forget {
-    /// An hour and a day: a page left open on a run it set up asks about it while it is
-    /// shown, and a run paused for the night is still there in the morning.
-    fn default() -> Self {
-        Forget {
-            unstarted: Duration::from_secs(3600),
-            paused: Duration::from_secs(86_400),
-        }
-    }
-}
-
-impl Forget {
-    /// How long after the last request about it the run of `status` is kept; None: until it is
-    /// deleted.
-    pub fn keeps(&self, status: &Status) -> Option<Duration> {
-        match (status.phase, status.started) {
-            // A long run on a machine elsewhere is what the server is for.
-            (Phase::Running, _) => None,
-            // Its results, or why there are none.
-            (Phase::Done | Phase::Failed, _) | (Phase::Interrupted, true) => None,
-            (Phase::Paused, true) => Some(self.paused),
-            (Phase::Created | Phase::Paused | Phase::Interrupted, _) => Some(self.unstarted),
-        }
-    }
-
-    /// Whether the run of `status` is to be forgotten, nobody having asked about it for
-    /// `unasked`.
-    fn due(&self, status: &Status, unasked: Duration) -> bool {
-        self.keeps(status).is_some_and(|t| unasked >= t)
-    }
-
-    /// How long nobody had asked about the run of `status` when a server loads it at `now`
-    /// (seconds since 1970), from its `seen`: no less than nothing, since a `seen` ahead of the
-    /// clock (written while it was ahead, or before it was stepped back) is no promise to keep
-    /// the run longer, and no more than its time, which is as good as any more.
-    fn unasked(&self, status: &Status, now: f64) -> Duration {
-        let most = self.keeps(status).unwrap_or_default().as_secs_f64();
-        Duration::try_from_secs_f64((now - status.seen).clamp(0.0, most)).unwrap_or_default()
-    }
-
-    /// How often to look for runs due: a sixtieth of the shorter time, so that a run goes
-    /// within 2% of its time; at most a minute, and at least 50 ms for tests' short times.
-    fn every(&self) -> Duration {
-        (self.unstarted.min(self.paused) / 60)
-            .clamp(Duration::from_millis(50), Duration::from_secs(60))
-    }
-}
-
-/// The wall clock, in seconds since 1970.
-fn now() -> f64 {
-    SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .map_or(0.0, |d| d.as_secs_f64())
-}
 
 /// How to serve.
 pub struct Options {
@@ -536,6 +329,20 @@ impl Run {
 
     fn status(&self) -> Status {
         self.shared().status()
+    }
+
+    /// Whether the run has been deleted. Asked under a lock that [`take_out`] decides under
+    /// (the run's status, or its writes), the answer holds for as long as the lock does.
+    fn gone(&self) -> bool {
+        self.deleted.load(Ordering::SeqCst)
+    }
+
+    /// Nothing, or that there is no such run once it has been deleted ([`Run::gone`]).
+    fn alive(&self) -> Result<(), Error> {
+        match self.gone() {
+            true => Err(not_found("such run")),
+            false => Ok(()),
+        }
     }
 
     /// Notes that a client asked for a picture of it now, which keeps it watched.
@@ -817,7 +624,7 @@ impl Run {
     /// A run that finishes adds its speed to `speeds`, unless other work (`load`) stepped
     /// beside one of its chunks, when its `run.json` says so instead.
     fn step(&self, watched: bool, speeds: &Speeds, load: &Load) -> Turn {
-        if self.deleted.load(Ordering::SeqCst) {
+        if self.gone() {
             return Turn::Idle;
         }
         let headless = {
@@ -839,8 +646,7 @@ impl Run {
         } = &mut *guard;
         let Some(v) = view.as_mut() else {
             let mut sh = self.shared();
-            sh.status.phase = Phase::Failed;
-            sh.status.error = Some("the run lost its wavefield".into());
+            sh.status.fail("the run lost its wavefield");
             self.save(&mut sh);
             return Turn::Idle;
         };
@@ -893,8 +699,7 @@ impl Run {
         };
         match outcome {
             Err(e) => {
-                status.phase = Phase::Failed;
-                status.error = Some(format!("{e:#}"));
+                status.fail(format!("{e:#}"));
                 self.save(&mut sh);
             }
             Ok(true) => {
@@ -921,7 +726,7 @@ impl Run {
     /// whose directory is going. It takes the status's lock held (`sh`), which deleting a run
     /// sets `deleted` under, so no save is under way when its directory goes.
     fn save(&self, sh: &mut Shared) {
-        if self.deleted.load(Ordering::SeqCst) {
+        if self.gone() {
             return;
         }
         if let Ok(text) = serde_json::to_string_pretty(&sh.status) {
@@ -937,42 +742,6 @@ impl Run {
     }
 }
 
-/// An HTTP error: status code and message.
-#[derive(Debug)]
-struct Error(u16, String);
-
-impl From<anyhow::Error> for Error {
-    fn from(e: anyhow::Error) -> Self {
-        Error(400, format!("{e:#}"))
-    }
-}
-
-/// An error of the server's own, such as a file it can't write.
-fn internal(e: impl std::fmt::Display) -> Error {
-    Error(500, e.to_string())
-}
-
-fn not_found(what: &str) -> Error {
-    Error(404, format!("no {what}"))
-}
-
-fn conflict(message: impl Into<String>) -> Error {
-    Error(409, message.into())
-}
-
-/// What to send back.
-enum Reply {
-    Json(serde_json::Value),
-    Bytes(&'static str, Vec<u8>, Vec<(&'static str, String)>),
-    File(File, &'static str),
-    /// A run's file or output: data, never a page of the server's origin ([`data_type`]).
-    Data(File, &'static str),
-    /// One of the page's files, with its ETag.
-    Page(File, &'static str, String),
-    /// The page's file the client has, by its ETag.
-    NotModified(String),
-}
-
 fn handle(server: &Server, mut request: Request) {
     let url = request.url().to_string();
     let (addressed, target) = absolute(&url);
@@ -983,7 +752,7 @@ fn handle(server: &Server, mut request: Request) {
         .map(decode)
         .collect();
     let parts: Vec<&str> = parts.iter().map(String::as_str).collect();
-    let query = parse_query(query);
+    let query = Query::parse(query);
     // HEAD is GET without the body, which tiny_http leaves out.
     let method = match request.method() {
         Method::Head => Method::Get,
@@ -1011,52 +780,13 @@ fn handle(server: &Server, mut request: Request) {
     };
     if server.log {
         let code = match &reply {
-            Ok(Reply::NotModified(_)) => 304,
-            Ok(_) => 200,
+            Ok(reply) => reply.code(),
             Err(Error(code, _)) => *code,
         };
         eprintln!("{} {url} -> {code}", request.method());
     }
     let _ = match reply {
-        Ok(Reply::Json(v)) => respond(
-            request,
-            200,
-            "application/json",
-            v.to_string().into_bytes(),
-            vec![],
-        ),
-        Ok(Reply::Bytes(kind, body, headers)) => respond(request, 200, kind, body, headers),
-        Ok(Reply::File(file, kind)) => {
-            let response = with_headers(Response::from_file(file), kind, vec![]);
-            request.respond(response)
-        }
-        // Opened by itself (a link, a tab), sandboxed, so that nothing in it runs as the
-        // server's page would, and saved rather than shown.
-        Ok(Reply::Data(file, kind)) => {
-            let response = with_headers(
-                Response::from_file(file),
-                kind,
-                vec![
-                    ("Content-Security-Policy", "sandbox".into()),
-                    ("Content-Disposition", "attachment".into()),
-                ],
-            );
-            request.respond(response)
-        }
-        Ok(Reply::Page(file, kind, tag)) => {
-            let response = with_headers(Response::from_file(file), kind, vec![("ETag", tag)]);
-            request.respond(response)
-        }
-        Ok(Reply::NotModified(tag)) => {
-            // No Content-Type: a cache takes the 304's headers into the response it keeps.
-            let mut response = Response::empty(304);
-            for (name, value) in [("ETag", tag.as_str()), ("Cache-Control", "no-cache")] {
-                if let Ok(h) = Header::from_bytes(name.as_bytes(), value.as_bytes()) {
-                    response.add_header(h);
-                }
-            }
-            request.respond(response)
-        }
+        Ok(reply) => reply.send(request),
         Err(Error(code, message)) => respond(
             request,
             code,
@@ -1069,85 +799,14 @@ fn handle(server: &Server, mut request: Request) {
     };
 }
 
-/// The authority of a request target in absolute form (`http://host:port/path?query`, RFC 9112
-/// §3.2.2), which a server must accept, and whose authority, not Host, says where the request
-/// is addressed; and the path and query that follow it (`/` for none). A target in origin form
-/// (`/path?query`, what clients send a server that isn't a proxy) has none and is all path.
-fn absolute(target: &str) -> (Option<&str>, &str) {
-    for scheme in ["http://", "https://"] {
-        let Some(rest) = target
-            .get(..scheme.len())
-            .filter(|s| s.eq_ignore_ascii_case(scheme))
-            .map(|_| &target[scheme.len()..])
-        else {
-            continue;
-        };
-        let end = rest.find(['/', '?']).unwrap_or(rest.len());
-        let path = match &rest[end..] {
-            "" => "/",
-            p => p,
-        };
-        return (Some(&rest[..end]), path);
-    }
-    (None, target)
-}
-
-/// What `f` answers, or a 500 if it panics, so that the client hears why and the server goes on
-/// (with the locks it held taken back by [`lock`]).
-fn guarded(f: impl FnOnce() -> Result<Reply, Error>) -> Result<Reply, Error> {
-    panic::catch_unwind(AssertUnwindSafe(f)).unwrap_or_else(|payload| {
-        let message = payload
-            .downcast_ref::<&str>()
-            .copied()
-            .or_else(|| payload.downcast_ref::<String>().map(String::as_str))
-            .unwrap_or("a panic");
-        Err(Error(500, format!("the server failed: {message}")))
-    })
-}
-
-fn respond(
-    request: Request,
-    code: u16,
-    kind: &'static str,
-    body: Vec<u8>,
-    headers: Vec<(&'static str, String)>,
-) -> io::Result<()> {
-    let response = with_headers(Response::from_data(body), kind, headers).with_status_code(code);
-    request.respond(response)
-}
-
-/// The content type, the extra headers, and those every response gets: cross-origin isolation
-/// (the page's threads need it), revalidation before any reuse (`no-cache`, unless the extra
-/// headers say otherwise; the page's files carry ETags, so that costs a 304), no sniffing.
-fn with_headers<R: io::Read>(
-    mut response: Response<R>,
-    kind: &str,
-    extra: Vec<(&'static str, String)>,
-) -> Response<R> {
-    let cached = extra.iter().any(|(name, _)| *name == "Cache-Control");
-    let fixed = [
-        ("Content-Type", kind.to_string()),
-        ("Cross-Origin-Opener-Policy", "same-origin".into()),
-        ("Cross-Origin-Embedder-Policy", "require-corp".into()),
-        ("X-Content-Type-Options", "nosniff".into()),
-    ];
-    let revalidated = (!cached).then(|| ("Cache-Control", "no-cache".to_string()));
-    for (name, value) in fixed.into_iter().chain(revalidated).chain(extra) {
-        if let Ok(h) = Header::from_bytes(name.as_bytes(), value.as_bytes()) {
-            response.add_header(h);
-        }
-    }
-    response
-}
-
 fn route(
     server: &Server,
     method: &Method,
     parts: &[&str],
-    query: &BTreeMap<String, String>,
+    query: &Query,
     request: &mut Request,
 ) -> Result<Reply, Error> {
-    use Method::{Delete, Get, Post, Put};
+    use Method::{Get, Post};
     match (method, parts) {
         (Get, ["api", "info"]) => {
             let found = server.gpus.found();
@@ -1171,256 +830,20 @@ fn route(
         (Post, ["api", "plan"]) => {
             let (toml, files) = plan_body(request)?;
             let cfg = Config::from_toml(&toml)?;
-            let preview = memory::preview(&cfg, Files::Memory(&files))?;
-            Ok(Reply::Json(
-                serde_json::to_value(preview).expect("Preview serialises"),
-            ))
+            Ok(Reply::json(&memory::preview(&cfg, Files::Memory(&files))?))
         }
         (Get, ["api", "runs"]) => {
             let runs: Vec<Arc<Run>> = lock(&server.runs).values().cloned().collect();
-            let mut list: Vec<Status> = runs.iter().map(|r| status(r)).collect();
+            let mut list: Vec<Status> = runs.iter().map(|r| r.status()).collect();
             list.sort_by(|a, b| b.created.cmp(&a.created).then(b.id.cmp(&a.id)));
-            Ok(Reply::Json(serde_json::to_value(list).expect("serialises")))
+            Ok(Reply::json(&list))
         }
         (Post, ["api", "runs"]) => {
-            let name = query.get("name").map_or("run.toml", String::as_str);
-            create(server, name, &body_text(request)?, Kind::parse(query)?).map(|s| json(&s))
+            let name = query.text("name", "run.toml");
+            create(server, name, &body_text(request)?, Kind::parse(query)?).map(|s| Reply::json(&s))
         }
-        (Get, ["api", "runs", id]) => Ok(json(&status(&*find(server, id)?))),
-        (Delete, ["api", "runs", id]) => {
-            let run = take_out(&mut lock(&server.runs), id, |_, _| Ok(()))?;
-            discard(&run)?;
-            // An answer with a body: answered 204 with none, the API's only such answer, the
-            // page's DELETE was reported aborted (net::ERR_ABORTED) by Chromium on GitHub's
-            // runners in every test that made one, and never here.
-            Ok(Reply::Json(serde_json::json!({ "deleted": id })))
-        }
-        (Post, ["api", "runs", id, "forget"]) => {
-            // A request about it like any other, so a started run it keeps counts as seen.
-            let _visit = find(server, id)?;
-            // Sent as the page leaves (fetch's keepalive), and nobody reads the answer: it may
-            // forget only a run it set up and never started. One started, running or paused,
-            // outlives the page: a long run elsewhere is what the server is for.
-            let run = take_out(&mut lock(&server.runs), id, |_, sh| {
-                let status = &sh.status;
-                if status.started {
-                    Err(conflict(format!(
-                        "the run has been started, so it is kept ({}); DELETE deletes it",
-                        status.phase.name()
-                    )))
-                } else {
-                    Ok(())
-                }
-            })?;
-            discard(&run)?;
-            Ok(Reply::Json(serde_json::json!({ "deleted": id })))
-        }
-        (Put, ["api", "runs", id, "files", rest @ ..]) => {
-            upload(&*find(server, id)?, &rest.join("/"), request).map(|s| json(&s))
-        }
-        (Get, ["api", "runs", id, "files", rest @ ..]) => {
-            let run = find(server, id)?;
-            let name = rest.join("/");
-            let kind = run.shared().status.kind;
-            if !kind.uploads(&run.config()?).contains(&name) {
-                return Err(not_found("such file"));
-            }
-            let path = inside(&run.dir, &name)?;
-            let file = File::open(&path).map_err(|_| not_found("such file yet"))?;
-            Ok(Reply::Data(file, data_type(&path)))
-        }
-        (Post, ["api", "runs", id, "start"]) => {
-            start(server, &*find(server, id)?, flag(query, "paused")).map(|s| json(&s))
-        }
-        (Post, ["api", "runs", id, action @ ("pause" | "resume")]) => {
-            let run = find(server, id)?;
-            let mut sh = run.shared();
-            if run.deleted.load(Ordering::SeqCst) {
-                return Err(not_found("such run"));
-            }
-            let (from, to) = match *action {
-                "pause" => (Phase::Running, Phase::Paused),
-                _ => (Phase::Paused, Phase::Running),
-            };
-            // Asked twice (a retry through a dropped connection, two pages, the page and the
-            // command line), the run is already as asked: the answer the first one had.
-            if sh.status.phase == to {
-                return Ok(json(&sh.status()));
-            }
-            if sh.status.phase != from {
-                return Err(conflict(format!(
-                    "the run is {}, not {}",
-                    sh.status.phase.name(),
-                    from.name()
-                )));
-            }
-            sh.status.phase = to;
-            // Resuming a run set up paused is what starts it.
-            sh.status.started |= to == Phase::Running;
-            run.save(&mut sh);
-            let s = sh.status();
-            drop(sh);
-            server.wake.notify_all();
-            Ok(json(&s))
-        }
-        (Get, ["api", "runs", id, "section"]) => {
-            let run = find(server, id)?;
-            run.pictured();
-            let mut st = run.state();
-            let view = live(&mut st)?;
-            let index: usize = number(query, "index", 0.0)? as usize;
-            let field = query.get("field").map_or("vz", String::as_str);
-            let plane = query.get("plane").map_or("xz", String::as_str);
-            if raw(query)? {
-                let v = view.section_values(field, plane, index)?;
-                return Ok(Reply::Bytes(
-                    F32,
-                    f32_bytes(&v.slice.values),
-                    vec![
-                        ("X-Width", v.slice.width.to_string()),
-                        ("X-Height", v.slice.height.to_string()),
-                        ("X-Clip", v.clip.to_string()),
-                        ("X-Peak", view.peak().to_string()),
-                    ],
-                ));
-            }
-            let gain = number(query, "gain", 1.0)? as f32;
-            let frame = view.section(field, plane, index, gain, map(query)?)?;
-            Ok(Reply::Bytes(
-                "image/png",
-                frame.png()?,
-                vec![("X-Clip", frame.clip.to_string())],
-            ))
-        }
-        (Get, ["api", "runs", id, "underlay"]) => {
-            let run = find(server, id)?;
-            let mut st = run.state();
-            let view = live(&mut st)?;
-            let index: usize = number(query, "index", 0.0)? as usize;
-            let plane = query.get("plane").map_or("xz", String::as_str);
-            let u = view.underlay(plane, index)?;
-            let mut body = f32_bytes(&u.shade);
-            for values in [&u.vp, &u.vs, &u.rho] {
-                body.extend(f32_bytes(values));
-            }
-            Ok(Reply::Bytes(
-                F32,
-                body,
-                vec![
-                    ("X-Width", u.width.to_string()),
-                    ("X-Height", u.height.to_string()),
-                ],
-            ))
-        }
-        (Get, ["api", "runs", id, "volume"]) => {
-            let run = find(server, id)?;
-            run.pictured();
-            let mut st = run.state();
-            let view = live(&mut st)?;
-            let blocks = number(query, "blocks", VOLUME_BLOCKS as f64)?;
-            let v = view.volume(blocks as usize)?;
-            Ok(Reply::Bytes(
-                "application/octet-stream",
-                v.values,
-                vec![
-                    ("X-Width", v.shape[0].to_string()),
-                    ("X-Height", v.shape[1].to_string()),
-                    ("X-Depth", v.shape[2].to_string()),
-                    ("X-Stride", v.stride.to_string()),
-                    ("X-Max", v.max.to_string()),
-                    ("X-Clip", v.clip.to_string()),
-                    ("X-Peak", view.peak().to_string()),
-                ],
-            ))
-        }
-        (Get, ["api", "runs", id, "model"]) => {
-            let run = find(server, id)?;
-            run.pictured();
-            let pictures = run.state().pictures.clone().ok_or_else(|| {
-                conflict("this run has no inversion in memory; its outputs can still be fetched")
-            })?;
-            let frame = pictures.section(
-                query.get("parameter").map_or("vs", String::as_str),
-                query.get("show").map_or("model", String::as_str),
-                query.get("plane").map_or("xz", String::as_str),
-                number(query, "index", 0.0)? as usize,
-                number(query, "gain", 1.0)? as f32,
-                map(query)?,
-            )?;
-            Ok(Reply::Bytes(
-                "image/png",
-                frame.png()?,
-                vec![
-                    ("X-Clip", frame.clip.to_string()),
-                    ("X-Low", frame.low.to_string()),
-                ],
-            ))
-        }
-        (Get, ["api", "runs", id, "gather"]) => {
-            let run = find(server, id)?;
-            run.pictured();
-            let mut st = run.state();
-            let view = live(&mut st)?;
-            let component = query.get("component").map_or("vz", String::as_str);
-            if raw(query)? {
-                let (receivers, samples, recorded, traces) = view.traces(component)?;
-                // From sample `from` on, of each trace: what a client following the run lacks.
-                let from = (number(query, "from", 0.0)? as usize).min(recorded);
-                let values: Vec<f32> = traces
-                    .chunks(samples.max(1))
-                    .flat_map(|t| &t[from..recorded])
-                    .copied()
-                    .collect();
-                return Ok(Reply::Bytes(
-                    F32,
-                    f32_bytes(&values),
-                    vec![
-                        ("X-Receivers", receivers.to_string()),
-                        ("X-Samples", samples.to_string()),
-                        ("X-Recorded", recorded.to_string()),
-                        ("X-From", from.to_string()),
-                    ],
-                ));
-            }
-            let rows = number(query, "rows", 600.0)? as usize;
-            Ok(Reply::Bytes(
-                "image/png",
-                view.gather(component, rows, map(query)?)?.png()?,
-                vec![],
-            ))
-        }
-        (Get, ["api", "runs", id, "traces", file]) => {
-            let run = find(server, id)?;
-            let mut st = run.state();
-            let view = live(&mut st)?;
-            let component = file.strip_suffix(".npy").unwrap_or(file);
-            Ok(Reply::Bytes(
-                "application/octet-stream",
-                view.traces_npy(component)?,
-                vec![],
-            ))
-        }
-        (Get, ["api", "runs", id, "config"]) => {
-            let run = find(server, id)?;
-            let text = fs::read(run.dir.join("config.toml")).map_err(internal)?;
-            Ok(Reply::Bytes("text/plain; charset=utf-8", text, vec![]))
-        }
-        (Get, ["api", "runs", id, "outputs"]) => {
-            let run = find(server, id)?;
-            let out = run.dir.join("out");
-            let mut files = Vec::new();
-            list_files(&out, &out, &mut files);
-            Ok(Reply::Json(
-                serde_json::to_value(files).expect("serialises"),
-            ))
-        }
-        (Get, ["api", "runs", id, "outputs", rest @ ..]) => {
-            let run = find(server, id)?;
-            let path = inside(&run.dir.join("out"), &rest.join("/"))?;
-            let file = File::open(&path).map_err(|_| not_found("such output"))?;
-            Ok(Reply::Data(file, "application/octet-stream"))
-        }
-        (Get, ["api", ..]) | (_, ["api", ..]) => Err(not_found("such API call")),
+        (_, ["api", "runs", id, rest @ ..]) => run_route(server, id, method, rest, query, request),
+        (_, ["api", ..]) => Err(not_found("such API call")),
         // The page asks this first whether it was served by a run server, before any /api/
         // request, which a static host would answer 404 (a console error on every visit).
         // The page's build writes the file a static host serves (`{"server": false}`); this
@@ -1432,29 +855,160 @@ fn route(
             b"{\"server\":true}\n".to_vec(),
             vec![("Cache-Control", "no-store".into())],
         )),
-        (Get, rest) => {
-            let page = server.page.as_ref().ok_or_else(|| not_found("page here"))?;
-            let rel = if rest.is_empty() {
-                "index.html".to_string()
-            } else {
-                rest.join("/")
-            };
-            let path = inside(page, &rel)?;
-            let file = File::open(&path).map_err(|_| not_found("such file"))?;
-            // Browsers revalidate (no-cache), and a file they have comes back as a 304: over
-            // a tunnel on a metered line the page (2.6 MB) costs a few hundred bytes a load.
-            match etag(&file) {
-                Some(tag) if has_tag(request, &tag) => Ok(Reply::NotModified(tag)),
-                Some(tag) => Ok(Reply::Page(file, content_type(&path), tag)),
-                None => Ok(Reply::File(file, content_type(&path))),
-            }
-        }
+        (Get, rest) => page(server, rest, request),
         _ => Err(Error(405, "method not allowed".into())),
     }
 }
 
-fn json(status: &Status) -> Reply {
-    Reply::Json(serde_json::to_value(status).expect("Status serialises"))
+/// What a request about the run `id` is answered, `rest` its path after the id. Each arm finds
+/// the run for itself ([`find`]): a request for something no run has isn't one about this run,
+/// and doesn't count as asking about it.
+fn run_route(
+    server: &Server,
+    id: &str,
+    method: &Method,
+    rest: &[&str],
+    query: &Query,
+    request: &mut Request,
+) -> Result<Reply, Error> {
+    use Method::{Delete, Get, Post, Put};
+    match (method, rest) {
+        (Get, []) => Ok(Reply::json(&find(server, id)?.status())),
+        (Delete, []) => {
+            let run = take_out(&mut lock(&server.runs), id, |_, _| Ok(()))?;
+            discard(&run)?;
+            // An answer with a body: answered 204 with none, the API's only such answer, the
+            // page's DELETE was reported aborted (net::ERR_ABORTED) by Chromium on GitHub's
+            // runners in every test that made one, and never here.
+            Ok(Reply::Json(serde_json::json!({ "deleted": id })))
+        }
+        (Post, ["forget"]) => forget(server, id),
+        (Put, ["files", name @ ..]) => {
+            upload(&*find(server, id)?, &name.join("/"), request).map(|s| Reply::json(&s))
+        }
+        (Get, ["files", name @ ..]) => file(&*find(server, id)?, &name.join("/")),
+        (Post, ["start"]) => {
+            start(server, &*find(server, id)?, query.flag("paused")).map(|s| Reply::json(&s))
+        }
+        (Post, [action @ ("pause" | "resume")]) => switch(server, &*find(server, id)?, action),
+        (Get, ["section"]) => pictures::section(&*find(server, id)?, query),
+        (Get, ["underlay"]) => pictures::underlay(&*find(server, id)?, query),
+        (Get, ["volume"]) => pictures::volume(&*find(server, id)?, query),
+        (Get, ["model"]) => pictures::model(&*find(server, id)?, query),
+        (Get, ["gather"]) => pictures::gather(&*find(server, id)?, query),
+        (Get, ["traces", file]) => pictures::traces(&*find(server, id)?, file),
+        (Get, ["config"]) => {
+            let run = find(server, id)?;
+            let text = fs::read(run.dir.join("config.toml")).map_err(internal)?;
+            Ok(Reply::Bytes("text/plain; charset=utf-8", text, vec![]))
+        }
+        (Get, ["outputs"]) => {
+            let run = find(server, id)?;
+            let out = run.dir.join("out");
+            let mut files = Vec::new();
+            list_files(&out, &out, &mut files);
+            Ok(Reply::json(&files))
+        }
+        (Get, ["outputs", name @ ..]) => {
+            let run = find(server, id)?;
+            let path = inside(&run.dir.join("out"), &name.join("/"))?;
+            let file = File::open(&path).map_err(|_| not_found("such output"))?;
+            Ok(Reply::data(file, "application/octet-stream"))
+        }
+        _ => Err(not_found("such API call")),
+    }
+}
+
+/// Deletes the run `id` if it was never started, and keeps it if it was.
+fn forget(server: &Server, id: &str) -> Result<Reply, Error> {
+    // A request about it like any other, so a started run it keeps counts as seen.
+    let _visit = find(server, id)?;
+    // Sent as the page leaves (fetch's keepalive), and nobody reads the answer: it may
+    // forget only a run it set up and never started. One started, running or paused,
+    // outlives the page: a long run elsewhere is what the server is for.
+    let run = take_out(&mut lock(&server.runs), id, |_, sh| {
+        let status = &sh.status;
+        if status.started {
+            Err(conflict(format!(
+                "the run has been started, so it is kept ({}); DELETE deletes it",
+                status.phase.name()
+            )))
+        } else {
+            Ok(())
+        }
+    })?;
+    discard(&run)?;
+    Ok(Reply::Json(serde_json::json!({ "deleted": id })))
+}
+
+/// One of the files a run takes, `name`, back, once its upload has ended well.
+fn file(run: &Run, name: &str) -> Result<Reply, Error> {
+    let among = |names: &[String]| names.iter().any(|n| n == name);
+    let (kind, awaited) = {
+        let sh = run.shared();
+        (sh.status.kind, among(&sh.status.needs))
+    };
+    if !among(&kind.uploads(&run.config()?)) {
+        return Err(not_found("such file"));
+    }
+    // What lies at its path until an upload has ended well is part of one, still on
+    // its way or broken off.
+    if awaited {
+        return Err(not_found("such file yet"));
+    }
+    let path = inside(&run.dir, name)?;
+    let file = File::open(&path).map_err(|_| not_found("such file yet"))?;
+    Ok(Reply::data(file, data_type(&path)))
+}
+
+/// Pauses a running run or resumes a paused one, as `action` says (`pause` or `resume`).
+fn switch(server: &Server, run: &Run, action: &str) -> Result<Reply, Error> {
+    let mut sh = run.shared();
+    run.alive()?;
+    let (from, to) = match action {
+        "pause" => (Phase::Running, Phase::Paused),
+        _ => (Phase::Paused, Phase::Running),
+    };
+    // Asked twice (a retry through a dropped connection, two pages, the page and the
+    // command line), the run is already as asked: the answer the first one had.
+    if sh.status.phase == to {
+        return Ok(Reply::json(&sh.status()));
+    }
+    if sh.status.phase != from {
+        return Err(conflict(format!(
+            "the run is {}, not {}",
+            sh.status.phase.name(),
+            from.name()
+        )));
+    }
+    sh.status.phase = to;
+    // Resuming a run set up paused is what starts it.
+    sh.status.started |= to == Phase::Running;
+    run.save(&mut sh);
+    let s = sh.status();
+    drop(sh);
+    server.wake.notify_all();
+    Ok(Reply::json(&s))
+}
+
+/// One of the page's files, `index.html` for none named.
+fn page(server: &Server, rest: &[&str], request: &Request) -> Result<Reply, Error> {
+    let page = server.page.as_ref().ok_or_else(|| not_found("page here"))?;
+    let rel = if rest.is_empty() {
+        "index.html".to_string()
+    } else {
+        rest.join("/")
+    };
+    let path = inside(page, &rel)?;
+    let file = File::open(&path).map_err(|_| not_found("such file"))?;
+    let kind = content_type(&path);
+    // Browsers revalidate (no-cache), and a file they have comes back as a 304: over
+    // a tunnel on a metered line the page (2.6 MB) costs a few hundred bytes a load.
+    match etag(&file) {
+        Some(tag) if has_tag(request, &tag) => Ok(Reply::NotModified(tag)),
+        Some(tag) => Ok(Reply::File(file, kind, vec![("ETag", tag)])),
+        None => Ok(Reply::File(file, kind, vec![])),
+    }
 }
 
 /// The run a request names, held for the request ([`Visit`]): it counts as asked about.
@@ -1487,267 +1041,6 @@ impl Drop for Visit {
     }
 }
 
-fn status(run: &Run) -> Status {
-    run.status()
-}
-
-fn live(state: &mut State) -> Result<&mut View, Error> {
-    state.view.as_mut().ok_or_else(|| {
-        conflict("this run's wavefield is no longer in memory; its outputs can still be fetched")
-    })
-}
-
-fn body_text(request: &mut Request) -> Result<String, Error> {
-    let mut text = String::new();
-    io::Read::read_to_string(request.as_reader(), &mut text)
-        .map_err(|e| Error(400, format!("reading the request: {e}")))?;
-    Ok(text)
-}
-
-/// A file by its name, as [`Files::Memory`] holds them.
-type Named = (String, Vec<u8>);
-
-/// The most a plan request may carry, its configuration and model files together: it holds
-/// them in memory while it plans. A model larger than that is planned where its files are,
-/// with `vibe-rations plan`.
-pub const PLAN_LIMIT: u64 = 1 << 30;
-
-/// A plan request's configuration and model files ([`Files::Memory`]): the body is the TOML,
-/// or multipart/form-data (a browser's `FormData`, `curl -F`) with the TOML in a part named
-/// `config` and each model file in a part named as the configuration names it. Refused (413)
-/// over [`PLAN_LIMIT`], before reading it when the client says how long it is (and before a
-/// client that asks whether to send it, as curl does for a large one, has sent it).
-fn plan_body(request: &mut Request) -> Result<(String, Vec<Named>), Error> {
-    let boundary = match request
-        .headers()
-        .iter()
-        .find(|h| h.field.equiv("Content-Type"))
-    {
-        Some(h) => form_boundary(h.value.as_str())?,
-        None => None,
-    };
-    if let Some(len) = request.body_length()
-        && len as u64 > PLAN_LIMIT
-    {
-        return Err(too_large(Some(len as u64), PLAN_LIMIT));
-    }
-    read_plan(request.as_reader(), boundary.as_deref(), PLAN_LIMIT)
-}
-
-/// [`plan_body`]'s reading, of at most `limit` bytes: the configuration and the files.
-fn read_plan(
-    body: impl io::Read,
-    boundary: Option<&str>,
-    limit: u64,
-) -> Result<(String, Vec<Named>), Error> {
-    let mut body = io::BufReader::with_capacity(1 << 16, body.take(limit + 1));
-    let parts = match boundary {
-        None => {
-            let mut text = Vec::new();
-            io::Read::read_to_end(&mut body, &mut text)
-                .map(|_| vec![("config".to_string(), text)])
-                .map_err(unreadable)
-        }
-        Some(boundary) => multipart(&mut body, boundary),
-    };
-    // Over the limit, the form was cut short: that is the error to give.
-    if body.get_ref().limit() == 0 {
-        return Err(too_large(None, limit));
-    }
-    let mut config = None;
-    let mut files = Vec::new();
-    for (name, content) in parts? {
-        if name != "config" {
-            files.push((name, content));
-        } else if config.is_some() {
-            return Err(Error(400, "the form has two parts named config".into()));
-        } else {
-            let text = String::from_utf8(content)
-                .map_err(|_| Error(400, "the configuration isn't UTF-8".into()))?;
-            config = Some(text);
-        }
-    }
-    let config =
-        config.ok_or_else(|| Error(400, "the form has no part named config, the TOML".into()))?;
-    Ok((config, files))
-}
-
-fn unreadable(e: io::Error) -> Error {
-    Error(400, format!("reading the request: {e}"))
-}
-
-/// 413: a request over `limit` bytes, `len` of them if the client said.
-fn too_large(len: Option<u64>, limit: u64) -> Error {
-    let size = match len {
-        Some(len) => {
-            let [len, limit] = memory::human_pair(len, limit);
-            format!("{len}, over the {limit}")
-        }
-        None => format!("over the {}", memory::human(limit)),
-    };
-    Error(
-        413,
-        format!(
-            "the request is {size} a plan takes: it holds the configuration and its model \
-             files in memory; plan a larger model where its files are, with `vibe-rations plan`"
-        ),
-    )
-}
-
-/// The boundary of a `multipart/form-data` content type; none for another type.
-fn form_boundary(kind: &str) -> Result<Option<String>, Error> {
-    let mut params = kind.split(';').map(str::trim);
-    if !params
-        .next()
-        .is_some_and(|t| t.eq_ignore_ascii_case("multipart/form-data"))
-    {
-        return Ok(None);
-    }
-    params
-        .filter_map(|p| p.split_once('='))
-        .find(|(k, _)| k.trim().eq_ignore_ascii_case("boundary"))
-        .map(|(_, v)| v.trim().trim_matches('"').to_string())
-        .filter(|b| !b.is_empty())
-        .map(Some)
-        .ok_or_else(|| Error(400, "the form's Content-Type has no boundary".into()))
-}
-
-/// The parts of a `multipart/form-data` body (RFC 7578), read as it arrives: each one's name,
-/// from its Content-Disposition, and its bytes, which go straight into a buffer of their own,
-/// so a form takes the memory of its parts and no more. A browser escapes `"`, CR and LF in a
-/// name as %22, %0D and %0A, and nothing else.
-fn multipart(body: &mut impl io::BufRead, boundary: &str) -> Result<Vec<Named>, Error> {
-    let bad = |why: &str| Error(400, format!("the form doesn't parse: {why}"));
-    let delimiter = format!("--{boundary}").into_bytes();
-    // Whether a line is a delimiter, and if so whether it is the last: the boundary, `--` after
-    // the last one, perhaps blanks, and the line end, which the last one may lack.
-    let delimits = |line: &[u8]| -> Option<bool> {
-        let line = line.strip_suffix(b"\n").unwrap_or(line);
-        let line = line.strip_suffix(b"\r").unwrap_or(line);
-        let rest = line.strip_prefix(&delimiter[..])?;
-        let (last, rest) = rest
-            .strip_prefix(b"--")
-            .map_or((false, rest), |r| (true, r));
-        rest.iter()
-            .all(|b| matches!(b, b' ' | b'\t'))
-            .then_some(last)
-    };
-    let mut line = Vec::new();
-    // The preamble, to the first delimiter.
-    loop {
-        line.clear();
-        if body.read_until(b'\n', &mut line).map_err(unreadable)? == 0 {
-            return Err(bad("no boundary"));
-        }
-        match delimits(&line) {
-            Some(false) => break,
-            Some(true) => return Ok(Vec::new()),
-            None => {}
-        }
-    }
-    let mut parts = Vec::new();
-    loop {
-        let mut name = None;
-        loop {
-            line.clear();
-            if body.read_until(b'\n', &mut line).map_err(unreadable)? == 0 {
-                return Err(bad("a part without headers"));
-            }
-            if line == b"\r\n" || line == b"\n" {
-                break;
-            }
-            let header = String::from_utf8_lossy(&line);
-            if header
-                .get(.."content-disposition:".len())
-                .is_some_and(|h| h.eq_ignore_ascii_case("content-disposition:"))
-            {
-                name = disposition_name(&header);
-            }
-        }
-        let name = name
-            .ok_or_else(|| bad("a part without a name"))?
-            .replace("%22", "\"")
-            .replace("%0D", "\r")
-            .replace("%0A", "\n");
-        // Its bytes, a line at a time, to the line end and delimiter that close it.
-        let mut content = Vec::new();
-        let last = loop {
-            let start = content.len();
-            if body.read_until(b'\n', &mut content).map_err(unreadable)? == 0 {
-                return Err(bad(&format!("the part named {name} doesn't end")));
-            }
-            if content[..start].ends_with(b"\r\n")
-                && let Some(last) = delimits(&content[start..])
-            {
-                content.truncate(start - 2);
-                break last;
-            }
-        };
-        parts.push((name, content));
-        if last {
-            return Ok(parts);
-        }
-    }
-}
-
-/// The `name` a Content-Disposition line gives, not its `filename`.
-fn disposition_name(line: &str) -> Option<String> {
-    let mut from = 0;
-    while let Some(i) = line[from..].find("name=\"") {
-        let at = from + i;
-        let start = at + "name=\"".len();
-        if line[..at].ends_with([' ', ';', '\t']) {
-            let len = line[start..].find('"')?;
-            return Some(line[start..start + len].to_string());
-        }
-        from = start;
-    }
-    None
-}
-
-/// A query flag: true for `true` or `1`.
-fn flag(query: &BTreeMap<String, String>, key: &str) -> bool {
-    query.get(key).is_some_and(|v| v == "true" || v == "1")
-}
-
-fn number(query: &BTreeMap<String, String>, key: &str, default: f64) -> Result<f64, Error> {
-    match query.get(key) {
-        None => Ok(default),
-        Some(v) => v
-            .parse()
-            .map_err(|_| Error(400, format!("{key} must be a number"))),
-    }
-}
-
-/// Raw values' content type: little-endian 32-bit floats, nothing else.
-const F32: &str = "application/octet-stream";
-
-/// Whether a picture is asked for as values (`format=f32`) rather than a PNG (`png`, the
-/// default).
-fn raw(query: &BTreeMap<String, String>) -> Result<bool, Error> {
-    match query.get("format").map(String::as_str) {
-        None | Some("png") => Ok(false),
-        Some("f32") => Ok(true),
-        Some(other) => Err(Error(
-            400,
-            format!("unknown format {other}; use png or f32"),
-        )),
-    }
-}
-
-/// Values as little-endian 32-bit floats, as a Float32Array reads them.
-fn f32_bytes(values: &[f32]) -> Vec<u8> {
-    values.iter().flat_map(|v| v.to_le_bytes()).collect()
-}
-
-/// The colour map a picture asks for (`map`): classic unless it names another.
-fn map(query: &BTreeMap<String, String>) -> Result<Map, Error> {
-    match query.get("map") {
-        None => Ok(Map::Classic),
-        Some(name) => Map::parse(name).map_err(|e| Error(400, e.to_string())),
-    }
-}
-
 /// A new run from a configuration: its directory, configuration and status.
 fn create(server: &Server, name: &str, toml: &str, kind: Kind) -> Result<Status, Error> {
     let cfg = Config::from_toml(toml)?;
@@ -1772,13 +1065,10 @@ fn create(server: &Server, name: &str, toml: &str, kind: Kind) -> Result<Status,
     let created = SystemTime::now()
         .duration_since(UNIX_EPOCH)
         .map_or(0, |d| d.as_secs());
-    let random = RandomState::new().build_hasher().finish() & 0xffff;
-    let id = format!(
-        "{}-{created}-{random:04x}",
-        if stem.is_empty() { "run" } else { &stem }
-    );
-    let dir = server.data.join(&id);
-    fs::create_dir_all(&dir).map_err(internal)?;
+    let stem = if stem.is_empty() { "run" } else { &stem };
+    let (id, dir) = claim(&server.data, stem, created, || {
+        RandomState::new().build_hasher().finish()
+    })?;
     fs::write(dir.join("config.toml"), toml).map_err(internal)?;
     let status = Status {
         id: id.clone(),
@@ -1805,13 +1095,41 @@ fn create(server: &Server, name: &str, toml: &str, kind: Kind) -> Result<Status,
     Ok(status)
 }
 
+/// How many ids [`claim`] draws before it gives up: each is one of 65,536, so more than one
+/// draw is rare and this many never happen by chance.
+const ID_DRAWS: usize = 16;
+
+/// Takes an id for a new run under `data` by making its directory: `{stem}-{created}-` and
+/// four hexadecimal digits from `draw`, drawn again while a run there has them. Two runs of
+/// one name created in the same second drew the same digits once in 65,536, and the second
+/// then took the first's directory and its place in the list, unnoticed.
+fn claim(
+    data: &Path,
+    stem: &str,
+    created: u64,
+    mut draw: impl FnMut() -> u64,
+) -> Result<(String, PathBuf), Error> {
+    fs::create_dir_all(data).map_err(internal)?;
+    for _ in 0..ID_DRAWS {
+        let id = format!("{stem}-{created}-{:04x}", draw() & 0xffff);
+        let dir = data.join(&id);
+        match fs::create_dir(&dir) {
+            Ok(()) => return Ok((id, dir)),
+            Err(e) if e.kind() == io::ErrorKind::AlreadyExists => {}
+            Err(e) => return Err(internal(e)),
+        }
+    }
+    Err(Error(
+        500,
+        format!("no id left for a run named {stem} this second"),
+    ))
+}
+
 /// Stores a model file the configuration names.
 fn upload(run: &Run, name: &str, request: &mut Request) -> Result<Status, Error> {
     {
         let sh = run.shared();
-        if run.deleted.load(Ordering::SeqCst) {
-            return Err(not_found("such run"));
-        }
+        run.alive()?;
         if !sh.status.needs.iter().any(|n| n == name) {
             return Err(conflict(format!("the run doesn't need {name}")));
         }
@@ -1822,9 +1140,7 @@ fn upload(run: &Run, name: &str, request: &mut Request) -> Result<Status, Error>
         // written: a run deleted meanwhile has its directory removed after ([`discard`] takes
         // it), with them, or is seen deleted here, so nothing is left behind.
         let _writes = lock(&run.writes);
-        if run.deleted.load(Ordering::SeqCst) {
-            return Err(not_found("such run"));
-        }
+        run.alive()?;
         if let Some(parent) = path.parent() {
             fs::create_dir_all(parent).map_err(internal)?;
         }
@@ -1833,12 +1149,20 @@ fn upload(run: &Run, name: &str, request: &mut Request) -> Result<Status, Error>
     // The body comes with no lock held, however slowly (a laptop's lid shut, a tunnel hung):
     // DELETE and forget wait for no client. A run deleted meanwhile takes the file with its
     // directory, and the rest of the body goes into the file removed.
-    io::copy(request.as_reader(), &mut file)
+    let came = io::copy(request.as_reader(), &mut file)
         .map_err(|e| Error(400, format!("receiving {name}: {e}")))?;
-    let mut sh = run.shared();
-    if run.deleted.load(Ordering::SeqCst) {
-        return Err(not_found("such run"));
+    // A connection lost on the way ends the body with no error: the length it declared tells
+    // a part from the whole, which the run would otherwise take for its file.
+    if let Some(declared) = request.body_length()
+        && came != declared as u64
+    {
+        return Err(Error(
+            400,
+            format!("receiving {name}: {came} of {declared} bytes came"),
+        ));
     }
+    let mut sh = run.shared();
+    run.alive()?;
     sh.status.needs.retain(|n| n != name);
     run.save(&mut sh);
     Ok(sh.status())
@@ -1850,9 +1174,7 @@ fn start(server: &Server, run: &Arc<Run>, paused: bool) -> Result<Status, Error>
     let mut st = run.state();
     {
         let sh = run.shared();
-        if run.deleted.load(Ordering::SeqCst) {
-            return Err(not_found("such run"));
-        }
+        run.alive()?;
         if sh.status.phase != Phase::Created {
             return Err(conflict(format!(
                 "the run has been started already ({})",
@@ -1897,9 +1219,7 @@ fn start(server: &Server, run: &Arc<Run>, paused: bool) -> Result<Status, Error>
     let view = View::new(sim);
     let mut sh = run.shared();
     // Forgotten while it was set up (its page left): the run goes with what it allocated.
-    if run.deleted.load(Ordering::SeqCst) {
-        return Err(not_found("such run"));
-    }
+    run.alive()?;
     sh.status.info = Some(view.info());
     sh.status.total_steps = view.sim.steps;
     st.view = Some(view);
@@ -1943,9 +1263,7 @@ fn start_inversion(
         "components": cfg.receivers.components.iter().map(|c| c.name()).collect::<Vec<_>>(),
     });
     let mut sh = run.shared();
-    if run.deleted.load(Ordering::SeqCst) {
-        return Err(not_found("such run"));
-    }
+    run.alive()?;
     st.pictures = Some(view.pictures.clone());
     sh.status.info = Some(info);
     sh.status.total_steps = view.units();
@@ -1965,7 +1283,7 @@ fn start_inversion(
 fn invert(run: &Run, mut view: InversionView, speeds: &Speeds, load: &Load) {
     loop {
         loop {
-            if run.deleted.load(Ordering::SeqCst) {
+            if run.gone() {
                 return;
             }
             match run.shared().status.phase {
@@ -1987,7 +1305,7 @@ fn invert(run: &Run, mut view: InversionView, speeds: &Speeds, load: &Load) {
         let result = {
             // Not while its directory is removed ([`discard`] takes this), nor after.
             let _writes = lock(&run.writes);
-            if run.deleted.load(Ordering::SeqCst) {
+            if run.gone() {
                 return;
             }
             result.and_then(|more| {
@@ -2009,8 +1327,7 @@ fn invert(run: &Run, mut view: InversionView, speeds: &Speeds, load: &Load) {
         status.inversion = Some(view.status());
         match result {
             Err(e) => {
-                status.phase = Phase::Failed;
-                status.error = Some(format!("{e:#}"));
+                status.fail(format!("{e:#}"));
             }
             Ok(false) => status.phase = Phase::Done,
             Ok(true) => {}
@@ -2050,25 +1367,6 @@ fn evict(server: &Server, keep: &Arc<Run>, wanted: u64) -> u64 {
     freed
 }
 
-/// A relative path with no way out of the directory it is joined to.
-fn relative(path: &str) -> Result<PathBuf, Error> {
-    let p = Path::new(path);
-    let ok = !path.is_empty() && p.components().all(|c| matches!(c, PathPart::Normal(_)));
-    if ok {
-        Ok(p.to_path_buf())
-    } else {
-        Err(Error(
-            400,
-            format!("{path} must be a relative path inside the run"),
-        ))
-    }
-}
-
-/// `rel` under `root`, refusing anything that would leave it.
-fn inside(root: &Path, rel: &str) -> Result<PathBuf, Error> {
-    Ok(root.join(relative(rel)?))
-}
-
 fn list_files(root: &Path, dir: &Path, out: &mut Vec<serde_json::Value>) {
     let Ok(entries) = fs::read_dir(dir) else {
         return;
@@ -2088,136 +1386,39 @@ fn list_files(root: &Path, dir: &Path, out: &mut Vec<serde_json::Value>) {
     }
 }
 
-/// A file's ETag: its length and modification time, which change with every build of the
-/// page (a new image), so a client's copy is current if its tag is.
-fn etag(file: &File) -> Option<String> {
-    let meta = file.metadata().ok()?;
-    let modified = meta.modified().ok()?.duration_since(UNIX_EPOCH).ok()?;
-    Some(format!("\"{:x}-{:x}\"", meta.len(), modified.as_nanos()))
-}
-
-/// Whether the request's If-None-Match names `tag` (or any tag, `*`), weak or not.
-fn has_tag(request: &Request, tag: &str) -> bool {
-    request
-        .headers()
-        .iter()
-        .filter(|h| h.field.equiv("If-None-Match"))
-        .flat_map(|h| h.value.as_str().split(','))
-        .map(|t| t.trim())
-        .any(|t| t == "*" || t.strip_prefix("W/").unwrap_or(t) == tag)
-}
-
-/// What a run's file is served as: a client's upload, named as its configuration names it
-/// (`vp.html` as well as `vp.npy`), so never as a page or a picture that runs a script
-/// (HTML, SVG) from the server's origin: a TOML file (an inversion's true model) as text, the
-/// rest as bytes.
-fn data_type(path: &Path) -> &'static str {
-    match path.extension().and_then(|e| e.to_str()) {
-        Some("toml") => "text/plain; charset=utf-8",
-        _ => "application/octet-stream",
-    }
-}
-
-fn content_type(path: &Path) -> &'static str {
-    match path.extension().and_then(|e| e.to_str()) {
-        Some("html") => "text/html; charset=utf-8",
-        Some("js") => "text/javascript",
-        Some("css") => "text/css; charset=utf-8",
-        Some("wasm") => "application/wasm",
-        Some("json") => "application/json",
-        Some("png") => "image/png",
-        Some("svg") => "image/svg+xml",
-        Some("toml") | Some("txt") => "text/plain; charset=utf-8",
-        _ => "application/octet-stream",
-    }
-}
-
-fn parse_query(query: &str) -> BTreeMap<String, String> {
-    query
-        .split('&')
-        .filter(|p| !p.is_empty())
-        .map(|p| {
-            let (k, v) = p.split_once('=').unwrap_or((p, ""));
-            (decode(k), decode(v))
-        })
-        .collect()
-}
-
-/// Percent-decoding, with + as a space in query strings.
-fn decode(s: &str) -> String {
-    let b = s.as_bytes();
-    let mut out = Vec::with_capacity(b.len());
-    let mut i = 0;
-    while i < b.len() {
-        let hex = (b[i] == b'%' && i + 3 <= b.len())
-            .then(|| std::str::from_utf8(&b[i + 1..i + 3]).ok())
-            .flatten()
-            .and_then(|h| u8::from_str_radix(h, 16).ok());
-        match (hex, b[i]) {
-            (Some(byte), _) => {
-                out.push(byte);
-                i += 3;
-                continue;
-            }
-            (None, b'+') => out.push(b' '),
-            (None, c) => out.push(c),
-        }
-        i += 1;
-    }
-    String::from_utf8_lossy(&out).into_owned()
-}
-
 #[cfg(test)]
 mod tests {
+    use super::status::tests::status;
     use super::*;
+    use crate::image::Map;
 
-    /// A target in absolute form is the server's authority and a path, which is `/` if it
-    /// says none; one in origin form is all path.
+    /// A run's id is drawn again while a run has it, and making its directory is what takes
+    /// it: two runs never share one, however their digits fall.
     #[test]
-    fn splits_a_target_in_absolute_form() {
-        assert_eq!(absolute("/api/runs?x=1"), (None, "/api/runs?x=1"));
-        assert_eq!(absolute("*"), (None, "*"));
-        assert_eq!(
-            absolute("http://localhost:8088/api/runs?x=1"),
-            (Some("localhost:8088"), "/api/runs?x=1")
-        );
-        assert_eq!(absolute("HTTPS://[::1]:1"), (Some("[::1]:1"), "/"));
-        assert_eq!(absolute("http://a?x"), (Some("a"), "?x"));
-        assert_eq!(absolute("http:/a"), (None, "http:/a"));
-    }
-
-    #[test]
-    fn decodes_percent_escapes() {
-        assert_eq!(decode("a%20b+c"), "a b c");
-        assert_eq!(decode("100%"), "100%");
-        assert_eq!(decode("%zz"), "%zz");
-        assert_eq!(parse_query("a=1&b=x%2Fy")["b"], "x/y");
-    }
-
-    #[test]
-    fn keeps_paths_inside() {
-        assert!(relative("models/vp.npy").is_ok());
-        for bad in ["../etc/passwd", "/etc/passwd", "a/../../b", ""] {
-            assert!(relative(bad).is_err(), "{bad}");
-        }
-    }
-
-    /// A handler's panic answers 500 with its message, instead of dropping the request.
-    #[test]
-    fn a_panic_in_a_request_answers_500() {
-        match guarded(|| panic!("drawing went wrong")) {
-            Err(Error(500, m)) => assert!(m.contains("drawing went wrong"), "{m}"),
-            _ => panic!("a panic should answer 500"),
-        }
-        let index = 3;
-        match guarded(|| panic!("plane {index} is wrong")) {
-            Err(Error(500, m)) => assert!(m.contains("plane 3 is wrong"), "{m}"),
-            _ => panic!("a panic should answer 500"),
-        }
-        assert!(matches!(
-            guarded(|| Ok(Reply::NotModified("x".into()))),
-            Ok(Reply::NotModified(_))
-        ));
+    fn a_runs_id_is_its_own() {
+        let data = std::env::temp_dir().join(format!("vibe-rations-ids-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&data);
+        let mut draws = [7u64, 7, 7, 0x1_0009].into_iter();
+        let mut draw = || draws.next().expect("a draw");
+        let (first, dir) = claim(&data, "run", 5, &mut draw).unwrap();
+        assert_eq!(first, "run-5-0007");
+        assert!(dir.is_dir() && dir == data.join(&first));
+        // The same digits twice more, then others: of their 64 bits the last 16 are kept.
+        let (second, dir) = claim(&data, "run", 5, &mut draw).unwrap();
+        assert_eq!(second, "run-5-0009");
+        assert!(dir.is_dir() && data.join(&first).is_dir());
+        // Another name or second is another id with the same digits.
+        assert_eq!(claim(&data, "run", 6, || 7).unwrap().0, "run-6-0007");
+        assert_eq!(claim(&data, "other", 5, || 7).unwrap().0, "other-5-0007");
+        // Digits that never change give up, in words.
+        let mut asked = 0;
+        let stuck = claim(&data, "run", 5, || {
+            asked += 1;
+            7
+        });
+        assert!(matches!(&stuck, Err(Error(500, m)) if m.contains("no id left")));
+        assert_eq!(asked, ID_DRAWS);
+        fs::remove_dir_all(data).unwrap();
     }
 
     /// A panic while a request holds a run's wavefield poisons its lock: the run still steps
@@ -2303,234 +1504,6 @@ mod tests {
         assert!(!load.enter().crowded());
     }
 
-    /// A form's parts as browsers and curl send them: the configuration, and model files whose
-    /// bytes hold line ends, dashes and the boundary itself, named by their paths, the name
-    /// before or after the file name; read alike however the bytes arrive.
-    #[test]
-    fn reads_a_form_of_a_configuration_and_its_files() {
-        let boundary = |kind| form_boundary(kind).map_err(|Error(code, _)| code);
-        assert_eq!(
-            boundary("multipart/form-data; boundary=----x1"),
-            Ok(Some("----x1".into()))
-        );
-        assert_eq!(
-            boundary("Multipart/Form-Data;boundary=\"a b\""),
-            Ok(Some("a b".into()))
-        );
-        assert_eq!(boundary("text/plain; charset=utf-8"), Ok(None));
-        assert_eq!(boundary("multipart/form-data"), Err(400));
-        assert_eq!(boundary("multipart/form-data; boundary="), Err(400));
-        let file: Vec<u8> = b"\x93NUMPY\n\r\n--\r\n----x1-\r\n------x1x\r\n \x00\xff\r".to_vec();
-        let mut body = Vec::new();
-        body.extend_from_slice(
-            b"preamble\r\n------x1\r\nContent-Disposition: form-data; name=\"config\"\r\n\r\n\
-              [grid]\r\n------x1\r\nContent-Disposition: form-data; filename=\"vp.npy\"; \
-              name=\"m/vp.npy\"\r\nContent-Type: application/octet-stream\r\n\r\n",
-        );
-        body.extend_from_slice(&file);
-        body.extend_from_slice(
-            b"\r\n------x1 \r\ncontent-disposition: form-data; name=\"a%22b\"\r\n\r\n\r\n------x1--",
-        );
-        let want = vec![
-            ("config".to_string(), b"[grid]".to_vec()),
-            ("m/vp.npy".to_string(), file),
-            ("a\"b".to_string(), Vec::new()),
-        ];
-        assert_eq!(multipart(&mut &body[..], "----x1").unwrap(), want);
-        for size in [1, 2, 7] {
-            let mut slow = io::BufReader::with_capacity(size, &body[..]);
-            assert_eq!(multipart(&mut slow, "----x1").unwrap(), want, "{size}");
-        }
-        for broken in [
-            &b"no boundary"[..],
-            b"------x1\r\nno headers",
-            b"------x1\r\nA: b\r\n\r\nnever ends",
-            b"------x1\r\nContent-Disposition: form-data; name=\"a\"\r\n\r\nx\r\n------x1",
-            b"------x1\r\nContent-Disposition: form-data\r\n\r\nx\r\n------x1--",
-        ] {
-            let Error(code, _) = multipart(&mut &broken[..], "----x1").unwrap_err();
-            assert_eq!(code, 400);
-        }
-        assert_eq!(
-            multipart(&mut &b"------x1--\r\n"[..], "----x1").unwrap(),
-            []
-        );
-    }
-
-    /// A plan request: its TOML alone, or a form of the TOML and its files; refused if it is
-    /// over the limit however it arrives, if the TOML isn't UTF-8, and if the form hasn't one
-    /// part named config.
-    #[test]
-    fn reads_a_plan_request_up_to_its_limit() {
-        let code = |r: Result<_, Error>| r.map(|_| ()).map_err(|Error(code, _)| code);
-        let (text, files) = read_plan(&b"[grid]"[..], None, 6).unwrap();
-        assert_eq!((text.as_str(), files), ("[grid]", vec![]));
-        assert_eq!(code(read_plan(&b"[grid]\n"[..], None, 6)), Err(413));
-        assert_eq!(code(read_plan(&b"\xff"[..], None, 6)), Err(400));
-        let form = |parts: &[(&str, &[u8])]| {
-            let mut body = Vec::new();
-            for (name, bytes) in parts {
-                body.extend_from_slice(
-                    format!("--b\r\nContent-Disposition: form-data; name=\"{name}\"\r\n\r\n")
-                        .as_bytes(),
-                );
-                body.extend_from_slice(bytes);
-                body.extend_from_slice(b"\r\n");
-            }
-            body.extend_from_slice(b"--b--\r\n");
-            body
-        };
-        let body = form(&[("m/vp.npy", b"\x93NUMPY"), ("config", b"[grid]")]);
-        let len = body.len() as u64;
-        let (text, files) = read_plan(&body[..], Some("b"), len).unwrap();
-        assert_eq!(text, "[grid]");
-        assert_eq!(files, [("m/vp.npy".to_string(), b"\x93NUMPY".to_vec())]);
-        let Error(over, message) = read_plan(&body[..], Some("b"), len - 1).unwrap_err();
-        assert_eq!(over, 413);
-        assert!(message.contains("vibe-rations plan"), "{message}");
-        assert_eq!(
-            code(read_plan(&form(&[("m/vp.npy", b"")])[..], Some("b"), len)),
-            Err(400)
-        );
-        let twice = form(&[("config", b"[grid]"), ("config", b"[time]")]);
-        assert_eq!(code(read_plan(&twice[..], Some("b"), len)), Err(400));
-        assert_eq!(
-            code(read_plan(&form(&[("config", b"\xff")])[..], Some("b"), len)),
-            Err(400)
-        );
-        let Error(_, message) = too_large(Some(3 << 30), PLAN_LIMIT);
-        assert!(
-            message.starts_with("the request is 3.00 GiB, over the 1.00 GiB"),
-            "{message}"
-        );
-    }
-
-    /// A status as a run of `phase` at `step` has it, started or not, last seen at `seen`.
-    fn status(phase: Phase, step: usize, started: bool, seen: f64) -> Status {
-        Status {
-            id: "r".into(),
-            name: "r.toml".into(),
-            phase,
-            created: 1000,
-            step,
-            total_steps: 10,
-            time: 0.0,
-            speed: 0.0,
-            needs: vec![],
-            error: None,
-            info: None,
-            live: false,
-            headless: false,
-            kind: Kind::Run,
-            inversion: None,
-            started,
-            seen,
-        }
-    }
-
-    /// A status.json a server wrote before `started` and `seen` were kept: a run that ran
-    /// (finished, running, or paused or interrupted past step 0) started, one created or
-    /// held at step 0 didn't, and each counts as seen when it is loaded. Written since, both
-    /// are read as written.
-    #[test]
-    fn reads_statuses_from_before_runs_were_forgotten() {
-        let old = |phase, step| {
-            let mut value = serde_json::to_value(status(phase, step, false, 0.0)).unwrap();
-            let map = value.as_object_mut().unwrap();
-            map.remove("started");
-            map.remove("seen");
-            Status::read(&value.to_string(), 5000.5).unwrap()
-        };
-        for (phase, step, started) in [
-            (Phase::Created, 0, false),
-            (Phase::Paused, 0, false),
-            (Phase::Paused, 3, true),
-            (Phase::Running, 0, true),
-            (Phase::Running, 3, true),
-            (Phase::Done, 10, true),
-            (Phase::Failed, 0, true),
-            (Phase::Interrupted, 0, false),
-            (Phase::Interrupted, 3, true),
-        ] {
-            let s = old(phase, step);
-            assert_eq!(s.started, started, "{phase:?} at {step}");
-            assert_eq!(s.seen, 5000.5, "{phase:?}");
-        }
-        for started in [false, true] {
-            let text = serde_json::to_string(&status(Phase::Paused, 3, started, 1234.25)).unwrap();
-            let s = Status::read(&text, 5000.5).unwrap();
-            assert_eq!((s.started, s.seen), (started, 1234.25));
-        }
-        assert!(Status::read("{\"id\": 3}", 0.0).is_none());
-    }
-
-    /// Never started: an hour after the last request. Started and paused: a day. Running,
-    /// done, failed, or interrupted after it started: never.
-    #[test]
-    fn forgets_runs_by_phase_and_whether_they_started() {
-        let forget = Forget::default();
-        let (hour, day) = (
-            Some(Duration::from_secs(3600)),
-            Some(Duration::from_secs(86_400)),
-        );
-        for (phase, started, keeps) in [
-            (Phase::Created, false, hour),
-            (Phase::Paused, false, hour),
-            (Phase::Paused, true, day),
-            (Phase::Running, true, None),
-            (Phase::Done, true, None),
-            (Phase::Done, false, None),
-            (Phase::Failed, true, None),
-            (Phase::Interrupted, false, hour),
-            (Phase::Interrupted, true, None),
-        ] {
-            let s = status(phase, 0, started, 1000.0);
-            assert_eq!(forget.keeps(&s), keeps, "{phase:?}, started {started}");
-            if let Some(t) = keeps {
-                let early = t - Duration::from_millis(500);
-                assert!(!forget.due(&s, early), "{phase:?}");
-                assert!(forget.due(&s, t), "{phase:?}");
-            } else {
-                assert!(!forget.due(&s, Duration::from_secs(1 << 40)), "{phase:?}");
-            }
-        }
-        // Looked for every minute; every 50 ms at the least, for a test's short times.
-        assert_eq!(forget.every(), Duration::from_secs(60));
-        let short = Forget {
-            unstarted: Duration::from_secs(6),
-            paused: Duration::from_millis(1500),
-        };
-        assert_eq!(short.every(), Duration::from_millis(50));
-        let long = Forget {
-            unstarted: Duration::from_secs(600),
-            paused: Duration::from_secs(1200),
-        };
-        assert_eq!(long.every(), Duration::from_secs(10));
-    }
-
-    /// Loaded, a run has gone unasked since its `seen`: never less than nothing (a `seen`
-    /// ahead of the clock counts as just now, not as a promise to keep it longer) and never more
-    /// than its time; nothing for a run kept until deleted.
-    #[test]
-    fn a_run_loaded_has_gone_unasked_since_its_seen() {
-        let forget = Forget::default();
-        let held = |seen| status(Phase::Paused, 0, false, seen);
-        let now = 100_000.0;
-        assert_eq!(
-            forget.unasked(&held(now - 600.25), now),
-            Duration::from_secs_f64(600.25)
-        );
-        assert_eq!(forget.unasked(&held(now + 864_000.0), now), Duration::ZERO);
-        assert_eq!(
-            forget.unasked(&held(now - 1e9), now),
-            Duration::from_secs(3600)
-        );
-        let ran = status(Phase::Paused, 3, true, now - 7200.0);
-        assert_eq!(forget.unasked(&ran, now), Duration::from_secs(7200));
-        let done = status(Phase::Done, 10, true, now - 1e6);
-        assert_eq!(forget.unasked(&done, now), Duration::ZERO);
-    }
-
     /// A status is replaced whole: whoever reads `status.json` while it is saved finds the
     /// status before or the one after, never a file cut short. A server killed mid-save leaves
     /// what a reader would have found then, and a restart skips a status it can't read, so
@@ -2575,11 +1548,5 @@ mod tests {
             torn, 0,
             "{torn} of {reads} reads found it torn, over {saves} saves"
         );
-    }
-
-    #[test]
-    fn serves_the_page_with_isolation_headers() {
-        assert_eq!(content_type(Path::new("x.wasm")), "application/wasm");
-        assert_eq!(content_type(Path::new("app.js")), "text/javascript");
     }
 }

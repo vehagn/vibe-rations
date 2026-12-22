@@ -145,7 +145,12 @@ src/
                  /api/plan: TOML, or a form with model files); the machine (GET /api/info);
                  that it is a run server (GET /mode.json, whatever the page's files hold);
                  server/guard.rs the requests it answers: addressed to a name it is reached
-                 by (Host), and changes from its own page or none (Origin)
+                 by (Host), and changes from its own page or none (Origin); server/http.rs
+                 what it answers with and how that is sent, a request's target and query
+                 read; server/status.rs a run as its clients see it (Status, Kind, Phase)
+                 and when one nobody asks about is forgotten; server/form.rs a plan's body
+                 read, text or a form; server/pictures.rs a run's sections, model, volume
+                 and traces as pictures or values
   machine.rs     what the machine is, for a run server's clients: its CPU, cores, threads,
                  memory and kernels (Machine), its GPUs as CUDA and OpenCL list them
                  (GpuSearch: each driver asked once, in a process of its own, `vibe-rations
@@ -386,6 +391,66 @@ vendor/tiny_http/  the server's HTTP library, its pool's lost wake-ups fixed and
 
 Decisions and lessons, newest first. Add to them when you learn something the code
 doesn't show.
+
+- **A row's derivative is one pass** (`fd::weighted_differences`; the log's "A row's
+  derivative in one pass", 2026-12-22). `Stencil::forward` and `backward` add a value's
+  $L$ terms in a loop compiled for the stencil's half-length (`differences` dispatches on
+  it, 1 to 8), the sum kept in a register, where each term was a pass over the row that
+  read and wrote the scratch row. **The order of the terms is the bits**: the nearest
+  pair's product first, then each pair outwards added to the sum through
+  `A::product_plus`, as a GPU's kernels add them a node at a time;
+  `a_row_in_one_pass_is_a_pass_for_each_term_bit_for_bit` holds the pass against a pass a
+  term at orders 2 to 16, with both arithmetics, on rough values, and fails if the terms
+  are added in another order. A new stencil length needs its arm in `differences`. A step
+  takes 7% less time for it at order 8, 3–4% less at order 4, 9–11% at order 12 and 3–5% at
+  order 16, on one thread and on four of the cloud's Xeon alike. **The commit's message
+  (2a5b756) says more, 23–25% on one thread, and is wrong**: those were whole programs timed
+  one after the other on a machine whose speed swings by 20–30% within minutes (main's own
+  one-thread speed came out at 36.9 and 47.3 Mcell/s five minutes apart). **To compare two
+  builds' loops on a shared machine, step both inside one process, a few steps of each in
+  turn**, and take the median over the rounds of one's time over the other's: a crate that
+  depends on two checkouts under two names (the log's entry says how). Two builds of the
+  same loops then agree within 1%.
+
+- **A search's first trial is the iteration's gradient run** (`Inversion::iterate`,
+  `Inversion::full_steps`, `inversion::search_bytes`; the log's "The line search's first
+  trial as the gradient run", 2026-12-22). An iteration was a forward run per shot for each
+  trial of its search, then a gradient run per shot at the step taken, whose forward half
+  stepped the accepted trial's runs again: the lead the log's "Inversions on a GPU" left.
+  Now a step L-BFGS scales by its pairs is tried with the gradient run at once, and taken,
+  that run's gradient is the iteration's. What the code doesn't show: (1) **the same bits.**
+  A gradient run's misfit is its forward run's (`Misfit::value` is the first half of
+  `evaluate`), so misfits, steps, pairs and models are what they were: a unit test holds
+  three inversions together over seven iterations, and 28 inversions from the command line
+  write main's model files byte for byte. A change that makes a gradient run's forward
+  traces differ from a forward run's, on any device or worker, would break that.
+  (2) **The rule is counted, not guessed**: in those 28 inversions a stage's first step,
+  the gradient scaled to `initial_step`, was taken whole in 8 of 31 searches, and a step
+  the pairs scaled in 66 of 68, all 16 that followed a stage's shortened first step among
+  them. A first trial not taken costs a gradient run where a forward run would have done,
+  $g - 1$ forward runs more for the one saved otherwise, so it pays above $1 - 1/g$ taken:
+  79–82%. So the guess is tried with a forward run; a scaled step with the gradient run,
+  unless the last scaled step was shortened, and then with a forward run until one is
+  taken whole (`full_steps`, true again at each stage's start). A rule that waited for the
+  search before to take its first trial, written first, saved 16 rounds of forward runs
+  fewer there. (3) **The gain is counted in runs** (`inversion.json`'s `forward_runs`):
+  7% over the 28, 9–14% where a stage has five iterations or more, tending to
+  $1/(1 + g)$ of an iteration, 15–17%; a step shortened once in ten iterations left 3.5%.
+  This cloud machine's clock swings by 10%: five timings in turn gave 41.4 against 37.6 s
+  (medians) for a six-iteration inversion that counts 11% less. No card has run it.
+  (4) **Memory**: the gradient run is made inside the search, which holds its direction,
+  the trial and the bounds' flags (17 bytes an unknown) where the gradient run after a step
+  held the step (8), so the peak is 9 bytes an unknown higher, in the plan and exact
+  (`Plan::inversion_memory`, `counts_what_an_inversion_allocates`). `iterate` takes the
+  pairs out of the inversion for the search, so it adds their bytes by hand. A first trial
+  not taken is dropped before the next trial's run, model and gradient with it.
+  (5) **The planner follows** (`web/src/settings.rs`'s `estimate`): an iteration is a
+  gradient per shot, and a trial's forward run per shot in each stage's first. The times
+  its tests hold were measured with a forward run for every trial, and are held against
+  the count as it was (`eager = false`): a time measured from now on goes against
+  `estimate_time` itself. (6) A gradient run that fails as a first trial is left to the
+  forward run to speak for, so a refusal reads as it did. Truncated Newton's iterations
+  (`newton_iterate`) search with forward runs still, and leave `full_steps` alone.
 
 - **The FWI tab offers every misfit a run takes** (M7, after main's misfits against cycle
   skipping, 2026-12-18; the `web-app` skill, "FWI"). Main added `envelope`, `wasserstein`
@@ -1015,8 +1080,11 @@ doesn't show.
   `Option`**: left out, an inversion alone on the CPU rebuilds and one on a card or spread
   over workers replays (`InversionConfig::reconstructs`); `true` or `false` holds for every
   worker, and the worker protocol (version 3) sends the strategy with each gradient job.
-  (5) The Hessian's products and probes replay checkpoints whatever it says (their symmetry,
-  below), a GPU doesn't rebuild inside a surface, and a model that attenuates is refused by
+  (5) The Hessian's products replay checkpoints whatever it says (their symmetry, below); its
+  probes are gradient runs and go as the shots' do (`shots::gradient_here`; until 2026-12-22
+  a card's replayed whatever it said, so with `reconstruct = true` written and
+  `hessian_probes` its preconditioner wasn't the CPU's bits, and the plan held the card to a
+  replay's memory); a GPU doesn't rebuild inside a surface, and a model that attenuates is refused by
   the rebuild alone (a step back has no mechanisms' memory to undo; its gradients replay). The page's Plan tab
   still takes a GPU's gradients and inversions as replayed (`web/src/settings.rs`).
 
@@ -1942,9 +2010,10 @@ doesn't show.
   step's 4.4), and on Gullfaks's 3.8 M-node extrusion 3 h 52 min against 15 h 34 min (4.0
   times; 6.0 of the card's 8 GiB), with every iteration's model the CPU's bit for bit in
   both; fused multiply-adds were 1% slower and drifted to $3$–$7 \times 10^{-3}$ of a value
-  by iteration 30. So inversions on gauss go to the card. Each iteration's line-search trial is
-  a forward run that the gradient at the accepted model then repeats: 14% of an iteration
-  on the card, 18% on the CPU.
+  by iteration 30. So inversions on gauss go to the card. Each iteration's line-search trial
+  was then a forward run that the gradient at the accepted model repeated, 14% of an
+  iteration on the card and 18% on the CPU; since 2026-12-22 that trial is the gradient run
+  (the note "A search's first trial is the iteration's gradient run").
 - **2D runs** (`points = [nx, 1, nz]`; `Grid::is_2d`, `Grid::spans`, `cpml::layer_widths`;
   the log's "A 2D solver", 2026-11-27). Plane strain on the 3D code, not a second solver: the
   kernels skip the $y$-derivatives, so a 2D step is bit for bit the 3D step of a field
@@ -2364,7 +2433,7 @@ doesn't show.
   allowed (answers get pasted). It is no authentication: anything that isn't a browser and
   reaches the port does what it likes. A proxy serving the page over https would need its
   origin accepted besides, and authentication, before `--allow-host` is enough. **A run's
-  files and outputs come back as data** (fixed 2026-12-11, `Reply::Data`): bytes (a TOML
+  files and outputs come back as data** (fixed 2026-12-11, `Reply::data`): bytes (a TOML
   file as text), `Content-Security-Policy: sandbox`, `Content-Disposition: attachment`. A
   configuration may name a model file anything, and one named `.html` or `.svg` was served
   as a page of the server's own origin, where its script could do all the page does; the
@@ -2480,8 +2549,10 @@ doesn't show.
   its peak; when `gradient` gains an array, add it to both. `gradient` frees the replay before
   making the gradient, so the output never adds to the peak. An inversion
   (`Plan::inversion_memory`, `memory --invert`, checked by `invert`) adds every shot's
-  observed traces, three models, the sums over the shots, and per unknown $8(2m + 5)$ bytes
-  for L-BFGS memory $m$; `counts_what_an_inversion_allocates` compares it with
+  observed traces, three models, the sums over the shots, and per unknown $16m + 49$ bytes
+  for L-BFGS memory $m$ (40 until 2026-12-22: a search's direction, trial and bound flags
+  are now held through its first trial's gradient run);
+  `counts_what_an_inversion_allocates` compares it with
   `Inversion::memory_bytes`, measured the same way. Keep `Inversion::new` from holding a
   solver while it evaluates (it drops its set-up run).
 - **Stencil coefficients are optimised by default** (`[scheme] coefficients`, opt out with
