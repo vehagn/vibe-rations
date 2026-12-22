@@ -33,18 +33,24 @@
 //! - `_20_lbfgs`, `_2_lbfgs`: L-BFGS for 200 iterations against the disk at 20% and 2%;
 //! - `_psf`: the 3 × 3 blocks between Gaussian bumps (σ = 10 m) of vp, vs and ρ at the disk's
 //!   centre, its right and top edges and 250 m right of the centre: Gauss–Newton and full at
-//!   the start, Gauss–Newton at the truth (20%);
+//!   the start, Gauss–Newton at the truth (20%); and the same in (Ip, Is, ρ) and (λ, μ, ρ),
+//!   exact at every node (`point_spread`);
 //! - `_start`: the linearised posterior at the start: the prior smoothed over 80 m with
 //!   σ = 0.1, a randomised Nyström approximation of the whitened Gauss–Newton Hessian (at most
 //!   384 products, 768 for `edges`), error bars, correlations, degrees of freedom by parameter,
 //!   and the resolution R a of the 20% disk;
 //! - `_final`: the same at L-BFGS's model after 200 iterations (20%), with its actual error
-//!   against the error bars.
+//!   against the error bars;
+//! - `_20_lbfgs_n<η%>`, `_final_n<η%>`: `_20_lbfgs` and `_final` with Gaussian noise in the
+//!   observed data (`vibe_rations::noise`), white to 25 Hz, its rms η times each component's in
+//!   each shot: the noise the posterior's error bars assume. The history's first line has the
+//!   misfit at the truth, the noise's own, below which L-BFGS fits noise. Every level of a
+//!   draw is the same noise scaled; `NOISE_DRAW=<n>` draws another.
 //!
 //! The data's weight in the posterior is c = N/η², N = 2BT per receiver with the survey's own
-//! record length T (`hessian_posterior`'s text has why). A noise level is each component's
-//! rms; with a free surface the surface waves, and under water the waves along the seabed, hold
-//! most of it, so the same η is more noise against what the disk scatters than in `top`.
+//! record length T (`hessian_posterior`'s text has why). A noise level is relative to each
+//! component's rms, all of the data: where a free surface or the water adds waves the disk
+//! doesn't scatter, the same η is more noise against what it does.
 //!
 //! Each case writes `out/surveys/<case>/` (`<case>/` under `VIBE_RATIONS_REPORT_RAW` where
 //! that is set), named as transmission's. `DISK_QUICK=1` shrinks a case to two shots a line,
@@ -63,7 +69,9 @@ use vibe_rations::config::{Config, Parameter};
 use vibe_rations::inversion::{Compute, Curvature, Inversion, Observed, shared_operator};
 use vibe_rations::maths;
 use vibe_rations::model::Model;
+use vibe_rations::noise::Noise;
 use vibe_rations::npy;
+use vibe_rations::parametrisation::Family;
 use vibe_rations::simulation::Simulation;
 
 // transmission.rs loads the same file, privately; a second copy is the price of leaving that
@@ -392,6 +400,9 @@ struct Setup {
     inversion: Inversion,
     start: Model,
     truth: Model,
+    /// With noise in the data, the misfit at the truth: the noise's own, below which a model
+    /// fits the noise.
+    truth_misfit: Option<f64>,
 }
 
 impl Setup {
@@ -400,10 +411,22 @@ impl Setup {
     }
 }
 
+/// The noise's seed: the survey's, and `NOISE_DRAW` (1 if not set) for another draw. Every
+/// level of a draw has the same noise, scaled.
+fn noise_seed(survey: Survey) -> u64 {
+    let draw: u64 = std::env::var("NOISE_DRAW")
+        .ok()
+        .and_then(|d| d.parse().ok())
+        .unwrap_or(1);
+    survey.seed().wrapping_add(draw << 32)
+}
+
 /// As the disk study sets an inversion up: the operator shared between the start and the
 /// truth, the observed traces from the truth, the free nodes inside `FREE_RADIUS`; the runs
-/// where `POSTERIOR_DEVICE` says.
-fn setup(survey: Survey, contrast: f64) -> Setup {
+/// where `POSTERIOR_DEVICE` says. With `noise`, Gaussian noise in the data's band whose rms
+/// is that fraction of each component's in each shot ([`Noise`]), which the posterior's
+/// error bars assume.
+fn setup(survey: Survey, contrast: f64, noise: Option<f64>) -> Setup {
     let base = Path::new(".");
     let mut start_cfg = Config::from_toml(&config(survey, None)).unwrap();
     let mut truth_cfg = Config::from_toml(&config(survey, Some(contrast))).unwrap();
@@ -422,10 +445,36 @@ fn setup(survey: Survey, contrast: f64) -> Setup {
                 Simulation::with_model(&start_cfg.shot(s).unwrap(), truth.clone()).unwrap();
             sim.run(None, false).unwrap();
             sim.finish();
-            sim.receivers.traces.into()
+            let mut traces = sim.receivers.traces;
+            if let Some(level) = noise {
+                Noise {
+                    level,
+                    band: Some(BAND),
+                    seed: noise_seed(survey),
+                }
+                .add(
+                    s,
+                    &mut traces,
+                    sim.receivers.samples,
+                    sim.info.sample_interval,
+                )
+                .unwrap();
+            }
+            traces.into()
         })
         .collect();
     let settings = start_cfg.inversion.clone().unwrap();
+    let truth_misfit = noise.map(|_| {
+        Inversion::new(
+            &start_cfg,
+            truth.clone(),
+            observed.clone(),
+            &settings,
+            compute(),
+        )
+        .unwrap()
+        .misfit()
+    });
     let mut inversion =
         Inversion::new(&start_cfg, start.clone(), observed, &settings, compute()).unwrap();
     let s = start.clone();
@@ -433,7 +482,8 @@ fn setup(survey: Survey, contrast: f64) -> Setup {
         .hold(|n| distance(survey, &s, n) <= FREE_RADIUS)
         .unwrap();
     println!(
-        "{survey:?}: {} shots, {} receivers, Δt {:.4e} s, {} unknowns, misfit {:.6e}",
+        "{survey:?}: {} shots, {} receivers, Δt {:.4e} s, {} unknowns, misfit {:.6e}, \
+         at the truth {truth_misfit:?}",
         inversion.shots().len(),
         survey.receiver_count(),
         op.dt,
@@ -445,6 +495,7 @@ fn setup(survey: Survey, contrast: f64) -> Setup {
         inversion,
         start,
         truth,
+        truth_misfit,
     }
 }
 
@@ -514,11 +565,13 @@ fn keep(i: usize) -> bool {
     matches!(i, 0..=3 | 5 | 8 | 12 | 20 | 30 | 50 | 75 | 100 | 150 | 200)
 }
 
-/// L-BFGS for 200 iterations, as the disk study's `_lbfgs` cases, with the same history.
-fn invert(case: &str, survey: Survey, contrast: f64) {
+/// L-BFGS for 200 iterations, as the disk study's `_lbfgs` cases, with the same history; with
+/// `noise`, of data with that much noise ([`setup`]), the history's first line saying the
+/// misfit at the truth.
+fn invert(case: &str, survey: Survey, contrast: f64, noise: Option<f64>) {
     let dir = out_dir(case);
     let clock = Instant::now();
-    let mut s = setup(survey, contrast);
+    let mut s = setup(survey, contrast, noise);
     let shots = s.inversion.shots().len();
     let a = unknowns_of(&s, &s.truth);
     let mut log = File::create(dir.join("history.jsonl")).unwrap();
@@ -544,7 +597,12 @@ fn invert(case: &str, survey: Survey, contrast: f64) {
             clock.elapsed().as_secs_f64()
         );
     };
-    record(&s, 0, json!({}), forward, gradient);
+    let start = match noise {
+        Some(level) => json!({"noise": level, "noise_seed": noise_seed(survey),
+                              "truth_misfit": s.truth_misfit}),
+        None => json!({}),
+    };
+    record(&s, 0, start, forward, gradient);
     s.inversion
         .model()
         .write(&mkdir(&dir.join("model-0")))
@@ -594,12 +652,26 @@ fn bump(s: &Setup, p: Parameter, x: f64, z: f64) -> Vec<f64> {
     v
 }
 
+/// A node's vp, vs and ρ.
+fn medium(model: &Model, n: usize) -> [f64; 3] {
+    [model.vp[n] as f64, model.vs[n] as f64, model.rho[n] as f64]
+}
+
 /// The Hessian's columns for each parameter's bump at four points, and the 3 × 3 blocks they
-/// span, as the disk study's `_psf`.
+/// span, as the disk study's `_psf`; and the same in impedances (Ip, Is, ρ) and the Lamé
+/// parameters (λ, μ, ρ), as relative changes from the start.
+///
+/// A family's bump b_k (the same Gaussian, of q_k/q_k⁰ - 1) is the change u_k = J b_k of the
+/// inversion's unknowns, J = dx/dy the change of variables at each node
+/// ([`Family::relative_jacobian`]); its column is Jᵀ H u_k node by node, and for the full
+/// Hessian also Σ_i g_i ∂²x_i/∂y_j∂y_k b_k, g the misfit's gradient in the unknowns, which
+/// Gauss–Newton's hasn't. So each family's block is exact at every node, the truth's disk
+/// included, where J differs from the background's. In (vp, vs, ρ) J is the identity and the
+/// products are those transmission's `_psf` takes, bit for bit.
 fn point_spread(case: &str, survey: Survey) {
     let dir = out_dir(case);
     let clock = Instant::now();
-    let s = setup(survey, CONTRAST);
+    let s = setup(survey, CONTRAST, None);
     let (cx, cz) = survey.centre();
     let points = [
         ("centre", cx, cz),
@@ -608,7 +680,10 @@ fn point_spread(case: &str, survey: Survey) {
         ("outside", cx + 250.0, cz),
     ];
     let points = if quick() { &points[..1] } else { &points[..] };
+    let free = nodes(&s);
+    let nn = free.len();
     let mut blocks = serde_json::Map::new();
+    let mut families = serde_json::Map::new();
     let at = [("start", &s.start), ("truth", &s.truth)];
     for (model_name, model) in at {
         let kinds: &[Curvature] = if model_name == "start" {
@@ -616,39 +691,123 @@ fn point_spread(case: &str, survey: Survey) {
         } else {
             &[Curvature::GaussNewton]
         };
+        // Each family's change of variables at each free node, in this model.
+        let jacobians: Vec<Vec<[[f64; 3]; 3]>> = Family::ALL
+            .iter()
+            .map(|f| {
+                free.iter()
+                    .map(|&n| f.relative_jacobian(medium(&s.start, n), medium(model, n)))
+                    .collect()
+            })
+            .collect();
         for &kind in kinds {
             let kind_name = match kind {
                 Curvature::GaussNewton => "gn",
                 Curvature::Full => "full",
             };
+            // The full Hessian's term from the change of variables' curvature needs the
+            // gradient.
+            let gradient = matches!(kind, Curvature::Full)
+                .then(|| s.inversion.evaluate(model).unwrap().gradient);
             for &(point, x, z) in points {
-                let bumps: Vec<Vec<f64>> = PARAMETERS.iter().map(|&p| bump(&s, p, x, z)).collect();
-                let columns: Vec<Vec<f64>> = on_products(|| {
-                    bumps
-                        .par_iter()
-                        .map(|b| {
-                            match kind {
-                                Curvature::GaussNewton => {
-                                    s.inversion.gauss_newton_product(model, b)
+                let shape = bump(&s, Parameter::Vp, x, z)[..nn].to_vec();
+                for (family, jacobian) in Family::ALL.iter().zip(&jacobians) {
+                    let changes: Vec<Vec<f64>> = (0..3)
+                        .map(|k| {
+                            let mut u = vec![0.0; 3 * nn];
+                            for (i, (b, j)) in shape.iter().zip(jacobian).enumerate() {
+                                if *b != 0.0 {
+                                    for p in 0..3 {
+                                        u[p * nn + i] = j[p][k] * b;
+                                    }
                                 }
-                                Curvature::Full => s.inversion.hessian_product(model, b),
                             }
-                            .unwrap()
+                            u
                         })
-                        .collect()
-                });
-                let mut block = [[0.0; 3]; 3];
-                for (a, p) in PARAMETERS.iter().enumerate() {
-                    for b in 0..3 {
-                        block[a][b] = dot(&bumps[b], &columns[a]);
+                        .collect();
+                    let products: Vec<Vec<f64>> = on_products(|| {
+                        changes
+                            .par_iter()
+                            .map(|u| {
+                                match kind {
+                                    Curvature::GaussNewton => {
+                                        s.inversion.gauss_newton_product(model, u)
+                                    }
+                                    Curvature::Full => s.inversion.hessian_product(model, u),
+                                }
+                                .unwrap()
+                            })
+                            .collect()
+                    });
+                    let mut block = [[0.0; 3]; 3];
+                    for (k, product) in products.iter().enumerate() {
+                        let mut column = vec![0.0; 3 * nn];
+                        for (i, j) in jacobian.iter().enumerate() {
+                            for q in 0..3 {
+                                column[q * nn + i] = if *family == Family::Velocities {
+                                    product[q * nn + i]
+                                } else {
+                                    (0..3).map(|p| j[p][q] * product[p * nn + i]).sum()
+                                };
+                            }
+                        }
+                        if let Some(g) = gradient.as_ref().filter(|_| *family != Family::Velocities)
+                        {
+                            for (i, &n) in free.iter().enumerate() {
+                                if shape[i] == 0.0 {
+                                    continue;
+                                }
+                                let c = family
+                                    .relative_curvature(medium(&s.start, n), medium(model, n));
+                                for q in 0..3 {
+                                    let term: f64 =
+                                        (0..3).map(|p| g[p * nn + i] * c[p][q][k]).sum();
+                                    column[q * nn + i] += term * shape[i];
+                                }
+                            }
+                        }
+                        for q in 0..3 {
+                            block[k][q] = dot(&shape, &column[q * nn..(q + 1) * nn]);
+                        }
+                        let parameter = family.parameters()[k];
+                        let name = match family {
+                            Family::Velocities => {
+                                format!("{model_name}-{kind_name}-{point}-{parameter}.npy")
+                            }
+                            _ => format!(
+                                "{}-{model_name}-{kind_name}-{point}-{parameter}.npy",
+                                family.name()
+                            ),
+                        };
+                        let values: Vec<f32> = column.iter().map(|&v| v as f32).collect();
+                        npy::write(&dir.join(name), &[values.len()], &values).unwrap();
                     }
-                    let name = format!("{model_name}-{kind_name}-{point}-{}.npy", p.name());
-                    let values: Vec<f32> = columns[a].iter().map(|&v| v as f32).collect();
-                    npy::write(&dir.join(name), &[values.len()], &values).unwrap();
+                    let key = format!("{model_name}-{kind_name}-{point}");
+                    let coupling =
+                        |a: usize, b: usize| block[a][b] / (block[a][a] * block[b][b]).abs().sqrt();
+                    println!(
+                        "{} {key}: {}-ρ {:+.3}, {}-ρ {:+.3}, {}-{} {:+.3} ({:.0} s)",
+                        family.name(),
+                        family.parameters()[0],
+                        coupling(0, 2),
+                        family.parameters()[1],
+                        coupling(1, 2),
+                        family.parameters()[0],
+                        family.parameters()[1],
+                        coupling(0, 1),
+                        clock.elapsed().as_secs_f64()
+                    );
+                    if *family == Family::Velocities {
+                        blocks.insert(key, json!(block));
+                    } else {
+                        families
+                            .entry(family.name())
+                            .or_insert_with(|| json!({}))
+                            .as_object_mut()
+                            .unwrap()
+                            .insert(key, json!(block));
+                    }
                 }
-                let key = format!("{model_name}-{kind_name}-{point}");
-                println!("{key}: {block:?} ({:.0} s)", clock.elapsed().as_secs_f64());
-                blocks.insert(key, json!(block));
             }
         }
     }
@@ -660,7 +819,8 @@ fn point_spread(case: &str, survey: Survey) {
             layout.push(json!([p.name(), n % g.n[0], n / g.n[0]]));
         }
     }
-    let out = json!({"blocks": blocks, "unknowns": layout, "grid": [g.n[0], g.n[2]]});
+    let out = json!({"blocks": blocks, "families": families, "unknowns": layout,
+                     "grid": [g.n[0], g.n[2]]});
     fs::write(dir.join("blocks.json"), out.to_string()).unwrap();
 }
 
@@ -685,14 +845,20 @@ fn percent(eta: f64) -> String {
 }
 
 /// `hessian_posterior`'s `posterior` for the disk truth, at the start or after 200 iterations
-/// of L-BFGS.
-fn posterior(case: &str, survey: Survey, at_final: bool) {
+/// of L-BFGS; with `noise`, of data with that much noise, so that the actual error can be set
+/// beside the error bars at that level.
+fn posterior(case: &str, survey: Survey, at_final: bool, noise: Option<f64>) {
     let dir = out_dir(case);
     let clock = Instant::now();
     let sigma = PRIOR_STD;
-    let mut s = setup(survey, CONTRAST);
+    let mut s = setup(survey, CONTRAST, noise);
     let a = unknowns_of(&s, &s.truth);
     let mut out = serde_json::Map::new();
+    if let Some(level) = noise {
+        out.insert("noise".into(), json!(level));
+        out.insert("noise_seed".into(), json!(noise_seed(survey)));
+        out.insert("truth_misfit".into(), json!(s.truth_misfit));
+    }
     if at_final {
         let iterations = if quick() { 2 } else { 200 };
         for i in 1..=iterations {
@@ -1007,52 +1173,66 @@ fn ring(case: &str, survey: Survey, seconds: f64) {
 }
 
 macro_rules! cases {
-    ($($name:ident: $survey:ident, $kind:tt;)*) => {$(
+    ($($name:ident: $survey:ident, $kind:tt, $noise:expr;)*) => {$(
         #[test]
         #[ignore]
         fn $name() {
-            cases!(@run $name, $survey, $kind);
+            cases!(@run $name, $survey, $kind, $noise);
         }
     )*};
-    (@run $name:ident, $survey:ident, lbfgs20) => {
-        invert(stringify!($name), Survey::$survey, 0.2)
+    (@run $name:ident, $survey:ident, lbfgs20, $noise:expr) => {
+        invert(stringify!($name), Survey::$survey, 0.2, $noise)
     };
-    (@run $name:ident, $survey:ident, lbfgs2) => {
-        invert(stringify!($name), Survey::$survey, 0.02)
+    (@run $name:ident, $survey:ident, lbfgs2, $noise:expr) => {
+        invert(stringify!($name), Survey::$survey, 0.02, $noise)
     };
-    (@run $name:ident, $survey:ident, psf) => {
+    (@run $name:ident, $survey:ident, psf, $noise:expr) => {
         point_spread(stringify!($name), Survey::$survey)
     };
-    (@run $name:ident, $survey:ident, start) => {
-        posterior(stringify!($name), Survey::$survey, false)
+    (@run $name:ident, $survey:ident, start, $noise:expr) => {
+        posterior(stringify!($name), Survey::$survey, false, $noise)
     };
-    (@run $name:ident, $survey:ident, last) => {
-        posterior(stringify!($name), Survey::$survey, true)
+    (@run $name:ident, $survey:ident, last, $noise:expr) => {
+        posterior(stringify!($name), Survey::$survey, true, $noise)
     };
-    (@run $name:ident, $survey:ident, ring) => {
+    (@run $name:ident, $survey:ident, ring, $noise:expr) => {
         ring(stringify!($name), Survey::$survey, 6.0)
     };
 }
 
 cases! {
-    surface_20_lbfgs: Surface, lbfgs20;
-    surface_2_lbfgs: Surface, lbfgs2;
-    surface_psf: Surface, psf;
-    surface_start: Surface, start;
-    surface_final: Surface, last;
-    surface_ring: Surface, ring;
-    seabed_20_lbfgs: Seabed, lbfgs20;
-    seabed_2_lbfgs: Seabed, lbfgs2;
-    seabed_psf: Seabed, psf;
-    seabed_start: Seabed, start;
-    seabed_final: Seabed, last;
-    seabed_ring: Seabed, ring;
-    top_20_lbfgs: Top, lbfgs20;
-    top_psf: Top, psf;
-    top_start: Top, start;
-    edges_psf: Edges, psf;
-    vsp_psf: Vsp, psf;
-    crosswell_psf: Crosswell, psf;
+    surface_20_lbfgs: Surface, lbfgs20, None;
+    surface_2_lbfgs: Surface, lbfgs2, None;
+    surface_psf: Surface, psf, None;
+    surface_start: Surface, start, None;
+    surface_final: Surface, last, None;
+    surface_ring: Surface, ring, None;
+    seabed_20_lbfgs: Seabed, lbfgs20, None;
+    seabed_2_lbfgs: Seabed, lbfgs2, None;
+    seabed_psf: Seabed, psf, None;
+    seabed_start: Seabed, start, None;
+    seabed_final: Seabed, last, None;
+    seabed_ring: Seabed, ring, None;
+    top_20_lbfgs: Top, lbfgs20, None;
+    top_psf: Top, psf, None;
+    top_start: Top, start, None;
+    edges_psf: Edges, psf, None;
+    vsp_psf: Vsp, psf, None;
+    crosswell_psf: Crosswell, psf, None;
+    // With noise: L-BFGS on noisy data, and the posterior at its model with the actual error
+    // against the error bars.
+    edges_20_lbfgs_n3: Edges, lbfgs20, Some(0.03);
+    edges_20_lbfgs_n10: Edges, lbfgs20, Some(0.1);
+    edges_20_lbfgs_n30: Edges, lbfgs20, Some(0.3);
+    edges_final_n10: Edges, last, Some(0.1);
+    top_20_lbfgs_n3: Top, lbfgs20, Some(0.03);
+    top_20_lbfgs_n10: Top, lbfgs20, Some(0.1);
+    top_20_lbfgs_n30: Top, lbfgs20, Some(0.3);
+    top_final_n10: Top, last, Some(0.1);
+    surface_20_lbfgs_n10: Surface, lbfgs20, Some(0.1);
+    surface_final_n10: Surface, last, Some(0.1);
+    seabed_20_lbfgs_n10: Seabed, lbfgs20, Some(0.1);
+    seabed_final_n10: Seabed, last, Some(0.1);
 }
 
 /// The configurations of the surveys transmission's has are its own, to the character, so
