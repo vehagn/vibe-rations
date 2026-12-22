@@ -9377,6 +9377,23 @@ and −36% in $\mu$, so its relative unknowns have ten times as far to go in $\l
 $v_p$ never turns towards the truth (cosine −0.04). A disk that changes $\lambda$ and $\mu$ by
 20% would test it.
 
+*L-BFGS under a free surface and under water* (`surface_20_lbfgs`, `seabed_20_lbfgs`, the
+velocities, 200 iterations on two cloud cores each, 46 and 60 minutes), scored as above:
+
+| Survey | misfit | $v_p$ error | $v_s$ error | $\rho$ cross-talk | $v_p$ cosine | $v_s$ cosine |
+|---|---|---|---|---|---|---|
+| top | $1.5 \times 10^{-3}$ | 0.680 | 0.715 | 0.473 | 0.74 | 0.70 |
+| top under a free surface | $1.2 \times 10^{-3}$ | 0.640 | 0.640 | 0.341 | 0.77 | 0.77 |
+| seabed | $1.1 \times 10^{-3}$ | 0.587 | 0.694 | 0.412 | 0.81 | 0.72 |
+
+Both do better than the top survey with every side absorbing. The free surface takes a
+quarter off density's cross-talk (0.34 against 0.47), though at the start its coupling is
+the top's (0.849 against 0.843). So the coupling at the centre at the start doesn't predict
+the cross-talk by itself; why the surface helps isn't traced. Under water $v_p$ comes
+closest (0.587), though its coupling with density is largest there (0.41), most likely as
+explosions in water send only P waves down, which convert at the seabed. The cross-talk
+there (0.41) sits between the other two.
+
 **Decision.** The coupling is the survey's in a given parametrisation, and the
 parametrisation that removes it is the survey's too: report a coupling with the
 parametrisation it is in, and compare surveys in all three. The inversion takes the impedances
@@ -9387,12 +9404,13 @@ better for it. Judge a parametrisation by the speeds and density it recovers, no
 cross-talk alone. Still to run, on gauss and noether once the pod's
 Claude Code is signed in again: the other surveys' family blocks (`edges_psf`, `vsp_psf`,
 `crosswell_psf`; the well surveys' about 20 minutes each on a card, every side three and a
-half hours), L-BFGS and the posteriors on the free-surface and seabed surveys, the inversions in each
+half hours), the posteriors on the free-surface and seabed surveys, the inversions in each
 parametrisation on the other surveys, the noisy runs (`_n3`, `_n10`, `_n30`) and LOH.1 under water.
 
 **Reproduce:** `just surveys top_psf`, `surface_psf`, `seabed_psf` (blocks in
 `out/surveys/<case>/blocks.json`, each family's under `families`); `just surveys top_20_lbfgs_impedances` and
-`top_20_lbfgs_lame` (`history.jsonl` and models beside it); `just surveys surface_ring` and `seabed_ring`, `just loh1-seabed
+`top_20_lbfgs_lame`, `surface_20_lbfgs` and `seabed_20_lbfgs` (`history.jsonl` and models
+beside it); `just surveys surface_ring` and `seabed_ring`, `just loh1-seabed
 deep_ring` and `shallow_ring` (`RING_SECONDS=80` for the long one); the absorbing surveys'
 conversions from the report's `blocks.csv` by $C^T B C$ at the start.
 
