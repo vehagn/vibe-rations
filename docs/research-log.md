@@ -9231,6 +9231,548 @@ records `hessian_block_with_q` and `hessian_block_for_q`), and `cargo test --rel
 cuda::tests::the_hessian_between_nodes` (the kernels on the host; with PoCL,
 `OCL_ICD_VENDORS=<dir> VIBE_RATIONS_OPENCL_REQUIRED=1 … an_opencl_device_makes_the_solvers_hessian_between_nodes`).
 
+## 2026-12-22 — The line search's first trial as the gradient run
+
+**Question.** An iteration of an inversion is a line search and the gradient where it ends.
+Each trial of the search is a forward run per shot, and the gradient run at the step taken
+steps those forward runs again before it goes back. "Inversions on a GPU" (2026-11-28) left
+the lead: made as a gradient run at once, a first trial that is taken needs no second forward
+pass, 14% of an iteration on the card there and 18% on the CPU, at the same bits. A first
+trial that isn't taken then costs a gradient run where a forward run would have done. When
+is the first trial taken, and what does the change save?
+
+**Method.** `Inversion::iterate` can make a search's first trial as the gradient run and
+keep its model, gradient and illumination: if the search ends at that trial they are the
+iteration's, else they are dropped before the next trial's forward run. A gradient run's
+misfit is its forward run's (`Misfit::value` is the first half of `evaluate`), so nothing
+else changes. Counted on 28 inversions from the command line, of four small surveys: a
+sphere to find in 3D (40 × 36 × 30 nodes, two shots), the same in 2D, and each with $Q$;
+rebuilt and replayed, with the plain loops, spread over a worker process, with each of the
+six misfits, two stages with mutes, Hessian probes, steepest descent with one pair, and the
+quality factors as unknowns, nine of them for 5 to 12 iterations. Each was run by main's
+build and by the new one, their files compared byte for byte and their `inversion.json`
+iteration by iteration. The work is its `forward_runs`: the runs counted as they happen, a
+gradient as 4.75 forward runs replayed and 5.51 rebuilt (`speed::gradient_runs`).
+
+**Results.** By the step a search tries first (the trial counts are the same in both
+builds):
+
+| the step tried first | searches | took the first trial |
+|---|---|---|
+| a stage's first, the gradient scaled to `initial_step` | 31 | 8 |
+| one scaled by L-BFGS's pairs | 68 | 66 |
+| of those, the one after a stage's shortened first step | 16 | 16 |
+
+These are not 99 independent searches: the two scaled steps that were shortened are one 2D
+inversion's sixth iteration, run alone and with a worker. With a gradient at $g$ forward
+runs, a first trial made as the gradient run saves one forward run where it is taken and
+costs $g - 1$ more where it isn't, so it pays where more than $1 - 1/g$ of first trials are
+taken: 79% replayed, 82% rebuilt or on a card. A stage's first step is far under that, a
+scaled step far over. So the rule: a guess is tried with a forward run, as before, and a
+step the pairs scaled with the gradient run, unless the last such step was shortened, and
+then with a forward run until one is taken whole again. With it 66 first trials were
+gradient runs, 64 of them taken. Every model file is main's byte for byte, and every
+iteration's misfit, step, trial count and largest change the same. The work in forward runs:
+
+| inversions | main | now | |
+|---|---|---|---|
+| all 28 | 1625.0 | 1513.5 | −6.9% |
+| 3D, 6 iterations, rebuilt | 91.14 | 81.14 | −11.0% |
+| 3D, 5 iterations, replayed | 69.00 | 61.00 | −11.6% |
+| 2D with $Q$, 8 iterations, every first trial taken | 101.50 | 87.50 | −13.8% |
+| 2D, three stages of 4 iterations | 199.30 | 181.30 | −9.0% |
+| 2D, 10 iterations, the sixth's step shortened | 143.22 | 138.24 | −3.5% |
+| 3D, 2 iterations | 39.06 | 37.06 | −5.1% |
+| one iteration, or two stages of one | | | 0 |
+
+With every scaled step taken whole the saving tends to $1/(1 + g)$ of an iteration: 17.4%
+replayed, 15.4% rebuilt, 15.3% on a card. The 2D inversion of 10 iterations shows the other
+side: seven rounds of forward runs saved, and one gradient run's way back spent on the step
+that was shortened, which takes back 4.5 of them.
+
+On the clock (four cloud cores, the six-iteration 3D inversion five times by each build in
+turn) its runs took 41.2–45.3 s with main's build (median 41.4) and 35.2–39.1 s with the
+rule (median 37.6): 9% less by the medians and 15% by the quickest, round the 11% counted.
+A build with the update loops' one pass per derivative and without the rule took 41.5–45.2
+s, so on a grid this small the gain is the search's alone.
+
+A rule written first, the gradient run only after a search that took its first trial, saved
+16 rounds of forward runs fewer on the same inversions (1545.5 forward runs in all): it
+held back after each stage's shortened first step, the table's last row.
+
+The gradient run is now made inside the search, which holds its direction, the trial and
+which unknowns a bound holds, 17 bytes an unknown, where the gradient run after a step held
+the step alone, 8. So an inversion's memory peaks 9 bytes an unknown higher, 220 kB of
+69.5 MB on the 3D survey, which the plan counts, exactly.
+
+**Decision.** In, as that rule, with no setting: the results are the same bits, and a
+search that would lose by it stops trying after one loss. A truncated Newton iteration
+(`newton_iterate`) still searches with forward runs: its steps weren't counted. The planner
+(`web/src/settings.rs`) now counts an iteration as a gradient per shot, with one trial's
+forward run per shot where the step is a guess, which the plan counts (`guessed_steps`: each
+stage's first, and every iteration with `memory = 0`); the times its tests hold (40 minutes
+in the dev container, 5631 s, 622.8 s and 491.4 s on a GTX 1080, 10.96–11.01 s for the
+sphere inversion) were measured with a forward run for every trial and are held against the
+count as it was. Not measured: a card. By the count the 30 iterations on Marmousi2's central
+part (2026-11-28: 1 h 34 min on gauss's GTX 1080, every first trial taken) would do 13–16%
+less work.
+
+**What the studies' own counts of work now mean.** Three studies count L-BFGS's work
+themselves, a forward run a shot for each trial and a gradient run a shot for each
+iteration, which is what an iteration was: `studies/hessian_disk.rs`,
+`studies/hessian_study/disk_probe.rs` and `studies/hessian_study/transmission.rs`. Their
+iterations are `Inversion::iterate`'s, so each first trial taken as the gradient run is now
+counted as a forward run that is no longer made. What they write is what they wrote, since
+the trial counts, misfits and models are the same, and a budget of work ends on the same
+iteration. Where L-BFGS is set against Newton's steps at the same work ("What the Hessian
+adds: a disk seen from every side or from the top", 2026-12-01, and "Newton's steps after
+L-BFGS's on the disk", 2026-12-11) the count now errs against L-BFGS, by up to
+$1/(1 + g)$ of its work, and L-BFGS came out ahead in both; the transmission study's
+surveys are all inverted by L-BFGS and counted alike. The files are left as they are: the
+report's disk experiments depend on them, days of runs, for a count that moves no
+conclusion. A study written from now on should take the inversion's own count
+(`Inversion::speed`'s `forward_runs`).
+
+**Reproduce.** `cargo test --release --lib inversion::tests::a_first_trial_as_the_gradient_run`
+(three inversions over seven iterations: the same bits, and each one's runs as counted);
+`--lib memory::tests::counts_what_an_inversion_allocates`; and `vibe-rations invert` on any
+configuration with a few iterations, whose `inversion.json` has each iteration's `trials`
+and the runs' `forward_runs`.
+
+## 2026-12-22 — A row's derivative in one pass
+
+**Question.** A derivative along a row adds the stencil's $L$ pairs of values, each times its
+coefficient. `Stencil::forward` and `backward` did it a term at a time: a pass over the row
+for the nearest pair, then one for each pair outwards, each reading the scratch row's sum and
+writing it back. Each half of a step takes nine such derivatives a node. Would one pass,
+with a value's sum kept in a register until all its terms are in, be faster at the same
+bits?
+
+**Method.** `fd::weighted_differences::<A, L>` is that pass, compiled for each half-length
+$L$ from 1 to 8 (the stencil dispatches on its own), so the terms unroll and the loop over
+the row vectorises as it did. A value's terms are added in the order they were: the nearest
+pair's product first, then each pair outwards added to the sum, the product rounded and then
+the sum, or fused into it, as the loops' arithmetic says (`simd::Arithmetic`). A unit test
+holds the one pass against a pass a term at orders 2 to 16, with Taylor and optimised
+coefficients, three strides and both arithmetics, on rough values, so that a sum taken in
+another order would round differently. The kernels a GPU runs already added the terms a node
+at a time in that order, so they are untouched.
+
+Speeds were measured on four cloud cores (a Xeon at 2.3 GHz with AVX2), a machine shared
+with others, whose speed swings by 20–30% from one half minute to the next. So the builds
+were stepped in turn inside one process. A small program depends on two checkouts of the
+library under two names (main's and the new one's, their package versions made to differ so
+that one lock file holds both), sets up `examples/layered.toml` (129 × 129 × 81 nodes) at
+the order asked for in each, steps both until no subnormal value is left on the grid (300
+steps; the next entry says why that matters), and then steps them in turn, five steps of
+each (`Solver::step_velocity_with` and `step_stress_with`, timed apart), for 30 to 60
+rounds. A round's batches lie within a second of each other, so the machine's swings fall on
+both, and the measure is the median over the rounds of the new build's time over main's in
+the same round. A third build was stepped in the same rounds, as a check of the measure: the
+branch's head nineteen commits on, with the next entry's option, whose loops are the same.
+
+**Results.** The new loops' time for a step over main's (the two halves of a step alike to
+within 0.02, except at order 4, whose velocity half takes 5–6% less and stress half 2%):
+
+| order | 4 | 8 | 12 | 16 |
+|---|---|---|---|---|
+| four threads | 0.96 | 0.93 | 0.91 | 0.95 |
+| one thread | 0.97 | 0.93 | 0.89 | 0.97 |
+
+So a step takes 7% less time at the default's order 8, 3–4% less at order 4, 9–11% less at
+order 12 and 3–5% less at order 16, on one thread and on four alike. (Measured again with
+ten times the rounds, two entries down: about 5% at order 8, 3–7% by the run.) The two
+builds of the new loops came out within 0.01 of each other in all eight cases, which is the
+measure's own scatter. Why order 12 gains most and order 16 least wasn't looked into here;
+why order 16 gains least is found two entries down.
+
+**The commit's message says more, and is wrong.** It has order 8 at 7% on four threads and
+23–25% on one, and the other orders at 10–40% (2a5b756). Those figures came from whole
+programs run one after the other, each taking the quickest of several batches of its own
+steps, and on this machine two such runs of one build differ by more than the effect: main's
+own one-thread speed at order 4 came out at 36.9 and at 47.3 Mcell/s five minutes apart, the
+new loops' at 27.5 and 38.9, which read alone would have the new loops a fifth slower.
+Stepped in turn, one thread gains what four do. **To compare two builds on a shared
+machine, step both inside one process, a few steps of each in turn.**
+
+Every output file is main's: 148 runs, gradients and inversions from the command line, with
+and without a free surface, water, $Q$, in 2D, at orders 2 to 16, rebuilt and replayed, write
+the same 1,436 files byte for byte, and the 56 physics tests print main's misfits to the
+last digit.
+
+**Decision.** In: the same bits, less work a value, and 3–11% less time a step. Not measured
+on gauss, noether or the Mac: the loop is the same source for every instruction set, so the
+Mac's NEON copy and the browser's SIMD128 one are compiled from it too.
+
+**Reproduce.** `cargo test --release --lib fd::tests::a_row_in_one_pass` for the bits. For
+the speed, a crate outside the repository, since it needs two checkouts: in its `Cargo.toml`
+`vr_base = { package = "vibe-rations", path = "<main's checkout>", default-features = false }`
+and `vr_head = { …, path = "<the new one>" }` (give one checkout another `version`), rayon,
+and the repository's release profile (`lto = "thin"`, `codegen-units = 1`); in its `main.rs`
+a `Simulation` of each from the same configuration, stepped as described above.
+
+## 2026-12-22 — Subnormal numbers ahead of the first arrivals
+
+**Question.** Timing the loops for the entry above, a whole run came out far slower than its
+steps once the wave has filled the grid: `examples/explosion.toml`'s 534 steps go at 67–83
+Mcell/s by its `run.json`, on a machine that steps `examples/layered.toml` at 90–115 once
+its wave has filled the grid. Where does the start of a run lose the time, and can it be
+had back?
+
+**Method.** Four measurements, all on four cloud cores (a Xeon at 2.3 GHz).
+
+1. *Counting.* A throwaway test stepped `examples/layered.toml` and counted, after every
+   step, the values of the nine fields that are subnormal (`f32::is_subnormal`: nonzero and
+   below $1.18 \times 10^{-38}$, the smallest number with full precision), and timed the
+   steps 25 at a time.
+2. *What one costs.* A C loop, `a[i] = b[i]*c + d[i]*e` over 4,096 values, timed with
+   ordinary operands and with operands of $10^{-39}$, compiled with and without AVX2.
+3. *Flushing.* An x86-64 CPU's control register (MXCSR) has two flags for this:
+   flush-to-zero, which writes zero where a result would be subnormal, and
+   denormals-are-zero, which reads a subnormal operand as zero. First they were set from
+   outside, by a three-line library preloaded into the unchanged program
+   (`LD_PRELOAD`: its constructor sets them on the main thread, and Linux starts a thread
+   with its parent's), then by the option below, which writes the same files. Runs with and
+   without were made in turn, since the machine's speed drifts.
+4. *How far apart.* The traces of the same run with subnormal numbers kept and flushed.
+
+**Results.** *Where they are.* A source's field reaches a node long before its wave does:
+at order 8 each step carries a value's influence seven nodes further along each axis (two
+half steps of three and a half), weighted by the stencil's outermost coefficients, so ahead
+of the wavefront lies a precursor that falls by orders of magnitude from each node to the
+next, through the subnormal numbers and on to zero. In the layered example (1,666 steps):
+
+| after step | 4 | 12 | 27 | 54 | 81 | 108 | 135 | 162 | 189 | 216 |
+|---|---|---|---|---|---|---|---|---|---|---|
+| subnormal values, % of all | 0.01 | 1.4 | 3.1 | 4.4 | 3.2 | 1.8 | 0.7 | 0.2 | 0.03 | 0 |
+
+The shell of them grows until it reaches the grid's edges and is gone by step 216, when
+every node that will ever move holds an ordinary number (17% of the values stay exactly
+zero, most of them the arrays' padding). Over the run they are 0.22% of the values.
+
+*What one costs.* The loop takes 0.4–0.9 ns a value with ordinary operands and 66–87 ns
+with subnormal ones, 100 to 170 times as long, with AVX2 or without: Intel's CPUs leave
+such an operation to microcode. With the flags set it takes 0.4–0.7 ns again. So 0.22% of
+the values can cost a tenth to a third of a run's time, and where they are concentrated a
+step takes three to four times as long. The layered example's steps, timed 25 at a time,
+kept and flushed in turn, twice each (milliseconds a step, and the share of the values that
+are subnormal as a batch ends):
+
+| steps | 1–25 | 26–50 | 51–75 | 76–100 | 101–125 | 126–150 | 151–175 | 176–200 | 201–450 |
+|---|---|---|---|---|---|---|---|---|---|
+| subnormal, % | 2.9 | 4.5 | 3.6 | 2.2 | 1.0 | 0.4 | 0.1 | 0.01 | 0 |
+| kept, ms | 31–33 | 49–50 | 53–56 | 45–46 | 30–31 | 19–22 | 16–17 | 13–15 | 12–20 |
+| flushed, ms | 23 | 16 | 18 | 16–18 | 13–18 | 12–13 | 13–14 | 12–13 | 11–21 |
+
+The first 200 steps take 6.4–6.7 s kept and 3.1–3.3 s flushed. (Why the first 25 are slow
+flushed too wasn't looked into.)
+
+*What flushing gains.* Whole runs kept and flushed, in turn, by the option below (seconds of
+stepping, from each run's own record):
+
+| | pairs | kept, s | flushed, s | less time: median (range) |
+|---|---|---|---|---|
+| `examples/explosion.toml`, a run: 101 × 101 × 67 nodes, 534 steps | 15 | 4.4–6.2 | 3.1–5.0 | 21% (9–33%) |
+| `examples/layered.toml`, a run: 129 × 129 × 81 nodes, 1,666 steps | 5 | 31.2–36.2 | 25.6–32.4 | 11% (3–18%) |
+| an inversion of 81 runs on 40 × 36 × 30 nodes | 3 | 47.1–57.0 | 43.4–49.3 | 13% (6–14%) |
+| the layered example's gradient, rebuilt backwards | 2 | 133.2 | 121.7, 123.4 | 7%, 9% |
+
+The rebuilt gradient's pairs are one kept run between two flushed ones. The same gradient
+replayed from checkpoints was paired only with the preloaded library: 137.3 against 118.0 s
+and 134.3 against 111.5 s, 14% and 17% less (the option's own runs of it, eight minutes
+apart, took 137.9 and 105.3 s). The library's other pairs, earlier the same day: the
+explosion's run 21–30% less in four, the layered one's 3–17% in four, the inversion 1–7% in
+three. The machine's own speed moves by a tenth or more between the two runs of a pair,
+hence the ranges.
+
+The gain is the share of a run spent with the shell on the grid, so it is largest for a
+short run on a grid of some size and smallest on a small grid, which the precursor crosses
+in a few steps. A gradient run meets the shell three times, in its forward pass, in the
+adjoint pass, whose field starts from nothing too, and going back through the forward run's
+first steps.
+
+*How far apart.* Flushed, a run is no longer the default's bits. The differences of the
+traces, as a share of each component's peak: $2 \times 10^{-21}$ after the 50 steps of a 2D
+run whose far receivers record only precursors (the command line's test), $2.7$–$2.9
+\times 10^{-7}$ after the explosion example's 534 steps, $1.7$–$3.0 \times 10^{-5}$ after
+the layered example's 1,666, which is what fused multiply-adds move them by (2026-11-28).
+What is flushed is below $10^{-38}$, and the scheme is linear, so in exact arithmetic the
+two runs would stay that far apart. In single precision a change of any size sooner or
+later moves how some sum rounds at a larger value, the two runs then differ by a unit in
+that value's last place, and from there they collect round-off apart. So between the same
+bits and round-off apart there is nothing: no small perturbation stays small. The layered
+example's gradient run has a misfit of 1.548943e-2 kept and 1.548929e-2 flushed.
+
+*What it is, formally.* Rust's compiler assumes the flags are as a program starts with
+them. The standard library's documentation of `_mm_setcsr` calls changing them immediate
+undefined behaviour and deprecates the function for it, since whatever the compiler
+evaluates itself it evaluates with subnormal numbers kept, and it may reason from that. In
+practice that is where every C program stands that GCC links with `-ffast-math`, whose
+start-up code sets the same two flags (GCC 13.3 here: MXCSR reads 0x9fc0 in such a program
+and 0x1f80 otherwise); nothing went wrong in any run here, and the flushed runs' files by
+the preloaded library and by the option are the same bytes. But it is not a position to put
+every user in unasked.
+
+**Decision.** An option of the program, off unless asked for: `vibe-rations
+--flush-subnormals <command>` (`simd::flush_subnormals`; on an x86-64 CPU under Linux only,
+refused in words elsewhere). It sets the flags on the main thread before anything is
+computed and gives every thread of the pool the same to start with. The other threads the
+program starts, a run server's and an inversion's own, flush because Linux starts a thread
+with the flags of the one that started it, which a unit test holds; a system that starts
+each with the default's would flush in some threads and not in others while the record said
+flushed, so there the option is refused. A run, a gradient and an inversion then
+say `"subnormals": "flushed"` in `run.json`, `gradient.json` and `inversion.json`; the
+default writes what it wrote, byte for byte. It is refused where this process's CPU would
+not do all the stepping, or must agree with others: with `--gpu` (a card keeps subnormal
+numbers at no cost, and its results are the default's bits), with `--remote` and `remote`
+(a run server flushes if it was itself started with the option), and with `--worker` and
+`worker` (a spread inversion is one worker's bit for bit only while every worker computes
+alike). Not the default, for three reasons: the default's results are the same bits from
+every copy of the loops, on every machine and on a GPU, and this would end that for the
+CPUs that flush; a browser's WebAssembly can't flush, and an ARM CPU isn't asked to; and
+the compiler's assumption above. The tests, CI and the report's experiments run with
+subnormal numbers kept: the option is the program's, so no test binary can be flushed by
+its environment.
+
+Left out: a flush in the update loops themselves, a value under a threshold written as
+zero. The threshold would be in the fields' own units, which follow the source's size (the
+test's 2D explosion has traces that peak at $6 \times 10^{-12}$ m/s), and the absorbing
+layers' memory and the sponge decay through the same range, so every pass would need it;
+and it would change the default's bits for every machine at once.
+
+A consequence for measuring: **a short run's `mcells_per_second` is not the machine's
+speed** on an Intel CPU. The explosion example's is two thirds to four fifths of what it is
+flushed (67–83 Mcell/s against 88–120 in ten pairs). The planner's built-in profiles were
+read off whole runs, so they include it; a comparison of two builds should time steps after
+the grid has filled, as the entry above does.
+
+Not done: a run server's list of its finished runs' speeds (`speeds.json`, `GET /api/info`)
+doesn't say whether a run was flushed, so a server started once with the option and once
+without mixes the two until five new runs of a kind have replaced the old; and the page's
+Plan tab neither offers the option in the commands it writes nor times a run with it.
+
+Not measured: gauss's and noether's CPUs (Intel's Haswell and Ivy Bridge, so most likely
+alike), an AMD CPU, and ARM, where the option is refused and whether an M1 pays anything
+for a subnormal number isn't known.
+
+**Reproduce.** `vibe-rations run examples/explosion.toml --out a --quiet` and
+`vibe-rations --flush-subnormals run examples/explosion.toml --out b --quiet`: the
+`wall_seconds` of `a/run.json` and `b/run.json`, and the traces' difference. `cargo test
+--release --test cli flushes` runs the 2D case whose far receivers record 365 subnormal
+samples kept and none flushed, and `--lib simd::tests` what a thread, a pool's threads and
+a thread started by one that flushes do with the flags.
+
+## 2026-12-22 — The one pass at eight terms
+
+**Question.** The one pass (two entries up) gained least at order 16, and that entry left
+why. A review of the branch found it in the machine code. At eight terms a value's sum is
+one loop over the row, as at the other lengths, but the two arrays of rows that loop reads,
+which `std::array::from_fn` builds, are built by functions the compiler left out of line
+(`core::array::try_from_fn`, one for the rows above and one for those below). So each of a
+row's nine derivatives calls twice, eighteen calls for a row's update, and each call writes
+eight slices to memory for the loop to read back. Can the pass be written so that no call is
+left, at no cost to the other orders?
+
+**Method.** Three things.
+
+1. The pass in a crate of its own in twelve formulations (the three arrays from `from_fn`;
+   filled by a loop over the terms; one array of a weight and two rows a term; the three
+   arrays written out by the caller, term by term; and variants of each), compiled at 2, 7
+   and 8 terms with AVX2, and the loop over the row read from the disassembly: the values an
+   iteration takes and its instructions.
+2. The same in the solver as built: the calls left in each update's block of rows
+   (`solver::block_avx2`) and the loops between its backward branches, from `nm` and
+   `objdump` on the release binary.
+3. Times, as two entries up, with four builds stepped in turn in one process: main, the
+   one-pass commit, the branch's head and the candidate, the builds' order turned round by
+   round. Where a per cent mattered, 600 rounds on four threads and 300 on one. Each ratio
+   is the median over the rounds of one build's time over another's in the same round, with
+   a standard error from the rounds' quartiles, $1.2533\,(q_3 - q_1)/(1.349\sqrt n)$.
+
+**Results.** What the compiler makes of the pass, by how its arrays are made:
+
+| The arrays | Two terms: values an iteration | Eight terms |
+|---|---|---|
+| from `from_fn` (as committed) | 32 | the rows' two arrays built out of line, 18 calls a row |
+| filled by a loop over the terms | 16 (a bounds check stays in the loop's head) | in line |
+| one array of a weight and two rows | 32 | in line, 62 instructions an iteration |
+| written out by the caller | 32 | in line, 40 instructions an iteration |
+
+Written out, every length gets the shortest loop of the twelve. Timed, the committed loop
+still wins everywhere but at order 16. A step's time over the committed loop's, on four
+threads and on one:
+
+| The pass | Order 4 | Order 8 | Order 12 | Order 16 |
+|---|---|---|---|---|
+| filled by a loop, at every length (40–120 rounds) | 1.01–1.02, 1.03 | 1.01, 1.00 | 1.02, 0.99 | 0.91, 0.92 |
+| written out, at every length (80 rounds) | 1.04, 1.02 | 1.01, 1.03 | 1.02, 1.02 | 0.91, 0.91 |
+| the same, 600 and 300 rounds | 1.003 ± 0.003, 1.005 ± 0.006 | 1.013 ± 0.004, 1.014 ± 0.006 | | |
+| written out at eight terms alone | 0.999 ± 0.003, 1.000 ± 0.005 | 1.002 ± 0.004, 1.003 ± 0.005 | 1.004 ± 0.009, 0.999 ± 0.016 | 0.923 ± 0.007, 0.927 ± 0.008 |
+
+(The first two rows are against the one-pass commit, whose pass is the head's, as the ratio
+of the two builds' medians; the last two against the head in the same rounds, 100 and 60
+rounds at orders 12 and 16.)
+
+So the calls cost order 16 7–8% of a step, and written out at every length the pass costs
+the default order 8 about 1%, though each of its loops is the committed build's or shorter.
+What differs is around the loops: at two terms the loop is the same instructions and the
+row's length is kept on the stack, and the velocities' kernel has 269 exits for a slice out
+of bounds against 112. A row here is 129 values and its halo, four to nine iterations of
+such a loop, so the code around a loop weighs about as much as the loop. That is as far as
+it was traced.
+
+Written out at eight terms alone, no call is left in the kernels, which are 7 to 12 KB
+smaller (the velocities' 84 KB for 91), and the other seven lengths have the loops they had:
+as many, and but for one as long to within an instruction. A step's time is then the
+committed build's at orders 4, 8 and 12. Its halves are not: at order 4 the velocities'
+half took 3.0 and 3.2% longer and the stresses' 1.7 and 1.6% less, on four threads and on
+one, **for a change in an arm that order 4 never runs**. A kernel is one function holding
+all eight lengths' loops for its nine derivatives, and the compiler places and allocates it
+as a whole.
+
+**One length's loops in a kernel.** Would a kernel compiled for one length be faster, then?
+A probe with every arm but four terms' taken out, so that the compiler drops the others'
+loops: 1.001 ± 0.005 of the committed loop's time at order 8 on four threads, 0.982 ± 0.005
+on one. Not worth the kernels' types carrying the length.
+
+**The one pass's own gain, again.** Each of these runs timed the one-pass commit against
+main once more, most with more rounds than the entry two up had. Its time for a step over
+main's, that entry's figure first, then the range over all runs, and the runs of 300 rounds
+or more:
+
+| Order | Four threads | One thread |
+|---|---|---|
+| 4 | 0.96; 0.96–0.99 of eight; 0.975 ± 0.004, 0.972 ± 0.004 | 0.97; 0.96–1.00 of eight; 0.990 ± 0.006, 0.961 ± 0.005 |
+| 8 | 0.93; 0.93–0.96 of seven; 0.956 ± 0.004, 0.950 ± 0.005, 0.957 ± 0.004 | 0.93; 0.93–0.97 of seven; 0.968 ± 0.005, 0.942 ± 0.005 |
+| 12 | 0.91; 0.88–0.91 of four | 0.89; 0.87–0.90 of four |
+| 16 | 0.95; 0.95–0.98 of four | 0.97; 0.97 of four |
+
+So the one pass takes about 5% off a step at order 8, 3–7% by the run, where that entry
+said 7%; about 2% at order 4 (0–4%), 11% at order 12 (9–13%) and 3% at order 16 (2–5%). Its
+table was one process's 30 to 60 rounds, and **a ratio moves more between processes than
+its rounds say**: the same two builds at order 8 on one thread gave 0.968 ± 0.005 and
+0.942 ± 0.005 an hour apart, and at order 4 0.990 ± 0.006 and 0.961 ± 0.005. Each process
+lays its arrays out afresh, and the machine's other tenants change. Two builds stepped in
+the same rounds are steadier: the head, which is the one-pass commit with a refactoring of
+the stress update and the option of the entry above since, came out 0.992 to 1.009 of it in
+six runs at order 8, and 0.995 to 1.018 in four at order 4.
+
+With the eight-term arm written out, the branch's step over main's, from the runs of 600
+and 300 rounds (100 and 60 at orders 12 and 16):
+
+| Order | 4 | 8 | 12 | 16 |
+|---|---|---|---|---|
+| four threads | 0.983 ± 0.004 | 0.961 ± 0.004 | 0.897 ± 0.006 | 0.890 ± 0.008 |
+| one thread | 0.985 ± 0.005 | 0.949 ± 0.005 | 0.880 ± 0.011 | 0.898 ± 0.007 |
+
+**Decision.** The eight-term arm of `Stencil::differences` writes its three arrays out
+(`fd::sum_of_terms` is the pass both forms share), and the other seven are left as they
+were: order 16 takes 7–8% less time a step, 10–11% less than main's, and no other order's
+step moved. Not written out at every length, though that is the tidier source and the
+shorter loops. And no kernel for each length. For the method: the machine code says where
+to look, and only a timing says what it is worth; for a per cent that is hundreds of rounds,
+more than one process, and both halves of a step.
+
+Not read or timed: the loops Apple silicon's NEON and the browser's SIMD128 get, whose
+compilers may leave other things out of line, and gauss and noether.
+
+**Reproduce.** `cargo test --release --lib fd::tests::a_row_in_one_pass` for the bits at
+orders 2 to 16. For the calls, `nm -C target/release/vibe-rations | grep try_from_fn` (none
+names `fd` now) and `objdump -d` of `vibe_rations::solver::block_avx2::<3,
+vibe_rations::solver::VelocityUpdate>`. For the times, the crate of two entries up with four
+checkouts in place of two. For the probe, leave `differences` its four-term arm alone and
+time order 8.
+
+## 2026-12-22 — A refused upload's connection, reset
+
+**Question.** `tests/remote.rs`'s `an_upload_says_how_long_it_is`, new on this branch with
+the rule it holds (an upload without a `Content-Length` is refused, 411), failed once in
+another thread's run of the whole suite on four busy cores: its client's half-close said
+"Transport endpoint is not connected" (`ENOTCONN`). It then passed five times alone and
+three times in its binary. What makes a half-close fail, is the fault the test's or the
+server's, and what is a real client told?
+
+**Method.** (1) Read from tiny_http 0.12.0's `request.rs`, as vendored: a body with a
+length is always read to its end before the connection moves on (up to 1 KiB before the
+handler has the request, longer ones by `EqualReader` as the request is dropped), and a
+body sent in chunks never is. So the guess: the server answers 411 from the request's head
+and closes, the test's requests saying `Connection: close`, while the body is unread or
+still on its way, and Linux resets a connection closed with data unread, or that data
+reaches after its close. (2) To test the guess, the test's client written again as a
+script that waits 0.3 s before its body and again before its half-close, 20 times each of
+the test's four cases, against the server built each way: without the fix it should fail
+every time in the two cases in chunks and in neither of the two without a body. (3) The
+rate as it happens by itself: the test run 800 times beside 24 busy loops on the cloud
+container's four cores. (4) The fix, `ReadOut` in `vendor/tiny_http/src/request.rs`: as a
+request is dropped, what is left of a body in chunks is read to its end, 4 KiB at a time,
+and nothing past it. Then the same runs again, and a new test,
+`a_body_in_chunks_and_never_read_resets_nothing`, against the server built each way: its
+client reads the refusal to the connection's end first, then sends 16 MiB in chunks of
+64 KiB and half-closes; on a connection kept open, it sends its body after the refusal
+and another request after that; and it sends all three at once. (5) Real clients against
+both builds: Python 3's `http.client`, which sends a whole body before it reads anything
+(as `requests` does), 1 and 16 MiB in chunks, 20 uploads of each; curl 8.5.0 with `-T` and
+`Transfer-Encoding: chunked`, 64 MiB from a file and from a pipe, with the `Expect:
+100-continue` it sends by itself and without it; and raw requests for a client that asks
+`Expect: 100-continue`, is refused, sends no body and keeps the connection.
+
+**Results.**
+
+| | the body left unread (0.12.0) | the body read out |
+|---|---|---|
+| the test's client, waiting 0.3 s | `ENOTCONN` at the half-close in 40 of 40 uploads in chunks, in 0 of 40 without a body | in 0 of 80 |
+| the test beside 24 busy loops | 4 of 800 runs fail, each with `ENOTCONN` at the half-close | 0 of 2,400 |
+| the new test: the refusal read, then 16 MiB sent | a broken pipe after 1, 1, 1, 28 and 58 chunks (5 of 5 runs) | sent whole; 0 of 800 runs fail beside the busy loops |
+| the new test: another request on the same connection | 400, the body sent after the refusal or with it (3 of 3 runs each) | 200 |
+| `http.client`, 16 MiB in chunks | `BrokenPipeError`, 20 of 20 | the 411 and its reason, 20 of 20 |
+| `http.client`, 1 MiB in chunks | `BrokenPipeError` 19 of 20, the 411 once | the 411 and its reason, 20 of 20 |
+| curl, 64 MiB in chunks | the 411 and its reason (0 bytes sent with its `Expect`, 0.5–1.0 MiB without, then it closes) | the same |
+| `Expect` asked, refused, nothing sent, connection kept: the next request | a length: no answer; chunks: 200 | a length: no answer; chunks: 400 |
+
+The guess held: with the waits, the client's write succeeded and its half-close failed in
+the two cases in chunks every time, and the answer was still read whole in all 160
+uploads, so on Linux a reset doesn't take what the client had already received (RFC 9112,
+section 9.6, warns that elsewhere it can). The 58 chunks are 3.7 MiB sent before the reset
+reached the client: a
+test with a short body after the answer would have passed now and then, which is why the
+new test's body is longer than a connection's buffers hold. So the 411 this branch added
+for uploads in chunks was mostly never heard by a client that sends before it reads: it got
+a broken pipe in place of "an upload must say how long it is". curl reads while it sends
+and stops at the answer, so it was told either way.
+
+**Decision.** The fault was the server's, so the library is fixed and the test left as it
+was: tiny_http reads out a body in chunks as it does one with a length, the third change to
+the vendored copy (`vendor/tiny_http/VENDORED.md`). Two things come with it, as for a body
+with a length. The client decides how long the reading takes, and a body never finished
+holds its request's thread until the connection closes. And the body announced is read
+whether or not its client was told to send it, one of the two things RFC 9110 (section
+10.1.1) has a server do that answers before the content came, the other being to close:
+the last row's client, which neither sends nor closes, gets a 400 for its next request
+where it got an answer, and curl closes there. VENDORED.md's example of CVE-2026-66752
+changed with it (the body's first line is now read as a chunk's size), so it is written
+anew and still answers twice. For the method: a raw-socket test that fails now and then
+with `ENOTCONN`, `EPIPE` or `ECONNRESET` is the server closing on something unread, not the
+machine; put a wait where the race is and it fails every time, and order the new test's
+steps so that the worst order is the only one.
+
+Not done: a bound on how much or how long a body is read out, which a body with a length
+hasn't got either; closing in stages where tiny_http closes on a request it can't read (a
+400 for a bad request line); and other systems than Linux.
+
+**Reproduce.** `cargo test --release --test remote a_body_in_chunks an_upload_says`. For the
+body left unread, take `ReadOut` away from around the decoder in
+`vendor/tiny_http/src/request.rs`'s `new_request` and build again: the new test then fails
+at its first part, and with that part cut out at its second, and so on. For the rate, the
+test's binary (`cargo test --release --test remote --no-run` names it) run 800 times with
+`an_upload_says_how_long_it_is --exact` beside 24 shells in `while :; do :; done`. For the
+clients, a `serve` on a port of its own, a run made from a configuration that names model
+files, and `PUT /api/runs/ID/files/model/vp.npy` in chunks: Python's
+`http.client.HTTPConnection.request` with an iterator for its body, `encode_chunked=True`
+and a `Transfer-Encoding: chunked` header; `curl -T file -H 'Transfer-Encoding: chunked'`,
+with `-H 'Expect:'` to leave its expectation out; and for the waiting client, a socket
+that sends the test's four requests with `time.sleep(0.3)` before the body and before
+`shutdown(SHUT_WR)`.
+
 ## Open questions
 
 - **A test that discriminates the misfits.** The slow start (2026-11-21) left the deep model

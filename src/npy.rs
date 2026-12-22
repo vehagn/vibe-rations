@@ -86,15 +86,7 @@ pub fn shape_in(bytes: &[u8]) -> Result<Vec<usize>> {
 /// The shape of the array in the file at `path`, from its header and its length, its values
 /// not read: an error where [`read`] would give one.
 pub fn shape_of(path: &Path) -> Result<Vec<usize>> {
-    let s = stream(path)?;
-    let len = fs::metadata(path)?.len();
-    let h = Header {
-        shape: s.shape,
-        wide: s.wide,
-        data_start: s.data_start,
-    };
-    holds_all(&h, len - h.data_start as u64)?;
-    Ok(h.shape)
+    Ok(stream(path)?.shape)
 }
 
 /// Whether `data` bytes after the header are exactly the values it announces.
@@ -116,13 +108,14 @@ pub struct Stream<R = BufReader<File>> {
     reader: R,
     wide: bool,
     left: usize,
-    /// Where the values start in the file.
-    data_start: usize,
 }
 
-/// Opens an array for reading in pieces.
+/// Opens the array in the file at `path` for reading in pieces: an error where [`read`] would
+/// give one, so a file planned from its pieces is one a run reads whole.
 pub fn stream(path: &Path) -> Result<Stream> {
-    let mut reader = BufReader::new(File::open(path)?);
+    let file = File::open(path)?;
+    let file_len = file.metadata()?.len();
+    let mut reader = BufReader::new(file);
     let mut prefix = vec![0u8; 10];
     reader.read_exact(&mut prefix).context("not an .npy file")?;
     ensure!(prefix.starts_with(b"\x93NUMPY"), "not an .npy file");
@@ -137,18 +130,21 @@ pub fn stream(path: &Path) -> Result<Stream> {
         v => bail!("unsupported .npy version {v}"),
     };
     let start = prefix.len();
+    // A header is no longer than its file. Refused before room is made for it: a version 2
+    // header may claim 4 GiB, which a file of twelve bytes would otherwise have zeroed.
+    ensure!(start as u64 + len as u64 <= file_len, "truncated header");
     prefix.resize(start + len, 0);
     reader
         .read_exact(&mut prefix[start..])
         .context("truncated header")?;
     let h = parse_header(&prefix)?;
+    holds_all(&h, file_len.saturating_sub(h.data_start as u64))?;
     let left = h.shape.iter().product();
     Ok(Stream {
         shape: h.shape,
         reader,
         wide: h.wide,
         left,
-        data_start: h.data_start,
     })
 }
 
@@ -163,7 +159,6 @@ pub fn stream_in(bytes: &[u8]) -> Result<Stream<&[u8]>> {
         reader: &bytes[h.data_start..],
         wide: h.wide,
         left,
-        data_start: h.data_start,
     })
 }
 
@@ -207,7 +202,8 @@ fn parse_header(bytes: &[u8]) -> Result<Header> {
         }
         v => bail!("unsupported .npy version {v}"),
     };
-    ensure!(bytes.len() >= start + len, "truncated header");
+    // Not `start + len`, which wraps round where a `usize` is 32 bits (the browser's).
+    ensure!(len <= bytes.len() - start, "truncated header");
     let header = std::str::from_utf8(&bytes[start..start + len])?;
     let wide = match quoted(after(header, "descr")?)? {
         "<f4" => false,
@@ -297,6 +293,110 @@ mod tests {
                 all.extend_from_slice(&chunk);
             }
             assert_eq!(all, data);
+        }
+        fs::remove_dir_all(dir).unwrap();
+    }
+
+    /// A file with bytes after its values, or too few, is refused however it is read: whole,
+    /// for its shape, or a piece at a time, on disk or in memory. So a plan, which streams,
+    /// passes no file that a run, which reads it whole, refuses.
+    #[test]
+    fn refuses_a_file_longer_or_shorter_than_its_values() {
+        let dir = std::env::temp_dir().join(format!("vibe-rations-npy-len-{}", std::process::id()));
+        fs::create_dir_all(&dir).unwrap();
+        let good = to_bytes(&[2, 3], &[1.0; 6]).unwrap();
+        let long = [&good[..], &[0u8; 4]].concat();
+        let short = &good[..good.len() - 4];
+        let path = dir.join("a.npy");
+        for (bytes, fine) in [(&good[..], true), (&long[..], false), (short, false)] {
+            fs::write(&path, bytes).unwrap();
+            let read_whole = read(&path).map(|_| ());
+            let shape_on_disk = shape_of(&path).map(|_| ());
+            let streamed = stream(&path).map(|_| ());
+            let parsed = parse(bytes).map(|_| ());
+            let shape_in_memory = shape_in(bytes).map(|_| ());
+            let streamed_in_memory = stream_in(bytes).map(|_| ());
+            for (way, answer) in [
+                ("read", read_whole),
+                ("shape_of", shape_on_disk),
+                ("stream", streamed),
+                ("parse", parsed),
+                ("shape_in", shape_in_memory),
+                ("stream_in", streamed_in_memory),
+            ] {
+                match answer {
+                    Ok(()) => assert!(fine, "{way} took {} bytes", bytes.len()),
+                    Err(e) => {
+                        assert!(!fine, "{way}: {e:#}");
+                        assert!(
+                            format!("{e:#}").contains("expected 6 float32 values"),
+                            "{e:#}"
+                        );
+                    }
+                }
+            }
+        }
+        fs::remove_dir_all(dir).unwrap();
+    }
+
+    /// The most memory this process has held at once, in bytes, where the system says.
+    fn peak_memory() -> Option<u64> {
+        let status = fs::read_to_string("/proc/self/status").ok()?;
+        let line = status.lines().find(|l| l.starts_with("VmHWM:"))?;
+        let kib: u64 = line.split_whitespace().nth(1)?.parse().ok()?;
+        Some(kib * 1024)
+    }
+
+    /// A header that claims to be longer than its file is refused however the file is read,
+    /// and on disk before room is made for it: a version 2 header says its length in four
+    /// bytes, and twelve bytes that claimed 4 GiB had a plan, or a run server setting a run
+    /// up, zero as much before it said the header was cut short.
+    #[test]
+    fn refuses_a_header_longer_than_its_file() {
+        let dir =
+            std::env::temp_dir().join(format!("vibe-rations-npy-header-{}", std::process::id()));
+        fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("a.npy");
+        let claiming = |version: u8, len: u32, held: usize| {
+            let mut bytes = b"\x93NUMPY".to_vec();
+            bytes.extend([version, 0]);
+            match version {
+                1 => bytes.extend((len as u16).to_le_bytes()),
+                _ => bytes.extend(len.to_le_bytes()),
+            }
+            bytes.extend(std::iter::repeat_n(b' ', held));
+            bytes
+        };
+        for bytes in [
+            claiming(1, 500, 0),
+            claiming(2, 64, 63),
+            claiming(2, 1 << 31, 100),
+            claiming(3, u32::MAX, 0),
+        ] {
+            fs::write(&path, &bytes).unwrap();
+            let before = peak_memory();
+            for (way, answer) in [
+                ("read", read(&path).map(|_| ())),
+                ("shape_of", shape_of(&path).map(|_| ())),
+                ("stream", stream(&path).map(|_| ())),
+                ("parse", parse(&bytes).map(|_| ())),
+                ("shape_in", shape_in(&bytes).map(|_| ())),
+                ("stream_in", stream_in(&bytes).map(|_| ())),
+            ] {
+                let e = answer.expect_err(way);
+                assert!(
+                    format!("{e:#}").contains("truncated header"),
+                    "{way}: {e:#}"
+                );
+            }
+            if let (Some(before), Some(after)) = (before, peak_memory()) {
+                assert!(
+                    after - before < 1 << 30,
+                    "{} MiB held for a file of {} bytes",
+                    (after - before) >> 20,
+                    bytes.len()
+                );
+            }
         }
         fs::remove_dir_all(dir).unwrap();
     }
