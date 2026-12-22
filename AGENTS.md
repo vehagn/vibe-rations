@@ -817,12 +817,16 @@ doesn't show.
   chain rule runs on one thread and keeps the last node's medium, so a layered model pays
   nothing and a model whose every node differs, as after an iteration for $Q$, about
   1.4 µs a node for the losses beside 0.7 µs for the speeds (two seconds a million nodes,
-  a cloud core): not timed in a large inversion. **The page's FWI tab offers neither as an
-  unknown**, though its Settings form edits a model's `qp` and `qs` (the note "The Settings
-  form reaches what the configuration holds"): its Invert for boxes are vp, vs and ρ, so a
-  tick there writes `parameters` without $Q$, and with $Q$ alone the FWI tab's view finds no
-  parameter to show and throws (`fwi.js`, 2026-12-21), though the browser's gradient for
-  `["vs", "qs"]` runs. (8) **In the report** the section on attenuation has the subsection
+  a cloud core): not timed in a large inversion. **The page's FWI tab offers both as
+  unknowns where the model attenuates** (fixed 2026-12-22; before, its Invert for boxes were
+  vp, vs and ρ, so a tick there wrote `parameters` without $Q$, and with $Q$ alone the view
+  found no parameter to show and threw): `qp` and `qs` boxes and step factors
+  (`data-loss`), shown where the model attenuates or the TOML holds them already, so they
+  can be taken out; the inversion panel pictures 1/Qp and 1/Qs (`view::Pictures`, 1/Q 0
+  where a model loses nothing, so a start that attenuates against an elastic truth, or the
+  other way round, pictures), and its Download gives Q, as model files and `Model::write`
+  have it. The bounds `qp_range` and `qs_range` stay in the TOML: their `inf` has no JSON,
+  and a number field can't hold it. (8) **In the report** the section on attenuation has the subsection
   "The quality factors as unknowns", from the two values of `verification/identities` above
   and the experiment `attenuation/born-quality` (the module's three studies, about half an
   hour on four cores). **The module's file lies outside `studies/analytic_inversion/` on
