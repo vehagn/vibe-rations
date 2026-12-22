@@ -321,7 +321,25 @@ impl Stencil {
             5 => weighted_differences::<A, 5>(out, c, f, hi, lo, stride, inv_h),
             6 => weighted_differences::<A, 6>(out, c, f, hi, lo, stride, inv_h),
             7 => weighted_differences::<A, 7>(out, c, f, hi, lo, stride, inv_h),
-            8 => weighted_differences::<A, 8>(out, c, f, hi, lo, stride, inv_h),
+            // Its three arrays written out, which `from_fn` builds for the arms above: at
+            // eight terms the compiler leaves that out of line, two calls from every
+            // derivative of every row, 7–8% of a step. Only here: written out at every
+            // length, the default order 8 took 1.3% longer (the research log, "The one pass
+            // at eight terms", 2026-12-22).
+            8 => {
+                let n = out.len();
+                macro_rules! written_out {
+                    ($($k:literal)*) => {
+                        sum_of_terms::<A, 8>(
+                            out,
+                            [$(c[$k] * inv_h),*],
+                            [$(&f[hi + $k * stride..][..n]),*],
+                            [$(&f[lo - $k * stride..][..n]),*],
+                        )
+                    };
+                }
+                written_out!(0 1 2 3 4 5 6 7)
+            }
             l => unreachable!(
                 "a stencil of {l} coefficients: the longest has {}",
                 MAX_ORDER / 2
@@ -623,10 +641,26 @@ fn weighted_differences<A: Arithmetic, const L: usize>(
     inv_h: f32,
 ) {
     let n = out.len();
-    let a: [f32; L] = std::array::from_fn(|k| c[k] * inv_h);
-    let above: [&[f32]; L] = std::array::from_fn(|k| &f[hi + k * stride..][..n]);
-    let below: [&[f32]; L] = std::array::from_fn(|k| &f[lo - k * stride..][..n]);
-    for i in 0..n {
+    sum_of_terms::<A, L>(
+        out,
+        std::array::from_fn(|k| c[k] * inv_h),
+        std::array::from_fn(|k| &f[hi + k * stride..][..n]),
+        std::array::from_fn(|k| &f[lo - k * stride..][..n]),
+    );
+}
+
+/// `out` = Σₖ aₖ (aboveₖ - belowₖ) for `L` terms, each a weight and the two rows it
+/// differences, as long as `out`: the pass of [`weighted_differences`], whichever way its
+/// terms were found. A value's terms are added in their order, the products and the sums
+/// rounded as `A` says.
+#[inline(always)]
+fn sum_of_terms<A: Arithmetic, const L: usize>(
+    out: &mut [f32],
+    a: [f32; L],
+    above: [&[f32]; L],
+    below: [&[f32]; L],
+) {
+    for i in 0..out.len() {
         let mut sum = a[0] * (above[0][i] - below[0][i]);
         for k in 1..L {
             sum = A::product_plus(a[k], above[k][i] - below[k][i], sum);

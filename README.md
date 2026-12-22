@@ -717,8 +717,9 @@ bit of the results:
   value's sum in a register until every term is in, where it used to pass over the row once
   a term, reading and writing the sum each time: the same operations on each value in the
   same order, so the same bits, which a test holds at orders 2 to 16. On four cloud cores a
-  step takes 7% less time for it at order 8, and 3 to 11% less at orders 4, 12 and 16, on one
-  thread and on four alike (the research log's "A row's derivative in one pass").
+  step takes 4 to 5% less time for it at order 8, 2% less at order 4 and 10 to 12% less at
+  orders 12 and 16, on one thread and on four alike (the research log's "A row's derivative
+  in one pass" and "The one pass at eight terms").
 - **Fused multiply-adds, if asked for.** `run --fma` steps with a third copy of the loops, in
   which a product and the sum it feeds are rounded once instead of twice
   (`VIBE_RATIONS_SIMD=fma` does the same for every command). It needs AVX2 and FMA on x86-64

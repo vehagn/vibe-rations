@@ -9270,9 +9270,11 @@ within 0.02, except at order 4, whose velocity half takes 5–6% less and stress
 | one thread | 0.97 | 0.93 | 0.89 | 0.97 |
 
 So a step takes 7% less time at the default's order 8, 3–4% less at order 4, 9–11% less at
-order 12 and 3–5% less at order 16, on one thread and on four alike. The two builds of the
-new loops came out within 0.01 of each other in all eight cases, which is the measure's own
-scatter. Why order 12 gains most and order 16 least wasn't looked into.
+order 12 and 3–5% less at order 16, on one thread and on four alike. (Measured again with
+ten times the rounds, two entries down: about 5% at order 8, 3–7% by the run.) The two
+builds of the new loops came out within 0.01 of each other in all eight cases, which is the
+measure's own scatter. Why order 12 gains most and order 16 least wasn't looked into here;
+why order 16 gains least is found two entries down.
 
 **The commit's message says more, and is wrong.** It has order 8 at 7% on four threads and
 23–25% on one, and the other orders at 10–40% (2a5b756). Those figures came from whole
@@ -9449,6 +9451,127 @@ for a subnormal number isn't known.
 --release --test cli flushes` runs the 2D case whose far receivers record 365 subnormal
 samples kept and none flushed, and `--lib simd::tests` what a thread, a pool's threads and
 a thread started by one that flushes do with the flags.
+
+## 2026-12-22 — The one pass at eight terms
+
+**Question.** The one pass (two entries up) gained least at order 16, and that entry left
+why. A review of the branch found it in the machine code. At eight terms a value's sum is
+one loop over the row, as at the other lengths, but the two arrays of rows that loop reads,
+which `std::array::from_fn` builds, are built by functions the compiler left out of line
+(`core::array::try_from_fn`, one for the rows above and one for those below). So each of a
+row's nine derivatives calls twice, eighteen calls for a row's update, and each call writes
+eight slices to memory for the loop to read back. Can the pass be written so that no call is
+left, at no cost to the other orders?
+
+**Method.** Three things.
+
+1. The pass in a crate of its own in twelve formulations (the three arrays from `from_fn`;
+   filled by a loop over the terms; one array of a weight and two rows a term; the three
+   arrays written out by the caller, term by term; and variants of each), compiled at 2, 7
+   and 8 terms with AVX2, and the loop over the row read from the disassembly: the values an
+   iteration takes and its instructions.
+2. The same in the solver as built: the calls left in each update's block of rows
+   (`solver::block_avx2`) and the loops between its backward branches, from `nm` and
+   `objdump` on the release binary.
+3. Times, as two entries up, with four builds stepped in turn in one process: main, the
+   one-pass commit, the branch's head and the candidate, the builds' order turned round by
+   round. Where a per cent mattered, 600 rounds on four threads and 300 on one. Each ratio
+   is the median over the rounds of one build's time over another's in the same round, with
+   a standard error from the rounds' quartiles, $1.2533\,(q_3 - q_1)/(1.349\sqrt n)$.
+
+**Results.** What the compiler makes of the pass, by how its arrays are made:
+
+| The arrays | Two terms: values an iteration | Eight terms |
+|---|---|---|
+| from `from_fn` (as committed) | 32 | the rows' two arrays built out of line, 18 calls a row |
+| filled by a loop over the terms | 16 (a bounds check stays in the loop's head) | in line |
+| one array of a weight and two rows | 32 | in line, 62 instructions an iteration |
+| written out by the caller | 32 | in line, 40 instructions an iteration |
+
+Written out, every length gets the shortest loop of the twelve. Timed, the committed loop
+still wins everywhere but at order 16. A step's time over the committed loop's, on four
+threads and on one:
+
+| The pass | Order 4 | Order 8 | Order 12 | Order 16 |
+|---|---|---|---|---|
+| filled by a loop, at every length (40–120 rounds) | 1.01–1.02, 1.03 | 1.01, 1.00 | 1.02, 0.99 | 0.91, 0.92 |
+| written out, at every length (80 rounds) | 1.04, 1.02 | 1.01, 1.03 | 1.02, 1.02 | 0.91, 0.91 |
+| the same, 600 and 300 rounds | 1.003 ± 0.003, 1.005 ± 0.006 | 1.013 ± 0.004, 1.014 ± 0.006 | | |
+| written out at eight terms alone | 0.999 ± 0.003, 1.000 ± 0.005 | 1.002 ± 0.004, 1.003 ± 0.005 | 1.004 ± 0.009, 0.999 ± 0.016 | 0.923 ± 0.007, 0.927 ± 0.008 |
+
+(The first two rows are against the one-pass commit, whose pass is the head's, as the ratio
+of the two builds' medians; the last two against the head in the same rounds, 100 and 60
+rounds at orders 12 and 16.)
+
+So the calls cost order 16 7–8% of a step, and written out at every length the pass costs
+the default order 8 about 1%, though each of its loops is the committed build's or shorter.
+What differs is around the loops: at two terms the loop is the same instructions and the
+row's length is kept on the stack, and the velocities' kernel has 269 exits for a slice out
+of bounds against 112. A row here is 129 values and its halo, four to nine iterations of
+such a loop, so the code around a loop weighs about as much as the loop. That is as far as
+it was traced.
+
+Written out at eight terms alone, no call is left in the kernels, which are 7 to 12 KB
+smaller (the velocities' 84 KB for 91), and the other seven lengths have the loops they had:
+as many, and but for one as long to within an instruction. A step's time is then the
+committed build's at orders 4, 8 and 12. Its halves are not: at order 4 the velocities'
+half took 3.0 and 3.2% longer and the stresses' 1.7 and 1.6% less, on four threads and on
+one, **for a change in an arm that order 4 never runs**. A kernel is one function holding
+all eight lengths' loops for its nine derivatives, and the compiler places and allocates it
+as a whole.
+
+**One length's loops in a kernel.** Would a kernel compiled for one length be faster, then?
+A probe with every arm but four terms' taken out, so that the compiler drops the others'
+loops: 1.001 ± 0.005 of the committed loop's time at order 8 on four threads, 0.982 ± 0.005
+on one. Not worth the kernels' types carrying the length.
+
+**The one pass's own gain, again.** Each of these runs timed the one-pass commit against
+main once more, most with more rounds than the entry two up had. Its time for a step over
+main's, that entry's figure first, then the range over all runs, and the runs of 300 rounds
+or more:
+
+| Order | Four threads | One thread |
+|---|---|---|
+| 4 | 0.96; 0.96–0.99 of eight; 0.975 ± 0.004, 0.972 ± 0.004 | 0.97; 0.96–1.00 of eight; 0.990 ± 0.006, 0.961 ± 0.005 |
+| 8 | 0.93; 0.93–0.96 of seven; 0.956 ± 0.004, 0.950 ± 0.005, 0.957 ± 0.004 | 0.93; 0.93–0.97 of seven; 0.968 ± 0.005, 0.942 ± 0.005 |
+| 12 | 0.91; 0.88–0.91 of four | 0.89; 0.87–0.90 of four |
+| 16 | 0.95; 0.95–0.98 of four | 0.97; 0.97 of four |
+
+So the one pass takes about 5% off a step at order 8, 3–7% by the run, where that entry
+said 7%; about 2% at order 4 (0–4%), 11% at order 12 (9–13%) and 3% at order 16 (2–5%). Its
+table was one process's 30 to 60 rounds, and **a ratio moves more between processes than
+its rounds say**: the same two builds at order 8 on one thread gave 0.968 ± 0.005 and
+0.942 ± 0.005 an hour apart, and at order 4 0.990 ± 0.006 and 0.961 ± 0.005. Each process
+lays its arrays out afresh, and the machine's other tenants change. Two builds stepped in
+the same rounds are steadier: the head, which is the one-pass commit with a refactoring of
+the stress update and the option of the entry above since, came out 0.992 to 1.009 of it in
+six runs at order 8, and 0.995 to 1.018 in four at order 4.
+
+With the eight-term arm written out, the branch's step over main's, from the runs of 600
+and 300 rounds (100 and 60 at orders 12 and 16):
+
+| Order | 4 | 8 | 12 | 16 |
+|---|---|---|---|---|
+| four threads | 0.983 ± 0.004 | 0.961 ± 0.004 | 0.897 ± 0.006 | 0.890 ± 0.008 |
+| one thread | 0.985 ± 0.005 | 0.949 ± 0.005 | 0.880 ± 0.011 | 0.898 ± 0.007 |
+
+**Decision.** The eight-term arm of `Stencil::differences` writes its three arrays out
+(`fd::sum_of_terms` is the pass both forms share), and the other seven are left as they
+were: order 16 takes 7–8% less time a step, 10–11% less than main's, and no other order's
+step moved. Not written out at every length, though that is the tidier source and the
+shorter loops. And no kernel for each length. For the method: the machine code says where
+to look, and only a timing says what it is worth; for a per cent that is hundreds of rounds,
+more than one process, and both halves of a step.
+
+Not read or timed: the loops Apple silicon's NEON and the browser's SIMD128 get, whose
+compilers may leave other things out of line, and gauss and noether.
+
+**Reproduce.** `cargo test --release --lib fd::tests::a_row_in_one_pass` for the bits at
+orders 2 to 16. For the calls, `nm -C target/release/vibe-rations | grep try_from_fn` (none
+names `fd` now) and `objdump -d` of `vibe_rations::solver::block_avx2::<3,
+vibe_rations::solver::VelocityUpdate>`. For the times, the crate of two entries up with four
+checkouts in place of two. For the probe, leave `differences` its four-term arm alone and
+time order 8.
 
 ## Open questions
 

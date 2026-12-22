@@ -443,25 +443,39 @@ doesn't show.
   every machine's bits at once. (7) Not measured: gauss's and noether's CPUs (Intel's, so
   most likely alike), an AMD CPU, ARM.
 
-- **A row's derivative is one pass** (`fd::weighted_differences`; the log's "A row's
-  derivative in one pass", 2026-12-22). `Stencil::forward` and `backward` add a value's
-  $L$ terms in a loop compiled for the stencil's half-length (`differences` dispatches on
-  it, 1 to 8), the sum kept in a register, where each term was a pass over the row that
-  read and wrote the scratch row. **The order of the terms is the bits**: the nearest
-  pair's product first, then each pair outwards added to the sum through
-  `A::product_plus`, as a GPU's kernels add them a node at a time;
-  `a_row_in_one_pass_is_a_pass_for_each_term_bit_for_bit` holds the pass against a pass a
-  term at orders 2 to 16, with both arithmetics, on rough values, and fails if the terms
-  are added in another order. A new stencil length needs its arm in `differences`. A step
-  takes 7% less time for it at order 8, 3–4% less at order 4, 9–11% at order 12 and 3–5% at
-  order 16, on one thread and on four of the cloud's Xeon alike. **The commit's message
-  (2a5b756) says more, 23–25% on one thread, and is wrong**: those were whole programs timed
-  one after the other on a machine whose speed swings by 20–30% within minutes (main's own
-  one-thread speed came out at 36.9 and 47.3 Mcell/s five minutes apart). **To compare two
-  builds' loops on a shared machine, step both inside one process, a few steps of each in
-  turn**, and take the median over the rounds of one's time over the other's: a crate that
-  depends on two checkouts under two names (the log's entry says how). Two builds of the
-  same loops then agree within 1%.
+- **A row's derivative is one pass** (`fd::weighted_differences`, `fd::sum_of_terms`; the
+  log's "A row's derivative in one pass" and "The one pass at eight terms", 2026-12-22).
+  `Stencil::forward` and `backward` add a value's $L$ terms in a loop compiled for the
+  stencil's half-length (`differences` dispatches on it, 1 to 8), the sum kept in a
+  register, where each term was a pass over the row that read and wrote the scratch row.
+  **The order of the terms is the bits**: the nearest pair's product first, then each pair
+  outwards added to the sum through `A::product_plus`, as a GPU's kernels add them a node at
+  a time; `a_row_in_one_pass_is_a_pass_for_each_term_bit_for_bit` holds the pass against a
+  pass a term at orders 2 to 16, with both arithmetics, on rough values, and fails if the
+  terms are added in another order. A new stencil length needs its arm in `differences`. A
+  step takes 2% less time for it at order 4, 4–5% less at order 8 and 10–12% less at orders
+  12 and 16, on one thread and on four of the cloud's Xeon alike (the longest runs'
+  figures; by the run, 3–7% at order 8). **The eight-term arm writes its three arrays out,
+  and only that arm**: `std::array::from_fn`, which builds them for the other seven, the
+  compiler leaves out of line at eight terms, two calls from every derivative of every row,
+  7–8% of a step at order 16. Don't tidy the arms into one form without timing every order:
+  written out at every length each loop is the committed one or shorter and the default
+  order 8 takes 1.3% (± 0.4%) longer, and filled by a loop order 4 loses 1–3%. A row is
+  short (129 values in the timings), so the code around a loop weighs about as much as the
+  loop, and a kernel is one function holding all eight lengths' loops, placed and allocated
+  as a whole: the eight-term arm's change, which order 4 never runs, made order 4's
+  velocity half 3% slower and its stress half 1.7% faster, a step the same. A kernel
+  compiled for one length alone gained nothing on four threads and 1.8% on one. **The
+  commit's message (2a5b756) says more, 23–25% on one thread, and is wrong**: those were
+  whole programs timed one after the other on a machine whose speed swings by 20–30% within
+  minutes (main's own one-thread speed came out at 36.9 and 47.3 Mcell/s five minutes
+  apart). **To compare builds' loops on a shared machine, step them inside one process, a
+  few steps of each in turn**, and take the median over the rounds of one's time over
+  another's: a crate that depends on the checkouts under different names (the log's entries
+  say how). For a per cent that takes hundreds of rounds and more than one process: a
+  ratio's standard error from its rounds was 0.004–0.006, and the same two builds an hour
+  apart gave 0.968 and 0.942. Read the machine code to find such a thing (`nm`, `objdump`),
+  and time it before believing what it is worth.
 
 - **A search's first trial is the iteration's gradient run** (`Inversion::iterate`,
   `Inversion::full_steps`, `inversion::search_bytes`; the log's "The line search's first
