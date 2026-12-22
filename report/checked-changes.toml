@@ -289,3 +289,23 @@ byte, with three values more (born_for_q, born_transpose_for_q, hessian_for_q). 
 test suite passed (559 tests), its device tests comparing the Born run and the Hessian's \
 products with a change of Q on the kernels with the CPU's, bit for bit, on the host's \
 compiler and through PoCL's OpenCL. No card has run this code."""
+
+[[change]]
+path = "src"
+before = "fdb709f3c6e0ce19fc5d255c0ecf17b504ed8924"
+after = "08d4e633938b2b1e4ad9f9acba78325112b87421"
+commit = "3ba6ace82d1ba3cfdebe116d6285235802c15991"
+what = """The web page's pictures of an inversion's quality factors. An inversion's views \
+(src/view.rs's Pictures) draw 1/Qp and 1/Qs beside vp, vs and rho, 0 where a model loses \
+nothing, and download a quality factor as Q; Parameter::from_name, which only the views \
+use, knows qp and qs (src/config.rs). Nothing that a run, a gradient, a Hessian product or \
+an inversion computes changed."""
+checked = """On 22 Dec 2026 in the cloud container, the fourteen quick experiments that run the \
+solver (attenuation/full-space, attenuation/plane-waves, benchmarks/loh1-limit, \
+large/memory, numerics/stencils, reproducibility/determinism, theory/contributions, \
+theory/wavefields, usage/explosion, usage/plane, verification/energy, \
+verification/full-space, verification/line-sources, verification/stability) were run with \
+src at 08d4e633: every file was the committed one byte for byte apart from provenance.json \
+and the line of usage/explosion/memory.txt that gives the machine's free memory. The \
+library's unit tests (357), the CLI's and the examples' passed, and the web page's tests \
+(343)."""
