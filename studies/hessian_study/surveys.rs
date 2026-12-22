@@ -45,7 +45,9 @@
 //!   observed data (`vibe_rations::noise`), white to 25 Hz, its rms η times each component's in
 //!   each shot: the noise the posterior's error bars assume. The history's first line has the
 //!   misfit at the truth, the noise's own, below which L-BFGS fits noise. Every level of a
-//!   draw is the same noise scaled; `NOISE_DRAW=<n>` draws another.
+//!   draw is the same noise scaled; `NOISE_DRAW=<n>` draws another;
+//! - `_20_lbfgs_impedances`, `_20_lbfgs_lame`: `_20_lbfgs` with (Ip, Is, ρ) or (λ, μ, ρ) as
+//!   the unknowns (`[inversion] parameters`), scored in vp, vs and ρ as the rest are.
 //!
 //! The data's weight in the posterior is c = N/η², N = 2BT per receiver with the survey's own
 //! record length T (`hessian_posterior`'s text has why). A noise level is relative to each
@@ -120,6 +122,15 @@ const BAND: f64 = 25.0;
 const RESOLVE_PRODUCTS: usize = 40;
 const CHECKED: [usize; 16] = [0, 1, 2, 3, 5, 7, 11, 15, 23, 31, 47, 63, 95, 127, 191, 255];
 const PARAMETERS: [Parameter; 3] = [Parameter::Vp, Parameter::Vs, Parameter::Rho];
+
+/// The unknowns of an inversion in `family`'s parameters, in their places.
+fn unknowns_in(family: Family) -> [Parameter; 3] {
+    match family {
+        Family::Velocities => PARAMETERS,
+        Family::Impedances => [Parameter::Ip, Parameter::Is, Parameter::Rho],
+        Family::Lame => [Parameter::Lambda, Parameter::Mu, Parameter::Rho],
+    }
+}
 
 fn quick() -> bool {
     std::env::var("DISK_QUICK").is_ok_and(|v| v == "1")
@@ -426,7 +437,7 @@ fn noise_seed(survey: Survey) -> u64 {
 /// where `POSTERIOR_DEVICE` says. With `noise`, Gaussian noise in the data's band whose rms
 /// is that fraction of each component's in each shot ([`Noise`]), which the posterior's
 /// error bars assume.
-fn setup(survey: Survey, contrast: f64, noise: Option<f64>) -> Setup {
+fn setup(survey: Survey, contrast: f64, noise: Option<f64>, family: Family) -> Setup {
     let base = Path::new(".");
     let mut start_cfg = Config::from_toml(&config(survey, None)).unwrap();
     let mut truth_cfg = Config::from_toml(&config(survey, Some(contrast))).unwrap();
@@ -463,7 +474,8 @@ fn setup(survey: Survey, contrast: f64, noise: Option<f64>) -> Setup {
             traces.into()
         })
         .collect();
-    let settings = start_cfg.inversion.clone().unwrap();
+    let mut settings = start_cfg.inversion.clone().unwrap();
+    settings.parameters = unknowns_in(family).to_vec();
     let truth_misfit = noise.map(|_| {
         Inversion::new(
             &start_cfg,
@@ -503,9 +515,9 @@ fn setup(survey: Survey, contrast: f64, noise: Option<f64>) -> Setup {
 fn nodes(s: &Setup) -> &[usize] {
     let free = s.inversion.free();
     assert_eq!(free.len(), 3);
-    for (p, (q, n)) in PARAMETERS.iter().zip(free) {
+    for (slot, (q, n)) in free.iter().enumerate() {
         assert!(
-            p == q && *n == free[0].1,
+            q.slot() == Some(slot) && *n == free[0].1,
             "the parameters' free nodes differ"
         );
     }
@@ -568,10 +580,10 @@ fn keep(i: usize) -> bool {
 /// L-BFGS for 200 iterations, as the disk study's `_lbfgs` cases, with the same history; with
 /// `noise`, of data with that much noise ([`setup`]), the history's first line saying the
 /// misfit at the truth.
-fn invert(case: &str, survey: Survey, contrast: f64, noise: Option<f64>) {
+fn invert(case: &str, survey: Survey, contrast: f64, noise: Option<f64>, family: Family) {
     let dir = out_dir(case);
     let clock = Instant::now();
-    let mut s = setup(survey, contrast, noise);
+    let mut s = setup(survey, contrast, noise, family);
     let shots = s.inversion.shots().len();
     let a = unknowns_of(&s, &s.truth);
     let mut log = File::create(dir.join("history.jsonl")).unwrap();
@@ -597,11 +609,12 @@ fn invert(case: &str, survey: Survey, contrast: f64, noise: Option<f64>) {
             clock.elapsed().as_secs_f64()
         );
     };
-    let start = match noise {
+    let mut start = match noise {
         Some(level) => json!({"noise": level, "noise_seed": noise_seed(survey),
                               "truth_misfit": s.truth_misfit}),
         None => json!({}),
     };
+    start["parametrisation"] = family.name().into();
     record(&s, 0, start, forward, gradient);
     s.inversion
         .model()
@@ -671,7 +684,7 @@ fn medium(model: &Model, n: usize) -> [f64; 3] {
 fn point_spread(case: &str, survey: Survey) {
     let dir = out_dir(case);
     let clock = Instant::now();
-    let s = setup(survey, CONTRAST, None);
+    let s = setup(survey, CONTRAST, None, Family::Velocities);
     let (cx, cz) = survey.centre();
     let points = [
         ("centre", cx, cz),
@@ -851,7 +864,7 @@ fn posterior(case: &str, survey: Survey, at_final: bool, noise: Option<f64>) {
     let dir = out_dir(case);
     let clock = Instant::now();
     let sigma = PRIOR_STD;
-    let mut s = setup(survey, CONTRAST, noise);
+    let mut s = setup(survey, CONTRAST, noise, Family::Velocities);
     let a = unknowns_of(&s, &s.truth);
     let mut out = serde_json::Map::new();
     if let Some(level) = noise {
@@ -1181,10 +1194,16 @@ macro_rules! cases {
         }
     )*};
     (@run $name:ident, $survey:ident, lbfgs20, $noise:expr) => {
-        invert(stringify!($name), Survey::$survey, 0.2, $noise)
+        invert(stringify!($name), Survey::$survey, 0.2, $noise, Family::Velocities)
     };
     (@run $name:ident, $survey:ident, lbfgs2, $noise:expr) => {
-        invert(stringify!($name), Survey::$survey, 0.02, $noise)
+        invert(stringify!($name), Survey::$survey, 0.02, $noise, Family::Velocities)
+    };
+    (@run $name:ident, $survey:ident, impedances, $noise:expr) => {
+        invert(stringify!($name), Survey::$survey, 0.2, $noise, Family::Impedances)
+    };
+    (@run $name:ident, $survey:ident, lame, $noise:expr) => {
+        invert(stringify!($name), Survey::$survey, 0.2, $noise, Family::Lame)
     };
     (@run $name:ident, $survey:ident, psf, $noise:expr) => {
         point_spread(stringify!($name), Survey::$survey)
@@ -1233,6 +1252,16 @@ cases! {
     surface_final_n10: Surface, last, Some(0.1);
     seabed_20_lbfgs_n10: Seabed, lbfgs20, Some(0.1);
     seabed_final_n10: Seabed, last, Some(0.1);
+    // L-BFGS with the impedances or the Lamé parameters as unknowns, against the same
+    // surveys' runs in vp, vs and ρ (`edges_20_lbfgs` is the disk study's).
+    edges_20_lbfgs_impedances: Edges, impedances, None;
+    edges_20_lbfgs_lame: Edges, lame, None;
+    top_20_lbfgs_impedances: Top, impedances, None;
+    top_20_lbfgs_lame: Top, lame, None;
+    surface_20_lbfgs_impedances: Surface, impedances, None;
+    surface_20_lbfgs_lame: Surface, lame, None;
+    seabed_20_lbfgs_impedances: Seabed, impedances, None;
+    seabed_20_lbfgs_lame: Seabed, lame, None;
 }
 
 /// The configurations of the surveys transmission's has are its own, to the character, so
