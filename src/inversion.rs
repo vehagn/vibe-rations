@@ -25,7 +25,9 @@
 //! the scale from, and by more than `max_step` ever; trial models projected onto the bounds;
 //! Armijo backtracking with misfit-only forward runs, shortening the step by quadratic
 //! interpolation; then the gradient at the accepted model, whose change is remembered if it
-//! has positive curvature (sᵀy > 0).
+//! has positive curvature (sᵀy > 0). A step scaled by such changes is mostly taken whole, so
+//! its first trial is a gradient run at once, which is the iteration's gradient if the step
+//! is taken ([`Inversion::iterate`]).
 
 use std::collections::VecDeque;
 use std::path::Path;
@@ -225,29 +227,35 @@ pub fn line_search(
     let Some(pinned) = pinned_unknowns(x, g, &project) else {
         return Ok(None);
     };
-    let reduced: Vec<f64> = g
-        .iter()
-        .zip(&pinned)
-        .map(|(&g, &p)| if p { 0.0 } else { g })
-        .collect();
 
     let mut restarted = false;
     let mut last_error = None;
     let mut errors = 0;
     let mut trials = 0;
     loop {
-        let mut d = lbfgs.direction(&reduced, preconditioner);
-        if dot(&reduced, &d) >= 0.0 && !lbfgs.is_empty() {
-            lbfgs.clear();
-            restarted = true;
-            d = lbfgs.direction(&reduced, preconditioner);
-        }
-        d.iter_mut()
-            .zip(&pinned)
-            .filter(|(_, p)| **p)
-            .for_each(|(d, _)| *d = 0.0);
+        // The gradient without the pinned unknowns is held no longer than the direction
+        // takes: the trials' runs are what an inversion's memory peaks in ([`search_bytes`]).
+        let (mut d, uphill) = {
+            let reduced: Vec<f64> = g
+                .iter()
+                .zip(&pinned)
+                .map(|(&g, &p)| if p { 0.0 } else { g })
+                .collect();
+            let mut d = lbfgs.direction(&reduced, preconditioner);
+            if dot(&reduced, &d) >= 0.0 && !lbfgs.is_empty() {
+                lbfgs.clear();
+                restarted = true;
+                d = lbfgs.direction(&reduced, preconditioner);
+            }
+            d.iter_mut()
+                .zip(&pinned)
+                .filter(|(_, p)| **p)
+                .for_each(|(d, _)| *d = 0.0);
+            let uphill = dot(&reduced, &d) >= 0.0;
+            (d, uphill)
+        };
         let largest = d.iter().fold(0.0f64, |m, v| m.max(v.abs()));
-        if largest == 0.0 || dot(&reduced, &d) >= 0.0 {
+        if largest == 0.0 || uphill {
             return Ok(None);
         }
         let cap = if lbfgs.is_empty() {
@@ -285,6 +293,12 @@ pub fn line_search(
         Some(e) if errors == trials => Err(e),
         _ => Ok(None),
     }
+}
+
+/// Bytes a search over `n` unknowns holds while it asks for a trial's value: its direction,
+/// the trial, and which unknowns a bound holds.
+fn search_bytes(n: usize) -> usize {
+    (8 + 8 + 1) * n
 }
 
 /// What a search along one direction tried.
@@ -337,9 +351,11 @@ fn armijo(
         tries.trials += 1;
         let mut t: Vec<f64> = x.iter().zip(d).map(|(a, b)| a + alpha * b).collect();
         project(&mut t);
-        let s: Vec<f64> = t.iter().zip(x).map(|(a, b)| a - b).collect();
         // What the gradient predicts for the step actually taken, after projection.
-        let predicted = dot(g, &s);
+        let predicted = {
+            let s: Vec<f64> = t.iter().zip(x).map(|(a, b)| a - b).collect();
+            dot(g, &s)
+        };
         let ft = match value(&t) {
             Ok(v) if v.is_finite() => v,
             Ok(_) => {
@@ -582,7 +598,7 @@ pub struct Iteration {
     pub misfit: f64,
     /// The fraction of the scaled L-BFGS direction taken.
     pub step: f64,
-    /// Forward runs spent finding the step.
+    /// Points tried to find the step, each a run per shot.
     pub trials: usize,
     /// The largest relative change of any value (of a quality factor, the largest change of
     /// 1/Q itself).
@@ -592,7 +608,6 @@ pub struct Iteration {
     pub restarted: bool,
 }
 
-/// An inversion in progress.
 /// Where an inversion's forward and gradient runs step.
 #[derive(Clone, Copy, Debug, Default)]
 pub enum Compute {
@@ -608,6 +623,7 @@ pub enum Compute {
     Device(fn() -> Result<Box<dyn crate::cuda::Device>>),
 }
 
+/// An inversion in progress.
 pub struct Inversion {
     shots: Vec<Shot>,
     /// The model as it now stands.
@@ -638,6 +654,10 @@ pub struct Inversion {
     hessian_diagonal: Option<Vec<f64>>,
     preconditioner: Option<Vec<f64>>,
     lbfgs: Lbfgs,
+    /// Whether the last step L-BFGS scaled by its pairs was taken whole, at its first trial,
+    /// as before any in a stage: the next such step's first trial is then a gradient run
+    /// ([`Inversion::iterate`]).
+    full_steps: bool,
     x: Vec<f64>,
     misfit: f64,
     g: Vec<f64>,
@@ -899,6 +919,7 @@ impl Inversion {
             hessian_diagonal: None,
             preconditioner: None,
             lbfgs: Lbfgs::new(settings.memory),
+            full_steps: true,
             x: vec![0.0; n],
             misfit: 0.0,
             g: vec![0.0; n],
@@ -1001,6 +1022,8 @@ impl Inversion {
         self.g = e.gradient;
         self.preconditioner = self.preconditioner_for(&e.illumination);
         self.stage_misfits.push(e.misfit);
+        // None of this stage's steps has been shortened yet.
+        self.full_steps = true;
         Ok(())
     }
 
@@ -1766,8 +1789,29 @@ impl Inversion {
 
     /// One iteration, or None if no step along the L-BFGS direction (or, after a restart,
     /// down the gradient) lowers the misfit.
+    ///
+    /// A trial of the search is a forward run per shot, and the gradient at the step taken a
+    /// gradient run per shot, whose forward part is the trial's run again. A step L-BFGS
+    /// scales by its pairs is mostly taken whole, so its first trial is a gradient run at
+    /// once: taken, it is the iteration's gradient, and the trial's runs are saved, a forward
+    /// run in the five or six a gradient run costs ([`speed::gradient_runs`]); shortened, the
+    /// gradient run's way back was for nothing, so the searches after it start with a forward
+    /// run again until such a step is taken whole. A stage's first step, the gradient scaled
+    /// to `initial_step`, is a guess, tried with a forward run. The misfits, steps and models
+    /// are the same bits either way, a gradient run's misfit being its forward run's.
     pub fn iterate(&mut self) -> Result<Option<Iteration>> {
         let mut lbfgs = std::mem::take(&mut self.lbfgs);
+        // Whether L-BFGS scales this step by its pairs, and whether its first trial is then
+        // a gradient run.
+        let scaled = !lbfgs.is_empty();
+        let eager = scaled && self.full_steps;
+        // What an eager first trial holds besides the inversion, whose L-BFGS pairs are out
+        // of it for the search; the trial's model and gradient while its step may be taken;
+        // and the most memory that run held.
+        let searching = lbfgs.memory_bytes() + search_bytes(self.x.len());
+        let mut first: Option<(Model, Evaluation)> = None;
+        let mut peak = 0;
+        let mut tried = 0;
         let step = {
             let this = &*self;
             line_search(
@@ -1778,36 +1822,81 @@ impl Inversion {
                 this.preconditioner.as_deref(),
                 this.limits,
                 |t| this.project(t),
-                |t| this.misfit_of(&this.model_at(t)),
+                |t| {
+                    tried += 1;
+                    // A trial that wasn't taken: nothing of it is held through another's run.
+                    first = None;
+                    let model = this.model_at(t);
+                    if tried == 1 && eager {
+                        let extra = searching + model.memory_bytes();
+                        // A gradient run that fails is left to the forward run to speak
+                        // for, as a search without it would have.
+                        if let Ok(e) = this.evaluate_holding(&model, extra) {
+                            let misfit = e.misfit;
+                            peak = e.memory_bytes;
+                            first = Some((model, e));
+                            return Ok(misfit);
+                        }
+                    }
+                    this.misfit_of(&model)
+                },
             )
         };
         self.lbfgs = lbfgs;
+        self.memory_bytes = self.memory_bytes.max(peak);
         let Some(step) = step? else {
             return Ok(None);
         };
-        let model = self.model_at(&step.x);
-        // Besides the inversion: the step and the model it leads to.
-        let extra = 8 * step.x.len() + model.memory_bytes();
+        let (model, evaluation) = match first {
+            // The step is the first trial, whose gradient is made.
+            Some(taken) if step.trials == 1 => taken,
+            _ => {
+                let model = self.model_at(&step.x);
+                // Besides the inversion: the step and the model it leads to.
+                let extra = 8 * step.x.len() + model.memory_bytes();
+                let evaluation = self.evaluate_holding(&model, extra)?;
+                (model, evaluation)
+            }
+        };
+        // A search that dropped the pairs took a guess's step, which says nothing of theirs.
+        let whole = (scaled && !step.restarted).then_some(step.trials == 1);
+        let it = self.take(step, model, evaluation, true)?;
+        if let Some(whole) = whole {
+            self.full_steps = whole;
+        }
+        Ok(Some(it))
+    }
+
+    /// Moves to `step`, `model` its model and `evaluation` its misfit and gradient there, and
+    /// records the iteration. `remember`: whether L-BFGS learns from the change.
+    fn take(
+        &mut self,
+        step: Step,
+        model: Model,
+        evaluation: Evaluation,
+        remember: bool,
+    ) -> Result<Iteration> {
         let Evaluation {
             misfit,
-            gradient: g_new,
+            gradient,
             illumination,
             memory_bytes,
-        } = self.evaluate_holding(&model, extra)?;
+        } = evaluation;
         self.memory_bytes = self.memory_bytes.max(memory_bytes);
-        if !misfit.is_finite() {
-            bail!(
-                "the misfit isn't finite after iteration {}",
-                self.iteration + 1
-            );
-        }
-        let s: Vec<f64> = step.x.iter().zip(&self.x).map(|(a, b)| a - b).collect();
-        let y: Vec<f64> = g_new.iter().zip(&self.g).map(|(a, b)| a - b).collect();
+        ensure!(
+            misfit.is_finite(),
+            "the misfit isn't finite after iteration {}",
+            self.iteration + 1
+        );
         let largest_change = self.largest_change(&step.x);
-        self.lbfgs.update(s, y);
+        if remember {
+            let s: Vec<f64> = step.x.iter().zip(&self.x).map(|(a, b)| a - b).collect();
+            let y: Vec<f64> = gradient.iter().zip(&self.g).map(|(a, b)| a - b).collect();
+            self.lbfgs.update(s, y);
+        }
         self.preconditioner = self.preconditioner_for(&illumination);
         self.x = step.x;
-        self.g = g_new;
+        self.g = gradient;
         self.misfit = misfit;
         self.model = model;
         self.iteration += 1;
@@ -1822,7 +1911,7 @@ impl Inversion {
             restarted: step.restarted,
         };
         self.history.push(it.clone());
-        Ok(Some(it))
+        Ok(it)
     }
 
     /// One truncated Newton iteration in place of L-BFGS's: the direction from
@@ -1876,7 +1965,7 @@ impl Inversion {
                 &mut tries,
             )
         };
-        let Some((x, _, length)) = found else {
+        let Some((x, value, length)) = found else {
             return match tries.last_error {
                 Some(e) if tries.errors == tries.trials => Err(e),
                 _ => Ok((None, inner)),
@@ -1884,36 +1973,15 @@ impl Inversion {
         };
         let model = self.model_at(&x);
         let extra = 8 * x.len() + model.memory_bytes();
-        let Evaluation {
-            misfit,
-            gradient,
-            illumination,
-            memory_bytes,
-        } = self.evaluate_holding(&model, extra)?;
-        self.memory_bytes = self.memory_bytes.max(memory_bytes);
-        ensure!(
-            misfit.is_finite(),
-            "the misfit isn't finite after iteration {}",
-            self.iteration + 1
-        );
-        let largest_change = self.largest_change(&x);
-        self.preconditioner = self.preconditioner_for(&illumination);
-        self.x = x;
-        self.g = gradient;
-        self.misfit = misfit;
-        self.model = model;
-        self.iteration += 1;
-        let it = Iteration {
-            iteration: self.iteration,
-            stage: self.stage,
-            misfit,
-            step: length,
+        let evaluation = self.evaluate_holding(&model, extra)?;
+        let step = Step {
+            x,
+            value,
+            length,
             trials: tries.trials,
-            largest_change,
-            memory: self.lbfgs.len(),
             restarted: false,
         };
-        self.history.push(it.clone());
+        let it = self.take(step, model, evaluation, false)?;
         Ok((Some(it), inner))
     }
 
@@ -2924,6 +2992,105 @@ mod tests {
         let probed = setup(&survey(SOLID, "hessian_probes = 2\nreconstruct = false")).unwrap();
         let gradient = speed::gradient_runs(false, &Strategy::default());
         assert_eq!(probed.speed().unwrap().forward_runs, 3.0 * gradient);
+    }
+
+    /// A search's first trial made as a gradient run changes the runs and nothing else. An
+    /// inversion whose searches all start with a forward run, one that follows the rule, and
+    /// one that makes the first trial a gradient run wherever L-BFGS has pairs, have the same
+    /// misfits, steps, gradients and models, bit for bit. A first trial taken saves the
+    /// trial's forward run; one shortened costs a gradient run more, and the rule's next
+    /// search then starts with a forward run. A stage's first search, a guess's, starts with
+    /// a forward run whatever.
+    #[test]
+    fn a_first_trial_as_the_gradient_run_changes_the_runs_and_nothing_else() {
+        let truth = survey(&SOLID.replace("1300.0", "1350.0"), "");
+        // A first step too long for the misfit to fall, so that the first search shortens it.
+        let cfg = survey(SOLID, "initial_step = 0.2\nmax_step = 0.2");
+        let settings = cfg.inversion.clone().unwrap();
+        let make = || {
+            let observed = vec![recorded(&truth)];
+            Inversion::new(&cfg, start(&cfg), observed, &settings, Compute::Cpu).unwrap()
+        };
+        let runs = |inv: &Inversion| {
+            let work = inv.work.lock().unwrap();
+            (work.forward, work.gradients)
+        };
+        let bits = |v: &[f64]| v.iter().map(|x| x.to_bits()).collect::<Vec<_>>();
+        let state = |inv: &Inversion| {
+            let m = &inv.model;
+            let model: Vec<u32> = [&m.vp, &m.vs, &m.rho]
+                .into_iter()
+                .flatten()
+                .map(|v| v.to_bits())
+                .collect();
+            let pairs: Vec<_> = inv
+                .lbfgs
+                .pairs
+                .iter()
+                .map(|(s, y)| (bits(s), bits(y)))
+                .collect();
+            let preconditioner = inv.preconditioner.as_deref().map(bits);
+            let history = format!("{:?}", inv.history);
+            (
+                (bits(&inv.x), bits(&inv.g), inv.misfit.to_bits()),
+                (model, pairs, preconditioner, history),
+            )
+        };
+        // Whether the next search's first trial is a gradient run.
+        let eager = |inv: &Inversion| inv.full_steps && !inv.lbfgs.is_empty();
+        let (mut plain, mut ruled, mut always) = (make(), make(), make());
+        assert!(ruled.full_steps && !eager(&ruled));
+        let (mut saved, mut spent, mut held_back) = (0, 0, 0);
+        for _ in 0..7 {
+            plain.full_steps = false;
+            always.full_steps = true;
+            let (scaled, was, held) = (!ruled.lbfgs.is_empty(), eager(&ruled), ruled.full_steps);
+            assert_eq!(eager(&always), scaled);
+            let before = [runs(&plain), runs(&ruled), runs(&always)];
+            let it = plain.iterate().unwrap().expect("a step");
+            ruled.iterate().unwrap().expect("a step");
+            always.iterate().unwrap().expect("a step");
+            assert!(state(&plain) == state(&ruled), "iteration {}", it.iteration);
+            assert!(
+                state(&plain) == state(&always),
+                "iteration {}",
+                it.iteration
+            );
+            let since = |inv: &Inversion, before: (usize, usize)| {
+                let now = runs(inv);
+                (now.0 - before.0, now.1 - before.1)
+            };
+            // A forward run a trial and the gradient where the search ends; with the first
+            // trial a gradient run, its forward run saved, or a gradient run more.
+            let took = |eager: bool| match (eager, it.trials) {
+                (false, trials) => (trials, 1),
+                (true, 1) => (0, 1),
+                (true, trials) => (trials - 1, 2),
+            };
+            assert_eq!(since(&plain, before[0]), took(false));
+            assert_eq!(since(&always, before[2]), took(scaled));
+            assert_eq!(since(&ruled, before[1]), took(was));
+            // The rule learns from the steps the pairs scaled alone.
+            let learnt = if scaled && !it.restarted {
+                it.trials == 1
+            } else {
+                held
+            };
+            assert_eq!(ruled.full_steps, learnt, "iteration {}", it.iteration);
+            saved += usize::from(was && it.trials == 1);
+            spent += usize::from(was && it.trials > 1);
+            held_back += usize::from(scaled && !was);
+        }
+        assert!(
+            saved > 0 && spent > 0 && held_back > 0,
+            "{saved} saved, {spent} spent, {held_back} held back: {:?}",
+            plain.history
+        );
+        // A new stage starts from a guess, with none of its steps shortened.
+        assert!(!ruled.lbfgs.is_empty());
+        ruled.full_steps = false;
+        ruled.begin_stage(0).unwrap();
+        assert!(ruled.full_steps && !eager(&ruled));
     }
 
     /// vs stays zero in a water layer; the time step and the layers are fixed at the start's;

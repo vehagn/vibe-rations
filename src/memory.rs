@@ -171,11 +171,13 @@ impl Plan {
 
     /// The memory of an inversion ([`crate::inversion::Inversion`]) whose shots are each like
     /// this plan's run (one source): one shot's gradient run at a time, every shot's observed
-    /// traces, and the inversion's own arrays, with L-BFGS's memory full. It peaks in a gradient
-    /// run after a step: the model as it stands, the start and the model stepped to, the
-    /// gradient and illumination summed over the shots, and per unknown the L-BFGS pairs, the
-    /// unknowns, their gradient, the step, the preconditioner and the node's index. The
-    /// gradient run replays checkpoints, or with `reconstruct` rebuilds the wavefield
+    /// traces, and the inversion's own arrays, with L-BFGS's memory full. It peaks in the
+    /// gradient run a search makes of its first trial
+    /// ([`crate::inversion::Inversion::iterate`]): the model as it stands, the start and the
+    /// trial's, the gradient and illumination summed over the shots, and per unknown the
+    /// L-BFGS pairs, the unknowns, their gradient, the preconditioner, the node's index and
+    /// what the search holds, its direction, the trial and whether a bound holds the unknown.
+    /// The gradient run replays checkpoints, or with `reconstruct` rebuilds the wavefield
     /// ([`Plan::reconstruction_memory`]'s parts).
     pub fn inversion_memory(&self, inversion: &InversionSize) -> Memory {
         let interior = self.interior_nodes();
@@ -194,7 +196,7 @@ impl Plan {
         let arrays = if self.mechanisms > 0 { 5 } else { 3 };
         parts.extend([
             part(
-                "models: as it stands, the start, and the one stepped to",
+                "models: as it stands, the start, and the one a step is tried at",
                 3 * 4 * arrays * interior,
             ),
             part(
@@ -209,8 +211,12 @@ impl Plan {
                 16 * inversion.memory as u64 * n,
             ),
             part(
-                "the unknowns, their gradient, the step and the preconditioner",
-                8 * n * (3 + u64::from(inversion.precondition)),
+                "the unknowns, their gradient and the preconditioner",
+                8 * n * (2 + u64::from(inversion.precondition)),
+            ),
+            part(
+                "a line search: its direction, the step tried and the unknowns at a bound",
+                (8 + 8 + 1) * n,
             ),
             part(
                 "the misfits' own arrays: muted or filtered traces, weights, offsets, phase \
@@ -2272,7 +2278,8 @@ mod tests {
             );
             let first = inversion.iterate().unwrap().unwrap();
             let second = inversion.iterate().unwrap().unwrap();
-            // The second gradient run had L-BFGS's one pair to hold.
+            // The second search's first trial was a gradient run, with L-BFGS's one pair
+            // and the search's own arrays to hold: the peak.
             assert!(
                 first.memory == 1 && !second.restarted,
                 "{stages}: {first:?} {second:?}"

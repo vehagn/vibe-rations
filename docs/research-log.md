@@ -9121,6 +9121,97 @@ The theory: `cargo test --release --test analytic_inversion
 attenuating::quality::products_against_born -- --ignored --nocapture` (9 minutes on four
 cloud cores), part of the report's experiment `attenuation/born-quality`.
 
+## 2026-12-22 — The line search's first trial as the gradient run
+
+**Question.** An iteration of an inversion is a line search and the gradient where it ends.
+Each trial of the search is a forward run per shot, and the gradient run at the step taken
+steps those forward runs again before it goes back. "Inversions on a GPU" (2026-11-28) left
+the lead: made as a gradient run at once, a first trial that is taken needs no second forward
+pass, 14% of an iteration on the card there and 18% on the CPU, at the same bits. A first
+trial that isn't taken then costs a gradient run where a forward run would have done. When
+is the first trial taken, and what does the change save?
+
+**Method.** `Inversion::iterate` can make a search's first trial as the gradient run and
+keep its model, gradient and illumination: if the search ends at that trial they are the
+iteration's, else they are dropped before the next trial's forward run. A gradient run's
+misfit is its forward run's (`Misfit::value` is the first half of `evaluate`), so nothing
+else changes. Counted on 28 inversions from the command line, of four small surveys: a
+sphere to find in 3D (40 × 36 × 30 nodes, two shots), the same in 2D, and each with $Q$;
+rebuilt and replayed, with the plain loops, spread over a worker process, with each of the
+six misfits, two stages with mutes, Hessian probes, steepest descent with one pair, and the
+quality factors as unknowns, nine of them for 5 to 12 iterations. Each was run by main's
+build and by the new one, their files compared byte for byte and their `inversion.json`
+iteration by iteration. The work is its `forward_runs`: the runs counted as they happen, a
+gradient as 4.75 forward runs replayed and 5.51 rebuilt (`speed::gradient_runs`).
+
+**Results.** By the step a search tries first (the trial counts are the same in both
+builds):
+
+| the step tried first | searches | took the first trial |
+|---|---|---|
+| a stage's first, the gradient scaled to `initial_step` | 31 | 8 |
+| one scaled by L-BFGS's pairs | 68 | 66 |
+| of those, the one after a stage's shortened first step | 16 | 16 |
+
+These are not 99 independent searches: the two scaled steps that were shortened are one 2D
+inversion's sixth iteration, run alone and with a worker. With a gradient at $g$ forward
+runs, a first trial made as the gradient run saves one forward run where it is taken and
+costs $g - 1$ more where it isn't, so it pays where more than $1 - 1/g$ of first trials are
+taken: 79% replayed, 82% rebuilt or on a card. A stage's first step is far under that, a
+scaled step far over. So the rule: a guess is tried with a forward run, as before, and a
+step the pairs scaled with the gradient run, unless the last such step was shortened, and
+then with a forward run until one is taken whole again. With it 66 first trials were
+gradient runs, 64 of them taken. Every model file is main's byte for byte, and every
+iteration's misfit, step, trial count and largest change the same. The work in forward runs:
+
+| inversions | main | now | |
+|---|---|---|---|
+| all 28 | 1625.0 | 1513.5 | −6.9% |
+| 3D, 6 iterations, rebuilt | 91.14 | 81.14 | −11.0% |
+| 3D, 5 iterations, replayed | 69.00 | 61.00 | −11.6% |
+| 2D with $Q$, 8 iterations, every first trial taken | 101.50 | 87.50 | −13.8% |
+| 2D, three stages of 4 iterations | 199.30 | 181.30 | −9.0% |
+| 2D, 10 iterations, the sixth's step shortened | 143.22 | 138.24 | −3.5% |
+| 3D, 2 iterations | 39.06 | 37.06 | −5.1% |
+| one iteration, or two stages of one | | | 0 |
+
+With every scaled step taken whole the saving tends to $1/(1 + g)$ of an iteration: 17.4%
+replayed, 15.4% rebuilt, 15.3% on a card. The 2D inversion of 10 iterations shows the other
+side: seven rounds of forward runs saved, and one gradient run's way back spent on the step
+that was shortened, which takes back 4.5 of them.
+
+On the clock (four cloud cores, the six-iteration 3D inversion five times by each build in
+turn) its runs took 41.2–45.3 s with main's build (median 41.4) and 35.2–39.1 s with the
+rule (median 37.6): 9% less by the medians and 15% by the quickest, round the 11% counted.
+A build with the update loops' one pass per derivative and without the rule took 41.5–45.2
+s, so on a grid this small the gain is the search's alone.
+
+A rule written first, the gradient run only after a search that took its first trial, saved
+16 rounds of forward runs fewer on the same inversions (1545.5 forward runs in all): it
+held back after each stage's shortened first step, the table's last row.
+
+The gradient run is now made inside the search, which holds its direction, the trial and
+which unknowns a bound holds, 17 bytes an unknown, where the gradient run after a step held
+the step alone, 8. So an inversion's memory peaks 9 bytes an unknown higher, 220 kB of
+69.5 MB on the 3D survey, which the plan counts, exactly.
+
+**Decision.** In, as that rule, with no setting: the results are the same bits, and a
+search that would lose by it stops trying after one loss. A truncated Newton iteration
+(`newton_iterate`) still searches with forward runs: its steps weren't counted. The planner
+(`web/src/settings.rs`) now counts an iteration as a gradient per shot, with one trial's
+forward run per shot in each stage's first; the times its tests hold (40 minutes in the dev
+container, 5631 s, 622.8 s and 491.4 s on a GTX 1080, 10.96–11.01 s for the sphere
+inversion) were measured with a forward run for every trial and are held against the count
+as it was. Not measured: a card. By the count the 30 iterations on Marmousi2's central part
+(2026-11-28: 1 h 34 min on gauss's GTX 1080, every first trial taken) would do 13–16% less
+work.
+
+**Reproduce.** `cargo test --release --lib inversion::tests::a_first_trial_as_the_gradient_run`
+(three inversions over seven iterations: the same bits, and each one's runs as counted);
+`--lib memory::tests::counts_what_an_inversion_allocates`; and `vibe-rations invert` on any
+configuration with a few iterations, whose `inversion.json` has each iteration's `trials`
+and the runs' `forward_runs`.
+
 ## Open questions
 
 - **A test that discriminates the misfits.** The slow start (2026-11-21) left the deep model
