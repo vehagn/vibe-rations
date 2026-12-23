@@ -402,6 +402,23 @@ Before the merge the branch's change alone was checked the same way on 21 Dec 20
 fourteen at 51f1019's src, 97f398d2), with the same result. No card has run this code."""
 
 [[change]]
+path = "Cargo.toml"
+before = "e90b0e4e767bc810a2e1aee3511e07f0f75b7878"
+after = "30a9b5773ab1e469820bcc53ba899d213140dcb2"
+commit = "3fe3ec5fb2322095921022d1dd992fed8e8d56f6"
+what = """PR 62: a test target, `posterior_calibration` (studies/posterior_calibration.rs), \
+which `cargo test` builds for its checks. No dependency, feature or profile changed, and \
+the library and every other target are built as they were."""
+checked = """On 23 Dec 2026 in the cloud container, the fourteen quick experiments that run the \
+solver (attenuation/full-space, attenuation/plane-waves, benchmarks/loh1-limit, \
+large/memory, numerics/stencils, reproducibility/determinism, theory/contributions, \
+theory/wavefields, usage/explosion, usage/plane, verification/energy, \
+verification/full-space, verification/line-sources, verification/stability) were run at \
+2034868, the merge of main (3fe3ec5) into the branch of PR 55: every file was the \
+committed one byte for byte apart from provenance.json and the line of \
+usage/explosion/memory.txt that gives the machine's free memory."""
+
+[[change]]
 path = "src"
 before = "d44edd816681ddd3cda44ce043a5ffd1a6776334"
 after = "e3674e2436f5024aeb94baa6cd40d55f660321cb"

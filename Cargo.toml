@@ -72,6 +72,11 @@ path = "studies/hessian_posterior.rs"
 test = true
 
 [[test]]
+name = "posterior_calibration"
+path = "studies/posterior_calibration.rs"
+test = true
+
+[[test]]
 name = "hessian_study"
 path = "studies/hessian_study.rs"
 test = false
