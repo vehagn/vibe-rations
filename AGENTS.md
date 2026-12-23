@@ -186,7 +186,12 @@ src/
                  WebAssembly; a gradient's time in forward runs', which the planner shares
   image.rs, npy.rs
 web/
-  src/lib.rs     wasm-bindgen wrappers (Simulator, Inverter) over View and InversionView
+  src/lib.rs     wasm-bindgen wrappers (Simulator, Inverter) over View and InversionView,
+                 and (Planned, Planning) over planned.rs's
+  src/planned.rs a run planned before it is set up (Planned): the info, the model under a
+                 plane and the traces before the first step, as a set-up's View gives
+                 them, from the configuration, its plan and the model files the page
+                 holds; native tests hold it to a set-up's bit for bit
   src/settings.rs the TOML read and edited for the page's form (toml_edit; a source's
                  mechanism switched whole, the size kept; what an [attenuation] left
                  out takes, as a run takes it), the commands
@@ -200,7 +205,8 @@ web/
                  counts (config_error); native tests
   www/           the page: index.html, app.js (wiring), worker.js (the solver here),
                  files.js (model files, the visitor's or fetched once each),
-                 remote.js (the server's solver, same messages), protocol.js (those
+                 remote.js (the server's solver, same messages; a configuration planned
+                 on the page until Run makes its run there), protocol.js (those
                  messages' types, JSDoc), config.js (settings.rs on the page's thread),
                  form.js (the Settings tab, the FWI tab's fields), help.js (a field's ⓘ
                  help, a disclosure), editor.js (the configuration's editor: Copy link, a
@@ -421,6 +427,99 @@ vendor/tiny_http/  the server's HTTP library, its pool's lost wake-ups fixed and
 
 Decisions and lessons, newest first. Add to them when you learn something the code
 doesn't show.
+
+- **The model before Run is planned on the page** (`web/src/planned.rs`, lib.rs's
+  `Planned`, config.js's `planned()`; B3, 2026-12-23). A run's info, the model under a
+  plane and its traces before the first step, made from the configuration, its plan and the
+  model files the page holds, without building the model or a solver: what a page a run
+  server serves needs to show a configuration with nothing set up there. What the code
+  doesn't show: (1) **It repeats the set-up, and native tests hold it there bit for bit.**
+  What binds it: `View::underlay` (a plane's nodes row by row from the top, across and down
+  as `Snapshot::nodes` lays them out); the shade a section has, `snapshot`'s `FASTER_DARKER`
+  and `LAYER_SHADE` over the absorbing layers' nodes (`cpml::layer_widths`);
+  `Model::fill_sphere`, asked whether a sphere holds a node of a model one node in size
+  with the centre moved by the node's place, the same distance to the bit (a row's nodes in
+  a sphere are one run, found by bisection); how `Model::from_files` reads model files (the
+  whole grid or a section the same at every y, float32 or float64, an `.npy` header of any
+  version) and the order it checks a model in, with its words (layers or files; vp, vs,
+  each node's quality factors, ρ; the spheres' radii and quality factors; then
+  `Model::validate`'s first unphysical node, x fastest); and `RunInfo`, a struct literal
+  there, so that a field added to it fails to compile until it is planned. A layered
+  model's values come from a column, `Model::from_files` on a grid of 1 × 1 × nz with the
+  spheres taken out: no change to model.rs. When any of these changes, `planned::tests`
+  fails in `just unit`: every example and fixture of the page's tests, Marmousi2 where
+  `just marmousi2` has made its files (seven distinct grids, boundaries and models; the
+  `long-offset-1km*` examples name files it doesn't make), cases made to trip it (spheres
+  through nodes, nested, off the grid, holding none; files of each shape, kind and header;
+  a section's nodes a sphere covers in a depth's first rows and not after), each plane
+  against a set-up's `View` (every node along an axis up to 64, else a spread with the
+  layers' edges), the traces byte for byte, each refusal in `Simulation::with_files`'s
+  words, and seeded fuzzes of 60 layered models and 60 from files, with spheres. (2) **The
+  info is the plan's in places.** `memory_bytes` and `memory` are the plan's run's (in 64
+  bits: the page's WebAssembly is 32-bit), as a server's set-up records them, and what only
+  a set-up knows is absent, not guessed: `kernels`, `setup_seconds`, `subnormals`,
+  `device`, a speed, `slabs`. Where spheres hide a layer or another sphere, or an elastic
+  sphere's speeds aren't single-precision numbers, the time step and what follows from it
+  (`dt`, `dt_stable`, `steps`, `duration`, `samples`, `sample_interval`,
+  `first_sample_time`, the memory), `slowest_wave`, `points_per_wavelength`, `band` and the
+  warnings are the plan's, as the Plan tab shows them, until Run: the plan counts every
+  layer and sphere, those hidden too, and `Model::extremes_in` takes an elastic sphere's vp
+  and vs as written where the model holds them in single precision (it narrows layers' and
+  lossy spheres'), so a sphere's vs of 1406.7933650702596 is the plan's slowest wave where
+  a set-up's is 1406.7933349609375, and `dt` differs in its last bits. The tests name these
+  fields as the only ones that may differ, and hold the examples' and fixtures' info whole.
+  At Run remote.js's `started` brings the server's info, which app.js shows and takes its
+  step total from (`web/e2e/server.test.mjs` runs case b: 65 steps planned, 34 run).
+  (3) **What it leaves to the set-up**: a layered model with spheres whose layers alone are
+  unphysical. Whether the spheres hide every such node, and which node a set-up would name
+  first, only the model built whole can say, so `Planned::new` refuses it as
+  `ServerDecides` (words that begin "the server decides: " in WebAssembly; `planned()`'s
+  error carries `fallback: "spheres"`); without spheres the column's first bad node is the
+  model's, refused in the set-up's words. A model whose files are too large for the page's
+  WebAssembly is `fallback: "large"`; a configuration without model files that traps (a
+  billion receivers) is refused in the trap's words, as `plan()` refuses it, since nothing
+  then is the server's to show (it was set up there, and called too large for its files).
+  For either remote.js sets the run up on the server, paused, to show it,
+  the one exception to nothing there before Run (the note "The page's runs on the server").
+  `planned.rs` fuzzed with 1,200 layered configurations, an unphysical layer one time in
+  eight, under the design prototype's harness (not in the repository): no refusal by the
+  page alone, none in other words, 265 left to the set-up (which refused 263). (4) **No copy of the files**: `Planned` keeps where each
+  file's values start, their kind and the file's length, and `ModelFiles` a number new with
+  it and with each file added; `underlay` refuses other files, and config.js makes it again
+  when `held()` holds others or after a trap started the WebAssembly afresh. (5) **A plane of
+  more than 2^24 nodes (4096 × 4096) has no model under it** (`MOST_NODES`): its four
+  arrays would take over 256 MiB at once. app.js's draw path draws a frame with no
+  underlay for its plane (no shade, no model, no interfaces): remote.js sends such a plane's
+  zero section without one, and the info list says the model under it is drawn once Run
+  sets the run up, and, where there are absorbing layers, their band too: the key, drawn
+  from the info, still names it ("darker band: absorbing layers", lighter in some maps)
+  where the missing shade draws none. (6) **One plan**: `plan()` and
+  `planned()` share the last plan of the same text and held files, so the page plans a
+  configuration once, and `Planned` takes it as it is; the model is checked before the
+  plan, as `Simulation::with_files` does. (7) **Costs**, in WebAssembly under Node on one
+  thread of a cloud core, medians of five: the survey and the info 0.6 ms for loh3 and for
+  `explosion.toml` (the largest example with spheres), 0.5 ms for a layered 301 × 301 × 201
+  grid, 11 ms for Marmousi2 whole from its files with a sphere of 1.6 km, 125 ms for
+  1001 × 1001 × 501 nodes with two spheres (a run of 39 GiB); a plane through the middle
+  0.2–2.5 ms for those but the last, 11–24 ms there, the heap growing by a plane's four
+  arrays (31 MiB for its xy plane). The plan, which the page made before, takes 0.5–2 ms
+  but for a band's first optimised coefficients, about half a second. **A section's
+  background counts as read at a depth only after a row without spheres**: counted from a
+  row a sphere reached, a bad node the sphere covered there and showed further on was
+  passed over, and reading every row a sphere reached took Marmousi2 with its sphere
+  225 ms. (8) **The survey goes in pieces on the page's thread** (`Planning`, config.js's
+  `planned()`, which is async): it reads every node of a whole grid's files, 0.8 s for
+  301 × 301 × 301 nodes in Chromium and 4.3 s with the CPU slowed four times, one task
+  that held the page. Now a depth at a time until 30 ms have gone (`PIECE_MS`), a turn of
+  the page's between (a `MessageChannel`'s message: a nested timer waits 4 ms more), so the
+  longest the page waits is 33 ms, 48 ms slowed, for 4% more time in all; a newer load
+  gives an older survey up between pieces (remote.js's `abandoned`), and the same text and
+  files are surveyed once (`lastSurvey`, by name and bytes, whatever instance holds them:
+  shown again or made again after a trap, 0.2 ms). What a survey carries from one depth to
+  the next is `Planning`'s (the extremes so far, the spheres taken), and the native tests
+  plan every configuration they plan whole a depth or three at a time too, the ranges to
+  the bit, the info and the refusals the same (`in_pieces`). The plan that `plan()` makes
+  of such files, which the page made before B3 too, is still one task.
 
 - **The posterior's error bars, calibrated** (`studies/posterior_calibration.rs`; the log's
   "Calibrating the Hessian's error bars", 2026-12-23). Truths drawn from the prior, seeded
@@ -742,8 +841,8 @@ doesn't show.
   fill and again after a plan: the points' table is shown only after its rows are filled,
   and the badge above can change its lines when a plan comes.
 
-- **A link waits for Apply on a run server's page** (M7, the form's review, 2026-12-18; the
-  `web-app` skill, "The editor"). A link's configuration was set up as soon as the page
+- **A link opens at once on a run server's page, unless the page can't plan it** (M7, the
+  form's review, 2026-12-18, and B3's, 2026-12-23; the `web-app` skill, "The editor"). A link's configuration was set up as soon as the page
   opened it, as an opened file is; on a page `vibe-rations serve` serves, that set the run
   up on the server with no click: a link of 1.49 KB for a 301 × 301 × 201 grid took the
   server from 7 to 795 MiB as the page loaded, held until the page was left. Whoever sends a
@@ -757,7 +856,24 @@ doesn't show.
   the visitor's own memory is at stake, under the page's own limit, so a link is still set
   up at once. Copy link says so on a server's page. The words are 170.5 px in 13 px DejaVu
   Sans, two lines at most in the bar at 320, 360 and 1280 px (the sidebar), one at 412, as
-  "Edited, not applied yet" is.
+  "Edited, not applied yet" is. **Since B3 (2026-12-23) the reason is gone, the wait not**:
+  Apply plans the link's configuration on the page and nothing reaches the server until Run
+  (the note "The page's runs on the server"), so what a link costs is the visitor's own page,
+  a plan and a plane at most 4096 × 4096 nodes. **So a link opens at once there too**
+  (2026-12-23, the owner's decision), planned on the page and nothing on the server before
+  Run, **except one the page can't plan** (`planned()`'s `fallback`: model files too large
+  for its WebAssembly, layers unphysical under spheres), which the server would set up,
+  paused, to show it, and which still waits for Apply. `openShared` puts the text in the
+  editor without setting it up, plans it (`serverDecides`), then sets it up if the page can
+  plan it and nothing has taken its place meanwhile (a ticket of `exampleLoads`, the
+  editor's text); the plan and its survey are the next `planned()`'s, so the check costs
+  nothing more. The Apply bar is hidden while it plans (`state.linkPlanning`), else it
+  flashed "From a link" for every link. Any other refusal (a missing model file, a model no
+  rock could be) is the set-up's to say, as in the browser. Copy link's words: "opened on
+  this run server, Run sets it up there" (they said "it waits for Apply, and Run sets it up
+  there", and before B3 "set up there once Apply is pressed"). `editor.test.mjs` holds both:
+  a link opened with nothing asked of the server before Run, and runs.test's `hidden`
+  waiting with "From a link, not set up yet" until Apply sets it up there, paused.
 
 - **A configuration's error is said at its place, under the editor** (M7, the editor,
   2026-12-18; the `web-app` skill, "The editor"). (1) **The place as the editor counts it**
@@ -819,8 +935,9 @@ doesn't show.
   doesn't, so only editor.test.mjs checks it), isn't UTF-8 or is empty is refused in words.
   (3) **Opened as a file is**: under "Yours" as `shared.toml` (`openConfiguration`), its
   model files the visitor's to open (a link can't carry them, and Copy link says so, naming
-  them); on a run server's page it waits for Apply (the note above, "A link waits for Apply
-  on a run server's page"). The refusal is said again once the example set up in its place is (`state.notice`), as
+  them); on a run server's page too, unless the page can't plan it, which waits for Apply
+  (the note above, "A link opens at once on a run server's page, unless the page can't plan
+  it"). The refusal is said again once the example set up in its place is (`state.notice`), as
   that set-up clears the error box. (4) **The address keeps the link until another
   configuration takes its place** (an example chosen, a `.toml` opened, a server's run
   attached: `forgetLink`), so a reload opens it again and an edit after copying leaves the
@@ -1554,31 +1671,128 @@ doesn't show.
   of those, and the Plan tab's Import refuses such a file, saying why. Runs the scheduler
   steps one after the other don't share: each chunk has the cores to itself. `remote … info`
   prints it in words and has no `--json`, as no other `remote` subcommand has one.
-- **The page's runs on the server** (M6, 2026-12-09; decision D7; the `web-app` and
-  `remote-runs` skills). Served by `vibe-rations serve`, the page sets a run up paused to show
-  a configuration, and every visit left one behind. Now the page has the server forget the run
-  it set up and never started when it goes (`pagehide`: remote.js's `leave`, `POST …/forget`
-  with fetch's `keepalive`, which must be sent inside the event, so `leave` is a method app.js
-  calls and not a message) and when it sets another configuration up in its place (remote.js's
-  `forget`, which sent DELETE before), there once the pictures of it already on their way are
-  in (`frames`), which would otherwise find it gone: a 404 in the console, and a failure of
-  the page's tests (2 of 5 runs, attaching right after set-up); and a view whose status was on
+- **The page's runs on the server** (M6, 2026-12-09; decision D7; B3, 2026-12-23; the
+  `web-app` and `remote-runs` skills). Served by `vibe-rations serve`, the page set a run
+  up paused to show a configuration, and every visit left one behind. **Since B3 the page
+  sets nothing up there until Run**: it plans the configuration on its own WebAssembly
+  (the note "The model before Run is planned on the page") and shows it as a set-up would,
+  asking the server nothing but what it is (`GET /api/info`, whose kernels go in the
+  planned info) and the list of runs; the first Run makes the run (remote.js's `create`:
+  `POST /api/runs`, a PUT per model file, a start not paused), answered by `started` with
+  the server's info, whose step total app.js takes (spheres can hide a layer the plan
+  counts). `web/e2e/before-run.test.mjs` holds the page to it: what it asks before Run,
+  the server's memory then (7 MiB, under 32), the picture a paused run's pixel for pixel,
+  and the refusals at load and at Run.
+  What the code doesn't show: (1) **one record of Run making its run** (`making`:
+  the generation it began in, the run's id once made, whether its start is sent) and a
+  generation that every load, attach, delete of the run shown or being made, and the
+  solver's end renews (`renew`): Run whose generation is gone, or that was called off, says
+  nothing more of it but the answer to its request;
+  before its start is sent what it made is forgotten, after, it is the visitor's started
+  run, which the server keeps (D7). Run and Pause carry the generation they were pressed
+  in (`load`), so one pressed for the configuration shown does nothing to a run attached
+  since. The engineering review's race harness found three defects this closes, each now a
+  test (remote.test.mjs's A, B and C): a run attached while Run's start was on its way was
+  then told it had started Run's run; the page going while a model file was on its way
+  left the run made for the server's hour; a view changed meanwhile asked the server for a
+  frame of a run not yet started. **An inversion started or attached renews nothing**: on a
+  run server it runs beside the run (app.js pauses nothing for it there), and attached it
+  puts its start in the editor, not in place of what is shown. When it did, a Run whose
+  start was on its way was dropped and ran on the server unfollowed (Run again made a
+  second), and a configuration still being planned was never shown, Run disabled. (2) **Pause before Run's start is sent calls Run off**
+  (`callOff`): what it made is forgotten at once, the rest of its files and its start
+  aren't sent, and the page reads "Ready to run" over the planned picture, a paused run's
+  first frame bit for bit; after, Pause waits for the start's answer and pauses, through
+  `controls`. From the press the button reads "Pause", as the run bar's does (app.js's
+  `ask`): it read "Run" while the run was made, seconds, and a visitor pressing it again to
+  make sure called Run off. **Called off or replaced, Run stops waiting at once** (`making.stop`, an
+  AbortController that `callOff` and `renew` abort): a model file on its way is given up
+  (fetch's abort, so no 404 for it once the run is forgotten), and the request that makes
+  the run is left to answer, the run it makes then forgotten. Pause and the next
+  configuration's Run wait their turn behind Run in `controls`, so before, a request Run
+  waited for that nobody answered (a tunnel that died) held them for good, and a file on a
+  slow line for as long as its rest took (a 35 MiB file at 2 MiB/s, paused 2 s in: 11.9 s),
+  the next configuration's Run disabled meanwhile. (3) **The page going** (`pagehide`: remote.js's `leave`, which must send
+  inside the event, so it is a method app.js calls and not a message) calls off Run whose
+  start isn't sent, forgets what it made with fetch's `keepalive` and lets the planned
+  configuration go, and says so, so that a page brought back from the back-forward cache
+  (`pageshow`, `persisted`) plans it again; with nothing made it asks nothing and keeps
+  the configuration. A started run, running or paused, outlives the tab, since a long run
+  on another machine is what server mode is for, and so does one whose start is on its
+  way: a forget on another connection could reach the server first and delete the run the
+  visitor had just started (3 of 3 tabs closed 20 ms after Run, the Run held 150 ms on its
+  way by a proxy, before B3). (4) **What the server refuses at Run is said**: a 507 (not
+  the memory now), a set-up's 400 or a 409 for a file still needed, and a failure to make
+  the run or send a file, forget the run made and say "The run didn't start: …" (a 507's
+  words add that finished runs in the list can be deleted), status "Not started", Run
+  enabled, the planned picture kept. A start whose answer a lost connection took is tried
+  again, and its 409, the run started already, read from the run's status. The start and
+  that status follow a run, as Run and Pause do, and give up after `PATIENCE_MS` without an
+  answer (the note "The page's tests pause a run at a step, and its requests to a run server
+  give up"); the server answers a start once it has set the run up, so a set-up longer than
+  that reads "Reconnecting…" until a start sent again finds it started. **The request that
+  makes the run is tried again by its key**: Run sends a random one of its own
+  (`POST /api/runs?…&key=`, remote.js's `runKey`), and the server answers a key it has made a
+  run for with that run (server.rs's `create_keyed`, the keys kept in memory for as long as
+  each run is), so a try again after an answer lost on its way, or none within its patience,
+  makes no second run; it did, the first left unstarted for the server's hour. Its body is a
+  configuration, so it has a patience too. A model file's request has none: a patience
+  counts to the answer's headers, which come once the whole body is up, and a model file
+  may take longer to go up a slow line. (5) **Before
+  Run, and while Run makes the run**, frames are planned (`plannedFrame`): zero sections
+  (clip and peak 0), the planned model under each plane the last frame didn't show (none
+  over 4096 × 4096 nodes, which the info list says Run draws), |v| in a volume of one
+  block that holds nothing, the gather's zeros with none recorded; Traces (.npy) gives the
+  planned zeros (it asked for `/api/runs/null/traces/…` in the first prototype). The
+  planned configuration is freed once: by the next load, Run's start, an attach, the page
+  going during Run, the solver's end. (6) **The one exception to "nothing on the server
+  before Run"**: a configuration the page can't plan though it may run, model files too
+  large for its WebAssembly (`planned()`'s `fallback: "large"`) or layers that are
+  unphysical alone under spheres that may cover them (`"spheres"`), is set up on the
+  server, paused, to show it, as every configuration was before (`setUpToShow`), the info
+  list saying why ("These model files are too large for this page to plan; the server sets
+  the run up to show it.") until Run runs it (app.js's `infoNote`: Run resumes the run, and
+  no new info replaces the list, so the note stayed through Running and Done, in the
+  present tense). Only such a run is ever one the page set up and nobody
+  started, and what follows in this note is its: the page has the server forget it when it
+  goes and when it sets another configuration up in its place (remote.js's `forget`, which
+  sent DELETE before), there once the pictures of it already on their way are in
+  (`frames`), which would otherwise find it gone: a 404 in the console, and a failure of
+  the page's tests (2 of 5 runs, attaching right after set-up); a view whose status was on
   its way as the page let the run go draws nothing (`redraw`; it framed `this.id` as read
-  then, null, and asked for `/api/runs/null/section`). A page the browser brings back
-  from its back-forward cache (`pageshow`, `persisted`) sets the run it let go up again, and
-  Run on that run once the server has forgotten it (a 404, after an hour without a word about
-  it) sets it up again and runs it (a `state` with `forgotten`); so does Run on it once a
-  restart of the server has interrupted it (a 409, and a status with `started` false), and
-  the server is asked to forget it, as it has nothing to keep (before, each Run said "The
-  run stopped: the server stopped during the run", until the page was reloaded). The page
-  takes `forgotten` whatever request came after it, and runs the run set up again only if Run
-  is still the latest: dropped as out of date behind a Pause pressed before Run's answer, it
-  left Run doing nothing until a reload, as the solver had no run left. Only that
-  run: a started one, running or paused, outlives the tab, since a long run on gauss is what
-  server mode is for, and so does one whose Run is on its way (`starting`, from the press to
-  the answer): the forget goes on another connection and can reach the server first, which
-  deleted the run the visitor had just started (3 of 3 tabs closed 20 ms after Run, the
-  resume held 150 ms on its way by a proxy). The server decides, not the page: it keeps (409) a run anyone has started, which DELETE
+  then, null, and asked for `/api/runs/null/section`); a page brought back sets it up
+  again; and Run on it once the server has forgotten it (a 404, after an hour without a
+  word about it) sets it up again and runs it (a `state` with `forgotten`), as does Run on
+  it once a restart of the server has interrupted it (a 409, and a status with `started`
+  false), the server then asked to forget it, as it has nothing to keep (before, each Run
+  said "The run stopped: the server stopped during the run", until the page was reloaded).
+  The page takes `forgotten` whatever request came after it, and runs the configuration
+  again only if Run is still the latest: dropped as out of date behind a Pause pressed
+  before Run's answer, it left Run doing nothing until a reload, as the solver had no run
+  left. Those paths are the fallback's and an attached run's (below), so they stay:
+  removing them once nothing page-made waited unstarted, as the review proposed, would
+  have broken the fallback. (7) **The words**, measured in 14 px DejaVu Sans with it
+  forced on the page, the name's too: "Setting up" from Run to the start's answer, the
+  page's word for any set-up; once the files have taken a second, "Sending vp.npy, 2 of 3"
+  (158.1 px), the name cut from its start (`sendingWords`) to no fewer than eight
+  characters, else "Sending 2 of 3" (101.6), else "Setting up" still, in the status line's
+  room (app.js's `statusRoom`): no wider than "Starting the solver again", the widest it
+  says otherwise (173.4), since a visitor's file name can be any length ("Sending
+  25m-smooth1000-vp.npy, 1 of 3", 287.4, widened a 320 px page to 408), and **on a phone,
+  where the status shares a line with the page's name, no wider than leaves the name its
+  letters and the 12 px gap after them**: 110 px at 412 ("Sending 1 of 3", 8 to spare), the
+  whole name at 1280. "Not started" (79.1). It said "Setting up on the server" (170.4),
+  which ran 48 px into the name's letters at 412 px and 100 at 360, and the files' words
+  were cut to 173.4 px alone: the 10 px to spare this note claimed at 320, 360 and 412 px
+  were the words against the theme's select, not the name. **At 320 and 360 px no status
+  fits beside the name in DejaVu Sans, the page's own before B3 neither**: its letters end
+  at 181 px, leaving the words 18 and 58 px, so "Setting up" (72.3) runs 42 px into them at
+  320 and 2 at 360, "Ready to run" 60 and 20; a layout's decision, left
+  (`before-run.test.mjs` holds the page to it: at 412 and 1280 px every status said while
+  Run makes its run keeps off the name, at 320 and 360 it says "Setting up" alone). The
+  info list's notes wrap in three to six lines; the phone's run bar holds no words of
+  these.
+  The server decides, not the page: it keeps (409) a run anyone has started, which DELETE
   deleted when another client had run the page's paused run, unseen, as paused runs aren't
   polled; and the page counts a run started from any status that says so (`started`), not from
   its phase and step. Pausing a paused run or resuming a running one answers its status, so a
@@ -1607,13 +1821,18 @@ doesn't show.
   hold). One a restart interrupted before anyone started it has no results and no files: it
   reads "not started", as before, with nothing under the list (it read "interrupted", over
   "Results only: …" and "Outputs: 0 files, 0 B"). Another page that attaches it from the
-  list shows it as not started too, ready to run with no error, and Run there sets its
-  configuration up again as that page's own run, leaving the run interrupted to the page that
-  set it up, or to the server in its time (attaching it said "The run stopped: the server
-  stopped during the run", under a list that said "not started", and so did each Run).
+  list shows it as not started too, ready to run with no error, and Run there shows its
+  configuration again as that page's own (planned, and made a run by the Run that follows),
+  leaving the run interrupted to the page that set it up, or to the server in its time
+  (attaching it said "The run stopped: the server stopped during the run", under a list that
+  said "not started", and so did each Run). The e2e tests of the run set up to show
+  (`web/e2e/runs.test.mjs`) show its `hidden`, a layer no rock could be that a sphere covers
+  whole, which the page can't plan and the server sets up (not among `fixtures/`, every one of
+  which planned.rs's tests plan).
 - **The server forgets runs nobody asks about** (M6, 2026-12-09; decision D7, the
   maintainer's; the `remote-runs` skill). Every visit to a page served by `vibe-rations
-  serve` left a run set up paused on the server for good. Now a run never started (created,
+  serve` left a run set up paused on the server for good (since B3 the page makes its run at
+  the first Run, the note above). Now a run never started (created,
   or set up paused and never resumed: `Status::started`) goes an hour after the last request
   about it, a started run that is paused a day after; a running run never, since a long run
   on gauss is what server mode is for, and a finished one is kept until deleted. Interrupted
@@ -1632,8 +1851,10 @@ doesn't show.
   resuming a running one, now answers its status (200), not a 409: a request sent again
   through a dropped connection is no error. `POST /api/runs/ID/forget` deletes a run never
   started and keeps (409) a started one: the page sends it on `pagehide`, with fetch's
-  `keepalive`, for a run it set up and never started (the note above), and a started run,
-  running or paused, outlives the tab. Forgetting is deleting, and shares DELETE's code (`take_out`,
+  `keepalive`, for a run it made and never started (one its Run made whose start isn't sent
+  yet, or one set up to show a configuration it couldn't plan: the note above), and a
+  started run, running or paused, outlives the tab. Forgetting is deleting, and shares
+  DELETE's code (`take_out`,
   `discard`); getting that right needed: (1) the decision taken under the runs'
   lock (which `find` takes) and the run's status lock, with `deleted` set there and checked
   there by start, resume, upload and every save, so none acts on a run already decided
@@ -2203,10 +2424,11 @@ doesn't show.
 - **The page's tests** (`just web-test`, `just web-e2e`, `web/test/`, `web/e2e/`; the
   `web-app` skill, 2026-11-28) need Node 22 and Playwright with its Chromium, which the dev
   container hasn't got: the one exception to building everything there.
-  `web/e2e/server.test.mjs` and `runs.test.mjs` also need `target/release/vibe-rations`
-  (`cargo build --release`) for `serve`, and `views.test.mjs`'s golden test for `run`; each
-  skips without it, and CI's web job builds it. They were written in
-  a cloud container and run in CI (the `web` job) on every change to the page or the solver;
+  `web/e2e/server.test.mjs`, `runs.test.mjs` and `before-run.test.mjs` also need
+  `target/release/vibe-rations` (`cargo build --release`) for `serve`, and
+  `views.test.mjs`'s golden test for `run`; each skips without it, and CI's web job builds
+  it. They were written in a cloud container and run in CI (the `web` job) on every change
+  to the page or the solver;
   on the Mac, let CI run them or install Node and Playwright on the host (the `web-app`
   skill has the commands). Adding them to `.devcontainer/Containerfile` (Node by version and
   checksum, Playwright pinned, and `playwright install --with-deps chromium`, some hundreds
