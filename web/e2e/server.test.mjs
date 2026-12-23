@@ -244,27 +244,48 @@ test("a run the server is running already isn't an error when the page asks to r
   }),
 );
 
-test("following a run through a lost connection says Reconnecting… and carries on", SLOW, () =>
-  withPage("server-reconnecting", { allow: /ERR_FAILED/ }, async (page) => {
+/// A connection to the run that can be cut, as a tunnel drops, and mended: its requests are
+/// routed from before the page loads, and fail while it is cut. Routing them only while it
+/// was cut took requests on their way as `page.unroute` stopped the routing, and the page
+/// waited for one of them at "Reconnecting…" for a minute (four times in CI, 2026-12): the
+/// page gives a request up after its patience now (remote.js's PATIENCE_MS), but a test of
+/// a lost connection mustn't lose one of its own.
+function cuttable() {
+  const line = { down: false };
+  line.prepare = (page) => page.route(/\/api\/runs\//, (route) => (line.down ? route.abort() : route.continue()));
+  return line;
+}
+
+test("following a run through a lost connection says Reconnecting… and carries on", SLOW, () => {
+  const line = cuttable();
+  return withPage("server-reconnecting", { allow: /ERR_FAILED/, prepare: line.prepare }, async (page) => {
     await lib.waitReady(page);
+    // A run that runs on for as long as the test takes: the example's is over in seconds.
     let mark = await lib.statusMark(page);
+    await lib.applyConfig(page, long);
+    await lib.waitStatus(page, "Ready to run", { since: mark });
+    const run = await newest();
+    await page.click("#tab-run");
+    mark = await lib.statusMark(page);
     await page.click("#run");
     await lib.waitStatus(page, "Running", { since: mark });
     // The run's requests fail, as through a tunnel that dropped.
-    const cut = (route) => route.abort();
-    await page.route(/\/api\/runs\//, cut);
+    line.down = true;
     mark = await lib.statusMark(page);
     await lib.waitStatus(page, "Reconnecting…", { since: mark });
     await lib.sleep(1500);
-    await page.unroute(/\/api\/runs\//, cut);
-    await lib.waitStatus(page, "Done", { since: mark });
-    const [step, total] = await lib.steps(page);
-    assert.equal(step, total);
-  }),
-);
+    line.down = false;
+    await lib.waitStatus(page, "Running", { since: mark });
+    const [before] = await lib.steps(page);
+    await lib.waitStep(page, before + 10);
+    // Paused, it leaves the machine to the tests after it.
+    assert.equal((await api("POST", `api/runs/${run.id}/pause`)).status, 200);
+  });
+});
 
-test("a Pause pressed while the connection is down pauses the run once it is back", SLOW, () =>
-  withPage("server-pause-while-down", { allow: /ERR_FAILED/ }, async (page) => {
+test("a Pause pressed while the connection is down pauses the run once it is back", SLOW, () => {
+  const line = cuttable();
+  return withPage("server-pause-while-down", { allow: /ERR_FAILED/, prepare: line.prepare }, async (page) => {
     await lib.waitReady(page);
     let mark = await lib.statusMark(page);
     await lib.applyConfig(page, long);
@@ -274,8 +295,7 @@ test("a Pause pressed while the connection is down pauses the run once it is bac
     mark = await lib.statusMark(page);
     await page.click("#run");
     await lib.waitStatus(page, "Running", { since: mark });
-    const cut = (route) => route.abort();
-    await page.route(/\/api\/runs\//, cut);
+    line.down = true;
     mark = await lib.statusMark(page);
     await lib.waitStatus(page, "Reconnecting…", { since: mark });
     // Pause, while nothing reaches the server: the page waits for it, and says so.
@@ -283,7 +303,7 @@ test("a Pause pressed while the connection is down pauses the run once it is bac
     await lib.sleep(1500);
     assert.equal(await page.textContent("#status"), "Reconnecting…");
     mark = await lib.statusMark(page);
-    await page.unroute(/\/api\/runs\//, cut);
+    line.down = false;
     await lib.waitStatus(page, "Paused", { since: mark });
     const paused = (await api("GET", `api/runs/${run.id}`)).body;
     assert.equal(paused.phase, "paused", "the server never heard the pause");
@@ -293,8 +313,8 @@ test("a Pause pressed while the connection is down pauses the run once it is bac
     assert.equal(await page.textContent("#status"), "Paused");
     assert.equal(await page.textContent("#run"), "Resume");
     assert.equal((await api("GET", `api/runs/${run.id}`)).body.step, paused.step);
-  }),
-);
+  });
+});
 
 test("a picture the server never answers is given up after a while, and following carries on", SLOW, () => {
   // One request that is neither answered nor refused, as through a tunnel that died between
