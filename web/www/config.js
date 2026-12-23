@@ -216,8 +216,8 @@ const SERVER_DECIDES = "the server decides: ";
 /// when `abandoned()` says so (another configuration has taken its place), rejecting with
 /// `abandoned` set. Rejects as plan() throws, in set-up's words, and its errors carry
 /// `fallback` where the server must decide: "spheres" for a layered model whose layers alone
-/// are unphysical, which its spheres may hide, and "large" for one too large for the page's
-/// WebAssembly (`guarded`). Made again on the fresh WebAssembly after a trap, or with the files
+/// are unphysical, which its spheres may hide, and "large" for one with model files too large
+/// for the page's WebAssembly (`guarded`). Made again on the fresh WebAssembly after a trap, or with the files
 /// held again once others were, when next asked, from the survey it made.
 export async function planned(text, files = [], { abandoned = () => false } = {}) {
   const pairs = [...files];
@@ -230,7 +230,10 @@ export async function planned(text, files = [], { abandoned = () => false } = {}
       if (e.cause instanceof WebAssembly.RuntimeError) {
         // Its objects are the old instance's, borrowed for good: let go unfreed.
         one = null;
-        e.fallback = "large";
+        // Only model files the page's WebAssembly can't hold make it the server's to show:
+        // a configuration without any that traps (a billion receivers) is refused in the
+        // trap's words, as plan() refuses it, not set up on the server.
+        if (pairs.length) e.fallback = "large";
         throw e;
       }
       if (!String(e.message).startsWith(SERVER_DECIDES)) throw e;

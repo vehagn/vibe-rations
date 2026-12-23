@@ -130,13 +130,17 @@ test("planned shows a run as set up before it is, its plan plan()'s, and marks w
   await assert.rejects(config.planned(unphysical), (e) => /^unphysical model at node \(0, 0, 0\)/.test(e.message) && e.fallback === undefined);
   const hidden = `${unphysical}\n[[model.sphere]]\ncenter = [600.0, 0.0, 400.0]\nradius = 30.0\nvp = 3000.0\nvs = 1700.0\nrho = 2400.0\n`;
   await assert.rejects(config.planned(hidden), (e) => /^unphysical model at node \(0, 0, 0\)/.test(e.message) && e.fallback === "spheres");
-  // Too large for the page's WebAssembly: marked, and one planned before is planned again on
-  // the fresh instance, with its files held again.
+  // Too large for the page's WebAssembly with model files: marked, for the server to set it
+  // up and show it; one planned before is planned again on the fresh instance, with its files
+  // held again. With none, nothing is the server's to show: refused in the trap's words.
   const [large, files] = largeModel(300, 100);
   const before = await config.planned(large, files);
   assert.equal(before.underlay("xz", 0).values[1 * 300 * 100], 2000);
   const words = /^too large for the page's WebAssembly \((capacity overflow|out of the 4 GiB it can address)\); it has been started afresh$/;
-  await assert.rejects(config.planned(text.replace(/^count = \d+/m, "count = 1000000000")), (e) => words.test(e.message) && e.fallback === "large");
+  const many = (t) => t.replace(/^count = \d+/m, "count = 1000000000");
+  await assert.rejects(config.planned(many(text)), (e) => words.test(e.message) && e.fallback === undefined);
+  await new Promise((r) => setTimeout(r, 500));
+  await assert.rejects(config.planned(many(large), files), (e) => words.test(e.message) && e.fallback === "large");
   await new Promise((r) => setTimeout(r, 500));
   const under = before.underlay("xz", 0);
   assert.deepEqual([under.width, under.height, under.values[1 * 300 * 100], under.values[3 * 300 * 100]], [300, 100, 2000, 2100]);

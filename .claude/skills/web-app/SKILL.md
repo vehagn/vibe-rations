@@ -1202,7 +1202,8 @@ util.js's `writeText` only when their text changes; the status dot's pulse stops
   same text and files, and reads the model files `held` keeps, made again when they change
   or after a trap. Its refusals are `plan()`'s, in the set-up's words, but two that carry
   `fallback`, for the set-up to decide: `"spheres"` (layers alone unphysical, which spheres
-  may hide) and `"large"` (too large for the page's WebAssembly). Native tests in
+  may hide) and `"large"` (model files too large for the page's WebAssembly; a trap
+  without model files is a plain refusal, in its words). Native tests in
   planned.rs hold it bit for bit to a set-up over every example and fixture (AGENTS.md,
   "The model before Run is planned on the page"); `wasm.test.mjs` against a `Simulator` of
   the same build. remote.js's `load` is what calls it, on a run server's page, and frees it

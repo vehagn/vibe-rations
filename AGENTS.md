@@ -461,8 +461,11 @@ doesn't show.
   first, only the model built whole can say, so `Planned::new` refuses it as
   `ServerDecides` (words that begin "the server decides: " in WebAssembly; `planned()`'s
   error carries `fallback: "spheres"`); without spheres the column's first bad node is the
-  model's, refused in the set-up's words. A model too large for the page's WebAssembly is
-  `fallback: "large"`. For either remote.js sets the run up on the server, paused, to show it,
+  model's, refused in the set-up's words. A model whose files are too large for the page's
+  WebAssembly is `fallback: "large"`; a configuration without model files that traps (a
+  billion receivers) is refused in the trap's words, as `plan()` refuses it, since nothing
+  then is the server's to show (it was set up there, and called too large for its files).
+  For either remote.js sets the run up on the server, paused, to show it,
   the one exception to nothing there before Run (the note "The page's runs on the server").
   The prototype's fuzz of 1,200 layered configurations, an unphysical
   layer one time in eight: no refusal by the page alone, none in other words, 265 left to
