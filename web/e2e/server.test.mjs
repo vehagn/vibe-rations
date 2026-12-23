@@ -94,7 +94,7 @@ test("served by vibe-rations serve, the page runs on the server, the run made at
     const statuses = await page.evaluate((from) => window.__statuses.slice(from), ran);
     assert.deepEqual(
       statuses.filter((s, i) => s !== statuses[i - 1]).slice(0, 2),
-      ["Setting up on the server", "Running"],
+      ["Setting up", "Running"],
       statuses.join(", "),
     );
     const run = await newest();

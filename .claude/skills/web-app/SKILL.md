@@ -519,7 +519,7 @@ just web-e2e       # those, then the page in headless Chromium (about 1.5 min)
   (`VIBE_RATIONS_BIN` for another; its tests skip, saying so, when it isn't built: `cargo
   build --release`, which CI's web job does) on a temporary data directory: the page runs on
   the server, a configuration applied leaving nothing there until Run makes its run,
-  "Setting up on the server" then "Running", named after the Plan tab's file (planned for
+  "Setting up" then "Running", named after the Plan tab's file (planned for
   that server by default); Run takes the server's step total where spheres hide a layer the
   plan counts (planned.rs's case b, 65 steps planned and 34 run: the step counter, the info
   list's Steps, "Run again");
@@ -624,7 +624,10 @@ just web-e2e       # those, then the page in headless Chromium (about 1.5 min)
   (and the run bar's says so); Pause while a model file goes unanswered (a route
   holds it) reads "Ready to run" within 5 s with Run enabled, the file's PUT given up (the
   one failed request allowed, `net::ERR_ABORTED`, and nothing in the console), nothing left
-  on the server, and the next example's Run makes its run. The picture before Run is a
+  on the server, and the next example's Run makes its run. With the same file held, in
+  DejaVu Sans at 320, 360, 412 and 1280 px, the status's words while Run makes its run keep
+  off the page's name where they can (412 px and up; at 320 and 360 no status fits beside
+  it, and the page says "Setting up" alone). The picture before Run is a
   paused run's first:
   explosion-2d's Model and Both and the explosion's 3D box, at 1280 px and on a phone
   (412 × 915 at a pixel ratio of 2.625, explosion-2d and loh1), equal pixel for pixel to a
@@ -707,8 +710,9 @@ util.js's `writeText` only when their text changes; the status dot's pulse stops
   PUT per model file, the start not paused), answered by `started` {id, info} with the
   server's info, which app.js shows and takes its step total from, then the `state`;
   `sending` {file, index, count} names the file on its way once they have taken a second
-  (app.js: "Sending vp.npy, 2 of 3", the name cut by `sendingWords`; "Setting up on the
-  server" from the press to the start's answer). A refusal then is `error` with `during:
+  (app.js: "Sending vp.npy, 2 of 3", the name cut by `sendingWords`, or counted, in the
+  status line's room beside the page's name, `statusRoom`; "Setting up" from the press to
+  the start's answer, and where not even the count fits). A refusal then is `error` with `during:
   "start"` ("The run didn't start: …", status "Not started"), the run made forgotten. One
   `making` record and a generation that every load, attach, delete of the run shown or
   being made and the solver's end renew (`renew`; not an inversion, which runs beside the

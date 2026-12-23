@@ -10252,12 +10252,23 @@ The pieces were timed later than the one task, on a machine then slower: in the 
 the 301³ survey took 794 ms in one task and 825 ms in all in pieces (4,331 and 4,472 ms
 slowed), 4% more. Under Node: 0.6 ms for loh3 and the explosion, 11 ms for Marmousi2 with
 its sphere, 125 ms for 1001 × 1001 × 501 nodes with two spheres; a plane 0.2–2.5 ms, 11–24
-ms for that grid, the heap growing by a plane's four arrays (31 MiB). "Setting up on the
-server" is 170.4 px, "Sending vp.npy, 2 of 3" 158.1, "Not started" 79.1, against "Starting
-the solver again" at 173.4, the widest the status line said before: each leaves 10 px before
-the theme's select at 320, 360 and 412 px and 16 at 1280. A visitor's file name is cut from
-its start to that width ("Sending 25m-smooth1000-vp.npy, 1 of 3", 287.4 px, widened a 320 px
-page to 408).
+ms for that grid, the heap growing by a plane's four arrays (31 MiB). The status words,
+in 14 px DejaVu Sans forced on the page, the name's too: on a phone the status shares a line
+with the page's name, whose letters end at 181 px, and keeps its right edge, so the room
+for its words, after its dot and the 12 px gap, is 18 px at 320, 58 at 360, 73 at 375, 88
+at 390 and 110 at 412. The first measure of B3's words, "Setting up on the server" (170.4
+px) and "Sending vp.npy, 2 of 3" (158.1) against "Starting the solver again" (173.4), the
+widest the status line said before, found 10 px before the theme's select at 320, 360 and
+412 px and missed the name: those words ran 48 px into its letters at 412 and 100 at 360.
+So Run's set-up says "Setting up", the page's word for any set-up (72.3 px), and a file on
+its way is named, its name cut from its start to no fewer than eight characters, else
+counted ("Sending 1 of 3", 101.6), else not said, in the room beside the name and no more
+than 173.4 px: at 412 "Sending 1 of 3" with 8 px to spare, at 1280 "Sending vp.npy, 1 of 3"
+whole. At 320 and 360 px no status fits beside the name in this font, the page's before B3
+neither ("Ready to run", 89.9, runs 20 px into the letters at 360, "Setting up" 2): that is
+the header's layout, left as it was. A visitor's file name is cut from its start ("Sending
+25m-smooth1000-vp.npy, 1 of 3", 287.4 px, widened a 320 px page to 408). "Not started" is
+79.1 px.
 
 **What is the plan's, and where.** `memory_bytes` and `memory` are the plan's run's always
 (in 64 bits: the page's WebAssembly is 32-bit). Where spheres hide a layer or another

@@ -2045,15 +2045,18 @@ test("a run in words: its name, kind, how far it is, results only; the name cut 
   assert.equal(label({}, 5, width), "exp… · not started");
 });
 
-test("a model file on its way to the server in words, its name cut from its start to fit", () => {
+test("a model file on its way to the server in words, its name cut from its start to fit, else counted, else none", () => {
   const width = (text) => text.length;
   assert.equal(remote.sendingWords({ file: "vp.npy", index: 2, count: 3 }), "Sending vp.npy, 2 of 3");
   assert.equal(remote.sendingWords({ file: "vp.npy", index: 2, count: 3 }, 22, width), "Sending vp.npy, 2 of 3");
   const cut = remote.sendingWords({ file: "25m-smooth1000-vp.npy", index: 1, count: 3 }, 25, width);
   assert.equal(cut, "Sending …0-vp.npy, 1 of 3");
   assert.ok(width(cut) <= 25);
-  // One letter of it at least, however narrow.
-  assert.equal(remote.sendingWords({ file: "rho.npy", index: 3, count: 3 }, 5, width), "Sending …y, 3 of 3");
+  // Eight characters of it at least ("-rho.npy" tells it from "-vp.npy"); fewer, it is
+  // counted, and where that doesn't fit either there are no words for it.
+  assert.equal(remote.sendingWords({ file: "25m-smooth1000-vp.npy", index: 1, count: 3 }, 24, width), "Sending 1 of 3");
+  assert.equal(remote.sendingWords({ file: "rho.npy", index: 3, count: 3 }, 22, width), "Sending 3 of 3");
+  assert.equal(remote.sendingWords({ file: "rho.npy", index: 3, count: 3 }, 13, width), null);
 });
 
 test("a run attached whose wavefield the server let go is its results only: progress, no pictures asked for", async () => {

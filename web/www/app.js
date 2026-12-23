@@ -511,15 +511,12 @@ const on = {
     refreshPlan();
   },
   /// Run's model files on their way to the server, once they have taken a second: which one,
-  /// its name cut to the room of the widest status the line says otherwise, which a 320 px
-  /// phone holds; then the set-up.
+  /// its name cut to the status line's room (`statusRoom`), or counted, or, where not even
+  /// that fits (a phone's header in a wide font), the set-up's word alone; then the set-up.
   sending({ file, index, count }) {
     if (!state.running) return;
-    if (!file) return setStatus("busy", "Setting up on the server");
-    const ctx = document.createElement("canvas").getContext("2d");
-    ctx.font = getComputedStyle($("#status")).font;
-    const width = (text) => ctx.measureText(text).width;
-    setStatus("busy", sendingWords({ file, index, count }, width("Starting the solver again"), width));
+    const { room, width } = statusRoom();
+    setStatus("busy", (file && sendingWords({ file, index, count }, room, width)) || "Setting up");
   },
   state({ running, done, id, forgotten }) {
     // Asked to run a run the solver has let go, never started and gone from the server or
@@ -1730,7 +1727,7 @@ function ask(type) {
   if (type === "run") $("#run").textContent = "Pause";
   if (type === "run") state.lead = "run";
   // The first Run of a configuration on the server makes its run there, which takes a moment.
-  if (type === "run" && state.compute === "server" && !state.runId && state.info) setStatus("busy", "Setting up on the server");
+  if (type === "run" && state.compute === "server" && !state.runId && state.info) setStatus("busy", "Setting up");
   // The browser's inversion has a worker of its own: it stops after the unit under way.
   if (type === "run" && inverter && state.inverting) inverter.postMessage({ type: "stopInversion" });
   const until = type === "run" ? debug?.stop ?? undefined : undefined;
@@ -2944,6 +2941,22 @@ function updateProgress(progress) {
 
 /// The status line, a live region: the same text again isn't written, or a screen reader may
 /// announce it again (server mode reports "Running" on every poll).
+/// The room the status line has for words, in its font (`width`): no more than the widest it
+/// says otherwise ("Starting the solver again"), and on a phone, where it shares a line with
+/// the page's name, no more than leaves the name its letters and the column's gap after them
+/// (the status's right edge stays put, its dot before the words).
+function statusRoom() {
+  const status = $("#status");
+  const ctx = document.createElement("canvas").getContext("2d");
+  ctx.font = getComputedStyle(status).font;
+  const width = (text) => ctx.measureText(text).width;
+  const name = document.createRange();
+  name.selectNodeContents($(".brand h1"));
+  const dot = parseFloat(getComputedStyle(status, "::before").width) + parseFloat(getComputedStyle(status).columnGap);
+  const beside = status.getBoundingClientRect().right - name.getBoundingClientRect().right - parseFloat(getComputedStyle($("header")).columnGap) - dot;
+  return { room: Math.min(width("Starting the solver again"), beside), width };
+}
+
 function setStatus(kind, text) {
   const status = $("#status");
   status.dataset.kind = kind;

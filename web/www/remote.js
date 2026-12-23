@@ -1210,13 +1210,23 @@ export function runLabel(r, room = Infinity, width = (text) => text.length) {
 /// What the status line says of Run's model file `file` on its way to the server, the `index`th
 /// of `count` (a `sending` message): "Sending vp.npy, 2 of 3", the name cut short from its start
 /// (…, its end kept: the visitor's files tend to differ there) where the words would be wider
-/// than `room` by `width` (a canvas's measureText in the status line's font).
+/// than `room` by `width` (a canvas's measureText in the status line's font), but to no fewer
+/// than `KEPT_OF_NAME` characters; then "Sending 2 of 3"; and null where that is too wide as
+/// well (a phone's header, the room beside the page's name).
 export function sendingWords({ file, index, count }, room = Infinity, width = (text) => text.length) {
   const words = (name) => `Sending ${name}, ${index} of ${count}`;
-  let said = words(file);
-  for (let keep = file.length - 1; keep >= 1 && width(said) > room; keep--) said = words(`…${file.slice(file.length - keep)}`);
-  return said;
+  if (width(words(file)) <= room) return words(file);
+  for (let keep = file.length - 1; keep >= KEPT_OF_NAME; keep--) {
+    const said = words(`…${file.slice(file.length - keep)}`);
+    if (width(said) <= room) return said;
+  }
+  const counted = `Sending ${index} of ${count}`;
+  return width(counted) <= room ? counted : null;
 }
+
+/// The fewest characters of a model file's name worth saying: "-rho.npy" tells it from
+/// "-vp.npy", and fewer ("…y") say nothing of it.
+const KEPT_OF_NAME = 8;
 
 /// An Underlay from the server's `/underlay` answer, `all` its floats: the shade, then vp, vs
 /// and ρ, each width × height; a server from before vs and ρ were sent answers the first two,

@@ -1687,14 +1687,26 @@ doesn't show.
   left. Those paths are the fallback's and an attached run's (below), so they stay:
   removing them once nothing page-made waited unstarted, as the review proposed, would
   have broken the fallback. (7) **The words**, measured in 14 px DejaVu Sans with it
-  forced on the page: "Setting up on the server" (170.4 px) from Run to the start's
-  answer; "Sending vp.npy, 2 of 3" (158.1) once the files have taken a second, the name
-  cut from its start (`sendingWords`) to the width of "Starting the solver again", the
-  widest status the line says otherwise (173.4), since a visitor's file name can be any
-  length ("Sending 25m-smooth1000-vp.npy, 1 of 3", 287.4, widened a 320 px page to 408);
-  "Not started" (79.1); each with 10 px to spare before the theme's select at 320, 360 and
-  412 px and 16 at 1280. The info list's notes wrap in three to six lines; the phone's run
-  bar holds no words of these.
+  forced on the page, the name's too: "Setting up" from Run to the start's answer, the
+  page's word for any set-up; once the files have taken a second, "Sending vp.npy, 2 of 3"
+  (158.1 px), the name cut from its start (`sendingWords`) to no fewer than eight
+  characters, else "Sending 2 of 3" (101.6), else "Setting up" still, in the status line's
+  room (app.js's `statusRoom`): no wider than "Starting the solver again", the widest it
+  says otherwise (173.4), since a visitor's file name can be any length ("Sending
+  25m-smooth1000-vp.npy, 1 of 3", 287.4, widened a 320 px page to 408), and **on a phone,
+  where the status shares a line with the page's name, no wider than leaves the name its
+  letters and the 12 px gap after them**: 110 px at 412 ("Sending 1 of 3", 8 to spare), the
+  whole name at 1280. "Not started" (79.1). It said "Setting up on the server" (170.4),
+  which ran 48 px into the name's letters at 412 px and 100 at 360, and the files' words
+  were cut to 173.4 px alone: the 10 px to spare this note claimed at 320, 360 and 412 px
+  were the words against the theme's select, not the name. **At 320 and 360 px no status
+  fits beside the name in DejaVu Sans, the page's own before B3 neither**: its letters end
+  at 181 px, leaving the words 18 and 58 px, so "Setting up" (72.3) runs 42 px into them at
+  320 and 2 at 360, "Ready to run" 60 and 20; a layout's decision, left
+  (`before-run.test.mjs` holds the page to it: at 412 and 1280 px every status said while
+  Run makes its run keeps off the name, at 320 and 360 it says "Setting up" alone). The
+  info list's notes wrap in three to six lines; the phone's run bar holds no words of
+  these.
   The server decides, not the page: it keeps (409) a run anyone has started, which DELETE
   deleted when another client had run the page's paused run, unseen, as paused runs aren't
   polled; and the page counts a run started from any status that says so (`started`), not from

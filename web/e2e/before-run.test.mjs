@@ -232,8 +232,11 @@ test("before Run the page sets nothing up on the server, whatever is looked at; 
   assert.equal((await api("DELETE", `api/runs/${made.id}`)).status, 200);
 });
 
-test("Pause while Run's model file is on its way calls Run off at once: the file given up, nothing left or logged, the next Run made", SLOW, async () => {
-  // A model file nobody answers: a tunnel that died with it on its way, or a slow line.
+/// A small run from model files, whose first file the page's request for nobody answers (a
+/// tunnel that died with it on its way, or a slow line): `prepare` routes the files' requests
+/// into `held`, `open` opens the configuration and its files and waits for it to be shown,
+/// and `allow` is the failed request a file given up makes (no console error comes of it).
+function heldRun() {
   const held = [];
   const prepare = (page) => page.route(/\/api\/runs\/[^/]+\/files\//, (route) => held.push(route));
   const shape = [11, 1, 21];
@@ -244,23 +247,30 @@ test("Pause while Run's model file is on its way calls Run off at once: the file
     '[[source]]\nposition = [100.0, 0.0, 50.0]\nexplosion = 1e12\nwavelet = { kind = "ricker", frequency = 25.0 }',
     '[receivers]\ncomponents = ["vz"]\n[[receivers.line]]\nfrom = [60.0, 0.0, 0.0]\nto = [140.0, 0.0, 0.0]\ncount = 5',
   ].join("\n");
-  // Given up, the file's request fails as the page meant it to (no console error comes of it).
-  const allow = /^request failed: PUT \S+\/files\/held\/vp\.npy net::ERR_ABORTED$/;
-  let made;
-  await lib.withPage(browser, url, "run-called-off", { query: "?example=explosion-2d", prepare, allow }, async (page) => {
-    await lib.waitReady(page);
-    let mark = await lib.statusMark(page);
+  const open = async (page) => {
+    const mark = await lib.statusMark(page);
     await page.setInputFiles("#open-files", [
       ...[2000, 1100, 2000].map((v, i) => ({ name: `${["vp", "vs", "rho"][i]}.npy`, mimeType: "application/octet-stream", buffer: npy(shape, () => v) })),
       { name: "held.toml", mimeType: "text/plain", buffer: Buffer.from(opened) },
     ]);
     await lib.waitStatus(page, "Ready to run", { since: mark });
+  };
+  const allow = /^request failed: PUT \S+\/files\/held\/vp\.npy net::ERR_ABORTED$/;
+  return { held, prepare, open, allow };
+}
+
+test("Pause while Run's model file is on its way calls Run off at once: the file given up, nothing left or logged, the next Run made", SLOW, async () => {
+  const { held, prepare, open, allow } = heldRun();
+  let made;
+  await lib.withPage(browser, url, "run-called-off", { query: "?example=explosion-2d", prepare, allow }, async (page) => {
+    await lib.waitReady(page);
+    await open(page);
     await page.click("#run");
     for (const end = Date.now() + 10_000; !held.length; await lib.sleep(20)) assert.ok(Date.now() < end, "Run sent no model file");
     // While Run makes its run, its button pauses, and says so, as the run bar's does.
     const labels = () => Promise.all([page.textContent("#run"), page.getAttribute("#run-bar-play", "aria-label"), page.getAttribute("#run-bar", "data-show")]);
     assert.deepEqual(await labels(), ["Pause", "Pause", "pause"]);
-    mark = await lib.statusMark(page);
+    let mark = await lib.statusMark(page);
     await page.click("#run");
     await lib.waitStatus(page, "Ready to run", { since: mark, timeout: 5000 });
     assert.deepEqual([await page.textContent("#run"), await page.isEnabled("#run")], ["Run", true]);
@@ -277,6 +287,54 @@ test("Pause while Run's model file is on its way calls Run off at once: the file
     assert.deepEqual(await runs(), [["explosion-2d.toml", "done", true]]);
   });
   assert.equal((await api("DELETE", `api/runs/${made.id}`)).status, 200);
+});
+
+test("what the status line says while Run makes its run keeps off the page's name on a phone", SLOW, async () => {
+  for (const width of [320, 360, 412, 1280]) {
+    const { held, prepare, open, allow } = heldRun();
+    await lib.withPage(browser, url, `run-words-${width}`, { viewport: { width, height: 800 }, query: "?example=explosion-2d", prepare, allow }, async (page) => {
+      await lib.waitReady(page);
+      // CI's font, wider than most.
+      await page.addStyleTag({ content: ':root, :root[data-theme] { --font: "DejaVu Sans" !important; }' });
+      await open(page);
+      // Each status as it is laid out: where its box begins, and where the name's letters end
+      // and the column's gap after them.
+      await page.evaluate(() => {
+        window.__laidOut = [];
+        const status = document.querySelector("#status");
+        const name = document.createRange();
+        name.selectNodeContents(document.querySelector(".brand h1"));
+        new MutationObserver(() =>
+          window.__laidOut.push({
+            text: status.textContent,
+            left: status.getBoundingClientRect().left,
+            name: name.getBoundingClientRect().right + parseFloat(getComputedStyle(document.querySelector("header")).columnGap),
+          }),
+        ).observe(status, { childList: true, characterData: true, subtree: true });
+      });
+      await page.click("#run");
+      for (const end = Date.now() + 10_000; !held.length; await lib.sleep(20)) assert.ok(Date.now() < end, "Run sent no model file");
+      // The files' words come once they have taken a second.
+      await lib.sleep(1500);
+      const said = await page.evaluate(() => window.__laidOut);
+      const mark = await lib.statusMark(page);
+      await page.click("#run");
+      await lib.waitStatus(page, "Ready to run", { since: mark, timeout: 5000 });
+      const words = said.map((s) => s.text);
+      assert.equal(words[0], "Setting up", JSON.stringify(said));
+      // Where the room is (412 px and up), each fits beside the name and the files are
+      // named or counted. At 320 and 360 px no status fits beside the name in DejaVu Sans,
+      // "Ready to run" and "Running" neither: there the page says "Setting up" alone, its
+      // words before Run made the server's run.
+      if (width >= 412) {
+        for (const s of said) assert.ok(s.left >= s.name - 0.5, `"${s.text}" begins at ${s.left}, in the name's room (${s.name}) at ${width} px`);
+        assert.match(words.at(-1), /^Sending .*1 of 3$/, JSON.stringify(words));
+      } else {
+        assert.deepEqual([...new Set(words)], ["Setting up"]);
+      }
+    });
+    assert.deepEqual(await runs(), []);
+  }
 });
 
 test("what the set-up refuses is said at load, what only the server can refuse at Run, and neither leaves a run", SLOW, (t) => {
