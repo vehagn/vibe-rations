@@ -266,7 +266,7 @@ function useSolver(kind, threads = state.workerThreads ?? 1) {
   // The server's solver shows a configuration as planned here, with its model files, until Run.
   const solver =
     kind === "server"
-      ? new RemoteSolver({ planned: async (text) => planned(text, await files.all(modelFiles(text))) })
+      ? new RemoteSolver({ planned: async (text, options) => planned(text, await files.all(modelFiles(text)), options) })
       : new Worker(url, { type: "module" });
   worker = solver;
   counted(solver);

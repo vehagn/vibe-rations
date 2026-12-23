@@ -123,45 +123,9 @@ impl Planned {
     /// taken as it is. A layered model with spheres whose layers alone are unphysical is
     /// refused as a [`ServerDecides`].
     pub fn new(config: &str, files: &ModelFiles, plan: Option<&str>) -> Result<Self> {
-        let cfg = Config::from_toml(config)?;
-        let grid = Simulation::grid(&cfg)?;
-        let b = &cfg.boundary;
-        let widths = cpml::layer_widths(&grid, b.pml_width, b.free_surface);
-        let model = &cfg.model;
-        let background = match (&model.files, model.layers.is_empty()) {
-            (Some(_), false) => bail!("the model takes either layers or files, not both"),
-            (None, true) => bail!("the model needs [[model.layer]]s or [model.files]"),
-            (None, false) => Background::Column(column(grid, model)?),
-            (Some(names), true) => Background::Files(read(grid, names, &files.0)?),
-        };
-        check_spheres(grid, model)?;
-        let mut planned = Planned {
-            grid,
-            widths,
-            background,
-            spheres: model.spheres.clone(),
-            ranges: [[0.0; 2]; 3],
-            files: files.1,
-            info: serde_json::Value::Null,
-            plan: String::new(),
-            traces: [0; 2],
-        };
-        planned.ranges = planned.survey(&files.0)?;
-        let (preview, plan) = match plan {
-            Some(plan) => (
-                serde_json::from_str::<Preview>(plan).context("the plan must be plan's JSON")?,
-                plan.to_string(),
-            ),
-            None => {
-                let preview = memory::preview(&cfg, Files::Memory(&files.0))?;
-                let plan = serde_json::to_string(&preview)?;
-                (preview, plan)
-            }
-        };
-        planned.info = info(&cfg, &preview, grid, widths, planned.ranges)?;
-        planned.plan = plan;
-        planned.traces = [preview.receivers, preview.samples];
-        Ok(planned)
+        let mut planning = Planning::new(config, files, plan, None)?;
+        planning.survey(files, usize::MAX)?;
+        planning.finish(files)
     }
 
     /// The info a set-up gives (`View::info`): `RunInfo`'s fields, the receivers' positions,
@@ -191,15 +155,7 @@ impl Planned {
         plane: &str,
         index: usize,
     ) -> Result<Option<Underlay>> {
-        if let Background::Files(held) = &self.background {
-            ensure!(
-                files.1 == self.files
-                    && held
-                        .iter()
-                        .all(|h| files.0.get(h.file).is_some_and(|(_, b)| b.len() == h.len)),
-                "these aren't the model files the run was planned from"
-            );
-        }
+        self.check_files(files)?;
         let kind = PlaneKind::plane(plane)?;
         let normal = kind.normal().expect("a plane");
         let g = self.grid;
@@ -276,6 +232,20 @@ impl Planned {
         npy::to_bytes(&self.traces, &vec![0.0; count])
     }
 
+    /// Refuses `files` unless they are those it was planned from, where it reads files.
+    fn check_files(&self, files: &ModelFiles) -> Result<()> {
+        if let Background::Files(held) = &self.background {
+            ensure!(
+                files.1 == self.files
+                    && held
+                        .iter()
+                        .all(|h| files.0.get(h.file).is_some_and(|(_, b)| b.len() == h.len)),
+                "these aren't the model files the run was planned from"
+            );
+        }
+        Ok(())
+    }
+
     /// vp, vs and ρ at `node` before the spheres.
     fn background_at(&self, files: &[(String, Vec<u8>)], node: [usize; 3]) -> [f32; 3] {
         match &self.background {
@@ -329,18 +299,24 @@ impl Planned {
         Some((first, a))
     }
 
-    /// The whole model's ranges of vp, vs and ρ, from one pass down the depths in the model's
-    /// own order (x fastest), refusing an unphysical node as `Model::validate` does, at the
-    /// first such node. A node is read only where its values may be new: a layered model's
-    /// background once a depth, where it first shows; a section's once a row a depth, where no
-    /// sphere reaches, and before such a row the rows a sphere reaches whole; each sphere,
-    /// where it first holds a node after those after it have filled theirs. Every node of a
-    /// whole grid's files is read.
-    fn survey(&self, files: &[(String, Vec<u8>)]) -> Result<[[f64; 2]; 3]> {
+    /// The model's least and largest vp, vs and ρ over `depths` (into `lo` and `hi`), from a
+    /// pass down them in the model's own order (x fastest), refusing an unphysical node as
+    /// `Model::validate` does, at the first such node. A node is read only where its values
+    /// may be new: a layered model's background once a depth, where it first shows; a
+    /// section's once a row a depth, where no sphere reaches, and before such a row the rows a
+    /// sphere reaches whole; each sphere, where it first holds a node after those after it
+    /// have filled theirs (`owned`: whether it has, over the depths before too). Every node of
+    /// a whole grid's files is read.
+    fn survey(
+        &self,
+        files: &[(String, Vec<u8>)],
+        depths: std::ops::Range<usize>,
+        owned: &mut [bool],
+        lo: &mut [f32; 3],
+        hi: &mut [f32; 3],
+    ) -> Result<()> {
         let g = self.grid;
-        let [nx, ny, nz] = g.n;
-        let mut lo = [f32::INFINITY; 3];
-        let mut hi = [f32::NEG_INFINITY; 3];
+        let [nx, ny, _] = g.n;
         let mut take = |v: [f32; 3], [i, j, k]: [usize; 3]| -> Result<()> {
             let [vp, vs, rho] = v;
             let physical = vp.is_finite()
@@ -368,9 +344,8 @@ impl Planned {
         let mut probe = Probe::new(g);
         // The sphere (from 1) that holds each node of a row, 0 for none.
         let mut owner = vec![0u32; nx];
-        let mut owned = vec![false; self.spheres.len()];
         let (mut reach, mut spans) = (Vec::new(), Vec::new());
-        for k in 0..nz {
+        for k in depths {
             reach.clear();
             reach.extend((0..self.spheres.len()).filter(|&s| {
                 let s = &self.spheres[s];
@@ -443,7 +418,134 @@ impl Planned {
                 }
             }
         }
-        Ok(std::array::from_fn(|p| [lo[p] as f64, hi[p] as f64]))
+        Ok(())
+    }
+}
+
+/// A run being planned ([`Planned::new`] a part at a time): made with everything but the
+/// survey of its model and the plan, so that the survey, which reads every node of a whole
+/// grid's files, can be made a few depths at a time ([`Planning::survey`]) with a page
+/// answering between, before [`Planning::finish`] makes the plan and the info. In pieces of
+/// any size it gives what it gives whole, bit for bit, and refuses at the same node in the
+/// same words: what a survey carries from one depth to the next is here.
+pub struct Planning {
+    cfg: Config,
+    plan: Option<String>,
+    planned: Planned,
+    /// The next depth to survey.
+    depth: usize,
+    /// vp, vs and ρ's least and largest so far.
+    lo: [f32; 3],
+    hi: [f32; 3],
+    /// Whether each sphere's values have been taken.
+    owned: Vec<bool>,
+    /// The ranges once surveyed, or as given.
+    ranges: Option<[[f64; 2]; 3]>,
+}
+
+impl Planning {
+    /// [`Planned::new`]'s checks before the survey, in its order and words: the
+    /// configuration, the grid, the model's layers or files, its spheres. `ranges`, if given,
+    /// are those a survey of the same text and files found ([`Planning::ranges`]), taken as
+    /// they are: there is nothing more to survey.
+    pub fn new(
+        config: &str,
+        files: &ModelFiles,
+        plan: Option<&str>,
+        ranges: Option<[[f64; 2]; 3]>,
+    ) -> Result<Self> {
+        let cfg = Config::from_toml(config)?;
+        let grid = Simulation::grid(&cfg)?;
+        let b = &cfg.boundary;
+        let widths = cpml::layer_widths(&grid, b.pml_width, b.free_surface);
+        let model = &cfg.model;
+        let background = match (&model.files, model.layers.is_empty()) {
+            (Some(_), false) => bail!("the model takes either layers or files, not both"),
+            (None, true) => bail!("the model needs [[model.layer]]s or [model.files]"),
+            (None, false) => Background::Column(column(grid, model)?),
+            (Some(names), true) => Background::Files(read(grid, names, &files.0)?),
+        };
+        check_spheres(grid, model)?;
+        let planned = Planned {
+            grid,
+            widths,
+            background,
+            spheres: model.spheres.clone(),
+            ranges: [[0.0; 2]; 3],
+            files: files.1,
+            info: serde_json::Value::Null,
+            plan: String::new(),
+            traces: [0; 2],
+        };
+        Ok(Planning {
+            owned: vec![false; planned.spheres.len()],
+            depth: if ranges.is_some() { grid.n[2] } else { 0 },
+            cfg,
+            plan: plan.map(str::to_string),
+            planned,
+            lo: [f32::INFINITY; 3],
+            hi: [f32::NEG_INFINITY; 3],
+            ranges,
+        })
+    }
+
+    /// The depths surveyed, and how many there are.
+    pub fn surveyed(&self) -> [usize; 2] {
+        [self.depth, self.planned.grid.n[2]]
+    }
+
+    /// Surveys up to `depths` depths more, refusing an unphysical node as the whole survey
+    /// would, there and in its words; after a refusal it is done with. Whether every depth is
+    /// surveyed. `files` must be those it was made with.
+    pub fn survey(&mut self, files: &ModelFiles, depths: usize) -> Result<bool> {
+        self.planned.check_files(files)?;
+        let nz = self.planned.grid.n[2];
+        let to = self.depth.saturating_add(depths).min(nz);
+        if self.depth < to {
+            let (lo, hi) = (&mut self.lo, &mut self.hi);
+            self.planned
+                .survey(&files.0, self.depth..to, &mut self.owned, lo, hi)?;
+            self.depth = to;
+        }
+        if self.depth == nz && self.ranges.is_none() {
+            self.ranges = Some(std::array::from_fn(|p| {
+                [self.lo[p] as f64, self.hi[p] as f64]
+            }));
+        }
+        Ok(self.ranges.is_some())
+    }
+
+    /// vp, vs and ρ's least and largest over every node, once surveyed.
+    pub fn ranges(&self) -> Option<[[f64; 2]; 3]> {
+        self.ranges
+    }
+
+    /// The run planned, once surveyed: then the plan, if none was given, and the info.
+    pub fn finish(self, files: &ModelFiles) -> Result<Planned> {
+        let ranges = self.ranges.context("the model hasn't been surveyed yet")?;
+        let Planning {
+            cfg,
+            plan,
+            mut planned,
+            ..
+        } = self;
+        planned.ranges = ranges;
+        let (preview, plan) = match plan {
+            Some(plan) => (
+                serde_json::from_str::<Preview>(&plan).context("the plan must be plan's JSON")?,
+                plan,
+            ),
+            None => {
+                let preview = memory::preview(&cfg, Files::Memory(&files.0))?;
+                let plan = serde_json::to_string(&preview)?;
+                (preview, plan)
+            }
+        };
+        let (grid, widths) = (planned.grid, planned.widths);
+        planned.info = info(&cfg, &preview, grid, widths, ranges)?;
+        planned.plan = plan;
+        planned.traces = [preview.receivers, preview.samples];
+        Ok(planned)
     }
 }
 
@@ -797,6 +899,7 @@ mod tests {
     /// [`indices`] (every plane of a 2D grid too) bit for bit, and the traces byte for byte;
     /// the info's fields that differ, every one a set-up's info has but [`SET_UP_ONLY`].
     fn check(name: &str, text: &str, files: &[(String, Vec<u8>)]) -> BTreeSet<String> {
+        in_pieces(name, text, files);
         let given = held(files);
         let planned = Planned::new(text, &given, None).unwrap_or_else(|e| panic!("{name}: {e:#}"));
         let cfg = Config::from_toml(text).unwrap();
@@ -853,6 +956,46 @@ mod tests {
             }
         }
         differ
+    }
+
+    /// `text` planned with its survey made a few depths at a time (one, two, three, one…)
+    /// against it planned whole: the same ranges to the bit, the same info and plan, or the
+    /// same refusal in the same words; and made again from the ranges it found, with nothing
+    /// to survey, the same info.
+    fn in_pieces(name: &str, text: &str, files: &[(String, Vec<u8>)]) {
+        let given = held(files);
+        let whole = Planned::new(text, &given, None);
+        let pieced = (|| {
+            let mut planning = Planning::new(text, &given, None, None)?;
+            let mut piece = 0;
+            while !planning.survey(&given, piece % 3 + 1)? {
+                piece += 1;
+            }
+            planning.finish(&given)
+        })();
+        match (whole, pieced) {
+            (Ok(a), Ok(b)) => {
+                let bits = |p: &Planned| p.ranges.map(|r| r.map(f64::to_bits));
+                assert_eq!(bits(&a), bits(&b), "{name}: the ranges");
+                assert_eq!(
+                    a.info().to_string(),
+                    b.info().to_string(),
+                    "{name}: the info"
+                );
+                assert_eq!(a.plan(), b.plan(), "{name}: the plan");
+                let again = Planning::new(text, &given, Some(a.plan()), Some(a.ranges)).unwrap();
+                let [at, of] = again.surveyed();
+                assert_eq!(at, of, "{name}: surveyed again");
+                let again = again.finish(&given).unwrap();
+                assert_eq!(a.info().to_string(), again.info().to_string(), "{name}");
+            }
+            (Err(a), Err(b)) => assert_eq!(format!("{a:#}"), format!("{b:#}"), "{name}"),
+            (a, b) => panic!(
+                "{name}: whole {:?}, in pieces {:?}",
+                a.err().map(|e| format!("{e:#}")),
+                b.err().map(|e| format!("{e:#}"))
+            ),
+        }
     }
 
     /// The configurations in `dir`, by path, with the model files each names, read from
@@ -1242,6 +1385,7 @@ mod tests {
     /// it, or refuse it in the same words, or the page leaves it to the set-up
     /// ([`ServerDecides`]), which only a layered model with spheres may be.
     fn refuses_alike(name: &str, text: &str, files: &[(String, Vec<u8>)]) -> &'static str {
+        in_pieces(name, text, files);
         let cfg = Config::from_toml(text).unwrap();
         let page = Planned::new(text, &held(files), None);
         let set_up = Simulation::with_files(&cfg, Files::Memory(files));

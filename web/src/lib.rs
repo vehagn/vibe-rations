@@ -634,6 +634,61 @@ pub struct Planned(planned::Planned);
 /// with; config.js's `planned` knows it.
 const SERVER_DECIDES: &str = "the server decides: ";
 
+/// A planner's refusal in words, one left to the set-up marked ([`SERVER_DECIDES`]).
+fn refused(e: anyhow::Error) -> JsError {
+    match e.is::<planned::ServerDecides>() {
+        true => JsError::new(&format!("{SERVER_DECIDES}{e:#}")),
+        false => js(e),
+    }
+}
+
+/// A run being planned a part at a time ([`planned::Planning`]): what [`Planned::new`] does,
+/// with the survey of the model, which reads every node of a whole grid's files, made a few
+/// depths at a time, so that the page can answer between them (config.js's `planned`).
+#[wasm_bindgen]
+pub struct Planning(planned::Planning);
+
+#[wasm_bindgen]
+impl Planning {
+    /// The run `config` describes, its model files from `files`, checked as [`Planned::new`]
+    /// checks it before the survey, in its words. `plan` is [`plan`]'s JSON of the same text
+    /// and files, if made; `ranges`, what [`Planning::ranges`] gave for them, if surveyed:
+    /// then there is nothing to survey.
+    #[wasm_bindgen(constructor)]
+    pub fn new(
+        config: &str,
+        files: &ModelFiles,
+        plan: Option<String>,
+        ranges: Option<Vec<f64>>,
+    ) -> Result<Planning, JsError> {
+        let ranges = match ranges {
+            None => None,
+            Some(r) if r.len() == 6 => Some(std::array::from_fn(|p| [r[2 * p], r[2 * p + 1]])),
+            Some(r) => return Err(JsError::new(&format!("{} ranges, not 6", r.len()))),
+        };
+        planned::Planning::new(config, files, plan.as_deref(), ranges)
+            .map(Planning)
+            .map_err(refused)
+    }
+
+    /// Surveys up to `depths` depths more, refusing an unphysical node in a set-up's words.
+    /// Whether every depth is surveyed.
+    pub fn survey(&mut self, files: &ModelFiles, depths: usize) -> Result<bool, JsError> {
+        self.0.survey(files, depths).map_err(js)
+    }
+
+    /// vp, vs and ρ's least and largest, six numbers, once surveyed.
+    pub fn ranges(&self) -> Option<Vec<f64>> {
+        self.0.ranges().map(|r| r.concat())
+    }
+
+    /// The run planned, once surveyed, with the plan made if none was given; this planning
+    /// is used up.
+    pub fn finish(self, files: &ModelFiles) -> Result<Planned, JsError> {
+        self.0.finish(files).map(Planned).map_err(js)
+    }
+}
+
 #[wasm_bindgen]
 impl Planned {
     /// The run `config` describes, its model files from `files`, or what setting it up would
@@ -643,10 +698,7 @@ impl Planned {
     pub fn new(config: &str, files: &ModelFiles, plan: Option<String>) -> Result<Planned, JsError> {
         planned::Planned::new(config, files, plan.as_deref())
             .map(Planned)
-            .map_err(|e| match e.is::<planned::ServerDecides>() {
-                true => JsError::new(&format!("{SERVER_DECIDES}{e:#}")),
-                false => js(e),
-            })
+            .map_err(refused)
     }
 
     /// The info a set-up would give (`Simulator.info`'s fields, but those only a set-up

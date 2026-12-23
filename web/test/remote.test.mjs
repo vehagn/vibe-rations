@@ -687,12 +687,14 @@ function runsServer() {
 /// configuration it plans has an info (its `points`, `steps`, 9 receivers of 20 samples, no
 /// kernels), the model under a plane (four arrays of its nodes, every value its index; none
 /// over 4096 × 4096 nodes) and its traces as three bytes; `made` holds them in turn, each with
-/// how often it was freed (`freed`) and the planes asked for (`asked`). One whose text says
+/// how often it was freed (`freed`) and the planes asked for (`asked`), and `abandoned` what
+/// each was told would say it is given up (config.js's survey asks it). One whose text says
 /// "unphysical" is refused; with `fallback` ("large" or "spheres") every one is, as only the
 /// server can show it.
 function planner({ points = [4, 1, 3], steps = 100, fallback = null } = {}) {
   const made = [];
-  const plan = async (toml) => {
+  const plan = async (toml, { abandoned } = {}) => {
+    plan.abandoned.push(abandoned);
     if (plan.fallback) throw Object.assign(new Error("too large for the page's WebAssembly (out of the 4 GiB it can address)"), { fallback: plan.fallback });
     if (/unphysical/.test(toml)) throw new Error("unphysical model at node [0, 0, 0]: vs 3000 m/s ≥ vp 2000 m/s");
     const [nx, ny, nz] = plan.points;
@@ -716,7 +718,7 @@ function planner({ points = [4, 1, 3], steps = 100, fallback = null } = {}) {
     made.push(p);
     return p;
   };
-  return Object.assign(plan, { made, points, steps, fallback });
+  return Object.assign(plan, { made, points, steps, fallback, abandoned: [] });
 }
 
 // The model files a run of files.toml needs, the visitor's.
@@ -1429,6 +1431,20 @@ test("the configuration planned is freed once: by the next, Run's start, an atta
     await setUp(late.solver, late.sent);
     assert.deepEqual(late.planned.made.map((p) => p.freed), [1, 0]);
     assert.equal(late.sent.filter((m) => m.type === "loaded").length, 1);
+  } finally {
+    fake.close();
+  }
+});
+
+test("a configuration planned is given up once another is shown, and not before", async () => {
+  const fake = runsServer();
+  try {
+    const { solver, sent, planned } = fake.solver();
+    await setUp(solver, sent, "one.toml");
+    const [first] = planned.abandoned;
+    assert.equal(first(), false);
+    await setUp(solver, sent, "two.toml");
+    assert.deepEqual(planned.abandoned.map((abandoned) => abandoned()), [true, false]);
   } finally {
     fake.close();
   }

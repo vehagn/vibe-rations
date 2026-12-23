@@ -87,10 +87,11 @@ const forgetRun = (id) =>
 
 /// @implements {import("./protocol.js").Solver}
 export class RemoteSolver {
-  /// `planned(toml)`: the run of `toml` planned on the page, with the model files it names
-  /// (config.js's `planned`, which app.js gives them to): {info, underlay(plane, index),
-  /// tracesNpy(), free()}; it throws as a set-up would refuse the configuration, and with
-  /// `fallback` set where only the server can show it (`load`).
+  /// `planned(toml, {abandoned})`: the run of `toml` planned on the page, with the model files
+  /// it names (config.js's `planned`, which app.js gives them to): {info, underlay(plane,
+  /// index), tracesNpy(), free()}; it throws as a set-up would refuse the configuration, and
+  /// with `fallback` set where only the server can show it (`load`), and gives up once
+  /// `abandoned()` says another configuration has taken its place.
   constructor({ planned = null } = {}) {
     this.onmessage = null;
     this.onerror = null;
@@ -358,7 +359,7 @@ export class RemoteSolver {
     const replaced = () => this.stopped || generation !== this.generation;
     let planned;
     try {
-      planned = await this.planned(toml);
+      planned = await this.planned(toml, { abandoned: replaced });
     } catch (e) {
       if (replaced()) return;
       if (e?.fallback) return this.setUpToShow({ toml, name }, generation, FALLBACK[e.fallback] ?? FALLBACK.large);

@@ -51,8 +51,7 @@ let kept = null;
 
 function held(files) {
   const pairs = [...files];
-  const same = kept?.wasm === wasm && kept.pairs.length === pairs.length && kept.pairs.every(([n, b], i) => n === pairs[i][0] && b === pairs[i][1]);
-  if (same) return kept.files;
+  if (kept?.wasm === wasm && samePairs(kept.pairs, pairs)) return kept.files;
   if (kept?.wasm === wasm) kept.files.free();
   kept = null;
   const given = new wasm.ModelFiles();
@@ -60,6 +59,9 @@ function held(files) {
   kept = { wasm, pairs, files: given };
   return given;
 }
+
+/// Whether two lists of [name, bytes] pairs are the same files: the same bytes by the same names.
+const samePairs = (a, b) => a.length === b.length && a.every(([n, bytes], i) => n === b[i][0] && bytes === b[i][1]);
 
 /// What a configuration sets, defaults filled in; throws if it doesn't parse. Its `snapshots`
 /// are [{field, plane, at, index, interval, formats, clip}]: `index` is the node along the
@@ -199,36 +201,31 @@ const SERVER_DECIDES = "the server decides: ";
 
 /// The run of `text` as a set-up would show it before its first step, planned on the page's
 /// thread (web/src/planned.rs) with its model files `files` (as plan() takes them), so that a
-/// page a run server serves sets nothing up there until Run: {info, underlay(plane, index),
-/// tracesNpy(), free()}. `info` is Simulator.info's but for what only a set-up says (kernels,
-/// setup_seconds, subnormals, device, speed, slabs), its memory the plan's run's, and where
-/// spheres hide a layer or another sphere its time step and what follows from it the plan's;
-/// `underlay` the model under a plane (xy, xz or yz) through node `index` as the server's
-/// /underlay sends it, {width, height, values}: shade, vp, vs and ρ one after another, each
-/// row by row from the top, or null for a plane of more than 4096 × 4096 nodes; `tracesNpy`
-/// the traces of any component as an .npy file before the first step, zeros. Its plan is
-/// plan()'s, made once for both. Throws as plan() does, in set-up's words, and its errors
-/// carry `fallback` where the server must decide: "spheres" for a layered model whose layers
-/// alone are unphysical, which its spheres may hide, and "large" for one too large for the
-/// page's WebAssembly (`guarded`). Made again on the fresh WebAssembly after a trap, or with
-/// the files held again once others were, when next asked.
-export function planned(text, files = []) {
+/// page a run server serves sets nothing up there until Run: a promise of {info,
+/// underlay(plane, index), tracesNpy(), free(), pieces}. `info` is Simulator.info's but for
+/// what only a set-up says (kernels, setup_seconds, subnormals, device, speed, slabs), its
+/// memory the plan's run's, and where spheres hide a layer or another sphere its time step and
+/// what follows from it the plan's; `underlay` the model under a plane (xy, xz or yz) through
+/// node `index` as the server's /underlay sends it, {width, height, values}: shade, vp, vs and
+/// ρ one after another, each row by row from the top, or null for a plane of more than 4096 ×
+/// 4096 nodes; `tracesNpy` the traces of any component as an .npy file before the first step,
+/// zeros. Its plan is plan()'s, made once for both. The survey of the model, which reads every
+/// node of a whole grid's files (0.8 s for 301³ nodes in Chromium on a cloud core), is made in
+/// pieces of about PIECE_MS with a turn of the page's between (`pieces`: how many; 0 where the
+/// same text and files were surveyed last, which is taken as it is), and given up between them
+/// when `abandoned()` says so (another configuration has taken its place), rejecting with
+/// `abandoned` set. Rejects as plan() throws, in set-up's words, and its errors carry
+/// `fallback` where the server must decide: "spheres" for a layered model whose layers alone
+/// are unphysical, which its spheres may hide, and "large" for one too large for the page's
+/// WebAssembly (`guarded`). Made again on the fresh WebAssembly after a trap, or with the files
+/// held again once others were, when next asked, from the survey it made.
+export async function planned(text, files = [], { abandoned = () => false } = {}) {
   const pairs = [...files];
+  let ranges = lastSurvey?.text === text && samePairs(lastSurvey.pairs, pairs) ? lastSurvey.ranges : undefined;
   let one = null;
-  const make = () => {
-    const given = held(pairs);
-    if (one?.wasm === wasm && one.files === given) return one;
-    if (one?.wasm === wasm) one.planned.free();
-    one = null;
-    const plan = planOf(text, given);
-    const made = new wasm.Planned(text, given, plan);
-    lastPlan = { wasm, text, files: given, json: plan ?? made.plan() };
-    one = { wasm, files: given, planned: made };
-    return one;
-  };
   const call = (use) => {
     try {
-      return guarded(() => use(make()));
+      return guarded(use);
     } catch (e) {
       if (e.cause instanceof WebAssembly.RuntimeError) {
         // Its objects are the old instance's, borrowed for good: let go unfreed.
@@ -240,24 +237,88 @@ export function planned(text, files = []) {
       throw Object.assign(new Error(e.message.slice(SERVER_DECIDES.length), { cause: e }), { fallback: "spheres" });
     }
   };
-  const info = JSON.parse(call((p) => p.planned.info()));
+  // A piece at a time, each on the WebAssembly and the files held there as they are then:
+  // begun again where another instance or other files have taken their place meanwhile.
+  let survey = null;
+  let pieces = 0;
+  try {
+    while (!ranges) {
+      if (pieces > 0) await aTurn();
+      if (abandoned()) throw Object.assign(new Error("another configuration has taken this one's place"), { abandoned: true });
+      call(() => {
+        const given = held(pairs);
+        if (survey?.wasm !== wasm || survey.files !== given) {
+          if (survey?.wasm === wasm) survey.planning.free();
+          survey = { wasm, files: given, planning: new wasm.Planning(text, given) };
+        }
+        const start = performance.now();
+        while (!survey.planning.survey(given, 1)) if (performance.now() - start >= PIECE_MS) return;
+        ranges = survey.planning.ranges();
+      });
+      pieces += 1;
+    }
+  } catch (e) {
+    if (e.cause instanceof WebAssembly.RuntimeError) survey = null;
+    throw e;
+  } finally {
+    if (survey?.wasm === wasm) survey.planning.free();
+  }
+  lastSurvey = { text, pairs, ranges };
+  const make = () => {
+    const given = held(pairs);
+    if (one?.wasm === wasm && one.files === given) return one;
+    if (one?.wasm === wasm) one.planned.free();
+    one = null;
+    const plan = planOf(text, given);
+    const made = new wasm.Planning(text, given, plan, ranges).finish(given);
+    lastPlan = { wasm, text, files: given, json: plan ?? made.plan() };
+    one = { wasm, files: given, planned: made };
+    return one;
+  };
+  const info = JSON.parse(call(() => make().planned.info()));
   const [nx, ny, nz] = info.points;
   const sizes = { xy: [nx, ny], xz: [nx, nz], yz: [ny, nz] };
   return {
     info,
+    pieces,
     underlay(plane, index) {
-      const values = call((p) => p.planned.underlay(p.files, plane, index));
+      const values = call(() => {
+        const p = make();
+        return p.planned.underlay(p.files, plane, index);
+      });
       if (values == null) return null;
       const [width, height] = sizes[plane];
       return { width, height, values };
     },
-    tracesNpy: () => call((p) => p.planned.tracesNpy()),
+    tracesNpy: () => call(() => make().planned.tracesNpy()),
     free() {
       if (one?.wasm === wasm) one.planned.free();
       one = null;
     },
   };
 }
+
+/// The survey last made (planned()'s), and of what: the text and the model files, by name and
+/// bytes, whichever WebAssembly holds them: vp, vs and ρ's least and largest, which a
+/// configuration planned again (shown again, the page brought back, made afresh after a trap)
+/// takes rather than surveying again.
+let lastSurvey = null;
+
+/// How long a piece of a survey runs on the page's thread before the page has a turn: two
+/// frames at most.
+const PIECE_MS = 30;
+
+/// A turn of the page's event loop: a task of its own, so that what waits (an input, a paint)
+/// goes first. A message, not a timer, which a browser holds back 4 ms once nested.
+const aTurn = () =>
+  new Promise((resolve) => {
+    const { port1, port2 } = new MessageChannel();
+    port1.onmessage = () => {
+      port1.close();
+      resolve();
+    };
+    port2.postMessage(null);
+  });
 
 /// What the run `plan` (plan()'s result) describes would hold in this browser, as the memory line
 /// shows it: memory::Memory's {parts, resident, peak} less the copy a volume snapshot makes

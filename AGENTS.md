@@ -488,7 +488,19 @@ doesn't show.
   background counts as read at a depth only after a row without spheres**: counted from a
   row a sphere reached, a bad node the sphere covered there and showed further on was
   passed over, and reading every row a sphere reached took Marmousi2 with its sphere
-  225 ms.
+  225 ms. (8) **The survey goes in pieces on the page's thread** (`Planning`, config.js's
+  `planned()`, which is async): it reads every node of a whole grid's files, 0.8 s for
+  301 × 301 × 301 nodes in Chromium and 4.3 s with the CPU slowed four times, one task
+  that held the page. Now a depth at a time until 30 ms have gone (`PIECE_MS`), a turn of
+  the page's between (a `MessageChannel`'s message: a nested timer waits 4 ms more), so the
+  longest the page waits is 33 ms, 48 ms slowed, for 4% more time in all; a newer load
+  gives an older survey up between pieces (remote.js's `abandoned`), and the same text and
+  files are surveyed once (`lastSurvey`, by name and bytes, whatever instance holds them:
+  shown again or made again after a trap, 0.2 ms). What a survey carries from one depth to
+  the next is `Planning`'s (the extremes so far, the spheres taken), and the native tests
+  plan every configuration they plan whole a depth or three at a time too, the ranges to
+  the bit, the info and the refusals the same (`in_pieces`). The plan that `plan()` makes
+  of such files, which the page made before B3 too, is still one task.
 
 - **The posterior's error bars, calibrated** (`studies/posterior_calibration.rs`; the log's
   "Calibrating the Hessian's error bars", 2026-12-23). Truths drawn from the prior, seeded

@@ -38,7 +38,7 @@ for the way and place chosen, with their files.
 ```
 web/src/lib.rs       Simulator → View, Inverter → InversionView (wasm-bindgen; tested natively);
                      plan(toml, ModelFiles) → memory::preview's JSON, allocating nothing;
-                     Planned → planned.rs
+                     Planned, Planning (its survey a few depths at a time) → planned.rs
 web/src/planned.rs   a run planned before it is set up: its info, the model under a plane
                      and its traces before the first step, as a set-up's View gives them
 web/src/settings.rs  read/edit the TOML, the commands, the inversion's pair of configurations,
@@ -275,7 +275,9 @@ just web-e2e       # those, then the page in headless Chromium (about 1.5 min)
   download's values) hand JavaScript; `config.test.mjs` loads `web/dist/config.js` itself (its
   WebAssembly through a fetch of files): the model files copied in once and not decoded, a
   bundle growing the heap by nothing, and a trap (a billion receivers) said in words, the
-  WebAssembly started afresh, planning and bundling after; `replay.test.mjs` checks the replay keeps its budget by
+  WebAssembly started afresh, planning and bundling after; `planned` from whole-grid files
+  in pieces with the page's turns between, its info a `Planned`'s whole, the same text and
+  files surveyed once, and a survey given up when told; `replay.test.mjs` checks the replay keeps its budget by
   thinning, still from the run's start to its newest section, and frees what it drops;
   `gather.test.mjs` checks the receivers' offsets along a line (either way along it, the
   source off it), their own order where they don't lie evenly along one, each scaling, AGC
@@ -575,7 +577,8 @@ just web-e2e       # those, then the page in headless Chromium (about 1.5 min)
   `planned`, and holds on a run's making, a file's upload and a start): before Run, the
   planned run shown asking the server nothing (the info with the server's kernels, a frame
   of zero sections, planned models, an empty gather; a 3D view's slices and a volume holding
-  nothing; no model over 4096 × 4096 nodes, a note saying so; Traces from the plan); Run
+  nothing; no model over 4096 × 4096 nodes, a note saying so; Traces from the plan; its
+  plan given up once another configuration is shown); Run
   making the run (named, its files sent, said one by one once they take a second, started
   not paused, `started` with the server's info and step total, the plan freed), through a
   lost connection, a start's answer lost and a start nobody answers (sent again after its
@@ -1171,10 +1174,15 @@ util.js's `writeText` only when their text changes; the status dot's pulse stops
   started afresh"), the files it held let go unfreed, and a fresh instance (the module
   imported again, `?instance=N`) takes the calls after (`guarded`). The shape: `config.js`'s
   doc comment.
-- **The run planned before it is set up** (`planned(text, files)` in config.js; `Planned`
-  in `web/src/lib.rs`, over `web/src/planned.rs`): `{info, underlay(plane, index),
-  tracesNpy(), free()}`, what a set-up's `Simulator` (or a run server's run) shows before
-  its first step, the model and all, with nothing set up: `info` as `Simulator.info` but for
+- **The run planned before it is set up** (`planned(text, files, {abandoned})` in
+  config.js; `Planning` and `Planned` in `web/src/lib.rs`, over `web/src/planned.rs`): a
+  promise of `{info, underlay(plane, index), tracesNpy(), free(), pieces}`. Its survey of
+  the model (every node of a whole grid's files) goes a depth at a time for 30 ms, then the
+  page has a turn (a `MessageChannel` message), `pieces` of them, none where the same text
+  and files were surveyed last (`lastSurvey`), and stops between them once `abandoned()`
+  says another configuration took its place (rejecting with `abandoned`). It is what a
+  set-up's `Simulator` (or a run server's run) shows before its first step, the model and
+  all, with nothing set up: `info` as `Simulator.info` but for
   what only a set-up says, `underlay` as the server's `/underlay` sends it (none for a
   plane over 4096 × 4096 nodes), `tracesNpy` zeros. It shares `plan()`'s last plan of the
   same text and files, and reads the model files `held` keeps, made again when they change
