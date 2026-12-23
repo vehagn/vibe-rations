@@ -693,14 +693,14 @@ function runsServer() {
 }
 
 /// A planner as config.js's `planned` is to remote.js (app.js gives it the model files): each
-/// configuration it plans has an info (its `points`, `steps`, 9 receivers of 20 samples, no
-/// kernels), the model under a plane (four arrays of its nodes, every value its index; none
+/// configuration it plans has an info (its `points`, `steps`, `pml_width` where given, 9
+/// receivers of 20 samples, no kernels), the model under a plane (four arrays of its nodes, every value its index; none
 /// over 4096 × 4096 nodes) and its traces as three bytes; `made` holds them in turn, each with
 /// how often it was freed (`freed`) and the planes asked for (`asked`), and `abandoned` what
 /// each was told would say it is given up (config.js's survey asks it). One whose text says
 /// "unphysical" is refused; with `fallback` ("large" or "spheres") every one is, as only the
 /// server can show it.
-function planner({ points = [4, 1, 3], steps = 100, fallback = null } = {}) {
+function planner({ points = [4, 1, 3], steps = 100, fallback = null, pml_width = 0 } = {}) {
   const made = [];
   const plan = async (toml, { abandoned } = {}) => {
     plan.abandoned.push(abandoned);
@@ -712,7 +712,7 @@ function planner({ points = [4, 1, 3], steps = 100, fallback = null } = {}) {
       toml,
       freed: 0,
       asked: [],
-      info: { points: [...plan.points], steps: plan.steps, receivers: 9, samples: 20 },
+      info: { points: [...plan.points], steps: plan.steps, ...(pml_width ? { pml_width } : {}), receivers: 9, samples: 20 },
       underlay(plane, index) {
         p.asked.push(`${plane} ${index}`);
         const [width, height] = size[plane];
@@ -846,6 +846,13 @@ test("a plane planned of more than 4096 × 4096 nodes has its zero section and n
     solver.live = true;
     await setUp(solver, sent);
     assert.equal(sent.find((m) => m.type === "loaded").note, "The model under the x–z plane, more than 4096 × 4096 nodes, is drawn once Run sets the run up.");
+    // With absorbing layers, whose band the key names and the model's shade draws, so is the band.
+    const layered = fake.solver({ planned: planner({ points: [4100, 1, 4100], pml_width: 10 }) });
+    await setUp(layered.solver, layered.sent);
+    assert.equal(
+      layered.sent.find((m) => m.type === "loaded").note,
+      "The model under the x–z plane, more than 4096 × 4096 nodes, and the absorbing layers' band the key names are drawn once Run sets the run up.",
+    );
     solver.postMessage({ type: "view", view: { field: "vz", plane: "xz", index: 0, gather: null } });
     await until(() => sent.some((m) => m.type === "frame"));
     const f = sent.find((m) => m.type === "frame");

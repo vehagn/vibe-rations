@@ -477,7 +477,9 @@ doesn't show.
   arrays would take over 256 MiB at once. app.js's draw path draws a frame with no
   underlay for its plane (no shade, no model, no interfaces): remote.js sends such a plane's
   zero section without one, and the info list says the model under it is drawn once Run
-  sets the run up. (6) **One plan**: `plan()` and
+  sets the run up, and, where there are absorbing layers, their band too: the key, drawn
+  from the info, still names it ("darker band: absorbing layers", lighter in some maps)
+  where the missing shade draws none. (6) **One plan**: `plan()` and
   `planned()` share the last plan of the same text and held files, so the page plans a
   configuration once, and `Planned` takes it as it is; the model is checked before the
   plan, as `Simulation::with_files` does. (7) **Costs**, in WebAssembly under Node on one

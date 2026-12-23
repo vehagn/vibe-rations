@@ -1076,7 +1076,8 @@ const FALLBACK = {
 };
 
 /// What the info list says of planes the page planned no model under (more than MOST_NODES
-/// nodes), or null.
+/// nodes), or null: nor the absorbing layers' band, which the key names (app.js's draw path,
+/// from the info) and the model's shade draws.
 function tooLargeForModel(info) {
   const [nx, ny, nz] = info.points;
   const over = [
@@ -1087,6 +1088,7 @@ function tooLargeForModel(info) {
   if (!over.length) return null;
   const names = over.map(([name]) => name);
   const planes = names.length > 1 ? `${names.slice(0, -1).join(", ")} and ${names.at(-1)} planes` : `${names[0]} plane`;
+  if (info.pml_width > 0) return `The model under the ${planes}, more than 4096 × 4096 nodes, and the absorbing layers' band the key names are drawn once Run sets the run up.`;
   return `The model under the ${planes}, more than 4096 × 4096 nodes, is drawn once Run sets the run up.`;
 }
 
