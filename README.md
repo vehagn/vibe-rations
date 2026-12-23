@@ -977,9 +977,9 @@ and `vibe-rations remote … attach|fetch` fetch its model and `inversion.json` 
 Choosing a configuration (an example, Apply, an opened file) sets nothing up on the server:
 the page plans it with its own WebAssembly and shows it as the server would before the first
 step (the model under the section, the run's numbers, its empty traces), and the first
-**Run** makes the run there, named after the Plan tab's file ("Setting
-up on the server", and, once sending its model files has taken a second, which one is on its
-way). A run the server can't start now, short of memory or refused as it is set up, is said
+**Run** makes the run there, named after the Plan tab's file ("Setting up", and, once
+sending its model files has taken a second, which one is on its way). A run the server
+can't start now, short of memory or refused as it is set up, is said
 in words ("The run didn't start: …"), leaves nothing there, and Run can be pressed again;
 Pause pressed before the start is sent calls Run off. Only a configuration the page can't
 plan though it may run (model files too large for its WebAssembly, or layers no rock could
