@@ -125,10 +125,7 @@ async function pausedTiny(page) {
   await lib.applyConfig(page, tiny);
   await lib.waitStatus(page, "Ready to run", { since: mark });
   await page.click("#tab-run");
-  await page.click("#run");
-  await lib.waitStep(page, 40);
-  await page.click("#run");
-  await lib.waitStatus(page, "Paused", { since: mark });
+  await lib.runTo(page, 40);
 }
 
 test("the replay's controls sit under the picture's scale and key, in no colour of the data's", SLOW, () =>
@@ -183,11 +180,7 @@ test("the play button is over the picture before the first step, and off it when
     const ready = await pictureUnder(page, "#play-overlay");
     assert.ok(ready > 0.9, `the play button is over ${(100 * ready).toFixed(0)}% picture before the run`);
     // Paused, the picture is what one paused for: the button keeps to the margin.
-    const mark = await lib.statusMark(page);
-    await page.click("#play-overlay");
-    await lib.waitStep(page, 100);
-    await page.click("#run");
-    await lib.waitStatus(page, "Paused", { since: mark });
+    await lib.runTo(page, 100, { press: () => page.click("#play-overlay") });
     assert.ok(await page.isVisible("#play-overlay"));
     assert.equal(await page.getAttribute("#play-overlay", "aria-label"), "Resume");
     const paused = await pictureUnder(page, "#play-overlay");
@@ -195,6 +188,7 @@ test("the play button is over the picture before the first step, and off it when
     // Still inside the figure, and it resumes.
     const [button, stage] = await Promise.all([box(page, "#play-overlay"), box(page, ".stage")]);
     assert.ok(button.left >= stage.left && button.bottom <= stage.bottom, "the play button is outside the picture's frame");
+    const mark = await lib.statusMark(page);
     await page.click("#play-overlay");
     await lib.waitStatus(page, "Running", { since: mark });
   }),
@@ -233,11 +227,7 @@ for (const scheme of ["light", "dark"]) {
   test(`the key's marks are its words' size and on their line, its shades outlined at 3:1 (${scheme})`, SLOW, () =>
     withPage(`key-${scheme}`, { context: { colorScheme: scheme } }, async (page) => {
       await lib.waitReady(page);
-      const mark = await lib.statusMark(page);
-      await page.click("#run");
-      await lib.waitStep(page, 50);
-      await page.click("#run");
-      await lib.waitStatus(page, "Paused", { since: mark });
+      await lib.runTo(page, 50);
       await lib.waitUntil(page, "the key", () => !document.querySelector("#key").hidden);
       const items = await page.$$eval("#key li", (items) =>
         items.map((li) => {
@@ -428,11 +418,7 @@ test("a first look says what the picture is: the example and its field in words,
     assert.equal(await page.textContent("#section-title"), "Explosion 2D · vertical velocity (vz) on the x–z plane");
     assert.equal(await page.textContent("#section-time"), "t = 0.000 s");
     // The time is the picture's, live and in the replay.
-    const mark = await lib.statusMark(page);
-    await page.click("#run");
-    await lib.waitStep(page, 200);
-    await page.click("#run");
-    await lib.waitStatus(page, "Paused", { since: mark });
+    await lib.runTo(page, 200);
     const live = parseFloat((await page.textContent("#section-time")).slice(4));
     assert.ok(live > 0.1, `the picture's time reads ${live} s at step 200 or later`);
     assert.equal((await page.textContent("#stat-time")).split(" /")[0], live.toFixed(3));
@@ -478,9 +464,21 @@ test("on a laptop's screen the gather is on the first screen, beside the section
   ]) {
     await withPage(`gather-fold-${viewport.width}`, { viewport, autoplay: true, prepare: (page) => page.addInitScript(recordDrawing) }, async (page) => {
       await lib.waitReady(page);
-      await lib.waitUntil(page, "the scale and key", () => !document.querySelector("#section-legend").hidden && !document.querySelector("#key").hidden);
-      await lib.waitUntil(page, "the gather's axes", () => (window.__drawn.gather ?? []).some((d) => d.rotated));
-      const [gather, section] = [await box(page, "#gather"), await box(page, "#section")];
+      // Measured in the page once the scale, the key and the gather's axes are drawn, while
+      // the run plays: done (or paused), the replay's controls sit under the section and the
+      // gather starts lower (at 1100 × 800, 18% of it on the first screen against 35%), and a
+      // slow page measured a request at a time found the paced run over (23% in CI, twice).
+      const measured = await lib.waitUntil(page, "the scale, the key and the gather's axes", () => {
+        if (document.querySelector("#section-legend").hidden || document.querySelector("#key").hidden) return null;
+        if (!(window.__drawn.gather ?? []).some((d) => d.rotated)) return null;
+        const box = (selector) => {
+          const r = document.querySelector(selector).getBoundingClientRect();
+          return { left: r.left, right: r.right, top: r.top + scrollY, bottom: r.bottom + scrollY, width: r.width, height: r.height };
+        };
+        return { gather: box("#gather"), section: box("#section"), playing: document.querySelector("#replay").hidden };
+      });
+      assert.ok(measured.playing, "the run was over before the gather was drawn");
+      const { gather, section } = measured;
       const at = `at ${viewport.width} × ${viewport.height}`;
       if (viewport.width >= 1200) {
         assert.ok(gather.bottom <= viewport.height, `the gather ends at ${gather.bottom} ${at}`);
@@ -607,11 +605,7 @@ test("an inversion too large for the page says so at the top of its tab, on a la
 test("on a phone the words keep to their lines and the controls are a finger's size", SLOW, () =>
   withPage("phone-polish", { context: { ...lib.playwright().devices["iPhone 13"], deviceScaleFactor: 1 } }, async (page) => {
     await lib.waitReady(page);
-    const mark = await lib.statusMark(page);
-    await page.click("#run-bar-play");
-    await lib.waitStep(page, 200);
-    await page.click("#run-bar-play");
-    await lib.waitStatus(page, "Paused", { since: mark });
+    await lib.runTo(page, 200, { press: () => page.click("#run-bar-play") });
     await lib.waitUntil(page, "the replay", () => !document.querySelector("#replay").hidden);
     const lines = (selector) =>
       page.$eval(selector, (e) => Math.round(e.getBoundingClientRect().height / parseFloat(getComputedStyle(e).lineHeight)));

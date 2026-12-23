@@ -15,10 +15,37 @@ const HEADLESS_POLL_MS = 2000;
 // 10 s, for as long as it takes; an answer the server gives ends it.
 const RETRY_MS = 500;
 const MAX_RETRY_MS = 10_000;
+// How long a request that follows a run (a status, a picture, a Run or Pause) waits for the
+// server to begin its answer before it is given up and tried again, as through a lost
+// connection. The server answers a status at once and a picture after the chunk it is
+// stepping (about 0.1 s watched, 2 s headless), so this is only ever reached by a request
+// nobody answers: a tunnel that died between two polls, whose connection the browser
+// still thinks open (TCP gives up on it after minutes), or one the browser never sends.
+// Without it, one such request held the page at "Reconnecting…" for good, since a run's
+// frames go one after the other (`frames`).
+export const PATIENCE_MS = 20_000;
 
 /// A request; an answer other than 2xx throws an Error with the server's message and `status`.
-async function call(method, path, body) {
-  const response = await fetch(path, { method, body });
+/// With `patience`, a request not answered within that many milliseconds throws a
+/// TimeoutError (a DOMException), which `transient` takes for a lost connection. The time is
+/// to the answer's headers: its body may take longer to come through a slow line (a gather's
+/// traces, a large section), and does.
+async function call(method, path, body, { patience } = {}) {
+  let response;
+  if (patience) {
+    const giveUp = new AbortController();
+    const timer = setTimeout(
+      () => giveUp.abort(new DOMException(`no answer from the server within ${patience / 1000} s`, "TimeoutError")),
+      patience,
+    );
+    try {
+      response = await fetch(path, { method, body, signal: giveUp.signal });
+    } finally {
+      clearTimeout(timer);
+    }
+  } else {
+    response = await fetch(path, { method, body });
+  }
   if (!response.ok) {
     const text = await response.text();
     let message = text;
@@ -30,9 +57,10 @@ async function call(method, path, body) {
   return response;
 }
 
-/// Whether a request failed for want of a connection (fetch's TypeError) or a gateway's (a
-/// tunnel's) answer for one, rather than with the server's answer: worth trying again.
-export const transient = (e) => e instanceof TypeError || [502, 503, 504].includes(e?.status);
+/// Whether a request failed for want of a connection (fetch's TypeError), went unanswered
+/// for longer than its patience (`call`), or got a gateway's (a tunnel's) answer for one,
+/// rather than the server's answer: worth trying again.
+export const transient = (e) => e instanceof TypeError || e?.name === "TimeoutError" || [502, 503, 504].includes(e?.status);
 
 /// How long to wait before the `n`th try again (from 1).
 export const backoff = (n) => Math.min(MAX_RETRY_MS, RETRY_MS * 2 ** (n - 1));
@@ -95,7 +123,20 @@ export class RemoteSolver {
     this.pending = 0;
     // A poll asked for while one was ending: it polls once more.
     this.pollAgain = false;
+    // How long a request that follows a run waits for an answer (`patient`): PATIENCE_MS,
+    // shorter in the tests.
+    this.patience = PATIENCE_MS;
     this.ready();
+  }
+
+  /// A request with no body that follows a run or inversion (a status, a picture, a Run or
+  /// Pause): given up as unanswered after `patience` (`call`), as through a lost connection.
+  patient(method, path) {
+    return call(method, path, undefined, { patience: this.patience });
+  }
+
+  async patientJson(method, path) {
+    return (await this.patient(method, path)).json();
   }
 
   send(data) {
@@ -311,7 +352,7 @@ export class RemoteSolver {
     const replaced = () => this.stopped || this.id !== of;
     if (!of || replaced()) return this.send({ type: "state", running: false, id });
     try {
-      await this.changing(() => this.retrying(() => json("POST", run(of, "/resume")), () => !replaced()));
+      await this.changing(() => this.retrying(() => this.patientJson("POST", run(of, "/resume")), () => !replaced()));
       if (replaced()) return this.send({ type: "state", running: false, id });
       this.unstarted = false;
       this.send({ type: "state", running: true, id });
@@ -346,7 +387,7 @@ export class RemoteSolver {
     const replaced = () => this.stopped || this.id !== of;
     if (!of || replaced()) return this.send({ type: "state", running: false, id });
     try {
-      await this.changing(() => this.retrying(() => json("POST", run(of, "/pause")), () => !replaced()));
+      await this.changing(() => this.retrying(() => this.patientJson("POST", run(of, "/pause")), () => !replaced()));
       this.send({ type: "state", running: false, id });
     } catch (e) {
       if (replaced()) return this.send({ type: "state", running: false, id });
@@ -364,7 +405,7 @@ export class RemoteSolver {
   /// forget, or to the server in its time.
   async answer(id, of, { resume = false } = {}) {
     try {
-      const s = await this.retrying(() => json("GET", run(of)), () => !this.stopped && this.id === of);
+      const s = await this.retrying(() => this.patientJson("GET", run(of)), () => !this.stopped && this.id === of);
       if (resume && this.id === of && interruptedUnstarted(s)) return this.remake(id, of, { forget: this.unstarted });
       await this.report(s, { request: id, run: of });
       if (s.phase === "running") this.poll();
@@ -390,7 +431,7 @@ export class RemoteSolver {
     if (!id || this.polling) return;
     const current = () => !this.stopped && this.id === id;
     try {
-      const s = await json("GET", run(id));
+      const s = await this.patientJson("GET", run(id));
       // Let go while its status was on its way (the page went, or set another run up): the
       // frame would ask for pictures of a run forgotten, or, of `this.id` by then, of none.
       if (current()) await this.frame(s, current, id);
@@ -499,7 +540,7 @@ export class RemoteSolver {
     try {
       await this.follow(
         () => !this.stopped && this.inversion === id,
-        async () => this.reportInversion(await json("GET", run(id))),
+        async () => this.reportInversion(await this.patientJson("GET", run(id))),
         () => 1000,
       );
     } catch (e) {
@@ -557,7 +598,7 @@ export class RemoteSolver {
     }
     const query = new URLSearchParams({ parameter: v.parameter, show: v.show, plane: v.plane, index: v.index, gain: v.gain, map: v.map });
     try {
-      const response = await call("GET", run(id, `/model?${query}`));
+      const response = await this.patient("GET", run(id, `/model?${query}`));
       const clip = Number(response.headers.get("X-Clip"));
       const low = Number(response.headers.get("X-Low"));
       const section = await bitmap(response);
@@ -585,7 +626,7 @@ export class RemoteSolver {
           () => !this.stopped && this.id === id,
           async () => {
             const mark = this.mark();
-            return this.report(await json("GET", run(id)), { run: id, mark });
+            return this.report(await this.patientJson("GET", run(id)), { run: id, mark });
           },
           () => (this.live ? POLL_MS : HEADLESS_POLL_MS),
         );
@@ -652,7 +693,7 @@ export class RemoteSolver {
     const keys = [];
     for (const [plane, index] of cuts(v)) {
       const query = new URLSearchParams({ field: v.field, plane, index, format: "f32" });
-      const response = await call("GET", run(of, `/section?${query}`));
+      const response = await this.patient("GET", run(of, `/section?${query}`));
       if (!current()) return;
       peakOf(response);
       sections.push({
@@ -665,13 +706,13 @@ export class RemoteSolver {
       const key = `${plane} ${index}`;
       keys.push(key);
       if (sent.has(key)) continue;
-      const model = await call("GET", run(of, `/underlay?${new URLSearchParams({ plane, index })}`));
+      const model = await this.patient("GET", run(of, `/underlay?${new URLSearchParams({ plane, index })}`));
       if (!current()) return;
       underlays.push(underlayOf(key, Number(model.headers.get("X-Width")), Number(model.headers.get("X-Height")), await floats(model)));
     }
     let volume = null;
     if (showsVolume(v)) {
-      const response = await call("GET", run(of, `/volume?${new URLSearchParams({ blocks: VOLUME_BLOCKS })}`));
+      const response = await this.patient("GET", run(of, `/volume?${new URLSearchParams({ blocks: VOLUME_BLOCKS })}`));
       if (!current()) return;
       peakOf(response);
       const [width, height, depth, stride, max, clip] = ["X-Width", "X-Height", "X-Depth", "X-Stride", "X-Max", "X-Clip"].map((h) =>
@@ -694,7 +735,7 @@ export class RemoteSolver {
     const kept = this.kept?.run === of && this.kept.component === component ? this.kept : null;
     const ended = s.phase === "done" || s.step >= s.total_steps;
     const from = kept && !ended ? kept.recorded : 0;
-    const response = await call("GET", run(of, `/gather?${new URLSearchParams({ component, format: "f32", from })}`));
+    const response = await this.patient("GET", run(of, `/gather?${new URLSearchParams({ component, format: "f32", from })}`));
     const [receivers, samples, recorded, start] = ["X-Receivers", "X-Samples", "X-Recorded", "X-From"].map((h) =>
       Number(response.headers.get(h)),
     );
