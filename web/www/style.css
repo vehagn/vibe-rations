@@ -94,6 +94,19 @@ header {
   margin: 0;
   font-size: 20px;
   letter-spacing: -0.01em;
+  white-space: nowrap;
+}
+
+/* Inline, so that the name's baseline is still the line's beside what it is. */
+.brand .mark {
+  width: 24px;
+  height: 24px;
+  margin-right: 8px;
+  vertical-align: -5px;
+  fill: none;
+  stroke: var(--accent);
+  stroke-width: 3;
+  stroke-linejoin: round;
 }
 
 .brand p {
@@ -258,10 +271,13 @@ input:not([type]) {
   border-radius: 6px;
 }
 
+/* Fields, selects and buttons one height with a mouse, 32 px, as the switches are
+   (.segmented), where they were 28 to 34; under a finger as below. */
 input[type="number"],
 input:not([type]) {
   width: 100%;
   min-width: 0;
+  min-height: 32px;
   padding: 4px 6px;
   font-variant-numeric: tabular-nums;
 }
@@ -281,11 +297,12 @@ select:disabled {
 }
 
 select {
+  min-height: 32px;
   padding: 5px 8px;
 }
 
 button {
-  padding: 6px 12px;
+  padding: 5px 12px;
   cursor: pointer;
 }
 
@@ -353,13 +370,31 @@ textarea {
   margin: 0;
 }
 
-/* Under the section on a phone, the first of what to look for. */
+/* What to look for, under the section it is in. Where the gather is beside the section
+   (from 1200 px across) the whole, and the sidebar's copy steps aside, so that the tabs and
+   their first fields come up the sidebar: on a 1280 × 800 laptop the Settings tab opened
+   below the fold. On a phone its first clause alone, under the picture on the first screen,
+   the whole further down in the sidebar. Between the two the gather is under the section,
+   which this would push off the first screen (7% of it at 1100 × 800): the sidebar has it,
+   as before. */
 .look.brief {
   margin-top: 10px;
 }
 
-@media (min-width: 861px) {
+@media (max-width: 1199px) {
+  .look-rest {
+    display: none;
+  }
+}
+
+@media (min-width: 861px) and (max-width: 1199px) {
   .look.brief {
+    display: none;
+  }
+}
+
+@media (min-width: 1200px) {
+  #example-look {
     display: none;
   }
 }
@@ -419,7 +454,7 @@ textarea {
 
 .drop-zone button,
 .opened button {
-  padding: 3px 10px;
+  padding: 5px 10px;
 }
 
 /* The visitor's model files, said in a line (the whole list in its title). */
@@ -582,12 +617,13 @@ dd {
   pointer-events: none;
 }
 
+/* In the page's own font, symbols (vx, xz) as words (Wavefield, Slices + |v|): monospace,
+   they read as code, and "Slices + |v|" wrapped onto two lines in a laptop's sidebar. */
 .segmented span {
   display: block;
-  padding: 4px 0;
+  padding: 5px 0;
   text-align: center;
   cursor: pointer;
-  font-family: var(--mono);
 }
 
 .segmented label + label span {
@@ -690,7 +726,7 @@ canvas.trace {
 }
 
 .gather-tools .segmented span {
-  padding: 4px 10px;
+  padding: 5px 10px;
 }
 
 .trace-panel {
@@ -960,7 +996,7 @@ button.loop {
   display: inline-flex;
   align-items: center;
   gap: 6px;
-  padding: 4px 10px 4px 8px;
+  padding: 6px 10px 6px 8px;
   font-size: 13px;
 }
 
@@ -1187,21 +1223,29 @@ a {
   color: var(--warn);
 }
 
-/* The settings form. */
+/* The settings form: its groups (Grid, Time, …) headed and ruled off, not boxes inside the
+   tab's box, which took 22 px of each field's width in a 320 px sidebar. The legend floats,
+   so the rule runs whole above it rather than broken round it; whatever follows clears it. */
 fieldset {
-  margin: 0 0 10px;
-  padding: 8px 10px 10px;
-  border: 1px solid var(--line);
-  border-radius: 6px;
+  min-width: 0;
+  margin: 16px 0 0;
+  padding: 12px 0 0;
+  border: 0;
+  border-top: 1px solid var(--line);
 }
 
 legend {
-  padding: 0 4px;
-  color: var(--muted);
-  font-size: 12px;
+  float: left;
+  width: 100%;
+  margin: 0 0 6px;
+  padding: 0;
+  color: var(--ink);
+  font-size: 14px;
   font-weight: 600;
-  text-transform: uppercase;
-  letter-spacing: 0.06em;
+}
+
+legend + * {
+  clear: both;
 }
 
 .trio,
@@ -1414,11 +1458,6 @@ td input[data-big] {
   opacity: 0.7;
 }
 
-/* Words, not symbols, in the time step's choice. */
-.segmented.words span {
-  font-family: inherit;
-}
-
 .check-line {
   display: flex;
   gap: 6px;
@@ -1437,7 +1476,6 @@ td input[data-big] {
   display: flex;
   gap: 4px;
   align-items: center;
-  font-family: var(--mono);
 }
 
 fieldset .field {
@@ -1937,14 +1975,68 @@ canvas.misfit {
   margin-top: 12px;
 }
 
+/* Where the inversion spans the pictures' width (below), its misfit by iteration goes
+   beside its model rather than across the whole width under it, a chart of a few points
+   200 px tall: the title and the toolbar across both, the model, its scale and its note down
+   the first column. */
+@media (min-width: 1200px) {
+  #inversion-panel {
+    display: grid;
+    grid-template-columns: minmax(0, 3fr) minmax(0, 2fr);
+    column-gap: 20px;
+    align-content: start;
+  }
+
+  #inversion-panel > * {
+    grid-column: 1;
+  }
+
+  #inversion-panel > figcaption,
+  #inversion-panel > .toolbar {
+    grid-column: 1 / -1;
+  }
+
+  #inversion-panel > canvas.misfit {
+    grid-column: 2;
+    grid-row: 3 / span 3;
+    align-self: start;
+    height: 240px;
+    margin-top: 0;
+  }
+}
+
+/* On the FWI tab, the inversion's pictures come first, once there are any, and the run's
+   section and gather under them: the inversion is what that tab's controls change, and on a
+   laptop its picture was below the fold under a section of the starting model.
+   The open tab is read from main's data-tab (app.js's showTab), not from the tabs through
+   main:has(#tab-fwi[aria-selected="true"]): with that, Chromium took 4.5 times as long over
+   every style recalculation while a run drew (1.44 s against 0.32 s over the first example's
+   run), and on a slow runner the page's tests clicked Pause after the run had ended. */
+main[data-tab="fwi"] #inversion-panel {
+  order: -1;
+}
+
+@media (min-width: 1200px) {
+  main[data-tab="fwi"] #inversion-panel {
+    grid-row: 1;
+  }
+
+  main[data-tab="fwi"] .views > :first-child,
+  main[data-tab="fwi"] #gather-panel {
+    grid-row: 2;
+  }
+}
+
 .legend .bar[data-scale="sequential"] {
   background: linear-gradient(to right, #440154, #3a528b, #20908d, #5ec962, #fde725);
 }
 
-/* The Plan tab: wider beside the pictures where the screen has room, since its commands are
-   long and its facts read best a line each. */
+/* The tabs that edit and plan, wider beside the pictures where the screen has room: the
+   Plan tab's commands are long and its facts read best a line each, and the Settings and FWI
+   tabs' forms and editors are long columns of fields that were each squeezed into 320 px
+   beside a window of nothing under the pictures. The Run tab keeps the pictures large. */
 @media (min-width: 1100px) {
-  main:has(.tab-panel[data-panel="plan"]:not([hidden])) {
+  main:is([data-tab="settings"], [data-tab="fwi"], [data-tab="plan"]) {
     grid-template-columns: 440px minmax(0, 1fr);
   }
 }
