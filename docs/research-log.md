@@ -9108,7 +9108,7 @@ words are gone. A model or a change that holds $Q$ keeps every bit it had. Check
 change of $1/Q$ take the better of the plain and the extrapolated differences, as the
 data owe so little to $1/Q_p$ that round-off sets the error. Against theory the products
 for $Q$ are as close as the speeds' wherever $1/Q_s$ takes part. Not done: a card's run
-of the new kernels, and what a product for $Q$ costs. Rows and columns for $Q$ in the
+of the new kernels (since done, 2026-12-23), and what a product for $Q$ costs. Rows and columns for $Q$ in the
 Hessian's block between nodes (`hessian_block`, in ρ, λ and μ) came next (the entry
 below).
 
@@ -9221,7 +9221,8 @@ position and step in each direction, against 52 with $Q$ held and 36 without los
 wherever the model attenuates, on the CPU and on a device with the CPU's bits, and an
 elastic block or the speeds' part of one keeps every bit it had. Weigh a lossy block's
 entries in the inversion's units, not by its Gauss–Newton diagonal, wherever a node lies
-on the surface of water. Not done: a card's run of the new kernels, and what a product or
+on the surface of water. Not done: a card's run of the new kernels (since done,
+2026-12-23), and what a product or
 a column for $Q$ costs beside an elastic one.
 
 **Reproduce.** `cargo test --release --lib the_block_in_a_medium_that_attenuates` (the
@@ -9772,6 +9773,36 @@ and a `Transfer-Encoding: chunked` header; `curl -T file -H 'Transfer-Encoding: 
 with `-H 'Expect:'` to leave its expectation out; and for the waiting client, a socket
 that sends the test's four requests with `time.sleep(0.3)` before the body and before
 `shutdown(SHUT_WR)`.
+
+## 2026-12-23 — The Hessian for a change of Q on the cards
+
+**Question.** The kernels for a change of $1/Q$, in the Born run and the Hessian's products
+and in the block between nodes (the two entries of 2026-12-21), had passed their
+bit-for-bit tests only on the host's compiler and through PoCL's OpenCL. Do they give the
+CPU's bits on a real card?
+
+**Method.** Main at 108861e, where both had merged, built offline in gauss's dev container.
+The library's fourteen card tests ran on gauss's and noether's GTX 1080s (driver 550,
+NVRTC 12.4, NVIDIA's OpenCL 3.0) with `VIBE_RATIONS_CUDA_REQUIRED=1` and
+`VIBE_RATIONS_OPENCL_REQUIRED=1`, so a missing card or driver fails a test. The tests step,
+make and rebuild a gradient, make the Born run and a product, and make a block between
+nodes on three to seven cases each, the lossy ones included, and compare every array with
+the CPU's bit for bit. Where a case attenuates, a product's change moves every node's
+$1/Q_p$ and $1/Q_s$, and a block has five parameters a node. The cards were taken through
+the queue's hold gate while every lane was idle.
+
+**Results.** All fourteen pass on both cards, through CUDA and through OpenCL. Each device
+the tests opened, 30 a route on each card, reported the CPU's arithmetic. The tests took
+107 s on gauss and 96 s on noether.
+
+**Decision.** On a card, the Born run, the Hessian's products and its entries between
+nodes take a change of the quality factors with the CPU's bits, by both routes. What a
+product or a column for $Q$ costs beside an elastic one is still not measured.
+
+**Reproduce.** In the dev container, `cargo test --release --lib --no-run`; then, on the
+host of a machine with a card, the binary it names with `VIBE_RATIONS_CUDA_REQUIRED=1
+VIBE_RATIONS_OPENCL_REQUIRED=1` and the filters `a_gpu_ an_opencl_device_ nvrtc_compiles
+--test-threads 1`.
 
 ## Open questions
 
