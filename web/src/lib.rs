@@ -450,7 +450,7 @@ impl Inverter {
         self.0.status().to_string()
     }
 
-    /// A picture of `parameter` (vp, vs, rho) showing `show` (model, update, true-update,
+    /// A picture of `parameter` (vp, vs, rho, or qp or qs as 1/Q) showing `show` (model, update, true-update,
     /// descent) on `plane` through node `index`; the signed ones in the colour map `map`
     /// (classic when left out).
     pub fn picture(
@@ -470,7 +470,8 @@ impl Inverter {
             .map_err(js)
     }
 
-    /// The model as it stands, `parameter` as an `.npy` file (nz, ny, nx).
+    /// The model as it stands, `parameter` as an `.npy` file (nz, ny, nx), a quality factor
+    /// as Q.
     #[wasm_bindgen(js_name = modelNpy)]
     pub fn model_npy(&self, parameter: &str) -> Result<Vec<u8>, JsError> {
         self.0.pictures.npy(parameter).map_err(js)

@@ -4,6 +4,7 @@
 //! synthetic data ([`InversionView`]) is stepped a unit of work at a time and pictured the same
 //! way: the model, its update, the true update and the gradient.
 
+use std::borrow::Cow;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
@@ -529,17 +530,28 @@ pub struct Pictures {
     truth: Option<Arc<Model>>,
     /// The model as it stands; the start's own until the first iteration.
     model: Arc<Model>,
-    /// m₀ ∂χ/∂m for vp, vs and ρ, where inverted, once computed.
-    gradient: [Option<Arc<Vec<f32>>>; 3],
+    /// m₀ ∂χ/∂m for vp, vs and ρ, and ∂χ/∂(1/Q) for the quality factors (whose unknowns are
+    /// the change of 1/Q itself), where inverted, once computed; indexed as `p as usize`.
+    gradient: [Option<Arc<Vec<f32>>>; 5],
+}
+
+/// The values of `p` at every node of `m` as [`Model::values`] gives them, a quality factor's
+/// as 1/Q, which is 0 everywhere in a model that loses nothing: a start that attenuates may be
+/// inverted against a true model that doesn't, or the other way round.
+fn values_of(m: &Model, p: Parameter) -> Cow<'_, [f32]> {
+    match m.values(p) {
+        [] if p.loss().is_some() => Cow::Owned(vec![0.0; m.values(Parameter::Vp).len()]),
+        v => Cow::Borrowed(v),
+    }
 }
 
 impl Pictures {
-    /// `parameter` (vp, vs or rho) on `plane` (xy, xz or yz) through node `index`, showing
-    /// `show` (model, update, true-update or descent). Models are coloured from the smallest
-    /// to the largest value of the start and the truth, updates on one scale, the largest true
-    /// change (or else the largest change so far) divided by `gain`, and the gradient on its
-    /// largest value divided by `gain`; the signed ones in `map`'s colours (models keep their
-    /// own sequential scale).
+    /// `parameter` (vp, vs, rho, or a quality factor, qp or qs, as 1/Q) on `plane` (xy, xz or
+    /// yz) through node `index`, showing `show` (model, update, true-update or descent).
+    /// Models are coloured from the smallest to the largest value of the start and the truth,
+    /// updates on one scale, the largest true change (or else the largest change so far)
+    /// divided by `gain`, and the gradient on its largest value divided by `gain`; the signed
+    /// ones in `map`'s colours (models keep their own sequential scale).
     pub fn section(
         &self,
         parameter_name: &str,
@@ -552,10 +564,15 @@ impl Pictures {
         let p = Parameter::from_name(parameter_name)?;
         ensure!(gain > 0.0, "gain must be positive");
         let grid = &self.start.grid;
-        let start = self.start.values(p);
+        let start = values_of(&self.start, p);
         let largest = |v: &mut dyn Iterator<Item = f32>| v.fold(0.0f32, |m, x| m.max(x.abs()));
-        let difference =
-            |m: &Model| -> Vec<f32> { m.values(p).iter().zip(start).map(|(a, b)| a - b).collect() };
+        let difference = |m: &Model| -> Vec<f32> {
+            values_of(m, p)
+                .iter()
+                .zip(start.iter())
+                .map(|(a, b)| a - b)
+                .collect()
+        };
         let true_change = self.truth.as_ref().map(|t| difference(t));
         let update_clip = || {
             let true_largest = true_change
@@ -584,7 +601,7 @@ impl Pictures {
             Show::Model => {
                 let mut range = [f32::INFINITY, f32::NEG_INFINITY];
                 for m in std::iter::once(&self.start).chain(&self.truth) {
-                    for &v in m.values(p) {
+                    for &v in values_of(m, p).iter() {
                         range = [range[0].min(v), range[1].max(v)];
                     }
                 }
@@ -594,7 +611,7 @@ impl Pictures {
                     (lo, hi) = (0.95 * lo, 1.05 * hi.max(1e-3));
                 }
                 let (rgba, width, height) =
-                    picture(grid, self.model.values(p), plane, index, |u| {
+                    picture(grid, &values_of(&self.model, p), plane, index, |u| {
                         image::sequential_rgba(u, lo, hi)
                     })?;
                 Ok(Frame {
@@ -622,13 +639,17 @@ impl Pictures {
         }
     }
 
-    /// The model as it stands, `parameter` (vp, vs or rho) as an `.npy` file shaped (nz, ny,
-    /// nx) like model files.
+    /// The model as it stands, `parameter` (vp, vs, rho, qp or qs) as an `.npy` file shaped
+    /// (nz, ny, nx) like model files: a quality factor as Q, as they take it, infinite where
+    /// nothing is lost (as [`Model::write`] writes it).
     pub fn npy(&self, parameter_name: &str) -> Result<Vec<u8>> {
-        npy::to_bytes(
-            &self.model.grid.shape(),
-            self.model.values(Parameter::from_name(parameter_name)?),
-        )
+        let p = Parameter::from_name(parameter_name)?;
+        let values = values_of(&self.model, p);
+        let values = match p.loss() {
+            Some(_) => values.iter().map(|l| 1.0 / l).collect(),
+            None => values,
+        };
+        npy::to_bytes(&self.model.grid.shape(), &values)
     }
 
     /// Bytes held: each model and gradient once, however many share it.
@@ -728,7 +749,7 @@ impl InversionView {
                 model: start.clone(),
                 start,
                 truth: Some(Arc::new(true_model)),
-                gradient: [None, None, None],
+                gradient: Default::default(),
             },
             settings,
         })
@@ -866,8 +887,8 @@ impl InversionView {
             return;
         };
         // Freed first, so the old and the new are never held together.
-        self.pictures.gradient = [None, None, None];
-        for p in Parameter::ALL {
+        self.pictures.gradient = Default::default();
+        for p in Parameter::ALL.into_iter().chain(Parameter::LOSSES) {
             self.pictures.gradient[p as usize] = inversion.gradient_of(p).map(Arc::new);
         }
         if inversion.iteration() > 0 {
@@ -1168,6 +1189,12 @@ mod tests {
     /// A start and a true model with a faster disc on the grid of [`CONFIG_2D`], sampled alike,
     /// asking for the gradient alone.
     fn inversion_pair_2d() -> (Config, Config) {
+        inversion_pair_2d_with("", "", "vp = 2600.0\nvs = 1450.0\nrho = 2100.0")
+    }
+
+    /// [`inversion_pair_2d`] with `loss` added to the layer's keys and `inversion` to
+    /// `[inversion]`'s, its disc's properties `disc`.
+    fn inversion_pair_2d_with(loss: &str, inversion: &str, disc: &str) -> (Config, Config) {
         let config = |extra: &str| {
             Config::from_toml(&format!(
                 r#"
@@ -1187,6 +1214,7 @@ mod tests {
                 vp = 2400.0
                 vs = 1300.0
                 rho = 2100.0
+                {loss}
                 [[source]]
                 position = [150.0, 0.0, 30.0]
                 force = [0.0, 0.0, 1e9]
@@ -1203,11 +1231,12 @@ mod tests {
             .unwrap()
         };
         (
-            config("[inversion]\nobserved = \"observed\"\niterations = 0\nfixed_above = 40.0"),
-            config(
-                "[[model.sphere]]\ncenter = [200.0, 0.0, 150.0]\nradius = 40.0\n\
-                 vp = 2600.0\nvs = 1450.0\nrho = 2100.0",
-            ),
+            config(&format!(
+                "[inversion]\nobserved = \"observed\"\niterations = 0\nfixed_above = 40.0\n{inversion}"
+            )),
+            config(&format!(
+                "[[model.sphere]]\ncenter = [200.0, 0.0, 150.0]\nradius = 40.0\n{disc}"
+            )),
         )
     }
 
@@ -1258,6 +1287,87 @@ mod tests {
         assert!(
             yz.rgba.chunks(4).any(|p| p != [r, g, b, 255]),
             "the column crosses the disc"
+        );
+    }
+
+    /// An inversion for a quality factor pictures it as 1/Q, its −gradient among them, and
+    /// downloads it as Q, as model files take it; one that loses nothing has 1/Q of 0.
+    #[test]
+    fn pictures_the_quality_factors_as_their_losses() {
+        let (start, truth) = inversion_pair_2d_with(
+            "qp = 60.0\nqs = 30.0",
+            "parameters = [\"qs\"]",
+            "vp = 2400.0\nvs = 1300.0\nrho = 2100.0\nqp = 30.0\nqs = 15.0",
+        );
+        let mut v = InversionView::new(&start, &truth, Path::new(".")).unwrap();
+        while v.advance().unwrap() {}
+        assert!(v.pictures.gradient[Parameter::Qs as usize].is_some());
+        assert!(v.pictures.gradient[Parameter::Vs as usize].is_none());
+        for parameter in ["qp", "qs"] {
+            for show in ["model", "update", "true-update"] {
+                let f = v
+                    .pictures
+                    .section(parameter, show, "xz", 0, 1.0, Map::Classic)
+                    .unwrap();
+                let (w, h) = drawn(40, 30);
+                assert_eq!((f.width, f.height), (w, h), "{parameter} {show}");
+            }
+        }
+        // The model from the rock's 1/Qs to the disc's; the true update the disc's less.
+        let model = v
+            .pictures
+            .section("qs", "model", "xz", 0, 1.0, Map::Classic)
+            .unwrap();
+        assert!((model.low - 1.0 / 30.0).abs() < 1e-6 && (model.clip - 1.0 / 15.0).abs() < 1e-6);
+        let truth = v
+            .pictures
+            .section("qs", "true-update", "xz", 0, 1.0, Map::Classic)
+            .unwrap();
+        assert!((truth.clip - (1.0 / 15.0 - 1.0 / 30.0)).abs() < 1e-6);
+        let descent = v
+            .pictures
+            .section("qs", "descent", "xz", 0, 1.0, Map::Classic)
+            .unwrap();
+        assert!(descent.clip > 0.0);
+        assert!(
+            v.pictures
+                .section("vs", "descent", "xz", 0, 1.0, Map::Classic)
+                .is_err(),
+            "vs isn't inverted"
+        );
+        // Downloaded as Q, at the start's 30 everywhere before an iteration.
+        let bytes = v.pictures.npy("qs").unwrap();
+        let qs = &bytes[bytes.len() - 4 * 40 * 30..];
+        assert!(
+            qs.chunks(4)
+                .all(|b| (f32::from_le_bytes(b.try_into().unwrap()) - 30.0).abs() < 1e-3)
+        );
+        // In a model that loses nothing, 1/Q is 0 and Q infinite.
+        let (start, truth) = inversion_pair_2d();
+        let mut v = InversionView::new(&start, &truth, Path::new(".")).unwrap();
+        while v.advance().unwrap() {}
+        let model = v
+            .pictures
+            .section("qs", "model", "xz", 0, 1.0, Map::Classic)
+            .unwrap();
+        assert_eq!(model.low, 0.0);
+        assert_eq!(
+            v.pictures
+                .section("qs", "true-update", "xz", 0, 1.0, Map::Classic)
+                .unwrap()
+                .low,
+            -1.0
+        );
+        let bytes = v.pictures.npy("qp").unwrap();
+        assert!(
+            bytes[bytes.len() - 4 * 40 * 30..]
+                .chunks(4)
+                .all(|b| f32::from_le_bytes(b.try_into().unwrap()) == f32::INFINITY)
+        );
+        assert!(
+            v.pictures
+                .section("qq", "model", "xz", 0, 1.0, Map::Classic)
+                .is_err()
         );
     }
 

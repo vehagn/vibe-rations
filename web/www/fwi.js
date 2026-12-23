@@ -8,10 +8,18 @@ import { aspectOf, clearCanvas, fitHeight, gradient, lengthAxis, misfitChart, pl
 import { $, el, download, formatBytesPair, formatLength, formatSigned, showMemory, writeText } from "./util.js";
 
 const NORMAL_AXIS = { xy: 2, xz: 1, yz: 0 };
-const UNITS = { vp: "m/s", vs: "m/s", rho: "kg/m³" };
-const LABEL = { vp: "vp", vs: "vs", rho: "ρ" };
+/// The quality factors are pictured as 1/Q, which a model holds and an inversion changes, and
+/// which has no unit.
+const UNITS = { vp: "m/s", vs: "m/s", rho: "kg/m³", qp: "", qs: "" };
+const LABEL = { vp: "vp", vs: "vs", rho: "ρ", qp: "1/Qp", qs: "1/Qs" };
 /// What red and blue mean in a signed picture of each parameter: more, and less.
-const MORE = { vp: ["faster", "slower"], vs: ["faster", "slower"], rho: ["denser", "lighter"] };
+const MORE = {
+  vp: ["faster", "slower"],
+  vs: ["faster", "slower"],
+  rho: ["denser", "lighter"],
+  qp: ["lossier", "less lossy"],
+  qs: ["lossier", "less lossy"],
+};
 
 let hooks = {
   solver: () => null,
@@ -131,6 +139,7 @@ function start(iterations) {
   fitPlanes();
   state.view.index = Math.min(state.view.index || middle(state.view.plane), s.grid.points[NORMAL_AXIS[state.view.plane]] - 1);
   if (!state.view.index) state.view.index = middle(state.view.plane);
+  offerLosses(s, configs.truth);
   state.view.parameter = s.inversion.parameters.includes(state.view.parameter) ? state.view.parameter : s.inversion.parameters[0];
   document.querySelector(`input[name="fwi-parameter"][value="${state.view.parameter}"]`).checked = true;
   updateSlider();
@@ -155,9 +164,27 @@ export function attached({ start, truth }) {
   fitPlanes();
   state.view.index = middle(state.view.plane);
   $("#truth").value = truth;
+  offerLosses(s, truth);
+  // A picture of what it inverts, as an inversion started here shows.
+  if (!s.inversion.parameters.includes(state.view.parameter)) {
+    state.view.parameter = s.inversion.parameters[0];
+    document.querySelector(`input[name="fwi-parameter"][value="${state.view.parameter}"]`).checked = true;
+  }
   $("#inversion-panel").hidden = false;
   updateSlider();
   sendView();
+}
+
+/// The quality factors' pictures (1/Qp, 1/Qs), where the start `s` (its settings) or the true
+/// model (`truth`, its text) attenuates, or the inversion inverts for them; elsewhere 1/Q is
+/// 0 at every node, and the view leaves them for the first parameter inverted for.
+function offerLosses(s, truth) {
+  let lossy = s.model.attenuates || s.inversion.parameters.some((p) => p === "qp" || p === "qs");
+  try {
+    lossy ||= readSettings(truth).model.attenuates;
+  } catch {} // a true model that doesn't read: the inversion says why
+  for (const label of document.querySelectorAll("#inversion-panel [data-loss]")) label.hidden = !lossy;
+  if (!lossy && (state.view.parameter === "qp" || state.view.parameter === "qs")) state.view.parameter = s.inversion.parameters[0];
 }
 
 /// The planes a grid offers: a 2D one has its x–z plane alone (those across y are a node thick)
@@ -329,18 +356,21 @@ function drawLegend(f, parameter, show) {
   bar.style.background = show === "model" ? "" : gradient(lut(hooks.map()));
   const marks =
     show === "model"
-      ? [0, 0.5, 1].map((position) => ({ position, text: `${formatSigned(f.low + position * (f.clip - f.low))} ${unit}` }))
+      ? [0, 0.5, 1].map((position) => ({ position, text: `${formatSigned(f.low + position * (f.clip - f.low))}${unit && ` ${unit}`}` }))
       : ticks(f.clip, "linear").map((t) => ({
           position: t.position,
-          // m/s takes a prefix (km/s, mm/s); kg/m³ and the gradient, which has no unit, don't.
-          text: show === "descent" ? t.label : unit === "m/s" ? `${t.si}${unit}` : `${t.label} ${unit}`,
+          // m/s takes a prefix (km/s, mm/s); kg/m³ doesn't, and neither do 1/Q and the
+          // gradient, which have no unit.
+          text: show === "descent" || !unit ? t.label : unit === "m/s" ? `${t.si}${unit}` : `${t.label} ${unit}`,
         }));
   $("#fwi-legend-ticks").replaceChildren(...marks.map((m) => el("span", { textContent: m.text, style: `left: ${100 * m.position}%` })));
   const [more, less] = MORE[parameter];
   writeText(
     $("#fwi-legend-caption"),
     show === "model"
-      ? `${LABEL[parameter]} in ${unit}`
+      ? unit
+        ? `${LABEL[parameter]} in ${unit}`
+        : `${LABEL[parameter]}, the reciprocal of the quality factor`
       : show === "descent"
         ? `${LABEL[parameter]}: red where ${more} would fit the data better, blue ${less}`
         : `${LABEL[parameter]}: red ${more} than the start, blue ${less}`,

@@ -206,8 +206,9 @@ The configuration's TOML is the whole story, and four tabs work on it:
   number), and, where the
   model attenuates, `[attenuation]`'s relaxation mechanisms, band of constant $Q$ and the
   frequency the speeds are given at, each empty for its default, which is said in numbers
-  under them (the **FWI** tab's Gradient and Invert take a model that attenuates, its
-  quality factors held, replaying checkpoints, as `gradient` and `invert` do); a **2D** switch
+  under them (the **FWI** tab's Gradient and Invert take a model that attenuates,
+  replaying checkpoints, as `gradient` and `invert` do, its quality factors held or among
+  the unknowns); a **2D** switch
   makes the run the $x$–$z$
   plane through the sources, with the time-dispersion transform off (a 2D trace's tail never
   ends: below, "2D runs"), and back (with the nodes across $y$ it had, or as many as the
@@ -244,7 +245,8 @@ The configuration's TOML is the whole story, and four tabs work on it:
 - **FWI**: an inversion of synthetic data. The configuration's model is where it starts, a
   true model (TOML layers and spheres; by default the start with a faster sphere below the
   sources, losing as the rock there does) makes the observed traces, and each source is a shot. Its fields are `[inversion]`'s,
-  each named in words with an ⓘ as the Settings tab's are: what to invert for, the misfit,
+  each named in words with an ⓘ as the Settings tab's are: what to invert for (`qp` and
+  `qs` too where the model attenuates), the misfit,
   the iterations or the stages (`[[inversion.stage]]`, a card each with its low-pass corner,
   iterations and misfit; **Add a lower stage** puts one first below half the first one's
   corner, or half the sources' dominant frequency, and the last one taken out gives its
@@ -259,7 +261,8 @@ The configuration's TOML is the whole story, and four tabs work on it:
   under it says then). **Gradient** computes the misfit and gradient at the
   start, **Invert** runs L-BFGS; the page shows each iteration's misfit, as a table and a chart,
   and the model, its update, the true update and $-\nabla\chi$ for $v_p$, $v_s$ or $\rho$ on any
-  plane. In the browser it runs in a worker of its own, so the Run tab answers while it
+  plane, and for $1/Q_p$ and $1/Q_s$ where the start or the true model attenuates (**Download**
+  gives a quality factor as $Q$, as model files take it). In the browser it runs in a worker of its own, so the Run tab answers while it
   computes. `examples/sphere-inversion.toml` takes about a minute in a browser. A gradient needs
   about 25 times a forward run's memory, and a browser gives WebAssembly 4 GiB, so larger
   inversions belong on a run server (below); for one over the limit, or with its model in
